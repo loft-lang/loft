@@ -562,23 +562,36 @@ fn collect_param_whole_writes(
     out: &mut [bool],
     cache: &mut HashMap<u32, Vec<bool>>,
 ) {
-    for (p, slot) in out.iter_mut().enumerate() {
-        if writes_whole(code, data, p as u16) {
-            *slot = true;
-        }
-    }
-    if let Value::Call(fn_nr, args) = code.unspan()
-        && *data.def(*fn_nr).code() != Value::Null
-    {
-        let callee = callee_param_whole_writes(*fn_nr, data, cache);
-        for (i, arg) in args.iter().enumerate() {
-            if callee.get(i).copied().unwrap_or(false)
-                && let Value::Var(v) = arg.unspan()
-                && (*v as usize) < n_params
-            {
-                out[*v as usize] = true;
+    // One match per node (loft#2777).  The walk asked `writes_whole` once per parameter and
+    // then matched the node again for a call, and the optimiser hoisted the callee number's
+    // load and `Data::def`'s check above the variant test: on a node that is no call those
+    // bytes are padding, and memcheck reports the branch as a read of uninitialised memory.
+    match code.unspan() {
+        Value::Set(x, _) => {
+            if let Some(slot) = out.get_mut(*x as usize) {
+                *slot = true;
             }
         }
+        Value::Call(fn_nr, args) => {
+            let def = data.def(*fn_nr);
+            if def.name() == "OpCopyRecord"
+                && let Some(Value::Var(x)) = args.get(1).map(Value::unspan)
+                && let Some(slot) = out.get_mut(*x as usize)
+            {
+                *slot = true;
+            }
+            if *def.code() != Value::Null {
+                let callee = callee_param_whole_writes(*fn_nr, data, cache);
+                for (arg, _) in args.iter().zip(callee.iter()).filter(|(_, w)| **w) {
+                    if let Value::Var(v) = arg.unspan()
+                        && (*v as usize) < n_params
+                    {
+                        out[*v as usize] = true;
+                    }
+                }
+            }
+        }
+        _ => {}
     }
     code.for_each_child(&mut |child| collect_param_whole_writes(child, data, n_params, out, cache));
 }
