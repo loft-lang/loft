@@ -1939,6 +1939,17 @@ pub(super) fn record_adopts_capture(
             .get(&v)
             .is_some_and(|&b| !function.is_argument(b) && frame_owns_capture_store(function, b));
     }
+    // A struct reference with deps is a VIEW into another binding's store (an element, a
+    // field), and one the loop binds again names a different place each pass: the frame keeps
+    // the backing's release (`backs_an_adopted_capture` declines a capture rebound in a loop),
+    // so the record borrows it — adopted, its cascade freed the walked vector a second time.
+    if crate::keys::captured_view_borrows()
+        && builds.rebound_in_loop.contains(&v)
+        && matches!(function.tp(v).base(), Type::Reference(..))
+        && !function.tp(v).depend().is_empty()
+    {
+        return false;
+    }
     // Match `get_free_vars`' `owns` test so the two stay aligned: empty deps means
     // owned, and a keyed collection's self-dep is an ownership marker rather than a
     // borrow — checked on the local the capture names and then on whatever backs it.

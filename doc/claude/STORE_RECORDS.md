@@ -526,6 +526,8 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_FDISP_KEEP_TEMP` — a displaced fn-ref snapshot reads as a value use after the scope pass.
 - `LOFT_NO_LOOP_BUFFER_CAPTURE_BORROWS` — a staying record owns a capture rebound from a call buffer.
 - `LOFT_NO_VIEW_TEMP_TRANSITION_GUARD` — a rebind's displaced free releases a frame temporary's store.
+- `LOFT_NO_CAPTURED_VIEW_BORROWS` — a record adopts a view the loop binds again; the frame frees a view.
+- `LOFT_NO_PASS_CAPTURE_IDENTITY` — any record there keeps a pass's own capture from release (a leak).
 - `LOFT_NO_FKEEP_REBUILD_DETACH` — a rebuild's release leaves the `__fkeep_N` snapshot naming the record.  Two closure records
 built over a loop-reassigned capture between the same two assignments group by the store
 they adopt, so one owns it (`capture_adoption`, `@FR-L-CapOne`);
@@ -795,8 +797,15 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Open work
 
-- **Three defects owe their records and checker half** (§ Every new defect; each has its
+- **Four defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
+  - *A capture the loop binds to a fresh store each pass* — cell `L-CapOwn/2835-a-
+    closure-over-a-view-the-loop-binds-again-borrows-it`, cure switch
+    `LOFT_NO_PASS_CAPTURE_IDENTITY=1`.  The sweep reads **MISS** (leak): a loop site's store is
+    one key for the current pass, so the capture made in the pass that built the record marks
+    every later pass's copy `captured_by` it, and the step-end "free unless a record is there"
+    reads them all as held.  Owed: the present arm decides the store held only where the
+    record's capture slot holds that generation and no older one (`slots: #r@off={#k,#k'}`).
   - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
     return-buffer-is-lifted-and-freed`.  `own_sweep.py --cell` reads **MISS** (leak).  Owed: a
     `LOFT_NO_*` switch on the cure (inline returns asking for the buffer by position, not by the
