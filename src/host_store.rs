@@ -391,7 +391,7 @@ struct Plan {
 /// `OpStoreBuf(host)`, a store buffer naming the host's store, unless the host is null at the
 /// call — a write to a field of null does nothing, and the callee then mints a store of its
 /// own, which the test releases.  So: the host is not null at the call, by its type or by a
-/// leading `if host == null { return … }` of a parameter never rebound, and the callee never
+/// leading `if host == null { return … }` after which nothing rebinds it, and the callee never
 /// writes the slot of the parameter the child arrives in.  `LOFT_NO_HOST_STORE_STATIC=1` keeps
 /// the test.
 fn answer_in_host(data: &Data, ids: &Ids, me: &Me, host: u16, callee: u32, arg_at: usize) -> bool {
@@ -406,12 +406,7 @@ fn answer_in_host(data: &Data, ids: &Ids, me: &Me, host: u16, callee: u32, arg_a
     if !matches!(tp.base(), crate::data::Type::Reference(_, _)) {
         return false;
     }
-    let non_null = !tp.peel_optional().1
-        || (vars.is_argument(host)
-            && leading_null_return(me.code, ids, host)
-            && !me
-                .code
-                .any_node(&mut |n| crate::use_analysis::writes_slot_here(n, host, data, false)));
+    let non_null = !tp.peel_optional().1 || guarded_after(me.code, ids, host, data);
     let trace = std::env::var("LOFT_TRACE_HOST_STORE").is_ok();
     if !non_null {
         if trace {
@@ -430,21 +425,29 @@ fn answer_in_host(data: &Data, ids: &Ids, me: &Me, host: u16, callee: u32, arg_a
     true
 }
 
-/// Does `code` open — past null inits and line markers — with `if OpRefIsNull(host) {…}` whose
-/// branch never falls through (a `never` block: it returns), so that every statement after it runs with `host` not null (while nothing rebinds it)?
-fn leading_null_return(code: &Value, ids: &Ids, host: u16) -> bool {
+/// Does `code` open — past null inits, binds of `host` and line markers — with `if
+/// OpRefIsNull(host) {…}` whose branch never falls through (a `never` block: it returns), with
+/// no statement after it writing `host`'s slot?  Then every later statement runs with `host`
+/// not null: a parameter tested on entry, or a moved variant's owned local (`_mv_N =
+/// OpRefAlias(p)`, `variants`) tested where the parameter was.
+fn guarded_after(code: &Value, ids: &Ids, host: u16, data: &Data) -> bool {
     let Value::Block(bl) = code.unspan() else {
         return false;
     };
-    for stmt in &bl.operators {
+    for (i, stmt) in bl.operators.iter().enumerate() {
         match stmt.unspan() {
             Value::Line(_) | Value::Null => {}
-            Value::Set(_, v) if matches!(v.unspan(), Value::Null) => {}
+            Value::Set(x, v) if *x == host || matches!(v.unspan(), Value::Null) => {}
             Value::If(test, then, _) => {
                 return matches!(test.unspan(), Value::Call(d, a)
                     if *d == ids.is_null
                         && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == host))
-                    && matches!(then.unspan(), Value::Block(b) if b.result == crate::data::Type::Never);
+                    && matches!(then.unspan(), Value::Block(b) if b.result == crate::data::Type::Never)
+                    && !bl.operators[i + 1..].iter().any(|op| {
+                        op.any_node(&mut |n| {
+                            crate::use_analysis::writes_slot_here(n, host, data, false)
+                        })
+                    });
             }
             _ => return false,
         }

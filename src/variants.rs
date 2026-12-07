@@ -23,8 +23,8 @@
 //! answers the parameter itself or a value that does not borrow it.
 //!
 //! `@FR-R-Rebind` has the first claim on the same site: where the local's own record can be
-//! the call's buffer, the callee writes it in place and no store is freed or minted, so
-//! `rebind_place` reads a moved call as its origin and names the origin again when it admits.
+//! the call's buffer, the callee writes it in place and no store is freed or minted, so a dense
+//! local handed to a callee with an unpromoted `__retbuf` is left to it.
 //! `LOFT_NO_MOVED_VARIANT=1` keeps the shared body; `LOFT_MOVED_VARIANT=report` names each
 //! site and why it was or was not moved.
 
@@ -191,6 +191,20 @@ fn decide(
         return Err("the local does not own its store");
     }
     let attrs = data.def(*f).attributes();
+    // `@FR-R-Rebind` takes a dense local handed to a callee that fills an unpromoted
+    // `__retbuf`: the local's own record is the buffer, written in place, which costs no store
+    // where the move frees one and mints another.  Its other conditions are read only on the
+    // settled IR, so every such site is left to it, and a variant is made only where that
+    // rewrite cannot take the call (a nullable local, a callee with no such buffer) — so no
+    // variant is left that nothing calls.
+    if !function.tp(v).peel_optional().1
+        && data
+            .def(*f)
+            .hidden_return_buffer_attr()
+            .is_some_and(|b| attrs[b].name == "__retbuf")
+    {
+        return Err("@FR-R-Rebind's site: the local's record can be the buffer");
+    }
     let mut at = None;
     for (i, a) in args.iter().enumerate() {
         if matches!(a.unspan(), Value::Var(x) if *x == v) {
