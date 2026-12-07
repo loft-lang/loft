@@ -1283,6 +1283,18 @@ impl Run<'_> {
                 _ if summary.is_some() => {}
                 _ => return vec![Tgt::Unknown],
             }
+            // A moved variant is handed the store of each argument its mask names
+            // (`Run::own_moved_params`): the callee releases it or answers it as a store of its
+            // own, so for this frame it is gone, as the records read it (`call.rs`).
+            let moved = run.data.def(d).moved_params();
+            for i in 0..args.len().min(64) {
+                if moved & (1 << i) != 0
+                    && let Tgt::Node(n) = arg(run, g, i as u16)
+                    && g.nodes[n as usize].param == u16::MAX
+                {
+                    g.nodes[n as usize].freed = FREED;
+                }
+            }
             let mut alts = match summary {
                 Some(super::Summary::Fresh) => vec![run.mint(g, site)],
                 Some(super::Summary::Arg(i)) => vec![arg(run, g, i)],

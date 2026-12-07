@@ -1687,8 +1687,9 @@ impl Run<'_> {
             return Some((s, val));
         }
         // A moved variant (`variants`, `@FR-F-ParamHeap` as a move) is handed the store of each
-        // argument its mask names: the callee releases it or answers it, so the caller holds it
-        // no longer (`Run::own_moved_params` is the callee's half).
+        // argument its mask names: the callee releases it or answers it, so for the caller it
+        // has ended under every name that held it, and a later free or read through one of them
+        // is the caller's fault (`Run::own_moved_params` is the callee's half).
         let moved = def.moved_params();
         if moved != 0 {
             for (i, v) in vals.iter().enumerate() {
@@ -1699,8 +1700,8 @@ impl Run<'_> {
                     if let Some(info) = s.stores.get_mut(&k)
                         && info.status & LIVE != 0
                     {
-                        info.status = (info.status & !LIVE) | HANDED;
-                        info.live.clear();
+                        info.ended = std::mem::take(&mut info.live);
+                        info.status = (info.status & !LIVE) | ENDED | HANDED;
                         info.alts.clear();
                     }
                 }
