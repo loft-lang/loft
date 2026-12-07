@@ -1077,6 +1077,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       if pb is TyVector && x.tp is TyNull {
         return ex(ir::NdInsert { items: el_ex_into::clear_vector_at(e, vars, rd_place, pb) + [el_ir::cl(e, "OpSetInt4", [fowner, fpos, ir::NdInt { n: -1 }])] }, ir::TyVoid);
       }
+      if pb is TyVector && !(x.tp is TyNull) {
+        return vector_field_bind(e, vars, rd_place, pb, x);
+      }
     }
     if op == "=" && !field_place && !(fowner is NdNull) && calls(e, rd_place, "OpGetField") && calls(e, el_ir::unspan(fowner), "OpGetVector") && pb is TyVector && x.tp is TyNull {
       ev_declared_opt = match el_ir::unspan(fowner) { NdCall { args: gva } => match el_types::base(place_type(e, vars, gva[0] ?? ir::NdNull)) { TyVector { inner: evi } => evi is TyOptional, _ => false }, _ => false };

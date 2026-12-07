@@ -1063,7 +1063,7 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
 // name).  The first union gets a record of its own, `__closure_u_<a's record>`, so neither
 // lambda's own record changes shape.  A name the two type differently wants a slot per lambda
 // (`capture_alias`) — not carried: refused by name.
-fn unite_closure_records(e: el::El, a: integer, b: integer) {
+pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
   ra = el::def(e, a).closure_record;
   rb = el::def(e, b).closure_record;
   if ra < 0 || rb < 0 || ra == el::NONE || rb == el::NONE || ra == rb {
@@ -1574,7 +1574,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     }
   }
   if e.first_pass {
-    return ex(ir::NdNull, t);
+    return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
   }
   raw_place = place;
   place = el_ex_into::enum_slot_read(e, place, x.tp, vars);

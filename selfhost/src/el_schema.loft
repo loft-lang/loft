@@ -1617,8 +1617,19 @@ fn finish(e: el::El) {
         }
       }
       if !starts_with(t.name, "__closure_") && f.target != NO_TYPE && (e.b.types[f.content]!.parts[0] ?? ir::PtBase) is PtDbRef && record_target(e.b.types[f.target]!) && !starts_with(e.b.types[f.target]!.name, "__") {
-        linked += [f.target];
+        if !linked.contains(f.target) {
+          linked += [f.target];
+        }
       }
+    }
+  }
+  for lt in linked {
+    e.b.types[lt].linked = true;
+  }
+  link_inline_holders(e, linked);
+  for rt in e.b.types {
+    if rt.linked && (rt.parts[0] ?? ir::PtBase) is PtStruct && !linked.contains(rt#index) {
+      linked += [rt#index];
     }
   }
   // Only a FIELD's collection is laid out again (`finish_type` walks the struct's fields): a
@@ -1664,6 +1675,56 @@ fn finish(e: el::El) {
       e.b.types[t#index].keys = key_descriptors(e, t#index);
     }
   }
+}
+
+fn link_inline_holders(e: el::El, linked: &vector<integer>) {
+  if len(linked) == 0 || env_variable("LOFT_NO_INLINE_HOLDER_LINK") != null {
+    return;
+  }
+  while true {
+    grown: vector<integer> = [];
+    for t in e.b.types {
+      tn = t#index;
+      if linked.contains(tn) || starts_with(t.name, "__closure_") || starts_with(t.name, "__tuple<") {
+        continue;
+      }
+      holds = match t.parts[0] ?? ir::PtBase {
+        PtStruct { fields } => len([for f in fields if linked.contains(f.content) && is_inline_record_part(e, f.content) { 1 }]) > 0,
+        PtEnumValue { fields } => len([for f in fields if linked.contains(f.content) && is_inline_record_part(e, f.content) { 1 }]) > 0,
+        PtEnum { values } => len([for v in values if v.nr != NO_TYPE && linked.contains(v.nr) { 1 }]) > 0,
+        _ => false
+      };
+      if holds {
+        if !grown.contains(tn) {
+          grown += [tn];
+        }
+        for et in e.b.types {
+          match et.parts[0] ?? ir::PtBase {
+            PtEnum { values } => {
+              for ev in values {
+                if ev.nr == tn && !linked.contains(et#index) && !grown.contains(et#index) {
+                  grown += [et#index];
+                }
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+    }
+    if len(grown) == 0 {
+      return;
+    }
+    for g in grown {
+      linked += [g];
+      e.b.types[g].linked = true;
+    }
+  }
+}
+
+fn is_inline_record_part(e: el::El, tn: integer) -> boolean {
+  p = e.b.types[tn]!.parts[0] ?? ir::PtBase;
+  p is PtStruct || p is PtEnumValue || p is PtEnum
 }
 
 // `finish_type`'s enum arm: as large and as aligned as its largest variant record, one byte

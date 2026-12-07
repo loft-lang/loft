@@ -333,11 +333,11 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   for i in scope_host_store::rewrite_program(b, from, settled) {
     refused += ["{b.data.definitions[i]!.name}: host_store::rewrite_program: a callee this pass refused decides the write-back"];
   }
-  // …and its result clause (`host_result::rewrite_program`), whose rewrite is not transcribed:
-  // a function it admits refuses.
-  for d in b.data.definitions {
-    if d#index >= from && (settled[d#index] ?? false) && scope_host_result::admits(b, d#index) {
-      refused += ["{d.name}: host_result::rewrite_program: a recursion answering its own calls' results"];
+  // …and its result clause (`host_result::rewrite_program`): split local, `place`,
+  // `adopt_and_release`, and re-lay out the frame.
+  for hd in 0..len(b.data.definitions) {
+    if hd >= from && (settled[hd] ?? false) && scope_host_result::rewrite_one(b, hd) {
+      relayout_host_result(b, hd);
     }
   }
   // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
@@ -478,4 +478,16 @@ fn settled_rewrites(b: ir::Bundle, code: ir::Node, f: ir::Function) -> text {
   w = Trigger { why: "" };
   note(w, scope_repeat_run::refusal(b, code, f));
   w.why
+}
+
+fn relayout_host_result(b: ir::Bundle, d_nr: integer) {
+  hiops = scope::ops_of(b);
+  hcode = scope::zero_var_size(b.data.definitions[d_nr]!.code[0]!);
+  hf = &b.data.definitions[d_nr].variables;
+  if hf == null {
+    return;
+  }
+  hiv = scope::intervals(hcode, hf, hiops);
+  scope::assign_slots(hf, hiv, scope::range_aliases(hcode, hf, hiops), scope::local_start(hf));
+  b.data.definitions[d_nr].code = [scope::zero_var_size(hcode)];
 }

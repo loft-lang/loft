@@ -219,16 +219,15 @@ pub fn text_member_owned_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   w = el_vars::work_text_p2(vars);
   owned = ir::TyText { dep: [w] };
   arms = el_expressions::if_tail_yields_text(ux) || match ux { NdBlock { block } => block[0].name == "block" && el_expressions::arm_yields_text(ux), _ => false };
-  fill = if arms && !el_ir::reads_var(ux, w) {
-    push_text_arms(e, ux, w)
-  } else {
-    el_ir::v_set(w, ux)
-  };
-  ex(el_ir::respan(x.code, el_ir::v_block([fill, ir::NdVar { n: w }], owned, "tuple_member_copy")), owned)
+  if arms && !el_ir::reads_var(ux, w) {
+    pushed = push_text_arms(e, ux, w);
+    return ex(el_ir::respan(x.code, el_ir::v_block([pushed, ir::NdVar { n: w }], owned, "tuple_member_copy")), owned);
+  }
+  ex(el_ir::respan(x.code, el_ir::v_block([el_ir::v_set(w, ux), ir::NdVar { n: w }], owned, "tuple_member_copy")), owned)
 }
 
 // Same copy for `TuplePut`, pushing the fill directly into `pre_ops` without allocating a wrapper block.
-pub fn text_member_put_copy(e: el::El, vars: el_vars::Vars, rhs_val: ir::Node, mt: ir::TypeT, pre_ops: vector<ir::Node>) -> ir::Node {
+pub fn text_member_put_copy(e: el::El, vars: el_vars::Vars, rhs_val: ir::Node, mt: ir::TypeT, pre_ops: &vector<ir::Node>) -> ir::Node {
   if e.first_pass || !(el_types::base(mt) is TyText) {
     return rhs_val;
   }
@@ -241,12 +240,11 @@ pub fn text_member_put_copy(e: el::El, vars: el_vars::Vars, rhs_val: ir::Node, m
   }
   w = el_vars::work_text_p2(vars);
   arms = el_expressions::if_tail_yields_text(ux) || match ux { NdBlock { block } => block[0].name == "block" && el_expressions::arm_yields_text(ux), _ => false };
-  fill = if arms && !el_ir::reads_var(ux, w) {
-    push_text_arms(e, ux, w)
+  if arms && !el_ir::reads_var(ux, w) {
+    pre_ops += [push_text_arms(e, ux, w)];
   } else {
-    el_ir::v_set(w, ux)
-  };
-  pre_ops += [fill];
+    pre_ops += [el_ir::v_set(w, ux)];
+  }
   ir::NdVar { n: w }
 }
 

@@ -45,7 +45,13 @@ pub fn refusal(ts: vector<ir::DbType>, tp: integer, seen: vector<boolean>) -> te
     PtStruct { fields } => fields_refusal(ts, fields, seen),
     PtEnumValue { value: _, fields } => fields_refusal(ts, fields, seen),
     PtVector { content } => refusal(ts, content, seen),
+    PtArray { content } => refusal(ts, content, seen),
     PtHash { content, fields: _ } => refusal(ts, content, seen),
+    PtIndex { content, keys: _ } => refusal(ts, content, seen),
+    PtSorted { content, keys: _ } => refusal(ts, content, seen),
+    PtOrdered { content, keys: _ } => refusal(ts, content, seen),
+    PtRadix { content, fields: _ } => refusal(ts, content, seen),
+    PtTrie { content, key: _ } => refusal(ts, content, seen),
     PtByte { start: _, nullable: _ } => "",
     PtShort { start: _, nullable: _ } => "",
     PtShortRaw { start: _, nullable: _ } => "",
@@ -355,11 +361,53 @@ fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: int
         show_list(c, ts, content, at, fmt, ind, o);
       }
     }
+    PtArray { content } => {
+      if crt::vec_absent(s, r, p) {
+        o += "null";
+      } else {
+        show_list(c, ts, content, at, fmt, ind, o);
+      }
+    }
     PtHash { content, fields: _ } => {
       if crt::vec_absent(s, r, p) {
         o += "null";
       } else {
         show_hash(c, ts, tp, content, at, fmt, ind, o);
+      }
+    }
+    PtIndex { content, keys: _ } => {
+      if crt::vec_absent(s, r, p) {
+        o += "null";
+      } else {
+        show_keyed_iter(c, ts, 1, tp, content, at, fmt, ind, o);
+      }
+    }
+    PtSorted { content, keys: _ } => {
+      if crt::vec_absent(s, r, p) {
+        o += "null";
+      } else {
+        show_keyed_iter(c, ts, 2, ts[content]!.size, content, at, fmt, ind, o);
+      }
+    }
+    PtOrdered { content, keys: _ } => {
+      if crt::vec_absent(s, r, p) {
+        o += "null";
+      } else {
+        show_keyed_iter(c, ts, 3, 0, content, at, fmt, ind, o);
+      }
+    }
+    PtRadix { content, fields: _ } => {
+      if crt::vec_absent(s, r, p) {
+        o += "null";
+      } else {
+        show_radix(c, ts, content, at, fmt, ind, o);
+      }
+    }
+    PtTrie { content, key: _ } => {
+      if crt::vec_absent(s, r, p) {
+        o += "null";
+      } else {
+        show_radix(c, ts, content, at, fmt, ind, o);
       }
     }
     PtByte { start, nullable } => { o += crt::show_leaf_in(c.buf, crt::SHOW_BYTE, s, r, p, fmt, start, nullable); }
@@ -671,6 +719,74 @@ fn show_hash(c: Ctx, ts: vector<ir::DbType>, tp: integer, elem: integer, at: crt
     if c.on {
       c.path.remove(len(c.path) - 1);
     }
+  }
+  if fmt & 1 != 0 {
+    o += " ";
+  }
+  o += "]";
+}
+
+fn show_keyed_iter(c: Ctx, ts: vector<ir::DbType>, on: integer, arg: integer, elem: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
+  e = ts[elem]!;
+  complex_elem = fmt & 1 != 0 && e.complex;
+  struct_elem = is_struct(ts, elem);
+  o += "[";
+  st = crt::keyed_iterate(at.s, at.r, at.p, on, arg, 0, 0);
+  oa: vector<integer> = [0, 0, 0, 0];
+  i = 0;
+  while true {
+    crt::keyed_step(oa, st, at.s, at.r, at.p, on, arg);
+    st = oa[3] ?? 0;
+    ep = crt::Pos { s: oa[0] ?? 65535, r: oa[1] ?? 0, p: oa[2] ?? 0 };
+    if ep.r == 0 {
+      break;
+    }
+    open_element(i, fmt, complex_elem, struct_elem, ind, o);
+    if c.on {
+      c.path += ["{i}"];
+    }
+    write(c, ts, elem, ep, fmt, ind + 1, o);
+    if c.on {
+      c.path.remove(len(c.path) - 1);
+    }
+    i += 1;
+  }
+  if fmt & 1 != 0 {
+    o += " ";
+  }
+  o += "]";
+}
+
+fn show_radix(c: Ctx, ts: vector<ir::DbType>, elem: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
+  e = ts[elem]!;
+  complex_elem = fmt & 1 != 0 && e.complex;
+  struct_elem = is_struct(ts, elem);
+  o += "[";
+  oa: vector<integer> = [0, 0, 0, 0];
+  none: vector<integer> = [];
+  crt::radix_snap(oa, at.s, at.r, at.p, 0, 0, none, null);
+  sx = crt::Pos { s: oa[0] ?? 65535, r: oa[1] ?? 0, p: oa[2] ?? 0 };
+  it = crt::scratch_iterate(sx.s, sx.r, sx.p);
+  i = 0;
+  while true {
+    crt::scratch_step(oa, it, sx.s, sx.r, sx.p, false);
+    it = oa[3] ?? 0;
+    ep = crt::Pos { s: oa[0] ?? 65535, r: oa[1] ?? 0, p: oa[2] ?? 0 };
+    if ep.r == 0 {
+      break;
+    }
+    open_element(i, fmt, complex_elem, struct_elem, ind, o);
+    if c.on {
+      c.path += ["{i}"];
+    }
+    write(c, ts, elem, ep, fmt, ind + 1, o);
+    if c.on {
+      c.path.remove(len(c.path) - 1);
+    }
+    i += 1;
+  }
+  if sx.r != 0 {
+    crt::free_scratch(sx.s, sx.r, sx.p);
   }
   if fmt & 1 != 0 {
     o += " ";

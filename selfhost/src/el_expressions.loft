@@ -64,6 +64,27 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
     },
     NdBlock { block } => {
       ab = block[0];
+      if !e.first_pass && ab.name == "tuple_unbox" && len(ab.operators) == 2 {
+        match el_ir::unspan(ab.operators[0]!) {
+          NdSet { inner: uc } => match el_ir::unspan(uc) {
+            NdCall { def_nr: cd, args: ca } => {
+              cdef = el::def(e, cd);
+              cattrs = cdef.attributes;
+              takes_buf = len(cattrs) > 0 && cattrs[-1]!.hidden && cattrs[-1]!.name == "__retbuf" && len(ca) == len(cattrs);
+              cret = cdef.returned[0] ?? ir::TyVoid;
+              same_td = match el_types::base(cret) { TyReference { n: rtd } => rtd == td, _ => false };
+              borrowed = len([for rd in el_types::deps(cret) if rd >= 0 && rd < len(cattrs) && !cattrs[rd]!.hidden { rd }]) > 0;
+              if takes_buf && !borrowed && same_td {
+                na = [for arg in ca { arg }];
+                na[len(na) - 1] = ir::NdVar { n: w };
+                return el_ir::v_block([el_ir::v_set(w, ir::NdCall { def_nr: cd, args: na }), ir::NdVar { n: w }], owned, "one_buffer_chain");
+              }
+            },
+            _ => {}
+          },
+          _ => {}
+        }
+      }
       // (A `match` tail is its arms' `if` chain behind the subject's hold: each arm builds into
       // the same record.)
       if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox") || len(ab.operators) == 0 {
@@ -1158,7 +1179,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         }
         if_copied = built != null;
       }
-      if built == null && (body_tail(code) is NdIf || (buffer_bound(e) && match body_tail(code) { NdBlock { block: ncb } => ncb[0].name == "ncc", _ => false })) {
+      if built == null && (body_tail(code) is NdIf || match body_tail(code) { NdBlock { block: ncb } => ncb[0].name == "ncc", _ => false }) {
         built = materialize_if_tail(e, vars, code, rb, result);
         if_copied = built != null;
       }

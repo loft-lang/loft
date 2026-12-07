@@ -234,19 +234,19 @@ pub fn push_text_arms(e: el::El, n: ir::Node, av: integer) -> ir::Node {
     NdDrop { inner } => ir::NdDrop { inner: push_text_arms(e, inner, av) },
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: push_text_arms(e, t, av), f: push_text_arms(e, f, av) },
     NdBlock { block } => {
-      bl = block[0];
-      k = len(bl.operators);
+      bl = block[0]!;
+      ops = [for x in bl.operators { x }];
+      k = len(ops);
       if k > 0 {
-        bl.operators[k - 1] = push_text_arms(e, bl.operators[-1]!, av);
+        ops[k - 1] = push_text_arms(e, ops[k - 1]!, av);
       }
-      bl.result = [ir::TyVoid];
-      ir::NdBlock { block: [bl] }
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] }
     },
     NdInsert { items } => {
-      ni = items;
+      ni = [for x in items { x }];
       k = len(ni);
       if k > 0 {
-        ni[k - 1] = push_text_arms(e, ni[-1]!, av);
+        ni[k - 1] = push_text_arms(e, ni[k - 1]!, av);
       }
       ir::NdInsert { items: ni }
     },

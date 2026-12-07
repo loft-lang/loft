@@ -412,6 +412,7 @@ pub fn nullable_scalar_elem(e: el::El, t: ir::TypeT) -> text {
     TyOptional { inner } => match inner {
       TyInteger { spec: _ } => if elem_name(e, inner) == "integer" { "integer" } else { "" },
       TyFloat => "float",
+      TySingle => "single",
       TyBoolean => "boolean",
       // (A `text?` element is stored as a `text`, null the text sentinel.)
       TyText { dep: _ } => "text",
@@ -1695,6 +1696,13 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
     TyReference { n, dep } => {
       for b in bindings {
         if b.holder == n {
+          if dep.contains(MARKER) {
+            return match base(b.bound) {
+              TyReference { n: rn } => ir::TyReference { n: rn, dep: dep },
+              TyEnum { n: en, is_ref } => if is_ref { ir::TyReference { n: en, dep: dep } } else { b.bound },
+              _ => b.bound
+            };
+          }
           return b.bound;
         }
       }
@@ -1704,6 +1712,9 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
         if closed_a != orig_a {
           inst = instance_def(e, el::def(e, n).instance_of, closed_a);
           if inst >= 0 {
+            if dep.contains(MARKER) {
+              return ir::TyReference { n: inst, dep: dep };
+            }
             return match el::def(e, inst).returned[0] ?? ir::TyVoid { TyEnum { n: en, is_ref } => ir::TyEnum { n: en, is_ref: is_ref, dep: dep }, _ => ir::TyReference { n: inst, dep: dep } };
           }
         }
