@@ -26,11 +26,18 @@
 //!   the buffer, the local is split off again and the copy into the buffer
 //!   (`materialized_view_return`) becomes the answer of the local itself.
 //!
+//! The bullets above are the one-body form `LOFT_NO_HOST_RESULT_STATIC=1` keeps, whose placement
+//! and releases ask the buffer's kind at run time.  By default the function is split in two
+//! (`split_store_body`, @PLN239 P4 S4): the ENTRY body makes the store and calls the STORE body
+//! `f@hs`, which is only ever handed that store's buffer, so every placement names it and a
+//! dropped result is released as a record of it (`OpFreeRecordIn`) with no run-time test.
+//!
 //! Decided on the settled IR of the function itself, after the frees are in.  The frame is laid
 //! out again for the split local.  `LOFT_NO_HOST_RESULT=1`; `LOFT_TRACE_HOST_STORE=1` says why
 //! a function is declined.
 
 use crate::data::{Data, DefType, Type, Value};
+use std::collections::HashSet;
 
 struct Ops {
     database: u32,
@@ -81,11 +88,25 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     }
     let trace = std::env::var("LOFT_TRACE_HOST_STORE").is_ok();
     let mut total = 0;
+    let handed = if static_bodies() {
+        handed_a_store(data, ops.store_buf)
+    } else {
+        HashSet::new()
+    };
     for d_nr in 0..data.definitions() {
         if data.def_type(d_nr) != DefType::Function || !data.def(d_nr).is_loft_defined() {
             continue;
         }
         match admit(data, d_nr, &ops) {
+            // The entry body makes its own store, so a caller's store buffer would be ignored.
+            Ok(_) if handed.contains(&d_nr) => {
+                if trace {
+                    eprintln!(
+                        "[host-store] result clause: {} declined — a caller hands it a store buffer",
+                        data.def(d_nr).name()
+                    );
+                }
+            }
             Ok(shape) => {
                 if trace {
                     eprintln!(
@@ -93,10 +114,19 @@ pub fn rewrite_program(data: &mut Data) -> usize {
                         data.def(d_nr).name()
                     );
                 }
-                rewrite(data, d_nr, &ops, shape);
-                data.definitions[d_nr as usize].variables.reset_intervals();
-                crate::scopes::compute_function_intervals(data, d_nr);
-                crate::scopes::assign_function_slots(data, d_nr);
+                let shape = rewrite(data, d_nr, &ops, shape);
+                if static_bodies() {
+                    let hs = split_store_body(data, d_nr, &ops, &shape);
+                    for f in [d_nr, hs] {
+                        data.definitions[f as usize].variables.reset_intervals();
+                        crate::scopes::compute_function_intervals(data, f);
+                        crate::scopes::assign_function_slots(data, f);
+                    }
+                } else {
+                    data.definitions[d_nr as usize].variables.reset_intervals();
+                    crate::scopes::compute_function_intervals(data, d_nr);
+                    crate::scopes::assign_function_slots(data, d_nr);
+                }
                 let _census = crate::rewrite_census::InBody::enter("ir", data.def(d_nr).name());
                 crate::rewrite_census::fired("R-HostStore", 1);
                 total += 1;
@@ -522,7 +552,7 @@ impl Check<'_> {
     }
 }
 
-fn rewrite(data: &mut Data, d_nr: u32, ops: &Ops, mut shape: Shape) {
+fn rewrite(data: &mut Data, d_nr: u32, ops: &Ops, mut shape: Shape) -> Shape {
     let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
     let tp = i32::from(shape.tp);
     // The parser renamed the answered local onto the buffer: split it off again.
@@ -550,6 +580,7 @@ fn rewrite(data: &mut Data, d_nr: u32, ops: &Ops, mut shape: Shape) {
     place(&mut code, &shape, ops, &[]);
     adopt_and_release(&mut code, &shape, ops, tp);
     data.definitions[d_nr as usize].code = code;
+    shape
 }
 
 /// `{ OpDatabase(buf); OpCopyRecord(l, buf); frees; return buf }` → `{ frees; release the
@@ -730,4 +761,144 @@ fn adopt_and_release(v: &mut Value, shape: &Shape, ops: &Ops, tp: i32) {
         return;
     }
     v.for_each_child_mut(&mut |c| adopt_and_release(c, shape, ops, tp));
+}
+
+/// `LOFT_NO_HOST_RESULT_STATIC=1` keeps the one body whose placement and releases read the
+/// buffer's kind at run time (`OpStoreBufOnly`, `OpReleaseRecIfDistinct`).
+fn static_bodies() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_HOST_RESULT_STATIC").is_some())
+}
+
+/// `@PLN239` P4 S4, `@FR-R-HostStore`'s result clause with the buffer's KIND decided at compile
+/// time: the STORE body `f@hs` is only ever handed a live store buffer, and `f` itself (the
+/// ENTRY body) never is.
+///
+/// In the store body every call to itself is handed the buffer itself and every answered
+/// literal is claimed in the buffer's store, so each result and literal of the recursion is a
+/// record of that one store, never its root and never another result's record.  A result a
+/// path drops is then released as a record (`OpFreeRecordIn`, null-guarded), and the work ref
+/// of an answered literal holds the answer or null, so its free goes.
+///
+/// The entry body makes the store (`OpDatabase` on a local of its own: the root is a record
+/// no answer is), hands it to the store body and frees it where the answer is null.  Answers
+/// the store body's number.
+fn split_store_body(data: &mut Data, d_nr: u32, ops: &Ops, shape: &Shape) -> u32 {
+    let name = format!("{}@hs", data.def(d_nr).name);
+    let hs = data.add_ir_twin(
+        d_nr,
+        crate::twins::Assumption::Variant("host_store"),
+        &name,
+        "a store body (@PLN239 P4 S4, @FR-R-HostStore)",
+    );
+    let free_in = data.def_nr("OpFreeRecordIn");
+    let free_ref = data.def_nr("OpFreeRef");
+    let live = data.def_nr("OpConvBoolFromRef");
+    let mut code = std::mem::replace(&mut data.definitions[hs as usize].code, Value::Null);
+    store_body(&mut code, d_nr, hs, shape, ops, free_in);
+    data.definitions[hs as usize].code = code;
+    // The entry body.
+    let def = &mut data.definitions[d_nr as usize];
+    let (scope, result) = match def.code.unspan() {
+        Value::Block(bl) => (bl.scope, bl.result.clone()),
+        _ => (0, def.returned.clone()),
+    };
+    let rec_tp = def.variables.tp(shape.results[0]).without_deps();
+    let store = def.variables.add_unique("hs_store", &rec_tp, scope);
+    let answer = def.variables.add_unique("hs_answer", &rec_tp, scope);
+    let args: Vec<Value> = def
+        .attributes
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            if i == shape.buf_at {
+                Value::Call(ops.store_buf, vec![Value::Var(store)])
+            } else {
+                Value::Var(def.variables.var(&a.name))
+            }
+        })
+        .collect();
+    let operators = vec![
+        Value::Set(store, Box::new(Value::Null)),
+        Value::Call(
+            ops.database,
+            vec![Value::Var(store), Value::Int(i32::from(shape.tp))],
+        ),
+        Value::Set(answer, Box::new(Value::Call(hs, args))),
+        Value::If(
+            Box::new(Value::Call(live, vec![Value::Var(answer)])),
+            Box::new(Value::Null),
+            Box::new(Value::Call(free_ref, vec![Value::Var(store)])),
+        ),
+        Value::Return(Box::new(Value::Var(answer))),
+    ];
+    def.code = Value::Block(Box::new(crate::data::Block {
+        name: "host_store_entry",
+        operators,
+        result,
+        scope,
+        var_size: 0,
+    }));
+    hs
+}
+
+/// The store body: every placement names the buffer, every call to itself the store body,
+/// every dropped result is released as a record, and the frees of an answered literal's work
+/// ref go (it names the answer or nothing).
+fn store_body(v: &mut Value, f: u32, hs: u32, shape: &Shape, ops: &Ops, free_in: u32) {
+    match v.unspan_mut() {
+        // The buffer itself, as a call: a store buffer's `OpStoreBuf` is the same buffer, and
+        // a plain `Set` from the variable would be lowered as a bind that reads its record.
+        Value::Call(op, args) if *op == ops.store_buf || *op == ops.store_buf_only => {
+            *op = ops.store_buf;
+            *args = vec![Value::Var(shape.buf)];
+        }
+        Value::Call(op, args) if *op == ops.release => {
+            let rec = args[0].clone();
+            let tp = args[2].clone();
+            *v = Value::Call(free_in, vec![rec, tp]);
+        }
+        Value::Block(bl) => {
+            bl.operators.retain(|o| {
+                !matches!(o.unspan(), Value::Call(op, a) if *op == ops.free_distinct
+                    && a.first().and_then(var_of).is_some_and(|w| shape.minted.contains(&w)))
+            });
+            for o in &mut bl.operators {
+                store_body(o, f, hs, shape, ops, free_in);
+            }
+        }
+        Value::Call(op, args) => {
+            if *op == f {
+                *op = hs;
+            }
+            for a in args {
+                store_body(a, f, hs, shape, ops, free_in);
+            }
+        }
+        other => other.for_each_child_mut(&mut |c| store_body(c, f, hs, shape, ops, free_in)),
+    }
+}
+
+/// The functions some call hands a store buffer (`OpStoreBuf(x)`: the field and literal clauses
+/// of `host_store`, which run first).  The result clause declines them: their entry body makes
+/// a store of its own.  None is known to reach it — those clauses admit a callee only where
+/// every answer is its argument or its buffer, and this one only where answers are results.
+fn handed_a_store(data: &Data, store_buf: u32) -> HashSet<u32> {
+    fn walk(v: &Value, store_buf: u32, out: &mut HashSet<u32>) {
+        if let Value::Call(op, args) = v.unspan()
+            && args
+                .iter()
+                .any(|a| matches!(a.unspan(), Value::Call(sb, _) if *sb == store_buf))
+        {
+            out.insert(*op);
+        }
+        // Every other node only holds children: a call inside it is reached by the walk.
+        v.for_each_child(&mut |c| walk(c, store_buf, out));
+    }
+    let mut out = HashSet::new();
+    for d in 0..data.definitions() {
+        if data.def_type(d) == DefType::Function {
+            walk(&data.def(d).code, store_buf, &mut out);
+        }
+    }
+    out
 }

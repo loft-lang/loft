@@ -58,6 +58,8 @@ fn introspect(file: &str, env: &[(&str, &str)]) -> String {
         .env_remove("LOFT_NO_LAZY_BUFFER")
         .env_remove("LOFT_NO_PRODUCER_OWNED")
         .env_remove("LOFT_NO_FRESH_FNREF_REBIND")
+        .env_remove("LOFT_NO_HOST_RESULT_STATIC")
+        .env_remove("LOFT_NO_HOST_RESULT")
         .arg("introspect")
         .arg(script(file));
     for (k, v) in env {
@@ -434,5 +436,38 @@ fn a_fn_ref_stored_back_asks_no_store_identity() {
     assert!(
         k1.contains("OpDistinctStore"),
         "k1 IR with both switches set: the identity form\n{k1}"
+    );
+}
+
+/// `@FR-R-HostStore`'s result clause (@PLN239 P4 S4, `host_result`): the buffer's kind is a
+/// compile-time fact.  The store bodies place and release with no run-time kind or identity
+/// test, and the entry bodies make the store and call them.  `LOFT_NO_HOST_RESULT_STATIC=1` brings the one body that reads
+/// the buffer's kind back: the control that the pin can fail.
+#[test]
+fn a_recursion_answering_its_own_results_asks_no_store_kind() {
+    let file = "239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft";
+    let on = introspect(file, &[]);
+    for f in ["n_simplify@hs", "n_dbl@hs", "n_simplify", "n_dbl"] {
+        let ir = ir_section(&on, f);
+        assert!(
+            !ir.contains("OpStoreBufOnly") && !ir.contains("OpReleaseRecIfDistinct"),
+            "{f} IR: placement and release ask nothing of the buffer at run time\n{ir}"
+        );
+    }
+    let hs = ir_section(&on, "n_simplify@hs");
+    assert!(
+        hs.contains("OpFreeRecordIn(") && hs.contains("n_simplify@hs("),
+        "simplify's store body releases a dropped result as a record and calls itself\n{hs}"
+    );
+    let entry = ir_section(&on, "n_simplify");
+    assert!(
+        entry.contains("OpDatabase(") && entry.contains("n_simplify@hs("),
+        "the entry body makes the store and hands it to the store body\n{entry}"
+    );
+    let off = introspect(file, &[("LOFT_NO_HOST_RESULT_STATIC", "1")]);
+    let simplify = ir_section(&off, "n_simplify");
+    assert!(
+        simplify.contains("OpReleaseRecIfDistinct"),
+        "simplify IR under LOFT_NO_HOST_RESULT_STATIC=1: the run-time form\n{simplify}"
     );
 }
