@@ -1,0 +1,13 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 2d6fd7d5d4..f320ac6126 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -5411,7 +5411,7 @@ use a separate collection or add after the loop"
+             // once the adopt has copied it.  The parameter's own type said neither: its deps are
+             // whatever the last assignment parsed gave it — a view taken for an owner was freed
+             // twice, a fresh record taken for a view leaked.  `LOFT_NO_HOIST_VALUE_DEPS=1`.
+-            if let Some(deps) = self.assign_value_deps.take()
++            if let Some(deps) = self.assign_value_deps.take().filter(|_| false)
+                 && !crate::env_once!(std::env::var_os("LOFT_NO_HOIST_VALUE_DEPS").is_some())
+             {
+                 let own = self.vars.tp(hoisted).without_deps();
