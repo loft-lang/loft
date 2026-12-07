@@ -3850,6 +3850,16 @@ pub fn bound_move_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_BOUND_MOVE"))
 }
 
+/// `LOFT_NO_COPY_VARIANT=1` — a bound call whose callee may answer an argument keeps the shared
+/// callee and the run-time join (`OpBindOrCopy`); by default it names the copy variant
+/// `f@cp<mask>`, whose exits answering that parameter copy it into the return buffer
+/// (`variants::decide_copy`, @PLN239 P4 S5).
+#[must_use]
+pub fn copy_variant_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_COPY_VARIANT"))
+}
+
 /// `LOFT_NO_FRESH_COPY_OF_VIEW=1` — a reassignment from a call that reads the local and may
 /// answer a borrowed view keeps the plain pass-through even where the copy would land in a
 /// fresh store (`bind_lowering::re_arm`): the local then aliases what the call answered.

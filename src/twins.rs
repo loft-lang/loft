@@ -51,6 +51,9 @@ pub enum Assumption {
     /// `@PLN239` P4 S4 (`@mv<mask>`): the by-value heap parameters in `mask` are MOVED in —
     /// the callee owns their stores and frees each on every exit that does not answer it.
     Moved(u64),
+    /// `@PLN239` P4 S5 (`@cp<mask>`): the record parameters in `mask` are never answered as
+    /// themselves — each exit that answered one answers a copy of it in the return buffer.
+    Copied(u64),
     /// Generic compiler-made IR variant (`Data::add_variant_fn`), tagged by reason.
     Variant(&'static str),
 }

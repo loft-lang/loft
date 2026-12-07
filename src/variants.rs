@@ -46,7 +46,7 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
         return Vec::new();
     }
     let mut made: Vec<u32> = Vec::new();
-    let mut built: HashMap<(u32, u64), u32> = HashMap::default();
+    let mut built: HashMap<(u32, u64, bool), u32> = HashMap::default();
     let mut queue: Vec<u32> = fresh.to_vec();
     let mut at = 0;
     while at < queue.len() {
@@ -69,8 +69,12 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
         let mut targets: Vec<Option<(u32, Vec<u16>)>> = Vec::with_capacity(decisions.len());
         for d in decisions {
             targets.push(d.map(|m| {
-                let v = *built.entry((m.callee, m.mask)).or_insert_with(|| {
-                    let v = variant(data, m.callee, m.mask);
+                let v = *built.entry((m.callee, m.mask, m.copy)).or_insert_with(|| {
+                    let v = if m.copy {
+                        copy_variant(data, m.callee, m.mask)
+                    } else {
+                        variant(data, m.callee, m.mask)
+                    };
                     queue.push(v);
                     made.push(v);
                     v
@@ -110,6 +114,8 @@ struct Moved {
     callee: u32,
     mask: u64,
     let_go: Vec<u16>,
+    /// The copy variant (`f@cp<mask>`, [`decide_copy`]) rather than the moved one.
+    copy: bool,
 }
 
 /// One decision per `Set` node, in the order [`retarget`] meets them: the callee and the mask
@@ -130,14 +136,24 @@ fn sites(
                 callee,
                 mask,
                 let_go: Vec::new(),
+                copy: false,
             })
         } else {
-            decide_bound(data, caller, function, *v, val, node)
+            decide_bound(data, caller, function, *v, val, node).or_else(|moved| {
+                decide_copy(data, caller, val).map_err(|copied| {
+                    if copied == "not a join" {
+                        moved
+                    } else {
+                        copied
+                    }
+                })
+            })
         };
         if report()
             && let Value::Call(f, _) = val.unspan()
         {
             let why = match &d {
+                Ok(m) if m.copy => "copied",
                 Ok(_) => "moved",
                 Err(why) => *why,
             };
@@ -411,6 +427,7 @@ fn decide_bound(
             callee: *f,
             mask: 1u64 << i,
             let_go: holders(data, caller, function, t, at),
+            copy: false,
         }),
         Some(true) => Err("the local is read after the call"),
         None => Err("not a statement of its own"),
@@ -498,6 +515,183 @@ fn buffer_of(data: &Data, function: &Function, rhs: &Value) -> Option<u16> {
         return Some(*b);
     }
     None
+}
+
+/// `u = f(…)` takes the copy variant (S5b): the call is a run-time JOIN — the callee answers
+/// one visible record parameter on some exits and a store of its own on the others
+/// (`Own::Join`, the shape `bind_lowering::join_base` lowers to `OpBindOrCopy`) — and it
+/// answers that parameter only as itself ([`answers_param_whole`]).  The copy the join made
+/// at run time on the exits answering the parameter is made by those exits instead, so the
+/// caller adopts plainly and nothing is copied that was not before.  A call that always
+/// answers the parameter is a plain borrow, which a copy would only cost; it stays shared.
+fn decide_copy(data: &Data, caller: u32, val: &Value) -> Result<Moved, &'static str> {
+    let Value::Call(f, _) = val.unspan() else {
+        return Err("not a call");
+    };
+    if !movable_callee(data, *f) {
+        return Err("not a user function");
+    }
+    if !matches!(
+        crate::use_analysis::ownership_of(data, caller, val),
+        Own::Join { .. }
+    ) {
+        return Err("not a join");
+    }
+    if crate::keys::copy_variant_off() {
+        return Err("LOFT_NO_COPY_VARIANT");
+    }
+    let def = data.def(*f);
+    if crate::opt::attrs::retbuf_var(data, *f).is_none() {
+        return Err("the callee has no return buffer");
+    }
+    let attrs = def.attributes();
+    let mut named = def.returned().depend().into_iter().filter(|&d| {
+        d != u16::MAX && attrs.get(usize::from(d)).is_some_and(|a| !a.hidden)
+    });
+    let (Some(i), None) = (named.next(), named.next()) else {
+        return Err("the return names no one parameter");
+    };
+    let i = usize::from(i);
+    if i >= 64 || !is_record(&attrs[i].typedef) {
+        return Err("the answered parameter is not a record");
+    }
+    answers_param_whole(data, *f, i, false)?;
+    Ok(Moved {
+        callee: *f,
+        mask: 1u64 << i,
+        let_go: Vec::new(),
+        copy: true,
+    })
+}
+
+/// Build `f`'s copy variant for the parameters in `mask`: the same body, except that each exit
+/// answering one of them as itself answers a copy of it in the return buffer — the exit the
+/// parser writes for a returned view (`materialized_view_return`), under a test of the
+/// parameter (a dense parameter may hold null, `@FR-N-Store`, and the copy of nothing would be
+/// an empty record).  The return no longer names the parameters: every exit answers the buffer
+/// or a store the callee made.
+fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
+    let name = format!("{}@cp{mask}", data.def(f).name);
+    let v = data.add_ir_twin(
+        f,
+        crate::twins::Assumption::Copied(mask),
+        &name,
+        "a parameter answered by a copy (@PLN239 P4 S5)",
+    );
+    let w = crate::opt::attrs::retbuf_var(data, v).expect("decide_copy asked for a buffer");
+    let ops = CopyOps {
+        copy: data.def_nr("OpCopyRecord"),
+        db: data.def_nr("OpDatabase"),
+        is_null: data.def_nr("OpRefIsNull"),
+        sentinel: data.def_nr("OpNullRefSentinel"),
+    };
+    let mut params = Vec::new();
+    {
+        let def = data.def(v);
+        for i in 0..def.attributes.len().min(64) {
+            if mask & (1u64 << i) == 0 {
+                continue;
+            }
+            let p = def.variables.var(&def.attributes[i].name);
+            if let Type::Reference(td, _) = def.variables.tp(p).base() {
+                params.push((p, *td, data.def(*td).known_type()));
+            }
+        }
+    }
+    let def = &mut data.definitions[v as usize];
+    let returned = def.returned.clone();
+    let kept: Vec<u16> = returned
+        .depend()
+        .into_iter()
+        .filter(|&d| d == u16::MAX || d >= 64 || mask & (1u64 << d) == 0)
+        .collect();
+    let new_returned = returned.with_deps(&crate::data::Deps::attrs(kept));
+    let mut code = std::mem::replace(&mut def.code, Value::Null);
+    copy_returns(&mut code, &params, w, &ops);
+    if let Value::Block(bl) = &mut code {
+        if bl.result == returned {
+            bl.result = new_returned.clone();
+        }
+        if let Some(last) = bl.operators.last_mut() {
+            copy_leaf(last, &params, w, &ops);
+        }
+    }
+    for &(p, _, _) in &params {
+        if def.returned_ref_param != u16::MAX
+            && def.variables.var(&def.attributes[usize::from(def.returned_ref_param)].name) == p
+        {
+            def.returned_ref_param = u16::MAX;
+        }
+    }
+    def.code = code;
+    def.returned = new_returned;
+    v
+}
+
+/// The operators a copied exit is written with.
+struct CopyOps {
+    copy: u32,
+    db: u32,
+    is_null: u32,
+    sentinel: u32,
+}
+
+/// Every `return x` of the body: its leaves that answer a copied parameter answer the copy.
+fn copy_returns(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps) {
+    if let Value::Return(x) = node {
+        copy_leaf(x, params, w, ops);
+    }
+    node.for_each_child_mut(&mut |c| copy_returns(c, params, w, ops));
+}
+
+/// The leaves of an answer, through the arms and blocks that pass a value up: a leaf that is a
+/// copied parameter becomes its copy in the buffer `w`.  A `return` inside is its own exit
+/// ([`copy_returns`]); any other leaf answers no parameter ([`answers_param_whole`] said so).
+fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps) {
+    match node {
+        Value::Span(b) => copy_leaf(&mut b.1, params, w, ops),
+        Value::If(_, t, f) => {
+            copy_leaf(t, params, w, ops);
+            copy_leaf(f, params, w, ops);
+        }
+        Value::Block(bl) => {
+            if let Some(last) = bl.operators.last_mut() {
+                copy_leaf(last, params, w, ops);
+            }
+            if let Type::Reference(td, d) = &bl.result
+                && params.iter().any(|&(p, _, _)| d.contains(&p))
+            {
+                bl.result = Type::Reference(*td, crate::data::Deps::frame1(w));
+            }
+        }
+        Value::Insert(xs) => {
+            if let Some(last) = xs.last_mut() {
+                copy_leaf(last, params, w, ops);
+            }
+        }
+        Value::Var(p) => {
+            let Some(&(p, td, kt)) = params.iter().find(|(q, _, _)| q == p) else {
+                return;
+            };
+            let kt = Value::Int(i32::from(kt));
+            let copy = crate::data::v_block(
+                vec![
+                    crate::data::v_set(w, Value::Null),
+                    Value::Call(ops.db, vec![Value::Var(w), kt.clone()]),
+                    Value::Call(ops.copy, vec![Value::Var(p), Value::Var(w), kt]),
+                    Value::Var(w),
+                ],
+                Type::Reference(td, crate::data::Deps::frame1(w)),
+                "materialized_view_return",
+            );
+            *node = crate::data::v_if(
+                Value::Call(ops.is_null, vec![Value::Var(p)]),
+                Value::Call(ops.sentinel, Vec::new()),
+                copy,
+            );
+        }
+        _ => {}
+    }
 }
 
 /// A function of this compilation with a body of its own that a variant can copy: not native,
