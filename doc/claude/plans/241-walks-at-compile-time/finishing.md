@@ -238,3 +238,11 @@ shared the caller's owner and site number, so the caller's loop stopped when the
 returned.  Recursion under a walk gave `0:1 0:2 1:2 2:3 2:4`.  Fixed by `walk_frame`
 (`src/c/mod.rs`), and guarded by the suite cell
 `rules/iteration/I-Position/a-callee-that-walks-the-same-vector-leaves-the-callers-walk-running.loft`.
+
+P3's matrix found a defect of main and of release 2026.12.0, fixed on this branch (loft#2835).  A
+closure built in one pass of a loop over the loop variable, or over a field projection bound in
+the pass, freed the store the view points into: the walked vector was empty after the loop, a
+compiled program crashed, and a projection read garbage.  Two halves of `@FR-L-CapOwn` disagreed
+about who releases a view the loop binds again.  A loop variable a closure captures now keeps
+`(I-Item)`'s copy, since the closure may outlive the walk's home.  Guard:
+`rules/closures/L-CapOwn/2835-a-closure-over-a-view-the-loop-binds-again-borrows-it.loft`.
