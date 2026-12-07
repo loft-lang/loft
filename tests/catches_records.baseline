@@ -7,12 +7,15 @@ rules/binding/B-Copy/a-record-reassigned-from-a-value-branch-copies-the-chosen-a
 rules/binding/B-Disturb/2358-a-view-of-a-ref-parameter-materialises-when-the-parameter-is-reassigned.loft	LOFT_NO_CALLEE_DISTURB+LOFT_NO_COPY_RULE	MISS
 rules/binding/B-Disturb/a-view-is-copied-only-where-it-is-live-across-a-disturbance.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Disturb/a-view-of-an-element-outlives-a-removal.loft	LOFT_NO_CALLEE_DISTURB+LOFT_NO_COPY_RULE	MISS
+rules/binding/B-Disturb/a-whole-write-through-a-ref-parameter-ends-what-the-record-owned-for-a-view-beside-it.loft	LOFT_NO_CALLEE_DISTURB	MISS
+rules/binding/B-OutOfLine/a-call-handed-a-holder-and-the-payload-it-nulls-is-refused.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Ref-Alias/a-link-bind-of-a-binding-that-holds-a-copy-refused.loft	LOFT_NO_BIND_SPELLING_REFUSE	MISS
 rules/binding/B-Ref-Reshape/167-a-scalar-or-text-link-refuses-a-disturbance-of-its-container.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Ref-Reshape/a-link-across-a-vectors-growth-or-removal-is-refused.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Ref-Reshape/a-link-and-a-plain-parameter-refuse-a-disturbance-a-view-would-survive-refused.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Ref-Reshape/a-link-into-a-container-named-through-a-field-or-element-is-refused-across-its-disturbance.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Ref-Reshape/a-link-into-what-an-overwrite-releases-is-refused.loft	LOFT_NO_CALLEE_DISTURB	MISS
+rules/binding/B-Ref-Reshape/an-element-handed-with-its-vector-to-a-callee-that-reshapes-it-and-replaces-the-element-is-refused.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Ref-Write/a-whole-value-written-through-a-link-parameter-lands-in-the-source.loft	LOFT_NO_LINK_ARG_WRITE_BACK	MISS
 rules/binding/B-Scope/a-link-and-a-plain-bind-of-one-name-in-ended-scopes-are-two-bindings.loft	LOFT_NO_LINK_SPLIT	MISS
 rules/calls/F-ParamHeap/2735-a-walk-over-one-parameter-follows-a-removal-through-another-bound-to-the-same-vector.loft	LOFT_NO_CALLEE_DISTURB	MISS
@@ -32,9 +35,11 @@ rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	LOFT_NO_N
 rules/heap/H-Drop/2751-a-member-of-a-struct-literal-temp-handed-on-is-released-once.loft	LOFT_NO_LITERAL_MEMBER_VIEW	MISS
 rules/heap/H-Drop/a-coalesce-local-releases-in-reverse-binding-order.loft	LOFT_NO_NCC_BINDING_TURN	MISS
 rules/heap/H-Handle/a-file-dying-anywhere-releases-its-handle.loft	LOFT_NO_CLEAR_RELEASE	MISS
+rules/heap/H-LongRef/a-linked-type-held-inline-moves-out-with-its-holder.loft	LOFT_NO_CLEAR_RELEASE	MISS
 rules/heap/H-Materialise/a-disturbed-keyed-view-keeps-the-value-at-its-bind.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/heap/H-Materialise/a-disturbed-loop-variable-keeps-its-value.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/heap/H-Materialise/a-materialised-view-is-a-deep-copy-taken-at-the-bind.loft	LOFT_NO_CALLEE_DISTURB+LOFT_NO_COPY_RULE	MISS
+rules/heap/H-Removed/a-null-written-into-a-nullable-slot-ends-the-record-a-reference-names.loft	LOFT_NO_CLEAR_RELEASE	MISS
 rules/heap/H-ShortRef/a-view-keeps-its-value-while-its-container-grows.loft	LOFT_NO_CALLEE_DISTURB+LOFT_NO_COPY_RULE	MISS
 rules/heap/H-View-Drop/a-view-of-a-member-that-owns-a-droppable-is-never-materialised-refused.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/heap/H-View-Drop/a-view-of-a-member-without-a-droppable-materialises-where-one-with-is-refused.loft	LOFT_NO_CALLEE_DISTURB+LOFT_NO_COPY_RULE	MISS
