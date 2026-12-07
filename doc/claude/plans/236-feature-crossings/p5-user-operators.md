@@ -85,9 +85,14 @@ computed by hand in the cell's header.
 **The census** (this repo, the suite, the library repos, the consumer projects).
 Operator definitions: 15 in working code — 14 in `time` (`DateTime`, `Duration`), 1 in
 `lib/process` — and 335 in tests and the suite.  No working operator writes an operand.
-The only value structs in the libraries are `DateTime` and `Duration`.  In 7,499 `.loft`
-files outside this plan's probes, 149 functions and operators take a value-struct
-parameter and ONE writes it: the cell that pins today's answer (`tests/scripts/947`,
+Value structs in working code are three types: `DateTime` and `Duration` in `time`
+(one integer each; no other library and no consumer project uses `time`), and `Pos` in
+the self-hosted interpreter's C-runtime bindings (`selfhost/crt`: a store place of three
+integers, a parameter of at least 29 functions).  The other 83 declarations are tests,
+suite cells and one plan spec; the stdlib and the consumer projects declare none.  In
+7,499 `.loft` files outside this plan's probes, 149 functions and operators take a
+value-struct parameter of their own file or of `time`, and the 29 take a `crt::Pos`; ONE
+of them all writes it, the cell that pins today's answer (`tests/scripts/947`,
 `poke_value947`).  One suite cell puts `operator compare` on a plain enum, in its
 declaration order.
 
@@ -129,7 +134,7 @@ the call (`v03`: `9 old`).
 
 | Program | A — a link (today, @F95) | B — a value, as a tuple and a text are | C — a write to the parameter is refused |
 |---|---|---|---|
-| the callee only reads (148 of 149 found) | — | the same answer, the same code | the same |
+| the callee only reads (every function found but one) | — | the same answer, the same code | the same |
 | `fn moved(p: V) -> V { p.x += 1; p }` (`v02`) | `2 2 6 6`: the argument moves too | `1 2 5 6` | refused; `q = p` first |
 | `fn bump(p: V) { p.x += 1; }` meant as a mutator | writes the caller | the callee's copy, told as a scalar's is (`never-read`); `&V` is the spelling | refused, naming `&V` |
 | the argument's place written by a second route (`v03`) | `9` | `1`, as text answers `old` | must still pick `9` or `1` |
