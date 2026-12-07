@@ -3896,29 +3896,19 @@ fn h_view_drop_growth_under_a_nested_droppable_view_is_error() {
     );
 }
 
-/// D-bind-48 (a) — `(B-Ref-Reshape)`'s CALLEE clause for a GROWTH, the purest shape: every part
-/// spelled `&`, and the callee disturbing the very parameter it was handed.  Measured before the
-/// fix as `M1 M2 R1 D1 D1 D2` on both backends — it compiled, and released one resource twice.
-///
-/// The rule states this case in as many words: *"The disturbance may be in this frame or in
-/// anything the frame CALLS."*  Only the REMOVAL half reached it, and only for a parameter named
-/// directly (`removed_ref_params`); a growth had no callee producer on the refusal side at all.
+/// `@FR-B-Ref-Reshape` (@C193) — a callee that only appends, under a `&` link to an element of
+/// a droppable it grows: the link is bound again after the call and names its element, so the
+/// write through it lands and each resource is released once (`v[0]` becomes 7, two records).
 #[test]
-fn b_ref_reshape_callee_growth_under_an_amp_link_is_error() {
+fn b_ref_reshape_callee_growth_under_an_amp_link_follows_the_element() {
     code!(
         "struct H { id: integer } \
          fn OpDrop(self: H) { print(\"D{self.id}\"); } \
          fn vgrow(v: &vector<H>, n: integer) { v += [H { id: n }]; } \
-         fn test() { v: vector<H> = [H { id: 1 }]; \
-           e = &v[0]; vgrow(v, 2); print(\"{e.id}\\n\"); }"
+         fn test() -> integer { v: vector<H> = [H { id: 1 }]; \
+           e = &v[0]; vgrow(v, 2); e.id = 7; v[0].id * 10 + len(v) }"
     )
-    .error(
-        "cannot call `vgrow` while `e` references a place inside `v` — `vgrow` would grow `v`, \
-         and a container that outgrows its allocation moves every element, so a write through `e` \
-         would no longer reach the element it names. Move the call after the last use of `e`, or \
-         bind without `&` to work on a copy at \
-         b_ref_reshape_callee_growth_under_an_amp_link_is_error:1:1",
-    );
+    .result(Value::Int(72));
 }
 
 /// D-bind-48 (b) — the same growth one frame down, under a PLAIN view of a droppable.  This is
@@ -4316,42 +4306,33 @@ fn b_ref_reshape_call_site_removal_from_a_field_is_error() {
     );
 }
 
-/// loft#1554 (3) — a GROWTH, one of `(B-Disturb)`'s four events: a container that outgrows its
-/// allocation moves every element, so the reference names freed space.
+/// `@FR-B-Ref-Reshape` (@C193) — a GROWTH of a container that is a FIELD of a struct parameter:
+/// the callee only appends, so the call takes its by-index form and the write lands
+/// (`b.items[0]` becomes 99, three elements).
 #[test]
-fn b_ref_reshape_call_site_growth_of_a_field_is_error() {
+fn b_ref_reshape_call_site_growth_of_a_field_follows_the_element() {
     code!(
         "struct Box { n: integer } struct Bag { items: vector<Box>, spare: vector<Box> } \
          fn stash(target: Box, bag: Bag) { bag.items += [Box { n: 44 }]; target.n = 99; } \
-         fn test() { b = Bag { items: [Box { n: 11 }, Box { n: 22 }] }; \
-           stash(b.items[0], b); print(\"{b.items[0].n}\\n\"); }"
+         fn test() -> integer { b = Bag { items: [Box { n: 11 }, Box { n: 22 }] }; \
+           stash(b.items[0], b); b.items[0].n * 10 + len(b.items) }"
     )
-    .error(
-        "cannot pass both `b` and a reference into it to `stash` — `stash` grows `bag`, and a \
-         container that outgrows its allocation moves every element while `target` still \
-         references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the growth at b_ref_reshape_call_site_growth_of_a_field_is_error:1:1",
-    );
+    .result(Value::Int(993));
 }
 
-/// loft#1554 (4) — the growth TWO frames down, through a plain vector parameter.
+/// `@FR-B-Ref-Reshape` (@C193) — the same growth TWO frames down, through a plain vector
+/// parameter: the callee and everything it calls only append, so the call takes its by-index
+/// form and the write lands (`v[1]` becomes 99, three elements).
 #[test]
-fn b_ref_reshape_call_site_growth_two_frames_down_is_error() {
+fn b_ref_reshape_call_site_growth_two_frames_down_follows_the_element() {
     code!(
         "struct Box { n: integer } \
          fn more(all: vector<Box>) { all += [Box { n: 44 }]; } \
          fn stash(target: Box, all: vector<Box>) { more(all); target.n = 99; } \
-         fn test() { v = [Box { n: 11 }, Box { n: 22 }]; \
-           stash(v[1], v); print(\"{v[1].n}\\n\"); }"
+         fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }]; \
+           stash(v[1], v); v[1].n * 10 + len(v) }"
     )
-    .error(
-        "cannot pass both `v` and a reference into it to `stash` — `stash` grows `all`, and a \
-         container that outgrows its allocation moves every element while `target` still \
-         references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the growth at b_ref_reshape_call_site_growth_two_frames_down_is_error:1:1",
-    );
+    .result(Value::Int(993));
 }
 
 /// loft#1554 (5) — the CALL CONTEXT: inside a format string the element argument stays a
