@@ -51,6 +51,9 @@ pub enum Assumption {
     /// `@PLN239` P4 S4 (`@mv<mask>`): the by-value heap parameters in `mask` are MOVED in —
     /// the callee owns their stores and frees each on every exit that does not answer it.
     Moved(u64),
+    /// `@PLN236` C13 step 2 (`@ix<p>_<n>`): the element parameter `p` arrives as its index
+    /// into another parameter, and the body reads the element there again after each growth.
+    ByIndex(u16),
     /// Generic compiler-made IR variant (`Data::add_variant_fn`), tagged by reason.
     Variant(&'static str),
 }

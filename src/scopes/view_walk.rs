@@ -23,6 +23,10 @@ use crate::variables::Function;
 mod write_back;
 use write_back::PendingBack;
 
+/// A link a growth leaves open, the statement its re-bind goes after, and what the walk knew
+/// of it before the growth.
+type Followed = (u16, *const Value, Option<Disturbance>, Option<Disturbance>);
+
 /// The place a value block's TAIL views, with the block's own `Set`s added to `env` so a tail
 /// that names one of them resolves to the value it was bound to.
 /// The place a `text` PAYLOAD binding views: its bind reads `OpGetText(base, offset)`, the
@@ -1769,6 +1773,26 @@ impl ViewWalk<'_> {
             }
             _ => {}
         });
+        // @C193, @PLN236 C13 step 2 — a callee that only appends keeps every position: the links
+        // an append written here would leave open are followed across the call too.
+        let follow = self.reaim.is_some()
+            && !hits.is_empty()
+            && hits
+                .iter()
+                .all(|h| h.2 == ViewCause::Grown && h.4.is_some())
+            && {
+                let mut seen = std::collections::HashMap::new();
+                hits.iter().all(|h| {
+                    h.4.is_some_and(|d| {
+                        super::link_reaim::callee_appends_only(self.data, d, &mut seen)
+                    })
+                })
+            };
+        let kept = if follow {
+            self.hold_followed(stmt)
+        } else {
+            Vec::new()
+        };
         for (place, at, cause, span, callee) in hits {
             let places = match span {
                 Some(_) => self.overwritten_slots(place, span),
@@ -1778,6 +1802,7 @@ impl ViewWalk<'_> {
                 self.shake_plain_places(place, at, cause, callee);
             }
         }
+        self.release_followed(kept);
     }
 
     /// The places a whole record written at `place` ends views in, `span` bytes long
@@ -1946,18 +1971,7 @@ impl ViewWalk<'_> {
 
     /// [`Self::disturb_grown`] for every view, the spared ones included.
     fn disturb_grown_all(&mut self, stmt: &Value) {
-        let followed = self.followable_links(stmt);
-        let before: Vec<(u16, *const Value, Option<Disturbance>, Option<Disturbance>)> = followed
-            .iter()
-            .map(|(v, after)| {
-                (
-                    *v,
-                    *after,
-                    self.shaken.get(v).copied(),
-                    self.out.get(v).copied(),
-                )
-            })
-            .collect();
+        let kept = self.hold_followed(stmt);
         for (place, at) in grown_containers(stmt, self.data, self.function, self.database) {
             self.shake_deeper_through_views(
                 place,
@@ -1967,6 +1981,28 @@ impl ViewWalk<'_> {
                 Some(at.deepest),
             );
         }
+        self.release_followed(kept);
+    }
+
+    /// The links a growth in `stmt` leaves open ([`Self::followable_links`]), each with what
+    /// the walk knew of it before the growth.
+    fn hold_followed(&self, stmt: &Value) -> Vec<Followed> {
+        self.followable_links(stmt)
+            .iter()
+            .map(|(v, after)| {
+                (
+                    *v,
+                    *after,
+                    self.shaken.get(v).copied(),
+                    self.out.get(v).copied(),
+                )
+            })
+            .collect()
+    }
+
+    /// After the growth: each link [`Self::hold_followed`] kept is open again as it was, and
+    /// waits for a use to confirm its re-bind after the growth.
+    fn release_followed(&mut self, before: Vec<Followed>) {
         for (view, after, shaken, out) in before {
             if self.shaken.get(&view).copied() == shaken {
                 continue;

@@ -1,0 +1,13 @@
+diff --git a/src/scopes/by_index.rs b/src/scopes/by_index.rs
+index f8e86ad74e..fa454c6b89 100644
+--- a/src/scopes/by_index.rs
++++ b/src/scopes/by_index.rs
+@@ -378,7 +378,7 @@ fn decide(
+ /// callee grows that callee's by-index form, closed under the calls the forms make.  Runs on
+ /// the parser's bodies before the re-aim (@C191) and the refusal read them.
+ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Stores) -> Vec<Made> {
+-    if !enabled() {
++    if !enabled() || true {
+         return Vec::new();
+     }
+     let mut queue: Vec<u32> = (0..data.definitions())
