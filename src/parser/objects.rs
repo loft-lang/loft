@@ -8406,6 +8406,20 @@ impl Parser {
         copy
     }
 
+    /// @C194 — is `v` a plain name that VIEWS a record living elsewhere, which a whole write
+    /// rebinds: the variable of a `for` being parsed, a pattern capture, a by-value parameter.
+    /// A `&` parameter writes its place, and a compiler-promoted return buffer is written in
+    /// place by contract (`Parser::is_hidden_param`).
+    fn rebinds_its_view(&self, v: u16) -> bool {
+        if v == u16::MAX || !self.vars.exists(v) {
+            return false;
+        }
+        if self.vars.is_argument(v) {
+            return !matches!(self.vars.tp(v).base(), Type::RefVar(_)) && !self.is_hidden_param(v);
+        }
+        self.vars.is_active_loop_var(v) || self.vars.pattern_captures.contains(&v)
+    }
+
     /// `@FR-B-Copy` — `S { f₁: e₁, …, ..base }`, the record UPDATE (loft-lang/plans#202 P2):
     /// the value is a COPY of `base` with the named fields written over it, and it lowers to
     /// the two statements it stands for — `dest = base;` then `dest.fᵢ = eᵢ;` for each named
@@ -8681,6 +8695,16 @@ impl Parser {
             || self.lexer.peek_token("}")
             || self.lexer.peek_token(",")
             || self.lexer.peek_token(")");
+        // @C194 (`@FR-F-ParamRebind`, `@FR-I-Item`, `@FR-P-Cap-View`) — a plain name REBINDS,
+        // only a `&` name writes its place.  A loop variable, a pattern capture and a by-value
+        // parameter view a record that lives elsewhere; written over in place, the update
+        // wrote the element or the matched subject, and a parameter read null after it.  So
+        // the copy is built apart and the name bound to it, as a literal or a call is.
+        if !fresh && self.rebinds_its_view(dest) {
+            self.lexer.revert(link);
+            self.abandon_work_refs(work, work_p2);
+            return self.parse_object_update(td_nr, code, None, literal_pos);
+        }
         if !fresh && (!ends_here || reads_dest) {
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);

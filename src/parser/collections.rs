@@ -5881,6 +5881,9 @@ use #count instead"
             // iteration unpacks the loop var into the user-named binders
             // before the user's body runs.
             Self::prepend_destructure(&mut block, destructure_setup, &Type::Void);
+            if !self.first_pass {
+                self.vars.report_unread_loop_write(&mut self.lexer, for_var);
+            }
             self.vars.restore_write_state(&loop_write_state);
             let count = self.vars.loop_counter();
             let existing_step = self.vars.loop_step_var(loop_nr);
