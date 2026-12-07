@@ -795,7 +795,7 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Open work
 
-- **Three defects owe their records and checker half** (§ Every new defect; each has its
+- **Five defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
   - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
     return-buffer-is-lifted-and-freed`.  `own_sweep.py --cell` reads **MISS** (leak).  Owed: a
@@ -815,6 +815,12 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     **MISS** (wrong-free): the records run in the scope pass, before `compile`'s value-record
     pass makes the tuple.  Owed: a record of the value-record lowering (the local holds no
     store), or the records' run moved after the passes that change what a local holds.
+  - *A stopped generator's release of a call's answer* — `loft-suite` `attic/scripts/1586-…`
+    (`built1586` left after one value), cure switch `LOFT_C_PLAIN_ABANDON_FREE=1`.  The C
+    release of a frame left at a yield freed `p` and the buffer `__ref_1` it names; the cure
+    reads `Function::buffer_answers`.  The sweep reads CLEAN: it runs the interpreter, whose
+    release skips a store already gone, and a plain `yield` makes the records imprecise.  Owed:
+    a yield as an exit the stopped frame may take, releasing what its locals hold once each.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
     — the cure follows the self-host porter's report; no program here fails without it.  Owed:
     the porter's failing shape as a suite cell, then its checker reading.
