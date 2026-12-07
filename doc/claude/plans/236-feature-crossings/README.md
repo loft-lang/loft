@@ -68,6 +68,13 @@ before the next probe batch starts, and a pass does not move on with one open.  
 findings may wait at any time, each because it needs the owner or a design; a third stops the
 probing until one of them closes.
 
+**The analysis does not run ahead of the build (owner, 2026-12-07).**  *"We will miss cases in
+probes when we do that."*  A cell that states an unbuilt ruling is a prediction: it cannot be run
+right, and no crossing with the ruled behaviour can be probed at all.  So a pass starts only when
+at most ONE earlier pass has rulings unbuilt on `main`; until then this stream re-runs the
+finished passes' cells on each new `main` and probes what the build made reachable.  P4's and
+P5's rulings are unbuilt, so P6 waits ([what waits](p5-user-operators.md#what-waits-on-the-build)).
+
 ## P0 — the premise (XS)
 
 The method claims to find what the rule-led walk and the slot matrix would not.  Measure it

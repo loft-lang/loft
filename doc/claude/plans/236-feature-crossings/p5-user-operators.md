@@ -29,6 +29,7 @@ declaration is a plain enum's order**.
 - [The accumulator: C17's second form, widened](#the-accumulator-c17s-second-form-widened)
 - [The crossing batch](#the-crossing-batch) — 98 cells in all, 78 right on the interpreter, every miss a finding or a cell awaiting a ruling's build
 - [The claims check](#the-claims-check)
+- [What waits on the build](#what-waits-on-the-build) — P6 does not start before it
 - [Found on the way](#found-on-the-way)
 - [Not crossed](#not-crossed)
 
@@ -415,6 +416,28 @@ Not filed; each is for the builder stream.
 Also measured and right, with no finding: a character operand is taken as its number
 (`a + 'x'`), a chained comparison is refused, an absent operand is warned about and
 flows as null (`(Op-Result)`).
+
+## What waits on the build
+
+The owner, 2026-12-07: *"I do not want to run ahead of the implementations too much. We
+will miss cases in probes when we do that."*  The rule is in the plan
+([README.md § In-plan policy](README.md#in-plan-policy)); this is what it holds back
+here, and why each item cannot be probed today.
+
+Twelve of the 98 cells state a ruling the build does not have.  Each was computed by hand
+under the rule and has never answered right, so it is a prediction, and nothing that
+builds on it can be run:
+
+| Ruling | Stated by | Cannot be probed until it is built |
+|---|---|---|
+| P5-R1 — a value struct is a value everywhere | `value/v01`–`v03`, `design/a02`, `everywhere/e02`, `e03`, `e05b`, `e09` | a value-struct parameter, `self` and capture against the other families: a link to one inside the callee, a record update of one, a bounded generic's `T` met by one, a hook type, a library's function given this source's value struct, a coroutine that holds one; the copy left out where nothing writes, and whether `(R-ValueLocal)` drops its gate; every `&`-to-element crossing, behind P5-D2 |
+| P5-R2 — the declaration is a plain enum's order | `design/b01`, `b03`, `b07`, `b09` | the order met by `Ordered` against a nullable enum, a keyed collection's range, a library's generic, an enum of another source; the refusal's text and the cure it names |
+| C20 — an operator's operands are `const` | — (recommended, after C17's second form) | whether the pure accumulator is the fast one; which working operators the refusal reaches |
+| P4-R1, C17 — the whole write to a view; the update in place | `probes/p4-record-update/view/view_matrix.py` (60 of 84 as ruled) | [p4-record-update.md](p4-record-update.md) |
+
+**When a build lands** on `main`: re-run this batch (`one.sh`, six configurations) — a
+cell that states the ruling turns right, and no cell that was right turns; then probe the
+third column as a second batch.  P6 starts after that, not before.
 
 ## Not crossed
 
