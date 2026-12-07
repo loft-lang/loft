@@ -6947,15 +6947,27 @@ fn in_binary_natives_run_on_the_c_as_on_the_interpreter() {
 /// A port free for TCP AND UDP at once: the engine host binds both on one number, and a port
 /// free for TCP alone was taken for UDP by a test running beside it on a busy Windows leg — the
 /// host then served without UDP (no `X-Loft-UDP` offer), as it should.
+/// The tries alternate which protocol picks the number: Windows reserves blocks of ports for
+/// one protocol only (`netsh int ipv4 show excludedportrange protocol=udp`), and the TCP
+/// numbers it hands out one after another all fell inside a reserved UDP block on a CI leg.
 fn free_tcp_and_udp_port() -> u16 {
-    for _ in 0..64 {
-        let tcp = std::net::TcpListener::bind("127.0.0.1:0").expect("a free TCP port");
-        let port = tcp.local_addr().expect("its address").port();
-        if std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok() {
-            return port;
+    let mut last = None;
+    for attempt in 0..64 {
+        let tried = if attempt % 2 == 0 {
+            let tcp = std::net::TcpListener::bind("127.0.0.1:0").expect("a free TCP port");
+            let port = tcp.local_addr().expect("its address").port();
+            std::net::UdpSocket::bind(("127.0.0.1", port)).map(|_| port)
+        } else {
+            let udp = std::net::UdpSocket::bind("127.0.0.1:0").expect("a free UDP port");
+            let port = udp.local_addr().expect("its address").port();
+            std::net::TcpListener::bind(("127.0.0.1", port)).map(|_| port)
+        };
+        match tried {
+            Ok(port) => return port,
+            Err(e) => last = Some(e),
         }
     }
-    panic!("no port free for both TCP and UDP in 64 tries")
+    panic!("no port free for both TCP and UDP in 64 tries; the last refusal: {last:?}")
 }
 
 #[test]
