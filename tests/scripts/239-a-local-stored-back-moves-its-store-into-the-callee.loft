@@ -1,0 +1,89 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN239 P4 S4, the local stored back (`@FR-F-ParamHeap`, `@FR-B-Copy`): `t = f(t)` calls f's
+// MOVED variant (`f@mv<mask>`, `variants`): the callee owns the store `t` held and frees it on
+// every exit that does not answer it, and the caller displaces nothing.  m1..m8 take the move:
+// an answer that is always fresh and reads the parameter first (m1), the parameter written and
+// answered (m2), answered on one path and a fresh record on the other (m3, m4 as a tail `if`),
+// the parameter rebound in the callee (m5), handed on to another call (m6), a recursion whose
+// fresh exit links the parameter (m7), a method (m8).  k1..k3 keep the shared body: the local
+// handed twice (k1), another argument viewing its store (k2), an exit answering a view of the
+// parameter (k3).  v1: a view of the local taken before a fresh rebind keeps its value.
+// Every value is hand-computed; `LOFT_NO_MOVED_VARIANT=1`, `LOFT_STRICT_STORES=1`,
+// `LOFT_POISON=1` and both leak checks answer the same.  IR pins: `tests/answer_guards.rs`.
+
+struct N { k: integer, left: N?, right: N? }
+
+fn inc(t: N) -> N { N { k: t.k + 1 } }
+fn set(t: N, k: integer) -> N { t.k = k; t }
+fn bump(t: N, k: integer) -> N { if k > 100 { return N { k: k }; } t }
+fn tail_if(t: N, k: integer) -> N { if k > 100 { N { k: k } } else { t } }
+fn re(t: N, k: integer) -> N { t = N { k: k }; t }
+fn outer(t: N, k: integer) -> N { t = bump(t, k); t }
+fn deep(t: N?, n: integer) -> N? { if n == 0 { return t; } t = deep(t, n - 1); N { k: n, left: t } }
+fn mbump(self: N, k: integer) -> N { if k > 100 { return N { k: k }; } self }
+fn pick(a: N, b: N) -> N { if a.k > 100 { return a; } b }
+fn two(t: N, l: N?) -> N { N { k: (l.k ?? 0) + 10 + t.k } }
+fn lft(t: N) -> N? { t.left }
+fn chain(t: N?) -> integer { if t == null { return 0; } t.k * 10 + chain(t.left) }
+
+fn test_moved() {
+  // m1: 1 -> 2 -> 3 -> 4
+  a = N { k: 1 };
+  for _i in 0..3 { a = inc(a); }
+  assert(a.k == 4, "m1 {a.k}");
+  // m2: set 7, then 9
+  b = N { k: 1 };
+  b = set(b, 7);
+  b = set(b, 9);
+  assert(b.k == 9, "m2 {b.k}");
+  // m3: k 5 answers t (1); k 300 a fresh 300, the 1 released; k 8 answers t (300)
+  c = N { k: 1 };
+  for k in [5, 300, 8] { c = bump(c, k); }
+  assert(c.k == 300, "m3 {c.k}");
+  // m4: the tail `if`, either arm
+  d = N { k: 1 };
+  d = tail_if(d, 4);
+  e = N { k: 1 };
+  e = tail_if(e, 200);
+  assert(d.k == 1 && e.k == 200, "m4 {d.k} {e.k}");
+  // m5: rebound in the callee to a fresh 5
+  f = N { k: 1 };
+  f = re(f, 5);
+  assert(f.k == 5, "m5 {f.k}");
+  // m6: handed on to bump, which answers a fresh 500
+  g = N { k: 1 };
+  g = outer(g, 500);
+  assert(g.k == 500, "m6 {g.k}");
+  // m7: deep(null, 3) = N{3, left: N{2, left: N{1}}}; chain 30 + 20 + 10
+  h: N? = null;
+  h = deep(h, 3);
+  assert(chain(h) == 60, "m7 {chain(h)}");
+  // m8: the method form
+  o = N { k: 1 };
+  o = o.mbump(300);
+  assert(o.k == 300, "m8 {o.k}");
+}
+
+fn test_shared() {
+  // k1: pick(c, c) answers b, the same record: 1
+  c = N { k: 1 };
+  c = pick(c, c);
+  assert(c.k == 1, "k1 {c.k}");
+  // k2: two(d, d.left) = 2 + 10 + 1
+  d = N { k: 1, left: N { k: 2 } };
+  d = two(d, d.left);
+  assert(d.k == 13, "k2 {d.k}");
+  // k3: lft answers a view of its parameter: m.left, 2
+  m = N { k: 1, left: N { k: 2 } };
+  m = lft(m) ?? N { k: 0 };
+  assert(m.k == 2, "k3 {m.k}");
+}
+
+fn test_view_kept() {
+  // v1: l = e.left (2) is a copy; e becomes a fresh 300
+  e = N { k: 1, left: N { k: 2 } };
+  l = e.left;
+  e = bump(e, 300);
+  assert(l.k == 2 && e.k == 300, "v1 {l.k} {e.k}");
+}
