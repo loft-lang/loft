@@ -45,14 +45,17 @@ calls can.
 Step a is built (`Parser::param_pairs_shared_at_calls`; the decline census,
 `LOFT_DECLINE_CENSUS_FN=<file>`, lists under `R-WalkPlain/apart-at-calls` each
 pair of parameters some call does not show apart, with the first reason found).  Over the
-programs of the sample that compile, 37 walks are held by a mover of the walked type or one
-that holds it:
+programs of the sample that compile, 38 walks are held by a mover of the walked type or one
+that holds it (37 before the census gave each walk its own site, 1135b816d6):
 
 | what counts as a store of its own | walks the calls would clear | left |
 |---|---|---|
-| a variable of the caller with no dependency (the measure as built) | 13 | 24 |
+| a variable of the caller with no dependency (the measure as built) | 13 | 25 |
 | and a built value — a record or vector literal handed in directly (a trial, not built) | 22 | 15 |
 | and a call's result (a trial, not built) | 26 | 11 |
+
+The two trial rows were counted out of 37, before the library refusal below and with the
+folding key.
 
 Why a pair is not shown apart, in `selfhost/front/cgen.loft` (1,910 pairs): the caller's own
 parameters are not shown apart, 900; an argument is a built value, 479; both arguments are
@@ -118,7 +121,7 @@ two arguments that are apart and `c4b` hands it one vector twice.  Before the re
 measure cleared `walk` in `c4a`; now it reports it not apart in both, and both programs
 answer as hand-computed on both backends, the library run from its own unit.
 
-**What it costs:** 13 of the 37 walks are still cleared (16 before); the three lost are in
+**What it costs:** 13 of the 38 walks are still cleared (16 before); the three lost are in
 two `pub` functions of files the sample's programs `use` from the `selfhost` package.  The
 two trial rows of the table above were taken before this refusal.
 
@@ -128,7 +131,22 @@ Since loft#2779 a change deeper than the bound is kept by its root, so the bound
 exactly a change is placed, never whether it is kept; `c4b` is that case (the library walks a
 parameter and its callee changes a field of the other).
 
-## Before step c
+## Step c — the rule, and what verifies it
+
+A walk the measure clears keeps its plain step (`param_move_reason` answers
+`move_param_apart_at_calls`, and `move_reason` registers it only under
+`LOFT_NO_WALK_APART_CALLS=1`).
+
+- **The sample:** registered walks 41 → 28, the 13 the measure reports, in 11 functions.
+  The 25 walks under `move_param` are the same 25 with the rule on and off, so the rule
+  clears nothing its measure does not report.  The five programs that abort in the compiler
+  abort either way and are not counted.
+- **The guard:** `tests/walk_apart_at_calls.rs`, five cells on both backends.  On a build
+  whose measure answers "apart" for every pair, the three cells where the two arguments do
+  share answer `1 2 4` instead of `1 2 3 4`, and fail.
+- **The suite:** green with the rule on, after the new test binary joined a subject.
+
+## What the rule asks first
 
 - A `Deeper` mover gives `move_param_type_unknown` in a small program, which is asked before
   the calls: the calls proof needs no type, so the rule asks it first.
