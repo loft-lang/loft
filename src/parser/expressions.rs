@@ -15701,6 +15701,26 @@ fn stashed_slot_read(v: &Value) -> Option<&Value> {
     }
 }
 
+/// The definition of the function value `var` is assigned in `code`: the `FnRef` the assigned
+/// value ends in, through the blocks and inserts an assignment's lowering wraps it in.  `None`
+/// for any other value — a call, a branch, a variable — whose function is a run-time fact, so
+/// a caller reading it as "no one known lambda" is never wrong, only less precise.
+fn assigned_fn_ref(code: &Value, var: u16) -> Option<u32> {
+    fn tail(v: &Value) -> Option<u32> {
+        match v.unspan() {
+            Value::FnRef(d, _, _) => u32::try_from(*d).ok(),
+            Value::Block(bl) => bl.operators.last().and_then(tail),
+            _ => None,
+        }
+    }
+    match code.unspan() {
+        Value::Set(v, value) if *v == var => tail(value),
+        Value::Insert(ops) => ops.iter().find_map(|op| assigned_fn_ref(op, var)),
+        Value::Block(bl) => bl.operators.iter().find_map(|op| assigned_fn_ref(op, var)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::inline_ref_set_in;
@@ -15731,25 +15751,5 @@ mod tests {
             }));
         }
         assert!(inline_ref_set_in(&w, 7), "deeply nested Set must be found");
-    }
-}
-
-/// The definition of the function value `var` is assigned in `code`: the `FnRef` the assigned
-/// value ends in, through the blocks and inserts an assignment's lowering wraps it in.  `None`
-/// for any other value — a call, a branch, a variable — whose function is a run-time fact, so
-/// a caller reading it as "no one known lambda" is never wrong, only less precise.
-fn assigned_fn_ref(code: &Value, var: u16) -> Option<u32> {
-    fn tail(v: &Value) -> Option<u32> {
-        match v.unspan() {
-            Value::FnRef(d, _, _) => u32::try_from(*d).ok(),
-            Value::Block(bl) => bl.operators.last().and_then(tail),
-            _ => None,
-        }
-    }
-    match code.unspan() {
-        Value::Set(v, value) if *v == var => tail(value),
-        Value::Insert(ops) => ops.iter().find_map(|op| assigned_fn_ref(op, var)),
-        Value::Block(bl) => bl.operators.iter().find_map(|op| assigned_fn_ref(op, var)),
-        _ => None,
     }
 }
