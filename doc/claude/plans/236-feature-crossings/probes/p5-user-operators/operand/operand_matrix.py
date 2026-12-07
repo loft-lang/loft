@@ -5,8 +5,8 @@
 
 scripts/slot_matrix.py crosses the BUILT-IN operators with the forms of expression; a
 program's own operator is `decl:` in its outside table and gets no cell.  This generates
-that crossing: three kinds of operand type (a plain struct, a value struct, a struct with
-a text field), SLOTS (the operand positions of the forms) and FILLERS (the forms of
+that crossing: four kinds of operand type (a plain struct, a value struct, a struct with
+a text field, an enum with fields), SLOTS (the operand positions of the forms) and FILLERS (the forms of
 expression that give the operand).  Every filler gives the same value as the plain
 variable `a`, so a slot has one answer; each filler bumps a counter once per helper it
 calls, and writes `S` into a log, so a cell also says how OFTEN and WHEN its operand ran.
@@ -15,7 +15,7 @@ A cell is right when it prints `<answer> <calls> <log>` as computed HERE — the
 are modelled in Python below, not read from a run — and, on the interpreter, when the
 store checks stay silent.
 
-  operand_matrix.py [--mode interp|native] [--kind plain|value|heap] [--slot ID] [--jobs N]
+  operand_matrix.py [--mode interp|w32|native|ship|html] [--kind plain|value|heap|enum] [--slot ID] [--jobs N]
   operand_matrix.py --show KIND SLOT        # print one generated program
 """
 import argparse
@@ -33,43 +33,55 @@ KINDS = {
     "plain": ("struct T { x: integer, y: integer }", False),
     "value": ("value struct T { x: integer, y: integer }", False),
     "heap": ("struct T { x: integer, y: integer, tag: text }", True),
+    "enum": ("enum T { Pt { x: integer, y: integer }, Nil }", False),
 }
 
 
-def lit(x, y, tag, heap):
-    return f'T {{ x: {x}, y: {y}, tag: "{tag}" }}' if heap else f"T {{ x: {x}, y: {y} }}"
+def lit(x, y, tag, kind):
+    if kind == "enum":
+        return f"Pt {{ x: {x}, y: {y} }}"
+    if kind == "heap":
+        return f'T {{ x: {x}, y: {y}, tag: "{tag}" }}'
+    return f"T {{ x: {x}, y: {y} }}"
 
 
 def world(kind):
     decl, heap = KINDS[kind]
-    t = (lambda e: f", tag: {e}") if heap else (lambda e: "")
+    L = lambda x, y, tag: lit(x, y, tag, kind)
+    if kind == "enum":
+        get = ("fn gx(v: T) -> integer { match v { Pt { x, y } => x + y - y, Nil => 0 } }\n"
+               "fn gy(v: T) -> integer { match v { Pt { x, y } => y + x - x, Nil => 0 } }\n")
+    else:
+        get = "fn gx(v: T) -> integer { v.x }\nfn gy(v: T) -> integer { v.y }\n"
+    tg = (lambda e: e) if heap else (lambda e: '""')
+    mkr = lambda x, y, tag: (f'T {{ x: {x}, y: {y}, tag: {tag} }}' if heap else L(x, y, ""))
     return f"""{decl}
-struct Score {{ n: integer }}
+{get}struct Score {{ n: integer }}
 struct Ctr {{ calls: integer = 0, log: text = "" }}
 struct Inner {{ one: T }}
 struct Hold {{ vs: vector<T>, one: T, inn: Inner, n: integer }}
-operator plus(self: T, o: T) -> T {{ T {{ x: self.x + o.x, y: self.y + o.y{t('self.tag + o.tag')} }} }}
-operator minus(self: T, o: T) -> T {{ T {{ x: self.x - o.x, y: self.y - o.y{t('self.tag')} }} }}
-operator times(self: T, k: integer) -> T {{ T {{ x: self.x * k, y: self.y * k{t('self.tag')} }} }}
-operator negate(self: T) -> T {{ T {{ x: 0 - self.x, y: 0 - self.y{t('self.tag')} }} }}
-operator compare(self: T, o: T) -> Ordering {{ if self.x != o.x {{ self.x <=> o.x }} else {{ self.y <=> o.y }} }}
-operator to_score(self: T) -> Score {{ Score {{ n: self.x * 100 + self.y }} }}
-operator to_text(self: T) -> text {{ "<{{self.x}},{{self.y}}>" }}
+operator plus(self: T, o: T) -> T {{ {mkr('gx(self) + gx(o)', 'gy(self) + gy(o)', 'self.tag + o.tag')} }}
+operator minus(self: T, o: T) -> T {{ {mkr('gx(self) - gx(o)', 'gy(self) - gy(o)', 'self.tag')} }}
+operator times(self: T, k: integer) -> T {{ {mkr('gx(self) * k', 'gy(self) * k', 'self.tag')} }}
+operator negate(self: T) -> T {{ {mkr('0 - gx(self)', '0 - gy(self)', 'self.tag')} }}
+operator compare(self: T, o: T) -> Ordering {{ if gx(self) != gx(o) {{ gx(self) <=> gx(o) }} else {{ gy(self) <=> gy(o) }} }}
+operator to_score(self: T) -> Score {{ Score {{ n: gx(self) * 100 + gy(self) }} }}
+operator to_text(self: T) -> text {{ "<{{gx(self)}},{{gy(self)}}>" }}
 fn bump(c: Ctr) {{ c.calls += 1; c.log += "S"; }}
 fn at(c: Ctr, i: integer) -> integer {{ bump(c); i }}
 fn yes(c: Ctr, b: boolean) -> boolean {{ bump(c); b }}
-fn mk(c: Ctr) -> T {{ bump(c); {lit(1, 2, 'm', heap)} }}
+fn mk(c: Ctr) -> T {{ bump(c); {L(1, 2, 'm')} }}
 fn same(c: Ctr, v: T) -> T {{ bump(c); v }}
 fn held(c: Ctr, h: Hold) -> Hold {{ bump(c); h }}
-fn pair(c: Ctr) -> (T, integer) {{ bump(c); ({lit(1, 2, 'm', heap)}, 7) }}
-fn twin(self: T) -> T {{ {lit('self.x', 'self.y', 'm', heap)} }}
-fn ob(c: Ctr) -> T {{ c.log += "b"; {lit(10, 20, 'n', heap)} }}
+fn pair(c: Ctr) -> (T, integer) {{ bump(c); ({L(1, 2, 'm')}, 7) }}
+fn twin(self: T) -> T {{ {L('gx(self)', 'gy(self)', 'm')} }}
+fn ob(c: Ctr) -> T {{ c.log += "b"; {L(10, 20, 'n')} }}
 fn oj(c: Ctr) -> integer {{ c.log += "j"; 3 }}
-fn sc(r: T) -> integer {{ r.x * 100 + r.y{' + 10000 * len(r.tag)' if heap else ''} }}
+fn sc(r: T) -> integer {{ gx(r) * 100 + gy(r){' + 10000 * len(r.tag)' if heap else ''} }}
 fn total(r: T) -> integer {{ sc(r) }}
 fn world() -> Hold {{
-  Hold {{ vs: [{lit(1, 2, 'm', heap)}, {lit(5, 6, 'k', heap)}], one: {lit(1, 2, 'm', heap)},
-         inn: Inner {{ one: {lit(1, 2, 'm', heap)} }}, n: 1 }}
+  Hold {{ vs: [{L(1, 2, 'm')}, {L(5, 6, 'k')}], one: {L(1, 2, 'm')},
+         inn: Inner {{ one: {L(1, 2, 'm')} }}, n: 1 }}
 }}
 """
 
@@ -151,19 +163,18 @@ SLOTS = [
 
 
 def cell_fn(name, kind, slot, filler):
-    _, heap = KINDS[kind]
     sid, stmt, _, _ = slot
     fid, expr, _ = filler
-    expr = expr.replace("<LIT>", lit("at(c, 1)", 2, "m", heap)).replace("<Z>", lit(0, 0, "", heap))
+    expr = expr.replace("<LIT>", lit("at(c, 1)", 2, "m", kind)).replace("<Z>", lit(0, 0, "", kind))
     if sid == "hole" and expr.startswith("{"):
         expr = f"({expr})"          # `{{` in a format text is a brace, not a block
     body = stmt.replace("<S2>", expr).replace("<S>", expr)
     return f"""fn {name}() -> text {{
   h = world(); c = Ctr {{}};
-  a = {lit(1, 2, 'm', heap)}; b = {lit(10, 20, 'n', heap)};
+  a = {lit(1, 2, 'm', kind)}; b = {lit(10, 20, 'n', kind)};
   s = 0;
   {body}
-  if a.x != 1 or b.x != 10 {{ s = -999; }}
+  if gx(a) != 1 or gx(b) != 10 {{ s = -999; }}
   "{{s}} {{c.calls}} {{c.log}}"
 }}
 """
@@ -178,6 +189,11 @@ def expect(kind, slot, filler):
     # `condition` runs its operand three times; every other slot once per `<S>`.
     calls = bumps * reps
     return f"{model(heap)} {calls} {log.replace('S', 'S' * bumps)}"
+
+
+def fillers_of(kind):
+    """An update's base must be the variant's own type: no cell for the enum kind."""
+    return [f for f in FILLERS if not (kind == "enum" and f[0] == "update")]
 
 
 def program(kind, slot, fillers):
@@ -199,16 +215,26 @@ def run(src, mode):
         p = os.path.join(t, "cell.loft")
         with open(p, "w") as fh:
             fh.write(src)
-        env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="240")
-        cmd = [LOFT, "--native", p]
-        if mode == "interp":
-            env.update(LOFT_STRICT_STORES="1", LOFT_POISON="1")
-            cmd = [LOFT, "--interpret", p]
+        env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="300")
+        strict = dict(LOFT_STRICT_STORES="1", LOFT_POISON="1")
+        cmd = {"interp": [LOFT, "--interpret", p], "w32": [LOFT, "--interpret", "--width", "32", p],
+               "native": [LOFT, "--native", p], "ship": [LOFT, "--native", "--ship", p],
+               "html": [LOFT, "--html", "page.html", p]}[mode]
+        if mode in ("interp", "w32"):
+            env.update(strict)
         try:
-            r = subprocess.run(cmd, cwd=t, env=env, capture_output=True, text=True, timeout=300)
+            r = subprocess.run(cmd, cwd=t, env=env, capture_output=True, text=True, timeout=360)
+            if mode != "html":
+                return r.returncode, r.stdout, r.stderr
+            page = next((q for q in (os.path.join(t, "page.html"), os.path.join(t, ".loft/page.html"))
+                         if os.path.exists(q)), None)
+            if page is None:
+                return r.returncode or 1, "", r.stderr
+            node = subprocess.run(["node", os.path.join(HERE, "../../p3-field-links/html_run.js"), page],
+                                  cwd=t, capture_output=True, text=True, timeout=120)
+            return node.returncode, node.stdout, node.stderr
         except subprocess.TimeoutExpired:
             return 124, "", "timeout"
-        return r.returncode, r.stdout, r.stderr
 
 
 def first_note(err):
@@ -221,13 +247,14 @@ def first_note(err):
 def one(kind, slot, mode):
     """Every filler of one slot: together first, one by one when the program is refused."""
     out = []
-    rc, so, se = run(program(kind, slot, FILLERS), mode)
+    FILL = fillers_of(kind)
+    rc, so, se = run(program(kind, slot, FILL), mode)
     got = dict(l.split(": ", 1) for l in so.splitlines() if ": " in l)
-    if rc == 0 and len(got) == len(FILLERS):
-        for f in FILLERS:
+    if rc == 0 and len(got) == len(FILL):
+        for f in FILL:
             out.append((kind, slot[0], f[0], got[f[0]], expect(kind, slot, f), ""))
         return out
-    for f in FILLERS:
+    for f in FILL:
         rc, so, se = run(program(kind, slot, [f]), mode)
         got = dict(l.split(": ", 1) for l in so.splitlines() if ": " in l)
         note = "" if rc == 0 else f"rc={rc} {first_note(se)}"
@@ -246,7 +273,7 @@ def main():
     a = ap.parse_args()
     if a.show:
         slot = next(s for s in SLOTS if s[0] == a.show[1])
-        print(program(a.show[0], slot, FILLERS))
+        print(program(a.show[0], slot, fillers_of(a.show[0])))
         return
     jobs = [(k, s) for k in KINDS for s in SLOTS
             if (not a.kind or k == a.kind) and (not a.slot or s[0] == a.slot)]
