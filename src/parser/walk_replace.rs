@@ -36,6 +36,18 @@ impl Parser {
     /// `=` write can replace it.
     pub(crate) fn replace_place_of(&self, node: &Value) -> Option<ReplacePlace> {
         let inner = crate::use_analysis::through_null_arm(&self.data, node).unspan();
+        // `@FR-I-Position` — `x!` lowers to `{#ncr _ncr = x; if !_ncr panic; _ncr }`, whose
+        // value on the path that goes on is `x` itself: the unwrap names `x`'s place, so a
+        // move of that place reaches a walk over `vv[k]!` as it reaches one over `vv[1]`
+        // (the same reading `scopes::places` gives an unwrapped argument).
+        if let Value::Block(bl) = inner
+            && bl.name == "ncr"
+            && let [Value::Set(tmp, rhs), test, tail] = bl.operators.as_slice()
+            && matches!(test.unspan(), Value::If(_, _, e) if matches!(e.unspan(), Value::Null))
+            && matches!(tail.unspan(), Value::Var(tv) if tv == tmp)
+        {
+            return self.replace_place_of(rhs);
+        }
         match inner {
             Value::Var(v) => Some(ReplacePlace {
                 root: *v,

@@ -248,7 +248,7 @@ impl Parser {
 
 /// Every non-null value `code` assigns to `v`, each statement once: a statement inside a loop
 /// counts once, as the view it defines is taken again before each use.
-fn definitions(code: &Value, v: u16) -> Vec<Value> {
+pub(super) fn definitions(code: &Value, v: u16) -> Vec<Value> {
     let mut out = Vec::new();
     code.walk(&mut |n| {
         if let Value::Set(x, rhs) = n

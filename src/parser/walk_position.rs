@@ -1338,9 +1338,64 @@ impl Parser {
         let mut out = Vec::new();
         if let Some(raw) = self.replace_place_of(vec_expr) {
             push_unique(&mut out, resolve_place_links(&raw, &env.links));
-            push_unique(&mut out, resolve_full_place(&raw, &env.links, &env.aliases));
+            let full = resolve_full_place(&raw, &env.links, &env.aliases);
+            // `@FR-I-Position` — a view local the alias map cannot place (a choice, a `??`
+            // default) is read where each value its one definition can give is: a move of
+            // any of those places moves what the walk reads.
+            if full.steps.is_empty()
+                && !self.vars.is_argument(full.root)
+                && !env.links.contains_key(&full.root)
+                && !env.aliases.contains_key(&full.root)
+                && let [def] = super::walk_holder::definitions(&env.code, full.root).as_slice()
+            {
+                let mut alts = Vec::new();
+                self.alternative_places(def, &mut alts, 0);
+                for p in alts {
+                    push_unique(&mut out, resolve_place_links(&p, &env.links));
+                    push_unique(&mut out, resolve_full_place(&p, &env.links, &env.aliases));
+                }
+            }
+            push_unique(&mut out, full);
         }
         out
+    }
+
+    /// The places the value of `e` can be: each arm of a choice, the value and the default of a
+    /// `??`, the operand of `x!`.  A literal or a null names no place.  A value of any other
+    /// shape adds what `replace_place_of` reads, or nothing where it reads none — the reading
+    /// the walk gave such a value before, a value of its own that no move reaches.
+    fn alternative_places(&self, e: &Value, out: &mut Vec<ReplacePlace>, depth: u8) {
+        if depth > 8 {
+            return;
+        }
+        match e.unspan() {
+            Value::Null => {}
+            Value::If(_, a, b) => {
+                self.alternative_places(a, out, depth + 1);
+                self.alternative_places(b, out, depth + 1);
+            }
+            Value::Block(bl) if bl.name == "Vector" => {}
+            Value::Block(bl)
+                if bl.name == "ncc"
+                    && let [Value::Set(t, x), last] = bl.operators.as_slice()
+                    && let Value::If(_, a, dflt) = last.unspan()
+                    && matches!(a.unspan(), Value::Var(v) if v == t) =>
+            {
+                self.alternative_places(x, out, depth + 1);
+                self.alternative_places(dflt, out, depth + 1);
+            }
+            // A block's value is its last operator: an arm `{ vv[1] }`.
+            Value::Block(bl) if bl.name != "ncr" && !bl.operators.is_empty() => {
+                if let Some(last) = bl.operators.last() {
+                    self.alternative_places(last, out, depth + 1);
+                }
+            }
+            _ => {
+                if let Some(p) = self.replace_place_of(e) {
+                    push_unique(out, p);
+                }
+            }
+        }
     }
 
     /// `@FR-I-Position` (`A8`) — check the loop body for any visible reorder (`sort`, `sort_by`,
@@ -2370,7 +2425,7 @@ impl Parser {
         env: &FnWalkEnv<'_>,
         fn_scope: u16,
     ) {
-        let movers = self.exprs_moving_the_walked_vector(body, src_places, env);
+        let movers = self.exprs_moving_the_walked_vector(body, src_places, vec_expr, env);
         self.follow_moves_before_the_element(body, iter_var, vec_expr, movers, fn_scope);
     }
 
@@ -2416,7 +2471,7 @@ impl Parser {
         {
             return None;
         }
-        let movers = self.exprs_moving_the_walked_vector(body, src_places, env);
+        let movers = self.exprs_moving_the_walked_vector(body, src_places, vec_expr, env);
         let names = super::walk_follow::followable_names(body, movers, vec_expr, &self.data);
         let insert = self.data.def_nr("OpInsertVector");
         let remove = self.data.def_nr("OpRemoveVector");
@@ -2480,12 +2535,21 @@ impl Parser {
 
     /// The expressions an insert or a removal in `body` names the walked vector by (`v`,
     /// `b.v`): its place, through the frame's links and aliases, is the walk's source
-    /// (`places_match_same_vec`, as the walk's registration decides it).  A vector built in
-    /// the frame from a literal resolves to the literal's place, not to the variable's.
+    /// (`places_match_same_vec`, as the walk's registration decides it), and the expression
+    /// is the walk's own ([`Parser::names_exactly`]).  A vector built in the frame from a
+    /// literal resolves to the literal's place, not to the variable's.
+    ///
+    /// `@FR-I-Position` — the place match alone answers which vector a move MAY be: it erases
+    /// an element's index (`vv[0]` and `vv[1]` are one place), and the alias map reads a
+    /// user's bind (`x = vv[1]`, a copy) as the place it was read from.  A fix-up written for
+    /// a move of another vector moves the walk off its element, so a move is followed only
+    /// where it names the walked vector itself; any other move that may reach the walk keeps
+    /// it registered, and the table follows it.
     fn exprs_moving_the_walked_vector(
         &self,
         body: &[Value],
         src_places: &[ReplacePlace],
+        vec_expr: &Value,
         env: &FnWalkEnv<'_>,
     ) -> Vec<Value> {
         let movers = [
@@ -2502,12 +2566,103 @@ impl Parser {
                     && self
                         .resolve_vec_place(vector, &env.links, &env.aliases)
                         .is_some_and(|p| places_match_same_vec(&p, src_places, &self.database))
+                    && self.names_exactly(vector, vec_expr, body, env)
                 {
                     out.push(vector.clone());
                 }
             });
         }
         out
+    }
+
+    /// Does `mover` name the vector `vec_expr` walks — the same chain of field and element
+    /// reads from the same root, at the same constant or the same unchanged variable index?
+    /// Both are read through the compiler's views (`_vector_N`, each with one definition),
+    /// `&` links and `x!`, never through a user's bind, which copies (`@C181`).  `false` for
+    /// any index of another shape: the move then counts as one that may reach the walk.
+    fn names_exactly(
+        &self,
+        mover: &Value,
+        vec_expr: &Value,
+        body: &[Value],
+        env: &FnWalkEnv<'_>,
+    ) -> bool {
+        let (Some(a), Some(b)) = (
+            self.walked_chain(mover, env, 0),
+            self.walked_chain(vec_expr, env, 0),
+        ) else {
+            return false;
+        };
+        if a != b {
+            return false;
+        }
+        let mut stable = true;
+        a.walk(&mut |n| {
+            if let Value::Var(v) = n
+                && body.iter().any(|s| {
+                    s.any_node(
+                        &mut |m| matches!(m, Value::Set(x, _) | Value::TuplePut(x, _, _) if x == v),
+                    )
+                })
+            {
+                stable = false;
+            }
+        });
+        stable
+    }
+
+    /// `e` as a chain of field and element reads, each view and link replaced by its one
+    /// definition; `None` where an index or a step is of another shape.
+    fn walked_chain(&self, e: &Value, env: &FnWalkEnv<'_>, depth: u8) -> Option<Value> {
+        if depth > 16 {
+            return None;
+        }
+        match e.unspan() {
+            Value::Int(_) => Some(e.unspan().clone()),
+            Value::Var(v) => {
+                let view = self.vars.name(*v).starts_with("_vector_") || env.links.contains_key(v);
+                if view
+                    && !self.vars.is_argument(*v)
+                    && let [def] = super::walk_holder::definitions(&env.code, *v).as_slice()
+                {
+                    return self.walked_chain(def, env, depth + 1);
+                }
+                Some(Value::Var(*v))
+            }
+            Value::Block(bl)
+                if bl.name == "ncr"
+                    && let [Value::Set(tmp, rhs), _, tail] = bl.operators.as_slice()
+                    && matches!(tail.unspan(), Value::Var(t) if t == tmp) =>
+            {
+                self.walked_chain(rhs, env, depth + 1)
+            }
+            Value::Call(d, args) if !args.is_empty() => {
+                let name = self.data.def(*d).name();
+                if matches!(name, "OpCreateStack" | "OpVarRef") {
+                    return self.walked_chain(&args[0], env, depth + 1);
+                }
+                if !matches!(
+                    name,
+                    "OpGetField"
+                        | "OpGetVector"
+                        | "OpGetVectorNullable"
+                        | "OpVectorRef"
+                        | "OpVectorRefNullable"
+                ) {
+                    return None;
+                }
+                let mut out = Vec::with_capacity(args.len());
+                out.push(self.walked_chain(&args[0], env, depth + 1)?);
+                for a in &args[1..] {
+                    match a.unspan() {
+                        Value::Int(_) | Value::Var(_) => out.push(a.unspan().clone()),
+                        _ => return None,
+                    }
+                }
+                Some(Value::Call(*d, out))
+            }
+            _ => None,
+        }
     }
 
     #[expect(
