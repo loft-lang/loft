@@ -13,9 +13,10 @@ The place held 10 and the write holds 90, so a cell answers one of
     90 90   WRITES  the whole write went to the place
     90 10   REBINDS the name has the new value, the place is untouched
 
-and anything else is wrong under either reading.  A `&` name (the two controls) must WRITE;
-a plain parameter REBINDS by its documented contract.  What a loop variable and a pattern
-capture do is the question (p4-record-update.md § The whole write to a view).
+and anything else is wrong.  The rule (owner, 2026-12-07; p4-record-update.md § The whole
+write to a view): a plain name REBINDS — a loop variable, a capture, a parameter — and only
+a `&` name, a link or a `&` parameter, WRITES its place.  The last line counts the cells
+that answer as ruled; the exit code is 1 while any does not.
 """
 import os, subprocess, sys, tempfile
 
@@ -33,7 +34,8 @@ EXPRS = {  # name -> (prelude in the scope of the write, expression)
     "call-self": ("", lambda lit: "mk(e.k)"),
 }
 VIEWS = ["loop-vector", "loop-hash", "capture", "parameter", "link", "ref-parameter"]
-MUST = {"link": "WRITES", "ref-parameter": "WRITES", "parameter": "REBINDS"}
+MUST = {"link": "WRITES", "ref-parameter": "WRITES", "parameter": "REBINDS",
+        "loop-vector": "REBINDS", "loop-hash": "REBINDS", "capture": "REBINDS"}
 
 
 def program(view, expr, rec):
@@ -84,8 +86,8 @@ def classify(view, last, rc):
     if rc != 0:
         return "FAILS"
     kind = {"90 90": "WRITES", "90 10": "REBINDS"}.get(last, "WRONG")
-    if view in MUST and kind in ("WRITES", "REBINDS") and kind != MUST[view]:
-        return kind + " (against its contract)"
+    if kind in ("WRITES", "REBINDS") and kind != MUST[view]:
+        return kind + ", ruled " + MUST[view]
     return kind
 
 
@@ -98,16 +100,19 @@ def main():
         print(__doc__)
         return 2
     native = "--native" in a
-    tally = {}
+    tally, right, cells = {}, 0, 0
     for view in VIEWS:
         for expr in EXPRS:
             for rec in RECS:
                 last, diag, rc = run(view, expr, rec, native)
                 kind = classify(view, last, rc)
                 tally[kind] = tally.get(kind, 0) + 1
+                cells += 1
+                right += kind == MUST[view]
                 print(f"{view:14} {expr:10} {rec}  {kind:32} [{last}] {diag}", flush=True)
     print("; ".join(f"{n} {k}" for k, n in sorted(tally.items())))
-    return 0
+    print(f"{cells} cells, {right} as ruled, {cells - right} not")
+    return 0 if right == cells else 1
 
 
 if __name__ == "__main__":

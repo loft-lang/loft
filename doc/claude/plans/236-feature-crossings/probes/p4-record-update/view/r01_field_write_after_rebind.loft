@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a plain name rebinds it (P4-R1; p4-record-update.md § The whole write to a view).
+// after the rebind the loop variable is its own record: a field write reaches that record, not the element.
+// EXPECT: 7 8 elf 37
+struct Unit { hp: integer, name: text }
+fn main() {
+  v = [Unit { hp: 7, name: "elf" }, Unit { hp: 8, name: "orc" }];
+  s = 0;
+  for e in v { e = Unit { hp: e.hp + 1, name: "x" }; e.hp += 10; s += e.hp; }
+  println("{v[0].hp} {v[1].hp} {v[0].name} {s}");
+}
