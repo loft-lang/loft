@@ -57,10 +57,12 @@ fn test_static() {
 }
 
 fn test_kept() {
-  // k1: the host is null, the write does nothing
-  b: N? = null;
-  b.left = insert(b.left, 3);
-  assert(b == null, "k1");
+  // k1: the host is null, the write does nothing, three times
+  for i in 0..3 {
+    b: N? = null;
+    b.left = insert(b.left, 3 + i);
+    assert(b == null, "k1 {i}");
+  }
   // k2..k4: 5 3 8 -> 16 each
   e: N? = null;
   f: N? = null;
