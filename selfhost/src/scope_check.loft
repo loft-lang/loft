@@ -311,7 +311,10 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
     b.data.definitions[d_nr].variables = ph.function;
     b.data.definitions[d_nr].code = [code];
     // `compute_function_intervals`, `assign_function_slots`.
-    f = b.data.definitions[d_nr].variables;
+    f = &b.data.definitions[d_nr].variables;
+    if f == null {
+      continue;
+    }
     iv = scope::intervals(code, f, iops);
     scope::assign_slots(f, iv, scope::range_aliases(code, f, iops), scope::local_start(f));
     zcode = scope::zero_var_size(code);

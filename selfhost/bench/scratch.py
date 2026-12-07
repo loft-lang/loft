@@ -366,7 +366,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
 
 def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
     """Build `selfhost/bench/run_front.loft` once and return an executable shim for `role`
-    (`'run_front'`, `'elab'`, `'defs'`, or `'scoped'`), sharing one compiled binary across tools."""
+    (`'run_front'`, `'elab'`, `'defs'`, `'scoped'`, or `'passed'`), sharing one compiled binary across tools."""
     root = os.path.abspath(root)
     libs = (os.path.join(root, "selfhost", "src"), os.path.join(root, "selfhost", "crt", "src"))
     rf_src = os.path.join(root, "selfhost", "bench", "run_front.loft")

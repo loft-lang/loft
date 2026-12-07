@@ -240,14 +240,15 @@ pub fn push_text_arms(e: el::El, n: ir::Node, av: integer) -> ir::Node {
         bl.operators[k - 1] = push_text_arms(e, bl.operators[-1]!, av);
       }
       bl.result = [ir::TyVoid];
-      n
+      ir::NdBlock { block: [bl] }
     },
     NdInsert { items } => {
-      k = len(items);
+      ni = items;
+      k = len(ni);
       if k > 0 {
-        items[k - 1] = push_text_arms(e, items[-1]!, av);
+        ni[k - 1] = push_text_arms(e, ni[-1]!, av);
       }
-      n
+      ir::NdInsert { items: ni }
     },
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
@@ -1064,7 +1065,51 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
   match n {
     NdSpan { inner } => place_root(e, inner),
     NdVar { n: v } => v,
+    NdTupleGet { var } => var,
     NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_root(e, t) } else { -1 },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if (bl.name == "place_ref_call" || bl.name == "place_ref_ret") && len(bl.operators) >= 2 {
+        found = -1;
+        for op in bl.operators[0..len(bl.operators) - 1] {
+          match el_ir::unspan(op) {
+            NdSet { inner: rhs } => {
+              r = place_root(e, rhs);
+              if r < 0 {
+                return -1;
+              }
+              if found < 0 {
+                found = r;
+              }
+            },
+            NdIf { t: it } => {
+              ok = match el_ir::unspan(it) { NdBlock { block: tb } => tb[0]!.name == "slot_tag_repoint", _ => false };
+              if !ok {
+                return -1;
+              }
+            },
+            _ => { return -1; }
+          }
+        }
+        return found;
+      }
+      if bl.name == "nullable_slot_read" && len(bl.operators) > 0 {
+        return match el_ir::unspan(bl.operators[0]!) {
+          NdSet { inner: rhs } => place_root(e, rhs),
+          _ => -1,
+        };
+      }
+      -1
+    },
+    NdCallRef { args } => {
+      for a in args {
+        r = place_root(e, a);
+        if r >= 0 {
+          return r;
+        }
+      }
+      -1
+    },
     NdCall { def_nr, args } => {
       if projection_op(el::def(e, def_nr).name) && len(args) > 0 {
         return place_root(e, args[0]);
@@ -1074,6 +1119,12 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
         ds = el_types::deps(el::def(e, def_nr).returned[0] ?? ir::TyVoid);
         if len(ds) == 1 && ds[0]! >= 0 && ds[0]! < len(args) {
           return place_root(e, args[ds[0]!]);
+        }
+        for a in args {
+          r = place_root(e, a);
+          if r >= 0 {
+            return r;
+          }
         }
       }
       -1

@@ -843,9 +843,9 @@ fn lgo(x: Cx, w: LWalk, roots: vector<integer>, owner: vector<integer>, v: ir::N
     },
     NdCall { def_nr, args } => {
       nm = def_name(x.b, def_nr);
-      if nm == "OpFreeRef" || nm == "OpFreeRefIfDistinct" || nm == "OpFreeRecordIn" || nm == "OpClear" {
+      if nm.starts_with("OpFreeRef") || nm == "OpFreeRecordIn" || nm == "OpClear" {
         for a in args {
-          if a#index == 0 && (loop_shape::unspan(a) is NdVar) {
+          if loop_shape::unspan(a) is NdVar {
             continue;
           }
           lgo(x, w, roots, owner, a);
@@ -1091,23 +1091,23 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
   rtype = held(ret);
   out.sig = "static {rtype} {name}({written.list})";
   body = written.inner;
-  // A twin that holds texts for a halt (`LOFT_HOLD`) gives them back on its way out, as the
-  // ordinary function's wrapper does.
-  if body.find("LOFT_HOLD(") != null {
-    inner_name = "{name}__in";
-    names: vector<text> = [];
-    for a in args {
-      if a != tf.phantom {
-        names += [var_name(def.variables.variables[a]!.name, a)];
-      }
+  // Every twin keeps the function's frame (`frame_push`), and a twin that holds texts for a
+  // halt (`LOFT_HOLD`) gives them back on its way out.
+  inner_name = "{name}__in";
+  names: vector<text> = [];
+  for a in args {
+    if a != tf.phantom {
+      names += [var_name(def.variables.variables[a]!.name, a)];
     }
-    call = "{inner_name}({cx_args(names)})";
-    wrapper = if rtype == "void" { "    LOFT_HOLD_MARK(hm);\n    {call};\n    LOFT_HOLD_BACK(hm);\n" } else { "    LOFT_HOLD_MARK(hm);\n    {rtype} r = {call};\n    LOFT_HOLD_BACK(hm);\n    return r;\n" };
-    out.inner = "static {rtype} {inner_name}({written.list})";
-    out.body = "{wrapper}}}\n\n{out.inner} {{\n{body}";
-    return out;
   }
-  out.body = body;
+  call = "{inner_name}({cx_args(names)})";
+  holds = body.find("LOFT_HOLD(") != null;
+  mark = if holds { "    LOFT_HOLD_MARK(hm);\n" } else { "" };
+  back = if holds { "    LOFT_HOLD_BACK(hm);\n" } else { "" };
+  push = cgen_fn::frame_push(x, d);
+  wrapper = if rtype == "void" { "{push}{mark}    {call};\n{back}    loft_frame_pop(cx);\n" } else { "{push}{mark}    {rtype} r = {call};\n{back}    loft_frame_pop(cx);\n    return r;\n" };
+  out.inner = "static {rtype} {inner_name}({written.list})";
+  out.body = "{wrapper}}}\n\n{out.inner} {{\n{body}";
   out
 }
 

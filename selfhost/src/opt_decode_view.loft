@@ -1740,7 +1740,10 @@ pub fn plan(b: ir::Bundle) -> DvPlan {
       }
     }
     fi = fn_entry(p, g);
-    f = p.fns[fi]!;
+    f = &p.fns[fi];
+    if f == null {
+      continue;
+    }
     if f.region {
       sl = span_locals(b, p, g, exact);
       if trace_on() {

@@ -130,7 +130,10 @@ pub fn add_unique(f: ir::Function, prefix: text, t: ir::TypeT, scope: integer) -
 pub fn relayout(b: ir::Bundle, d: integer) {
   ops = scope::ops_of(b);
   code = b.data.definitions[d]!.code[0]!;
-  f = b.data.definitions[d]!.variables;
+  f = &b.data.definitions[d].variables;
+  if f == null {
+    return;
+  }
   iv = scope::intervals(code, f, ops);
   scope::assign_slots(f, iv, scope::range_aliases(code, f, ops), scope::local_start(f));
   nc = scope::zero_var_size(code);

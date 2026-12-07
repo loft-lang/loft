@@ -1002,8 +1002,46 @@ fn is_v(n: ir::Node, v: integer) -> boolean {
   }
 }
 
+// port: loop_records.rs fn non_null_sets — how many non-null assignments each local receives in `node`.
+fn non_null_sets(node: ir::Node, sets: Counts) {
+  n = scope_fn::unspan(node);
+  match n {
+    NdSet { var: lhs, inner: rhs } => {
+      if !(scope_fn::unspan(rhs) is NdNull) {
+        bump(sets, lhs);
+      }
+    },
+    _ => {}
+  }
+  for k in scope_fn::children(n) {
+    non_null_sets(k, sets);
+  }
+}
+
+// port: loop_records.rs fn call_bind_owns_store (`@FR-B-Copy`, `@FR-O-Borrow`, `@FR-R-LoopRecord`) —
+// `dst = g(args)` binds `dst` in a store of `dst`'s own (`FirstArm::holds_own_store`), so an
+// argument `a == Var(v)` leaves no live borrow of `v` past the statement.
+fn call_bind_owns_store(b: ir::Bundle, f: ir::Function, sets: Counts, dst: integer, rhs: ir::Node) -> boolean {
+  g = match scope_fn::unspan(rhs) { NdCall { def_nr } => def_nr, _ => -1 };
+  if g < 0 || g >= len(b.data.definitions) || dst < 0 || dst >= len(f.variables) {
+    return false;
+  }
+  callee = b.data.definitions[g]!;
+  dv = f.variables[dst]!;
+  tp = dv.type_def[0] ?? ir::TyVoid;
+  base_tp = match tp { TyOptional { inner } => inner, _ => tp };
+  is_rec = match base_tp {
+    TyReference { n: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false
+  };
+  ir_pass_tree::has_body(callee) && callee.rust == "" && !callee.returned_ref
+    && !dv.argument && !dv.captured && !dv.view_elided && dv.owner_witness == own::MAX
+    && count_of(sets, dst) == 1 && is_rec && binds::is_loft_defined(callee)
+}
+
 // port: loop_records.rs fn loop_records' `check` — every mention of `v`, judged by its parent.
-fn check(b: ir::Bundle, node: ir::Node, c: Check) {
+fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check) {
   n = scope_fn::unspan(node);
   v = c.v;
   match n {
@@ -1020,6 +1058,19 @@ fn check(b: ir::Bundle, node: ir::Node, c: Check) {
       }
       if is_v(rhs, v) {
         c.declined = true;
+        return;
+      }
+      if call_bind_owns_store(b, f, sets, w, rhs) {
+        match scope_fn::unspan(rhs) {
+          NdCall { args } => {
+            for a in args {
+              if !is_v(a, v) {
+                check(b, f, sets, a, c);
+              }
+            }
+          },
+          _ => {}
+        }
         return;
       }
     },
@@ -1041,7 +1092,7 @@ fn check(b: ir::Bundle, node: ir::Node, c: Check) {
         if on_vec_field {
           for a in args {
             if a#index > 0 {
-              check(b, a, c);
+              check(b, f, sets, a, c);
             }
           }
           return;
@@ -1066,7 +1117,7 @@ fn check(b: ir::Bundle, node: ir::Node, c: Check) {
           }
           for a in args {
             if a#index > 0 {
-              check(b, a, c);
+              check(b, f, sets, a, c);
             }
           }
           return;
@@ -1081,7 +1132,7 @@ fn check(b: ir::Bundle, node: ir::Node, c: Check) {
           }
           for a in args {
             if !is_v(a, v) {
-              check(b, a, c);
+              check(b, f, sets, a, c);
             }
           }
           return;
@@ -1091,7 +1142,7 @@ fn check(b: ir::Bundle, node: ir::Node, c: Check) {
     _ => {}
   }
   for k in scope_fn::children(n) {
-    check(b, k, c);
+    check(b, f, sets, k, c);
   }
 }
 
@@ -1111,6 +1162,8 @@ pub fn loop_records(b: ir::Bundle, d: integer) -> vector<LoopRecord> {
   nest = (env_variable("LOFT_NO_LOOP_RECORD_NEST") ?? "0") == "0";
   decls = Decls { recs: [] };
   decl_walk(b, f, body, -1, -1, nest, decls);
+  sets = Counts { keys: [], n: [] };
+  non_null_sets(body, sets);
   for rec in decls.recs {
     v = rec.v;
     declined = false;
@@ -1135,7 +1188,7 @@ pub fn loop_records(b: ir::Bundle, d: integer) -> vector<LoopRecord> {
       }
     }
     c = Check { v: v, offs: offs, nrs: nrs, rec_tp: rec_tp, minted: false, declined: false };
-    check(b, body, c);
+    check(b, f, sets, body, c);
     if declined || c.declined || !c.minted {
       continue;
     }

@@ -306,6 +306,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
         if fnl != null {
           x = ex(if e.first_pass { x.code } else { fnl! }, in_ad);
         }
+      } else if in_ad is TyOptional && el_types::struct_enum_def(el_types::base(in_ad)) >= 0 && (x.tp is TyNull || match el_types::base(x.tp) { TyReference { n: vn } => el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == el_types::struct_enum_def(el_types::base(in_ad)), _ => false }) {
       } else if (el_convert::plain_scalar(in_ad) || el_types::base(in_ad) is TyText) && el_types::is_equal(e, el_types::without_deps(el_types::base(in_ad)), el_types::without_deps(el_types::base(x.tp))) {
         x = ex(x.code, in_ad);
       } else {
@@ -409,26 +410,31 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       }
       out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))] + fill!;
       out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
-    } else if el_types::struct_enum_def(inner) >= 0 && match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "EnumUnitLit", _ => false } {
+    } else if el_types::struct_enum_def(el_types::base(inner)) >= 0 && match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "EnumUnitLit", _ => false } {
       // A unit variant of a struct-enum element is copied into the element made for it.
-      sd = el_types::struct_enum_def(inner);
+      sd = el_types::struct_enum_def(el_types::base(inner));
       el_vars::set_var_type(vars, elm, ir::TyReference { n: sd, dep: el_types::deps(el_vars::tp(vars, elm)) });
       at = ir::NdVar { n: elm };
       out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))];
       out += [el_ir::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: el::def(e, sd).known_type + 16384 }])];
       out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
-    } else if el_types::struct_enum_def(inner) >= 0 {
-      // Any other struct-enum item (a local, a call) is copied into the element made for it, at
-      // the ENUM's type, as an append copies one (`record_item_copy`).
-      sen = el_types::struct_enum_def(inner);
+    } else if el_types::struct_enum_def(el_types::base(inner)) >= 0 {
+      // Any other struct-enum item (a local, a call, or `null` in `vector<Sh?>`) is copied into
+      // the element made for it, at the ENUM's type, as an append copies one (`record_item_copy`).
+      sen = el_types::struct_enum_def(el_types::base(inner));
       el_vars::set_var_type(vars, elm, ir::TyReference { n: sen, dep: el_types::deps(el_vars::tp(vars, elm)) });
       at = ir::NdVar { n: elm };
-      fill = el_ex_link::record_item_copy(e, vars, elm, sen, x);
-      if fill == null {
-        return null;
+      if x.tp is TyNull || el_ir::unspan(x.code) is NdNull {
+        out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))];
+        out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
+      } else {
+        fill = el_ex_link::record_item_copy(e, vars, elm, sen, x);
+        if fill == null {
+          return null;
+        }
+        out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))] + fill!;
+        out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
       }
-      out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))] + fill!;
-      out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
     } else if el_types::base(inner) is TyFunction && match el_ir::unspan(x.code) { NdVar { n: fpv } => el_types::base(el_vars::tp(vars, fpv)) is TyFunction, _ => false } {
       // A function-value local is pushed as its own projection (`OpPushInt4`, `FnRefDnr`).
       fpn = match el_ir::unspan(x.code) { NdVar { n: fpv2 } => fpv2, _ => -1 };
@@ -4503,7 +4509,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
     // `resolve_type_var`: the argument's borrows are the caller's, not part of the shape —
     // every bound type strips deps via `without_deps` (and unboxes `__tuple<…>` to `TyTuple`).
     at = match picked {
-      TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") {
+      TyReference { n: btd } => if btd >= 0 && btd < len(e.b.data.definitions) && starts_with(el::def(e, btd).name, "__tuple<") {
         ir::TyTuple { elems: [for bta in el::def(e, btd).attributes { el_types::without_deps(bta.typedef[0] ?? ir::TyVoid) }] }
       } else {
         el_types::without_deps(picked)
@@ -4546,7 +4552,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
     TyTuple { elems: pe } => {
       ae: vector<ir::TypeT> = match a {
         TyTuple { elems: te } => te,
-        TyReference { n: tr } => if starts_with(el::def(e, tr).name, "__tuple<") { [for ta in el::def(e, tr).attributes { ta.typedef[0] ?? ir::TyVoid }] } else { [] },
+        TyReference { n: tr } => if tr >= 0 && tr < len(e.b.data.definitions) && starts_with(el::def(e, tr).name, "__tuple<") { [for ta in el::def(e, tr).attributes { ta.typedef[0] ?? ir::TyVoid }] } else { [] },
         _ => []
       };
       if len(ae) != len(pe) {
