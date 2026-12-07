@@ -195,16 +195,21 @@ class the README started from, and no program measured has it.
    position**, F5 included (every walk of the vector in the frame follows the move).  The
    cases of § The cases answer the same with `LOFT_NO_WALK_FIXUP` on and off.  The
    holder's element moves (`h8`–`h10`) are BUILT: the walk reads its vector at a holder index
-   that takes the same fix-up, and ends when its vector is removed.  Still to build: P3 (the
-   loop variable follows, `u3`, `u8`: today the write is lost with an advice).  Its form, from
-   @PLN236 C14's ruling (G2, the re-aimed form) under the rule that a store's end is decided
-   at compile time: the walk owns a home record, made before the loop and freed after it on
-   every path.  Beside the fix-up of each move before the element the variable is re-aimed at
-   `v[i]`; at the removal of its own element it is copied into the home and aimed there, so it
-   keeps the removed record and a write to it lands nowhere (`u2`, `k1`–`k7` unchanged).  The
-   scope pass then copies the variable at no removal of such a walk: the `@C190` proof grows a
-   third answer, "followed", beside "after the element" and "unknown".  The variable's free is
-   the home's, the same on every run.
+   that takes the same fix-up, and ends when its vector is removed.  **P3, the loop variable,
+   BUILT (@C192):** in every walk the compiler follows — P1b step b's, and a plain walk whose
+   only move is `e#remove` — the variable stays a view, aimed at its element again beside each
+   move; at the removal of its own element its value is copied into a home record the walk
+   makes before its loop and frees where its block ends, and the variable names the home
+   (`LoopVar`, `walk_follow.rs`).  The scope pass spares the variable at those moves: the
+   proof of `scopes/index_proof.rs` has a third answer, "followed", beside "after the element"
+   (@C190) and "unknown".  `LOFT_NO_WALK_FOLLOW_VAR=1` keeps the copy.  `u8`, `v1` and a write
+   before an `e#remove` land; `u2`, `k1`–`k7` answer as before and lose the `view-copied`
+   advice.  `u3` (a callee's move) stays the table's, with the copy, by this plan's route for
+   a callee.  A walk whose holder grows (P1c) keeps the copy too.  Its cell:
+   `rules/iteration/I-Item/a-followed-walks-loop-variable-follows-its-element-and-keeps-it-when-removed`
+   (14 cases, both backends; 9 fail under `LOFT_NO_WALK_FOLLOW_VAR=1`); the @C190 cell gained a walk on the
+   table, the one place its proof still decides, and its three controls now read the landed
+   writes.
 4. **What the table is for**, written in `doc/claude/plans/236-feature-crossings/c10-full-iterator.md`
    and in `(I-Position)`: one line per class that stays, with its case.  The F1, F4 and F6
    cases graduate to suite cells under `I-Position`.

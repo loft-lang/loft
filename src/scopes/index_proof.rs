@@ -202,7 +202,7 @@ impl ProvenRemovals {
     }
 }
 
-/// @PLN241 P3 — the moves a walk follows with its loop variable, each with its walk index
+/// @C192 (@PLN241 P3) — the moves a walk follows with its loop variable, each with its walk index
 /// (`followed`): the removal inside a `walk variable follows remove` block (`OpRemoveVector`,
 /// its index read off the re-aim beside it, or `e#remove`'s `OpRemove`, whose first argument
 /// is the index), and an insert whose statement is followed, within the next two of its

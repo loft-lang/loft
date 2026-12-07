@@ -1540,7 +1540,7 @@ impl ViewWalk<'_> {
     /// Shake for removals and out-of-line child releases inside `stmt`.
     fn disturb_reshaped(&mut self, stmt: &Value) {
         // @C190 — a removal proved to lie after a walk's current element moves nothing of it:
-        // its loop variable keeps the state it had (`(I-Item)`, `(B-Disturb)`).  @PLN241 P3 —
+        // its loop variable keeps the state it had (`(I-Item)`, `(B-Disturb)`).  @C192 —
         // the same for a removal the walk follows with its loop variable, which is aimed at its
         // element again, or at the walk's home when the element itself left.
         let spared: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = self
@@ -1898,7 +1898,7 @@ impl ViewWalk<'_> {
     /// re-aim mode a link the statement can be followed past stays open, and the statement is
     /// remembered as one it may be bound again after.
     fn disturb_grown(&mut self, stmt: &Value) {
-        // @PLN241 P3 — an insert the walk follows with its loop variable re-aims the variable
+        // @C192 — an insert the walk follows with its loop variable re-aims the variable
         // beside it: the variable keeps the state it had.
         let spared: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = self
             .proven

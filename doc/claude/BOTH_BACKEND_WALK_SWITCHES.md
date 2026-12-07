@@ -85,3 +85,11 @@ moves `at` beside each such move; the removal of the walked vector itself ends t
 (`follow_holder_moves`, `walk_holder.rs`; `follow_holder_index`, `walk_follow.rs`).  The bisect
 step when a walk over an element of a vector skips, repeats or outlives that element after the
 holder inserted or removed before it.
+
+**`LOFT_NO_WALK_FOLLOW_VAR=1`** (`@FR-I-Item`, @C192, default-ON, post-pass-2, BOTH backends)
+keeps `(I-Item)`'s copy of the loop variable in a walk the compiler follows (the walks of
+`LOFT_NO_WALK_FIXUP`, and a plain walk whose only move is `e#remove`).  Without it the variable
+stays a view of its element, aimed at it again beside each move, and at the removal of its own
+element names a home record the walk owns (`loop_variable_that_follows`, `walk_follow.rs`).
+The bisect step when a write through a loop variable lands on the wrong element, or a removed
+element's value is lost, after a move in the walk's body.

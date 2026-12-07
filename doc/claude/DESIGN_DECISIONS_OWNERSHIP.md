@@ -764,8 +764,8 @@ its mark to the copy in every round, with an advice; @PLN236's ruling P3-R2 (C14
 loop variable to follow its element, and this is the part of it the compiler can prove
 without a run-time test.
 
-**Revisit when.** C13's step 4 lets the loop variable read the place the walk follows; this
-proof then names the cases where that costs nothing.  A removal through a callee, or one
+**Revisit when.** A walk the compiler follows keeps its loop variable a view at every move
+(@C192), so this proof decides only a walk the table keeps.  A removal through a callee, or one
 whose index is an expression (`v.remove(e#index + 1)`), is not proved yet.
 Decided 2026-12-06 by the rules (`(B-Disturb)`, `(I-Item)`), building @PLN236 P3.
 **Holds at:** `@C190` — `ProvenRemovals` (`src/scopes/index_proof.rs`) and
@@ -811,3 +811,36 @@ Decided 2026-12-06 by the owner's ruling P3-R2 (C13 step 1), building @PLN236 P3
 probes `p3-field-links/element-link/c1a`, `c8a`, `s9`.
 **Catalogue:** narrows `(B-Ref-Reshape)` · P3 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C192 — A followed walk's loop variable follows its element and keeps it when it is removed
+
+**Decision.** In a walk the compiler follows without the table — every move its body makes on
+the walked vector is an insert or a removal by a name of that vector, or `e#remove` — the loop
+variable is a view of the element the walk stands on, across every move.  Beside each move the
+compiler aims it at that element again (`e = v[i]`, after the index's fix-up), so a write
+through it lands after an insert or a removal before or after it (`if e.n == 1 { v.remove(1) }
+e.n += 10` adds to every element it walks).  At the removal of its own element — `v.remove(k)`
+with `k` its position, or `e#remove` — the element's value is first copied into a home record
+the walk owns, and the variable names the home: it can be read and changed, and the changes land
+nowhere unless the program adds it to a collection again (`v.insert(0, e)`) before its scope
+ends.  The home is made before the loop and freed where the walk's block ends, on every path;
+nothing about it is decided at run time.  A walk the table follows (a move in a callee, through
+a function value, a generator, a cursor that leaves its frame) keeps `(I-Item)`'s copy, as does
+a walk whose vector is read through a holder that grows.  **Why.** @PLN236's ruling C14 (G2):
+*the variable points to the removed object; it can still be observed and even changed, but
+those changes will not land anywhere unless it is added again.*  Under the copy, the writes of
+`follow/u8`, `v1` and a write before an `e#remove` were lost in every round, with an advice.
+
+**Revisit when.** @PLN239's variant *by index, followed* exists: a callee's move can then carry
+the re-aim too (`follow/u3`).  A walk over a vector of texts or of struct-enum values keeps the
+copy; it has no case that needs more.
+Decided 2026-12-07 by the owner's ruling C14 (G2), building @PLN241 P3.
+**Holds at:** `@C192` — `LoopVar` and `Parser::loop_variable_that_follows`
+(`src/parser/walk_follow.rs`), `followed_moves` (`src/scopes/index_proof.rs`) and
+`ViewWalk::disturb_reshaped` / `disturb_grown` (`src/scopes/view_walk.rs`); switch
+`LOFT_NO_WALK_FOLLOW_VAR=1`; `(I-Item)` in [formal/iteration.md](formal/iteration.md); guard:
+the `loft-suite` cell
+`iteration/I-Item/a-followed-walks-loop-variable-follows-its-element-and-keeps-it-when-removed`;
+the @PLN236 probes `p3-field-links/follow/u8`, `v1`, `k1`–`k7`.
+**Catalogue:** narrows `(I-Item)` · P3 of
+[plans/241-walks-at-compile-time](plans/241-walks-at-compile-time/README.md) · @F21 (references)

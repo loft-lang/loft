@@ -100,7 +100,7 @@ struct Walked<'a> {
     follows: Option<LoopVar>,
 }
 
-/// `@FR-I-Item`, `@FR-I-Position` — @PLN241 P3, the loop variable that follows its element
+/// @C192 (`@FR-I-Item`, `@FR-I-Position`) — @PLN241 P3, the loop variable that follows its element
 /// (@PLN236 C14, G2).  Beside each move the walk follows, the variable is aimed at the element
 /// the walk stands on again (`var = read`); at the removal of that element its value is copied
 /// into the walk's `home` first and the variable is aimed there, so it keeps the removed record
@@ -300,9 +300,15 @@ impl Parser {
             }
         }
         let var = var?;
-        let Type::Reference(d, _) = self.vars.tp(var).clone() else {
+        // A nullable variable (`e: Rec?`) is not a walk's view of a record held in place: it
+        // keeps the copy.
+        let (shape, nullable) = self.vars.tp(var).peel_optional();
+        let Type::Reference(d, _) = shape.clone() else {
             return None;
         };
+        if nullable {
+            return None;
+        }
         if !matches!(self.data.def_type(d), DefType::Struct) {
             return None;
         }

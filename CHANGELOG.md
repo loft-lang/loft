@@ -90,6 +90,14 @@ the wrong bytes: a panic, a crash, or a wrong answer with nothing said.
 moved with its element only at the next step; now it follows at the move itself.  A move made
 inside a called function is not followed yet.
 
+**A write through the loop variable lands after an insert or a removal in the loop.**  In `for e
+in v { if e.n == 1 { v.remove(1) } e.n += 10 }`, the loop variable used to become a copy from the
+first change on, and every write through it was lost, with an advice.  It now stays the element
+the loop stands on.  When that element itself is removed (`e#remove`, or `v.remove(e#index)`),
+`e` keeps the removed element: you can read and change it, and a change reaches `v` only if you
+add `e` to it again.  A change made inside a called function is not followed yet: there `e` is a
+copy, as before.
+
 **A stored reference into a tuple element of a vector is refused.**  The vector moves such a
 record when an element before it is removed, and the reference then read its neighbour; make the
 element a struct, whose records keep their place.

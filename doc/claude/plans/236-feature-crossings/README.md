@@ -551,7 +551,7 @@ element](p3-element-links.md#a-link-that-follows-its-element--how-hard-measured-
 | 1 | growth and an insert under a link in its own frame: the link is its container and an index, and the compiler emits the fix-up at the move.  Nothing at a use | the refusal of `e = &v[1]; v += [x]; e.n = 20`; C12 in a frame | **appends built (@C191, P3-D38):** `element-link/c1a`, `c8a`, `s9` run, a loop's appends included; an insert stays refused; by hand `follow/h1`, `element-link/s1`–`s3` |
 | 2 | across a call: a second form of the callee that takes the container and the index, chosen at the call site | C12 across a call; P3-R1 then breaks no running program | `alias/q22`, `element-link/c2a`, `s5` |
 | 3 | a call through a function value inside a link's window counts as a move, as it does for a walk | P3-D13 for an element | `element-link/f1`–`f4`, `s7` |
-| 4 | the loop variable and `e#index` read the place the walk follows; `(I-Item)` copies at the removal of that element only | P3-D15, and the writes `(I-Item)` loses today | `follow/v1`, `v2`, `u3`, `u8` — needs C14; `u1` runs by proof (@C190, P3-D37) |
+| 4 | the loop variable and `e#index` read the place the walk follows; `(I-Item)` copies at the removal of that element only | P3-D15, and the writes `(I-Item)` loses today | `follow/v1`, `v2`, `u8` — **built** for a walk the compiler follows (@C192, @PLN241 P3); `u3` (a callee's move) stays the table's; `u1` runs by proof (@C190, P3-D37) |
 | 5 | a removal under a local link, and under a `&Rec` parameter | the last refusal a move causes | `follow/l1`, `u5` — needs C14 |
 
 Every step is compile-time and none reads a table (owner, 2026-12-06): a link or a loop

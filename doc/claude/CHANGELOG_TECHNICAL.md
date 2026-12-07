@@ -10,6 +10,24 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A followed walk's loop variable follows its element (@PLN241 P3, @C192)
+
+- In a walk the compiler follows (P1b step b's, and a plain walk whose only move is
+  `e#remove`), the loop variable was copied at the bind whenever a move could disturb it
+  (`(I-Item)`), so every write after the first move was lost.  It now stays a view: beside each
+  followed move it is aimed at `v[i]` again, and at the removal of its own element its value is
+  first copied into a home record (`OpCopyRecord`) and the variable aimed at it through the
+  projection `home.0`, which the scope pass copies where it does keep the copy.  The home is a
+  local made by `OpDatabase` before the loop and freed where the walk's block ends; a flag
+  `at_home`, cleared by the step, stops a later move re-aiming it (`LoopVar`,
+  `Parser::loop_variable_that_follows`, `src/parser/walk_follow.rs`).
+- The scope pass reads those moves off their blocks (`followed_moves`,
+  `src/scopes/index_proof.rs`) and spares the loop variables of every walk that follows one,
+  at a removal and, newly, at an insert (`ViewWalk::disturb_grown`).  An insert in a statement
+  whose removal @C190 proved now keeps the copy, since an insert moves the element.
+- `LOFT_NO_WALK_FOLLOW_VAR=1` keeps the copy.  Guard:
+  `rules/iteration/I-Item/a-followed-walks-loop-variable-follows-its-element-and-keeps-it-when-removed.loft`.
+
 ### A callee's change deeper than any walked place is kept by its root (loft#2779)
 
 - A function's effect summary (`build_vector_effect_maps`: reorder, move, grow) dropped a place
