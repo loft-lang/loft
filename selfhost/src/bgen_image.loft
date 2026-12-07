@@ -241,6 +241,32 @@ pub fn tables(b: ir::Bundle, img: ir::RunImage) {
     }
     shared += [nr];
   }
+  store_insts: vector<integer> = [];
+  for d in b.data.definitions {
+    if d.def_type != 1 {
+      continue;
+    }
+    at = d.name.rfind("@st");
+    if at == null {
+      continue;
+    }
+    mask = d.name[at! + 3..] as integer ?? -1;
+    if mask < 0 {
+      continue;
+    }
+    base_name = d.name[0..at!];
+    orig = -1;
+    for od in b.data.definitions {
+      if od.def_type == 1 && od.source == d.source && od.name == base_name && orig < 0 {
+        orig = od#index;
+      }
+    }
+    if orig >= 0 {
+      store_insts += [orig, mask, d#index];
+    }
+  }
+  img.types = b.types;
+  img.store_insts = store_insts;
   img.ops = ops;
   img.layouts = layouts;
   img.shared = shared;

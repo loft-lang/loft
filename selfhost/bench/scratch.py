@@ -287,6 +287,21 @@ def _entry_lock(lock_path):
     return tlk
 
 
+def _format_build_err(stderr):
+    lines = stderr.splitlines()
+    errs = []
+    keep = 0
+    for ln in lines:
+        if ln.startswith("error"):
+            keep = 5
+        if keep > 0:
+            errs.append(ln)
+            keep -= 1
+    if errs:
+        return "\n".join(errs[-120:])
+    return stderr[-3000:]
+
+
 def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, timeout=1800, out=None):
     """Build `src` with `loft --native-c` or return a content-addressed cached executable."""
     root = os.path.abspath(root)
@@ -313,7 +328,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
                            env=benv, timeout=timeout + 60)
         exe = os.path.join(dest, bin_name)
         if not os.path.exists(exe):
-            sys.exit(f"{os.path.basename(src)} did not build:\n{p.stderr[-3000:]}")
+            sys.exit(f"{os.path.basename(src)} did not build:\n{_format_build_err(p.stderr)}")
         return exe
     cache_base = os.environ.get("LOFT_TOOL_CACHE") or os.path.join(root, "target", "selfhost-tools")
     os.makedirs(cache_base, exist_ok=True)
@@ -340,7 +355,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
                     stage_exe = os.path.join(stage, bin_name)
                     if not os.path.exists(stage_exe):
                         shutil.rmtree(stage, ignore_errors=True)
-                        sys.exit(f"{os.path.basename(src)} did not build:\n{p.stderr[-3000:]}")
+                        sys.exit(f"{os.path.basename(src)} did not build:\n{_format_build_err(p.stderr)}")
                     try:
                         os.replace(stage, entry_dir)
                     except OSError:
