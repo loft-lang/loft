@@ -36,6 +36,11 @@ All notable changes to the loft language and interpreter.
   or named by no call, and a function a unit built without its callers exports
   (`callable_from_outside`: the standard library, a `pub` function under a `loft.toml`).
   `LOFT_NO_WALK_APART_CALLS=1` registers such a walk as before.
+- The measure behind it roots an argument that is new at the call at its own store: a call's
+  result delivered into the buffer the caller hands (`result_buffer_root`), and a block that
+  opens a store and ends in a place rooted there (`built_value_root`).  A `-> &` result, a
+  block ending elsewhere and a value holding a stored reference stay unplaced.
+  `LOFT_NO_WALK_APART_RESULT=1` and `LOFT_NO_WALK_APART_BUILT=1` turn each off.
 - `(R-WalkPlain)` reads a walk's moves off its body without the statements after which every
   path reaches a `return` before any `break` or `continue` (`body_without_exits`): such a move
   meets no next step.  `v.remove(i); return;` and `return []` into the return buffer the walk

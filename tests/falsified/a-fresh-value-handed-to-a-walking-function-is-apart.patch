@@ -1,0 +1,30 @@
+diff --git a/src/parser/walk_position.rs b/src/parser/walk_position.rs
+index f14f28dcf3..7d38b52cd2 100644
+--- a/src/parser/walk_position.rs
++++ b/src/parser/walk_position.rs
+@@ -304,7 +304,7 @@ impl Parser {
+             .iter()
+             .chain(&bb)
+             .chain([&ra, &rb])
+-            .any(|v| crate::data::type_holds_stored_ref(&self.data, vars.tp(*v)))
++            .any(|v| std::hint::black_box(false) && crate::data::type_holds_stored_ref(&self.data, vars.tp(*v)))
+         {
+             return Err("an argument holds a stored reference");
+         }
+@@ -377,7 +377,15 @@ impl Parser {
+             })
+         };
+         let bases = store_bases(vars, root)?;
+-        (!bases.is_empty() && bases.iter().all(|s| opened(*s))).then_some(root)
++        ops.iter()
++            .find_map(|op| match op.unspan() {
++                Value::Call(d, a) if self.data.def(*d).name() == "OpDatabase" => match a.first().map(Value::unspan) {
++                    Some(Value::Var(x)) => Some(*x),
++                    _ => None,
++                },
++                _ => None,
++            })
++            .or((!bases.is_empty() && bases.iter().all(|s| opened(*s))).then_some(root))
+     }
+ 
+     /// @PLN241 P1a — may a call this compilation does not hold reach `d`?  The standard
