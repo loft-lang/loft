@@ -268,7 +268,8 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
                 .filter(|s| !ambiguous.contains(s) && !disturbed.contains(s))
                 .collect();
             if !ready.is_empty() {
-                // An enum destination is reset where the source's mint was (`crate::enum_place`).
+                // An enum destination is reset where the source's mint was (`@FR-R-InPlaceLiteral`,
+                // `crate::enum_place`).
                 let mut resets: HashMap<u16, Vec<Value>> = HashMap::default();
                 copy_types(&code, &ready, &mo, &mut |s, tp| {
                     let ops = crate::enum_place::reset(data, stores, &dest[&s], tp);
