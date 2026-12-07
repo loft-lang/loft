@@ -234,6 +234,9 @@ struct Scopes<'s> {
     /// Every call buffer (`__ref_N`) each vector local is bound through anywhere in the function
     /// ([`vector_call_buffers`]), keyed by the pre-scan id.
     vector_call_buffers: HashMap<u16, Vec<u16>>,
+    /// The droppable vector locals whose producers own their values, each with its call
+    /// buffers ([`backings::producer_owned_vectors`]), keyed by the pre-scan id.
+    producer_owned: HashMap<u16, Vec<u16>>,
     /// The vector locals promoted onto the return buffer that a statement has already filled
     /// ([`Scopes::promoted_vector_refill`]).
     promoted_filled: HashSet<u16>,

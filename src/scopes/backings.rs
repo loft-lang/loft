@@ -58,6 +58,96 @@ pub(super) fn vector_call_buffers(code: &Value, function: &Function) -> HashMap<
     out
 }
 
+/// `@FR-O-Owner` for a vector local whose elements have a drop cascade: the locals whose every
+/// value comes from a PRODUCER of their own — a call buffer its binds hand their callee, or a
+/// literal backing — so that exactly one producer names the value at a time and every other
+/// holds the sentinel.  A rebind then releases the producers by name
+/// (`Scopes::producer_owned_rebind`), and nothing asks at run time which one held it.
+///
+/// Answers each such local with its call buffers.  A local qualifies when it is a plain local
+/// (no argument, capture or compiler temporary), every bind is a call handed one of its buffers,
+/// a literal backing or the null pre-init, its deps name only its producers, and no other
+/// statement hands its buffers to a call: a buffer shared with another bind could hold that
+/// bind's value, which a release by name would take.  Any other local keeps the run-time
+/// release (`Scopes::vector_call_rebind`), which asks store identity and so is right for these
+/// shapes too, only slower and opaque.
+pub(super) fn producer_owned_vectors(
+    code: &Value,
+    function: &Function,
+    data: &Data,
+    call_buffers: &HashMap<u16, Vec<u16>>,
+    backings: &HashMap<u16, Vec<u16>>,
+) -> HashMap<u16, Vec<u16>> {
+    let mut out: HashMap<u16, Vec<u16>> = HashMap::default();
+    if std::env::var_os("LOFT_NO_PRODUCER_OWNED").is_some() {
+        return out;
+    }
+    let null_test = [data.def_nr("OpRefIsNull"), data.def_nr("OpConvBoolFromRef")];
+    for (&v, bufs) in call_buffers {
+        let Type::Vector(elem, _) = function.tp(v).base() else {
+            continue;
+        };
+        if data.drop_cascade_nr(data.collection_def_nr(elem)) == u32::MAX
+            || function.is_argument(v)
+            || function.is_captured(v)
+            || function.is_compiler_generated(v)
+        {
+            continue;
+        }
+        let lit = backings.get(&v).map_or(&[][..], Vec::as_slice);
+        if !function
+            .tp(v)
+            .depend()
+            .iter()
+            .all(|d| bufs.contains(d) || lit.contains(d))
+        {
+            continue;
+        }
+        // Every bind is one the producers account for, and every call handed a buffer of
+        // `v`'s is the value of a bind of `v`.
+        let mut ok = true;
+        let mut own_calls = 0usize;
+        let mut buffer_calls = 0usize;
+        code.walk(&mut |n| match n.unspan() {
+            Value::Set(x, rhs) if *x == v => match rhs.unspan() {
+                Value::Null => {}
+                _ if literal_backing_of(rhs, function, data).is_some() => {}
+                _ => match call_buffer_of(rhs, function) {
+                    Some(b) if bufs.contains(&b) => own_calls += 1,
+                    _ => ok = false,
+                },
+            },
+            Value::Call(d, args) if !null_test.contains(d) => {
+                if args
+                    .iter()
+                    .any(|a| matches!(a.unspan(), Value::Var(b) if bufs.contains(b)))
+                {
+                    buffer_calls += 1;
+                }
+            }
+            _ => {}
+        });
+        if ok && own_calls == buffer_calls {
+            out.insert(v, bufs.clone());
+        }
+    }
+    // A buffer two locals share is no producer of either.
+    let shared: Vec<u16> = call_buffers
+        .iter()
+        .flat_map(|(v, bufs)| bufs.iter().map(move |b| (*v, *b)))
+        .filter(|(v, b)| {
+            call_buffers
+                .iter()
+                .any(|(w, other)| w != v && other.contains(b))
+        })
+        .map(|(v, _)| v)
+        .collect();
+    for v in shared {
+        out.remove(&v);
+    }
+    out
+}
+
 /// The vector return buffer (`__ref_N`) a call right-hand side hands its callee, or `None`.
 pub(super) fn call_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
     let Value::Call(_, args) = rhs.unspan() else {

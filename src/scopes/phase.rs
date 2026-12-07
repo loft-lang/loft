@@ -8,7 +8,7 @@
 
 use super::Scopes;
 use super::arm_lift::is_discharge_hoist;
-use super::backings::{vector_call_buffers, vector_literal_backings};
+use super::backings::{producer_owned_vectors, vector_call_buffers, vector_literal_backings};
 use super::buffers::{body_block_mut, lazy_buffer_mints, reuse_record_buffers};
 use super::capture_builds::capture_build_backings;
 use super::closure_keep::closure_keep_set;
@@ -194,6 +194,7 @@ pub(super) fn run_scan_phase(
         loop_refills: vec![],
         vector_backings: vector_literal_backings(orig_code, orig_vars, data),
         vector_call_buffers: vector_call_buffers(orig_code, orig_vars),
+        producer_owned: HashMap::default(),
         promoted_filled: HashSet::default(),
         scan_depth: 0,
         lift_counter: 0,
@@ -354,6 +355,21 @@ pub(super) fn run_scan_phase(
     // that has to maintain it already needs a flag to write.
     for v in mixed_ownership_locals(orig_code, &function, data, d_nr) {
         function.mark_borrow_arm(v);
+    }
+    // `@FR-O-Owner` — the droppable vector locals whose producers own their values: their
+    // buffers release through themselves from here on, the scan's rebinds and the exit sweep
+    // alike.
+    scopes.producer_owned = producer_owned_vectors(
+        orig_code,
+        orig_vars,
+        data,
+        &scopes.vector_call_buffers,
+        &scopes.vector_backings,
+    );
+    for bufs in scopes.producer_owned.values() {
+        for &b in bufs {
+            function.mark_self_dropping_buffer(b);
+        }
     }
     // loft#1336 / @FR-O-Witness — the OWNER WITNESS of a local whose assignments MIX
     // ownership.  Minted before the scan for the same reason the two flags above are: the
