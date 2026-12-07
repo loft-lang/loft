@@ -1,120 +1,90 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-//! `@FR-R-WalkPlain` x `@FR-I-Position` x `@FR-F-ParamHeap` (@PLN241 P1a) — a walk over one
-//! parameter keeps its plain step when every call shows the other parameter, which a callee
-//! moves, apart from it; one call that does not show it keeps the walk followed.  In each
-//! cell `walk` loops over `walked` and at 2 a callee removes the first of `c.items`.  Where
-//! the two are one vector a plain step answers `1 2 4`: the walk must stand on 2 and go on
-//! with 3.  Both backends, exact output.
+//! `@FR-R-WalkPlain` x `@FR-I-Position` x `@FR-F-ParamHeap` (@PLN241 P1a, claim C3) — a `pub`
+//! function of a package is called from outside the unit the package is built in.
+//!
+//! A package with a `loft.toml` is compiled alone, and that one artifact serves every program
+//! that uses it.  Here the package calls its own `pub walk` once, with two locals that are
+//! apart, and the program calls it with one vector twice.  The package's unit sees only the
+//! first call, so it must not show `walk`'s two parameters apart: the walk stays followed in
+//! the program's call, standing on 2 when 1 is removed and going on with 3.  A build that took
+//! `walk`'s calls as all in view answers `1 2 4 ` there, under `loft --interpret`, which runs
+//! the package from its own unit.
+//!
+//! This is a Rust test because the language suite cannot reach the case: `loft --tests` builds
+//! no unit of a package of its own.  The rule's other cells are suite cells under
+//! `rules/rewrites/R-WalkPlain/` (@PLN241 P1, P1a).
+//!
+//! Falsified: on a build whose `Parser::callable_from_outside` answers false, the interpreter
+//! answers `1 2 4  | [2,3,4] / 2 3 4  | [3,4]`; the C backend answers right there too.
+use loft::file_access as fa;
+use std::path::PathBuf;
 
-mod common;
-extern crate loft;
+const LIBRARY: &str = r#"pub struct Bag { pub items: vector<integer> }
+pub fn drop_first(c: Bag) { c.items.remove(0); }
+pub fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn hidden(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+pub fn through(c: Bag) -> text { hidden(c.items, c) }
+pub fn own_use() -> text {
+  b = Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  walk(v, b)
+}
+"#;
 
-use common::cross_mode::run_cross_mode_expect;
+const PROGRAM: &str = r#"use walklib;
+fn main() {
+  b = walklib::Bag { items: [1, 2, 3, 4] };
+  r1 = walklib::walk(b.items, b);
+  s1 = "{b.items}";
+  r2 = walklib::through(b);
+  println("{r1}| {s1} / {r2}| {b.items} / {walklib::own_use()}");
+}
+"#;
 
-/// `walk` and its callee, then the cell's own callers and `test`.
-fn cell(rest: &str) -> String {
-    format!(
-        r#"
-        struct Bag {{ items: vector<integer> }}
-        fn drop_first(c: Bag) {{ c.items.remove(0); }}
-        fn walk(walked: vector<integer>, c: Bag) -> text {{
-          out = "";
-          for n in walked {{ if n == 2 {{ drop_first(c); }} out += "{{n}} "; }}
-          out
-        }}
-        {rest}
-        "#
+/// A directory holding the package `walklib` and the program beside it.
+fn fixture() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("loft_walk_apart_lib_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("walklib/src")).expect("mkdir");
+    fa::write(
+        dir.join("walklib/loft.toml"),
+        "[package]\nname = \"walklib\"\nversion = \"0.1.0\"\n",
     )
+    .expect("manifest");
+    fa::write(dir.join("walklib/src/walklib.loft"), LIBRARY).expect("library");
+    fa::write(dir.join("p.loft"), PROGRAM).expect("program");
+    dir
 }
 
-/// Two locals of the caller at each of two calls: nothing moves under the walk.
 #[test]
-fn every_call_hands_two_stores_that_are_apart() {
-    run_cross_mode_expect(
-        "walk_apart_at_calls_every_call",
-        &cell(
-            r#"fn test() {
-              b = Bag { items: [7, 8, 9] };
-              v = [1, 2, 3, 4];
-              r1 = walk(v, b);
-              s1 = "{b.items}";
-              w = [5, 6, 2, 7];
-              println("{r1}| {s1} / {walk(w, b)}| {b.items}");
-            }"#,
-        ),
-        "1 2 3 4 | [8,9] / 5 6 2 7 | [9]",
-    );
-}
-
-/// The caller hands its own parameters on, and its caller hands it two locals.
-#[test]
-fn the_callers_own_parameters_are_apart_a_call_up() {
-    run_cross_mode_expect(
-        "walk_apart_at_calls_two_down",
-        &cell(
-            r#"fn outer(walked: vector<integer>, c: Bag) -> text { walk(walked, c) }
-            fn test() {
-              b = Bag { items: [7, 8, 9] };
-              v = [1, 2, 3, 4];
-              println("{outer(v, b)}| {b.items}");
-            }"#,
-        ),
-        "1 2 3 4 | [8,9]",
-    );
-}
-
-/// The first call is apart, the second hands one vector twice: the walk is followed in both.
-#[test]
-fn one_call_that_shares_keeps_the_walk_followed() {
-    run_cross_mode_expect(
-        "walk_apart_at_calls_one_shares",
-        &cell(
-            r#"fn test() {
-              b = Bag { items: [7, 8, 9] };
-              v = [1, 2, 3, 4];
-              r1 = walk(v, b);
-              s1 = "{b.items}";
-              x = Bag { items: [1, 2, 3, 4] };
-              println("{r1}| {s1} / {walk(x.items, x)}| {x.items}");
-            }"#,
-        ),
-        "1 2 3 4 | [8,9] / 1 2 3 4 | [2,3,4]",
-    );
-}
-
-/// The caller's parameters are one vector a call up: no call of `walk` itself shows it.
-#[test]
-fn a_caller_handed_one_vector_twice_keeps_the_walk_followed() {
-    run_cross_mode_expect(
-        "walk_apart_at_calls_shared_a_call_up",
-        &cell(
-            r#"fn outer(walked: vector<integer>, c: Bag) -> text { walk(walked, c) }
-            fn test() {
-              x = Bag { items: [1, 2, 3, 4] };
-              println("{outer(x.items, x)}| {x.items}");
-            }"#,
-        ),
-        "1 2 3 4 | [2,3,4]",
-    );
-}
-
-/// The only direct call is apart, and the function also runs as a value handed one vector
-/// twice: a function taken as a value is never shown apart.
-#[test]
-fn a_function_taken_as_a_value_keeps_the_walk_followed() {
-    run_cross_mode_expect(
-        "walk_apart_at_calls_fn_value",
-        &cell(
-            r#"fn test() {
-              b = Bag { items: [7, 8, 9] };
-              v = [1, 2, 3, 4];
-              r1 = walk(v, b);
-              g = walk;
-              x = Bag { items: [1, 2, 3, 4] };
-              println("{r1}| {b.items} / {g(x.items, x)}| {x.items}");
-            }"#,
-        ),
-        "1 2 3 4 | [8,9] / 1 2 3 4 | [2,3,4]",
-    );
+fn a_pub_function_the_package_calls_apart_keeps_its_walk_followed() {
+    let dir = fixture();
+    let want = "1 2 3 4 | [2,3,4] / 2 3 4 | [3,4] / 1 2 3 4 ";
+    for backend in ["--interpret", "--native"] {
+        let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .arg(backend)
+            .arg(dir.join("p.loft"))
+            .arg("--lib")
+            .arg(&dir)
+            .env("LOFT_TIMEOUT", "120")
+            .current_dir(&dir)
+            .output()
+            .expect("spawn loft");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.trim_end() == want.trim_end(),
+            "[{backend}] expected `{want}`:\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
 }

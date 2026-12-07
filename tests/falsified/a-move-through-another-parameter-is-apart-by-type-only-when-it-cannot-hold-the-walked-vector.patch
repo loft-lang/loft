@@ -1,0 +1,17 @@
+diff --git a/src/parser/walk_position.rs b/src/parser/walk_position.rs
+index 7deebb4f1c..b6f1d9589b 100644
+--- a/src/parser/walk_position.rs
++++ b/src/parser/walk_position.rs
+@@ -1544,11 +1544,7 @@ impl Parser {
+                 })
+         });
+         match (walked, moved) {
+-            (Some(walked), Some(moved))
+-                if !moved
+-                    .iter()
+-                    .any(|m| crate::data::type_may_hold(&self.data, m, &walked)) =>
+-            {
++            (Some(_), Some(_)) => {
+                 "move_param_apart_by_type"
+             }
+             _ if !seen_shared => "move_param_apart_at_calls",

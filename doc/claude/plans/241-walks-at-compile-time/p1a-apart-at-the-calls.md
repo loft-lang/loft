@@ -121,6 +121,16 @@ two arguments that are apart and `c4b` hands it one vector twice.  Before the re
 measure cleared `walk` in `c4a`; now it reports it not apart in both, and both programs
 answer as hand-computed on both backends, the library run from its own unit.
 
+**When the refusal is what holds.**  In the package's own unit a `pub` function that the
+package never calls is refused already, because no call names it.  The refusal is the only
+thing that holds when the package calls the function itself with arguments that are apart:
+that unit then sees one call, apart, and a program's call that hands it one vector twice is
+not in view.  `tests/walk_apart_at_calls.rs` is that shape.  On a build without the refusal,
+`loft --interpret` answers `1 2 4` there, because it runs the package from its own unit.  The
+C backend answers right, and `loft --tests` builds no unit of a package of its own, so no
+suite cell reaches the case.  `c4b` alone (the package never calls `walk`) passes without the
+refusal.
+
 **What it costs:** 13 of the 38 walks are still cleared (16 before); the three lost are in
 two `pub` functions of files the sample's programs `use` from the `selfhost` package.  The
 two trial rows of the table above were taken before this refusal.
@@ -141,9 +151,12 @@ A walk the measure clears keeps its plain step (`param_move_reason` answers
   The 25 walks under `move_param` are the same 25 with the rule on and off, so the rule
   clears nothing its measure does not report.  The five programs that abort in the compiler
   abort either way and are not counted.
-- **The guard:** `tests/walk_apart_at_calls.rs`, five cells on both backends.  On a build
-  whose measure answers "apart" for every pair, the three cells where the two arguments do
-  share answer `1 2 4` instead of `1 2 3 4`, and fail.
+- **The cells:** three suite cells under `rules/rewrites/R-WalkPlain/`, one per claim
+  (C1, C2, C3), on both backends.  On a build whose measure answers "apart" for every pair,
+  every case where the two arguments share answers `1 2 4` for `1 2 3 4` (the receipt patches
+  are in `tests/falsified/`).
+- **The library case:** `tests/walk_apart_at_calls.rs` (§ A library is built without its
+  callers).
 - **The suite:** green with the rule on, after the new test binary joined a subject.
 
 ## What the rule asks first
