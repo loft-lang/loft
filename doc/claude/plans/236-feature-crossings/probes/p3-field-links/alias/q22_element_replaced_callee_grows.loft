@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P3 probe — is a `&` parameter a live link DURING the call?  What the stored-back copy lets through (p3-field-links.md).
-// The callee grows the vector, then replaces the element the `&Rec` names.  `(B-Ref-Reshape)`
-// refuses the call; its field-write twin (q24) is refused.
-// EXPECT: error: cannot pass both `v` and a reference into it to `f`
+// The callee grows the vector, then replaces the element the `&Rec` names.  The call takes the
+// callee's by-index form and the element follows (@C193); its field-write twin is q24.
+// EXPECT: 5 2
 struct Rec { n: integer, t: text }
 fn f(x: &Rec, v: vector<Rec>) { v += [Rec { n: 7, t: "seven" }]; x = Rec { n: 5, t: "five" }; }
 fn main() { v = [Rec { n: 1, t: "one" }]; f(v[0], v); println("{v[0].n} {len(v)}"); }

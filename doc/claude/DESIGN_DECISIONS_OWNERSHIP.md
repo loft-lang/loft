@@ -817,7 +817,7 @@ ruling P3-R2 (*a link follows its element*) and C13's step 1: the use case — s
 then update the current one through its link (`element-link/c1a`, `c8a`) — was refused in every
 round, and the owner's direction is that an append under a link costs nothing at a use.
 
-**Revisit when.** C13's step 2 follows a growth inside a callee; a removal inside a callee waits
+**Revisit when.** A growth inside a callee is followed by C193; a removal inside a callee waits
 on the variant registry (@PLN239 P4).  A removal in a nested block, or under a link to a field
 of an element, is refused today and is the next reach.  A link bound by a place return or
 to an out-of-line child is not a projection the compiler evaluates again, and stays refused.
@@ -861,4 +861,45 @@ and `(B-OutOfLine)` in [formal/binding.md](formal/binding.md); guards: the `loft
 `binding/B-OutOfLine/a-whole-write-of-a-list-link-from-its-own-path-is-refused`; the @PLN236
 probes `p3-field-links/remove/` and `step/`.
 **Catalogue:** C16 of [plans/236-feature-crossings](plans/236-feature-crossings/README.md) ·
+@F21 (references)
+
+## C193 — An element handed with its container follows it across the callee's growth
+
+**Decision.** A call that hands a callee an element and the container it lives in — `spawn(v[1],
+v)`, `add(c.teams[1].parts[1], c)` — where the callee only appends to that container, calls the
+callee's BY-INDEX form: a second compiled body that takes the element's indices where it took
+the element, binds the link `e = &all[i]` on entry, and is otherwise the callee.  A growth keeps
+every position, so the in-frame rule (C191) then binds the link again after each append in the
+callee, and every write lands in the caller's element.  The call names one body, chosen at
+compile time from the definition and the call's shape; nothing is kept or tested at run time.
+The forms are closed under the calls they make, so a link handed on to a second callee, or to
+the callee itself (recursion), follows too, and a function value that holds one named function
+with nothing captured (@C187) calls that function's form by name.  In a frame, a link open
+across a call follows the call the same way where the callee, and everything it calls, changes
+collections only by appending.  A call is rewritten only where the refusal reads it as a hazard,
+so a form exists only where a call names it; a form whose own body would still be refused is
+withdrawn and the call keeps its refusal.  Refused as before: an insert, a removal, a container
+the callee gives a new value, a keyed add under a key no literal states, a lambda with
+captures, and a link the caller bound itself and hands on.  **Why.** @PLN236 C13 step 2 (the
+owner's direction P3-R2, *a link follows its element*): the use case — an entity that spawns
+another and then updates itself (`element-link/c2a`) — was refused in every round, and growth
+in a callee is the common way it is written.
+
+**Revisit when.** A keyed element across a callee's add under a computed key, and a container
+the callee gives a new value, are the next reach (`element-link/c10h`, `s6`); both need a
+design that keeps the no-run-time-test rule.  A removal inside a callee waits on C13 step 5's
+callee half.
+**Holds at:** `@C193` — `scopes::by_index` (`src/scopes/by_index.rs`, run by
+`Parser::check_reshape_under_reference` before the re-aim, `withdraw_refused` after it), the
+hazards `def_reshape_hazards` (`src/scopes/reshape_refusals.rs`), and the in-frame half
+`link_reaim::callee_appends_only` with `ViewWalk::disturb_via_calls` (`src/scopes/view_walk.rs`);
+the twin tag `Assumption::ByIndex`; switch `LOFT_NO_BY_INDEX=1`, reasons
+`LOFT_BY_INDEX=report`; `(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guards:
+the `loft-suite` cells
+`binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth`
+and `…/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused`; the
+@PLN236 probes `p3-field-links/element-link/c2a`–`c2h`, `c11c`, `s5`, `s7`, `x7`.
+**Catalogue:** narrows `(B-Ref-Reshape)` · C13 step 2 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · step 3 of
+[@PLN239 P4's variant registry](plans/239-runtime-lifetime-removal/p4-variant-registry.md) ·
 @F21 (references)

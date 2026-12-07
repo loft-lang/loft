@@ -369,8 +369,13 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   its keyed collection likewise, bound again once the add is filed,
                   where the add writes a key literal other than the link's; an add
                   under the link's own key replaces its element and stays refused.
-                  An insert, a growth or a removal a callee makes, and an index the
-                  compiler does not evaluate again stay refused (@C191).
+                  A GROWTH a callee makes is honoured likewise where the callee, and
+                  everything it calls, only appends: a call handed an element and its
+                  container calls the callee's by-index form, which takes the
+                  element's indices and binds the link in its own frame, and a link
+                  open across such a call is bound again after it (@C193).  An insert
+                  or a removal a callee makes, a container it gives a new value, and an
+                  index the compiler does not evaluate again stay refused (@C191).
                   A plain LOCAL bind is exempt and keeps compiling — it holds its copy
                   (B-Copy).  A plain PARAMETER is NOT exempt: it aliases the caller's
                   element exactly as a `&` one does (calls.md F-ParamHeap), so the rule
