@@ -78,6 +78,12 @@ read after it, instead of the removal by index `v.remove(e#index)` the plain wal
 loop variable before its own removal is lost, or the variable reads something other than the
 removed element after it.
 
+**`LOFT_NO_OWN_KEYED_REMOVAL_KEEP=1`** (`@FR-I-Item`, `@FR-I-Remove`, default-ON, post-pass-2,
+BOTH backends) writes no keep around a keyed walk's own `e#remove` (a `hash`, an `index`, a
+`sorted`) where a loop variable is read after it (`Parser::own_keyed_removal_keep`,
+`walk_follow.rs`; the view walk's half is `kept_by_own_removal`, `view_walk.rs`).  The bisect
+step when a write through the loop variable before its own removal is lost on a keyed walk.
+
 **`LOFT_NO_WALK_FIXUP=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2, BOTH
 backends) registers a walk whose every move is an insert or a removal its own body makes by a
 name of the walked vector, where the rule keeps its plain step and writes the index's fix-up

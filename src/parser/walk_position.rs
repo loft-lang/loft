@@ -1169,6 +1169,7 @@ impl Parser {
             }
             // Recurse into inner statements / nested loops first (bottom-up).
             self.rewrite_walks_in_value(&mut ops[i], fn_scope, cur_line, env);
+            self.own_keyed_removal_keep(&mut ops[i], fn_scope);
 
             let Some(kind) = self.classify_vec_walk_loop(&ops[i], &ops[..i], env) else {
                 i += 1;
