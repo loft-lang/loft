@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a value struct at a call (p5-user-operators.md).
+// a plain value-struct parameter written in the callee: the caller's local, element and field all change.  Today's answer (P5-Q1).
+// EXPECT: 9 9 9 27
+value struct V { x: integer }
+struct Hold { h: V }
+fn wv(p: V) -> integer { p.x = 9; p.x }
+fn main() { a = V { x: 1 }; v = [V { x: 1 }]; s = Hold { h: V { x: 2 } }; r = wv(a) + wv(v[0]) + wv(s.h); println("{a.x} {v[0].x} {s.h.x} {r}"); }

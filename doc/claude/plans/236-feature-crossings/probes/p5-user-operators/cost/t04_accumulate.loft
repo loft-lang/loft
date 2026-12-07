@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — what operator arithmetic on a small record costs (p5-user-operators.md § The reading).
+// Timing: n points appended to a path by `path += p`, n = 2000, 4000, 8000, 16000: the operator against the append it stands for.  The four lines before the last hold the times in ms.
+// EXPECT: 16000 16000 15999 15999
+value struct P { x: integer, y: integer }
+struct Path { pts: vector<P>, n: integer }
+operator plus(self: Path, p: P) -> Path { r = self; r.pts += [p]; r.n += 1; r }
+fn run(n: integer) -> text {
+  a = Path { pts: [], n: 0 }; b = Path { pts: [], n: 0 };
+  t0 = ticks();
+  for i in 0..n { a += P { x: i, y: i }; }
+  t1 = ticks();
+  for i in 0..n { b.pts += [P { x: i, y: i }]; b.n += 1; }
+  t2 = ticks();
+  println("n {n}: operator {(t1 - t0) / 1000}  append {(t2 - t1) / 1000}");
+  "{a.n} {b.n} {a.pts[-1].x} {b.pts[-1].x}"
+}
+fn main() { run(2000); run(4000); run(8000); println(run(16000)); }

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a use case (p5-user-operators.md).
+// a compound form on a LOOP VARIABLE rebinds it (P4-R1): the elements keep their values, and nothing is left unreleased.
+// EXPECT: 1 2 23
+struct M { c: integer }
+operator plus(self: M, o: M) -> M { M { c: self.c + o.c } }
+fn main() { v = [M { c: 1 }, M { c: 2 }]; d = M { c: 10 }; s = 0; for e in v { e += d; s += e.c; } println("{v[0].c} {v[1].c} {s}"); }

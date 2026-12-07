@@ -1,0 +1,35 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — what operator arithmetic on a small record costs (p5-user-operators.md § The reading).
+// Timing: one point integrated 20,000,000 steps (`p = p + v * dt`) as a value struct, a plain struct, three scalars and a tuple through functions.  The line before the last holds the times in ms.
+// EXPECT: 20000 40000 60000 | 20000 40000 60000 | 20000 40000 60000 | 20000 40000 60000 | 20000 40000 60000
+value struct V3 { x: float, y: float, z: float }
+operator plus(self: V3, o: V3) -> V3 { V3 { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z } }
+operator times(self: V3, k: float) -> V3 { V3 { x: self.x * k, y: self.y * k, z: self.z * k } }
+struct H3 { x: float, y: float, z: float }
+operator plus(self: H3, o: H3) -> H3 { H3 { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z } }
+operator times(self: H3, k: float) -> H3 { H3 { x: self.x * k, y: self.y * k, z: self.z * k } }
+fn add3(a: (float, float, float), b: (float, float, float)) -> (float, float, float) { (a.0 + b.0, a.1 + b.1, a.2 + b.2) }
+fn scale3(a: (float, float, float), k: float) -> (float, float, float) { (a.0 * k, a.1 * k, a.2 * k) }
+fn r(f: float) -> integer { (f + 0.5) as integer }
+fn main() {
+  n = 20000000; dt = 0.001;
+  t0 = ticks();
+  p = V3 { x: 0.0, y: 0.0, z: 0.0 }; v = V3 { x: 1.0, y: 2.0, z: 3.0 };
+  for _i in 0..n { p = p + v * dt; }
+  t1 = ticks();
+  q = V3 { x: 0.0, y: 0.0, z: 0.0 };
+  for _i in 0..n { q += v * dt; }
+  t2 = ticks();
+  hp = H3 { x: 0.0, y: 0.0, z: 0.0 }; hv = H3 { x: 1.0, y: 2.0, z: 3.0 };
+  for _i in 0..n { hp = hp + hv * dt; }
+  t3 = ticks();
+  sx = 0.0; sy = 0.0; sz = 0.0; vx = 1.0; vy = 2.0; vz = 3.0;
+  for _i in 0..n { sx = sx + vx * dt; sy = sy + vy * dt; sz = sz + vz * dt; }
+  t4 = ticks();
+  tp = (0.0, 0.0, 0.0); tv = (1.0, 2.0, 3.0);
+  for _i in 0..n { tp = add3(tp, scale3(tv, dt)); }
+  t5 = ticks();
+  println("value struct {(t1 - t0) / 1000}  compound {(t2 - t1) / 1000}  plain struct {(t3 - t2) / 1000}  scalars {(t4 - t3) / 1000}  tuple {(t5 - t4) / 1000}");
+  println("{r(p.x)} {r(p.y)} {r(p.z)} | {r(q.x)} {r(q.y)} {r(q.z)} | {r(hp.x)} {r(hp.y)} {r(hp.z)} | {r(sx)} {r(sy)} {r(sz)} | {r(tp.0)} {r(tp.1)} {r(tp.2)}");
+}

@@ -1,0 +1,31 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — what operator arithmetic on a small record costs (p5-user-operators.md § The reading).
+// Timing: 100,000 particles moved 200 times (`ps[i] = ps[i] + vs[i] * dt`) as a vector of value structs, of plain structs, and as six vectors of floats.  The line before the last holds the times in ms.
+// EXPECT: 200 400 | 200 400 | 200 400 | 200 400
+value struct V3 { x: float, y: float, z: float }
+operator plus(self: V3, o: V3) -> V3 { V3 { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z } }
+operator times(self: V3, k: float) -> V3 { V3 { x: self.x * k, y: self.y * k, z: self.z * k } }
+struct H3 { x: float, y: float, z: float }
+operator plus(self: H3, o: H3) -> H3 { H3 { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z } }
+operator times(self: H3, k: float) -> H3 { H3 { x: self.x * k, y: self.y * k, z: self.z * k } }
+fn r(f: float) -> integer { (f + 0.5) as integer }
+fn main() {
+  n = 100000; rounds = 200; dt = 1.0;
+  ps = [for _i in 0..n { V3 { x: 0.0, y: 0.0, z: 0.0 } }]; vs = [for _i in 0..n { V3 { x: 1.0, y: 2.0, z: 3.0 } }];
+  t0 = ticks();
+  for _k in 0..rounds { for i in 0..n { ps[i] = ps[i] + vs[i] * dt; } }
+  t1 = ticks();
+  qs = [for _i in 0..n { V3 { x: 0.0, y: 0.0, z: 0.0 } }];
+  for _k in 0..rounds { for i in 0..n { qs[i] += vs[i] * dt; } }
+  t2 = ticks();
+  hs = [for _i in 0..n { H3 { x: 0.0, y: 0.0, z: 0.0 } }]; hv = [for _i in 0..n { H3 { x: 1.0, y: 2.0, z: 3.0 } }];
+  for _k in 0..rounds { for i in 0..n { hs[i] = hs[i] + hv[i] * dt; } }
+  t3 = ticks();
+  xs = [for _i in 0..n { 0.0 }]; ys = [for _i in 0..n { 0.0 }]; zs = [for _i in 0..n { 0.0 }];
+  ax = [for _i in 0..n { 1.0 }]; ay = [for _i in 0..n { 2.0 }]; az = [for _i in 0..n { 3.0 }];
+  for _k in 0..rounds { for i in 0..n { xs[i] += ax[i] * dt; ys[i] += ay[i] * dt; zs[i] += az[i] * dt; } }
+  t4 = ticks();
+  println("value struct {(t1 - t0) / 1000}  compound {(t2 - t1) / 1000}  plain struct {(t3 - t2) / 1000}  scalars {(t4 - t3) / 1000}");
+  println("{r(ps[7].x)} {r(ps[-1].y)} | {r(qs[7].x)} {r(qs[-1].y)} | {r(hs[7].x)} {r(hs[-1].y)} | {r(xs[7])} {r(ys[-1])}");
+}

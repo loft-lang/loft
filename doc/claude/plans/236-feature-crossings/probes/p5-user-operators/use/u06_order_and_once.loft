@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a use case (p5-user-operators.md).
+// each operand runs once, left to right; `*` binds before `+`, a unary minus before both, and `+` groups to the left.
+// EXPECT: 213 3 | -98 8 121
+struct M { c: integer }
+operator plus(self: M, o: M) -> M { M { c: self.c * 10 + o.c } }
+operator times(self: M, o: M) -> M { M { c: self.c * 100 + o.c } }
+operator negate(self: M) -> M { M { c: 0 - self.c } }
+fn tick(n: &integer) -> M { n += 1; M { c: n } }
+fn main() { n = 0; s = tick(n) + tick(n) * tick(n); a = M { c: 1 }; b = M { c: 2 }; println("{s.c} {n} | {(-a * b).c} {(a + -b).c} {(a + b + a).c}"); }

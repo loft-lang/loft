@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a use case (p5-user-operators.md).
+// a compound form on an element, a field, a link to an element, and a field of a loop variable: each writes its place.
+// EXPECT: 21 12 | 15
+struct M { c: integer }
+operator plus(self: M, o: M) -> M { M { c: self.c + o.c } }
+struct O { m: M, n: integer }
+fn main() {
+  v = [M { c: 1 }, M { c: 2 }]; d = M { c: 10 }; o = O { m: M { c: 5 }, n: 0 };
+  for e in v { e.c += 0; }
+  l = &v[0]; l += d; l += d;
+  v[1] += d; o.m += d;
+  println("{v[0].c} {v[1].c} | {o.m.c}");
+}
