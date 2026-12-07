@@ -996,6 +996,24 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
             let (vec_offs, vec_nrs, rec_tp) = vec;
             let (data, def_nr, vars, non_null_sets) = ctx;
             let n = n.unspan();
+            // A MOVED parameter (`@PLN239` P4 S4/S5, `<key>@mv<mask>`) is the third way a
+            // callee keeps a caller's record: it owns the store from the call on and frees it
+            // or hands it up, so the record does not outlive the pass to be refilled.
+            let call = match n {
+                Value::Set(_, rhs) => rhs.unspan(),
+                other => other,
+            };
+            if let Value::Call(g, args) = call
+                && (*g as usize) < data.definitions.len()
+                && let moved = data.def(*g).moved_params()
+                && moved != 0
+                && args.iter().enumerate().any(|(i, a)| {
+                    i < 64 && moved & (1u64 << i) != 0 && matches!(a.unspan(), Value::Var(w) if *w == v)
+                })
+            {
+                declined.get_or_insert("handed to a moved parameter");
+                return;
+            }
             match n {
                 Value::Var(w) if *w == v => {
                     // A bare mention reaching here was not consumed by an accounted parent.

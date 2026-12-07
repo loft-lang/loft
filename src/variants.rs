@@ -99,6 +99,11 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
     made
 }
 
+/// The block a bound move places after its statement: the local it handed the callee lets
+/// its store go with a null, which releases nothing.  The store records read it as the store
+/// handed on, as they read the escape move's (`capture_takeover::ESCAPE_MOVE`).
+pub(crate) const LET_GO: &str = "bound move let-go";
+
 /// A call that takes a moved variant: the callee, the mask of the parameters moved, and the
 /// local the caller lets go after the statement — none where the local is the one stored back.
 struct Moved {
@@ -187,7 +192,11 @@ fn retarget(
             };
             out.push(op);
             if let Some(t) = let_go {
-                out.push(Value::Set(t, Box::new(Value::Null)));
+                out.push(crate::data::v_block(
+                    vec![Value::Set(t, Box::new(Value::Null))],
+                    Type::Void,
+                    LET_GO,
+                ));
             }
         }
         *list = out;
