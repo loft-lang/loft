@@ -778,8 +778,19 @@ through, a rebinding callee), pin in `tests/answer_guards.rs`, receipt
 `tests/falsified/239-a-field-stored-back-in-a-non-null-host-keeps-no-store-test.patch` (every
 host taken as non-null: the null host's minted store leaks).  Switch:
 `LOFT_NO_HOST_STORE_STATIC=1`.  q3 answers `50 20 2` on both backends.
+*S4a + S4b gate (2026-12-07, one binary, `LOFT_NO_MOVED_VARIANT=1 LOFT_NO_HOST_STORE_STATIC=1`
+off):* the emitted census falls in every group but one — byte code M2 8002 → 7996, M8 1810 →
+1804, M11 1094 → 1080; C M2 6916 → 6906, M3 3961 → 3955, M2-w 19856 → 19806; IR M2 5844 → 5839,
+M3 3357 → 3356 — and byte code M2-J rises by 1 in the guard's `dup`, whose every call is moved:
+the original's body is still emitted beside the variant's.  `records_lifetime_ratchet` passes
+over the corpus and the suite; the checker reports each guard's defect with its cure off
+(`own_sweep` CAUGHT).  `probes/d2-tree/bench.loft --ship`: hashes equal per size, `build_rec`
+149.5 ns per node at 2000 against 153.2 off (noise), `tree_insert` 61.9: `insert_rec`'s root
+store-back is moved and its field write-backs keep no store test, so what is left between the two
+is the recursion, not a decider.
 Open: `vector_call_rebind`, `fnref_call_rebind` and `host_result`, each its own sub-step; the
-moved variant takes record parameters only.
+moved variant takes record parameters only, and a callee whose every call is moved still emits
+its original body.
 
 **S5 — bound use: the move body when the argument is dead after, the copy body when it is live
 (M).** The rest of G1 and G3 (`get_free_vars.rs:970`, `:1057`, `pair_literal_buffers`,
