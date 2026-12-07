@@ -2086,6 +2086,8 @@ impl Parser {
                     return Value::Block(bl);
                 };
                 let inst = self.instantiate_template_lambda(d as u32);
+                // loft#2831 — a local the template noted as holding `d` holds `inst` here.
+                self.vars.remap_fn_lambda(d as u32, inst);
                 let mut out = Value::Null;
                 self.emit_lambda_code_in(&mut out, inst, Some(w));
                 out

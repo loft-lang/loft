@@ -31,6 +31,15 @@
 //! the last pass's elements out to run their hooks (`takeover_before`) — the closure that took
 //! the store runs them at its own release (`scopes::capture_adoption::guard_on_owner`).
 //!
+//! A FN-REF parameter is taken over the same way (loft#2831).  Its capture is the function in
+//! `g` and its closure record in `g__clos`; the owner slot `g__own` takes that record, and the
+//! record's cascade releases it through the d_nr dispatch (`OpDropFnRef`).  The owner is the
+//! fn-ref local handed over, read as its closure (`OpFnRefClosure`), and each compiler temp
+//! copied from it: a store-back `f = wrapc(f)` releases the displaced value through such a temp,
+//! after `f` already holds the closure over it.  Its hook is the `OpDropFnRef` before its free,
+//! which the closure runs (`Hooks::Captured`).  It is left to the run-time take-over, never the
+//! escape move.
+//!
 //! A FIELD or ELEMENT argument (`mk(o.inner)`, `mkv(o.items)`, `mk(vs[0])`) lives in the store
 //! of the local it is read from, so that local is its owner (`owner_place`), and the owner slot
 //! takes the capture's own reference — the member, where the slot's cascade walks the captured
@@ -64,6 +73,9 @@ struct Capture {
     param: usize,
     slot: u16,
     own: u16,
+    /// A FN-REF parameter (loft#2831): `slot` is its closure record (`<p>__clos`), and an
+    /// owner's store is the closure half of the fn-ref local handed over (`OpFnRefClosure`).
+    fn_ref: bool,
 }
 
 struct Ops {
@@ -79,6 +91,7 @@ struct Ops {
     set_dbref: u32,
     null_ref: u32,
     database: u32,
+    drop_fn_ref: u32,
 }
 
 /// Rewrite every release of an owner a factory call borrowed in `d_nr`.
@@ -97,7 +110,14 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     // `LOFT_NO_ESCAPE_MOVE=1` leaves every owner to the take-over.
     if !crate::env_once!(std::env::var_os("LOFT_NO_ESCAPE_MOVE").is_some()) {
         let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
-        let moved = escape_moves(data, database, d_nr, &owners, &mut code);
+        // A fn-ref owner (loft#2831) is left to the run-time take-over: the escape move reads
+        // a record owner's store as the local itself.
+        let records: Vec<_> = owners
+            .iter()
+            .filter(|(o, _, _)| !is_fn_local(data, d_nr, *o))
+            .cloned()
+            .collect();
+        let moved = escape_moves(data, database, d_nr, &records, &mut code);
         data.definitions[d_nr as usize].code = code;
         owners.retain(|(o, _, _)| !moved.contains(o));
         if owners.is_empty() {
@@ -117,6 +137,7 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
         set_dbref: data.def_nr("OpSetDbRef"),
         null_ref: data.def_nr("OpNullRefSentinel"),
         database: data.def_nr("OpDatabase"),
+        drop_fn_ref: data.def_nr("OpDropFnRef"),
     };
     let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
     let cx = Cx {
@@ -829,6 +850,31 @@ fn owners(
     data.def(d_nr).code.any_node(&mut |n| {
         if let Value::Call(f, args) = n.unspan() {
             for c in factory_captures(data, database, *f) {
+                // A fn-ref local handed to a fn-ref parameter (loft#2831): the local owns its
+                // closure record, and so does each compiler temp copied from it (the displaced
+                // value of a store-back, `f = wrapc(f)`).  The closure runs the record's hooks
+                // (`OpDropFnRef`) at its own release, so the plan is `Hooks::Captured`.
+                if c.fn_ref {
+                    let Some(Value::Var(a)) = args.get(c.param).map(Value::unspan) else {
+                        continue;
+                    };
+                    for o in fn_owners(data, d_nr, *a) {
+                        match out.iter().position(|(v, _, _)| *v == o) {
+                            Some(i) if out[i].2 == Hooks::Captured => {
+                                if !out[i]
+                                    .1
+                                    .iter()
+                                    .any(|k| k.lambda == c.lambda && k.slot == c.slot)
+                                {
+                                    out[i].1.push(c);
+                                }
+                            }
+                            Some(_) => {}
+                            None => out.push((o, vec![c], Hooks::Captured)),
+                        }
+                    }
+                    continue;
+                }
                 let Some(place) = args
                     .get(c.param)
                     .and_then(|a| owner_place(data, database, vars, a))
@@ -885,6 +931,38 @@ fn owners(
                     }
                 }
             }
+        }
+        false
+    });
+    out
+}
+
+/// Is `v` a function-value local of `d_nr`?
+fn is_fn_local(data: &Data, d_nr: u32, v: u16) -> bool {
+    let vars = &data.def(d_nr).variables;
+    v < vars.count() && matches!(vars.tp(v).base(), Type::Function(..))
+}
+
+/// The owners of the closure record fn-ref local `a` holds when it is handed to a factory: `a`
+/// itself, and every compiler temp of the frame assigned `a` whole (`t = a`), which holds the
+/// same record after `a` is rebound — the store-back's displaced value.  A parameter owns
+/// nothing here (its caller does).  Every take-over is guarded at run time by the holder's
+/// slot naming the owner's record, so an owner listed here that never holds it takes nothing.
+fn fn_owners(data: &Data, d_nr: u32, a: u16) -> Vec<u16> {
+    let vars = &data.def(d_nr).variables;
+    if !is_fn_local(data, d_nr, a) || vars.is_argument(a) {
+        return Vec::new();
+    }
+    let mut out = vec![a];
+    data.def(d_nr).code.any_node(&mut |n| {
+        if let Value::Set(t, val) = n
+            && matches!(val.unspan(), Value::Var(x) if *x == a)
+            && *t != a
+            && is_fn_local(data, d_nr, *t)
+            && vars.is_compiler_generated(*t)
+            && !out.contains(t)
+        {
+            out.push(*t);
         }
         false
     });
@@ -1119,8 +1197,12 @@ fn factory_captures(data: &Data, database: &crate::database::Stores, f: u32) -> 
             if data.attr(record, &own_name) == usize::MAX {
                 continue;
             }
+            // A fn-ref parameter's capture compares by its closure record, `<p>__clos`.
+            let clos_name = format!("{}__clos", a.name);
+            let fn_ref = matches!(a.typedef.base(), Type::Function(..))
+                && data.attr(record, &clos_name) != usize::MAX;
             let (slot, own) = (
-                database.position(kt, &a.name),
+                database.position(kt, if fn_ref { &clos_name } else { &a.name }),
                 database.position(kt, &own_name),
             );
             if slot != u16::MAX && own != u16::MAX {
@@ -1129,6 +1211,7 @@ fn factory_captures(data: &Data, database: &crate::database::Stores, f: u32) -> 
                     param,
                     slot,
                     own,
+                    fn_ref,
                 });
             }
         }
@@ -1144,6 +1227,16 @@ struct Cx<'a> {
 }
 
 impl Cx<'_> {
+    /// What owner `o`'s store is read as: a fn-ref owner's closure record (loft#2831), or the
+    /// record local itself.
+    fn store(&self, o: u16) -> Value {
+        if self.is_fn_var(o) {
+            Value::Call(self.ops.fn_ref_closure, vec![Value::Var(o)])
+        } else {
+            Value::Var(o)
+        }
+    }
+
     fn is_fn_var(&self, v: u16) -> bool {
         let vars = &self.data.def(self.d_nr).variables;
         v < vars.count() && matches!(vars.tp(v).base(), Type::Function(..))
@@ -1293,10 +1386,16 @@ impl Cx<'_> {
     /// other statement answers no, and its hook (if it is one) stays where the scope pass put
     /// it — a release with no hook in front of it has nothing to move.
     fn hook_of(&self, node: &Value, owner: u16) -> bool {
+        let names_owner = |args: &[Value]| matches!(args, [arg] if matches!(arg.unspan(), Value::Var(x) if *x == owner));
+        // A fn-ref owner's hook is the dispatch over its record's cascade (loft#2831).
+        if let Value::Call(op, args) = node.unspan()
+            && *op == self.ops.drop_fn_ref
+        {
+            return names_owner(args);
+        }
         let Value::If(test, then, _) = node.unspan() else {
             return false;
         };
-        let names_owner = |args: &[Value]| matches!(args, [arg] if matches!(arg.unspan(), Value::Var(x) if *x == owner));
         matches!(test.unspan(), Value::Call(op, args)
                 if *op == self.ops.conv_bool_ref && names_owner(args))
             && matches!(then.unspan(), Value::Call(op, args)
@@ -1521,7 +1620,7 @@ impl Cx<'_> {
                     self.empty(own.clone()),
                     Value::Boolean(false),
                     v_if(
-                        Value::Call(ops.distinct, vec![own, Value::Var(o)]),
+                        Value::Call(ops.distinct, vec![own, self.store(o)]),
                         Value::Boolean(false),
                         Value::Boolean(true),
                     ),
@@ -1594,11 +1693,11 @@ impl Cx<'_> {
                         Value::Int(i32::try_from(c.lambda).unwrap_or(i32::MAX)),
                     ],
                 );
-                let names_o = not(Value::Call(ops.distinct, vec![slot(c.slot), Value::Var(o)]));
+                let names_o = not(Value::Call(ops.distinct, vec![slot(c.slot), self.store(o)]));
                 let test = and(
                     lambda,
                     and(
-                        not(Value::Call(ops.ref_is_null, vec![Value::Var(o)])),
+                        not(Value::Call(ops.ref_is_null, vec![self.store(o)])),
                         and(
                             not(Value::Call(ops.ref_is_null, vec![clos()])),
                             and(

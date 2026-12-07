@@ -278,6 +278,19 @@ impl Run<'_> {
                         }
                     }
                 }
+                self.check_fn_lambda(*x, val);
+                // loft#2831 — a fn-ref bound to a factory's answer borrows the stores the answer
+                // names (the arguments its closure captured): its own release frees none.
+                if let Value::Call(d, _) = val.unspan()
+                    && matches!(
+                        self.data.def(self.d_nr).variables.tp(*x).base(),
+                        crate::data::Type::Function(..)
+                    )
+                    && !crate::capture_takeover::captured_params(self.data, *d).is_empty()
+                {
+                    let named = Self::stores_of(&Self::pts(&st, *x));
+                    self.fn_borrowed.entry(*x).or_default().extend(named);
+                }
                 self.shapes_bind(&mut st, v, *x, val, &mints_before, alone_before);
                 self.shapes_walk_bind(&mut st, *x, val);
                 Some((st, out))
@@ -631,6 +644,46 @@ impl Run<'_> {
             format!(
                 "`{name}` is a copy the code generator makes of a `{ty}`, which owns a droppable \
                  and declares no OpCopy: the copy and its source each run the drop hook"
+            ),
+        );
+    }
+
+    /// loft#2831 — a fn-ref local the variable table says holds one capturing lambda `L`
+    /// (`fn_lambda_of`) has its closure released by `L`'s record cascade and is called as `L`
+    /// directly, so every value bound to it must be `L`'s closure, or null.  Any other value is
+    /// a store the release ends as a record of the wrong type.  A value with no closure as its
+    /// tail (a call, another variable) is no `L` record, so it is a finding too.
+    fn check_fn_lambda(&mut self, x: u16, val: &Value) {
+        enum Held {
+            Null,
+            Lambda(u32),
+            Other,
+        }
+        fn tail(v: &Value) -> Held {
+            match v.unspan() {
+                Value::FnRef(d, _, _) => u32::try_from(*d).map_or(Held::Other, Held::Lambda),
+                Value::Null => Held::Null,
+                Value::Block(bl) => bl.operators.last().map_or(Held::Other, tail),
+                _ => Held::Other,
+            }
+        }
+        let vars = &self.data.def(self.d_nr).variables;
+        let Some(lambda) = vars.fn_lambda_of(x) else {
+            return;
+        };
+        match tail(val) {
+            Held::Null => return,
+            Held::Lambda(l) if l == lambda => return,
+            Held::Lambda(_) | Held::Other => {}
+        }
+        let (name, l) = (self.var_name(x), self.data.def(lambda).name().to_string());
+        self.find(
+            "wrong-end",
+            u32::MAX,
+            format!(
+                "`{name}` is released and called as the closure `{l}`, the one lambda the \
+                 variable table says it holds, but is bound to another value: its release ends \
+                 that store as a record of the wrong type"
             ),
         );
     }

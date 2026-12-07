@@ -742,7 +742,13 @@ impl Run<'_> {
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_SHARED").is_some())
         {
             let held = Self::pts(&st, old);
-            let named = Self::pts(&st, new);
+            let mut named = Self::pts(&st, new);
+            // A store `new` reaches through a factory's capture (`factory_shared`, @C180) is
+            // the CAPTURED argument's, not the closure record `new` holds, and the run-time
+            // test compares records: `old` keeps it (loft#2831).
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_FRESH").is_some()) {
+                named.retain(|p| !matches!(p, Pt::Store(k) if self.borrowed_by(new, *k)));
+            }
             let mut s = st;
             let one = matches!(Self::stores_of(&held)[..], [k]
                 if held.iter().all(|p| *p == Pt::Store(k))
@@ -1183,6 +1189,8 @@ impl Run<'_> {
                     !s.vars.iter().any(|(&v, p)| {
                         v != f
                             && p.contains(&Pt::Store(*k))
+                            // A factory's answer borrows the record; it is no holder of it.
+                            && !self.fn_borrowed.get(&v).is_some_and(|b| b.contains(k))
                             && (v >= function.count()
                                 || self.released_records.contains(&v)
                                 || !(super::decide::is_record_name(function.name(v))
@@ -1592,7 +1600,18 @@ impl Run<'_> {
                 },
             ));
         }
-        if def.returned().heap_dep().is_none() && !fn_answer {
+        // loft#2831 — a closure the callee builds and answers (`Fresh`) is a store of its own,
+        // as a fn-ref copied out of a field is (`OpCopyClosure`): the holder releases it or
+        // hands it on, and a factory's answer that captured it reads it.  Without it the
+        // records saw no store a fn-ref local owns, so its release under a closure that still
+        // read it was no read after the end.  `LOFT_RECORDS_NO_FN_FRESH=1` reads it as before.
+        let fn_fresh = matches!(def.returned().base(), crate::data::Type::Function(..))
+            && matches!(self.summaries.get(&d), Some(Summary::Fresh))
+            && self
+                .fn_fresh_calls
+                .contains(&(std::ptr::from_ref(node) as usize))
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_FRESH").is_some());
+        if def.returned().heap_dep().is_none() && !fn_answer && !fn_fresh {
             if bodied {
                 self.call_write_backs(&mut s, node, d, args);
             }
@@ -1737,6 +1756,9 @@ impl Run<'_> {
             Summary::Unknown => Val::unknown(),
             Summary::Fresh => {
                 let site = self.site(node, Origin::Call(d));
+                if fn_fresh {
+                    self.fn_fresh_sites.insert(site);
+                }
                 let k = Self::fresh(&mut s, site);
                 // A `-> T?` callee may answer null instead: the store is live only where the
                 // answer names it.

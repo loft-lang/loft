@@ -543,7 +543,43 @@ impl Run<'_> {
         args: &[Value],
         st: State,
     ) -> (Option<State>, Option<State>) {
+        if self.closures_one_borrowing(args, &st) {
+            return (Some(st), None);
+        }
         self.decide_distinct_plain(args, st)
+    }
+
+    /// What fn-ref `g`'s closure RECORD may be: never a store `g` borrows through a factory's
+    /// capture (loft#2831), which is the argument's, not the record.  With none left the
+    /// record is unknown, so a test over it is undecided.
+    fn record_of(&self, st: &State, g: u16) -> Option<Pts> {
+        let mut p = Self::pts(st, g);
+        p.retain(|q| !matches!(q, Pt::Store(k) if self.borrowed_by(g, *k)));
+        (!p.is_empty()).then_some(p)
+    }
+
+    /// loft#2831 — are the operands two closures' records, one of which borrows the other's
+    /// one own store through a factory's capture?  A record never captures itself, so the two
+    /// are distinct.  Anything else, or a record with more than one store, answers no: the
+    /// plain test then decides as it would without the borrow.
+    fn closures_one_borrowing(&self, args: &[Value], st: &State) -> bool {
+        let closure_of = |v: Option<&Value>| match v.map(Value::unspan) {
+            Some(Value::Call(op, a)) if *op == self.ops.fnref_closure => {
+                match a.first().map(Value::unspan) {
+                    Some(Value::Var(g)) => Some(*g),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let (Some(x), Some(y)) = (closure_of(args.first()), closure_of(args.get(1))) else {
+            return false;
+        };
+        let borrowed_by_other = |own: u16, other: u16| {
+            matches!(self.record_of(st, own).map(|p| Self::stores_of(&p)).as_deref(), Some([k])
+                if self.fn_borrowed.get(&other).is_some_and(|b| b.contains(k)))
+        };
+        borrowed_by_other(x, y) || borrowed_by_other(y, x)
     }
 
     /// `OpDistinctStore` without the view pairs: the identity test as the stores alone decide it.
@@ -566,9 +602,10 @@ impl Run<'_> {
                         (!whole.is_empty() && whole.iter().all(|p| matches!(p, Pt::Null)))
                             .then(|| [Pt::Null].into())
                     }),
+                // A closure's RECORD (`Self::record_of`).
                 Value::Call(op, a) if *op == self.ops.fnref_closure => {
                     match a.first().map(Value::unspan) {
-                        Some(Value::Var(g)) => Some(Self::pts(&st, *g)),
+                        Some(Value::Var(g)) => self.record_of(&st, *g),
                         _ => None,
                     }
                 }
