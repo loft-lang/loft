@@ -71,6 +71,13 @@ record (`t.a.items` and `t.b`), as each field is its own storage (`places_part`)
 pair counts as shared again.  The bisect step after `LOFT_NO_WALK_APART_CALLS` when a call
 hands two fields of one value or a choice.
 
+**`LOFT_NO_OWN_REMOVAL_BY_INDEX=1`** (`@FR-I-Item`, `@FR-I-Remove`, default-ON, post-pass-2, BOTH
+backends) leaves a vector walk's own `e#remove` as the walk's removal where a loop variable is
+read after it, instead of the removal by index `v.remove(e#index)` the plain walk follows
+(`Parser::own_removal_by_index`, `walk_follow.rs`).  The bisect step when a write through the
+loop variable before its own removal is lost, or the variable reads something other than the
+removed element after it.
+
 **`LOFT_NO_WALK_FIXUP=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2, BOTH
 backends) registers a walk whose every move is an insert or a removal its own body makes by a
 name of the walked vector, where the rule keeps its plain step and writes the index's fix-up
