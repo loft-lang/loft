@@ -97,7 +97,9 @@ struct Walked<'a> {
 /// removal of the element itself copies it into.
 struct LoopViews {
     views: Vec<u16>,
-    size: Value,
+    /// The element size the cursor's read names; `None` for a LINKED record type, which a
+    /// vector stores by pointer and the cursor reads with `OpVectorRefNullable`.
+    size: Option<Value>,
     /// A local of the loop's pass: it owns the copy, released at the next copy and at the
     /// pass's end.
     keep: u16,
@@ -167,13 +169,14 @@ impl Parser {
         let Value::Call(read, args) = rhs.tail().unspan() else {
             return None;
         };
-        if !matches!(
-            self.data.def(*read).name(),
-            "OpGetVectorNullable" | "OpGetVector"
-        ) {
-            return None;
-        }
-        let size = args.get(1)?.clone();
+        // The cursor's read, in either spelling: a record stored in line, or a LINKED one (a
+        // type a keyed collection holds), which a vector stores by pointer.  Which one a type
+        // takes depends on declarations far from the walk, so both follow alike (@C191).
+        let size = match (self.data.def(*read).name(), args.len()) {
+            ("OpGetVectorNullable" | "OpGetVector", 3) => Some(args[1].clone()),
+            ("OpVectorRefNullable" | "OpVectorRef", 2) => None,
+            _ => return None,
+        };
         let views: Vec<u16> = ops[1..]
             .iter()
             .filter_map(|s| match s.unspan() {
@@ -489,11 +492,16 @@ impl Parser {
 
     /// `v[x#index]`, read as the walk's cursor reads it.
     fn element_at(&self, vector: &Value, lv: &LoopViews, w: &Walked<'_>) -> Value {
-        let read = self.data.def_nr("OpGetVectorNullable");
-        Value::Call(
-            read,
-            vec![vector.clone(), lv.size.clone(), Value::Var(w.index)],
-        )
+        match &lv.size {
+            Some(size) => Value::Call(
+                self.data.def_nr("OpGetVectorNullable"),
+                vec![vector.clone(), size.clone(), Value::Var(w.index)],
+            ),
+            None => Value::Call(
+                self.data.def_nr("OpVectorRefNullable"),
+                vec![vector.clone(), Value::Var(w.index)],
+            ),
+        }
     }
 
     /// Each loop variable read again at `x#index`, after the fix-up.

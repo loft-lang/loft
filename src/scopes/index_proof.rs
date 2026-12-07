@@ -76,10 +76,16 @@ impl ProvenRemovals {
                         steps.push((*v, *vec));
                     }
                 }
+                // The cursor's read, in either spelling: in line (the index third) or a LINKED
+                // record type, stored by pointer (`OpVectorRef…`, the index second).
                 Value::Call(d, args)
-                    if matches!(data.def(*d).name(), "OpGetVectorNullable" | "OpGetVector") =>
+                    if let Some(at) = match data.def(*d).name() {
+                        "OpGetVectorNullable" | "OpGetVector" => Some(2),
+                        "OpVectorRefNullable" | "OpVectorRef" => Some(1),
+                        _ => None,
+                    } =>
                 {
-                    if let Some(Value::Var(ix)) = args.get(2).map(Value::unspan) {
+                    if let Some(Value::Var(ix)) = args.get(at).map(Value::unspan) {
                         cursors.push((*v, *ix));
                     }
                 }
