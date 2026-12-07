@@ -196,7 +196,15 @@ class the README started from, and no program measured has it.
    cases of § The cases answer the same with `LOFT_NO_WALK_FIXUP` on and off.  The
    holder's element moves (`h8`–`h10`) are BUILT: the walk reads its vector at a holder index
    that takes the same fix-up, and ends when its vector is removed.  Still to build: P3 (the
-   loop variable follows, `u3`, `u8`: today the write is lost with an advice).
+   loop variable follows, `u3`, `u8`: today the write is lost with an advice).  Its form, from
+   @PLN236 C14's ruling (G2, the re-aimed form) under the rule that a store's end is decided
+   at compile time: the walk owns a home record, made before the loop and freed after it on
+   every path.  Beside the fix-up of each move before the element the variable is re-aimed at
+   `v[i]`; at the removal of its own element it is copied into the home and aimed there, so it
+   keeps the removed record and a write to it lands nowhere (`u2`, `k1`–`k7` unchanged).  The
+   scope pass then copies the variable at no removal of such a walk: the `@C190` proof grows a
+   third answer, "followed", beside "after the element" and "unknown".  The variable's free is
+   the home's, the same on every run.
 4. **What the table is for**, written in `doc/claude/plans/236-feature-crossings/c10-full-iterator.md`
    and in `(I-Position)`: one line per class that stays, with its case.  The F1, F4 and F6
    cases graduate to suite cells under `I-Position`.
