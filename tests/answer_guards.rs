@@ -471,3 +471,53 @@ fn a_recursion_answering_its_own_results_asks_no_store_kind() {
         "simplify IR under LOFT_NO_HOST_RESULT_STATIC=1: the run-time form\n{simplify}"
     );
 }
+
+#[test]
+fn a_local_bound_from_a_call_moves_its_store_when_dead_after() {
+    let file = "239-a-local-bound-from-a-call-moves-its-store-when-dead-after.loft";
+    let shared = introspect(file, &[("LOFT_NO_BOUND_MOVE", "1")]);
+    let on = introspect(file, &[]);
+    for f in [
+        "n_test_moved_straight",
+        "n_test_moved_loop",
+        "n_test_moved_reused_name",
+        "n_test_moved_kept_result",
+        "n_test_moved_in_arm",
+    ] {
+        let (s, o) = (ir_section(&shared, f), ir_section(&on, f));
+        assert!(
+            !s.contains("@mv"),
+            "under the switch {f} calls the shared callee\n{s}"
+        );
+        assert!(
+            o.contains("n_canon@mv1(") && o.contains("{#bound move let-go"),
+            "{f} calls the moved variant and lets its argument go\n{o}"
+        );
+    }
+    // A name bound in an earlier loop too is refilled through a call buffer per pass: the
+    // let-go releases that buffer with the local, so the next pass mints afresh.
+    let m3 = ir_section(&on, "n_test_moved_reused_name");
+    let let_go: Vec<&str> = m3
+        .lines()
+        .skip_while(|l| !l.contains("{#bound move let-go"))
+        .skip(1)
+        .take_while(|l| !l.contains("}#bound move let-go"))
+        .collect();
+    assert!(
+        let_go.len() == 2
+            && let_go[0].trim_start().starts_with("ef(")
+            && let_go[1].trim_start().starts_with("__ref_"),
+        "m3's let-go releases the local and its call buffer\n{m3}"
+    );
+    for f in [
+        "n_test_kept_read_after",
+        "n_test_kept_answered_read_after",
+        "n_test_kept_read_after_loop",
+    ] {
+        let o = ir_section(&on, f);
+        assert!(
+            !o.contains("@mv"),
+            "{f} reads its argument after the call and keeps the shared callee\n{o}"
+        );
+    }
+}
