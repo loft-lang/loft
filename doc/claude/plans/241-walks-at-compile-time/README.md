@@ -222,6 +222,13 @@ Each cell that graduates becomes a suite cell under its rule with a `@falsified-
    answers (the `I-Resume` cells and @PLN236 `full/f13`, `f14`, both backends) and costs 1.6× on
    the interpreter, 5.5× native (finishing.md § F7, measured).  A change stamp would cost every
    write into every keyed collection a counter bump to save what the hint saves with one compare.
+4. Where is the count of registered walks held?  The rewrite census (a PR step, seconds) holds
+   the benches at zero.  The selfhost's walks sit in two programs: `selfhost/compare/scoped.loft`
+   (19 walks, 77 s for the census on the release binary) and `selfhost/front/cgen.loft` (14,
+   71 s); the other compiling entry programs hold none or one, at 16 s and up.  The count is
+   the same on a second run, and `LOFT_NO_WALK_APART_CALLS=1` raises `scoped`'s to 40.  The
+   owner's call: a PR step over the two programs, a nightly step over every entry program, or
+   no ratchet.
 
 ## Cross-arc dependencies
 
