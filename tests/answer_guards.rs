@@ -27,8 +27,12 @@
 //!   exit that answers a fresh record, and the caller's bind displaces nothing; where
 //!   `@FR-R-Rebind` admits, the call names the plain function with the local as its buffer.
 //!
+//! - The field stored back (@PLN239 P4 S4): `t.left = f(t.left, k)` admitted by
+//!   `@FR-R-HostStore` keeps no `OpDistinctStore` release after its adopt where the host is not
+//!   null at the call and the callee never rebinds its argument.
+//!
 //! `LOFT_NO_ANSWER_GUARDS=1` keeps the first two guards, `LOFT_NO_LIVE_BUFFER_GUARDS=1` the
-//! third, `LOFT_NO_BUFFER_AT_CALL=1` the read use's and `LOFT_NO_PARAM_REBIND_OWNER=1` the fourth, `LOFT_NO_MOVED_VARIANT=1` the shared callee; the values and the store census of both cells are
+//! third, `LOFT_NO_BUFFER_AT_CALL=1` the read use's and `LOFT_NO_PARAM_REBIND_OWNER=1` the fourth, `LOFT_NO_MOVED_VARIANT=1` the shared callee, `LOFT_NO_HOST_STORE_STATIC=1` the store test; the values and the store census of both cells are
 //! the scripts' own (`158-mint-window.loft`, `1550-a-view-of-one-of-several-arguments-is-copied.loft`).
 use std::path::{Path, PathBuf};
 
@@ -50,6 +54,7 @@ fn introspect(file: &str, env: &[(&str, &str)]) -> String {
         .env_remove("LOFT_NO_PARAM_REBIND_OWNER")
         .env_remove("LOFT_NO_MOVED_VARIANT")
         .env_remove("LOFT_NO_REBIND_PLACE")
+        .env_remove("LOFT_NO_HOST_STORE_STATIC")
         .arg("introspect")
         .arg(script(file));
     for (k, v) in env {
@@ -312,4 +317,44 @@ fn a_local_stored_back_moves_its_store_into_the_callee() {
         !k.contains("@mv"),
         "the declined cases name the shared callee\n{k}"
     );
+}
+
+/// Every `write_back_call` block of `ir`, and whether it still tests the answer's store.
+fn write_backs(ir: &str) -> Vec<bool> {
+    ir.split("{#write_back_call(")
+        .skip(1)
+        .map(|b| {
+            b.split("}#write_back_call(")
+                .next()
+                .unwrap_or("")
+                .contains("OpDistinctStore")
+        })
+        .collect()
+}
+
+#[test]
+fn a_field_stored_back_in_a_non_null_host_keeps_no_store_test() {
+    let file = "239-a-field-stored-back-in-a-non-null-host-keeps-no-store-test.loft";
+    let kept = introspect(file, &[("LOFT_NO_HOST_STORE_STATIC", "1")]);
+    let on = introspect(file, &[]);
+    for f in ["n_insert", "n_test_static"] {
+        assert_eq!(
+            write_backs(ir_section(&kept, f)),
+            vec![true, true],
+            "{f} IR under the switch: each write-back tests the answer's store"
+        );
+        let ir = ir_section(&on, f);
+        assert_eq!(
+            write_backs(ir),
+            vec![false, false],
+            "{f} IR: a non-null host's write-back releases nothing\n{ir}"
+        );
+    }
+    for f in ["n_late", "n_rebound", "n_through", "n_test_kept"] {
+        let ir = ir_section(&on, f);
+        assert!(
+            write_backs(ir).iter().all(|&t| t),
+            "{f} IR: a host that may be null keeps the store test\n{ir}"
+        );
+    }
 }
