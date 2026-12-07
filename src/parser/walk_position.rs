@@ -1669,6 +1669,10 @@ impl Parser {
                 .iter()
                 .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)));
 
+        // @PLN241 P1b — what a statement after which every path leaves the walk moves, the walk
+        // never steps over: its effects are read off the body without those statements.
+        let stepped_body = body_without_exits(body_stmts);
+        let body_stmts: &[Value] = stepped_body.as_deref().unwrap_or(body_stmts);
         let mut direct_reorders = Vec::new();
         let mut direct_moves = Vec::new();
         let mut direct_grows = Vec::new();
@@ -2930,4 +2934,80 @@ fn inject_vec_stage_before_yield(
             inject_vec_stage_before_yield(child, op_stage, live_vec, walk_var, elem_db_tp);
         }),
     }
+}
+
+/// @PLN241 P1b, `@FR-R-WalkPlain` — the walk's body with every statement after which each path
+/// leaves the walk taken out (`None` where there is none), for reading what can reach its next
+/// step.  Such a statement runs, and then the function returns before the walk steps again, so
+/// a move it makes reaches no step: `v.remove(i); return;`, or `return []` written into the
+/// return buffer the walk reads.  A statement that holds a `break` or `continue` is never taken
+/// out whole, since it may jump back to the next step; its blocks are read instead.
+/// `LOFT_NO_WALK_EXIT=1` reads the whole body.
+fn body_without_exits(body: &[Value]) -> Option<Vec<Value>> {
+    if crate::env_once!(std::env::var("LOFT_NO_WALK_EXIT").is_ok_and(|v| v != "0")) {
+        return None;
+    }
+    let mut out = body.to_vec();
+    strip_exits(&mut out).then_some(out)
+}
+
+/// Take out each statement of `ops` that every path after it leaves by `return`, and look
+/// inside the others.  Answers whether anything was taken out.
+fn strip_exits(ops: &mut [Value]) -> bool {
+    let mut changed = false;
+    for k in 0..ops.len() {
+        if !has_jump(&ops[k]) && seq_leaves(&ops[k + 1..]) {
+            ops[k] = Value::Null;
+            changed = true;
+        } else {
+            changed |= strip_exits_in(&mut ops[k]);
+        }
+    }
+    changed
+}
+
+/// The statement sequences under `v`: a block's, an inlined block's, a loop body's.  Every
+/// sequence is read with nothing assumed after it, so a statement inside one is taken out only
+/// where its own sequence returns after it — whatever the enclosing statement does next.
+fn strip_exits_in(v: &mut Value) -> bool {
+    let mut changed = false;
+    match v.unspan_mut() {
+        Value::Block(b) | Value::Loop(b) => changed |= strip_exits(&mut b.operators),
+        Value::Insert(ops) => changed |= strip_exits(ops),
+        other => other.for_each_child_mut(&mut |c| changed |= strip_exits_in(c)),
+    }
+    changed
+}
+
+/// Every path through `ops`, run in order, reaches a `return` before any `break` or `continue`.
+/// The fallback answers no: a statement this does not read as leaving (a loop, a call, an
+/// expression) may finish normally, and a jump before the return may reach the next step.
+fn seq_leaves(ops: &[Value]) -> bool {
+    for s in ops {
+        if always_leaves(s) {
+            return true;
+        }
+        if has_jump(s) {
+            return false;
+        }
+    }
+    false
+}
+
+/// `v` returns on every path: a `return`, a block whose statements do, an `if` whose two
+/// branches do.  Anything else may finish normally, so it answers no.
+fn always_leaves(v: &Value) -> bool {
+    match v.unspan() {
+        Value::Return(_) => true,
+        Value::Block(b) => seq_leaves(&b.operators),
+        Value::Insert(ops) => seq_leaves(ops),
+        Value::If(c, t, e) => !has_jump(c) && always_leaves(t) && always_leaves(e),
+        _ => false,
+    }
+}
+
+/// `v` holds a `break` or `continue` anywhere, in an inner loop too: read as one that may jump
+/// to the walk's next step, the refusing direction.
+fn has_jump(v: &Value) -> bool {
+    v.any_node(&mut |n| matches!(n, Value::Break(_) | Value::Continue(_)))
 }
