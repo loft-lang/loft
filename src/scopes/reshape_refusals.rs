@@ -721,8 +721,16 @@ fn def_reshape_refusals(
             Type::Hash(_, _, _) | Type::Index(_, _, _) | Type::Radix(_, _, _) | Type::Trie(_, _, _)
         );
         // The two causes destroy the place differently, so they read differently and have
-        // different ways out — but the verdict is the same.
-        let cause = if d.rebuilt_part {
+        // different ways out — but the verdict is the same.  A RECORD holds no elements to
+        // renumber: a call that reshapes one (`f = fn() { t.left = null; }`) writes a field of
+        // it, which reads as the overwrite it is.
+        let record_container = matches!(
+            crate::data::Type::peel_link(function.tp(d.container)),
+            Type::Reference(_, _) | Type::Enum(_, true, _)
+        );
+        let cause = if d.rebuilt_part
+            || (record_container && matches!(d.cause, ViewCause::Reshaped))
+        {
             ViewCause::Overwritten
         } else {
             d.cause

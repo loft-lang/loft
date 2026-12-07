@@ -508,7 +508,10 @@ head node would show in its meaning: a parameter (its caller decides its place),
 itself a link, one a link also binds to something other than a field (a place return of a `&`
 parameter), one copied whole (`x = head` copies where `x = h.f` views), and one a closure
 captures.  A link that names such a local AND a field is refused at the bind of the local, the
-way a text link that names two kinds of place is.  **Why.** A link that started at a frame slot
+way a text link that names two kinds of place is.  A struct-enum `τ` on a size cycle holds its
+own type out of line too (`Neg { e: Expr }`), and its local takes the head node where a link
+that names it is also re-pointed into a variant's child: its link then reads `τ?` as a struct
+local's does, so a link that never steps keeps the frame slot and the type it had.  **Why.** A link that started at a frame slot
 and stepped into a child field had to change its kind on the way, which the run-time slot tag
 did (`SLOT_FIELD_BIT`) or which wrote the local (P3-D1).  The head node is what a programmer
 writes by hand for the same walk, and it is right in every cell of the head-node matrix
@@ -522,8 +525,9 @@ in a hot loop.
 `src/parser/expressions.rs`; `(B-OutOfLine)` in [formal/binding.md](formal/binding.md); switch
 `LOFT_NO_HEAD_CELL=1`, `LOFT_HEAD_CELL_READS_SLOT=1` (the present use, `head_cell_unnarrow` its
 write); guards: `tests/scripts/2701-*`, the `loft-suite` cell
-`binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field` and the
-@PLN236 probes `p3-field-links/kind/i3`–`i5`.
+`binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field` and
+`a-link-from-an-enum-local-walks-its-variants`, and the @PLN236 probes
+`p3-field-links/kind/i3`–`i5` and `uncrossed/v01b`.
 **Catalogue:** narrows `(B-OutOfLine)` · C18 step 3 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
 

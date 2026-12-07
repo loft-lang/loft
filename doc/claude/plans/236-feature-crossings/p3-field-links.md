@@ -936,7 +936,7 @@ re-read against P3-R1, P3-R2, C13, C14, C18 and @C181 before it counts as a defe
 | ~~K7~~ | an ancestor of a live link written null (P3-D14, P3-D16) — **closed 2026-12-05**: @C184 for the call, the whole write as a use, a link at any depth, the null of an owning local | `element-link/f7`–`f10`; `nested/a04` `a07` `a09`–`a13` `r01` `r02`; `soundness/r08*` `r09` |
 | tag leak | a link to a tagged slot shows `__nullable<τ>` to the user: a `..cur` spread base, an operator on it | `c01`, `c02` |
 | par read | a `par` worker that only reads through `&nx(a)` is refused: taking the place of an empty tagged child writes its absent mark | `uncrossed/p07` |
-| enum root | a link from an enum ROOT local re-pointed into a variant's child is refused | `uncrossed/v01a` `v01b` |
+| ~~enum root~~ | **closed 2026-12-07**: a struct-enum local whose link steps into a variant's child lives in a head node (@C183), and `c is Neg` proves `c` present (`(N-Guard)`), so `&c.e` binds — `v01b` runs; a holder's dense field stored in line, then a child, is refused naming the cure (`v01a`; declared `Expr?` it runs, `enumroot/e15`) | `uncrossed/v01a` `v01b`; `enumroot/` |
 | the rest | the unlink slip (C16), the walk-or-write lint on a list, a library's types.  A reorder through a function value in a walk is refused at compile time where the value holds one function (P3-D34, `follow/w9` runs) | `step/s1` `s2` `s5` `s6`; `lint/w2` `w3`; `library/use_lib` |
 
 Found on the way (K7): a link below a SIBLING of the written field is refused too

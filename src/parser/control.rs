@@ -1558,7 +1558,7 @@ impl Parser {
                     // return … }` (or `if !(s is Circle) { return … }`) proves `s` is `Circle`
                     // (or in `V₁ | … | Vₖ`) for the rest of this block.
                     if let Some((subj, discs, false)) = self.variant_proof_from_condition(d) {
-                        self.variant_proven.push((subj, discs));
+                        self.prove_variant(subj, discs);
                     }
                 }
             }
@@ -1604,7 +1604,7 @@ impl Parser {
                     self.math_sign_proven.push((v, sg));
                 }
                 if let Some((subj, discs, true)) = self.variant_proof_from_condition(&test) {
-                    self.variant_proven.push((subj, discs));
+                    self.prove_variant(subj, discs);
                 }
             }
             if let Value::Insert(ls) = n {

@@ -4442,11 +4442,13 @@ use a separate collection or add after the loop"
                     self.data.def(*d).returned().base(),
                     Type::Reference(_, _) | Type::Enum(_, true, _)
                 ));
+        let inline = !field && !matches!(rhs.unspan(), Value::Var(_));
         let facts = self.slot_links.note(self.context, *v, self.vars.name(*v));
         if field {
             facts.field = true;
         } else {
             facts.other = true;
+            facts.inline |= inline;
         }
     }
 
@@ -4774,7 +4776,23 @@ use a separate collection or add after the loop"
                 .slot_links
                 .get(self.context, self.vars.name(v))
                 .unwrap_or_default();
-            if facts.field && facts.other && facts.whole && !self.head_link_refused(v) {
+            if facts.field && facts.other && facts.whole && facts.inline {
+                // `@FR-B-OutOfLine` — a field of a holder stored in line is a place of the
+                // holder's record, a child's field a slot of its own: no one kind of place.
+                let name = self.vars.name(v).to_string();
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "'{name}' is linked to a record stored in line at one `&` bind and to a \
+                     field holding its record apart at another, so writing it whole has no \
+                     one place to land — declare the first field nullable (`τ?`), which \
+                     holds its record apart too, or keep the parent and write its field \
+                     (`p.left = …`)"
+                );
+                // The refused write is lowered to nothing: lowered as a plain whole write it
+                // is refused a second time, as the overwrite of the link's own place.
+                return Some(Value::Null);
+            } else if facts.field && facts.other && facts.whole && !self.head_link_refused(v) {
                 let name = self.vars.name(v).to_string();
                 diagnostic!(
                     self.lexer,

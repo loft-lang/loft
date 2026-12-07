@@ -164,7 +164,10 @@ a = 9         // b sees a's value  →  b == 9
 writes through (`(B-Ref-Repoint)`).  A link can name a field that holds a child of the same type:
 `slot = &slot.left` steps down a tree, `slot = slot.right` writes the field (unlinking the node),
 and a `&Tree?` parameter takes a field directly (`take_min(t.right)`).  Inside a loop, a walk
-written without the `&` writes the field it stands on, and loft warns (`walk-or-write`).
+written without the `&` writes the field it stands on, and loft warns (`walk-or-write`) where
+that write drops another subtree with the node — a tree's sibling.  On a list it drops nothing
+else and reads as the unlink it is (`for _ in 0..k { slot = slot.next; }` unlinks `k` nodes),
+so nothing warns there: only the `&` tells the walk.
 
 The KEYED collections are not an exception. A `&` alias to a `hash` / `sorted` / `index` /
 `trie` / `spatial` (`a = &h; a += [rec]`) is a live link, so the append lands in `h` and both

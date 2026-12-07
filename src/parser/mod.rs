@@ -179,13 +179,16 @@ pub struct ArmMismatch {
 #[derive(Default, Clone, Copy)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "four independent facts pass 1 records per link; no state machine joins them"
+    reason = "five independent facts pass 1 records per link; no state machine joins them"
 )]
 pub(crate) struct SlotLinkFacts {
     /// Bound `&` to an out-of-line field (`cur = &t.left`).
     pub(crate) field: bool,
     /// Bound `&` to anything else (`cur = &t`).
     pub(crate) other: bool,
+    /// One such other bind named a field or element stored in line (`cur = &b.root` for a
+    /// dense `root: T`), not a variable: the refusal's cure is the field's declaration.
+    pub(crate) inline: bool,
     /// Written whole (`cur = cur.right`, `cur = null`).
     pub(crate) whole: bool,
     /// Handed to a `&` parameter whose type is held out of line (`take_min(cur)`, @PLN219):
