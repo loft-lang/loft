@@ -345,13 +345,15 @@ impl Parser {
         Some(resolve_full_place(&raw, links, aliases).root)
     }
 
-    /// @PLN241 P1a — where a built value lives: a block that opens a store of its own
-    /// (`OpDatabase` on a variable of the block) and ends in a place rooted at that store.
-    /// That variable is new at this argument, so no other argument is rooted at it; what the
-    /// value holds that points elsewhere is a stored reference, which `arguments_apart`
-    /// refuses by the root's type.  A block that ends in any other place — an existing
-    /// variable, a store it did not open — answers `None`, the refusing direction.
-    /// `LOFT_NO_WALK_APART_BUILT=1` answers `None` for every block.
+    /// @PLN241 P1a — where a block's value lives: where the place it ends in is rooted, as
+    /// for that place handed alone.  A base of that place is either a store the block opens
+    /// (`OpDatabase` on a variable of the block: a built record or vector, new at this
+    /// argument, so no other argument is rooted at it) or a variable from outside the block
+    /// (the null check of `x!` ends in its operand's place).  A variable the block sets and
+    /// does not open is a temporary whose store no dependency may name, so the block answers
+    /// `None`, the refusing direction, as it does when it ends in no place.  What the value
+    /// holds that points elsewhere is a stored reference, which `arguments_apart` refuses by
+    /// the root's type.  `LOFT_NO_WALK_APART_BUILT=1` answers `None` for every block.
     fn built_value_root(
         &self,
         caller: u32,
@@ -376,8 +378,12 @@ impl Parser {
                         && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == s))
             })
         };
+        let set_here = |s: u16| {
+            ops.iter()
+                .any(|op| op.any_node(&mut |n| matches!(n, Value::Set(x, _) if *x == s)))
+        };
         let bases = store_bases(vars, root)?;
-        (!bases.is_empty() && bases.iter().all(|s| opened(*s))).then_some(root)
+        (!bases.is_empty() && bases.iter().all(|s| opened(*s) || !set_here(*s))).then_some(root)
     }
 
     /// @PLN241 P1a — may a call this compilation does not hold reach `d`?  The standard
