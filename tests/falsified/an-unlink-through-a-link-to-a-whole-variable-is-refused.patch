@@ -1,0 +1,13 @@
+diff --git a/src/parser/list_unlink.rs b/src/parser/list_unlink.rs
+index 80508b75c6..47d42db3be 100644
+--- a/src/parser/list_unlink.rs
++++ b/src/parser/list_unlink.rs
+@@ -28,7 +28,7 @@ impl Parser {
+     /// The field path `v.next…` an `=` through the link `v` reads, when `v` names a list node:
+     /// one name per step, the link's own field first.  `None` for any other right side.
+     fn list_unlink_path(&self, v: u16, rhs: &Value) -> Option<Vec<String>> {
+-        let d = self.slot_link_node(v).or_else(|| self.var_link_node(v))?;
++        let d = self.slot_link_node(v)?;
+         self.data.list_link_field(d)?;
+         let mut steps = Vec::new();
+         let (mut base, mut step) = self.field_step(rhs)?;
