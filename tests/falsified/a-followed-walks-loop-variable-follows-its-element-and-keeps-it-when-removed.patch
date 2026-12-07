@@ -1,0 +1,20 @@
+diff --git a/src/parser/walk_follow.rs b/src/parser/walk_follow.rs
+--- a/src/parser/walk_follow.rs
++++ b/src/parser/walk_follow.rs
+@@ -625,15 +625,11 @@
+     /// @C192 — `if !at_home { var = <the element at the walk's index> }`: a move before the
+     /// element shifted it, and an insert may have moved the whole vector.
+     fn reaim(&self, ids: FollowIds) -> Value {
+         v_if(
+             FollowIds::call(ids.not, vec![Value::Var(self.at_home)]),
+-            v_block(
+-                vec![v_set(self.var, self.read.clone())],
+-                Type::Void,
+-                FOLLOWS,
+-            ),
++            v_block(vec![], Type::Void, FOLLOWS),
+             Value::Null,
+         )
+     }
+ }
+ 
