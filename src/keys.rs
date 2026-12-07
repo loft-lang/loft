@@ -3543,13 +3543,13 @@ pub fn captured_view_borrows() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_VIEW_BORROWS"))
 }
 
-/// `LOFT_NO_PASS_CAPTURE_IDENTITY=1` — a capture the loop binds to a store of its own each pass
-/// is kept from its pass's release by any record that is there, not only the one holding that
-/// store: every pass after the build leaks its copy (loft#2835).
+/// `LOFT_NO_PASS_CAPTURE_RECORD=1` — a closure record slot that guards a capture the loop binds
+/// to a store of its own each pass is not cleared where the pass ends, so a record built in an
+/// earlier pass keeps every later pass's copy from its release: each leaks (loft#2835).
 #[must_use]
-pub fn pass_capture_identity() -> bool {
+pub fn pass_capture_record() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !env_set("LOFT_NO_PASS_CAPTURE_IDENTITY"))
+    *ON.get_or_init(|| !env_set("LOFT_NO_PASS_CAPTURE_RECORD"))
 }
 
 /// `LOFT_NO_FDISP_KEEP_TEMP=1` — a rebind's displaced fn-ref snapshot (`__fdisp_N = f`) counts as

@@ -263,6 +263,9 @@ impl Scopes<'_> {
         // store, on the FIRST release of it (a view and its backing free one store).
         let mut guarded_hooks: std::collections::HashSet<u16> =
             std::collections::HashSet::default();
+        // loft#2835 — the record slots a pass's guarded frees read, cleared after them: the
+        // record is held by the fn-ref the build bound, and the next pass asks of its own.
+        let mut pass_records: Vec<u16> = Vec::new();
         let vars = self.claimants_after_their_tuples(self.variables(to_scope));
         // loft#2145 — the view locals among them a `&` callee may have rebound (released last
         // below, from this list: the sweep consumes `vars`).
@@ -430,14 +433,7 @@ impl Scopes<'_> {
                     )
                     && !records.is_empty()
                 {
-                    guarded.push(free_unless_record_built(
-                        v,
-                        &records,
-                        &[],
-                        Some(w),
-                        None,
-                        data,
-                    ));
+                    guarded.push(free_unless_record_built(v, &records, Some(w), None, data));
                 }
                 ls.push(release_witness(
                     w,
@@ -800,29 +796,21 @@ impl Scopes<'_> {
                     let hook = owner
                         .filter(|o| guarded_hooks.insert(*o))
                         .and_then(|o| self.scope_end_drop(function, o, data));
-                    // loft#2835 — a local the loop binds again: each record stands the free
-                    // down for the store its build took, read off its capture field.
-                    let held_at: Vec<(u16, i32)> = if crate::keys::pass_capture_identity()
+                    // loft#2835, `@FR-L-CapOwn` — a local the loop binds again holds a store of
+                    // its own each pass, and a build takes the store of the pass it runs in.  The
+                    // record slot ends with the pass (cleared after the guarded frees, below), so
+                    // a record there is this pass's: the compiler places which pass's store it
+                    // took, and the other passes free theirs.
+                    if crate::keys::pass_capture_record()
                         && self.capture_build_backing.rebound_in_loop.contains(&v)
                     {
-                        records
-                            .iter()
-                            .filter_map(|&r| {
-                                let Type::Reference(rec, _) = function.tp(r).base() else {
-                                    return None;
-                                };
-                                let a = data.attr(*rec, function.name(v));
-                                (a != usize::MAX).then_some(())?;
-                                let off = self
-                                    .database
-                                    .position(data.def(*rec).known_type(), function.name(v));
-                                (off != u16::MAX).then_some((r, i32::from(off)))
-                            })
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
-                    guarded.push(free_unless_record_built(v, &records, &held_at, None, hook, data));
+                        for r in &records {
+                            if !pass_records.contains(r) {
+                                pass_records.push(*r);
+                            }
+                        }
+                    }
+                    guarded.push(free_unless_record_built(v, &records, None, hook, data));
                 }
                 if function.is_skip_free(v) && inject_free_skipfree() == Some(function.name(v)) {
                     ls.push(Value::Call(
@@ -1529,6 +1517,7 @@ impl Scopes<'_> {
             ls = guarded;
         }
         self.pair_literal_buffers(&mut ls, data, function, return_sources);
+        ls.extend(pass_records.into_iter().map(|r| v_set(r, Value::Null)));
         ls
     }
 

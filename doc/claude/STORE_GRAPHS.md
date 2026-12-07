@@ -78,6 +78,13 @@ Their findings print as `SHAPE <fn>: store-<kind>` beside the `RED` lines, with
 the arms the records rule out where a graph runs.  The checker is both layers: a `SHAPE`
 finding counts as a `RED` one does — in `scripts/own_sweep.py` (so the catches gate), and in
 the lifetime report (`LOFT_LIFETIME_CHECK`, the `leak-scan` job), tagged `(heap graphs)`.
+One leak is the graphs' own: a store let go live (no name, argument or slot reaches it) that
+no record's slot held before the statement, of a site whose older generation a closure
+record captured (`ShapeRun::shapes_map`; `LOFT_RECORDS_NO_CAPTURED_LOST=1` reports none).
+The records read a captured site's store as the record's on every path, so a later loop
+pass's copy let go where no record took it is no records leak.  Guard:
+`rules/closures/L-CapOwn/2835-a-closure-over-a-view-the-loop-binds-again-borrows-it.loft`
+under `LOFT_NO_PASS_CAPTURE_RECORD=1`.
 The graphs also VETO a records finding (`VETO <fn>:` in place of its `RED` line, counted in
 `STORE-SHAPES:`): a `use-after-end`, `re-free`, `double-end` or `wrong-end` about a local (the
 first name in its text) at a line where the graphs followed the whole function (none gave
