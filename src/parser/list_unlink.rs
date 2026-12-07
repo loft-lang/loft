@@ -28,7 +28,7 @@ impl Parser {
     /// The field path `v.next…` an `=` through the link `v` reads, when `v` names a list node:
     /// one name per step, the link's own field first.  `None` for any other right side.
     fn list_unlink_path(&self, v: u16, rhs: &Value) -> Option<Vec<String>> {
-        let d = self.slot_link_node(v)?;
+        let d = self.slot_link_node(v).or_else(|| self.var_link_node(v))?;
         self.data.list_link_field(d)?;
         let mut steps = Vec::new();
         let (mut base, mut step) = self.field_step(rhs)?;
@@ -59,6 +59,21 @@ impl Parser {
             node = self.data.nullable_payload_struct(next).unwrap_or(next);
         }
         Some(names)
+    }
+
+    /// A local `&τ` link bound to a whole VARIABLE that keeps its frame slot (a parameter, a
+    /// local copied whole or captured): the node `τ` names, held out of line.  Such a link is
+    /// typed `&τ` where a field link is a view, and is no slot link, so
+    /// [`Parser::slot_link_node`] does not answer for it; it is a link to a list all the same.
+    fn var_link_node(&self, v: u16) -> Option<u32> {
+        if v == u16::MAX || !self.vars.exists(v) || self.vars.is_argument(v) {
+            return None;
+        }
+        if !matches!(self.vars.tp(v).base(), Type::RefVar(_)) {
+            return None;
+        }
+        let d = self.data.out_of_line_def(self.vars.tp(v))?;
+        Some(self.data.nullable_payload_struct(d).unwrap_or(d))
     }
 
     /// The field read a step of a path is, and the value it reads from: `OpGetField(base, pos,
@@ -160,9 +175,12 @@ impl Parser {
             matches!(self.vars.tp(v).base(), Type::RefVar(_))
         } else {
             // `(F-Order)` — on pass 1 a link bound only to fields of a type declared below is
-            // not lowered yet, but its `&` binds gave it link facts.
+            // not lowered yet, and a link to a parameter that also steps into a field is a
+            // view on pass 2: their `&` binds gave both link facts.
             self.vars.is_amp_link(v)
-                || (self.first_pass && self.slot_links.get(self.context, name).is_some())
+                || self.slot_links.get(self.context, name).is_some()
+                // A link to a whole variable that keeps its frame slot is typed `&τ`.
+                || matches!(self.vars.tp(v).base(), Type::RefVar(_))
         };
         if !link {
             return None;

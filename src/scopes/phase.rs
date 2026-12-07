@@ -449,12 +449,14 @@ pub(super) fn run_scan_phase(
     // &slot.left` names the field through a compiler-made cell, `Parser::repoint_slot_param`)
     // is read through the parameter for the rest of the call, where its own name is not
     // mentioned, so it lives for the whole function: a cell scoped to a loop body would give its
-    // bytes to the next temporary while the parameter still points at them.
+    // bytes to the next temporary while the parameter still points at them.  A LOCAL `&S` link
+    // to a whole variable re-points through a cell the same way (`cur = &l; cur = &cur.next`,
+    // `@FR-B-OutOfLine`), and is read through it after the loop that re-pointed it.
     let create_stack = data.def_nr("OpCreateStack");
     let mut slot_cells: Vec<u16> = Vec::new();
     orig_code.walk(&mut |nd| {
         if let Value::Set(p, val) = nd
-            && function.is_argument(*p)
+            && (function.is_argument(*p) || data.slot_link_def(function.tp(*p)).is_some())
             && let Value::Call(op, args) = val.unspan()
             && *op == create_stack
             && let [Value::Var(c)] = args.as_slice()

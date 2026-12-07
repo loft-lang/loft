@@ -82,8 +82,7 @@ impl Parser {
         };
         let name = self.vars.name(link).to_string();
         self.slot_links.note(self.context, link, &name);
-        self.unresolved_binds
-            .push((self.context, name, root, path));
+        self.unresolved_binds.push((self.context, name, root, path));
         true
     }
 
@@ -218,7 +217,9 @@ impl Parser {
                 continue;
             }
             return match self.data.def_type(d) {
-                DefType::Function if !matches!(self.data.def(d).returned().base(), Type::Unknown(0)) => {
+                DefType::Function
+                    if !matches!(self.data.def(d).returned().base(), Type::Unknown(0)) =>
+                {
                     self.data.def(d).returned().without_deps()
                 }
                 DefType::Struct => Type::Reference(d, crate::data::Deps::none()),

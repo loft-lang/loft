@@ -175,8 +175,8 @@ impl Parser {
         }
         // `(F-Order)` — on pass 1 a `τ?` or `&τ` of a `τ` not declared yet is as unknown as a
         // bare one: read as `l` itself, `cur = &l.next` linked the whole local.
-        let pending = self.first_pass
-            && matches!(tp.peel_link().peel_optional().0, Type::Unknown(_));
+        let pending =
+            self.first_pass && matches!(tp.peel_link().peel_optional().0, Type::Unknown(_));
         if pending || matches!(tp, Type::Unknown(_) | Type::Never) {
             // @P376 — `Type::Never` is the poison an errored struct construction
             // (`p = Plyer { … }` with an unknown `Plyer`) assigns to its

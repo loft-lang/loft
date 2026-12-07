@@ -7759,6 +7759,18 @@ impl Parser {
                     reassigned = true;
                 }
             });
+            // A whole write through a local link to the parameter (`cur = &l; cur#remove`)
+            // is the parameter's own whole write.
+            if !reassigned {
+                let links = crate::parser::closures::whole_var_links(body, data, var);
+                if !links.is_empty() {
+                    body.walk(&mut |node| {
+                        if crate::parser::closures::writes_whole_through(node, data, &links) {
+                            reassigned = true;
+                        }
+                    });
+                }
+            }
             if !reassigned {
                 body.walk(&mut |node| {
                     if let Value::Call(fn_nr, args) = node.unspan()

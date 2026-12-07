@@ -536,10 +536,71 @@ pub(crate) fn callee_param_whole_writes(
     }
     let mut out = vec![false; n];
     collect_param_whole_writes(def.code(), data, n, &mut out, cache);
+    for (p, slot) in out.iter_mut().enumerate() {
+        if !*slot {
+            let links = whole_var_links(def.code(), data, p as u16);
+            if !links.is_empty() {
+                def.code().walk(&mut |node| {
+                    if writes_whole_through(node, data, &links) {
+                        *slot = true;
+                    }
+                });
+            }
+        }
+    }
     let prev = cache.get(&fn_nr).cloned().unwrap_or_else(|| vec![false; n]);
     let merged: Vec<bool> = prev.iter().zip(out.iter()).map(|(a, b)| *a || *b).collect();
     cache.insert(fn_nr, merged.clone());
     merged
+}
+
+/// `link = &src` binding a local link to a whole variable: `OpCreateStack(src)`, or
+/// `OpVarRef(src)` when `src` is itself a link (a `&` parameter, another local link).
+fn var_link_bind(code: &Value, data: &Data) -> Option<(u16, u16)> {
+    let Value::Set(link, rhs) = code.unspan() else {
+        return None;
+    };
+    let Value::Call(op, args) = rhs.unspan() else {
+        return None;
+    };
+    if !matches!(data.def(*op).name(), "OpCreateStack" | "OpVarRef") {
+        return None;
+    }
+    match args.first().map(Value::unspan) {
+        Some(Value::Var(src)) => Some((*link, *src)),
+        _ => None,
+    }
+}
+
+/// `@FR-B-Ref-Write` — the local links bound by `&` to the whole variable `v`, through links of
+/// links (`c = &v; d = &c`).  A whole write of one of them that is not a (re-)bind writes `v`
+/// whole: `cur = &l; cur#remove` rebinds `l` as `l = l.next` does.
+pub(crate) fn whole_var_links(code: &Value, data: &Data, v: u16) -> Vec<u16> {
+    let mut binds: Vec<(u16, u16)> = Vec::new();
+    code.walk(&mut |n| {
+        if let Some(b) = var_link_bind(n, data) {
+            binds.push(b);
+        }
+    });
+    let mut reach = vec![v];
+    let mut at = 0;
+    while at < reach.len() {
+        let src = reach[at];
+        for (link, s) in &binds {
+            if *s == src && !reach.contains(link) {
+                reach.push(*link);
+            }
+        }
+        at += 1;
+    }
+    reach.remove(0);
+    reach
+}
+
+/// Is `code` a whole write through one of `links` ([`whole_var_links`]) — a write, not the
+/// link's own bind or re-point?
+pub(crate) fn writes_whole_through(code: &Value, data: &Data, links: &[u16]) -> bool {
+    links.iter().any(|l| writes_whole(code, data, *l)) && var_link_bind(code, data).is_none()
 }
 
 /// Is `code` a whole write of variable `v`: `v = …`, or a record copied into what `v` names

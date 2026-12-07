@@ -987,9 +987,10 @@ a LIST node is a struct with one field of its own kind; `l#remove` parses as the
 refusal, the same root as three declaration-order defects met here — `cur = &l` with `l: L?`
 refused, a stepped link written whole refused, `cur = &l.next; cur = null` writing nothing; all
 four are fixed ([c4-declaration-order.md § Links into a list](c4-declaration-order.md#links-into-a-list)).
-Owed, in every order: a re-point `cur = &cur.next` after `cur = &l` with `l` a parameter writes
-through to the caller (`9,.`, silent); a whole link to a parameter escapes `@C192`; and a write
-through a stepped link from a `&` parameter warns that it is never modified.  A by-value parameter's walk
+Fixed too: a link to a parameter re-points through a slot cell (the step wrote into the
+parameter, silent); `#remove` and `@C192` reach a link to any whole variable; a stepped link's
+field write is a write of its `&` root; and that write no longer ends the link, which refused
+every tree insert through one (cells `B-OutOfLine/a-link-to-a-parameter-steps-…`, `I-Remove/a-remove-on-a-link-to-a-whole-…`, `I-Remove/an-unlink-through-…`, `B-Disturb/a-field-write-through-a-stepped-link-…`).  A by-value parameter's walk
 `cur = cur.next` read after a free (`remove/a02` under `LOFT_POISON`) is fixed: the release waits
 for the copy (`@FR-O-Detach`), and the records count a copy as a read of its source
 (`F-ParamRebind/a-rebind-to-a-view-of-the-parameters-own-store-copies-before-the-release`); so is

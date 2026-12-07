@@ -553,6 +553,13 @@ pub(super) struct ViewWalk<'a> {
     /// The one proof a disturbance of `vv[0]` does not reach `e = vv[1][0]` — both literal and
     /// different — read on the same terms as [`Self::view_keys`]: absent means *any element*.
     view_index: HashMap<u16, (u32, i32)>,
+    /// `@FR-B-Ref-Repoint` — the view being rebound by the statement [`Self::record_target`]
+    /// reads, with the place it named before (`(container, field)`), its depth and its index.
+    /// A step `lk = &lk.left` names a place inside what `lk` named, never inside `lk` itself;
+    /// the rebind clears `lk`'s entry before the new place is resolved, so the resolution reads
+    /// the old one here.  Resolved through the cleared entry instead, the link was a view of
+    /// ITSELF, and a field write through it (`lk.left = leaf(k)`) ended it.
+    stepped: Option<(u16, Vec<(u16, u32)>, u8, Option<(u32, i32)>)>,
     /// The bindings that name a whole CONTAINER rather than a position inside one, each with
     /// the place it names DIRECTLY — the `d = &cv.data` half of `(B-Ref-Alias)`'s
     /// in-versus-to distinction, read off the same walk that answers the place
@@ -819,6 +826,7 @@ impl ViewWalk<'_> {
             view_keys: HashMap::default(),
             view_depth: seeds.iter().map(|(v, _, _)| (*v, 1)).collect(),
             view_index: HashMap::default(),
+            stepped: None,
             whole_container: HashMap::default(),
             variable_links: HashSet::default(),
             param_aliases,
@@ -2192,6 +2200,30 @@ impl ViewWalk<'_> {
     }
 
     fn record_target(&mut self, stmt: &Value) {
+        self.record_target_at(stmt);
+        self.stepped = None;
+    }
+
+    /// Keep the place `v` names before its rebind clears it ([`Self::stepped`]).
+    fn note_stepped(&mut self, v: u16) {
+        let before: Vec<(u16, u32)> = self
+            .open
+            .iter()
+            .flatten()
+            .filter(|(view, c, _)| *view == v && *c != v)
+            .map(|(_, c, f)| (*c, *f))
+            .collect();
+        self.stepped = (!before.is_empty()).then(|| {
+            (
+                v,
+                before,
+                self.view_depth.get(&v).copied().unwrap_or(0),
+                self.view_index.get(&v).copied(),
+            )
+        });
+    }
+
+    fn record_target_at(&mut self, stmt: &Value) {
         let relink = self.link_relink(stmt);
         if let Value::Set(v, rhs) = stmt.unspan() {
             if self.function.is_compiler_generated(*v) {
@@ -2216,6 +2248,7 @@ impl ViewWalk<'_> {
             self.shaken.remove(v);
             self.maybe_own.remove(v);
             self.written.remove(v);
+            self.note_stepped(*v);
             for (i, frame) in self.open.iter_mut().enumerate() {
                 let held = frame.len();
                 frame.retain(|(view, _, _)| view != v);
@@ -2578,22 +2611,36 @@ impl ViewWalk<'_> {
         if *src == v {
             return;
         }
+        // `@FR-B-Ref-Repoint` — a link names no place inside ITSELF: a step through a slot cell
+        // (`_slot_lk = OpSlotTag(lk.left)`, `lk = OpCreateStack(_slot_lk)`) reads the cell's
+        // place off `lk`, and where `lk` viewed nothing the walk can follow (a link to a `&`
+        // parameter), that place is `lk` itself.
         let mut copied: Vec<(u16, u32)> = self
             .open
             .iter()
             .flatten()
-            .filter(|(w, _, _)| *w == *src)
+            .filter(|(w, c, _)| *w == *src && *c != v)
             .map(|(_, c, f)| (*c, *f))
             .collect();
         if copied.is_empty() {
-            if !crate::data::holds_dbref(self.function.tp(*src))
-                || self.function.is_compiler_generated(*src)
-            {
+            // A link to a `&` parameter (`lk = &t`, `t: &T`) names the record the parameter
+            // reaches, as a link to a by-value one does: a later step through a slot cell is a
+            // place inside it, not inside the link.
+            let src_tp = match self.function.tp(*src).base() {
+                Type::RefVar(inner) if self.function.is_argument(*src) => inner.as_ref(),
+                tp => tp,
+            };
+            if !crate::data::holds_dbref(src_tp) || self.function.is_compiler_generated(*src) {
                 return;
             }
             copied.push((*src, ANY_FIELD));
             self.whole_container.insert(v, (*src, ANY_FIELD));
             self.variable_links.insert(v);
+            // `@FR-B-Disturb` — a link to the whole VARIABLE names the variable, at its own
+            // depth: a write into one of its fields (`lk.left = leaf(k)`) ends what is below the
+            // field, never the link.  Without a depth it read as the deepest view, and the first
+            // field write through a link to a parameter ended the link.
+            self.view_depth.insert(v, 0);
         }
         for (container, field) in copied {
             if !self.open[idx].contains(&(v, container, field)) {
@@ -2641,11 +2688,14 @@ impl ViewWalk<'_> {
         // already composed to the root; `None` here keeps the binding's own.
         let mut index: Option<Option<(u32, i32)>> = None;
         for _ in 0..16 {
-            let Some(&(_, outer, outer_field)) = self
+            let stepped = self.stepped.as_ref().filter(|(s, _, _, _)| *s == container);
+            let Some((outer, outer_field)) = self
                 .open
                 .iter()
                 .flatten()
                 .find(|(view, _, _)| *view == container)
+                .map(|(_, c, f)| (*c, *f))
+                .or_else(|| stepped.and_then(|(_, b, _, _)| b.first().copied()))
             else {
                 return ((container, field), depth, index);
             };
@@ -2673,14 +2723,20 @@ impl ViewWalk<'_> {
             // do inside one expression — `t.a` is the slot `off_inner + off_a` of `o` — so the
             // two spellings name one place.  Through an element view (`x = v[0]`) the inner
             // field is in the element's record, and the outer place stands.
-            let outer_depth = self.view_depth.get(&container).copied().unwrap_or(0);
+            let outer_depth = match stepped {
+                Some((_, _, d, _)) => *d,
+                None => self.view_depth.get(&container).copied().unwrap_or(0),
+            };
             field = if outer_depth == 0 {
                 add_offset(outer_field, field)
             } else {
                 outer_field
             };
             if outer_depth > 0 && index.is_none() {
-                index = Some(self.view_index.get(&container).copied());
+                index = Some(match stepped {
+                    Some((_, _, _, i)) => *i,
+                    None => self.view_index.get(&container).copied(),
+                });
             }
             depth = depth.saturating_add(outer_depth);
             container = outer;

@@ -1397,11 +1397,8 @@ impl Parser {
         let mut now = vec![self.vars.tp(p.root).clone()];
         for step in &p.steps {
             let mut next = Vec::new();
-            for mut t in now {
-                while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
-                    t = *b;
-                }
-                match (step, t) {
+            for t in now {
+                match (step, t.peel_link().clone()) {
                     (PlaceStep::Element, Type::Vector(e, _)) => next.push(*e),
                     (PlaceStep::TupleMember(i), Type::Tuple(ms)) => {
                         next.push(ms.get(usize::from(*i))?.clone());
@@ -1478,12 +1475,7 @@ impl Parser {
         let flat = |ts: Option<Vec<Vec<Type>>>| ts.map(|v| v.concat());
         // Of a place's candidate types the walk reads a vector and a move changes a
         // collection: a candidate that is neither is another variant's field.
-        let peel = |mut t: &Type| {
-            while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
-                t = b;
-            }
-            t.clone()
-        };
+        let peel = |t: &Type| t.peel_link().clone();
         let only = |ts: Option<Vec<Type>>, keep: fn(&Type) -> bool| {
             let kept: Vec<Type> = ts?.iter().map(peel).filter(keep).collect();
             (!kept.is_empty()).then_some(kept)
@@ -1493,7 +1485,11 @@ impl Parser {
         // keep every candidate.
         let named: Option<Vec<Vec<Type>>> = src_places
             .iter()
-            .map(|sp| only(self.place_types(sp), |t| matches!(t, Type::Vector(_, _))))
+            .map(|sp| {
+                only(self.place_types(sp), |t| {
+                    matches!(t.base(), Type::Vector(_, _))
+                })
+            })
             .collect();
         let walked = named.map(|named| {
             let common: Vec<Type> = named.first().map_or_else(Vec::new, |first| {
@@ -1513,7 +1509,7 @@ impl Parser {
             flat(movers.iter().map(|mp| self.place_types(mp)).collect()),
             |t| {
                 !matches!(
-                    t,
+                    t.base(),
                     Type::Integer(_)
                         | Type::Boolean
                         | Type::Float

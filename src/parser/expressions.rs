@@ -4716,8 +4716,16 @@ use a separate collection or add after the loop"
     /// goes into a cell of this frame ([`crate::keys::SLOT_FIELD_BIT`]) and the parameter points
     /// at the cell, so a later read sees the child and a whole write is the field write.
     /// Written as the write-through it was, the re-point rebound the caller's variable.
+    ///
+    /// `@FR-B-OutOfLine` — a local `&S` link to a whole variable that keeps its frame slot (a
+    /// parameter, `cur = &l; cur = &cur.next`) is typed as such a parameter is and read through
+    /// the same cell test, so it re-points the same way; a whole write through it has no one
+    /// place to land and is refused ([`Self::slot_link_whole_write`]).
     fn repoint_slot_param(&mut self, var: u16, code: &mut Value) {
-        if self.first_pass || var == u16::MAX || !self.vars.is_argument(var) {
+        if self.first_pass || var == u16::MAX || !self.vars.exists(var) {
+            return;
+        }
+        if !self.vars.is_argument(var) && !matches!(self.vars.tp(var).base(), Type::RefVar(_)) {
             return;
         }
         let Some(d) = self.data.slot_link_def(self.vars.tp(var)) else {
@@ -4776,7 +4784,15 @@ use a separate collection or add after the loop"
         if self.vars.is_argument(v) {
             return None;
         }
-        let Some(&(slot, kt)) = self.slot_vars.get(&(self.context, v)) else {
+        // A local `&S` link to a whole variable keeps a cell only for its re-points into a field
+        // (`Self::repoint_slot_param`): before one it names the variable, so a whole write has
+        // no one place to land.
+        let cell = if matches!(self.vars.tp(v).base(), Type::RefVar(_)) {
+            None
+        } else {
+            self.slot_vars.get(&(self.context, v))
+        };
+        let Some(&(slot, kt)) = cell else {
             let facts = self
                 .slot_links
                 .get(self.context, self.vars.name(v))
