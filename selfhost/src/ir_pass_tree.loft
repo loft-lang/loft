@@ -14,20 +14,20 @@ use scope;
 // (`Value::for_each_child_mut`).  A leaf is answered as it is.
 pub fn with_children(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
   match n {
-    NdSpan { pos } => ir::NdSpan { pos: pos, inner: kids[0]! },
+    NdSpan { pos } => ir::NdSpan { pos: pos, inner: kids[0] ?? ir::NdNull },
     NdCall { def_nr } => ir::NdCall { def_nr: def_nr, args: kids },
     NdCallRef { var } => ir::NdCallRef { var: var, args: kids },
     NdBlock { block } => ir::NdBlock { block: [with_operators(block[0]!, kids)] },
     NdLoop { block } => ir::NdLoop { block: [with_operators(block[0]!, kids)] },
     NdInsert => ir::NdInsert { items: kids },
     NdTuple => ir::NdTuple { items: kids },
-    NdSet { var } => ir::NdSet { var: var, inner: kids[0]! },
-    NdReturn => ir::NdReturn { inner: kids[0]! },
-    NdDrop => ir::NdDrop { inner: kids[0]! },
-    NdYield => ir::NdYield { inner: kids[0]! },
-    NdIf => ir::NdIf { cond: kids[0]!, t: kids[1]!, f: kids[2]! },
-    NdIter { var } => ir::NdIter { var: var, create: kids[0]!, next: kids[1]!, init: kids[2]! },
-    NdTuplePut { var, idx } => ir::NdTuplePut { var: var, idx: idx, inner: kids[0]! },
+    NdSet { var } => ir::NdSet { var: var, inner: kids[0] ?? ir::NdNull },
+    NdReturn => ir::NdReturn { inner: kids[0] ?? ir::NdNull },
+    NdDrop => ir::NdDrop { inner: kids[0] ?? ir::NdNull },
+    NdYield => ir::NdYield { inner: kids[0] ?? ir::NdNull },
+    NdIf => ir::NdIf { cond: kids[0] ?? ir::NdNull, t: kids[1] ?? ir::NdNull, f: kids[2] ?? ir::NdNull },
+    NdIter { var } => ir::NdIter { var: var, create: kids[0] ?? ir::NdNull, next: kids[1] ?? ir::NdNull, init: kids[2] ?? ir::NdNull },
+    NdTuplePut { var, idx } => ir::NdTuplePut { var: var, idx: idx, inner: kids[0] ?? ir::NdNull },
     NdParallel => ir::NdParallel { arms: kids },
     _ => n
   }

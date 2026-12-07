@@ -81,7 +81,8 @@ fn record_of(shape: ir::TypeT) -> integer {
 // its own the copy may reuse.
 fn fresh_unless_owned(x: Cx, w: W, f: ir::Function, var: integer, value: ir::Node, first: boolean, name: text, ind: integer) {
   witnessed = binds::owner_witness(f, var) != null;
-  if (first && witnessed) || (!first && !binds::owns_displaced_store(x.b, f, var, value)) {
+  first_resets = env_variable("LOFT_C_FIRST_KEEPS_SLOT") == null;
+  if (first && (witnessed || first_resets)) || (!first && !binds::owns_displaced_store(x.b, f, var, value)) {
     line(w, ind, "{name} = loft_ref_null(cx);");
   }
 }
@@ -508,8 +509,9 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     return;
   }
   hd = own::heap_def_nr(tp);
-  // `element_copy`.
-  if hd != null && len(own::tp_depend(f, var)) == 0 && (binds::owner_witness(f, var) == null || binds::copies_captured_projection(f, var)) && !own::is_skip_free(f, var) && binds::projection_container_var(b, value) != null {
+  // `element_copy` (+ `TupleElementCopy` on a first bind of `NdTupleGet`).
+  tuple_elem_copy = first && (bare_value is NdTupleGet) && (env_variable("LOFT_C_OWN_TUPLE_MEMBER_BIND") ?? "0") == "0";
+  if hd != null && len(own::tp_depend(f, var)) == 0 && (binds::owner_witness(f, var) == null || binds::copies_captured_projection(f, var)) && !own::is_skip_free(f, var) && (tuple_elem_copy || binds::projection_container_var(b, value) != null) {
     bytes = b.data.definitions[hd!]!.known_type;
     e = cgen_fn::expr(x, w, value, ind);
     r = temp(w, "ref");
