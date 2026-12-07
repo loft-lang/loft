@@ -86,28 +86,74 @@ pub fn text_local_slots(def: &Definition) -> Vec<u16> {
         .collect()
 }
 
-/// The slots of the locals whose stores an abandoned suspended frame frees: a heap local or an
-/// iterator that owns its store.  An argument is the caller's — except a generator handle,
-/// which the frame holds (`(G-Hold)`, loft#1708); a local a closure record adopted is the
-/// record's to release (`@FR-L-CapOwn`, loft#1676).
+/// The locals whose stores an abandoned suspended frame frees: a heap local or an iterator that
+/// owns its store.  An argument is the caller's — except a generator handle, which the frame
+/// holds (`(G-Hold)`, loft#1708); a local a closure record adopted is the record's to release
+/// (`@FR-L-CapOwn`, loft#1676).
+#[must_use]
+pub fn owned_store_locals(def: &Definition) -> Vec<u16> {
+    let vars = &def.variables();
+    (0..vars.count())
+        .filter(|&v| {
+            let tp = vars.tp(v);
+            (!vars.is_argument(v) || matches!(tp.base(), Type::Iterator(..)))
+                && (crate::data::is_dbref(tp) || matches!(tp.base(), Type::Iterator(..)))
+                && vars.owns_store(v)
+                && !vars.is_captured(v)
+        })
+        .collect()
+}
+
+/// The slots of [`owned_store_locals`]: what the interpreter reads out of a suspended frame.
 #[must_use]
 pub fn owned_store_local_slots(def: &Definition) -> Vec<u16> {
     let vars = &def.variables();
-    let mut out = Vec::new();
-    for v in 0..vars.count() {
-        let tp = vars.tp(v);
-        if vars.is_argument(v) && !matches!(tp.base(), Type::Iterator(..)) {
-            continue;
+    owned_store_locals(def)
+        .into_iter()
+        .map(|v| vars.stack(v))
+        .filter(|&slot| slot != u16::MAX)
+        .collect()
+}
+
+/// `@FR-H-FreeTwice` — what a generator frame stopped before its end releases, in order: each
+/// of [`owned_store_locals`], as `(v, Some(w))` where `v` may name its witness `w`'s store
+/// (freed only where it names another), else `(v, None)` (freed plainly).  The pairs come first,
+/// before the witness's own release nulls it.  A pair is a guard `OpFreeRefIfDistinct(v, w)`
+/// of two locals in the body, or one `opt::buffer_guards` removed because `v` names `w`'s store
+/// there (`Function::buffer_answers`): either way the body never frees `v` by name where the
+/// two are one store.  The one answer the C writer's release (`c::body::generator`) and the
+/// store records' stop at a yield (`store_records`) both read.
+/// `LOFT_C_PLAIN_ABANDON_FREE=1` frees each plainly: the cure off, for the checker's reading.
+#[must_use]
+pub fn stopped_frame_release(data: &crate::data::Data, d: u32) -> Vec<(u16, Option<u16>)> {
+    let def = data.def(d);
+    let vars = def.variables();
+    let owned = owned_store_locals(def);
+    let mut pairs: Vec<(u16, u16)> = Vec::new();
+    if !crate::env_once!(std::env::var_os("LOFT_C_PLAIN_ABANDON_FREE").is_some()) {
+        pairs.extend_from_slice(vars.buffer_answers());
+        let if_distinct = data.def_nr("OpFreeRefIfDistinct");
+        def.code().walk(&mut |n| {
+            if let crate::data::Value::Call(op, args) = n
+                && *op == if_distinct
+                && let [a, w] = args.as_slice()
+                && let (crate::data::Value::Var(a), crate::data::Value::Var(w)) =
+                    (a.unspan(), w.unspan())
+                && !pairs.contains(&(*a, *w))
+            {
+                pairs.push((*a, *w));
+            }
+        });
+    }
+    let mut out: Vec<(u16, Option<u16>)> = Vec::new();
+    for &(a, w) in &pairs {
+        if owned.contains(&a) && !out.iter().any(|(v, _)| *v == a) {
+            out.push((a, Some(w)));
         }
-        if !crate::data::is_dbref(tp) && !matches!(tp, Type::Iterator(..)) {
-            continue;
-        }
-        if !vars.owns_store(v) || vars.is_captured(v) {
-            continue;
-        }
-        let slot = vars.stack(v);
-        if slot != u16::MAX {
-            out.push(slot);
+    }
+    for v in owned {
+        if !out.iter().any(|(x, _)| *x == v) {
+            out.push((v, None));
         }
     }
     out
