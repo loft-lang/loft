@@ -36,7 +36,7 @@ struct FollowIds {
     copy_record: u32,
     database: u32,
     get_nullable: u32,
-    alias: u32,
+    get_field: u32,
 }
 
 impl FollowIds {
@@ -58,7 +58,7 @@ impl FollowIds {
             copy_record: data.def_nr("OpCopyRecord"),
             database: data.def_nr("OpDatabase"),
             get_nullable: data.def_nr("OpGetVectorNullable"),
-            alias: data.def_nr("OpRefAlias"),
+            get_field: data.def_nr("OpGetField"),
         };
         let all = [
             ids.remove,
@@ -75,7 +75,7 @@ impl FollowIds {
             ids.copy_record,
             ids.database,
             ids.get_nullable,
-            ids.alias,
+            ids.get_field,
         ];
         all.iter().all(|d| *d != u32::MAX).then_some(ids)
     }
@@ -599,14 +599,19 @@ impl LoopVar {
         )
     }
 
-    /// `at_home = true; var = OpRefAlias(home)`: the variable names the home's record, where
-    /// a plain `var = home` would copy it (`@FR-B-Copy`).
+    /// `at_home = true; var = home.0`: the variable views the home's record through a
+    /// projection, as it viewed the element.  A plain `var = home` would copy it
+    /// (`@FR-B-Copy`); the projection is bound where the variable is a view and copied where
+    /// the scope pass keeps `(I-Item)`'s copy, so the home is never freed twice.
     fn go_home(&self, ids: FollowIds) -> Vec<Value> {
         vec![
             v_set(self.at_home, Value::Boolean(true)),
             v_set(
                 self.var,
-                FollowIds::call(ids.alias, vec![Value::Var(self.home)]),
+                FollowIds::call(
+                    ids.get_field,
+                    vec![Value::Var(self.home), Value::Int(0), Value::Int(self.kt)],
+                ),
             ),
         ]
     }
