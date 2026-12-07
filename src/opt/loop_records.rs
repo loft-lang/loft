@@ -1008,7 +1008,9 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
                 && let moved = data.def(*g).moved_params()
                 && moved != 0
                 && args.iter().enumerate().any(|(i, a)| {
-                    i < 64 && moved & (1u64 << i) != 0 && matches!(a.unspan(), Value::Var(w) if *w == v)
+                    i < 64
+                        && moved & (1u64 << i) != 0
+                        && matches!(a.unspan(), Value::Var(w) if *w == v)
                 })
             {
                 declined.get_or_insert("handed to a moved parameter");

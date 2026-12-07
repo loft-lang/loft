@@ -66,7 +66,7 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
         if decisions.iter().all(Option::is_none) {
             continue;
         }
-        let mut targets: Vec<Option<(u32, Option<u16>)>> = Vec::with_capacity(decisions.len());
+        let mut targets: Vec<Option<(u32, Vec<u16>)>> = Vec::with_capacity(decisions.len());
         for d in decisions {
             targets.push(d.map(|m| {
                 let v = *built.entry((m.callee, m.mask)).or_insert_with(|| {
@@ -105,11 +105,11 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
 pub(crate) const LET_GO: &str = "bound move let-go";
 
 /// A call that takes a moved variant: the callee, the mask of the parameters moved, and the
-/// local the caller lets go after the statement — none where the local is the one stored back.
+/// slots the caller lets go after the statement — none where the local is the one stored back.
 struct Moved {
     callee: u32,
     mask: u64,
-    let_go: Option<u16>,
+    let_go: Vec<u16>,
 }
 
 /// One decision per `Set` node, in the order [`retarget`] meets them: the callee and the mask
@@ -129,7 +129,7 @@ fn sites(
             decide(data, caller, function, *v, val).map(|(callee, mask)| Moved {
                 callee,
                 mask,
-                let_go: None,
+                let_go: Vec::new(),
             })
         } else {
             decide_bound(data, caller, function, *v, val, node)
@@ -157,7 +157,7 @@ fn sites(
 
 fn retarget(
     node: &mut Value,
-    targets: &[Option<(u32, Option<u16>)>],
+    targets: &[Option<(u32, Vec<u16>)>],
     k: &mut usize,
     owners: &mut Vec<u16>,
 ) {
@@ -186,17 +186,17 @@ fn retarget(
         for mut op in std::mem::take(list) {
             let at = *k;
             retarget(&mut op, targets, k, owners);
-            let let_go = match op.unspan() {
-                Value::Set(..) => targets.get(at).and_then(|t| t.and_then(|(_, g)| g)),
-                _ => None,
+            let let_go: &[u16] = match (op.unspan(), targets.get(at)) {
+                (Value::Set(..), Some(Some((_, g)))) => g,
+                _ => &[],
             };
             out.push(op);
-            if let Some(t) = let_go {
-                out.push(crate::data::v_block(
-                    vec![Value::Set(t, Box::new(Value::Null))],
-                    Type::Void,
-                    LET_GO,
-                ));
+            if !let_go.is_empty() {
+                let sets = let_go
+                    .iter()
+                    .map(|&t| Value::Set(t, Box::new(Value::Null)))
+                    .collect();
+                out.push(crate::data::v_block(sets, Type::Void, LET_GO));
             }
         }
         *list = out;
@@ -410,11 +410,84 @@ fn decide_bound(
         Some(false) => Ok(Moved {
             callee: *f,
             mask: 1u64 << i,
-            let_go: Some(t),
+            let_go: holders(data, caller, function, t, at),
         }),
         Some(true) => Err("the local is read after the call"),
         None => Err("not a statement of its own"),
     }
+}
+
+/// Every slot of `caller` that holds the store `t` hands a moved variant at `at`: `t` itself,
+/// and the hidden return buffer of the call whose binding of `t` reaches `at` — the last
+/// `t = f(…, __ref_N)` before it in its statement list or an enclosing one.  In a loop that
+/// buffer keeps the store across the passes (`OpClear` on the next pass, one free after the
+/// loop); the store leaves with the move, so the buffer lets it go too, and the next pass
+/// mints afresh.  Out of a loop the local adopts the buffer's store and nothing reads the
+/// buffer again, so its null changes nothing.  Only the reaching binding's buffer: before the
+/// scope pass every binding of a reused name is one variable, and another binding's buffer
+/// may still own a live store.
+fn holders(data: &Data, caller: u32, function: &Function, t: u16, at: &Value) -> Vec<u16> {
+    let mut out = vec![t];
+    if let Some(Some(b)) = reaching_buffer(data, function, data.def(caller).code(), t, at, None) {
+        out.push(b);
+    }
+    out
+}
+
+/// The buffer of the binding of `t` that reaches `at` inside `node`, entered with `cur`; the
+/// outer `None` when `at` is not inside `node`.
+fn reaching_buffer(
+    data: &Data,
+    function: &Function,
+    node: &Value,
+    t: u16,
+    at: &Value,
+    cur: Option<u16>,
+) -> Option<Option<u16>> {
+    let is_at = |n: &Value| std::ptr::eq(n, at) || std::ptr::eq(n.unspan(), at);
+    if is_at(node) {
+        return Some(cur);
+    }
+    let contains = |n: &Value| n.any_node(&mut |m| is_at(m));
+    let list = match node.unspan() {
+        Value::Block(bl) | Value::Loop(bl) => Some(&bl.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    };
+    if let Some(list) = list {
+        let mut cur = cur;
+        for op in list {
+            if contains(op) {
+                return reaching_buffer(data, function, op, t, at, cur);
+            }
+            if let Value::Set(w, rhs) = op.unspan()
+                && *w == t
+            {
+                cur = buffer_of(data, function, rhs);
+            }
+        }
+        return None;
+    }
+    let mut found = None;
+    node.for_each_child(&mut |c| {
+        if found.is_none() && contains(c) {
+            found = reaching_buffer(data, function, c, t, at, cur);
+        }
+    });
+    found
+}
+
+/// The compiler buffer a call is handed as its hidden return buffer.
+fn buffer_of(data: &Data, function: &Function, rhs: &Value) -> Option<u16> {
+    if let Value::Call(g, args) = rhs.unspan()
+        && (*g as usize) < data.definitions.len()
+        && let Some(i) = crate::opt::attrs::ret_buffer_attr(data.def(*g))
+        && let Some(Value::Var(b)) = args.get(i).map(Value::unspan)
+        && function.is_compiler_generated(*b)
+    {
+        return Some(*b);
+    }
+    None
 }
 
 /// A function of this compilation with a body of its own that a variant can copy: not native,
