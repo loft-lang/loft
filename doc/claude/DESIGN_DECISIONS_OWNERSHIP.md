@@ -412,7 +412,10 @@ a run-time lifetime mechanism ([RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md) row M6
 a static design that places the release at compile time.  Decided 2026-12-04 (owner,
 loft#2747).
 **Holds at:** `@C180` — `(L-CapOwn)` in [formal/closures.md](formal/closures.md); the take-over in
-`src/capture_takeover.rs` (a captured struct or vector parameter's owner slot, filled by the
+`src/capture_takeover.rs` (a captured struct, vector or fn-ref parameter's owner slot — a fn-ref
+parameter's is `<p>__own` beside its closure record `<p>__clos`, released by the cascade's dispatch
+on `<p>`'s d_nr, and its owners are the fn-ref local handed over and each compiler temp copied from
+it, the store-back's displaced value (loft#2831) — filled by the
 caller at the argument owner's release, at a loop pass's end that empties a vector over its store,
 and before a loop's re-mint of a compiler temp or loop buffer; the owner of a field or element
 argument, `mk(o.inner)`, `mk(vs[0])`, is the local it is read from, and a taken owner that holds
@@ -420,7 +423,8 @@ more than the captured member runs its type's `OpDropAllExcept(self, skip, depth
 release but that member's — an element named by reference, `at`; one holder takes a store, and
 a second closure over it stays a borrow); the store records' "Call, factory" origin; the guards
 `loft-suite/rules/closures/L-CapOwn/2747-…` (a record parameter, a vector parameter, a field or
-element, an owner holding more than the member, an element with hooked siblings).  Owed, each
+element, an owner holding more than the member, an element with hooked siblings) and `2831-…` (a
+fn-ref parameter: stored back, returned, chained, two parameters, a holder kept past a pass).  Owed, each
 still a borrow: a second closure over a store another holder took, when that holder ends first
 (one store, two owners); a member of a compiler temp (`mk(O { … }.h)`); a field of a parameter
 handed on through a second factory (`via(o)` calling `mk(o.inner)`); and a tuple element

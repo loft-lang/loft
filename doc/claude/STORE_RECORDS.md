@@ -64,6 +64,16 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   release frees its closure record, never those stores, and the graphs do not veto a finding
   about them.  The caller's take-over (`capture_takeover`) reads as the owner's store handed on.
   `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` and `LOFT_RECORDS_NO_TAKEOVER=1` read them as the ops.
+  A captured FN-REF parameter's argument is the closure record the caller's fn-ref owns, so
+  one store can be one fn-ref's own record and another's borrow: which fn-refs borrow it is
+  kept per holder (`fn_borrowed`, set where a fn-ref is bound to a factory's answer), and a
+  borrowing fn-ref's release ends none of it, holds none of it for a drop, and is never the
+  record an identity test (`OpDistinctStore`, `OpFnRefDetachShared`) compares — two records,
+  one borrowing the other's store, are distinct.
+- **Bind, a fn-ref known to hold one lambda** — the variable table's `fn_lambda_of(f) = L` says
+  every value bound to `f` is `L`'s closure; `f`'s release then runs `L`'s record cascade and a
+  call through `f` calls `L` directly.  A bind of any other value to such an `f` (null aside) is
+  a `wrong-end`: the release would end that store as a record of the wrong type.
   The static escape move (a "capture escape move" block: the closure's owner slot takes the
   capture's store, then the owner lets go) reads the same way, and only where the block does
   that hand-over; from then on the owner's re-mint ends no alias of its store and its free —
@@ -235,6 +245,10 @@ back holds the closure record its caller built, though a function type names no 
 whose summary answers a view of its arguments (`fn pass(f) -> fn(…) { f }`) is read through
 that summary, so the holder and the record's own local are two names for one store
 (`LOFT_RECORDS_NO_FN_RETURN=1` reads such an answer as holding nothing).
+A closure a callee builds and answers (`fn mkf(…) -> fn(…) { …; fn(…) { … } }`, summary
+`Fresh`) is a store of its own, as a fn-ref copied out of a field is: the fn-ref bound to it
+releases it or hands it on (`LOFT_RECORDS_NO_FN_FRESH=1` reads it as holding nothing, and
+leaves every factory-shared store unowned by any fn-ref).
 A finding names the source line it was first seen at, and a re-free or a use after the end names
 the free that ended the store (`(ended at line L by OpFreeRefIfDistinct(x))`).  Which statement
 of a block is its value is one reading shared with the C writer

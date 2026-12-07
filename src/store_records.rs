@@ -1172,6 +1172,17 @@ struct Run<'a> {
     /// `@FR-H-FreeTwice` — the findings the release of a frame stopped at a yield made
     /// (`Run::stop_at_yield`).  The heap graphs follow no such stop, so they veto none of them.
     stop_found: BTreeSet<Finding>,
+    /// loft#2831 — per fn-ref variable, the stores it reaches through a factory's capture: a
+    /// borrow, never its own record.  A store can be one fn-ref's own closure record (a fresh
+    /// fn answer, `fn_fresh_sites`) and another's borrow, so this is per holder.
+    fn_borrowed: BTreeMap<u16, BTreeSet<SKey>>,
+    /// loft#2831 — the sites of closure records a callee built and answered (`Summary::Fresh`
+    /// of a fn answer): the fn-ref bound to one owns it, whatever factory later shares it.
+    fn_fresh_sites: BTreeSet<u32>,
+    /// loft#2831 — the calls (by node) whose fresh fn answer is bound to a fn-ref this function
+    /// hands to a factory's captured parameter: the only place a borrow of that closure record
+    /// can exist, so the only answers read as a store of their own.
+    fn_fresh_calls: BTreeSet<usize>,
     /// The closure records that leave the frame: the function returns their fn-ref, or the
     /// record is built inside another store (a fn field).  Such a record adopts what it
     /// captures (`@FR-L-CapOwn`); every other record only holds it.
@@ -1610,6 +1621,9 @@ fn run_fn<'a>(
         fn_record: BTreeMap::new(),
         factory_shared: BTreeSet::new(),
         stop_found: BTreeSet::new(),
+        fn_borrowed: BTreeMap::new(),
+        fn_fresh_sites: BTreeSet::new(),
+        fn_fresh_calls: BTreeSet::new(),
         leaving: BTreeSet::new(),
         protected: Vec::new(),
         call_bracket: None,
@@ -1621,6 +1635,30 @@ fn run_fn<'a>(
     };
     let body = def.code.clone();
     run.pairs = run.pair_places(&body);
+    // loft#2831 — the fn-ref locals handed to a factory's captured parameter, then the calls
+    // bound to one of them.
+    let mut handed: BTreeSet<u16> = BTreeSet::new();
+    body.walk(&mut |n| {
+        if let Value::Call(f, args) = n {
+            for i in crate::capture_takeover::captured_params(data, *f) {
+                if let Some(Value::Var(v)) = args.get(i).map(Value::unspan)
+                    && matches!(def.variables.tp(*v).base(), crate::data::Type::Function(..))
+                {
+                    handed.insert(*v);
+                }
+            }
+        }
+    });
+    if !handed.is_empty() {
+        body.walk(&mut |n| {
+            if let Value::Set(x, val) = n
+                && handed.contains(x)
+                && let call @ Value::Call(..) = val.unspan()
+            {
+                run.fn_fresh_calls.insert(std::ptr::from_ref(call) as usize);
+            }
+        });
+    }
     // One pass in emission order: which assignments are first, each reassignment's lowering,
     // and the frees the code generator follows with a reset to null.
     let mut seen: BTreeSet<u16> = run.params.iter().copied().collect();

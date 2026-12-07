@@ -3686,6 +3686,21 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     continue;
                 }
                 let name = self.data.attr_name(rec, a);
+                // A captured FN-REF parameter gets one too (@C180, loft#2831): the capture keeps
+                // the function in `<p>` and its closure record in `<p>__clos`; the owner slot
+                // holds that record where the caller hands it over, released by the cascade's
+                // dispatch on `<p>`'s d_nr (`push_closure_releases`).
+                if matches!(self.data.attr_type(rec, a).base(), Type::Function(..))
+                    && !name.starts_with("__")
+                    && self.data.attr(rec, &format!("{name}__clos")) != usize::MAX
+                    && let v = self.vars.var(&name)
+                    && v != u16::MAX
+                    && self.vars.is_argument(v)
+                {
+                    let fn_record = self.fn_record_def();
+                    slots.push((name, fn_record));
+                    continue;
+                }
                 let Type::Reference(d, _) = self.data.attr_type(rec, a).base().clone() else {
                     continue;
                 };
