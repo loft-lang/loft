@@ -5406,10 +5406,6 @@ use a separate collection or add after the loop"
             return;
         }
         let orig = self.ensure_rebind_witness(var_nr);
-        let free = self.cl(
-            "OpFreeRefIfDistinct",
-            &[Value::Var(var_nr), Value::Var(orig)],
-        );
         let detach = self.cl("OpInitRefSentinel", &[Value::Var(var_nr)]);
         let assign = std::mem::replace(code, Value::Null);
         // Enforces @FR-O-Detach — the detach is sequenced AFTER every read of the binding by
@@ -5471,14 +5467,26 @@ use a separate collection or add after the loop"
                 self.vars.mark_inline_ref(keep);
                 let init = Value::Set(keep, Box::new(Value::Null));
                 let stash = self.cl("OpPutRef", &[Value::Var(keep), Value::Var(var_nr)]);
-                let release = self.cl("OpFreeRefIfDistinct", &[Value::Var(keep), Value::Var(orig)]);
+                // The rebind's one witness free, read through the keep after the adopt.
+                let release = self.rebind_free(keep, orig);
                 *code = Value::Insert(vec![eval, init, stash, detach, adopt, release]);
                 return;
             }
+            let free = self.rebind_free(var_nr, orig);
             *code = Value::Insert(vec![eval, free, detach, adopt]);
             return;
         }
+        let free = self.rebind_free(var_nr, orig);
         *code = Value::Insert(vec![free, detach, assign]);
+    }
+
+    /// `@FR-O-Detach` — the free a rebind of a plain heap parameter performs: release the store
+    /// `held` names unless it is still the caller's, which the witness `orig` names.  One site
+    /// for both orders (before the assignment, or deferred past it through a keep), so the rebind
+    /// carries one witness test whichever it takes (@PLN239's parameter-rebind variant;
+    /// `opt::param_rebind` turns it into the owner form).
+    fn rebind_free(&mut self, held: u16, orig: u16) -> Value {
+        self.cl("OpFreeRefIfDistinct", &[Value::Var(held), Value::Var(orig)])
     }
 
     /// `@FR-F-ParamRebind`, `@FR-O-Complete` — a whole write through a `&` link to a PLAIN heap
