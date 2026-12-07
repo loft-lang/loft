@@ -1,0 +1,13 @@
+diff --git a/src/scopes/index_proof.rs b/src/scopes/index_proof.rs
+index 62a714cf28..792d41253d 100644
+--- a/src/scopes/index_proof.rs
++++ b/src/scopes/index_proof.rs
+@@ -48,7 +48,7 @@ fn plain_read_vector(tail: Option<&Value>, ix: u16, data: &Data) -> Option<u16>
+     tail?.walk(&mut |n| {
+         if found.is_none()
+             && let Value::Call(d, args) = n
+-            && let Some(at) = element_read_index_at(data, *d)
++            && let Some(at) = element_read_index_at(data, *d).filter(|a| *a == 2)
+             && matches!(args.get(at).map(Value::unspan), Some(Value::Var(i)) if *i == ix)
+             && let Some(Value::Var(v)) = args.first().map(Value::unspan)
+         {
