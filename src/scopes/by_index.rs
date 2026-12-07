@@ -336,16 +336,25 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
             });
             for n in calls {
                 let hs = &by_call[&std::ptr::from_ref(n)];
-                let Value::Call(callee, args) = n else {
-                    continue;
-                };
                 let first = hs[0];
-                let why = if !hs.iter().all(|h| h.grown) {
-                    Err("the callee does more than grow")
-                } else if hs
-                    .iter()
-                    .any(|h| h.elem != first.elem || h.container != first.container)
+                let callee = &first.callee;
+                // A call through a function value reaches the form only where the value holds
+                // one named function with nothing captured: the form is then called by name.
+                let (args, through) = match n {
+                    Value::Call(_, args) => (args, false),
+                    Value::CallRef(_, args) => (args, true),
+                    _ => continue,
+                };
+                let why = if through
+                    && (data.def(*callee).name.starts_with("n___lambda_")
+                        || data.def(*callee).closure_record() != u32::MAX)
                 {
+                    Err("a function value holding a lambda")
+                } else if !hs.iter().all(|h| h.grown) {
+                    Err("the callee does more than grow")
+                } else if hs.iter().any(|h| {
+                    h.elem != first.elem || h.container != first.container || h.callee != first.callee
+                }) {
                     Err("more than one element or container")
                 } else {
                     shape_of(data, *callee, args, first.elem, first.container, &links)

@@ -596,6 +596,9 @@ fn may_be_disturbed(data: &Data, tp: &Type, seen: &mut HashSet<u32>) -> bool {
 /// by-index form.
 pub(super) struct GrowthHazard {
     pub call: *const Value,
+    /// The definition the call reaches: its own callee, or the one function a function
+    /// value it calls through is known to hold (@C187).
+    pub callee: u32,
     pub elem: usize,
     pub container: usize,
     pub grown: bool,
@@ -1120,10 +1123,11 @@ pub(super) fn def_reshape_hazards(
                 let captured = slot & CAPTURE_SLOT_BIT != 0;
                 if let Some(h) = hazards.as_deref_mut()
                     && !captured
-                    && cdef.is_some()
+                    && let Some(c) = callee
                 {
                     h.push(GrowthHazard {
                         call: std::ptr::from_ref(node),
+                        callee: c,
                         elem: j,
                         container: k,
                         grown: cause == ViewCause::Grown,
