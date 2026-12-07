@@ -153,13 +153,13 @@ holder before the walked vector, and the walked vector leaving it (`h8`–`h10`)
 | a choice | every arm a field apart from the walked one | one arm holds it | `move_param`, both ([`g2`](probes/g2_a_choice_as_the_argument.loft)) |
 | an operator's result | a concatenation `t.a.items + [5]` | an unwrap `t.o!` of the record that holds the walked vector | no line and `move_param` ([`g3`](probes/g3_an_operators_result.loft)): the measure already reads a concatenation as a new store |
 
-Two findings from these cases shape the proof.  The selfhost leaf "an operator's result" is
-not a concatenation, which is already shown apart: it is an unwrap `x!`, so the step for it
-reads the root of the unwrapped place.  And a move made by a callee that takes the record
+Two findings from these cases.  The selfhost leaf "an operator's result" is not a
+concatenation, which is already shown apart: it is an unwrap `x!`, whose null check ends in its
+operand's place (`built_value_root`).  And a move made by a callee that takes the record
 (`drop_first(c)` removing from `c.items`) reads `move_param_type_unknown`, not `move_param`
-(`p1a/d3`), because the mover's place is not typed through the call.  Typing that place is the
-first part of the finer proof: without it the type test of the parted suffixes has nothing to
-compare.  selfhost has one such walk (`State::push_hidden`).
+(`p1a/d3`), because the mover's place is not typed through the call.  That changes the census
+label only: the rule clears a walk whose every call shows the pair apart before it asks a type
+(`move_param_apart_at_calls`), so the finer proof needs no typing of its own.
 
 ## What each class is for in loft
 
@@ -189,7 +189,7 @@ class the README started from, and no program measured has it.
    and the index) at each step, so no fix-up is needed.  It clears the 13 selfhost walks.
    Compared side by side with the table on both backends, with the switch on and off
    (README § Phases); `h7`, `h12` and the suite cell must answer the same.
-2. **F2's finer proof**: first type a mover's place through a call, then the three steps of
+2. **F2's finer proof**: the steps of
    § F2, each behind its own `LOFT_NO_*` switch, each with a suite cell under `R-WalkPlain`
    (from `g1`–`g3`) and a falsified receipt.  The census of the sample is re-measured after
    each.

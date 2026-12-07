@@ -112,6 +112,33 @@ struct FnWalkEnv<'a> {
 }
 
 impl Parser {
+    /// The element type of the vector a stdlib cursor coroutine (`___cursor_vector`,
+    /// `___cursor_slice`) walks, read off its first argument; `None` for any other function.
+    fn cursor_elem_db_tp(&mut self, d_nr: u32, is_coroutine: bool, def_name: &str) -> Option<u16> {
+        let def = self.data.def(d_nr);
+        if !is_coroutine
+            || !(def_name.contains("___cursor_vector") || def_name.contains("___cursor_slice"))
+        {
+            return None;
+        }
+        let &v_arg = def.variables.arguments().first()?;
+        let Type::Vector(vtp, _) = def.variables.tp(v_arg).peel_link().base().clone() else {
+            return None;
+        };
+        let vec_tp = self.data.type_def_nr(&vtp);
+        Some(
+            self.data
+                .vector_element_type(&vtp, &mut self.database)
+                .unwrap_or_else(|| {
+                    if vec_tp == u32::MAX {
+                        u16::MAX
+                    } else {
+                        self.data.def(vec_tp).known_type()
+                    }
+                }),
+        )
+    }
+
     pub(crate) fn register_moved_vector_walks(&mut self) {
         let Some(op_ids) = WalkOpIds::lookup(&self.data) else {
             return;
@@ -153,26 +180,7 @@ impl Parser {
                 || file_str.contains("/default/")
                 || file_str.contains("\\default\\");
             let def_name = def.name().to_string();
-            let cursor_elem_db_tp = if is_coroutine
-                && (def_name.contains("___cursor_vector") || def_name.contains("___cursor_slice"))
-                && let Some(&v_arg) = def.variables.arguments().first()
-                && let Type::Vector(vtp, _) = def.variables.tp(v_arg).peel_link().base().clone()
-            {
-                let vec_tp = self.data.type_def_nr(&vtp);
-                Some(
-                    self.data
-                        .vector_element_type(&vtp, &mut self.database)
-                        .unwrap_or_else(|| {
-                            if vec_tp == u32::MAX {
-                                u16::MAX
-                            } else {
-                                self.data.def(vec_tp).known_type()
-                            }
-                        }),
-                )
-            } else {
-                None
-            };
+            let cursor_elem_db_tp = self.cursor_elem_db_tp(d_nr, is_coroutine, &def_name);
             let def = self.data.def(d_nr);
             let mut env = FnWalkEnv {
                 d_nr,
@@ -1188,27 +1196,8 @@ impl Parser {
                     *iter_var
                 }
             };
-            let mut grown = Vec::new();
             let decline_reason =
-                self.walk_decline_reason(&ops[i], &kind, &src_places, env, &mut grown);
-            // @PLN241 P1c — a walk that only a holder's growth reaches re-reads its vector
-            // from a root the growth does not move, and keeps its plain step
-            // (`walk_holder.rs`, `LOFT_NO_WALK_HOLDER=1` registers it as before).
-            let holder_form = decline_reason == Some("holder") && {
-                let vec_expr = match &kind {
-                    VecWalkKind::Whole { vec_expr, .. } | VecWalkKind::Slice { vec_expr, .. } => {
-                        vec_expr.clone()
-                    }
-                };
-                let scope = HolderScope {
-                    code: &env.code,
-                    links: &env.links,
-                    aliases: &env.aliases,
-                    grown: &grown,
-                };
-                self.reread_holder_views(&mut ops[i], &vec_expr, &scope)
-            };
-            let decline_reason = if holder_form { None } else { decline_reason };
+                self.decline_or_plain_form(ops, &mut i, &kind, &src_places, env, fn_scope);
             let Some(why) = decline_reason else {
                 if !env.is_default_file {
                     let _in_body =
@@ -1814,6 +1803,76 @@ impl Parser {
         }
     }
 
+    /// Why the walk at `ops[*i]` keeps the table, or `None` when its plain step stays: no move
+    /// reaches it, or one of the forms below follows what does.  A form that answers `false`
+    /// leaves the loop untouched, so the reason it had registers the walk as before.  When the
+    /// form puts statements before the loop, `*i` moves past them.
+    fn decline_or_plain_form(
+        &mut self,
+        ops: &mut Vec<Value>,
+        i: &mut usize,
+        kind: &VecWalkKind,
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+        fn_scope: u16,
+    ) -> Option<&'static str> {
+        let mut grown = Vec::new();
+        let decline_reason = self.walk_decline_reason(&ops[*i], kind, src_places, env, &mut grown);
+        // @PLN241 P1c — a walk that only a holder's growth reaches re-reads its vector
+        // from a root the growth does not move, and keeps its plain step
+        // (`walk_holder.rs`, `LOFT_NO_WALK_HOLDER=1` registers it as before).
+        let holder_form = decline_reason == Some("holder") && {
+            let vec_expr = match kind {
+                VecWalkKind::Whole { vec_expr, .. } | VecWalkKind::Slice { vec_expr, .. } => {
+                    vec_expr.clone()
+                }
+            };
+            let scope = HolderScope {
+                code: &env.code,
+                links: &env.links,
+                aliases: &env.aliases,
+                grown: &grown,
+            };
+            self.reread_holder_views(&mut ops[*i], &vec_expr, &scope)
+        };
+        // @PLN241 P1b step b — a walk whose every move is an insert or a removal its body
+        // makes by a name of the walked vector follows them beside each move, without the
+        // table (`walk_follow.rs`, `LOFT_NO_WALK_FIXUP=1` registers it as before).
+        let mut body_form = false;
+        if !holder_form
+            && decline_reason == Some("move_body")
+            && let VecWalkKind::Whole {
+                vec_expr,
+                iter_var,
+                rev,
+            } = kind
+            && let Some(names) =
+                self.followable_body_moves(&ops[*i], *iter_var, vec_expr, src_places, env)
+            && (grown.is_empty() || {
+                let scope = HolderScope {
+                    code: &env.code,
+                    links: &env.links,
+                    aliases: &env.aliases,
+                    grown: &grown,
+                };
+                self.reread_holder_views(&mut ops[*i], vec_expr, &scope)
+            })
+            && let Some(init) =
+                self.follow_moves_in_a_plain_walk(&mut ops[*i], *iter_var, &names, *rev, fn_scope)
+        {
+            for stmt in init {
+                ops.insert(*i, stmt);
+                *i += 1;
+            }
+            body_form = true;
+        }
+        if holder_form || body_form {
+            None
+        } else {
+            decline_reason
+        }
+    }
+
     fn walk_decline_reason(
         &self,
         loop_node: &Value,
@@ -1907,14 +1966,15 @@ impl Parser {
             }
         }
 
-        if let Some(why) = self.move_reason(env, src_places, &direct_moves, &call_moves) {
-            return Some(why);
-        }
-
+        // The holders that grow are named even where a move registers the walk: a walk that
+        // follows its moves without the table re-reads its vector past them as well.
         for gp in direct_grows.iter().chain(call_grows.iter()) {
             if is_strict_holder_prefix(gp, src_places, &self.database) {
                 push_unique(grown, gp.clone());
             }
+        }
+        if let Some(why) = self.move_reason(env, src_places, &direct_moves, &call_moves) {
+            return Some(why);
         }
         if !grown.is_empty() {
             return Some("holder");
@@ -2187,6 +2247,110 @@ impl Parser {
     ) {
         let movers = self.exprs_moving_the_walked_vector(body, src_places, env);
         self.follow_moves_before_the_element(body, iter_var, vec_expr, movers, fn_scope);
+    }
+
+    /// @PLN241 P1b step b — the names of the walked vector the plain walk follows its moves
+    /// by, when every move in the loop's body that reaches the walk is an insert (the value
+    /// of a `Set`, as [`Parser::follow_moves_in_a_plain_walk`] rewrites it) or a removal by
+    /// one of those names.  `None` keeps the table: a move of another kind (`clear`,
+    /// `keep_range`, a keyed removal, another walk's `#remove`), a move of the holder or by a
+    /// name the body re-binds or hands on, and a body that reads `#last`, which the plain
+    /// step answers against an index the stay flag has not moved yet.
+    fn followable_body_moves(
+        &self,
+        loop_node: &Value,
+        iter_var: u16,
+        vec_expr: &Value,
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+    ) -> Option<Vec<Value>> {
+        if crate::env_once!(std::env::var("LOFT_NO_WALK_FIXUP").is_ok_and(|v| v != "0")) {
+            return None;
+        }
+        let Value::Loop(lp) = loop_node.unspan() else {
+            return None;
+        };
+        let body = &lp.operators[1..];
+        if body
+            .iter()
+            .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)))
+        {
+            return None;
+        }
+        // The step the form rewrites must be there before anything is rewritten: a walk
+        // that falls back to the table is left as the parser wrote it.
+        let rev = has_rev_init_for(iter_var, &[], env.op_ids.len_vec)
+            || lp.operators[0]
+                .any_node(&mut |n| matches!(n, Value::Block(rb) if rb.name == "rev step"));
+        if !rev
+            && !super::walk_follow::has_forward_step(
+                &lp.operators[0],
+                iter_var,
+                self.data.def_nr("OpAddInt"),
+            )
+        {
+            return None;
+        }
+        let movers = self.exprs_moving_the_walked_vector(body, src_places, env);
+        let names = super::walk_follow::followable_names(body, movers, vec_expr, &self.data);
+        let insert = self.data.def_nr("OpInsertVector");
+        let remove = self.data.def_nr("OpRemoveVector");
+        let reaches = |arg: Option<&Value>| {
+            arg.and_then(|a| self.resolve_vec_place(a, &env.links, &env.aliases))
+                .is_none_or(|p| mp_affects_walk(&p, src_places, &self.database))
+        };
+        let mut ok = true;
+        let mut inserts = 0usize;
+        let mut set_inserts = 0usize;
+        for stmt in body {
+            stmt.walk(&mut |n| {
+                match n {
+                    Value::Set(_, rhs) => {
+                        if let Value::Call(d, args) = rhs.unspan()
+                            && *d == insert
+                            && reaches(args.first())
+                        {
+                            set_inserts += 1;
+                        }
+                    }
+                    Value::Call(d, args) => {
+                        let name = self.data.def(*d).name();
+                        if *d == env.op_ids.op_remove {
+                            let own = matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == iter_var);
+                            if !own && reaches(args.get(1)) {
+                                ok = false;
+                            }
+                        } else if *d == insert || *d == remove {
+                            if reaches(args.first()) {
+                                if !super::walk_follow::names_walked(args.first(), &names) {
+                                    ok = false;
+                                }
+                                if *d == insert {
+                                    inserts += 1;
+                                }
+                            }
+                        } else if matches!(
+                            name,
+                            "OpClearVector"
+                                | "OpClear"
+                                | "OpKeepRange"
+                                | "OpKeepVectorRange"
+                                | "OpPrependVector"
+                                | "OpHashRemove"
+                                | "OpClearKeyed"
+                                | "OpSetKeyed"
+                                | "OpSortVector"
+                                | "OpReverseVector"
+                        ) && reaches(args.first())
+                        {
+                            ok = false;
+                        }
+                    }
+                    _ => {}
+                }
+            });
+        }
+        (ok && inserts == set_inserts && !names.is_empty()).then_some(names)
     }
 
     /// The expressions an insert or a removal in `body` names the walked vector by (`v`,

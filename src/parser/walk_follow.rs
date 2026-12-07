@@ -72,6 +72,10 @@ struct Walked<'a> {
     vectors: &'a [Value],
     scope: u16,
     ids: FollowIds,
+    /// A plain forward walk's flag that its next step stays on the index: the element there
+    /// was removed, and the one after it moved into its place (@PLN241 P1b step b).  A
+    /// registered walk steps from the table and has none.
+    stay: Option<u16>,
 }
 
 impl Parser {
@@ -100,10 +104,57 @@ impl Parser {
             vectors: &vectors,
             scope,
             ids,
+            stay: None,
         };
         for stmt in body {
             self.follow_in(stmt, &w);
         }
+    }
+
+    /// `@FR-I-Position`, `@FR-R-WalkPlain` — @PLN241 P1b step b: a plain walk over a whole
+    /// vector whose every move in its body is an insert or a removal by a name of the walked
+    /// vector ([`followable_names`], checked by the caller) follows those moves without the
+    /// walk table.  Beside each move the fix-up of [`index_fixup`] keeps the index on the
+    /// element it gave; a removal of that element itself sets the forward walk's stay flag,
+    /// so its next step reads the same index, where the next element now is (the lowering
+    /// table, README § The lowering).  A reverse walk steps down from the index and needs no
+    /// flag.  Answers the statements to put before the loop (the one that clears the flag), or
+    /// `None` when the step is not the shape this rewrites (the walk then stays on the table).
+    pub(super) fn follow_moves_in_a_plain_walk(
+        &mut self,
+        loop_node: &mut Value,
+        index: u16,
+        vectors: &[Value],
+        rev: bool,
+        scope: u16,
+    ) -> Option<Vec<Value>> {
+        let ids = FollowIds::of(&self.data)?;
+        let Value::Loop(lp) = loop_node.unspan_mut() else {
+            return None;
+        };
+        let (header, body) = lp.operators.split_first_mut()?;
+        let (stay, init) = if rev {
+            (None, Vec::new())
+        } else {
+            if !has_forward_step(header, index, ids.add) {
+                return None;
+            }
+            let stay = self.vars.add_unique("walk_stay", &Type::Boolean, scope);
+            self.vars.defined(stay);
+            stay_step(header, index, stay, ids.add, self.vars.tp(index));
+            (Some(stay), vec![v_set(stay, Value::Boolean(false))])
+        };
+        let w = Walked {
+            index,
+            vectors,
+            scope,
+            ids,
+            stay,
+        };
+        for stmt in body {
+            self.follow_in(stmt, &w);
+        }
+        Some(init)
     }
 
     fn follow_in(&mut self, node: &mut Value, w: &Walked<'_>) {
@@ -157,7 +208,16 @@ impl Parser {
         self.vars.defined(r);
         let vector = args[0].clone();
         ops.push(v_set(r, FollowIds::call(w.ids.remove, args)));
-        let fix = index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, w);
+        let mut fix = index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, w);
+        if let Some(stay) = w.stay {
+            // Asked of the index before the fix-up moves it: a removal before the element
+            // moves the index onto the place the check would compare.
+            fix = v_block(
+                vec![stay_at_own_removal(k, &vector, stay, w), fix],
+                Type::Void,
+                "walk follow",
+            );
+        }
         ops.push(v_if(
             Value::Var(r),
             v_block(vec![fix], Type::Void, "walk follow"),
@@ -230,7 +290,92 @@ fn index_fixup(k: u16, vector: &Value, bias: i32, before: u32, step: u32, w: &Wa
     )
 }
 
-fn names_walked(arg: Option<&Value>, vectors: &[Value]) -> bool {
+/// `if (k < 0 ? k + len + 1 : k) == i { stay = true }`: the removal took the element the walk
+/// stands on (`len` is the length after it).
+fn stay_at_own_removal(k: u16, vector: &Value, stay: u16, w: &Walked<'_>) -> Value {
+    let ids = w.ids;
+    let i = Value::Var(w.index);
+    let at = v_if(
+        FollowIds::call(ids.lt, vec![Value::Var(k), Value::Int(0)]),
+        FollowIds::call(
+            ids.add,
+            vec![
+                Value::Var(k),
+                FollowIds::call(
+                    ids.add,
+                    vec![
+                        FollowIds::call(ids.len, vec![vector.clone()]),
+                        Value::Int(1),
+                    ],
+                ),
+            ],
+        ),
+        Value::Var(k),
+    );
+    // `at == i` as `at <= i && i <= at`: the follow ids carry no equality.
+    let same = v_if(
+        FollowIds::call(ids.le, vec![at.clone(), i.clone()]),
+        FollowIds::call(ids.le, vec![i, at]),
+        Value::Boolean(false),
+    );
+    v_if(
+        same,
+        v_block(
+            vec![v_set(stay, Value::Boolean(true))],
+            Type::Void,
+            "walk follow",
+        ),
+        Value::Null,
+    )
+}
+
+/// Is the walk's step `i = i + 1`, inside its `iter next` header?
+pub(super) fn has_forward_step(header: &Value, index: u16, add: u32) -> bool {
+    header.any_node(&mut |n| is_forward_step(n, index, add))
+}
+
+fn is_forward_step(n: &Value, index: u16, add: u32) -> bool {
+    matches!(n, Value::Set(x, rhs) if *x == index
+        && matches!(rhs.unspan(), Value::Call(d, a) if *d == add
+            && matches!(a.as_slice(), [l, r] if matches!(l.unspan(), Value::Var(v) if *v == index)
+                && matches!(r.unspan(), Value::Int(1)))))
+}
+
+/// `i = if stay { stay = false; i } else { i + 1 }`.
+fn stay_step(header: &mut Value, index: u16, stay: u16, add: u32, tp: &Type) {
+    header.map_nodes(&mut |n| {
+        if is_forward_step(n.unspan(), index, add)
+            && let Value::Set(_, rhs) = n.unspan_mut()
+        {
+            let step = std::mem::replace(rhs.as_mut(), Value::Null);
+            **rhs = v_if(
+                Value::Var(stay),
+                v_block(
+                    vec![v_set(stay, Value::Boolean(false)), Value::Var(index)],
+                    tp.clone(),
+                    "walk stay",
+                ),
+                step,
+            );
+        }
+    });
+}
+
+/// The names of the walked vector [`Parser::follow_moves_in_a_plain_walk`] follows a move
+/// by: the walk's own copy and each of `movers` the body neither re-binds nor hands on.
+pub(super) fn followable_names(
+    body: &[Value],
+    movers: Vec<Value>,
+    vec_expr: &Value,
+    data: &Data,
+) -> Vec<Value> {
+    match FollowIds::of(data) {
+        Some(ids) => walked_vectors(body, movers, vec_expr, ids),
+        None => Vec::new(),
+    }
+}
+
+pub(super) fn names_walked(arg: Option<&Value>, vectors: &[Value]) -> bool {
     arg.is_some_and(|a| vectors.contains(a.unspan()))
 }
 

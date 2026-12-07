@@ -30,6 +30,23 @@ pub(super) struct ProvenRemovals {
     loop_views: HashMap<u16, Vec<u16>>,
 }
 
+/// The vector variable `tail` reads the element at index `ix` of (`OpGetVectorNullable(v, _,
+/// ix)`, under a scalar read of it or not).
+fn plain_read_vector(tail: Option<&Value>, ix: u16, data: &Data) -> Option<u16> {
+    let mut found = None;
+    tail?.walk(&mut |n| {
+        if found.is_none()
+            && let Value::Call(d, args) = n
+            && matches!(data.def(*d).name(), "OpGetVectorNullable" | "OpGetVector")
+            && matches!(args.get(2).map(Value::unspan), Some(Value::Var(i)) if *i == ix)
+            && let Some(Value::Var(v)) = args.first().map(Value::unspan)
+        {
+            found = Some(*v);
+        }
+    });
+    found
+}
+
 impl ProvenRemovals {
     /// Read `code` once.  Empty — and free — for a function without a walk.
     pub(super) fn of(code: &Value, data: &Data) -> Self {
@@ -42,6 +59,16 @@ impl ProvenRemovals {
         let mut cursors: Vec<(u16, u16)> = Vec::new();
         let mut copies: Vec<(u16, u16)> = Vec::new();
         code.walk(&mut |n| {
+            // @PLN241 P1b step b — a plain walk that follows its moves without the table steps
+            // its index in its `iter next` header and reads the element at it there.
+            if let Value::Block(bl) = n
+                && bl.name == "iter next"
+                && let Some(Value::Set(ix, _)) = bl.operators.first().map(Value::unspan)
+                && let Some(vec) = plain_read_vector(bl.operators.last(), *ix, data)
+            {
+                steps.push((*ix, vec));
+                return;
+            }
             let Value::Set(v, rhs) = n else { return };
             match rhs.tail().unspan() {
                 Value::Call(d, args) if data.def(*d).name() == "OpWalkStep" => {
