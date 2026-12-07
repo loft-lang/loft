@@ -31,7 +31,7 @@ first left out and leans on no unbuilt ruling: [§ The second batch](#the-second
 - [The crossing batch](#the-crossing-batch) — 98 cells in all, 78 right on the interpreter, every miss a finding or a cell awaiting a ruling's build
 - [The claims check](#the-claims-check)
 - [The second batch](#the-second-batch) — every form of expression as an operand (1,420 cells a configuration) and 31 cells; five defects, four of them silent; the tools; the cost's cause
-- [What waits on the build](#what-waits-on-the-build) — P6 does not start before it
+- [What waits on the build](#what-waits-on-the-build) — the next pass (P17) does not start before it
 - [Found on the way](#found-on-the-way)
 - [Not crossed](#not-crossed)
 
@@ -581,7 +581,8 @@ builds on it can be run:
 
 **When a build lands** on `main`: re-run this batch (`one.sh`, six configurations) — a
 cell that states the ruling turns right, and no cell that was right turns; then probe the
-third column as a second batch.  P6 starts after that, not before.
+third column as a second batch.  The next pass — P17, by the owner's order of
+2026-12-07 — starts after that, not before.
 
 ## Not crossed
 

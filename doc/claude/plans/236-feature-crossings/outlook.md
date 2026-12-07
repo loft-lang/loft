@@ -106,7 +106,7 @@ The floor the owner set is the end of this plan's analysis.  The plan was cut fr
 additions of the last two cycles, so its end is not the end of the language:
 
 - **P6–P12, P14–P19 and P13 remain**, each waiting on the builds before it (the pacing
-  rule).
+  rule); P17 and P15 run first (owner, 2026-12-07).
 - **Six of the twenty surface families had no pass in this plan**: types and
   conversion, tuples, closures, expressions, generators and stored data.  The owner
   added them the same day as P14–P19

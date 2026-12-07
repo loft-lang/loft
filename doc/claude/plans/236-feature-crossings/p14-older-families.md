@@ -36,12 +36,16 @@ with how many of the other nineteen families the crossings ledger has a row.
 | P18 | 16 Generators | 13 | 11 | 12 / 42 | 4 | @F34 `yield`, `yield from` |
 | P19 | 19 Stored data: layout, images, upgrade | 51 | 47 | 16 / 28 | 2 | @F93 paged and remote loading, @F108 lazy binding, @F123 foreign stores, @F127 store upgrade |
 
-**Order.**  After P12, in this order: the four of the base first, by where the
-neighbours are missing and the surface is oldest, then the two that rest on the base
-([families.md § The rings](families.md#the-rings--a-proposal-for-the-owner)).  The pacing
-rule holds for each ([README § In-plan policy](README.md#in-plan-policy)): a pass waits
-until at most one earlier pass has rulings unbuilt on `main`.  P13 keeps its place: its
-ratchet reads every "cannot" of the user docs, these families' included.
+**Order (owner, 2026-12-07): P17 and P15 run ahead of P6.**  The plan's passes after P5
+run P17, P15, P6–P12, P14, P16, P18, P19: the two with questions already waiting first —
+what a capture is, and two rules of evaluation already found broken — then the passes
+cut from the cycles, then the other two of the base and the two that rest on it
+([families.md § The rings](families.md#the-rings--a-proposal-for-the-owner)).  A pass
+keeps its number; the number is its name, not its turn.  The pacing rule holds for each
+([README § In-plan policy](README.md#in-plan-policy)): a pass waits until at most one
+earlier pass has rulings unbuilt on `main`, so P17 waits as P6 did.  Two of its four
+questions are consequences of P4-R1 and P5-R1, which that wait builds.  P13 keeps its
+place: its ratchet reads every "cannot" of the user docs, these families' included.
 
 ## How they differ from P2–P12
 

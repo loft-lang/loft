@@ -141,8 +141,8 @@ inside the pass and does not reopen what was crossed before it.
 
 A suggested order inside ring 1, by where the neighbours are missing and the surface is
 oldest: 1 types and conversion, 11 expressions, 4 tuples, 8 closures, then the families
-P2–P11 already open.  As queued, the four are P14–P17 and follow P12, since P2–P5 had
-run by then; taking one of them before P6 is the owner's call.
+P2–P11 already open.  As queued (owner, 2026-12-07), the four are P14–P17: P17 and P15
+run ahead of P6, P14 and P16 follow P12.
 
 ## See also
 
