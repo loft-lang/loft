@@ -744,7 +744,7 @@ pub(super) fn def_reshape_hazards(
         // `peel_link`, because the container may be a `&` one or a `τ?` one: the question is
         // what it IS, not how it is spelled or reached.
         let record_per_element = matches!(
-            crate::data::Type::peel_link(function.tp(d.container)),
+            function.tp(d.container).peel_link(),
             Type::Hash(_, _, _) | Type::Index(_, _, _) | Type::Radix(_, _, _) | Type::Trie(_, _, _)
         );
         // The two causes destroy the place differently, so they read differently and have

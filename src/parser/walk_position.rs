@@ -417,11 +417,7 @@ impl Parser {
 
     /// Is `t` a reference to a struct record: a `struct`, not an enum's variant?
     fn is_plain_struct(&self, t: &Type) -> bool {
-        let mut t = t;
-        while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
-            t = b;
-        }
-        let Type::Reference(d, _) = t else {
+        let Type::Reference(d, _) = t.peel_link() else {
             return false;
         };
         let d = *d;
