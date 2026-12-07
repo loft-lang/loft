@@ -3841,6 +3841,15 @@ pub fn moved_variant_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_MOVED_VARIANT"))
 }
 
+/// `LOFT_NO_BOUND_MOVE=1` — `u = f(t)` keeps the shared callee and its run-time join
+/// (`OpBindOrCopy`) where `t` is not read after the call; by default the call names `f`'s moved
+/// variant and the caller lets `t` go (`variants::decide_bound`, @PLN239 P4 S5).
+#[must_use]
+pub fn bound_move_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_BOUND_MOVE"))
+}
+
 /// `LOFT_NO_FRESH_COPY_OF_VIEW=1` — a reassignment from a call that reads the local and may
 /// answer a borrowed view keeps the plain pass-through even where the copy would land in a
 /// fresh store (`bind_lowering::re_arm`): the local then aliases what the call answered.

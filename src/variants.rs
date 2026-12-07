@@ -52,7 +52,7 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
     while at < queue.len() {
         let caller = queue[at];
         at += 1;
-        let mut decisions: Vec<Option<(u32, u64)>> = Vec::new();
+        let mut decisions: Vec<Option<Moved>> = Vec::new();
         {
             let function = &data.def(caller).variables;
             sites(
@@ -66,15 +66,16 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
         if decisions.iter().all(Option::is_none) {
             continue;
         }
-        let mut targets: Vec<Option<u32>> = Vec::with_capacity(decisions.len());
+        let mut targets: Vec<Option<(u32, Option<u16>)>> = Vec::with_capacity(decisions.len());
         for d in decisions {
-            targets.push(d.map(|(f, mask)| {
-                *built.entry((f, mask)).or_insert_with(|| {
-                    let v = variant(data, f, mask);
+            targets.push(d.map(|m| {
+                let v = *built.entry((m.callee, m.mask)).or_insert_with(|| {
+                    let v = variant(data, m.callee, m.mask);
                     queue.push(v);
                     made.push(v);
                     v
-                })
+                });
+                (v, m.let_go)
             }));
         }
         let mut code = std::mem::replace(&mut data.definitions[caller as usize].code, Value::Null);
@@ -98,6 +99,14 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
     made
 }
 
+/// A call that takes a moved variant: the callee, the mask of the parameters moved, and the
+/// local the caller lets go after the statement — none where the local is the one stored back.
+struct Moved {
+    callee: u32,
+    mask: u64,
+    let_go: Option<u16>,
+}
+
 /// One decision per `Set` node, in the order [`retarget`] meets them: the callee and the mask
 /// of the parameter moved, or none.
 fn sites(
@@ -105,10 +114,21 @@ fn sites(
     caller: u32,
     function: &Function,
     node: &Value,
-    out: &mut Vec<Option<(u32, u64)>>,
+    out: &mut Vec<Option<Moved>>,
 ) {
     if let Value::Set(v, val) = node {
-        let d = decide(data, caller, function, *v, val);
+        // A call handed the bound local is a store-back; any other is a bound use.
+        let stored_back = matches!(val.unspan(), Value::Call(_, args)
+            if args.iter().any(|a| matches!(a.unspan(), Value::Var(x) if x == v)));
+        let d = if stored_back || !matches!(val.unspan(), Value::Call(..)) {
+            decide(data, caller, function, *v, val).map(|(callee, mask)| Moved {
+                callee,
+                mask,
+                let_go: None,
+            })
+        } else {
+            decide_bound(data, caller, function, *v, val, node)
+        };
         if report()
             && let Value::Call(f, _) = val.unspan()
         {
@@ -130,9 +150,14 @@ fn sites(
     node.for_each_child(&mut |c| sites(data, caller, function, c, out));
 }
 
-fn retarget(node: &mut Value, targets: &[Option<u32>], k: &mut usize, owners: &mut Vec<u16>) {
+fn retarget(
+    node: &mut Value,
+    targets: &[Option<(u32, Option<u16>)>],
+    k: &mut usize,
+    owners: &mut Vec<u16>,
+) {
     if let Value::Set(v, val) = node {
-        if let Some(Some(t)) = targets.get(*k) {
+        if let Some(Some((t, _))) = targets.get(*k) {
             owners.push(*v);
             let mut call = &mut **val;
             while let Value::Span(b) = call {
@@ -143,6 +168,30 @@ fn retarget(node: &mut Value, targets: &[Option<u32>], k: &mut usize, owners: &m
             }
         }
         *k += 1;
+    }
+    // A bound move lets its argument go after the statement that made it: a bare null, which
+    // releases nothing (`Function::owns_displaced_store`) — the store is the callee's now.
+    let list = match node {
+        Value::Block(b) | Value::Loop(b) => Some(&mut b.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    };
+    if let Some(list) = list {
+        let mut out = Vec::with_capacity(list.len());
+        for mut op in std::mem::take(list) {
+            let at = *k;
+            retarget(&mut op, targets, k, owners);
+            let let_go = match op.unspan() {
+                Value::Set(..) => targets.get(at).and_then(|t| t.and_then(|(_, g)| g)),
+                _ => None,
+            };
+            out.push(op);
+            if let Some(t) = let_go {
+                out.push(Value::Set(t, Box::new(Value::Null)));
+            }
+        }
+        *list = out;
+        return;
     }
     node.for_each_child_mut(&mut |c| retarget(c, targets, k, owners));
 }
@@ -197,20 +246,7 @@ fn decide(
     if fn_ref && fnref_shared(function, v) {
         return Err("another name of the frame may hold the closure");
     }
-    // An owner, read as the emitted bind will read it (`Function::owns_its_binding`): its deps
-    // name no other variable.  A dep on `v` itself is the shared callee's return borrowing
-    // its own argument, which the scope pass drops; it names no store but `v`'s.
-    // A fn-ref's callee-frame note (`Deps::callee_frame_seen`, the `0x8000` bit) says the
-    // closure was minted in the callee: an owner's note, naming no variable of this frame.
-    if !function
-        .tp(v)
-        .depend()
-        .iter()
-        .all(|&d| d == v || (fn_ref && d & 0x8000 != 0))
-        || function.is_skip_free(v)
-        || function.is_captured(v)
-        || function.rebind_keeps_displaced(v)
-    {
+    if !owns_store(function, v, fn_ref) {
         return Err("the local does not own its store");
     }
     let attrs = data.def(*f).attributes();
@@ -228,6 +264,40 @@ fn decide(
     {
         return Err("@FR-R-Rebind's site: the local's record can be the buffer");
     }
+    let i = handed_at(data, caller, function, *f, v, args, fn_ref)?;
+    answers_param_whole(data, *f, i, fn_ref)?;
+    Ok((*f, 1u64 << i))
+}
+
+/// An owner, read as the emitted bind will read it (`Function::owns_its_binding`): its deps
+/// name no other variable.  A dep on `v` itself is the shared callee's return borrowing its own
+/// argument, which the scope pass drops; it names no store but `v`'s.  A fn-ref's
+/// callee-frame note (`Deps::callee_frame_seen`, the `0x8000` bit) says the closure was minted
+/// in the callee: an owner's note, naming no variable of this frame.
+fn owns_store(function: &Function, v: u16, fn_ref: bool) -> bool {
+    function
+        .tp(v)
+        .depend()
+        .iter()
+        .all(|&d| d == v || (fn_ref && d & 0x8000 != 0))
+        && !function.is_skip_free(v)
+        && !function.is_captured(v)
+        && !function.rebind_keeps_displaced(v)
+}
+
+/// The one parameter of the call `args` handed `v`, where moving `v`'s store into it cannot be
+/// observed: `v` is handed once, at a visible by-value parameter of its kind; no other argument
+/// reads `v` or a view of it; and the call's buffer reaches the callee empty.
+fn handed_at(
+    data: &Data,
+    caller: u32,
+    function: &Function,
+    f: u32,
+    v: u16,
+    args: &[Value],
+    fn_ref: bool,
+) -> Result<usize, &'static str> {
+    let attrs = data.def(f).attributes();
     let mut at = None;
     for (i, a) in args.iter().enumerate() {
         if matches!(a.unspan(), Value::Var(x) if *x == v) {
@@ -274,8 +344,68 @@ fn decide(
             return Err("the call's buffer is made live");
         }
     }
-    answers_param_whole(data, *f, i, fn_ref)?;
-    Ok((*f, 1u64 << i))
+    Ok(i)
+}
+
+/// `@PLN239` P4 S5 — `u = f(t)`, the author's statement binding a call to a local that is not
+/// its argument, takes the moved variant where nothing can tell: `t` owns its store, is handed
+/// once, and is not read after the statement on any path ([`crate::spent::read_after_move`]),
+/// so the callee may free it or hand it up as the answer; the caller then lets `t` go and binds
+/// the answer as a store it owns, with no run-time test of whether the answer is `t`'s
+/// (`OpBindOrCopy`).  Declined: a type that owns a droppable, whose hook the callee's exit
+/// would run before the caller's later statements (`(H-Drop)`: at `t`'s block end); a view of
+/// `t` held by another local; and the store-back's own refusals.
+fn decide_bound(
+    data: &Data,
+    caller: u32,
+    function: &Function,
+    u: u16,
+    val: &Value,
+    at: &Value,
+) -> Result<Moved, &'static str> {
+    if crate::keys::bound_move_off() {
+        return Err("LOFT_NO_BOUND_MOVE");
+    }
+    let Value::Call(f, args) = val.unspan() else {
+        return Err("not a call");
+    };
+    if function.is_argument(u) || function.is_compiler_generated(u) {
+        return Err("not an author's local");
+    }
+    let mut handed = args.iter().filter_map(|a| match a.unspan() {
+        Value::Var(t)
+            if *t != u
+                && !function.is_argument(*t)
+                && !function.is_compiler_generated(*t)
+                && is_record(function.tp(*t)) =>
+        {
+            Some(*t)
+        }
+        _ => None,
+    });
+    let (Some(t), None) = (handed.next(), handed.next()) else {
+        return Err("no one record local handed");
+    };
+    if !owns_store(function, t, false) {
+        return Err("the local does not own its store");
+    }
+    if data.type_owns_droppable_anywhere(function.tp(t).base()) {
+        return Err("the store owns a droppable: its hook runs at the local's end");
+    }
+    if (0..function.count()).any(|w| w != t && w != u && function.tp(w).depend().contains(&t)) {
+        return Err("another local views the store");
+    }
+    let i = handed_at(data, caller, function, *f, t, args, false)?;
+    answers_param_whole(data, *f, i, false)?;
+    match crate::spent::read_after_move(data, caller, at, t) {
+        Some(false) => Ok(Moved {
+            callee: *f,
+            mask: 1u64 << i,
+            let_go: Some(t),
+        }),
+        Some(true) => Err("the local is read after the call"),
+        None => Err("not a statement of its own"),
+    }
 }
 
 /// A function of this compilation with a body of its own that a variant can copy: not native,
