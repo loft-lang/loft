@@ -16,6 +16,8 @@
 // fresh literal over two dropped results; s6 a deep collapse; s7 into a field of a live host;
 // s8 into a vector; s9 rebound in a loop; d1 `dbl`, literals whose children are calls.
 // IR pin: `tests/answer_guards.rs` (`a_recursion_answering_its_own_results_asks_no_store_kind`).
+// @falsified-by: tests/falsified/239-a-recursion-answering-its-own-results-builds-them-in-one-store.patch — interpret exit 1 -> 0, native exit 1 -> 0
+// (the store body releasing a dropped result's whole store: "a store was freed twice")
 
 enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Mul { l: Expr, r: Expr }, Neg { e: Expr } }
 struct H { e: Expr }
