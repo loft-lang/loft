@@ -588,7 +588,7 @@ third column as a second batch.  P6 starts after that, not before.
 - **Whether B (P5-Q1) lifts `(R-ValueLocal)`'s gate** as its text implies: it waits on
   the build.
 - **Captures beyond a value struct**: met while probing P5-R1 and left for the closures
-  pass — a captured tuple written in a lambda stays the lambda's own where a captured
+  pass (P17) — a captured tuple written in a lambda stays the lambda's own where a captured
   scalar's write lands in the outer name, and a lambda that reassigns a captured scalar
   reads the outer's later write on its next call.
 - **Why the C compiler inlines an operator in one program and not in another**

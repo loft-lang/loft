@@ -6,7 +6,7 @@
 What the passes of @PLN236 say, on 2026-12-07, about the owner's question: *we are still
 finding sore spots, some of them known before — can we get to a conclusive language
 definition soon?*  A recommendation of this stream, with the owner's position on 1.0.
-It rests on passes P2–P5 of twelve, measured on `main` at `405faba78`, so it is an
+It rests on passes P2–P5 of the plan's seventeen, measured on `main` at `405faba78`, so it is an
 estimate and says below what would prove it wrong.
 
 - [The owner's position](#the-owners-position)
@@ -105,17 +105,19 @@ found what the hand-written ones had passed over.
 The floor the owner set is the end of this plan's analysis.  The plan was cut from the
 additions of the last two cycles, so its end is not the end of the language:
 
-- **P6–P12 and P13 remain**, each waiting on the builds before it (the pacing rule).
-- **Six of the twenty surface families have no pass in this plan**: types and
-  conversion, tuples, closures, expressions, generators and stored data
-  ([families.md § What the list says](families.md#what-the-list-says)).  One question of
-  meaning is already waiting in closures: a captured tuple written in a lambda stays the
-  lambda's own, where a captured scalar's write reaches the outer name
-  ([p5 § Not crossed](p5-user-operators.md#not-crossed)).
+- **P6–P12, P14–P19 and P13 remain**, each waiting on the builds before it (the pacing
+  rule).
+- **Six of the twenty surface families had no pass in this plan**: types and
+  conversion, tuples, closures, expressions, generators and stored data.  The owner
+  added them the same day as P14–P19
+  ([p14-older-families.md](p14-older-families.md)), so the end of this plan's analysis
+  now includes them.  One question of meaning is already waiting in closures (P17): a
+  captured tuple written in a lambda stays the lambda's own, where a captured scalar's
+  write reaches the outer name ([p5 § Not crossed](p5-user-operators.md#not-crossed)).
 - **Every pass so far crossed a feature, not a family**, so no family is locked.
 
-Whether those six get passes before 1.0 follows from the list of families that make the
-base, which is the owner's and is not written yet.
+The list of families that make the base is still the owner's and is not written; with
+P14–P19 no family of the proposed base is left without a pass done or queued.
 
 ## What would prove this wrong
 
@@ -123,5 +125,5 @@ base, which is the owner's and is not written yet.
   subjects, or a ruling reopens an earlier one.  Neither has happened in P2–P5.
 - **The causes are not few** if the builder, closing the four causes of the operand
   matrix at one place each, finds the remaining cells need a cause each.
-- **The estimate does not carry** to the six older families: they have had the rule-led
-  walk and no crossing, and nothing here measures them.
+- **The estimate does not carry** to the six older families (P14–P19): they have had
+  the rule-led walk and no crossing, and nothing here measures them.

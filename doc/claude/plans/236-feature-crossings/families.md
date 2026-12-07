@@ -70,25 +70,25 @@ The rule-led walk built the cells above.  The crossing pass has reached this muc
 
 | Family | Crossing pass so far | Queued here |
 |---|---|---|
-| 1 Types and conversion | none | — |
+| 1 Types and conversion | none | P14 |
 | 2 Absence | none | P6 presence and narrowing; P9 (`N-Store`) |
 | 3 Records and enums | none | P2 recursive types, P3 field links, P4 record update |
-| 4 Tuples | none | — |
+| 4 Tuples | none | P16 |
 | 5 Binding, copies and `&` | `-> &T` (@PLN231 W0a) | P3, P4 (`B-Copy`), P9 (`B-View-Base`); six `B-RefType-Return` pairs owed from P0 |
 | 6 Ownership and store lifetime | none of its own; most defects of every pass land here | P9 (`H-Write-Else`) |
 | 7 Functions, calls and dispatch | declaration order (C4) | P8 recursion depth |
-| 8 Closures and function values | none | — |
+| 8 Closures and function values | none | P17 |
 | 9 Generics and interfaces | default bodies (@PLN231 W0c), the generics lifts (W8a–W8d) | — |
 | 10 Operators on a program's own type | none | P5 |
-| 11 Expressions and evaluation order | none | — |
+| 11 Expressions and evaluation order | none | P15 |
 | 12 Matching | none | P7 match completeness |
 | 13 Iteration and the combinators | the combinators over every source (@PLN231 W0d), the shared cursor (C10) | — |
 | 14 Collections and slices | none | P10 (`Col-Unordered`, `contains`) |
 | 15 Text and formatting | one rendering (C11) | — |
-| 16 Generators | none | — |
+| 16 Generators | none | P18 |
 | 17 `par` and parallel arms | context arguments (@PLN231 W0b) | — |
 | 18 Modules, packages and libraries | none | P11 |
-| 19 Stored data | none | — |
+| 19 Stored data | none | P19 |
 | 20 Capabilities | none | — |
 | The cost layer | — | P12, and with each family it acts on |
 
@@ -96,9 +96,11 @@ The rule-led walk built the cells above.  The crossing pass has reached this muc
 
 1. **No family is locked.**  Every pass so far crossed one FEATURE, not a family: `-> &T` is
    one rule of family 5's thirty-five.
-2. **Six families have no pass done or queued**: types and conversion, tuples, closures,
-   expressions, generators and stored data.  P2–P12 were cut from the last two cycles'
-   additions, and these families' surface is older.  They have had the rule-led walk only.
+2. **Six families have no pass done**, and had none queued until 2026-12-07: types and
+   conversion, tuples, closures, expressions, generators and stored data.  P2–P12 were cut
+   from the last two cycles' additions, and these families' surface is older.  They have
+   had the rule-led walk only.  They are P14–P19
+   ([p14-older-families.md](p14-older-families.md)).
 3. **Most family pairs have never been crossed.**  Of the 190 pairs of surface families, 53
    have a row in the crossings ledger and 137 have none.  Absence and ownership each meet 12
    of their 19 neighbours; operators meet 2, iteration and text 3, and modules and capabilities
@@ -138,8 +140,9 @@ inside the pass and does not reopen what was crossed before it.
 | **outside** | 20 capabilities; the cost layer; the tools; the services until they have rules | the capability chapter calls itself aspirational; a rewrite is crossed with the family it acts on (P12) and promises speed, not meaning; a tool is a CLI surface |
 
 A suggested order inside ring 1, by where the neighbours are missing and the surface is
-oldest: 1 types and conversion, 11 expressions, 4 tuples, 8 closures (none has a pass
-queued), then the families P2–P11 already open.
+oldest: 1 types and conversion, 11 expressions, 4 tuples, 8 closures, then the families
+P2–P11 already open.  As queued, the four are P14–P17 and follow P12, since P2–P5 had
+run by then; taking one of them before P6 is the owner's call.
 
 ## See also
 
