@@ -5153,8 +5153,8 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  path and never in a loop, never handed to a call to itself: the function
                  gets two bodies (`LOFT_NO_HOST_RESULT_STATIC=1` keeps one that asks the
                  buffer's kind at run time).  The ENTRY body makes a store of its own,
-                 calls the STORE body (`f@hs`) with a buffer naming it and frees the store whole
-                 where the answer is null.  The store body is only ever handed a live store
+                 calls the STORE body (`f@hs`) with a buffer naming it; the store goes with the
+                 answer, which is never null.  The store body is only ever handed a live store
                  buffer: every call to itself is handed that buffer and every literal is
                  claimed in its store, so each result and literal of the recursion is a record
                  of that one store, never its root and never another result's record (a

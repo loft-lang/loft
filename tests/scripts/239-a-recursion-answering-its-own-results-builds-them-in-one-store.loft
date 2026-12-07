@@ -6,7 +6,7 @@
 // the buffer's kind decided at compile time.  The STORE body (`simplify@hs`, `dbl@hs`) is only
 // ever handed a live store buffer, so every result and literal of the recursion is a record of
 // that store and a dropped one is released as a record (`OpFreeRecordIn`); the ENTRY body makes
-// the store, calls the store body and frees the store where the answer is null.
+// the store and calls the store body; the store goes with the answer.
 //
 // Every expected value is worked out by hand: `simplify` drops `0 + x`, `x + 0`, `1 * x`, `x * 1`
 // and folds `0 * x`, `x * 0` to `0`; `dbl` doubles every number and keeps the shape.  The leak

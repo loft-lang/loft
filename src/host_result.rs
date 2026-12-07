@@ -780,8 +780,9 @@ fn static_bodies() -> bool {
 /// of an answered literal holds the answer or null, so its free goes.
 ///
 /// The entry body makes the store (`OpDatabase` on a local of its own: the root is a record
-/// no answer is), hands it to the store body and frees it where the answer is null.  Answers
-/// the store body's number.
+/// no answer is) and hands it to the store body.  The answer is never null — `admit` refuses an
+/// `Optional` return, and every answer is a literal or the answer of a call to itself — so the
+/// store goes with the answer, whoever frees it.
 fn split_store_body(data: &mut Data, d_nr: u32, ops: &Ops, shape: &Shape) -> u32 {
     let name = format!("{}@hs", data.def(d_nr).name);
     let hs = data.add_ir_twin(
@@ -791,8 +792,6 @@ fn split_store_body(data: &mut Data, d_nr: u32, ops: &Ops, shape: &Shape) -> u32
         "a store body (@PLN239 P4 S4, @FR-R-HostStore)",
     );
     let free_in = data.def_nr("OpFreeRecordIn");
-    let free_ref = data.def_nr("OpFreeRef");
-    let live = data.def_nr("OpConvBoolFromRef");
     let mut code = std::mem::replace(&mut data.definitions[hs as usize].code, Value::Null);
     store_body(&mut code, d_nr, hs, shape, ops, free_in);
     data.definitions[hs as usize].code = code;
@@ -824,11 +823,6 @@ fn split_store_body(data: &mut Data, d_nr: u32, ops: &Ops, shape: &Shape) -> u32
             vec![Value::Var(store), Value::Int(i32::from(shape.tp))],
         ),
         Value::Set(answer, Box::new(Value::Call(hs, args))),
-        Value::If(
-            Box::new(Value::Call(live, vec![Value::Var(answer)])),
-            Box::new(Value::Null),
-            Box::new(Value::Call(free_ref, vec![Value::Var(store)])),
-        ),
         Value::Return(Box::new(Value::Var(answer))),
     ];
     def.code = Value::Block(Box::new(crate::data::Block {

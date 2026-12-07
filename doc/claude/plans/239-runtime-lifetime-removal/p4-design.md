@@ -364,7 +364,8 @@ admitted function now gets two bodies, and the kind is a compile-time fact:
   result's record.  A dropped result is released as a record (`OpFreeRecordIn`, null-guarded),
   and the free of an answered literal's work ref goes (it names the answer or nothing);
 - the ENTRY body `f` makes the store (`OpDatabase` on a local of its own, whose root no answer
-  is), calls the store body and frees the store whole where the answer is null.
+  is), calls the store body; the answer is never null (an `Optional` return is not
+  admitted), so the store goes with it.
 A function some caller hands a store buffer (the field and literal clauses of `host_store`) is
 declined: its entry body would ignore the buffer.  None is known to reach it — those clauses
 admit a callee only where every answer is its argument or its buffer.  `LOFT_NO_HOST_RESULT_STATIC=1`
