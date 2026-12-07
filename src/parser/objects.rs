@@ -6253,6 +6253,26 @@ impl Parser {
         hits_destination || occurrences > disjoint
     }
 
+    /// Is `value` the place `(root, off)` itself — `root.f` read whole, through its
+    /// `OpRefFromChildRec` — rather than something read through it?  The whole variable
+    /// (`ANY_FIELD`) is never read by a projection, which reads a part of it.
+    fn is_the_place(&self, value: &Value, root: u16, off: u32) -> bool {
+        if off == crate::use_analysis::ANY_FIELD {
+            return false;
+        }
+        let mut at = value.unspan();
+        if let Value::Call(d, a) = at
+            && self.data.def(*d).name() == "OpRefFromChildRec"
+            && let Some(inner) = a.first()
+        {
+            at = inner.unspan();
+        }
+        matches!(at, Value::Call(d, a) if self.data.def(*d).name() == "OpGetField"
+            && matches!(a.first().map(Value::unspan), Some(Value::Var(b)) if *b == root)
+            && matches!(a.get(1).map(Value::unspan),
+                Some(Value::Int(o)) if u32::try_from(*o).is_ok_and(|o| o == off)))
+    }
+
     /// `@FR-R-InPlaceLiteral`'s staging clause under `@FR-B-Copy` (loft#2117) — what a field
     /// initialiser stages for a literal written into a PROJECTION place must be the VALUE the
     /// copy road would have read.  Bound to a temp, an embedded record's read is a VIEW
@@ -7098,8 +7118,27 @@ impl Parser {
                 if staged_view {
                     self.vars.set_skip_free(tmp);
                 }
+                let whole_place =
+                    self_read_root.is_some_and(|(xv, xoff)| self.is_the_place(&value, xv, xoff));
                 let prev = std::mem::replace(&mut value, Value::Var(tmp));
                 sinks.hoists.push(v_set(tmp, prev));
+                // `@FR-E-Record`, `@FR-B-Copy` (P4-D2) — every field is reduced before the record
+                // is built, and the build re-initialises the place this view names: the view
+                // is read into a temp of its own, a copy the frame owns (`BindOrCopy`), as a
+                // field value bound first (`l = a.left; a = T { left: l }`) is.  Read later,
+                // the view saw the re-initialised record: a child freed, a struct field zero.
+                // A read of the destination place ITSELF is not copied: the old record moves
+                // into the new one's field (`@FR-R-Demote`'s place clause), and nothing else
+                // reads it.
+                if staged_view
+                    && !whole_place
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_PART_READ_COPY").is_some())
+                {
+                    let own = self.vars.work_refs(&exp_tp, &mut self.lexer);
+                    self.change_var_type(own, &exp_tp.without_deps());
+                    let view = std::mem::replace(&mut value, Value::Var(own));
+                    sinks.hoists.push(v_set(own, view));
+                }
             }
             if let Some(bulk) = self.handle_field(
                 td_nr,
