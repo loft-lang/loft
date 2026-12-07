@@ -2326,11 +2326,7 @@ fn report_registered_walk(env: &FnWalkEnv<'_>, line: u32, var: &str, why: &str) 
     );
     if loud == "1" {
         eprint!("loft: walk on the table: {text}");
-    } else if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(loud)
-    {
+    } else if let Ok(mut f) = crate::file_access::open_append(loud.as_str()) {
         // One `write` per line: appends from several processes do not interleave.
         let _ = std::io::Write::write_all(&mut f, text.as_bytes());
     }
