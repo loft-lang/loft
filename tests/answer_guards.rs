@@ -22,8 +22,13 @@
 //!   statement (a format string, an `if` condition, an inline container) and the pooled buffer
 //!   is made live in an enclosing list; a buffer still null at the call keeps its guard.
 //!
+//! - The local stored back (@PLN239 P4 S4): `t = f(t)` over a nullable local calls f's moved
+//!   variant `f@mv1`, which binds the parameter to an owned local at entry and frees it on the
+//!   exit that answers a fresh record, and the caller's bind displaces nothing; where
+//!   `@FR-R-Rebind` admits, the call names the plain function with the local as its buffer.
+//!
 //! `LOFT_NO_ANSWER_GUARDS=1` keeps the first two guards, `LOFT_NO_LIVE_BUFFER_GUARDS=1` the
-//! third, `LOFT_NO_BUFFER_AT_CALL=1` the read use's and `LOFT_NO_PARAM_REBIND_OWNER=1` the fourth; the values and the store census of both cells are
+//! third, `LOFT_NO_BUFFER_AT_CALL=1` the read use's and `LOFT_NO_PARAM_REBIND_OWNER=1` the fourth, `LOFT_NO_MOVED_VARIANT=1` the shared callee; the values and the store census of both cells are
 //! the scripts' own (`158-mint-window.loft`, `1550-a-view-of-one-of-several-arguments-is-copied.loft`).
 use std::path::{Path, PathBuf};
 
@@ -43,6 +48,8 @@ fn introspect(file: &str, env: &[(&str, &str)]) -> String {
         .env_remove("LOFT_NO_LIVE_BUFFER_GUARDS")
         .env_remove("LOFT_NO_BUFFER_AT_CALL")
         .env_remove("LOFT_NO_PARAM_REBIND_OWNER")
+        .env_remove("LOFT_NO_MOVED_VARIANT")
+        .env_remove("LOFT_NO_REBIND_PLACE")
         .arg("introspect")
         .arg(script(file));
     for (k, v) in env {
@@ -225,5 +232,84 @@ fn a_rebound_parameters_store_is_owned_by_its_witness() {
         k3.contains("OpPutRef(__ref_2(1), c(0));")
             && k3.contains("OpFreeRefIfDistinct(c(0), __ref_2(1));"),
         "k3 IR: a returned parameter keeps the entry witness and its guards\n{k3}"
+    );
+}
+
+/// The byte code of one function.
+fn byte_code<'a>(listing: &'a str, name: &str) -> &'a str {
+    let start = listing
+        .find(&format!(":{name}("))
+        .and_then(|i| listing[..i].rfind("\nbyte-code for ").map(|b| b + 1))
+        .unwrap_or_else(|| panic!("{name}'s byte code is not in the introspect listing"));
+    let rest = &listing[start..];
+    let end = rest[1..]
+        .find("\nbyte-code for ")
+        .map_or(rest.len(), |i| i + 1);
+    &rest[..end]
+}
+
+#[test]
+fn a_local_stored_back_moves_its_store_into_the_callee() {
+    let file = "239-a-local-stored-back-moves-its-store-into-the-callee.loft";
+    let calls = [
+        "t(1):ref(N)? = n_nbump",
+        "r(1):ref(N)? = n_insert",
+        "u(1):ref(N)? = n_nset",
+    ];
+    let shared = introspect(file, &[("LOFT_NO_MOVED_VARIANT", "1")]);
+    let on = introspect(file, &[]);
+    let (m_shared, m_on) = (
+        ir_section(&shared, "n_test_moved"),
+        ir_section(&on, "n_test_moved"),
+    );
+    for call in calls {
+        assert!(
+            m_shared.contains(&format!("{call}(")),
+            "under the switch the call names the shared callee: {call}\n{m_shared}"
+        );
+        assert!(
+            m_on.contains(&format!("{call}@mv1(")),
+            "the call names the moved variant: {call}\n{m_on}"
+        );
+    }
+    // The caller's bind displaces nothing: the call is followed by the put of its answer, with
+    // no release of the store the local held.
+    let bc_shared = byte_code(&shared, "n_test_moved");
+    let bc_on = byte_code(&on, "n_test_moved");
+    assert!(
+        bc_shared.contains("FreeRefUnlessEntry"),
+        "under the switch the caller releases the displaced store\n{bc_shared}"
+    );
+    let after_call: Vec<&str> = bc_on
+        .lines()
+        .skip_while(|l| !l.contains("fn=n_nbump@mv1)"))
+        .skip(1)
+        .take_while(|l| !l.contains("GotoWord"))
+        .collect();
+    assert!(
+        after_call.len() == 1 && after_call[0].contains("PutRef("),
+        "the moved call is followed by the put of its answer alone\n{bc_on}"
+    );
+    // The variant owns the store: bound at entry, released on the exit that answers a fresh
+    // record, answered on the other.
+    let v = ir_section(&on, "n_nbump@mv1");
+    assert!(
+        v.contains(":ref(N)? = OpRefAlias(t(0));")
+            && v.contains("OpFreeRef(_mv_")
+            && v.contains("return _mv_"),
+        "the variant binds, releases and answers its moved parameter\n{v}"
+    );
+    // `@FR-R-Rebind` has the first claim: the local's own record is the buffer.
+    let r = ir_section(&on, "n_test_rebind_first");
+    assert!(
+        r.contains("b(1):ref(N) = n_set(b(1), 7i32, b(1));")
+            && r.contains("o(1):ref(N) = t_1N_mbump(o(1), 300i32, o(1));")
+            && !r.contains("@mv"),
+        "where the local's record can be the buffer the call names the plain function\n{r}"
+    );
+    let k = ir_section(&on, "n_test_shared");
+    assert!(
+        !k.contains("@mv"),
+        "the declined cases name the shared callee\n{k}"
     );
 }

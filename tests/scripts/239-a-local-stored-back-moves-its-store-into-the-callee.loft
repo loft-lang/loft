@@ -2,15 +2,18 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN239 P4 S4, the local stored back (`@FR-F-ParamHeap`, `@FR-B-Copy`): `t = f(t)` calls f's
 // MOVED variant (`f@mv<mask>`, `variants`): the callee owns the store `t` held and frees it on
-// every exit that does not answer it, and the caller displaces nothing.  m1..m4 take the move:
-// an answer that is always fresh and reads the parameter first (m1), the parameter written and
-// answered (m2), answered on one path and a fresh record on the other (m3), a method (m4).
-// k1..k7 keep the shared body: the local handed twice (k1), another argument viewing its store
-// (k2), an exit answering a view of the parameter (k3), the parameter answered in an arm of a
-// value `if` (k4: the scope pass delivers it through a join temporary, whose bind copies an
-// owned local), the parameter rebound in the callee (k5) or handed to a call that rebinds it
-// (k6, k7: `(F-ParamRebind)` never frees an entry store).  v1: a view of the local taken
-// before a fresh rebind keeps its value.
+// every exit that does not answer it, and the caller displaces nothing.  m1..m3 take the move
+// on a nullable local, which `@FR-R-Rebind` cannot hand in as the buffer: the parameter
+// answered on one path and a fresh record on the other (m1), a recursive insert (m2), a
+// fresh record while null and the parameter written and answered after (m3).  r1..r3: where
+// `@FR-R-Rebind` admits, writing the local's own record in place has the first claim and the
+// call names the plain function.  k1..k8 keep the shared body: the local handed twice (k1),
+// another argument viewing its store (k2), an exit answering a view of the parameter (k3),
+// the parameter answered in an arm of a value `if` (k4: the scope pass delivers it through a
+// join temporary, whose bind copies an owned local), the parameter rebound in the callee (k5)
+// or handed to a call that rebinds it (k6, k7: `(F-ParamRebind)` never frees an entry
+// store), an answer that is always fresh (k8: nothing to move).  v1: a view of the local
+// taken before a fresh rebind keeps its value.
 // Every value is hand-computed; `LOFT_NO_MOVED_VARIANT=1`, `LOFT_STRICT_STORES=1`,
 // `LOFT_POISON=1` and both leak checks answer the same.  IR pins: `tests/answer_guards.rs`.
 
@@ -28,25 +31,45 @@ fn pick(a: N, b: N) -> N { if a.k > 100 { return a; } b }
 fn two(t: N, l: N?) -> N { N { k: (l.k ?? 0) + 10 + t.k } }
 fn lft(t: N) -> N? { t.left }
 fn chain(t: N?) -> integer { if t == null { return 0; } t.k * 10 + chain(t.left) }
+fn nbump(t: N?, k: integer) -> N? { if k > 100 { return N { k: k }; } t }
+fn insert(t: N?, k: integer) -> N? {
+  if t == null { return N { k: k }; }
+  if k < t.k { t.left = insert(t.left, k); } else if k > t.k { t.right = insert(t.right, k); }
+  t
+}
+fn total(t: N?) -> integer { if t == null { return 0; } t.k + total(t.left) + total(t.right) }
+fn nset(t: N?, k: integer) -> N? { if t == null { return N { k: k }; } t.k = k; t }
 
 fn test_moved() {
-  // m1: 1 -> 2 -> 3 -> 4
-  a = N { k: 1 };
-  for _i in 0..3 { a = inc(a); }
-  assert(a.k == 4, "m1 {a.k}");
-  // m2: set 7, then 9
+  // m1: k 5 answers t (1); k 300 a fresh 300, the 1 released; k 8 answers t; k 400 a fresh 400
+  t: N? = N { k: 1 };
+  for k in [5, 300, 8, 400] { t = nbump(t, k); }
+  assert(t.k == 400, "m1 {t.k}");
+  // m2: 5 3 8 1 4 inserted: 21
+  r: N? = null;
+  for k in [5, 3, 8, 1, 4] { r = insert(r, k); }
+  assert(total(r) == 21, "m2 {total(r)}");
+  // m3: null -> a fresh 7, then written 9
+  u: N? = null;
+  u = nset(u, 7);
+  u = nset(u, 9);
+  assert(u.k == 9, "m3 {u.k}");
+}
+
+fn test_rebind_first() {
+  // r1: set 7, then 9
   b = N { k: 1 };
   b = set(b, 7);
   b = set(b, 9);
-  assert(b.k == 9, "m2 {b.k}");
-  // m3: k 5 answers t (1); k 300 a fresh 300, the 1 released; k 8 answers t (300)
+  assert(b.k == 9, "r1 {b.k}");
+  // r2: k 5 answers t (1); k 300 the 300 written in place; k 8 answers t (300)
   c = N { k: 1 };
   for k in [5, 300, 8] { c = bump(c, k); }
-  assert(c.k == 300, "m3 {c.k}");
-  // m4: the method form
+  assert(c.k == 300, "r2 {c.k}");
+  // r3: the method form
   o = N { k: 1 };
   o = o.mbump(300);
-  assert(o.k == 300, "m4 {o.k}");
+  assert(o.k == 300, "r3 {o.k}");
 }
 
 fn test_shared() {
@@ -80,6 +103,10 @@ fn test_shared() {
   h: N? = null;
   h = deep(h, 3);
   assert(chain(h) == 60, "k7 {chain(h)}");
+  // k8: 1 -> 2 -> 3 -> 4
+  a = N { k: 1 };
+  for _i in 0..3 { a = inc(a); }
+  assert(a.k == 4, "k8 {a.k}");
 }
 
 fn test_view_kept() {

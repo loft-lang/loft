@@ -174,13 +174,24 @@ fn visit(v: &mut Value, data: &Data, d_nr: u32, facts: &Facts, pos: &mut usize) 
     *pos += 1;
     if let Value::Set(x, val) = v {
         let x = *x;
-        if let Value::Call(f, args) = val.unspan_mut() {
-            let f = *f;
+        if let Value::Call(call_f, args) = val.unspan_mut() {
+            // A call the moved-variant pass retargeted (`f@mv<mask>`, @PLN239 P4 S4) is asked
+            // as its origin: writing x's own record in place costs no store at all, where the
+            // move frees x's store and mints the answer's, so this rule has the first claim.
+            // Admitted, the call names the origin again — whose every exit answers x's
+            // record, so the caller's bind, which displaces nothing for a moved local, frees
+            // nothing either way.
+            let f = if data.def(*call_f).moved_params() == 0 {
+                *call_f
+            } else {
+                data.twins.origin_of(*call_f)
+            };
             let candidate = args
                 .iter()
                 .any(|a| matches!(a.unspan(), Value::Var(v) if *v == x));
             match admit(data, d_nr, here, x, f, args, facts) {
                 Ok(b) => {
+                    *call_f = f;
                     crate::rewrite_census::fired("R-Rebind", 1);
                     if crate::keys::trace_rebind() {
                         eprintln!(

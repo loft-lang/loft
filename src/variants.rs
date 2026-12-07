@@ -271,22 +271,41 @@ fn answers_param_whole(data: &Data, f: u32, i: usize) -> Result<(), &'static str
         return Err("the callee writes the parameter's slot");
     }
     let mut ok = true;
+    let mut answered = false;
+    let is_p = |x: &Value| {
+        fn tail(v: &Value) -> &Value {
+            match v.unspan() {
+                Value::Block(bl) => bl.operators.last().map_or(v, tail),
+                other => other,
+            }
+        }
+        matches!(tail(x), Value::Var(y) if *y == p)
+    };
     def.code.walk(&mut |n| {
         if let Value::Return(x) = n {
             ok = ok && leaf_answers(data, f, &def.variables, p, x, true);
+            answered = answered || is_p(x);
         }
     });
     let tail = match def.code.unspan() {
-        Value::Block(bl) if !matches!(bl.result, Type::Void) => bl
-            .operators
-            .last()
-            .is_none_or(|l| leaf_answers(data, f, &def.variables, p, l, true)),
+        Value::Block(bl) if !matches!(bl.result, Type::Void) => {
+            bl.operators.last().is_none_or(|l| {
+                answered = answered || is_p(l);
+                leaf_answers(data, f, &def.variables, p, l, true)
+            })
+        }
         _ => true,
     };
-    if ok && tail {
+    if !(ok && tail) {
+        return Err("an exit answers a view of the parameter, or the parameter in an arm");
+    }
+    // A callee that never answers the parameter gains nothing from the move: the shared bind
+    // frees the store after the call, or reuses it in place as the call's buffer
+    // (`nrvo_collapse_tail_set`), where the moved body would guard its own release.
+    if answered {
         Ok(())
     } else {
-        Err("an exit answers a view of the parameter, or the parameter in an arm")
+        Err("no exit answers the parameter")
     }
 }
 
