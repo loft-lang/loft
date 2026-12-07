@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// (Op-Eq): `==` is on every type; (Op-Left): a variant on the left is its enum's member.  A value typed as the VARIANT
+// (a local bound to a literal, the literal itself) against a value typed as the enum: equal both ways, and the enum's conversion reaches it.
+// EXPECT: true true true false | 7 7 7 | Pt {x:1,y:2}
+enum T { Pt { x: integer, y: integer }, Nil }
+struct Score { n: integer }
+operator to_score(self: T) -> Score { Score { n: 7 } }
+operator plus(self: T, o: T) -> T { o }
+fn mk() -> T { Pt { x: 1, y: 2 } }
+fn main() {
+  a = Pt { x: 1, y: 2 };
+  println("{mk() == a} {a == mk()} {mk() == Pt { x: 1, y: 2 }} {mk() != a} | {(a as Score).n} {(mk() as Score).n} {(Pt { x: 1, y: 2 } as Score).n} | {a + a}");
+}

@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// a type walked through `operator next` in the forms of `for`: a filter, `#count`, `break`, a comprehension, a nested walk of a second one.
+// items 1..5: the even ones 2 4; index:item to the break at 3 -> 0:1 1:2 2:3; doubled 2 4 6 8 10; pairs of 1..2 x 1..2
+// EXPECT: 24 | 0:1 1:2 2:3 | 2 4 6 8 10 | 11 12 21 22
+struct Count { i: integer, n: integer }
+operator next(self: Count) -> integer? { if self.i >= self.n { return null; } self.i += 1; self.i }
+fn upto(n: integer) -> Count { Count { i: 0, n: n } }
+fn main() {
+  a = ""; for e in upto(5) if e % 2 == 0 { a += "{e}"; }
+  b = ""; for e in upto(5) { if e > 3 { break; } if e#count > 0 { b += " "; } b += "{e#count}:{e}"; }
+  d = [for e in upto(5) { e * 2 }]; c = ""; for x in d { if c != "" { c += " "; } c += "{x}"; }
+  g = ""; for p in upto(2) { for q in upto(2) { if g != "" { g += " "; } g += "{p}{q}"; } }
+  println("{a} | {b} | {c} | {g}");
+}

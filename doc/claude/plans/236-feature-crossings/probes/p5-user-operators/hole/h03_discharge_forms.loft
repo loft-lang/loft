@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// the same for `?`, `??`, an optional field, an enum with fields, `as text`, and a spec.
+// EXPECT: <1,2> <1,2> <5,6> dot1 <1,2> <1,2>q | 3 4 2 5 dot3
+struct T { x: integer, y: integer }
+struct O { t: T? }
+enum S { Dot { x: integer }, Gone }
+operator to_text(self: T, spec: text) -> text { "<{self.x},{self.y}>{spec}" }
+operator to_text(self: S) -> text { match self { Dot { x } => "dot{x}", Gone => "gone" } }
+fn main() {
+  v = [T { x: 1, y: 2 }, T { x: 3, y: 4 }]; o = O { t: T { x: 5, y: 6 } }; e = [Dot { x: 1 }, Dot { x: 3 }];
+  a = "{v[0]?}"; b = "{v[0] ?? v[1]}"; d = "{o.t!}"; f = "{e[0]!}"; g = v[0]! as text; i = "{v[0]!:q}";
+  println("{a} {b} {d} {f} {g} {i} | {v[1].x} {v[1].y} {len(v)} {o.t!.x} {e[1]}");
+}

@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// a hole over an element or a field of a call's result: the result is released once.
+// EXPECT: <1,2> <1,2> / 2
+struct T { x: integer, y: integer }
+struct Hold { v: vector<T> }
+struct Ctr { calls: integer = 0 }
+operator to_text(self: T) -> text { "<{self.x},{self.y}>" }
+fn list(c: Ctr) -> vector<T> { c.calls += 1; [T { x: 1, y: 2 }] }
+fn hold(c: Ctr) -> Hold { c.calls += 1; Hold { v: [T { x: 1, y: 2 }] } }
+fn main() { c = Ctr {}; a = "{list(c)[0]}"; b = "{hold(c).v[0]}"; println("{a} {b} / {c.calls}"); }

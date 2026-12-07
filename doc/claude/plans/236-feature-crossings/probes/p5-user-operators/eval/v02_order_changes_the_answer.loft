@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// the same, where the order is the answer: the left operand reads what the right one writes.
+// the left is built from n = 1 before `bump` makes it 2: (1,0) + (2,0) = (3,0)
+// EXPECT: 3
+struct T { x: integer, y: integer }
+struct Box { n: integer }
+operator plus(self: T, o: T) -> T { T { x: self.x + o.x, y: self.y + o.y } }
+fn bump(b: Box) -> T { b.n += 1; T { x: b.n, y: 0 } }
+fn main() { b = Box { n: 1 }; r = T { x: b.n, y: 0 } + bump(b); println("{r.x}"); }

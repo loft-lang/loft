@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// a hole over a discharged element (`v[0]!`) of a type with its own `operator to_text` leaves the vector as it was:
+// the next vector is a store of its own, and a later write to `v` lands in `v`.
+// EXPECT: <1,2> | 4 4 2 | 70 3
+struct T { x: integer, y: integer }
+operator to_text(self: T) -> text { "<{self.x},{self.y}>" }
+fn main() {
+  v = [T { x: 1, y: 2 }, T { x: 3, y: 4 }];
+  s = "{v[0]!}";
+  w = [T { x: 70, y: 80 }, T { x: 90, y: 100 }, T { x: 110, y: 120 }];
+  v[1].x += 1;
+  println("{s} | {v[1].x} {v[1].y} {len(v)} | {w[0].x} {len(w)}");
+}

@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// the subjects that are right today: a local, a constant index, a field path, a call's result, a loop variable, a narrowed
+// local, a generic `Printable` function given a discharged element; a container renders its elements by their own form, and `:j` does not.
+// EXPECT: <1,2> <1,2> <5,6> <9,9> <1,2><3,4> <1,2> <1,2> | [<1,2>,<3,4>] {t:<5,6>} [{"x":1,"y":2},{"x":3,"y":4}] | 4 2
+struct T { x: integer, y: integer }
+struct W { t: T }
+operator to_text(self: T) -> text { "<{self.x},{self.y}>" }
+fn mk() -> T { T { x: 9, y: 9 } }
+fn show<P: Printable>(p: P) -> text { "{p}" }
+fn main() {
+  v = [T { x: 1, y: 2 }, T { x: 3, y: 4 }]; w = W { t: T { x: 5, y: 6 } }; a = v[0];
+  l = ""; for e in v { l += "{e}"; }
+  n = ""; m = v[0]; if m != null { n = "{m}"; }
+  g = show(v[0]!);
+  u = [T { x: 70, y: 80 }, T { x: 90, y: 100 }, T { x: 110, y: 120 }]; v[1].x += 1; v[1].x -= 1;
+  println("{a} {v[0]} {w.t} {mk()} {l} {n} {g} | {v} {w} {v:j} | {v[1].y} {len(v)}");
+  if len(u) != 3 { println("u"); }
+}
