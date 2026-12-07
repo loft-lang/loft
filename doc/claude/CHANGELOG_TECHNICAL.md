@@ -10,6 +10,22 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A closure over a view the loop binds again borrows it (loft#2835)
+
+- `@FR-L-CapOwn`'s two halves disagreed for a view the loop binds again (a loop variable, a
+  field projection bound in the pass).  `get_free_vars` stood a "free unless the record was
+  built" in for the frame's release of the captured local, which a view does not have; it now
+  does so only where the frame owns the local (`stands_in`).  `record_adopts_capture` followed
+  the view's deps to the frame-owned backing and adopted it while `backs_an_adopted_capture`
+  kept the backing's release for a capture rebound in a loop; a struct reference with deps
+  rebound in a loop is now a borrow (`LOFT_NO_CAPTURED_VIEW_BORROWS=1` undoes both).
+- A capture the loop binds to a store of its own each pass is kept from its pass's release only
+  by a record whose capture field holds that store (`free_unless_record_built`'s `held_at`,
+  `OpDistinctStore` on the field); before, any record there kept every later pass's copy
+  (`LOFT_NO_PASS_CAPTURE_IDENTITY=1`).  The store checker catches the first half; the second
+  is owed (STORE_RECORDS.md § Open work).
+- Guard: `rules/closures/L-CapOwn/2835-a-closure-over-a-view-the-loop-binds-again-borrows-it.loft`.
+
 ### A callee's change deeper than any walked place is kept by its root (loft#2779)
 
 - A function's effect summary (`build_vector_effect_maps`: reorder, move, grow) dropped a place

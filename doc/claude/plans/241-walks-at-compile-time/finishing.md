@@ -78,7 +78,7 @@ consumer's tree is read-only here.
 | **A generator that walks** (F4) | `yield` | [`f4`](probes/f4_a_generator_walks_what_its_caller_moves.loft) | the stdlib's cursor casts; the published library `script` 0.4.0 (`walk_from`) | **the table**: the mover runs while the walk's frame is suspended |
 | **A cursor that leaves its frame** (F3) | `move_cursor`, the item walks | @PLN236 `full/r01`–`r08`, `follow/u6` | none | **the table**: a mover elsewhere cannot know the cursor exists |
 | **A reorder under a walk** | the `sort` / `reverse` guard | `follow/w8` (refused where seen), `w9` (halted through a function value) | none | **as today**: refused where the compiler sees the walk, halted by the table where it does not |
-| **A keyed cursor's change stamp** (F7) | not the walk table | @PLN236 `full/f13`, `f14` | — | **as today**: it hides nothing, since resuming by key is what a keyed walk means (open question 3 closes with this answer) |
+| **A keyed walk's resume** (F7) | not the walk table | @PLN236 `full/f13`, `f14` | — | **as today**: it hides nothing, since resuming by key is what a keyed walk means (§ F7, measured) |
 
 ## F2 — two parameters that may name one store
 
@@ -112,6 +112,33 @@ reach: their callers are not in view.  That is the table's purpose.
 Rejected: twins along each chain (139–167 functions copied per program, and the count would not
 drop); apartness as a contract checked across units; `const` read as "shares no store".  Each
 of these is a new structure or a new rule, built to avoid the table.
+
+## F7, measured
+
+A keyed walk whose body cannot write the collection steps by position (`step_by_position`,
+`src/parser/collections.rs`).  One whose body can steps by key: a per-thread hint, kept outside
+the store, names the tree position of the record it gave last, and one key compare checks it
+before each use; where the record or its key changed, the step seeks the next key.
+
+| form | answers | interpreter | native |
+|---|---|---|---|
+| by position (a body that only reads) | — | 330–375 ms | 18–21 ms |
+| by key, the hint (a body that calls a function) | — | 280–300 ms | 28–30 ms |
+| by key, a seek at every step (the hint switched off) | as the hint's: the `I-Resume` cells and `full/f13`, `f14`, both backends | 480–490 ms | 159–165 ms |
+
+An `index<P[k]>` of 300 000 records walked 10 times, release build, three runs each.  The hint
+stays: it is a cache checked before every use, and dropping it changes no answer and costs
+1.6× and 5.5×.  A change stamp on the collection would cost every write into every keyed
+collection a counter bump to save what the hint saves with one compare.
+
+Two findings, neither blocking the close:
+
+- **The proof that a body cannot write could be widened** to calls that cannot reach the
+  collection, as P1 proves a vector move apart by type.  It saves at most a third of a native
+  step (30 → 19 ms here), only in walks whose body calls a function.  Not built.
+- **On the interpreter the positional step is slower than the step by key**, though it does
+  less: 330–375 ms against 280–300 ms with a call in the body.  The native backend has the
+  expected order.  Not yet explained.
 
 ## The cases
 
@@ -195,16 +222,14 @@ class the README started from, and no program measured has it.
    position**, F5 included (every walk of the vector in the frame follows the move).  The
    cases of § The cases answer the same with `LOFT_NO_WALK_FIXUP` on and off.  The
    holder's element moves (`h8`–`h10`) are BUILT: the walk reads its vector at a holder index
-   that takes the same fix-up, and ends when its vector is removed.  Still to build: P3 (the
-   loop variable follows, `u3`, `u8`: today the write is lost with an advice).  Its form, from
-   @PLN236 C14's ruling (G2, the re-aimed form) under the rule that a store's end is decided
-   at compile time: the walk owns a home record, made before the loop and freed after it on
-   every path.  Beside the fix-up of each move before the element the variable is re-aimed at
-   `v[i]`; at the removal of its own element it is copied into the home and aimed there, so it
-   keeps the removed record and a write to it lands nowhere (`u2`, `k1`–`k7` unchanged).  The
-   scope pass then copies the variable at no removal of such a walk: the `@C190` proof grows a
-   third answer, "followed", beside "after the element" and "unknown".  The variable's free is
-   the home's, the same on every run.
+   that takes the same fix-up, and ends when its vector is removed.  P3, the loop variable that
+   follows (`u3`, `u8`), is @PLN236 C13 step 4 (`loop_views`), which places the variable at
+   compile time; a removal kept apart from its element lands in a keep record per pass.  This
+   plan's own form (a walk-owned home and a run-time `at_home` flag) was removed for it.  Owed
+   to C13 step 4 from this plan's matrix, both backends: a reverse walk whose element removes
+   itself loses every write (`m06`), a nested walk whose inner loop removes an earlier element
+   writes the outer variable's value to the next element (`m07`), and a write before a later
+   `e#remove` is lost (`m03`).
 4. **What the table is for**, written in `doc/claude/plans/236-feature-crossings/c10-full-iterator.md`
    and in `(I-Position)`: one line per class that stays, with its case.  The F1, F4 and F6
    cases graduate to suite cells under `I-Position`.
@@ -233,3 +258,10 @@ shared the caller's owner and site number, so the caller's loop stopped when the
 returned.  Recursion under a walk gave `0:1 0:2 1:2 2:3 2:4`.  Fixed by `walk_frame`
 (`src/c/mod.rs`), and guarded by the suite cell
 `rules/iteration/I-Position/a-callee-that-walks-the-same-vector-leaves-the-callers-walk-running.loft`.
+
+P3's matrix found a defect of main and of release 2026.12.0, fixed on this branch (loft#2835).  A
+closure built in one pass of a loop over the loop variable, or over a field projection bound in
+the pass, freed the store the view points into: the walked vector was empty after the loop, a
+compiled program crashed, and a projection read garbage.  Two halves of `@FR-L-CapOwn` disagreed
+about who releases a view the loop binds again.  Guard:
+`rules/closures/L-CapOwn/2835-a-closure-over-a-view-the-loop-binds-again-borrows-it.loft`.

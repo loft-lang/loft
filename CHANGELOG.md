@@ -217,6 +217,13 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A closure built inside a loop over a loop variable keeps the loop's vector intact.**  `for e
+in v { if e.n == 2 { f = fn() -> text { e.t } } }` emptied `v` after the first element, crashed a
+compiled program, and read garbage when the closure was over a field bound in the loop
+(`x = b.inner`).  The vector and the struct now stay as they are, the closure reads the element
+it was built over, and a closure over the loop variable's own copy no longer leaks the copies of
+the passes after it (loft#2835).
+
 **A loop over a vector no longer skips an element, or runs forever, when a function it calls changes
 that vector through another parameter.**  `for n in walked { helper(c) }` with `walked` being
 `c.items`: when `helper` removed from `c.items`, the loop skipped the element after the removal, and
