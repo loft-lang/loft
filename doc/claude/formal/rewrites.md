@@ -8700,8 +8700,9 @@ in `src/c/loft_rt.h`.
                  `clear`, `keep_range`, `prepend`, `rotate`, or a `Col-Group` sibling removal —
                  except the walk's own inline `x#remove` on a whole-vector walk without `x#last`,
                  which rewinds its own counter in place), and no outer-holder growth on an
-                 enclosing vector of holders, keeps its plain counter step without registering in
-                 the active-walk table (`OpWalkBegin` / `OpWalkStep` / `OpWalkEnd`).
+                 enclosing vector of holders that the walk cannot re-read, keeps its plain
+                 counter step without registering in the active-walk table (`OpWalkBegin` /
+                 `OpWalkStep` / `OpWalkEnd`).
 ```
 
 **In words.**  `(I-Position)` requires a vector or slice walk to follow element shifts and halt
@@ -8722,7 +8723,13 @@ where the place it ends in is, when each base of that place is a store the block
 variable from outside it (`LOFT_NO_WALK_APART_BUILT=1`).  A `-> &` result, a block ending in a
 temporary of its own and a value holding a stored reference are shown apart from nothing.  Nor does a move reach a step when every path after its statement reaches
 a `return` before any `break` or `continue`: the walk takes no step after it
-(`LOFT_NO_WALK_EXIT=1` reads the whole body).  Switch `LOFT_NO_WALK_PLAIN=1`
+(`LOFT_NO_WALK_EXIT=1` reads the whole body).  A holder's growth moves the storage a view
+taken before the loop names, but not a root above the holder: a walk that only growth reaches
+re-reads its vector at each use through the expression that defined the view, down to such a
+root, when that expression is field and element reads with constant, once-assigned or
+unwrapped (`x!`) indices (`LOFT_NO_WALK_HOLDER=1`; guard
+`loft-suite/rules/rewrites/R-WalkPlain/a-walk-only-a-holders-growth-reaches-re-reads-its-vector.loft`).
+Switch `LOFT_NO_WALK_PLAIN=1`
 registers every vector and slice walk (`both-backend` switch A/B); guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
 Sites: `Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`,

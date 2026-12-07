@@ -20,6 +20,18 @@ All notable changes to the loft language and interpreter.
   such a place at the bound and ends it with `PlaceStep::Deeper`, which matches no step.
 - Guard: `tests/walk_apart_param_deep.rs`, three programs on both backends.
 
+### A walk only a holder's growth reaches re-reads its vector (@PLN241 P1c)
+
+- `(R-WalkPlain)` registered a walk over a vector held in another (`vv[0]`, a `match` capture
+  of a node's vector field) whenever the holder could grow, because the walk read its vector
+  through a view taken before the loop, and growth moves the holder's elements.  It now
+  replaces each such view inside the loop by its one definition, down to a root the growth
+  does not move (`Parser::reread_holder_views`, `src/parser/walk_holder.rs`), and the walk
+  keeps its plain step.  The chain must be field and element reads with constant,
+  once-assigned or unwrapped (`x!`) indices; any other shape stays on the table.
+  `LOFT_NO_WALK_HOLDER=1` registers such a walk as before.
+- Guard: `rules/rewrites/R-WalkPlain/a-walk-only-a-holders-growth-reaches-re-reads-its-vector.loft`.
+
 ### A walk that a move through another parameter cannot reach, by type, is plain (@PLN241)
 
 - `(R-WalkPlain)` compared the TYPES OF TWO PARAMETERS to decide whether a move rooted at one

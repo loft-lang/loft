@@ -980,6 +980,12 @@ reaches a `return` before any `break` or `continue` (`body_without_exits`): a mo
 before the function leaves meets no next step.  The bisect step when a walk skips an element
 after a move followed by an exit the rule read wrong.
 
+**`LOFT_NO_WALK_HOLDER=1`** (`@FR-R-WalkPlain`, default-ON, post-pass-2, BOTH backends)
+registers a walk that only a holder's growth reaches, where the rule re-reads its vector at
+each use from a root the growth does not move (`reread_holder_views`, `walk_holder.rs`).  The
+bisect step when a walk over `vv[0]`, or a `match` capture of a field, skips, repeats or
+invents an element after the holder grew.
+
 ## Runtime policies
 
 The runtime switches — repeat fills and self-appends, keyed collections, store claims and

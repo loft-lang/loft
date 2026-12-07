@@ -407,7 +407,7 @@ impl Parser {
             .is_some_and(|tps| !tps.is_empty() && tps.iter().all(|t| self.is_plain_struct(t)))
     }
 
-    /// Is `t` a reference to a struct record with no variants?
+    /// Is `t` a reference to a struct record: a `struct`, not an enum's variant?
     fn is_plain_struct(&self, t: &Type) -> bool {
         let mut t = t;
         while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
@@ -417,7 +417,7 @@ impl Parser {
             return false;
         };
         let d = *d;
-        self.data.children_of(d).next().is_none()
+        matches!(self.data.def(d).def_type, DefType::Struct)
             && matches!(
                 self.database
                     .types
