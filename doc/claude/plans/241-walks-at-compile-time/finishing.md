@@ -25,7 +25,29 @@ each program compiled from its own checkout:
 | the benches (`bench/NN_*`), the rewrite census's body | 23 | 0 |
 | the published libraries' tests, benches and examples (`loft-libs-core`, `-game`, `-graphics`, `-net`, `-world`), dryopea, the tile-world game's tools | 245 | 1 — `apply_shape` in `tile-world-game/stamp.loft`, `move_param` |
 
-**Only one class occurs in real code: two parameters that may name one store (F2).**  No real
+**The loud sweep** (`LOFT_WALK_LOUD`, `doc/claude/PROFILING.md`) names every walk left on the
+table, at the moment the compiler decides so, stdlib walks included (the census above skips
+them).  It ran 2026-12-07 over 4,296 programs (every corpus file of `scripts/corpus_files.sh
+--examples` with the suite at this branch, the benches with the portal libraries' benches,
+`selfhost/`, `lib/`, and the real-code programs above), 3,803 of which compile, and over the
+full test suite (6,429 tests, the `code!` programs included):
+
+| reason | distinct walks | where |
+|---|---|---|
+| `call_ref` | 115 | stdlib `min_by`, `max_by`, `sum_by`, `reduce` (one per instance: the walk calls `key` / `f`); suite cells; slot-matrix cells.  No real program calls these four |
+| `move_param` | 104 | selfhost (77 sites over all its files), the tile-world game (1), suite cells (26) |
+| `move_body` | 71 | **suite cells only**: 68 under `rules/` (`I-Index`, `I-Position`, `I-Item`, `I-Remove`, `R-WalkPlain`, one each in `I-Write`, `H-Materialise`, `Col-Group`, `B-View`) and 3 in the attic (`903-loop-remove`, a synthetic program).  The one issue-born cell, #2733, is `hit-by:loft` |
+| `yield` | 58 | stdlib cursor casts (`__cursor_vector`, `__cursor_slice` in `05_coroutine.loft`), suite cells, tests' generators, and one published library: `script` 0.4.0, `walk_from` |
+| `move_callee` | 28 | suite cells (27), selfhost (1) |
+| `holder` | 13 | selfhost (13) |
+| `move_param_type_unknown` | 13 | suite cells (12), selfhost `State::push_hidden` |
+| `move_body_callee` | 3 | the suite cell of the walk-frame fix |
+
+**So open item 1 (a move in the walk's own body) has no case in any real program, bench or
+test program outside the suite cells written for the rules.**  `holder` does occur, in
+selfhost, and a generator walk in one published library.
+
+**Only one class occurs in the real programs measured above: two parameters that may name one store (F2).**  No real
 program removes from a vector inside its own walk, through a callee, in a generator, through a
 cursor or a function value, or under recursion.  What these programs write instead: a new
 vector that replaces the old one (`kept += [old]; l.bars = kept` in `apply_shape`),
@@ -46,12 +68,12 @@ consumer's tree is read-only here.
 | class | census reason | cases | real use | route |
 |---|---|---|---|---|
 | **A move in the walk's own body** (P1b step b), with nested walks of one vector and a slice whose end moves (F5) and the loop variable after the move (P3) | `move_body` | @PLN236 `follow/w1` `w2` `w3` `w4` `w7` `u1` `u8` `v1` `v2`; `full/f10`; [`f5`](probes/f5_nested_walks_of_one_vector.loft) | none measured; it is the idiom readers bring from other languages | **form**: the fix-up of the README's lowering table beside each move, for every place the frame holds.  Every mover and every place is in one frame, so the proof is local |
-| **A vector held in another that grows** | `holder` | [`h7`](probes/h7_a_holder_grows_under_the_walk.loft) | none | **form**: the walk reads its vector through its place (the holder and the index) at each step.  Growth changes no index, so no fix-up is needed.  An insert or a removal in the holder before the walked vector, or of the vector itself, registers as `move_body` ([`h8`](probes/h8_the_holder_inserts_before_the_walked_vector.loft), [`h9`](probes/h9_the_holder_removes_before_the_walked_vector.loft), [`h10`](probes/h10_the_walked_vector_leaves_its_holder.loft)).  The table follows the vector, not the index that named it, so the holder's index takes item 1's fix-up |
+| **A vector held in another that grows** | `holder` | [`h7`](probes/h7_a_holder_grows_under_the_walk.loft) | 13 walks in selfhost (the loud sweep) | **form**: the walk reads its vector through its place (the holder and the index) at each step.  Growth changes no index, so no fix-up is needed.  An insert or a removal in the holder before the walked vector, or of the vector itself, registers as `move_body` ([`h8`](probes/h8_the_holder_inserts_before_the_walked_vector.loft), [`h9`](probes/h9_the_holder_removes_before_the_walked_vector.loft), [`h10`](probes/h10_the_walked_vector_leaves_its_holder.loft)).  The table follows the vector, not the index that named it, so the holder's index takes item 1's fix-up |
 | **Two parameters that may name one store** (F2) | `move_param`, `move_param_type_unknown` | [`f2b`](probes/f2b_one_vector_through_two_parameters.loft)–`f2f`, `probes/p1a/` | **real**: 19 walks in selfhost, 1 in the tile-world game | **a finer proof, then the table**: see § F2 |
 | **A move in a callee** (P2), two calls deep (F6) | `move_callee` | `follow/w5` `u3` `k4`; [`f6`](probes/f6_a_move_two_calls_deep.loft) | none | **the table**, unless @PLN239's variant *by index, followed* exists for its own reasons: then the callee's fix-up is that variant's (README § The lowering).  This plan builds no variant machinery |
 | **A move through a function value** | `call_ref` | `follow/w6` | none | **the table**: an unresolved function value hides what it moves |
 | **Recursion under a walk** (F1) | `move_body_callee` in a cycle | [`f1`](probes/f1_recursion_under_a_walk.loft) | none | **the table**: a place per depth is a chain of places, the table in another shape |
-| **A generator that walks** (F4) | `yield` | [`f4`](probes/f4_a_generator_walks_what_its_caller_moves.loft) | none | **the table**: the mover runs while the walk's frame is suspended |
+| **A generator that walks** (F4) | `yield` | [`f4`](probes/f4_a_generator_walks_what_its_caller_moves.loft) | the stdlib's cursor casts; the published library `script` 0.4.0 (`walk_from`) | **the table**: the mover runs while the walk's frame is suspended |
 | **A cursor that leaves its frame** (F3) | `move_cursor`, the item walks | @PLN236 `full/r01`–`r08`, `follow/u6` | none | **the table**: a mover elsewhere cannot know the cursor exists |
 | **A reorder under a walk** | the `sort` / `reverse` guard | `follow/w8` (refused where seen), `w9` (halted through a function value) | none | **as today**: refused where the compiler sees the walk, halted by the table where it does not |
 | **A keyed cursor's change stamp** (F7) | not the walk table | @PLN236 `full/f13`, `f14` | — | **as today**: it hides nothing, since resuming by key is what a keyed walk means (open question 3 closes with this answer) |
