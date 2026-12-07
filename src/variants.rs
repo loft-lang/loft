@@ -389,6 +389,11 @@ fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         let p = def.variables.var(&def.attributes[i].name);
         let tp = def.variables.tp(p).clone();
         let own = def.variables.add_unique("mv", &tp, scope);
+        // The local is read wherever the parameter was, so it carries the parameter's count:
+        // a fresh local's single use reads as a last use, and the bytecode writer's last-use
+        // move (`gen_set_first_ref_var_copy`) would take its store at a bind that copies.
+        let mentions = def.variables.save_mentions(p);
+        def.variables.restore_mentions(own, mentions);
         code.renumber_frame_var(p, own);
         def.variables.renumber_frame_in_types(p, own);
         entry.push(Value::Set(

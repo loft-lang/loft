@@ -1829,6 +1829,21 @@ impl Scopes<'_> {
             out.push(v_set(tmp, last.clone()));
             return out;
         }
+        // @PLN239 P4 S4 — in a moved variant (`variants`) the answer may be the moved
+        // parameter's owned local, which this exit does not free: the temporary takes its store.
+        // Bound as the local itself it is a record copy (`FirstArm::RecordVarCopy`), and the
+        // local's store would have no release on this exit.
+        if let Value::Var(x) = e
+            && data.def(self.d_nr).moved_params() != 0
+            && !function.is_argument(*x)
+            && function.tp(*x).depend().is_empty()
+            && function.tp(*x).base().heap_def_nr().is_some()
+        {
+            return vec![v_set(
+                tmp,
+                Value::Call(data.def_nr("OpRefAlias"), vec![Value::Var(*x)]),
+            )];
+        }
         vec![v_set(tmp, expr.clone())]
     }
 }

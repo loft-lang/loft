@@ -5,7 +5,9 @@
 // every exit that does not answer it, and the caller displaces nothing.  m1..m3 take the move
 // on a nullable local, which `@FR-R-Rebind` cannot hand in as the buffer: the parameter
 // answered on one path and a fresh record on the other (m1), a recursive insert (m2), a
-// fresh record while null and the parameter written and answered after (m3).  r1..r3: where
+// fresh record while null and the parameter written and answered after (m3), the parameter
+// answered by an early `return` (m4: the exit's return temporary takes the moved store, not a
+// copy of it), a copy of the parameter written in the callee (m5: the copy is not a move).  r1..r3: where
 // `@FR-R-Rebind` admits, writing the local's own record in place has the first claim and the
 // call names the plain function.  k1..k8 keep the shared body: the local handed twice (k1),
 // another argument viewing its store (k2), an exit answering a view of the parameter (k3),
@@ -45,6 +47,9 @@ fn insert(t: N?, k: integer) -> N? {
 }
 fn total(t: N?) -> integer { if t == null { return 0; } t.k + total(t.left) + total(t.right) }
 fn nset(t: N?, k: integer) -> N? { if t == null { return N { k: k }; } t.k = k; t }
+fn grow(t: N?, k: integer) -> N { N { k: k + (t.k ?? 0) } }
+fn early(t: N?, k: integer) -> N? { if k % 2 == 1 { return t; } grow(t, k) }
+fn dup(t: N?, k: integer) -> N? { y = t; y.k = k; if k > 100 { return N { k: y.k }; } t }
 
 fn test_moved() {
   // m1: k 5 answers t (1); k 300 a fresh 300, the 1 released; k 8 answers t; k 400 a fresh 400
@@ -60,6 +65,16 @@ fn test_moved() {
   u = nset(u, 7);
   u = nset(u, 9);
   assert(u.k == 9, "m3 {u.k}");
+  // m4: the parameter answered by an early `return`: k 1 keeps 1, k 2 -> 3, k 3 keeps 3, k 4 -> 7
+  e: N? = N { k: 1 };
+  for k in [1, 2, 3, 4] { e = early(e, k); }
+  assert(e.k == 7, "m4 {e.k}");
+  // m5: a copy of the parameter written in the callee leaves it as it was: 5, then a fresh 200
+  w: N? = N { k: 5 };
+  w = dup(w, 9);
+  assert(w.k == 5, "m5 {w.k}");
+  w = dup(w, 200);
+  assert(w.k == 200, "m5b {w.k}");
 }
 
 fn test_rebind_first() {
