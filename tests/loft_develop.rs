@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// Guards the finding written up in doc/security/2026-11-working-directory-outranked-lock-pins.md.
 //! `@C173` — `loft develop`: a library the project pins can always be debugged and fixed.
 //!
 //! One project declares and pins `probepkg 0.1.0`, which a private registry cache holds.

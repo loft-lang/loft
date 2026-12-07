@@ -25,7 +25,10 @@ the published report unless you ask not to be.
 4. One week after that release can be installed, the report is published in this tracker as
    a closed issue that names the fixing commit and the release, together with an in-depth
    review of the batch it belongs to: what was examined, what was found and fixed, what was
-   found sound, and what is still open.
+   found sound, and what is still open.  The full write-up — what was wrong, who could reach
+   it, the cause, the cure and the tests that guard it — is a file in
+   [doc/security/](doc/security/README.md) of the repository the fix is in, and each of
+   those tests names it.
 
 When a published library version is unsafe to keep using, the package registry's advisory
 feed names it and the version that fixes it; `loft install` and a `--ship` build then say so.

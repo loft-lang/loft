@@ -80,6 +80,7 @@ fn u32_at(image: &[u8], byte: usize) -> u32 {
     u32::from_le_bytes(image[byte..byte + 4].try_into().expect("four bytes"))
 }
 
+// Guards the finding written up in doc/security/2026-11-store-image-soundness.md.
 #[test]
 fn a_number_inside_an_image_that_does_not_hold_refuses_the_load() {
     let dir = scratch();
@@ -200,6 +201,7 @@ fn main() {
 }
 "#;
 
+// Guards the finding written up in doc/security/2026-11-store-soundness-trees-and-refs.md.
 /// `@FR-S-Sound` — an index's tree and a stored reference are walked too.
 ///
 /// One image holds an index of 40 records (keys 100..139: a root over four leaves) and a
@@ -342,6 +344,7 @@ fn main() {
 }
 "#;
 
+// Guards the finding written up in doc/security/2026-11-store-soundness-trees-and-refs.md.
 /// `@FR-S-Sound` — the tree of a spatial and of a trie collection is walked too.
 ///
 /// One image holds a spatial of 60 points and a trie that had 60 words, lost 20 and gained
@@ -487,6 +490,8 @@ fn main() {
 }
 "#;
 
+// Guards the finding written up in doc/security/2026-11-c-held-vector-room-bound.md.
+// Guards the finding written up in doc/security/2026-11-hoisted-vector-header-room-bound.md.
 #[test]
 fn a_hoisted_loop_reads_no_further_than_the_record_holds() {
     // Its own directory: `scratch()` empties the one the other tests share.
@@ -564,6 +569,7 @@ fn main() {
 }
 "#;
 
+// Guards the finding written up in doc/security/2026-11-c-held-vector-room-bound.md.
 #[test]
 fn a_proven_index_and_an_element_walk_read_no_further_than_the_record_holds() {
     let dir = std::env::temp_dir().join(format!("loft_image_proven_{}", std::process::id()));
@@ -642,6 +648,7 @@ fn main() {
 }
 "#;
 
+// Guards the finding written up in doc/security/2026-11-store-walk-hash-layout.md.
 /// `@FR-S-Sound` — a hash's table is walked for its layout, not only for its entries.
 ///
 /// Two images of one hash that had 40 entries and lost 10: one written with its entries in the

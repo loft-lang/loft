@@ -20,6 +20,7 @@ const PROGRAM: &str = r#"fn main() {
 }
 "#;
 
+// Guards the finding written up in doc/security/2026-11-json-parse-nesting-limit.md.
 #[test]
 fn a_document_nested_too_deep_is_refused_not_a_crash() {
     let dir = std::env::temp_dir().join(format!("loft_json_nesting_{}", std::process::id()));

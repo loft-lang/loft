@@ -75,6 +75,7 @@ fn sum(n: u32) -> String {
     format!("loaded true name [seven77] len 3 sum {n}")
 }
 
+// Guards the finding written up in doc/security/2026-11-store-image-guard.md.
 #[test]
 fn the_guard_says_whether_a_store_is_the_one_that_was_written() {
     let mut backends = vec!["--interpret"];

@@ -1220,6 +1220,7 @@ fn a_shipped_build_asks_for_the_advisory_feed() {
     assert_eq!(again, 1, "and not again within the hour");
 }
 
+// Guards the finding written up in doc/security/2026-11-registry-index-signature.md.
 /// An index that carries bytes which are not a signature is not an UNSIGNED index, and
 /// `allow_unsigned` does not waive it: whoever serves a changed index and cannot sign it can
 /// always serve a `.sig` of the wrong length.  Two registries serving the same index, each
@@ -2168,6 +2169,7 @@ fn bundle_import(home: &Path, args: &[&str]) -> std::process::Output {
         .expect("run loft bundle import")
 }
 
+// Guards the finding written up in doc/security/2026-11-bundle-import-verification.md.
 #[test]
 fn bundle_import_refuses_an_unsigned_index() {
     let tmp = tmpdir("bundle_unsigned");
@@ -2204,6 +2206,8 @@ fn bundle_import_refuses_an_unsigned_index() {
     let _ = fa::remove_dir_all(&tmp);
 }
 
+// Guards the finding written up in doc/security/2026-11-bundle-import-verification.md.
+// Guards the finding written up in doc/security/2026-11-tarball-root-directory-containment.md.
 #[test]
 fn bundle_import_refuses_a_tarball_without_its_directory() {
     let tmp = tmpdir("bundle_flat");
@@ -2239,6 +2243,7 @@ fn bundle_import_refuses_a_tarball_without_its_directory() {
     let _ = fa::remove_dir_all(&tmp);
 }
 
+// Guards the finding written up in doc/security/2026-11-registry-sibling-commands-strict.md.
 // `loft pin`, like `loft install`, holds the index to its signature: it writes the versions
 // and hashes the index names into a lockfile that later runs install from.  An index with no
 // signature is read only with `--allow-unsigned`.
@@ -2292,6 +2297,7 @@ fn pin_refuses_an_unsigned_index_without_the_flag() {
     let _ = fa::remove_dir_all(&tmp);
 }
 
+// Guards the finding written up in doc/security/2026-11-binary-artifact-verify-before-write.md.
 // A download is checked against the index's hash while it is still in memory: one that does
 // not match never exists at its destination, where the next run would load a prebuilt
 // library from.  The check used to come after the write, and a kill between the two left the
@@ -2320,6 +2326,7 @@ fn a_download_that_fails_its_hash_never_reaches_its_destination() {
     let _ = fa::remove_dir_all(&tmp);
 }
 
+// Guards the finding written up in doc/security/2026-11-registry-feed-rollback-and-freshness.md.
 // A signature proves who wrote an index, not when: a validly signed but OLDER index served
 // again would roll the cache back to fewer yanks and older hashes.  It is refused against
 // the verified copy already cached; a newer one, or one without a stamp, is not.
@@ -2456,6 +2463,7 @@ fn cached_feed(home: &Path, feed: &str, days_ago: u64) -> PathBuf {
     path
 }
 
+// Guards the finding written up in doc/security/2026-11-registry-feed-rollback-and-freshness.md.
 /// An older signed feed served again does not hide the advisory the newer feed already here
 /// names: the install is refused, and the cache keeps the newer feed.  Fails on a build whose
 /// install reads a refused fetch as no feed (`let Ok(Some(feed)) = … else { return Ok(()) }`).
@@ -2482,6 +2490,7 @@ fn a_replayed_older_feed_does_not_hide_the_advisory_already_here() {
     assert_eq!(kept, newer, "the cache keeps the newer feed");
 }
 
+// Guards the finding written up in doc/security/2026-11-registry-feed-rollback-and-freshness.md.
 /// A machine with no cache, whose feed request is answered `404`, reads the feed its loft
 /// bundle carries: the release it names is refused.  Without a seed, a registry of one's own
 /// that answers `404` publishes no feed and the install goes on (the control).  Fails on a
@@ -2517,6 +2526,7 @@ fn a_blocked_feed_on_a_fresh_machine_reads_the_seed() {
     installed.expect("a registry of one's own with no feed and no seed installs");
 }
 
+// Guards the finding written up in doc/security/2026-11-registry-feed-rollback-and-freshness.md.
 /// A feed request that gets no usable answer (a `500`), with nothing cached and no seed,
 /// stops the install: no install runs without the advisories.  Fails on a build that reads a
 /// failed fetch as no feed.
@@ -2543,6 +2553,7 @@ fn a_feed_that_cannot_be_read_stops_the_install() {
     assert!(!extracted, "nothing was extracted");
 }
 
+// Guards the finding written up in doc/security/2026-11-registry-feed-rollback-and-freshness.md.
 /// The copy in use is as old as the moment it was last read from the registry, not as the
 /// moment it was copied: a seed read 31 days ago, freshly placed, refuses the install when
 /// the registry cannot be reached, and `--allow-stale` lets it through.  Eight days old, it
@@ -2575,6 +2586,7 @@ fn a_seed_read_a_month_ago_is_too_old_to_install_with() {
     week.expect("eight days old installs");
 }
 
+// Guards the finding written up in doc/security/2026-11-registry-feed-rollback-and-freshness.md.
 /// The cache only moves forward, whatever brings the copy: a seed older than the cached
 /// feed leaves it standing, and `loft bundle import` of a bundle whose index is older than
 /// the cached one imports nothing.  Fails on a build whose seed or import writes over a
@@ -2644,6 +2656,7 @@ fn a_seed_or_a_bundle_never_moves_the_cache_back() {
 // package fetched from it is whatever that URL serves.  It serves `loft registry list` and
 // `check`; no environment switches `loft install` over to it.
 
+// Guards the finding written up in doc/security/2026-11-legacy-registry-env-removed.md.
 /// A package that only the flat list names is never fetched.  The list (`LOFT_REGISTRY`)
 /// names `flat 1.0.0` at a zip the fixture serves — a complete package, so an install that
 /// trusted the list would succeed — and the signed registry (`LOFT_REGISTRY_URL`) serves no

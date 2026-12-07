@@ -482,6 +482,7 @@ mod private_temp_placement {
         );
     }
 
+    // Guards the finding written up in doc/security/2026-11-shared-temp-scratch-paths.md.
     /// A native build stages its C source and binary in the user's private temp directory, and
     /// never in a `loft-<uid>` it did not make private itself.  `LOFT_KEEP_NATIVE_C` keeps the
     /// source and names where it was written.
@@ -520,6 +521,7 @@ mod private_temp_placement {
         let _ = fa::remove_dir_all(&dir);
     }
 
+    // Guards the finding written up in doc/security/2026-11-homeless-cache-shared-temp.md.
     /// With neither `HOME` nor `XDG_CACHE_HOME` set, the cache — `cache_dir()` on both backends,
     /// and the stdlib image and binaries the run stores there — falls back to the user's private temp directory, never to
     /// the temp directory itself or a `loft-<uid>` it did not make private.

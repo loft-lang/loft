@@ -6610,6 +6610,7 @@ fn native_c_html_page_runs_its_program() {
     );
 }
 
+// Guards the finding written up in doc/security/2026-11-html-ship-url-switches.md.
 /// A page takes `LOFT_*` switches from its query string so a developer can arm one in the
 /// browser; a page built to ship does not — its URL is whoever made the link's to write.  The
 /// same program exported both ways: the development page reads `location.search`, the shipped
@@ -7206,6 +7207,7 @@ fn an_engine_host_seat_talks_to_its_listener_on_the_c_and_the_interpreter() {
     }
 }
 
+// Guards the finding written up in doc/security/2026-11-engine-host-udp-datagram-auth.md.
 /// The sealed state-sync datagram is one format on both runtimes: a seat and a listener on
 /// DIFFERENT backends (the C listener with an interpreted seat, and the other way round) talk
 /// over UDP.  The seat sends `7:udp` only once its path is acked, so the sample can only arrive

@@ -6288,6 +6288,7 @@ mod tests {
         Claims, FOREIGN_REC, ForeignOwner, ForeignSpan, MAX_STORE_WORDS, Store, slack_target,
     };
 
+    // Guards the finding written up in doc/security/2026-11-interpreter-block-copy-bounds.md.
     /// A block move stays inside its store in every build: a length or a place from a store
     /// that was loaded and never walked stops the program, as an out-of-range read does,
     /// instead of copying across whatever lies beside the store.  The debug build's stricter
@@ -6301,6 +6302,7 @@ mod tests {
         s.copy_block(a, 8, b, 8, 4096);
     }
 
+    // Guards the finding written up in doc/security/2026-11-interpreter-block-copy-bounds.md.
     #[test]
     #[should_panic(expected = "out of bounds")]
     fn a_block_copy_between_stores_that_leaves_its_target_stops() {

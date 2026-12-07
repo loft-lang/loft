@@ -91,6 +91,7 @@ fn run(home: &Path, cwd: &Path, args: &[&str]) -> (String, String) {
     )
 }
 
+// Guards the finding written up in doc/security/2026-11-working-directory-outranked-lock-pins.md.
 /// A pinned name loads its pin, whatever lies in the working directory or beside the script:
 /// a `lib/probepkg.loft` or a `probepkg.loft` in the directory the program is run from, and a
 /// `lib/probepkg.loft` in the package itself.  Before `@C173` each of them answered.
@@ -125,6 +126,7 @@ fn a_pinned_name_loads_its_pin_whatever_lies_in_a_directory() {
     assert_eq!(out, "probepkg-0.1.0", "a sidecar pin\n{err}");
 }
 
+// Guards the finding written up in doc/security/2026-11-working-directory-outranked-lock-pins.md.
 /// `--lib` outranks the pin — a library can always be debugged and fixed — and says which
 /// copy runs, once.
 #[test]
@@ -143,6 +145,7 @@ fn a_lib_flag_outranks_a_pin_and_says_so() {
     assert_eq!(err.matches("lib-flag-override").count(), 1, "once\n{err}");
 }
 
+// Guards the finding written up in doc/security/2026-11-working-directory-outranked-lock-pins.md.
 /// loft#2755 — a `--lib` directory INSIDE the package outranks the pin as one outside does.
 /// The dependency-shadowing guard (a declared name never resolves to a same-named file of the
 /// declaring package) read the flag's copy as such a file and dropped it for the pin, after
@@ -181,6 +184,7 @@ fn a_lib_flag_inside_the_package_outranks_a_pin() {
     );
 }
 
+// Guards the finding written up in doc/security/2026-11-working-directory-outranked-lock-pins.md.
 /// `--lib` outranks a `lib/` in the working directory too.  The copy behind the flag cannot
 /// parse, so its parse error is the proof that it was the one read; nothing is said, since
 /// nothing the project pins or declares was replaced.
@@ -217,6 +221,7 @@ fn a_lib_flag_outranks_the_working_directorys_lib() {
     );
 }
 
+// Guards the finding written up in doc/security/2026-11-working-directory-outranked-lock-pins.md.
 /// A `{ path = … }` dependency outranks a same-named `lib/` in the working directory.
 #[test]
 fn a_declared_path_dependency_outranks_a_stray_lib() {
@@ -245,6 +250,7 @@ fn a_declared_path_dependency_outranks_a_stray_lib() {
     assert_eq!(out, "declared copy", "{err}");
 }
 
+// Guards the finding written up in doc/security/2026-11-working-directory-outranked-lock-pins.md.
 /// A module beside the importing file is not rebound by `--lib`: it is the file's own source.
 #[test]
 fn a_module_beside_the_script_is_not_rebound_by_a_flag() {

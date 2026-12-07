@@ -268,6 +268,7 @@ fn start_hello_reader() -> (u16, Arc<Mutex<Vec<u16>>>) {
 const AEAD: [u16; 6] = [0xC02B, 0xC02C, 0xC02F, 0xC030, 0xCCA8, 0xCCA9];
 const SIGNALS: [u16; 2] = [0x00FF, 0x5600];
 
+// Guards the finding written up in doc/security/2026-11-tls-ssh-and-websocket-floors.md.
 /// The HTTP client offers forward-secret AEAD suites only: no CBC suite (SHA-1's among them)
 /// is in its ClientHello, so no server can choose one.
 ///
@@ -355,6 +356,9 @@ fn backends() -> [&'static str; 2] {
     ["--interpret", "--native"]
 }
 
+// Guards the finding written up in doc/security/2026-11-http-redirect-credential-forwarding.md.
+// Guards the finding written up in doc/security/2026-11-http-client-control-chars-and-default-port.md.
+// Guards the finding written up in doc/security/2026-11-http-client-response-cap.md.
 #[test]
 fn the_web_natives_answer_the_same_on_every_backend() {
     if !loft::platform::c_runtime_posix_host() {

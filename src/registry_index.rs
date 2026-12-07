@@ -3353,6 +3353,7 @@ mod tests {
         );
     }
 
+    // Guards the finding written up in doc/security/2026-11-registry-signature-domains.md.
     /// The purpose-prefixed `.sig2` is fetched beside `.sig` and carried with it as one
     /// value; a host without it answers the raw signature alone, and one whose `.sig2`
     /// request fails is an error, as a failed `.sig` is.
@@ -3387,6 +3388,7 @@ mod tests {
         );
     }
 
+    // Guards the finding written up in doc/security/2026-11-registry-signature-domains.md.
     /// The cache keeps the two signatures as two files — `.sig` for every loft that reads
     /// only the raw one — and reads them back as the value they were written from.  A new
     /// raw-only signature removes the previous document's `.sig2`.

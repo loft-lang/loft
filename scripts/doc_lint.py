@@ -80,6 +80,7 @@ TAGS_RE = _shell_regex("TAGS_RE")
 HIST_RE = _shell_regex("HIST_RE")
 INCIDENT_RE = _shell_regex("INCIDENT_RE")
 LICENCE_RE = _shell_regex("LICENCE_RE")
+SECURITY_PATH_RE = re.compile(r"doc/security/\d{4}-\d{2}-[a-z0-9-]+\.md")
 
 # `history` is the narrow, gated part of the history signal: phrasing that only a sentence
 # about a change uses.  A date or an issue id is often a live pointer, so those stay in the
@@ -143,6 +144,9 @@ def check_code(path, lines):
     for n, s in comment_lines(lines):
         if LICENCE_RE.search(s):
             continue
+        # A security write-up is named `doc/security/<YYYY-MM>-<slug>.md` (SECURITY.md), and a
+        # test that guards one names that path: its month is part of a file name, not a stamp.
+        s = SECURITY_PATH_RE.sub("", s)
         if TAGS_RE.search(s):
             yield n, "stamp", "a plan tag, phase or date in a comment — git blame keeps it (DOC_QUALITY § A)"
         elif INCIDENT_RE.search(s) or HIST_RE.search(s):

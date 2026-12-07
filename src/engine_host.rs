@@ -397,6 +397,7 @@ mod seal {
             assert_eq!(mac.to_vec(), want);
         }
 
+        // Guards the finding written up in doc/security/2026-11-engine-host-udp-datagram-auth.md.
         #[test]
         fn a_sealed_datagram_opens_only_under_its_key_and_direction() {
             let key = [7u8; KEY_BYTES];
@@ -422,6 +423,7 @@ mod seal {
             );
         }
 
+        // Guards the finding written up in doc/security/2026-11-engine-host-udp-datagram-auth.md.
         #[test]
         fn the_replay_window_takes_each_seq_once() {
             let mut r = Replay::default();
@@ -434,6 +436,7 @@ mod seal {
             assert_eq!(r.admit(137), Some(false));
         }
 
+        // Guards the finding written up in doc/security/2026-11-engine-host-udp-datagram-auth.md.
         #[test]
         fn an_offer_round_trips() {
             let key: Key = std::array::from_fn(|i| (i * 7) as u8);
@@ -3391,6 +3394,7 @@ mod message_budget_tests {
         }
     }
 
+    // Guards the finding written up in doc/security/2026-11-engine-host-frame-deadline.md.
     /// A message has a deadline of its own: fifty bytes arriving 20 ms apart take a second,
     /// and a budget of 100 ms gives up on them, where each single read would have been well
     /// inside any read timeout.  The same fifty bytes arriving at once are read whole.

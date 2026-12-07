@@ -308,6 +308,7 @@ struct Ports {
     rsa: u16,
 }
 
+// Guards the finding written up in doc/security/2026-11-server-slow-peer-timeout.md.
 /// A request that keeps arriving, one byte per 100 ms (a fifth of the server's 500 ms read
 /// timeout), for up to 15 s; the answer must be a 408 that comes within 12 s.
 ///
@@ -398,6 +399,7 @@ fn is_server_hello(first: &[u8]) -> bool {
     first.len() == 6 && first[0] == 0x16 && first[5] == 2
 }
 
+// Guards the finding written up in doc/security/2026-11-tls-ssh-and-websocket-floors.md.
 /// A TLS listener offers forward-secret AEAD suites only: a client that offers nothing but the
 /// CBC suites (SHA-1's among them) is refused, where the same hello offering one AEAD suite is
 /// answered.  The control makes the refusal mean the suites, not a hello the server could not
@@ -662,11 +664,19 @@ fn run(backend: &str) {
     let _ = fa::remove_dir_all(&dir);
 }
 
+// Guards the finding written up in doc/security/2026-11-websocket-upgrade-origin-allowlist.md.
+// Guards the finding written up in doc/security/2026-11-server-content-length-cap.md.
+// Guards the finding written up in doc/security/2026-11-server-response-header-crlf.md.
+// Guards the finding written up in doc/security/2026-11-server-slow-peer-timeout.md.
 #[test]
 fn the_server_natives_answer_the_same_on_the_interpreter() {
     run("--interpret");
 }
 
+// Guards the finding written up in doc/security/2026-11-websocket-upgrade-origin-allowlist.md.
+// Guards the finding written up in doc/security/2026-11-server-content-length-cap.md.
+// Guards the finding written up in doc/security/2026-11-server-response-header-crlf.md.
+// Guards the finding written up in doc/security/2026-11-server-slow-peer-timeout.md.
 #[test]
 fn the_server_natives_answer_the_same_on_the_c() {
     run("--native-c");
