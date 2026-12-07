@@ -909,3 +909,32 @@ the `loft-suite` cells
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · step 3 of
 [@PLN239 P4's variant registry](plans/239-runtime-lifetime-removal/p4-variant-registry.md) ·
 @F21 (references)
+
+## C194 — A whole write to a plain name rebinds it; only `&` writes its place
+
+**Decision.** A whole write to a name that VIEWS a record living elsewhere — a loop variable,
+a pattern capture, a by-value parameter — gives the name a record of its own and leaves the
+place, whatever the value is: a literal, an update, a variable, a call.  A field write after it
+reaches the name's own record.  Only a `&` name — a link, a `&` parameter — writes its place.
+An update whose target is such a name is built apart and bound, never written over the place
+in place.  A loop variable's last write in its iteration that nothing reads is told
+(`dead-assignment`): the next item rebinds it.  **Why.** The owner's ruling P4-R1 (@PLN236 P4,
+*"A plain name rebinds, only & writes its place"*): one rule for every type and every kind of
+name, the rule `(F-ParamRebind)` already states for a parameter, and it keeps `&` the only
+spelling of "write the place" (P2-R1).  Before it, an update with constant fields wrote the
+element or the matched subject and left a parameter reading null, while every other value
+rebound.
+
+**Revisit when.** A loop variable written whole inside a branch is not told (the branch
+restores the write state, the reach the parameter's report has); a program that meets it is
+the case for widening the report.
+**Holds at:** `@C194` — `Parser::rebinds_its_view` in `parse_object_update`
+(`src/parser/objects.rs`), `Variables::report_unread_loop_write` (`src/variables/mod.rs`, called
+where a `for` body ends in `src/parser/collections.rs`); `(I-Item)` in
+[formal/iteration.md](formal/iteration.md), `(P-Cap-View)` in [formal/binding.md](formal/binding.md),
+`(F-ParamRebind)` in [formal/calls.md](formal/calls.md); guards: the `loft-suite` cells
+`iteration/I-Item/a-whole-write-to-a-plain-name-rebinds-it-and-leaves-the-place` and
+`…/a-whole-write-to-a-loop-variable-nothing-reads-is-told`; the @PLN236 probes
+`p4-record-update/view/view_matrix.py`, `view/r01`–`r04`, `cross/c26`.
+**Catalogue:** extends `(F-ParamRebind)` to `(I-Item)` and `(P-Cap-View)` · P4-R1 of
+[plans/236-feature-crossings](plans/236-feature-crossings/p4-record-update.md) · @F21 (references)

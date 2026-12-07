@@ -585,7 +585,9 @@ different lowering path (`Value::Insert`) that the reassignment guard never sees
                  so (B-Copy) does not reach it, and it aliases WITHOUT `&`, and carries the subject's borrow-dep (`Deps::frame1(subject)`) so both
                  backends agree on free.  A capture of the WHOLE subject at the arm root
                  (`whole: Rect { w, h }`, `other: _`) names the subject's own place and is a view
-                 on the same terms: a write through it reaches the subject.
+                 on the same terms: a write through it reaches the subject.  A WHOLE write to a
+                 capture (`e = …`) rebinds it and leaves the subject, as iteration.md I-Item
+                 says of a loop variable (@C194).
   (P-Cap-Fresh)  a `..rest` sub-slice and a repetition `(a)*` accumulator are FRESH vectors
                  (heap.md H-Alloc), INDEPENDENT of the subject (B-Copy / iteration.md I-Comp).
 ```

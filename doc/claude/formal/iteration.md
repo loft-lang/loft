@@ -219,6 +219,11 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         run after a removal in one step — no move written
                                         after it, no removal inside a loop of the body;
                                         anywhere else x keeps the copy above.
+                                        A WHOLE write to x (`x = …`: a literal, an update, a
+                                        variable, a call) gives x a value of its own and
+                                        leaves the collection, as calls.md F-ParamRebind does
+                                        for a parameter; a later field write reaches x's own
+                                        record.  Only a `&` name writes its place (@C194).
 ```
 
 **In words.** A loop and a cursor are one walk, and a write between its steps is classified
