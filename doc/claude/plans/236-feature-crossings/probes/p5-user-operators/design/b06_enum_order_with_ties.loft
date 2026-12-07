@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
+// a plain enum's own operator that makes two variants equal: a stable `sort`, and `==` still tells them apart.  Today's answer (P5-Q3).
+// EXPECT: [Info,Debug,Info,Warn,Error] false true false
+enum Sev { Debug, Info, Warn, Error }
+fn class(s: Sev) -> integer { match s { Debug => 0, Info => 0, Warn => 1, Error => 2 } }
+operator compare(self: Sev, o: Sev) -> Ordering { class(self) <=> class(o) }
+fn main() { v = [Error, Info, Warn, Debug, Info]; v.sort(); println("{v} {Debug == Info} {Debug <= Info and Debug >= Info} {Debug < Info}"); }

@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
+// another order for a plain enum through a wrapper type with its own `compare`: `sort` and a bounded generic follow the wrapper, the enum keeps its declaration (P5-Q3).
+// EXPECT: High Low Low true
+enum Rank { Low, Mid, High }
+value struct Prio { r: Rank }
+operator compare(self: Prio, o: Prio) -> Ordering { (o.r as integer) <=> (self.r as integer) }
+fn top<T: Ordered>(a: T, b: T) -> T { if a > b { a } else { b } }
+fn main() { v = [Prio { r: Mid }, Prio { r: Low }, Prio { r: High }]; v.sort(); println("{v[0].r} {v[2].r} {top(Prio { r: Low }, Prio { r: High }).r} {Low < High}"); }

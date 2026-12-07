@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — what operator arithmetic on a small record costs (p5-user-operators.md § P5-Q3).
+// Timing: 400,000 values of a plain enum sorted by its own `operator compare`, the same numbers sorted as integers, and `sort_by` with a key.  The line before the last holds the times in ms.
+// EXPECT: Max Low 1 5
+enum Rank { Low, Mid, High, Top, Max }
+operator compare(self: Rank, o: Rank) -> Ordering { (self as integer) <=> (o as integer) }
+fn main() {
+  n = 400000;
+  v = [for i in 0..n { ((i * 7919) % 5 + 1) as Rank ?? Low }];
+  w = [for i in 0..n { (i * 7919) % 5 + 1 }];
+  t0 = ticks(); v.sort(); t1 = ticks(); w.sort(); t2 = ticks();
+  v.sort_by(fn(r: Rank) -> integer { 0 - (r as integer) }); t3 = ticks();
+  println("by operator {(t1 - t0) / 1000}  integers {(t2 - t1) / 1000}  sort_by {(t3 - t2) / 1000}");
+  println("{v[0]} {v[n - 1]} {w[0]} {w[n - 1]}");
+}

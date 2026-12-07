@@ -26,7 +26,7 @@ the same day on the same build: [§ The crossing batch](#the-crossing-batch),
 - [A plain enum has two orders (P5-Q3)](#a-plain-enum-has-two-orders-p5-q3) — **the owner's call**
 - [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — a feature candidate
 - [The accumulator: C17's second form, widened](#the-accumulator-c17s-second-form-widened)
-- [The crossing batch](#the-crossing-batch) — 92 cells in all, 75 right on the interpreter, every miss a finding or a cell awaiting P5-R1's build
+- [The crossing batch](#the-crossing-batch) — 97 cells in all, 80 right on the interpreter, every miss a finding or a cell awaiting P5-R1's build
 - [The claims check](#the-claims-check)
 - [Found on the way](#found-on-the-way)
 - [Not crossed](#not-crossed)
@@ -248,7 +248,28 @@ keyed collection.
 **Recommended: E1**, which changes F4's clause.  It is the only one that leaves a single
 order, and it costs no run-time step.  An enum variant WITH fields has no declared `<`
 and takes `operator compare` as a struct does (measured); the rule concerns the plain
-enum only.
+enum only, and only `compare`: a plain enum keeps every other operator (`b08`).
+
+**What each alternative rests on, probed.**
+
+- *E1 leaves a program its other orders.*  `sort_by` with a key gives any order for one
+  sort, a descending one included (`b04`); a wrapper type with its own `compare` gives
+  one that `sort` and the bounded generics follow, while the enum keeps its declaration
+  (`b05`).  What E1 takes away is an order with TIES written on the enum itself — two
+  severities that sort as one (`b06`) — which becomes the key or the wrapper.
+- *E2 cannot reach one order.*  With a reversing operator a range of variants, its
+  reverse and a descending key `sorted<E[-r]>` still follow the declaration, as the
+  numbers of `e as integer` must (`b07`).  And an operator with ties makes two variants
+  equal by the order and different by `==` (`b06`): as a KEY they would have to be one
+  key or two.
+- *The cost of an order held in a function* (`cost/t05`, 400,000 values): on the
+  interpreter a sort by the operator takes 4,167 ms where the same numbers as integers
+  take 5; on the ship tier 66 against 78, the call compiled away.  A keyed collection
+  compares inside the runtime, where E2 would call back into the program at every
+  comparison — reasoned, not built.
+
+**Assumed, not measured:** that F4's order is built as the comparison of the two
+numbers, which is what gives E1 the integer's speed on every tier.
 
 ## A number on the left (P5-F1)
 
@@ -288,15 +309,15 @@ keyed records, `operator next`), `library/` 6, `order/` 4, `docs/` 13.  Each ans
 computed by hand in the cell's header; a cell that pins today's answer to an open
 question says so there.
 
-With the 12 cells of `everywhere/` that is 92.
+With the 12 cells of `everywhere/` and 5 more for P5-Q3 (`design/b04` to `b08`, all right) that is 97.
 
-| Configuration | Right, of 92 | Not right |
+| Configuration | Right, of 97 | Not right |
 |---|---|---|
-| the interpreter, store checks on | 75 | the nine findings and the eight awaiting P5-R1, below |
-| `--native`, `--native --ship` | 76 | the same, less `use/u11` (its leak shows only where the store checks run) |
-| `--width 32` | 74 | the seventeen, and `cross/x18` (P5-D4) |
-| the browser (`--html`) | 76 | the same sixteen as `--native` (the browser logs a `print` without a line end as a line of its own; the runner joins them) |
-| the store checker (`LOFT_OWN_ORACLE=check-records`) | silent on 91 | `use/u11` |
+| the interpreter, store checks on | 80 | the nine findings and the eight awaiting P5-R1, below |
+| `--native`, `--native --ship` | 81 | the same, less `use/u11` (its leak shows only where the store checks run) |
+| `--width 32` | 79 | the seventeen, and `cross/x18` (P5-D4) |
+| the browser (`--html`) | 81 | the same sixteen as `--native` (the browser logs a `print` without a line end as a line of its own; the runner joins them) |
+| the store checker (`LOFT_OWN_ORACLE=check-records`) | silent on 96 | `use/u11` |
 
 The nine findings: `design/b03` (P5-Q3), `d01` (P5-G1), `d02` (P5-G2), `use/u11`
 (P5-D1), `value/v04`, `v05` and `cross/x04b` (P5-D2), `cross/x05` (P5-G3), `docs/k11`

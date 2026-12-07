@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
+// with a reversing operator a range of variants, its reverse, and a descending key still follow the declaration; `max_of` follows the operator.  Today's answer (P5-Q3).
+// EXPECT: Low Mid High | High Mid Low | Low | 321
+enum Rank { Low, Mid, High }
+operator compare(self: Rank, o: Rank) -> Ordering { (o as integer) <=> (self as integer) }
+struct E { r: Rank, n: integer }
+struct T { sd: sorted<E[-r]> }
+fn main() {
+  a = ""; for r in Low..=High { a += "{r} "; }
+  b = ""; for r in rev(Low..=High) { b += "{r} "; }
+  t = T { sd: [] }; t.sd += [E { r: Mid, n: 2 }, E { r: Low, n: 1 }, E { r: High, n: 3 }];
+  c = ""; for e in t.sd { c += "{e.n}"; }
+  println("{a}| {b}| {max_of([Mid, Low, High])} | {c}");
+}

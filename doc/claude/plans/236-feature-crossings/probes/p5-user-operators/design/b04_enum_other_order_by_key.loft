@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
+// another order for a plain enum without an operator: `sort_by` with a key, and a descending key (P5-Q3, what E1 leaves a program).
+// EXPECT: [Mid,High,Low,Low] [High,Mid,Low]
+enum Rank { Low, Mid, High }
+fn prio(r: Rank) -> integer { match r { Mid => 1, High => 2, Low => 3 } }
+fn main() {
+  v = [Mid, Low, High, Low]; v.sort_by(fn(r: Rank) -> integer { prio(r) });
+  w = [Mid, Low, High]; w.sort_by(fn(r: Rank) -> integer { 0 - (r as integer) });
+  println("{v} {w}");
+}
