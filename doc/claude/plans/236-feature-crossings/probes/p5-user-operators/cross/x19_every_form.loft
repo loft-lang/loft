@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// the five binary forms compound, and the unary minus in three positions.
+// EXPECT: 7 17 22 -110 17 5
+struct N { v: integer }
+operator plus(self: N, o: N) -> N { N { v: self.v + o.v } }
+operator minus(self: N, o: N) -> N { N { v: self.v - o.v } }
+operator times(self: N, o: N) -> N { N { v: self.v * o.v } }
+operator divided_by(self: N, o: N) -> N { N { v: self.v / o.v ?? 0 } }
+operator remainder(self: N, o: N) -> N { N { v: self.v % o.v ?? 0 } }
+operator negate(self: N) -> N { N { v: 0 - self.v } }
+fn main() {
+  a = N { v: 17 }; b = N { v: 5 };
+  c = a; c -= b; c *= b; c /= N { v: 4 }; c %= N { v: 8 };
+  d = - -a; e = a - -b; f = -(a + b) * b;
+  println("{c.v} {d.v} {e.v} {f.v} {a.v} {b.v}");
+}

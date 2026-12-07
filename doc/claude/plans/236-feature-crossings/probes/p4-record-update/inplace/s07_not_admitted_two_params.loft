@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// NOT admitted — the result is an update of one of TWO parameters, chosen at run time: no single caller record to write.
+// EXPECT: 5 1 9
+struct State { tick: integer, log: vector<integer> }
+fn pick(a: State, b: State, c: boolean) -> State { if c { State { tick: a.tick + 4, ..a } } else { State { tick: b.tick + 4, ..b } } }
+fn main() {
+  a = State { tick: 1, log: [] };
+  b = State { tick: 5, log: [] };
+  r = pick(a, b, true);
+  a2 = pick(a, b, false);
+  println("{r.tick} {a.tick} {a2.tick}");
+}

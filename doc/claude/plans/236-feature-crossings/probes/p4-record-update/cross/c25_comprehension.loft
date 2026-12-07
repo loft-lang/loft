@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// a comprehension of updates of the elements; the source as it was.
+// EXPECT: 14 16 7 orc
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  v = [Unit { hp: 7, name: "elf", items: [1] }, Unit { hp: 8, name: "orc", items: [1, 2] }];
+  w = [for e in v { Unit { hp: e.hp * 2, ..e } }];
+  println("{w[0].hp} {w[1].hp} {v[0].hp} {w[1].name}");
+}

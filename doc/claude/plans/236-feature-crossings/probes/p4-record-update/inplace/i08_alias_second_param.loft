@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// the caller's record reaches the reducer TWICE: as the base and through a second parameter the reducer writes first.
+// EXPECT: 51 1
+struct State { tick: integer, log: vector<integer> }
+struct World { st: State, n: integer }
+fn step(s: State, w: World) -> State { w.st.tick = 50; State { tick: s.tick + 1, ..s } }
+fn main() {
+  w = World { st: State { tick: 0, log: [5] }, n: 1 };
+  w.st = step(w.st, w);
+  println("{w.st.tick} {len(w.st.log)}");
+}

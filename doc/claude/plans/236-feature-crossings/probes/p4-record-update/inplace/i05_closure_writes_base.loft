@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// a closure that WRITES the base, called in a named field: the base was read before the fields ran, so the write is not in the result (x01's class; this update keeps its copy).
+// EXPECT: 1 orc
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  u = Unit { hp: 7, name: "orc", items: [1, 2, 3] };
+  g = fn() -> integer { u.name = "elf"; 1 };
+  u = Unit { hp: g(), ..u };
+  println("{u.hp} {u.name}");
+}

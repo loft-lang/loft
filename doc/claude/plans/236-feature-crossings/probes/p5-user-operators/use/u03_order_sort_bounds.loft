@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a use case (p5-user-operators.md).
+// one `compare`: the four order forms, `<=>`, a stable `sort`, and the generics bounded by it.
+// EXPECT: true true false true | azbc | 1 3 6
+struct M { c: integer, cur: text }
+operator compare(self: M, o: M) -> Ordering { self.c <=> o.c }
+operator plus(self: M, o: M) -> M { M { c: self.c + o.c, cur: self.cur } }
+fn main() {
+  a = M { c: 5, cur: "eur" }; b = M { c: 5, cur: "usd" };
+  v = [M { c: 3, cur: "c" }, M { c: 1, cur: "a" }, M { c: 2, cur: "b" }, M { c: 1, cur: "z" }];
+  w = [M { c: 3, cur: "" }, M { c: 1, cur: "" }, M { c: 2, cur: "" }];
+  v.sort(); s = ""; for e in v { s += e.cur; }
+  println("{a <= b} {a >= b} {a == b} {(a <=> b) == Equal} | {s} | {min_of(w).c} {max_of(w).c} {sum(w).c}");
+}

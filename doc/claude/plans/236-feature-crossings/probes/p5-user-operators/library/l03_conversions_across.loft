@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators across a library (p5-user-operators.md § The crossing batch).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// a conversion INTO a type of this source from a library's type, and from this source's type into the library's.
+// EXPECT: 3 3
+use oplib::*;
+struct Wallet { m: integer }
+operator to_wallet(self: Money) -> Wallet { Wallet { m: self.cents } }
+operator to_money(self: Wallet) -> Money { Money { cents: self.m } }
+fn main() { w = (3 as Money) as Wallet; println("{w.m} {(w as Money).cents}"); }

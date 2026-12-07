@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a plain name rebinds it (P4-R1; p4-record-update.md § The whole write to a view).
+// control: the spelling that writes the element — a link to it.
+// EXPECT: 0 8 elf
+struct Unit { hp: integer, name: text }
+fn main() {
+  v = [Unit { hp: 7, name: "elf" }, Unit { hp: 8, name: "orc" }];
+  e = &v[0];
+  e = Unit { hp: 0, name: e.name };
+  println("{v[0].hp} {v[1].hp} {v[0].name}");
+}

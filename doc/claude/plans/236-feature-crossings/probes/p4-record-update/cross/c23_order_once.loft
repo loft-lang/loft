@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// (E-Record): the base is reduced first, then the named fields in the order WRITTEN, each once.
+// EXPECT: bnh 5 nn
+struct Unit { hp: integer, name: text, items: vector<integer> }
+struct Log { s: text }
+fn note(l: &Log, t: text, v: integer) -> integer { l.s += t; v }
+fn nm(l: &Log) -> text { l.s += "n"; "nn" }
+fn base(l: &Log, u: Unit) -> Unit { l.s += "b"; u }
+fn main() {
+  u = Unit { hp: 7, name: "orc", items: [1, 2, 3] };
+  l = Log { s: "" };
+  d = Unit { name: nm(l), hp: note(l, "h", 5), ..base(l, u) };
+  println("{l.s} {d.hp} {d.name}");
+}

@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a use case (p5-user-operators.md).
+// two `minus` on one type, picked by the right operand: a date less a date is a span, a date less a span a date.
+// EXPECT: 5 4 3
+value struct D { ms: integer }
+value struct Span { ms: integer }
+operator minus(self: D, o: D) -> Span { Span { ms: self.ms - o.ms } }
+operator minus(self: D, s: Span) -> D { D { ms: self.ms - s.ms } }
+fn main() { a = D { ms: 9 }; b = D { ms: 4 }; s = a - b; c = a - s; a -= Span { ms: 6 }; println("{s.ms} {c.ms} {a.ms}"); }

@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — a value struct is a value everywhere (P5-R1, p5-user-operators.md): a write through a new name leaves the source.
+// a method's `self`, called on a local, an element and a field.
+// EXPECT: 1 5 7 | 27
+value struct V { x: integer }
+struct Hold { h: V }
+fn poke(self: V) -> integer { self.x = 9; self.x }
+fn main() { a = V { x: 1 }; v = [V { x: 5 }]; s = Hold { h: V { x: 7 } }; r = a.poke() + v[0].poke() + s.h.poke(); println("{a.x} {v[0].x} {s.h.x} | {r}"); }

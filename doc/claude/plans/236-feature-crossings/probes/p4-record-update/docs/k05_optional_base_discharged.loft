@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// LOFT_DATA § Structs: a `Unit?` base discharged by `??` and by `?` (the type's default).
+// EXPECT: 1 dflt 2[]0
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  m: Unit? = null;
+  d = Unit { hp: 1, ..(m ?? Unit { hp: 0, name: "dflt", items: [] }) };
+  e = Unit { hp: 2, ..m? };
+  println("{d.hp} {d.name} {e.hp}[{e.name}]{len(e.items)}");
+}

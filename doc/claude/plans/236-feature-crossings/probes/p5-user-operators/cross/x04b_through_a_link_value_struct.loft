@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// the same on a VALUE struct (P5-D2): an operand read through a link to a field; a compound form and a whole write through the link write the field.
+// EXPECT: 11 22 11 22 -10 -20
+value struct V2 { x: integer, y: integer }
+operator plus(self: V2, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } }
+operator negate(self: V2) -> V2 { V2 { x: 0 - self.x, y: 0 - self.y } }
+struct Unit { pos: V2, vel: V2 }
+fn main() {
+  u = Unit { pos: V2 { x: 1, y: 2 }, vel: V2 { x: 10, y: 20 } };
+  r = &u.pos; s = r + u.vel;
+  r += u.vel;
+  q = &u.vel; q = -q;
+  println("{s.x} {s.y} {u.pos.x} {u.pos.y} {u.vel.x} {u.vel.y}");
+}

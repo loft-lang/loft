@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
+// a plain enum with operators other than `compare`: a step to the next variant and a conversion.
+// EXPECT: Mid High null 2
+enum Rank { Low, Mid, High }
+operator plus(self: Rank, n: integer) -> Rank? { ((self as integer) + n) as Rank }
+struct Score { n: integer }
+operator to_score(self: Rank) -> Score { Score { n: self as integer } }
+fn main() { a = Low + 1; b = Low + 2; c = High + 1; println("{a} {b} {c} {(Mid as Score).n}"); }

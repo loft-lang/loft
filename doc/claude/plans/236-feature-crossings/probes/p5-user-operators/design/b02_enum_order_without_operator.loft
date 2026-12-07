@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
+// a plain enum with no operator: `<` answers by the declaration.
+// EXPECT: true false
+enum Rank { Low, Mid, High }
+fn main() { println("{Low < High} {Rank.High < Rank.Mid}"); }

@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// a file-scope constant of a program's type as an operand: refused, with its cure (P5-G4).
+// EXPECT: error: a struct-valued constant
+struct V2 { x: integer, y: integer }
+operator plus(self: V2, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } }
+operator negate(self: V2) -> V2 { V2 { x: 0 - self.x, y: 0 - self.y } }
+operator times(self: V2, k: integer) -> V2 { V2 { x: self.x * k, y: self.y * k } }
+ORIGIN = V2 { x: 0, y: 0 };
+UNIT = V2 { x: 1, y: 1 };
+fn main() { p = ORIGIN + UNIT * 3; println("{p.x} {p.y} {ORIGIN.x} {UNIT.y}"); }

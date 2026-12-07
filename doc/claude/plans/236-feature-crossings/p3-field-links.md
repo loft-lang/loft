@@ -785,7 +785,7 @@ from a step, and the language already has the word.  **Measured since:** `slot#r
 on a link is the inline unlink, 9–13% under the call form over 3 million nodes.  **Ruled
 (2026-12-07) one step further — the spelling refused everywhere, the word the removal — and
 built as `@C192`**:
-[README.md § C16](README.md#c16--the-step-and-the-unlink-on-a-list-ruled-built).
+[§ C16](#c16--the-step-and-the-unlink-on-a-list-ruled-built).
 
 ## Rules owed
 
@@ -951,3 +951,44 @@ Beside the table: a refused generic `&` of an open recursive field (`c = &s.head
 generic function) is followed by two errors about `c`; a linked local that is returned keeps
 its frame slot, so the old "linked to a variable and to a field" refusal still meets it; the
 tuple rows P3-D25, P3-D27 and P3-D28 are open.
+
+## C16 — the step and the unlink on a list (ruled, built)
+
+`slot = &slot.next` walks a list and `slot = slot.next` removes a node from it.  On a
+tree the `walk-or-write` lint catches the slip by the sibling it drops; a list node has
+none, so the commonest slip on the commonest recursive shape is silent — and it is the
+same loop as a program someone means: a search walk one `&` short is "remove the leading
+run", a sum one `&` short is "a walk that consumes"
+([the four slips](p3-field-links.md#the-second-design-note-investigated-the-step-and-the-unlink)).
+
+| | Alternative | Validated | Where it stops |
+|---|---|---|---|
+| S1 | the docs say the lint cannot guard a list | the three docs are named | every slip stays silent |
+| S2 | an advice on two loops that are never the best spelling: an empty drain (it is `slot = null`) and a loop whose condition reads the field it unlinks through | neither shape occurs in 5,037 files | catches two of the four slips; the search walk and the visiting walk stay silent |
+| S3 | the warning on every unlink in a loop, a list included; an intended one is written as a call | the call form is right in five shapes on both backends | 9 of 40 loops warn, all intended; a helper is a convention, not a word |
+| S4 | `slot#remove` on a list link, the word a loop variable and a cursor have; then `slot = slot.f` in a loop on a list warns as on a tree | the meaning is S3's call form; the compiler already tells a list node from a tree node; the form is free on a link | a feature to build; a tree keeps `slot = slot.right`; 9 loops rewritten, all in tests |
+| S5 | S4's word, and the spelling `slot = slot.next` through a link to a list REFUSED everywhere, in a loop or not | the same text on a plain local walks and on a link removes (`60 0,10,20,30,.` against `60 0,.`); 8 sites in 5 test programs, none in the libraries or games; the word is the inline unlink, 9–13% under the call form | a deliberate break; S2 and S3 fall away |
+
+**Ruled (owner, 2026-12-07): S5** — *"forbid the `slot = slot.next` way of deletion and point to
+the `#remove` there, that forces programmers to deliberately notate it."*  Built as `@C192`
+([DESIGN_DECISIONS_OWNERSHIP.md](../../DESIGN_DECISIONS_OWNERSHIP.md#c192--on-a-list-a-removal-through-a-link-is-the-word-remove)):
+a LIST node is a struct with one field of its own kind; `l#remove` parses as the unlink
+`l = l.next`, so both backends keep one lowering; the refusal names both cures; a tree keeps
+`slot = slot.right` and `#remove` on a tree link is refused, naming each write.
+
+| Built | Its guard |
+|---|---|
+| `slot#remove` on a `&` parameter, a field link, a link to a whole local; generic; a node holding another record; twice; on an empty place | `remove/w01`–`w11`; the suite cell `iteration/I-Remove/a-remove-on-a-list-link-unlinks-the-node-it-names`; `step/h*`, `m*` rewritten with the word |
+| `slot = slot.next` (and `slot.next.next`) through a link to a list refused | `remove/r01`–`r08`; `step/s1`, `s2`, `s5`, `s6`; `lint/w2`, `w3`; the cell `binding/B-OutOfLine/a-whole-write-of-a-list-link-from-its-own-path-is-refused` |
+| what stays legal: a plain walk, a tree unlink, `l = null`, a literal, a field write, the step | `remove/a01`–`a07` |
+| the 8 sites in 5 programs rewritten; `(I-Remove)`, `(B-OutOfLine)`, the docs and F21 | — |
+
+**Found on the way, owed:** a local field link to a list node declared BELOW its users that
+never stepped escapes the refusal (pass 1 cannot see the field as a child), the same root as
+three declaration-order defects met here — `cur = &l` with `l: L?` refused, a stepped link
+written whole refused, `cur = &l.next; cur = null` writing nothing.  A by-value parameter's walk
+`cur = cur.next` read after a free (`remove/a02` under `LOFT_POISON`) is fixed: the release waits
+for the copy (`@FR-O-Detach`), and the records count a copy as a read of its source
+(`F-ParamRebind/a-rebind-to-a-view-of-the-parameters-own-store-copies-before-the-release`); so is
+its neighbour, the value's temporary owning or viewing as the parameter's type said rather than
+as the value does (`…/a-rebind-value-read-from-the-parameter-is-owned-or-viewed-as-the-value-is`).

@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a use case (p5-user-operators.md).
+// an integer literal where the definition takes a float; a chain of two scales.
+// EXPECT: 2 12 -1
+value struct V2 { x: float, y: float }
+operator plus(self: V2, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } }
+operator minus(self: V2, o: V2) -> V2 { V2 { x: self.x - o.x, y: self.y - o.y } }
+operator times(self: V2, k: float) -> V2 { V2 { x: self.x * k, y: self.y * k } }
+operator negate(self: V2) -> V2 { V2 { x: 0.0 - self.x, y: 0.0 - self.y } }
+fn scale(k: float, v: V2) -> V2 { v * k }
+fn main() { a = V2 { x: 1.0, y: 2.0 }; b = scale(2.0, a); c = a * 2.0 * 3; println("{b.x} {c.y} {(a * -1.0).x}"); }

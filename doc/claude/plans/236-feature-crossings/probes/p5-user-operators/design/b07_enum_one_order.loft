@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: the declaration is a plain enum's order (P5-R2, p5-user-operators.md).
+// one order in every form: a range, its reverse, a descending key, `max_of`, `sort` and `<` (P5-R2; today `max_of` and `sort` are refused, F4).
+// EXPECT: Low Mid High | High Mid Low | High | 321 | [Low,Mid,High] true
+enum Rank { Low, Mid, High }
+struct E { r: Rank, n: integer }
+struct T { sd: sorted<E[-r]> }
+fn main() {
+  a = ""; for r in Low..=High { a += "{r} "; }
+  b = ""; for r in rev(Low..=High) { b += "{r} "; }
+  t = T { sd: [] }; t.sd += [E { r: Mid, n: 2 }, E { r: Low, n: 1 }, E { r: High, n: 3 }];
+  c = ""; for e in t.sd { c += "{e.n}"; }
+  v = [Mid, Low, High]; v.sort();
+  println("{a}| {b}| {max_of([Mid, Low, High])} | {c} | {v} {Low < High}");
+}

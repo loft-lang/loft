@@ -1,0 +1,13 @@
+#width 32
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// in a `#width 32` file: an update of a record with a plain integer, an `i64` and a text.
+// EXPECT: 5000000000 8 q 7 1000000000
+struct Big { a: i64, b: integer, t: text }
+fn main() {
+  x = Big { a: 5000000000l, b: 7, t: "q" };
+  y = Big { b: 8, ..x };
+  z = Big { b: 2000000000 / 2, ..x };
+  println("{y.a} {y.b} {y.t} {x.b} {z.b}");
+}

@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// LOFT_DATA § Structs: a named `text` or collection field releases what the copy brought (the store records stay clean over many updates).
+// EXPECT: 200 3 x199
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  u = Unit { hp: 0, name: "start", items: [1, 2, 3] };
+  for i in 0..200 { u = Unit { hp: i + 1, name: "x{i}", items: [i, i, i], ..u }; }
+  println("{u.hp} {len(u.items)} {u.name}");
+}

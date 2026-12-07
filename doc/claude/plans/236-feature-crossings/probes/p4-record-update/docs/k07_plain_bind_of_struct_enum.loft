@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// LOFT_DATA § Structs says a plain `saved = st.expect` is a view that does not survive; by `@C181` a bind copies, so it survives.
+// EXPECT: A3a I A3a
+enum Ty { Int, Arr { n: integer, name: text } }
+struct St { expect: Ty, k: integer }
+fn show(t: Ty) -> text { match t { Int => "I", Arr { n, name } => "A{n}{name}" } }
+fn main() {
+  st = St { expect: Arr { n: 3, name: "a" }, k: 1 };
+  saved = st.expect;
+  st.expect = Int;
+  s1 = show(saved);
+  st.expect = Arr { n: 9, name: "b" };
+  println("{s1} I {show(saved)}");
+}
