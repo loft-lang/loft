@@ -441,6 +441,26 @@ struct ResolvedPackage {
     version: Version,
 }
 
+/// The version this resolution keeps for `dep`, where it keeps one: the one already in
+/// `graph`, else the drop-in its held version reaches.  `None` for a dependency neither
+/// chosen nor held, which a fresh resolution takes at its newest and so constrains nothing
+/// (loft#2836).
+fn kept_version(
+    index: &RegistryIndex,
+    graph: &[ResolvedPackage],
+    held: &std::collections::BTreeMap<String, String>,
+    dep: &str,
+    allow_prerelease: bool,
+) -> Option<String> {
+    if let Some(r) = graph.iter().find(|r| r.name == dep) {
+        return Some(r.version.semver.clone());
+    }
+    let pkg = index.packages.get(dep)?;
+    registry_index::find_compatible_version(pkg, "*", allow_prerelease, Some(held.get(dep)?))
+        .best
+        .map(|v| v.semver.clone())
+}
+
 /// The parsed index plus the one signal a read-only discovery command needs:
 /// whether a network fetch was attempted and FAILED, so the index was served
 /// from a possibly-stale cache as a fallback.  Distinct from a fresh cache hit
@@ -1150,12 +1170,14 @@ fn resolve_declared(
                 Some(l),
             ),
             withheld: Vec::new(),
+            dragging: Vec::new(),
         },
-        None => registry_index::find_compatible_version(
+        None => registry_index::find_compatible_version_kept(
             pkg,
             constraint_str,
             opts.allow_prerelease,
             held.get(name).map(String::as_str),
+            &|dep| kept_version(index, graph, held, dep, opts.allow_prerelease),
         ),
     };
     for held_back in &resolved.withheld {
@@ -1165,6 +1187,13 @@ fn resolve_declared(
             held_back.semver,
             held.get(name).map_or("?", String::as_str),
             held_back.api_compatible_with.as_deref().unwrap_or("?"),
+        );
+    }
+    for (held_back, dep, range) in &resolved.dragging {
+        eprintln!(
+            "note: `{name}` {} is available but needs `{dep} {range}`, past the `{dep}` this \
+             project keeps; staying compatible.  Ask for both by version to take them.",
+            held_back.semver,
         );
     }
     let version = resolved

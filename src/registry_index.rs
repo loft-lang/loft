@@ -644,6 +644,11 @@ pub struct Resolution<'a> {
     /// Higher satisfying versions passed over because they declare a break past
     /// the held version, newest first.
     pub withheld: Vec<&'a Version>,
+    /// Higher drop-ins passed over because a dependency of theirs needs a release past the
+    /// one the resolution keeps for it — `(version, dependency, its range)`, newest first.
+    /// Such a release declares no break of its own, but it would drag the consumer across
+    /// its dependency's (loft#2836).
+    pub dragging: Vec<(&'a Version, String, String)>,
 }
 
 /// Resolve for a consumer that already holds `held`: the highest satisfying
@@ -678,16 +683,35 @@ pub fn find_compatible_version<'a>(
     allow_prerelease: bool,
     held: Option<&str>,
 ) -> Resolution<'a> {
+    find_compatible_version_kept(pkg, constraint, allow_prerelease, held, &|_| None)
+}
+
+/// [`find_compatible_version`] where the resolution keeps a version for some of the
+/// candidate's dependencies: `kept(dep)` names it.  A drop-in is safe only when each of its
+/// dependencies accepts the version kept for it: one whose range excludes it would drag that
+/// dependency across a break the resolution withheld, and the set would not load (loft#2836:
+/// `gpu_host` 0.1.2 needs `gpu >=0.5.0` while a lock keeps `gpu` 0.4.3).  It is passed over
+/// into [`Resolution::dragging`].
+#[must_use]
+pub fn find_compatible_version_kept<'a>(
+    pkg: &'a Package,
+    constraint: &str,
+    allow_prerelease: bool,
+    held: Option<&str>,
+    kept: &dyn Fn(&str) -> Option<String>,
+) -> Resolution<'a> {
     let exact_pin = is_exact_pin(constraint);
     let Some(held) = held.filter(|h| !exact_pin && satisfies(h, constraint)) else {
         return Resolution {
             best: find_best_version(pkg, constraint, allow_prerelease),
             withheld: Vec::new(),
+            dragging: Vec::new(),
         };
     };
     let yanked: std::collections::HashSet<&str> = pkg.yanked.iter().map(String::as_str).collect();
     let mut safe: Option<&Version> = None;
     let mut withheld: Vec<&Version> = Vec::new();
+    let mut dragging: Vec<(&Version, String, String)> = Vec::new();
     for ver in pkg.versions.values() {
         if yanked.contains(ver.semver.as_str())
             || ver.deprecated.is_some()
@@ -710,6 +734,16 @@ pub fn find_compatible_version<'a>(
             }
             continue;
         }
+        let drag = ver
+            .deps
+            .iter()
+            .find(|(dep, range)| kept(dep).is_some_and(|k| !satisfies(&k, range)));
+        if let Some((dep, range)) = drag {
+            if compare_semver(&ver.semver, held) == std::cmp::Ordering::Greater {
+                dragging.push((ver, dep.clone(), range.clone()));
+            }
+            continue;
+        }
         if safe
             .is_none_or(|b| compare_semver(&ver.semver, &b.semver) == std::cmp::Ordering::Greater)
         {
@@ -717,9 +751,11 @@ pub fn find_compatible_version<'a>(
         }
     }
     withheld.sort_by(|a, b| compare_semver(&b.semver, &a.semver));
+    dragging.sort_by(|a, b| compare_semver(&b.0.semver, &a.0.semver));
     Resolution {
         best: safe,
         withheld,
+        dragging,
     }
 }
 
@@ -2843,6 +2879,45 @@ mod tests {
             }
         }
     }"#;
+
+    /// loft#2836 — a drop-in whose dependency needs a release past the one kept for it is
+    /// passed over: `host` 0.1.2 declares itself a drop-in for 0.1.1, but needs `core`
+    /// >=0.5.0 while the resolution keeps `core` 0.4.3.
+    #[test]
+    fn a_drop_in_that_needs_a_withheld_dependency_is_passed_over() {
+        let idx = parse_index(
+            r#"{"schema_version": 1, "updated": "2026-12-07T00:00:00Z", "packages": {
+              "host": {"categories": [], "yanked": [], "versions": {
+                "0.1.1": {"url":"u","sha256":"s","size":1,"loft":">=0.8","published":"p",
+                          "api_compatible_with":"0.1.1","deps":{"core":">=0.4.1"}},
+                "0.1.2": {"url":"u","sha256":"s","size":1,"loft":">=0.8","published":"p",
+                          "api_compatible_with":"0.1.1","deps":{"core":">=0.5.0"}}}}}}"#,
+        )
+        .expect("parse");
+        let host = idx.packages.get("host").expect("host");
+        let pick = |kept: Option<&str>| {
+            let k = kept.map(str::to_string);
+            let r = find_compatible_version_kept(host, "*", false, Some("0.1.1"), &|d| {
+                (d == "core").then(|| k.clone()).flatten()
+            });
+            (
+                r.best.map(|v| v.semver.clone()).unwrap_or_default(),
+                r.dragging
+                    .iter()
+                    .map(|(v, d, c)| format!("{} {d} {c}", v.semver))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        // `core` kept at 0.4.3: 0.1.2 would drag it to 0.5, so 0.1.1 stays, and the note
+        // names why.
+        assert_eq!(
+            pick(Some("0.4.3")),
+            ("0.1.1".to_string(), vec!["0.1.2 core >=0.5.0".to_string()])
+        );
+        // `core` kept at 0.5.0, or not kept at all: 0.1.2 is a drop-in.
+        assert_eq!(pick(Some("0.5.0")), ("0.1.2".to_string(), vec![]));
+        assert_eq!(pick(None), ("0.1.2".to_string(), vec![]));
+    }
 
     /// Step 6: an upgrade stops below a declared break, and says which releases
     /// it stopped below.
