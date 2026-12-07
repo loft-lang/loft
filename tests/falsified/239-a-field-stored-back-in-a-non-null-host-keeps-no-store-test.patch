@@ -1,0 +1,13 @@
+diff --git a/src/host_store.rs b/src/host_store.rs
+index 475adaca12..6cd8dea810 100644
+--- a/src/host_store.rs
++++ b/src/host_store.rs
+@@ -406,7 +406,7 @@ fn answer_in_host(data: &Data, ids: &Ids, me: &Me, host: u16, callee: u32, arg_a
+     if !matches!(tp.base(), crate::data::Type::Reference(_, _)) {
+         return false;
+     }
+-    let non_null = !tp.peel_optional().1
++    let non_null = true || !tp.peel_optional().1
+         || (vars.is_argument(host)
+             && leading_null_return(me.code, ids, host)
+             && !me
