@@ -29,5 +29,7 @@
 1 tests/placement_remote.rs
 1 tests/placement_worker.rs
 1 tests/self_update_swap.rs
+1 tests/thirdparty_batch_deps.rs
+1 tests/vet_lib_isolation.rs
 1 tests/windows_probe.rs
 2 tests/wrap.rs

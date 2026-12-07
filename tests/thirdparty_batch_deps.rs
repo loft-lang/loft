@@ -51,8 +51,10 @@ fn gate(repo: &Path, home: &Path, batch: Option<&Path>) -> (bool, String) {
 
 #[test]
 fn a_shim_reads_its_dependencys_header_from_the_signing_batch() {
+    // exemption (asked of the owner): the signing run's gate builds shims with a Unix `cc`, on
+    // the registry's Linux CI.  Windows substitute: none.
     if cfg!(windows) {
-        return; // the gate builds shims with a Unix `cc` only
+        return;
     }
     let dir = std::env::temp_dir().join(format!("loft_tpbatch_{}", std::process::id()));
     let _ = fa::remove_dir_all(&dir);

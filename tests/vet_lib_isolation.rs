@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Guards the finding written up in doc/security/2026-11-library-vetting-beside-a-signing-key.md.
+// exemption (asked of the owner): `scripts/vet-lib.sh` is the maintainers' bash tool, and the
+// registry CI that vets a submission runs it on Linux; the test puts a stub `git` on a Unix
+// PATH.  Windows substitute: none.
+#![cfg(unix)]
 
 //! `scripts/vet-lib.sh` runs a submitted library's tests, its code and a C part's, as whoever
 //! runs it.  A submission from outside the project is vetted in the registry's CI instead
@@ -42,7 +46,6 @@ fn vet(tmp: &Path, name: &str, key: bool, args: &[&str]) -> (i32, String, bool) 
         format!("#!/bin/sh\ntouch '{}'\nexit 1\n", called.display()),
     )
     .unwrap();
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -74,7 +77,6 @@ fn vet(tmp: &Path, name: &str, key: bool, args: &[&str]) -> (i32, String, bool) 
 /// @falsified-at: f198931500 — with the refusal's `exit 4` removed the first cell reaches the
 /// clone, and the test fails.
 #[test]
-#[cfg(unix)]
 fn an_outside_library_is_not_vetted_beside_a_signing_key() {
     let tmp = std::env::temp_dir().join(format!("loft_vet_lib_{}", std::process::id()));
     let _ = fa::remove_dir_all(&tmp);
