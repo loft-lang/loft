@@ -9586,6 +9586,7 @@ fn main() {
             }
             report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());
             native_utils::touch_cached_binary(&hit.binary);
+            c_driver::note_cache_use(&hit.binary);
             exec_native_binary(
                 &hit.binary,
                 &hit.binary,
@@ -11622,10 +11623,10 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             built.cached,
             Some(t_compile.elapsed().as_secs_f64()),
         );
-        let durable = built
-            .binary
-            .parent()
-            .is_some_and(|d| d == cache_dir.as_path());
+        // A cache entry, the program's own or the shared one, and not a scratch binary.
+        let durable = built.binary.parent().is_some_and(|d| {
+            d == cache_dir.as_path() || c_driver::shared_cache().is_some_and(|s| d == s)
+        });
         // The next run of this program under the same inputs execs the binary without
         // parsing, as a rustc build's does (@PLN166 B3).
         if durable

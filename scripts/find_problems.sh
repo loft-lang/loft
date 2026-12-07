@@ -419,6 +419,17 @@ summarise() {
   fi
 }
 
+# The tests' shared C-build cache keeps only what a run used (`scripts/native_cache_prune.py`,
+# `c_driver::shared_cache`): pruned after a run that selected every test and finished, never
+# after a partial one, which would remove what the tests it left out ask for.
+prune_native_cache() {
+  local log="$1"
+  [[ -z "${TEST_SELECT:-}" ]] || return 0
+  grep -aq "^HARD CAP: " "$log" && return 0
+  grep -aqE "tests were not run|Cancelling" "$log" && return 0
+  python3 "$REPO_ROOT/scripts/native_cache_prune.py" "$REPO_ROOT/target/debug/native-cache" || true
+}
+
 # The run's per-test durations (nextest's status lines) into $TEST_TIMES_FILE, and the slowest
 # binaries and tests as a block of the summary — with how many of the selected tests the run
 # reached, so a run cut by the cap says how much it left and where the time went.
@@ -840,6 +851,7 @@ if [[ "${1:-}" == "--bg" ]]; then
     eval "$RUNNER" >> "$LOG" 2>&1 || true
     printf '  %-44s %6ds\n' "$RUNNER" "$(( $(date +%s) - run_start ))" >> "$TIMINGS_FILE"
     summarise "$LOG" "$OUT"
+    prune_native_cache "$LOG" >> "$LOG" 2>&1
     rm -f "$PID_FILE"
   ) > /dev/null 2>&1 &
   # The hard cap: the run ends at HARD_CAP_SECS from this invocation's start (hard_cap.sh).
@@ -883,6 +895,7 @@ fg_start=$(date +%s)
 eval "$RUNNER" 2>&1 | tee -a "$LOG" || true
 printf '  %-44s %6ds\n' "$RUNNER" "$(( $(date +%s) - fg_start ))" >> "$TIMINGS_FILE"
 summarise "$LOG" "$OUT"
+prune_native_cache "$LOG"
 echo
 echo "=== Wall-clock timing summary ==="
 cat "$TIMINGS_FILE"

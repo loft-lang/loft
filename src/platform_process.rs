@@ -673,24 +673,32 @@ pub fn harness_command(program: impl AsRef<OsStr>) -> Command {
     // unit again (`compiled_stdlib`, ~5 s at `-O3`).  The unit is keyed on the loft build, so
     // all the tests of one build share one directory beside their binaries; a test that looks
     // at the unit's own directory removes the variable.
-    if std::env::var_os("LOFT_STDLIB_UNIT_DIR").is_none()
-        && let Some(dir) = shared_stdlib_unit_dir()
-    {
-        cmd.env("LOFT_STDLIB_UNIT_DIR", dir);
+    // The same for the C builds: one cache bounded by what a whole run uses
+    // (`c_driver::shared_cache`), instead of one per program directory bounded by count,
+    // which a directory of more programs than the bound evicts before the next run.
+    for (var, leaf) in [
+        ("LOFT_STDLIB_UNIT_DIR", "stdlib-units"),
+        ("LOFT_NATIVE_CACHE_DIR", "native-cache"),
+    ] {
+        if std::env::var_os(var).is_none()
+            && let Some(dir) = target_profile_dir()
+        {
+            cmd.env(var, dir.join(leaf));
+        }
     }
     cmd
 }
 
-/// `target/<profile>/stdlib-units`, from the running test binary's place under
-/// `target/<profile>/`: in `deps/`, or in a build script's `build/<crate>/<hash>/out/`, where
-/// each binary has a directory of its own.  `None` for a binary outside a target directory.
-fn shared_stdlib_unit_dir() -> Option<std::path::PathBuf> {
+/// `target/<profile>`, from the running test binary's place under it: in `deps/`, or in a
+/// build script's `build/<crate>/<hash>/out/`, where each binary has a directory of its own.
+/// `None` for a binary outside a target directory.
+fn target_profile_dir() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let profile = exe
         .ancestors()
         .find(|d| crate::file_access::file_name(*d).is_some_and(|n| n == "deps" || n == "build"))?
         .parent()?;
-    Some(profile.join("stdlib-units"))
+    Some(profile.to_path_buf())
 }
 
 /// Give the child a harness `cmd` will start a stack of at least `bytes`, within the hard

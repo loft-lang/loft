@@ -3628,6 +3628,8 @@ fn the_c_debug_build_names_loft_lines_in_its_line_table() {
         .arg(&file)
         .current_dir(&dir)
         .env("LOFT_NATIVE_BACKEND", "c")
+        // This test reads the cache beside the program, not the harness's shared one.
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
         .env("LOFT_KEEP_NATIVE_C", "1")
         .output()
         .expect("run loft --native-debug");
@@ -6210,6 +6212,8 @@ fn native_c_builds_caches_and_runs_the_program_under_the_run_bounds() {
             .arg("--native-c")
             .arg(&file)
             .args(["x", "y"])
+            // This test reads the cache beside the program, not the harness's shared one.
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
             .env_remove("LOFT_NATIVE_NO_CACHE")
             .output()
             .expect("run loft --native-c")
@@ -9106,6 +9110,8 @@ fn a_split_build_compiles_only_the_units_a_change_reaches() {
         let out = loft::platform::process::harness_command(loft)
             .current_dir(&dir)
             .env("LOFT_C_UNITS", "1")
+            // This test reads the cache beside the program, not the harness's shared one.
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
             .env_remove("LOFT_NO_CACHE")
             .env_remove("LOFT_C_LINT")
             .arg("--native-c")

@@ -1208,7 +1208,13 @@ fn split_build(
                 publish_object(&job.o, cached, dir);
             }
         }
-        sweep_unit_objects(dir, &used, UNIT_CACHE_KEEP);
+        if let Some(shared) = shared_cache() {
+            for u in &used {
+                note_used(&shared, u);
+            }
+        } else {
+            sweep_unit_objects(dir, &used, UNIT_CACHE_KEEP);
+        }
     }
     let mut cmd = cc_spawn(cc);
     cmd.push_args(&flags);
@@ -1520,10 +1526,13 @@ pub(crate) fn build(
     flags.extend(rpaths);
     let key = build_key(c, &cc, &flags, &links);
     let exe = std::env::consts::EXE_SUFFIX;
+    let shared = (placement == Placement::Local).then(shared_cache).flatten();
+    let cache_dir = shared.as_deref().unwrap_or(cache_dir);
     let cached = cache_dir.join(format!("native-c-{key}{exe}"));
     // A lint compiles afresh, so its warnings are seen every time it is asked for.
     let linting = lint() != Lint::Off;
     if !no_cache && !linting && fa::exists(&cached) && reuse_cached(&cached) {
+        note_cache_use(&cached);
         return Ok(Built {
             binary: cached,
             cached: true,
@@ -1586,7 +1595,45 @@ pub(crate) fn build(
             cached: false,
         });
     }
-    Ok(publish(binary, cached, cache_dir))
+    let built = publish(binary, cached, cache_dir, shared.is_none());
+    note_cache_use(&built.binary);
+    Ok(built)
+}
+
+/// `LOFT_NATIVE_CACHE_DIR=<dir>`: the cache every local C build uses in place of the
+/// program's own `.loft/cache/`, for a harness that builds many programs and runs them again
+/// (the test harness sets it: `harness_command`).  Such a directory is bounded by USE, not by
+/// count: each build appends the name of the binary or unit object it took or made to
+/// `<dir>/used-keys`, nothing here removes an entry, and whoever owns the directory removes
+/// what a complete run did not name (`scripts/native_cache_prune.py`).  A count bound would
+/// keep the most recent entries of a run larger than the bound, which the next run's first
+/// programs then miss — a sweep larger than the cache is never served.
+pub(crate) fn shared_cache() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOFT_NATIVE_CACHE_DIR")
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// Record `path`, an entry of the shared cache, as used by this run (`used-keys`).  A path
+/// outside the shared cache is a program's own cache, bounded by count: nothing to record.
+/// Best-effort: an unrecorded entry is removed by the next prune and costs one compile.
+pub(crate) fn note_cache_use(path: &std::path::Path) {
+    if let Some(dir) = shared_cache()
+        && let Ok(rel) = path.strip_prefix(&dir)
+    {
+        note_used(&dir, rel);
+    }
+}
+
+/// Append `rel`, a path relative to the shared cache `dir`, to its `used-keys`: one line in one
+/// append, which parallel builds do not interleave.
+fn note_used(dir: &std::path::Path, rel: &std::path::Path) {
+    let rel = rel.strip_prefix(dir).unwrap_or(rel);
+    let line = format!("{}\n", fa::portable(rel));
+    if let Ok(mut f) = fa::open_append(dir.join("used-keys")) {
+        use std::io::Write as _;
+        let _ = f.write_all(line.as_bytes());
+    }
 }
 
 /// The freshly built `binary` published to the cache as `cached`, and the one to run: the
@@ -1595,10 +1642,12 @@ fn publish(
     binary: std::path::PathBuf,
     cached: std::path::PathBuf,
     cache_dir: &std::path::Path,
+    bounded: bool,
 ) -> Built {
     if fa::create_dir_all(cache_dir).is_ok() {
         crate::native_utils::tighten_cache_dir(cache_dir);
-        crate::native_utils::publish_cached_binary(&binary, &cached, cache_dir, "native");
+        let keep = bounded.then_some(crate::native_utils::NATIVE_CACHE_KEEP);
+        crate::native_utils::publish_cached_binary(&binary, &cached, cache_dir, "native", keep);
     }
     if fa::exists(&cached) {
         let _ = fa::remove_file(&binary);

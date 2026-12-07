@@ -372,6 +372,9 @@ pub const INERT_ENV: &[(&str, EnvKey)] = &[
     // Where the standard library's C unit lives, not what it is: the unit's own key names
     // everything it was built from (`compiled_stdlib::units_dir`).
     ("LOFT_STDLIB_UNIT_DIR", EnvKey::Parse),
+    // Where C builds are cached and how that cache is bounded, not what a build is: a
+    // binary's key names everything it was built from (`c_driver::shared_cache`).
+    ("LOFT_NATIVE_CACHE_DIR", EnvKey::Parse),
     ("LOFT_CACHE_MAX_MB", EnvKey::Parse),
     ("LOFT_CACHE_TTL_HOURS", EnvKey::Parse),
     ("LOFT_ERRORS", EnvKey::Parse),
