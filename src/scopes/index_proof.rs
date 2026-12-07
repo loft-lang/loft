@@ -32,13 +32,24 @@ pub(super) struct ProvenRemovals {
 
 /// The vector variable `tail` reads the element at index `ix` of (`OpGetVectorNullable(v, _,
 /// ix)`, under a scalar read of it or not).
+/// The argument position of the index in a read of a vector's element, in either spelling: in
+/// line (`OpGetVector…(v, size, i)`, the index third) or a LINKED record type, stored by pointer
+/// (`OpVectorRef…(v, i)`, the index second).  `None` for any other operator.
+fn element_read_index_at(data: &Data, d: u32) -> Option<usize> {
+    match data.def(d).name() {
+        "OpGetVectorNullable" | "OpGetVector" => Some(2),
+        "OpVectorRefNullable" | "OpVectorRef" => Some(1),
+        _ => None,
+    }
+}
+
 fn plain_read_vector(tail: Option<&Value>, ix: u16, data: &Data) -> Option<u16> {
     let mut found = None;
     tail?.walk(&mut |n| {
         if found.is_none()
             && let Value::Call(d, args) = n
-            && matches!(data.def(*d).name(), "OpGetVectorNullable" | "OpGetVector")
-            && matches!(args.get(2).map(Value::unspan), Some(Value::Var(i)) if *i == ix)
+            && let Some(at) = element_read_index_at(data, *d)
+            && matches!(args.get(at).map(Value::unspan), Some(Value::Var(i)) if *i == ix)
             && let Some(Value::Var(v)) = args.first().map(Value::unspan)
         {
             found = Some(*v);
@@ -76,15 +87,8 @@ impl ProvenRemovals {
                         steps.push((*v, *vec));
                     }
                 }
-                // The cursor's read, in either spelling: in line (the index third) or a LINKED
-                // record type, stored by pointer (`OpVectorRef…`, the index second).
-                Value::Call(d, args)
-                    if let Some(at) = match data.def(*d).name() {
-                        "OpGetVectorNullable" | "OpGetVector" => Some(2),
-                        "OpVectorRefNullable" | "OpVectorRef" => Some(1),
-                        _ => None,
-                    } =>
-                {
+                // The cursor's read, in either spelling (`element_read_index_at`).
+                Value::Call(d, args) if let Some(at) = element_read_index_at(data, *d) => {
                     if let Some(Value::Var(ix)) = args.get(at).map(Value::unspan) {
                         cursors.push((*v, *ix));
                     }
@@ -332,29 +336,34 @@ fn followed_moves(
     ixs: &HashSet<u16>,
     at: &mut HashMap<*const Value, u16>,
 ) {
-    let written_ix = |n: &Value| {
+    // The walk a re-aim serves: the index its element read takes (`e = v[ix]`, either
+    // spelling, `element_read_index_at`), read off the `walk follow reaim` block that is a DIRECT statement of `ops`.
+    // Not the first index written inside the move: with nested walks of one vector, the
+    // outer walk's own fix-up sits inside the inner walk's block and writes its index first,
+    // and the outer loop variable — which nothing re-aims — was then spared as if followed.
+    let reaim_ix = |ops: &[Value]| -> Option<u16> {
+        let reaim = ops
+            .iter()
+            .find(|o| matches!(o.unspan(), Value::Block(b) if b.name == "walk follow reaim"))?;
         let mut ix = None;
-        n.walk(&mut |c| {
+        reaim.walk(&mut |c| {
             if ix.is_none()
-                && let Value::Set(v, _) = c
-                && ixs.contains(v)
+                && let Value::Set(_, rhs) = c
+                && let Value::Call(d, args) = rhs.unspan()
+                && let Some(at) = element_read_index_at(data, *d)
+                && let Some(Value::Var(i)) = args.get(at).map(Value::unspan)
+                && ixs.contains(i)
             {
-                ix = Some(*v);
+                ix = Some(*i);
             }
         });
         ix
-    };
-    // Only a move the parser re-aimed the loop variable beside: one it left alone (a move
-    // after a removal, `walk_follow::MoveOrder`) still ends the loop variable, which is copied.
-    let reaimed = |n: &Value| {
-        n.any_node(&mut |c| matches!(c, Value::Block(b) if b.name == "walk follow reaim"))
     };
     let mut lists: Vec<&[Value]> = Vec::new();
     code.walk(&mut |n| match n {
         Value::Block(b) => {
             if b.name == "walk follow remove"
-                && reaimed(n)
-                && let Some(ix) = written_ix(n)
+                && let Some(ix) = reaim_ix(&b.operators)
             {
                 n.walk(&mut |c| {
                     if let Value::Call(d, _) = c
@@ -376,9 +385,9 @@ fn followed_moves(
                 && let Value::Call(d, _) = rhs.unspan()
                 && data.def(*d).name() == "OpInsertVector"
                 && let Value::If(_, then, _) = pair[1].unspan()
-                && matches!(then.unspan(), Value::Block(b) if b.name == "walk follow insert")
-                && reaimed(then)
-                && let Some(ix) = written_ix(&pair[1])
+                && let Value::Block(b) = then.unspan()
+                && b.name == "walk follow insert"
+                && let Some(ix) = reaim_ix(&b.operators)
             {
                 at.insert(std::ptr::from_ref(rhs.unspan()), ix);
             }
