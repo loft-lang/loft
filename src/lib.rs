@@ -299,6 +299,7 @@ pub mod diagnostic_render;
 pub mod discharge_into;
 pub mod effect_confined;
 pub mod empty_slot;
+pub mod enum_place;
 pub mod exit_record;
 pub mod exit_vector;
 pub mod exp_pow;

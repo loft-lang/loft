@@ -772,7 +772,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // into its destination slot instead of copy-then-free. Gated on `LOFT_MOVE_ELIDE`; a no-op
     // off (byte-identical). Runs AFTER borrow elision — the two cover disjoint verdicts (borrow
     // vs owned copy), so ordering is safe, but move-elision assumes the copy still stands.
-    move_elide(data, &fresh);
+    move_elide(data, database, &fresh);
     // @PLN101 — insert value-struct copies (BEFORE the ownership scan, so the emitted
     // OpDatabase makes each copied local classify Owned on its own).
     value_struct_copy(data, &fresh);

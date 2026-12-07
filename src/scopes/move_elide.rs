@@ -185,7 +185,7 @@ pub(super) struct MoveOps {
 /// built after the source) still needs a build-order reorder and stays a copy. Design:
 /// `doc/claude/plans/90-copy-diagnostics/phase-b-design.md`.
 #[expect(clippy::too_many_lines, reason = "inherited")]
-pub(super) fn move_elide(data: &mut Data, fresh: &[u32]) {
+pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fresh: &[u32]) {
     if !crate::keys::move_elide_enabled() {
         return;
     }
@@ -268,7 +268,15 @@ pub(super) fn move_elide(data: &mut Data, fresh: &[u32]) {
                 .filter(|s| !ambiguous.contains(s) && !disturbed.contains(s))
                 .collect();
             if !ready.is_empty() {
-                move_rewrite(&mut code, &ready, &dest, &mo);
+                // An enum destination is reset where the source's mint was (`crate::enum_place`).
+                let mut resets: HashMap<u16, Vec<Value>> = HashMap::default();
+                copy_types(&code, &ready, &mo, &mut |s, tp| {
+                    let ops = crate::enum_place::reset(data, stores, &dest[&s], tp);
+                    if !ops.is_empty() {
+                        resets.insert(s, ops);
+                    }
+                });
+                move_rewrite(&mut code, &ready, &dest, &resets, &mo);
                 skip.extend(&ready);
             }
         }
@@ -681,7 +689,13 @@ fn base_var_of(expr: &Value, mo: &MoveOps) -> Option<u16> {
 /// Pass 2 of [`move_elide`]: over each op list, DROP a ready source's `OpDatabase` /
 /// `OpCopyRecord` / `OpFreeRef`, and RETARGET every remaining construction op that writes into
 /// the source (`OpSet*(s, …)`) onto that source's captured destination expression.
-fn move_rewrite(node: &mut Value, ready: &HashSet<u16>, dest: &HashMap<u16, Value>, mo: &MoveOps) {
+fn move_rewrite(
+    node: &mut Value,
+    ready: &HashSet<u16>,
+    dest: &HashMap<u16, Value>,
+    resets: &HashMap<u16, Vec<Value>>,
+    mo: &MoveOps,
+) {
     // `Value::unspan`'s obligation, in its mutable form.  Measured over the 858-program
     // corpus: 567 values arrive here, 41 of them spanned around an arm (33 `Call`, 8 `Block`).
     //
@@ -697,15 +711,15 @@ fn move_rewrite(node: &mut Value, ready: &HashSet<u16>, dest: &HashMap<u16, Valu
     // `sandbox::intrinsic_space` — a bound inflated from `24 · n²` to `36 · n²`.
     match node.unspan_mut() {
         Value::Block(b) => {
-            b.operators.retain(|s| !move_drop(s, ready, mo));
+            b.operators = drop_or_reset(std::mem::take(&mut b.operators), ready, resets, mo);
             for op in &mut b.operators {
-                move_rewrite(op, ready, dest, mo);
+                move_rewrite(op, ready, dest, resets, mo);
             }
         }
         Value::Insert(ops) => {
-            ops.retain(|s| !move_drop(s, ready, mo));
+            *ops = drop_or_reset(std::mem::take(ops), ready, resets, mo);
             for op in &mut *ops {
-                move_rewrite(op, ready, dest, mo);
+                move_rewrite(op, ready, dest, resets, mo);
             }
         }
         _ => {
@@ -724,13 +738,53 @@ fn move_rewrite(node: &mut Value, ready: &HashSet<u16>, dest: &HashMap<u16, Valu
                     args[0] = dst;
                 }
             }
-            node.for_each_child_mut(&mut |c| move_rewrite(c, ready, dest, mo));
+            node.for_each_child_mut(&mut |c| move_rewrite(c, ready, dest, resets, mo));
         }
     }
 }
 
 /// Retain-predicate for [`move_rewrite`]: is `stmt` a dropped op (the source's alloc, the
 /// `OpCopyRecord`, or the source's free) for a ready move source?
+/// The statements of one block with each dropped op of a moved source gone (`move_drop`),
+/// and a source's mint replaced by its destination's reset where it has one.
+fn drop_or_reset(
+    ops: Vec<Value>,
+    ready: &HashSet<u16>,
+    resets: &HashMap<u16, Vec<Value>>,
+    mo: &MoveOps,
+) -> Vec<Value> {
+    let mut out = Vec::with_capacity(ops.len());
+    for op in ops {
+        if !move_drop(&op, ready, mo) {
+            out.push(op);
+            continue;
+        }
+        if let Value::Call(d, args) = op.unspan()
+            && *d == mo.op_database
+            && let Some(Value::Var(s)) = args.first().map(Value::unspan)
+            && let Some(reset) = resets.get(s)
+        {
+            out.extend(reset.iter().cloned());
+        }
+    }
+    out
+}
+
+/// Each ready source's copy type (`OpCopyRecord(s, dest, tp)`, `COPY_TP_MASK`), handed to
+/// `f` unless the copy says its destination is fresh (`COPY_FRESH_DEST`).  Every other node only holds children: a copy inside it is reached by the walk.
+fn copy_types(node: &Value, ready: &HashSet<u16>, mo: &MoveOps, f: &mut impl FnMut(u16, u16)) {
+    if let Value::Call(d, args) = node.unspan()
+        && *d == mo.op_copy_record
+        && let Some(Value::Var(s)) = args.first().map(Value::unspan)
+        && ready.contains(s)
+        && let Some(Value::Int(tp)) = args.get(2).map(Value::unspan)
+        && (*tp as u16) & crate::keys::COPY_FRESH_DEST == 0
+    {
+        f(*s, (*tp as u16) & crate::keys::COPY_TP_MASK);
+    }
+    node.for_each_child(&mut |c| copy_types(c, ready, mo, f));
+}
+
 fn move_drop(stmt: &Value, ready: &HashSet<u16>, mo: &MoveOps) -> bool {
     if let Value::Call(d, args) = stmt.unspan()
         && (*d == mo.op_database || *d == mo.op_copy_record || *d == mo.op_free)
