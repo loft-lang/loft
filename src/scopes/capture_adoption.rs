@@ -1943,12 +1943,14 @@ pub(super) fn record_adopts_capture(
     // field), and one the loop binds again names a different place each pass: the frame keeps
     // the backing's release (`backs_an_adopted_capture` declines a capture rebound in a loop),
     // so the record borrows it — adopted, its cascade freed the walked vector a second time.
-    // @FR-O-Proxy asks free — whether the record's cascade frees the capture; the predicate
-    // carries @FR-O-Override, and a "no" here only withholds the record's free.
+    // @FR-O-Proxy asks copy — view or owner: a view only withholds the record's free, and an
+    // owner falls through to `frame_owns_capture_store`, which asks the free question.  Not
+    // `proxy_says_owned`: a captured local the loop rebinds from a literal is `skip_free` (its
+    // stores are released by identity) and owned, and its record must still adopt it.
     if crate::keys::captured_view_borrows()
         && builds.rebound_in_loop.contains(&v)
         && matches!(function.tp(v).base(), Type::Reference(..))
-        && !function.proxy_says_owned(v)
+        && !function.tp(v).depend().is_empty()
     {
         return false;
     }
