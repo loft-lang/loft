@@ -157,6 +157,59 @@ impl Parser {
         Some(init)
     }
 
+    /// `@FR-I-Position`, `@FR-R-WalkPlain` — the holder's moves, followed (@PLN241 step 3): a
+    /// plain walk whose vector is read at `holder[at]` keeps `at` on that vector across each
+    /// insert and removal its body makes on `holder`, with the same fix-up a walk's own index
+    /// takes ([`index_fixup`]).  The removal of the walked vector itself sets `gone`, and the
+    /// walk's next step ends the walk, as the table ends a walk whose vector left.  Answers
+    /// `None`, rewriting nothing, when the walk has no `iter next` header to end it in.
+    pub(super) fn follow_holder_index(
+        &mut self,
+        loop_node: &mut Value,
+        at: u16,
+        gone: u16,
+        holder: &Value,
+        scope: u16,
+    ) -> Option<()> {
+        let ids = FollowIds::of(&self.data)?;
+        let Value::Loop(lp) = loop_node.unspan_mut() else {
+            return None;
+        };
+        let (header, body) = lp.operators.split_first_mut()?;
+        if !header.any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "iter next")) {
+            return None;
+        }
+        let mut ended = false;
+        header.map_nodes(&mut |n| {
+            if !ended
+                && let Value::Block(b) = n.unspan_mut()
+                && b.name == "iter next"
+            {
+                b.operators.insert(
+                    0,
+                    v_if(
+                        Value::Var(gone),
+                        v_block(vec![Value::Break(0)], Type::Void, "walk gone"),
+                        Value::Null,
+                    ),
+                );
+                ended = true;
+            }
+        });
+        let vectors = [holder.clone()];
+        let w = Walked {
+            index: at,
+            vectors: &vectors,
+            scope,
+            ids,
+            stay: Some(gone),
+        };
+        for stmt in body {
+            self.follow_in(stmt, &w);
+        }
+        Some(())
+    }
+
     fn follow_in(&mut self, node: &mut Value, w: &Walked<'_>) {
         if let Value::Set(x, rhs) = node.unspan()
             && let Value::Call(d, args) = rhs.unspan()

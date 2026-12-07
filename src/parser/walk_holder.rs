@@ -21,7 +21,7 @@
 use super::closures::replace_var;
 use super::walk_position::resolve_full_place;
 use super::walk_replace::ReplacePlace;
-use super::{Parser, Value};
+use super::{Parser, Type, Value, v_set};
 use crate::fxhash::FxHashMap as HashMap;
 
 /// A chain longer than this is left to the table: no place the census has seen comes close.
@@ -53,6 +53,74 @@ impl Parser {
         if crate::env_once!(std::env::var("LOFT_NO_WALK_HOLDER").is_ok_and(|v| v != "0")) {
             return false;
         }
+        let Some(subs) = self.holder_chains(loop_node, vec_expr, scope) else {
+            return false;
+        };
+        for (v, e) in subs {
+            replace_var(loop_node, v, &e);
+        }
+        true
+    }
+
+    /// `@FR-I-Position`, `@FR-R-WalkPlain` — the holder's element moves (@PLN241 step 3): a walk
+    /// over `holder[k]…` whose body inserts into or removes from `holder` reads its vector at
+    /// `holder[at]` at each use, `at` set to `k` before the loop and moved beside each such
+    /// move ([`Parser::follow_holder_index`]); the removal of the walked vector ends the walk.
+    /// `scope.grown` must name `holder`'s place, so the view below it is re-read.  Answers the
+    /// statements to put before the loop, or `None` with the loop untouched when a view cannot
+    /// be re-read, or its chain does not read `holder` exactly once.
+    ///
+    /// The fallback is right because `None` keeps the table, which follows the holder's moves
+    /// whatever the chain; the form is taken only where the one read of `holder` it rewrites is
+    /// the read that names the walked vector.
+    pub(super) fn follow_holder_moves(
+        &mut self,
+        loop_node: &mut Value,
+        vec_expr: &Value,
+        scope: &HolderScope<'_>,
+        holder: u16,
+        index: u16,
+        fn_scope: u16,
+    ) -> Option<Vec<Value>> {
+        if crate::env_once!(std::env::var("LOFT_NO_WALK_HOLDER_MOVES").is_ok_and(|v| v != "0")) {
+            return None;
+        }
+        let mut subs = self.holder_chains(loop_node, vec_expr, scope)?;
+        // The chain must read `holder` once, asked of a copy before any variable is added.
+        let mut found = Vec::new();
+        for (_, e) in &subs {
+            self.swap_holder_index(&mut e.clone(), holder, u16::MAX, &mut found);
+        }
+        let [k] = found.as_slice() else {
+            return None;
+        };
+        let k = k.clone();
+        let tp = self.vars.tp(index).clone();
+        let at = self.vars.add_unique("walk_holder_at", &tp, fn_scope);
+        found.clear();
+        for (_, e) in &mut subs {
+            self.swap_holder_index(e, holder, at, &mut found);
+        }
+        let gone = self.vars.add_unique("walk_gone", &Type::Boolean, fn_scope);
+        let mut rewritten = loop_node.clone();
+        self.follow_holder_index(&mut rewritten, at, gone, &Value::Var(holder), fn_scope)?;
+        for (v, e) in subs {
+            replace_var(&mut rewritten, v, &e);
+        }
+        *loop_node = rewritten;
+        self.vars.defined(at);
+        self.vars.defined(gone);
+        Some(vec![v_set(at, k), v_set(gone, Value::Boolean(false))])
+    }
+
+    /// Each view in `vec_expr` that a grown holder moves, with the expression that reads it
+    /// again from a stable root; `None` when there is none, or one cannot be read so.
+    fn holder_chains(
+        &self,
+        loop_node: &Value,
+        vec_expr: &Value,
+        scope: &HolderScope<'_>,
+    ) -> Option<Vec<(u16, Value)>> {
         let mut views: Vec<u16> = Vec::new();
         vec_expr.walk(&mut |n| {
             if let Value::Var(v) = n
@@ -63,19 +131,32 @@ impl Parser {
         });
         views.retain(|v| self.view_moves(*v, scope));
         if views.is_empty() {
-            return false;
+            return None;
         }
         let mut subs = Vec::with_capacity(views.len());
         for v in views {
-            let Some(e) = self.stable_view(&Value::Var(v), loop_node, scope, 0) else {
-                return false;
-            };
+            let e = self.stable_view(&Value::Var(v), loop_node, scope, 0)?;
             subs.push((v, e));
         }
-        for (v, e) in subs {
-            replace_var(loop_node, v, &e);
+        Some(subs)
+    }
+
+    /// Replace the index of every element read of `holder` in `e` by `at`, collecting the
+    /// indices it replaced.
+    fn swap_holder_index(&self, e: &mut Value, holder: u16, at: u16, found: &mut Vec<Value>) {
+        if let Value::Call(d, args) = e.unspan_mut() {
+            if matches!(
+                self.data.def(*d).name(),
+                "OpGetVector" | "OpGetVectorNullable"
+            ) && args.len() == 3
+                && matches!(args[0].unspan(), Value::Var(h) if *h == holder)
+            {
+                found.push(std::mem::replace(&mut args[2], Value::Var(at)));
+            }
+            if let Some(first) = args.first_mut() {
+                self.swap_holder_index(first, holder, at, found);
+            }
         }
-        true
     }
 
     /// Is `v` a view whose place lies strictly below a holder the loop grows, so that the

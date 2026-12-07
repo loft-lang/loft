@@ -1866,11 +1866,136 @@ impl Parser {
             }
             body_form = true;
         }
-        if holder_form || body_form {
+        // @PLN241 step 3 — a walk whose every move is an insert or a removal its body makes
+        // on the holder its vector is read from reads that vector at a holder index the
+        // moves keep (`walk_holder.rs`, `LOFT_NO_WALK_HOLDER_MOVES=1` registers it as before).
+        let mut holder_moves_form = false;
+        if !holder_form
+            && !body_form
+            && decline_reason == Some("move_body")
+            && let VecWalkKind::Whole {
+                vec_expr, iter_var, ..
+            } = kind
+            && let Some((h, hp)) = self.holder_moves_only(&ops[*i], *iter_var, src_places, env)
+        {
+            let mut held = grown.clone();
+            push_unique(&mut held, hp);
+            let scope = HolderScope {
+                code: &env.code,
+                links: &env.links,
+                aliases: &env.aliases,
+                grown: &held,
+            };
+            if let Some(init) =
+                self.follow_holder_moves(&mut ops[*i], vec_expr, &scope, h, *iter_var, fn_scope)
+            {
+                for stmt in init {
+                    ops.insert(*i, stmt);
+                    *i += 1;
+                }
+                holder_moves_form = true;
+            }
+        }
+        if holder_form || body_form || holder_moves_form {
             None
         } else {
             decline_reason
         }
+    }
+
+    /// @PLN241 step 3 — the holder a walk's every move is made on, with its place: each insert
+    /// or removal that reaches the walk names one variable `h` whose place lies strictly
+    /// above the walked vector, each insert is the right side of an assignment (the form the
+    /// fix-up rewrites), and nothing else moves or reorders what the walk reads.  `None` when
+    /// any move is of another shape — a move of the walked vector itself, through a callee, a
+    /// `#remove` of another walk, a `clear` — or the walk has no `iter next` header; those
+    /// keep the table, which follows any move.
+    fn holder_moves_only(
+        &self,
+        loop_node: &Value,
+        iter_var: u16,
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+    ) -> Option<(u16, ReplacePlace)> {
+        let Value::Loop(lp) = loop_node.unspan() else {
+            return None;
+        };
+        if !lp.operators[0].any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "iter next"))
+        {
+            return None;
+        }
+        let body = &lp.operators[1..];
+        if body
+            .iter()
+            .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)))
+        {
+            return None;
+        }
+        let insert = self.data.def_nr("OpInsertVector");
+        let remove = self.data.def_nr("OpRemoveVector");
+        let reaches = |arg: Option<&Value>| {
+            arg.and_then(|a| self.resolve_vec_place(a, &env.links, &env.aliases))
+                .is_none_or(|p| mp_affects_walk(&p, src_places, &self.database))
+        };
+        let mut ok = true;
+        let mut holders: Vec<u16> = Vec::new();
+        let mut inserts = 0usize;
+        let mut set_inserts = 0usize;
+        for stmt in body {
+            stmt.walk(&mut |n| match n {
+                Value::Set(_, rhs) => {
+                    if let Value::Call(d, args) = rhs.unspan()
+                        && *d == insert
+                        && reaches(args.first())
+                    {
+                        set_inserts += 1;
+                    }
+                }
+                Value::Call(d, args) => {
+                    let name = self.data.def(*d).name();
+                    if *d == env.op_ids.op_remove {
+                        let own = matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == iter_var);
+                        if !own && reaches(args.get(1)) {
+                            ok = false;
+                        }
+                    } else if *d == insert || *d == remove {
+                        if reaches(args.first()) {
+                            match args.first().map(Value::unspan) {
+                                Some(Value::Var(h)) => push_unique(&mut holders, *h),
+                                _ => ok = false,
+                            }
+                            if *d == insert {
+                                inserts += 1;
+                            }
+                        }
+                    } else if matches!(
+                        name,
+                        "OpClearVector"
+                            | "OpClear"
+                            | "OpKeepRange"
+                            | "OpKeepVectorRange"
+                            | "OpPrependVector"
+                            | "OpHashRemove"
+                            | "OpClearKeyed"
+                            | "OpSetKeyed"
+                            | "OpSortVector"
+                            | "OpReverseVector"
+                    ) && reaches(args.first())
+                    {
+                        ok = false;
+                    }
+                }
+                _ => {}
+            });
+        }
+        let [h] = holders.as_slice() else {
+            return None;
+        };
+        if !ok || inserts != set_inserts {
+            return None;
+        }
+        let hp = self.resolve_vec_place(&Value::Var(*h), &env.links, &env.aliases)?;
+        is_strict_holder_prefix(&hp, src_places, &self.database).then_some((*h, hp))
     }
 
     fn walk_decline_reason(
