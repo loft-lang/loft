@@ -220,8 +220,9 @@ What a cursor adds over the loop, and what it needs:
   cursor is handed to functions, so no syntactic check can see every write.  Recommended:
   **a cursor over a keyed collection resumes by KEY** — it remembers the last key it gave, and
   its next step is the first key after it.  Keys inserted after that point are seen, removed
-  ones are not, and nothing is ever invalid.  Fast in the common case: it keeps its B-tree
-  position with the collection's change stamp, and seeks by key only when the stamp moved.
+  ones are not, and nothing is ever invalid.  Fast in the common case: it keeps a hint of its
+  B-tree position outside the store, checks it with one key compare before each step, and seeks
+  by key only where the record or its key changed (@PLN241 finishing.md § F7, measured).
   The alternative, a cursor that halts on its next step once the collection changed (Java's
   concurrent-modification error), turns a write a handler made into a crash far from it.
 - **`it#remove`** — removes the item last taken, as `x#remove` does in a loop: a later step.
