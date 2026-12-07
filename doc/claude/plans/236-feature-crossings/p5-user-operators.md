@@ -15,17 +15,18 @@ Measured on 2026-12-07 on `main` at `405faba78`; probes in
 `--native`, `--native --ship`, `--width 32`, in the browser (`--html`), and under the
 store checker.  The crossing batch, the declaration order and the claims check followed
 the same day on the same build: [§ The crossing batch](#the-crossing-batch),
-[§ The claims check](#the-claims-check).
+[§ The claims check](#the-claims-check).  The first question was ruled that day
+(P5-R1): **a value struct is a value everywhere**.
 
 - [The reading](#the-reading)
 - [The use cases](#the-use-cases) — 11 cells, 10 right
 - [What exists](#what-exists) — the census and the cost
-- [A value struct at a call (P5-Q1)](#a-value-struct-at-a-call-p5-q1) — **the owner's call**
+- [A value struct at a call](#a-value-struct-at-a-call--ruled-p5-r1) — **ruled (P5-R1): a value struct is a value everywhere**
 - [An operator's operands (P5-Q2)](#an-operators-operands-p5-q2) — recommended, after C17's second form
 - [A plain enum has two orders (P5-Q3)](#a-plain-enum-has-two-orders-p5-q3) — **the owner's call**
 - [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — a feature candidate
 - [The accumulator: C17's second form, widened](#the-accumulator-c17s-second-form-widened)
-- [The crossing batch](#the-crossing-batch) — 80 cells in all, 71 right on the interpreter, every miss a finding below
+- [The crossing batch](#the-crossing-batch) — 92 cells in all, 75 right on the interpreter, every miss a finding or a cell awaiting P5-R1's build
 - [The claims check](#the-claims-check)
 - [Found on the way](#found-on-the-way)
 - [Not crossed](#not-crossed)
@@ -113,7 +114,43 @@ On the interpreter (`t01` at 2,000,000 steps, `t02` at 20 rounds): `t01` 733, 76
 semantics build (`--native`, the same sizes) `t01` reads 111, 111, 110, 1, 19 — a hundred
 times the scalars — which is the build every test and every `make` step runs.
 
-## A value struct at a call (P5-Q1)
+## A value struct at a call — ruled (P5-R1)
+
+**Ruled (owner, 2026-12-07): B — a value struct is a value everywhere.**  A plain
+`struct`, a vector and a keyed collection are untouched: a field write through such a
+parameter reaches the caller with no `&`, as `(F-ParamHeap)` says.
+
+What "everywhere" comes to, position by position ([probes/p5-user-operators/everywhere/](probes/p5-user-operators/everywhere/),
+the same on all six configurations).  A write through a NEW NAME of a value struct
+leaves the source; `&` is the only link; a write to a field's own place is no new name.
+
+| Position | As ruled today? | Cell |
+|---|---|---|
+| a bind of a local, an element, a field | yes | `e01` |
+| a loop variable over a vector of them, written by a field and whole | yes | `e04` |
+| a field bound by a pattern (`match`, `if … is`) | yes | `e06` |
+| a member taken out of a tuple; a tuple handed to a function | yes | `e07` |
+| a parameter answered by the function, the answer then written | yes | `e08` |
+| a lambda that WRITES its capture: the write lands in the outer name, as a captured scalar's does (`(L-CapWrite)`) | yes | `e05` |
+| `&`: a local through a `&` parameter and a local link | yes (an element or a field: P5-D2) | `e10`; `value/v04`, `v05` |
+| a field's own place (`s.h.x = 9`, `for u in us { u.h.x = 9 }`) writes | yes | `e11` |
+| a plain parameter, written in the callee | **no** — the caller's changes | `e02`, `value/v01`, `v02`, `design/a02` |
+| a method's `self`, written in the method | **no** — the receiver changes | `e03` |
+| the argument's place written by a second route during the call | **no** — the parameter reads the new value | `e09`, `value/v03` |
+| a lambda that only READS its capture holds the value of its creation, as a captured scalar does (`(L-CapScalar)`) | **no** — it reads the outer's later write | `e05b` |
+
+The last row is the ruling carried to a capture by the scalar's own rules; it was not
+named when the question was put, so it is said here apart.
+
+**Owed with the build** (the builder stream's): the rule's text in formal/calls.md beside
+`(F-ParamTuple)` and its `@C` id; `(L-CapScalar)` and `(L-CapHeap)` naming the value
+struct; P5-D2 first, since `&` becomes the only way to write an element in place; the
+advice `slow-reference-parameter`, which must not send a `&V` back to the plain form;
+@F95, @F21 and LOFT_DATA.md § Value structs; `tests/scripts/947`, which pins the answer
+the ruling replaces; and the contract record — a documented surface changed on purpose.
+
+The question as it was put follows.
+
 
 **What is measured** (`value/v01` to `v06`; the answers are the same on the interpreter,
 `--native`, `--native --ship` and `--width 32` unless said):
@@ -141,7 +178,7 @@ the call (`v03`: `9 old`).
 | an operator that writes an operand (`a02`) | both operands change | neither changes | refused |
 | `(R-ValueLocal)` for the parameter | gated on the write set of the callee and everything it calls | no gate | no gate |
 
-**Recommended: B.**  One sentence covers the type — *a value struct is a value wherever
+**Recommended, and ruled: B.**  One sentence covers the type — *a value struct is a value wherever
 it goes: bound, passed, stored; `&` is the only link to one* — and it is @C181's sentence
 (*a bind copies, `&` is the link*) carried to the call.  It is the scalar's rule
 (`(F-ParamScalar)`: a write inside is a local update) and the tuple's
@@ -177,8 +214,8 @@ stay: `c = b + 1; d = b + 2` leaves `b` holding both points.
 
 **Recommended:** the rule, in this order — C17's second form widened first
 ([§ The accumulator](#the-accumulator-c17s-second-form-widened)), so the pure operator
-is the fast one; then the operands `const`.  Under P5-Q1's B the rule is already true of
-a value struct, and this question is about the plain struct only.
+is the fast one; then the operands `const`.  Under P5-Q1's B the rule is true of a value
+struct by P5-R1, and this question is about the plain struct only.
 
 ## A plain enum has two orders (P5-Q3)
 
@@ -244,23 +281,27 @@ The wording of U4 wants those two shapes added; that is the builder stream's.
 
 ## The crossing batch
 
-50 cells beside the reading's 30: `cross/` 27 (operators against recursive types, links,
+50 cells beside the reading's 30 and the ruling's 12: `cross/` 27 (operators against recursive types, links,
 `&` parameters, the record update, presence, `match`, bounded generics, a program's
 interface, closures, collections, tuples, conversions, enums with fields, constants,
 keyed records, `operator next`), `library/` 6, `order/` 4, `docs/` 13.  Each answer is
 computed by hand in the cell's header; a cell that pins today's answer to an open
 question says so there.
 
-| Configuration | Right, of 80 | Not right |
-|---|---|---|
-| the interpreter, store checks on | 71 | the nine below |
-| `--native`, `--native --ship` | 72 | the same, less `use/u11` (its leak shows only where the store checks run) |
-| `--width 32` | 70 | the nine, and `cross/x18` (P5-D4) |
-| the browser (`--html`) | 72 | the same eight as `--native` (the browser logs a `print` without a line end as a line of its own; the runner joins them) |
-| the store checker (`LOFT_OWN_ORACLE=check-records`) | silent on 79 | `use/u11` |
+With the 12 cells of `everywhere/` that is 92.
 
-The nine: `design/b03` (P5-Q3), `d01` (P5-G1), `d02` (P5-G2), `use/u11` (P5-D1),
-`value/v04`, `v05` and `cross/x04b` (P5-D2), `cross/x05` (P5-G3), `docs/k11` (P5-D3).
+| Configuration | Right, of 92 | Not right |
+|---|---|---|
+| the interpreter, store checks on | 75 | the nine findings and the eight awaiting P5-R1, below |
+| `--native`, `--native --ship` | 76 | the same, less `use/u11` (its leak shows only where the store checks run) |
+| `--width 32` | 74 | the seventeen, and `cross/x18` (P5-D4) |
+| the browser (`--html`) | 76 | the same sixteen as `--native` (the browser logs a `print` without a line end as a line of its own; the runner joins them) |
+| the store checker (`LOFT_OWN_ORACLE=check-records`) | silent on 91 | `use/u11` |
+
+The nine findings: `design/b03` (P5-Q3), `d01` (P5-G1), `d02` (P5-G2), `use/u11`
+(P5-D1), `value/v04`, `v05` and `cross/x04b` (P5-D2), `cross/x05` (P5-G3), `docs/k11`
+(P5-D3).  The eight that state P5-R1 and are not so on this build: `value/v01`, `v02`,
+`v03`, `design/a02`, `everywhere/e02`, `e03`, `e05b`, `e09`.
 
 **What the crossings show.**
 
@@ -325,7 +366,7 @@ Not filed; each is for the builder stream.
 | P5-L4 | Stale doc | LOFT_DATA.md § First-grade custom types: an operator method is *"callable by its name as well"* — refused since `(Op-Name)` | `docs/k03` |
 | P5-L5 | Stale doc | the `loft-write` skill's second top trap says a struct-element bind is a VIEW; its own § Copy or view and this build say it copies (@C181) | read, probed |
 | P5-L1 | Stale doc | LOFT_DATA.md § Value structs: *"operators via `OpXxx` methods"* (`(Op-Name)`: the `operator` keyword), *"A plain `struct` binding is a view"* without @C181's line between a whole bind and a projection, *"`self` / `both`"* (`both` is deprecated), *"`value struct?` is a compile error"* (formal/types.md: a value struct IS nullable); @F95 repeats the last | read |
-| P5-L2 | Rule gap | no formal rule states what a value-struct parameter is: `(F-ParamHeap)` says *"a struct"*, and formal/VERIFICATION.md § Value structs marks the kind's rule text as a follow-up.  P5-Q1's answer is that rule | read |
+| P5-L2 | Rule gap | no formal rule states what a value-struct parameter is: `(F-ParamHeap)` says *"a struct"*, and formal/VERIFICATION.md § Value structs marks the kind's rule text as a follow-up.  P5-R1 is that rule | read |
 | P5-L3 | Rule text | `(Op-Conv)` says a conversion answers exactly `T`; `operator to_money(self: text) -> Money?` is admitted and `"x" as Money` answers null (`use/u07`) — which is what a text conversion needs.  The sentence wants the `T?` case | `use/u07` |
 
 Also measured and right, with no finding: a character operand is taken as its number
@@ -340,5 +381,7 @@ flows as null (`(Op-Result)`).
 - **@F26's operator interfaces** beyond the four the cells use (`Ordered`, `Addable`,
   `Subtractable`, a program's own): `Numeric` with `negate` is read from `(Op-Bound)`,
   not run.
-- **The value-struct cells after P5-Q1**: `value/v01` to `v03` and `design/a02` pin
-  today's answer and turn with the ruling.
+- **Captures beyond a value struct**: met while probing P5-R1 and left for the closures
+  pass — a captured tuple written in a lambda stays the lambda's own where a captured
+  scalar's write lands in the outer name, and a lambda that reassigns a captured scalar
+  reads the outer's later write on its next call.

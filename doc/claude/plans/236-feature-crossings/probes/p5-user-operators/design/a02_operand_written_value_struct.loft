@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
-// the same on a VALUE struct, both operands written: `a` and `b` change.  Today's answer (P5-Q1).
-// EXPECT: 11 11 99
+// an operator that writes its VALUE-struct operands writes its own values: `a` and `b` keep theirs (P5-R1; today both change).
+// EXPECT: 11 1 20
 value struct V2 { x: float, y: float }
 operator plus(self: V2, o: V2) -> V2 { self.x += o.x; o.y = 99.0; self }
 fn main() { a = V2 { x: 1.0, y: 2.0 }; b = V2 { x: 10.0, y: 20.0 }; s = a + b; println("{s.x} {a.x} {b.y}"); }
