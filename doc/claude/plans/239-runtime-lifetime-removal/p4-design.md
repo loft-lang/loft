@@ -387,6 +387,38 @@ use (`src/scopes/last_use.rs`).  Compare: the gate; the census counts bodies per
 the bound result reading the caller's argument after it was freed, or a copy missing so a write
 through the result reaches the argument (P2-R1's r07–r09 cells).
 
+*S5a — the move body for a bound use (as built).*  `u = f(t)`, `t` an author's record local
+handed as exactly one argument, takes `f@mv<mask>` (S4's variant) when `variants::decide_bound`
+admits it: `t` owns its store (no dep), owns no droppable (its hook would run early,
+`(H-Drop)`), no other local's deps name it, the parameter is answered whole or not at all
+(`answers_param_whole`), and `t` is read nowhere after the statement — `spent::read_after_move`
+runs the `(H-Spent)` flow walk with the call as the one candidate move.  After the statement
+the caller lets go (`variants::LET_GO`, a block of bare nulls, which release nothing): `t`, and
+the hidden return buffer of the binding of `t` that reaches the call — in a loop that buffer
+keeps its store across the passes (`OpClear`, one free after the loop), so it lets go too and
+the next pass mints afresh.  The scope pass passes the block through (`scopes::scan`), renamed
+to the binding the pass split the name into; a loop record handed to a moved parameter is not
+kept across passes (`opt::loop_records`).  `LOFT_NO_BOUND_MOVE=1` turns it off.  Reach: 11
+corpus programs, a handful of the 623 run-time joins (`OpBindOrCopy`).  What declines the rest
+at a join site: a compiler temporary or a caller parameter as the argument, no single record
+local handed, another local viewing the store, an exit answering a view — none of which the
+copy body cares about.  The flow walk also declines a call whose statement it never meets (a
+loop body written on one line).
+
+*S5b — the copy body (the mass of S5).*  Every other bound use of a callee that may answer
+parameter `i` takes `f@cp<mask>`: the same body, except that each exit answering parameter `i`
+as itself copies it into the hidden return buffer — the exit the parser already writes for a
+returned view (`materialized_view_return`: the buffer minted, `OpCopyRecord`, the buffer
+answered).  The variant's return no longer names `i`, so every exit answers the buffer or a
+fresh store, and the caller adopts plainly: the join's run-time test has nothing left to
+decide, and `OpFreeRefIfDistinct(__ref_N, __ret_N)` meets a callee that always answers its
+buffer (S1's plain adopt).  The copy is the one the join made at run time in exactly that case,
+so nothing is copied that was not before.  Admission: a hidden return buffer; parameter `i` a
+record, answered whole or not at all (as for the move); the use is not a store-back (S4) and
+the move declines.  Neither the argument's liveness nor whether it is a parameter or a
+temporary matters.  Red: r07–r09; a value written through `u` reaching `t`, a leak where the
+copy and the caller's buffer both stay.
+
 **S6 — `&` arguments own their place; the protect count goes (S).** Question 5's (L): a
 whole-value write through a `&` parameter replaces the place's contents, in the place's own
 store, so a sibling parameter given the same place sees it and nothing is displaced while a
