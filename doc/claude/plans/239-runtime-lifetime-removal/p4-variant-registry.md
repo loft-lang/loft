@@ -8,7 +8,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 **Status: adopted (owner, 2026-12-06) as P4 S4's shape.**  S4 step 1 below is the next build.
 
 P4 S4 compiles a callee "once per use kind that occurs, named apart, emitted by both
-writers" ([p2-p4-design.md § Steps](p2-p4-design.md#steps-2)).  @PLN236 C13 asks for the
+writers" ([p4-design.md § Steps](p4-design.md#steps)).  @PLN236 C13 asks for the
 same thing for another reason: a callee handed an element of a container it grows or
 removes from is compiled in a second form that takes the container and an index
 ([236 § C13](../236-feature-crossings/README.md#c13--a-link-follows-its-element-the-owners-direction)).
@@ -115,7 +115,7 @@ Two faults of the hand-written move, on the branch tip, both backends; not measu
    and the shared body's: a moved variant whose shared return names only moved parameters
    hands the caller a store it owns, so `settle_returns` has nothing to settle for it.
    Built for the local store-back (`t = f(t)`, mode *moved*):
-   [p2-p4-design.md § S4](p2-p4-design.md#steps-2) records it.  A variant is made after
+   [p4-design.md § S4](p4-design.md#steps) records it.  A variant is made after
    pass 2, at the start of the scope pass, from the final body; the twins registry holds it and
    its name carries the mode mask.  Next: the field store-back, which first needs the
    sentinel named there.

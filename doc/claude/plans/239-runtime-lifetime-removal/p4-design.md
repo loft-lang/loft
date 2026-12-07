@@ -1,0 +1,452 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# @PLN239 P4 — callee summaries, conventions, and the reuse caches: the steps
+
+P4 (R3, D4's A1) of [README.md](README.md), split from [p2-p4-design.md](p2-p4-design.md), which
+holds P2, P3, the step gate, the one technique, the order and the open questions.  Each `file:line
+fn` was read on this tree: the line is the decider's, the function the one enclosing it.
+
+## The phase
+
+**Goal:** what a callee does with its arguments and buffer is a compile-time summary, and the
+caller's use of the result (D2) picks a lowering — and a compiled body — that needs no test.
+
+### Current code
+
+| Group | Sites | What it decides at run time |
+|---|---|---|
+| G1 — did the callee fill my buffer? | `get_free_vars.rs:970` (`paired_witness`), `:1057` (`witness_buffer`) `get_free_vars`; `:1481` `pair_literal_buffers`; `scan_set.rs:3081` `kept_displaced_free`; `free_vars.rs:1080` (`return <call>`); `codegen.rs:2844`, `:3600` (buffer half, `OpFreeRefUnlessEntry`); `src/host_store.rs:215`, `:223` `literal_clause`; `src/parser/members.rs:359` `write_back_call`; `src/return_field.rs:515` `apply`; `src/host_result.rs:576` `undo_view_returns` | free the buffer unless the result is it |
+| G2 — did the callee rebind its parameter? | `src/parser/expressions.rs:5276` `rebind_local_heap_param`, `:5367` `rebind_param_through_link`; `objects.rs:7726` `parse_object_inner`; `src/parser/vectors.rs:9496` `vector_db_init`; `src/parser/work_buffer.rs:494` `promote_one`; `get_free_vars.rs:1421`, `:694`; `free_vars.rs:876`; `codegen.rs:4246` `release_caller_hidden_arg` | free the parameter unless it is the entry store (`(F-ParamRebind)`) |
+| G3 — did the call answer its argument? | `get_free_vars.rs:913`; `scan_set.rs:1464`, `:2142` `scan_set` (`lift_join_witness`, `Own::Join`) | free the bound result unless it is the argument |
+| M2-D | `members.rs:359`; `src/parser/match_fields.rs:1498` `subrule_run`; `vectors.rs:8257` `new_record`; `drops.rs:219` `vector_call_rebind`; `args.rs:951` `scan_args` (`amp_writeback`) | the same three questions at a write-back, a rule match, an element, a vector rebind, a link argument |
+| M5 (callee half) | `src/scopes/closure_keep.rs:831` `fnref_call_rebind` | `f = keep(f)`: did `keep` hand back the same closure (`OpFnRefDetachShared`) |
+| M8 | `src/native.rs:1602` `n_protect_store_frees`; `src/c/loft_rt.h:4114` `loft_protect`, read by `loft_free_displaced`; emitted at `expressions.rs:9473` (`parse_assign_op_inner`), `args.rs:926` (`amp_foreign`), `args.rs:1050`, `codegen.rs:4319` `gen_set_first_ref_call_copy` | a per-store count that declines a free while a `const` argument is protected |
+| M11 | `src/state/mod.rs:736` `fnref_bufs`, `:2011` `hand_up_returned`, `:2071` `release_fnref_bufs`; `loft_rt.h:4222–4293` `loft_fnref_*`; `free_vars.rs:765` `OpFreeRefOrHandUp` | which frame owns a store a call through a function value returned |
+| D4 | `loft_rt.h:2276` `loft_slice_give` (scanned inside `loft_free_ref`, `:2355`), `:3539` `loft_slice_take`, `:4144`/`:4165` `loft_park_take`/`put`; `src/c/loft_text.h:70` `loft_tp_give`, `:267`/`:279` `loft_wpark_*`; emitters `c/body.rs:1546`/`:1552`/`:1586` (work-text park), `:5757`/`:5774` (fn-ref park), `:11470` (slice carrier) | reuse of released memory, by a table |
+
+The summary to extend: `Parser::callee_buffer_exits` (`expressions.rs:3826`; callers `:3781`,
+`src/parser/contract.rs:44`) — whether every exit answers the buffer, whether one answers a
+foreign store; chain calls recursed with a cycle guard.  The tree shape has a partial static
+form with deciders of its own: `@FR-R-HostStore` (`host_store.rs`, `host_result.rs`, @PLN219)
+hands `t.left = insert_rec(t.left, k)` a buffer in `t`'s store, then frees by identity
+(`literal_clause`) and releases by record identity (`OpReleaseRecIfDistinct`).  P4 S4 replaces it.
+
+### The lowerings (D2, the use decides)
+
+| Use at the call | Callee body | Caller | Tests left |
+|---|---|---|---|
+| read (`find(t,k).v`) | as today | frees its buffer unconditionally after the read | none |
+| bound, the summary says every exit answers the buffer | as today | adopts the buffer | none (P1 for the known cases) |
+| stored back / bound with the argument dead after | **move body**: parameter `i` owned; each exit that does not answer it frees it (P2's per-exit placement); fresh results minted owned, no buffer | moves the place into the call (place nulled), stores the result | none |
+| bound with the argument live after | **copy body**: the exit that answers parameter `i` copies it into the buffer | adopts the buffer | none |
+
+A callee gets one body per use that occurs; the census counts them (README § D2).
+
+### Steps
+
+**S1 — the summary, with its first consumer: G3 for decided callees (S).** Extend
+`callee_buffer_exits` into a per-(callee, parameter) summary: `answers` ∈ {always the buffer,
+always fresh, always parameter `i`, mixed}, `rebinds(i)` ∈ {never, always, on some path},
+`writes(i)`, `stores(i)` (kept elsewhere), computed on the callee's final IR with the existing
+cycle guard (a cycle reads "mixed").  Its first consumer, so the step can go red: a bind of a
+call whose callee answers "always fresh" or "always parameter `i`" takes the plain adopt or the
+plain borrow instead of the `lift_join_witness` leg (`scan_set.rs:1464`, `:2142`,
+`get_free_vars.rs:913`).  Byte-identical: every call to a mixed callee.  Compare: the gate; the
+summary also printed beside `callee_buffer_exits` by `loft introspect` for every callee, and the
+two read against each other where both answer.  Red: a use after free in the loft#1257 and
+loft#2648 cells when "always parameter" is wrong, a leak when "always fresh" is wrong.
+
+*S1 measured (2026-12-05), before building:* the call-buffer group's largest shape is the
+answer's free `OpFreeRefIfDistinct(v, __ref_N)` (1706 sites over `tests/scripts` and the suite,
+read by a census run where `opt::buffer_guards` runs; the guard over an always-null buffer is
+already gone, P1 S5).  By what binds `v` (one bind at 1520 of them):
+
+| `v` is bound from | sites | the question S1 must answer |
+|---|---|---|
+| a call handed `__ref_N` as its buffer | 745 | does the callee answer its buffer on every exit? Deps: none 409, the hidden buffer only 323, `buffer_exits` already `Some(false)` 13 |
+| a call returning a parameter (`either(a, b)`), the buffer reached through an argument | 606 | "always parameter `i`", and is argument `i` the buffer's store |
+| a construction into the reuse buffer (`_comp_1 = {…; __ref_p2_1}`, minted only while null) | 147 | none: `v` names the buffer, the guard never frees |
+| no `Set` but its null: minted in place (`cv = null; OpDatabase(cv, …)`) | 90 | none where the witness is the function's own return-buffer parameter: a store `v` minted is never the caller's, the guard always frees |
+| two or more binds | 186 | mixed; kept |
+
+`buffer_exits` is not the summary S1 needs: it answers "mixed" for every callee that MINTS into
+its buffer parameter (it decides placement, where a mint over a place is wrong), and that is
+nearly all of the 745.  The fact S1 needs is the reuse one: a callee whose every exit answers
+the store it minted into its buffer parameter answers the CALLER'S store whenever the caller's
+buffer is live at the call (`OpDatabase` on a live store re-initialises it in place, both
+backends), so over a pooled buffer (`scopes/buffers.rs`, allocated once and refilled) the
+guard never frees and is dropped; over a buffer that may be null on some run it stays.  That
+is a hypothesis, falsified first on `164-adopt-buffer-reuse` r15/r16/r19/r20 (P1 S2's double
+frees) before the rewrite is built.  The 147 and 90 rows need no summary and go first: an XS
+step over facts the IR states — once the census counts every way a local is bound, not only
+its `Set`s: the 90 row was first read as "null only", and its locals are minted by
+`OpDatabase(v)`; a raw `OpPutRef(v, …)` and a callee's `&` write are the other spellings to
+count before any guard is dropped.
+
+*The XS step, built (2026-12-05).*  `opt::buffer_guards` decides two more guards
+(`LOFT_NO_ANSWER_GUARDS=1` keeps them; `tests/answer_guards.rs`).  **The answer is the buffer:**
+`v = {…; buf}` then `OpFreeRefIfDistinct(v, buf)` in the same statement list, neither slot
+written between, goes — 64 sites over `tests/scripts` and the suite.  **The minted pair:** a local
+whose slot only ever receives nulls and its own mints, guarded against a witness of the same kind
+or a by-value parameter never rebound, is the plain free — 838 sites, 6 of them the standard
+library's.  The 90 row was a narrow view of this class: its widest shapes are a call buffer, a
+vector backing or a reuse buffer guarded against the function's own return buffer (159, 136,
+122).  "Written" counts every spelling (`writes_slot`: a `Set`, a mint, an init, a free, a clear,
+an append, `OpPut*`, `OpCreateStack`, a `&` argument, a call through a function value).  A guard
+that goes is REMOVED from its statement list: replaced by `null` it was the value of
+`{v = …; OpEqInt(…); guard}` on the C backend (`E-Eq/a-value-struct-with-methods-…` answered
+false), and the always-null rule now removes too.  Over the 205 suite files and 56 scripts the
+two rules reach: both backends green on and off, `own_sweep` 522 runs CLEAN.  Not reached: a
+local whose `&` is passed between the bind and the guard (`899-unbound-file-read-temp`), and
+every function that calls through a function value.
+
+*S1, the reuse summary, built (2026-12-06).*  The hypothesis held: `opt::buffer_guards`
+removes the guard over `v = f(…, b)` when `b` is made live just before the call (the pooled
+`if b null { OpDatabase(b) } else { OpClear(b) }`, the mint arm an `Insert`) and `f` answers
+its buffer on every exit (`answers_live_buffer`; `LOFT_NO_LIVE_BUFFER_GUARDS=1` keeps them).
+The summary accepts an exit that is the buffer, a local all of whose binds answer it, a block
+or branch whose every tail answers it, the field-0 view of such a value, or a call handing the
+buffer on to a callee with the same summary (recursive, a cycle reads no).  It rejects a callee
+that mints into its buffer without the null guard (a mint over a live store would be a second
+store), writes the slot any other way, or frees it outside the rebound-parameter release
+`if OpDistinctStore(buf, w) { … }` against its entry witness `w = OpRefAlias(buf)`, which never
+runs over a live buffer.  A rebind of the buffer to a value that answers it is accepted.
+138 guards over the 3061-program corpus.  The guard script is
+`tests/scripts/239-a-call-over-a-live-buffer-answers-it.loft` (IR pins in
+`tests/answer_guards.rs`).  Gate: the emission diff differs only in removed guards and their
+consequences (IR 54 of 640 programs, C 138 of 3798: the guard, the temporary-arena reset its
+statement carried, a bind read only by the guard, layout); the suite on both backends, as off.
+Kept, by reason (`LOFT_LIVE_BUFFER_MISSES=1`): the buffer is not live at the call 247 (a buffer
+that may be null keeps its guard), an unguarded mint 62, an exit that answers another store 26,
+a rebind to another store 24, other 3.  The 606 row (a call returning a parameter) is next.
+
+**S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
+the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
+slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
+the exit frees the owner slot plainly; `get_free_vars.rs:1421` and the rebind-site frees
+(`expressions.rs:5276`, `:5367`, `objects.rs:7726`, `vectors.rs:9496`, `work_buffer.rs:494`),
+one site per sub-step.  A parameter that an exit returns keeps today's code until S5.
+Byte-identical: every function with no rebound parameter.  Compare: the gate; cells loft#1295,
+loft#1871, the `F-ParamRebind` rule cells.  Red: forty-calls-forty-leaks (loft#1295's shape) or
+a freed caller store.
+
+*S2, a rebound parameter's store owned by its entry witness, built (2026-12-06).*
+`opt::param_rebind` takes a by-value heap parameter `c` with its entry witness `w`
+(`OpPutRef(w, c)` at entry) when every rebind of `c` gives it a store of the callee's own — a
+mint, a record or vector literal, or a call that answers a fresh buffer of the callee's
+(`answers_live_buffer`) — and `c` is read nowhere after a release that is not a rebind (the
+tail jump of `@FR-R-TailSelf` reads a parameter after its exit guard).  The entry put goes,
+`w` is saved after each rebind (`OpPutRef(w, c)`, moved on past every statement that neither
+names `w` nor leaves the list, so the C writer still reads a mint, its inits and its pushes as
+one run; never past a value block's value), and every guard `OpFreeRefIfDistinct(c, w)` is
+`OpFreeRef(w)`: the caller's store is never in `w`.
+`LOFT_NO_PARAM_REBIND_OWNER=1` keeps the guards; `LOFT_PARAM_REBIND=report|misses` lists the
+decisions.  The witness was `skip_free`; the pass clears that, or the interpreter's codegen
+dropped the free and leaked.  Three C rewrites matched the old witness shape and are taught the
+new one: a work buffer's empty init (`empty_slot::buffer_init`, which `@FR-R-Apart`'s inline
+buffer and the length locals read) admits the witness's free and save; a put into a local's
+frame slot grows no store (`opt::writes::blocks_header_hoist`, which `@FR-R-RecPtr` and the
+headers ask — alone, with S2 off, it adds pins in 13 programs, all clean under strict stores,
+poison and both leak checks); and the witness of a dead buffer of a transient twin is dead too
+(`dead_witnesses`).  181 parameters over the 3061-program corpus.  Kept, by reason: the witness
+is used otherwise 18 (a returned parameter: S5), a rebind to a store the caller may hold 11, no
+rebind 7, read after its release 6, written otherwise 1.  The freshness check is
+conservative where the rebind is a bind: a bind copies (`@C181`), so `c = d` and
+`c = pick(c, d, t)` give `c` a fresh store at run time — the falsify run with the check off
+answers right on both backends — and the 11 are S2b.  The guard script is
+`tests/scripts/239-a-rebound-parameter-owns-its-store.loft` (IR pins in
+`tests/answer_guards.rs`).  Gate (S2 off against on, one binary): census M3 −792 IR, −792
+bytecode, −772 C, M2 −792 bytecode, nothing up; the emission diff is the guard turned into the
+plain free and the save moved, and nothing else, in 129 of 3822 programs (IR, bytecode and C);
+the suite on both backends as off (strict stores and poison: the two `@STORE_LIMIT` cells, as
+off).
+
+**S2b — the rebinds S2 keeps as "a store the caller may hold" (S).**  S2 leaves a run-time
+guard on 11 parameters over the corpus whose rebind it cannot show fresh from the IR.  By
+source shape:
+
+| shape | functions (corpus file) | the way to take it |
+|---|---|---|
+| a bind of another parameter, `t = o` | `rebind`, `rb` (the record-address cells) | a bind copies (`@C181`): the copy is a store of the callee's own; S2's verdict reads the bind as fresh where the copy is certain |
+| a call that may answer an argument, `p = step(p, 5)` | `rebind_param` (`a-rebind-is-taken-only-by-an-owned-local`) | the same, if the bind copies a call's borrowed answer; else it waits for S5's return conventions |
+| a call into a fresh record, `p = mk(p.a + 1)` | `rebound_from_call`, `rebound_in_a_loop` (1312) | read why `fresh_rebind` declines (the buffer argument or the callee's summary) and admit it |
+| an enum variant or hash literal, `s = Q { … }`, `_h = [ … ]` | `body_writes`, `param_rebuilt`, `pe`, `ph` | the literal's mint shape, which `rebind_at` does not match yet |
+| null, `p = null` | `clear` (153-p4) | a rebind to null makes no store: the save is null and the guard is the plain free |
+| a generic instance | `i_1S_n_setg` | read its IR first |
+
+The reason each declines is a claim until read from its IR (`LOFT_PARAM_REBIND=misses`), one
+shape per sub-step.  Byte-identical: every parameter S2 already takes.  Compare: the gate;
+S2's guard script gains one case per shape, its kept k1/k2 among them.  Red: a freed caller
+store (strict stores and poison on the 1312 and record-address cells), or a leak of the
+copy.  Done when `misses` lists no "a store the caller may hold".
+
+*S2b built (2026-12-06).*  `fresh_rebind` reads four more values as fresh, each built after
+`OpInitRefSentinel(c)` has emptied the slot: `null` (no store; for a keyed or vector local one
+minted into the empty slot, `gen_keyed_null`); another variable where `bind_lowering::re_bind`
+answers the copy (`ReArm::VarCopy`, the one decision both backends emit, `OpBindOrCopy` with the
+source as its own witness and `loft_bind_copy`, so a fresh store or null: `@C181`), which takes
+`t = o` and every call whose answer is bound through a temporary (`p = step(p, 5)`,
+`p = mk(…)`, `pick`); and a construction block whose result is a local only ever minted into
+(an enum variant's literal).  The hash literal is the `null` case followed by the inserts.
+The generic instance was the copy.  `misses` lists no "a store the caller may hold" over the
+corpus; what stays is the witness used otherwise 29 (S5), no rebind 8, read after its release
+6, written otherwise 3.  The guard script gains r11 (a call handed the parameter), r12 `null`,
+r13 a variant literal and r14 a hash literal, and its k1/k2 are rewritten now; k3 (a returned
+parameter) is the kept case.  Gate (S2 against S2b, one binary with a temporary switch): census
+M3 −78 IR, −78 bytecode, −78 C, M2 −78 bytecode, nothing up; the emission diff in 18 of 3822
+programs is only the guard turned plain free and the save moved (and an unused struct
+declaration in 1312's C).
+
+**S3 — read use: the caller frees its buffer unconditionally (S).** Where the call's result is
+only read (no bind, no store, no return), every G1 leg that frees the buffer unless it is the
+result becomes a plain free after the read; the buffer halves of `codegen.rs:2844`/`:3600` and
+the promoted buffer's entry witness (`free_vars.rs:840`) for such calls.  One site per sub-step,
+in the table's order.  Byte-identical: every call whose result is bound or stored.  Red: a read
+of a freed buffer when the read is not the last use (the use classifier is wrong).
+
+*S3 built (2026-12-06), as the read use's guard read by the buffer's state.*  A call whose
+answer is only read is lifted into a temporary (`__lift_N`, `__ncc_N`, `__ref_p2_N`) inside the
+statement that reads it — an assert's condition, a format string, an inline container — while
+its pooled buffer is made live in an ENCLOSING list, so S1's same-list rule kept the guard
+(`not live`: 322 of 497 kept guards, 157 of them read-use temporaries).  The guard has only the
+two answers S1 names: over a live buffer from a callee answering it on every exit the answer
+IS the buffer (the guard goes); over a buffer still null at the call the callee minted a store
+of its own (the guard is the plain free).  `opt::buffer_guards` now decides each guard, not
+each call: the answer bound by the last earlier statement of the guard's list that writes
+either slot, the call reached only through positions that statement always evaluates
+(`binding_call`), and the buffer's state read back through every enclosing list (`state_at`:
+a loop on the way that writes the buffer anywhere makes it unknown); the mint-if-absent `if
+OpRefIsNull(b) { OpDatabase(b) } else null` counts as live.  `LOFT_NO_BUFFER_AT_CALL=1` keeps
+S1's reach.  The null half is not built: the plain free over a buffer null at the call is
+P1 S5's always-null rule, and the widened walk finds one guard (`a-hook-runs-once-on-every-
+path-out-of-a-scope`, `in_match`) that rule misses, too few for a rule beside it — the guard
+stays and frees right.  The plan's sites `codegen.rs:2844`/`:3600` and `free_vars.rs:840` are
+bind sites a read never reaches; they stay with S5.  The guard script is
+`tests/scripts/239-a-read-of-a-call-over-a-live-buffer-frees-nothing.loft` (IR pins in
+`tests/answer_guards.rs`; k2 is the null buffer, which a build reading null as live leaks).
+Gate (S3 off against on, one binary): census over the 39 of 3061 programs whose emission
+changes, IR M3 −94, bytecode M3 −94 and M2 −22 (the guard's own slot reset), C M3 −188, nothing
+up; every IR change is a removed guard, every C change the guard, the temporary-arena reset its
+statement carried, a bind read only by the guard, a null test on a `??` value the guard no
+longer ended, or layout (part splits, release-run tables); the 39 programs on both backends
+under strict stores, poison and both leak checks, off and on: all exit 0, the same output.
+Kept now (`LOFT_LIVE_BUFFER_MISSES=1`): an unguarded mint 190, an exit answering another store
+100, a rebound buffer 93, not live 53.
+
+**S4 — the move body, stored-back use first (M).** The variant machinery: a definition compiled
+once per use kind that occurs, named apart, emitted by both writers.  The machinery (adopted 2026-12-06) is a registry
+shared with @PLN236 C13's by-index form, its modes chosen for all of a call's parameters at once
+([p4-variant-registry.md](p4-variant-registry.md)).  First consumer:
+`t.left = insert_rec(t.left, k)` and `t = rebalance(t)` — the caller nulls the place, calls the
+move body, stores the result.  Then `write_back_call` (`members.rs:359`), `vector_call_rebind`
+(`drops.rs:219`), `fnref_call_rebind` (`closure_keep.rs:831`, M5's `f = keep(f)`), and
+`@FR-R-HostStore`'s rewrites (`host_store.rs`, `host_result.rs`), each its own sub-step.  The move is
+`(F-ParamHeap)` implemented, not a rule beside it (question 3): it is taken only where no other
+name reaches the argument's store during the call, and `@FR-R-HostStore` is restated as it
+(question 6).  Compare:
+the gate, plus `probes/d2-tree/bench.loft` on the tester laptop with `--ship`, hashes equal per
+size: `build_rec` against `tree_insert`, the floor (README § D2); and
+`probes/p4/q3-sibling-store-back.loft` answering `50 20 2`, falsified by a build that moves
+without the sibling check.  Red: a leak of the moved
+subtree on an exit that answers a fresh node, or a node freed while the tree still links it;
+falsified by a build that frees the moved parameter on the exit that answers it.
+
+*Record (2026-12-07) — S4a, the local stored back, built* (tuxedo-performance).  `t = f(t)` names
+`f@mv<mask>` (`src/variants.rs`; `Assumption::Moved`, the mask read back from the name by
+`Definition::moved_params`, as `@st<mask>` is, so it survives the program cache).  The
+variant binds the parameter at entry to an owned local (`_mv_N = OpRefAlias(p)`) and reads
+that local where the body read the parameter, so the scope pass frees it on every exit that
+does not answer it without a new rule; its return no longer names the parameter.  The
+caller's bind displaces nothing (`bind_lowering::moves_in`).  The rewrite runs first in
+`scopes::check`, on the parser's final bodies, closed under the variants' own calls.
+Taken only where (`LOFT_MOVED_VARIANT=report` names each decline): the local owns its store
+(deps empty or only itself), is handed once at a by-value record parameter, no other argument
+reaches its store, the call's buffer is never made live in the caller, and the callee answers
+the parameter only whole — not a view of it, not in an arm of a value `if` (the join
+temporary's bind copies an owned local), never rebinding it (`(F-ParamRebind)` keeps an entry
+store forever), and on at least one exit (an always-fresh answer gains nothing).
+`@FR-R-Rebind` has the first claim: where the local's own record can be the buffer, the write
+is in place and costs no store.  Its other conditions are read on the settled IR only, so
+`variants::decide` leaves it every non-null local handed to a callee that fills an unpromoted
+`__retbuf` (a variant made there and then not called was dead code the census counted: M2/M3
+rose by 13 in the first build).  What S4a takes is therefore the nullable local
+(`t: Tree? = insert_rec(t, k)`) and callees with no such buffer.  Guard
+`tests/scripts/239-a-local-stored-back-moves-its-store-into-the-callee.loft` (m1–m5 moved,
+r1–r3 in place, k1–k8 declined, v1), IR and byte-code pins in `tests/answer_guards.rs`.  m4: an
+early `return p` in a callee with a call buffer reaches the exit through a return temporary,
+which in a moved variant takes the local's store (`bind_return_temp`), never a record copy that
+leaves it unreleased (the C writer copied, the interpreter moved only by an unset use count);
+m5: `_mv_N` carries the parameter's use count, so a copy of it in the callee is no move.  The
+store records read the move too (STORE_RECORDS.md, the "moved in" origin), receipt
+`tests/falsified/239-a-local-stored-back-moves-its-store-into-the-callee.patch` (the caller
+still releasing the displaced store).  Switch: `LOFT_NO_MOVED_VARIANT=1`.
+
+*Record (2026-12-07) — S4b, the field store-back's release, built* (tuxedo-performance).  The
+sentinel question first: a write-back host is never a stack record, but it is null at run time
+where its type is nullable — a write to a field of null does nothing, the callee's buffer is
+null and it mints its own store, which the `if OpDistinctStore(r, h) OpFreeRefIfDistinct(r,
+__ref_N)` after the adopt releases.  So that release goes (`host_store::answer_in_host`) where
+the host is not null at the call — by its type, or by a leading `if h == null { return … }`
+after which nothing writes `h` (`guarded_after`; this covers a moved variant's `_mv_N` as well
+as a parameter) — and the callee never writes the argument's slot (a rebound argument answers a
+store of the callee's own).  Guard
+`tests/scripts/239-a-field-stored-back-in-a-non-null-host-keeps-no-store-test.loft` (s1, s2
+removed; k1–k5 kept: a null host in a loop, a late guard, a rebound host, a host handed
+through, a rebinding callee), pin in `tests/answer_guards.rs`, receipt
+`tests/falsified/239-a-field-stored-back-in-a-non-null-host-keeps-no-store-test.patch` (every
+host taken as non-null: the null host's minted store leaks).  Switch:
+`LOFT_NO_HOST_STORE_STATIC=1`.  q3 answers `50 20 2` on both backends.
+*S4a + S4b gate (2026-12-07, one binary, `LOFT_NO_MOVED_VARIANT=1 LOFT_NO_HOST_STORE_STATIC=1`
+off):* the emitted census falls in every group but one — byte code M2 8002 → 7996, M8 1810 →
+1804, M11 1094 → 1080; C M2 6916 → 6906, M3 3961 → 3955, M2-w 19856 → 19806; IR M2 5844 → 5839,
+M3 3357 → 3356 — and byte code M2-J rises by 1 in the guard's `dup`, whose every call is moved:
+the original's body is still emitted beside the variant's.  `records_lifetime_ratchet` passes
+over the corpus and the suite; the checker reports each guard's defect with its cure off
+(`own_sweep` CAUGHT).  `probes/d2-tree/bench.loft --ship`: hashes equal per size, `build_rec`
+149.5 ns per node at 2000 against 153.2 off (noise), `tree_insert` 61.9: `insert_rec`'s root
+store-back is moved and its field write-backs keep no store test, so what is left between the two
+is the recursion, not a decider.
+*Record (2026-12-07) — `vector_call_rebind`, built: the producers own the value.*  The move
+does not reach it.  Its deciders ask which of the caller's buffers names the displaced value's
+store, not what the callee answered: `copy-of-droppable` refuses a droppable vector's `return
+w`, so the answer is always fresh.  The probe that released the displaced value's elements and
+left its store to the buffer failed on two axes.  A loop re-running a call that does not read
+`v` hands the callee the very buffer `v` names (#1596 `g6`, `g7`).  A value that came from a
+literal is released by its backing too (#1582 `g2`).  The fact the deciders stood in for is
+which producer holds the value, and that is made static instead: `@FR-O-Owner`, one producer
+names the value and every other holds the sentinel (`backings::producer_owned_vectors`,
+`Scopes::producer_owned_rebind`).  A call rebind takes the site's buffer aside before the call,
+points it at the new value by a raw slot write (`OpPutRef`: a `Set` of an owning reference
+releases its old store first on the interpreter), and releases the taken value and every other
+buffer through its own cascade; a literal rebind releases the buffers as it does the backings;
+a buffer's exit hook runs over the buffer.  The parser stops rotating a droppable vector's
+buffers.  `LOFT_NO_PRODUCER_OWNED=1` keeps the identity form.  It fixes two defects main has on
+both backends: a literal before a loop that runs no pass dropped its elements twice, and a local
+scoped in a loop body never dropped or freed its first value from pass two on.  Guard:
+`tests/scripts/239-a-droppable-vector-rebind-releases-its-producers-by-name.loft` (s1, g8, z0,
+c1–c10); IR pin `a_droppable_vector_rebind_asks_no_store_identity`; the #1596 and #1582 cells
+and the matrix on both backends under strict stores, poison and both leak checks; the records
+ratchet passes.  The checker reads the double drop only with `LOFT_RECORDS_HOOK_TWICE=1` and
+misses the loop-body leak (STORE_RECORDS.md § Open work).
+*Record (2026-12-07) — `fnref_call_rebind`, built.*  A fn-ref rebind asked one question at
+run time, in both its forms (`closure_keep_rebind`'s `__fkeep` and `fnref_call_rebind`'s
+`OpFnRefDetachShared`): is the new value the closure it displaced?  Over the corpus no site hands
+the local to its own call; every right-hand side is a function constant, a call handed nothing
+that holds a closure, a field copy or a closure build.  Two static facts now answer it.  A
+function constant, null, or a call none of whose arguments is the local or of a type that can
+carry a fn-ref answers another closure, and the displaced one is released plainly
+(`Scopes::rhs_is_another_closure`, `LOFT_NO_FRESH_FNREF_REBIND=1` keeps the test).  A call
+handed the local, `f = keep(f)`, takes the moved body: `variants` now moves a fn-ref parameter
+too, bound at entry to an owned fn-ref local that the scope pass frees on the exits that do not
+answer it, and the caller releases nothing.  Unlike a record, a fn-ref moves when no exit
+answers it, and a call through a fn-ref is not read as a write of a parameter no closure of
+the callee captured.  The frame's other holders and its closure records are still compared at
+run time; they are P5's (`(L-CapKeep)`).  Guard
+`tests/scripts/239-a-fn-ref-stored-back-releases-what-it-displaced-once.loft` (k1–k7), IR pin
+`a_fn_ref_stored_back_asks_no_store_identity`.  Found on the way, on main: a callee whose
+returned closure captures its fn-ref parameter does not name the parameter in its return, so
+`f = wrapc(f)` frees the closure the new one reads (`(L-CapOwn)` says the result borrows the
+argument; loft#2831).  Such a callee is refused the move and keeps the run-time test until that
+is fixed.
+*Design (2026-12-07) — `host_result`, the last S4 sub-step.*  Reach: 2 programs, both the
+clause's own guard cells (`R-HostStore/a-result-built-in-its-hosts-store-…`, `…/a-call-inside-an-
+answered-literal-…`); `simplify` carries 3 `OpStoreBufOnly` and 9 `OpReleaseRecIfDistinct`.  The
+clause rests on one run-time bit, the buffer's `STORE_BUF_BIT`, read in four places: `OpDatabase`
+claims in the host's store when it is set, `OpStoreBufOnly` passes the buffer on only with it,
+`OpAdoptChildRec` adopts by number only when the value is in the field's store (else copies),
+and `OpReleaseRecIfDistinct` chooses nothing / a record / the whole store.  The static form is
+D2's one body per use, keyed on the buffer's KIND:
+- two bodies per admitted function: the ENTRY body (the caller's buffer is null or a record:
+  `OpStoreBufOnly(b)` is null, so the first result of a path makes its own store) and the
+  STORE body (the buffer names the host's store: `OpStoreBufOnly(b)` is `b`, every `OpDatabase`
+  claims there).  A self-call handed `OpStoreBuf(a)` names the STORE body where `a` is
+  non-null and the ENTRY body where it is null: a null test at the call, as `OpStoreBuf` itself
+  makes today (`keys::store_buf` answers null for a null host);
+- per path, the first result `r` dominating a release or an adoption decides the store: every
+  later result and literal of the path is in `r`'s store whenever `r` is non-null, and is never
+  `r`'s record (each call and literal claims a new one).  So `OpReleaseRecIfDistinct(x, ans)`
+  becomes a null test and a record release where `x` and `ans` both follow `r`, a null test and
+  a whole-store free where `x` is `r` itself in the ENTRY body and `ans` is not in its store,
+  and nothing where `x` is null on every path (the two releases after the match: the node arms
+  null `a` at the adoption, the `Num` arm never binds it);
+- `OpAdoptChildRec(field, x)` of a result that follows the node's own first result is the
+  by-number adoption with no store test; the copy arm stays only where the path's facts do not
+  place `x` in the node's store.
+Compare: the two cells' values, hooks and store counts on both backends under strict stores and
+poison, the census (M3's `OpReleaseRecIfDistinct` rows to zero), the `R-HostStore` perf rows
+(one store per recursion kept).  Red: a record released in a store the answer still reads, or a
+store freed whole under a live answer.  Open: `host_result`, to build to this design.  The moved variant takes
+record parameters only, and a callee whose every call is moved still emits its original body.
+
+**S5 — bound use: the move body when the argument is dead after, the copy body when it is live
+(M).** The rest of G1 and G3 (`get_free_vars.rs:970`, `:1057`, `pair_literal_buffers`,
+`free_vars.rs:1080`, `scan_set.rs:3081`, `return_field.rs:515`), the rebound parameter that an
+exit returns (`get_free_vars.rs:694`, `free_vars.rs:876`, `codegen.rs:4246`), `subrule_run`
+(`match_fields.rs:1498`), `new_record` (`vectors.rs:8257`).  Liveness is the scope pass's last
+use (`src/scopes/last_use.rs`).  Compare: the gate; the census counts bodies per callee.  Red:
+the bound result reading the caller's argument after it was freed, or a copy missing so a write
+through the result reaches the argument (P2-R1's r07–r09 cells).
+
+**S6 — `&` arguments own their place; the protect count goes (S).** Question 5's (L): a
+whole-value write through a `&` parameter replaces the place's contents, in the place's own
+store, so a sibling parameter given the same place sees it and nothing is displaced while a
+name can see it.  Where `StoreFacts::distinct` (`src/opt/push_window.rs:151`) proves no other
+name shares the place, the write may swap stores instead (unobservable).  A `const text` that
+may share a `&text` place reads through the place.  A sibling naming a part the write removes
+is refused (`(B-Ref-Reshape)`, extended from the direct `&vector` case to an element of a
+field, cell q3c).  A plain parameter forwarded to `&` (`(F-ParamRebind)`, loft#1287) is decided
+at the call site, which knows it does not own the binding: a fresh place or the swap body that
+leaves the entry store alone.  The meaning change (the record cells q1, q2, q5, q8, q9, q10,
+q13, q15) carries `freeze:broken` and a CHANGELOG line, after P0's census counts the programs
+that reach the shape.  The call-copy bracket
+(`expressions.rs:9473`, `codegen.rs:4319`) goes with S5: the free-source bit only where the
+callee never answers that argument.  `amp_writeback` (`args.rs:951`) by `rebinds(i)` (unverified
+for a link into a vector element).  Then the protect count goes: `n_protect_store_frees`,
+`loft_protect`, `loft_free_protected`.  Compare: the gate; the q5 cells (`probes/p4q5/`, every (L) value); cells P290, loft#2145,
+`B-Ref-Write/a-whole-value-written-through-a-link-parameter-…`, G-Mono's `addi([], 4)`.  Red: a
+`const` argument read after its store was freed.
+
+**S7 — function values answer their buffer by type (S).** A function value's code pointer names
+a body whose every exit answers an owned value in the caller's buffer (the copy body, made for
+any definition taken as a value).  A call through a value then adopts its buffer plainly:
+`OpFreeRefOrHandUp` (`free_vars.rs:765`), `OpFreeRefUnlessEntry`'s fn-ref use, `fnref_bufs`,
+`hand_up_returned`, `release_fnref_bufs` and `loft_fnref_*` go.  Cost: a copy at an exit of a
+closure that returns its own captured state (`return_borrows_closure`, `free_vars.rs:71`).
+Compare: the gate; the loft#1186 and @PLN150 cells.  Red: a store a call through a value
+returned owned by nobody, or freed by two frames.
+
+**S8 — the reuse caches, one per sub-step (S each), under D4's gate
+([d4-reuse-caches.md](d4-reuse-caches.md)).** (a) fn-ref buffer park (`c/body.rs:5757`/`:5774`)
+→ a caller-owned buffer handed down (S7's convention), hoisted out of the caller's loop;
+(b) work-text park (`c/body.rs:1546`/`:1552`/`:1586`) → the `&text` work buffer handed down;
+(c) slice carrier pool (`c/body.rs:11470`, the scan in `loft_free_ref`) → a carrier per call
+site in the caller's frame, hoisted; (d) text pool (`loft_tp_give`) last, only if (b) covers it.
+A cache goes only when its static form is at or below its time on the tester laptop (`--ship`;
+pluginabi `check_request` −19.5 %, zttext `flow_layout_full` −16 %).  Compare: the gate, and a
+cell per reuse shape (loop pass, handed-down buffer, recursion, `par` worker), each FAILING on a
+build whose reuse point is one statement early.
+
+**S9 — P2's S7, moved here (XS).**  Once the census reads zero for M2-C and M3-G4, delete
+`hooks_follow_returned_frees` (and `LOFT_NO_RETURNED_HOOK_GUARD`) and the join leg's guarded hook
+and free (`free_vars.rs`, the `null_arm_record_sources` loop).  Byte-identical over the corpus.
+Red: any DIFFERENT file — a shape still needs the guard.
+
+**S10 — the write-back deciders accepted for one PR (M).**  The owner let five sites through
+the PR of 2026-12-05 as temporary (RUNTIME_LIFETIME.md § Accepted until their phase removes
+them); P4 removes them with the rule they already fall under — a result stored back into its
+argument's place passes that argument by move, and a `&` argument's place always owns its store:
+- `src/host_store.rs` (R-MoveC, C18 5b): the `OpDistinctStore(answer, host)` around a tagged
+  write-back's move — the callee summary says whether the answer is the host's store.
+- `src/parser/nullable_slots.rs` (`linked_tag_set`): the distinct test and `OpFreeRefIfDistinct`
+  of a written-back record against its buffer — the same fact, at the write.
+- `src/scopes/args.rs` (`&` write-back, @PLN236 P2-R1): the `OpDistinctStore(v, w)` before a link
+  handed to a `&` parameter is copied back — the place owns its store, so the copy-back is
+  decided by the parameter's convention.
+- `src/c/loft_keyed.h`, the two `!loft_free_protected(cx, src)` frees of a re-point over a linked
+  tagged field — M8: the caller's bracket says statically whether a `const` argument holds the
+  source's store.
+*Cells:* the C18 5b and P2-R1 cells with their values unchanged.  *Red if wrong:* a leak or
+re-free under strict stores; `runtime_lifetime.py --against` shows the five sites gone.
