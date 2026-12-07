@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 case for the reason `holder`: the holder grows past its allocation, so the walked
+// vector's field moves, and then the walked vector itself grows past its own, so its elements
+// move too and only the field's new place names them.  Guards @FR-I-Position: the walk gives
+// the elements appended ahead of it in their turn.  A walk that still read the field where it
+// was would see the vector as it stood before the holder moved.
+// The vector grows through a helper: an append in the walk's own body is refused (@FR-I-For).
+// Hand-computed: on 2 the holder gains 20 vectors and vv[0] gains 10..29; the walk goes on
+// with 3 and then every appended element, 23 in all, ending on 29.
+// EXPECT: 23 29 | 21 23
+fn push_many(w: vector<integer>) { for i in 10..30 { w += [i]; } }
+fn main() {
+  vv = [[1, 2, 3]];
+  seen = 0;
+  last = 0;
+  for n in vv[0] {
+    if n == 2 {
+      for i in 0..20 { vv += [[i]]; }
+      push_many(vv[0]);
+    }
+    seen += 1;
+    last = n;
+  }
+  println("{seen} {last} | {len(vv)} {len(vv[0])}");
+}

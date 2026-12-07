@@ -283,6 +283,17 @@ impl Parser {
         aliases: &HashMap<u16, ReplacePlace>,
     ) -> Result<Vec<(u16, u16)>, &'static str> {
         let vars = &self.data.def(caller).variables;
+        // @PLN241 P1d — a choice is apart when each of its arms is.
+        for (choice, other, swap) in [(a, b, false), (b, a, true)] {
+            if let Some(arms) = choice_arms(choice) {
+                let mut rests_on = Vec::new();
+                for arm in &arms {
+                    let pair = if swap { (other, arm) } else { (arm, other) };
+                    rests_on.extend(self.arguments_apart(caller, pair, links, aliases)?);
+                }
+                return Ok(rests_on);
+            }
+        }
         let root = |v: &Value| {
             self.replace_place_of(v)
                 .map(|raw| resolve_full_place(&raw, links, aliases).root)
@@ -301,9 +312,6 @@ impl Parser {
         let (Some(ba), Some(bb)) = (store_bases(vars, ra), store_bases(vars, rb)) else {
             return Err("dependencies too deep");
         };
-        if ba.iter().any(|v| bb.contains(v)) {
-            return Err("both arguments rooted at one variable");
-        }
         // A stored reference points into a store no dependency of its variable names.
         if ba
             .iter()
@@ -312,6 +320,14 @@ impl Parser {
             .any(|v| crate::data::type_holds_stored_ref(&self.data, vars.tp(*v)))
         {
             return Err("an argument holds a stored reference");
+        }
+        if ba.iter().any(|v| bb.contains(v)) {
+            // @PLN241 P1d — two places in one value are apart where they read different
+            // fields of one record: neither holds the other.
+            if self.places_part(vars, a, b, links, aliases) {
+                return Ok(Vec::new());
+            }
+            return Err("both arguments rooted at one variable");
         }
         let mut rests_on = Vec::new();
         for p in &ba {
@@ -325,6 +341,90 @@ impl Parser {
             }
         }
         Ok(rests_on)
+    }
+
+    /// @PLN241 P1d — do `a` and `b` name parts of one value that neither holds: rooted at one
+    /// variable, with steps alike up to a record whose two different fields they then read?
+    /// Each field is its own storage (a vector field its own record), so nothing moved under
+    /// one is under the other.  The record must be a plain struct: the fields of a
+    /// struct-enum's variants lie over one another, and a linked keyed group's members view
+    /// one record set (`@FR-Col-Group`), so either answers `false`, as do a place one of them
+    /// is a prefix of, an element read on both sides (two indices may be one), and any
+    /// argument without a place of its own.  `LOFT_NO_WALK_APART_PARTS=1` answers `false`.
+    fn places_part(
+        &self,
+        vars: &Function,
+        a: &Value,
+        b: &Value,
+        links: &HashMap<u16, ReplacePlace>,
+        aliases: &HashMap<u16, ReplacePlace>,
+    ) -> bool {
+        if crate::env_once!(std::env::var("LOFT_NO_WALK_APART_PARTS").is_ok_and(|v| v != "0")) {
+            return false;
+        }
+        // The places as the call writes them, when they share a root there: their record is
+        // typed through the variables the call names.  Otherwise through every alias.
+        let written = |v: &Value| {
+            self.replace_place_of(v)
+                .map(|raw| resolve_place_links(&raw, links))
+        };
+        let full = |v: &Value| {
+            self.replace_place_of(v)
+                .map(|raw| resolve_full_place(&raw, links, aliases))
+        };
+        let (pa, pb) = match (written(a), written(b)) {
+            (Some(x), Some(y)) if x.root == y.root => (x, y),
+            _ => match (full(a), full(b)) {
+                (Some(x), Some(y)) if x.root == y.root => (x, y),
+                _ => return false,
+            },
+        };
+        let k = pa
+            .steps
+            .iter()
+            .zip(&pb.steps)
+            .take_while(|(x, y)| x == y)
+            .count();
+        let (Some(sa), Some(sb)) = (pa.steps.get(k), pb.steps.get(k)) else {
+            return false;
+        };
+        if !matches!(sa, PlaceStep::Field { .. }) || !matches!(sb, PlaceStep::Field { .. }) {
+            return false;
+        }
+        let one = |s: &PlaceStep| ReplacePlace {
+            root: pa.root,
+            steps: vec![s.clone()],
+        };
+        if one(sa).replaces(&one(sb), &self.database) || one(sb).replaces(&one(sa), &self.database)
+        {
+            return false;
+        }
+        let record = ReplacePlace {
+            root: pa.root,
+            steps: pa.steps[..k].to_vec(),
+        };
+        self.place_types_in(vars, &record)
+            .is_some_and(|tps| !tps.is_empty() && tps.iter().all(|t| self.is_plain_struct(t)))
+    }
+
+    /// Is `t` a reference to a struct record with no variants?
+    fn is_plain_struct(&self, t: &Type) -> bool {
+        let mut t = t;
+        while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
+            t = b;
+        }
+        let Type::Reference(d, _) = t else {
+            return false;
+        };
+        let d = *d;
+        self.data.children_of(d).next().is_none()
+            && matches!(
+                self.database
+                    .types
+                    .get(usize::from(self.data.def(d).known_type()))
+                    .map(|k| &k.parts),
+                Some(Parts::Struct(_))
+            )
     }
 
     /// @PLN241 P1a — where a call's result lives when the callee delivers it through a hidden
@@ -1495,7 +1595,12 @@ impl Parser {
     /// leaves what the declarations say (a keyed lookup, an unknown layout), which every
     /// caller reads as "cannot tell".
     fn place_types(&self, p: &ReplacePlace) -> Option<Vec<Type>> {
-        let mut now = vec![self.vars.tp(p.root).clone()];
+        self.place_types_in(&self.vars, p)
+    }
+
+    /// [`Self::place_types`] for a place of the function whose variables are `vars`.
+    fn place_types_in(&self, vars: &Function, p: &ReplacePlace) -> Option<Vec<Type>> {
+        let mut now = vec![vars.tp(p.root).clone()];
         for step in &p.steps {
             let mut next = Vec::new();
             for mut t in now {
@@ -2357,6 +2462,42 @@ fn report_registered_walk(env: &FnWalkEnv<'_>, line: u32, var: &str, why: &str) 
         // One `write` per line: appends from several processes do not interleave.
         let _ = std::io::Write::write_all(&mut f, text.as_bytes());
     }
+}
+
+/// @PLN241 P1d — the values a choice argument may be (`if c { t.b } else { t.c }`): each arm
+/// that is one expression, a nested choice opened in turn.  `None` for no choice, or for one
+/// with an arm that does more than give a value, which stays unplaced.
+/// `LOFT_NO_WALK_APART_CHOICE=1` answers `None`.
+fn choice_arms(v: &Value) -> Option<Vec<Value>> {
+    if crate::env_once!(std::env::var("LOFT_NO_WALK_APART_CHOICE").is_ok_and(|v| v != "0")) {
+        return None;
+    }
+    let Value::If(_, t, e) = v.unspan() else {
+        return None;
+    };
+    let mut out = Vec::new();
+    for arm in [t, e] {
+        let arm = match arm.unspan() {
+            Value::Block(bl) => {
+                let ops: Vec<&Value> = bl
+                    .operators
+                    .iter()
+                    .filter(|o| !matches!(o.unspan(), Value::Line(_)))
+                    .collect();
+                let [one] = ops.as_slice() else {
+                    return None;
+                };
+                (*one).clone()
+            }
+            other => other.clone(),
+        };
+        match choice_arms(&arm) {
+            Some(inner) => out.extend(inner),
+            None if matches!(arm.unspan(), Value::If(..)) => return None,
+            None => out.push(arm),
+        }
+    }
+    Some(out)
 }
 
 fn display_vec_name(vars: &Function, root: u16) -> &str {
