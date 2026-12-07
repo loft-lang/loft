@@ -1833,6 +1833,7 @@ impl Scopes<'_> {
         // parameter's owned local, which this exit does not free: the temporary takes its store.
         // Bound as the local itself it is a record copy (`FirstArm::RecordVarCopy`), and the
         // local's store would have no release on this exit.
+        // @FR-O-Proxy asks copy — alias, not copy, an owned local's store; authorises no free.
         if let Value::Var(x) = e
             && data.def(self.d_nr).moved_params() != 0
             && !function.is_argument(*x)
