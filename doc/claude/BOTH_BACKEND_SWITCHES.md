@@ -939,52 +939,11 @@ place-returning call.  **`LOFT_NO_LITERAL_MEMBER_VIEW=1`** (`@FR-H-Drop`, `@FR-H
 skips rooting inline store-carrying tuple context arguments (`par(r = w(x, (cfg, "p")), n)`) into a
 frame `_par_ex` slot, leaving minted tuple member copies as unrooted call temporaries.
 
-**`LOFT_NO_WALK_REPLACE_COPY=1`** (`@FR-I-Replace`, default-ON, post-pass-2, BOTH backends)
-skips copying a walked or cursor-cast collection whose source place is replaced with `=` during
-the walk (`Parser::isolate_replaced_walk_sources`), reproducing the freed-store read and
-switched-collection faults caught by `rules/iteration/I-Replace/`.
+## Walks
 
-**`LOFT_NO_WALK_PLAIN=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2, BOTH
-backends) registers every vector and slice walk in the runtime active-walk table (`OpWalkBegin` /
-`OpWalkStep` / `OpWalkEnd`), even when no element move, `CallRef`, or `yield` can reach the
-walked vector (`Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`); it is the
-first bisect step when a walk skips or repeats an element after a move that `(R-WalkPlain)` missed.
-
-**`LOFT_NO_WALK_APART=1`** (`@FR-R-WalkPlain`, default-ON, post-pass-2, BOTH backends) registers
-a walk whose only possible mover is rooted at ANOTHER parameter and is apart from it by type —
-the moved place's declared type is not the walked vector's and cannot hold it
-(`Parser::place_types`, `walk_decline_reason`).  With the switch such a walk is registered as it
-was when the two parameters' types alone were compared; the decline census names the class
-`move_param_apart_by_type`.  The bisect step when a walk skips or repeats an element while a
-callee or the body moves a vector through another parameter.
-
-**`LOFT_NO_WALK_APART_CALLS=1`** (`@FR-R-WalkPlain`, default-ON, post-pass-2, BOTH backends)
-registers a walk whose only possible mover is rooted at ANOTHER parameter that every call of
-the function shows apart from the walked one: each call hands the two parameters variables of
-the caller that own their stores, or the caller's own parameters shown apart the same way
-(`Parser::param_pairs_shared_at_calls`).  A function taken as a value, one no call names, a
-`pub` function of a library package and the standard library are never shown apart.  The
-decline census names the class `move_param_apart_at_calls`, and under
-`R-WalkPlain/apart-at-calls` why a pair of parameters is not shown apart.  The bisect step
-beside `LOFT_NO_WALK_APART` for the same symptom.
-
-**`LOFT_NO_WALK_APART_RESULT=1`**, **`LOFT_NO_WALK_APART_BUILT=1`** (`@FR-R-WalkPlain`,
-default-ON, post-pass-2, BOTH backends) leave unplaced, for that measure, a call's result
-delivered through a hidden return buffer (`result_buffer_root`, otherwise rooted at the buffer)
-and a block (`built_value_root`, otherwise rooted where the place it ends in is: a store it
-opens, or the operand of `x!`).  The bisect step after `LOFT_NO_WALK_APART_CALLS` when the call hands such a value.
-
-**`LOFT_NO_WALK_EXIT=1`** (`@FR-R-WalkPlain`, default-ON, post-pass-2, BOTH backends) reads a
-walk's whole body for moves, where the rule leaves out each statement after which every path
-reaches a `return` before any `break` or `continue` (`body_without_exits`): a move made just
-before the function leaves meets no next step.  The bisect step when a walk skips an element
-after a move followed by an exit the rule read wrong.
-
-**`LOFT_NO_WALK_HOLDER=1`** (`@FR-R-WalkPlain`, default-ON, post-pass-2, BOTH backends)
-registers a walk that only a holder's growth reaches, where the rule re-reads its vector at
-each use from a root the growth does not move (`reread_holder_views`, `walk_holder.rs`).  The
-bisect step when a walk over `vv[0]`, or a `match` capture of a field, skips, repeats or
-invents an element after the holder grew.
+Which walks the walk table registers, and how each walk it leaves out follows the moves that
+reach it — `LOFT_NO_WALK_PLAIN`, the apart measures, the holder form, the fix-ups — is in
+[BOTH_BACKEND_WALK_SWITCHES.md](BOTH_BACKEND_WALK_SWITCHES.md).
 
 ## Runtime policies
 

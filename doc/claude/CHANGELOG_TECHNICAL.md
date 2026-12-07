@@ -20,6 +20,29 @@ All notable changes to the loft language and interpreter.
   such a place at the bound and ends it with `PlaceStep::Deeper`, which matches no step.
 - Guard: `tests/walk_apart_param_deep.rs`, three programs on both backends.
 
+### A walk that moves its own vector follows each move without the table (@PLN241 P1b)
+
+- `(R-WalkPlain)` registered every walk whose own body inserts into or removes from the
+  vector it walks.  A whole-vector walk whose every such move is made by a name of the walked
+  vector now keeps its plain step, and beside each move the compiler writes the fix-up of the
+  index: one down for a removal before the element, one up for an insert before it, nothing
+  for a move ahead.  The removal of the element itself sets a flag the next forward step reads
+  to stay on the index (`Parser::follow_moves_in_a_plain_walk`, `src/parser/walk_follow.rs`).
+  A walk whose holder grows as well re-reads its vector past the growth.  The removal proof
+  (`@C190`, `scopes::index_proof`) reads a plain walk's index off its step.
+  `LOFT_NO_WALK_FIXUP=1` registers such a walk as before.
+- Guard: `rules/rewrites/R-WalkPlain/a-walk-that-moves-its-own-vector-follows-each-move-without-the-table.loft`.
+
+### Two fields of one record are apart at a walking function's calls (@PLN241 P1d)
+
+- The call measure of `(R-WalkPlain)` counted two arguments read under one variable as one
+  store.  Two places that read different fields of one struct record (`t.a.items` and `t.b`,
+  `rs[0].a.items` and `rs[0].b`) are now apart (`Parser::places_part`), and a choice is apart
+  where every arm is (`choice_arms`).  A field and the record holding it, one element read
+  twice, and a variant's fields stay shared.  `LOFT_NO_WALK_APART_PARTS=1` and
+  `LOFT_NO_WALK_APART_CHOICE=1` take each back.
+- Guard: `rules/rewrites/R-WalkPlain/two-fields-of-one-record-are-apart-and-a-choice-is-apart-when-each-arm-is.loft`.
+
 ### A walk only a holder's growth reaches re-reads its vector (@PLN241 P1c)
 
 - `(R-WalkPlain)` registered a walk over a vector held in another (`vv[0]`, a `match` capture

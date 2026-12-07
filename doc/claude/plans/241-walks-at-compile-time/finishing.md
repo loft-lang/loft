@@ -185,24 +185,25 @@ class the README started from, and no program measured has it.
 
 ## The order to close
 
-1. **The holder form**, for growth: the walk reads its vector through its place (the holder
-   and the index) at each step, so no fix-up is needed.  It clears the 13 selfhost walks.
-   Compared side by side with the table on both backends, with the switch on and off
-   (README § Phases); `h7`, `h12` and the suite cell must answer the same.
-2. **F2's finer proof**: the steps of
-   § F2, each behind its own `LOFT_NO_*` switch, each with a suite cell under `R-WalkPlain`
-   (from `g1`–`g3`) and a falsified receipt.  The census of the sample is re-measured after
-   each.
-3. **P1b step b — the form for a move in the walk's own body**, with F5 (every place in the
-   frame), P3 (the loop variable) and the holder's moves (`h8`–`h10`), which take the same
-   fix-up.  The cases of § The cases must answer the same with `LOFT_NO_WALK_FIXUP` on and off.
+1. **The holder form — BUILT**, for growth: the walk reads its vector through its place (the
+   holder and the index) at each step, so no fix-up is needed.  It clears the 13 selfhost
+   walks; `h7`, `h12`–`h14` and the suite cells answer the same with the switch on and off.
+2. **F2's finer proof — BUILT**: two fields of one record and a choice, behind
+   `LOFT_NO_WALK_APART_PARTS` and `LOFT_NO_WALK_APART_CHOICE`, with a suite cell under
+   `R-WalkPlain`.  It clears the `g` cases and none of the selfhost's walks.
+3. **P1b step b — the form for a move in the walk's own body — BUILT for the walk's
+   position**, F5 included (every walk of the vector in the frame follows the move).  The
+   cases of § The cases answer the same with `LOFT_NO_WALK_FIXUP` on and off.  Still to
+   build: P3 (the loop variable follows, `u3`, `u8`: today the write is lost with an advice)
+   and the holder's element moves (`h8`–`h10`), which shift the holder's index the walk's
+   vector is read at.
 4. **What the table is for**, written in `doc/claude/plans/236-feature-crossings/c10-full-iterator.md`
    and in `(I-Position)`: one line per class that stays, with its case.  The F1, F4 and F6
    cases graduate to suite cells under `I-Position`.
 5. **P5, the crossing pass** over walks against links, `par`, closures and keyed collections.
 6. **The Documentation lines** (README § Documentation): the formal rules, `INTERNALS.md` (the
-   fix-up lowering, and the table as the fallback), `BOTH_BACKEND_SWITCHES.md`
-   (`LOFT_NO_WALK_FIXUP`), the `@C` entry for the owner's ruling, `CHANGELOG_TECHNICAL.md`.
+   fix-up lowering, and the table as the fallback), `BOTH_BACKEND_WALK_SWITCHES.md`
+   (`LOFT_NO_WALK_FIXUP`, done), the `@C` entry for the owner's ruling, `CHANGELOG_TECHNICAL.md`.
    Then the close.
 
 P2 joins step 3 only if @PLN239's variant *by index, followed* is built before this plan
