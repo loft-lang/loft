@@ -788,9 +788,21 @@ over the corpus and the suite; the checker reports each guard's defect with its 
 149.5 ns per node at 2000 against 153.2 off (noise), `tree_insert` 61.9: `insert_rec`'s root
 store-back is moved and its field write-backs keep no store test, so what is left between the two
 is the recursion, not a decider.
-Open: `vector_call_rebind`, `fnref_call_rebind` and `host_result`, each its own sub-step; the
-moved variant takes record parameters only, and a callee whose every call is moved still emits
-its original body.
+*Record (2026-12-07) — `vector_call_rebind`: no move to make.*  Its deciders do not ask
+whether the callee answered the argument.  They ask which of the caller's rotating return
+buffers (`__ref_N`, swapped by `OpPutRef` each pass) names the displaced vector's store.
+`v = f(v)` reaches it only when the element type has a drop cascade.  Such an `f` cannot answer
+its parameter on any path: `copy-of-droppable` refuses `return w`, so the answer is always
+fresh, and the variant would only move the release into the callee.  The buffer that still
+names the freed store is the same unknown either way.  Reach over the corpus (tests/scripts,
+docs, examples, the suite): 18 `__vdisp` sites in 2 guard programs (H-Drop #1596, #1582).  One
+is a store-back (#1596's `g8`); the rest are rebinds from a call that takes no `v`.  No
+`fn OpDrop` appears in the published libraries or the two games.  A vector without a drop
+cascade (`vector<P>`, `vector<integer>`) already stores back with no decider in the caller.
+Deciding buffer identity statically means changing the rotation (a pass-one peel, or a buffer
+per binding).  That is a G1 question with this reach, so it is not built.
+Open: `fnref_call_rebind` and `host_result`, each its own sub-step.  The moved variant takes
+record parameters only, and a callee whose every call is moved still emits its original body.
 
 **S5 — bound use: the move body when the argument is dead after, the copy body when it is live
 (M).** The rest of G1 and G3 (`get_free_vars.rs:970`, `:1057`, `pair_literal_buffers`,
