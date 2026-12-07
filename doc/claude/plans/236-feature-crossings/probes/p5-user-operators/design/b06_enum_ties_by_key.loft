@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: the declaration is a plain enum's order (P5-R2, p5-user-operators.md).
+// an order with ties — two variants that sort as one — is a key: `sort_by` keeps the order they came in, and `==` tells them apart.
+// EXPECT: [Info,Debug,Info,Warn,Error] false
+enum Sev { Debug, Info, Warn, Error }
+fn class(s: Sev) -> integer { match s { Debug => 0, Info => 0, Warn => 1, Error => 2 } }
+fn main() { v = [Error, Info, Warn, Debug, Info]; v.sort_by(fn(s: Sev) -> integer { class(s) }); println("{v} {Debug == Info}"); }

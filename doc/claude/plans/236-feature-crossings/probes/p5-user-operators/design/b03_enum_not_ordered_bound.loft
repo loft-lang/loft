@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
-// a plain enum with no operator, sorted: its declaration order.  Refused today — it has `<` and does not meet `Ordered` (P5-Q3).
+// a plain enum with no operator, sorted: its declaration order (P5-R2; refused today — it has `<` and does not meet `Ordered`, F4).
 // EXPECT: [Low,Mid,High] Low
 enum Rank { Low, Mid, High }
 fn main() { v = [Mid, High, Low]; v.sort(); println("{v} {min_of(v)}"); }

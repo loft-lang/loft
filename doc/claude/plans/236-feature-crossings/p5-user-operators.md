@@ -16,17 +16,18 @@ Measured on 2026-12-07 on `main` at `405faba78`; probes in
 store checker.  The crossing batch, the declaration order and the claims check followed
 the same day on the same build: [§ The crossing batch](#the-crossing-batch),
 [§ The claims check](#the-claims-check).  The first question was ruled that day
-(P5-R1): **a value struct is a value everywhere**.
+(P5-R1): **a value struct is a value everywhere**; the third too (P5-R2): **the
+declaration is a plain enum's order**.
 
 - [The reading](#the-reading)
 - [The use cases](#the-use-cases) — 11 cells, 10 right
 - [What exists](#what-exists) — the census and the cost
 - [A value struct at a call](#a-value-struct-at-a-call--ruled-p5-r1) — **ruled (P5-R1): a value struct is a value everywhere**
 - [An operator's operands (P5-Q2)](#an-operators-operands-p5-q2) — recommended, after C17's second form
-- [A plain enum has two orders (P5-Q3)](#a-plain-enum-has-two-orders-p5-q3) — **the owner's call**
+- [A plain enum's order](#a-plain-enums-order--ruled-p5-r2) — **ruled (P5-R2): the declaration is the order**
 - [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — a feature candidate
 - [The accumulator: C17's second form, widened](#the-accumulator-c17s-second-form-widened)
-- [The crossing batch](#the-crossing-batch) — 97 cells in all, 80 right on the interpreter, every miss a finding or a cell awaiting P5-R1's build
+- [The crossing batch](#the-crossing-batch) — 98 cells in all, 78 right on the interpreter, every miss a finding or a cell awaiting a ruling's build
 - [The claims check](#the-claims-check)
 - [Found on the way](#found-on-the-way)
 - [Not crossed](#not-crossed)
@@ -217,7 +218,27 @@ stay: `c = b + 1; d = b + 2` leaves `b` holding both points.
 is the fast one; then the operands `const`.  Under P5-Q1's B the rule is true of a value
 struct by P5-R1, and this question is about the plain struct only.
 
-## A plain enum has two orders (P5-Q3)
+## A plain enum's order — ruled (P5-R2)
+
+**Ruled (owner, 2026-12-07): E1 — the declaration is the order.**  A plain enum meets
+`Ordered` by its declaration, so `<=>`, `sort`, `min_of`, `max_of` and the bounded
+generics take it with no definition (F4, now with its last clause replaced); and a plain
+enum's own `operator compare` is refused where it is written.  An enum whose variants
+carry fields keeps `operator compare`, and a plain enum keeps every other operator.
+
+The cells state it: `design/b01` (the operator refused), `b03`, `b07`, `b09` (one order in
+every form, `Ordered` met) are not so on this build; `b02`, `b04`, `b05`, `b06`, `b08`
+(the declared `<`, another order by a key and by a wrapper, ties by a key, the other
+operators) are.
+
+**Owed with the build** (the builder stream's): F4 itself; the refusal and its cure,
+naming `sort_by` with a key or a wrapper type; the sentence in `(Op-Back)` and
+`(Op-EnumNum)`, `Ordered` in `(Op-Bound)`, and the `@C` id; the suite cell that puts
+`operator compare` on a plain enum; @F124 and LOFT_OPERATORS.md, which say a type's
+`compare` gives its order without excepting the plain enum.
+
+The question as it was put follows.
+
 
 F4 in the plan's register already holds half of this: a plain enum has `<` by its
 declaration and does not meet `Ordered`, and the owner's direction is to allow it
@@ -228,7 +249,7 @@ carried one clause this pass measured and now withdraws: *"a program's own
 Two rules answer one question differently.  `(Op-EnumNum)` gives a plain enum the order
 of its declaration, which `<`, a `sorted` or `index` keyed by it and a walk over it use.
 `(Op-Back)` lets `operator compare` define `<` for any type of the source.  Measured
-(`design/b01`, `b02`, `b03`):
+(`design/b01`, `b02`, `b03` as they stood before the ruling):
 
 | | no operator | `operator compare` that reverses the declaration |
 |---|---|---|
@@ -245,7 +266,7 @@ keyed collection.
 | E2 — the operator wins everywhere, keyed collections included | one order for `<` and the collections | every key comparison of such an enum calls a function where today it compares an integer; `for r in Rank` still walks the declaration, so two orders remain |
 | E3 — the operator wins where F4 said (today's answer with the operator) | two orders | — |
 
-**Recommended: E1**, which changes F4's clause.  It is the only one that leaves a single
+**Recommended, and ruled: E1**, which changes F4's clause.  It is the only one that leaves a single
 order, and it costs no run-time step.  An enum variant WITH fields has no declared `<`
 and takes `operator compare` as a struct does (measured); the rule concerns the plain
 enum only, and only `compare`: a plain enum keeps every other operator (`b08`).
@@ -256,12 +277,12 @@ enum only, and only `compare`: a plain enum keeps every other operator (`b08`).
   sort, a descending one included (`b04`); a wrapper type with its own `compare` gives
   one that `sort` and the bounded generics follow, while the enum keeps its declaration
   (`b05`).  What E1 takes away is an order with TIES written on the enum itself — two
-  severities that sort as one (`b06`) — which becomes the key or the wrapper.
+  severities that sort as one — which becomes the key (`b06`) or the wrapper.
 - *E2 cannot reach one order.*  With a reversing operator a range of variants, its
   reverse and a descending key `sorted<E[-r]>` still follow the declaration, as the
-  numbers of `e as integer` must (`b07`).  And an operator with ties makes two variants
-  equal by the order and different by `==` (`b06`): as a KEY they would have to be one
-  key or two.
+  numbers of `e as integer` must.  And an operator with ties makes two variants equal by
+  the order and different by `==`: as a KEY they would have to be one key or two.  (Both
+  measured before the ruling; the cells now state the ruling.)
 - *The cost of an order held in a function* (`cost/t05`, 400,000 values): on the
   interpreter a sort by the operator takes 4,167 ms where the same numbers as integers
   take 5; on the ship tier 66 against 78, the call compiled away.  A keyed collection
@@ -309,20 +330,21 @@ keyed records, `operator next`), `library/` 6, `order/` 4, `docs/` 13.  Each ans
 computed by hand in the cell's header; a cell that pins today's answer to an open
 question says so there.
 
-With the 12 cells of `everywhere/` and 5 more for P5-Q3 (`design/b04` to `b08`, all right) that is 97.
+With the 12 cells of `everywhere/` and 6 more for the enum's order (`design/b04` to `b09`) that is 98.
 
-| Configuration | Right, of 97 | Not right |
+| Configuration | Right, of 98 | Not right |
 |---|---|---|
-| the interpreter, store checks on | 80 | the nine findings and the eight awaiting P5-R1, below |
-| `--native`, `--native --ship` | 81 | the same, less `use/u11` (its leak shows only where the store checks run) |
-| `--width 32` | 79 | the seventeen, and `cross/x18` (P5-D4) |
-| the browser (`--html`) | 81 | the same sixteen as `--native` (the browser logs a `print` without a line end as a line of its own; the runner joins them) |
-| the store checker (`LOFT_OWN_ORACLE=check-records`) | silent on 96 | `use/u11` |
+| the interpreter, store checks on | 78 | the eight findings and the twelve awaiting the two rulings, below |
+| `--native`, `--native --ship` | 79 | the same, less `use/u11` (its leak shows only where the store checks run) |
+| `--width 32` | 77 | the twenty, and `cross/x18` (P5-D4) |
+| the browser (`--html`) | 79 | the same nineteen as `--native` (the browser logs a `print` without a line end as a line of its own; the runner joins them) |
+| the store checker (`LOFT_OWN_ORACLE=check-records`) | silent on 97 | `use/u11` |
 
-The nine findings: `design/b03` (P5-Q3), `d01` (P5-G1), `d02` (P5-G2), `use/u11`
-(P5-D1), `value/v04`, `v05` and `cross/x04b` (P5-D2), `cross/x05` (P5-G3), `docs/k11`
-(P5-D3).  The eight that state P5-R1 and are not so on this build: `value/v01`, `v02`,
-`v03`, `design/a02`, `everywhere/e02`, `e03`, `e05b`, `e09`.
+The eight findings: `design/d01` (P5-G1), `d02` (P5-G2), `use/u11` (P5-D1),
+`value/v04`, `v05` and `cross/x04b` (P5-D2), `cross/x05` (P5-G3), `docs/k11` (P5-D3).
+The eight that state P5-R1 and are not so on this build: `value/v01`, `v02`, `v03`,
+`design/a02`, `everywhere/e02`, `e03`, `e05b`, `e09`.  The four that state P5-R2:
+`design/b01`, `b03`, `b07`, `b09`.
 
 **What the crossings show.**
 
