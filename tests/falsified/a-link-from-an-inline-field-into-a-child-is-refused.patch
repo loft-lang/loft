@@ -1,0 +1,13 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 9e70e958c1..b9aece47bb 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -4776,7 +4776,7 @@ use a separate collection or add after the loop"
+                 .slot_links
+                 .get(self.context, self.vars.name(v))
+                 .unwrap_or_default();
+-            if facts.field && facts.other && facts.whole && facts.inline {
++            if false && facts.field && facts.other && facts.whole && facts.inline {
+                 // `@FR-B-OutOfLine` — a field of a holder stored in line is a place of the
+                 // holder's record, a child's field a slot of its own: no one kind of place.
+                 let name = self.vars.name(v).to_string();
