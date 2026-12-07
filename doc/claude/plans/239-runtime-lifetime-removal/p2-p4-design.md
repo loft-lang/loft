@@ -828,7 +828,8 @@ run time; they are P5's (`(L-CapKeep)`).  Guard
 `a_fn_ref_stored_back_asks_no_store_identity`.  Found on the way, on main: a callee whose
 returned closure captures its fn-ref parameter does not name the parameter in its return, so
 `f = wrapc(f)` frees the closure the new one reads (`(L-CapOwn)` says the result borrows the
-argument).  Such a callee is refused the move and keeps the run-time test until that is fixed.
+argument; loft#2831).  Such a callee is refused the move and keeps the run-time test until that
+is fixed.
 Open: `host_result`.  The moved variant takes
 record parameters only, and a callee whose every call is moved still emits its original body.
 
