@@ -19,6 +19,10 @@ P1b's first step takes off the two walks whose move is followed by a `return` (2
 P1a's two trials, a call's result and a block as arguments, take off seven more (26 → 19).  Three hand-written probes and the census are measured (§ What is
 measured); P0 holds the cells that could still prove the design false.
 
+**The plan is finished and closed, not parked (owner, 2026-12-07): finished means no
+construction uses the walk table.**  The path, each class with its case, what real code does
+(one class, F2, occurs in it) and its route, a form or a refusal: [finishing.md](finishing.md).
+
 ## Goal
 
 A `for` over a vector, or a cursor over one, that meets a change of that vector while it runs
@@ -31,7 +35,9 @@ Today the reason is a table: every running walk that may meet a move registers i
 reports to it, entries leave on every exit including an unwinding panic, and `sort` and
 `reverse` consult it to halt the program.
 
-**The table stays as the fallback, and its use only falls (owner, 2026-12-06).**  A walk the
+**Superseded 2026-12-07 by [finishing.md](finishing.md): no construction uses the table at
+the end, and a construction with no compile-time form is refused.**  The ruling it replaces:
+**the table stays as the fallback, and its use only falls (owner, 2026-12-06).**  A walk the
 compiler can follow by itself leaves the table; a walk that is hard to prove right stays on it,
 with today's answers, until its case is worked out.  No program is refused to get a walk off
 the table, and the table is deleted only if its count reaches zero.
@@ -203,7 +209,9 @@ Each cell that graduates becomes a suite cell under its rule with a `@falsified-
 1. Which hard class is worth a compile-time form at all?  P0's count decides the order; a
    class with a handful of walks may stay on the table for good.
 2. Does the sample's picture (no `call_ref`, no `yield`, no cursor) hold in the games and in
-   the five programs that do not compile?
+   the five programs that do not compile?  In the 245 real-code programs that compile, yes
+   (finishing.md § What real code does); `crawler`, the game's `main.loft` and the five
+   programs still do not compile.
 3. F7: is a change stamp that only skips a seek run-time logic to remove?
 
 ## Cross-arc dependencies
