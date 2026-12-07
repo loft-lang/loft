@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a probe D1 — the rule's own case: every call hands the two parameters stores that are apart (p1a-apart-at-the-calls.md § Steps, c).
+// `walk` loops over one parameter while a callee removes from a field of the other; by type the two may be one vector, and each of the two calls shows they are not.  The walk keeps its plain step (the census has no `R-WalkPlain` line for `walk`; with `LOFT_NO_WALK_APART_CALLS=1` it reads `move_param_apart_at_calls`).  Guards @FR-R-WalkPlain and @FR-I-Position.
+// Hand-computed: each walk sees all four; each call removes the first of the other vector.
+// EXPECT: 1 2 3 4 | [8,9] / 5 6 2 7 | [9]
+struct Bag { items: vector<integer> }
+fn drop_first(c: Bag) { c.items.remove(0); }
+fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn main() {
+  b = Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  r1 = walk(v, b);
+  s1 = "{b.items}";
+  w = [5, 6, 2, 7];
+  println("{r1}| {s1} / {walk(w, b)}| {b.items}");
+}

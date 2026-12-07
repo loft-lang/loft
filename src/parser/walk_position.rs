@@ -367,8 +367,8 @@ impl Parser {
 
     /// @PLN241 P1a, the measure — the pairs of heap parameters that some call does NOT show
     /// apart ([`Self::arguments_apart`]), each with the first reason found.  A pair that is
-    /// absent is shown apart at every call the program holds.  Report only: the decline
-    /// census lists them under `R-WalkPlain/apart-at-calls`.
+    /// absent is shown apart at every call that can reach the function.  The decline census
+    /// lists them under `R-WalkPlain/apart-at-calls`.
     fn param_pairs_shared_at_calls(&self) -> HashMap<(u32, u16, u16), &'static str> {
         let mut shared: HashMap<(u32, u16, u16), &'static str> = HashMap::default();
         // (callee, i, j) holds when (caller, p, q) does.
@@ -400,11 +400,17 @@ impl Parser {
                 }
             }
         }
+        let mut called: std::collections::HashSet<u32> = std::collections::HashSet::new();
         for caller in 0..self.data.definitions() {
             if !is_user_fn(caller) {
                 continue;
             }
             let def = self.data.def(caller);
+            def.code.walk(&mut |n| {
+                if let Value::Call(d, _) = n {
+                    called.insert(*d);
+                }
+            });
             let links = collect_local_links(&def.code, &def.variables, self);
             let aliases = collect_local_source_aliases(&def.code, &def.variables, self);
             def.code.walk(&mut |n| match n {
@@ -444,6 +450,15 @@ impl Parser {
                 }
                 _ => {}
             });
+        }
+        // What runs a function no call names (a harness, an entry point) is not in view.
+        for d in 0..self.data.definitions() {
+            if is_user_fn(d) && !called.contains(&d) {
+                let count = u16::try_from(self.data.def(d).attributes.len()).unwrap_or(0);
+                for (i, j) in pairs_of(d, count) {
+                    shared.entry((d, i, j)).or_insert("no call names it");
+                }
+            }
         }
         loop {
             let before = shared.len();
@@ -1504,31 +1519,27 @@ impl Parser {
                 )
             },
         );
+        // @PLN241 P1a — does some call fail to show a mover's parameter apart from a walked
+        // one?  Asked of the calls alone: it needs no type.
+        let seen_shared = movers.iter().any(|mp| {
+            crate::data::store_sharing_params(&self.data, env.d_nr, mp.root)
+                .iter()
+                .filter(|o| src_places.iter().any(|sp| sp.root == **o))
+                .any(|o| {
+                    let key = (env.d_nr, mp.root.min(*o), mp.root.max(*o));
+                    env.shared_at_calls.contains_key(&key)
+                })
+        });
         match (walked, moved) {
-            (Some(walked), Some(moved)) => {
-                if moved
+            (Some(walked), Some(moved))
+                if !moved
                     .iter()
-                    .any(|m| crate::data::type_may_hold(&self.data, m, &walked))
-                {
-                    // @PLN241 P1a, report only — the walk stays registered.
-                    let seen_shared = movers.iter().any(|mp| {
-                        crate::data::store_sharing_params(&self.data, env.d_nr, mp.root)
-                            .iter()
-                            .filter(|o| src_places.iter().any(|sp| sp.root == **o))
-                            .any(|o| {
-                                let key = (env.d_nr, mp.root.min(*o), mp.root.max(*o));
-                                env.shared_at_calls.contains_key(&key)
-                            })
-                    });
-                    if seen_shared {
-                        "move_param"
-                    } else {
-                        "move_param_apart_at_calls"
-                    }
-                } else {
-                    "move_param_apart_by_type"
-                }
+                    .any(|m| crate::data::type_may_hold(&self.data, m, &walked)) =>
+            {
+                "move_param_apart_by_type"
             }
+            _ if !seen_shared => "move_param_apart_at_calls",
+            (Some(_), Some(_)) => "move_param",
             _ => "move_param_type_unknown",
         }
     }
@@ -1570,13 +1581,20 @@ impl Parser {
                 // `@FR-R-WalkPlain` — a move that is apart by type reaches no walk: the step
                 // stays plain.
                 // `LOFT_NO_WALK_APART=1` registers such a walk as before.
-                if why != "move_param_apart_by_type"
-                    || crate::env_once!(std::env::var("LOFT_NO_WALK_APART").is_ok_and(|v| v != "0"))
-                {
-                    Some(why)
-                } else {
-                    None
-                }
+                // @PLN241 P1a — and so does one whose two parameters every call shows apart
+                // (`param_pairs_shared_at_calls`): no call hands them one store, so the
+                // mover's store is never the walked one.  `LOFT_NO_WALK_APART_CALLS=1`
+                // registers it as before.
+                let off = match why {
+                    "move_param_apart_by_type" => {
+                        crate::env_once!(std::env::var("LOFT_NO_WALK_APART").is_ok_and(|v| v != "0"))
+                    }
+                    "move_param_apart_at_calls" => crate::env_once!(
+                        std::env::var("LOFT_NO_WALK_APART_CALLS").is_ok_and(|v| v != "0")
+                    ),
+                    _ => true,
+                };
+                off.then_some(why)
             }
             (true, false, true) => Some("move_param_body"),
             (true, true, false) => Some("move_param_callee"),
