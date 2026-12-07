@@ -950,6 +950,14 @@ backends) registers every vector and slice walk in the runtime active-walk table
 walked vector (`Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`); it is the
 first bisect step when a walk skips or repeats an element after a move that `(R-WalkPlain)` missed.
 
+**`LOFT_NO_WALK_APART=1`** (`@FR-R-WalkPlain`, default-ON, post-pass-2, BOTH backends) registers
+a walk whose only possible mover is rooted at ANOTHER parameter and is apart from it by type —
+the moved place's declared type is not the walked vector's and cannot hold it
+(`Parser::place_types`, `walk_decline_reason`).  With the switch such a walk is registered as it
+was when the two parameters' types alone were compared; the decline census names the class
+`move_param_apart_by_type`.  The bisect step when a walk skips or repeats an element while a
+callee or the body moves a vector through another parameter.
+
 ## Runtime policies
 
 The runtime switches — repeat fills and self-appends, keyed collections, store claims and

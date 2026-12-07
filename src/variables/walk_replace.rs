@@ -16,6 +16,10 @@ pub(crate) enum PlaceStep {
     Element,
     /// Tuple member (`t.0`).
     TupleMember(u16),
+    /// Somewhere further down, past the depth a summary keeps (`record_param_or_capture_effect`).
+    /// It ends a place and matches no step, so the place names no vector a walk reads; what
+    /// is left is its ROOT, which the shared-parameter test reads (`@FR-F-ParamHeap`).
+    Deeper,
 }
 
 /// A syntactic place rooted at a frame variable (`v`, `b.nums`, `o.s.rs`, `v[0].nums`).
