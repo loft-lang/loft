@@ -86,7 +86,7 @@ pub fn duplicate_fn_names(b: ir::Bundle) -> vector<boolean> {
     if d.def_type != FUNCTION && d.def_type != DYNAMIC {
       continue;
     }
-    known = seen.names[d.name];
+    known = &seen.names[d.name];
     if known == null {
       seen.names += [Seen { name: d.name, count: 1 }];
     } else {

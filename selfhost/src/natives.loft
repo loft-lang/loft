@@ -861,7 +861,8 @@ fn par_call(stk: integer, sp: integer, pjobs: vector<ParJob>, k: integer, io: ve
       at += 8;
     }
   } else if job.kind == PAR_QUEUE_TEXT || (job.kind == PAR_DISCARD && job.wtexts > 0) {
-    pjobs[k].wbase = at;
+    wbase = at;
+    pjobs[k].wbase = wbase;
     for w in 0..job.wtexts {
       crt::slot_text_init(stk, at + w * 24);
     }
@@ -872,7 +873,7 @@ fn par_call(stk: integer, sp: integer, pjobs: vector<ParJob>, k: integer, io: ve
       at += 8;
     }
     for w in 0..job.wtexts {
-      crt::set_slot_ref(stk, at, stk, 1, 8 + job.wbase + w * 24);
+      crt::set_slot_ref(stk, at, stk, 1, 8 + wbase + w * 24);
       at += 16;
     }
   } else if job.kind == PAR_QUEUE_REF || (job.kind == PAR_DISCARD && job.dests > 0) {

@@ -87,6 +87,28 @@ fn run_scoped(a: vector<text>) {
   store_records::observe(b!, upto);
 }
 
+fn run_passed(a: vector<text>) {
+  b = load::load(a[0] ?? "");
+  std = load::load(a[1] ?? "");
+  if b == null || std == null {
+    eprintln("usage: passed <scoped image> <std image>");
+    exit(2);
+  }
+  post = if len(a) > 2 { load::load(a[2] ?? "") } else { null };
+  if post != null {
+    ir_passes::carry_native(b!, post!);
+  }
+  for r in ir_passes::close_program(b!) {
+    println("unscoped: {r}");
+  }
+  if post != null {
+    for r in ir_passes::fact_rows(b!, post!, el::std_count(std!)) {
+      println("fact: {r}");
+    }
+  }
+  print(report::defs_report(b!, el::std_count(std!)));
+}
+
 fn run_elab_stdlib(files: vector<text>) {
   e = el::new_el(syntax::prepare(lex::lex("")), "", true);
   for f in files {
@@ -246,6 +268,10 @@ fn main() {
   }
   if len(a) > 0 && a[0] == "--scoped" {
     run_scoped([for i in 1..len(a) { a[i]! }]);
+    return;
+  }
+  if len(a) > 0 && a[0] == "--passed" {
+    run_passed([for i in 1..len(a) { a[i]! }]);
     return;
   }
   if len(a) > 0 && a[0] == "--elab" {

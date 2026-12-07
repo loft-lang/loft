@@ -2134,6 +2134,16 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     return ex(ir::NdInsert { items: [free, detach, el_ir::v_set(v, x.code)] }, ir::TyVoid);
   }
+  // loft#2774 (`@FR-F-ParamRebind`): `null` into an optional collection or struct-enum parameter
+  // detaches the parameter from the caller's store and witnesses the entry value.
+  if vars.vars[v].argument && el_vars::tp(vars, v) is TyOptional && (el_convert::struct_enum(pt0) || el_types::is_collection(pt0)) && !hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && e.p.nodes[rhs!] is SNull {
+    el_vars::drop_use(vars, v);
+    if e.first_pass {
+      return ex(el_ir::v_set(v, ir::NdNull), ir::TyVoid);
+    }
+    norig2 = el_vars::rebind_witness(vars, v);
+    return ex(ir::NdInsert { items: [el_ir::cl(e, "OpFreeRefIfDistinct", [ir::NdVar { n: v }, ir::NdVar { n: norig2 }]), el_ir::cl(e, "OpInitRefSentinel", [ir::NdVar { n: v }]), el_ir::v_set(v, el_ir::cl(e, "OpNullRefSentinel", []))] }, ir::TyVoid);
+  }
   // `rebind_local_heap_param` for a struct-enum parameter: any value of the enum — a variant
   // literal is built apart, as it is into an enum local — rebinds locally the same way.
   if vars.vars[v].argument && el_convert::struct_enum(pt0) && !hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(e.p.nodes[rhs!] is SVecLit) {
@@ -2161,7 +2171,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // a whole-value write through it copies into the place (`copy_ref`, loft#1376), where a
   // plain view would rebind — not carried yet, so refused by name.  A new `&` re-points it.
   amp_rhs = match e.p.nodes[rhs!] { SUnary { op } => op == "&", _ => false };
-  if amp_rhs && match e.p.nodes[rhs!] { SUnary { e: o } => o != null && !(e.p.nodes[o!] is SName), _ => false } && !vars.amp_places.contains(v) {
+  amp_place_rhs = amp_rhs && match e.p.nodes[rhs!] { SUnary { e: o } => o != null && !(e.p.nodes[o!] is SName), _ => false };
+  if ended_bind != v && amp_place_rhs && !vars.amp_places.contains(v) {
     vars.amp_places += [v];
     el_vars::set_amp_link(vars, v);
   }
@@ -2198,10 +2209,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // write moves the next child into that slot (`OpMoveChildRec`) and reads it again.  The
   // first pass records the write; the second pass's bind acts on it.
   lkey = e.context * 65536 + v;
-  if !amp_rhs && vars.amp_places.contains(v) && e.first_pass && op == "=" && !e.slot_links.contains(lkey) && !vars.vars[v].argument {
+  amp_live = ended_bind != v && vars.amp_places.contains(v);
+  slot_live = ended_bind != v && vars.slot_of.contains(v);
+  if !amp_rhs && amp_live && e.first_pass && op == "=" && !e.slot_links.contains(lkey) && !vars.vars[v].argument {
     e.slot_links += [lkey];
   }
-  if amp_rhs && !e.first_pass && op == "=" && e.slot_links.contains(lkey) {
+  if amp_rhs && ended_bind != v && !e.first_pass && op == "=" && e.slot_links.contains(lkey) {
     bx = expression(e, vars, rhs!);
     inner_get = match el_ir::unspan(bx.code) { NdCall { def_nr: bd, args: ba } => if el::def(e, bd).name == "OpRefFromChildRec" && len(ba) == 1 { ba[0]! } else { ir::NdNull }, _ => ir::NdNull };
     // A link bound again (`cur = &cur.next` in a walk) writes the slot it has.
@@ -2228,7 +2241,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     // (Any other place — a field, an element — is bound as it always is; the bind above read
     // nothing that mints.)
   }
-  if !amp_rhs && !e.first_pass && op == "=" && vars.slot_of.contains(v) {
+  if !amp_rhs && !e.first_pass && op == "=" && slot_live {
     wsv = -1;
     for so in vars.slot_of {
       if so == v {
@@ -2253,7 +2266,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // link names (a call's store given away).  So is a named record (loft#2653,
   // `@FR-B-Ref-Write`): only a value spelled `&` re-points (`@FR-B-Ref-Repoint`).  Its store
   // stays its own, so no give-away bit; a shape this does not carry yet is refused by name.
-  if !amp_rhs && vars.amp_places.contains(v) && struct_ref(e, vb) >= 0 && op == "=" && e.p.nodes[rhs!] is SName {
+  if !amp_rhs && amp_live && struct_ref(e, vb) >= 0 && op == "=" && e.p.nodes[rhs!] is SName {
     nx = expression(e, vars, rhs!);
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
@@ -2264,7 +2277,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el::refuse(e, "a whole-value write through a `&` link to a record place");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if !amp_rhs && vars.amp_places.contains(v) && struct_ref(e, vb) >= 0 && op == "=" && !(e.p.nodes[rhs!] is SName) {
+  if !amp_rhs && amp_live && struct_ref(e, vb) >= 0 && op == "=" && !(e.p.nodes[rhs!] is SName) {
     lit = e.p.nodes[rhs!] is SStructLit && struct_literal_def(e, rhs!) == struct_ref(e, vb);
     if lit || e.p.nodes[rhs!] is SCall {
       wx = expression(e, vars, rhs!);
@@ -2279,7 +2292,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       }
     }
   }
-  if !e.first_pass && !amp_rhs && vars.amp_places.contains(v) && (struct_ref(e, vb) >= 0 || el_convert::struct_enum(vb)) && !(e.p.nodes[rhs!] is SName && struct_ref(e, vb) >= 0) {
+  if !e.first_pass && !amp_rhs && amp_live && (struct_ref(e, vb) >= 0 || el_convert::struct_enum(vb)) && !(e.p.nodes[rhs!] is SName && struct_ref(e, vb) >= 0) {
     el::refuse(e, "a whole-value write through a `&` link to a record place");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2873,10 +2886,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // A loop's variable splits at ANY type, on both passes: it viewed an element of the walked
   // collection, so a bind that reused it would write through that view.
   if ended_bind >= 0 && ended_bind == v {
-    nv = split_ended_bind(e, vars, v, x.tp, el_ex_pattern::statement_end(e, at), true);
+    nv = split_ended_bind(e, vars, v, x.tp, el_ex_pattern::statement_end(e, at), !amp_rhs, amp: amp_rhs);
     if nv != v {
       x = ex(el_ex_base::rename_var(x.code, v, nv), x.tp);
       v = nv;
+    }
+    if amp_place_rhs && !vars.amp_places.contains(v) {
+      vars.amp_places += [v];
+      el_vars::set_amp_link(vars, v);
     }
   }
   if el_ex_place::promotes_text_param(e, vars, v) {
@@ -3423,7 +3440,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
 // could not type it against yet (`rebind_split_unforced`), or (an undeclared bind only) that
 // differs from it only in absence or views another base (`views_another_base`)?  The new binding (`rebind_after_block`, named by the token
 // `tok` ends at), or `old`.  The plain bind and the declared one both ask (Rust's two sites).
-pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT, tok: integer, plain: boolean) -> integer {
+pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT, tok: integer, plain: boolean, amp: boolean = false) -> integer {
   // `body_local_binding` (loft#1145): a body local another loop bound, bound again in this loop
   // where the retype would be refused or differs only in absence, takes this loop's own binding.
   if old == vars.loop_split_old {
@@ -3433,7 +3450,8 @@ pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::Typ
     }
     return old;
   }
-  if el_vars::was_loop_var(vars, old) || (!el_types::is_unknown(t) && (el_ex_closure::retype_refused(e, vars, old, t) || el_ex_closure::rebind_split_unforced(e, vars, old, t, tok) || (plain && el_ex_closure::differs_in_absence(e, vars, old, t)) || (plain && el_ex_closure::views_another_base(e, vars, old, t)))) {
+  link_changes = !el_vars::was_loop_var(vars, old) && (vars.amp_places.contains(old) != amp) && (struct_ref(e, el_types::base(t)) >= 0 || el_convert::struct_enum(el_types::base(t)));
+  if link_changes || el_vars::was_loop_var(vars, old) || (!el_types::is_unknown(t) && (el_ex_closure::retype_refused(e, vars, old, t) || el_ex_closure::rebind_split_unforced(e, vars, old, t, tok) || (plain && el_ex_closure::differs_in_absence(e, vars, old, t)) || (plain && el_ex_closure::views_another_base(e, vars, old, t)))) {
     return el_ex_closure::rebind_after_block(e, vars, old, t, tok);
   }
   old

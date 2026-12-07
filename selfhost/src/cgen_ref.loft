@@ -169,6 +169,13 @@ fn ref_ops_0(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   if name == "OpFreeRefIfDistinct" && count == 2 {
     slot = loop_shape::var_of(loop_shape::unspan(args[0]));
     if slot >= 0 && (w.shapes[slot] ?? "") == "ref" {
+      is_null_sent = (env_variable("LOFT_NO_KEPT_FREE") ?? "0") == "0" && match loop_shape::unspan(args[1]) {
+        NdCall { def_nr: nd, args: na } => len(na) == 0 && x.b.data.definitions[nd]!.name == "OpNullRefSentinel",
+        _ => false,
+      };
+      if is_null_sent {
+        return E { code: "loft_free_var(cx, &{w.names[slot]!})", kind: K_VOID };
+      }
       other = cgen_fn::expr(x, w, args[1], ind);
       return E { code: "loft_free_var_distinct(cx, &{w.names[slot]!}, {as_ref(w, other)})", kind: K_VOID };
     }
@@ -299,7 +306,7 @@ fn ref_ops_1(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   if name == "OpDistinctStore" && count == 2 {
     a = cgen_fn::arg(x, w, args, 0, ind);
     b = cgen_fn::arg(x, w, args, 1, ind);
-    return E { code: "({as_ref(w, a)}.store_nr != {as_ref(w, b)}.store_nr)", kind: K_COND };
+    return E { code: "LOFT_DISTINCT_STORE({as_ref(w, a)}, {as_ref(w, b)})", kind: K_COND };
   }
   if name == "OpGetEnum" && count == 2 {
     fld = cgen_fn::literal(w, args[1], "field") ?? return none();

@@ -7683,11 +7683,27 @@ fn main() {
             sandbox_check_mode = true;
             native_mode = false;
         } else if a == "--emit-c" {
-            emit_c = argv.get(i).cloned();
+            let Some(out) = argv.get(i).cloned() else {
+                eprintln!("loft: --emit-c needs the path to write the C unit to");
+                std::process::exit(2);
+            };
+            if fa::has_extension(out.as_str(), "loft") {
+                eprintln!("loft: --emit-c needs an output `.c` path before `{out}`");
+                std::process::exit(2);
+            }
+            emit_c = Some(out);
             i += 1;
             native_mode = false;
         } else if a == "--emit-c-bodies" {
-            emit_c_bodies = argv.get(i).cloned();
+            let Some(out) = argv.get(i).cloned() else {
+                eprintln!("loft: --emit-c-bodies needs the path to write the C bodies to");
+                std::process::exit(2);
+            };
+            if fa::has_extension(out.as_str(), "loft") {
+                eprintln!("loft: --emit-c-bodies needs an output `.c` path before `{out}`");
+                std::process::exit(2);
+            }
+            emit_c_bodies = Some(out);
             i += 1;
             native_mode = false;
         } else if a == "--emit-image" {
@@ -7695,6 +7711,10 @@ fn main() {
                 eprintln!("loft: --emit-image needs the path to write the image to");
                 std::process::exit(2);
             };
+            if fa::has_extension(out.as_str(), "loft") {
+                eprintln!("loft: --emit-image needs an output image path before `{out}`");
+                std::process::exit(2);
+            }
             emit_image = Some(out);
             i += 1;
             native_mode = false;
@@ -7703,6 +7723,10 @@ fn main() {
                 eprintln!("loft: --emit-run-image needs the path to write the image to");
                 std::process::exit(2);
             };
+            if fa::has_extension(out.as_str(), "loft") {
+                eprintln!("loft: --emit-run-image needs an output image path before `{out}`");
+                std::process::exit(2);
+            }
             emit_run_image = Some(out);
             i += 1;
             native_mode = false;
@@ -9376,7 +9400,43 @@ fn main() {
         std::process::exit(final_code);
     }
 
+    if emit_image.is_some() && emit_run_image.is_some() {
+        eprintln!(
+            "loft: `--emit-image` and `--emit-run-image` write different compiler stages; \
+             run them one at a time"
+        );
+        std::process::exit(2);
+    }
+
     if file_name.is_empty() {
+        for (flag, set) in [
+            ("--emit-image", emit_image.is_some()),
+            ("--emit-run-image", emit_run_image.is_some()),
+            ("--emit-c", emit_c.is_some()),
+            ("--emit-c-bodies", emit_c_bodies.is_some()),
+            ("--check", check_only),
+            ("--dump", dump_only),
+            ("--introspect", introspect_mode),
+            ("sandbox-check", sandbox_check_mode),
+            ("--native-debug", native_debug),
+            ("--native-c", native_c_named && native_requested),
+            ("--native", native_requested),
+            ("--native-emit", native_emit.is_some()),
+            ("--native-wasm", native_wasm.is_some()),
+            ("--native-esp", native_esp.is_some()),
+            ("--native-android", native_android.is_some()),
+            ("--html", html_out.is_some()),
+            ("--out", dist_dir.is_some()),
+            ("--ship", ship_build),
+            ("--script", script_mode),
+        ] {
+            if set {
+                eprintln!(
+                    "loft: `{flag}` needs a `.loft` source file (`loft {flag} … <file.loft>`)"
+                );
+                std::process::exit(2);
+            }
+        }
         // No file and no subcommand: drop into the interactive REPL (like `python`
         // or `node`).  Works for a terminal and for piped input; the banner
         // advertises `:help`.

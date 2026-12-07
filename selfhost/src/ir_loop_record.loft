@@ -105,7 +105,10 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     hs: vector<integer> = [];
     code = rewrite(d.code[0]!, recs, ops, hv, hs);
     b.data.definitions[d#index].code = [code];
-    f = b.data.definitions[d#index]!.variables;
+    f = &b.data.definitions[d#index].variables;
+    if f == null {
+      continue;
+    }
     for v in hv {
       f.variables[v].scope = hs[v#index]!;
     }

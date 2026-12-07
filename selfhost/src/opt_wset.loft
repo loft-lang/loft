@@ -23,10 +23,11 @@ pub struct WSet {
   pub whole: vector<integer>,
   pub retbufs: vector<integer>,
   pub own: vector<integer>,
+  pub through: vector<integer>,
 }
 
 pub fn empty() -> WSet {
-  WSet { off_tp: [], off_at: [], whole: [], retbufs: [], own: [] }
+  WSet { off_tp: [], off_at: [], whole: [], retbufs: [], own: [], through: [] }
 }
 
 fn has(list: vector<integer>, x: integer) -> boolean {
@@ -40,7 +41,7 @@ fn has(list: vector<integer>, x: integer) -> boolean {
 
 // `WriteSet::evicts`: does the set write field `fld` of record type `tp`?
 pub fn evicts(s: WSet, tp: integer, fld: integer) -> boolean {
-  if has(s.whole, tp) || has(s.retbufs, tp) || has(s.own, tp) {
+  if has(s.whole, tp) || has(s.retbufs, tp) || has(s.own, tp) || len(s.through) > 0 {
     return true;
   }
   for t in s.off_tp {
@@ -51,7 +52,7 @@ pub fn evicts(s: WSet, tp: integer, fld: integer) -> boolean {
   false
 }
 
-fn extend(s: WSet, o: WSet) {
+fn extend_from_callee(s: WSet, o: WSet) {
   for t in o.off_tp {
     s.off_tp += [t];
     s.off_at += [o.off_at[t#index]!];
@@ -64,6 +65,15 @@ fn extend(s: WSet, o: WSet) {
   }
   for t in o.own {
     s.own += [t];
+  }
+}
+
+fn extend(s: WSet, o: WSet) {
+  extend_from_callee(s, o);
+  for t in o.through {
+    if !has(s.through, t) {
+      s.through += [t];
+    }
   }
 }
 
@@ -352,7 +362,79 @@ fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: intege
   }
   if opt_writes::call_writes_store(b, w, def_nr) {
     inner = callee_writes(b, w, def_nr) ?? return false;
-    extend(set, inner);
+    if !map_through(b, d, inner, def_nr, args, set) {
+      return false;
+    }
+    extend_from_callee(set, inner);
+  }
+  true
+}
+
+fn map_through(b: ir::Bundle, d: ir::Definition, cw: WSet, callee: integer, args: vector<ir::Node>, set: WSet) -> boolean {
+  cdef = b.data.definitions[callee]!;
+  for t in cw.through {
+    if t < 0 || t >= len(cdef.variables.variables) {
+      return false;
+    }
+    nm = cdef.variables.variables[t]!.name;
+    pos = -1;
+    for a in cdef.attributes {
+      if a.name == nm && pos < 0 {
+        pos = a#index;
+      }
+    }
+    if pos < 0 || pos >= len(args) {
+      return false;
+    }
+    arg = loop_shape::unspan(args[pos]!);
+    handled = false;
+    match arg {
+      NdVar { n: x } => {
+        if opt_writes::through_ref_param(d, x) {
+          if !has(set.through, x) {
+            set.through += [x];
+          }
+          handled = true;
+        }
+      },
+      NdCall { def_nr: cd, args: ca } => {
+        cnm = def_name(b, cd);
+        if cnm == "OpCreateStack" && len(ca) > 0 {
+          xv = match loop_shape::unspan(ca[0]!) { NdVar { n: xv0 } => xv0, _ => -1 };
+          if xv < 0 || (binds::base(var_tp(d, xv)) is TyRefVar) {
+            return false;
+          }
+          tp = plain_tp(b, var_tp(d, xv));
+          if tp >= 0 {
+            set.whole += [tp];
+          }
+          handled = true;
+        } else if cnm == "OpGetField" && len(ca) >= 2 {
+          off = match loop_shape::unspan(ca[1]!) { NdInt { n: o } => o, _ => -1 };
+          if off < 0 {
+            return false;
+          }
+          chain: vector<integer> = [];
+          kind = setter_target(b, d, ca[0]!, chain);
+          if kind == UNKNOWN {
+            return false;
+          }
+          if kind == RECORD {
+            for c in chain {
+              if c#index % 2 == 0 {
+                set.off_tp += [c];
+                set.off_at += [chain[c#index + 1]! + off];
+              }
+            }
+          }
+          handled = true;
+        }
+      },
+      _ => {},
+    }
+    if !handled {
+      return false;
+    }
   }
   true
 }
@@ -365,6 +447,9 @@ pub fn body_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, node: ir::
   opt_non_sentinel::walk(node, fn(n: ir::Node) {
     match n {
       NdSet { var, inner } => {
+        if opt_writes::through_ref_param(d, var) && !has(set.through, var) {
+          set.through += [var];
+        }
         own_mint = false;
         minted = false;
         match loop_shape::unspan(inner) {
