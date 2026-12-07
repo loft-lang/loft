@@ -12,7 +12,7 @@
 //! of moved parameters, spelled into the name as `<key>@mv<mask>` so every image of the program
 //! carries it ([`crate::data::Definition::moved_params`]).
 //!
-//! The first use is a local stored back, `t = f(t)`.  The shared body (`(F-ParamHeap)`: a
+//! The first use is a local stored back, `t = f(t)`.  The shared body (`@FR-F-ParamHeap`: a
 //! parameter's store is the caller's) leaves the caller a test after the call: free the store
 //! `t` held unless the answer names it.  The moved body owns that store instead: its parameter
 //! is bound at entry, as itself (`OpRefAlias`, no copy), to an owned local, which the scope pass
@@ -21,6 +21,12 @@
 //! not a rule beside it: it is taken only where no program can tell — no other argument of the
 //! call reaches the store (`probes/p4/q3-sibling-store-back.loft`), and every exit of the callee
 //! answers the parameter itself or a value that does not borrow it.
+//!
+//! `@FR-R-Rebind` has the first claim on the same site: where the local's own record can be
+//! the call's buffer, the callee writes it in place and no store is freed or minted, so
+//! `rebind_place` reads a moved call as its origin and names the origin again when it admits.
+//! `LOFT_NO_MOVED_VARIANT=1` keeps the shared body; `LOFT_MOVED_VARIANT=report` names each
+//! site and why it was or was not moved.
 
 use crate::data::{Data, DefType, Type, Value};
 use crate::fxhash::FxHashMap as HashMap;
@@ -220,7 +226,7 @@ fn decide(
             && attrs.get(j).is_some_and(|at| at.hidden)
             && data.def(caller).code().any_node(&mut |n| {
                 !matches!(n, Value::Set(x, val) if x == b && is_null(data, val))
-                    && crate::opt::buffer_guards::writes_slot_here(n, *b, data, false)
+                    && crate::use_analysis::writes_slot_here(n, *b, data, false)
             })
         {
             return Err("the call's buffer is made live");
@@ -266,21 +272,13 @@ fn answers_param_whole(data: &Data, f: u32, i: usize) -> Result<(), &'static str
     // keeps it forever.  A callee that writes the parameter's slot stays shared.
     if def
         .code
-        .any_node(&mut |n| crate::opt::buffer_guards::writes_slot_here(n, p, data, false))
+        .any_node(&mut |n| crate::use_analysis::writes_slot_here(n, p, data, false))
     {
         return Err("the callee writes the parameter's slot");
     }
     let mut ok = true;
     let mut answered = false;
-    let is_p = |x: &Value| {
-        fn tail(v: &Value) -> &Value {
-            match v.unspan() {
-                Value::Block(bl) => bl.operators.last().map_or(v, tail),
-                other => other,
-            }
-        }
-        matches!(tail(x), Value::Var(y) if *y == p)
-    };
+    let is_p = |x: &Value| matches!(last_value(x), Value::Var(y) if *y == p);
     def.code.walk(&mut |n| {
         if let Value::Return(x) = n {
             ok = ok && leaf_answers(data, f, &def.variables, p, x, true);
@@ -288,11 +286,13 @@ fn answers_param_whole(data: &Data, f: u32, i: usize) -> Result<(), &'static str
         }
     });
     let tail = match def.code.unspan() {
-        Value::Block(bl) if !matches!(bl.result, Type::Void) => {
-            bl.operators.last().is_none_or(|l| {
-                answered = answered || is_p(l);
-                leaf_answers(data, f, &def.variables, p, l, true)
-            })
+        Value::Block(bl) => {
+            let valued = bl.result != Type::Void;
+            !valued
+                || bl.operators.last().is_none_or(|l| {
+                    answered = answered || is_p(l);
+                    leaf_answers(data, f, &def.variables, p, l, true)
+                })
         }
         _ => true,
     };
@@ -306,6 +306,14 @@ fn answers_param_whole(data: &Data, f: u32, i: usize) -> Result<(), &'static str
         Ok(())
     } else {
         Err("no exit answers the parameter")
+    }
+}
+
+/// The value a block yields: its last operator, through nested blocks.
+fn last_value(v: &Value) -> &Value {
+    match v.unspan() {
+        Value::Block(bl) => bl.operators.last().map_or(v, last_value),
+        other => other,
     }
 }
 

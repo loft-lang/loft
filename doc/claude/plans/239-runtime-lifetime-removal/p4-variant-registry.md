@@ -114,8 +114,11 @@ Two faults of the hand-written move, on the branch tip, both backends; not measu
    and retargets the call of `t = f(t)`; (c) the variant's protocol follows from the mode
    and the shared body's: a moved variant whose shared return names only moved parameters
    hands the caller a store it owns, so `settle_returns` has nothing to settle for it.
-   Next: the registry with that skeleton, then the first rewrite (`t = f(t)`, the one with
-   no parse-time lowering to replace).
+   Built for the local store-back (`t = f(t)`, mode *moved*):
+   [p2-p4-design.md § S4](p2-p4-design.md#steps-2) records it.  A variant is made after
+   pass 2, at the start of the scope pass, from the final body; the twins registry holds it and
+   its name carries the mode mask.  Next: the field store-back, which first needs the
+   sentinel named there.
 2. **With S5:** the mode *copied at the answering exit*.
 3. **With C13 step 2:** the mode *by index* and its body builder.  Guard:
    `v1-variant-crossing-src.loft` answering A `410 7 614` and B `7410 7 7614`.

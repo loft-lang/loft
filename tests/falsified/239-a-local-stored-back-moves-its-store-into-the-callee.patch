@@ -1,0 +1,13 @@
+diff --git a/src/bind_lowering.rs b/src/bind_lowering.rs
+index 76017839eb..0ebc1b1d7c 100644
+--- a/src/bind_lowering.rs
++++ b/src/bind_lowering.rs
+@@ -1058,7 +1058,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
+         data.def(d_nr).name(),
+         function.name(v)
+     );
+-    let free = if null_reset_of_temp || moved_in {
++    let free = if null_reset_of_temp {
+         DisplacedFree::None
+     } else if owned_ref && (rhs_reads_v || rhs_is_new_record || nullable_local || reads_view) {
+         DisplacedFree::Stash

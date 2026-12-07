@@ -55,6 +55,7 @@
 //! and why.
 
 use crate::data::{Data, DefType, Type, Value};
+use crate::use_analysis::writes_slot_here;
 
 /// May evaluating `code` write variable `v`'s SLOT — not a field or element through it?  A
 /// `Set` (unless `fresh`: then only one of a non-null value); an operator taking the slot as its
@@ -65,49 +66,6 @@ use crate::data::{Data, DefType, Type, Value};
 /// release leave it holding nothing or its own mint.
 fn writes_slot(code: &Value, v: u16, data: &Data, fresh: bool) -> bool {
     code.any_node(&mut |n| writes_slot_here(n, v, data, fresh))
-}
-
-/// [`writes_slot`] for the node itself, not its children.
-pub(crate) fn writes_slot_here(node: &Value, slot: u16, data: &Data, fresh: bool) -> bool {
-    let is_v = |arg: &Value| matches!(arg.unspan(), Value::Var(x) if *x == slot);
-    match node {
-        Value::Set(target, val) => {
-            *target == slot
-                && !(fresh
-                    && (matches!(val.unspan(), Value::Null)
-                        || matches!(val.unspan(), Value::Call(d, a) if a.is_empty()
-                            && data.def(*d).name() == "OpNullRefSentinel")))
-        }
-        Value::CallRef(..) => true,
-        Value::Iter(x, _, _, _)
-        | Value::TupleGet(x, _)
-        | Value::TuplePut(x, _, _)
-        | Value::FnRef(_, x, _)
-        | Value::FnRefDnr(x) => *x == slot,
-        Value::Call(d, args) if args.iter().any(is_v) => {
-            let def = data.def(*d);
-            let name = def.name();
-            if name.starts_with("Op") {
-                is_v(&args[0])
-                    && (name.starts_with("OpInit")
-                        || name.starts_with("OpClear")
-                        || name.starts_with("OpAppend")
-                        || name.starts_with("OpCreate")
-                        || name.starts_with("OpPut")
-                        || (!fresh
-                            && (name.starts_with("OpDatabase") || name.starts_with("OpFree"))))
-            } else {
-                args.iter().enumerate().any(|(k, a)| {
-                    is_v(a)
-                        && def
-                            .attributes
-                            .get(k)
-                            .is_none_or(|p| matches!(p.typedef.base(), Type::RefVar(_)))
-                })
-            }
-        }
-        _ => false,
-    }
 }
 
 /// The value an expression answers: through spans and the tails of blocks.

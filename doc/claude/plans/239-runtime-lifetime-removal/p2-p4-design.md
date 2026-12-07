@@ -733,6 +733,33 @@ without the sibling check.  Red: a leak of the moved
 subtree on an exit that answers a fresh node, or a node freed while the tree still links it;
 falsified by a build that frees the moved parameter on the exit that answers it.
 
+*Record (2026-12-07) — S4a, the local stored back, built* (tuxedo-performance).  `t = f(t)` names
+`f@mv<mask>` (`src/variants.rs`; `Assumption::Moved`, the mask read back from the name by
+`Definition::moved_params`, as `@st<mask>` is, so it survives the program cache).  The
+variant binds the parameter at entry to an owned local (`_mv_N = OpRefAlias(p)`) and reads
+that local where the body read the parameter, so the scope pass frees it on every exit that
+does not answer it without a new rule; its return no longer names the parameter.  The
+caller's bind displaces nothing (`bind_lowering::moves_in`).  The rewrite runs first in
+`scopes::check`, on the parser's final bodies, closed under the variants' own calls.
+Taken only where (`LOFT_MOVED_VARIANT=report` names each decline): the local owns its store
+(deps empty or only itself), is handed once at a by-value record parameter, no other argument
+reaches its store, the call's buffer is never made live in the caller, and the callee answers
+the parameter only whole — not a view of it, not in an arm of a value `if` (the join
+temporary's bind copies an owned local), never rebinding it (`(F-ParamRebind)` keeps an entry
+store forever), and on at least one exit (an always-fresh answer gains nothing).
+`@FR-R-Rebind` has the first claim: where the local's own record can be the buffer, the write
+is in place and costs no store, so `rebind_place` reads a moved call as its origin and, when
+it admits, names the origin again.  What S4a takes is therefore the nullable local
+(`t: Tree? = insert_rec(t, k)`) and callees `@FR-R-Rebind` declines.  Guard
+`tests/scripts/239-a-local-stored-back-moves-its-store-into-the-callee.loft` (m1–m3 moved,
+r1–r3 in place, k1–k8 declined, v1), IR and byte-code pins in `tests/answer_guards.rs`, receipt
+`tests/falsified/239-a-local-stored-back-moves-its-store-into-the-callee.patch` (the caller
+still releasing the displaced store).  Switch: `LOFT_NO_MOVED_VARIANT=1`.
+Open: S4b, the field store-back.  `@FR-R-HostStore` already proves the answer is the child or
+a record minted into the host's store; its remaining `OpDistinctStore` guard covers a host
+that is not a heap store and a callee that rebinds its argument, so removing it first needs a
+usage sentinel showing whether a write-back host is ever a stack record or null.
+
 **S5 — bound use: the move body when the argument is dead after, the copy body when it is live
 (M).** The rest of G1 and G3 (`get_free_vars.rs:970`, `:1057`, `pair_literal_buffers`,
 `free_vars.rs:1080`, `scan_set.rs:3081`, `return_field.rs:515`), the rebound parameter that an
