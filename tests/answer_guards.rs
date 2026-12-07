@@ -57,6 +57,7 @@ fn introspect(file: &str, env: &[(&str, &str)]) -> String {
         .env_remove("LOFT_NO_HOST_STORE_STATIC")
         .env_remove("LOFT_NO_LAZY_BUFFER")
         .env_remove("LOFT_NO_PRODUCER_OWNED")
+        .env_remove("LOFT_NO_FRESH_FNREF_REBIND")
         .arg("introspect")
         .arg(script(file));
     for (k, v) in env {
@@ -398,5 +399,40 @@ fn a_droppable_vector_rebind_asks_no_store_identity() {
     assert!(
         s1.contains("OpDistinctStore"),
         "s1 IR under LOFT_NO_PRODUCER_OWNED=1: the identity form\n{s1}"
+    );
+}
+
+/// `@FR-L-CapOwn` (@PLN239 P4 S4, `fnref_call_rebind`): a fn-ref local rebound from a call asks
+/// no store identity — a call handed the local takes the callee's moved body, a call handed
+/// nothing that can hold a closure answers another one.  The callee that hands the closure back
+/// on one path frees it on the other.  With both switches set the identity form comes back:
+/// the control that the pin can fail.
+#[test]
+fn a_fn_ref_stored_back_asks_no_store_identity() {
+    let file = "239-a-fn-ref-stored-back-releases-what-it-displaced-once.loft";
+    let on = introspect(file, &[]);
+    for f in ["n_k1", "n_k2", "n_k3", "n_k4", "n_k5", "n_k6", "n_k7"] {
+        let ir = ir_section(&on, f);
+        assert!(
+            !ir.contains("OpDistinctStore") && !ir.contains("OpFnRefDetachShared"),
+            "{f} IR: the rebind asks no store identity\n{ir}"
+        );
+    }
+    let pick = ir_section(&on, "n_pick@mv1");
+    assert!(
+        pick.contains("OpDropFnRef(_mv_") && pick.contains("return _mv_"),
+        "pick's moved body frees the closure on one exit and hands it up on the other\n{pick}"
+    );
+    let off = introspect(
+        file,
+        &[
+            ("LOFT_NO_MOVED_VARIANT", "1"),
+            ("LOFT_NO_FRESH_FNREF_REBIND", "1"),
+        ],
+    );
+    let k1 = ir_section(&off, "n_k1");
+    assert!(
+        k1.contains("OpDistinctStore"),
+        "k1 IR with both switches set: the identity form\n{k1}"
     );
 }

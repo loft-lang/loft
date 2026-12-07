@@ -810,7 +810,26 @@ c1–c10); IR pin `a_droppable_vector_rebind_asks_no_store_identity`; the #1596 
 and the matrix on both backends under strict stores, poison and both leak checks; the records
 ratchet passes.  The checker reads the double drop only with `LOFT_RECORDS_HOOK_TWICE=1` and
 misses the loop-body leak (STORE_RECORDS.md § Open work).
-Open: `fnref_call_rebind` and `host_result`, each its own sub-step.  The moved variant takes
+*Record (2026-12-07) — `fnref_call_rebind`, built.*  A fn-ref rebind asked one question at
+run time, in both its forms (`closure_keep_rebind`'s `__fkeep` and `fnref_call_rebind`'s
+`OpFnRefDetachShared`): is the new value the closure it displaced?  Over the corpus no site hands
+the local to its own call; every right-hand side is a function constant, a call handed nothing
+that holds a closure, a field copy or a closure build.  Two static facts now answer it.  A
+function constant, null, or a call none of whose arguments is the local or of a type that can
+carry a fn-ref answers another closure, and the displaced one is released plainly
+(`Scopes::rhs_is_another_closure`, `LOFT_NO_FRESH_FNREF_REBIND=1` keeps the test).  A call
+handed the local, `f = keep(f)`, takes the moved body: `variants` now moves a fn-ref parameter
+too, bound at entry to an owned fn-ref local that the scope pass frees on the exits that do not
+answer it, and the caller releases nothing.  Unlike a record, a fn-ref moves when no exit
+answers it, and a call through a fn-ref is not read as a write of a parameter no closure of
+the callee captured.  The frame's other holders and its closure records are still compared at
+run time; they are P5's (`(L-CapKeep)`).  Guard
+`tests/scripts/239-a-fn-ref-stored-back-releases-what-it-displaced-once.loft` (k1–k7), IR pin
+`a_fn_ref_stored_back_asks_no_store_identity`.  Found on the way, on main: a callee whose
+returned closure captures its fn-ref parameter does not name the parameter in its return, so
+`f = wrapc(f)` frees the closure the new one reads (`(L-CapOwn)` says the result borrows the
+argument).  Such a callee is refused the move and keeps the run-time test until that is fixed.
+Open: `host_result`.  The moved variant takes
 record parameters only, and a callee whose every call is moved still emits its original body.
 
 **S5 — bound use: the move body when the argument is dead after, the copy body when it is live

@@ -22,6 +22,11 @@
 //! call reaches the store (`probes/p4/q3-sibling-store-back.loft`), and every exit of the callee
 //! answers the parameter itself or a value that does not borrow it.
 //!
+//! A fn-ref local stored back, `f = keep(f)`, moves the same way (`@FR-L-CapOwn`): the
+//! parameter is bound to an owned fn-ref local, freed with its closure on the exits that do not
+//! answer it.  It moves even where no exit answers it, since its shared bind asks at run time
+//! whether the answer is the closure it displaced.
+//!
 //! `@FR-R-Rebind` has the first claim on the same site: where the local's own record can be
 //! the call's buffer, the callee writes it in place and no store is freed or minted, so a dense
 //! local handed to a callee with an unpromoted `__retbuf` is left to it.
@@ -160,6 +165,12 @@ fn is_record(tp: &Type) -> bool {
     matches!(tp.base(), Type::Reference(_, _))
 }
 
+/// A fn-ref parameter or local: the closure record it holds is a store the frame can own
+/// (`@FR-L-CapOwn`).
+fn is_fn_ref(tp: &Type) -> bool {
+    matches!(tp.base(), Type::Function(..))
+}
+
 /// `v = val` takes the moved variant: `val` is a call to a user function handed `v` once, at a
 /// visible by-value record parameter; `v` is a local owning its store; no other argument reads
 /// `v` or a view of it; and the callee answers that parameter only as itself
@@ -177,13 +188,25 @@ fn decide(
     if !movable_callee(data, *f) {
         return Err("not a user function");
     }
-    if function.is_argument(v) || !is_record(function.tp(v)) {
+    let fn_ref = is_fn_ref(function.tp(v));
+    if function.is_argument(v) || !(is_record(function.tp(v)) || fn_ref) {
         return Err("not a record local");
+    }
+    // A fn-ref another local of the frame may share (`g = f`, a closure record the frame
+    // built) is P5's (`(L-CapKeep)`): the move is taken only where `v` is the closure's one name.
+    if fn_ref && fnref_shared(function, v) {
+        return Err("another name of the frame may hold the closure");
     }
     // An owner, read as the emitted bind will read it (`Function::owns_its_binding`): its deps
     // name no other variable.  A dep on `v` itself is the shared callee's return borrowing
     // its own argument, which the scope pass drops; it names no store but `v`'s.
-    if !function.tp(v).depend().iter().all(|&d| d == v)
+    // A fn-ref's callee-frame note (`Deps::callee_frame_seen`, the `0x8000` bit) says the
+    // closure was minted in the callee: an owner's note, naming no variable of this frame.
+    if !function
+        .tp(v)
+        .depend()
+        .iter()
+        .all(|&d| d == v || (fn_ref && d & 0x8000 != 0))
         || function.is_skip_free(v)
         || function.is_captured(v)
         || function.rebind_keeps_displaced(v)
@@ -211,7 +234,12 @@ fn decide(
             let Some(attr) = attrs.get(i) else {
                 return Err("an argument past the parameters");
             };
-            if at.is_some() || attr.hidden || !is_record(&attr.typedef) || i >= 64 {
+            let kind = if fn_ref {
+                is_fn_ref(&attr.typedef)
+            } else {
+                is_record(&attr.typedef)
+            };
+            if at.is_some() || attr.hidden || !kind || i >= 64 {
                 return Err("handed twice, or not at a by-value record parameter");
             }
             at = Some(i);
@@ -246,7 +274,7 @@ fn decide(
             return Err("the call's buffer is made live");
         }
     }
-    answers_param_whole(data, *f, i)?;
+    answers_param_whole(data, *f, i, fn_ref)?;
     Ok((*f, 1u64 << i))
 }
 
@@ -272,7 +300,7 @@ fn movable_callee(data: &Data, f: u32) -> bool {
 /// answer views.  The return's deps may name `i` and hidden buffers, never another visible
 /// parameter: a variant answering the caller's other argument would change what the caller
 /// binds.  A leaf the ownership oracle cannot place answers no.
-fn answers_param_whole(data: &Data, f: u32, i: usize) -> Result<(), &'static str> {
+fn answers_param_whole(data: &Data, f: u32, i: usize, fn_ref: bool) -> Result<(), &'static str> {
     let def = data.def(f);
     let attrs = def.attributes();
     let p = def.variables.var(&attrs[i].name);
@@ -284,10 +312,14 @@ fn answers_param_whole(data: &Data, f: u32, i: usize) -> Result<(), &'static str
     // `(F-ParamRebind)`: the parser lowers a rebind of a parameter so that its entry store is
     // never freed (an entry witness guards the release), which in a body owning that store
     // keeps it forever.  A callee that writes the parameter's slot stays shared.
-    if def
-        .code
-        .any_node(&mut |n| crate::use_analysis::writes_slot_here(n, p, data, false))
-    {
+    // A call through a fn-ref counts as a write of every slot (a closure may write what it
+    // captured, `(L-CapWrite)`); a parameter no closure of the callee captured is not reached
+    // that way.  Asked for a fn-ref parameter only, so a record's decision is unchanged.
+    let uncaptured = fn_ref && !def.variables.is_captured(p);
+    if def.code.any_node(&mut |n| {
+        !(uncaptured && matches!(n, Value::CallRef(..)))
+            && crate::use_analysis::writes_slot_here(n, p, data, false)
+    }) {
         return Err("the callee writes the parameter's slot");
     }
     let mut ok = true;
@@ -313,10 +345,12 @@ fn answers_param_whole(data: &Data, f: u32, i: usize) -> Result<(), &'static str
     if !(ok && tail) {
         return Err("an exit answers a view of the parameter, or the parameter in an arm");
     }
-    // A callee that never answers the parameter gains nothing from the move: the shared bind
-    // frees the store after the call, or reuses it in place as the call's buffer
-    // (`nrvo_collapse_tail_set`), where the moved body would guard its own release.
-    if answered {
+    // A callee that never answers a RECORD parameter gains nothing from the move: the shared
+    // bind frees the store after the call, or reuses it in place as the call's buffer
+    // (`nrvo_collapse_tail_set`), where the moved body would guard its own release.  A fn-ref's
+    // shared bind asks at run time whether the answer is the closure it displaced, so the move
+    // takes it whether or not an exit answers it: the callee knows which exit does.
+    if answered || fn_ref {
         Ok(())
     } else {
         Err("no exit answers the parameter")
@@ -396,10 +430,14 @@ fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         def.variables.restore_mentions(own, mentions);
         code.renumber_frame_var(p, own);
         def.variables.renumber_frame_in_types(p, own);
-        entry.push(Value::Set(
-            own,
-            Box::new(Value::Call(alias, vec![Value::Var(p)])),
-        ));
+        // A record is bound as itself (`OpRefAlias`, no copy); a fn-ref is a plain value whose
+        // closure the local now owns.
+        let bind = if is_fn_ref(&tp) {
+            Value::Var(p)
+        } else {
+            Value::Call(alias, vec![Value::Var(p)])
+        };
+        entry.push(Value::Set(own, Box::new(bind)));
         if usize::from(def.returned_ref_param) == i {
             def.returned_ref_param = u16::MAX;
         }
@@ -413,4 +451,15 @@ fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
     def.code = code;
     def.returned = new_returned;
     v
+}
+
+/// Can a name other than `v` hold the closure `v` holds?  Another fn-ref local whose deps name
+/// `v` (`g = f`), or a closure record the frame builds (its fn-ref locals are then P5's to
+/// release by store identity).
+fn fnref_shared(function: &Function, v: u16) -> bool {
+    (0..function.count()).any(|u| {
+        u != v
+            && (function.name(u).starts_with("___clos_")
+                || (is_fn_ref(function.tp(u)) && function.tp(u).depend().contains(&v)))
+    })
 }
