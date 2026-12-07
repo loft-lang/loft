@@ -170,6 +170,10 @@ src/main.rs            CLI; loads default/ then user file
 - **Shared knowledge:** anything durable an agent records to private memory must ALSO land in the
   right repo doc (memory is per-agent; the repo is the shared channel). Keep machine-specific values
   out of shared docs.
+- **Context budget:** read narrow (`grep -n` + 30–60-line windows), batch parallel reads/edits in
+  one turn, delegate broad cross-file reads to a read-only subagent that returns a diff spec,
+  batch compatible edits per slow build, pass `-q` to noisy commands, and `/compact` after each
+  committed batch ([DEVELOPMENT.md § Keeping the context budget small](doc/claude/DEVELOPMENT.md#keeping-the-context-budget-small)).
 
 ---
 
