@@ -2431,7 +2431,7 @@ impl Parser {
     /// one of those names.  `None` keeps the table: a move of another kind (`clear`,
     /// `keep_range`, a keyed removal, another walk's `#remove`), a move of the holder or by a
     /// name the body re-binds or hands on, and a body that reads `#last`, which the plain
-    /// step answers against an index the stay flag has not moved yet.
+    /// step answers against the index, which an own removal leaves behind its cursor.
     fn followable_body_moves(
         &self,
         loop_node: &Value,

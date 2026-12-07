@@ -21,7 +21,7 @@
 use super::closures::replace_var;
 use super::walk_position::resolve_full_place;
 use super::walk_replace::ReplacePlace;
-use super::{Parser, Type, Value, v_set};
+use super::{Parser, Value, v_set};
 use crate::fxhash::FxHashMap as HashMap;
 
 /// A chain longer than this is left to the table: no place the census has seen comes close.
@@ -65,7 +65,8 @@ impl Parser {
     /// `@FR-I-Position`, `@FR-R-WalkPlain` — the holder's element moves (@PLN241 step 3): a walk
     /// over `holder[k]…` whose body inserts into or removes from `holder` reads its vector at
     /// `holder[at]` at each use, `at` set to `k` before the loop and moved beside each such
-    /// move ([`Parser::follow_holder_index`]); the removal of the walked vector ends the walk.
+    /// move ([`Parser::follow_holder_index`]); the removal of the walked vector makes `at` null,
+    /// which ends the walk.
     /// `scope.grown` must name `holder`'s place, so the view below it is re-read.  Answers the
     /// statements to put before the loop, or `None` with the loop untouched when a view cannot
     /// be re-read, or its chain does not read `holder` exactly once.
@@ -101,16 +102,14 @@ impl Parser {
         for (_, e) in &mut subs {
             self.swap_holder_index(e, holder, at, &mut found);
         }
-        let gone = self.vars.add_unique("walk_gone", &Type::Boolean, fn_scope);
         let mut rewritten = loop_node.clone();
-        self.follow_holder_index(&mut rewritten, at, gone, &Value::Var(holder), fn_scope)?;
+        self.follow_holder_index(&mut rewritten, at, &Value::Var(holder), fn_scope)?;
         for (v, e) in subs {
             replace_var(&mut rewritten, v, &e);
         }
         *loop_node = rewritten;
         self.vars.defined(at);
-        self.vars.defined(gone);
-        Some(vec![v_set(at, k), v_set(gone, Value::Boolean(false))])
+        Some(vec![v_set(at, k)])
     }
 
     /// Each view in `vec_expr` that a grown holder moves, with the expression that reads it
