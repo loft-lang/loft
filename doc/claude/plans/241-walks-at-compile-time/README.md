@@ -19,9 +19,10 @@ P1b's first step takes off the two walks whose move is followed by a `return` (2
 P1a's two trials, a call's result and a block as arguments, take off seven more (26 → 19).  Three hand-written probes and the census are measured (§ What is
 measured); P0 holds the cells that could still prove the design false.
 
-**The plan is finished and closed, not parked (owner, 2026-12-07): finished means no
-construction uses the walk table.**  The path, each class with its case, what real code does
-(one class, F2, occurs in it) and its route, a form or a refusal: [finishing.md](finishing.md).
+**The plan is finished and closed, not parked (owner, 2026-12-07).**  The table stays where
+the compiler cannot prove another form, and no other structure is built in its place.  The
+path, each class with its case, what real code does (one class, F2, occurs in it) and its
+route: [finishing.md](finishing.md).
 
 ## Goal
 
@@ -35,9 +36,7 @@ Today the reason is a table: every running walk that may meet a move registers i
 reports to it, entries leave on every exit including an unwinding panic, and `sort` and
 `reverse` consult it to halt the program.
 
-**Superseded 2026-12-07 by [finishing.md](finishing.md): no construction uses the table at
-the end, and a construction with no compile-time form is refused.**  The ruling it replaces:
-**the table stays as the fallback, and its use only falls (owner, 2026-12-06).**  A walk the
+**The table stays as the fallback, and its use only falls (owner, 2026-12-06).**  A walk the
 compiler can follow by itself leaves the table; a walk that is hard to prove right stays on it,
 with today's answers, until its case is worked out.  No program is refused to get a walk off
 the table, and the table is deleted only if its count reaches zero.

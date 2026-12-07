@@ -3,19 +3,16 @@ Copyright (c) 2026 Jurjen Stellingwerff
 SPDX-License-Identifier: LGPL-3.0-or-later
 -->
 
-# @PLN241 — the path to finishing: an empty walk table
+# @PLN241 — the path to finishing
 
-**The owner's ruling (2026-12-07): this plan is finished and closed, not parked.**  Finished
-means that no construction uses the walk table at run time.  Every walk is one of three
-things: plain, followed by a fix-up the compiler wrote beside the move, or refused at compile
-time with the better construction named.  Then the table is deleted: `src/walks.rs`, the
-`loft_walk_*` functions of `src/c/loft_rt.h`, the reports of every operation that moves a
-vector's elements, and the reorder halt in `sort` and `reverse`.  This replaces two lines of
-README § Goal: "the table stays as the fallback" and "no program is refused".
+**This plan is finished and closed, not parked (owner, 2026-12-07).**  The walk table stays:
+it is the answer wherever the compiler cannot prove that another form holds, and its base
+implementation is sound.  No other structure is built in its place: no twins of functions, no
+chains of places, no second registry, no new refusals.  So finishing means two things.  Every
+class that the compiler *can* prove gets its proof or its written form.  Every class it cannot
+prove is named as what the table is for, and has a case that shows the table's answer.
 
-Each class below has a case, a verdict on real use measured over real code, and a route, which
-is either a form or a refusal.  A refusal is a diagnostic that names the construction to write
-instead (`DIAGNOSTICS.md`), and it gets a suite cell under its rule.
+Each class below has a case, a verdict on real use measured over real code, and a route.
 
 ## What real code does
 
@@ -48,98 +45,71 @@ consumer's tree is read-only here.
 
 | class | census reason | cases | real use | route |
 |---|---|---|---|---|
-| **A move in the walk's own body** (P1b step b), with nested walks of one vector and a slice whose end moves (F5) and the loop variable after the move (P3) | `move_body` | @PLN236 `follow/w1` `w2` `w3` `w4` `w7` `u1` `u8` `v1` `v2`; `full/f10`; [`f5`](probes/f5_nested_walks_of_one_vector.loft) | none measured; it is the idiom readers bring from other languages | **form**: the lowering table of the README, beside each move, for every place the frame holds |
-| **A vector held in another that grows** | `holder` | [`h7`](probes/h7_a_holder_grows_under_the_walk.loft) | none | **form**: the walk keeps its vector as a place (the holder and the index) and reads it through that place at each step, so the vector can move without any index fix-up |
-| **A move in a callee** (P2), two calls deep (F6), through a function value | `move_callee`, `call_ref` | `follow/w5` `w6` `u3` `k4`; [`f6`](probes/f6_a_move_two_calls_deep.loft) | none | **decision A** |
-| **Two parameters that may name one store** (F2) | `move_param`, `move_param_type_unknown` | [`f2b`](probes/f2b_one_vector_through_two_parameters.loft)–`f2f`, `probes/p1a/` | **real**: 19 walks in selfhost, 1 in the tile-world game | **decision B** |
-| **Recursion under a walk** (F1) | `move_body_callee` in a cycle | [`f1`](probes/f1_recursion_under_a_walk.loft) | none | **refusal**: a frame per depth needs a place per depth, and a chain of places is the table |
-| **A generator that walks** (F4) | `yield` | [`f4`](probes/f4_a_generator_walks_what_its_caller_moves.loft) | none (every walk inside a generator registers today) | **refusal by borrow**: a vector that a live generator walks cannot be moved while the generator lives (deps, `OWNERSHIP_MODEL.md`), so the generator's walk is plain |
-| **A cursor that leaves its frame** (F3) | `move_cursor`, the item walks | @PLN236 `full/r01`–`r08`, `follow/u6` | none (no `as iterator<…>` cursor or iterator-typed field) | **refusal by borrow**, as F4; or the cursor owns a copy, as `(I-Snapshot)` gives a hash (decision D) |
-| **A reorder under a walk** | the `sort`/`reverse` guard | `follow/w8` (refused), `w9` (halted at run time) | none | **refusal**: the halt through a function value becomes a compile-time refusal, which needs decision A's answer for function values |
-| **A keyed cursor's change stamp** (F7) | not the walk table | @PLN236 `full/f13`, `f14` | — | **decision D**: measure the seek against the stamp |
+| **A move in the walk's own body** (P1b step b), with nested walks of one vector and a slice whose end moves (F5) and the loop variable after the move (P3) | `move_body` | @PLN236 `follow/w1` `w2` `w3` `w4` `w7` `u1` `u8` `v1` `v2`; `full/f10`; [`f5`](probes/f5_nested_walks_of_one_vector.loft) | none measured; it is the idiom readers bring from other languages | **form**: the fix-up of the README's lowering table beside each move, for every place the frame holds.  Every mover and every place is in one frame, so the proof is local |
+| **A vector held in another that grows** | `holder` | [`h7`](probes/h7_a_holder_grows_under_the_walk.loft) | none | **form**: the walk reads its vector through its place (the holder and the index) at each step.  No index changes, so no fix-up is needed |
+| **Two parameters that may name one store** (F2) | `move_param`, `move_param_type_unknown` | [`f2b`](probes/f2b_one_vector_through_two_parameters.loft)–`f2f`, `probes/p1a/` | **real**: 19 walks in selfhost, 1 in the tile-world game | **a finer proof, then the table**: see § F2 |
+| **A move in a callee** (P2), two calls deep (F6) | `move_callee` | `follow/w5` `u3` `k4`; [`f6`](probes/f6_a_move_two_calls_deep.loft) | none | **the table**, unless @PLN239's variant *by index, followed* exists for its own reasons: then the callee's fix-up is that variant's (README § The lowering).  This plan builds no variant machinery |
+| **A move through a function value** | `call_ref` | `follow/w6` | none | **the table**: an unresolved function value hides what it moves |
+| **Recursion under a walk** (F1) | `move_body_callee` in a cycle | [`f1`](probes/f1_recursion_under_a_walk.loft) | none | **the table**: a place per depth is a chain of places, the table in another shape |
+| **A generator that walks** (F4) | `yield` | [`f4`](probes/f4_a_generator_walks_what_its_caller_moves.loft) | none | **the table**: the mover runs while the walk's frame is suspended |
+| **A cursor that leaves its frame** (F3) | `move_cursor`, the item walks | @PLN236 `full/r01`–`r08`, `follow/u6` | none | **the table**: a mover elsewhere cannot know the cursor exists |
+| **A reorder under a walk** | the `sort` / `reverse` guard | `follow/w8` (refused where seen), `w9` (halted through a function value) | none | **as today**: refused where the compiler sees the walk, halted by the table where it does not |
+| **A keyed cursor's change stamp** (F7) | not the walk table | @PLN236 `full/f13`, `f14` | — | **as today**: it hides nothing, since resuming by key is what a keyed walk means (open question 3 closes with this answer) |
 
-### Decision A — a move in a callee: form or refusal
+## F2 — two parameters that may name one store
 
-- **Form:** the callee is compiled in the variant *by index, followed*, which takes each
-  reachable place by `&` and carries the fix-up at its own moves (@PLN239 P4 S4, the variant
-  registry).  This plan would wait on @PLN239.  Hand forms: @PLN236 `h4`, `h5`.
-- **Refusal:** a call inside a walk whose callee may move the walked vector is refused, and
-  the diagnostic names collecting the removals and applying them after the loop, or a loop by
-  index.
+This is the only class real code has.  A call that shows its two arguments apart takes the
+walk off the table (P1a).  What still holds the 18 selfhost walks are the calls whose
+arguments the measure cannot place.  Those calls rest on chains of parameters handed on, which
+end at the selfhost package's `pub` functions or at one of these leaves
+(`p1a-apart-at-the-calls.md` § What holds the last 18):
 
-**Recommendation: the refusal.**  No real program has the shape, and it does not tie this
-plan to @PLN239.  The form can come later as a new feature if a consumer asks for it.  A
-function value of unknown target is refused the same way, unless its type says it moves
-nothing (@C187).
+| leaf the measure cannot show apart | calls on the chains |
+|---|---|
+| a block or a record built in place (`no place: a built value`) | 23 |
+| both arguments rooted at one variable | 16 |
+| a choice (`no place: a choice`) | 7 |
+| an operator's result | 5 |
+| the function taken as a value | 24 pairs |
+| a `pub` function, callable from outside its unit | 119 pairs |
 
-### Decision B — two parameters that may name one store
+**The route is a finer proof inside the measure, and no new structure:**
 
-This class needs a real route, because real code has it.  The 18 selfhost walks sit in
-functions of the `selfhost` package, held back through chains of parameters handed on
-(`p1a-apart-at-the-calls.md` § What holds the last 18).  Routes:
+- Two arguments rooted at one variable are apart when their places part at a field or an
+  element and neither place's type can hold the other's.  `x.a` and `x.b` are different
+  vectors, though they share a store.  It is P1's type test applied to the parted suffixes.
+- A choice is apart when each of its arms is.
+- A built value or an operator's result is apart when its root can be read, as the P1a trials
+  did for a call's result and a block.
 
-1. **Twins along each chain:** 139–167 functions copied per program, and the `pub`
-   originals stay registered.  Rejected.
-2. **Apartness as a contract of the function, checked at every call** (recommended).  The
-   requirement "parameters i and j share no store" is inferred inside a unit (P1a's
-   measure).  A call that hands on its own parameters passes the requirement to its caller,
-   and the requirement of a `pub` function goes out with the unit.  A program's compilation
-   checks it at its own calls, since it parses the library's source anyway.  A call that
-   cannot show apart is refused.  Measured on the selfhost chains, the calls that cannot show
-   apart today:
+A `pub` function and a function taken as a value stay on the table where these proofs do not
+reach: their callers are not in view.  That is the table's purpose.
 
-   | reason the call cannot show apart | calls |
-   |---|---|
-   | `pub`: callable from outside (the contract then goes to the programs) | 119 pairs |
-   | the function taken as a value | 24 pairs |
-   | an argument that is a block or a record built in place (`no place: a built value`) | 23 |
-   | both arguments rooted at one variable | 16 |
-   | an argument that is a choice (`no place: a choice`) | 7 |
-   | an argument that is an operator's result | 5 |
+Rejected: twins along each chain (139–167 functions copied per program, and the count would not
+drop); apartness as a contract checked across units; `const` read as "shares no store".  Each
+of these is a new structure or a new rule, built to avoid the table.
 
-   Most of the last four can be shown apart by a finer measure: two different fields of one
-   record are different vectors, and a choice is apart when each of its arms is.  The
-   remaining calls are the real refusals, and the selfhost code changes there.  A function
-   taken as a value carries the requirement in its type, or is refused as a value.
-3. **The callee form with an identity check:** decision A's form plus one comparison at the
-   move, applied only when the moved vector is the walked one.  This needs @PLN239.
-4. **`const` means unshared** (decision C): a `const` parameter's store is shared with no
-   other parameter at any call, which is checked where the call is compiled.  It clears
-   `apply_shape`, whose walked `t` is `const`.  It is a language rule, and it composes with
-   route 2.
+## The order to close
 
-### Decision C — does `const` exclude sharing?
+1. **P1b step b — the form for a move in the walk's own body**, with F5 (every place in the
+   frame) and P3 (the loop variable).  Compared side by side with the table on both backends,
+   with the switch `LOFT_NO_WALK_FIXUP` on and off (README § Phases).  The cases above must
+   answer the same.
+2. **The holder form**, the same way.
+3. **F2's finer proof**: the three steps of § F2, each behind its own `LOFT_NO_*` switch, each
+   with a suite cell under `R-WalkPlain` and a falsified receipt.  The census of the sample is
+   re-measured after each.
+4. **What the table is for**, written in `doc/claude/plans/236-feature-crossings/c10-full-iterator.md`
+   and in `(I-Position)`: one line per class that stays, with its case.  The F1, F4 and F6
+   cases graduate to suite cells under `I-Position`.
+5. **P5, the crossing pass** over walks against links, `par`, closures and keyed collections.
+6. **The Documentation lines** (README § Documentation): the formal rules, `INTERNALS.md` (the
+   fix-up lowering, and the table as the fallback), `BOTH_BACKEND_SWITCHES.md`
+   (`LOFT_NO_WALK_FIXUP`), the `@C` entry for the owner's ruling, `CHANGELOG_TECHNICAL.md`.
+   Then the close.
 
-It is a rule about the meaning of `const`.  If yes, `B-Ref` gains a clause, and a call that
-hands one store to a `const` parameter and to a written one is refused.  If no, `apply_shape`
-goes through route 2.
-
-### Decision D — what a cursor or a keyed walk holds
-
-- F3: a cursor that leaves its frame is refused, or it walks its own copy.
-- F7: does the change stamp stay?  It is a run-time check, but it hides nothing: resuming by
-  key is what a keyed walk means.  Measure the seek at every step against the stamp first.
-
-## The order
-
-1. **The owner's decisions** A–D, each read with the cases above.
-2. **The deny switch:** `LOFT_WALK_TABLE_DENY=1` turns every walk the compiler would register
-   into a compile error that names its reason.  Run it over the bodies above.  It is the
-   measure of what is left at every step, and the final state once flipped on.
-3. **The forms:** a move in the walk's own body (with F5 and P3), and a vector held in
-   another that grows.  Each is compared side by side with the table, on both backends,
-   switch on and off (README § Phases).
-4. **F2 by decision B:** the finer measure first, then the contract, then the refusals with
-   the selfhost code changed where it does share.
-5. **The refusals:** a move in a callee (if A is the refusal), recursion under a walk, a
-   generator or cursor walk under the borrow rule, and a reorder under a walk.  Each gets its
-   diagnostic code, its suite cell and a falsified receipt.
-6. **The deletion:** the table, the reports, the reorder halt, the `OpWalk*` operators.  The
-   rules `(I-Position)`, `(R-WalkPlain)` and the reorder clause of `(B-Ref-Reshape)` are
-   restated with the compiler as their only mechanism.
-7. **P5, the crossing pass:** the plan ships surface (refusals), so the pass runs before the
-   plan closes (`_LIFECYCLE.md`).
-8. **The Documentation lines** (README § Documentation), then the close.
+P2 joins step 1 only if @PLN239's variant *by index, followed* is built before this plan
+closes.  Otherwise a move in a callee is a class the table keeps.
 
 ## Found on the way
 
