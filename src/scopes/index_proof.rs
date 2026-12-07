@@ -28,6 +28,12 @@ pub(super) struct ProvenRemovals {
     walked: HashMap<u16, Value>,
     /// A walk index `ix` → the loop variables that hold the element read at it.
     loop_views: HashMap<u16, Vec<u16>>,
+    /// @PLN241 P3 — each move a walk FOLLOWS with its loop variable (the parser's
+    /// `walk_follow::LoopVar`): an insert or a removal of the walked vector, or `e#remove`,
+    /// beside which the variable is aimed at its element again or at the walk's home.  By
+    /// address, with the walk index; no proof of position is needed, so the walked-vector
+    /// check of [`Self::spared_by`] does not apply.
+    followed: HashMap<*const Value, u16>,
 }
 
 /// The vector variable `tail` reads the element at index `ix` of (`OpGetVectorNullable(v, _,
@@ -51,9 +57,7 @@ impl ProvenRemovals {
     /// Read `code` once.  Empty — and free — for a function without a walk.
     pub(super) fn of(code: &Value, data: &Data) -> Self {
         let mut out = ProvenRemovals::default();
-        if crate::env_once!(std::env::var_os("LOFT_NO_INDEX_PROOF").is_some()) {
-            return out;
-        }
+        let no_proof = crate::env_once!(std::env::var_os("LOFT_NO_INDEX_PROOF").is_some());
         let mut sources: HashMap<u16, Value> = HashMap::new();
         let mut steps: Vec<(u16, u16)> = Vec::new();
         let mut cursors: Vec<(u16, u16)> = Vec::new();
@@ -111,6 +115,10 @@ impl ProvenRemovals {
         if out.loop_views.is_empty() {
             return out;
         }
+        followed_moves(code, data, &mut out.followed);
+        if no_proof {
+            return out;
+        }
         let ixs: HashSet<u16> = out.walked.keys().copied().collect();
         let mut live = Vec::new();
         Prover {
@@ -125,7 +133,7 @@ impl ProvenRemovals {
     /// The loop variables `stmt`'s removals do not move: every removal in it is proved against
     /// one walk index, on the vector that walk walks.  `None` where any is not.
     pub(super) fn spared_by(&self, stmt: &Value, data: &Data) -> Option<&[u16]> {
-        if self.at.is_empty() {
+        if self.at.is_empty() && self.followed.is_empty() {
             return None;
         }
         let mut ix: Option<u16> = None;
@@ -144,7 +152,14 @@ impl ProvenRemovals {
                     | "OpPrependVector"
                     | "OpHashRemove"
                     | "OpClearVector"
+                    | "OpInsertVector"
             ) {
+                return;
+            }
+            if let Some(&i) = self.followed.get(&std::ptr::from_ref(n))
+                && ix.is_none_or(|j| j == i)
+            {
+                ix = Some(i);
                 return;
             }
             let proved = self.at.get(&std::ptr::from_ref(n)).copied().filter(|i| {
@@ -168,6 +183,79 @@ impl ProvenRemovals {
         }
         ix.and_then(|i| self.loop_views.get(&i)).map(Vec::as_slice)
     }
+}
+
+/// @PLN241 P3 — the moves a walk follows with its loop variable, each with its walk index
+/// (`followed`): the removal inside a `walk variable follows remove` block (`OpRemoveVector`,
+/// its index read off the re-aim beside it, or `e#remove`'s `OpRemove`, whose first argument
+/// is the index), and an insert whose statement is followed, within the next two of its
+/// block, by the re-aim `if !at_home { var = v[ix] }`.  A move shaped otherwise is not
+/// followed, and the loop variable keeps `(I-Item)`'s copy there.
+fn followed_moves(code: &Value, data: &Data, out: &mut HashMap<*const Value, u16>) {
+    use crate::parser::walk_follow::{FOLLOWS, FOLLOWS_REMOVE};
+    let reaim_index = |n: &Value| {
+        let mut ix = None;
+        n.walk(&mut |c| {
+            if ix.is_none()
+                && let Value::Set(_, rhs) = c
+                && let Value::Call(d, a) = rhs.unspan()
+                && matches!(data.def(*d).name(), "OpGetVector" | "OpGetVectorNullable")
+                && let Some(Value::Var(i)) = a.get(2).map(Value::unspan)
+            {
+                ix = Some(*i);
+            }
+        });
+        ix
+    };
+    let is_reaim = |n: &Value| match n.unspan() {
+        Value::If(_, t, _) => matches!(t.unspan(), Value::Block(b) if b.name == FOLLOWS),
+        _ => false,
+    };
+    code.walk(&mut |n| {
+        let ops = match n {
+            Value::Block(b) if b.name == FOLLOWS_REMOVE => {
+                let mut removal = None;
+                n.walk(&mut |c| {
+                    if removal.is_none()
+                        && let Value::Call(d, a) = c
+                    {
+                        match data.def(*d).name() {
+                            "OpRemove" => {
+                                if let Some(Value::Var(i)) = a.first().map(Value::unspan) {
+                                    removal = Some((std::ptr::from_ref(c), Some(*i)));
+                                }
+                            }
+                            "OpRemoveVector" => removal = Some((std::ptr::from_ref(c), None)),
+                            _ => {}
+                        }
+                    }
+                });
+                if let Some((at, ix)) = removal
+                    && let Some(ix) = ix.or_else(|| reaim_index(n))
+                {
+                    out.insert(at, ix);
+                }
+                return;
+            }
+            Value::Block(b) => &b.operators,
+            Value::Insert(ops) => ops,
+            _ => return,
+        };
+        for (i, stmt) in ops.iter().enumerate() {
+            let Value::Set(_, rhs) = stmt.unspan() else {
+                continue;
+            };
+            let call = rhs.unspan();
+            if !matches!(call, Value::Call(d, _) if data.def(*d).name() == "OpInsertVector") {
+                continue;
+            }
+            if let Some(reaim) = ops.iter().skip(i + 1).take(2).find(|o| is_reaim(o))
+                && let Some(ix) = reaim_index(reaim)
+            {
+                out.insert(std::ptr::from_ref(call), ix);
+            }
+        }
+    });
 }
 
 /// The fact walk: which `ix < k` hold where, in source order.

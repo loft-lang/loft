@@ -1912,8 +1912,14 @@ impl Parser {
                 };
                 self.reread_holder_views(&mut ops[*i], vec_expr, &scope)
             })
-            && let Some(init) =
-                self.follow_moves_in_a_plain_walk(&mut ops[*i], *iter_var, &names, *rev, fn_scope)
+            && let Some(init) = self.follow_moves_in_a_plain_walk(
+                &mut ops[*i],
+                *iter_var,
+                &names,
+                *rev,
+                fn_scope,
+                grown.is_empty(),
+            )
         {
             for stmt in init {
                 ops.insert(*i, stmt);
@@ -1952,10 +1958,39 @@ impl Parser {
             }
         }
         if holder_form || body_form || holder_moves_form {
-            None
-        } else {
-            decline_reason
+            return None;
         }
+        // @PLN241 P3 — a plain walk whose only move is `e#remove` keeps its loop variable a
+        // view of the element, copied into the walk's home at that removal only
+        // (`walk_follow.rs`, `LOFT_NO_WALK_FOLLOW_VAR=1` keeps `(I-Item)`'s copy).
+        if decline_reason.is_none()
+            && let VecWalkKind::Whole { iter_var, .. } = kind
+            && !self.moves_any_vector(&ops[*i])
+            && let Some(init) = self.follow_own_removals(&mut ops[*i], *iter_var, fn_scope)
+        {
+            for stmt in init {
+                ops.insert(*i, stmt);
+                *i += 1;
+            }
+        }
+        decline_reason
+    }
+
+    /// Does the loop's body insert into, remove from or clear any vector by a call other
+    /// than `e#remove`?  @PLN241 P3 follows the loop variable of a plain walk only where
+    /// `e#remove` is the one move, so no other move can leave it a view of a moved element.
+    fn moves_any_vector(&self, loop_node: &Value) -> bool {
+        let Value::Loop(lp) = loop_node.unspan() else {
+            return true;
+        };
+        lp.operators[1..].iter().any(|s| {
+            s.any_node(&mut |n| {
+                matches!(n, Value::Call(d, _) if matches!(self.data.def(*d).name(),
+                    "OpRemoveVector" | "OpInsertVector" | "OpClearVector" | "OpClear"
+                    | "OpKeepRange" | "OpKeepVectorRange" | "OpPrependVector" | "OpAppendVector"
+                    | "OpSortVector" | "OpReverseVector"))
+            })
+        })
     }
 
     /// @PLN241 step 3 — the holder a walk's every move is made on, with its place: each insert
