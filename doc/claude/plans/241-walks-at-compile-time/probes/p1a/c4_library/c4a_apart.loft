@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a probe C4a — a program whose only call of a library function hands it two arguments that are apart.  Run with `--lib` at this directory.
+// The library is one artifact for this program and for c4b: what this call shows must not be compiled into it.  Guards @FR-I-Position and @FR-R-WalkPlain.
+// Hand-computed: the walk sees 1 2 3 4; the callee removes 7 from the other vector.
+// EXPECT: 1 2 3 4 | [8,9]
+use walklib;
+fn main() {
+  b = walklib::Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  println("{walklib::walk(v, b)}| {b.items}");
+}

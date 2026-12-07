@@ -50,7 +50,7 @@ that holds it:
 
 | what counts as a store of its own | walks the calls would clear | left |
 |---|---|---|
-| a variable of the caller with no dependency (the measure as built) | 16 | 21 |
+| a variable of the caller with no dependency (the measure as built) | 13 | 24 |
 | and a built value — a record or vector literal handed in directly (a trial, not built) | 22 | 15 |
 | and a call's result (a trial, not built) | 26 | 11 |
 
@@ -86,27 +86,51 @@ one-variable class is what C4 leaves.
   at compile time, so no mover sits under its second parameter.
 - **A generator** takes its arguments at the call like any function; a walk that yields is
   registered for that reason before this one is asked.
-- With the stored reference and the function value refused, the measure still clears 16 of the
-  37 walks of the sample.
+- With the stored reference and the function value refused, the measure cleared 16 of the
+  37 walks of the sample; the library refusal below leaves 13.
 
-## Open before step c: what "every call" means for a library
+## A library is built without its callers
 
-C3 is not settled for one case.  A package with a `loft.toml` is built as a unit of its own
-(`opt::native_key::auto_cdylib_stem`: the artifact is named by the package's name and version)
-and that artifact serves every program that uses the package.  A fact read off ONE program's
-calls must not be compiled into it: another program may hand the same function two arguments
-that share.  The measure reads every call of the compilation it runs in and does not know
-this boundary.
+C3 as first written read "every call of the compilation".  That is not every call of a
+function that another compilation can reach:
 
-What step c needs first, in this order:
+- **A library package is its own unit.**  A package with a `loft.toml` is compiled from a
+  parse of the package alone (`native_artifact::parse_library_alone`: a program of nothing but
+  `use <name>;`), and the artifact's key holds the loft that built it and the sources it
+  carries, not the program (`native_adopt::adopt_shared_cdylib`).  It serves every program
+  that uses the package.  The standard library's compiled unit is built the same way
+  (`compiled_stdlib`).
+- **In that parse a `pub` function has no call at all**, so "no call shares" holds of it
+  emptily; and in a program's own compilation one program's calls are not the next one's.
+- **The interpreter's program cache is not such a unit**: it is keyed by the entry file and
+  holds the whole program.
 
-1. Which definitions are compiled into an artifact that outlives the compilation — by the
-   package their file lies under, and whether the interpreter's program cache
-   (`LOFT_NO_CACHE`) is keyed by the whole program.  Read the code; do not assume.
-2. For those, only calls from inside the same package count, and a function that can be
-   called from outside it is not shown apart.
-3. A cell: a library function cleared by one program's calls, and a second program that hands
-   it two arguments that share.  It must be reported not apart in both.
+So the measure refuses, before it reads a call (`Parser::callable_from_outside`): every
+function of the standard library, and every `pub` function whose file lies under a
+`loft.toml` and is not the entry file.  A function that is not `pub` stays eligible: a
+library's surface is its `pub` items, and a program that names one past it is refused at
+compile time — measured for a call, a function value and a method call.  Its callers are then
+all in the package, in any compilation that holds it, and a `pub` caller that hands its own
+parameters on is caught by C2.
 
-The existing summaries have the same exposure to check on the way: the depth bound of
-`build_vector_effect_maps` is read off the whole program too (it was half of loft#2779).
+The cell is `probes/p1a/c4_library/`: one package and two programs.  `c4a` calls `walk` with
+two arguments that are apart and `c4b` hands it one vector twice.  Before the refusal the
+measure cleared `walk` in `c4a`; now it reports it not apart in both, and both programs
+answer as hand-computed on both backends, the library run from its own unit.
+
+**What it costs:** 13 of the 37 walks are still cleared (16 before); the three lost are in
+two `pub` functions of files the sample's programs `use` from the `selfhost` package.  The
+two trial rows of the table above were taken before this refusal.
+
+**The other summaries.**  `build_vector_effect_maps` reads its depth bound off the walks of
+the compilation, so a library's own unit has a smaller bound than a program holding it.
+Since loft#2779 a change deeper than the bound is kept by its root, so the bound decides how
+exactly a change is placed, never whether it is kept; `c4b` is that case (the library walks a
+parameter and its callee changes a field of the other).
+
+## Before step c
+
+- A `Deeper` mover gives `move_param_type_unknown` in a small program, which is asked before
+  the calls: the calls proof needs no type, so the rule asks it first.
+- The entry points a harness calls (`main`, a test) are calls no compilation holds.  Not
+  measured: whether one can take two heap arguments; the rule refuses an entry point that does.
