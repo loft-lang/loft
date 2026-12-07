@@ -92,7 +92,9 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   follow no such stop, do not veto it.  A yield of a number, a boolean or a character hands the
   consumer a copy and leaves the frame's stores as they were, so it keeps the function
   precise; any other yield still does not (`LOFT_RECORDS_NO_SCALAR_YIELD=1`,
-  `LOFT_RECORDS_NO_STOP_AT_YIELD=1` turn each part off).
+  `LOFT_RECORDS_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
+  handed is held by it (`(G-Hold)`): its free there is the release of that hold, never a
+  wrong end of the caller's store, and the stop leaves it to that cascade.
 
 **Return summary.**  A function's records answer what its result is to a caller: a fresh
 store, a view of parameter *i*, or a join of the two.  The summaries are the least fixpoint
