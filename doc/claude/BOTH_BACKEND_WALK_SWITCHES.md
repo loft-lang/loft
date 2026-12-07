@@ -77,3 +77,11 @@ name of the walked vector, where the rule keeps its plain step and writes the in
 beside each move: a move before the element shifts the index, the element's own removal sets
 a flag the next forward step reads to stay (`follow_moves_in_a_plain_walk`, `walk_follow.rs`).
 The bisect step when such a walk skips or repeats an element after a removal or an insert.
+
+**`LOFT_NO_WALK_HOLDER_MOVES=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2,
+BOTH backends) registers a walk over `vv[k]` whose every move is an insert or a removal its body
+makes on the holder `vv`, where the rule reads the walked vector at `vv[at]` at each use and
+moves `at` beside each such move; the removal of the walked vector itself ends the walk
+(`follow_holder_moves`, `walk_holder.rs`; `follow_holder_index`, `walk_follow.rs`).  The bisect
+step when a walk over an element of a vector skips, repeats or outlives that element after the
+holder inserted or removed before it.

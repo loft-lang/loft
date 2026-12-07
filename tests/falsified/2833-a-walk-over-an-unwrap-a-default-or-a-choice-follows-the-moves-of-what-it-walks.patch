@@ -1,0 +1,26 @@
+diff --git a/src/parser/walk_position.rs b/src/parser/walk_position.rs
+index 6ad34016c0..6b3414b4b3 100644
+--- a/src/parser/walk_position.rs
++++ b/src/parser/walk_position.rs
+@@ -1349,7 +1349,7 @@ impl Parser {
+                 && let [def] = super::walk_holder::definitions(&env.code, full.root).as_slice()
+             {
+                 let mut alts = Vec::new();
+-                self.alternative_places(def, &mut alts, 0);
++                let _ = def;
+                 for p in alts {
+                     push_unique(&mut out, resolve_place_links(&p, &env.links));
+                     push_unique(&mut out, resolve_full_place(&p, &env.links, &env.aliases));
+diff --git a/src/parser/walk_replace.rs b/src/parser/walk_replace.rs
+index 3d17f9066f..68167ad431 100644
+--- a/src/parser/walk_replace.rs
++++ b/src/parser/walk_replace.rs
+@@ -41,7 +41,7 @@ impl Parser {
+         // move of that place reaches a walk over `vv[k]!` as it reaches one over `vv[1]`
+         // (the same reading `scopes::places` gives an unwrapped argument).
+         if let Value::Block(bl) = inner
+-            && bl.name == "ncr"
++            && bl.name == "ncr-off"
+             && let [Value::Set(tmp, rhs), test, tail] = bl.operators.as_slice()
+             && matches!(test.unspan(), Value::If(_, _, e) if matches!(e.unspan(), Value::Null))
+             && matches!(tail.unspan(), Value::Var(tv) if tv == tmp)

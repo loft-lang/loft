@@ -193,10 +193,10 @@ class the README started from, and no program measured has it.
    `R-WalkPlain`.  It clears the `g` cases and none of the selfhost's walks.
 3. **P1b step b — the form for a move in the walk's own body — BUILT for the walk's
    position**, F5 included (every walk of the vector in the frame follows the move).  The
-   cases of § The cases answer the same with `LOFT_NO_WALK_FIXUP` on and off.  Still to
-   build: P3 (the loop variable follows, `u3`, `u8`: today the write is lost with an advice)
-   and the holder's element moves (`h8`–`h10`), which shift the holder's index the walk's
-   vector is read at.
+   cases of § The cases answer the same with `LOFT_NO_WALK_FIXUP` on and off.  The
+   holder's element moves (`h8`–`h10`) are BUILT: the walk reads its vector at a holder index
+   that takes the same fix-up, and ends when its vector is removed.  Still to build: P3 (the
+   loop variable follows, `u3`, `u8`: today the write is lost with an advice).
 4. **What the table is for**, written in `doc/claude/plans/236-feature-crossings/c10-full-iterator.md`
    and in `(I-Position)`: one line per class that stays, with its case.  The F1, F4 and F6
    cases graduate to suite cells under `I-Position`.
@@ -210,6 +210,14 @@ P2 joins step 3 only if @PLN239's variant *by index, followed* is built before t
 closes.  Otherwise a move in a callee is a class the table keeps.
 
 ## Found on the way
+
+The holder matrix found two defects of main, fixed on this branch (loft#2833, loft#2834).  A
+walk whose source is `vv[k]!`, `vv[k]?`, `a ?? b` or a choice took its view for a vector no
+move reaches, and lost elements or read storage a grown holder left.  And a move was followed
+as the walked vector's wherever their places matched, though a place erases an element's index
+and reads a bind (a copy) as its source: a sibling's removal moved `x#index`, and under step b
+it moved the walk.  The place answers which vector a move MAY be, which decides registration;
+following a move needs the vector it IS (`names_exactly`).
 
 The F1 case found a defect of the C backend, on main as well: a callee written as a work twin
 or a transient twin did not raise the walk depth.  Its walk freed the caller's walk, which

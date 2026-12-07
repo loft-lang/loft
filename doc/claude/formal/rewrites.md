@@ -8740,9 +8740,17 @@ hands on, is followed where it is made: beside an insert or a removal before the
 element the index moves one, and the removal of that element itself makes the next forward
 step stay on the index (`(I-Position)`'s lowering table; `LOFT_NO_WALK_FIXUP=1`, guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-that-moves-its-own-vector-follows-each-move-without-the-table.loft`).
-A walk whose holder grows as well re-reads its vector past the growth too.  Every other move
-— through a callee, a function value, another parameter shared at a call, an element move of
-the holder — keeps the walk on the table, which follows any move.
+A walk whose holder grows as well re-reads its vector past the growth too.  A walk over
+`vv[k]` whose holder `vv` inserts or removes in the walk's body reads its vector at `vv[at]`,
+`at` moved beside each such move by the same fix-up; the removal of the walked vector ends the
+walk (`LOFT_NO_WALK_HOLDER_MOVES=1`).  A move is followed only where its expression is the
+walk's own: the place match erases an element's index and reads a bind, a copy, as its source,
+so it says which vector a move may be, not which it is (guard
+`loft-suite/rules/iteration/I-Position/2834-a-move-of-a-sibling-or-a-copy-leaves-the-walks-index.loft`).  Every other move — through
+a callee, a function value, another parameter shared at a call, a sibling or a copy that may be
+the walked vector — keeps the walk on the table, which follows any move.  A walk's source read
+through `x!`, a `??` default or a choice is where each value it can be is (guard
+`loft-suite/rules/iteration/I-Position/2833-a-walk-over-an-unwrap-a-default-or-a-choice-follows-the-moves-of-what-it-walks.loft`).
 Switch `LOFT_NO_WALK_PLAIN=1`
 registers every vector and slice walk (`both-backend` switch A/B); guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.

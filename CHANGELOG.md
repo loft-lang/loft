@@ -203,6 +203,15 @@ that vector through another parameter.**  `for n in walked { helper(c) }` with `
 when it inserted, the loop never ended.  It happened only in a program with no other loop over a
 field as deep as the one changed, so adding an unrelated function could make it go away (loft#2779).
 
+**A loop over `vv[k]!`, `vv[k]?`, `a ?? b` or an `if` that picks a vector follows the changes to
+it.**  When the loop's body inserted into or removed from `vv`, or removed from the vector itself,
+the loop stopped one element short; when `vv` grew, the program could crash.  Such a loop now
+gives every element once, as a loop over `vv[1]` did (loft#2833).
+
+**A change to another vector no longer moves a loop's `x#index`.**  Removing from `vv[0]` while
+looping over `vv[1]`, or from a copy `x = vv[1]`, made `x#index` one off for the rest of that
+step (loft#2834).
+
 **A record written through a link to a local is a copy, wherever it was read from.**  After
 `p = &l`, `p = v[0]` (or a hash element, an element of a `sorted` or an `index`, an optional
 field) made `l` the element itself: a later write through `p` changed the collection, and the

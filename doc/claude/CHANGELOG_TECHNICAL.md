@@ -20,6 +20,25 @@ All notable changes to the loft language and interpreter.
   such a place at the bound and ends it with `PlaceStep::Deeper`, which matches no step.
 - Guard: `tests/walk_apart_param_deep.rs`, three programs on both backends.
 
+### A walk follows the moves of what it walks, and only those (loft#2833, loft#2834)
+
+- A walk whose source is a view the alias map cannot place — `vv[k]!`, `vv[k]?`, `a ?? b`, a
+  choice — took it for a vector no move reaches and kept its plain step.  `replace_place_of`
+  now reads `x!` as `x`, and `walk_source_places` reads a view local where each value of its
+  one definition can be (`alternative_places`).
+- A move was followed as the walked vector's where their places matched; a place erases an
+  element's index and reads a bind (a copy) as its source.  `exprs_moving_the_walked_vector`
+  now also asks `names_exactly`: the same chain through the compiler's views, links and `x!`.
+- Guards: `rules/iteration/I-Position/2833-…` and `2834-…`.
+
+### A walk over an element of a vector follows the holder's moves (@PLN241 step 3)
+
+- A walk over `vv[k]` whose body inserts into or removes from `vv` registered in the walk
+  table.  It now reads its vector at `vv[at]`, `at` set before the loop and moved beside each
+  such move by the fix-up a walk's own index takes; the removal of the walked vector sets a
+  flag its next step ends the walk on (`Parser::follow_holder_moves`,
+  `Parser::follow_holder_index`).  `LOFT_NO_WALK_HOLDER_MOVES=1` registers it as before.
+
 ### A walk that moves its own vector follows each move without the table (@PLN241 P1b)
 
 - `(R-WalkPlain)` registered every walk whose own body inserts into or removes from the

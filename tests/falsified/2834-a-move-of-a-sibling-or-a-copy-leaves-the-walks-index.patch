@@ -1,0 +1,13 @@
+diff --git a/src/parser/walk_position.rs b/src/parser/walk_position.rs
+index 6ad34016c0..38d43cf8de 100644
+--- a/src/parser/walk_position.rs
++++ b/src/parser/walk_position.rs
+@@ -2566,7 +2566,7 @@ impl Parser {
+                     && self
+                         .resolve_vec_place(vector, &env.links, &env.aliases)
+                         .is_some_and(|p| places_match_same_vec(&p, src_places, &self.database))
+-                    && self.names_exactly(vector, vec_expr, body, env)
++                    && (true || self.names_exactly(vector, vec_expr, body, env))
+                 {
+                     out.push(vector.clone());
+                 }
