@@ -70,6 +70,9 @@ fn vet(tmp: &Path, name: &str, key: bool, args: &[&str]) -> (i32, String, bool) 
 /// it is fetched; `--isolated` (the registry's CI), the project's own repository, and a
 /// machine without a key all reach the clone.  Fails on a build of the script without the
 /// refusal: the first cell then reaches the clone too.
+///
+/// @falsified-at: f198931500 — with the refusal's `exit 4` removed the first cell reaches the
+/// clone, and the test fails.
 #[test]
 #[cfg(unix)]
 fn an_outside_library_is_not_vetted_beside_a_signing_key() {
