@@ -102,7 +102,7 @@ fn passed_projection(arg: &Value, data: &Data, links: &HashMap<u16, Value>) -> O
 }
 
 /// `proj` split at `root`: the template with placeholders, the indices into `holes`.  Only an
-/// element read (`OpGetVector`) and a field read (`OpGetField`) with literal operands step.
+/// element read (`OpGetVector`, `OpVectorRef` for a linked record) and a field read (`OpGetField`) with literal operands step.
 fn split(proj: &Value, root: &Value, data: &Data, holes: &mut Vec<Value>) -> Option<Value> {
     if crate::parser::fit::same_place(data, proj, root) {
         return Some(Value::Var(ROOT));
@@ -115,7 +115,18 @@ fn split(proj: &Value, root: &Value, data: &Data, holes: &mut Vec<Value>) -> Opt
             let base = split(&args[0], root, data, holes)?;
             let n = u16::try_from(holes.len()).ok().filter(|n| *n < 60)?;
             holes.push(args[2].clone());
-            Some(Value::Call(*d, vec![base, args[1].clone(), Value::Var(HOLE + n)]))
+            Some(Value::Call(
+                *d,
+                vec![base, args[1].clone(), Value::Var(HOLE + n)],
+            ))
+        }
+        // A LINKED record type (one a keyed collection holds) is stored in a vector as a
+        // pointer, and its element read is `OpVectorRef(v, i)`: the same projection.
+        "OpVectorRef" if args.len() == 2 => {
+            let base = split(&args[0], root, data, holes)?;
+            let n = u16::try_from(holes.len()).ok().filter(|n| *n < 60)?;
+            holes.push(args[1].clone());
+            Some(Value::Call(*d, vec![base, Value::Var(HOLE + n)]))
         }
         "OpGetField" if !args.is_empty() => {
             if !args[1..]
@@ -191,7 +202,12 @@ fn shape_of(
     let mut holes = Vec::new();
     let Some(template) = split(&proj, &root, data, &mut holes) else {
         if report() {
-            eprintln!("by-index\tprojection {proj:?}\tcontainer {root:?}");
+            let op = if let Value::Call(d, _) = proj.unspan() {
+                data.def(*d).name()
+            } else {
+                ""
+            };
+            eprintln!("by-index\tprojection {op} {proj:?}\tcontainer {root:?}");
         }
         return Err("not a projection of the container");
     };
@@ -245,7 +261,13 @@ fn build(data: &mut Data, callee: u32, shape: &Shape, name: &str) -> (u32, u16, 
     let p = u16::try_from(j).unwrap_or(u16::MAX);
     let k = u16::try_from(shift(shape.container)).unwrap_or(u16::MAX);
     let holes: Vec<u16> = (0..shape.holes.len())
-        .map(|m| if m == 0 { p } else { p + u16::try_from(m).unwrap_or(0) })
+        .map(|m| {
+            if m == 0 {
+                p
+            } else {
+                p + u16::try_from(m).unwrap_or(0)
+            }
+        })
         .collect();
     let def = &mut data.definitions[form as usize];
     let mut code = std::mem::replace(&mut def.code, Value::Null);
@@ -277,7 +299,8 @@ fn build(data: &mut Data, callee: u32, shape: &Shape, name: &str) -> (u32, u16, 
     def.attr_names.insert(index, j);
     let bind = fill(&shape.template, k, &holes);
     if let Value::Block(bl) = &mut code {
-        bl.operators.insert(0, Value::Set(el, Box::new(bind.clone())));
+        bl.operators
+            .insert(0, Value::Set(el, Box::new(bind.clone())));
     }
     def.code = code;
     (form, el, bind)
@@ -298,6 +321,57 @@ fn retarget(
         return;
     }
     code.for_each_child_mut(&mut |c| retarget(c, to, kept));
+}
+
+/// Does the hazard call `n` in `caller`, with its hazards `hs`, take a by-index form?  The
+/// callee, the form's shape and the call's arguments with the indices in the element's place.
+fn decide(
+    data: &Data,
+    caller: u32,
+    n: &Value,
+    hs: &[&GrowthHazard],
+    links: &HashMap<u16, Value>,
+) -> Option<(u32, Shape, Vec<Value>)> {
+    let first = hs[0];
+    let target = first.callee;
+    // A call through a function value reaches the form only where the value holds one named
+    // function with nothing captured: the form is then called by name.
+    let (args, through) = match n {
+        Value::Call(_, args) => (args, false),
+        Value::CallRef(_, args) => (args, true),
+        _ => return None,
+    };
+    let why = if through
+        && (data.def(target).name.starts_with("n___lambda_")
+            || data.def(target).closure_record() != u32::MAX)
+    {
+        Err("a function value holding a lambda")
+    } else if !hs.iter().all(|h| h.grown) {
+        Err("the callee does more than grow")
+    } else if hs
+        .iter()
+        .any(|h| h.elem != first.elem || h.container != first.container || h.callee != target)
+    {
+        Err("more than one element or container")
+    } else {
+        shape_of(data, target, args, first.elem, first.container, links)
+    };
+    if report() {
+        eprintln!(
+            "by-index\t{}\t{}\t{}",
+            data.def(caller).name,
+            data.def(target).name,
+            match &why {
+                Ok(_) => "taken",
+                Err(w) => w,
+            }
+        );
+    }
+    let shape = why.ok()?;
+    let mut new_args: Vec<Value> = args[..shape.elem].to_vec();
+    new_args.extend(shape.holes.iter().cloned());
+    new_args.extend(args[shape.elem + 1..].iter().cloned());
+    Some((target, shape, new_args))
 }
 
 /// @PLN236 C13 step 2 — give each call that hands a callee an element of a container the
@@ -354,46 +428,10 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
                 }
             });
             for n in calls {
-                let hs = &by_call[&std::ptr::from_ref(n)];
-                let first = hs[0];
-                let callee = &first.callee;
-                // A call through a function value reaches the form only where the value holds
-                // one named function with nothing captured: the form is then called by name.
-                let (args, through) = match n {
-                    Value::Call(_, args) => (args, false),
-                    Value::CallRef(_, args) => (args, true),
-                    _ => continue,
-                };
-                let why = if through
-                    && (data.def(*callee).name.starts_with("n___lambda_")
-                        || data.def(*callee).closure_record() != u32::MAX)
+                if let Some((target, shape, new_args)) =
+                    decide(data, caller, n, &by_call[&std::ptr::from_ref(n)], &links)
                 {
-                    Err("a function value holding a lambda")
-                } else if !hs.iter().all(|h| h.grown) {
-                    Err("the callee does more than grow")
-                } else if hs.iter().any(|h| {
-                    h.elem != first.elem || h.container != first.container || h.callee != first.callee
-                }) {
-                    Err("more than one element or container")
-                } else {
-                    shape_of(data, *callee, args, first.elem, first.container, &links)
-                };
-                if report() {
-                    eprintln!(
-                        "by-index\t{}\t{}\t{}",
-                        def.name,
-                        data.def(*callee).name,
-                        match &why {
-                            Ok(_) => "taken",
-                            Err(w) => w,
-                        }
-                    );
-                }
-                if let Ok(shape) = why {
-                    let mut new_args: Vec<Value> = args[..shape.elem].to_vec();
-                    new_args.extend(shape.holes.iter().cloned());
-                    new_args.extend(args[shape.elem + 1..].iter().cloned());
-                    decided.push((std::ptr::from_ref(n), *callee, shape, new_args));
+                    decided.push((std::ptr::from_ref(n), target, shape, new_args));
                 }
             }
         }
@@ -443,11 +481,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
 /// its calls get their original arguments and callee back, and refuse as before — and its body
 /// goes, since nothing calls it.  A call put back inside another form can leave that form
 /// refused in turn, so the check repeats until nothing changes.
-pub(crate) fn withdraw_refused(
-    data: &mut Data,
-    database: &crate::database::Stores,
-    made: &[Made],
-) {
+pub(crate) fn withdraw_refused(data: &mut Data, database: &crate::database::Stores, made: &[Made]) {
     let mut gone: Vec<bool> = vec![false; made.len()];
     loop {
         let removed = super::disturbance::removed_params_map(data);

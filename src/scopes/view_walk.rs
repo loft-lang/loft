@@ -23,7 +23,6 @@ use crate::variables::Function;
 mod write_back;
 use write_back::PendingBack;
 
-
 /// A link a growth leaves open, the statement its re-bind goes after, and what the walk knew
 /// of it before the growth.
 type Followed = (u16, *const Value, Option<Disturbance>, Option<Disturbance>);
@@ -1778,7 +1777,9 @@ impl ViewWalk<'_> {
         // an append written here would leave open are followed across the call too.
         let follow = self.reaim.is_some()
             && !hits.is_empty()
-            && hits.iter().all(|h| h.2 == ViewCause::Grown && h.4.is_some())
+            && hits
+                .iter()
+                .all(|h| h.2 == ViewCause::Grown && h.4.is_some())
             && {
                 let mut seen = std::collections::HashMap::new();
                 hits.iter().all(|h| {

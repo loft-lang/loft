@@ -475,7 +475,10 @@ pub(super) fn callee_appends_only(data: &Data, d: u32, seen: &mut HashMap<u32, b
         Value::CallRef(..) => unseen = true,
         _ => {}
     });
-    let ok = !unseen && calls.into_iter().all(|c| callee_appends_only(data, c, seen));
+    let ok = !unseen
+        && calls
+            .into_iter()
+            .all(|c| callee_appends_only(data, c, seen));
     seen.insert(d, ok);
     ok
 }
@@ -494,12 +497,51 @@ pub(super) fn removal_container<'a>(stmt: &'a Value, data: &Data) -> Option<&'a 
         .flatten()
 }
 
-/// The vector a bind names a whole element of: `OpGetVector(c, size, k)` gives `c`.
-pub(super) fn element_container<'a>(rhs: &'a Value, data: &Data) -> Option<&'a Value> {
+/// A whole-element read, in either spelling: `OpGetVector(c, size, k)` for a record stored in
+/// line, `OpVectorRef(c, k)` for a LINKED one (a type a keyed collection holds, stored in a
+/// vector by pointer).  Which one a type takes depends on declarations far from the line, so
+/// every reader here takes both, and a link follows the same events either way.
+struct ElementRead<'a> {
+    container: &'a Value,
+    size: Option<&'a Value>,
+    index: &'a Value,
+}
+
+fn element_read<'a>(rhs: &'a Value, data: &Data) -> Option<ElementRead<'a>> {
     let Value::Call(d, args) = rhs.unspan() else {
         return None;
     };
-    (data.def(*d).name() == "OpGetVector" && args.len() == 3).then(|| &args[0])
+    match (data.def(*d).name(), args.as_slice()) {
+        ("OpGetVector", [c, size, k]) => Some(ElementRead {
+            container: c,
+            size: Some(size),
+            index: k,
+        }),
+        ("OpVectorRef", [c, k]) => Some(ElementRead {
+            container: c,
+            size: None,
+            index: k,
+        }),
+        _ => None,
+    }
+}
+
+/// The element read `at` made again at index `ix`, in the spelling it came in.
+fn element_read_at(data: &Data, at: &ElementRead, ix: Value) -> Value {
+    match at.size {
+        Some(size) => call(
+            data,
+            "OpGetVector",
+            vec![at.container.clone(), size.clone(), ix],
+        ),
+        None => call(data, "OpVectorRef", vec![at.container.clone(), ix]),
+    }
+}
+
+/// The vector a bind names a whole element of: `OpGetVector(c, size, k)` and
+/// `OpVectorRef(c, k)` give `c`.
+pub(super) fn element_container<'a>(rhs: &'a Value, data: &Data) -> Option<&'a Value> {
+    element_read(rhs, data).map(|e| e.container)
 }
 
 /// Is `rhs` a place reached by field reads and at least one element read, from locals and
@@ -512,7 +554,7 @@ fn pure_element_projection(rhs: &Value, data: &Data) -> bool {
             Value::Call(d, args) => {
                 let name = data.def(*d).name();
                 match name {
-                    "OpGetVector" => *elements = elements.saturating_add(1),
+                    "OpGetVector" | "OpVectorRef" => *elements = elements.saturating_add(1),
                     "OpGetField" => {}
                     _ => return false,
                 }
@@ -740,10 +782,8 @@ fn link_fixup(
     at: &Removal,
     plan: &mut Plan,
 ) -> Option<(Vec<Value>, Vec<Value>, u16)> {
-    let Value::Call(_, args) = r.bind.rhs.unspan() else {
-        return None;
-    };
-    let (size, k) = (args[1].clone(), args[2].clone());
+    let read = element_read(&r.bind.rhs, data)?;
+    let (size, k) = (read.size.cloned(), read.index.clone());
     let link_tp = data.definitions[d as usize].variables.tp(r.link).clone();
     let Type::Reference(elem, _) = link_tp.base().clone() else {
         return None;
@@ -758,10 +798,14 @@ fn link_fixup(
     );
     plan.after.entry(r.bind.at).or_default().push((ix, k));
     let kt = Value::Int(at.kt);
-    let element = call(
+    let element = element_read_at(
         data,
-        "OpGetVector",
-        vec![at.container.clone(), size, Value::Var(ix)],
+        &ElementRead {
+            container: &at.container,
+            size: size.as_ref(),
+            index: &Value::Null,
+        },
+        Value::Var(ix),
     );
     let copy = vec![
         call(data, "OpFreeRef", vec![Value::Var(keep)]),
