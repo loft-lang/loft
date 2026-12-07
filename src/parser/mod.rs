@@ -1778,6 +1778,12 @@ pub struct Parser {
     /// The `referenced_locals` pass 2 has seen assigned already: the next `=` is a
     /// reassignment.
     pub(crate) referenced_assigned: crate::fxhash::FxHashSet<(u32, u16)>,
+    /// `@FR-H-RefHome` — the tuple locals' `S?` members a stored `reference<T>` was set to, as
+    /// (function, tuple, member), kept across both passes; and those pass 2 has parsed the
+    /// reference of so far.  A whole write of such a member is refused where the reference
+    /// may still name its record ([`Parser::refuse_referenced_member_write`]).
+    pub(crate) referenced_members: crate::fxhash::FxHashSet<(u32, u16, u16)>,
+    pub(crate) referenced_members_seen: crate::fxhash::FxHashSet<(u32, u16, u16)>,
     /// #314: capturing lambdas synthesized during each function body in
     /// pass 1, keyed by the enclosing context's def_nr.  Consumed by
     /// `reject_shared_mutable_scalar_captures` at the parent's body end
@@ -2274,6 +2280,7 @@ mod suggest;
 mod type_intrinsics;
 pub(super) mod vectors;
 mod visibility;
+mod walk_follow;
 pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
 mod width32;
@@ -2680,6 +2687,8 @@ impl Parser {
             capture_records: std::collections::HashMap::new(),
             yield_copied_captures: std::collections::HashMap::new(),
             referenced_locals: crate::fxhash::FxHashSet::default(),
+            referenced_members: crate::fxhash::FxHashSet::default(),
+            referenced_members_seen: crate::fxhash::FxHashSet::default(),
             referenced_assigned: crate::fxhash::FxHashSet::default(),
             init_field_tracking: false,
             init_field_deps: Vec::new(),

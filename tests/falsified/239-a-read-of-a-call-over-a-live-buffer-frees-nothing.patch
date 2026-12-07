@@ -1,0 +1,13 @@
+diff --git a/src/opt/buffer_guards.rs b/src/opt/buffer_guards.rs
+index 72382b5ecc..8d4f2bab3a 100644
+--- a/src/opt/buffer_guards.rs
++++ b/src/opt/buffer_guards.rs
+@@ -469,7 +469,7 @@ fn scan_back(before: &[Value], b: u16, data: &Data, wide: bool) -> Option<BufSta
+                     || matches!(v.unspan(), Value::Call(d, a) if a.is_empty()
+                         && data.def(*d).name() == "OpNullRefSentinel")))
+         {
+-            return Some(BufState::Null);
++            return Some(BufState::Live);
+         }
+         if writes_slot(op, b, data, false) {
+             return Some(BufState::Unknown);

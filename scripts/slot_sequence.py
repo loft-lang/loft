@@ -923,7 +923,8 @@ def cmd_gate(args):
         if args.update:
             print("slot_matrix seq gate: --update rewrites the baseline from the whole gate, not a part")
             return 2
-        k, n = (int(x) for x in part.split("/"))
+        k_text, _, n_text = part.partition("/")
+        k, n = int(k_text), int(n_text)
         cells = [c for i, c in enumerate(cells) if i % n == k]
     verdicts = evaluate(cells, ("interp", "c"), on_c)
     keys = set()

@@ -1,5 +1,6 @@
 // Copyright (c) 2022-2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
 
 //! @C191 (`@FR-B-Ref-Reshape`, `@FR-B-Disturb`) — a `&` link to an element follows its element
 //! across a GROWTH in its own frame (@PLN236 C13 step 1).

@@ -1,0 +1,13 @@
+diff --git a/src/parser/fields.rs b/src/parser/fields.rs
+index 39160438fd..4b02cbab53 100644
+--- a/src/parser/fields.rs
++++ b/src/parser/fields.rs
+@@ -3225,7 +3225,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
+         offset: u32,
+         base: &Value,
+     ) -> Option<Value> {
+-        if d_nr == u32::MAX || !self.data.field_is_out_of_line(d_nr, idx) {
++        if true || d_nr == u32::MAX || !self.data.field_is_out_of_line(d_nr, idx) {
+             return None;
+         }
+         self.expr_not_null = false;

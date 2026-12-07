@@ -21,6 +21,11 @@ Each run gets one verdict:
           run did not reach)
   CLEAN   neither found anything
 
+A refusal cell (`@EXPECT_ERROR`) never runs under --tests, so a switched run of one is
+compiled only (`--emit-image`, the compile-only report): where the switch lets the cell
+compile, the refusal it lifted is the fault (kind `unrefused`), and the checker must report the
+defect the compiler refused.
+
 With --wrong a failed test counts as a run-time fault too (kind `wrong`), so a check
 that reports a wrong answer before it runs (`store-out-of-scope`, @FR-B-Scope) is
 scored; without it a wrong answer is no fault, as before.
@@ -87,6 +92,10 @@ ANSWERS = {"uaf": {"use-after-end", "wrong-end", "re-free", "double-end"},
            "wrong": {"out-of-scope", "use-after-end", "copied-lease"},
            "re-free": {"re-free", "double-end", "wrong-end", "unwritten-free"},
            "leak": {"leak"},
+           # A refusal the switch lifted: any store finding answers it (a refusal cell's
+           # switched run is compiled only, so no run names the fault's kind).
+           "unrefused": {"use-after-end", "wrong-end", "re-free", "double-end", "leak",
+                         "unwritten-free", "out-of-scope", "copied-lease"},
            # A release of a slot nothing wrote frees the frame's leftover: the stack store
            # (refused) or a stale reference's store (a re-free) — loft#2759.
            "wrong-free": {"wrong-end", "unwritten-free"}}
@@ -159,6 +168,13 @@ def run(loft, cell, switch, timeout):
     for sw in filter(None, (switch or "").split("+")):
         env[sw] = "1"
     try:
+        with open(cell, encoding="utf-8", errors="replace") as fh:
+            refusal = "@EXPECT_ERROR" in fh.read()
+    except OSError:
+        refusal = False
+    if refusal and switch:
+        return run_refusal(loft, cell, switch, timeout, env, fault_log)
+    try:
         p = subprocess.run([loft, "--tests", cell], env=env, capture_output=True, text=True,
                            errors="replace", timeout=timeout + 10, cwd=os.path.dirname(cell),
                            preexec_fn=cap_memory if resource is not None else None)
@@ -177,6 +193,29 @@ def run(loft, cell, switch, timeout):
         if k not in kinds:
             kinds.append(k)
     os.unlink(fault_log)
+    reds = len(RED.findall(out))
+    first_red = next((ln for ln in out.splitlines() if RED.match(ln)), "")
+    red_kinds = ",".join(sorted(set(RED_KIND.findall(out))))
+    red_lines = tuple(red_identity(ln) for ln in RED_LINE.findall(out))
+    return cell, switch, ",".join(kinds), reds, first_red, red_kinds, red_lines
+
+
+def run_refusal(loft, cell, switch, timeout, env, fault_log):
+    """A refusal cell's switched run: compiled only, its lifted refusal the fault."""
+    os.unlink(fault_log)
+    fd, image = tempfile.mkstemp(prefix="own_sweep_", suffix=".img")
+    os.close(fd)
+    try:
+        p = subprocess.run([loft, "--emit-image", image, cell], env=env, capture_output=True,
+                           text=True, errors="replace", timeout=timeout + 10,
+                           cwd=os.path.dirname(cell),
+                           preexec_fn=cap_memory if resource is not None else None)
+        out = p.stdout + p.stderr
+    except subprocess.TimeoutExpired:
+        return cell, switch, "timeout", 0, "", "", ()
+    finally:
+        os.unlink(image)
+    kinds = ["unrefused"] if p.returncode == 0 else []
     reds = len(RED.findall(out))
     first_red = next((ln for ln in out.splitlines() if RED.match(ln)), "")
     red_kinds = ",".join(sorted(set(RED_KIND.findall(out))))

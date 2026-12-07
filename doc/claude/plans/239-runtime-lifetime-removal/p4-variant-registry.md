@@ -5,6 +5,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P4 — the variant registry: one definition, compiled once per use
 
+**Status: adopted (owner, 2026-12-06) as P4 S4's shape.**  S4 step 1 below is the next build.
+
 P4 S4 compiles a callee "once per use kind that occurs, named apart, emitted by both
 writers" ([p2-p4-design.md § Steps](p2-p4-design.md#steps-2)).  @PLN236 C13 asks for the
 same thing for another reason: a callee handed an element of a container it grows or
@@ -84,14 +86,36 @@ Two faults of the hand-written move, on the branch tip, both backends; not measu
 
 | probe | what | today | step |
 |---|---|---|---|
-| `probes/p4/v2-moved-child-stored-back.loft` | a child read out, its place set to null, the call's answer stored straight back (`m = t.left; t.left = null; t.left = same(m);`) | answers `2`, then a store freed twice; spelled through a local (`r = same(m); t.left = r;`) it is clean | S4 — the store-back deciders it replaces (`write_back_call`, `@FR-R-HostStore`) |
-| `probes/p4/v3-same-name-two-blocks.loft` | the hand form with one name (`m`, `r`) for the moved tree in two of `main`'s blocks, one bound from a field and one from a field of an element | the second line reads a released child (interpreter: strict-stores halt; C: a bus error); with two names it is `v1`'s hand form and is clean.  A reduction to two blocks and one callee did not reproduce it | P3 — one ownership per local: the bind's copy or view is decided per name where the two binds differ |
+| `probes/p4/v2-moved-child-stored-back.loft` | a child read out, its place set to null, the call's answer stored straight back (`m = t.left; t.left = null; t.left = same(m);`) | answers `2`, then a store freed twice; spelled through a local (`r = same(m); t.left = r;`) it is clean | fixed (#2776): the borrowed write-back is taken only where every argument the callee may answer is in the host's store (`answers_only_host_stores`) |
+| `probes/p4/v3-same-name-two-blocks.loft` | the hand form with one name (`m`, `r`) for the moved tree in two of `main`'s blocks, one bound from a field and one from a field of an element | the second line reads a released child (interpreter: strict-stores halt; C: a bus error); with two names it is `v1`'s hand form and is clean.  A reduction to two blocks and one callee did not reproduce it | fixed (#2778): the view walk's copy is no longer declined on a dep only another bind of the name reads (`scopes::scan_set`, `LOFT_NO_OTHER_BIND_DEP`); main has it too, with two loops in one block |
 
 ## Steps
 
 1. **With S4:** the registry — key, name, closure under calls, the count — with the modes
    *shared* and *moved*; the mode decision takes every parameter of the call at once.
    Guards: `q3-sibling-store-back.loft`, `v1-variant-crossing-hand.loft`, `v2`.
+   Read first (a claim until probed): a moved body answers a fresh node where the shared one
+   answers its argument, so its callers read a different return protocol, and callers settle
+   on their callees' protocols in parse pass 2 (`@FR-O-Borrow-Final`), before the scope pass
+   runs.  So the first probe is a caller compiled before the variant it names, the variant's
+   protocol differing from the shared body's; it decides whether a variant is made as a
+   definition during the parse, as a generic instance is, and only placed by the scope pass.
+   *Read (2026-12-06):* the readers of a callee's return protocol
+   (`returns_borrowed_view`, `return_adopts_fresh_store`) sit in all three phases.  Of the two
+   first consumers, only the field store-back bakes it in at parse time: `write_back_call`
+   (`members.rs`) builds its borrow and its guarded release from `returns_borrowed_view`.
+   The local store-back `t = f(t)` is decided where it is emitted, from the definition the
+   call names: `bind_lowering::re_bind`, read by both writers (`state/codegen.rs`,
+   `c/body.rs`) and by the store records.  The scope pass reads the definition too.  So:
+   (a) a variant is a definition that exists, with its key, name and `returned`, before the
+   scope pass; its body is the callee's final pass-2 IR, cloned after pass 2 (a clone taken
+   earlier is empty, the hazard `instantiate_template` defers for a template not yet written
+   back); (b) S4 rewrites a `write_back_call` block whole rather than retargeting its call,
+   and retargets the call of `t = f(t)`; (c) the variant's protocol follows from the mode
+   and the shared body's: a moved variant whose shared return names only moved parameters
+   hands the caller a store it owns, so `settle_returns` has nothing to settle for it.
+   Next: the registry with that skeleton, then the first rewrite (`t = f(t)`, the one with
+   no parse-time lowering to replace).
 2. **With S5:** the mode *copied at the answering exit*.
 3. **With C13 step 2:** the mode *by index* and its body builder.  Guard:
    `v1-variant-crossing-src.loft` answering A `410 7 614` and B `7410 7 7614`.

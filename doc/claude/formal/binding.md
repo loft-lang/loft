@@ -80,7 +80,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                      `= null` empties it, by a call, a link and a function value alike.
                      A place of a `τ` that may be missing (an element by index, a keyed
                      lookup) is returned as `-> &τ`: when it misses it names no place, a
-                     read gives null and a write is lost.  A `-> const &τ?` may name
+                     read gives null and a write is lost; no `τ?` value is stored into the
+                     return, so `(N-Store)` does not ask it.  A `-> const &τ?` may name
                      either, as nothing writes through it and a read cannot tell a missing
                      place from an empty slot (@C182).  A `&τ`
                      return rooted in a value-const parameter requires `const` on the

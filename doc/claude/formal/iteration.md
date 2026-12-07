@@ -49,7 +49,11 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
   (I-Done)     ⟨next(it), σ⟩ → ⟨done, σ⟩                                when i ≥ len(src)
   (I-Index)    in the body, x#index is the position x was read at: the cursor i of (I-Next)
                over a vector; over a slice v[a..b] — and rev of either — the position in v,
-               so v[x#index] reads x whichever part of v is walked.  (A text's or text
+               so v[x#index] reads x whichever part of v is walked.  An insert or a
+               removal in the body on the walked vector moves x#index with x where it lies
+               before x — the compiler writes the fix-up beside the move, so a use reads
+               nothing at run time; the removal of x itself leaves x#index the position x
+               was removed at.  A move inside a callee is not followed.  (A text's or text
                slice's c#index and c#next are its byte offsets in the underlying text t,
                (I-Text).)
   (I-Count)    in the body, x#count is the number of passes of THIS loop before this one, and

@@ -241,7 +241,8 @@ change even though the field pointer is unchanged.
               host on no cycle too (`h.u: Tree?`), so every place of `Tree?` is a slot of one
               shape (@PLN236 C18; `Data::field_is_out_of_line`).  For a STRUCT `τ` on such
               a cycle the slot of every `τ?` is that link word, `0` when absent: the field,
-              and a `vector<τ?>` element too, whose vector holds `child_rec<τ>` slots (a
+              a member of a record-backed tuple (read and written as the field is), and a
+              `vector<τ?>` element too, whose vector holds `child_rec<τ>` slots (a
               `vector<τ>` of it is an `array<τ>`), so a field, an element and a link are
               written alike as @C182 asks (`Data::element_is_link_word`).
 ```
@@ -387,7 +388,12 @@ The rule wants splitting rather than weakening, and the split is decidable from 
                whose callee writes the slot null, is refused `(B-OutOfLine)`.  The base of a FIELD READ or a
                METHOD CALL is not a slot either: `v[i].n` and `v[i].m()` on a tagged element
                read the receiver through its tag first, so an absent element's field is the
-               typed null and its method receives `nullref`, as a `S?` local's would.
+               typed null and its method receives `nullref`, as a `S?` local's would.  A JOIN
+               is a value too: beside an `if`, `else if` or `match` arm that reads a tagged
+               slot, an arm that builds a record builds it as itself, not as a slot record
+               of the function (`Parser::sibling_arm_expectation`); only in a `-> &τ?` place
+               return, where every arm is a slot the caller writes through, do the arms keep
+               the slot's spelling.
                The same clause holds for a nullable STRUCT-ENUM slot, whose absence is
                `(L-Null)`'s discriminant 0 in its own bytes rather than a tag beside a
                payload: a field or `vector<E?>` element read, or a variable viewing one, is a

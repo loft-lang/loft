@@ -71,6 +71,36 @@ index.
 e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
 a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
 
+**An optional record returned from a field reads as absent when it is.**  `fn u(s: U) -> T
+{ s.u }` (or `-> &T`), where `u: T?` holds a plain record, answered a record of zeroes for an
+empty field — and an `if` of that field and a record built beside it returned the wrong
+value — with nothing said.  An empty field now comes back null, with the warning that a
+nullable value is stored into a non-null return.
+
+**An accessor that returns a lookup as a writable place compiles without a warning.**
+`fn tower_at(…) -> &Tower { ts.cells[q, r] }` drew "a nullable `Tower?` is stored into the
+return value", which stops a build that treats warnings as errors, while `-> &Tower?` is
+refused for that place.  A hit is the place; a miss reads `null` and a write to it is lost.
+
+**A tuple holding an optional recursive value reads it right again.**  A function returning
+`(Tree?, integer)`, a struct field of that tuple type or a vector of them read the tree from
+the wrong bytes: a panic, a crash, or a wrong answer with nothing said.
+
+**`v[e#index]` reads `e` after an insert or a removal before it in the loop.**  The index
+moved with its element only at the next step; now it follows at the move itself.  A move made
+inside a called function is not followed yet.
+
+**A stored reference into a tuple element of a vector is refused.**  The vector moves such a
+record when an element before it is removed, and the reference then read its neighbour; make the
+element a struct, whose records keep their place.
+
+**A stored reference to a tuple member keeps its record.**  `t.0 = null` or `t.0 = P { … }` after
+`h = R { r: t.0! }` freed the record `h.r` still read; such a write is now refused, with the
+cure in the message.
+
+**Writing a tuple member held in a field or a vector works.**  `h.t.0 = null` left the member
+present, and a value written into an absent member was lost; both now land.
+
 **A link to an element survives an append to its vector.**  `e = &v[1]; v += [x]; e.n = 20`
 used to be refused; it now sets the element `e` named.  The same holds for a link into a vector
 an element holds, for an in-line field of an element, across the appends of a loop, and when
