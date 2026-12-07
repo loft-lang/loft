@@ -671,8 +671,12 @@ a LIST node is a struct with one field of its own kind; `l#remove` parses as the
 **Found on the way, owed:** a local field link to a list node declared BELOW its users that
 never stepped escapes the refusal (pass 1 cannot see the field as a child), the same root as
 three declaration-order defects met here — `cur = &l` with `l: L?` refused, a stepped link
-written whole refused, `cur = &l.next; cur = null` writing nothing — and a by-value parameter's
-walk `cur = cur.next` read after a free (`remove/a02` under `LOFT_POISON`).
+written whole refused, `cur = &l.next; cur = null` writing nothing.  A by-value parameter's walk
+`cur = cur.next` read after a free (`remove/a02` under `LOFT_POISON`) is fixed: the release waits
+for the copy (`@FR-O-Detach`), and the records count a copy as a read of its source
+(`F-ParamRebind/a-rebind-to-a-view-of-the-parameters-own-store-copies-before-the-release`).  Its
+neighbour is owed: the value's temporary takes owner-or-view from the parameter's type, so
+`cur = cur.next!` on `cur: L` frees twice and `cur = bump(cur.next)` leaks one record.
 
 ## C17 — a record update whose base ends there (the fast code; no decision)
 

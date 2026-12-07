@@ -661,6 +661,15 @@ at its end unwritten when an earlier arm ran.  **`LOFT_NO_COND_HOIST_ENTRY_INIT=
 right of `&&` / `||`, where the other path skips it.  The records report both as
 `store-unwritten-free`; guards `loft-suite/rules/heap/H-Drop/2759-…`, `H-Free/2761-…`.
 
+**A rebound by-value parameter's store is released after its new value (`@FR-O-Detach`,
+`@FR-F-ParamRebind`, BOTH backends, parse time):** `cur = cur.next` on a heap parameter that
+already holds a store of its own hoists the value, keeps the old store in a keep, detaches,
+copies, and only then releases the keep (`OpFreeRefIfDistinct(keep, w)`; the owner form,
+`opt::param_rebind`, frees its witness at the same place).  **`LOFT_NO_DEFERRED_REBIND_FREE=1`**
+frees before the copy — the copy then reads the freed store, a use after free that
+`LOFT_POISON=1` shows and the store records report (`store-use-after-end`, "read by a copy").
+Guards `loft-suite/rules/calls/F-ParamRebind/`.
+
 ## Lowering: adopting and minting call buffers
 
 The switches over a call's result buffer — minted, adopted, handed back — are in

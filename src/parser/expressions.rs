@@ -5397,10 +5397,28 @@ use a separate collection or add after the loop"
                         .iter()
                         .any(|w| rhs.reads_var(*w))))
         {
+            // The hoisted value can itself be a view of the store: `cur = cur.next` hoists a
+            // reference INTO it, and the adopt copies through that reference — after the free,
+            // so a walk of a by-value parameter copied each node out of the one the previous
+            // turn had freed.  The hoist covers the reads of the binding, not the reads of its
+            // store; so the release is deferred past the assignment, as the rule allows: a keep
+            // names the store the binding held, and the release reads the keep once the binding
+            // names its copy.  `LOFT_NO_DEFERRED_REBIND_FREE=1` frees first.
             let tp = self.vars.tp(var_nr).clone();
             let hoisted = self.vars.work_refs(&tp, &mut self.lexer);
             let eval = Value::Set(hoisted, rhs.clone());
             let adopt = Value::Set(var_nr, Box::new(Value::Var(hoisted)));
+            if !crate::env_once!(std::env::var_os("LOFT_NO_DEFERRED_REBIND_FREE").is_some()) {
+                let keep = self.vars.work_refs(&tp, &mut self.lexer);
+                // The keep owns nothing: its init is the sentinel, its value the raw reference.
+                self.vars.set_skip_free(keep);
+                self.vars.mark_inline_ref(keep);
+                let init = Value::Set(keep, Box::new(Value::Null));
+                let stash = self.cl("OpPutRef", &[Value::Var(keep), Value::Var(var_nr)]);
+                let release = self.cl("OpFreeRefIfDistinct", &[Value::Var(keep), Value::Var(orig)]);
+                *code = Value::Insert(vec![eval, init, stash, detach, adopt, release]);
+                return;
+            }
             *code = Value::Insert(vec![eval, free, detach, adopt]);
             return;
         }
