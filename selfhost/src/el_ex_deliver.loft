@@ -1466,7 +1466,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   }
   tail = el_ir::unspan(bl.operators[-1]!);
   // A `null` tail of a `τ?` result delivers its mid-body vector returns into the buffer (`@FR-N-Road`).
-  if result is TyOptional && all_leaves_null(e, tail) {
+  if result is TyOptional && (if e.first_pass { syntax_all_null_arms(e, tail_syntax(e, vars.body)) } else { all_leaves_null(e, tail) }) {
     non_null_rets = el_ex_copy::returns_in(bl.operators) > el_ex_copy::null_returns_in(e, bl.operators) + param_proj_returns_in(e, vars, bl.operators);
     if e.first_pass {
       if non_null_rets && ba >= 0 {
@@ -1793,7 +1793,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     // (Arms of literals and nulls alone name the buffer on the second pass only: owed — except a
     // `τ?` result whose arms are all `null`, which delivers nothing into the buffer.)
     if !(result is TyOptional && syntax_all_null_arms(e, tail_syntax(e, vars.body))) && !e.owed_buffer.contains(d) { e.owed_buffer += [d]; }
-  } else if (!(result is TyOptional) || built_arm(e, vars, tail)) && !el_types::deps(ret).contains(ba) {
+  } else if !el_types::deps(ret).contains(ba) {
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
   }
   if e.first_pass {

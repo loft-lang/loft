@@ -4492,12 +4492,12 @@ fn vector_shift_sites_notify_active_walks() {
 /// self-hosted halves rather than growing the holdout list, rows stay sorted and machine-free, and
 /// silent-wrong verdicts (`differ` / `fail`) are never baselineable.
 ///
-/// @falsified-at: none — the ratchet is new with its guard; checked by hand: appending an 828th row
+/// @falsified-at: none — the ratchet is new with its guard; checked by hand: appending a 767th row
 /// or a `differ` row to `selfhost/bench/loft_in_loft.fails.tsv` fails this test, and restoring the
-/// 827-row baseline passes.
+/// 766-row baseline passes.
 #[test]
 fn loft_in_loft_fails_tsv_only_shrinks() {
-    const MAX_LIL_FAILS: usize = 827;
+    const MAX_LIL_FAILS: usize = 766;
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let tsv = root.join("selfhost/bench/loft_in_loft.fails.tsv");

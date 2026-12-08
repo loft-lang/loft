@@ -4607,6 +4607,11 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
       if part.refused != "" {
         return Written { text: "", refused: part.refused };
       }
+      if !x.gen_decls.contains(" {a.name}(") {
+        sig = "static LOFT_NOINLINE LOFT_COLD void {a.name}({part.list})";
+        x.gen_decls += "{sig};\n";
+        x.gen_bodies += "\n{sig} {{\n{part.inner}}}\n";
+      }
     }
   }
   out = cgen_text::park_work_texts(w, d, cgen_names::c_name(x.b, x.dups, w.index), out);

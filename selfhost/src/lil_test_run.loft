@@ -44,6 +44,7 @@ use post_scope_lints;
 use sandbox;
 use lil_test_ann;
 use lil_test_diag;
+use debug_log;
 
 pub struct TestOutcome {
   pub fn_name: text,
@@ -702,6 +703,8 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   crt::set_store_limit(slim);
   crt::enter_source_dir(anchor_dir, !b.cwd);
   crt::test_arm(true);
+  log_cfg = debug_log::from_env();
+  dbg_st = if log_cfg.active { bgen_image::stream_debug(b, img.natives, true) } else { bgen_image::Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], why: "" } };
   for d in test_defs {
     def = b.data.definitions[d]!;
     fn_name = def.name[2..def.name.size()];
@@ -718,7 +721,11 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     }
     mark = crt::serial_now();
     live_before = crt::live_stores();
-    ok = fill_run::run_def(b, img, s, d);
+    ok = if log_cfg.active {
+      debug_log::run_def_logged(b, img, dbg_st, s, d, fn_name, log_cfg, true)
+    } else {
+      fill_run::run_def(b, img, s, d)
+    };
     fault = !ok || s.fault != "";
     fault_msg = s.fault;
     returns_void = (def.returned[0] ?? ir::TyVoid) is TyVoid;
@@ -883,7 +890,13 @@ pub fn run_pure_program(std_path: text, prog_path: text, cli_libs: vector<text>,
   crt::set_store_limit(slim);
   crt::enter_source_dir(anchor_dir, !b.cwd);
   s = state::new_state(img, 1 << 16);
-  ok = fill_run::run_main(img, s);
+  log_cfg = debug_log::from_env();
+  ok = if log_cfg.active {
+    dbg_st = bgen_image::stream_debug(b, img.natives, true);
+    debug_log::run_def_logged(b, img, dbg_st, s, img.main, "main", log_cfg, false)
+  } else {
+    fill_run::run_main(img, s)
+  };
   fault = s.fault;
   s.free_state();
   crt::set_store_limit(0);
@@ -892,6 +905,46 @@ pub fn run_pure_program(std_path: text, prog_path: text, cli_libs: vector<text>,
     eprintln("stopped: {fault}");
     return if fault.starts_with("not carried") { 3 } else { 1 };
   }
+  0
+}
+
+pub fn run_pure_introspect(std_path: text, prog_path: text, cli_libs: vector<text>, cli_project: text, sections: vector<text>, fn_filter: vector<text>, all_fns: boolean, as_json: boolean) -> integer {
+  std = load::load(std_path);
+  if std == null {
+    eprintln("stopped: cannot load std image {std_path}");
+    return 2;
+  }
+  raw_src = file(prog_path).content();
+  if raw_src == null {
+    eprintln("stopped: cannot read {prog_path}");
+    return 2;
+  }
+  src = raw_src ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  rep = empty_report(prog_path);
+  bases: vector<TestBaseSlot> = [];
+  no_warn = env_flag_on("LOFT_NO_WARNINGS");
+  deny_warn = env_flag_on("LOFT_DENY_WARNINGS");
+  compiled = compile_bundle_with_diags(std!, std!, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warn, deny_warn, bases, rep);
+  if compiled == null {
+    for dl in rep.diag_lines {
+      eprintln(dl);
+    }
+    if rep.stop_reason != "" && len(rep.diag_lines) == 0 {
+      eprintln(rep.stop_reason);
+    }
+    return if rep.stop_code != 0 { rep.stop_code } else { 1 };
+  }
+  b = compiled!;
+  img = ir::empty_run_image();
+  nats = native_table::of(b);
+  st = bgen_image::stream_debug(b, nats, true);
+  if st.why != "" {
+    eprintln("stopped: not carried by the bytecode writer in loft: {st.why}");
+    return 3;
+  }
+  bgen_image::install(b, img, nats, st);
+  print(debug_log::introspect_report(b, img, st, sections, fn_filter, all_fns, as_json));
   0
 }
 

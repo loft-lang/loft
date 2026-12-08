@@ -1592,7 +1592,10 @@ pub fn load(f: ir::Function) -> Vars {
 pub fn stored(v: Vars) -> ir::Function {
   f = ir::Function { name: v.name, file: v.file, variables: [], names: [], inline_refs: [] };
   for x in v.vars {
-    f.variables += [x];
+    y = x;
+    // `Function::append` resets `v.uses = 0` when parking the table on the definition.
+    y.uses = 0;
+    f.variables += [y];
   }
   // `Function::rebind_orig` is stored per variable: the witness of each rebound parameter.
   for p in v.rebind_params {

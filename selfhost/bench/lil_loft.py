@@ -312,6 +312,11 @@ def main(argv=None):
     _, runner, cgen, std, env = _find_tools()
     timeout = int(os.environ.get("LOFT_TIMEOUT") or "300")
 
+    if args and args[0] in ("introspect", "--introspect"):
+        run_env = dict(env, LOFT_LIL_STD_STORE=std)
+        p = subprocess.run([runner, "introspect", *args[1:]], env=run_env, timeout=timeout)
+        return p.returncode
+
     is_test_subcmd = bool(args and args[0] == "test")
     has_tests_flag = "--tests" in args
     if is_test_subcmd or has_tests_flag:

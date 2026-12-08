@@ -708,6 +708,10 @@ fn walk_fn_syn_diags(
     }
     SAssign { at, op, target, e: rhs } => {
       tnd = cx.p.nodes[target]!;
+      is_amp_lhs = is_amp_unary(cx.p, target);
+      if is_amp_lhs {
+        el::diag_error(cx, at, "`&` cannot appear on the left of an assignment");
+      }
       if is_coal_bin(cx.p, target) {
         el::diag_error(cx, at, "the left side of this assignment is a `??` coalesce");
       }
@@ -756,7 +760,7 @@ fn walk_fn_syn_diags(
       } else if plain_lhs != "" && !st.amp_vars.contains(plain_lhs) && !st.plain_vars.contains(plain_lhs) {
         st.plain_vars += [plain_lhs];
       }
-      if plain_lhs == "" {
+      if plain_lhs == "" && !is_amp_lhs {
         walk_fn_syn_diags(cx, b, def, target, is_gen, false, st);
       }
       if is_amp_rhs && rhs != null {

@@ -270,6 +270,11 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   // The JSON reader (`loft_json.h`) is compiled in for a unit that reads JSON: the JsonValue
   // tree with its layout read from this program's type table for one that reaches a JSON
   // native, the typed walk (`loft_parse.h`) for one that parses a type.
+  for tp in 0..len(x.shows) {
+    if (x.shows[tp] ?? false) && tp < len(b.types) && b.types[tp]!.name == "JsonValue" {
+      json_tree = true;
+    }
+  }
   parses = cgen_parse::parses(x) || parse_errors;
   json = if json_tree || parses { "#define LOFT_JSON 1\n" } else { "" };
   if json_tree {

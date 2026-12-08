@@ -50,6 +50,7 @@ N_WRITE_TEXT_RAW = 27;
 N_IS_DIR = 32;
 N_YIELD_FRAME = 33;
 N_IS_FILE = 34;
+N_STORE_LAZY_ERROR_DEST = 35;
 N_LIST_DIR = 36;
 N_RADIX_SORTED = 37;
 N_SPATIAL_RANGE = 38;
@@ -203,6 +204,7 @@ pub fn native_handler(name: text) -> integer {
     "n_is_dir" => N_IS_DIR,
     "n_yield_frame" => N_YIELD_FRAME,
     "n_is_file" => N_IS_FILE,
+    "n_store_lazy_error_dest" => N_STORE_LAZY_ERROR_DEST,
     "n_list_dir" => N_LIST_DIR,
     "n_radix_sorted" => N_RADIX_SORTED,
     "n_spatial_range" => N_SPATIAL_RANGE,
@@ -465,6 +467,8 @@ pub fn light(nh: integer, stk: integer, sp0: integer, io: vector<integer>, tb: v
     return native_text_trim(nh, stk, sp, io, tb);
   } else if nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST {
     return native_to_uppercase_dest(nh, stk, sp, io, tb);
+  } else if nh == N_STORE_LAZY_ERROR_DEST {
+    return sp - 32;
   } else if nh == N_WRITE_TEXT_RAW {
     return native_write_text_raw(nh, stk, sp, io, tb);
   } else if nh == N_TEXT_BYTE_AT {
@@ -526,7 +530,7 @@ pub fn is_state_native(nh: integer) -> boolean {
 
 // Whether `light` carries native handler `nh`.
 pub fn is_light(nh: integer) -> boolean {
-  nh == N_ASSERT || nh == N_ENV_VARIABLE_DEST || nh == N_NOW || nh == N_TICKS || nh == N_PROTECT || nh == N_UNPROTECT || nh == N_IS_DIR || nh == N_IS_FILE || nh == N_FILE_MAP || nh == N_GET_STORE_LOCK || nh == N_LIST_DIR || nh == N_UPGRADE_OWED_NEXT || nh == N_UPGRADE_OWED_FINISH || nh == N_UPGRADE_OWED_REF || nh == N_UPGRADE_ROUTINE || nh == N_YIELD_FRAME || nh == N_TEXT_RFIND || nh == N_TEXT_FIND || nh == N_TEXT_TRIM || nh == N_TEXT_TRIM_START || nh == N_TEXT_TRIM_END || nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST || nh == N_WRITE_TEXT_RAW || nh == N_TEXT_BYTE_AT || nh == N_TEXT_REPLACE_DEST || nh == N_STARTS_WITH || nh == N_ENDS_WITH || nh == N_WRITE_BYTES || nh == N_VECTOR_SUM_INT || nh == N_OS_TEMP_DIR_DEST || nh == N_READ_BYTES || nh == N_ARGUMENTS || nh == N_TEXT_FROM_BYTE_RANGE_DEST || nh == N_TEXT_FROM_BYTES_DEST || nh == N_JSON_ERRORS_DEST || nh == N_EPRINT || nh == N_PATH_SEP || nh == N_MTIME || nh == N_IS_SYMLINK || nh == N_DIRECTORY_DEST || nh == N_USER_DIRECTORY_DEST || nh == N_PROGRAM_DIRECTORY_DEST || nh == N_OS_CACHE_DIR_DEST || nh == N_YMD_DAYS_AGO_DEST || nh == N_EXIT || nh == N_PANIC || (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 5) || nh == N_KERNEL_FETCH
+  nh == N_ASSERT || nh == N_ENV_VARIABLE_DEST || nh == N_NOW || nh == N_TICKS || nh == N_PROTECT || nh == N_UNPROTECT || nh == N_IS_DIR || nh == N_IS_FILE || nh == N_STORE_LAZY_ERROR_DEST || nh == N_FILE_MAP || nh == N_GET_STORE_LOCK || nh == N_LIST_DIR || nh == N_UPGRADE_OWED_NEXT || nh == N_UPGRADE_OWED_FINISH || nh == N_UPGRADE_OWED_REF || nh == N_UPGRADE_ROUTINE || nh == N_YIELD_FRAME || nh == N_TEXT_RFIND || nh == N_TEXT_FIND || nh == N_TEXT_TRIM || nh == N_TEXT_TRIM_START || nh == N_TEXT_TRIM_END || nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST || nh == N_WRITE_TEXT_RAW || nh == N_TEXT_BYTE_AT || nh == N_TEXT_REPLACE_DEST || nh == N_STARTS_WITH || nh == N_ENDS_WITH || nh == N_WRITE_BYTES || nh == N_VECTOR_SUM_INT || nh == N_OS_TEMP_DIR_DEST || nh == N_READ_BYTES || nh == N_ARGUMENTS || nh == N_TEXT_FROM_BYTE_RANGE_DEST || nh == N_TEXT_FROM_BYTES_DEST || nh == N_JSON_ERRORS_DEST || nh == N_EPRINT || nh == N_PATH_SEP || nh == N_MTIME || nh == N_IS_SYMLINK || nh == N_DIRECTORY_DEST || nh == N_USER_DIRECTORY_DEST || nh == N_PROGRAM_DIRECTORY_DEST || nh == N_OS_CACHE_DIR_DEST || nh == N_YMD_DAYS_AGO_DEST || nh == N_EXIT || nh == N_PANIC || (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 5) || nh == N_KERNEL_FETCH
 }
 
 pub fn call_native(nh: integer, idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, sidecar_ix: vector<integer>, ptold: vector<boolean>, why: vector<text>) -> integer {
@@ -1327,11 +1331,11 @@ fn native_text_trim(nh: integer, stk: integer, sp0: integer, _io: vector<integer
 // `light`'s branch for `nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST`.
 fn native_to_uppercase_dest(nh: integer, stk: integer, sp0: integer, io: vector<integer>, tb: vector<u8>) -> integer {
   sp = sp0;
-  // The text's case changed, appended to the destination.
+  // The text's case changed, appended to the destination; `@FR-L-Null-Text`: null stays null.
   crt::slot_ref(io, stk, sp - 16);
-  ucv = crt::stack_str_in(tb, stk, sp - 32) ?? "";
+  ucv = crt::stack_str_in(tb, stk, sp - 32);
   sp -= 32;
-  crt::ref_text_append(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, if nh == N_TO_UPPERCASE_DEST { ucv.to_uppercase() } else { ucv.to_lowercase() });
+  crt::ref_text_append(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, if ucv == null { null } else if nh == N_TO_UPPERCASE_DEST { ucv!.to_uppercase() } else { ucv!.to_lowercase() });
   sp
 }
 
@@ -1361,11 +1365,15 @@ fn native_text_byte_at(_nh: integer, stk: integer, sp0: integer, _io: vector<int
 // `light`'s branch for `nh == N_TEXT_REPLACE_DEST`.
 fn native_text_replace_dest(_nh: integer, stk: integer, sp0: integer, io: vector<integer>, _tb: vector<u8>) -> integer {
   sp = sp0;
-  // `self.replace(value, with)` appended to the destination.
+  // `self.replace(value, with)` appended to the destination; `@FR-E-NullArg`: null `self` stays null.
   crt::slot_ref(io, stk, sp - 16);
   // The three views read where they lie.
   sp -= 64;
-  crt::ref_text_replace_view(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, stk, sp, sp + 16, sp + 32);
+  if !crt::view_some(stk, sp) {
+    crt::ref_text_append(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, null);
+  } else {
+    crt::ref_text_replace_view(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, stk, sp, sp + 16, sp + 32);
+  }
   sp
 }
 

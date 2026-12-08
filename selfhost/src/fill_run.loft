@@ -77,24 +77,127 @@ pub fn arity(b: ir::Bundle, d: integer) -> integer {
   if def == null { 0 } else { len(def!.attributes) }
 }
 
+pub struct StepCtx {
+  pub io: vector<integer>,
+  pub tl: vector<boolean>,
+  pub why: vector<text>,
+  pub sidecar_ix: vector<integer>,
+  pub ptab: vector<integer>,
+  pub pjobs: vector<natives::ParJob>,
+  pub pbufs: vector<natives::ParBuf>,
+  pub regs: vector<integer>,
+}
+
+pub fn new_step_ctx(img: ir::RunImage) -> StepCtx {
+  StepCtx {
+    io: [0, 0, 0],
+    tl: [false],
+    why: [""],
+    sidecar_ix: [],
+    ptab: natives::par_natives(img),
+    pjobs: [],
+    pbufs: [],
+    regs: [0, 0, 0],
+  }
+}
+
+// Handle any unknown-opcode fault or pending `s.native` / `par` dispatch after one operator or
+// `fill::run` batch.  Returns `true` when `PAR_ARM_DONE` ends the current `par` arm.
+pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trace: boolean) -> boolean {
+  if s.unknown >= 0 {
+    // The reason names the operator: the table knows only its slot.
+    s.fault = "not carried: {img.ops[s.unknown] ?? "slot {s.unknown}"}";
+    s.unknown = -1;
+  }
+  if s.native == state::PAR_ARM_DONE {
+    // The arm this loop was started for returned (`par_block`).
+    return true;
+  }
+  if s.native == state::PAR_BLOCK {
+    s.native = -1;
+    par_block(img, s);
+  } else if s.native == state::PAR_RETURNED {
+    // A `par` worker returned: its answer taken, then the job's next worker entered at the
+    // same depth, or after the last the job's result left for the caller.
+    s.native = -1;
+    ctx.regs[0] = s.stack_pos;
+    ctx.regs[1] = s.code_pos;
+    ctx.regs[2] = s.depth;
+    more = natives::par_return(s.stk, ctx.regs, ctx.pjobs, ctx.pbufs, ctx.io, s.tbuf);
+    s.stack_pos = ctx.regs[0] ?? 0;
+    if more {
+      back = s.code_pos;
+      s.code_pos = ctx.regs[1] ?? 0;
+      s.enter(-1, back);
+    } else {
+      s.par_depths.remove(len(s.par_depths) - 1);
+    }
+  } else if s.native >= 0 {
+    idx = s.native;
+    s.native = -1;
+    if trace {
+      eprintln("at {s.code_pos} sp {s.stack_pos} native {img.natives[idx] ?? ""}");
+    }
+    pk = ctx.ptab[idx] ?? 0;
+    if natives::par_is_job(pk) {
+      // A queue's or a fold's native: its first worker entered as a call, or with no rows
+      // its empty answer given at once.
+      jobs = len(ctx.pjobs);
+      back = s.code_pos;
+      ctx.regs[0] = s.stack_pos;
+      ctx.regs[1] = s.code_pos;
+      ctx.regs[2] = s.depth;
+      if natives::par_start(pk, img, s.stk, ctx.regs, ctx.pjobs, ctx.pbufs, ctx.io, ctx.why) < 0 {
+        s.stop("not carried: {ctx.why[0] ?? ""}");
+      } else {
+        s.stack_pos = ctx.regs[0] ?? 0;
+        if len(ctx.pjobs) > jobs {
+          s.code_pos = ctx.regs[1] ?? 0;
+          s.enter(-1, back);
+          s.par_depths += [s.depth];
+        }
+      }
+    } else if pk > 0 {
+      s.stack_pos = natives::par_buf(pk, s.stk, s.stack_pos, ctx.pbufs, ctx.io);
+    } else if natives::is_state_native(s.handlers[idx] ?? -1) {
+      // The natives the `State` carries itself (`OpStaticCall`'s arm calls them too).
+      s.light_call(s.handlers[idx] ?? -1, idx);
+    } else {
+      // The natives are the hand-built runner's ports, over the same stack store.
+      ctx.tl[0] = s.table_loaded;
+      sp = natives::call_native(s.handlers[idx] ?? -1, idx, img, s.stk, s.stack_pos, ctx.io, ctx.tl, ctx.sidecar_ix, s.ptold, ctx.why);
+      s.table_loaded = ctx.tl[0] ?? false;
+      s.check_crt_fault();
+      if s.stopped {
+        return false;
+      }
+      if sp < 0 {
+        s.stop("not carried: {img.natives[idx] ?? "native {idx}"}");
+      } else {
+        s.stack_pos = sp;
+      }
+    }
+  }
+  false
+}
+
+// Execute a single already-fetched opcode `op` (after `s.code_pos` has moved past the 1- or 2-byte
+// opcode header) and run any triggered native / `par` dispatch.
+pub fn exec_fetched_op(img: ir::RunImage, s: state::State, op: integer, ctx: StepCtx) -> boolean {
+  if !fill::execute(s, op) {
+    s.unknown = op;
+    s.stop("not carried");
+  }
+  s.check_crt_fault();
+  post_step_dispatch(img, s, ctx, false)
+}
+
 // The dispatch loop: each opcode read (255 and a second byte for a slot past 254) and its
 // operator run, a native `static_call` named called from the natives' table, until the code
 // reaches `end` or the run stops.
 fn run_to(img: ir::RunImage, s: state::State, end: integer) {
   trace = env_variable("LOFT_FILL_TRACE") == "1";
-  io: vector<integer> = [0, 0, 0];
-  tl: vector<boolean> = [false];
-  why: vector<text> = [""];
-  // The C runtime's index of each image sidecar, made at the first persistence native and kept.
-  sidecar_ix: vector<integer> = [];
-  // `par`: each native's kind, the jobs in flight and the buffers their answers wait in — the
-  // hand-built runner's scheduler, its workers run one after another.
-  ptab = natives::par_natives(img);
-  pjobs: vector<natives::ParJob> = [];
-  pbufs: vector<natives::ParBuf> = [];
-  // The scheduler's registers `[sp, pc, depth]`, one vector for every hand-off: a literal per
-  // worker return made a store per element.
-  regs: vector<integer> = [0, 0, 0];
+  ctx = new_step_ctx(img);
   while s.code_pos != end && !s.stopped {
     if trace {
       first = crt::get_u8(s.code, s.code_pos);
@@ -113,79 +216,8 @@ fn run_to(img: ir::RunImage, s: state::State, end: integer) {
       fill::run(s, end);
       s.check_crt_fault();
     }
-    if s.unknown >= 0 {
-      // The reason names the operator: the table knows only its slot.
-      s.fault = "not carried: {img.ops[s.unknown] ?? "slot {s.unknown}"}";
-      s.unknown = -1;
-    }
-    if s.native == state::PAR_ARM_DONE {
-      // The arm this loop was started for returned (`par_block`).
+    if post_step_dispatch(img, s, ctx, trace) {
       return;
-    }
-    if s.native == state::PAR_BLOCK {
-      s.native = -1;
-      par_block(img, s);
-    } else if s.native == state::PAR_RETURNED {
-      // A `par` worker returned: its answer taken, then the job's next worker entered at the
-      // same depth, or after the last the job's result left for the caller.
-      s.native = -1;
-      regs[0] = s.stack_pos;
-      regs[1] = s.code_pos;
-      regs[2] = s.depth;
-      more = natives::par_return(s.stk, regs, pjobs, pbufs, io, s.tbuf);
-      s.stack_pos = regs[0] ?? 0;
-      if more {
-        back = s.code_pos;
-        s.code_pos = regs[1] ?? 0;
-        s.enter(-1, back);
-      } else {
-        s.par_depths.remove(len(s.par_depths) - 1);
-      }
-    } else if s.native >= 0 {
-      idx = s.native;
-      s.native = -1;
-      if trace {
-        eprintln("at {s.code_pos} sp {s.stack_pos} native {img.natives[idx] ?? ""}");
-      }
-      pk = ptab[idx] ?? 0;
-      if natives::par_is_job(pk) {
-        // A queue's or a fold's native: its first worker entered as a call, or with no rows
-        // its empty answer given at once.
-        jobs = len(pjobs);
-        back = s.code_pos;
-        regs[0] = s.stack_pos;
-        regs[1] = s.code_pos;
-        regs[2] = s.depth;
-        if natives::par_start(pk, img, s.stk, regs, pjobs, pbufs, io, why) < 0 {
-          s.stop("not carried: {why[0] ?? ""}");
-        } else {
-          s.stack_pos = regs[0] ?? 0;
-          if len(pjobs) > jobs {
-            s.code_pos = regs[1] ?? 0;
-            s.enter(-1, back);
-            s.par_depths += [s.depth];
-          }
-        }
-      } else if pk > 0 {
-        s.stack_pos = natives::par_buf(pk, s.stk, s.stack_pos, pbufs, io);
-      } else if natives::is_state_native(s.handlers[idx] ?? -1) {
-        // The natives the `State` carries itself (`OpStaticCall`'s arm calls them too).
-        s.light_call(s.handlers[idx] ?? -1, idx);
-      } else {
-        // The natives are the hand-built runner's ports, over the same stack store.
-        tl[0] = s.table_loaded;
-        sp = natives::call_native(s.handlers[idx] ?? -1, idx, img, s.stk, s.stack_pos, io, tl, sidecar_ix, s.ptold, why);
-        s.table_loaded = tl[0] ?? false;
-        s.check_crt_fault();
-        if s.stopped {
-          break;
-        }
-        if sp < 0 {
-          s.stop("not carried: {img.natives[idx] ?? "native {idx}"}");
-        } else {
-          s.stack_pos = sp;
-        }
-      }
     }
   }
 }
@@ -242,27 +274,31 @@ pub fn run_main(img: ir::RunImage, s: state::State) -> boolean {
   s.fault == ""
 }
 
-// Entry definition `d` (`State::execute_argv`) run to its end on `s`: supports zero-parameter
-// entry points, `fn(vector<text>)` entry points (from `crt::arguments_into`), and hidden text or
-// heap return buffers, releasing those entry buffers on a clean return.
-pub fn run_def(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer) -> boolean {
+pub struct DefEntryFrame {
+  pub ok: boolean,
+  pub args_base: integer,
+  pub argv_store: integer,
+  pub end_pc: integer,
+  pub text_bufs: vector<integer>,
+  pub vec_bufs: vector<integer>,
+}
+
+pub fn prepare_def(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer) -> DefEntryFrame {
+  ef = DefEntryFrame { ok: false, args_base: 0, argv_store: state::NULL_STORE, end_pc: len(img.code), text_bufs: [], vec_bufs: [] };
   def = b.data.definitions[d];
   if def == null {
     s.stop("unknown entry definition {d}");
-    return false;
+    return ef;
   }
-  text_bufs: vector<integer> = [];
   for a in def!.attributes {
     if a.hidden && (a.typedef[0] is TyRefVar) {
       s.ensure_stack(24);
       crt::slot_text_init(s.stk, s.stack_pos);
-      text_bufs += [s.stack_pos];
+      ef.text_bufs += [s.stack_pos];
       s.stack_pos += 24;
     }
   }
-  args_base = s.stack_pos;
-  argv_store = state::NULL_STORE;
-  vec_bufs: vector<integer> = [];
+  ef.args_base = s.stack_pos;
   io: vector<integer> = [state::NULL_STORE, 0, 0];
   next_tb = 0;
   for a in def!.attributes {
@@ -270,14 +306,14 @@ pub fn run_def(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer) ->
     if !a.hidden {
       if t is TyVector {
         crt::arguments_into(io);
-        argv_store = io[0] ?? state::NULL_STORE;
-        s.put_stack_dbref(state::DbRef { store_nr: argv_store, rec: io[1] ?? 0, pos: io[2] ?? 0 });
+        ef.argv_store = io[0] ?? state::NULL_STORE;
+        s.put_stack_dbref(state::DbRef { store_nr: ef.argv_store, rec: io[1] ?? 0, pos: io[2] ?? 0 });
       } else {
         s.stop("not carried: an entry parameter other than vector<text>");
-        return false;
+        return ef;
       }
     } else if a.typedef[0] is TyRefVar {
-      tb = text_bufs[next_tb] ?? 0;
+      tb = ef.text_bufs[next_tb] ?? 0;
       next_tb += 1;
       s.put_stack_dbref(state::DbRef { store_nr: s.stk, rec: 1, pos: 8 + tb });
     } else if t is TyVector {
@@ -286,21 +322,25 @@ pub fn run_def(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer) ->
       io[2] = 0;
       crt::database(io, 24, 0);
       vs = io[0] ?? state::NULL_STORE;
-      vec_bufs += [vs];
+      ef.vec_bufs += [vs];
       s.put_stack_dbref(state::DbRef { store_nr: vs, rec: io[1] ?? 0, pos: io[2] ?? 0 });
     } else {
       s.put_stack_dbref(state::DbRef { store_nr: state::NULL_STORE, rec: 0, pos: 0 });
     }
   }
-  args_size = s.stack_pos - args_base;
-  end = len(img.code);
-  s.code_pos = end;
+  args_size = s.stack_pos - ef.args_base;
+  s.code_pos = ef.end_pc;
   s.fn_call(d, args_size, img.starts[d] ?? 0);
-  run_to(img, s, end);
-  if s.fault == "" {
+  ef.ok = true;
+  ef
+}
+
+pub fn finish_def(b: ir::Bundle, s: state::State, d: integer, ef: DefEntryFrame) {
+  def = b.data.definitions[d];
+  if def != null && s.fault == "" {
     ret_t = binds::base(def!.returned[0] ?? ir::TyVoid);
     freed_ret = state::NULL_STORE;
-    if own::is_dbref(ret_t) && s.stack_pos >= args_base + 16 {
+    if own::is_dbref(ret_t) && s.stack_pos >= ef.args_base + 16 {
       r = s.get_stack_dbref();
       if r.store_nr != state::NULL_STORE {
         freed_ret = r.store_nr;
@@ -308,20 +348,32 @@ pub fn run_def(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer) ->
         crt::free_ref(r.store_nr, r.rec, r.pos);
       }
     }
-    for vs in vec_bufs {
+    for vs in ef.vec_bufs {
       if vs != state::NULL_STORE && vs != freed_ret && crt::store_live(vs) {
         s.load_table();
         crt::free_ref(vs, 1, 8);
       }
     }
-    if argv_store != state::NULL_STORE && crt::store_live(argv_store) {
+    if ef.argv_store != state::NULL_STORE && crt::store_live(ef.argv_store) {
       s.load_table();
-      crt::free_ref(argv_store, 1, 8);
+      crt::free_ref(ef.argv_store, 1, 8);
     }
-    for tb in text_bufs {
+    for tb in ef.text_bufs {
       crt::slot_text_free(s.stk, tb);
     }
     s.stack_pos = 0;
   }
+}
+
+// Entry definition `d` (`State::execute_argv`) run to its end on `s`: supports zero-parameter
+// entry points, `fn(vector<text>)` entry points (from `crt::arguments_into`), and hidden text or
+// heap return buffers, releasing those entry buffers on a clean return.
+pub fn run_def(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer) -> boolean {
+  ef = prepare_def(b, img, s, d);
+  if !ef.ok {
+    return false;
+  }
+  run_to(img, s, ef.end_pc);
+  finish_def(b, s, d, ef);
   s.fault == ""
 }

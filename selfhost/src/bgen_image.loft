@@ -25,6 +25,9 @@ pub struct Stream {
   pub starts: vector<u32>,
   pub const_texts: vector<u8>,
   pub lines: vector<u32>,
+  pub stacks: vector<u32>,
+  pub types: vector<u32>,
+  pub vars: vector<u32>,
   pub why: text,
 }
 
@@ -117,9 +120,13 @@ fn coded(b: ir::Bundle, d: integer) -> boolean {
 
 // `State::def_code` for every definition, laid out as the run image holds them.
 pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
+  stream_debug(b, natives, false)
+}
+
+pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Stream {
   ops = bgen::oracle(b);
   n = len(b.data.definitions);
-  out = Stream { code: [], starts: [], const_texts: [], lines: [], why: "" };
+  out = Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], why: "" };
   why: vector<text> = [""];
   // First the lengths, every call aimed at position zero.
   blank: vector<u32> = [];
@@ -128,7 +135,7 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   }
   starts: vector<u32> = [];
   at = 0;
-  t1 = bgen::ConstTexts { mode: 1, next_rec: 101, bytes: [], lines: [] };
+  t1 = bgen::ConstTexts { mode: 1, next_rec: 101, bytes: [], lines: [], dbg_on: false, stacks: [], types: [], vars: [] };
   for d in 0..n {
     starts += [at & 4294967295];
     if coded(b, d) {
@@ -142,7 +149,7 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   }
   starts += [at & 4294967295];
   // Then the stream, every call aimed at its callee.
-  t2 = bgen::ConstTexts { mode: 2, next_rec: 101, bytes: [], lines: [] };
+  t2 = bgen::ConstTexts { mode: 2, next_rec: 101, bytes: [], lines: [], dbg_on: dbg, stacks: [], types: [], vars: [] };
   for d in 0..n {
     if coded(b, d) {
       bytes = bgen::function_texts(b, ops, d, starts, natives, why, t2);
@@ -156,6 +163,9 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   out.starts = starts;
   out.const_texts = t2.bytes;
   out.lines = t2.lines;
+  out.stacks = t2.stacks;
+  out.types = t2.types;
+  out.vars = t2.vars;
   out
 }
 
