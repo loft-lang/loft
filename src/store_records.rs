@@ -1480,7 +1480,20 @@ impl Run<'_> {
 
     /// A read of `v` that goes through the store it names.
     fn use_var(&mut self, st: &State, v: u16, how: &str) {
+        self.use_stores(st, v, how, false);
+    }
+
+    /// [`Self::use_var`] for a fn-ref's own operation: the stores it only borrows through a
+    /// factory's capture are not read (@C180).
+    fn use_var_except_borrowed(&mut self, st: &State, v: u16, how: &str) {
+        self.use_stores(st, v, how, true);
+    }
+
+    fn use_stores(&mut self, st: &State, v: u16, how: &str, own_only: bool) {
         for k in Self::stores_of(&Self::pts(st, v)) {
+            if own_only && self.borrowed_by(v, k) {
+                continue;
+            }
             self.sites[k.site as usize].uses.insert(how.to_string());
             let info = info_of(st, k);
             // …or a name that MAY still point into a store ended on every path: on the path where

@@ -560,8 +560,11 @@ impl Run<'_> {
 
     /// loft#2831 — are the operands two closures' records, one of which borrows the other's
     /// one own store through a factory's capture?  A record never captures itself, so the two
-    /// are distinct.  Anything else, or a record with more than one store, answers no: the
-    /// plain test then decides as it would without the borrow.
+    /// are distinct.  So is a closure's record and a store it borrows: an operand whose every
+    /// store the other operand's closure borrows (`OpDistinctStore(___clos_1,
+    /// OpFnRefClosure(w))`, `w` a factory's answer over the lambda `___clos_1`).  Anything
+    /// else, or a record with more than one store, answers no: the plain test then decides as
+    /// it would without the borrow.
     fn closures_one_borrowing(&self, args: &[Value], st: &State) -> bool {
         let closure_of = |v: Option<&Value>| match v.map(Value::unspan) {
             Some(Value::Call(op, a)) if *op == self.ops.fnref_closure => {
@@ -572,6 +575,20 @@ impl Run<'_> {
             }
             _ => None,
         };
+        // A store the closure borrows is never its record.
+        let borrowed_whole = |closure: Option<&Value>, other: Option<&Value>| {
+            let (Some(g), Some(Value::Var(o))) = (closure_of(closure), other.map(Value::unspan))
+            else {
+                return false;
+            };
+            let ks = Self::stores_of(&Self::pts(st, *o));
+            !ks.is_empty()
+                && Self::pts(st, *o).iter().all(|p| matches!(p, Pt::Store(_)))
+                && ks.iter().all(|k| self.borrowed_by(g, *k))
+        };
+        if borrowed_whole(args.first(), args.get(1)) || borrowed_whole(args.get(1), args.first()) {
+            return true;
+        }
         let (Some(x), Some(y)) = (closure_of(args.first()), closure_of(args.get(1))) else {
             return false;
         };

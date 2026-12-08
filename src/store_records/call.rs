@@ -1035,7 +1035,36 @@ impl Run<'_> {
             }
             _ => {}
         }
-        let (mut s, vals) = if self.summaries.contains_key(&d) {
+        // @C180 — a fn-ref's own operations (its release, its cascade, its record read out)
+        // touch the closure RECORD alone, never the stores it borrows through a factory's
+        // capture (`Self::borrowed_by`): those are read only by a call through it.  Read as a
+        // use of every store it names, the release after the captured owner's own was a read
+        // after the end that no run makes.
+        let fn_ref_arg = if let Some(Value::Var(x)) = args.first().map(Value::unspan) {
+            let var_tp = self.data.def(self.d_nr).variables.tp(*x);
+            matches!(var_tp.base(), crate::data::Type::Function(..))
+        } else {
+            false
+        };
+        let own_record_op = fn_ref_arg
+            && !self.factory_shared.is_empty()
+            && matches!(
+                self.data.def(d).name(),
+                "OpDropFnRef" | "OpFreeRef" | "OpFnRefClosure"
+            );
+        let (mut s, vals) = if own_record_op {
+            let mut s = st;
+            let mut vals = Vec::with_capacity(args.len());
+            for a in args {
+                let (s2, value) = self.eval(a, s)?;
+                if let Value::Var(x) = a.unspan() {
+                    self.use_var_except_borrowed(&s2, *x, "a call");
+                }
+                vals.push(value);
+                s = s2;
+            }
+            (s, vals)
+        } else if self.summaries.contains_key(&d) {
             self.user_call_args(args, st)?
         } else if matches!(
             self.data.def(d).name(),
