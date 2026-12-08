@@ -1,0 +1,14 @@
+diff --git a/src/variants.rs b/src/variants.rs
+index 18bae6e472..607eee39b7 100644
+--- a/src/variants.rs
++++ b/src/variants.rs
+@@ -699,6 +699,9 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
+                 return;
+             };
+             let kt = Value::Int(i32::from(kt));
++            if !matches!(kt, Value::Null) {
++                return;
++            }
+             let copy = crate::data::v_block(
+                 vec![
+                     crate::data::v_set(w, Value::Null),
