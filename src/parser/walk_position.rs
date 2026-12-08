@@ -1417,7 +1417,11 @@ impl Parser {
         // keep every candidate.
         let named: Option<Vec<Vec<Type>>> = src_places
             .iter()
-            .map(|sp| only(self.place_types(sp), |t| matches!(t, Type::Vector(_, _))))
+            .map(|sp| {
+                only(self.place_types(sp), |t| {
+                    matches!(t.base(), Type::Vector(_, _))
+                })
+            })
             .collect();
         let walked = named.map(|named| {
             let common: Vec<Type> = named.first().map_or_else(Vec::new, |first| {
@@ -1437,7 +1441,7 @@ impl Parser {
             flat(movers.iter().map(|mp| self.place_types(mp)).collect()),
             |t| {
                 !matches!(
-                    t,
+                    t.base(),
                     Type::Integer(_)
                         | Type::Boolean
                         | Type::Float

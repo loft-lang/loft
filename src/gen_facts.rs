@@ -99,7 +99,7 @@ pub fn owned_store_local_slots(def: &Definition) -> Vec<u16> {
         if vars.is_argument(v) && !matches!(tp.base(), Type::Iterator(..)) {
             continue;
         }
-        if !crate::data::is_dbref(tp) && !matches!(tp, Type::Iterator(..)) {
+        if !crate::data::is_dbref(tp) && !matches!(tp.base(), Type::Iterator(..)) {
             continue;
         }
         if !vars.owns_store(v) || vars.is_captured(v) {

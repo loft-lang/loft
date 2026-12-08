@@ -683,10 +683,11 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
             if let Some(last) = bl.operators.last_mut() {
                 copy_leaf(last, params, w, ops);
             }
-            if let Type::Reference(td, d) = &bl.result
+            // `@FR-N-Shape`: a nullable answer (`S?`) names the parameter as its base does.
+            if let Type::Reference(_, d) = bl.result.base()
                 && params.iter().any(|&(p, _, _)| d.contains(&p))
             {
-                bl.result = Type::Reference(*td, crate::data::Deps::frame1(w));
+                bl.result = bl.result.with_deps(&crate::data::Deps::frame1(w));
             }
         }
         Value::Insert(xs) => {
