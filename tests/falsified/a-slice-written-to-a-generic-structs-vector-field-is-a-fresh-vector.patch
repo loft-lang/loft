@@ -1,0 +1,13 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 11428900a4..6baa336ffb 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -7942,7 +7942,7 @@ use a separate collection or add after the loop"
+             && var_nr == u16::MAX
+             && op == "="
+             && !self.first_pass
+-            && (self.is_field(to) || Self::open_field_place(to).is_some())
++            && (self.is_field(to) || (false && Self::open_field_place(to).is_some()))
+         {
+             let iter_tp = Type::Iterator(
+                 Box::new(elm_tp.clone()),

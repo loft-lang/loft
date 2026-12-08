@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a slice written whole to a generic struct's field (p4-record-update.md § Found on the way, P4-D9, P4-D11; `@FR-Slice-Value`).
+// EXPECT: 2 [8,9]
+fn cnt<T>(v: vector<T>) -> integer { s = v[1..]; len(s) }
+fn tlv<T>(v: vector<T>) -> vector<T> { v[1..] }
+fn main() { println("{cnt([7, 8, 9])} {tlv([7, 8, 9])}"); }
