@@ -22,6 +22,8 @@ use el_cell;
 use el_trace;
 use el_ex_deliver;
 use el_ex_tuple;
+use el_ex_link;
+use el_ir;
 
 
 // `Parser::parse_file`'s definition loop, over the file's items in order.
@@ -244,6 +246,7 @@ pub fn resolve_adopted_stubs(e: el::El) {
     sh += 1;
   }
   el_schema::fill_all(e, 0);
+  el_ex_link::declare_tagged_place_returns(e);
 }
 
 // `Function::rewrite_unknown`: `t` with `Unknown(stub)` replaced by `target` at any depth of a
@@ -3109,17 +3112,23 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       rb0 = el_types::base(t!);
       if rb0 is TyTuple {
         rel0 = match rb0 { TyTuple { elems } => elems, _ => [] };
-        rtd0 = el_types::tuple_def_of(e, rel0);
-        if rtd0 < 0 {
+        rtd0 = if !el_types::any_names_type_var(e, rel0) { el_types::tuple_def(e, [for m in rel0 { el_types::without_deps(m) }], el::pos_at(e, ret ?? 0)) } else { el_types::tuple_def_of(e, rel0) };
+        if rtd0 < 0 && !el_types::any_names_type_var(e, rel0) {
           el::refuse(e, "a `&` tuple return");
           e.context = -1;
           return "";
         }
-        rt = if t! is TyOptional { ir::TyOptional { inner: ir::TyReference { n: rtd0, dep: [] } } } else { ir::TyReference { n: rtd0, dep: [] } };
+        rt = if rtd0 < 0 { t! } else if t! is TyOptional { ir::TyOptional { inner: ir::TyReference { n: rtd0, dep: [] } } } else { ir::TyReference { n: rtd0, dep: [] } };
       } else if el_convert::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } {
         rt = ir::TyRefVar { inner: t! };
       } else {
         rt = t!;
+        if !e.first_pass {
+          tsyn = el_ex_link::tagged_slot_form(e, rt, true, ret_const);
+          if tsyn >= 0 && !el_ex_link::hands_back_slot_cell(e, e.context, rt) {
+            rt = el_ex_link::tagged_slot_spelling(tsyn, rt);
+          }
+        }
       }
     } else {
       rt = boxed_tuple_return(e, t!);
@@ -3828,17 +3837,46 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       if bn == "Object" || bn == "Vector" || bn == "EnumUnitLit" || bn == "Formatted string" {
         marks[1] = 1;
       } else if len(block[0].operators) > 0 {
-        place_leaf_roots(e, vars, block[0].operators[-1]!, env, marks);
+        inner_env = env + block[0].operators;
+        if (bn == "place_ref_call" || bn == "place_ref_ret") && len(block[0].operators) >= 2 {
+          match el_ir::unspan(block[0].operators[-2]!) {
+            NdSet { inner: pr_call } => {
+              place_leaf_roots(e, vars, pr_call, inner_env, marks);
+              return;
+            },
+            _ => {}
+          }
+        }
+        place_leaf_roots(e, vars, block[0].operators[-1]!, inner_env, marks);
       }
     },
-    NdInsert { items } => { if len(items) > 0 { place_leaf_roots(e, vars, items[-1]!, env, marks); } },
+    NdInsert { items } => { if len(items) > 0 { place_leaf_roots(e, vars, items[-1]!, env + items, marks); } },
+    NdTupleGet { var: tv } => { place_leaf_roots(e, vars, ir::NdVar { n: tv }, env, marks); },
+    NdCallRef { var: fv, args: cra } => {
+      if fv >= 0 && fv < len(vars.vars) {
+        match el_types::base(el_vars::tp(vars, fv)) {
+          TyFunction { result: fr, consts: fc } => {
+            if ((fc >> 32) & 1) != 0 {
+              fds = el_types::deps(fr);
+              cidx = if len(fds) == 1 { fds[0]! } else if len(fds) == 0 && len(cra) > 0 { 0 } else { -1 };
+              if cidx >= 0 && cidx < len(cra) {
+                place_leaf_roots(e, vars, cra[cidx]!, env, marks);
+                return;
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+      marks[1] = 1;
+    },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if len(args) == 0 && (nm == "OpNullRefSentinel" || (starts_with(nm, "OpConv") && nm.ends_with("FromNull"))) {
         return;
       }
-      if nm == "OpRefFromChildRec" {
-        marks[1] = 1;
+      if (nm == "OpRefFromChildRec" || nm == "OpCreateStack" || nm == "OpVarRef" || nm == "OpSlotTag") && len(args) >= 1 {
+        place_leaf_roots(e, vars, args[0]!, env, marks);
         return;
       }
       r = el_ex_base::place_root(e, n);
@@ -3859,22 +3897,31 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument {
         el_vars::set_amp_link(vars, v);
       }
-      for op in env {
+      for op in rev(env) {
         match el_ir::unspan(op) {
           NdSet { var: sv, inner: si } => {
             if sv == v && !(el_ir::unspan(si) is NdNull) {
-              place_leaf_roots(e, vars, si, [], marks);
+              place_leaf_roots(e, vars, si, env, marks);
               return;
             }
           },
           _ => {}
         }
       }
+      for so in vars.slot_of {
+        if so == v {
+          sv2 = vars.slot_vars[so#index] ?? -1;
+          if sv2 >= 0 {
+            place_leaf_roots(e, vars, ir::NdVar { n: sv2 }, env, marks);
+            return;
+          }
+        }
+      }
       ds = el_types::deps(el_vars::tp(vars, v));
       if len(ds) > 0 {
         for dv in ds {
           if dv != v {
-            place_leaf_roots(e, vars, ir::NdVar { n: dv }, [], marks);
+            place_leaf_roots(e, vars, ir::NdVar { n: dv }, env, marks);
           }
         }
         return;
@@ -3890,6 +3937,20 @@ fn collect_return_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector
     NdReturn { inner } => {
       marks[2] = 1;
       place_leaf_roots(e, vars, inner, env, marks);
+      return;
+    },
+    NdBlock { block } => {
+      inner_env = env + block[0].operators;
+      for c in block[0].operators {
+        collect_return_roots(e, vars, c, inner_env, marks);
+      }
+      return;
+    },
+    NdInsert { items } => {
+      inner_env = env + items;
+      for c in items {
+        collect_return_roots(e, vars, c, inner_env, marks);
+      }
       return;
     },
     _ => {}
@@ -3926,14 +3987,15 @@ fn scalar_place_read_to_field(e: el::El, n: ir::Node) -> ir::Node {
 }
 
 fn finalize_place_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rt: ir::TypeT) -> ir::Node {
-  scalar_ref = match rt { TyRefVar { inner: rti } => !(rti is TyOptional) && el_ex_base::is_scalar(rti), _ => false };
-  if (rt is TyRefVar && !scalar_ref) || match el_types::base(rt) { TyReference { n: rn } => starts_with(el::def(e, rn).name, "__tuple<"), _ => false } {
-    el::refuse(e, "a `&` scalar, text or tuple return");
-    return code;
-  }
   bl = match code { NdBlock { block } => block[0], _ => return code };
-  if scalar_ref && !e.first_pass && len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
-    bl.operators[-1] = scalar_place_read_to_field(e, bl.operators[-1]!);
+  if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
+    tail_tp = bl.result[0] ?? (vars.tail_tp[0] ?? rt);
+    prep = el_ex_link::prepare_place_return_expr(e, vars, bl.operators[-1]!, tail_tp, rt);
+    if prep != null {
+      bl.operators[-1] = prep!.code;
+      bl.result = [prep!.tp];
+    }
+    code = ir::NdBlock { block: [bl] };
   }
   marks = [-1, 0, 0];
   collect_return_roots(e, vars, code, bl.operators, marks);
@@ -3954,10 +4016,33 @@ fn finalize_place_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rt: ir:
     cur = el::def(e, e.context).returned[0] ?? rt;
     upd = el_types::with_deps(cur, [marks[0]!]);
     e.b.data.definitions[e.context].returned = [upd];
+    if el_ex_link::hands_back_slot_cell(e, e.context, upd) {
+      bl.operators = [for o in bl.operators { el_ex_link::lower_slot_in_returns(e, vars, o, upd) }];
+      if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
+        bl.operators[-1] = el_ex_link::lower_slot_return_leaf(e, vars, bl.operators[-1]!, upd);
+      }
+      code = ir::NdBlock { block: [bl] };
+    } else if !el_ex_base::is_nullable_wrapper(e, upd) {
+      saw_ool = false;
+      ok_ool = el_ex_link::returns_all_ool(e, code, saw_ool);
+      if ok_ool && len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
+        ok_ool = el_ex_link::leaf_is_ool_or_null(e, bl.operators[-1]!, saw_ool);
+      }
+      if ok_ool && saw_ool {
+        if !e.returned_ref_ool.contains(e.context) {
+          e.returned_ref_ool += [e.context];
+        }
+        bl.operators = [for o in bl.operators { el_ex_link::strip_ool_in_returns(e, o) }];
+        if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
+          bl.operators[-1] = el_ex_link::strip_ool_leaf(e, bl.operators[-1]!);
+        }
+      }
+    }
     if !e.first_pass {
       bl.result = [upd];
       return ir::NdBlock { block: [bl] };
     }
+    return ir::NdBlock { block: [bl] };
   } else if !e.first_pass {
     el::refuse(e, "a `&` return that does not name a place in one parameter");
   }
@@ -4189,7 +4274,7 @@ pub fn mark_width32(e: el::El, from: integer) {
     return;
   }
   for wd in e.b.data.definitions {
-    if wd#index >= from && wd.def_type == el::DT_FUNCTION && wd.source != el::STD_SOURCE && e.width32_files.contains(wd.position.file) {
+    if wd#index >= from && wd.def_type == el::DT_FUNCTION && (wd.source != el::STD_SOURCE || wd.instance_of >= 0) && e.width32_files.contains(wd.position.file) {
       e.b.data.definitions[wd#index].width32 = true;
     }
   }

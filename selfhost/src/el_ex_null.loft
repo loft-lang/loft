@@ -34,6 +34,7 @@ use el_ex_deliver;
 use el_ex_name;
 use el_ex_into;
 use el_ex_proof;
+use el_ex_link;
 
 pub fn peel_coalesce_link(e: el::El, x: Ex) -> Ex {
   opt = x.tp is TyOptional;
@@ -1183,7 +1184,15 @@ pub fn enum_null_test(e: el::El, vars: el_vars::Vars, x: ir::Node, vb: ir::TypeT
     return el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromEnum", [x])]);
   }
   ux = el_ir::unspan(x);
-  if !(ux is NdVar && views_nullable_element_slot(vars, vb)) {
+  if el_ex_link::call_returns_enum_slot(e, vars, ux) {
+    w_es = el_vars::work_ref(vars, el_types::without_deps(vb));
+    el_vars::set_skip_free(vars, w_es, "enum_null_test");
+    el_vars::mark_inline(vars, w_es, "enum_null_test");
+    w_empty = el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpGetInt4", [ir::NdVar { n: w_es }, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]);
+    return el_ir::v_block([el_ir::v_set(w_es, x), el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: w_es }]), ir::NdBoolean { b: true }, w_empty)], ir::TyBoolean, "enum slot call null-test");
+  }
+  holds_slot = match ux { NdVar { n: sv } => views_nullable_element_slot(vars, vb) || vars.amp_places.contains(sv), _ => false };
+  if !holds_slot {
     match ux {
       NdCall { def_nr, args } => {
         if el::def(e, def_nr).name == "OpGetField" && len(args) >= 2 {
@@ -3108,7 +3117,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // `convert`'s tagged arm (`@FR-L-Null-Tag`) at a `return`, as at a body's tail: a
     // `__nullable<S>` value of a `-> S?` function is read through its tag, absence the
     // reference null sentinel (`return h.a;` with `a: R?`).
-    if !e.first_pass && is_nullable_wrapper(e, v.tp) && result is TyOptional && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(v.tp)) {
+    if !e.first_pass && !(el::def(e, e.context).returned_ref && !el::def(e, e.context).returned_const) && is_nullable_wrapper(e, v.tp) && result is TyOptional && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(v.tp)) {
       tagged = el_ex_into::read_through_tag(e, vars, v);
       if tagged == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -3122,20 +3131,15 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     // @FR-B-RefType-Return — a `-> &T` function's `return` hands back the place itself.
     if el::def(e, e.context).returned_ref {
-      if result is TyRefVar {
-        rvi0 = match result { TyRefVar { inner: ri0 } => ri0, _ => ir::TyVoid };
-        if el_convert::plain_scalar(rvi0) {
-          rvc = match el_ir::unspan(v.code) {
-            NdCall { def_nr: rvd, args: rva } => if len(rva) == 2 && starts_with(el::def(e, rvd).name, "OpGet") && el::def(e, rvd).name != "OpGetVector" && el::def(e, rvd).name != "OpGetDbRef" && el::def(e, rvd).name != "OpGetText" { el_ir::cl(e, "OpGetField", [rva[0]!, rva[1]!]) } else { v.code },
-            _ => v.code
-          };
-          return ex(ir::NdReturn { inner: rvc }, ir::TyNever);
-        }
-        el::refuse(e, "a `&` scalar, text or tuple return");
-        return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+      prep = el_ex_link::prepare_place_return_expr(e, vars, v.code, v.tp, result);
+      if prep != null {
+        return ex(ir::NdReturn { inner: prep!.code }, ir::TyNever);
       }
       if v.tp is TyNull {
         return ex(ir::NdReturn { inner: el_ir::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
+      }
+      if is_nullable_wrapper(e, result) || el_ex_link::enum_slot_form(e, result, true, el::def(e, e.context).returned_const) {
+        return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       rc = el_convert::convert_store(e, vars, v.code, v.tp, result);
       return ex(ir::NdReturn { inner: rc ?? v.code }, ir::TyNever);
@@ -3317,7 +3321,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if result is TyOptional && el_types::base(result) is TyVector && ((e.first_pass && slice_syn) || match el_ir::unspan(v.code) { NdBlock { block: sb } => sb[0].name == "iter_vec", _ => false }) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
-    if el_types::base(result) is TyVector && !(result is TyOptional) && (e.first_pass || vector_buffer(e, vars) >= 0 || renamed) {
+    if el_types::base(result) is TyVector && !(result is TyOptional) && (e.first_pass || vector_buffer(e, vars) >= 0 || renamed || el::def(e, e.context).def_type == el::DT_GENERIC) {
       // `return q ?? [literal]` over a nullable vector parameter (`parse_return`'s `clear +
       // append + Return(buf)` over the `??`'s whole branch): the first pass merges the parameter
       // into the result, the second borrows the buffer alone.
@@ -3385,7 +3389,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       }
       // A fresh literal is returned as it is; the tail's delivery copies it into the buffer.  The
       // first pass builds no literal block yet: the syntax says what it is.
-      if e.first_pass && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension || slice_syn || (v.code is NdNull && match e.p.nodes[x!] { SVarAttr { attr: ra } => ra == "read", _ => false })) {
+      if (e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension || slice_syn || (v.code is NdNull && match e.p.nodes[x!] { SVarAttr { attr: ra } => ra == "read", _ => false })) {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       match el_ir::unspan(v.code) {
@@ -3430,13 +3434,6 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             return ex(ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [lb]), el_ir::cl(e, "OpAppendVector", [lb, v.code, ir::NdInt { n: lrow }]), ir::NdReturn { inner: lb }] }, ir::TyNever);
           }
           if (!vars.vars[n].argument || e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && el_types::base(el_vars::tp(vars, n)) is TyVector {
-            if !e.first_pass && !vars.vars[n].argument && el::def(e, e.context).def_type != el::DT_GENERIC {
-              lbuf0 = vector_buffer(e, vars);
-              if lbuf0 >= 0 && lbuf0 != n && !el_types::deps(el_vars::tp(vars, n)).contains(lbuf0) && lrow >= 0 {
-                lb0 = ir::NdVar { n: lbuf0 };
-                return ex(ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [lb0]), el_ir::cl(e, "OpAppendVector", [lb0, v.code, ir::NdInt { n: lrow }]), ir::NdReturn { inner: lb0 }] }, ir::TyNever);
-              }
-            }
             return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
           }
           // The local the first pass renamed the buffer onto answers itself.

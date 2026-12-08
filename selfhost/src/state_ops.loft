@@ -474,9 +474,11 @@ pub fn reflect_field_native(self: state::State) {
   self.field_value_push(self.lio[0] ?? state::NULL_STORE, self.lio[1] ?? 0, self.lio[2] ?? 0, kt, [position]);
 }
 
-// `field_value(x, path)`: the type number, the path (a `vector<integer>`) and the record popped.
+// `field_value(x, path)`: the type number (with stride packed in high 16 bits), the path (a `vector<integer>`) and the record popped.
 pub fn reflect_field_path_native(self: state::State) {
-  kt = self.get_stack_i64() ?? -1;
+  raw = self.get_stack_i64() ?? -1;
+  stride = if raw >= 65536 { raw / 65536 } else { 8 };
+  kt = if raw >= 65536 { raw % 65536 } else { raw };
   if !self.can_pop(32) {
     return;
   }
@@ -488,8 +490,12 @@ pub fn reflect_field_path_native(self: state::State) {
   path: vector<integer> = [];
   n = crt::vec_len(ps, pr, pp);
   for i in 0..n {
-    crt::vec_get(self.lio, ps, pr, pp, 8, i);
-    path += [crt::get_int(self.lio[0] ?? state::NULL_STORE, self.lio[1] ?? 0, self.lio[2] ?? 0, 0) ?? -1];
+    crt::vec_get(self.lio, ps, pr, pp, stride, i);
+    es = self.lio[0] ?? state::NULL_STORE;
+    er = self.lio[1] ?? 0;
+    ep = self.lio[2] ?? 0;
+    val = if stride == 4 { crt::get_w(crt::W_INT4, es, er, ep, 0, 0) } else { crt::get_int(es, er, ep, 0) };
+    path += [val ?? -1];
   }
   crt::slot_ref(self.lio, self.stk, self.stack_pos);
   self.field_value_push(self.lio[0] ?? state::NULL_STORE, self.lio[1] ?? 0, self.lio[2] ?? 0, kt, path);

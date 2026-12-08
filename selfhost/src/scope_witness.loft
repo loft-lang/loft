@@ -478,7 +478,13 @@ pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v
         call_mints(s, b, u)
       }
     },
-    NdCallRef => call_mints(s, b, u),
+    NdCallRef { var } => {
+      ret_ref = var < scope_fn::count(f) && match scope_fn::base(scope_fn::tp(f, var)) {
+        TyFunction { consts } => ((consts >> 32) & 1) != 0,
+        _ => false
+      };
+      !ret_ref && call_mints(s, b, u)
+    },
     NdBlock { block } => {
       k = len(block[0].operators);
       into_work_ref = k > 0 && match scope_fn::unspan(block[0].operators[k - 1]!) {
@@ -541,7 +547,7 @@ fn ncr_tail_holds_own_store(b: ir::Bundle, u: ir::Node, f: ir::Function) -> inte
               out = match scope_fn::unspan(inner) {
                 // A loft call: a call join, adopt or copy.  `OpCopyRecord`: a record copy.  Any
                 // other operator over a view (deps) matches no arm that holds a store.
-                NdCall { def_nr: d } => if binds::is_loft_defined(b.data.definitions[d]!) || b.data.definitions[d]!.name == "OpCopyRecord" {
+                NdCall { def_nr: d } => if (binds::is_loft_defined(b.data.definitions[d]!) && !b.data.definitions[d]!.returned_ref) || b.data.definitions[d]!.name == "OpCopyRecord" {
                   1
                 } else if len(scope_fn::deps(f, t)) > 0 {
                   0
@@ -580,6 +586,9 @@ fn call_mints(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean 
   fn_nr = binds::callee_of(b, scope_scan::defs(s, b), value);
   if fn_nr != null {
     d = b.data.definitions[fn_nr!]!;
+    if d.returned_ref {
+      return false;
+    }
     if binds::is_loft_defined(d) && !binds::return_adopts_fresh_store(d) {
       return true;
     }

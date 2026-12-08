@@ -270,6 +270,7 @@ pub struct Vars {
   // Vector locals a `&` names (`g = &v`): their whole-value rebind refills the shared store in
   // place (`amp_vector_locals`), which the elaboration does not carry yet.
   pub amp_vectors: vector<integer>,
+  pub amp_keyed: vector<integer> = [],
   // Locals a `&` bound to a place in a store (`pi = &o.i`, `pe = &v[0]`, `is_amp_link`).
   pub amp_places: vector<integer>,
   // An in-place literal build that a rebuild watch may abandon is being parsed (`object_into`'s

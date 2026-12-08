@@ -26,6 +26,7 @@ use el_expressions;
 use el_ex_call;
 use load;
 use el_buffers;
+use el_store_text;
 use el_tret;
 use el_drop;
 use el_upgrade;
@@ -179,6 +180,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
   el_ex_call::rebuild_stale(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
+  el_store_text::mint_store_text_instances(e);
   el_refhome::check_stored_reference_homes(e);
   el_drop::synth_copy_cascades(e);
   el_upgrade::synth_upgrade_drain(e);
@@ -323,11 +325,13 @@ fn main() {
   el_ex_call::rebuild_stale(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
+  el_store_text::mint_store_text_instances(e);
   el_refhome::check_stored_reference_homes(e);
   el_refhome::check_later_fresh_binds(e);
   el_drop::synth_copy_cascades(e);
   el_upgrade::synth_upgrade_drain(e);
   el_drop::synth_drop_cascades(e);
+  el_definitions::mark_width32(e, upto);
   if len(e.refused) > 0 {
     for r in e.refused {
       eprintln("refused: {r}");
@@ -371,23 +375,17 @@ fn main() {
     }
     exit(0);
   }
-  ri = img!;
-  ri.natives = native_table::of(b);
-  st = bgen_image::stream(b, ri.natives);
+  nats = native_table::of(b);
+  st = bgen_image::stream(b, nats);
   if st.why != "" {
     eprintln("stopped: not carried by the bytecode writer in loft: {st.why}");
     exit(3);
   }
-  bgen_image::tables(b, ri);
-  bgen_image::set_const_texts(ri, st.const_texts);
-  ri.gens = bgen_image::gens(b);
-  ri.fnrefs = bgen_image::fnrefs(b);
-  ri.code = st.code;
-  ri.starts = st.starts;
+  bgen_image::install(b, img!, nats, st);
   // Relative paths resolve against the working directory: run from the program's directory.
   crt::fs_anchor(false);
-  s = state::new_state(ri, 1 << 16);
-  ok = fill_run::run_main(ri, s);
+  s = state::new_state(img!, 1 << 16);
+  ok = fill_run::run_main(img!, s);
   if !ok {
     eprintln("stopped: {s.fault}");
     exit(if s.fault.starts_with("not carried") { 3 } else { 1 });

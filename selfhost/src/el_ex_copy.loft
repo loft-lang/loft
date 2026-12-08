@@ -711,7 +711,7 @@ fn if_tail_params_in(e: el::El, vars: el_vars::Vars, spanned: ir::Node, sets: ve
         match inner_sets[k]! {
           NdSet { var: sv, inner: si } => {
             if sv == n {
-              sr = read_param_root(e, el_ir::unspan(si));
+              sr = match el_ir::unspan(si) { NdVar { n: bv } => bv, _ => read_param_root(e, el_ir::unspan(si)) };
               if sr >= 0 && vars.vars[sr]!.argument {
                 return [sr];
               }
@@ -764,7 +764,7 @@ fn if_tail_params_in(e: el::El, vars: el_vars::Vars, spanned: ir::Node, sets: ve
       // a recursion's `["??"]` deps — is not carried.)
       bn = block[0].name;
       if (bn == "block" || bn == "ncr" || bn == "ncc") && len(block[0].operators) > 0 {
-        return if_tail_params_in(e, vars, tail, inner_sets, in_arm);
+        return if_tail_params_in(e, vars, tail, inner_sets, in_arm || bn == "ncr" || bn == "ncc");
       }
       null
     },
