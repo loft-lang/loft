@@ -688,7 +688,8 @@ capture liveness in `param_dead_at_disturbance` (`src/scopes/reshape_refusals.rs
 parameter in `FnParamTargets` (`src/scopes/fn_param_targets.rs`, switch
 `LOFT_NO_FN_PARAM_TARGETS=1`, trace `LOFT_TRACE_FN_PARAM_TARGETS=1`); `(B-Ref-Reshape)`
 in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
-`binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused`;
+`binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused`
+and, for a parameter, `binding/B-Ref-Reshape/a-function-parameter-*`;
 the @PLN236 probes `p3-field-links/element-link/f1`–`f4`, `s7`.
 **Catalogue:** narrows `(B-Ref-Reshape)` · K6 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)

@@ -1,0 +1,13 @@
+diff --git a/src/scopes/disturbance.rs b/src/scopes/disturbance.rs
+index 0646bc556d..450829df07 100644
+--- a/src/scopes/disturbance.rs
++++ b/src/scopes/disturbance.rs
+@@ -1378,7 +1378,7 @@ fn through_fn_values(
+         } else {
+             Vec::new()
+         };
+-        if target.is_none() && !handed.is_empty() {
++        if target.is_none() && function.is_argument(*fv) {
+             for &t in &handed {
+                 for (i, arg) in args.iter().enumerate() {
+                     let Ok(i) = u16::try_from(i) else { continue };
