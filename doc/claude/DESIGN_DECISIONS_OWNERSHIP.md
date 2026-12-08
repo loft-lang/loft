@@ -704,7 +704,8 @@ is released as any local is — no witness, nothing told apart at run time.  Tha
 only where nothing can tell the copy from the caller's record, so the compiler refuses at the
 call:
 - a hand-off to a callee whose whole write is not first on every path through it (a write
-  through the parameter before it, or the write on some paths only);
+  through the parameter before it, or the write on some paths only), or that hands the
+  parameter on to a function value, whose body decides which write comes first (loft#2839);
 - after the copy point, on a path where no hand-off ran yet, a write through the parameter (an
   operator that writes it, or a callee that writes the parameter it lands in), or a read of it
   after a call that writes a record another name could share.
@@ -726,7 +727,8 @@ it; `copy_at`, the copy; `handoff_refusals`, the refusal, reached from
 switch `LOFT_NO_PARAM_HANDOFF_COPY=1`; guards: the `loft-suite` cells
 `calls/F-ParamRebind/a-plain-parameter-handed-to-a-callee-that-writes-it-whole-*` (the copy and
 its two callee-side refusals), `calls/F-ParamRebind/a-plain-parameter-used-on-a-path-that-skips-its-hand-off-*`
-(the two forwarder-side refusals), `tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
+(the two forwarder-side refusals), `calls/F-ParamRebind/2839-a-plain-parameter-handed-on-to-a-function-value-is-refused.loft`,
+`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
 and `records_flag_an_unreleased_handoff_copy` (`tests/ownership_oracle.rs`).
 **Catalogue:** narrows `(F-ParamRebind)` · C18 step 4 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)

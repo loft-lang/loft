@@ -387,6 +387,42 @@ use (`src/scopes/last_use.rs`).  Compare: the gate; the census counts bodies per
 the bound result reading the caller's argument after it was freed, or a copy missing so a write
 through the result reaches the argument (P2-R1's r07–r09 cells).
 
+*S5a — the move body for a bound use (as built).*  `u = f(t)`, `t` an author's record local
+handed as exactly one argument, takes `f@mv<mask>` (S4's variant) when `variants::decide_bound`
+admits it: `t` owns its store (no dep), owns no droppable (its hook would run early,
+`(H-Drop)`), no other local's deps name it, the parameter is answered whole or not at all
+(`answers_param_whole`), and `t` is read nowhere after the statement — `spent::read_after_move`
+runs the `(H-Spent)` flow walk with the call as the one candidate move.  After the statement
+the caller lets go (`variants::LET_GO`, a block of bare nulls, which release nothing): `t`, and
+the hidden return buffer of the binding of `t` that reaches the call — in a loop that buffer
+keeps its store across the passes (`OpClear`, one free after the loop), so it lets go too and
+the next pass mints afresh.  The scope pass passes the block through (`scopes::scan`), renamed
+to the binding the pass split the name into; a loop record handed to a moved parameter is not
+kept across passes (`opt::loop_records`).  `LOFT_NO_BOUND_MOVE=1` turns it off.  Reach: 11
+corpus programs, a handful of the 623 run-time joins (`OpBindOrCopy`).  What declines the rest
+at a join site: a compiler temporary or a caller parameter as the argument, no single record
+local handed, another local viewing the store, an exit answering a view — none of which the
+copy body cares about.  The flow walk also declines a call whose statement it never meets (a
+loop body written on one line).
+
+*S5b — the copy body (the mass of S5).*  Every other bound use of a callee that may answer
+parameter `i` takes `f@cp<mask>`: the same body, except that each exit answering parameter `i`
+as itself copies it into the hidden return buffer — the exit the parser already writes for a
+returned view (`materialized_view_return`: the buffer minted, `OpCopyRecord`, the buffer
+answered).  The variant's return no longer names `i`, so every exit answers the buffer or a
+fresh store, and the caller adopts plainly: the join's run-time test has nothing left to
+decide, and `OpFreeRefIfDistinct(__ref_N, __ret_N)` meets a callee that always answers its
+buffer (S1's plain adopt).  The copy is the one the join made at run time in exactly that case,
+so nothing is copied that was not before.  Admission: a hidden return buffer; parameter `i` a
+record, answered whole or not at all (as for the move); the use is not a store-back (S4) and
+the move declines.  Neither the argument's liveness nor whether it is a parameter or a
+temporary matters.  Red: r07–r09; a value written through `u` reaching `t`, a leak where the
+copy and the caller's buffer both stay.  As built (`variants::decide_copy`, `LOFT_NO_COPY_VARIANT=1` turns it
+off): a site is admitted where the caller's bind is a join (`ownership_of` reads `Own::Join`,
+the shape `bind_lowering::join_base` lowers to `OpBindOrCopy`); a null parameter answers null,
+so each answering exit is `if p == null { null } else { copy p into the buffer; the buffer }`,
+and the caller's bind of the variant's answer is the plain adopt (`LOFT_TRACE_BIND`: F9b).
+
 **S6 — `&` arguments own their place; the protect count goes (S).** Question 5's (L): a
 whole-value write through a `&` parameter replaces the place's contents, in the place's own
 store, so a sibling parameter given the same place sees it and nothing is displaced while a
@@ -405,6 +441,94 @@ for a link into a vector element).  Then the protect count goes: `n_protect_stor
 `loft_protect`, `loft_free_protected`.  Compare: the gate; the q5 cells (`probes/p4q5/`, every (L) value); cells P290, loft#2145,
 `B-Ref-Write/a-whole-value-written-through-a-link-parameter-…`, G-Mono's `addi([], 4)`.  Red: a
 `const` argument read after its store was freed.
+
+*S6 as measured (2026-12-08) — the record meaning shipped with @C185; what is left is M8's
+five emitters.*  The record cells already answer (L) (q1 `0 0 fresh`, q2 `1/new/1`, q8 `0 5`, q9
+`15`, q10 `198 99`, q13 `0 0 0 0`, q15 `0/fresh`; q3c refused): @C185 (@PLN236 P3-R1) writes a
+whole record INTO the place a `&` names, and @C188 copies a plain parameter before a hand-off.
+The protect count is emitted at five sites; an env-gated trace over the corpus (643 programs)
+and the suite (2528 cells) counted each, by the callee's return ownership (`return_ownership`):
+
+| site | emitter | corpus | suite | what it guards |
+|---|---|---|---|---|
+| A | keyed replace bracket, `parser/expressions.rs` (`OpReplaceKeyed` source-free) | 0 | 50 | a callee answering a keyed argument |
+| B | copy rebind, `state/codegen.rs` (`OpCopyRecord`/`OpCopyRefOrNull` `0x8000`) | 49 | 238 | the copy's source-free reaching an argument's store |
+| C | copy first bind, `state/codegen.rs` | 56 | 195 | the same, first bind |
+| D | `&`-foreign bracket, `scopes/args.rs` (loft#1287) | 0 | 0 | a swap through `&` displacing a plain parameter's store |
+| E | displaced keep, `scopes/args.rs` (loft#2195) | 0 | 0 | a swap displacing a record a sibling argument reads |
+
+By ownership (A–C): Borrowed 432 — the callee never mints, so the source-free never has a store
+to free; Owned 94 — it never answers an argument's store (50 of them where the return dep's
+proxy says borrow and the oracle says owned: `1368`'s `pick` copies each arm itself); Join 70 —
+S5b's copy variant declined them (26 answer a view of the parameter or the parameter in an
+inner arm, 14 name several parameters, 20 were no join when the variant pass ran, 4 single
+reasons); Unknown 7 (fn-ref calls).  D and E fire only where a `&` place is still SWAPPED, which
+@C185 left in three shapes: `r = null` through `&S?`, a whole write through a `&` keyed
+collection (`materialized_amp_keyed`), and a `&` handed to a function value
+(`nested_ref_args::swaps_ref_param`).  The first two still answer (V) (`probes/p4q5/e1-swaps.loft`:
+`k_opt(t, t)` reads `5`, `k_hash(h, h)` reads `len 2`), the meaning (L) changes; a function
+value's body writes into the place as any body does (`k_fn` reads the new record).
+
+The sub-steps, each gated alone:
+- **S6a — the copy bind's source-free from the oracle (built, `83a5e833c6`).**  B and C (and A's keyed twin) set the
+  `0x8000` bit and bracket the arguments only where the site's ownership is a Join or Unknown;
+  Borrowed binds with the bit off, Owned with the bit on, neither bracketed.  Red: a leak where
+  the oracle says Borrowed and a path mints; a re-free where it says Owned and a path answers an
+  argument.
+- **S6b — the Join sites take a copy variant.**  `variants::decide_copy` widened: several
+  answered parameters (a mask with more bits), an exit answering a view of the parameter (the
+  view copied into the buffer, `materialized_view_return`'s exit), and the copy decided where
+  the bind lowers to a copy (B/C), not only where the variant pass meets a join.  The 7 Unknown
+  sites (fn-ref calls) are S7's: a call through a value adopts its buffer by type.
+  *As measured after S6a:* 207 call sites still bracket (corpus + suite, unique caller/callee):
+  Borrowed 95, Join 67, Owned 44, Unknown 1.  Part 1 (`9dd0a664b9`) reads two more exit shapes
+  as answering only the caller's stores — one of several parameters through its own `return`s,
+  and a checked element read's view local (`h.ds[i]!`) — and leaves 145 (Borrowed 33, Join 67,
+  Owned 44, Unknown 1).  The oracle's Owned is not trusted alone: a self tail call
+  (`pick(a, b, n) { if n == 0 { a } else { pick(b, a, n - 1) } }`) reads Owned while it answers
+  an argument, and unbracketed the copy freed the caller's record (R-TailSelf's swapped-pair
+  cell).  The remaining Borrowed callees mint on some path (`min_of`'s element copy, a tail call
+  to a borrowing callee, @C188's `__hoc_` copy).  So every one of the 145 is a callee that may
+  answer an argument OR mint, which is the copy variant's shape: part 2 widens `decide_copy` to
+  the B/C bind sites, to several parameters, to an exit answering a view, and to an exit that is
+  a call (the inner call takes its callee's copy variant, a self call the variant itself).
+  *Part 2 as built (`LOFT_NO_COPY_BRACKET=1` switches it off):* `decide_copy` admits a
+  bracketed bind, several answered parameters in one mask, and an exit answering a projection
+  of one or a local typed as its view, which `copy_leaf` copies into the buffer.  A call leaf
+  counts as fresh only where its callee may answer no borrow by the type and the oracle (a
+  self tail call reads Owned and answers an argument).  The copy mints through the literal's
+  guarded mint, and a dense answer copies without a null test, so every exit answers the buffer
+  and `answers_live_buffer` drops the caller's guard over a buffer it made live.  Measured over
+  corpus + suite: 23 programs change, 18 bracket pairs fall, and the callers lose 10
+  `OpCopyRefOrNull`, 10 `OpDistinctStore` and 3 `OpBindOrCopy`.  Declined, and bracketed
+  still: a parameter answered in an arm of a value `if` (`if c { a } else { b }`), the common
+  shape — the scope pass delivers each arm through a join temporary that copies already
+  (`__lift_1 = a`), so the variant would copy twice; a view local bound from a value `if` is
+  that shape too.  Owed: the arm shape (the variant's arms copied in place of the join
+  temporaries), and dropping an original body no call reaches.
+- **S6c — the three swaps write into the place.**  A whole write through `&keyed` replaces the
+  place's contents as the vector write does; `&S?` written null ends the record the place held,
+  and a sibling argument naming that record is refused (`(B-Ref-Reshape)`); a function value
+  is read as writing into the place (`swaps_ref_param`'s `CallRef` arm goes).  With no swap
+  left, D and E emit nothing and go.  Meaning change: e1's `k_opt`, `k_hash` (`freeze:broken`,
+  a CHANGELOG line).
+- **S6d — text (q14, q16): settled by `(F-ParamText)`, built.**  A `text` parameter is the
+  argument's value at the call, so q14 answers `old+fresh` and q16 `[old]` — the (V) column.
+  The q5 analysis's sentence "a `const text` that may share a `&text` place reads through the
+  place" contradicts that rule and is dropped: (L) is a sentence about heap parameters
+  (`(F-ParamHeap)`), and a field or element handed both ways already answered the value (the
+  parser's argument copy).  The stack-variable case was loft#2841 (the value read by reference
+  while the callee rewrote it): `copy_written_text_operands` takes the value first when another
+  operand hands the variable to a `&` (`6e98f86444`).  No meaning change, no `freeze:broken`.
+- **S6e — the mechanism goes.**  `n_protect_store_frees`/`n_unprotect_store_frees`,
+  `loft_protect`/`loft_unprotect`/`loft_free_protected` and their readers in `loft_rt.h` and
+  `loft_keyed.h` (S10's M8 lines), `free_displaced`'s test, the store records' `protected` set,
+  `protectable_ref_args`' bracket half.  `runtime_lifetime.py --against` reads M8 at 0.
+- **S6f — the rule.**  `(F-ParamHeap)` gains (L)'s sentence; the q5 cells become suite cells.
+
+Found on the way: loft#2839 — a plain parameter handed to `&` and on to a function value that
+writes it whole changed the caller's record (@C188 read the hand-on as no write); refused now,
+with @C188's two cures (`c88699f7cb`).
 
 **S7 — function values answer their buffer by type (S).** A function value's code pointer names
 a body whose every exit answers an owned value in the caller's buffer (the copy body, made for

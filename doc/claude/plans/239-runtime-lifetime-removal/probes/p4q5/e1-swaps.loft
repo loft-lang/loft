@@ -1,0 +1,15 @@
+// e1: the three `&` swaps @C185 left — `&S?` written null, a whole `&hash` write, a `&` handed to a function value — each beside a sibling given the same place
+struct S { n: integer, tag: text }
+fn k_opt(r: &S?, c: const S?) -> integer { r = null; (c?).n ?? -1 }
+fn k_hash(h: &hash<S[n]>, c: const hash<S[n]>) -> integer { h = [S { n: 4, tag: "h" }]; len(c) }
+fn lit(r: &S) { r = S { n: 1, tag: "lit" }; }
+fn k_fn(r: &S, c: const S, f: fn(&S)) -> integer { f(r); c.n }
+fn main() {
+  t: S? = S { n: 5, tag: "t" };
+  x1 = k_opt(t, t);
+  h: hash<S[n]> = [S { n: 7, tag: "y" }, S { n: 8, tag: "z" }];
+  x2 = k_hash(h, h);
+  s = S { n: 3, tag: "s" };
+  x3 = k_fn(s, s, lit);
+  println("{x1} {t == null} | {x2} {len(h)} | {x3} {s.n}");
+}

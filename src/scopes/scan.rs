@@ -313,6 +313,24 @@ impl Scopes<'_> {
     #[expect(clippy::too_many_lines, reason = "inherited")]
     fn scan_inner(&mut self, val: &Value, function: &mut Function, data: &Data) -> Value {
         match val {
+            // @PLN239 P4 S5 — a bound move's let-go (`variants::LET_GO`): the local handed its
+            // store to the callee and lets it go with a bare null, which releases nothing in
+            // either backend (`Function::owns_displaced_store`).  It is no re-init and no rebind:
+            // read as a re-init it was dropped, and the local's scope-exit free released the
+            // store the callee had already freed or handed up.  The local is in scope here, so
+            // it starts no binding; it is spelled as this pass now names it (`(B-Scope)`'s
+            // split), or the null lands on another binding of the same name.
+            Value::Block(b) if b.name == crate::variants::LET_GO => {
+                let mut out = (**b).clone();
+                for op in &mut out.operators {
+                    if let Value::Set(ov, _) = op
+                        && let Some(&v) = self.var_mapping.get(ov)
+                    {
+                        *ov = v;
+                    }
+                }
+                Value::Block(Box::new(out))
+            }
             // @FR-B-View — a `text` payload view MATERIALISES where its subject is disturbed
             // while it is still used: its value is the copy taken at the bind already, so what
             // ends is the write-through, which is the #673 mirror.  Dropped for that binding, at

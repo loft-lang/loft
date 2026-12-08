@@ -1578,9 +1578,8 @@ impl Run<'_> {
             // The copy's source-free releases what the call answered, and a call that
             // reads `x` may answer `x`'s own store.  Unprotected (`ReBind::protects_old`),
             // that store is then released by the copy AND by the stashed free after it.
-            let x_arg = crate::use_analysis::protectable_ref_args(self.data, self.d_nr, val)
-                .0
-                .contains(&x);
+            let x_arg =
+                crate::use_analysis::bracketed_ref_args(self.data, self.d_nr, val).contains(&x);
             if rb.free == DisplacedFree::Stash
                 && rb.copies_into_fresh()
                 && rb.rhs_reads_v
@@ -1745,8 +1744,7 @@ impl Run<'_> {
             return None;
         }
         Some(
-            crate::use_analysis::protectable_ref_args(self.data, self.d_nr, call)
-                .0
+            crate::use_analysis::bracketed_ref_args(self.data, self.d_nr, call)
                 .into_iter()
                 .flat_map(|a| Self::stores_of(&Self::pts(st, a)))
                 .collect(),
@@ -1768,8 +1766,7 @@ impl Run<'_> {
     ) {
         let protected: BTreeSet<SKey> = match pre {
             Some(p) => p.clone(),
-            None => crate::use_analysis::protectable_ref_args(self.data, self.d_nr, call)
-                .0
+            None => crate::use_analysis::bracketed_ref_args(self.data, self.d_nr, call)
                 .into_iter()
                 .flat_map(|a| Self::stores_of(&Self::pts(st, a)))
                 .collect(),

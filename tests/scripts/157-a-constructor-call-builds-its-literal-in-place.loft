@@ -170,13 +170,15 @@ fn main() {
   assert(c13 == 20504, "c13: {c13}");
   // c14 — loft#2715: handed to `fm_canon`, whose `h0 == 1` exit copies `f` into an owned temp,
   // `ef` stays a refilled loop record and a result kept from that exit survives later passes.
+  // `ef` is read after the call, so the call borrows it: unread, the call would take it whole
+  // (`fm_canon@mv`) and `ef` would be no loop record.
   hold14 = Fm { h0: 0, lens: [], turns: [] };
   c14 = 0;
   for i in 0..6 {
     ef = fm_new(i, [i * 10, i * 10 + 1], [3, 9]);
     cf = fm_canon(ef);
     if i == 1 { hold14 = cf; }
-    c14 += fm_sum(cf);
+    c14 += fm_sum(cf) + ef.h0 - i;
   }
   assert(c14 == 21107, "c14: {c14}");
   assert(

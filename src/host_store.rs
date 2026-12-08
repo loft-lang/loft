@@ -442,7 +442,7 @@ fn guarded_after(code: &Value, ids: &Ids, host: u16, data: &Data) -> bool {
                 return matches!(test.unspan(), Value::Call(d, a)
                     if *d == ids.is_null
                         && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == host))
-                    && matches!(then.unspan(), Value::Block(b) if b.result == crate::data::Type::Never)
+                    && matches!(then.unspan(), Value::Block(b) if matches!(b.result.base(), crate::data::Type::Never))
                     && !bl.operators[i + 1..].iter().any(|op| {
                         op.any_node(&mut |n| {
                             crate::use_analysis::writes_slot_here(n, host, data, false)
