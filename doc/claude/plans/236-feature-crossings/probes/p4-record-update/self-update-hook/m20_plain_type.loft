@@ -1,0 +1,7 @@
+// EXPECT: end 3 7
+struct Res { id: integer, uses: integer }
+struct Holder { r: Res, n: integer }
+struct Plain { id: integer, uses: integer }
+fn OpDrop(self: Res) { print(" | drop {self.id} uses {self.uses}"); }
+fn work() { p = Plain { id: 7, uses: 0 }; for _k in 0..3 { p = Plain { uses: p.uses + 1, ..p }; } print("end {p.uses} {p.id}"); }
+fn main() { work(); println(""); }

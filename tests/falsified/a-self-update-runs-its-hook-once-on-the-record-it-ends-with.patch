@@ -1,0 +1,13 @@
+diff --git a/src/scopes/handoff.rs b/src/scopes/handoff.rs
+index bf4b9915cc..4f11de0c85 100644
+--- a/src/scopes/handoff.rs
++++ b/src/scopes/handoff.rs
+@@ -650,7 +650,7 @@ pub(super) fn subtree_handoffs(
+ /// base copy spends the name and its rebind releases the record it moved
+ /// (BOTH_BACKEND_SWITCHES.md).
+ fn self_update_refill_off() -> bool {
+-    crate::env_once!(std::env::var_os("LOFT_NO_SELF_UPDATE_REFILL").is_some())
++    true
+ }
+ 
+ /// Does `value`, assigned to one of `targets`, hand that target's OWN release over?  A
