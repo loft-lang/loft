@@ -8511,13 +8511,23 @@ impl Parser {
         {
             return;
         }
-        // A dense record or struct-enum variable: the copy has a store to land in.
+        // A dense record or struct-enum variable: the copy has a store to land in.  A
+        // variable typed `τ?` (`@FR-N-Shape`: `τ`'s layout) is not built apart, and neither is
+        // a value that may be absent: the copy (`OpCopyRecord`) cannot carry the absence, so
+        // a null would read back as an empty record.  Both are bound directly, which leaks
+        // the value or frees it twice — @PLN236 P4-D17.
         let (td, whole_enum) = match self.vars.tp(v) {
+            Type::Optional(_) => return,
             Type::Reference(td, _) => (*td, false),
             Type::Enum(td, true, _) => (*td, true),
             _ => return,
         };
-        if !matches!(s_type, Type::Reference(..) | Type::Enum(_, true, _))
+        let present_record = match s_type {
+            Type::Optional(_) => false,
+            Type::Reference(..) | Type::Enum(_, true, _) => true,
+            _ => false,
+        };
+        if !present_record
             || matches!(code.unspan(), Value::Null)
             || matches!(code.unspan(), Value::Block(b) if b.name == "Object")
         {
@@ -8957,17 +8967,20 @@ impl Parser {
         };
         let through_link =
             !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_THROUGH_LINK").is_some());
-        let base_tp = match base_tp {
+        // A `?` over the link (`@FR-N-Shape`) says what `link_nullable` says inside it: the
+        // base may be absent.
+        let base_tp = match base_tp.base() {
             Type::RefVar(_) if through_link => {
-                let absent = base_tp.link_nullable();
-                let shape = base_tp.peel_link().clone();
+                let link = base_tp.base();
+                let absent = matches!(base_tp, Type::Optional(_)) || link.link_nullable();
+                let shape = link.peel_link().clone();
                 if absent {
                     Type::Optional(Box::new(shape))
                 } else {
                     shape
                 }
             }
-            other => other,
+            _ => base_tp,
         };
         let is_same = if whole_enum {
             // The enum, or one of its variants (`(C-Var)`): either is a whole `E` to copy.
