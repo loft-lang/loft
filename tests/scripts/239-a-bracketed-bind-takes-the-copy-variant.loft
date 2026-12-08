@@ -19,6 +19,9 @@
 //   shapes: a struct-enum answer is a record — the variant copies a view of the parameter
 //     (`return c.shape`) into the buffer, as it copies a record answer's; and a struct-enum
 //     stored back (`ft = widen(ft, b)`), the parameter answered in the arms of a `match`;
+//   rows: an element of the one parameter answered in an arm, or null, joined on that parameter —
+//     the bind lowers to the run-time join with no bracket, so no variant is made: it would
+//     only add a copy into a buffer minted per call;
 //   shape_tail: a struct-enum self tail call hands its own buffer to the call, whose answer
 //     the parser copies again — a variant filling a live buffer would have that copy re-mint
 //     over it, so it stays shared and bracketed.
@@ -115,6 +118,17 @@ fn shape_tails() -> integer {
   s
 }
 
+fn row_or_none(h: Hold, k: integer) -> R? { if k < len(h.rs) { h.rs[k] } else { null } }
+fn rows() -> integer {
+  h = Hold { rs: [R { n: 8, tag: "r0" }, R { n: 9, tag: "r1" }] };
+  s = 0;
+  for k in 0..3 {
+    y = row_or_none(h, k) ?? continue;
+    s += y.n;
+  }
+  s
+}
+
 fn several() -> integer {
   p = R { n: 1, tag: "p" };
   q = R { n: 2, tag: "q" };
@@ -183,6 +197,7 @@ fn main() {
   v6 = handed();
   v7 = shapes();
   v8 = shape_tails();
+  v9 = rows();
   assert(v1 == 610, "several {v1}");
   assert(v2 == 100, "inner {v2}");
   assert(v3 == 72, "elem {v3}");
@@ -191,4 +206,5 @@ fn main() {
   assert(v6 == 30, "handed {v6}");
   assert(v7 == 193, "shapes {v7}");
   assert(v8 == 142, "shape_tails {v8}");
+  assert(v9 == 17, "rows {v9}");
 }

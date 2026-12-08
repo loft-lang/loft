@@ -653,6 +653,13 @@ fn a_bracketed_bind_takes_the_copy_variant() {
             "{f} calls {callee} with no bracket\n{n}"
         );
     }
+    // An element of the one parameter answered in an arm, joined on that parameter: the bind is
+    // the run-time join, which no bracket guards, so no variant is made.
+    let t = ir_section(&on, "n_rows");
+    assert!(
+        !on.contains("fn n_row_or_none@cp") && t.contains("n_row_or_none("),
+        "a join on one base stays shared\n{t}"
+    );
     // A struct-enum answer is a record: the view of the parameter is copied into the buffer.
     let cp = ir_section(&on, "n_shape_or_new@cp1");
     assert!(
