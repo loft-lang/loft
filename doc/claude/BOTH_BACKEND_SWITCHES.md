@@ -493,6 +493,14 @@ the view of its element (`@FR-I-Item`, `@FR-B-Copy`, @C194); **`LOFT_NO_LOOP_REB
 binds the value to the variable directly, which makes it an owner: the loop's free of it releases
 the walked store (a store freed twice), and `e = u[0]` writes `u`'s record.  Guards
 `loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own.loft`.
+A value that may be absent rebound to such a variable is copied only when present, and an absent
+one binds the variable null; a variable walking a `vector<S?>` takes a tagged `__nullable<S>`
+record of its own, present or absent (`@FR-L-Null-Tag`); **`LOFT_NO_LOOP_REBIND_ABSENT=1`** binds <!-- doc-lint: ok -->
+both directly: an `S` variable rebound to a call answering `S?` leaks each record, a variable
+walking a `vector<S?>` so rebound frees a store twice, and a dense `S` written to it is refused as
+a type change.  Guards
+`loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-value-that-may-be-absent-gets-a-record-of-its-own-or-null.loft`
+and `a-loop-variable-over-a-vector-of-optional-records-takes-a-dense-record.loft` beside it.
 A record update reads a `&` name as the record it links and writes through it
 (`@FR-C-Ref`, `@FR-B-Ref-Write`, @C194): `u = Unit { hp: u.hp + 1, ..u }` with `u: &Unit` updates
 the caller's record, and an update bound to a `&` parameter is built apart and copied into the
