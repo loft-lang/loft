@@ -82,6 +82,11 @@ struct Facts<'a> {
 struct Order {
     reads: Vec<(usize, u16)>,
     loops: Vec<(usize, usize)>,
+    /// `@FR-I-Replace` — the node range of each statement a `walk replace` block stands
+    /// before, with the walk views its switch re-points onto the walk's copy: inside that
+    /// statement each of them names the copy, on every path (the guard skips the switch only
+    /// where an earlier pass made it).
+    switched: Vec<(usize, usize, Vec<u16>)>,
 }
 
 /// Does `code` hold an `x = f(…, x, …)` with `f` a loft-bodied function?
@@ -108,15 +113,75 @@ fn number(v: &Value, pos: &mut usize, order: &mut Order) {
     if let Value::Var(x) = v {
         order.reads.push((here, *x));
     }
-    v.for_each_child(&mut |c| number(c, pos, order));
+    let stmts = match v {
+        Value::Block(b) | Value::Loop(b) => Some(&b.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    };
+    if let Some(stmts) = stmts {
+        // The same pre-order `for_each_child` gives, one statement at a time.
+        let mut switched: Option<Vec<u16>> = None;
+        for stmt in stmts {
+            let start = *pos;
+            number(stmt, pos, order);
+            if let Some(views) = switched.take() {
+                order.switched.push((start, *pos, views));
+            }
+            switched = walk_switch_views(stmt);
+        }
+    } else {
+        v.for_each_child(&mut |c| number(c, pos, order));
+    }
     if matches!(v, Value::Loop(_)) {
         order.loops.push((here, *pos));
     }
 }
 
+/// The views a `walk replace` block's switch re-points onto the walk's copy (`view = copy`).
+fn walk_switch_views(stmt: &Value) -> Option<Vec<u16>> {
+    let Value::Block(b) = stmt.unspan() else {
+        return None;
+    };
+    if b.name != "walk replace" {
+        return None;
+    }
+    let mut views = Vec::new();
+    stmt.any_node(&mut |n| {
+        if let Value::Block(sw) = n.unspan()
+            && sw.name == "walk switch"
+        {
+            for op in &sw.operators {
+                if let Value::Set(view, cp) = op.unspan()
+                    && matches!(cp.unspan(), Value::Var(_))
+                {
+                    views.push(*view);
+                }
+            }
+        }
+        false
+    });
+    (!views.is_empty()).then_some(views)
+}
+
 impl Order {
     /// Is one of `views` read after the node at `site`, or anywhere in a loop around it — where
     /// the next iteration reads what this one's call left behind?
+    /// The walk views re-pointed onto their copy before the statement holding `site`.
+    fn switched_at(&self, site: usize) -> HashSet<u16> {
+        self.switched
+            .iter()
+            .filter(|(s, e, _)| *s <= site && site < *e)
+            .flat_map(|(_, _, v)| v.iter().copied())
+            .collect()
+    }
+
+    /// Is one of `views` read after the node at `site`, in the order the body is written?
+    fn read_after(&self, site: usize, views: &HashSet<u16>) -> bool {
+        self.reads
+            .iter()
+            .any(|&(p, w)| views.contains(&w) && p > site)
+    }
+
     fn read_across(&self, site: usize, views: &HashSet<u16>) -> bool {
         self.reads.iter().any(|&(p, w)| {
             views.contains(&w)
@@ -331,7 +396,26 @@ fn admit(
     // store changes, so a view of it read after the call — a loop variable over one of its
     // fields, read after the body rebinds x — would read the record the callee rewrote in
     // place.  The call's own arguments are asked above; this asks every other reader.
-    if facts.order.read_across(site, &viewers) {
+    //
+    // `@FR-I-Replace` — a walk view the `walk replace` before this statement re-pointed
+    // names the walk's copy here and from here on: no view of the local.  A compiler temp
+    // that reaches the local only through such a view (the walk's element, bound from the
+    // view at the head of each pass) is read across the call only where it is read later
+    // in this pass; the next pass binds it again, from the copy, before reading it.  A user
+    // local keeps the whole question: it may hold an element from before the switch.
+    let switched = facts.order.switched_at(site);
+    let (through_switch, viewers): (HashSet<u16>, HashSet<u16>) =
+        viewers.into_iter().partition(|&w| {
+            switched.contains(&w)
+                || (!switched.is_empty()
+                    && func.is_compiler_generated(w)
+                    && !reaches_avoiding(func, w, local, &switched))
+        });
+    let later: HashSet<u16> = through_switch
+        .into_iter()
+        .filter(|w| !switched.contains(w))
+        .collect();
+    if facts.order.read_across(site, &viewers) || facts.order.read_after(site, &later) {
         return Err("a view of the local is read across the call");
     }
     let attr = &callee.attributes()[param_idx];
@@ -386,6 +470,37 @@ fn admit_callee(
 }
 
 /// The locals whose deps close over `buffer`, through any number of views.
+/// Does `w` view `local` — or a place `local` views — by a chain of deps that passes
+/// through none of `avoid`?
+fn reaches_avoiding(func: &Function, w: u16, local: u16, avoid: &HashSet<u16>) -> bool {
+    let mut targets: HashSet<u16> = HashSet::new();
+    let mut stack = vec![local];
+    while let Some(v) = stack.pop() {
+        if targets.insert(v) {
+            stack.extend(
+                func.tp(v)
+                    .depend()
+                    .into_iter()
+                    .filter(|&d| d < func.count()),
+            );
+        }
+    }
+    let mut seen: HashSet<u16> = HashSet::new();
+    let mut stack = vec![w];
+    while let Some(v) = stack.pop() {
+        for d in func.tp(v).depend() {
+            if avoid.contains(&d) || d >= func.count() || !seen.insert(d) {
+                continue;
+            }
+            if targets.contains(&d) {
+                return true;
+            }
+            stack.push(d);
+        }
+    }
+    false
+}
+
 fn own_buffer_viewers(func: &Function, buffer: u16) -> HashSet<u16> {
     (0..func.count())
         .filter(|&w| w != buffer)
