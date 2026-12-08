@@ -1070,7 +1070,13 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     // @PLN239 P4 S4 — the call MOVES `v` in (`variants`): the callee owns the store `v` held
     // and frees it on every exit that does not answer it, so this assignment displaces nothing.
     let moved_in = moves_in(data, d_nr, function, value, v, owned_ref);
-    let free = if null_reset_of_temp || moved_in {
+    // An argument with no entry witness frees nothing it displaces (`frees_displaced`), and a
+    // stash taken only for the null it may hold would free nothing else: the rebound by-value
+    // parameter was detached to the sentinel just before.  The C writer's `displacing_rebind`
+    // frees none either, and both read this one answer.  A value that reads the parameter keeps
+    // its stash, which the copy arms' fresh-store choice reads (#360).
+    let null_stash_of_argument = stash_for_null_only && !frees_displaced;
+    let free = if null_reset_of_temp || moved_in || null_stash_of_argument {
         DisplacedFree::None
     } else if owned_ref && (rhs_reads_v || rhs_is_new_record || nullable_local || reads_view) {
         DisplacedFree::Stash
