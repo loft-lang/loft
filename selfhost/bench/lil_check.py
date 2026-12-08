@@ -320,6 +320,85 @@ def _is_legacy_plain(f, suite):
     return in_legacy_home and census.plain(f)
 
 
+def _exec_env_sig(cenv, check_df):
+    """Execution-relevant switches for emitted-C verdict caching."""
+    keys = (
+        "LOFT_STORE_LIMIT", "LOFT_LIMIT", "LOFT_FRAME_LIMIT", "LOFT_MEMORY_LIMIT",
+        "LOFT_POISON", "LOFT_STRICT_STORES", "LOFT_DOUBLE_FREE",
+        "LOFT_LEAK_CHECK", "LOFT_NATIVE_LEAK_CHECK",
+    )
+    return (bool(check_df), tuple((k, cenv.get(k, "")) for k in keys if cenv.get(k)))
+
+
+def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout, *,
+                               mode, user_args, native_fns, out_w, check_df, cacheable):
+    """Compile `got_c` via the shared emitted-C hash cache (`LOFT_NATIVE_CACHE_DIR`) and execute
+    (or reuse the cached verdict when the emitted-C hash and execution signature match)."""
+    with open(got_c, "rb") as fh:
+        c_bytes = fh.read()
+    cc_prog = cenv.get("LOFT_CC") or cenv.get("CC") or "cc"
+    c_key = scratch.emitted_c_key(c_bytes, RUNTIME_DIR, cc_prog)
+    exe_suffix = ".exe" if os.name == "nt" else ""
+    rel_name = f"native-c-{c_key}{exe_suffix}"
+    cache_dir = scratch.shared_native_cache_dir(ROOT, cenv)
+    sig = [mode, list(user_args), list(native_fns), list(_exec_env_sig(cenv, check_df)),
+           STORE_REPORT_RE.sub("", out_w) if mode == "script" else ""]
+    if cacheable and verdict_cache.enabled():
+        cached_v = verdict_cache.get_lil_c_exec(ROOT, loft, cenv, f, libs, c_key, sig)
+        if cached_v is not None:
+            if os.path.isfile(os.path.join(cache_dir, rel_name)):
+                scratch.note_native_cache_use(cache_dir, rel_name)
+            return cached_v
+
+    rc_cc, exe, err_cc, _ = scratch.compile_emitted_c(
+        ROOT, got_c, RUNTIME_DIR, cenv, timeout, cc=cc_prog, cwd=run_cwd,
+    )
+    no_cache = bool(cenv.get("LOFT_NO_CACHE") or cenv.get("LOFT_NATIVE_NO_CACHE"))
+    try:
+        if rc_cc != 0 or not exe:
+            err_ln = _clean_cell(next((l for l in err_cc.splitlines() if "error:" in l), "cc error"))[:110]
+            return f"nobuild {err_ln}"
+        if mode == "script":
+            rc_x, out_x, err_x = _proc([exe, *user_args], exec_env, timeout, cwd=exec_cwd)
+            if check_df and DOUBLE_FREE_RE.search(out_x + err_x):
+                comp = "fault double-free"
+            elif rc_x == 0:
+                if STORE_REPORT_RE.sub("", out_x) == STORE_REPORT_RE.sub("", out_w):
+                    comp = "pass"
+                else:
+                    comp = "fail stdout mismatch"
+            else:
+                tail = _clean_cell((err_x.strip().splitlines() or [""])[-1])[:80]
+                comp = f"fault exit {rc_x} {tail}".strip()
+        elif mode == "main_args":
+            rc_x, out_x, err_x = _proc([exe, *user_args], exec_env, timeout, cwd=exec_cwd)
+            if check_df and DOUBLE_FREE_RE.search(out_x + err_x):
+                comp = "fault double-free"
+            elif rc_x == 0:
+                comp = "pass"
+            else:
+                tail = _clean_cell((err_x.strip().splitlines() or [""])[-1])[:80]
+                comp = f"fault exit {rc_x} {tail}".strip()
+        else:
+            failed_fn = ""
+            for fn in native_fns:
+                rc_x, out_x, err_x = _proc([exe, fn], exec_env, timeout, cwd=exec_cwd)
+                if rc_x != 0 or (check_df and DOUBLE_FREE_RE.search(out_x + err_x)):
+                    tail = _clean_cell((err_x.strip().splitlines() or out_x.strip().splitlines() or [f"exit {rc_x}"])[-1])[:80]
+                    failed_fn = f"{fn}: {tail}"
+                    break
+            comp = f"fault {failed_fn}" if failed_fn else "pass"
+        if cacheable and verdict_cache.enabled() and comp == "pass":
+            verdict_cache.set_lil_c_exec(ROOT, loft, cenv, f, libs, c_key, sig, comp)
+        return comp
+    finally:
+        if no_cache and exe and os.path.isfile(exe):
+            try:
+                os.unlink(exe)
+            except OSError:
+                pass
+
+
 def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suite, *,
                              cacheable=True, skip_cgen_on_hold=False):
     with open(f, encoding="utf-8", errors="replace") as fh:
@@ -397,7 +476,6 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
         # ── Half 2: Pure Loft front end (`--emit-image`) -> Loft `cgen` -> `cc` -> execute ──
         st_path = os.path.join(job_tmp, "prog.store")
         got_c = os.path.join(job_tmp, "prog.c")
-        exe = os.path.join(job_tmp, "prog.exe")
         rc_e, out_e, err_e = _proc([runner, "--emit-image", st_path, f, std], cenv, timeout, cwd=run_cwd)
         if rc_e != 0 or not os.path.exists(st_path):
             stop_e = _classify_runner_stop(rc_e, out_e, err_e) or f"exit {rc_e}"
@@ -418,23 +496,11 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                     cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
                     comp = f"refused {cwhat}".strip()
                 else:
-                    rc_cc, _, err_cc = _proc(["cc", "-O1", "-std=c11", f"-I{RUNTIME_DIR}", got_c, "-lm", "-lpthread", "-ldl", "-o", exe],
-                                             cenv, timeout, cwd=run_cwd)
-                    if rc_cc != 0:
-                        err_ln = _clean_cell(next((l for l in err_cc.splitlines() if "error:" in l), "cc error"))[:110]
-                        comp = f"nobuild {err_ln}"
-                    else:
-                        rc_x, out_x, err_x = _proc([exe, *user_args], exec_env, timeout, cwd=exec_cwd)
-                        if check_df and DOUBLE_FREE_RE.search(out_x + err_x):
-                            comp = "fault double-free"
-                        elif rc_x == 0:
-                            if STORE_REPORT_RE.sub("", out_x) == STORE_REPORT_RE.sub("", out_w):
-                                comp = "pass"
-                            else:
-                                comp = "fail stdout mismatch"
-                        else:
-                            tail = _clean_cell((err_x.strip().splitlines() or [""])[-1])[:80]
-                            comp = f"fault exit {rc_x} {tail}".strip()
+                    comp = _compile_and_run_emitted_c(
+                        f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
+                        mode="script", user_args=user_args, native_fns=(), out_w=out_w,
+                        check_df=check_df, cacheable=cacheable,
+                    )
         else:
             # Native test mode skips @IGNORE and @EXPECT_FAIL functions (`src/test_runner.rs:1869-1895`).
             if fail_file:
@@ -450,20 +516,11 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                         cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
                         comp = f"refused {cwhat}".strip()
                     else:
-                        rc_cc, _, err_cc = _proc(["cc", "-O1", "-std=c11", f"-I{RUNTIME_DIR}", got_c, "-lm", "-lpthread", "-ldl", "-o", exe],
-                                                 cenv, timeout, cwd=run_cwd)
-                        if rc_cc != 0:
-                            err_ln = _clean_cell(next((l for l in err_cc.splitlines() if "error:" in l), "cc error"))[:110]
-                            comp = f"nobuild {err_ln}"
-                        else:
-                            rc_x, out_x, err_x = _proc([exe, *user_args], exec_env, timeout, cwd=exec_cwd)
-                            if check_df and DOUBLE_FREE_RE.search(out_x + err_x):
-                                comp = "fault double-free"
-                            elif rc_x == 0:
-                                comp = "pass"
-                            else:
-                                tail = _clean_cell((err_x.strip().splitlines() or [""])[-1])[:80]
-                                comp = f"fault exit {rc_x} {tail}".strip()
+                        comp = _compile_and_run_emitted_c(
+                            f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
+                            mode="main_args", user_args=user_args, native_fns=(), out_w=out_w,
+                            check_df=check_df, cacheable=cacheable,
+                        )
                 else:
                     fn_flags = [arg for fn in native_fns for arg in ("--fn", fn)]
                     rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR, "--tests", *fn_flags], cenv, timeout, cwd=run_cwd)
@@ -474,20 +531,11 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                         else:
                             comp = f"refused {cwhat}".strip()
                     else:
-                        rc_cc, _, err_cc = _proc(["cc", "-O1", "-std=c11", f"-I{RUNTIME_DIR}", got_c, "-lm", "-lpthread", "-ldl", "-o", exe],
-                                                 cenv, timeout, cwd=run_cwd)
-                        if rc_cc != 0:
-                            err_ln = _clean_cell(next((l for l in err_cc.splitlines() if "error:" in l), "cc error"))[:110]
-                            comp = f"nobuild {err_ln}"
-                        else:
-                            failed_fn = ""
-                            for fn in native_fns:
-                                rc_x, out_x, err_x = _proc([exe, fn], exec_env, timeout, cwd=exec_cwd)
-                                if rc_x != 0 or (check_df and DOUBLE_FREE_RE.search(out_x + err_x)):
-                                    tail = _clean_cell((err_x.strip().splitlines() or out_x.strip().splitlines() or [f"exit {rc_x}"])[-1])[:80]
-                                    failed_fn = f"{fn}: {tail}"
-                                    break
-                            comp = f"fault {failed_fn}" if failed_fn else "pass"
+                        comp = _compile_and_run_emitted_c(
+                            f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
+                            mode="tests", user_args=(), native_fns=native_fns, out_w="",
+                            check_df=check_df, cacheable=cacheable,
+                        )
 
         if cacheable and verdict_cache.enabled():
             verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, comp)
@@ -594,7 +642,7 @@ def main():
         sys.exit("--discover cannot be combined with candidate files")
     shard = parse_shard(o.shard) if o.shard else None
     suite = os.path.realpath(run_image_survey.pinned_suite(ROOT))
-    env = {**os.environ, "LOFT_NO_WARNINGS": "1"}
+    env = scratch.shared_native_env(ROOT, o.loft, {**os.environ, "LOFT_NO_WARNINGS": "1"})
     if o.build_tool:
         out = os.path.abspath(o.out or scratch.run_dir("loft-lil-tool-"))
         if o.build_tool == "runner":
@@ -682,6 +730,9 @@ def main():
         for n in held:
             fr, co = results[n]
             print(f"hold\t{n}\tinterpreter: {fr}\tcompiler: {co}")
+
+    if not cand_args and not o.only_failing and not shard and o.no_verdict_cache:
+        scratch.prune_shared_native_cache(ROOT, env)
 
     if o.write and not shard:
         if cand_args or o.only_failing:
