@@ -15418,11 +15418,24 @@ use a separate collection or add after the loop"
     /// each element in-place.
     /// @PLN174 F4a — the subject and the clamped-bound variables of a SLICE iterator, read
     /// off its prelude: the `slice_len` variable is bound from `OpLengthVector(subject)`,
-    /// and `slice_lo` / `slice_hi` are the clamps.  `None` for any other iterator.
+    /// and `slice_lo` / `slice_hi` are the clamps.  `None` for any other iterator, and for a
+    /// reversed slice, which the block copy would read forward.
     fn slice_plan(&self, init: &Value) -> Option<(Value, u16, u16)> {
         let Value::Insert(stmts) = init.unspan() else {
             return None;
         };
+        // `(Slice-Value)`: the block copy and the element walk are the same value only for a
+        // FORWARD slice.  A reversed one (`v[rev(a..b)]`, as its builder recorded it in
+        // `slice_cursors` under the walk's index, the prelude's last write) keeps the walk,
+        // which reads the elements in the order `rev` gives them.
+        if let Some(Value::Set(iv, _)) = stmts.last().map(Value::unspan)
+            && self
+                .slice_cursors
+                .get(&(self.context, *iv))
+                .is_some_and(|spec| spec.rev)
+        {
+            return None;
+        }
         let len_nr = self.data.def_nr("OpLengthVector");
         let mut subject = None;
         let mut lo = None;
