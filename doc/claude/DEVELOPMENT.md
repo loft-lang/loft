@@ -194,6 +194,8 @@ waits on them, and none touches their trees):
    it a year later with nothing else** (owner): what a program does differently after the PR —
    a wrong answer it fixes, a feature it adds, a refusal it widens, a contract it breaks — each
    in one plain sentence with its durable link (`#N`, `@C<n>`), then the `Fixes #N` lines.
+   The text may elaborate on the benefit, as long as it is what a loft programmer gains (what
+   now works, what is faster, which mistake is now caught), not the way we got there.
    How the PR came to be — agents and branches, plan phase ids, the
    joining, the checks run, open questions, what was left for later — generally stays out.  A check's output the process
    asks for, such as step 4's census, goes in a comment.  Then dispatch the PR-head nightly

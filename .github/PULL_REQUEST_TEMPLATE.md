@@ -1,7 +1,8 @@
 ## Summary
 
-<!-- 1–3 sentences on what changed and why, for someone reading this a year from now with
-nothing else.  The "why" matters more than the "what": the diff already shows what. -->
+<!-- What a loft programmer gains from this PR, for someone reading it a year from now with
+nothing else.  Elaborate where the gain needs it — what now works, what is faster, which
+mistake is now caught — but always from the programmer's side, never the way we got there. -->
 
 ## Changes
 
