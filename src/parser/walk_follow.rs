@@ -686,12 +686,13 @@ impl Parser {
         let vector = args[0].clone();
         ops.push(v_set(x, FollowIds::call(w.ids.insert, args)));
         let i = w.index;
-        // An insert at or before the place moves the element and the cursor alike: the cursor
-        // is asked against the place, before the index moves.
+        // An insert before the cursor moves it: `k < n`, which is `k <= i` while `n` is one past
+        // the place.  Where the walk's own element was removed `n` is the place itself, and an
+        // insert there lands ahead of the walk and is given, as the table gives it.
         let fix = match w.own {
             Own::Next(n) => v_block(
                 vec![
-                    index_fixup(k, &vector, -1, w.ids.le, w.ids.add, (n, i), w),
+                    index_fixup(k, &vector, -1, w.ids.lt, w.ids.add, (n, n), w),
                     index_fixup(k, &vector, -1, w.ids.le, w.ids.add, (i, i), w),
                 ],
                 Type::Void,

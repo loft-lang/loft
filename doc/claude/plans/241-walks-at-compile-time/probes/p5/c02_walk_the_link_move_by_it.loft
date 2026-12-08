@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P5 × links: the walk runs over a link `bv = &buf` and removes through the link, then
+// through the name.  Hand-computed: at 2 remove index 0 (via bv) -> next 3; at 3 remove index 0
+// (via buf) -> next 4.  @FR-I-Position, @FR-I-Write.
+// @EXPECT: 1 2 3 4 | 3,4
+fn main() {
+  buf = [1, 2, 3, 4];
+  bv = &buf;
+  out = "";
+  for e in bv { out += "{e} "; if e == 2 { bv.remove(0); } if e == 3 { buf.remove(0); } }
+  println("{out}| {buf[0]},{buf[1]}");
+}
