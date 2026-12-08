@@ -1,0 +1,5 @@
+// EXPECT: 2 3 1
+struct E { k: text, v: integer }
+struct B<T> { m: hash<E[k]>, n: T }
+fn g<T>(b: B<T>) -> text { v = [E { k: "a", v: 1 }, E { k: "b", v: 2 }]; q = b; q.m = [for e in v { E { k: "{e.k}x", v: e.v + 1 } }]; h = q.m; "{len(h)} {h[\"bx\"]!.v}" }
+fn main() { b = B { m: [E { k: "z", v: 9 }], n: 0 }; println("{g(b)} {len(b.m)}"); }
