@@ -526,7 +526,7 @@ the copy's size"* — not the edit made (*"fix vector_add"*).  The **body** give
 the change does and the guard that holds it; name a function only when it is the thing changed,
 and never list the files touched (the diff shows them).  **Like a PR's text and a code comment,
 a commit message describes and explains what is in the commit** (owner, a guideline rather
-than a ban): mostly not the process that produced it (what was tried, which run found it,
+than a ban; the project's history is read by people outside it, who have only what is written): mostly not the process that produced it (what was tried, which run found it,
 which agent or branch it came from) or what it leaves out.  The guard's falsification is
 recorded in the guard's own header.  **Trailers:** `Fixes #N` with a
 `Contract: settled|strained — <why>` line beside it ([CLAUDE.md § Bug-filing policy](../../CLAUDE.md)),
