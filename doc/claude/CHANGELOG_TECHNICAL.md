@@ -10,6 +10,17 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A library text function gets the whole function value (loft#2842)
+
+- From the interpreter, a library's text function is called through its compiled artifact with
+  the destination passed along (`gen_cdylib_text_dest_call`, and `gen_text_dest_call` for a
+  `_dest` native).  `gen_dest_call_args` pushed a `fn` argument with a plain `generate`, so a
+  literal that captures nothing and a function name pushed only the `d_nr`, and the bridge
+  popped the closure half out of the frame beneath.  It now pushes through `gen_fn_ref_value`,
+  as the ordinary call path does (loft#1285).  Guard: `tests/library_text_fn_takes_a_function_value.rs`.
+- Found beside it and filed: a walk and a vector move on opposite sides of a compiled library
+  do not see each other on `--interpret` (loft#2843): each runtime keeps its own walk table.
+
 ### A walk follows a move a closure over the walked vector makes (loft#2840)
 
 - The vector effect maps did not see a closure as a mover: a closure that captures the walked

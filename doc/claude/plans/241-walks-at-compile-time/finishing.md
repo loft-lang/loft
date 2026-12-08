@@ -239,7 +239,8 @@ class the README started from, and no program measured has it.
 5. **P5, the crossing pass — DONE** over walks against links, `par`, closures and keyed
    collections: [`probes/p5/`](probes/p5/), ten cells (`c00` the control, which fails as it
    must), every one right on both backends, under `LOFT_STRICT_STORES` with `LOFT_POISON`, on
-   `--ship` and on `--width 32`.  It found loft#2840 (§ Found on the way).  Fixing it moved 15
+   `--ship` and on `--width 32`.  It found loft#2840, and across a library loft#2842 and
+   loft#2843 (§ Found on the way).  Fixing it moved 15
    selfhost walks onto the table: each sits in a visitor function that calls a function value
    it was handed through a callee, which is the function-value class.
 6. **The Documentation lines — DONE** (README § Documentation): `(R-WalkPlain)`,
@@ -289,3 +290,11 @@ handed to a callee is mapped where it is handed, through the places the callee h
 (`handed_param_effects`).  A walk that calls a function reaching a call of a value no bind
 resolves stays on the table.  Guard:
 `rules/iteration/I-Position/2840-a-walk-follows-a-move-a-closure-over-the-walked-vector-makes.loft`.
+
+P5 across a library found two defects of main.  loft#2842, fixed: from the interpreter a
+library's text function is called through its compiled artifact, and a function literal that
+captures nothing or a function name was pushed short, so the call crashed or answered wrong
+(guard `tests/library_text_fn_takes_a_function_value.rs`).  loft#2843, filed: a walk and a
+vector move on opposite sides of the artifact do not see each other, because the interpreter
+and a hosted C unit each keep their own walk table.  Which side owns a walk across the boundary
+is a design call; `LOFT_NO_NATIVE_LIBS=1` answers right.

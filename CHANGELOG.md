@@ -232,6 +232,11 @@ a loop now goes on from the element it stood on.  A closure that sorts the vecto
 the loop, is now refused when the program is built, as a sort written there directly already
 was (loft#2840).
 
+**A library function that returns text takes a function literal or a function name.**  Run with
+the interpreter, `lib::tag(v, fn(x: integer) -> integer { x + 1 })` or `lib::tag(v, lib::ten)`,
+where `tag` comes from a library and returns `text`, crashed, stopped with an internal error, or
+gave an empty text.  It now runs as it does compiled (loft#2842).
+
 **A loop over a vector no longer skips an element, or runs forever, when a function it calls changes
 that vector through another parameter.**  `for n in walked { helper(c) }` with `walked` being
 `c.items`: when `helper` removed from `c.items`, the loop skipped the element after the removal, and

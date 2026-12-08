@@ -6856,6 +6856,17 @@ impl State {
     fn gen_dest_call_args(&mut self, stack: &mut Stack, args: &[Value], attr_types: &[Type]) {
         for (a_nr, arg_val) in args.iter().enumerate() {
             let stack_before = stack.position;
+            // A `fn(…)` parameter takes the whole pair (d_nr and closure), and a literal that
+            // captures nothing or a function name pushes only the d_nr: topped up as the
+            // ordinary call path does it (loft#1285), or the call pops into the frame
+            // beneath (loft#2842).
+            if attr_types
+                .get(a_nr)
+                .is_some_and(|t| matches!(t.base(), Type::Function(..)))
+            {
+                self.gen_fn_ref_value(arg_val, stack);
+                continue;
+            }
             self.generate(arg_val, stack, false);
             if matches!(arg_val.unspan(), Value::Null)
                 && stack.position == stack_before
