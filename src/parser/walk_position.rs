@@ -109,8 +109,8 @@ struct FnWalkEnv<'a> {
     /// The functions whose run may call a function value whose moves no map holds
     /// (`opaque_callers`).
     opaque_callers: &'a std::collections::HashSet<u32>,
-    /// Per function, the parameter slots whose function it calls (`fn_value_calls`).
-    calls_param: &'a HashMap<u32, Vec<u16>>,
+    /// What each function does with function values (`fn_value_calls`).
+    fn_values: &'a FnValueCalls,
     op_ids: WalkOpIds,
     walk_tp: Type,
     /// The function's code before the rewrite: where the holder form finds each view's
@@ -127,6 +127,9 @@ struct FnValueCalls {
     off: bool,
     /// Per function, the parameter slots whose function it calls.
     calls_param: HashMap<u32, Vec<u16>>,
+    /// Per function and parameter slot it calls itself, the place of each argument at each such
+    /// call (`None`: no place this function's parameters root).
+    param_calls: HashMap<(u32, u16), Vec<Vec<Option<ReplacePlace>>>>,
     /// The functions that call a value no bind resolves and no parameter holds.
     opaque: std::collections::HashSet<u32>,
     /// Per function, each call it makes: the callee and each argument read as a function value.
@@ -164,7 +167,9 @@ fn fn_arg(
             u32::try_from(*d).map_or(FnArg::Other, |d| FnArg::Targets(vec![(d, *c)]))
         }
         Value::FnRefDnr(d) => FnArg::Targets(vec![(u32::from(*d), u16::MAX)]),
-        Value::Int(d) => u32::try_from(*d).map_or(FnArg::Other, |d| FnArg::Targets(vec![(d, u16::MAX)])),
+        Value::Int(d) => {
+            u32::try_from(*d).map_or(FnArg::Other, |d| FnArg::Targets(vec![(d, u16::MAX)]))
+        }
         Value::Var(x) => match targets.get(x) {
             Some(t) if !t.is_empty() => FnArg::Targets(t.clone()),
             _ => slot_of(*x).map_or(FnArg::Other, FnArg::Param),
@@ -212,10 +217,9 @@ impl Parser {
         };
         self.inject_stdlib_sort_reorder_guards();
         let fn_values = self.fn_value_calls();
-        let (reorder_map, move_map, grow_map) =
-            self.build_vector_effect_maps(op_ids, &fn_values.calls_param);
+        let (reorder_map, move_map, grow_map) = self.build_vector_effect_maps(op_ids, &fn_values);
         let shared_at_calls = self.param_pairs_shared_at_calls();
-        let opaque_callers = self.opaque_callers(&fn_values, [&reorder_map, &move_map, &grow_map]);
+        let opaque_callers = Self::opaque_callers(&fn_values);
         let walk_tp = self.data.def(op_ids.begin).returned.clone();
 
         let def_count = self.data.definitions();
@@ -276,7 +280,7 @@ impl Parser {
                 grow_map: &grow_map,
                 shared_at_calls: &shared_at_calls,
                 opaque_callers: &opaque_callers,
-                calls_param: &fn_values.calls_param,
+                fn_values: &fn_values,
                 op_ids,
                 walk_tp: walk_tp.clone(),
                 code: code_snapshot,
@@ -780,11 +784,24 @@ impl Parser {
                     *d,
                     args.iter().map(|a| fn_arg(a, &targets, &slot_of)).collect(),
                 )),
-                Value::CallRef(fv, _) => match (targets.get(fv), slot_of(*fv)) {
+                Value::CallRef(fv, args) => match (targets.get(fv), slot_of(*fv)) {
                     (Some(t), _) if !t.is_empty() => {
                         calls.extend(t.iter().map(|(d, _)| (*d, Vec::new())));
                     }
-                    (_, Some(slot)) => push_unique(&mut own, slot),
+                    (_, Some(slot)) => {
+                        push_unique(&mut own, slot);
+                        let places = args
+                            .iter()
+                            .map(|a| {
+                                self.replace_place_of(a)
+                                    .filter(|p| def.variables.is_argument(p.root))
+                            })
+                            .collect();
+                        out.param_calls
+                            .entry((d_nr, slot))
+                            .or_default()
+                            .push(places);
+                    }
                     _ => opaque = true,
                 },
                 _ => {}
@@ -827,38 +844,16 @@ impl Parser {
     }
 
     /// `@FR-I-Position` — the functions whose run may call a function value whose moves no map
-    /// holds: one that calls a value no bind resolves and no parameter holds, one that hands a
-    /// function which moves its own parameters to a slot its callee calls (the callee's
-    /// arguments to it are out of sight), and every function that calls one of these, directly
-    /// or through a function value.  A function value handed in and called is mapped where it is
-    /// handed (`collect_call_effects`).  A walk whose body calls one keeps the table, as a walk
+    /// holds: one that calls a value no bind resolves and no parameter holds, and every function
+    /// that calls one of these, directly, through a function value, or by handing it to a slot
+    /// its callee calls.  A function value handed in and called is mapped where it is handed
+    /// (`collect_call_effects`).  A walk whose body calls one keeps the table, as a walk
     /// whose own body calls an unresolved value does (`callref_can_reach_source`).
     /// `LOFT_NO_WALK_OPAQUE_CALLEE=1` reads none.
-    fn opaque_callers(
-        &self,
-        fvc: &FnValueCalls,
-        maps: [&EffectMap; 3],
-    ) -> std::collections::HashSet<u32> {
+    fn opaque_callers(fvc: &FnValueCalls) -> std::collections::HashSet<u32> {
         let mut out = fvc.opaque.clone();
         if fvc.off {
             return out;
-        }
-        let moves_params = |d: u32| {
-            maps.iter().any(|m| {
-                m.get(&d)
-                    .is_some_and(|e| e.iter().any(|(slot, _)| slot & CAPTURE_SLOT_BIT == 0))
-            })
-        };
-        for (d_nr, calls) in &fvc.calls {
-            for (callee, args) in calls {
-                for k in fvc.calls_param.get(callee).into_iter().flatten() {
-                    if let Some(FnArg::Targets(ts)) = args.get(usize::from(*k))
-                        && ts.iter().any(|(t, _)| moves_params(*t))
-                    {
-                        out.insert(*d_nr);
-                    }
-                }
-            }
         }
         let mut changed = true;
         while changed {
@@ -890,7 +885,7 @@ impl Parser {
     fn build_vector_effect_maps(
         &self,
         op_ids: WalkOpIds,
-        calls_param: &HashMap<u32, Vec<u16>>,
+        fn_values: &FnValueCalls,
     ) -> (EffectMap, EffectMap, EffectMap) {
         let mut reorder_map: EffectMap = HashMap::default();
         let mut move_map: EffectMap = HashMap::default();
@@ -1026,7 +1021,7 @@ impl Parser {
                     links,
                     aliases,
                     None,
-                    calls_param,
+                    fn_values,
                 );
                 for p in cr {
                     if record_param_or_capture_effect(
@@ -1157,7 +1152,7 @@ impl Parser {
         links: Option<&HashMap<u16, ReplacePlace>>,
         aliases: Option<&HashMap<u16, ReplacePlace>>,
         snapshot: Option<&FnWalkEnv<'_>>,
-        calls_param: &HashMap<u32, Vec<u16>>,
+        fn_values: &FnValueCalls,
     ) -> (Vec<ReplacePlace>, Vec<ReplacePlace>, Vec<ReplacePlace>) {
         let def = self.data.def(d_nr);
         // A walk's own function is rewritten with its body taken out of the definition, so
@@ -1181,41 +1176,28 @@ impl Parser {
 
         subtree.walk(&mut |node| match node {
             Value::Call(callee, args) => {
-                self.map_callee_effects(
-                    *callee,
-                    args,
-                    u16::MAX,
-                    clos_builds,
-                    links_map,
-                    aliases_map,
-                    reorder_map,
-                    &mut cr,
-                );
-                self.map_callee_effects(
-                    *callee,
-                    args,
-                    u16::MAX,
-                    clos_builds,
-                    links_map,
-                    aliases_map,
-                    move_map,
-                    &mut cm,
-                );
-                self.map_callee_effects(
-                    *callee,
-                    args,
-                    u16::MAX,
-                    clos_builds,
-                    links_map,
-                    aliases_map,
-                    grow_map,
-                    &mut cg,
-                );
+                for (map, out) in [
+                    (reorder_map, &mut cr),
+                    (move_map, &mut cm),
+                    (grow_map, &mut cg),
+                ] {
+                    self.map_callee_effects(
+                        *callee,
+                        args,
+                        u16::MAX,
+                        clos_builds,
+                        links_map,
+                        aliases_map,
+                        map,
+                        out,
+                    );
+                }
                 // A function value handed to a slot the callee calls moves, here, what its
                 // captures move: the closure records are this function's (`fn_value_calls`).
-                // What it moves through its own parameters is the callee's to hand, and a
-                // caller of such a value is opaque (`opaque_callers`).
-                for k in calls_param.get(callee).into_iter().flatten() {
+                // What it moves through its own parameters is what the callee hands it: where
+                // the callee hands on a place of its own parameters, that argument's place here;
+                // where it hands a value it reached otherwise, every other argument of this call.
+                for k in fn_values.calls_param.get(callee).into_iter().flatten() {
                     let Some(a) = args.get(usize::from(*k)) else {
                         continue;
                     };
@@ -1238,6 +1220,18 @@ impl Parser {
                                 map,
                                 out,
                             );
+                            for place in self.handed_param_effects(
+                                *callee,
+                                *k,
+                                args,
+                                map.get(&t).map_or(&[][..], Vec::as_slice),
+                                fn_values,
+                            ) {
+                                push_unique(
+                                    out,
+                                    resolve_full_place(&place, links_map, aliases_map),
+                                );
+                            }
                         }
                     }
                 }
@@ -1247,36 +1241,22 @@ impl Parser {
                     && !targets.is_empty()
                 {
                     for &(target_d, clos_var) in targets {
-                        self.map_callee_effects(
-                            target_d,
-                            args,
-                            clos_var,
-                            clos_builds,
-                            links_map,
-                            aliases_map,
-                            reorder_map,
-                            &mut cr,
-                        );
-                        self.map_callee_effects(
-                            target_d,
-                            args,
-                            clos_var,
-                            clos_builds,
-                            links_map,
-                            aliases_map,
-                            move_map,
-                            &mut cm,
-                        );
-                        self.map_callee_effects(
-                            target_d,
-                            args,
-                            clos_var,
-                            clos_builds,
-                            links_map,
-                            aliases_map,
-                            grow_map,
-                            &mut cg,
-                        );
+                        for (map, out) in [
+                            (reorder_map, &mut cr),
+                            (move_map, &mut cm),
+                            (grow_map, &mut cg),
+                        ] {
+                            self.map_callee_effects(
+                                target_d,
+                                args,
+                                clos_var,
+                                clos_builds,
+                                links_map,
+                                aliases_map,
+                                map,
+                                out,
+                            );
+                        }
                     }
                 }
             }
@@ -1860,7 +1840,7 @@ impl Parser {
             Some(&env.links),
             Some(&env.aliases),
             Some(env),
-            env.calls_param,
+            env.fn_values,
         );
         for p in cr {
             push_unique(&mut reorders, p);
@@ -2308,21 +2288,14 @@ impl Parser {
         is_strict_holder_prefix(&hp, src_places, &self.database).then_some((*h, hp))
     }
 
-    fn walk_decline_reason(
-        &self,
-        loop_node: &Value,
-        kind: &VecWalkKind,
+    /// The reason a walk's body keeps it on the table whatever it moves: a `yield` (its frame
+    /// is suspended while the caller moves the vector), a function value no map says the
+    /// moves of, or a cursor's removal.  `None` lets the moves decide.
+    fn unfollowed_in_body(
+        body_stmts: &[Value],
         src_places: &[ReplacePlace],
         env: &FnWalkEnv<'_>,
-        grown: &mut Vec<ReplacePlace>,
     ) -> Option<&'static str> {
-        if crate::env_once!(std::env::var("LOFT_NO_WALK_PLAIN").is_ok_and(|v| v != "0")) {
-            return Some("switch");
-        }
-        let Value::Loop(lp) = loop_node.unspan() else {
-            return None;
-        };
-        let body_stmts = &lp.operators[1..];
         let mut has_yield = false;
         let mut has_opaque_callref = false;
         let mut has_cursor_remove = false;
@@ -2342,7 +2315,9 @@ impl Parser {
                     if !resolved && Self::callref_can_reach_source(*fn_var, args, src_places, env) {
                         has_opaque_callref = true;
                     }
-                    if targets.is_some_and(|t| t.iter().any(|(d, _)| env.opaque_callers.contains(d))) {
+                    if targets
+                        .is_some_and(|t| t.iter().any(|(d, _)| env.opaque_callers.contains(d)))
+                    {
                         has_opaque_callref = true;
                     }
                 }
@@ -2355,8 +2330,26 @@ impl Parser {
         if has_opaque_callref {
             return Some("call_ref");
         }
-        if has_cursor_remove {
-            return Some("move_cursor");
+        has_cursor_remove.then_some("move_cursor")
+    }
+
+    fn walk_decline_reason(
+        &self,
+        loop_node: &Value,
+        kind: &VecWalkKind,
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+        grown: &mut Vec<ReplacePlace>,
+    ) -> Option<&'static str> {
+        if crate::env_once!(std::env::var("LOFT_NO_WALK_PLAIN").is_ok_and(|v| v != "0")) {
+            return Some("switch");
+        }
+        let Value::Loop(lp) = loop_node.unspan() else {
+            return None;
+        };
+        let body_stmts = &lp.operators[1..];
+        if let Some(why) = Self::unfollowed_in_body(body_stmts, src_places, env) {
+            return Some(why);
         }
         if src_places.is_empty() {
             return None;
@@ -2402,7 +2395,7 @@ impl Parser {
                 Some(&env.links),
                 Some(&env.aliases),
                 Some(env),
-                env.calls_param,
+                env.fn_values,
             );
             for p in cm {
                 push_unique(&mut call_moves, p);
@@ -2507,25 +2500,74 @@ impl Parser {
     }
 
     /// A call that hands a function value to a slot its callee calls, where that value is one
-    /// whose moves no map holds (`opaque_callers`) or one that moves its own parameters, which
-    /// the callee hands it out of sight.
+    /// whose moves no map holds (`opaque_callers`) or no function the binds resolve.
     fn hands_an_unseen_function(callee: u32, args: &[Value], env: &FnWalkEnv<'_>) -> bool {
-        env.calls_param.get(&callee).into_iter().flatten().any(|k| {
-            let Some(a) = args.get(usize::from(*k)) else {
-                return false;
-            };
-            match fn_arg(a, &env.fnref_targets, &|_| None) {
-                FnArg::Targets(ts) => ts.iter().any(|(t, _)| {
-                    env.opaque_callers.contains(t)
-                        || [env.reorder_map, env.move_map, env.grow_map].iter().any(|m| {
-                            m.get(t).is_some_and(|e| {
-                                e.iter().any(|(slot, _)| slot & CAPTURE_SLOT_BIT == 0)
-                            })
-                        })
-                }),
-                _ => true,
+        env.fn_values
+            .calls_param
+            .get(&callee)
+            .into_iter()
+            .flatten()
+            .any(|k| {
+                let Some(a) = args.get(usize::from(*k)) else {
+                    return false;
+                };
+                match fn_arg(a, &env.fnref_targets, &|_| None) {
+                    FnArg::Targets(ts) => ts.iter().any(|(t, _)| env.opaque_callers.contains(t)),
+                    _ => true,
+                }
+            })
+    }
+
+    /// The places of this call (`callee(args)`) that a function value handed in slot `k` moves
+    /// through its own parameters (`effects`, its map entries): each time the callee calls that
+    /// slot, an argument that is a place of the callee's parameter is that parameter's argument
+    /// here, followed by the effect's steps; one that is not ends the precision, and then every
+    /// other argument of this call is moved.
+    fn handed_param_effects(
+        &self,
+        callee: u32,
+        k: u16,
+        args: &[Value],
+        effects: &[(u16, Vec<PlaceStep>)],
+        fn_values: &FnValueCalls,
+    ) -> Vec<ReplacePlace> {
+        let mut out = Vec::new();
+        let params = self.data.def(callee).variables.arguments();
+        let every_other = |out: &mut Vec<ReplacePlace>| {
+            for (i, other) in args.iter().enumerate() {
+                if i != usize::from(k)
+                    && let Some(base) = self.replace_place_of(other)
+                {
+                    push_unique(out, base);
+                }
             }
-        })
+        };
+        for (slot, steps) in effects {
+            if slot & CAPTURE_SLOT_BIT != 0 {
+                continue;
+            }
+            for call in fn_values
+                .param_calls
+                .get(&(callee, k))
+                .into_iter()
+                .flatten()
+            {
+                let here = call
+                    .get(usize::from(*slot))
+                    .cloned()
+                    .flatten()
+                    .and_then(|p| {
+                        let pos = params.iter().position(|&a| a == p.root)?;
+                        let base = self.replace_place_of(args.get(pos)?)?;
+                        Some(base.with_suffix_slice(&p.steps).with_suffix_slice(steps))
+                    });
+                match here {
+                    Some(place) => push_unique(&mut out, place),
+                    None => every_other(&mut out),
+                }
+            }
+        }
+        out
     }
 
     fn callref_can_reach_source(

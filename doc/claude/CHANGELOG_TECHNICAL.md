@@ -10,6 +10,29 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A walk follows a move a closure over the walked vector makes (loft#2840)
+
+- The vector effect maps did not see a closure as a mover: a closure that captures the walked
+  vector and moves it, called in the walk's body, left the walk on its plain step.  The maps
+  now read each closure's build (`collect_closure_builds`: `OpSetDbRef(clos, off, place)`) and
+  map a capture field's moves to the place it was built from; the walk's own body, which is
+  taken out of its definition while it is decided, gives them through `FnWalkEnv::clos_builds`
+  (`LOFT_NO_WALK_CLOSURE_BUILDS=1` switches it off).
+- A function that calls its function parameter runs what its caller hands it.
+  `FnValueCalls` records which parameter slots a function calls and what it hands each call;
+  `handed_param_effects` maps the handed value's moves at the call through those places.  A
+  function that reaches a call of a value no bind resolves and no parameter holds
+  (`opaque_callers`, a transitive closure) may move anything, so a walk that calls one stays
+  on the table (`LOFT_NO_WALK_OPAQUE_CALLEE=1`).  `ReplacePlace::replaces` takes a written
+  prefix of a read place as covering it.
+- A forward walk under P1b step b keeps a cursor one past its place; an insert moves it where
+  `k < n`, so an insert at the place of the walk's own removed element lands ahead of the walk,
+  as the table gives it.
+- The selfhost's registered walks: 15 more under `call_ref`, each a visitor function that calls
+  a value handed to it through a callee.  Guard:
+  `rules/iteration/I-Position/2840-a-walk-follows-a-move-a-closure-over-the-walked-vector-makes.loft`;
+  the closure-sorts refusals are in `a-reorder-under-a-visible-walk-is-refused.loft`.
+
 ### A closure over a view the loop binds again borrows it (loft#2835)
 
 - `@FR-L-CapOwn`'s two halves disagreed for a view the loop binds again (a loop variable, a

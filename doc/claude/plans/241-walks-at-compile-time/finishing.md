@@ -218,26 +218,41 @@ class the README started from, and no program measured has it.
 2. **F2's finer proof — BUILT**: two fields of one record and a choice, behind
    `LOFT_NO_WALK_APART_PARTS` and `LOFT_NO_WALK_APART_CHOICE`, with a suite cell under
    `R-WalkPlain`.  It clears the `g` cases and none of the selfhost's walks.
-3. **P1b step b — the form for a move in the walk's own body — BUILT for the walk's
-   position**, F5 included (every walk of the vector in the frame follows the move).  The
-   cases of § The cases answer the same with `LOFT_NO_WALK_FIXUP` on and off.  The
-   holder's element moves (`h8`–`h10`) are BUILT: the walk reads its vector at a holder index
-   that takes the same fix-up, and ends when its vector is removed.  P3, the loop variable that
-   follows (`u3`, `u8`), is @PLN236 C13 step 4 (`loop_views`), which places the variable at
-   compile time; a removal kept apart from its element lands in a keep record per pass.  This
-   plan's own form (a walk-owned home and a run-time `at_home` flag) was removed for it.  Owed
-   to C13 step 4 from this plan's matrix, both backends: a reverse walk whose element removes
-   itself loses every write (`m06`), a nested walk whose inner loop removes an earlier element
-   writes the outer variable's value to the next element (`m07`), and a write before a later
-   `e#remove` is lost (`m03`).
-4. **What the table is for**, written in `doc/claude/plans/236-feature-crossings/c10-full-iterator.md`
-   and in `(I-Position)`: one line per class that stays, with its case.  The F1, F4 and F6
-   cases graduate to suite cells under `I-Position`.
-5. **P5, the crossing pass** over walks against links, `par`, closures and keyed collections.
-6. **The Documentation lines** (README § Documentation): the formal rules, `INTERNALS.md` (the
-   fix-up lowering, and the table as the fallback), `BOTH_BACKEND_WALK_SWITCHES.md`
-   (`LOFT_NO_WALK_FIXUP`, done), the `@C` entry for the owner's ruling, `CHANGELOG_TECHNICAL.md`.
-   Then the close.
+3. **P1b step b — the form for a move in the walk's own body — BUILT**, F5 included (every
+   walk of the vector in the frame follows the move).  A forward walk keeps a cursor beside its
+   index, one past the place, so the step reads the cursor and needs no flag; the removal of
+   the walk's own element leaves the cursor on the place.  The cases of § The cases answer the
+   same with `LOFT_NO_WALK_FIXUP` on and off.  The holder's element moves (`h8`–`h10`) are
+   BUILT: the walk reads its vector at a holder index that takes the same fix-up, and ends when
+   its vector is removed.  P3, the loop variable that follows (`u3`, `u8`), is @PLN236 C13
+   step 4 (`loop_views`), which places the variable at compile time; a removal kept apart from
+   its element lands in a keep record per pass.  This plan's own form (a walk-owned home and a
+   run-time `at_home` flag) was removed for it.  The matrix's `m03`, `m06` and `m07` answer
+   right on main.
+4. **What the table is for — DONE**: `c10-full-iterator.md` § S2v names each class that stays
+   with its case, `(R-WalkPlain)` and `INTERNALS.md` § Vector walks say the same, and the
+   decision is `@C195`.  The cases are suite cells under `I-Position`: F1
+   `a-callee-that-walks-the-same-vector-leaves-the-callers-walk-running`, F4
+   `a-generator-that-walks-a-vector-follows-the-moves-its-caller-makes`, F6
+   `a-record-walk-follows-its-elements-when-a-call-moves-them` (`test_a_call_two_deep_…`) and
+   `a-walk-follows-a-removal-through-a-function-value-that-may-hold-any-function`.
+5. **P5, the crossing pass — DONE** over walks against links, `par`, closures and keyed
+   collections: [`probes/p5/`](probes/p5/), ten cells (`c00` the control, which fails as it
+   must), every one right on both backends, under `LOFT_STRICT_STORES` with `LOFT_POISON`, on
+   `--ship` and on `--width 32`.  It found loft#2840 (§ Found on the way).  Fixing it moved 15
+   selfhost walks onto the table: each sits in a visitor function that calls a function value
+   it was handed through a callee, which is the function-value class.
+6. **The Documentation lines — DONE** (README § Documentation): `(R-WalkPlain)`,
+   `INTERNALS.md` § Vector walks, `BOTH_BACKEND_WALK_SWITCHES.md`, `@C195`,
+   `CHANGELOG_TECHNICAL.md`.  Then the close, which waits on the owner's two calls below.
+
+**Left to the owner.**  (1) Where the count of registered walks is held (README open
+question 4).  (2) An insert at the place of the walk's own removed element: the walk's next
+element is the one now at that place, so is the inserted one ahead of the walk or behind it?
+`(I-Position)` does not say.  The table gives it (the place is one less after the removal, so
+the insert lands ahead), and the cursor form now does the same:
+`a = [1, 2, 3, 4]; for x in a { if x == 2 { a.remove(1); a.insert(1, 9); } }` visits
+`1 2 9 3 4`.  The other reading visits `1 2 3 4`.
 
 P2 joins step 3 only if @PLN239's variant *by index, followed* is built before this plan
 closes.  Otherwise a move in a callee is a class the table keeps.
@@ -265,3 +280,12 @@ the pass, freed the store the view points into: the walked vector was empty afte
 compiled program crashed, and a projection read garbage.  Two halves of `@FR-L-CapOwn` disagreed
 about who releases a view the loop binds again.  Guard:
 `rules/closures/L-CapOwn/2835-a-closure-over-a-view-the-loop-binds-again-borrows-it.loft`.
+
+P5's closure cell found a defect of main (loft#2840): a closure over the walked vector that
+moves it, called in the walk's body, was not seen as a mover.  Its capture field holds the
+vector, and the walk took its plain step, so the walk skipped or repeated an element.  The
+effect maps now read the closure's build (`collect_closure_builds`), and a function value
+handed to a callee is mapped where it is handed, through the places the callee hands on to it
+(`handed_param_effects`).  A walk that calls a function reaching a call of a value no bind
+resolves stays on the table.  Guard:
+`rules/iteration/I-Position/2840-a-walk-follows-a-move-a-closure-over-the-walked-vector-makes.loft`.

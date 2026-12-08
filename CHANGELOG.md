@@ -224,6 +224,14 @@ compiled program, and read garbage when the closure was over a field bound in th
 it was built over, and a closure over the loop variable's own copy no longer leaks the copies of
 the passes after it (loft#2835).
 
+**A loop follows a change made by a closure it calls.**  `drop = fn() { v.remove(0); }` and then
+`for n in v { if n == 2 { drop(); } … }` skipped or repeated an element, because the loop did not
+see that `drop` changes `v`.  The same held for a closure handed to a function that calls it,
+and for a closure that changes the vector it is given (`apply(v, fn(w) { w.remove(0); })`).  Such
+a loop now goes on from the element it stood on.  A closure that sorts the vector, called inside
+the loop, is now refused when the program is built, as a sort written there directly already
+was (loft#2840).
+
 **A loop over a vector no longer skips an element, or runs forever, when a function it calls changes
 that vector through another parameter.**  `for n in walked { helper(c) }` with `walked` being
 `c.items`: when `helper` removed from `c.items`, the loop skipped the element after the removal, and

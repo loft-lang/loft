@@ -623,9 +623,9 @@ impl Parser {
             Own::Index => index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, (i, i), w),
             // The cursor moves where the removal lay before IT: before the element, or the
             // element itself, which leaves the cursor on the index (`n` was `i + 1`).
-            Own::Next(n) => v_block(
+            Own::Next(next) => v_block(
                 vec![
-                    index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, (n, n), w),
+                    index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, (next, next), w),
                     index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, (i, i), w),
                 ],
                 Type::Void,
@@ -690,17 +690,15 @@ impl Parser {
         // the place.  Where the walk's own element was removed `n` is the place itself, and an
         // insert there lands ahead of the walk and is given, as the table gives it.
         let fix = match w.own {
-            Own::Next(n) => v_block(
+            Own::Next(next) => v_block(
                 vec![
-                    index_fixup(k, &vector, -1, w.ids.lt, w.ids.add, (n, n), w),
+                    index_fixup(k, &vector, -1, w.ids.lt, w.ids.add, (next, next), w),
                     index_fixup(k, &vector, -1, w.ids.le, w.ids.add, (i, i), w),
                 ],
                 Type::Void,
                 "walk follow",
             ),
-            Own::Index | Own::Gone => {
-                index_fixup(k, &vector, -1, w.ids.le, w.ids.add, (i, i), w)
-            }
+            Own::Index | Own::Gone => index_fixup(k, &vector, -1, w.ids.le, w.ids.add, (i, i), w),
         };
         let inserted = FollowIds::call(
             w.ids.not,

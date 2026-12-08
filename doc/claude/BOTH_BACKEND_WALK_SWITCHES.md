@@ -108,7 +108,8 @@ skips an element, or never ends, after a closure it calls moved the walked vecto
 closure's reorder is not refused.
 
 **`LOFT_NO_WALK_OPAQUE_CALLEE=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON,
-post-pass-2, BOTH backends) reads no function as calling a function value nothing resolves, so
-a walk whose body calls such a function (`run(f: fn()) { f() }`, a closure calling another)
-keeps its plain step (`Parser::opaque_callers`, `walk_position.rs`).  The bisect step when a
-walk skips an element, or a reorder does not halt, after a call that runs a function value.
+post-pass-2, BOTH backends) reads no function as calling a function value: a closure handed to
+a function that calls it (`run(f: fn()) { f() }`) moves nothing at the call, and a walk whose
+body reaches a call of a value nothing resolves keeps its plain step (`Parser::fn_value_calls`,
+`Parser::opaque_callers`, `walk_position.rs`).  The bisect step when a walk skips an element, or
+a reorder is not refused or does not halt, after a call that runs a function value.

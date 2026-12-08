@@ -8746,9 +8746,11 @@ the cursor on the index, where the element after it now is, and an insert there 
 the walk (`(I-Position)`'s lowering table; `LOFT_NO_WALK_FIXUP=1`, guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-that-moves-its-own-vector-follows-each-move-without-the-table.loft`).
 A closure the body calls moves the caller's place each capture was built from, read off the
-walk's own snapshot (`LOFT_NO_WALK_CLOSURE_BUILDS=1` reads none), and a function that calls a
-function value nothing resolves may move anything that value captured, so a walk that calls one
-stays on the table (`LOFT_NO_WALK_OPAQUE_CALLEE=1`; guard
+walk's own snapshot (`LOFT_NO_WALK_CLOSURE_BUILDS=1` reads none).  A function that calls its
+function parameter runs what its caller hands it: the handed value's moves are mapped at the
+call, through the places the function hands on to it.  A function that reaches a call of a
+value no bind resolves and no parameter holds may move anything, so a walk that calls one stays
+on the table (`LOFT_NO_WALK_OPAQUE_CALLEE=1`; guard
 `loft-suite/rules/iteration/I-Position/2840-a-walk-follows-a-move-a-closure-over-the-walked-vector-makes.loft`).
 A walk whose holder grows as well re-reads its vector past the growth too.  A walk over
 `vv[k]` whose holder `vv` inserts or removes in the walk's body reads its vector at `vv[at]`,
