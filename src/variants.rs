@@ -543,6 +543,12 @@ fn decide_copy(
     if !movable_callee(data, *f) {
         return Err("not a user function");
     }
+    // A fn-ref answer is no parameter's copy, and its deps carry callee-frame notes (a
+    // closure's captures) that `returns_borrowed_view`, read by the ownership questions below,
+    // refuses: those deps live only on a `Type::Function` return.
+    if matches!(data.def(*f).returned.base(), Type::Function(..)) {
+        return Err("the answer is a fn-ref");
+    }
     // A join (S5b), and any bind whose copy still keeps the arguments from its source-free
     // (S6b): the callee answers an argument on some exits and a store of its own on others.
     let joined = matches!(
