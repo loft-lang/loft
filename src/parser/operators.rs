@@ -278,6 +278,24 @@ impl Parser {
             *code = Value::Insert(ls);
             return;
         }
+        // …and its whole write is deferred as it is: each instance writes the value into the
+        // field as the twin's `b.name = x` does (`lower_open_field_set`).
+        if op == "="
+            && let Some((open, f_nr, receiver)) = Self::open_field_place(to)
+        {
+            *code = v_block(
+                vec![
+                    Value::Int(open),
+                    Value::Int(f_nr),
+                    Value::Text("=".to_string()),
+                    receiver,
+                    v_block(vec![code.clone()], tp.clone(), Self::TV_SELECT_ARG),
+                ],
+                Type::Void,
+                Self::TV_FIELD_SET,
+            );
+            return;
+        }
         if let Value::Call(_, parms) = to.unspan().clone() {
             if op == "=" {
                 let mut p = parms.clone();

@@ -3976,6 +3976,18 @@ use a separate collection or add after the loop"
     /// The `(open, field, receiver)` of a field place of an OPEN instance
     /// (`Parser::TV_FIELD`, deferred to each monomorph) — the second spelling of a field
     /// place beside `OpGetField`, which [`Parser::is_field`] matches.
+    /// Is `to` a place inside a field of an OPEN instance — the deferred field itself, or a
+    /// place projected from it (`q.ps[0].s`)?  Such a place names a variable only once each
+    /// instance lowers it, so [`lhs_base_var`] finds none.  `false` for every other shape:
+    /// only a projection's FIRST argument carries the place it projects from.
+    pub(crate) fn roots_in_open_field(to: &Value) -> bool {
+        match to.unspan() {
+            Value::Block(bl) => bl.name == Self::TV_FIELD,
+            Value::Call(_, args) => args.first().is_some_and(Self::roots_in_open_field),
+            _ => false,
+        }
+    }
+
     pub(crate) fn open_field_place(to: &Value) -> Option<(i32, i32, Value)> {
         match to.unspan() {
             Value::Block(bl) if bl.name == Self::TV_FIELD => match &bl.operators[..] {
@@ -9243,7 +9255,10 @@ use a separate collection or add after the loop"
             // from inside a function is an assignment to a literal — and it is
             // an easy thing to write, because the same declaration for an
             // `integer` is refused with a message.
-            if var_nr == u16::MAX && lhs_base_var(to, &self.data) == u16::MAX {
+            if var_nr == u16::MAX
+                && lhs_base_var(to, &self.data) == u16::MAX
+                && !Self::roots_in_open_field(to)
+            {
                 if !self.first_pass {
                     diagnostic!(
                         self.lexer,

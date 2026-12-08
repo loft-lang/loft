@@ -2294,6 +2294,12 @@ impl Parser {
                 return code;
             }
         }
+        // …and of a text field writes the value into it, as the twin's `b.name = x` does.
+        if op == "=" && matches!(f_type.base(), Type::Text(_)) {
+            let mut code = value;
+            self.assign_text(&mut code, &src_tp, &to, "=", u16::MAX);
+            return code;
+        }
         self.towards_set(&to, &value, &f_type, &src_tp, &op, &lhs)
     }
 
