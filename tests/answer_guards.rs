@@ -635,6 +635,31 @@ fn a_bracketed_bind_takes_the_copy_variant() {
         !t.contains("@cp") && count(t, "StaticCall(n_protect_store_frees)") > 0,
         "the self tail call stays shared and bracketed\n{t}"
     );
+    // A call answer handed to a function answering a scalar: the statement's temporary owns
+    // the copy as a bound local does.  A struct-enum answered or made, bound, and stored back
+    // through the arms of a `match`.
+    for (f, callee) in [
+        ("n_handed", "fn=n_pick2@cp3"),
+        ("n_shapes", "fn=n_shape_or_new@cp1"),
+        ("n_shapes", "fn=n_widen@cp2"),
+    ] {
+        let (o, n) = (bc_section(&off, f), bc_section(&on, f));
+        assert!(
+            count(o, "StaticCall(n_protect_store_frees)") > 0 && !o.contains("@cp"),
+            "under the switch {f} brackets its call\n{o}"
+        );
+        assert!(
+            n.contains(callee) && count(n, "StaticCall(n_protect_store_frees)") == 0,
+            "{f} calls {callee} with no bracket\n{n}"
+        );
+    }
+    // A struct-enum self tail call hands its own buffer to the call, whose answer the parser
+    // copies again: a variant filling a live buffer would have that copy re-mint over it.
+    let t = bc_section(&on, "n_shape_tails");
+    assert!(
+        !t.contains("@cp") && count(t, "StaticCall(n_protect_store_frees)") > 0,
+        "the struct-enum self tail call stays shared and bracketed\n{t}"
+    );
     // A dense answer is never null: the view is copied with no null test.
     let cp = ir_section(&on, "n_inner_or_new@cp1");
     assert!(

@@ -142,7 +142,7 @@ fn sites(
                 .or_else(|moved| {
                     // `@FR-R-Rebind` keeps its claim: the local's record as the buffer costs
                     // no store, where the copy would make one.
-                    if moved == REBIND_SITE {
+                    if moved == REBIND_SITE || crate::keys::copy_bracket_off() {
                         return Err(moved);
                     }
                     decide_copy(data, caller, function, Some(*v), val).map_err(|copied| {
@@ -185,6 +185,7 @@ fn sites(
     }
     if let Value::Call(p, args) = node
         && answers_no_store(data, *p)
+        && !crate::keys::copy_bracket_off()
     {
         for a in args {
             if let Value::Call(f, _) = a.unspan() {
@@ -244,6 +245,7 @@ fn retarget(
     }
     if let Value::Call(p, args) = node
         && answers_no_store(data, *p)
+        && !crate::keys::copy_bracket_off()
     {
         for a in args.iter_mut() {
             if let Value::Call(f, _) = a.unspan_mut() {
@@ -307,7 +309,8 @@ fn is_record(tp: &Type) -> bool {
 /// record before the scope pass types the local as its reference.
 fn copied_record(tp: &Type) -> Option<u32> {
     match tp.base() {
-        Type::Reference(td, _) | Type::Enum(td, true, _) => Some(*td),
+        Type::Reference(td, _) => Some(*td),
+        Type::Enum(td, true, _) if !crate::keys::copy_bracket_off() => Some(*td),
         _ => None,
     }
 }
@@ -630,10 +633,9 @@ fn decide_copy(
         crate::use_analysis::ownership_of(data, caller, val),
         Own::Join { .. }
     );
-    if !joined
-        && (crate::keys::copy_bracket_off()
-            || crate::use_analysis::bracketed_ref_args(data, caller, val).is_empty())
-    {
+    let bracketed = !crate::keys::copy_bracket_off()
+        && !crate::use_analysis::bracketed_ref_args(data, caller, val).is_empty();
+    if !joined && !bracketed {
         return Err("not a join");
     }
     if crate::keys::copy_variant_off() {
@@ -661,8 +663,18 @@ fn decide_copy(
         }
         mask |= 1u64 << i;
     }
+    // An exit answering a parameter in an arm of a value `if` copies it there.  Where no
+    // bracket goes with it, that copy only moves the join's into the callee and leaves the
+    // caller a test over its buffer (a null arm answers no buffer), so it is taken only where
+    // it removes a bracket.
     for &i in &named {
-        answers_params_whole(data, *f, i, mask)?;
+        answers_params_whole(data, *f, i, mask, false).or_else(|e| {
+            if bracketed {
+                answers_params_whole(data, *f, i, mask, true)
+            } else {
+                Err(e)
+            }
+        })?;
     }
     Ok(Moved {
         callee: *f,
@@ -961,11 +973,30 @@ fn answers_param_whole(data: &Data, f: u32, i: usize, fn_ref: bool) -> Result<()
 
 /// [`answers_param_whole`] for parameter `i` of a copy variant copying every parameter in
 /// `mask`: the return may also name the others in the mask, whose exits copy them too.
-fn answers_params_whole(data: &Data, f: u32, i: usize, mask: u64) -> Result<(), &'static str> {
+fn answers_params_whole(
+    data: &Data,
+    f: u32,
+    i: usize,
+    mask: u64,
+    arms: bool,
+) -> Result<(), &'static str> {
+    let def = data.def(f);
+    // The exits answer the caller's buffer, filled in place where the caller made it live.  A
+    // call handed that buffer whose answer the parser copies again (`return_source`: a self
+    // call, or a callee that may answer a borrow) re-mints the slot over the store the inner
+    // exit filled, so the outer exit would answer another store and free the caller's.
+    if let Some(w) = retbuf_var(data, f)
+        && def.code.any_node(&mut |n| {
+            matches!(n, Value::Call(g, args)
+                if (*g == f || crate::use_analysis::may_return_a_borrow(data, *g))
+                    && args.iter().any(|a| matches!(a.unspan(), Value::Var(x) if *x == w)))
+        })
+    {
+        return Err("the callee hands its buffer to a call it copies again");
+    }
     if crate::keys::copy_bracket_off() {
         return answers_param_whole_in(data, f, i, mask, false);
     }
-    let def = data.def(f);
     let attrs = def.attributes();
     if def.returned().depend().iter().any(|&d| {
         d != u16::MAX
@@ -984,7 +1015,7 @@ fn answers_params_whole(data: &Data, f: u32, i: usize, mask: u64) -> Result<(), 
     }
     let views = view_locals(&def.variables, &def.code, &masked);
     let joins = join_locals(&def.variables, &def.code, &masked);
-    let ok_leaf = |x: &Value| copy_leaf_answers(data, f, &masked, &views, &joins, x, true);
+    let ok_leaf = |x: &Value| copy_leaf_answers(data, f, &masked, &views, &joins, x, true, arms);
     let mut ok = true;
     def.code.walk(&mut |n| {
         if let Value::Return(x) = n {
@@ -1091,7 +1122,7 @@ fn join_answers(data: &Data, f: u32, masked: &[u16], views: &[u16], j: u16) -> b
             Value::If(_, t, e) => {
                 arms(data, f, masked, views, t) && arms(data, f, masked, views, e)
             }
-            leaf => copy_leaf_answers(data, f, masked, views, &[], leaf, true),
+            leaf => copy_leaf_answers(data, f, masked, views, &[], leaf, true, false),
         }
     }
     let mut ok = true;
@@ -1140,11 +1171,13 @@ fn copy_leaf_answers(
     joins: &[u16],
     val: &Value,
     whole: bool,
+    arms: bool,
 ) -> bool {
-    let leaf = |l: &Value, whole: bool| copy_leaf_answers(data, f, masked, views, joins, l, whole);
+    let leaf =
+        |l: &Value, whole: bool| copy_leaf_answers(data, f, masked, views, joins, l, whole, arms);
     match val.unspan() {
         Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
-        Value::If(_, t, e) => leaf(t, whole) && leaf(e, whole),
+        Value::If(_, t, e) => leaf(t, whole && arms) && leaf(e, whole && arms),
         Value::Block(bl) => bl.operators.last().is_none_or(|l| leaf(l, whole)),
         Value::Insert(ops) => ops.last().is_none_or(|l| leaf(l, whole)),
         Value::Var(j) if joins.contains(j) => whole && join_answers(data, f, masked, views, *j),
