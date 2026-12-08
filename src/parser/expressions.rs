@@ -2538,7 +2538,18 @@ use a separate collection or add after the loop"
         let is_bare_var = matches!(code, Value::Var(_))
             || self.reads_a_capture_whole(code)
             || self.is_const_view(code);
-        let owned_field_read = if let Value::Call(d, args) = code.unspan() {
+        // A field of an OPEN instance (`Parser::TV_FIELD`, deferred to each monomorph) is the
+        // other spelling of the `OpGetField` read below, and its receiver is the base asked
+        // about: `v = b.items` in a generic body copies as its twin does (@PLN236 P4-D15).
+        let open_root = Self::open_field_place(code).map(|(_, _, receiver)| receiver);
+        let owned_field_read = if let Some(receiver) = &open_root {
+            if let Value::Var(bv) = receiver.unspan() {
+                matches!(self.vars.tp(*bv).base(), Type::Reference(_, _))
+                    && self.vars.tp(*bv).base().depend().is_empty()
+            } else {
+                false
+            }
+        } else if let Value::Call(d, args) = code.unspan() {
             let root_arg = if *d == self.data.def_nr("OpGetField") {
                 args.first()
             } else if (*d as usize) < self.data.definitions.len() && self.data.def(*d).returned_ref
@@ -2875,7 +2886,8 @@ use a separate collection or add after the loop"
         if !matches!(
             code.unspan(),
             Value::If(_, _, _) | Value::Block(_) | Value::Insert(_)
-        ) || self.vec_arm_copies(code, var_nr, f_type, s_type, &mut hoists) != Some(true)
+        ) || Self::open_field_place(code).is_some()
+            || self.vec_arm_copies(code, var_nr, f_type, s_type, &mut hoists) != Some(true)
         {
             return false;
         }
@@ -3010,7 +3022,9 @@ use a separate collection or add after the loop"
                 let else_copies = self.vec_arm_copies(f, var_nr, f_type, s_type, hoists)?;
                 Some(then_copies || else_copies)
             }
-            Value::Block(bl) => {
+            // A deferred field (`Parser::TV_FIELD`) is a block whose last operand is its
+            // RECEIVER, not its value: it is an arm's tail, judged as the field read it is.
+            Value::Block(bl) if bl.name != Self::TV_FIELD => {
                 if matches!(bl.result, Type::Void | Type::Null) {
                     return None;
                 }
@@ -3103,7 +3117,9 @@ use a separate collection or add after the loop"
                 let t = std::mem::replace(node, Value::Null);
                 *node = Value::Set(var_nr, Box::new(t));
             }
-            Value::Block(bl) => {
+            // A deferred field (`Parser::TV_FIELD`) is a tail, not a sequence: its last
+            // operand is the receiver.
+            Value::Block(bl) if bl.name != Self::TV_FIELD => {
                 if let Some((last, ahead)) = bl.operators.split_last_mut() {
                     self.note_hoists(ahead, hoists);
                     self.sink_vec_arms(last, to, var_nr, f_type, s_type, lhs_parent_tp, hoists);
