@@ -1348,6 +1348,7 @@ fn through_fn_values(
     data: &Data,
     d_nr: u32,
     forwards: &mut HashMap<(u32, u16), Vec<(u32, ParamPlace, ContainerAt)>>,
+    param_targets: &mut super::fn_param_targets::FnParamTargets<'_>,
 ) -> Vec<(ParamPlace, ParamDisturbance)> {
     let def = data.def(d_nr);
     let function = &def.variables;
@@ -1365,6 +1366,31 @@ fn through_fn_values(
             .get(fv)
             .copied()
             .filter(|&t| t != u32::MAX && data.def(t).is_loft_defined());
+        // A function-value PARAMETER holds what the program's calls hand it: where each is a
+        // named function (`fn_param_targets`), the call answers with their facts, as a local
+        // holding one function does.  `LOFT_NO_FN_PARAM_TARGETS=1` reads it as one that may
+        // hold any.
+        let handed: Vec<u32> = if target.is_none()
+            && function.is_argument(*fv)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_FN_PARAM_TARGETS").is_some())
+        {
+            param_targets.targets(d_nr, *fv).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if target.is_none() && !handed.is_empty() {
+            for &t in &handed {
+                for (i, arg) in args.iter().enumerate() {
+                    let Ok(i) = u16::try_from(i) else { continue };
+                    if let Some((place, at)) = call_arg_at(arg, data)
+                        && function.is_argument(place.0)
+                    {
+                        forwards.entry((t, i)).or_default().push((d_nr, place, at));
+                    }
+                }
+            }
+            return;
+        }
         if let Some(t) = target {
             for (i, arg) in args.iter().enumerate() {
                 let Ok(i) = u16::try_from(i) else { continue };
@@ -1442,6 +1468,7 @@ pub fn disturbed_params_map(
     // feeds it.
     type Forward = (u32, ParamPlace, ContainerAt);
     let mut forwards: HashMap<(u32, u16), Vec<Forward>> = HashMap::default();
+    let mut param_targets = super::fn_param_targets::FnParamTargets::new(data);
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
         if !def.is_loft_defined() {
@@ -1451,7 +1478,7 @@ pub fn disturbed_params_map(
         // allocation-less table's `Option<(ptr, Layout, _)>` memcheck reports as a
         // conditional jump on uninitialised bytes, on every run.
         let places = disturbed_param_places(data, d_nr, database);
-        let handed = through_fn_values(data, d_nr, &mut forwards);
+        let handed = through_fn_values(data, d_nr, &mut forwards, &mut param_targets);
         for (&place, &d) in places.iter().chain(handed.iter().map(|(p, d)| (p, d))) {
             if trace {
                 say(d_nr, place, d, None);

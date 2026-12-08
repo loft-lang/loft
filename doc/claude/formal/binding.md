@@ -349,7 +349,12 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   given two, or one bound anywhere from something that names no function),
                   the call may grow or remove from every argument that reaches a collection
                   or a record field, for a reference the call itself hands it — an element
-                  read or a `&` link (@C187).  A callee's call through a function value is
+                  read or a `&` link (@C187).  A function-value PARAMETER holds one of the
+                  functions the calls of its function hand it, where the program sees every
+                  call (the function is not `pub`, not from an interactive source, never
+                  taken as a value) and each hands a named function with nothing captured
+                  or forwards a function-value parameter of the caller's own that does;
+                  those functions answer (@C187).  A callee's call through a function value is
                   read the same way, for what the callee hands it (@C193).  A walk reads the
                   same value the same way: a
                   reorder through a local holding one function is refused as the call by

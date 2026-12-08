@@ -94,6 +94,7 @@ mod construct_elide;
 mod convert;
 mod disturbance;
 mod drops;
+mod fn_param_targets;
 mod free_vars;
 mod get_free_vars;
 mod handles;

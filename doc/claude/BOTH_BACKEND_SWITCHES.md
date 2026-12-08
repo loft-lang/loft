@@ -477,6 +477,11 @@ from every argument reaching a collection (`@FR-B-Ref-Reshape`, @C187);
 **`LOFT_NO_FN_VALUE_RESHAPE=1`** reads a call by name only, so `g = spawn; g(v[1], v)` compiles <!-- doc-lint: ok -->
 and the callee's write through the element is lost or lands on the next one.  Guards
 `loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused.loft`.
+A function-value parameter whose every call hands it a named function, directly or forwarded,
+answers with those functions' facts (`@FR-B-Ref-Reshape`, @C187); **`LOFT_NO_FN_PARAM_TARGETS=1`** <!-- doc-lint: ok -->
+reads it as one that may hold any, so a walk handed only readers refuses the element and
+container it is handed beside them.  `LOFT_TRACE_FN_PARAM_TARGETS=1` prints each parameter's
+answer, or why it may hold any.  Guards `loft-suite/rules/binding/B-Ref-Reshape/a-function-parameter-*`.
 A match capture taken out of another capture, or bound by a nested sub-pattern, is a view of
 the subject's place (`@FR-P-Cap-View`), so a whole write of the subject from it copies it first;
 **`LOFT_NO_NESTED_CAPTURE_VIEW=1`** leaves such a capture naming no place, and `b.e = inner` <!-- doc-lint: ok -->

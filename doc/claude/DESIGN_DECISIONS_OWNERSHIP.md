@@ -668,6 +668,14 @@ call half read `Value::Call` alone, so the same program through `g = spawn; g(v[
 lambda or a function parameter compiled and lost the callee's write, or landed it in the
 next element after a removal — in silence (P3-D13; `f1`–`f4`, `s7`).  `(B-View)` already
 says what the walk cannot see into counts as a write; this is its reshaping half.
+A FUNCTION-VALUE PARAMETER holds what the program's calls hand it.  Where every call of its
+function hands it a named function with nothing captured, or hands on a function-value
+parameter of the caller's own that does the same (a forwarding cycle included), it holds one
+of those functions and their facts answer, as for a local holding one.  The set is CLOSED only
+when the program sees every call: a `pub` function, one from an interactive source (`<repl>`,
+`<app>`, `<host>`), a function taken as a value, and a hand-over of a lambda with captures, a
+local, a field or a call's answer leave it one that may hold any.  A private function's
+callers are all in its own file, refused anywhere else.
 
 **Revisit when.** A function type can say that a parameter is only read, which lets an unknown
 callee hand an element and its container; or a program needs a keyed add inside a walk that
@@ -676,7 +684,9 @@ reads the walked element after it: a keyed add moves the element (`(B-Disturb)`)
 Decided 2026-12-06 by the rules (`(B-View)`, `(B-Ref-Reshape)`), building @PLN236 K6.
 **Holds at:** `@C187` — the call half of `def_reshape_refusals`, `may_be_disturbed` and the
 capture liveness in `param_dead_at_disturbance` (`src/scopes/reshape_refusals.rs`, switch
-`LOFT_NO_FN_VALUE_RESHAPE=1`); `capture_view` (`src/scopes/disturbance.rs`); `(B-Ref-Reshape)`
+`LOFT_NO_FN_VALUE_RESHAPE=1`); `capture_view` (`src/scopes/disturbance.rs`); the closed
+parameter in `FnParamTargets` (`src/scopes/fn_param_targets.rs`, switch
+`LOFT_NO_FN_PARAM_TARGETS=1`, trace `LOFT_TRACE_FN_PARAM_TARGETS=1`); `(B-Ref-Reshape)`
 in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
 `binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused`;
 the @PLN236 probes `p3-field-links/element-link/f1`–`f4`, `s7`.
