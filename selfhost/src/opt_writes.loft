@@ -329,6 +329,9 @@ fn writes_store(b: ir::Bundle, w: Writes, node: ir::Node, vd: integer) -> boolea
       if w.skip_sets[var] ?? false {
         return false;
       }
+      if vd >= 0 && through_ref_param(b.data.definitions[vd]!, var) {
+        return true;
+      }
       writes_store(b, w, inner, vd)
     },
     NdReturn { inner } => writes_store(b, w, inner, vd),
@@ -338,6 +341,30 @@ fn writes_store(b: ir::Bundle, w: Writes, node: ir::Node, vd: integer) -> boolea
     NdIter { var: _, create, next, init } => writes_store(b, w, create, vd) || writes_store(b, w, next, vd) || writes_store(b, w, init, vd),
     _ => false,
   }
+}
+
+// Is `v` a `&` PARAMETER of `d` (`@FR-F-ParamRef`)?
+pub fn through_ref_param(d: ir::Definition, v: integer) -> boolean {
+  v >= 0 && v < len(d.variables.variables) && d.variables.variables[v]!.argument && (cgen_types::base(d.variables.variables[v]!.type_def[0] ?? ir::TyVoid) is TyRefVar) && env_variable("LOFT_NO_REF_PARAM_WRITES") == null
+}
+
+// …of a fixed-width scalar, whose write moves nothing a header describes.
+pub fn scalar_ref_param(d: ir::Definition, v: integer) -> boolean {
+  if v < 0 || v >= len(d.variables.variables) {
+    return false;
+  }
+  match cgen_types::base(d.variables.variables[v]!.type_def[0] ?? ir::TyVoid) {
+    TyRefVar { inner } => is_scalar(inner),
+    _ => false,
+  }
+}
+
+fn frame_put(d: ir::Definition, name: text, args: vector<ir::Node>) -> boolean {
+  if name != "OpPutRef" || len(args) == 0 {
+    return false;
+  }
+  w = first_var(args);
+  w >= 0 && w < len(d.variables.variables) && !d.variables.variables[w]!.argument
 }
 
 // `all_scalar_record`: a record type with no heap in it.
@@ -391,7 +418,7 @@ fn writes_beyond_buffer(b: ir::Bundle, w: Writes, d: integer, node: ir::Node, bu
     NdLoop { block } => any_beyond_buffer(b, w, d, block[0].operators, buf),
     NdInsert { items } => any_beyond_buffer(b, w, d, items, buf),
     NdTuple { items } => any_beyond_buffer(b, w, d, items, buf),
-    NdSet { var: _, inner } => writes_beyond_buffer(b, w, d, inner, buf),
+    NdSet { var, inner } => through_ref_param(b.data.definitions[d]!, var) || writes_beyond_buffer(b, w, d, inner, buf),
     NdReturn { inner } => writes_beyond_buffer(b, w, d, inner, buf),
     NdDrop { inner } => writes_beyond_buffer(b, w, d, inner, buf),
     NdTuplePut { var: _, idx: _, inner } => writes_beyond_buffer(b, w, d, inner, buf),
@@ -747,7 +774,7 @@ fn blocks_tier(b: ir::Bundle, w: Writes, vd: integer, node: ir::Node, in_place: 
         if in_place & 3 != 0 && in_place_set(name) && len(args) > 0 && fresh_rooted(b, args[0]!, fresh) {
           admitted = true;
         }
-        if !(admitted || in_place_native(b, def, name, args, in_place) || allowed(b, def, name, args) || (in_place & 4 != 0 && opt_push::mover(b, name, args))) && call_writes_store(b, w, def_nr) && !(in_place & 3 != 0 && !env_on("LOFT_NO_INPLACE_CALLEE_HOIST") && in_place_only_writer(b, w, def_nr)) {
+        if !(admitted || frame_put(def, name, args) || in_place_native(b, def, name, args, in_place) || allowed(b, def, name, args) || (in_place & 4 != 0 && opt_push::mover(b, name, args))) && call_writes_store(b, w, def_nr) && !(in_place & 3 != 0 && !env_on("LOFT_NO_INPLACE_CALLEE_HOIST") && in_place_only_writer(b, w, def_nr)) {
           return true;
         }
       }
@@ -760,6 +787,9 @@ fn blocks_tier(b: ir::Bundle, w: Writes, vd: integer, node: ir::Node, in_place: 
     NdTuple { items } => any_blocks(b, w, vd, items, in_place, fresh),
     NdLoop { block } => list_blocks(b, w, vd, block[0].operators, in_place, fresh),
     NdSet { var, inner } => {
+      if vd >= 0 && through_ref_param(b.data.definitions[vd]!, var) && !((in_place & 3 != 0) && scalar_ref_param(b.data.definitions[vd]!, var)) {
+        return true;
+      }
       // The element variables the body has minted so far, in the walk's order.
       if in_place & 8 != 0 && var < len(fresh) {
         minted = false;

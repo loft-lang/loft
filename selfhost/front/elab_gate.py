@@ -54,7 +54,7 @@ def build(loft, src, out, env):
     # `LOFT_C_SPLIT_SHIP=1` (`@FR-R-CSplit`).
     ship = os.environ.get("LOFT_ELAB_TOOL_BUILD") == "ship"
     role = os.path.splitext(os.path.basename(src))[0]
-    if not ship and role in ("elab", "defs", "scoped") and os.environ.get("LOFT_UNIFIED_TOOL") != "0":
+    if not ship and role in ("elab", "defs", "scoped", "passed") and os.environ.get("LOFT_UNIFIED_TOOL") != "0":
         return scratch.unified_front_tool(RUST_ROOT, loft, role, env, timeout=BUILD_SECONDS, out=out)
     return scratch.cached_tool(
         RUST_ROOT, loft, src, env,

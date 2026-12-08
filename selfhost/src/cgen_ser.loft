@@ -72,7 +72,7 @@ fn raw_width(b: ir::Bundle, tp: integer) -> integer {
     PtBase => if tp == 0 || tp == 1 || tp == 3 { 8 } else if tp == 2 || tp == 6 { 4 } else if tp == 4 { 1 } else { 0 },
     PtInt { start: _, nullable: _ } => 4,
     PtIntRaw { start: _, nullable: _ } => 4,
-    PtByte { start: _, nullable: _ } => 1,
+    PtByte { start, nullable: _ } => if start == 0 { 1 } else { 0 },
     PtEnum { values: _ } => 1,
     _ => 0,
   }
@@ -113,11 +113,16 @@ fn ser_body(b: ir::Bundle, tp: integer) -> text {
   out += match b.types[tp]!.parts[0]! {
     PtStruct { fields } => ser_fields(fields),
     PtEnumValue { value: _, fields } => ser_fields(fields),
-    PtShort { start: _, nullable: _ } => "    uint16_t raw;\n    memcpy(&raw, loft_at(cx, s, r.rec, r.pos), 2);\n    loft_put(cx, b, raw ? (uint16_t) (raw - 1) : 0, 2, le);\n",
+    PtShort { start, nullable: _ } => "    uint16_t raw;\n    memcpy(&raw, loft_at(cx, s, r.rec, r.pos), 2);\n    loft_put(cx, b, raw ? (uint16_t) (uint32_t) ((int64_t) raw - 1 + ({start})) : 0, 2, le);\n",
     PtShortRaw { start, nullable: _ } => "    uint16_t raw;\n    memcpy(&raw, loft_at(cx, s, r.rec, r.pos), 2);\n    loft_put(cx, b, (uint16_t) (uint32_t) ((int64_t) raw + ({start})), 2, le);\n",
     PtInt { start: _, nullable: _ } => "    loft_put(cx, b, loft_u32(cx, s, r.rec, r.pos), 4, le);\n",
     PtIntRaw { start: _, nullable: _ } => "    loft_put(cx, b, loft_u32(cx, s, r.rec, r.pos), 4, le);\n",
     PtVector { content } => vector_ser(b, content),
+    PtByte { start, nullable: _ } => if start != 0 {
+      "    loft_push_char(cx, b, (char) (uint8_t) (uint32_t) ((int64_t) *loft_at(cx, s, r.rec, r.pos) + ({start})));\n"
+    } else {
+      "    loft_push_char(cx, b, (char) *loft_at(cx, s, r.rec, r.pos));\n"
+    },
     _ => "    loft_push_char(cx, b, (char) *loft_at(cx, s, r.rec, r.pos));\n",
   };
   out
@@ -153,11 +158,16 @@ fn de_body(b: ir::Bundle, tp: integer) -> text {
   out += match b.types[tp]!.parts[0]! {
     PtStruct { fields } => de_fields(b, fields),
     PtEnumValue { value: _, fields } => de_fields(b, fields),
-    PtShort { start: _, nullable: _ } => "    uint16_t u = (uint16_t) loft_take(cx, d, 2, le);\n    loft_set_short(cx, r, 0, 0, u >= 0x8000 ? (int64_t) u - 0x10000 : (int64_t) u);\n",
-    PtShortRaw { start, nullable: _ } => "    uint16_t u = (uint16_t) loft_take(cx, d, 2, le);\n    loft_set_short_raw(cx, r, 0, {start}, u >= 0x8000 ? (int64_t) u - 0x10000 : (int64_t) u);\n",
+    PtShort { start, nullable: _ } => "    uint16_t u = (uint16_t) loft_take(cx, d, 2, le);\n    loft_set_short(cx, r, 0, {start}, (int64_t) ({start}) + (int64_t) (uint16_t) (u - (uint16_t) (int64_t) ({start})));\n",
+    PtShortRaw { start, nullable: _ } => "    uint16_t u = (uint16_t) loft_take(cx, d, 2, le);\n    loft_set_short_raw(cx, r, 0, {start}, (int64_t) ({start}) + (int64_t) (uint16_t) (u - (uint16_t) (int64_t) ({start})));\n",
     PtInt { start: _, nullable: _ } => "    uint32_t u = (uint32_t) loft_take(cx, d, 4, le);\n    memcpy(loft_at(cx, s, r.rec, r.pos), &u, 4);\n",
     PtIntRaw { start: _, nullable: _ } => "    uint32_t u = (uint32_t) loft_take(cx, d, 4, le);\n    memcpy(loft_at(cx, s, r.rec, r.pos), &u, 4);\n",
     PtVector { content } => vector_de(b, content),
+    PtByte { start, nullable: _ } => if start != 0 {
+      "    *loft_at(cx, s, r.rec, r.pos) = (uint8_t) (uint32_t) ((int64_t) d[0] - ({start}));\n"
+    } else {
+      "    *loft_at(cx, s, r.rec, r.pos) = d[0];\n"
+    },
     _ => "    *loft_at(cx, s, r.rec, r.pos) = d[0];\n",
   };
   out

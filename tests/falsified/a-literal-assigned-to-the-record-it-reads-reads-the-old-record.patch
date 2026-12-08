@@ -1,0 +1,16 @@
+diff --git a/src/parser/objects.rs b/src/parser/objects.rs
+index 002d8c68f5..857586778d 100644
+--- a/src/parser/objects.rs
++++ b/src/parser/objects.rs
+@@ -7130,10 +7130,7 @@ impl Parser {
+                 // A read of the destination place ITSELF is not copied: the old record moves
+                 // into the new one's field (`@FR-R-Demote`'s place clause), and nothing else
+                 // reads it.
+-                if staged_view
+-                    && !whole_place
+-                    && !crate::env_once!(std::env::var_os("LOFT_NO_PART_READ_COPY").is_some())
+-                {
++                if false {
+                     let own = self.vars.work_refs(&exp_tp, &mut self.lexer);
+                     self.change_var_type(own, &exp_tp.without_deps());
+                     let view = std::mem::replace(&mut value, Value::Var(own));

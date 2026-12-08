@@ -20,6 +20,7 @@ documentation and tooling above code.  Everything needed to work on loft is in t
   [Opening a PR is the owner's call](#opening-a-pr-is-the-owners-call)
   · [The PR cycle](#the-pr-cycle) · [Probing a red step](#probing-a-red-step-during-pr-validation)
 - [Working on a change](#working-on-a-change) —
+  [Keeping the context budget small](#keeping-the-context-budget-small) ·
   [Inserting Discovered Enhancements](#inserting-discovered-enhancements-into-the-active-plan) ·
   [Where a rule's letter and the code disagree](#where-a-rules-letter-and-the-code-disagree) ·
   [Bug-filing During a Hunt](#bug-filing-during-a-hunt--mandatory)
@@ -332,6 +333,33 @@ State the name of every step as you start or finish it, with the issue or item I
 exists: *"Starting #1703: reducing the repro"*, *"Finished: clippy clean, both variants"*.  The
 user sees text output, not tool calls; a running status line lets them interrupt early when
 the plan is wrong and resume efficiently when context runs out.
+
+### Keeping the context budget small
+
+Token cost scales with turns times context size: every large file slice or build log brought
+into the main conversation is paid again on every later turn.
+
+1. **Read narrow and act in parallel.**  Find exact lines with `grep -n`, then read 30–60-line
+   windows rather than hundreds of lines of a large module.  Issue independent reads — and
+   independent edits — in one parallel turn rather than one tool call per turn.
+2. **Delegate broad reads to a read-only subagent.**  When a task needs a cross-module survey
+   or a side-by-side comparison across large files (such as porting a pass or comparing two
+   implementations), run the reading in a read-only subagent and have it return only the sites,
+   the invariant, and the exact diff specification.  The source text stays in the subagent's
+   disposable context.
+3. **Batch compatible changes per slow build, and pre-flight with `--timeout <secs> --check`.**
+   Where verification compiles a heavy target (a release binary, a full front-end image, or a
+   corpus survey), group independent edits into one build-and-measure pass.  Audit every touched
+   site against the language's common traps (sentinel indices such as `NO_TYPE`, `??` operator
+   precedence, cross-module visibility — see the `loft-write` skill), and run a bounded
+   front-end check (`loft --timeout 30 --no-warnings --check … <entry.loft>`, never `--dump`)
+   before launching a multi-minute C-units build.
+4. **Keep command output quiet.**  Pass `-q` to `cargo` when crate progress adds no signal, and
+   trim verbose command output to what answers the question so routine build logs do not live
+   in the transcript.
+5. **Compact between committed batches.**  Once a batch is verified, committed, and pushed,
+   compact the conversation (`/compact`) or start a fresh session so the next batch starts from
+   the repository state rather than carrying finished diffs.
 
 ### Splitting a large change
 

@@ -1,0 +1,24 @@
+diff --git a/src/parser/forward_links.rs b/src/parser/forward_links.rs
+index 66e39612ac..83057816f5 100644
+--- a/src/parser/forward_links.rs
++++ b/src/parser/forward_links.rs
+@@ -77,6 +77,9 @@ impl Parser {
+     /// pass 1.  `true` when recorded; the link's facts exist from here, so a whole write before
+     /// or after it folds in as for any other bind.
+     pub(crate) fn defer_unresolved_bind(&mut self, link: u16, rhs: &Value) -> bool {
++        if self.first_pass {
++            return false;
++        }
+         let Some((root, path)) = self.unresolved_path(rhs) else {
+             return false;
+         };
+@@ -168,6 +171,9 @@ impl Parser {
+     /// or the call itself when the function is declared and only its return type is not;
+     /// `fwd().f`, `[L {…}]` or `g(L {…})` leave a value of their own.
+     pub(crate) fn note_forward_bind(&mut self, to: &Value, rhs: Option<&Value>) {
++        if self.first_pass {
++            return;
++        }
+         let Some(item) = self.last_forward_value.take() else {
+             return;
+         };

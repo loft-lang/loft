@@ -71,7 +71,9 @@ FAULTS = [
     ("wrong-free", re.compile(r"loft: BUG \(#(?:306|405)\)")),
     # A free of an already-freed store (`LOFT_DOUBLE_FREE`'s census): harmless only while
     # nothing takes the slot in between, so the compiler removes it (STORE_RECORDS.md).
-    ("re-free", re.compile(r"\[double-free\] [1-9][0-9]* re-free")),
+    ("re-free", re.compile(r"\[double-free\] [1-9][0-9]* re-free"
+                           # the C runtime's refusal of the same free (`loft_free_ref`)
+                           r"|a store was freed twice")),
 ]
 # A checker finding: the store records' (`RED`) or the heap graphs' (`SHAPE … store-<kind>`;
 # a `SHAPE <fn>: gave up` line is none) — one checker, two layers (@PLN237 H1).
@@ -116,6 +118,11 @@ ARMED = re.compile(r"@ARMED:(.*)")
 ORACLE = ["check-records"]
 # `--wrong`: a failed test is a run-time fault of kind `wrong`.
 WRONG = [False]
+# `--native`: each cell runs as a C program (`loft --native`, its `main`), so a defect only the
+# C pipeline makes — a call's buffer minted before the call, then its guard removed
+# (`opt::buffer_guards`) — is in the program the checker reads.  The interpreter's `--tests`
+# never pools that buffer (1586's `built1586`, STORE_RECORDS.md § Every new defect).
+NATIVE = [False]
 FAILED_TEST = re.compile(r"^test result: FAILED", re.M)
 ARMED_SWITCH = re.compile(r"\b(LOFT_[A-Z0-9_]+)=([^\s`.,;)]+)")
 
@@ -175,7 +182,8 @@ def run(loft, cell, switch, timeout):
     if refusal and switch:
         return run_refusal(loft, cell, switch, timeout, env, fault_log)
     try:
-        p = subprocess.run([loft, "--tests", cell], env=env, capture_output=True, text=True,
+        mode = ["--native"] if NATIVE[0] else ["--tests"]
+        p = subprocess.run([loft, *mode, cell], env=env, capture_output=True, text=True,
                            errors="replace", timeout=timeout + 10, cwd=os.path.dirname(cell),
                            preexec_fn=cap_memory if resource is not None else None)
         out = p.stdout + p.stderr
@@ -311,8 +319,11 @@ def main():
                     help="the static checker: the store records, the one there is")
     ap.add_argument("--wrong", action="store_true",
                     help="a failed test is a run-time fault (kind `wrong`)")
+    ap.add_argument("--native", action="store_true",
+                    help="run each cell as a C program (`loft --native`), not on the interpreter")
     a = ap.parse_args()
     WRONG[0] = a.wrong
+    NATIVE[0] = a.native
     # Each cell runs from its own directory, so a relative binary path is resolved here.
     a.loft = os.path.abspath(a.loft)
     def resolve(c):

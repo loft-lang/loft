@@ -106,6 +106,12 @@ pub struct BodyBind {
   pub nr: integer
 }
 
+pub struct DeferredLambdaField {
+  pub stub: integer,
+  pub field: text,
+  pub lambda: integer
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -284,7 +290,10 @@ pub struct El {
   pub unresolved_pass1: vector<integer>,
   pub par_deferred: vector<DeferredPar>,
   pub pending_reflect_types: vector<ir::TypeT> = [],
-  pub forward_bound_holders: vector<integer> = []
+  pub forward_bound_holders: vector<integer> = [],
+  pub deferred_lambda_fields: vector<DeferredLambdaField> = [],
+  pub returned_ref_ool: vector<integer> = [],
+  pub stored_ref_targets: vector<integer> = []
 }
 
 pub struct DeferredPar {

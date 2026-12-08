@@ -1,0 +1,82 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN239 P4 S4, `fnref_call_rebind` (`@FR-L-CapOwn`, `@FR-F-Ret`, `@FR-H-DropOnce`): a fn-ref
+// local rebound releases the closure it displaced once, and never the closure it now holds,
+// with no store-identity test at run time.  Two static facts decide it:
+// - a right-hand side that is a function constant, or a call handed nothing that can hold a
+//   closure, answers another closure, so the displaced one is released plainly
+//   (`Scopes::rhs_is_another_closure`);
+// - a call handed the local itself, `f = keep(f)`, takes the callee's MOVED body: the callee
+//   owns the closure, frees it on the exits that do not answer it and hands it up on the exits
+//   that do, and the caller releases nothing (`variants`, fn-ref parameters).
+//
+// Each cell writes a trace: `D<id>` a drop hook of the closure's captured `H`, `C<n>` a call
+// inside the callee, `R<n>` a read through the fn-ref.  Every expected trace is worked out by
+// hand: a closure's captures drop once, when its last name lets go of it.
+// k1 handed back (`keep`); k2 a fresh closure from a callee that calls the old one; k3 a callee
+// that hands it back on one path and makes a fresh one on the other; k4 handed back in a loop;
+// k5 handed back, then replaced by a call not handed it; k6 a fresh one in a loop; k7 handed back
+// twice, then replaced through the callee.
+// IR pin: `tests/answer_guards.rs` (`a_fn_ref_stored_back_asks_no_store_identity`).
+// @falsified-by: tests/falsified/239-a-fn-ref-stored-back-releases-what-it-displaced-once.patch — interpret exit 1 -> 0, native exit 1 -> 0
+//   CHANNEL: the exit code, identically on both backends: the run stops at the second free.
+//   ARMED: no instrument — both runtimes refuse a store freed twice.
+//   WITNESS: the patch reads every right-hand side as another closure and moves no call, so
+//   k1's `f = keep(f)` releases the closure the callee handed back and the scope end frees it
+//   again ("a store was freed twice", in k1).
+//   HOLDS: with both switches set (`LOFT_NO_MOVED_VARIANT=1 LOFT_NO_FRESH_FNREF_REBIND=1`) every
+//   cell answers the same: the run-time test it replaces was right, and this guard pins the
+//   static facts that stand in for it.
+
+struct H { id: integer }
+
+fn trace_path() -> text { return "loft_239_fnref_store_back_trace.tmp"; }
+fn note(s: text) {
+  f = file(trace_path());
+  cur = f.content() ?? "";
+  if cur != "" { cur += ","; }
+  cur += s;
+  bytes: vector<u8> = [];
+  for c in cur { bytes += [c as u8 ?? 0]; }
+  if !write_bytes(trace_path(), bytes) { println("trace write failed"); }
+}
+fn drain() -> text {
+  f = file(trace_path());
+  cur = f.content() ?? "";
+  empty: vector<u8> = [];
+  if !write_bytes(trace_path(), empty) { println("trace clear failed"); }
+  return cur;
+}
+fn check(nm: text, want: text) {
+  got = drain();
+  assert(got == want, "{nm}: {got}");
+}
+
+fn OpDrop(self: H) { note("D{self.id}"); }
+fn mk(i: integer) -> H { H { id: i } }
+fn mkf(i: integer) -> fn() -> integer { w = [mk(i)]; fn() -> integer { w[0].id } }
+fn keep(g: fn() -> integer) -> fn() -> integer { g }
+fn fresh(g: fn() -> integer) -> fn() -> integer { note("C{g()}"); mkf(g() + 1) }
+fn pick(g: fn() -> integer, c: boolean) -> fn() -> integer { if c { return g; } mkf(50) }
+
+fn k1() { f = mkf(1); f = keep(f); note("R{f()}"); }
+fn k2() { f = mkf(10); f = fresh(f); note("R{f()}"); }
+fn k3(c: boolean) { f = mkf(20); f = pick(f, c); note("R{f()}"); }
+fn k4(n: integer) { f = mkf(30); for _ in 0..n { f = keep(f); } note("R{f()}"); }
+fn k5() { f = mkf(40); f = keep(f); note("R{f()}"); f = mkf(41); note("R{f()}"); }
+fn k6() { f = mkf(60); for _ in 0..2 { f = fresh(f); } note("R{f()}"); }
+fn k7() { f = mkf(70); f = keep(f); f = keep(f); f = fresh(f); note("R{f()}"); }
+
+fn main() {
+  drain();
+  k1(); check("k1 handed back", "R1,D1");
+  k2(); check("k2 a fresh closure", "C10,D10,R11,D11");
+  k3(true); check("k3 handed back on one path", "R20,D20");
+  k3(false); check("k3 fresh on the other", "D20,R50,D50");
+  k4(3); check("k4 handed back in a loop", "R30,D30");
+  k4(0); check("k4 a loop with no pass", "R30,D30");
+  k5(); check("k5 then replaced", "R40,D40,R41,D41");
+  k6(); check("k6 fresh in a loop", "C60,D60,C61,D61,R62,D62");
+  k7(); check("k7 twice back, then fresh", "C70,D70,R71,D71");
+  println("a fn-ref stored back releases what it displaced once: every cell holds");
+}

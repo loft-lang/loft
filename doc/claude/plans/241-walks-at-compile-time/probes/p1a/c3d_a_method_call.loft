@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a cell — a call the pass must still see: `f` called as a method, the receiver being one of the two (p1a-apart-at-the-calls.md § The claims, C3).  The two arguments share a store.
+// The measure must report `t_3Ctx_f`'s pair not shown apart (`R-WalkPlain/apart-at-calls`: both arguments rooted at one variable); a rule that cleared the walk would skip the element after the removal.  Guards @FR-I-Position and @FR-F-ParamHeap.
+// EXPECT: c3b 1 2 3 4 | [2,3,4]
+// REPORTED: t_3Ctx_f
+struct Ctx { items: vector<integer>, tag: integer }
+fn drop_one(c: Ctx) { c.items.remove(0); }
+fn f(self: Ctx, walked: vector<integer>) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_one(self); } out += "{n} "; }
+  out
+}
+fn main() {
+  c = Ctx { items: [1, 2, 3, 4], tag: 0 };
+  v = &c.items;
+  r = c.f(v);
+  println("c3b {r}| {c.items}");
+}

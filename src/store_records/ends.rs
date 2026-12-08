@@ -25,12 +25,23 @@ impl Run<'_> {
         {
             let own: BTreeSet<SKey> = Self::stores_of(&Self::pts(st, v))
                 .into_iter()
-                .filter(|k| !self.factory_shared.contains(&k.site))
+                .filter(|k| !self.borrowed_by(v, *k))
                 .collect();
             self.end_only(st, v, how, report, Some(&own));
             return;
         }
         self.end_only(st, v, how, report, None);
+    }
+
+    /// Does fn-ref `v` reach store `k` only as a borrow through a factory's capture (@C180)?
+    /// A closure record a fresh fn answer made (`fn_fresh_sites`) is borrowed only by the
+    /// holders bound to a factory's answer over it (`fn_borrowed`); any other shared store is
+    /// borrowed by every fn-ref.
+    pub(super) fn borrowed_by(&self, v: u16, k: SKey) -> bool {
+        if self.fn_borrowed.get(&v).is_some_and(|b| b.contains(&k)) {
+            return true;
+        }
+        self.factory_shared.contains(&k.site) && !self.fn_fresh_sites.contains(&k.site)
     }
 
     /// [`Self::end`], limited to the stores in `only` when it is given.
@@ -241,7 +252,19 @@ impl Run<'_> {
         // caller (`Summary::Slot`), not at a free here: what owns a field's value — a record a
         // stored reference names, a generator handle a hand-off flag guards — is not one fact
         // these records know.
-        if report && params.len() == 1 && how != "OpFreeText" && matches!(params[0], Pt::Param(_)) {
+        // A generator handle handed to a generator is held by its frame (`(G-Hold)`): the
+        // frame's free of it is the release of that hold, not of the caller's store.
+        let function = &self.data.def(self.d_nr).variables;
+        let held_handle = v < function.count()
+            && function.is_argument(v)
+            && matches!(function.tp(v).base(), crate::data::Type::Iterator(..))
+            && self.is_generator(self.d_nr);
+        if report
+            && params.len() == 1
+            && how != "OpFreeText"
+            && matches!(params[0], Pt::Param(_))
+            && !held_handle
+        {
             let name = self.var_name(v);
             self.find(
                 "wrong-end",

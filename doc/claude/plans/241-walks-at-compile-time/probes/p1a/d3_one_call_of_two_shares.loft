@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a probe D3 — one function, two calls: the first hands it stores that are apart, the second one vector twice.
+// One call that does not show the two apart keeps the function's walk registered for every call (no twin per call).  A plain step gives `1 2 4` in the second.  Guards @FR-I-Position and @FR-R-WalkPlain.
+// Hand-computed: first as D1; second stands on 2 when 1 is removed and goes on with 3.
+// EXPECT: 1 2 3 4 | [8,9] / 1 2 3 4 | [2,3,4]
+struct Bag { items: vector<integer> }
+fn drop_first(c: Bag) { c.items.remove(0); }
+fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn main() {
+  b = Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  r1 = walk(v, b);
+  s1 = "{b.items}";
+  x = Bag { items: [1, 2, 3, 4] };
+  println("{r1}| {s1} / {walk(x.items, x)}| {x.items}");
+}

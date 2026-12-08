@@ -604,6 +604,21 @@ fn demote(st: &mut State, site: u32) {
         } else {
             st.tagged.remove(&old);
         }
+        // Its hook state goes with it, as its tag does: the merged generation has had its hook
+        // on every path only where both had, and the new one starts with none.
+        let must = st.dropped_must.remove(&cur) && (old_quiet || st.dropped_must.contains(&old));
+        if must {
+            st.dropped_must.insert(old);
+        } else {
+            st.dropped_must.remove(&old);
+        }
+        if st.dropped.remove(&cur) {
+            st.dropped.insert(old);
+        }
+        st.dropped_unless = std::mem::take(&mut st.dropped_unless)
+            .into_iter()
+            .map(|(k, w)| (if k == cur { old } else { k }, w))
+            .collect();
         let merged = match st.stores.get(&old) {
             Some(o) => join_info(o, &info),
             None => info,
@@ -1154,6 +1169,20 @@ struct Run<'a> {
     /// a fn-ref names them so a call through it reads them, but its own release frees its
     /// closure record, never them.
     factory_shared: BTreeSet<u32>,
+    /// `@FR-H-FreeTwice` — the findings the release of a frame stopped at a yield made
+    /// (`Run::stop_at_yield`).  The heap graphs follow no such stop, so they veto none of them.
+    stop_found: BTreeSet<Finding>,
+    /// loft#2831 — per fn-ref variable, the stores it reaches through a factory's capture: a
+    /// borrow, never its own record.  A store can be one fn-ref's own closure record (a fresh
+    /// fn answer, `fn_fresh_sites`) and another's borrow, so this is per holder.
+    fn_borrowed: BTreeMap<u16, BTreeSet<SKey>>,
+    /// loft#2831 — the sites of closure records a callee built and answered (`Summary::Fresh`
+    /// of a fn answer): the fn-ref bound to one owns it, whatever factory later shares it.
+    fn_fresh_sites: BTreeSet<u32>,
+    /// loft#2831 — the calls (by node) whose fresh fn answer is bound to a fn-ref this function
+    /// hands to a factory's captured parameter: the only place a borrow of that closure record
+    /// can exist, so the only answers read as a store of their own.
+    fn_fresh_calls: BTreeSet<usize>,
     /// The closure records that leave the frame: the function returns their fn-ref, or the
     /// record is built inside another store (a fn field).  Such a record adopts what it
     /// captures (`@FR-L-CapOwn`); every other record only holds it.
@@ -1181,6 +1210,43 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
+    /// `@FR-F-ParamHeap`, implemented as a move (`variants`): a moved variant `f@mv<mask>` is
+    /// handed the store of each parameter its mask names, so that store is the frame's own —
+    /// made at entry, released on every exit that does not answer it, an answer that is fresh
+    /// to the caller — in the records and in the heap graphs alike.  A nullable one may be null.
+    fn own_moved_params(&mut self, st: &mut State) {
+        let def = self.data.def(self.d_nr);
+        let mask = def.moved_params();
+        if mask == 0 {
+            return;
+        }
+        let line = def.position().line;
+        for (i, &p) in self.params.clone().iter().enumerate() {
+            if i >= 64 || mask & (1 << i) == 0 {
+                continue;
+            }
+            let site = self.sites.len() as u32;
+            self.sites.push(SiteRec {
+                origin: Some(Origin::Mint),
+                line,
+                ..Default::default()
+            });
+            let k = Self::fresh(st, site);
+            if let Some(info) = st.stores.get_mut(&k) {
+                info.live.insert(p);
+                if let Some(c) = info.cover.as_mut() {
+                    c.insert(p);
+                }
+            }
+            let mut pts: Pts = [Pt::Store(k)].into();
+            if matches!(def.variables.tp(p), crate::data::Type::Optional(_)) {
+                pts.insert(Pt::Null);
+            }
+            st.vars.insert(p, pts);
+            st.shapes.own_param(p, site);
+        }
+    }
+
     fn site(&mut self, node: &Value, origin: Origin) -> u32 {
         let key = std::ptr::from_ref(node) as usize;
         if let Some(&s) = self.site_of.get(&key) {
@@ -1414,7 +1480,20 @@ impl Run<'_> {
 
     /// A read of `v` that goes through the store it names.
     fn use_var(&mut self, st: &State, v: u16, how: &str) {
+        self.use_stores(st, v, how, false);
+    }
+
+    /// [`Self::use_var`] for a fn-ref's own operation: the stores it only borrows through a
+    /// factory's capture are not read (@C180).
+    fn use_var_except_borrowed(&mut self, st: &State, v: u16, how: &str) {
+        self.use_stores(st, v, how, true);
+    }
+
+    fn use_stores(&mut self, st: &State, v: u16, how: &str, own_only: bool) {
         for k in Self::stores_of(&Self::pts(st, v)) {
+            if own_only && self.borrowed_by(v, k) {
+                continue;
+            }
             self.sites[k.site as usize].uses.insert(how.to_string());
             let info = info_of(st, k);
             // …or a name that MAY still point into a store ended on every path: on the path where
@@ -1554,6 +1633,10 @@ fn run_fn<'a>(
         released_records: BTreeSet::new(),
         fn_record: BTreeMap::new(),
         factory_shared: BTreeSet::new(),
+        stop_found: BTreeSet::new(),
+        fn_borrowed: BTreeMap::new(),
+        fn_fresh_sites: BTreeSet::new(),
+        fn_fresh_calls: BTreeSet::new(),
         leaving: BTreeSet::new(),
         protected: Vec::new(),
         call_bracket: None,
@@ -1565,6 +1648,30 @@ fn run_fn<'a>(
     };
     let body = def.code.clone();
     run.pairs = run.pair_places(&body);
+    // loft#2831 — the fn-ref locals handed to a factory's captured parameter, then the calls
+    // bound to one of them.
+    let mut handed: BTreeSet<u16> = BTreeSet::new();
+    body.walk(&mut |n| {
+        if let Value::Call(f, args) = n {
+            for i in crate::capture_takeover::captured_params(data, *f) {
+                if let Some(Value::Var(v)) = args.get(i).map(Value::unspan)
+                    && matches!(def.variables.tp(*v).base(), crate::data::Type::Function(..))
+                {
+                    handed.insert(*v);
+                }
+            }
+        }
+    });
+    if !handed.is_empty() {
+        body.walk(&mut |n| {
+            if let Value::Set(x, val) = n
+                && handed.contains(x)
+                && let call @ Value::Call(..) = val.unspan()
+            {
+                run.fn_fresh_calls.insert(std::ptr::from_ref(call) as usize);
+            }
+        });
+    }
     // One pass in emission order: which assignments are first, each reassignment's lowering,
     // and the frees the code generator follows with a reset to null.
     let mut seen: BTreeSet<u16> = run.params.iter().copied().collect();
@@ -1615,6 +1722,7 @@ fn run_fn<'a>(
     standdown_drops(data, vars, &body, &mut Vec::new(), &mut run.standdown_drops);
     released_records(data, vars, &body, &mut run.released_records);
     closure_records(data, vars, &body, &mut run.fn_record, &mut run.leaving);
+    run.own_moved_params(&mut st);
     if let Some((mut s, value)) = run.eval(&body, st) {
         run.answer = run.answer.join(run.summary_of(&value.pts));
         run.leaving(&s, &value, Run::tail_var(&body));
@@ -1877,13 +1985,14 @@ fn analyse_all(
                         let subject = f.detail.split('`').nth(1).unwrap_or_default();
                         // @C180 — not a store a factory's closure shares: the graphs do not
                         // follow a call's answer into the arguments it captured.
-                        let vetoed = if run.factory_shared.contains(&f.site) {
-                            false
-                        } else if f.kind == "leak" {
-                            run.shape.vetoes_leak(f.site)
-                        } else {
-                            run.shape.vetoes(f.kind, subject, *line)
-                        };
+                        let vetoed =
+                            if run.factory_shared.contains(&f.site) || run.stop_found.contains(f) {
+                                false
+                            } else if f.kind == "leak" {
+                                run.shape.vetoes_leak(f.site)
+                            } else {
+                                run.shape.vetoes(f.kind, subject, *line)
+                            };
                         if f.kind == "leak"
                             && run.shape.explain
                             && let Some(why) = run.shape.leak_kept_by(f.site)

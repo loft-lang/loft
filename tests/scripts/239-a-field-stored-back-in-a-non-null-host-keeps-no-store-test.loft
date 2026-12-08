@@ -1,0 +1,84 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN239 P4 S4, the field stored back (`@FR-R-HostStore`): `t.left = f(t.left, k)` whose callee
+// answers only its argument or its buffer, handed `OpStoreBuf(t)`, answers a record in `t`'s
+// store whenever `t` is not null at the call — so the release of an answer in a store of its
+// own is compiled away there.  s1..s2 lose it: a parameter host behind a leading
+// `if t == null { return … }` (s1), a non-null local host (s2).  k1..k5 keep it: a nullable
+// host never tested (k1: a write to a field of null does nothing, and the callee's fresh store
+// is released), a guard that is not the opening statement (k2), a host rebound after its
+// guard (k3), a guard whose branch may fall through (k4), a callee that rebinds its argument
+// (k5, which `@FR-R-HostStore` does not admit at all).
+// Every value is hand-computed; `LOFT_NO_HOST_STORE_STATIC=1`, `LOFT_STRICT_STORES=1`,
+// `LOFT_POISON=1` and both leak checks answer the same.  IR pins: `tests/answer_guards.rs`.
+// @falsified-by: tests/falsified/239-a-field-stored-back-in-a-non-null-host-keeps-no-store-test.patch — interpret exit 1 -> 0, interpret leaked kt=102 N×3 -> clean, native exit 1 -> 0, native leaked kt=102 N×3 -> clean
+//   CHANNEL: the leak check — a build that takes every host as non-null drops k1's release.
+//   ARMED: LOFT_STRICT_STORES=1 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 (under `loft test`
+//   the interpreter reports a leak only with LOFT_LEAK_CHECK armed).
+//   WITNESS: test_kept fails, "N×3": each of k1's three passes leaves the store `insert`
+//   minted for a null host.
+//   HOLDS: every assert's value; test_static passes on both trees.
+
+struct N { k: integer, left: N?, right: N? }
+
+fn insert(t: N?, k: integer) -> N? {
+  if t == null { return N { k: k }; }
+  if k < t.k { t.left = insert(t.left, k); } else if k > t.k { t.right = insert(t.right, k); }
+  t
+}
+fn total(t: N?) -> integer { if t == null { return 0; } t.k + total(t.left) + total(t.right) }
+fn late(t: N?, k: integer) -> N? {
+  x = k * 2;
+  if t == null { return N { k: x / 2 }; }
+  if k < t.k { t.left = late(t.left, k); } else if k > t.k { t.right = late(t.right, k); }
+  t
+}
+fn rebound(t: N?, k: integer) -> N? {
+  if t == null { return N { k: k }; }
+  if k == 999 { t = N { k: 0 }; }
+  if k < t.k { t.left = rebound(t.left, k); } else if k > t.k { t.right = rebound(t.right, k); }
+  t
+}
+fn through(t: N?, k: integer) -> N? {
+  if t == null { if k > -1000 { return N { k: k }; } }
+  if t == null { return N { k: 0 }; }
+  if k < t.k { t.left = through(t.left, k); } else if k > t.k { t.right = through(t.right, k); }
+  t
+}
+fn mk(k: integer) -> N { N { k: k } }
+fn reb(t: N?, k: integer) -> N? { if t == null { return N { k: k }; } t = mk(k); t }
+
+fn test_static() {
+  // s1: 5 3 8 1 4 -> 21; 1..100 in the order (i * 37) % 101 -> 5050
+  a: N? = null;
+  for k in [5, 3, 8, 1, 4] { a = insert(a, k); }
+  assert(total(a) == 21, "s1 {total(a)}");
+  h: N? = null;
+  for i in 1..101 { h = insert(h, (i * 37) % 101); }
+  assert(total(h) == 5050, "s1 {total(h)}");
+  // s2: a non-null local host: left 3, its left 1
+  c = N { k: 5 };
+  c.left = insert(c.left, 3);
+  c.left = insert(c.left, 1);
+  assert(c.left.k == 3 && c.left.left.k == 1, "s2 {c.left.k} {c.left.left.k ?? -1}");
+}
+
+fn test_kept() {
+  // k1: the host is null, the write does nothing, three times
+  for i in 0..3 {
+    b: N? = null;
+    b.left = insert(b.left, 3 + i);
+    assert(b == null, "k1 {i}");
+  }
+  // k2..k4: 5 3 8 -> 16 each
+  e: N? = null;
+  f: N? = null;
+  g: N? = null;
+  for k in [5, 3, 8] { e = late(e, k); f = rebound(f, k); g = through(g, k); }
+  assert(total(e) == 16 && total(f) == 16 && total(g) == 16, "k2..k4 {total(e)} {total(f)} {total(g)}");
+  // k5: null -> a fresh 4, then rebound to a fresh 6
+  j = N { k: 5 };
+  j.left = reb(j.left, 4);
+  j.left = reb(j.left, 6);
+  assert(j.left.k == 6, "k5 {j.left.k}");
+}

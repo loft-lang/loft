@@ -24,6 +24,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
     d
 }
 
+// Guards the finding written up in doc/security/2026-11-c-runtime-edge-guards.md.
 /// Paths that name the working directory without naming a directory in it: `""`, `.` and
 /// `q/..` resolve to nothing under `#cwd`.  `mkdir_all` of each answers `Ok` — the directory
 /// is there — and `mkdir` of `""` makes nothing (`NotFound`), of the other two finds it there
@@ -109,6 +110,7 @@ fn harness(name: &str, body: &str) -> Option<(std::path::PathBuf, std::path::Pat
     Some((san::build(&c, &unit), dir))
 }
 
+// Guards the finding written up in doc/security/2026-11-c-runtime-edge-guards.md.
 /// A number written with its radix marker and a zero pad (`{255:#06x}`, `0x00ff`) takes the
 /// marker's width from the field's: a null width — no width — stays null and pads nothing,
 /// `0xff`.  Subtracting from it wrapped, past the smallest number, to a width near the largest.
@@ -139,6 +141,7 @@ fn a_radix_marker_beside_a_null_width_pads_nothing() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+// Guards the finding written up in doc/security/2026-11-c-runtime-edge-guards.md.
 /// A text whose room, doubled, would pass the largest size asks for exactly what it needs —
 /// here more than can be had, so the run stops with `loft: out of memory` at once.  The
 /// doubling wrapped to zero and doubled zero for ever: the loop a 32-bit target meets once a

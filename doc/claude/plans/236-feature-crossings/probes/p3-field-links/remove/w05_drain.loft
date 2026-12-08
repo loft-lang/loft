@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C16 ruling probe — on a list, the unlink is the word `#remove`; `slot = slot.next` through a link is refused.
+// WORD: a drain with nothing else in its body.
+// EXPECT: 0,.
+struct L { v: integer, next: L? }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn mk() -> L { L { v: 0, next: L { v: 10, next: L { v: 20, next: L { v: 30, next: L { v: 40 } } } } } }
+fn drain(slot: &L?) { while slot != null { slot#remove; } }
+fn main() { l = mk(); drain(l.next); println(show(l)); }

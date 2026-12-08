@@ -74,7 +74,10 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       vars.lambda_node = n;
       vars.lambda_hint = el_types::base(want_elems[n#index]!);
     }
+    saved_itm = vars.in_tuple_member;
+    vars.in_tuple_member = !in_boxed_tail;
     x = el_ex_assign::expression(e, vars, n);
+    vars.in_tuple_member = saved_itm;
     vars.expect_node = saved_expect_node;
     vars.expect = saved_expect.tp;
     vars.lambda_node = saved_ln;
@@ -103,7 +106,8 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     xb = el_types::base(x.tp);
     copyable_local = (xb is TyReference || el_convert::struct_enum(xb) || keyed_kind(xb) || (!(x.tp is TyOptional) && xb is TyVector));
     local_tup_get = match el_ir::unspan(x.code) { NdTupleGet { var: tgv } => !vars.vars[tgv].argument, NdBlock { block: tgb } => tgb[0].name == "tuple_tmp", _ => false };
-    if !in_boxed_tail && copyable_local && (el_ir::unspan(x.code) is NdVar || field_member || local_tup_get) && !param_member {
+    comp_place = !(el_ir::unspan(x.code) is NdVar) && !field_member && !local_tup_get && compound_answers_place(e, vars, x.code);
+    if !in_boxed_tail && copyable_local && ((el_ir::unspan(x.code) is NdVar || field_member || local_tup_get) && !param_member || comp_place) {
       c = tuple_member_copy(e, vars, x);
       if c == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -219,16 +223,15 @@ pub fn text_member_owned_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   w = el_vars::work_text_p2(vars);
   owned = ir::TyText { dep: [w] };
   arms = el_expressions::if_tail_yields_text(ux) || match ux { NdBlock { block } => block[0].name == "block" && el_expressions::arm_yields_text(ux), _ => false };
-  fill = if arms && !el_ir::reads_var(ux, w) {
-    push_text_arms(e, ux, w)
-  } else {
-    el_ir::v_set(w, ux)
-  };
-  ex(el_ir::respan(x.code, el_ir::v_block([fill, ir::NdVar { n: w }], owned, "tuple_member_copy")), owned)
+  if arms && !el_ir::reads_var(ux, w) {
+    pushed = push_text_arms(e, ux, w);
+    return ex(el_ir::respan(x.code, el_ir::v_block([pushed, ir::NdVar { n: w }], owned, "tuple_member_copy")), owned);
+  }
+  ex(el_ir::respan(x.code, el_ir::v_block([el_ir::v_set(w, ux), ir::NdVar { n: w }], owned, "tuple_member_copy")), owned)
 }
 
 // Same copy for `TuplePut`, pushing the fill directly into `pre_ops` without allocating a wrapper block.
-pub fn text_member_put_copy(e: el::El, vars: el_vars::Vars, rhs_val: ir::Node, mt: ir::TypeT, pre_ops: vector<ir::Node>) -> ir::Node {
+pub fn text_member_put_copy(e: el::El, vars: el_vars::Vars, rhs_val: ir::Node, mt: ir::TypeT, pre_ops: &vector<ir::Node>) -> ir::Node {
   if e.first_pass || !(el_types::base(mt) is TyText) {
     return rhs_val;
   }
@@ -241,12 +244,11 @@ pub fn text_member_put_copy(e: el::El, vars: el_vars::Vars, rhs_val: ir::Node, m
   }
   w = el_vars::work_text_p2(vars);
   arms = el_expressions::if_tail_yields_text(ux) || match ux { NdBlock { block } => block[0].name == "block" && el_expressions::arm_yields_text(ux), _ => false };
-  fill = if arms && !el_ir::reads_var(ux, w) {
-    push_text_arms(e, ux, w)
+  if arms && !el_ir::reads_var(ux, w) {
+    pre_ops += [push_text_arms(e, ux, w)];
   } else {
-    el_ir::v_set(w, ux)
-  };
-  pre_ops += [fill];
+    pre_ops += [el_ir::v_set(w, ux)];
+  }
   ir::NdVar { n: w }
 }
 
@@ -437,14 +439,48 @@ pub fn arm_boxed_tuple(e: el::El, vars: el_vars::Vars, tail: ir::Node, t: ir::Ty
     TyTuple { elems: ues } => {
       match t {
         TyReference { n: utd } => {
-          if starts_with(el::def(e, utd).name, "__tuple<") && el_types::tuple_def_of(e, [for um in ues { el_types::without_deps(um) }]) == utd {
+          if starts_with(el::def(e, utd).name, "__tuple<") && len(el::def(e, utd).attributes) == len(ues) {
             plain_t = el_types::without_deps(result);
             if e.first_pass {
               return ex(tail, plain_t);
             }
-            ub = unbox_tuple_dbref(e, vars, tail, utd, ues, keep_elem_deps: true);
+            src_es = [for ua in el::def(e, utd).attributes { ua.typedef[0] ?? ir::TyVoid }];
+            ub = unbox_tuple_dbref(e, vars, tail, utd, src_es, keep_elem_deps: true);
             if ub != null {
-              return ex(ub!.code, plain_t);
+              if el_types::tuple_def_of(e, [for um in ues { el_types::without_deps(um) }]) == utd {
+                return ex(ub!.code, plain_t);
+              }
+              match ub!.code {
+                NdBlock { block: ubb } => {
+                  ubl = ubb[0]!;
+                  if len(ubl.operators) == 2 {
+                    match ubl.operators[1]! {
+                      NdTuple { items: uitems } => {
+                        citems: vector<ir::Node> = [];
+                        cok = len(uitems) == len(ues);
+                        for ui in uitems {
+                          src_m = ub!.tp;
+                          smt = match src_m { TyTuple { elems: smes } => smes[ui#index] ?? ir::TyVoid, _ => src_es[ui#index] ?? ir::TyVoid };
+                          dmt = ues[ui#index] ?? ir::TyVoid;
+                          cm = if el_types::is_equal(e, el_types::without_deps(smt), el_types::without_deps(dmt)) { ui } else { el_convert::convert_admitting(e, vars, ui, smt, dmt) };
+                          if cm == null {
+                            cok = false;
+                          } else {
+                            citems += [cm!];
+                          }
+                        }
+                        if cok {
+                          ubl.operators[1] = ir::NdTuple { items: citems };
+                          ubl.result = [plain_t];
+                          return ex(ir::NdBlock { block: [ubl] }, plain_t);
+                        }
+                      },
+                      _ => {}
+                    }
+                  }
+                },
+                _ => {}
+              }
             }
           }
         },
@@ -1431,5 +1467,16 @@ pub fn tuple_member_copy_source(e: el::El, val: ir::Node) -> ir::Node? {
       null
     },
     _ => null
+  }
+}
+
+fn compound_answers_place(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {
+  match el_ir::unspan(v) {
+    NdVar { n: x } => x >= 0 && x < len(vars.vars) && !starts_with(el_vars::name_of(vars, x), "_"),
+    NdTupleGet { var: b } => b >= 0 && b < len(vars.vars),
+    NdCall { def_nr: d } => projection_op(el::def(e, d).name),
+    NdIf { t, f } => compound_answers_place(e, vars, t) || compound_answers_place(e, vars, f),
+    NdBlock { block } => len(block[0].operators) > 0 && compound_answers_place(e, vars, el_ir::last(block[0].operators)),
+    _ => false
   }
 }

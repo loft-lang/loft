@@ -51,6 +51,23 @@ except the two refused.
 - Each pass from P2 on runs its probes in both orders (§ Rules and features), so this
   matrix grows with the plan.
 
+## Links into a list
+
+P3 met four more cells that answered by order, all `&` links into a list whose node struct is
+declared below the function that links it: `cur = &l` with `l: L?` refused as a retype, a
+stepped link written whole refused, `cur = &l.next; cur = null` writing nothing (silent), and
+`cur = cur.next` through a field link not refused (`@C192`).  One cause: pass 1 decides what a
+link is and which locals live in a head node from the binds as it parses them, and with `L`
+below, `l.next` read as an unresolved value and a local bound to a later item's literal or call
+had no type.  The binds are now judged at the end of pass 1 (`src/parser/forward_links.rs`).
+
+Its matrix crossed six roots (a literal, an annotated `L?` and `L`, a call, a by-value and a
+`&` parameter), four link shapes (to the local, to a field, stepped, walked in a loop) and five
+writes (`null`, a record, a field, `#remove`, the refused `cur = cur.next`), each group in four
+orders: the struct above or below, and the builder function above or below.  Of 120 groups, 83
+answered by order; all 120 now agree in value and diagnostics on both backends.  Guards:
+`loft-suite/rules/calls/F-Order/{a-link-into-a-list-answers,an-unlink-through-a-list-link-is-refused,a-null-through-a-link-to-a-non-null-local-is-refused}-whatever-order-its-type-is-declared-in-{below,above}.loft`.
+
 ## Guards
 
 The 42 passing cells graduated as four programs in two orders each:

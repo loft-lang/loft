@@ -216,7 +216,7 @@ pub fn variant(
 /// Insert parameter `tp` at attribute `k` of `d`, its variable at index `k`: the new variable
 /// is bubbled down past every variable from `k` on, the body and the type deps renumbered with
 /// it, and attribute-space deps past `k` moved up one.
-fn insert_param(data: &mut Data, def_nr: u32, at: usize, tp: &Type) -> u16 {
+pub(crate) fn insert_param(data: &mut Data, def_nr: u32, at: usize, tp: &Type) -> u16 {
     let def = &mut data.definitions[def_nr as usize];
     let mut code = std::mem::replace(&mut def.code, Value::Null);
     // The body's own result type is the function's return type: its deps are ATTRIBUTE

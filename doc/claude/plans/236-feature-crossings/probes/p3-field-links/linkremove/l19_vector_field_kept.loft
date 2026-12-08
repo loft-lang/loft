@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — C13 step 5, a link follows a removal in its block (`@FR-B-Ref-Reshape`, @C191).
+// own removal, an element with a vector
+// EXPECT: kept 20 [2] | 1:[1] 3:[3]
+struct R { n: integer, xs: vector<integer> }
+fn main() { v = [R { n: 1, xs: [1] }, R { n: 2, xs: [2] }, R { n: 3, xs: [3] }]; p = &v[1]; v.remove(1); p.n = 20; k = "kept {p.n} {p.xs}"; r = ""; for e in v { if r != "" { r += " "; } r += "{e.n}:{e.xs}"; } println("{k} | {r}"); }

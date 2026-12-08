@@ -572,6 +572,7 @@ fn echoes_within(udp: &UdpSocket, seat: &Seat, window: Duration) -> Vec<String> 
     out
 }
 
+// Guards the finding written up in doc/security/2026-11-engine-host-udp-datagram-auth.md.
 /// A sample claiming the highest seq there is, sent from the client's own address by someone
 /// without the session key (under another key, reflected, untagged), must not be applied —
 /// and must not make the next genuine sample stale.
@@ -611,6 +612,7 @@ fn a_forged_max_seq_sample_freezes_no_slot_on(backend: &str, port: u16) {
     let _ = fa::remove_file(&prog);
 }
 
+// Guards the finding written up in doc/security/2026-11-engine-host-udp-datagram-auth.md.
 /// A hello seen on the path and sent again from another address takes no seat, and neither
 /// does a forged one: the second socket gets no ack and none of the client's state, and the
 /// client keeps its path.
@@ -659,6 +661,7 @@ fn a_replayed_hello_from_another_address_takes_no_seat_on(backend: &str, port: u
     let _ = fa::remove_file(&prog);
 }
 
+// Guards the finding written up in doc/security/2026-11-engine-host-udp-datagram-auth.md.
 /// The source address is a routing hint: the client's next genuine datagram from a new address
 /// (a NAT that rebound its port) moves the path there, and the server's datagrams follow it.
 ///
@@ -703,6 +706,7 @@ fn a_genuine_datagram_from_a_new_address_moves_the_path_on(backend: &str, port: 
     let _ = fa::remove_file(&prog);
 }
 
+// Guards the finding written up in doc/security/2026-11-engine-host-udp-datagram-auth.md.
 /// Keepalives from the client's address by someone without the session key — forged, and a
 /// genuine one seen on the path and sent again — do not hold a quiet path open: once the
 /// genuine client goes quiet, sends fall back to the WebSocket on time (`UDP_TIMEOUT_US`, 3 s)

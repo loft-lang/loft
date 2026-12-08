@@ -210,6 +210,7 @@ pub struct Vars {
   // The vector matches whose arms were delivered into the return buffer (`buffer_arms`), by their
   // first arm's syntax node: Rust's `vec_arm_handled`, a tail its ladder is never asked about.
   pub buffer_arms_at: vector<integer> = [],
+  pub in_tuple_member: boolean = false,
   // `Variable::created_in_loop`: the variables made while any loop — a `for` or a `while` — was
   // open (`new_var`); the first pass's list is kept on `El` (`loop_made`) for the second.
   pub loop_made: vector<integer>,

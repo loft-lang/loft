@@ -1,0 +1,13 @@
+diff --git a/src/scopes/disturbance.rs b/src/scopes/disturbance.rs
+index 0646bc556d..00b23a14f0 100644
+--- a/src/scopes/disturbance.rs
++++ b/src/scopes/disturbance.rs
+@@ -1374,7 +1374,7 @@ fn through_fn_values(
+             && function.is_argument(*fv)
+             && !crate::env_once!(std::env::var_os("LOFT_NO_FN_PARAM_TARGETS").is_some())
+         {
+-            param_targets.targets(d_nr, *fv).unwrap_or_default()
++            { let _ = &param_targets; Vec::new() }
+         } else {
+             Vec::new()
+         };

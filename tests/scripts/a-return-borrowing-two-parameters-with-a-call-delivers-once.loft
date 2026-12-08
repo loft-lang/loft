@@ -1,0 +1,249 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Ret` — a return tail whose branch may borrow from two or more parameters (`ls` holding
+// two roots) and also builds an arm through a user call is materialised into the return buffer
+// once.  Materialised a second time for the second borrowed root, `bind_call_block_source` split
+// the first `materialized_view_return` block out before the second `OpDatabase(__retbuf)`,
+// clearing the record `__retbuf` had just received (`NdNull` / zeroed fields on both backends).
+//
+// @falsified-at: 405faba785 — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 2 assertion failures -> 0
+// @falsified-by: tests/falsified/a-return-borrowing-two-parameters-with-a-call-delivers-once.patch — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 2 assertion failures -> 0
+//   CHANNEL: the ASSERTION channel, both backends — on the control build the second materialise
+//            clears `__retbuf` after the first filled it, so `remap` answers `null` (`NdNull`) and
+//            `pick_rec` answers a zeroed `Rec`.
+//   ARMED:   none needed for the value failure; `LOFT_LEAK_CHECK=1` also checks zero leaked stores.
+//   WITNESS: `test_struct_enum_two_borrows_and_recursive_call` reads `got_kind == 0` where the
+//            hand-computed `NdBlock` tag is `5` (`got_len == 3`).
+//   HOLDS:   both backends compile with zero diagnostics and zero leaked stores.
+
+enum Ty {
+  TyVoid,
+  TyInt,
+}
+
+struct Blk {
+  name: text,
+  operators: vector<Nd>,
+  result: vector<Ty>,
+  scope: integer,
+}
+
+enum Nd {
+  NdNull,
+  NdLine { n: integer },
+  NdVar { n: integer },
+  NdInt { n: integer },
+  NdBlock { block: vector<Blk> },
+  NdSet { var: integer, inner: Nd },
+  NdIf { cond: Nd, t: Nd, f: Nd },
+}
+
+struct Env {
+  node: vector<Nd>,
+}
+
+fn remap(v: Nd, m: Env, scope: integer) -> Nd {
+  match v {
+    NdVar { n } => m.node[n]!,
+    NdSet { var, inner } => {
+      t = match m.node[var]! { NdVar { n } => n, _ => var };
+      NdSet { var: t, inner: remap(inner, m, scope) }
+    },
+    NdIf { cond, t, f } => NdIf {
+      cond: remap(cond, m, scope),
+      t: remap(t, m, scope),
+      f: remap(f, m, scope)
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      NdBlock {
+        block: [Blk {
+          name: bl.name,
+          operators: [for o in bl.operators if !(o is NdLine) { remap(o, m, scope) }],
+          result: [for r in bl.result { r }],
+          scope: scope
+        }]
+      }
+    },
+    _ => v,
+  }
+}
+
+fn nd_kind(v: Nd) -> integer {
+  match v {
+    NdNull => 0,
+    NdLine { n: _ } => 1,
+    NdVar { n: _ } => 2,
+    NdInt { n: _ } => 3,
+    NdBlock { block: _ } => 5,
+    NdSet { var: _, inner: _ } => 6,
+    NdIf { cond: _, t: _, f: _ } => 7,
+  }
+}
+
+fn test_struct_enum_two_borrows_and_recursive_call() {
+  b_then = NdBlock { block: [Blk { name: "then", operators: [NdVar { n: 0 }], result: [TyInt], scope: 1 }] };
+  b_else = NdBlock { block: [Blk { name: "else", operators: [NdVar { n: 1 }], result: [TyInt], scope: 1 }] };
+  inl_inner = NdBlock { block: [Blk { name: "Inline", operators: [NdLine { n: 9 }, NdIf { cond: NdInt { n: 7 }, t: b_then, f: b_else }], result: [TyInt], scope: 1 }] };
+  inl_outer = NdBlock { block: [Blk { name: "Outer", operators: [
+    NdLine { n: 1 },
+    NdSet { var: 3, inner: inl_inner },
+    NdSet { var: 4, inner: NdVar { n: 2 } },
+    NdIf { cond: NdInt { n: 8 }, t: b_then, f: b_else }
+  ], result: [TyInt], scope: 1 }] };
+  env = Env { node: [NdVar { n: 10 }, NdInt { n: 99 }, NdVar { n: 11 }, NdVar { n: 12 }, NdVar { n: 13 }] };
+  out = remap(inl_outer, env, 4);
+  got_kind = nd_kind(out);
+  assert_eq(got_kind, 5, "outer remap answers NdBlock");
+  got_len = 0;
+  got_scope = 0;
+  inner_var = -1;
+  inner_len = 0;
+  second_var = -1;
+  second_rhs = -1;
+  match out {
+    NdBlock { block } => {
+      got_len = len(block[0].operators);
+      got_scope = block[0].scope;
+      match block[0].operators[0]! {
+        NdSet { var, inner } => {
+          inner_var = var;
+          match inner {
+            NdBlock { block: ib } => { inner_len = len(ib[0].operators); },
+            _ => {}
+          }
+        },
+        _ => {}
+      }
+      match block[0].operators[1]! {
+        NdSet { var, inner } => {
+          second_var = var;
+          match inner {
+            NdVar { n } => { second_rhs = n; },
+            _ => {}
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  assert_eq(got_len, 3, "NdLine filtered, three statements kept");
+  assert_eq(got_scope, 4, "remapped scope");
+  assert_eq(inner_var, 12, "first set target remapped");
+  assert_eq(inner_len, 1, "nested NdBlock kept its remapped NdIf");
+  assert_eq(second_var, 13, "second set target remapped");
+  assert_eq(second_rhs, 11, "second set rhs remapped from env");
+}
+
+struct Rec {
+  tag: text,
+  vals: vector<integer>,
+}
+
+struct Bag {
+  items: vector<Rec>,
+}
+
+fn mk_rec(k: integer) -> Rec {
+  Rec { tag: "built-{k}", vals: [k, k * 10] }
+}
+
+fn pick_rec(k: integer, a: Bag, b: Rec) -> Rec {
+  if k == 0 {
+    a.items[0]!
+  } else if k == 1 {
+    b
+  } else {
+    Rec { tag: mk_rec(k).tag, vals: [k, k + 1, k + 2] }
+  }
+}
+
+fn test_plain_struct_two_borrows_and_call() {
+  bag = Bag { items: [Rec { tag: "from-a", vals: [3, 6] }] };
+  other = Rec { tag: "from-b", vals: [9, 12, 15] };
+  r0 = pick_rec(0, bag, other);
+  r1 = pick_rec(1, bag, other);
+  r2 = pick_rec(5, bag, other);
+  t0 = r0.tag;
+  n0 = len(r0.vals);
+  v0 = r0.vals[1]!;
+  assert_eq(t0, "from-a", "arm 0 tag");
+  assert_eq(n0, 2, "arm 0 len");
+  assert_eq(v0, 6, "arm 0 item");
+  t1 = r1.tag;
+  n1 = len(r1.vals);
+  v1 = r1.vals[2]!;
+  assert_eq(t1, "from-b", "arm 1 tag");
+  assert_eq(n1, 3, "arm 1 len");
+  assert_eq(v1, 15, "arm 1 item");
+  t2 = r2.tag;
+  n2 = len(r2.vals);
+  v2 = r2.vals[2]!;
+  assert_eq(t2, "built-5", "arm 2 tag");
+  assert_eq(n2, 3, "arm 2 len");
+  assert_eq(v2, 7, "arm 2 item");
+}
+
+fn pick_rec_opt(k: integer, a: Bag, b: Rec) -> Rec? {
+  if k == 0 {
+    a.items[0]
+  } else if k == 1 {
+    b
+  } else if k == 2 {
+    mk_rec(42)
+  } else {
+    null
+  }
+}
+
+fn test_nullable_record_two_borrows_call_and_null() {
+  bag = Bag { items: [Rec { tag: "opt-a", vals: [11] }] };
+  other = Rec { tag: "opt-b", vals: [22, 33] };
+  p0 = pick_rec_opt(0, bag, other);
+  p1 = pick_rec_opt(1, bag, other);
+  p2 = pick_rec_opt(2, bag, other);
+  p3 = pick_rec_opt(3, bag, other);
+  assert(p0 != null, "p0 present");
+  assert(p1 != null, "p1 present");
+  assert(p2 != null, "p2 present");
+  assert(p3 == null, "p3 absent");
+  t0 = p0!.tag;
+  t1 = p1!.tag;
+  t2 = p2!.tag;
+  v2 = p2!.vals[1]!;
+  assert_eq(t0, "opt-a", "p0 tag");
+  assert_eq(t1, "opt-b", "p1 tag");
+  assert_eq(t2, "built-42", "p2 tag");
+  assert_eq(v2, 420, "p2 val");
+}
+
+fn pick_with_early(early: boolean, k: integer, a: Bag, b: Rec) -> Rec {
+  if early {
+    return b;
+  }
+  if k == 0 {
+    a.items[0]!
+  } else if k == 1 {
+    b
+  } else {
+    mk_rec(k)
+  }
+}
+
+fn test_early_return_keeps_its_borrow() {
+  bag = Bag { items: [Rec { tag: "keep-a", vals: [7, 8] }] };
+  other = Rec { tag: "keep-b", vals: [17, 18] };
+  e1 = pick_with_early(true, 9, bag, other);
+  e2 = pick_with_early(false, 0, bag, other);
+  e3 = pick_with_early(false, 4, bag, other);
+  te1 = e1.tag;
+  te2 = e2.tag;
+  te3 = e3.tag;
+  orig_b = other.vals[1]!;
+  assert_eq(te1, "keep-b", "early return arm");
+  assert_eq(te2, "keep-a", "tail arm borrowing a");
+  assert_eq(te3, "built-4", "tail arm calling mk_rec");
+  assert_eq(orig_b, 18, "caller parameter b still intact after early borrow");
+}

@@ -15,9 +15,9 @@
 # runs — pass `--stop-run`: the cap then also sends <run-pid> SIGTERM, which that shell traps to
 # summarise and exit.  Without it the next step starts with no cap left to end it.
 #
-# The owner's rule: no single run exceeds 20 minutes.  What does not fit is split
-# (`find_problems.sh --subject` / `--changed`), parallelised, or moved to a nightly or PR leg —
-# never given a longer limit (CI_BUDGET.md).  There is deliberately no override.
+# The owner's rule: no single run exceeds 20 minutes.  What does not fit is made faster,
+# parallelised, or moved to a nightly or PR leg — never given a longer limit, and never covered
+# by a second local run (CI_BUDGET.md).  There is deliberately no override.
 #
 # Never signals by NAME: every kill is addressed to a pid descended from <run-pid>, so a sibling
 # checkout's run on the same box is untouchable.
@@ -45,9 +45,9 @@ while sleep "$interval"; do
   [ $(( $(date +%s) - start )) -ge "$secs" ] || continue
   if [ "$secs" -ge 60 ]; then lim="$(( secs / 60 )) minutes"; else lim="${secs}s"; fi
   msg="HARD CAP: this run passed $lim and was ended.  What finished is
-summarised below; everything else did not run.  Split the selection
-(find_problems.sh --subject <name> / --changed) or move slow tests to a nightly or
-PR leg — the limit is not raised (CI_BUDGET.md)."
+summarised below; everything else did not run.  Make the slowest tests the summary
+names fast, or move them to a nightly or PR leg; the limit is not raised and a local
+run is not split into parts (CI_BUDGET.md)."
   printf '\n%s\n' "$msg" >> "$report"
   printf '\n%s\n' "$msg" >&2
   # The run's own shell first: bash holds the trap until its running child exits, which the

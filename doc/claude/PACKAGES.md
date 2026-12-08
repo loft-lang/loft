@@ -237,6 +237,13 @@ it, and it names each release it held back.  To take one, say so in `loft.toml`:
 exact pin, or a floor the held release no longer satisfies (`>=0.1.3` over a held
 0.1.0), is the deliberate step across the break.
 
+**A release that needs a held-back dependency is held back too.**  A newer release that
+declares itself a drop-in is still not taken when one of its dependencies asks for more
+than the lock keeps: `gpu_host` 0.1.2 needs `gpu >=0.5.0`, and a lock that keeps `gpu` 0.4.3
+(0.5.0 declared a break) keeps `gpu_host` on 0.1.1.  Taking it would load two releases that
+disagree.  The install names each one held back this way; ask for both by version to take
+them.
+
 **A library's range stays in the API line it was built against** (@C166).  A range a
 *published* library declares — `graphics = ">=0.9.0"` in a package from the registry —
 resolves to the newest release that is still a drop-in for its floor, never one whose

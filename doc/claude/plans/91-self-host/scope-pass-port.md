@@ -9,6 +9,7 @@ assignment, IR passes, bytecode writer, runner — and prints what `loft --inter
 
 | layer | measured | command |
 |---|---|---|
+| loft-in-loft plain corpus (both halves) | 1 272 of 1 312 programs pass both halves; 1 312 of 1 312 pass the C generator byte for byte; 40 hold on the front-end / runner path (`loft_in_loft.fails.tsv`) | `lil_check.py` |
 | front (the whole loft path) | 882 of 1 201 programs agree; 55 stop at the scope pass, 243 at the elaborator, 17 at the bytecode writer; 0 differ; 3 faults (two `par` bodies and a timeout), no leak, none the scope pass's answer (step 17) | `run_image_survey.py --front` |
 | scope gate (Rust's parsed image in, per definition) | the transcription (`LOFT_SCOPE_PORT=1`, step 17): 2 117 of 2 311 programs, 39 430 of 40 531 definitions (libraries' included), 0 differ | `scope_survey.py` |
 
@@ -350,9 +351,9 @@ and `lift_reuse`.
 so nothing measures a port of it.  `Data::observes_entries` (set only by `loft test`'s coverage
 run) is not in the image and reads as false in `ctor_literal`.
 
-The survey takes ≈220 s at `--jobs 5` (the twinned plan is most of it); `LOFT_PASSES_BIN` reuses
-a built `passed`, and the `defs` tool must be built from the same tree as the images
-(`LOFT_SCOPE_DEFS`).
+The survey takes ≈220 s at `--jobs 5` (the twinned plan is most of it); `passed` now runs
+through `unified_front_tool` (`run_front --passed`), `LOFT_PASSES_BIN` reuses a built binary, and
+the `defs` tool must be built from the same tree as the images (`LOFT_SCOPE_DEFS`).
 
 A loft trap met on the way: a `match` in statement position whose arm is a value without
 `return` (`NdSpan { … } => ir::NdSpan { … },`) builds that value and drops it, with no
@@ -360,11 +361,10 @@ diagnostic, and control falls through to the code after the `match` — `tail_se
 `deliver_in` counted a jump it then discarded.  Loft drops the value of any expression statement
 silently (`N::B { v: 7 };` too).
 
-Open: the passes gate is 827 of 829 on the tree that carries `@FR-R-QuietLog`.  The two
-differences are `(R-LoopRecord)`'s port gap, in `tests/scripts/157-loop-record.loft` and
-`157-a-constructor-call-builds-its-literal-in-place.loft` (`n_main`): Rust declares the kept
-record `v = null` at the loop prelude and the port does not.  With `LOFT_NO_LOOP_RECORD=1`
-both agree.
+Open: `ir_loop_records.loft` now carries `loft#2715`'s `non_null_sets` and `call_bind_owns_store`;
+the remaining `passes_survey.py` definition differences come from `@PLN239` P4's
+`opt::buffer_guards` and `opt::param_rebind` `OpFreeRefIfDistinct -> OpFreeRef` folding in
+`close_program`.
 
 ## The loft-in-loft gate
 
@@ -379,6 +379,15 @@ there must pass both halves:
 - **compiler** — the C generator in loft writes the Rust writer's unit byte for byte, and it
   builds and runs alike (`cgen_survey.py --run`).
 
+**Current baseline:** **1,248 of 1,312** plain-corpus programs pass both halves, and
+**1,312 of 1,312** pass the `cgen` compiler half byte for byte (`0` compile failures, `0`
+`unit differs`).  The **64** holdouts in `loft_in_loft.fails.tsv` are all on the front-end /
+runner half, grouped by unported language slice: `@C182` uniform `&` place links, writable place
+returns (`SCall` assignment targets), and out-of-line/inline linked layouts; `@PLN234` closure
+capture takeover and drop hooks (`el_drop`); `@PLN238` keyed-collection rendering; `@PLN239`
+buffer delivery; `@PLN240` iterator local holds; generic monomorphisation, companion, and
+reflection forms; and three runner store-leak / parallel-arm rows.
+
 `lil_check.py` checks the corpus and fails on any unlisted failure or wrong-answer regression,
 reporting `FIXED` when a listed holdout starts passing; `lil_check.py --only-failing` re-checks
 just the holdouts, and `lil_check.py --write` prunes newly passing entries and refreshes reasons.
@@ -386,3 +395,15 @@ CI runs the check on every pull request that touches the compiler or the port
 (`.github/workflows/loft-in-loft.yml`, advisory).  The compiler half reads Rust's front-end image
 today: joining the loft front end to the loft C generator is the step that makes it loft from
 source to C.
+
+**Catching up after `main` advances:**
+- **Mirror `src/` diffs top-down, not failing programs bottom-up.**  When `main` merges compiler
+  changes without mirroring `selfhost/`, inspect `git diff <last-synced>..origin/main -- src/`
+  (`src/parser/`, `src/scopes/`, `src/opt/`, `src/c/`) and transcribe each changed Rust function
+  into its `selfhost/src/{el,scope,ir,opt,cgen}_*.loft` twin in one batch before chasing
+  individual corpus failures.  One emitter or scope change can flip hundreds of corpus rows at
+  once; the diff names the exact sites.
+- **Read CI's shard reports instead of running full local sweeps.**  `loft-in-loft.yml` runs the
+  four corpus shards on `main` and uploads `loft-in-loft-<sha>-{0..3}` plus prebuilt `lil-bin-*`
+  artefacts (`gh run download <run-id> -p 'loft-in-loft-*'`).  Use those reports to triage the
+  corpus and run `lil_check.py` locally only on targeted slices or `--only-failing`.

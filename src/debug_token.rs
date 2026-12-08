@@ -113,6 +113,7 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    // Guards the finding written up in doc/security/2026-11-debug-channel-run-token.md.
     /// `@C172` — only the token itself admits: a missing query, a missing `t`, a prefix, one
     /// digit off and a longer value are each refused.
     #[test]
@@ -144,6 +145,7 @@ mod tests {
         assert!(!well_formed(""));
     }
 
+    // Guards the finding written up in doc/security/2026-11-debug-channel-run-token.md.
     #[test]
     fn the_request_target_is_the_first_lines_second_word() {
         assert_eq!(

@@ -349,7 +349,14 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   given two, or one bound anywhere from something that names no function),
                   the call may grow or remove from every argument that reaches a collection
                   or a record field, for a reference the call itself hands it — an element
-                  read or a `&` link (@C187).  A walk reads the same value the same way: a
+                  read or a `&` link (@C187).  A function-value PARAMETER holds one of the
+                  functions the calls of its function hand it, where the program sees every
+                  call (the function is not `pub`, not from an interactive source, never
+                  taken as a value) and each hands a named function with nothing captured
+                  or forwards a function-value parameter of the caller's own that does;
+                  those functions answer (@C187).  A callee's call through a function value is
+                  read the same way, for what the callee hands it (@C193).  A walk reads the
+                  same value the same way: a
                   reorder through a local holding one function is refused as the call by
                   name is (I-Position), one through a value that may hold any halts.
                   An APPEND in the link's own frame is honoured where the link can be
@@ -359,9 +366,23 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   there (`e = &v[1]; v += [x]; e.n = 20` sets the element).  It follows
                   an append made inline by a statement that does not name the link, a
                   loop's appends included; an integer index written after the bind is
-                  read from a copy taken at the bind.  An insert, a growth a callee
-                  makes, and an index the compiler does not evaluate again stay
-                  refused (@C191).
+                  read from a copy taken at the bind.  A REMOVAL by position made by a
+                  statement of its own in the bind's block, from the vector the link
+                  names a whole element of, is honoured too: the compiler moves the
+                  link's position beside it, and where it takes the link's own element
+                  the link names a copy of that element the frame owns, which can be
+                  read and changed while its changes land nowhere (C14).  The link's
+                  bind ends there.  A link bound by a LITERAL KEY follows an add to
+                  its keyed collection likewise, bound again once the add is filed,
+                  where the add writes a key literal other than the link's; an add
+                  under the link's own key replaces its element and stays refused.
+                  A GROWTH a callee makes is honoured likewise where the callee, and
+                  everything it calls, only appends: a call handed an element and its
+                  container calls the callee's by-index form, which takes the
+                  element's indices and binds the link in its own frame, and a link
+                  open across such a call is bound again after it (@C193).  An insert
+                  or a removal a callee makes, a container it gives a new value, and an
+                  index the compiler does not evaluate again stay refused (@C191).
                   A plain LOCAL bind is exempt and keeps compiling — it holds its copy
                   (B-Copy).  A plain PARAMETER is NOT exempt: it aliases the caller's
                   element exactly as a `&` one does (calls.md F-ParamHeap), so the rule
@@ -418,16 +439,25 @@ through the body writes or disturbs its place after binding it.  `a = w.inner` i
               A `&` link to an out-of-line field (`cur = &h.f`, re-pointed by `cur = &cur.g`)
               names the FIELD: it reads the child the field holds, and a WHOLE write through it
               — `cur = v`, `cur = null`, `cur = cur.g` — is the write `h.f = v` (B-Ref-Write),
-              after which the link reads what the field holds now.  A LOCAL of such a type
+              after which the link reads what the field holds now.  On a LIST node (one field
+              of its own kind) a whole write from a field path that starts at the link itself
+              (`cur = cur.next`, `cur = cur.next.next`) is a compile-time error: it differs
+              from the step `cur = &cur.next` by one `&` and drops nothing a reader could see,
+              so the removal is spelled `cur#remove` (iteration.md I-Remove, @C192).  On a
+              tree the write stays, since it names which child takes the place.  A LOCAL of such a type
               that a link names or a `&` parameter is handed is a field too: it lives as the
               field of a head record of its own (@C183), so `cur = &head; cur = &cur.next`
               re-points from field to field and writes nothing, and `head` reads every write
-              made through `cur`.  A local that keeps its frame slot (a parameter, a local
-              copied whole or captured) and a link bound to it at one `&` bind and to a field
-              at another have no one kind of place: a whole write through such a link is a
-              compile-time error that names the cure, and for a copied or captured local so is
-              the bind; a field write through a parameter's link (`cur.k = 1`) is not
-              affected.
+              made through `cur`.  A struct-enum on a size cycle holds its own type out of
+              line as a struct does, and its local lives in a head record where a link that
+              names it is also re-pointed into a variant's child (`c = &x; while c is Neg
+              { c = &c.e }`); one that never steps keeps its frame slot.  A local that keeps
+              its frame slot (a parameter, a local copied whole or captured), and a holder's
+              dense field stored in line, with a link bound to it at one `&` bind and to a
+              field at another have no one kind of place: a whole write through such a link
+              is a compile-time error that names the cure (for the field: declare it `τ?`,
+              which holds its record apart), and for a copied or captured local so is the
+              bind; a field write through a parameter's link (`cur.k = 1`) is not affected.
               A `&` PARAMETER of a type held out of line names its caller's place the same way:
               handed an out-of-line field (`take_min(t.right)`, or a field link `cur`), a whole
               write through it is that field write, made when the callee makes it — before
@@ -560,7 +590,9 @@ different lowering path (`Value::Insert`) that the reassignment guard never sees
                  so (B-Copy) does not reach it, and it aliases WITHOUT `&`, and carries the subject's borrow-dep (`Deps::frame1(subject)`) so both
                  backends agree on free.  A capture of the WHOLE subject at the arm root
                  (`whole: Rect { w, h }`, `other: _`) names the subject's own place and is a view
-                 on the same terms: a write through it reaches the subject.
+                 on the same terms: a write through it reaches the subject.  A WHOLE write to a
+                 capture (`e = …`) rebinds it and leaves the subject, as iteration.md I-Item
+                 says of a loop variable (@C194).
   (P-Cap-Fresh)  a `..rest` sub-slice and a repetition `(a)*` accumulator are FRESH vectors
                  (heap.md H-Alloc), INDEPENDENT of the subject (B-Copy / iteration.md I-Comp).
 ```

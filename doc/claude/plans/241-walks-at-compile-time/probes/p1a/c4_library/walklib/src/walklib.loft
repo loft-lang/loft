@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a probe C4 — the library of the two-program cell (p1a-apart-at-the-calls.md § A library is built without its callers).
+// `walk` is `pub`: the unit this package is built as holds no call of it.  `hidden` is not: `through` is its only caller, and hands it one store twice.  Guards @FR-I-Position and @FR-R-WalkPlain.
+pub struct Bag { pub items: vector<integer> }
+pub fn drop_first(c: Bag) { c.items.remove(0); }
+pub fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn hidden(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+pub fn through(c: Bag) -> text { hidden(c.items, c) }

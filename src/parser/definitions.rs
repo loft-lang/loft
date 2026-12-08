@@ -11193,7 +11193,11 @@ impl Parser {
                     release.push(Value::Call(inner, vec![slot.clone()]));
                 }
             } else if self.data.def(held).name == crate::parser::vectors::FN_RECORD
-                && let Some(base) = name.strip_suffix("__clos")
+                // `<p>__clos`, a captured fn-ref's record, or `<p>__own`, a captured fn-ref
+                // PARAMETER's owner slot (@C180): either way `<p>` holds the d_nr.
+                && let Some(base) = name
+                    .strip_suffix("__clos")
+                    .or_else(|| name.strip_suffix("__own"))
                 && let a = self.data.attr(t, base)
                 && a != usize::MAX
                 && let dnr_off = self.database.position(kt, base)

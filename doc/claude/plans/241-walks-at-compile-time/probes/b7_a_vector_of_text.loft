@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 item 1 case — a walk over texts removes its own element by index, and reads the
+// loop variable after the removal.  Guards @FR-I-Position and @FR-I-Item: the walk goes on
+// with the next element, and the variable keeps the text it was given.
+// Hand-computed: on "b" (index 1) index 1 is removed; the variable still reads b; the walk
+// gives c, d.
+// EXPECT: a [b]b c d | a c d
+fn main() {
+  v = ["a", "b", "c", "d"];
+  out = "";
+  for t in v {
+    if t == "b" {
+      v.remove(1);
+      out += "[{t}]";
+    }
+    out += "{t} ";
+  }
+  rest = "";
+  for t in v {
+    if rest != "" { rest += " "; }
+    rest += t;
+  }
+  println("{out}| {rest}");
+}

@@ -241,6 +241,7 @@ pub fn root_vector_element(ts: vector<ir::DbType>, kt: integer) -> integer? {
       }
       match vt.parts[0]! {
         PtVector { content } => content,
+        PtArray { content } => content,
         _ => null,
       }
     }

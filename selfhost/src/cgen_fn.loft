@@ -904,7 +904,7 @@ fn char_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) 
 // The C shape an operator's value is held in (`op_shape`), for the operators carried; "" for
 // any other.
 fn op_shape(name: text) -> text {
-  ints = ["OpAddInt", "OpAddLong", "OpMinInt", "OpMinLong", "OpMulInt", "OpMulLong", "OpDivInt", "OpDivLong", "OpRemInt", "OpRemLong", "OpGetInt", "OpLengthVector", "OpLengthText", "OpSizeText", "OpTextSliceStart", "OpTextSliceEnd", "OpMinSingleInt", "OpBitNotSingleInt", "OpSizeStruct", "OpSizeHash", "OpMinSingleLong", "OpConvIntFromNull", "OpConvLongFromNull", "OpConvIntFromEnum", "OpLengthSorted", "OpRangeDefault", "OpGetByte", "OpGetByteNullable", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetInt4", "OpLandInt", "OpLandLong", "OpLorInt", "OpLorLong", "OpEorInt", "OpEorLong", "OpSLeftInt", "OpSLeftLong", "OpSRightInt", "OpSRightLong", "OpConvIntFromCharacter", "OpLengthCharacter", "OpAddIntNullable", "OpMinIntNullable", "OpMulIntNullable", "OpDivIntNullable", "OpRemIntNullable", "OpCastIntFromText", "OpCastLongFromText", "OpCastIntFromFloat", "OpCastIntFromSingle", "OpFloatBits", "OpSingleBits", "OpWalkBegin", "OpWalkStep", "OpWalkItemAt", "OpCursorCount", "OpCursorIndex", "OpCursorNextPos"];
+  ints = ["OpAddInt", "OpAddLong", "OpMinInt", "OpMinLong", "OpMulInt", "OpMulLong", "OpDivInt", "OpDivLong", "OpRemInt", "OpRemLong", "OpGetInt", "OpLengthVector", "OpLengthText", "OpSizeText", "OpTextSliceStart", "OpTextSliceEnd", "OpMinSingleInt", "OpBitNotSingleInt", "OpSizeStruct", "OpSizeHash", "OpMinSingleLong", "OpConvIntFromNull", "OpConvLongFromNull", "OpConvIntFromEnum", "OpLengthSorted", "OpRangeDefault", "OpGetByte", "OpGetByteNullable", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpLandInt", "OpLandLong", "OpLorInt", "OpLorLong", "OpEorInt", "OpEorLong", "OpSLeftInt", "OpSLeftLong", "OpSRightInt", "OpSRightLong", "OpConvIntFromCharacter", "OpLengthCharacter", "OpAddIntNullable", "OpMinIntNullable", "OpMulIntNullable", "OpDivIntNullable", "OpRemIntNullable", "OpCastIntFromText", "OpCastLongFromText", "OpCastIntFromFloat", "OpCastIntFromSingle", "OpFloatBits", "OpSingleBits", "OpWalkBegin", "OpWalkStep", "OpWalkItemAt", "OpCursorCount", "OpCursorIndex", "OpCursorNextPos"];
   bools = ["OpEqInt", "OpEqLong", "OpNeInt", "OpNeLong", "OpLtInt", "OpLtLong", "OpLeInt", "OpLeLong", "OpEqBool", "OpNeBool", "OpNot", "OpEqText", "OpNeText", "OpRefIsNull", "OpConvBoolFromInt", "OpConvBoolFromLong", "OpConvBoolFromEnum", "OpConvBoolFromRef", "OpGetBoolean", "OpVectorIsNull", "OpDistinctStore", "OpConvBoolFromText", "OpConvBoolFromCharacter", "OpConvBoolFromNull", "OpRemoveVector", "OpStoreLive", "OpEqContent", "OpNeContent", "OpEqRef", "OpNeRef", "OpEqFloat", "OpNeFloat", "OpLtFloat", "OpLeFloat", "OpEqSingle", "OpNeSingle", "OpLtSingle", "OpLeSingle", "OpConvBoolFromFloat", "OpConvBoolFromSingle", "OpWalkIsLast", "OpWalkLast"];
   refs = ["OpPlaceRecord", "OpConstRef", "OpGetDbRef", "OpGetRef", "OpGetField", "OpGetVector", "OpGetVectorNullable", "OpNullRefSentinel", "OpInsertVector", "OpRefFromChildRec", "OpSlotTag", "OpGetStackRef", "OpStoreBuf", "OpStoreBufOnly", "OpChildRecInPlace", "OpChildRec", "OpCopyClosure", "OpCoroutineRetain", "OpWalkVec", "OpStepKey", "OpCursorKeepCount"];
   enums = ["OpGetEnum", "OpCastEnumFromInt", "OpConvEnumFromNull", "OpConstEnum"];
@@ -1960,31 +1960,40 @@ fn work_twin(x: Cx, d: integer) -> text {
   // `static inline void <name>(<params>)` around the body the writer wrote.
   sig = "static inline void {name}({written.list})";
   // `@FR-R-DecodeView`: a root's work twin is a root too — its body is written over the plan,
-  // under a wrapper that names the frame for the length of the call.
+  // under a wrapper that names the frame for the length of the call.  Every twin also pushes
+  // and pops the function's frame (`frame_push`).
   dv_root = cgen_decode_view::root_frame(x, d);
-  if dv_root >= 0 {
-    inner = "{name}__dvw";
-    inner_sig = "static inline void {inner}({written.list})";
-    calls: vector<text> = [];
-    for raw in written.list.split(',') {
-      p = raw.trim();
-      at = 0;
-      for c in p {
-        if c == ' ' || c == '*' {
-          at = c#index + 1;
-        }
+  inner = "{name}__dvw";
+  inner_sig = "static inline void {inner}({written.list})";
+  calls: vector<text> = [];
+  for raw in written.list.split(',') {
+    p = raw.trim();
+    at = 0;
+    for c in p {
+      if c == ' ' || c == '*' {
+        at = c#index + 1;
       }
-      calls += [p[at..p.size()]];
     }
-    frame = var_name(def.variables.variables[dv_root]!.name, dv_root);
-    x.gen_decls += "{inner_sig};\n{sig};\n";
-    x.gen_bodies += "\n{inner_sig} {{\n{written.inner}}}\n\n{sig} {{\n    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n    {inner}({calls.join(", ")});\n    cx->dv_frame = dvo;\n}}\n";
-    return name;
+    calls += [p[at..p.size()]];
   }
-  // The body as written, never split: `(R-CSplit)` is the frame body's alone (`framed`).
-  x.gen_decls += "{sig};\n";
-  x.gen_bodies += "\n{sig} {{\n{written.inner}}}\n";
+  push = frame_push(x, d);
+  enter = "";
+  leave = "";
+  if dv_root >= 0 {
+    frame = var_name(def.variables.variables[dv_root]!.name, dv_root);
+    enter = "    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n";
+    leave = "    cx->dv_frame = dvo;\n";
+  }
+  x.gen_decls += "{inner_sig};\n{sig};\n";
+  x.gen_bodies += "\n{inner_sig} {{\n{written.inner}}}\n\n{sig} {{\n{push}{enter}    {inner}({calls.join(", ")});\n{leave}    loft_frame_pop(cx);\n}}\n";
   name
+}
+
+// `crate::c::frame_push`: pushes the frame every form of a call of `d` keeps (`@FR-F-Rec`).
+pub fn frame_push(x: Cx, d: integer) -> text {
+  def = x.b.data.definitions[d]!;
+  frame_name = if def.name.starts_with("n_") { cgen_names::original_name(def) } else { def.name };
+  "    loft_frame_push(cx, {c_string(frame_name)}, {c_string(source_name(x, def.position.file))}, {def.position.line});\n"
 }
 
 // `Cx::fn_value`: definition `d` used as a value.
@@ -4567,7 +4576,9 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     }
   }
   for decl in w.decls {
-    out += "    {decl}\n";
+    if decl != "" {
+      out += "    {decl}\n";
+    }
   }
   // `@FR-C-Arms`: the arms' functions declare what this function declares.
   armed: vector<text> = if len(w.arm_fns) > 0 { cgen_parallel::arm_functions(w, out) } else { [] };

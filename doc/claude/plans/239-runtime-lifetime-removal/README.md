@@ -22,6 +22,11 @@ Every store's owner and release point is decided by the compiler: no count, tabl
 thread local or per-run identity or liveness test picks a release anywhere in the compiler or
 either runtime ([RUNTIME_LIFETIME.md](../../RUNTIME_LIFETIME.md) § The rule).
 
+A decider is removed wherever it stands, whether or not a published program reaches it
+(owner): a run-time test of ownership hides the defects of the lowering it stands in for, and
+blocks every optimisation that has to know the owner.  Reach decides the order of the work, never
+whether it is done.
+
 ## The invariant
 
 **One owner per store at every program point, known at compile time; a transfer is a move that

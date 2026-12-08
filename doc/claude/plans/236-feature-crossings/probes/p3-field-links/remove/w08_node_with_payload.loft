@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C16 ruling probe — on a list, the unlink is the word `#remove`; `slot = slot.next` through a link is refused.
+// WORD: a node that also holds another record: it goes with the node.
+// EXPECT: 0,a,. 20,.
+
+struct P { s: text }
+struct L { v: integer, p: P?, next: L? }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn pop(slot: &L?) { slot#remove; }
+fn main() { l = L { v: 0, p: P { s: "a" }, next: L { v: 10, p: P { s: "b" }, next: L { v: 20 } } }; pop(l.next); println("{l.v},{l.p.s},. {show(l.next)}"); }

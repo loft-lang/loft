@@ -14,7 +14,12 @@ included; `(B-RefType-Return)` — `f(a)` IS the place it returns; `(F-ParamRef)
 write to a `&` parameter writes the caller.  So every channel answers what the channel
 `direct` (the slot's own spelling, the control) answers.
 """
-import os, resource, subprocess, sys, tempfile
+import os, subprocess, sys, tempfile
+
+try:  # POSIX only: Windows has no `resource`, and runs without the memory cap
+    import resource
+except ImportError:
+    resource = None
 
 SLOTS = {            # name: (spelling from `h`, nullable, how the slot is laid out, its type)
     "solid":  ("h.solid",       False, "in line, non-null", "Tree"),
@@ -124,7 +129,8 @@ def run(native, verbose):
             open(f, "w", encoding="utf-8").write(text)
             p = subprocess.run([loft, "--native" if native else "--interpret", f], env=env, capture_output=True, text=True, cwd=d,
                                # a runaway cell is a CRASH, never the machine's memory
-                               preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30)))
+                               preexec_fn=(lambda: resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30)))
+                               if resource else None)
             lines = [l for l in p.stdout.splitlines() if l.strip()]
             last = lines[-1] if lines else ""
             err = next((l for l in p.stderr.splitlines() if l.startswith("error") or "panicked" in l), "")

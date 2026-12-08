@@ -23,8 +23,8 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>gpu_metal source</h1>
 <article>
-<p><a href="lib-gpu_metal.html">← gpu_metal</a> · <a href="lib-gpu_metal-api.html">API reference</a> · version 0.2.3</p>
-<p class="lib-legend">6 file(s), 1949 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<p><a href="lib-gpu_metal.html">← gpu_metal</a> · <a href="lib-gpu_metal-api.html">API reference</a> · version 0.2.4</p>
+<p class="lib-legend">6 file(s), 1950 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
 <table class="lib-table">
@@ -908,7 +908,7 @@
 <span id="tests-same-as-gl-loft-L144"></span>
 <span id="tests-same-as-gl-loft-L145"><span class="cm">// ── M2: one capability a scene ──</span></span>
 <span id="tests-same-as-gl-loft-L146"></span>
-<span id="tests-same-as-gl-loft-L147">const <span class="en">BLUE</span> = <span class="nm">0xFF0000FF</span>;</span>
+<span id="tests-same-as-gl-loft-L147">const <span class="en">BLUE</span>: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0xFF0000FF</span>;</span>
 <span id="tests-same-as-gl-loft-L148"></span>
 <span id="tests-same-as-gl-loft-L149"><span class="cm">// One colour, placed by a depth: the block is a vector and a float.</span></span>
 <span id="tests-same-as-gl-loft-L150">const <span class="en">FLAT_V_GL</span>: <span class="ty"><a href="stdlib-types.html">text</a></span> = `</span>
@@ -1831,70 +1831,71 @@
 <span id="tests-same-as-gl-loft-L1067">    -<span class="nm">0.1f</span>, <span class="nm">0.8f</span>, <span class="nm">0.0f</span>, <span class="nm">0.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">1.0f</span></span>
 <span id="tests-same-as-gl-loft-L1068">  ]);</span>
 <span id="tests-same-as-gl-loft-L1069">  <span class="kw">for</span> frame <span class="kw">in</span> <span class="nm">0..3</span> {</span>
-<span id="tests-same-as-gl-loft-L1070">    dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF202020l</span> + <span class="nm">0x300000l</span> * (frame <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i64</a></span>));</span>
-<span id="tests-same-as-gl-loft-L1071">    dev.<span class="fn-call">bind</span>(pipe);</span>
-<span id="tests-same-as-gl-loft-L1072">    dev.<span class="fn-call">vertices</span>(corners);</span>
-<span id="tests-same-as-gl-loft-L1073">    dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">3</span>);</span>
-<span id="tests-same-as-gl-loft-L1074">    dev.<span class="fn-call">end</span>();</span>
-<span id="tests-same-as-gl-loft-L1075">    <span class="kw">if</span> present || frame &lt; <span class="nm">2</span> { dev.<span class="fn-call">present</span>(); }</span>
-<span id="tests-same-as-gl-loft-L1076">  }</span>
-<span id="tests-same-as-gl-loft-L1077">  c = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-same-as-gl-loft-L1078">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
-<span id="tests-same-as-gl-loft-L1079">  c</span>
-<span id="tests-same-as-gl-loft-L1080">}</span>
-<span id="tests-same-as-gl-loft-L1081"></span>
-<span id="tests-same-as-gl-loft-L1082"><span class="kw">fn</span> <span class="fn-call">test_a_capture_after_the_frame_was_presented</span>() {</span>
-<span id="tests-same-as-gl-loft-L1083">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-same-as-gl-loft-L1084">  before = <span class="fn-call">shown</span>(gpu_metal::<span class="fn-call">table</span>(), <span class="kw">false</span>);</span>
-<span id="tests-same-as-gl-loft-L1085">  after = <span class="fn-call">shown</span>(gpu_metal::<span class="fn-call">table</span>(), <span class="kw">true</span>);</span>
-<span id="tests-same-as-gl-loft-L1086">  <span class="fn-call">agree</span>(before, after, <span class="st">"the third frame before and after it was presented"</span>, <span class="nm">0</span>, <span class="nm">0</span>);</span>
-<span id="tests-same-as-gl-loft-L1087">  <span class="fn-call">agree</span>(<span class="fn-call">shown</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="kw">false</span>), after, <span class="st">"the third frame presented"</span>, <span class="nm">0</span>, <span class="nm">0</span>);</span>
-<span id="tests-same-as-gl-loft-L1088">  <span class="fn-call">agree</span>(<span class="fn-call">shown</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="kw">true</span>), after, <span class="st">"the third frame presented through OpenGL"</span>, <span class="nm">0</span>, <span class="nm">0</span>);</span>
-<span id="tests-same-as-gl-loft-L1089">}</span>
-<span id="tests-same-as-gl-loft-L1090"></span>
-<span id="tests-same-as-gl-loft-L1091"><span class="cm">// A viewport that reaches outside what the pass draws into: the part inside is drawn, in the</span></span>
-<span id="tests-same-as-gl-loft-L1092"><span class="cm">// window and in a target.</span></span>
-<span id="tests-same-as-gl-loft-L1093"><span class="kw">fn</span> <span class="fn-call">viewport_outside</span>(table: <span class="ty"><a href="stdlib-types.html">i64</a></span>, into_target: <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; {</span>
-<span id="tests-same-as-gl-loft-L1094">  dev = gpu::<span class="fn-call">open</span>(table, <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"viewport"</span>) ?? <span class="kw">return</span> [];</span>
-<span id="tests-same-as-gl-loft-L1095">  pipe = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">tinted</span>(), gpu::<span class="en">State</span> { into: <span class="kw">if</span> into_target { gpu::<span class="en">INTO_COLOUR</span> } <span class="kw">else</span> { gpu::<span class="en">INTO_WINDOW</span> } }) ?? <span class="kw">return</span> [];</span>
-<span id="tests-same-as-gl-loft-L1096">  corners = dev.<span class="fn-call">buffer</span>([</span>
-<span id="tests-same-as-gl-loft-L1097">    -<span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>,</span>
-<span id="tests-same-as-gl-loft-L1098">    <span class="nm">1.0f</span>, -<span class="nm">0.6f</span>, <span class="nm">0.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>,</span>
-<span id="tests-same-as-gl-loft-L1099">    -<span class="nm">0.2f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">0.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">1.0f</span></span>
-<span id="tests-same-as-gl-loft-L1100">  ]);</span>
-<span id="tests-same-as-gl-loft-L1101">  colour = dev.<span class="fn-call">texture</span>(<span class="nm">64</span>, <span class="nm">48</span>);</span>
-<span id="tests-same-as-gl-loft-L1102">  target = dev.<span class="fn-call">colour_target</span>(colour);</span>
-<span id="tests-same-as-gl-loft-L1103">  <span class="kw">if</span> into_target { dev.<span class="fn-call">begin</span>(target, gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF202020</span>); } <span class="kw">else</span> { dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF202020</span>); }</span>
-<span id="tests-same-as-gl-loft-L1104">  dev.<span class="fn-call">bind</span>(pipe);</span>
-<span id="tests-same-as-gl-loft-L1105">  dev.<span class="fn-call">vertices</span>(corners);</span>
-<span id="tests-same-as-gl-loft-L1106">  dev.<span class="fn-call">viewport</span>(-<span class="nm">20</span>, -<span class="nm">10</span>, <span class="nm">50</span>, <span class="nm">40</span>);</span>
-<span id="tests-same-as-gl-loft-L1107">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">3</span>);</span>
-<span id="tests-same-as-gl-loft-L1108">  dev.<span class="fn-call">viewport</span>(<span class="nm">40</span>, <span class="nm">30</span>, <span class="nm">64</span>, <span class="nm">48</span>);</span>
-<span id="tests-same-as-gl-loft-L1109">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">3</span>);</span>
-<span id="tests-same-as-gl-loft-L1110">  dev.<span class="fn-call">viewport</span>(-<span class="nm">100</span>, <span class="nm">20</span>, <span class="nm">300</span>, <span class="nm">20</span>);</span>
-<span id="tests-same-as-gl-loft-L1111">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">3</span>);</span>
-<span id="tests-same-as-gl-loft-L1112">  dev.<span class="fn-call">viewport</span>(<span class="nm">10</span>, -<span class="nm">4000</span>, <span class="nm">20</span>, <span class="nm">8000</span>);</span>
-<span id="tests-same-as-gl-loft-L1113">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">3</span>);</span>
-<span id="tests-same-as-gl-loft-L1114">  dev.<span class="fn-call">scissor</span>(<span class="nm">30</span>, <span class="nm">2</span>, <span class="nm">30</span>, <span class="nm">12</span>);</span>
-<span id="tests-same-as-gl-loft-L1115">  dev.<span class="fn-call">viewport</span>(-<span class="nm">30000</span>, -<span class="nm">30000</span>, <span class="nm">60064</span>, <span class="nm">60048</span>);</span>
-<span id="tests-same-as-gl-loft-L1116">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">3</span>);</span>
-<span id="tests-same-as-gl-loft-L1117">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-same-as-gl-loft-L1118">  c = <span class="kw">if</span> into_target { dev.<span class="fn-call">capture_of</span>(target) } <span class="kw">else</span> { dev.<span class="fn-call">capture</span>() };</span>
-<span id="tests-same-as-gl-loft-L1119">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
-<span id="tests-same-as-gl-loft-L1120">  c</span>
-<span id="tests-same-as-gl-loft-L1121">}</span>
-<span id="tests-same-as-gl-loft-L1122"></span>
-<span id="tests-same-as-gl-loft-L1123"><span class="kw">fn</span> <span class="fn-call">test_a_viewport_that_reaches_outside_what_it_draws_into</span>() {</span>
-<span id="tests-same-as-gl-loft-L1124">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-same-as-gl-loft-L1125">  gl = <span class="fn-call">viewport_outside</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="kw">false</span>);</span>
-<span id="tests-same-as-gl-loft-L1126">  <span class="cm">// Apple's software renderer draws a viewport that reaches far outside wrongly: against counts</span></span>
-<span id="tests-same-as-gl-loft-L1127">  <span class="cm">// made by hand it covers 893 of 1045 pixels for (-100, 20, 300, 20) and none of 528 for</span></span>
-<span id="tests-same-as-gl-loft-L1128">  <span class="cm">// (10, -4000, 20, 8000), where Metal covers them.  Against it, those two are counted by hand</span></span>
-<span id="tests-same-as-gl-loft-L1129">  <span class="cm">// in `host.loft` instead.</span></span>
-<span id="tests-same-as-gl-loft-L1130">  <span class="kw">if</span> <span class="fn-call">software_reference</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-same-as-gl-loft-L1131">  <span class="fn-call">agree</span>(gl, <span class="fn-call">viewport_outside</span>(gpu_metal::<span class="fn-call">table</span>(), <span class="kw">false</span>), <span class="st">"a viewport outside the window"</span>, <span class="nm">0</span>, <span class="nm">0</span>);</span>
-<span id="tests-same-as-gl-loft-L1132">  <span class="fn-call">agree</span>(<span class="fn-call">viewport_outside</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="kw">true</span>), <span class="fn-call">viewport_outside</span>(gpu_metal::<span class="fn-call">table</span>(), <span class="kw">true</span>), <span class="st">"a viewport outside a target"</span>, <span class="nm">0</span>, <span class="nm">0</span>);</span>
-<span id="tests-same-as-gl-loft-L1133">}</span>
+<span id="tests-same-as-gl-loft-L1070">    base: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0xFF202020</span>;</span>
+<span id="tests-same-as-gl-loft-L1071">    dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, base + <span class="nm">0x300000</span> * frame);</span>
+<span id="tests-same-as-gl-loft-L1072">    dev.<span class="fn-call">bind</span>(pipe);</span>
+<span id="tests-same-as-gl-loft-L1073">    dev.<span class="fn-call">vertices</span>(corners);</span>
+<span id="tests-same-as-gl-loft-L1074">    dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">3</span>);</span>
+<span id="tests-same-as-gl-loft-L1075">    dev.<span class="fn-call">end</span>();</span>
+<span id="tests-same-as-gl-loft-L1076">    <span class="kw">if</span> present || frame &lt; <span class="nm">2</span> { dev.<span class="fn-call">present</span>(); }</span>
+<span id="tests-same-as-gl-loft-L1077">  }</span>
+<span id="tests-same-as-gl-loft-L1078">  c = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-same-as-gl-loft-L1079">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
+<span id="tests-same-as-gl-loft-L1080">  c</span>
+<span id="tests-same-as-gl-loft-L1081">}</span>
+<span id="tests-same-as-gl-loft-L1082"></span>
+<span id="tests-same-as-gl-loft-L1083"><span class="kw">fn</span> <span class="fn-call">test_a_capture_after_the_frame_was_presented</span>() {</span>
+<span id="tests-same-as-gl-loft-L1084">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-same-as-gl-loft-L1085">  before = <span class="fn-call">shown</span>(gpu_metal::<span class="fn-call">table</span>(), <span class="kw">false</span>);</span>
+<span id="tests-same-as-gl-loft-L1086">  after = <span class="fn-call">shown</span>(gpu_metal::<span class="fn-call">table</span>(), <span class="kw">true</span>);</span>
+<span id="tests-same-as-gl-loft-L1087">  <span class="fn-call">agree</span>(before, after, <span class="st">"the third frame before and after it was presented"</span>, <span class="nm">0</span>, <span class="nm">0</span>);</span>
+<span id="tests-same-as-gl-loft-L1088">  <span class="fn-call">agree</span>(<span class="fn-call">shown</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="kw">false</span>), after, <span class="st">"the third frame presented"</span>, <span class="nm">0</span>, <span class="nm">0</span>);</span>
+<span id="tests-same-as-gl-loft-L1089">  <span class="fn-call">agree</span>(<span class="fn-call">shown</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="kw">true</span>), after, <span class="st">"the third frame presented through OpenGL"</span>, <span class="nm">0</span>, <span class="nm">0</span>);</span>
+<span id="tests-same-as-gl-loft-L1090">}</span>
+<span id="tests-same-as-gl-loft-L1091"></span>
+<span id="tests-same-as-gl-loft-L1092"><span class="cm">// A viewport that reaches outside what the pass draws into: the part inside is drawn, in the</span></span>
+<span id="tests-same-as-gl-loft-L1093"><span class="cm">// window and in a target.</span></span>
+<span id="tests-same-as-gl-loft-L1094"><span class="kw">fn</span> <span class="fn-call">viewport_outside</span>(table: <span class="ty"><a href="stdlib-types.html">i64</a></span>, into_target: <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; {</span>
+<span id="tests-same-as-gl-loft-L1095">  dev = gpu::<span class="fn-call">open</span>(table, <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"viewport"</span>) ?? <span class="kw">return</span> [];</span>
+<span id="tests-same-as-gl-loft-L1096">  pipe = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">tinted</span>(), gpu::<span class="en">State</span> { into: <span class="kw">if</span> into_target { gpu::<span class="en">INTO_COLOUR</span> } <span class="kw">else</span> { gpu::<span class="en">INTO_WINDOW</span> } }) ?? <span class="kw">return</span> [];</span>
+<span id="tests-same-as-gl-loft-L1097">  corners = dev.<span class="fn-call">buffer</span>([</span>
+<span id="tests-same-as-gl-loft-L1098">    -<span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>,</span>
+<span id="tests-same-as-gl-loft-L1099">    <span class="nm">1.0f</span>, -<span class="nm">0.6f</span>, <span class="nm">0.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>,</span>
+<span id="tests-same-as-gl-loft-L1100">    -<span class="nm">0.2f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">0.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">1.0f</span></span>
+<span id="tests-same-as-gl-loft-L1101">  ]);</span>
+<span id="tests-same-as-gl-loft-L1102">  colour = dev.<span class="fn-call">texture</span>(<span class="nm">64</span>, <span class="nm">48</span>);</span>
+<span id="tests-same-as-gl-loft-L1103">  target = dev.<span class="fn-call">colour_target</span>(colour);</span>
+<span id="tests-same-as-gl-loft-L1104">  <span class="kw">if</span> into_target { dev.<span class="fn-call">begin</span>(target, gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF202020</span>); } <span class="kw">else</span> { dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF202020</span>); }</span>
+<span id="tests-same-as-gl-loft-L1105">  dev.<span class="fn-call">bind</span>(pipe);</span>
+<span id="tests-same-as-gl-loft-L1106">  dev.<span class="fn-call">vertices</span>(corners);</span>
+<span id="tests-same-as-gl-loft-L1107">  dev.<span class="fn-call">viewport</span>(-<span class="nm">20</span>, -<span class="nm">10</span>, <span class="nm">50</span>, <span class="nm">40</span>);</span>
+<span id="tests-same-as-gl-loft-L1108">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">3</span>);</span>
+<span id="tests-same-as-gl-loft-L1109">  dev.<span class="fn-call">viewport</span>(<span class="nm">40</span>, <span class="nm">30</span>, <span class="nm">64</span>, <span class="nm">48</span>);</span>
+<span id="tests-same-as-gl-loft-L1110">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">3</span>);</span>
+<span id="tests-same-as-gl-loft-L1111">  dev.<span class="fn-call">viewport</span>(-<span class="nm">100</span>, <span class="nm">20</span>, <span class="nm">300</span>, <span class="nm">20</span>);</span>
+<span id="tests-same-as-gl-loft-L1112">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">3</span>);</span>
+<span id="tests-same-as-gl-loft-L1113">  dev.<span class="fn-call">viewport</span>(<span class="nm">10</span>, -<span class="nm">4000</span>, <span class="nm">20</span>, <span class="nm">8000</span>);</span>
+<span id="tests-same-as-gl-loft-L1114">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">3</span>);</span>
+<span id="tests-same-as-gl-loft-L1115">  dev.<span class="fn-call">scissor</span>(<span class="nm">30</span>, <span class="nm">2</span>, <span class="nm">30</span>, <span class="nm">12</span>);</span>
+<span id="tests-same-as-gl-loft-L1116">  dev.<span class="fn-call">viewport</span>(-<span class="nm">30000</span>, -<span class="nm">30000</span>, <span class="nm">60064</span>, <span class="nm">60048</span>);</span>
+<span id="tests-same-as-gl-loft-L1117">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">3</span>);</span>
+<span id="tests-same-as-gl-loft-L1118">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-same-as-gl-loft-L1119">  c = <span class="kw">if</span> into_target { dev.<span class="fn-call">capture_of</span>(target) } <span class="kw">else</span> { dev.<span class="fn-call">capture</span>() };</span>
+<span id="tests-same-as-gl-loft-L1120">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
+<span id="tests-same-as-gl-loft-L1121">  c</span>
+<span id="tests-same-as-gl-loft-L1122">}</span>
+<span id="tests-same-as-gl-loft-L1123"></span>
+<span id="tests-same-as-gl-loft-L1124"><span class="kw">fn</span> <span class="fn-call">test_a_viewport_that_reaches_outside_what_it_draws_into</span>() {</span>
+<span id="tests-same-as-gl-loft-L1125">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-same-as-gl-loft-L1126">  gl = <span class="fn-call">viewport_outside</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="kw">false</span>);</span>
+<span id="tests-same-as-gl-loft-L1127">  <span class="cm">// Apple's software renderer draws a viewport that reaches far outside wrongly: against counts</span></span>
+<span id="tests-same-as-gl-loft-L1128">  <span class="cm">// made by hand it covers 893 of 1045 pixels for (-100, 20, 300, 20) and none of 528 for</span></span>
+<span id="tests-same-as-gl-loft-L1129">  <span class="cm">// (10, -4000, 20, 8000), where Metal covers them.  Against it, those two are counted by hand</span></span>
+<span id="tests-same-as-gl-loft-L1130">  <span class="cm">// in `host.loft` instead.</span></span>
+<span id="tests-same-as-gl-loft-L1131">  <span class="kw">if</span> <span class="fn-call">software_reference</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-same-as-gl-loft-L1132">  <span class="fn-call">agree</span>(gl, <span class="fn-call">viewport_outside</span>(gpu_metal::<span class="fn-call">table</span>(), <span class="kw">false</span>), <span class="st">"a viewport outside the window"</span>, <span class="nm">0</span>, <span class="nm">0</span>);</span>
+<span id="tests-same-as-gl-loft-L1133">  <span class="fn-call">agree</span>(<span class="fn-call">viewport_outside</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="kw">true</span>), <span class="fn-call">viewport_outside</span>(gpu_metal::<span class="fn-call">table</span>(), <span class="kw">true</span>), <span class="st">"a viewport outside a target"</span>, <span class="nm">0</span>, <span class="nm">0</span>);</span>
+<span id="tests-same-as-gl-loft-L1134">}</span>
 </code></pre>
 <h2 id="tests-two-devices-loft">tests/two_devices.loft</h2>
 <pre class="src"><code><span id="tests-two-devices-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>

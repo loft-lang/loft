@@ -1,0 +1,35 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 case for the reason `holder`, in the shape of the self-hosted elaborator's
+// `first_pass_fields`: the node list is indexed by an unwrapped optional (`t.nodes[at!]`), a
+// `match` captures the node's vector field and walks it, and a callee appends nodes to the
+// list.  Guards @FR-I-Position: the walk goes on over the same elements, wherever the list's
+// storage now is.  The re-read reads `at` without its null check, which passed when the
+// capture was taken.
+// Hand-computed: the walk over node 1's kids (4 5 6) stands on 5 when twenty nodes are
+// appended, so it gives 4 5 6, and the list holds 22 nodes.
+// EXPECT: 4 5 6 | 22
+enum Node {
+  Leaf { v: integer },
+  Group { kids: vector<integer> }
+}
+struct Tree { nodes: vector<Node> }
+fn add(t: Tree, v: integer) { t.nodes += [Leaf { v: v }]; }
+fn walk(t: Tree, at: integer?) -> text {
+  out = "";
+  match t.nodes[at!] {
+    Group { kids } => {
+      for k in kids {
+        if k == 5 { for i in 0..20 { add(t, i); } }
+        out += "{k} ";
+      }
+    },
+    _ => {}
+  }
+  out
+}
+fn main() {
+  t = Tree { nodes: [Group { kids: [1, 2, 3] }, Group { kids: [4, 5, 6] }] };
+  r = walk(t, 1);
+  println("{r}| {len(t.nodes)}");
+}

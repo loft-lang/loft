@@ -72,6 +72,7 @@ impl Drop for Guard {
 /// every request below names (`/ws?t=…`), as a launcher hands on its own.
 const TEST_TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
+// Guards the finding written up in doc/security/2026-11-debug-control-origin.md.
 /// Whether an upgrade sent as a browser page of `origin` would send it is answered with
 /// anything but `101` — the endpoint must be listening, so a refusal is a refusal.
 fn ws_refused_as(port: u16, origin: &str) -> bool {
@@ -780,6 +781,7 @@ fn main() {{
     let _ = fa::remove_file(&err_path);
 }
 
+// Guards the finding written up in doc/security/2026-11-debug-channel-run-token.md.
 /// @PLN18 08-S5 (connector half) — swap a CLIENT process under its running
 /// world.  Driven over the client's own control endpoint: rebuild (a cache
 /// hit — the self-swap) then swap; the retiring client signals the new
@@ -983,6 +985,7 @@ fn main() {{
     let _ = fa::remove_file(&err_path);
 }
 
+// Guards the finding written up in doc/security/2026-11-debug-channel-run-token.md.
 /// @PLN18 08-S5, connector half, on the C backend: the client is a C build, rebuilt through the
 /// driver (`--check --native-c`) and swapped over its own debug endpoint, as its Rust-writer twin
 /// above is.
@@ -1175,6 +1178,7 @@ fn main() {{
     let _ = fa::remove_file(&err_path);
 }
 
+// Guards the finding written up in doc/security/2026-11-debug-control-origin.md.
 /// @PLN18 08-S7 (connector half) — debug a CLIENT process via its own
 /// control endpoint.  A connector has no game port a debugger could dial,
 /// so under LOFT_DEBUG_CONTROL=1 it binds a loopback listener and announces
@@ -2923,6 +2927,7 @@ fn the_shared_client_loop_calls_only_natives_the_browser_kernel_has() {
     );
 }
 
+// Guards the finding written up in doc/security/2026-11-debug-channel-run-token.md.
 /// `@C172` — on the game port, a debug command acts only for a peer whose opening request named
 /// this run's token: one without it, and one naming another token, play the game and get no
 /// answer to the same command an agent with it is answered.  Both backends: the interpreter's
@@ -2996,6 +3001,7 @@ fn main() {{
     }
 }
 
+// Guards the finding written up in doc/security/2026-11-engine-host-frame-deadline.md.
 /// The kernel serves every peer from one thread, so a message gets a budget of its own once
 /// its first bytes are in: five seconds for an upgrade request's head and for a frame.  A peer
 /// that sends one byte per read, each well inside the read timeout, is dropped when the budget
@@ -3087,6 +3093,7 @@ fn main() {
     (Guard(Some(child)), prog)
 }
 
+// Guards the finding written up in doc/security/2026-11-tls-ssh-and-websocket-floors.md.
 /// A client's frame must be masked (RFC 6455 § 5.1): the kernel closes a connection whose
 /// client sends an unmasked one, and does not take its payload as a message, where a masked
 /// one is answered and the kernel serves on.  Both kernels.

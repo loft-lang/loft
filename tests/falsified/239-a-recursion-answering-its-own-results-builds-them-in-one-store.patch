@@ -1,0 +1,23 @@
+diff --git a/src/host_result.rs b/src/host_result.rs
+index 595271e81e..f02247a380 100644
+--- a/src/host_result.rs
++++ b/src/host_result.rs
+@@ -791,7 +791,7 @@ fn split_store_body(data: &mut Data, d_nr: u32, ops: &Ops, shape: &Shape) -> u32
+         &name,
+         "a store body (@PLN239 P4 S4, @FR-R-HostStore)",
+     );
+-    let free_in = data.def_nr("OpFreeRecordIn");
++    let free_in = data.def_nr("OpFreeRef");
+     let mut code = std::mem::replace(&mut data.definitions[hs as usize].code, Value::Null);
+     store_body(&mut code, d_nr, hs, shape, ops, free_in);
+     data.definitions[hs as usize].code = code;
+@@ -849,7 +849,8 @@ fn store_body(v: &mut Value, f: u32, hs: u32, shape: &Shape, ops: &Ops, free_in:
+         Value::Call(op, args) if *op == ops.release => {
+             let rec = args[0].clone();
+             let tp = args[2].clone();
+-            *v = Value::Call(free_in, vec![rec, tp]);
++            let _ = tp;
++            *v = Value::Call(free_in, vec![rec]);
+         }
+         Value::Block(bl) => {
+             bl.operators.retain(|o| {

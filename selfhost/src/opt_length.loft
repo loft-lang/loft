@@ -404,7 +404,7 @@ fn buffer_parts(b: ir::Bundle, test: ir::Node, mint: ir::Node, clear: ir::Node) 
     match loop_shape::unspan(item) {
       NdCall { def_nr, args } => {
         name = def_name(b, def_nr);
-        if name != "OpFreeRefIfDistinct" && name != "OpDatabase" && name != "OpSetInt4" {
+        if name != "OpFreeRefIfDistinct" && name != "OpFreeRef" && name != "OpPutRef" && name != "OpDatabase" && name != "OpSetInt4" {
           return [];
         }
         for a in args {

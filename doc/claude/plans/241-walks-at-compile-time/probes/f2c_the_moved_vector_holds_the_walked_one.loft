@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1 probe — the red cell: the moved vector's elements HOLD the walked vector (README.md § Phases).
+// The body walks `a`, the `inner` of the first element of `b`, and inserts a new first element into `b`.  A vector of `Wrap` may hold a vector of integers, so the walk stays followed by the table.  Guards @FR-I-Position: the walk goes on over the vector it started on.
+// Hand-computed: the walked vector is 1 2 3 4 whatever moves around it; `b` ends with the new element first.
+// EXPECT: 1 2 3 4 | 9 / 1 2 3 4
+struct Wrap { inner: vector<integer> }
+fn k(a: vector<integer>, b: vector<Wrap>) -> text {
+  out = "";
+  for n in a { if n == 2 { b.insert(0, Wrap { inner: [9] }); } out += "{n} "; }
+  out
+}
+fn show(w: Wrap) -> text { r = ""; for n in w.inner { if r != "" { r += " "; } r += "{n}"; } r }
+fn main() {
+  w = [Wrap { inner: [1, 2, 3, 4] }];
+  r = k(w[0].inner, w);
+  println("{r}| {show(w[0])} / {show(w[1]!)}");
+}

@@ -344,6 +344,7 @@ fn markdown_renderer_pins_high_impact_features() {
     assert_eq!(triple, 0, "P272 em-dash widening regressed");
 }
 
+// Guards the finding written up in doc/security/2026-11-path-inside-and-viewer-traversal.md.
 /// The viewer serves files from the project root and nothing outside it.  A request's path is
 /// written by whoever sent the request, so `/raw/`, `/file/` and `/tree/` read theirs as a path
 /// UNDER the root: an absolute one, or one whose `..` steps above the root, is answered 403 and

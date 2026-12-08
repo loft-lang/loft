@@ -479,6 +479,31 @@ impl Run<'_> {
                 ),
             );
         }
+        // `@FR-H-DropOnce`: a hook on a store whose hook already ran on every path here, with
+        // no new content between, runs it twice for one value (a buffer's hook run over the
+        // local it delivered to, and the literal backing that local named ran its own).
+        // OPT-IN (`LOFT_RECORDS_HOOK_TWICE=1`): `dropped_must` is "hooked on every path where
+        // live", and a loop join leaves a store only maybe live, so the check reads correct
+        // loops as two drops (92 over the corpus).  A ratchet, not a gate, until it is path-
+        // sensitive (STORE_RECORDS.md § Open work).
+        if unless.is_none()
+            && crate::env_once!(std::env::var_os("LOFT_RECORDS_HOOK_TWICE").is_some())
+            && let Some(k) = Self::stores_of(&Self::pts(st, v))
+                .into_iter()
+                .find(|k| info_of(st, *k).has(LIVE) && st.dropped_must.contains(k))
+        {
+            let name = self.var_name(v);
+            let at = self.sites[k.site as usize].line;
+            self.find(
+                "hook-twice",
+                u32::MAX,
+                format!(
+                    "{} runs its drop hook on `{name}`, whose value (made at line {at}) already \
+                     had its hook run on every path here: one value, two drops",
+                    self.data.def(d).name()
+                ),
+            );
+        }
         for k in Self::stores_of(&Self::pts(st, v)) {
             if let Some(w) = unless {
                 st.dropped_unless.insert((k, w));
@@ -717,7 +742,13 @@ impl Run<'_> {
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_SHARED").is_some())
         {
             let held = Self::pts(&st, old);
-            let named = Self::pts(&st, new);
+            let mut named = Self::pts(&st, new);
+            // A store `new` reaches through a factory's capture (`factory_shared`, @C180) is
+            // the CAPTURED argument's, not the closure record `new` holds, and the run-time
+            // test compares records: `old` keeps it (loft#2831).
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_FRESH").is_some()) {
+                named.retain(|p| !matches!(p, Pt::Store(k) if self.borrowed_by(new, *k)));
+            }
             let mut s = st;
             let one = matches!(Self::stores_of(&held)[..], [k]
                 if held.iter().all(|p| *p == Pt::Store(k))
@@ -1004,7 +1035,36 @@ impl Run<'_> {
             }
             _ => {}
         }
-        let (mut s, vals) = if self.summaries.contains_key(&d) {
+        // @C180 — a fn-ref's own operations (its release, its cascade, its record read out)
+        // touch the closure RECORD alone, never the stores it borrows through a factory's
+        // capture (`Self::borrowed_by`): those are read only by a call through it.  Read as a
+        // use of every store it names, the release after the captured owner's own was a read
+        // after the end that no run makes.
+        let fn_ref_arg = if let Some(Value::Var(x)) = args.first().map(Value::unspan) {
+            let var_tp = self.data.def(self.d_nr).variables.tp(*x);
+            matches!(var_tp.base(), crate::data::Type::Function(..))
+        } else {
+            false
+        };
+        let own_record_op = fn_ref_arg
+            && !self.factory_shared.is_empty()
+            && matches!(
+                self.data.def(d).name(),
+                "OpDropFnRef" | "OpFreeRef" | "OpFnRefClosure"
+            );
+        let (mut s, vals) = if own_record_op {
+            let mut s = st;
+            let mut vals = Vec::with_capacity(args.len());
+            for a in args {
+                let (s2, value) = self.eval(a, s)?;
+                if let Value::Var(x) = a.unspan() {
+                    self.use_var_except_borrowed(&s2, *x, "a call");
+                }
+                vals.push(value);
+                s = s2;
+            }
+            (s, vals)
+        } else if self.summaries.contains_key(&d) {
             self.user_call_args(args, st)?
         } else if matches!(
             self.data.def(d).name(),
@@ -1158,6 +1218,8 @@ impl Run<'_> {
                     !s.vars.iter().any(|(&v, p)| {
                         v != f
                             && p.contains(&Pt::Store(*k))
+                            // A factory's answer borrows the record; it is no holder of it.
+                            && !self.fn_borrowed.get(&v).is_some_and(|b| b.contains(k))
                             && (v >= function.count()
                                 || self.released_records.contains(&v)
                                 || !(super::decide::is_record_name(function.name(v))
@@ -1567,7 +1629,18 @@ impl Run<'_> {
                 },
             ));
         }
-        if def.returned().heap_dep().is_none() && !fn_answer {
+        // loft#2831 — a closure the callee builds and answers (`Fresh`) is a store of its own,
+        // as a fn-ref copied out of a field is (`OpCopyClosure`): the holder releases it or
+        // hands it on, and a factory's answer that captured it reads it.  Without it the
+        // records saw no store a fn-ref local owns, so its release under a closure that still
+        // read it was no read after the end.  `LOFT_RECORDS_NO_FN_FRESH=1` reads it as before.
+        let fn_fresh = matches!(def.returned().base(), crate::data::Type::Function(..))
+            && matches!(self.summaries.get(&d), Some(Summary::Fresh))
+            && self
+                .fn_fresh_calls
+                .contains(&(std::ptr::from_ref(node) as usize))
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_FRESH").is_some());
+        if def.returned().heap_dep().is_none() && !fn_answer && !fn_fresh {
             if bodied {
                 self.call_write_backs(&mut s, node, d, args);
             }
@@ -1686,11 +1759,35 @@ impl Run<'_> {
             };
             return Some((s, val));
         }
+        // A moved variant (`variants`, `@FR-F-ParamHeap` as a move) is handed the store of each
+        // argument its mask names: the callee releases it or answers it, so for the caller it
+        // has ended under every name that held it, and a later free or read through one of them
+        // is the caller's fault (`Run::own_moved_params` is the callee's half).
+        let moved = def.moved_params();
+        if moved != 0 {
+            for (i, v) in vals.iter().enumerate() {
+                if i >= 64 || moved & (1 << i) == 0 {
+                    continue;
+                }
+                for k in Self::stores_of(&v.pts) {
+                    if let Some(info) = s.stores.get_mut(&k)
+                        && info.status & LIVE != 0
+                    {
+                        info.ended = std::mem::take(&mut info.live);
+                        info.status = (info.status & !LIVE) | ENDED | HANDED;
+                        info.alts.clear();
+                    }
+                }
+            }
+        }
         let val = match self.summaries.get(&d).copied().unwrap_or(Summary::Unknown) {
             Summary::Bottom => Val::null(),
             Summary::Unknown => Val::unknown(),
             Summary::Fresh => {
                 let site = self.site(node, Origin::Call(d));
+                if fn_fresh {
+                    self.fn_fresh_sites.insert(site);
+                }
                 let k = Self::fresh(&mut s, site);
                 // A `-> T?` callee may answer null instead: the store is live only where the
                 // answer names it.
@@ -1910,6 +2007,24 @@ impl Run<'_> {
                 }
             }
         };
+        // A callee that fills a hidden buffer gives the store it answers new content, with a
+        // lease of its own: a hook run on the value it held before settles nothing now.
+        let function = &self.data.def(self.d_nr).variables;
+        let buffers: BTreeSet<SKey> = args
+            .iter()
+            .filter_map(|a| match a.unspan() {
+                Value::Var(b) if function.name(*b).starts_with("__ref_") => Some(*b),
+                _ => None,
+            })
+            .flat_map(|b| Self::stores_of(&Self::pts(&s, b)))
+            .collect();
+        for k in Self::stores_of(&val.pts) {
+            if buffers.contains(&k) {
+                s.dropped.remove(&k);
+                s.dropped_must.remove(&k);
+                s.dropped_unless.retain(|(x, _)| *x != k);
+            }
+        }
         self.call_write_backs(&mut s, node, d, args);
         Some((s, val))
     }

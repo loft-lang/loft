@@ -1065,7 +1065,12 @@ fn call(s: Scan, d: integer, args: vector<ir::Node>) {
   }
   if name == "OpSliceVector" && n == 5 && is_frame(s, args[1]!) {
     s.sites += 1;
-    walk(s, args[0]!);
+    dst = args[0]!;
+    if call_name(s.b, dst) == "OpGetField" && len(call_args(dst)) == 3 {
+      walk(s, call_args(dst)[0]!);
+    } else {
+      walk(s, dst);
+    }
     walk(s, args[2]!);
     walk(s, args[3]!);
     return;
@@ -1740,7 +1745,10 @@ pub fn plan(b: ir::Bundle) -> DvPlan {
       }
     }
     fi = fn_entry(p, g);
-    f = p.fns[fi]!;
+    f = &p.fns[fi];
+    if f == null {
+      continue;
+    }
     if f.region {
       sl = span_locals(b, p, g, exact);
       if trace_on() {

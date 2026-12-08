@@ -143,6 +143,11 @@ fn is_captured(f: ir::Function, v: integer) -> boolean {
   in_range(f, v) && f.variables[v]!.captured
 }
 
+// src/variables/mod.rs:5175 fn copies_captured_projection.
+pub fn copies_captured_projection(f: ir::Function, v: integer) -> boolean {
+  in_range(f, v) && f.variables[v]!.captured && f.variables[v]!.materialised && env_variable("LOFT_NO_CAPTURED_ELEMENT_COPY") == null
+}
+
 // src/variables/mod.rs:4296 fn is_view_elided.
 fn is_view_elided(f: ir::Function, v: integer) -> boolean {
   in_range(f, v) && f.variables[v]!.view_elided
@@ -893,17 +898,57 @@ pub fn owned_ref(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, v: i
 // `nullable_reads` false; its offset, depth and index bookkeeping never changes where it stops
 // or what variable it answers, so only the variable is carried.
 pub fn projection_container_var(b: ir::Bundle, value: ir::Node) -> integer? {
+  projection_container_walk(b, value, [], [])
+}
+
+fn slot_read_var(b: ir::Bundle, v: integer, slot_vars: vector<integer>, slot_reads: vector<ir::Node>) -> integer? {
+  at = len(slot_vars) - 1;
+  while at >= 0 {
+    if slot_vars[at]! == v {
+      return projection_container_walk(b, slot_reads[at]!, slot_vars, slot_reads);
+    }
+    at -= 1;
+  }
+  v
+}
+
+fn walk_slot_set(b: ir::Bundle, op: ir::Node, tail: ir::Node, slot_vars: vector<integer>, slot_reads: vector<ir::Node>) -> integer? {
+  match op {
+    NdSpan { pos: _, inner } => walk_slot_set(b, inner, tail, slot_vars, slot_reads),
+    NdSet { var: tmp, inner: read } => projection_container_walk(b, tail, slot_vars + [tmp], slot_reads + [read]),
+    _ => null,
+  }
+}
+
+fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<integer>, slot_reads: vector<ir::Node>) -> integer? {
   match value {
-    NdSpan { pos: _, inner } => projection_container_var(b, inner),
+    NdSpan { pos: _, inner } => projection_container_walk(b, inner, slot_vars, slot_reads),
+    NdVar { n: sv } => {
+      at = len(slot_vars) - 1;
+      while at >= 0 {
+        if slot_vars[at]! == sv {
+          return projection_container_walk(b, slot_reads[at]!, slot_vars, slot_reads);
+        }
+        at -= 1;
+      }
+      null
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "nullable_slot_read" && len(bl.operators) == 2 && env_variable("LOFT_NO_SLOT_READ_PLACE") == null {
+        return walk_slot_set(b, bl.operators[0]!, bl.operators[1]!, slot_vars, slot_reads);
+      }
+      null
+    },
     NdIf { cond, t, f } => {
       vc = own::variant_check_subject(b, t, f);
       if vc != null {
-        return vc;
+        return slot_read_var(b, vc!, slot_vars, slot_reads);
       }
       // A tagged `__nullable<S>` slot's read is the slot's payload when present
       // (`@FR-L-Null-Tag`): the walk goes on into it.
       if tag_read_payload(b, cond, t, f) {
-        return projection_container_var(b, t);
+        return projection_container_walk(b, t, slot_vars, slot_reads);
       }
       null
     },
@@ -912,13 +957,18 @@ pub fn projection_container_var(b: ir::Bundle, value: ir::Node) -> integer? {
         rdeps = own::depend_of(returned(b.data.definitions[def_nr]!));
         rp = rdeps[0] ?? 0;
         ra = args[if rp >= 0 && rp < len(args) { rp } else { 0 }];
-        return if ra == null { null } else { own::var_of(ra!) ?? own::discharged_variable(ra!) ?? projection_container_var(b, ra!) };
+        if ra == null {
+          return null;
+        }
+        rv = own::var_of(ra!) ?? own::discharged_variable(ra!);
+        return if rv != null { slot_read_var(b, rv!, slot_vars, slot_reads) } else { projection_container_walk(b, ra!, slot_vars, slot_reads) };
       }
       if !own::is_projection_op(b, def_nr) || len(args) == 0 {
         return null;
       }
       // A bare-variable discharge (`va!.p`) is `va` itself (`discharged_variable`).
-      own::var_of(args[0]!) ?? own::discharged_variable(args[0]!) ?? projection_container_var(b, args[0])
+      av = own::var_of(args[0]!) ?? own::discharged_variable(args[0]!);
+      if av != null { slot_read_var(b, av!, slot_vars, slot_reads) } else { projection_container_walk(b, args[0], slot_vars, slot_reads) }
     }
     _ => null,
   }

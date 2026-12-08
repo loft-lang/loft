@@ -1,0 +1,83 @@
+diff --git b/src/c/body/transient.rs a/src/c/body/transient.rs
+index 653434d1a1..0d1c72deb3 100644
+--- b/src/c/body/transient.rs
++++ a/src/c/body/transient.rs
+@@ -766,12 +766,11 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
+         ("", "")
+     };
+     let push = crate::c::frame_push(cx, key.d);
+-    let (walk_enter, walk_leave) = crate::c::walk_frame(&body);
+     let wrapper = if rtype == "void" {
+-        format!("{push}{mark}{walk_enter}    {call};\n{walk_leave}{back}    loft_frame_pop(cx);\n")
++        format!("{push}{mark}    {call};\n{back}    loft_frame_pop(cx);\n")
+     } else {
+         format!(
+-            "{push}{mark}{walk_enter}    {rtype} r = {call};\n{walk_leave}{back}    loft_frame_pop(cx);\n    return r;\n"
++            "{push}{mark}    {rtype} r = {call};\n{back}    loft_frame_pop(cx);\n    return r;\n"
+         )
+     };
+     let inner_sig = format!("static {rtype} {inner}({params})");
+@@ -1135,7 +1134,6 @@ impl Cx<'_> {
+             .map(|p| p.rsplit([' ', '*']).next().unwrap_or(""))
+             .collect();
+         let push = crate::c::frame_push(self, d);
+-        let (walk_enter, walk_leave) = crate::c::walk_frame(&body);
+         let (enter, leave) = match dv_root {
+             Some(b) => {
+                 let frame = super::var_name(self.data.def(d).variables().name(b), b);
+@@ -1149,7 +1147,7 @@ impl Cx<'_> {
+         let _ = writeln!(self.gen_decls.borrow_mut(), "{inner_sig};\n{sig};");
+         let _ = write!(
+             self.gen_bodies.borrow_mut(),
+-            "\n{inner_sig} {{\n{body}}}\n\n{sig} {{\n{push}{walk_enter}{enter}    {inner}({});\n{leave}{walk_leave}    loft_frame_pop(cx);\n}}\n",
++            "\n{inner_sig} {{\n{body}}}\n\n{sig} {{\n{push}{enter}    {inner}({});\n{leave}    loft_frame_pop(cx);\n}}\n",
+             call.join(", ")
+         );
+         Ok(())
+diff --git b/src/c/mod.rs a/src/c/mod.rs
+index 792e23950f..e48c52089d 100644
+--- b/src/c/mod.rs
++++ a/src/c/mod.rs
+@@ -5798,26 +5798,6 @@ fn strip_safepoints(body: &str) -> String {
+     out
+ }
+ 
+-/// The walk frame of a body that registers a walk (`loft_walk_begin`): the statements that
+-/// enter it and leave it, or two empty strings for a body that registers none.  A walk's slot
+-/// is owned by `cx->walk_depth` (`loft_rt.h`), and a `loft_walk_begin` frees a live slot of the
+-/// same owner and site, the slot an earlier pass of the same loop left.  So every frame that
+-/// registers a walk raises the depth: a callee whose walk took its caller's depth would free
+-/// the caller's walk at its own begin when the two loops share a site number, and its
+-/// `OpWalkEndFrame` would end the caller's walks too, and the caller's loop would stop
+-/// early (`@FR-I-Position`).  Every wrapper that calls a body keeps it — [`framed`]'s and each
+-/// twin's, beside [`frame_push`].
+-pub(crate) fn walk_frame(body: &str) -> (&'static str, &'static str) {
+-    if body.contains("loft_walk_begin(") {
+-        (
+-            "    uint32_t wm = ++cx->walk_depth;\n",
+-            "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n",
+-        )
+-    } else {
+-        ("", "")
+-    }
+-}
+-
+ /// The statement that pushes the frame a call of loft function `d` keeps: the call chain a
+ /// halt prints and, in a development build, the call-depth cap (`loft_frame_push`).  Every
+ /// form a call of `d` can take keeps it — [`framed`]'s wrapper and each twin's (the work
+@@ -5985,9 +5965,12 @@ fn framed(
+             "    if (cx->nfnrefs != fm) loft_fnref_release(cx, fm);\n".to_string(),
+         )
+     };
+-    let (walk_enter, walk_leave) = walk_frame(body);
+-    push.push_str(walk_enter);
+-    release.push_str(walk_leave);
++    if body.contains("loft_walk_begin(") {
++        push.push_str("    uint32_t wm = ++cx->walk_depth;\n");
++        release.push_str(
++            "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n",
++        );
++    }
+     if ret == CType::Void {
+         format!(
+             "{push}{dv_enter}    {call};\n{dv_leave}{release}    LOFT_HOLD_BACK(hm);\n    loft_frame_pop(cx);\n"

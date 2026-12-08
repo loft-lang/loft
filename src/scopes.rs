@@ -81,7 +81,11 @@ mod backings;
 mod branches;
 mod buffer_detach;
 mod buffers;
+mod by_index;
 pub(crate) use buffers::body_block_mut;
+pub(crate) use by_index::{
+    rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
+};
 mod capture_adoption;
 mod capture_builds;
 mod closure_keep;
@@ -90,6 +94,7 @@ mod construct_elide;
 mod convert;
 mod disturbance;
 mod drops;
+mod fn_param_targets;
 mod free_vars;
 mod get_free_vars;
 mod handles;
@@ -234,6 +239,9 @@ struct Scopes<'s> {
     /// Every call buffer (`__ref_N`) each vector local is bound through anywhere in the function
     /// ([`vector_call_buffers`]), keyed by the pre-scan id.
     vector_call_buffers: HashMap<u16, Vec<u16>>,
+    /// The droppable vector locals whose producers own their values, each with its call
+    /// buffers ([`backings::producer_owned_vectors`]), keyed by the pre-scan id.
+    producer_owned: HashMap<u16, Vec<u16>>,
     /// The vector locals promoted onto the return buffer that a statement has already filled
     /// ([`Scopes::promoted_vector_refill`]).
     promoted_filled: HashSet<u16>,
@@ -721,11 +729,15 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // program cache's image) holds every rewrite's result, and a second run is not a no-op —
     // a buffer detached twice reads as another statement, so a warm load emitted other code
     // than the cold run that took the image.
-    let fresh: Vec<u32> = (0..data.definitions())
+    let mut fresh: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             matches!(data.def(d).def_type, DefType::Function) && !data.def(d).variables.done
         })
         .collect();
+    // @PLN239 P4 S4 — a local stored back, `t = f(t)`, names `f`'s MOVED variant where the
+    // move cannot be observed; on the parser's final bodies, before any rewrite of this pass,
+    // and the variants are checked with the rest.
+    fresh.extend(crate::variants::rewrite_program(data, &fresh));
     // `@C188` — a plain heap parameter handed to a `&` parameter its callee writes whole is
     // rebound to a copy of its own first, on the parser's bodies before any fact is read.
     param_handoff::rewrite_program(data, &fresh);
@@ -765,7 +777,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // into its destination slot instead of copy-then-free. Gated on `LOFT_MOVE_ELIDE`; a no-op
     // off (byte-identical). Runs AFTER borrow elision — the two cover disjoint verdicts (borrow
     // vs owned copy), so ordering is safe, but move-elision assumes the copy still stands.
-    move_elide(data, &fresh);
+    move_elide(data, database, &fresh);
     // @PLN101 — insert value-struct copies (BEFORE the ownership scan, so the emitted
     // OpDatabase makes each copied local classify Owned on its own).
     value_struct_copy(data, &fresh);

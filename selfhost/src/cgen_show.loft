@@ -93,6 +93,35 @@ fn flag(on: boolean) -> integer {
 
 // `fields_fn`: `write_struct` over `fields` as `loft_showf{tp}`, framed by the `complex` flag
 // of the type the caller renders.
+// `@C182`, C18 step 5b — the payload type and position of a tagged `__nullable<S>` child.
+fn tagged_child_payload(b: ir::Bundle, c: integer, ptp_out: &integer, pp_out: &integer) -> boolean {
+  if c < 0 || c >= len(b.types) || !b.types[c]!.name.starts_with("__nullable<") {
+    return false;
+  }
+  match b.types[c]!.parts[0]! {
+    PtEnum { values } => {
+      for vp in values {
+        if vp.nr >= 0 && vp.nr < len(b.types) {
+          match b.types[vp.nr]!.parts[0]! {
+            PtEnumValue { value: _, fields: st } => {
+              for pf in st {
+                if pf.name == "payload" {
+                  ptp_out = pf.content;
+                  pp_out = pf.position;
+                  return true;
+                }
+              }
+            },
+            _ => {},
+          }
+        }
+      }
+      false
+    },
+    _ => false,
+  }
+}
+
 fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -> text {
   shown: vector<ir::DbField> = [];
   for f in fields {
@@ -115,7 +144,13 @@ fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -
         _ => -1,
       };
       if tail >= 0 {
-        out += "    loft_show_tail(cx, s, loft_show1_{tail}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), ind + 1);\n";
+        ptp = -1;
+        pp = 0;
+        if tagged_child_payload(x.b, tail, ptp, pp) {
+          out += "    loft_show_tail_tagged(cx, s, loft_show1_{ptp}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), {pp}, ind + 1);\n";
+        } else {
+          out += "    loft_show_tail(cx, s, loft_show1_{tail}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), ind + 1);\n";
+        }
         continue;
       }
     }

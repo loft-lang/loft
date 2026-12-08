@@ -3534,6 +3534,24 @@ pub fn loop_buffer_capture_borrows() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_BUFFER_CAPTURE_BORROWS"))
 }
 
+/// `LOFT_NO_CAPTURED_VIEW_BORROWS=1` — a closure over a view the loop binds again (a loop
+/// variable, a field projection) adopts the viewed store, and where the build is conditional
+/// the frame releases a view it does not own: the store is freed twice (loft#2835).
+#[must_use]
+pub fn captured_view_borrows() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_VIEW_BORROWS"))
+}
+
+/// `LOFT_NO_PASS_CAPTURE_RECORD=1` — a closure record slot that guards a capture the loop binds
+/// to a store of its own each pass is not cleared where the pass ends, so a record built in an
+/// earlier pass keeps every later pass's copy from its release: each leaks (loft#2835).
+#[must_use]
+pub fn pass_capture_record() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_PASS_CAPTURE_RECORD"))
+}
+
 /// `LOFT_NO_FDISP_KEEP_TEMP=1` — a rebind's displaced fn-ref snapshot (`__fdisp_N = f`) counts as
 /// reading `f` as a value when confinement is asked after the scope pass (`closure_keep`), so
 /// the two readings disagree and a capture is released by the frame and by the record.
@@ -3829,6 +3847,16 @@ pub fn write_back_foreign_arg_off() -> bool {
 pub fn other_bind_dep_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_OTHER_BIND_DEP"))
+}
+
+/// `@PLN239` P4 S4 — `LOFT_NO_MOVED_VARIANT=1` keeps every `t = f(t)` on the shared body: the
+/// caller frees the displaced store unless the answer names it, where the moved variant
+/// (`variants::rewrite_program`) hands the store to the callee, which frees it on every exit
+/// that does not answer it.
+#[must_use]
+pub fn moved_variant_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_MOVED_VARIANT"))
 }
 
 /// `LOFT_NO_FRESH_COPY_OF_VIEW=1` — a reassignment from a call that reads the local and may

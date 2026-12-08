@@ -15,7 +15,9 @@
 //! at run time.
 //!
 //! Which locals: one whose link is taken (`cur = &head`) or that is handed to a `&` parameter,
-//! seen on pass 1 (`head_marks`), whose type is `τ?` or `τ` for a struct `τ` on a size cycle.  A
+//! seen on pass 1 (`head_marks`), whose type is `τ?` or `τ` for a struct `τ` on a size cycle, or
+//! for a struct-enum `τ` on one whose link is also re-pointed into a field (`c = &x; while c is
+//! Neg { c = &c.e }`; a link that never steps names one kind of place where it is).  A
 //! local keeps its frame slot where the head node would show: a parameter (its caller decides
 //! its place), a local that is itself a link, one a link ALSO binds to something other than a
 //! field, one copied whole (`x = head` copies, `x = h.f` views) and one a closure captures.
@@ -29,17 +31,34 @@ pub(crate) fn head_cells_enabled() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_HEAD_CELL").is_some())
 }
 
-/// The struct a linked local of type `tp` lives in a head node of, when it needs one: `τ?` or
-/// `τ` for a struct `τ` the program declares that lies on a size cycle.
+/// The type a linked local of type `tp` lives in a head node of, when it needs one: `τ?` or
+/// `τ` for a struct or a struct-enum `τ` the program declares that lies on a size cycle — the
+/// types whose fields of their own type are held out of line (`(B-OutOfLine)`).  A struct-enum
+/// local needs one only where its link also steps into a field (`Parser::mint_head_cells`).
 fn head_target(data: &Data, tp: &Type) -> Option<u32> {
     let (inner, _) = tp.peel_optional();
-    let Type::Reference(t, _) = inner.base() else {
-        return None;
+    let t = match inner.base() {
+        Type::Reference(t, _) if data.def_type(*t) == DefType::Struct => *t,
+        Type::Enum(t, true, _) if data.def_type(*t) == DefType::Enum => *t,
+        // A stub its declaration below has adopted since pass 1 typed the local (`(F-Order)`).
+        Type::Unknown(t)
+            if *t != 0 && matches!(data.def_type(*t), DefType::Struct | DefType::Enum) =>
+        {
+            *t
+        }
+        _ => return None,
     };
-    (!data.def(*t).name().starts_with("__")
-        && data.def_type(*t) == DefType::Struct
-        && data.on_size_cycle(*t))
-    .then_some(*t)
+    (!data.def(t).name().starts_with("__") && data.on_size_cycle(t)).then_some(t)
+}
+
+/// The type of a head node's field for `τ`: the record, or the struct-enum whose variants a
+/// child slot holds, as a declared `τ?` field of a holder is typed.
+fn head_field_type(data: &Data, t: u32) -> Type {
+    if data.def_type(t) == DefType::Enum {
+        Type::Enum(t, true, Deps::none())
+    } else {
+        Type::Reference(t, Deps::none())
+    }
 }
 
 impl Parser {
@@ -52,7 +71,20 @@ impl Parser {
             && self.vars.exists(v)
             && !self.vars.is_argument(v)
             && (self.vars.head_cell(v) != u32::MAX
-                || head_target(&self.data, self.vars.tp(v)).is_some())
+                || head_target(&self.data, self.vars.tp(v)).is_some()
+                // `(F-Order)` — a type declared below is judged by `mint_head_cells`.
+                || (self.first_pass
+                    && (self.names_undeclared_type(self.vars.tp(v))
+                        || matches!(self.vars.tp(v).base(), Type::Unknown(0)))))
+    }
+
+    /// Is `tp` a head node's struct-enum slot, `E?` held as a child — whose read already names
+    /// the variant record, as a holder's `E?` field read does?
+    pub(crate) fn struct_enum_child_slot(&self, tp: &Type) -> bool {
+        tp.is_optional()
+            && matches!(tp.base(), Type::Enum(e, true, _)
+                if self.data.def_type(*e) == DefType::Enum
+                    && self.nullable_payload_struct(*e).is_none())
     }
 
     /// Pass 1 — record that `v` is linked: a `&` bind or a `&` argument names it.
@@ -131,6 +163,7 @@ impl Parser {
     pub(crate) fn mint_head_cells(&mut self) {
         // A link that also names something other than a field (a variable, a place return of a
         // `&` parameter) keeps every local it names in its frame slot: one link, one shape.
+        self.settle_unresolved_binds();
         let links = std::mem::take(&mut self.head_links);
         let vetoed: Vec<(u32, u16)> = links
             .iter()
@@ -156,16 +189,28 @@ impl Parser {
             if !vars.exists(v) || vars.is_argument(v) || vars.head_cell(v) != u32::MAX {
                 continue;
             }
-            let Some(t) = head_target(&self.data, &vars.tp(v).clone()) else {
+            // `(F-Order)` — a local pass 1 could not type takes the type of the item below.
+            let tp = self.late_local_type(f, v);
+            let Some(t) = head_target(&self.data, &tp) else {
                 continue;
             };
-            let dense = !matches!(vars.tp(v), Type::Optional(_));
+            // A struct-enum local moves only where a link that names it is re-pointed into a
+            // field too: its link then reads `τ?`, where a frame-slot link read `τ`, and a link
+            // that never steps has one kind of place without the head node.
+            if self.data.def_type(t) == DefType::Enum
+                && !links.iter().any(|(lf, link, lv)| {
+                    *lf == f && *lv == v && self.slot_links.get(f, link).is_some_and(|x| x.field)
+                })
+            {
+                continue;
+            }
+            let dense = !matches!(tp, Type::Optional(_));
             let name = format!("__head<{}>", self.data.def(t).name());
             let mut cell = self.data.def_nr(&name);
             if cell == u32::MAX {
                 let pos = *self.data.def(t).position();
                 cell = self.data.add_def(&name, &pos, DefType::Struct);
-                let field = Type::Optional(Box::new(Type::Reference(t, Deps::none())));
+                let field = Type::Optional(Box::new(head_field_type(&self.data, t)));
                 let a = self.data.add_attribute(&mut self.lexer, cell, "f", field);
                 self.data.set_attr_nullable(cell, a, true);
             }
@@ -174,6 +219,7 @@ impl Parser {
                 .set_head_cell(v, cell, dense);
         }
         self.head_copied.clear();
+        self.late_local_sources.clear();
         for (f, link, v) in links {
             let field = self.data.definitions[f as usize].variables.head_cell(v) != u32::MAX;
             if let Some(facts) = self.slot_links.get_mut(f, &link) {
@@ -236,6 +282,20 @@ impl Parser {
                 *code = payload;
                 t = dense;
             }
+        }
+        // A struct-enum's slot is a child slot: its read already names the variant record, as
+        // a `τ?` field read of a holder does, so a present local is that read, typed `τ`.
+        if !self.first_pass
+            && (self.vars.head_dense(v) || self.narrowed_non_null.contains(&v))
+            && !crate::env_once!(std::env::var_os("LOFT_HEAD_CELL_READS_SLOT").is_some())
+            && self.struct_enum_child_slot(&t)
+            && let Type::Enum(e, true, _) = t.base()
+        {
+            let dense = Type::Enum(*e, true, Deps::none()).depending(v);
+            let slot = code.clone();
+            self.head_cell_narrowed.retain(|(n, ..)| *n != v);
+            self.head_cell_narrowed.push((v, slot.clone(), slot, t));
+            t = dense;
         }
         // The same for a slot that is a LINK WORD (`@C182`, `Data::element_is_link_word`): its
         // read already names the record (`OpRefFromChildRec`, as a `τ?` field read does), so a

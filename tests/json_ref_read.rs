@@ -70,6 +70,7 @@ fn main() {
 }
 "#;
 
+// Guards the finding written up in doc/security/2026-11-json-ref-type-and-liveness.md.
 #[test]
 fn a_pointer_names_a_live_record_of_the_references_type() {
     let dir = std::env::temp_dir().join(format!("loft_json_ref_read_{}", std::process::id()));

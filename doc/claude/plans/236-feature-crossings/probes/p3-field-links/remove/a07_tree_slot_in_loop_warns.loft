@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C16 ruling probe — on a list, the unlink is the word `#remove`; `slot = slot.next` through a link is refused.
+// LEGAL with the tree lint: a tree slot unlinked in a loop warns as before.
+// EXPECT: warning[walk-or-write]
+struct T { k: integer, left: T?, right: T? }
+fn walk(t: T?) -> text { if t == null { return ""; } "{walk(t.left)}{t.k} {walk(t.right)}" }
+fn mkt() -> T { T { k: 50, left: T { k: 30, left: T { k: 20 }, right: T { k: 40 } }, right: T { k: 70 } } }
+fn find(slot: &T?, k: integer) -> boolean { while slot != null && slot.k != k { if k < slot.k! { slot = slot.left; } else { slot = &slot.right; } } slot != null }
+fn main() { t = mkt(); println("{find(t.left, 20)}"); }

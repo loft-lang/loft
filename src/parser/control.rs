@@ -1558,7 +1558,7 @@ impl Parser {
                     // return … }` (or `if !(s is Circle) { return … }`) proves `s` is `Circle`
                     // (or in `V₁ | … | Vₖ`) for the rest of this block.
                     if let Some((subj, discs, false)) = self.variant_proof_from_condition(d) {
-                        self.variant_proven.push((subj, discs));
+                        self.prove_variant(subj, discs);
                     }
                 }
             }
@@ -1604,7 +1604,7 @@ impl Parser {
                     self.math_sign_proven.push((v, sg));
                 }
                 if let Some((subj, discs, true)) = self.variant_proof_from_condition(&test) {
-                    self.variant_proven.push((subj, discs));
+                    self.prove_variant(subj, discs);
                 }
             }
             if let Value::Insert(ls) = n {
@@ -10544,11 +10544,10 @@ impl Parser {
     }
 
     /// The source of [`Self::unless_source_is_buffer`]'s guard, where there is one.
-    fn copy_source_may_be_buffer(&self, orig: &Value) -> Option<u16> {
+    fn copy_source_may_be_buffer(&self, orig: &Value, w: u16) -> Option<u16> {
         match orig.unspan() {
             Value::Var(src)
-                if self.ret_copy_may_alias
-                    && !self.ret_buffer_tested_absent
+                if (*src == w || (self.ret_copy_may_alias && !self.ret_buffer_tested_absent))
                     && crate::keys::self_copy_guard() =>
             {
                 Some(*src)
@@ -10557,14 +10556,41 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Ret` — does `v` already deliver its record in `w` on every non-null path (a bare
+    /// `Var(w)`, a `Block`/`Insert` whose tail delivers `w`, or a branch whose arms each deliver
+    /// `w` or a null sentinel)?  Any other shape — a call, a projection, or a literal/local in
+    /// another variable — produces its value outside `w`, so answering `false` conservatively
+    /// copies it into `w`.
+    fn tail_delivers_var(&self, v: &Value, w: u16) -> bool {
+        match v.unspan() {
+            Value::Var(x) => *x == w,
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|last| self.tail_delivers_var(last, w)),
+            Value::Insert(ops) => ops
+                .last()
+                .is_some_and(|last| self.tail_delivers_var(last, w)),
+            Value::If(_, t, f) => {
+                let t_null = self.is_null_value(t);
+                let f_null = self.is_null_value(f);
+                (!t_null || !f_null)
+                    && (t_null || self.tail_delivers_var(t, w))
+                    && (f_null || self.tail_delivers_var(f, w))
+            }
+            _ => false,
+        }
+    }
+
     fn materialize_return_into(&mut self, td: u32, tail: &mut Value, w: u16) {
         let td = self.return_copy_type(td);
         if let Value::Return(inner) = tail {
             return self.materialize_return_into(td, inner, w);
         }
-        // `@FR-F-Ret`, loft#2673 — a leaf that IS the buffer is already where the copy would put
-        // it; copied, `OpDatabase(w)` cleared the record and the copy read the cleared record.
-        if matches!(tail.unspan(), Value::Var(v) if *v == w) {
+        // `@FR-F-Ret`, loft#2673 — a tail that already delivers `w` (a bare `Var(w)` or an
+        // already-materialised block/branch into `w`) is where the copy would put it; copied
+        // again, `OpDatabase(w)` cleared the record before `OpCopyRecord` read it back.
+        if self.tail_delivers_var(tail, w) {
             return;
         }
         // A branch that can yield null is copied ARM BY ARM, and a null arm is left as it
@@ -10677,7 +10703,7 @@ impl Parser {
             }
             _ => None,
         };
-        let self_source = self.copy_source_may_be_buffer(&orig);
+        let self_source = self.copy_source_may_be_buffer(&orig, w);
         let copy = crate::data::v_block(
             vec![
                 crate::data::v_set(w, Value::Null),
@@ -14238,7 +14264,9 @@ impl Parser {
                             // one-store-per-call leak that leaves on a `return <call>`
                             // forward); a conditional delivery is what would close it.
                             match ret.clone() {
-                                Type::Reference(td, _) | Type::Enum(td, true, _) => {
+                                Type::Reference(td, _) | Type::Enum(td, true, _)
+                                    if !tail_copied =>
+                                {
                                     let outer =
                                         std::mem::replace(&mut self.ret_copy_may_alias, assigned);
                                     self.materialize_return_into(td, tail, buf_var);
@@ -14380,6 +14408,7 @@ impl Parser {
                                     } else if let Type::Reference(td, _) | Type::Enum(td, true, _) =
                                         inner.base()
                                         && inner.takes_ret_buffer()
+                                        && !tail_copied
                                     {
                                         // loft#1934 — a nullable RECORD takes the buffer as its
                                         // dense twin does, so it is delivered as the twin is:
@@ -15560,7 +15589,9 @@ impl Parser {
                 def.clear();
                 def.push_str("n_");
                 def.push_str(name);
-                self.last_forward_call = (self.data.def_nr(&def) == u32::MAX).then(|| def.clone());
+                let d = self.data.def_nr(&def);
+                self.last_forward_call = (d == u32::MAX).then(|| def.clone());
+                self.last_forward_value = self.forward_value(d, &def);
                 self.call_def_name = def;
             }
             return self.call(val, source, name, &list, &Vec::new(), &[], &[], name_pos);
@@ -15802,6 +15833,7 @@ impl Parser {
             def.push_str(name);
             named = self.data.def_nr(&def);
             self.last_forward_call = (named == u32::MAX).then(|| def.clone());
+            self.last_forward_value = self.forward_value(named, &def);
             self.call_def_name = def;
         }
         // The untyped lambda refused above is the whole answer (`@FR-Disp-Hint`).

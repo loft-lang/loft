@@ -1,0 +1,23 @@
+diff --git a/src/scopes/link_reaim.rs b/src/scopes/link_reaim.rs
+index b613479da2..c29fd5cfcd 100644
+--- a/src/scopes/link_reaim.rs
++++ b/src/scopes/link_reaim.rs
+@@ -187,7 +187,7 @@ pub(super) fn keyed_follow(
+ ) -> Option<*const Value> {
+     let add = reaim.keyed_adds.get(&std::ptr::from_ref(stmt))?;
+     let (tp, keys) = literal_key_read(&bind.rhs, data)?;
+-    if add.reads.contains(&link) {
++    if false && add.reads.contains(&link) {
+         return None;
+     }
+     let spec = database.keys(tp);
+@@ -195,7 +195,8 @@ pub(super) fn keyed_follow(
+         .iter()
+         .zip(&keys)
+         .any(|(key, k)| add.literals.get(&key.position).is_some_and(|lit| lit != k));
+-    differs.then_some(add.finish)
++    let _ = differs;
++    Some(add.finish)
+ }
+ 
+ impl Reaim {

@@ -339,7 +339,11 @@ pub fn rewrite_program(b: ir::Bundle) {
     if !any_loop(code) || yields_or_par(code) {
       continue;
     }
-    f = d.variables;
+    d_nr = d#index;
+    f = &b.data.definitions[d_nr].variables;
+    if f == null {
+      continue;
+    }
     // The candidates: text variables that borrow from nothing and do not escape.
     escaped: vector<boolean> = [for _ in f.variables { false }];
     opt_non_sentinel::collect_escapes(b, code, escaped);
@@ -366,7 +370,6 @@ pub fn rewrite_program(b: ir::Bundle) {
       continue;
     }
     ops.scope = match code { NdBlock { block } => block[0]!.scope, _ => 0 };
-    d_nr = d#index;
     nc = lists_below(b, code, f, ops);
     b.data.definitions[d_nr].code = [nc];
     // The memos are locals the scope pass never saw: the function's live intervals and slots

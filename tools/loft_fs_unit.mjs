@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// Guards the finding written up in doc/security/2026-11-html-per-page-save-key.md.
 //
 // loft#851 — unit tests for the page filesystem (`doc/loft-fs.js`).
 //

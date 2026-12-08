@@ -1,0 +1,13 @@
+diff --git a/src/parser/collections.rs b/src/parser/collections.rs
+index 2bee263ff8..15319c9e69 100644
+--- a/src/parser/collections.rs
++++ b/src/parser/collections.rs
+@@ -5882,7 +5882,7 @@ use #count instead"
+             // before the user's body runs.
+             Self::prepend_destructure(&mut block, destructure_setup, &Type::Void);
+             if !self.first_pass {
+-                self.vars.report_unread_loop_write(&mut self.lexer, for_var);
++                let _ = for_var;
+             }
+             self.vars.restore_write_state(&loop_write_state);
+             let count = self.vars.loop_counter();

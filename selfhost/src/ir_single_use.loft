@@ -149,7 +149,10 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     if !ir_pass_tree::has_body(d) {
       continue;
     }
-    f = d.variables;
+    f = &b.data.definitions[d#index].variables;
+    if f == null {
+      continue;
+    }
     comp = false;
     for v in f.variables {
       if v.name.starts_with("_comp_") {

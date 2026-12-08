@@ -25,7 +25,10 @@ pub fn elide_borrows(b: ir::Bundle, o: scope_use_analysis::Ops, d_nr: integer) {
   if d.def_type != 1 || len(d.code) == 0 {
     return;
   }
-  f = b.data.definitions[d_nr].variables;
+  f = &b.data.definitions[d_nr].variables;
+  if f == null {
+    return;
+  }
   plans = scope_use_analysis::elision_plans(b, o, d_nr, d.code[0]!, f);
   if len(plans) == 0 {
     return;
@@ -199,7 +202,10 @@ pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> 
   }
   mo = move_ops(b);
   co = scope_construct_elide::construct_ops(b);
-  f = b.data.definitions[d_nr].variables;
+  f = &b.data.definitions[d_nr].variables;
+  if f == null {
+    return "";
+  }
   orig = d.code[0]!;
   plans = scope_use_analysis::move_plans(b, uo, orig, f);
   code = orig;

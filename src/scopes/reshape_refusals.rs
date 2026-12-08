@@ -373,7 +373,7 @@ fn arg_element_depth(arg: &Value, data: &Data) -> Option<(u16, u8)> {
     found
 }
 
-fn arg_target<'a>(arg: &'a Value, data: &Data) -> &'a Value {
+pub(super) fn arg_target<'a>(arg: &'a Value, data: &Data) -> &'a Value {
     let mut inner = arg.tail().unspan();
     if let Value::Call(gf, gargs) = inner
         && data.def(*gf).name() == "OpGetField"
@@ -563,7 +563,7 @@ fn param_dead_at_disturbance(
 /// from a collection, or by releasing or overwriting a record or struct-enum held in a field
 /// (`(B-Disturb)`'s events): a value that reaches neither — a scalar, a text, a record of
 /// those — has no place inside it a callee could end, whatever the callee does.
-fn may_be_disturbed(data: &Data, tp: &Type, seen: &mut HashSet<u32>) -> bool {
+pub(super) fn may_be_disturbed(data: &Data, tp: &Type, seen: &mut HashSet<u32>) -> bool {
     let fields_may = |d: u32, seen: &mut HashSet<u32>| -> bool {
         if !seen.insert(d) {
             return false;
@@ -590,13 +590,40 @@ fn may_be_disturbed(data: &Data, tp: &Type, seen: &mut HashSet<u32>) -> bool {
     }
 }
 
-#[expect(clippy::too_many_lines, reason = "inherited")]
-fn def_reshape_refusals(
+/// @C193, @PLN236 C13 step 2 — a call refused because a callee GROWS the container one argument
+/// names while another argument names an element of it: the call node, the element
+/// argument's position and the container's.  `by_index` hands such a call the callee's
+/// by-index form.
+pub(super) struct GrowthHazard {
+    pub call: *const Value,
+    /// The definition the call reaches: its own callee, or the one function a function
+    /// value it calls through is known to hold (@C187).
+    pub callee: u32,
+    pub elem: usize,
+    pub container: usize,
+    pub grown: bool,
+}
+
+pub(super) fn def_reshape_refusals(
     data: &Data,
     d_nr: u32,
     removed: &RemovedParams,
     disturbed: Option<&DisturbedParams>,
     database: &crate::database::Stores,
+) -> Vec<ReshapeRefusal> {
+    def_reshape_hazards(data, d_nr, removed, disturbed, database, None)
+}
+
+/// [`def_reshape_refusals`], and each call it refuses for an argument inside another one the
+/// callee disturbs, into `hazards`.
+#[expect(clippy::too_many_lines, reason = "inherited")]
+pub(super) fn def_reshape_hazards(
+    data: &Data,
+    d_nr: u32,
+    removed: &RemovedParams,
+    disturbed: Option<&DisturbedParams>,
+    database: &crate::database::Stores,
+    mut hazards: Option<&mut Vec<GrowthHazard>>,
 ) -> Vec<ReshapeRefusal> {
     let def = data.def(d_nr);
     if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
@@ -717,17 +744,29 @@ fn def_reshape_refusals(
         // `peel_link`, because the container may be a `&` one or a `τ?` one: the question is
         // what it IS, not how it is spelled or reached.
         let record_per_element = matches!(
-            crate::data::Type::peel_link(function.tp(d.container)),
+            function.tp(d.container).peel_link(),
             Type::Hash(_, _, _) | Type::Index(_, _, _) | Type::Radix(_, _, _) | Type::Trie(_, _, _)
         );
         // The two causes destroy the place differently, so they read differently and have
-        // different ways out — but the verdict is the same.
-        let cause = if d.rebuilt_part {
-            ViewCause::Overwritten
-        } else {
-            d.cause
-        };
+        // different ways out — but the verdict is the same.  A RECORD that holds no
+        // collection anywhere has no elements to renumber: a call that reshapes one (`f = fn()
+        // { t.left = null; }`) can only write a field of it, which reads as the overwrite it is.
+        let record_container =
+            record_without_collection(data, crate::data::Type::peel_link(function.tp(d.container)));
+        let cause =
+            if d.rebuilt_part || (record_container && matches!(d.cause, ViewCause::Reshaped)) {
+                ViewCause::Overwritten
+            } else {
+                d.cause
+            };
         let (what, why) = match cause {
+            ViewCause::Reshaped if d.opaque => (
+                format!("hand `{container}` to a function value it cannot see into"),
+                format!(
+                    "such a function may grow or remove from it, so a write through \
+                     `{view_name}` would no longer reach the element it names"
+                ),
+            ),
             ViewCause::Reshaped if record_per_element => (
                 format!("remove from `{container}`"),
                 format!(
@@ -978,6 +1017,18 @@ fn def_reshape_refusals(
                 }
             }
         }
+        // @C193 — the places the callee hands to a function value it cannot see into: the
+        // reason names that hand-over, since the callee itself neither grows nor removes.
+        let opaque_at: HashSet<ParamPlace> = disturbed
+            .zip(callee)
+            .and_then(|(d, c)| d.get(&c))
+            .map(|m| {
+                m.iter()
+                    .filter(|(_, d)| d.opaque)
+                    .map(|(p, _)| *p)
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(params) = callee.and_then(|c| removed.get(&c)) {
             places.extend(params.iter().map(|k| {
                 (
@@ -1089,6 +1140,18 @@ fn def_reshape_refusals(
                 reported.insert((k, j));
                 let cname = function.name(place.0);
                 let captured = slot & CAPTURE_SLOT_BIT != 0;
+                if let Some(h) = hazards.as_deref_mut()
+                    && !captured
+                    && let Some(c) = callee
+                {
+                    h.push(GrowthHazard {
+                        call: std::ptr::from_ref(node),
+                        callee: c,
+                        elem: j,
+                        container: k,
+                        grown: cause == ViewCause::Grown,
+                    });
+                }
                 // The callee as the call names it, and its parameters as the reason names them.
                 let (to, fname) = match (via, cdef) {
                     (None, Some(c)) => {
@@ -1128,6 +1191,18 @@ fn def_reshape_refusals(
                          from `{cname}` while the reference names an element of it, so a write \
                          through the reference would be lost. Pass the INDEX instead and read \
                          the element again after the call"
+                    )
+                } else if opaque_at.contains(&(slot, inner)) {
+                    let cparam = if inner == ANY_FIELD {
+                        cparam
+                    } else {
+                        format!("a part of {cparam}")
+                    };
+                    format!(
+                        "{fname} hands {cparam} to a function value it cannot see into, which \
+                         may grow or remove from it while {vparam} still references an element \
+                         of it, so a write through {vparam} would be lost. Pass the INDEX \
+                         instead and read the element again after the call"
                     )
                 } else if cause == ViewCause::Released {
                     format!(
@@ -1174,4 +1249,44 @@ fn def_reshape_refusals(
     out.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.message.cmp(&b.message)));
     out.dedup_by(|a, b| a.line == b.line && a.message == b.message);
     out
+}
+
+/// Is `tp` a record — a struct, or a struct-enum through each of its variants — that holds no
+/// collection in any field, followed through the records its fields hold?  Such a record has
+/// no elements a removal could renumber.
+fn record_without_collection(data: &crate::data::Data, tp: &Type) -> bool {
+    fn walk(data: &crate::data::Data, tp: &Type, seen: &mut Vec<u32>) -> bool {
+        match tp.peel_optional().0.base() {
+            Type::Vector(..)
+            | Type::Sorted(..)
+            | Type::Index(..)
+            | Type::Radix(..)
+            | Type::Trie(..)
+            | Type::Hash(..)
+            | Type::Iterator(..)
+            | Type::Unknown(_) => false,
+            Type::Reference(d, _) | Type::Enum(d, true, _) => {
+                if seen.contains(d) {
+                    return true;
+                }
+                seen.push(*d);
+                let mut defs = vec![*d];
+                if data.def_type(*d) == crate::data::DefType::Enum {
+                    defs.extend(
+                        data.children_of(*d)
+                            .filter(|&c| data.def_type(c) == crate::data::DefType::EnumValue),
+                    );
+                }
+                defs.iter().all(|&def| {
+                    data.def(def)
+                        .attributes
+                        .iter()
+                        .all(|a| walk(data, &a.typedef, seen))
+                })
+            }
+            _ => true,
+        }
+    }
+    matches!(tp.base(), Type::Reference(..) | Type::Enum(_, true, _))
+        && walk(data, tp, &mut Vec::new())
 }

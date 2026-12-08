@@ -557,6 +557,7 @@ pub(crate) fn publish_cached_binary(
     cached_binary: &std::path::Path,
     cache_dir: &std::path::Path,
     source_stem: &str,
+    keep: Option<usize>,
 ) {
     let leaf = crate::file_access::file_name(cached_binary).unwrap_or_default();
     // The leading `.` keeps a staged file out of the sweep's `native-` prefix.
@@ -574,7 +575,10 @@ pub(crate) fn publish_cached_binary(
     // Bound the directory AFTER the publish and never touching the entry just written.
     // Sweeping first would delete the very binary a concurrent run has already accepted
     // as usable, leaving it to exec a path that does not exist.
-    sweep_cached_binaries(cache_dir, cached_binary, source_stem, NATIVE_CACHE_KEEP);
+    // `None`: a directory bounded by use, not by count (`c_driver::shared_cache`).
+    if let Some(keep) = keep {
+        sweep_cached_binaries(cache_dir, cached_binary, source_stem, keep);
+    }
 }
 
 /// How many compiled programs one `.loft/cache` directory keeps.  A binary is named by
@@ -1445,9 +1449,9 @@ mod publish_cached_binary_tests {
         crate::file_access::write(&b, vec![0xBBu8; 8192]).unwrap();
         let dest = dir.join("prog-deadbeef");
 
-        publish_cached_binary(&a, &dest, &dir, "prog");
+        publish_cached_binary(&a, &dest, &dir, "prog", Some(NATIVE_CACHE_KEEP));
         let first = crate::file_access::metadata(&dest).unwrap().ino();
-        publish_cached_binary(&b, &dest, &dir, "prog");
+        publish_cached_binary(&b, &dest, &dir, "prog", Some(NATIVE_CACHE_KEEP));
         let second = crate::file_access::metadata(&dest).unwrap().ino();
 
         assert_ne!(
@@ -1482,7 +1486,7 @@ mod publish_cached_binary_tests {
         crate::file_access::write(&other, b"other source").unwrap();
         let dest = dir.join("prog-ffffffffffffffff");
 
-        publish_cached_binary(&built, &dest, &dir, "prog");
+        publish_cached_binary(&built, &dest, &dir, "prog", Some(NATIVE_CACHE_KEEP));
 
         assert!(
             crate::file_access::exists(&dest),

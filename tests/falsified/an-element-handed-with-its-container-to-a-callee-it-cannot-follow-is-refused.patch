@@ -1,0 +1,14 @@
+diff --git a/src/scopes/by_index.rs b/src/scopes/by_index.rs
+index f8e86ad74e..88fac813dc 100644
+--- a/src/scopes/by_index.rs
++++ b/src/scopes/by_index.rs
+@@ -483,6 +483,9 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
+ /// refused in turn, so the check repeats until nothing changes.
+ pub(crate) fn withdraw_refused(data: &mut Data, database: &crate::database::Stores, made: &[Made]) {
+     let mut gone: Vec<bool> = vec![false; made.len()];
++    if !made.is_empty() {
++        return;
++    }
+     loop {
+         let removed = super::disturbance::removed_params_map(data);
+         let disturbed = crate::keys::callee_disturb_enabled()

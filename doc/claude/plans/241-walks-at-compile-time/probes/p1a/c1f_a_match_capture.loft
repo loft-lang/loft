@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a cell — the two arguments of `f` DO share a store: a `match` capture's field, with the matched value (p1a-apart-at-the-calls.md § The claims).
+// The measure must report `f`'s pair not shown apart (`R-WalkPlain/apart-at-calls`: both arguments rooted at one variable); a rule that cleared the walk would skip the element after the removal.  Guards @FR-I-Position and @FR-F-ParamHeap.
+// EXPECT: k12 1 2 3 4 |
+struct Row { kids: vector<integer> }
+enum Item { Leaf { v: integer }, Group { rows: vector<Row> } }
+fn drop_one(a: Item) { match a { Group { rows } => { rows[0].kids.remove(0); }, _ => {} } }
+fn f(walked: vector<integer>, a: Item) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_one(a); } out += "{n} "; }
+  out
+}
+fn main() {
+  a = Group { rows: [Row { kids: [1, 2, 3, 4] }] };
+  res = match a { Group { rows } => f(rows[0].kids, a), _ => "" };
+  println("k12 {res}|");
+}

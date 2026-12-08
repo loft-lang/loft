@@ -783,6 +783,7 @@ fn native_c_binding_calls_libc() -> std::io::Result<()> {
     Ok(())
 }
 
+// Guards the loft half of the finding written up in loft-libs-core's doc/security/2026-11-crypto-text-hash-cut-at-nul.md.
 /// The interpreter calls the same C symbols as the C backend, and answers the SAME thing.
 ///
 /// The interpreter has no compiler at the call site, so it resolves the symbol

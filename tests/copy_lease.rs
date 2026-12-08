@@ -35,9 +35,12 @@ fn run(tag: &str, body: &str, mode: &str) -> String {
 
 fn run_env(tag: &str, body: &str, mode: &str, env: &[(&str, &str)]) -> String {
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "loft_copy_lease_{tag}_{}_{}.loft",
-        std::process::id(),
+    // The process in the directory, not the file name: the C names the file (a stack trace
+    // prints it), so a stable name lets a rerun take the harness's cached build.
+    let dir = std::env::temp_dir().join(format!("loft_copy_lease_{}", std::process::id()));
+    fa::create_dir_all(&dir).expect("cell directory");
+    let path = dir.join(format!(
+        "{tag}_{}.loft",
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     fa::write(&path, format!("{PRELUDE}{body}\n")).expect("write cell");
@@ -49,6 +52,7 @@ fn run_env(tag: &str, body: &str, mode: &str, env: &[(&str, &str)]) -> String {
         .output()
         .expect("run loft");
     let _ = fa::remove_file(&path);
+    let _ = fa::remove_dir(&dir);
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
