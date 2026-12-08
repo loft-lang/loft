@@ -642,21 +642,23 @@ fn decide_copy(
     }
     // A join (S5b), and any bind whose copy still keeps the arguments from its source-free
     // (S6b): the callee answers an argument on some exits and a store of its own on others.
-    let joined = matches!(
-        crate::use_analysis::ownership_of(data, caller, val),
-        Own::Join { .. }
-    );
+    let own = crate::use_analysis::ownership_of(data, caller, val);
+    let joined = matches!(own, Own::Join { .. });
     let bracketed = !crate::keys::copy_bracket_off()
         && !crate::use_analysis::bracketed_ref_args(data, caller, val).is_empty();
     if !joined && !bracketed {
         return Err("not a join");
     }
     // The wider shapes — a struct-enum answer, a parameter answered in an arm — are taken
-    // where the bind copies with a bracket: a rebind storing back, a temporary, a bracketed
-    // bind that is no join.  A first bind of a join lowers to the run-time join, which no
-    // bracket guards; there the copy only moves the join into the callee and leaves the
-    // caller a test over its buffer.
-    let relax = bracketed && (stored_back || v.is_none() || !joined);
+    // where the bind would keep a protect bracket: the bracket is a count written through the
+    // heap that no C compiler can drop, where the caller's guard over the buffer is a compare
+    // it folds.  A first bind joining on ONE base lowers to the run-time join
+    // (`bind_lowering::first_arm`'s `CallJoin`), which carries no bracket: a variant there only
+    // adds a copy into a buffer minted per call.  A stored-back rebind, a temporary, or a join
+    // on several bases (`base == u16::MAX`, bound by a copy) keeps the bracket, so it is taken
+    // (p4-design.md § S6b, timed on `--ship`).
+    let join_on_one = matches!(own, Own::Join { base } if base != u16::MAX);
+    let relax = bracketed && (stored_back || v.is_none() || !join_on_one);
     if crate::keys::copy_variant_off() {
         return Err("LOFT_NO_COPY_VARIANT");
     }
