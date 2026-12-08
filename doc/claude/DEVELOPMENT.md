@@ -194,8 +194,8 @@ waits on them, and none touches their trees):
    it a year later with nothing else** (owner): what a program does differently after the PR —
    a wrong answer it fixes, a feature it adds, a refusal it widens, a contract it breaks — each
    in one plain sentence with its durable link (`#N`, `@C<n>`), then the `Fixes #N` lines.
-   Nothing about how the PR came to be: no agent or branch names, no plan phase ids, no
-   joining, no checks run, no questions, nothing left for later.  A check's output the process
+   How the PR came to be — agents and branches, plan phase ids, the
+   joining, the checks run, open questions, what was left for later — generally stays out.  A check's output the process
    asks for, such as step 4's census, goes in a comment.  Then dispatch the PR-head nightly
    (§ The PR-head nightly below), so its reds join run 1's.
 7. **Validate and fix red steps on the stacked branch** (`<host>-pr<N>-next`), each checked
@@ -524,10 +524,11 @@ The **subject** is one sentence saying what is now true, in the present tense �
 copied into an empty destination claims its length, so a builder written in its element keeps
 the copy's size"* — not the edit made (*"fix vector_add"*).  The **body** gives the cause, what
 the change does and the guard that holds it; name a function only when it is the thing changed,
-and never list the files touched (the diff shows them).  **Like a PR's text, a commit message
-is about what is in the commit** (owner): not the process that produced it (what was tried,
-which run or check found it, which agent or branch it came from, which PR it rides) and not
-what it leaves out.  The guard's falsification is recorded in the guard's own header.  **Trailers:** `Fixes #N` with a
+and never list the files touched (the diff shows them).  **Like a PR's text and a code comment,
+a commit message describes and explains what is in the commit** (owner, a guideline rather
+than a ban): mostly not the process that produced it (what was tried, which run found it,
+which agent or branch it came from) or what it leaves out.  The guard's falsification is
+recorded in the guard's own header.  **Trailers:** `Fixes #N` with a
 `Contract: settled|strained — <why>` line beside it ([CLAUDE.md § Bug-filing policy](../../CLAUDE.md)),
 then the co-author line the session names.  `make hooks` installs the `commit-msg` hook that
 reports an issue mentioned without its `Fixes` trailer.
