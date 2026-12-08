@@ -10,6 +10,17 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A walk inside a `sorted` record follows it past an insert before it (loft#2854)
+
+- A `sorted` keeps its records inline.  An insert shifts the records after the insert point,
+  and a growth moves them all, and neither told the walk table.  So a walk over a vector
+  inside one of them read the record that moved into the old place, and ended early.
+  `sorted_finish` now reports the insert and `sorted_new` the growth, as a vector's insert
+  and growth do, in the Rust runtime and the C runtime alike.
+- Guard: `rules/iteration/I-Position/2854-a-walk-over-a-vector-inside-a-sorted-record-follows-it-past-an-insert-before-it.loft`.
+- Open beside it: a same-key re-insert into the keyed collection holding such a walk's record
+  (loft#2853, a design call).
+
 ### A second `x#remove` in one pass removes nothing (loft#2846)
 
 - On a walk the compiler steps plainly, `x#remove` steps the index back (forward) or leaves it
