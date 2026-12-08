@@ -636,7 +636,7 @@ impl Parser {
         }
         if let Value::Call(d, args) = node.unspan()
             && *d == w.ids.hash_remove
-            && matches!(w.own, Own::Next(_) | Own::Down(_))
+            && matches!(w.own, Own::Next(_) | Own::Down(_) | Own::Index)
             && w.bound.is_none()
             && names_walked(args.first(), w.vectors)
         {
@@ -762,7 +762,8 @@ impl Parser {
     /// or the length before the removal.  Every comparison the fix-up makes, of `k` with the
     /// index and the cursor, answers for that `k` as for the true place.  A slice's bound
     /// would need the true place, so a walk over a slice keeps the table
-    /// (`followable_body_moves`).
+    /// (`followable_body_moves`).  A walk on the table steps from it, and the fix-up moves
+    /// only its index, so `x#index` stays x's position (`@FR-I-Index`, loft#2851).
     fn followed_hash_removal(&mut self, args: Vec<Value>, w: &Walked<'_>) -> Value {
         let ids = w.ids;
         let i = Value::Var(w.index);
