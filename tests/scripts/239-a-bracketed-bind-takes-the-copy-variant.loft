@@ -1,0 +1,98 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-O-Move`, `@FR-B-Copy` — a callee that answers an argument on some exits and a record it
+// made on others is called through its copy variant `f@cp<mask>`, whose exits answering an
+// argument copy it into the call's buffer (@PLN239 P4 S6b).  The bind adopts the buffer, so no
+// protect bracket keeps the arguments from a copy's source-free.  The shape is pinned by
+// tests/answer_guards.rs (`a_bracketed_bind_takes_the_copy_variant`); the values by the main
+// below and by the suite cell O-Move/a-callee-that-may-answer-an-argument-or-make-a-record-…
+//
+//   several: one of two parameters, or a record made (mask 3);
+//   inner / elem: a field or a checked element of a parameter, or a record made — the dense
+//     answer copies without a null test;
+//   tail: a self tail call answering either parameter stays shared and bracketed.
+//
+// @falsified-at: none — the control is the switch tests/answer_guards.rs runs itself:
+//   `LOFT_NO_COPY_BRACKET=1` brings back the bracket and the run-time joins.  The asserts here
+//   hold on both builds: a variant exit left uncopied reads as a borrow and the caller copies it.
+
+struct R { n: integer, tag: text }
+struct Box { r: R }
+struct Hold { rs: vector<R> }
+
+fn pick2(a: R, b: R, k: integer) -> R {
+  if k == 0 { return a; }
+  if k == 1 { return b; }
+  R { n: k, tag: "new" }
+}
+fn inner_or_new(b: Box, k: integer) -> R {
+  if k == 0 { return b.r; }
+  R { n: 40 + k, tag: "new" }
+}
+fn elem_or_new(h: Hold, k: integer) -> R {
+  if k < 2 { return h.rs[k]!; }
+  R { n: 50 + k, tag: "new" }
+}
+fn swap_pick(a: R, b: R, n: integer) -> R {
+  if n == 0 { return a; }
+  swap_pick(b, a, n - 1)
+}
+
+fn several() -> integer {
+  p = R { n: 1, tag: "p" };
+  q = R { n: 2, tag: "q" };
+  s = 0;
+  for k in 0..6 {
+    x = pick2(p, q, k % 3);
+    x.n += 100;
+    s += x.n;
+  }
+  assert(p.n == 1 && q.n == 2, "several changed an argument");
+  s
+}
+fn inner() -> integer {
+  b = Box { r: R { n: 7, tag: "in" } };
+  s = 0;
+  for k in 0..4 {
+    x = inner_or_new(b, k % 2);
+    x.n += 1;
+    s += x.n;
+  }
+  assert(b.r.n == 7, "inner changed an argument");
+  s
+}
+fn elem() -> integer {
+  h = Hold { rs: [R { n: 8, tag: "e0" }, R { n: 9, tag: "e1" }] };
+  s = 0;
+  for k in 0..3 {
+    y = elem_or_new(h, k);
+    y.n += 1;
+    s += y.n;
+  }
+  assert(h.rs[0].n == 8 && h.rs[1].n == 9, "elem changed an argument");
+  s
+}
+fn tail() -> integer {
+  a = R { n: 1, tag: "a" };
+  b = R { n: 2, tag: "b" };
+  s = 0;
+  for n in 0..5 {
+    x = swap_pick(a, b, n);
+    x.n += 10;
+    s += x.n;
+  }
+  assert(a.n == 1 && b.n == 2, "tail changed an argument");
+  s
+}
+
+fn main() {
+  v1 = several();
+  v2 = inner();
+  v3 = elem();
+  v4 = tail();
+  assert(v1 == 610, "several {v1}");
+  assert(v2 == 100, "inner {v2}");
+  assert(v3 == 72, "elem {v3}");
+  assert(v4 == 57, "tail {v4}");
+}

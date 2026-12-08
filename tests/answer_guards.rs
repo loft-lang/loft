@@ -564,3 +564,62 @@ fn a_bound_join_copies_the_parameter_the_callee_answers() {
         "each call's run-time join goes with the variant"
     );
 }
+
+/// The bytecode listing of one function: the bracket and the run-time joins live there, not in
+/// the IR (`bracketed_ref_args` is read where the bind is generated).
+fn bc_section<'a>(listing: &'a str, name: &str) -> &'a str {
+    let start = listing
+        .find(&format!(":{name}("))
+        .and_then(|i| listing[..i].rfind("byte-code for").map(|_| i))
+        .unwrap_or_else(|| panic!("{name}'s bytecode is not in the introspect listing"));
+    let rest = &listing[start..];
+    let end = rest.find("\nbyte-code for").unwrap_or(rest.len());
+    &rest[..end]
+}
+
+/// @PLN239 P4 S6b (`@FR-O-Move`, `@FR-B-Copy`): a bind whose copied answer kept the protect
+/// bracket — one of several parameters, or a field or checked element of one, else a record the
+/// callee made — calls the callee's copy variant and adopts its buffer: no bracket, no run-time
+/// join, no copy at the caller.  A self tail call answering either parameter stays shared.
+/// @falsified-at: none — the receipt is the switch the test runs itself:
+///   `LOFT_NO_COPY_BRACKET=1` brings back `several`'s bracket and copy and `inner`'s and
+///   `elem`'s run-time join.  CHANNEL: the bytecode listing.  HOLDS: the program's own asserts.
+#[test]
+fn a_bracketed_bind_takes_the_copy_variant() {
+    let file = "239-a-bracketed-bind-takes-the-copy-variant.loft";
+    let off = introspect(file, &[("LOFT_NO_COPY_BRACKET", "1")]);
+    let on = introspect(file, &[]);
+    let count = |bc: &str, op: &str| bc.matches(op).count();
+    let runtime = |bc: &str| {
+        count(bc, "StaticCall(n_protect_store_frees)")
+            + count(bc, "BindOrCopy(")
+            + count(bc, "CopyRefOrNull(")
+            + count(bc, "FreeRefIfDistinct(")
+    };
+    for (f, callee) in [
+        ("n_several", "fn=n_pick2@cp3"),
+        ("n_inner", "fn=n_inner_or_new@cp1"),
+        ("n_elem", "fn=n_elem_or_new@cp1"),
+    ] {
+        let (o, n) = (bc_section(&off, f), bc_section(&on, f));
+        assert!(
+            runtime(o) > 0 && !o.contains("@cp"),
+            "under the switch {f} brackets or joins its call at run time\n{o}"
+        );
+        assert!(
+            n.contains(callee) && runtime(n) == 0,
+            "{f} calls {callee} and decides nothing at run time\n{n}"
+        );
+    }
+    let t = bc_section(&on, "n_tail");
+    assert!(
+        !t.contains("@cp") && count(t, "StaticCall(n_protect_store_frees)") > 0,
+        "the self tail call stays shared and bracketed\n{t}"
+    );
+    // A dense answer is never null: the view is copied with no null test.
+    let cp = ir_section(&on, "n_inner_or_new@cp1");
+    assert!(
+        cp.contains("OpCopyRecord(OpGetField(b(0)") && !cp.contains("OpRefIsNull(OpGetField"),
+        "inner_or_new@cp1 copies b.r into its buffer with no null test\n{cp}"
+    );
+}
