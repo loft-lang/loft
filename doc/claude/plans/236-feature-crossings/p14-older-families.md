@@ -132,7 +132,7 @@ Where the pass starts:
 `closures.md` and `T-Chk-Lam`.  Every rule has a cell; the chapter's own `OPEN:` line
 warns that it moved four times in one day.
 
-The pass starts with MEANING — what a capture is, for each kind of value — as a table
+**Started 2026-12-08: [p17-closures.md](p17-closures.md).**  The pass starts with MEANING — what a capture is, for each kind of value — as a table
 of candidate rules over the programs people write
 ([DESIGN_PROTOCOL.md](../../DESIGN_PROTOCOL.md)).  Waiting on that table:
 

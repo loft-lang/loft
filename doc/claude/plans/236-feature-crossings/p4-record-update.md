@@ -24,6 +24,7 @@ day (P4-R1) — and adds two conditions to C17's rule.
 - [The literal that reads its target](#the-literal-that-reads-its-target-p4-d2) — a silent wrong answer on `main`
 - [What of the in-place form is built](#what-of-the-in-place-form-is-built)
 - [Found on the way](#found-on-the-way)
+- [The re-run on the build of P4-R1](#the-re-run-on-the-build-of-p4-r1) — 140 of 144 cells, the view matrix 68 of 84
 - [Not crossed](#not-crossed)
 
 ## The reading
@@ -332,6 +333,21 @@ Noted, not examined: under `LOFT_STRICT_STORES=1` alone the reducer over an 80 K
 stops at the 1 GiB store limit after 13,413 steps (13,413 stores of the state counted in
 use), where the plain interpreter runs 20,000 inside the same limit; `t04` is sized to
 fit the mode.
+
+## The re-run on the build of P4-R1
+
+On `main` at `dc17c73ce` (2026-12-08), which carries the builder's work on this pass.
+
+- **The cells**: 144 in this pass's directories, **140 right** on the interpreter with
+  the store checks on and on `--native`, alike.  The four: `cost/d01` and `d02` (P4-D1),
+  `cross/c06` (P4-G2), `library/l02` (P4-V1).
+- **The view matrix**: **68 of 84 as ruled** on both backends, where it read 60.  The
+  16: a loop variable assigned a variable or a call's result frees a store twice (12,
+  P4-D4), and a `&` parameter as the base of an update is refused (4, P4-G1).
+- **Confirmed fixed**: P4-D2 (the eight `literal/` cells answer), P4-D3, P4-D5, and
+  P4-L3 — built as `dead-assignment`, so `view/r03` now expects that name.
+- **Open**: P4-D1, P4-D4, P4-G1, P4-G2, P4-V1; the costs P4-N1 and P4-N3; the two
+  sentences of LOFT_DATA.md (P4-L1, P4-L2); the message of P4-K1.
 
 ## Not crossed
 
