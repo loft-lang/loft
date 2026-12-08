@@ -7732,9 +7732,19 @@ impl Parser {
                 // N-Prop would spuriously nullify `sum += x` on a value that is never null here.
                 // The null-check that ends the loop is structural (`parse_for_iter_setup`), so
                 // peeling the marker does not disturb termination.
-                return match item {
+                //
+                // loft#2850 — `next`'s declared deps are ATTRIBUTE indices of `next` (a heap
+                // item names its hidden buffer); read in this frame they named whichever local
+                // held that number.  The loop variable is typed before the step call exists, so
+                // it takes no deps here: the bind from that call says what the item borrows.
+                let item = match item {
                     Type::Optional(inner) => *inner,
                     other => other,
+                };
+                return if item.carries_deps() {
+                    item.without_deps()
+                } else {
+                    item
                 };
             }
             in_type.clone()

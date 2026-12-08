@@ -573,14 +573,20 @@ fn bc_section<'a>(listing: &'a str, name: &str) -> &'a str {
         .and_then(|i| listing[..i].rfind("byte-code for").map(|_| i))
         .unwrap_or_else(|| panic!("{name}'s bytecode is not in the introspect listing"));
     let rest = &listing[start..];
-    let end = rest.find("\nbyte-code for").unwrap_or(rest.len());
+    // The listing interleaves: the next function's IR (`fn …`) or bytecode ends this one.
+    let end = [rest.find("\nbyte-code for"), rest.find("\nfn ")]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(rest.len());
     &rest[..end]
 }
 
 /// @PLN239 P4 S6b (`@FR-O-Move`, `@FR-B-Copy`): a bind whose copied answer kept the protect
 /// bracket — one of several parameters, or a field or checked element of one, else a record the
-/// callee made — calls the callee's copy variant and adopts its buffer: no bracket, no run-time
-/// join, no copy at the caller.  A self tail call answering either parameter stays shared.
+/// callee made, also in an arm of a value `if` — calls the callee's copy variant and adopts its
+/// buffer: no bracket, no run-time join, no copy at the caller.  A self tail call answering
+/// either parameter stays shared.
 /// @falsified-at: none — the receipt is the switch the test runs itself:
 ///   `LOFT_NO_COPY_BRACKET=1` brings back `several`'s bracket and copy and `inner`'s and
 ///   `elem`'s run-time join.  CHANNEL: the bytecode listing.  HOLDS: the program's own asserts.
@@ -611,10 +617,62 @@ fn a_bracketed_bind_takes_the_copy_variant() {
             "{f} calls {callee} and decides nothing at run time\n{n}"
         );
     }
+    // A parameter answered in an arm of a value `if`: each arm copies into the buffer.  The
+    // arm that makes a record builds it in a work buffer of its own (placed by the parser for
+    // the shared callee), so the caller keeps its guard over the answer: no bracket, no join,
+    // no copy.
+    let (o, n) = (bc_section(&off, "n_arms"), bc_section(&on, "n_arms"));
+    assert!(
+        count(o, "StaticCall(n_protect_store_frees)") > 0 && !o.contains("@cp"),
+        "under the switch arms brackets its call\n{o}"
+    );
+    assert!(
+        n.contains("fn=n_arm_or_new@cp3") && runtime(n) == count(n, "FreeRefIfDistinct("),
+        "arms calls arm_or_new@cp3 with no bracket, join or copy\n{n}"
+    );
     let t = bc_section(&on, "n_tail");
     assert!(
         !t.contains("@cp") && count(t, "StaticCall(n_protect_store_frees)") > 0,
         "the self tail call stays shared and bracketed\n{t}"
+    );
+    // A call answer handed to a function answering a scalar: the statement's temporary owns
+    // the copy as a bound local does.  A struct-enum answered or made, bound, and stored back
+    // through the arms of a `match`.
+    for (f, callee) in [
+        ("n_handed", "fn=n_pick2@cp3"),
+        ("n_shapes", "fn=n_shape_or_new@cp1"),
+        ("n_shapes", "fn=n_widen@cp2"),
+    ] {
+        let (o, n) = (bc_section(&off, f), bc_section(&on, f));
+        assert!(
+            count(o, "StaticCall(n_protect_store_frees)") > 0 && !o.contains("@cp"),
+            "under the switch {f} brackets its call\n{o}"
+        );
+        assert!(
+            n.contains(callee) && count(n, "StaticCall(n_protect_store_frees)") == 0,
+            "{f} calls {callee} with no bracket\n{n}"
+        );
+    }
+    // An element of the one parameter answered in an arm, joined on that parameter: the bind is
+    // the run-time join, which no bracket guards, so no variant is made.
+    let t = ir_section(&on, "n_rows");
+    assert!(
+        !on.contains("fn n_row_or_none@cp") && t.contains("n_row_or_none("),
+        "a join on one base stays shared\n{t}"
+    );
+    // A struct-enum answer is a record: the view of the parameter is copied into the buffer.
+    let cp = ir_section(&on, "n_shape_or_new@cp1");
+    assert!(
+        cp.contains("OpCopyRecord(OpGetField(c(0)"),
+        "shape_or_new@cp1 copies c.shape into its buffer\n{cp}"
+    );
+    // A struct-enum self tail call: the parser's `return_source` exit re-makes the buffer and
+    // copies the call's answer into it, so a variant filling the caller's live buffer would
+    // answer another store.  No variant is made, and the loop's bind calls the shared body.
+    let t = ir_section(&on, "n_shape_tails");
+    assert!(
+        !on.contains("fn n_shape_tail@cp") && t.contains("n_shape_tail("),
+        "the struct-enum self tail call stays shared\n{t}"
     );
     // A dense answer is never null: the view is copied with no null test.
     let cp = ir_section(&on, "n_inner_or_new@cp1");
