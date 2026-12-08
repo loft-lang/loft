@@ -531,42 +531,53 @@ The sub-steps, each gated alone:
   the caller's live buffer in place, the re-make dropped that store, and a self tail call
   (`shape_tail(c.next, k)`) answered null at depth 2 with the caller's buffer freed
   (`N-Road/a-record-copied-from-a-calls-answer-is-absent-where-the-answer-is` read `-1`).
-  *Part 4: the trade is measured in time, not in check counts.*  The 332 protect lines left
-  (corpus + suite) were attributed to the variant pass's decline reasons
-  (`LOFT_MOVED_VARIANT=report` joined to the bracketed calls of the bytecode).  Four shapes
-  hold them: a call no `Set` binds (`weight(pick(a, b, k))`, arm A), a call stored back
-  (`ft = join(ft, b)`, which the move declines, arm S), a struct-enum parameter or answer
-  (arm E), and a parameter answered in an arm (arm I).  `24ef7a2699` builds all four, each
-  switched off by a letter of `LOFT_TMP_X`.  Over the 63 programs that change:
+  *Part 4: taken, by time.*  The 332 protect lines left (corpus + suite) were attributed to
+  the variant pass's decline reasons (`LOFT_MOVED_VARIANT=report` joined to the bracketed
+  calls of the bytecode).  Four shapes hold them, and the copy variant now takes each:
+  a call no `Set` binds whose answer an enclosing scalar call reads
+  (`weight(pick(a, b, k))`: `sites` and `retarget` walk such an argument as a site); a call
+  stored back (`ft = join(ft, b)`, which the move declines: the copy is tried next, except
+  at `@FR-R-Rebind`'s site — a local's, or the frame's own return buffer promoted onto a
+  named local, `fills_plain_retbuf`, which the rebind writes in place); a struct-enum parameter or answer (`copied_record`); a
+  parameter answered in an arm of a value `if` or `match` (`copy_leaf_answers` with
+  `Leaves::arms`).  The last two — the wider shapes — are taken only where the bind keeps a
+  protect bracket and is no join on ONE base: such a first bind lowers to the run-time join
+  (`bind_lowering::first_arm`, `CallJoin`), which carries no bracket, and a variant there
+  only adds a copy into a buffer minted per call.
 
-  | | protect | DistinctStore | BindOrCopy | CopyRecord |
-  |---|---|---|---|---|
-  | part 4 off | 146 | 450 | 366 | 316 |
-  | all four arms | 34 | 595 | 219 | 430 |
-  | all but E | 98 | 519 | 253 | 388 |
+  Counting checks is the wrong measure: the three cost the C compiler very differently.  The
+  protect bracket is `cx->stores[nr].protect++`/`--` around the call and a read of it in the
+  copy's source-free — stores through a pointer that the callee reads, so gcc and clang keep
+  every one.  `DistinctStore` is `a.store_nr != b.store_nr` on two values in registers, which
+  folds where both are known; `BindOrCopy` is the same compare with a copy on one side.  No
+  guard shows in a profile.  What costs is copy WORK, and the rule above keeps out the two
+  places it appeared.  Over the 39 programs that change (protect over the whole corpus
+  332 → 224):
 
-  Counting the checks is the wrong measure: the three cost the C compiler very differently.
-  The protect bracket is `cx->stores[nr].protect++`/`--` around the call and a read of it in
-  the copy's source-free — stores through a pointer that the callee reads, so gcc and clang
-  keep every one.  `DistinctStore` is `a.store_nr != b.store_nr` on two values in registers,
-  which folds where both are known; `BindOrCopy` is the same compare with a copy on one side.
-  Timed on `--ship` (median of 5–7, answers computed by hand; a probe whose code part 4 does
-  not change moves under 1 %):
+  | | protect | DistinctStore | BindOrCopy | CopyRecord | Database |
+  |---|---|---|---|---|---|
+  | part 4 off | 137 | 301 | 203 | 215 | 443 |
+  | part 4 | 29 | 359 | 180 | 273 | 449 |
 
-  | probe | part 4 off | all four arms | all but E |
+  Timed on `--ship` (median of 5, answers computed by hand; probes whose code part 4 leaves
+  alone move under 2 %):
+
+  | probe | part 4 off | part 4 | wider shapes everywhere |
   |---|---|---|---|
-  | argument site, `s += weight(pick(a, b, i % 3))` | 1062 ms | 808 | 804 |
-  | stored back, `ft = join(ft, b, i)` in `match` arms | 1221 ms | 869 | 872 |
-  | `held`: a struct-enum self call discharged (`?? return null`) | 876 ms | 1020 | 866 |
+  | argument site, `s += weight(pick(a, b, i % 3))` | 1074 ms | 832 | 834 |
+  | stored back, `ft = join(ft, b, i)` in `match` arms | 1255 ms | 910 | 891 |
+  | struct-enum answered, `x = pick(a, b, i % 3)` (join on two bases) | 775 ms | 652 | 657 |
+  | discharge, `t = schema(b, k) ?? continue` (join on one base) | 1030 ms | 1031 | 1396 |
+  | `held`: a struct-enum self call discharged (`?? return null`) | 912 ms | 903 | 884 |
 
-  The interpreter agrees (2 M iterations): argument site −32 %, stored back −53 %.  No guard
-  shows in a profile.  The one slowdown is copy WORK: arm E gives `held` a variant whose
-  inner calls copy the whole `TT` record (a vector of enums) at every level, where the shared
-  body passed a view up and copied once (`loft_copy_claims_one`, 61 % of the run).  The
-  pushed build (`bb66ac4f01`) makes no variant for `held` and runs at 876 ms.  So part 4 is
-  taken: arms A, S and I as built, and arm E once its rule keeps a variant out of a callee
-  whose own calls would copy a record the shared body only reads — E alone removes 64 of the
-  112 brackets, so it is narrowed, not dropped.
+  The interpreter agrees (2 M iterations): argument site −32 %, stored back −53 %.  The two
+  copy-work cases: taking the wider shapes at a join on one base (the discharge row: a store
+  minted, claims removed and a record copied per call, +36 %); and a variant for `held`,
+  whose inner calls would copy a whole `TT` record (a vector of enums) at every level where
+  the shared body passed a view up (+16 % at `24ef7a2699`, which predates the
+  `return_source` decline that now keeps `held` shared).  Guards:
+  `tests/answer_guards.rs` `a_bracketed_bind_takes_the_copy_variant` (`handed`, `shapes`,
+  `widen`, and `rows` staying shared, which fails under the wider rule).
 - **S6c — the three swaps write into the place.**  A whole write through `&keyed` replaces the
   place's contents as the vector write does; `&S?` written null ends the record the place held,
   and a sibling argument naming that record is refused (`(B-Ref-Reshape)`); a function value
