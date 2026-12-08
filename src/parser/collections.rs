@@ -1373,7 +1373,7 @@ impl Parser {
             if *off == byte_off {
                 continue;
             }
-            let field = Self::keyed_field_at(coll, *off);
+            let field = Self::field_at(coll, *off, *coll_tp);
             let tp = i32::from(coll_tp | crate::database::CLEAR_KEYED_VIEW);
             ops.push(self.cl("OpHashRemove", &[field, rec.clone(), Value::Int(tp)]));
         }
@@ -1605,19 +1605,6 @@ impl Parser {
             }
             _ => None,
         }
-    }
-
-    /// `coll` — an `OpGetField(base, off)` read — re-aimed at the sibling field at
-    /// byte offset `off`. Rebuilt by swapping the offset in the SAME call so the base
-    /// expression and its variable stay whatever the original site resolved them to.
-    fn keyed_field_at(coll: &Value, off: u16) -> Value {
-        let mut out = coll.unspan().clone();
-        if let Value::Call(_, args) = &mut out
-            && let Some(slot) = args.get_mut(1)
-        {
-            *slot = Value::Int(i32::from(off));
-        }
-        out
     }
 
     /// `a ⊕= b` writes what `a ⊕ b` answers, so a composed value that may be null (`s /= n`,

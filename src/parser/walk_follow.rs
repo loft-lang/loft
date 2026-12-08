@@ -43,6 +43,7 @@ struct FollowIds {
     create_stack: u32,
     var_ref: u32,
     clear: u32,
+    hash_remove: u32,
 }
 
 impl FollowIds {
@@ -62,6 +63,7 @@ impl FollowIds {
             create_stack: data.def_nr("OpCreateStack"),
             var_ref: data.def_nr("OpVarRef"),
             clear: data.def_nr("OpClearVector"),
+            hash_remove: data.def_nr("OpHashRemove"),
         };
         let all = [
             ids.remove,
@@ -632,6 +634,16 @@ impl Parser {
             *node.unspan_mut() = self.followed_removal(args, w);
             return;
         }
+        if let Value::Call(d, args) = node.unspan()
+            && *d == w.ids.hash_remove
+            && matches!(w.own, Own::Next(_) | Own::Down(_))
+            && w.bound.is_none()
+            && names_walked(args.first(), w.vectors)
+        {
+            let args = args.clone();
+            *node.unspan_mut() = self.followed_hash_removal(args, w);
+            return;
+        }
         // `x#remove` is `OpRemove` on the walk's own index.  Forward it steps the index back to
         // the element before the place when it removed: the cursor is the place again, one
         // past that index, and the index the place x was removed at (`@FR-I-Index`), so
@@ -734,25 +746,155 @@ impl Parser {
                 own,
                 FollowIds::call(w.ids.eq, vec![at, Value::Var(w.index)]),
             ));
-            let read = self.element_at(&vector, lv, w);
-            let keep = Value::Var(lv.keep);
-            let copy = vec![
-                self.cl("OpFreeRef", std::slice::from_ref(&keep)),
-                self.cl("OpDatabase", &[keep.clone(), lv.kt.clone()]),
-                self.cl("OpCopyRecord", &[read, keep, lv.kt.clone()]),
-            ];
-            ops.push(v_if(
-                Value::Var(own),
-                v_block(copy, Type::Void, "walk follow"),
-                Value::Null,
-            ));
-            w.kept.set(true);
+            ops.push(self.keep_own_element(own, &vector, lv, w));
             own
         });
         ops.push(v_set(r, FollowIds::call(w.ids.remove, args)));
-        let mut fix = vec![removal_fixup(k, &vector, w)];
+        self.after_removal(r, k, &vector, own, w, &mut ops);
+        v_block(ops, Type::Boolean, "walk follow remove")
+    }
+
+    /// `@FR-Col-Group`, `@FR-I-Position` — `OpHashRemove(v, rec, tp)` of the walked vector: a
+    /// linked group's vector member letting a record go, at a place only the store knows.  A
+    /// record is in the vector once, so the walk learns where it lay from its own element:
+    /// the element itself when `rec` is it, before it when the element then stands one place
+    /// lower, after it otherwise.  The fix-up is a removal's at `k`: the index, one below it,
+    /// or the length before the removal.  Every comparison the fix-up makes, of `k` with the
+    /// index and the cursor, answers for that `k` as for the true place.  A slice's bound
+    /// would need the true place, so a walk over a slice keeps the table
+    /// (`followable_body_moves`).
+    fn followed_hash_removal(&mut self, args: Vec<Value>, w: &Walked<'_>) -> Value {
+        let ids = w.ids;
+        let i = Value::Var(w.index);
+        let vector = args[0].clone();
+        let int_tp = self.vars.tp(w.index).clone();
+        // The element's identity, borrowed from the walked vector's root.  Named as the
+        // lowering's record lookups are (`__ref_`), which the scope pass keeps a view across a
+        // removal: the unlink frees nothing, and every comparison runs before a sibling's
+        // removal frees the record.
+        let rec_tp = match args[1].unspan() {
+            Value::Var(v) => self.vars.tp(*v).without_deps(),
+            _ => Type::Reference(0, crate::data::Deps::none()),
+        };
+        let ref_tp = match root_var(&vector) {
+            Some(root) => rec_tp.with_deps(&crate::data::Deps::frame1(root)),
+            None => rec_tp,
+        };
+        let hl = self.vars.add_unique("walk_hash_len", &int_tp, w.scope);
+        let cur = self.vars.add_unique("_ref_walk_cur", &ref_tp, w.scope);
+        let own = self.vars.add_unique("walk_own", &Type::Boolean, w.scope);
+        let r = self
+            .vars
+            .add_unique("walk_removed", &Type::Boolean, w.scope);
+        let k = self.vars.add_unique("walk_move_at", &int_tp, w.scope);
+        for v in [hl, cur, own, r, k] {
+            self.vars.defined(v);
+        }
+        let vref = self.data.def_nr("OpVectorRefNullable");
+        let eq_ref = self.data.def_nr("OpEqRef");
+        let lt = |a: Value, b: Value| FollowIds::call(ids.lt, vec![a, b]);
+        let is_null = |v: u16| FollowIds::call(ids.is_null, vec![Value::Var(v)]);
+        let below = FollowIds::call(ids.add, vec![i.clone(), Value::Int(-1)]);
+        let mut ops = vec![
+            v_set(hl, FollowIds::call(ids.len, vec![vector.clone()])),
+            // A negative index would read from the end: before the first place is no element.
+            v_set(
+                cur,
+                Value::Call(
+                    vref,
+                    vec![
+                        vector.clone(),
+                        v_if(lt(i.clone(), Value::Int(0)), Value::Var(hl), i.clone()),
+                    ],
+                ),
+            ),
+            v_set(
+                own,
+                v_if(
+                    is_null(cur),
+                    Value::Boolean(false),
+                    Value::Call(eq_ref, vec![Value::Var(cur), args[1].clone()]),
+                ),
+            ),
+        ];
+        if let Some(lv) = w.views {
+            ops.push(self.keep_own_element(own, &vector, lv, w));
+        }
+        ops.push(Value::Call(w.ids.hash_remove, args));
+        ops.push(v_set(
+            r,
+            lt(
+                FollowIds::call(ids.len, vec![vector.clone()]),
+                Value::Var(hl),
+            ),
+        ));
+        // At or past the end every element lies before the index; before the first place,
+        // after it.
+        let moved_down = v_if(
+            lt(Value::Int(0), i.clone()),
+            Value::Call(
+                eq_ref,
+                vec![
+                    Value::Call(vref, vec![vector.clone(), below.clone()]),
+                    Value::Var(cur),
+                ],
+            ),
+            Value::Boolean(false),
+        );
+        ops.push(v_set(
+            k,
+            v_if(
+                Value::Var(own),
+                i.clone(),
+                v_if(
+                    is_null(cur),
+                    v_if(lt(i, Value::Int(0)), Value::Var(hl), below.clone()),
+                    v_if(moved_down, below, Value::Var(hl)),
+                ),
+            ),
+        ));
+        self.after_removal(r, k, &vector, w.views.map(|_| own), w, &mut ops);
+        ops.pop();
+        v_block(ops, Type::Void, "walk follow remove")
+    }
+
+    /// C14 — `if own { <the element copied into the keep record> }`, before it goes.
+    fn keep_own_element(
+        &mut self,
+        own: u16,
+        vector: &Value,
+        lv: &LoopViews,
+        w: &Walked<'_>,
+    ) -> Value {
+        let read = self.element_at(vector, lv, w);
+        let keep = Value::Var(lv.keep);
+        let copy = vec![
+            self.cl("OpFreeRef", std::slice::from_ref(&keep)),
+            self.cl("OpDatabase", &[keep.clone(), lv.kt.clone()]),
+            self.cl("OpCopyRecord", &[read, keep, lv.kt.clone()]),
+        ];
+        w.kept.set(true);
+        v_if(
+            Value::Var(own),
+            v_block(copy, Type::Void, "walk follow"),
+            Value::Null,
+        )
+    }
+
+    /// After a removal that answered `r`, at `k`: the fix-up where it removed, the loop
+    /// variables bound to the keep (the element's own removal) or read again, then `r`.
+    fn after_removal(
+        &mut self,
+        r: u16,
+        k: u16,
+        vector: &Value,
+        own: Option<u16>,
+        w: &Walked<'_>,
+        ops: &mut Vec<Value>,
+    ) {
+        let mut fix = vec![removal_fixup(k, vector, w)];
         if let Some(b) = w.bound {
-            fix.push(index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, (b, b), w));
+            fix.push(index_fixup(k, vector, 1, w.ids.lt, w.ids.min, (b, b), w));
         }
         ops.push(v_if(
             Value::Var(r),
@@ -773,7 +915,7 @@ impl Parser {
                     )
                 })
                 .collect();
-            let reaim = self.reaim(&vector, lv, w);
+            let reaim = self.reaim(vector, lv, w);
             // Named for the scope pass: a move whose fix-up holds this block leaves the loop
             // variable naming its element, and so does not end it (`index_proof::followed_moves`).
             ops.push(v_block(
@@ -787,7 +929,6 @@ impl Parser {
             ));
         }
         ops.push(Value::Var(r));
-        v_block(ops, Type::Boolean, "walk follow remove")
     }
 
     /// `x = OpInsertVector(v, size, k, tp); if x != null { <one on where k lay at or before

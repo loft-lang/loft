@@ -2884,13 +2884,28 @@ impl Parser {
                                     inserts += 1;
                                 }
                             }
+                        } else if name == "OpHashRemove" && reaches(args.first()) {
+                            // `@FR-Col-Group` — a record leaves a linked group through one
+                            // unlink per member.  The vector member's is followed by name,
+                            // outside a slice; a keyed sibling's moves no vector.
+                            ok &= if self.unlinks_from_a_vector(args) {
+                                slice.is_none()
+                                    && super::walk_follow::names_walked(args.first(), &names)
+                            } else {
+                                args.first()
+                                    .and_then(|a| {
+                                        self.resolve_vec_place(a, &env.links, &env.aliases)
+                                    })
+                                    .is_some_and(|p| {
+                                        places_match_same_vec(&p, src_places, &self.database)
+                                    })
+                            };
                         } else if matches!(
                             name,
                             "OpClear"
                                 | "OpKeepRange"
                                 | "OpKeepVectorRange"
                                 | "OpPrependVector"
-                                | "OpHashRemove"
                                 | "OpClearKeyed"
                                 | "OpSetKeyed"
                                 | "OpSortVector"
@@ -2965,11 +2980,12 @@ impl Parser {
             self.data.def_nr("OpInsertVector"),
             self.data.def_nr("OpClearVector"),
         ];
+        let hash_remove = self.data.def_nr("OpHashRemove");
         let mut out = Vec::new();
         for stmt in body {
             stmt.walk(&mut |n| {
                 if let Value::Call(d, args) = n
-                    && movers.contains(d)
+                    && (movers.contains(d) || *d == hash_remove && self.unlinks_from_a_vector(args))
                     && let Some(vector) = args.first().map(Value::unspan)
                     && !out.contains(vector)
                     && self
@@ -2982,6 +2998,21 @@ impl Parser {
             });
         }
         out
+    }
+
+    /// Does `OpHashRemove(c, rec, tp)` unlink from a vector — a linked group's vector member —
+    /// rather than from a keyed collection?  `tp` names the collection's kind.
+    fn unlinks_from_a_vector(&self, args: &[Value]) -> bool {
+        let Some(Value::Int(tp)) = args.get(2).map(Value::unspan) else {
+            return false;
+        };
+        let tp = (*tp as u16) & !crate::database::CLEAR_KEYED_VIEW;
+        self.database.types.get(usize::from(tp)).is_some_and(|t| {
+            matches!(
+                t.parts,
+                crate::database::Parts::Vector(_) | crate::database::Parts::Array(_)
+            )
+        })
     }
 
     /// Does `mover` name the vector `vec_expr` walks — the same chain of field and element
