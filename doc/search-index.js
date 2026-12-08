@@ -617,6 +617,7 @@ const SEARCH_INDEX=[
 {name:"glb::joint_glb",kind:"fn",url:"lib-glb-api.html"},
 {name:"glb::pose_glb",kind:"fn",url:"lib-glb-api.html"},
 {name:"gpu",kind:"library",url:"lib-gpu.html"},
+{name:"gpu guide",kind:"guide",url:"lib-gpu-guide.html"},
 {name:"gpu::f4s",kind:"fn",url:"lib-gpu-api.html"},
 {name:"gpu::blend",kind:"fn",url:"lib-gpu-api.html"},
 {name:"gpu::Source",kind:"struct",url:"lib-gpu-api.html"},

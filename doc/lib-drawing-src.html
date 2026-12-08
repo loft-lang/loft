@@ -23,8 +23,8 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>drawing source</h1>
 <article>
-<p><a href="lib-drawing.html">← drawing</a> · <a href="lib-drawing-api.html">API reference</a> · version 0.5.4</p>
-<p class="lib-legend">11 file(s), 3721 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<p><a href="lib-drawing.html">← drawing</a> · <a href="lib-drawing-api.html">API reference</a> · version 0.6.0</p>
+<p class="lib-legend">11 file(s), 3720 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
 <table class="lib-table">
@@ -75,11 +75,11 @@
 <tr><td><code>seed_wave</code> <span class="search-kind">fn</span></td><td><a href="#src-noise-loft-L44">44</a></td><td>—</td><td><a href="#src-brush-loft-L128">128</a> <a href="#src-brush-loft-L132">132</a> <a href="#src-drawing-loft-L1576">1576</a></td></tr>
 <tr><td><code>Pt</code> <span class="search-kind">struct</span></td><td><a href="#src-raster-loft-L41">41</a></td><td>—</td><td><a href="#src-drawing-loft-L119">119</a> <a href="#src-drawing-loft-L355">355</a> <a href="#src-drawing-loft-L413">413</a> <a href="#src-drawing-loft-L415">415</a> <a href="#src-drawing-loft-L429">429</a> <a href="#src-drawing-loft-L439">439</a> … (35 total)</td></tr>
 <tr><td><code>pt</code> <span class="search-kind">fn</span></td><td><a href="#src-raster-loft-L47">47</a></td><td>—</td><td><a href="#src-drawing-loft-L394">394</a> <a href="#src-drawing-loft-L418">418</a> <a href="#src-drawing-loft-L442">442</a> <a href="#src-drawing-loft-L475">475</a> <a href="#src-drawing-loft-L476">476</a> <a href="#src-drawing-loft-L485">485</a> … (26 total)</td></tr>
-<tr><td><code>round_up</code> <span class="search-kind">fn</span></td><td><a href="#src-raster-loft-L66">66</a></td><td>—</td><td><a href="#src-raster-loft-L228">228</a> <a href="#src-raster-loft-L309">309</a> <a href="#tests-raster-agreement-loft-L104">104</a> <a href="#tests-raster-agreement-loft-L105">105</a></td></tr>
-<tr><td><code>round_down</code> <span class="search-kind">fn</span></td><td><a href="#src-raster-loft-L77">77</a></td><td>—</td><td><a href="#src-raster-loft-L229">229</a> <a href="#src-raster-loft-L310">310</a> <a href="#src-raster-loft-L311">311</a> <a href="#src-raster-loft-L312">312</a> <a href="#src-raster-loft-L313">313</a> <a href="#src-raster-loft-L314">314</a> … (9 total)</td></tr>
-<tr><td><code>fill_poly</code> <span class="search-kind">fn</span></td><td><a href="#src-raster-loft-L241">241</a></td><td>—</td><td><a href="#src-drawing-loft-L1343">1343</a> <a href="#src-drawing-loft-L1442">1442</a> <a href="#src-drawing-loft-L1511">1511</a> <a href="#tests-raster-agreement-loft-L36">36</a> <a href="#tests-raster-agreement-loft-L48">48</a> <a href="#tests-raster-agreement-loft-L60">60</a> … (7 total)</td></tr>
-<tr><td><code>wide_line</code> <span class="search-kind">fn</span></td><td><a href="#src-raster-loft-L295">295</a></td><td>—</td><td><a href="#src-drawing-loft-L1465">1465</a> <a href="#tests-raster-agreement-loft-L82">82</a></td></tr>
-<tr><td><code>thin_line</code> <span class="search-kind">fn</span></td><td><a href="#src-raster-loft-L331">331</a></td><td>—</td><td><a href="#src-drawing-loft-L1335">1335</a> <a href="#src-drawing-loft-L1463">1463</a> <a href="#tests-raster-agreement-loft-L93">93</a></td></tr>
+<tr><td><code>round_up</code> <span class="search-kind">fn</span></td><td><a href="#src-raster-loft-L66">66</a></td><td>—</td><td><a href="#src-raster-loft-L227">227</a> <a href="#src-raster-loft-L308">308</a> <a href="#tests-raster-agreement-loft-L104">104</a> <a href="#tests-raster-agreement-loft-L105">105</a></td></tr>
+<tr><td><code>round_down</code> <span class="search-kind">fn</span></td><td><a href="#src-raster-loft-L77">77</a></td><td>—</td><td><a href="#src-raster-loft-L228">228</a> <a href="#src-raster-loft-L309">309</a> <a href="#src-raster-loft-L310">310</a> <a href="#src-raster-loft-L311">311</a> <a href="#src-raster-loft-L312">312</a> <a href="#src-raster-loft-L313">313</a> … (9 total)</td></tr>
+<tr><td><code>fill_poly</code> <span class="search-kind">fn</span></td><td><a href="#src-raster-loft-L240">240</a></td><td>—</td><td><a href="#src-drawing-loft-L1343">1343</a> <a href="#src-drawing-loft-L1442">1442</a> <a href="#src-drawing-loft-L1511">1511</a> <a href="#tests-raster-agreement-loft-L36">36</a> <a href="#tests-raster-agreement-loft-L48">48</a> <a href="#tests-raster-agreement-loft-L60">60</a> … (7 total)</td></tr>
+<tr><td><code>wide_line</code> <span class="search-kind">fn</span></td><td><a href="#src-raster-loft-L294">294</a></td><td>—</td><td><a href="#src-drawing-loft-L1465">1465</a> <a href="#tests-raster-agreement-loft-L82">82</a></td></tr>
+<tr><td><code>thin_line</code> <span class="search-kind">fn</span></td><td><a href="#src-raster-loft-L330">330</a></td><td>—</td><td><a href="#src-drawing-loft-L1335">1335</a> <a href="#src-drawing-loft-L1463">1463</a> <a href="#tests-raster-agreement-loft-L93">93</a></td></tr>
 <tr><td><code>Scan</code> <span class="search-kind">struct</span></td><td><a href="#src-scan-loft-L23">23</a></td><td>—</td><td><a href="#src-drawing-loft-L627">627</a> <a href="#src-drawing-loft-L629">629</a> <a href="#src-drawing-loft-L631">631</a> <a href="#src-drawing-loft-L1155">1155</a> <a href="#src-drawing-loft-L1165">1165</a> <a href="#src-scan-loft-L31">31</a> … (16 total)</td></tr>
 <tr><td><code>scan_fail</code> <span class="search-kind">fn</span></td><td><a href="#src-scan-loft-L31">31</a></td><td>—</td><td><a href="#src-drawing-loft-L1170">1170</a> <a href="#src-scan-loft-L99">99</a> <a href="#src-scan-loft-L114">114</a> <a href="#src-scan-loft-L121">121</a> <a href="#src-scan-loft-L123">123</a> <a href="#src-scan-loft-L145">145</a> … (7 total)</td></tr>
 <tr><td><code>is_digit</code> <span class="search-kind">fn</span></td><td><a href="#src-scan-loft-L35">35</a></td><td>—</td><td><a href="#src-scan-loft-L88">88</a> <a href="#src-scan-loft-L107">107</a> <a href="#src-scan-loft-L120">120</a></td></tr>
@@ -161,9 +161,9 @@
 <span id="src-brush-loft-L62">  <span class="kw">pub</span> seed: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">1</span>,</span>
 <span id="src-brush-loft-L63">  <span class="kw">pub</span> period: <span class="ty"><a href="stdlib-types.html">float</a></span> = <span class="nm">48.0</span>,</span>
 <span id="src-brush-loft-L64">  <span class="cm">/// The transverse colour ramp, packed: underside, crest, lit flank.</span></span>
-<span id="src-brush-loft-L65">  <span class="kw">pub</span> dark: <span class="ty"><a href="stdlib-types.html">i64</a></span> = <span class="nm">0</span>,</span>
-<span id="src-brush-loft-L66">  <span class="kw">pub</span> base: <span class="ty"><a href="stdlib-types.html">i64</a></span> = <span class="nm">0</span>,</span>
-<span id="src-brush-loft-L67">  <span class="kw">pub</span> lit: <span class="ty"><a href="stdlib-types.html">i64</a></span> = <span class="nm">0</span>,</span>
+<span id="src-brush-loft-L65">  <span class="kw">pub</span> dark: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0</span>,</span>
+<span id="src-brush-loft-L66">  <span class="kw">pub</span> base: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0</span>,</span>
+<span id="src-brush-loft-L67">  <span class="kw">pub</span> lit: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0</span>,</span>
 <span id="src-brush-loft-L68">  <span class="cm">/// The light's direction; `lz` points out of the paper.</span></span>
 <span id="src-brush-loft-L69">  <span class="kw">pub</span> lx: <span class="ty"><a href="stdlib-types.html">float</a></span> = -<span class="nm">0.5</span>,</span>
 <span id="src-brush-loft-L70">  <span class="kw">pub</span> ly: <span class="ty"><a href="stdlib-types.html">float</a></span> = -<span class="nm">0.8</span>,</span>
@@ -232,7 +232,7 @@
 <span id="src-brush-loft-L133">        }</span>
 <span id="src-brush-loft-L134">        g = (<span class="nm">255.0</span> * v + <span class="nm">0.5</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
 <span id="src-brush-loft-L135">        ai = (<span class="nm">255.0</span> * a + <span class="nm">0.5</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
-<span id="src-brush-loft-L136">        img[y * bw + xx] = (((ai <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i64</a></span>) &lt;&lt; <span class="nm">24</span>) | (g &lt;&lt; <span class="nm">16</span>) | (g &lt;&lt; <span class="nm">8</span>) | g) &amp; <span class="nm">4294967295l</span>;</span>
+<span id="src-brush-loft-L136">        img[y * bw + xx] = graphics::<span class="fn-call">rgba</span>(g, g, g, ai);</span>
 <span id="src-brush-loft-L137">      }</span>
 <span id="src-brush-loft-L138">    }</span>
 <span id="src-brush-loft-L139">    x += cw;</span>
@@ -247,7 +247,7 @@
 <span id="src-brush-loft-L148"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">load_brush</span>(path: <span class="ty"><a href="stdlib-types.html">text</a></span>, bname: <span class="ty"><a href="stdlib-types.html">text</a></span>, period: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Brush</span> {</span>
 <span id="src-brush-loft-L149">  im = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(path).<span class="fn-call">png</span>();</span>
 <span id="src-brush-loft-L150">  <span class="kw">if</span> im == <span class="kw">null</span> { <span class="kw">return</span> <span class="en">Brush</span> { bname: bname, bw: <span class="nm">0</span>, bh: <span class="nm">0</span>, period: <span class="nm">0.0</span>, img: [] } }</span>
-<span id="src-brush-loft-L151">  px: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; = [<span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(im.data) { imaging::<span class="fn-call">rgba</span>(im.data[i]?) &amp; <span class="nm">4294967295l</span> }];</span>
+<span id="src-brush-loft-L151">  px: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; = [<span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(im.data) { imaging::<span class="fn-call">rgba</span>(im.data[i]?) }];</span>
 <span id="src-brush-loft-L152">  <span class="en">Brush</span> { bname: bname, bw: im.width, bh: im.height,</span>
 <span id="src-brush-loft-L153">          period: <span class="kw">if</span> period &gt; <span class="nm">0.0</span> { period } <span class="kw">else</span> { im.height <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span> }, img: px }</span>
 <span id="src-brush-loft-L154">}</span>
@@ -475,7 +475,7 @@
 <span id="src-brush-loft-L376">  b: <span class="ty"><a href="stdlib-types.html">float</a></span> = <span class="nm">0.0</span>,</span>
 <span id="src-brush-loft-L377">}</span>
 <span id="src-brush-loft-L378"></span>
-<span id="src-brush-loft-L379"><span class="kw">fn</span> <span class="fn-call">chan</span>(c: <span class="ty"><a href="stdlib-types.html">i64</a></span>, sh: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span> { (((c &gt;&gt; sh) &amp; <span class="nm">255</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span> }</span>
+<span id="src-brush-loft-L379"><span class="kw">fn</span> <span class="fn-call">chan</span>(c: <span class="ty"><a href="stdlib-types.html">u32</a></span>, sh: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span> { (((c &gt;&gt; sh) &amp; <span class="nm">255</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span> }</span>
 <span id="src-brush-loft-L380"></span>
 <span id="src-brush-loft-L381"><span class="cm">/// Bilinear: clamp across (`fu`), wrap along (`fv`, already non-negative).</span></span>
 <span id="src-brush-loft-L382"><span class="cm">/// @FR-Brush-Image — the sampling half.</span></span>
@@ -600,8 +600,8 @@
 <span id="src-brush-loft-L501">    r = <span class="fn-call">ramp</span>(graphics::<span class="fn-call">color_r</span>(c0), graphics::<span class="fn-call">color_r</span>(c1), f, smp.r);</span>
 <span id="src-brush-loft-L502">    g = <span class="fn-call">ramp</span>(graphics::<span class="fn-call">color_g</span>(c0), graphics::<span class="fn-call">color_g</span>(c1), f, smp.g);</span>
 <span id="src-brush-loft-L503">    b = <span class="fn-call">ramp</span>(graphics::<span class="fn-call">color_b</span>(c0), graphics::<span class="fn-call">color_b</span>(c1), f, smp.b);</span>
-<span id="src-brush-loft-L504">    out[idx] = (((((ia + <span class="nm">0.5</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i64</a></span>) &lt;&lt; <span class="nm">24</span>) | (<span class="fn-call">clampi</span>(r, <span class="nm">0</span>, <span class="nm">255</span>) &lt;&lt; <span class="nm">16</span>)</span>
-<span id="src-brush-loft-L505">                | (<span class="fn-call">clampi</span>(g, <span class="nm">0</span>, <span class="nm">255</span>) &lt;&lt; <span class="nm">8</span>) | <span class="fn-call">clampi</span>(b, <span class="nm">0</span>, <span class="nm">255</span>)) &amp; <span class="nm">4294967295l</span>;</span>
+<span id="src-brush-loft-L504">    out[idx] = graphics::<span class="fn-call">rgba</span>(<span class="fn-call">clampi</span>(r, <span class="nm">0</span>, <span class="nm">255</span>), <span class="fn-call">clampi</span>(g, <span class="nm">0</span>, <span class="nm">255</span>), <span class="fn-call">clampi</span>(b, <span class="nm">0</span>, <span class="nm">255</span>),</span>
+<span id="src-brush-loft-L505">                              (ia + <span class="nm">0.5</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>);</span>
 <span id="src-brush-loft-L506">  }</span>
 <span id="src-brush-loft-L507">  <span class="en">Layer</span> { x0: x0, y0: y0, lw: lw, lh: lh, px: out }</span>
 <span id="src-brush-loft-L508">}</span>
@@ -727,8 +727,8 @@
 <span id="src-drawing-loft-L97"><span class="cm">/// `c2` the second colour of a `Linear` or `Radial` gradient.</span></span>
 <span id="src-drawing-loft-L98"><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Paint</span> {</span>
 <span id="src-drawing-loft-L99">  <span class="kw">pub</span> pk: <span class="en">PaintKind</span> = <span class="en">Stroked</span>,</span>
-<span id="src-drawing-loft-L100">  <span class="kw">pub</span> c1: <span class="ty"><a href="stdlib-types.html">i64</a></span> = <span class="nm">0</span>,</span>
-<span id="src-drawing-loft-L101">  <span class="kw">pub</span> c2: <span class="ty"><a href="stdlib-types.html">i64</a></span> = <span class="nm">0</span>,</span>
+<span id="src-drawing-loft-L100">  <span class="kw">pub</span> c1: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0</span>,</span>
+<span id="src-drawing-loft-L101">  <span class="kw">pub</span> c2: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0</span>,</span>
 <span id="src-drawing-loft-L102">  <span class="cm">/// `Linear`: `ax,ay,bx,by`.  `Radial`: `cx,cy,r`.  Empty means "derive it from</span></span>
 <span id="src-drawing-loft-L103">  <span class="cm">/// the shape's own bounding box", which is what a fill with no `dir=` / `at=`</span></span>
 <span id="src-drawing-loft-L104">  <span class="cm">/// asks for.</span></span>
@@ -752,9 +752,9 @@
 <span id="src-drawing-loft-L122">  <span class="kw">pub</span> widths: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt;,</span>
 <span id="src-drawing-loft-L123">  <span class="kw">pub</span> w: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">3</span>,</span>
 <span id="src-drawing-loft-L124">  <span class="cm">/// Stroke ink, or `Sky`'s top colour.</span></span>
-<span id="src-drawing-loft-L125">  <span class="kw">pub</span> color: <span class="ty"><a href="stdlib-types.html">i64</a></span> = <span class="nm">0</span>,</span>
+<span id="src-drawing-loft-L125">  <span class="kw">pub</span> color: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0</span>,</span>
 <span id="src-drawing-loft-L126">  <span class="cm">/// `Sky`'s bottom colour.</span></span>
-<span id="src-drawing-loft-L127">  <span class="kw">pub</span> color2: <span class="ty"><a href="stdlib-types.html">i64</a></span> = <span class="nm">0</span>,</span>
+<span id="src-drawing-loft-L127">  <span class="kw">pub</span> color2: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0</span>,</span>
 <span id="src-drawing-loft-L128">  <span class="cm">/// `Lock`: the stroke's style, and the index of its brush in `Sketch.brushes`</span></span>
 <span id="src-drawing-loft-L129">  <span class="cm">/// (`-1` for every other kind).</span></span>
 <span id="src-drawing-loft-L130">  <span class="kw">pub</span> style: brush::<span class="en">LockStyle</span>,</span>
@@ -820,7 +820,7 @@
 <span id="src-drawing-loft-L190"><span class="cm">/// Python's `round` is half-to-even and `draw.py` uses it here, so `fill=0.5`</span></span>
 <span id="src-drawing-loft-L191"><span class="cm">/// is 128 and not 127 — a difference of one level that no eye would find and a</span></span>
 <span id="src-drawing-loft-L192"><span class="cm">/// byte diff would.</span></span>
-<span id="src-drawing-loft-L193"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">grey</span>(gl: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">i64</a></span> {</span>
+<span id="src-drawing-loft-L193"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">grey</span>(gl: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">u32</a></span> {</span>
 <span id="src-drawing-loft-L194">  gy = <span class="fn-call">round_half_even</span>(gl * <span class="nm">255.0</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
 <span id="src-drawing-loft-L195">  <span class="kw">if</span> gy &lt; <span class="nm">0</span> { <span class="kw">return</span> graphics::<span class="fn-call">rgba</span>(<span class="nm">0</span>, <span class="nm">0</span>, <span class="nm">0</span>, <span class="nm">255</span>) }</span>
 <span id="src-drawing-loft-L196">  <span class="kw">if</span> gy &gt; <span class="nm">255</span> { <span class="kw">return</span> graphics::<span class="fn-call">rgba</span>(<span class="nm">255</span>, <span class="nm">255</span>, <span class="nm">255</span>, <span class="nm">255</span>) }</span>
@@ -835,7 +835,7 @@
 <span id="src-drawing-loft-L205">  <span class="kw">if</span> ((f <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>) % <span class="nm">2</span> ?? <span class="nm">0</span>) == <span class="nm">0</span> { f } <span class="kw">else</span> { f + <span class="nm">1.0</span> }</span>
 <span id="src-drawing-loft-L206">}</span>
 <span id="src-drawing-loft-L207"></span>
-<span id="src-drawing-loft-L208"><span class="kw">fn</span> <span class="fn-call">default_ink</span>() -&gt; <span class="ty"><a href="stdlib-types.html">i64</a></span> {</span>
+<span id="src-drawing-loft-L208"><span class="kw">fn</span> <span class="fn-call">default_ink</span>() -&gt; <span class="ty"><a href="stdlib-types.html">u32</a></span> {</span>
 <span id="src-drawing-loft-L209">  graphics::<span class="fn-call">rgba</span>(<span class="en">DEFAULT_INK_R</span>, <span class="en">DEFAULT_INK_G</span>, <span class="en">DEFAULT_INK_B</span>, <span class="nm">255</span>)</span>
 <span id="src-drawing-loft-L210">}</span>
 <span id="src-drawing-loft-L211"></span>
@@ -877,17 +877,17 @@
 <span id="src-drawing-loft-L247"><span class="kw">struct</span> <span class="en">Scan3</span> {</span>
 <span id="src-drawing-loft-L248">  ok: <span class="ty"><a href="stdlib-types.html">boolean</a></span> = <span class="kw">false</span>,</span>
 <span id="src-drawing-loft-L249">  at: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">0</span>,</span>
-<span id="src-drawing-loft-L250">  color: <span class="ty"><a href="stdlib-types.html">i64</a></span> = <span class="nm">0</span>,</span>
+<span id="src-drawing-loft-L250">  color: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0</span>,</span>
 <span id="src-drawing-loft-L251">}</span>
 <span id="src-drawing-loft-L252"></span>
 <span id="src-drawing-loft-L253"><span class="kw">fn</span> <span class="fn-call">scan3_fail</span>() -&gt; <span class="en">Scan3</span> { <span class="en">Scan3</span> { ok: <span class="kw">false</span>, at: <span class="nm">0</span>, color: <span class="nm">0</span> } }</span>
 <span id="src-drawing-loft-L254"></span>
 <span id="src-drawing-loft-L255"><span class="cm">/// `\bstroke\s*=\s*R,G,B` — a pen colour.  `rgb=` still means FILL; this lets a</span></span>
 <span id="src-drawing-loft-L256"><span class="cm">/// stroke carry colour without becoming one.</span></span>
-<span id="src-drawing-loft-L257"><span class="kw">fn</span> <span class="fn-call">read_stroke_colour</span>(s: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">i64</a></span> { <span class="fn-call">read_colour_opt</span>(s, <span class="st">"stroke"</span>, <span class="fn-call">default_ink</span>()) }</span>
+<span id="src-drawing-loft-L257"><span class="kw">fn</span> <span class="fn-call">read_stroke_colour</span>(s: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">u32</a></span> { <span class="fn-call">read_colour_opt</span>(s, <span class="st">"stroke"</span>, <span class="fn-call">default_ink</span>()) }</span>
 <span id="src-drawing-loft-L258"></span>
 <span id="src-drawing-loft-L259"><span class="cm">/// `\b&lt;key&gt;\s*=\s*R,G,B`, or `fallback` when the line does not say.</span></span>
-<span id="src-drawing-loft-L260"><span class="kw">fn</span> <span class="fn-call">read_colour_opt</span>(s: <span class="ty"><a href="stdlib-types.html">text</a></span>, key: <span class="ty"><a href="stdlib-types.html">text</a></span>, fallback: <span class="ty"><a href="stdlib-types.html">i64</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">i64</a></span> {</span>
+<span id="src-drawing-loft-L260"><span class="kw">fn</span> <span class="fn-call">read_colour_opt</span>(s: <span class="ty"><a href="stdlib-types.html">text</a></span>, key: <span class="ty"><a href="stdlib-types.html">text</a></span>, fallback: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">u32</a></span> {</span>
 <span id="src-drawing-loft-L261">  o = scan::<span class="fn-call">find_option</span>(s, key);</span>
 <span id="src-drawing-loft-L262">  <span class="kw">if</span> !o.ok { <span class="kw">return</span> fallback }</span>
 <span id="src-drawing-loft-L263">  c = <span class="fn-call">read_rgb_at</span>(s, o.at);</span>
@@ -896,12 +896,12 @@
 <span id="src-drawing-loft-L266">}</span>
 <span id="src-drawing-loft-L267"></span>
 <span id="src-drawing-loft-L268"><span class="cm">/// `draw.py`'s default shadow for a `Lock`: each channel halved.</span></span>
-<span id="src-drawing-loft-L269"><span class="kw">fn</span> <span class="fn-call">half_colour</span>(c: <span class="ty"><a href="stdlib-types.html">i64</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">i64</a></span> {</span>
+<span id="src-drawing-loft-L269"><span class="kw">fn</span> <span class="fn-call">half_colour</span>(c: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">u32</a></span> {</span>
 <span id="src-drawing-loft-L270">  graphics::<span class="fn-call">rgba</span>(graphics::<span class="fn-call">color_r</span>(c) / <span class="nm">2</span>, graphics::<span class="fn-call">color_g</span>(c) / <span class="nm">2</span>, graphics::<span class="fn-call">color_b</span>(c) / <span class="nm">2</span>, <span class="nm">255</span>)</span>
 <span id="src-drawing-loft-L271">}</span>
 <span id="src-drawing-loft-L272"></span>
 <span id="src-drawing-loft-L273"><span class="cm">/// `draw.py`'s default highlight: each channel lifted 35 % of the way to white.</span></span>
-<span id="src-drawing-loft-L274"><span class="kw">fn</span> <span class="fn-call">lifted_colour</span>(c: <span class="ty"><a href="stdlib-types.html">i64</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">i64</a></span> {</span>
+<span id="src-drawing-loft-L274"><span class="kw">fn</span> <span class="fn-call">lifted_colour</span>(c: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">u32</a></span> {</span>
 <span id="src-drawing-loft-L275">  r = graphics::<span class="fn-call">color_r</span>(c);</span>
 <span id="src-drawing-loft-L276">  g = graphics::<span class="fn-call">color_g</span>(c);</span>
 <span id="src-drawing-loft-L277">  b = graphics::<span class="fn-call">color_b</span>(c);</span>
@@ -944,8 +944,8 @@
 <span id="src-drawing-loft-L314"><span class="cm">/// Two colours either side of a `&gt;`.</span></span>
 <span id="src-drawing-loft-L315"><span class="kw">struct</span> <span class="en">ColourPair</span> {</span>
 <span id="src-drawing-loft-L316">  ok: <span class="ty"><a href="stdlib-types.html">boolean</a></span> = <span class="kw">false</span>,</span>
-<span id="src-drawing-loft-L317">  c1: <span class="ty"><a href="stdlib-types.html">i64</a></span> = <span class="nm">0</span>,</span>
-<span id="src-drawing-loft-L318">  c2: <span class="ty"><a href="stdlib-types.html">i64</a></span> = <span class="nm">0</span>,</span>
+<span id="src-drawing-loft-L317">  c1: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0</span>,</span>
+<span id="src-drawing-loft-L318">  c2: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0</span>,</span>
 <span id="src-drawing-loft-L319">}</span>
 <span id="src-drawing-loft-L320"></span>
 <span id="src-drawing-loft-L321"><span class="kw">fn</span> <span class="fn-call">read_colour_pair</span>(s: <span class="ty"><a href="stdlib-types.html">text</a></span>, i: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en">ColourPair</span> {</span>
@@ -1948,7 +1948,7 @@
 <span id="src-drawing-loft-L1318"><span class="cm">/// The vertical background ramp, one Bresenham row at a time — which is what</span></span>
 <span id="src-drawing-loft-L1319"><span class="cm">/// `draw.py` does, and the row-by-row truncation of the interpolated colour is</span></span>
 <span id="src-drawing-loft-L1320"><span class="cm">/// visible in the result.</span></span>
-<span id="src-drawing-loft-L1321"><span class="kw">fn</span> <span class="fn-call">draw_sky</span>(cv: graphics::<span class="en">Canvas</span>, top: <span class="ty"><a href="stdlib-types.html">i64</a></span>, bot: <span class="ty"><a href="stdlib-types.html">i64</a></span>, bw: <span class="ty"><a href="stdlib-types.html">integer</a></span>, bh: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
+<span id="src-drawing-loft-L1321"><span class="kw">fn</span> <span class="fn-call">draw_sky</span>(cv: graphics::<span class="en">Canvas</span>, top: <span class="ty"><a href="stdlib-types.html">u32</a></span>, bot: <span class="ty"><a href="stdlib-types.html">u32</a></span>, bw: <span class="ty"><a href="stdlib-types.html">integer</a></span>, bh: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
 <span id="src-drawing-loft-L1322">  den = <span class="kw">if</span> bh - <span class="nm">1</span> &lt; <span class="nm">1</span> { <span class="nm">1</span> } <span class="kw">else</span> { bh - <span class="nm">1</span> };</span>
 <span id="src-drawing-loft-L1323">  tr = graphics::<span class="fn-call">color_r</span>(top);</span>
 <span id="src-drawing-loft-L1324">  tg = graphics::<span class="fn-call">color_g</span>(top);</span>
@@ -2103,7 +2103,7 @@
 <span id="src-drawing-loft-L1473"><span class="cm">/// between the two sides is what lets a hair strand be thick at the root and</span></span>
 <span id="src-drawing-loft-L1474"><span class="cm">/// thin at the tip — a pen cannot do that, and a polygon can.</span></span>
 <span id="src-drawing-loft-L1475"><span class="kw">fn</span> <span class="fn-call">ribbon</span>(cv: graphics::<span class="en">Canvas</span>, pxs: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;raster::<span class="en">Pt</span>&gt;, widths: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt;,</span>
-<span id="src-drawing-loft-L1476">          color: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
+<span id="src-drawing-loft-L1476">          color: <span class="ty"><a href="stdlib-types.html">u32</a></span>) {</span>
 <span id="src-drawing-loft-L1477">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(pxs);</span>
 <span id="src-drawing-loft-L1478">  <span class="kw">if</span> n &lt; <span class="nm">2</span> { <span class="kw">return</span> }</span>
 <span id="src-drawing-loft-L1479">  left: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;raster::<span class="en">Pt</span>&gt; = [];</span>
@@ -2167,7 +2167,7 @@
 <span id="src-drawing-loft-L1537">  bw = sc.sw * <span class="en">SUPERSAMPLE</span>;</span>
 <span id="src-drawing-loft-L1538">  bh = sc.sh * <span class="en">SUPERSAMPLE</span>;</span>
 <span id="src-drawing-loft-L1539">  cv = graphics::<span class="fn-call">canvas</span>(bw, bh,</span>
-<span id="src-drawing-loft-L1540">                        <span class="kw">if</span> sc.transparent { <span class="nm">0</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i64</a></span> } <span class="kw">else</span> { graphics::<span class="fn-call">rgba</span>(<span class="nm">255</span>, <span class="nm">255</span>, <span class="nm">255</span>, <span class="nm">255</span>) });</span>
+<span id="src-drawing-loft-L1540">                        <span class="kw">if</span> sc.transparent { <span class="nm">0</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span> } <span class="kw">else</span> { graphics::<span class="fn-call">rgba</span>(<span class="nm">255</span>, <span class="nm">255</span>, <span class="nm">255</span>, <span class="nm">255</span>) });</span>
 <span id="src-drawing-loft-L1541">  <span class="kw">for</span> op <span class="kw">in</span> sc.ops {</span>
 <span id="src-drawing-loft-L1542">    match op.kind {</span>
 <span id="src-drawing-loft-L1543">      <span class="en">Sky</span> =&gt; <span class="fn-call">draw_sky</span>(cv, op.color, op.color2, bw, bh),</span>
@@ -2475,7 +2475,7 @@
 <span id="src-raster-loft-L109"><span class="cm">/// It STORES the ink rather than compositing it — `ImageDraw` on an RGBA image</span></span>
 <span id="src-raster-loft-L110"><span class="cm">/// replaces the pixel, alpha included, which is why a half-transparent mark does</span></span>
 <span id="src-raster-loft-L111"><span class="cm">/// not show what was under it.</span></span>
-<span id="src-raster-loft-L112"><span class="kw">fn</span> <span class="fn-call">pil_hline</span>(cv: graphics::<span class="en">Canvas</span>, hx0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, hy: <span class="ty"><a href="stdlib-types.html">integer</a></span>, hx1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ink: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
+<span id="src-raster-loft-L112"><span class="kw">fn</span> <span class="fn-call">pil_hline</span>(cv: graphics::<span class="en">Canvas</span>, hx0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, hy: <span class="ty"><a href="stdlib-types.html">integer</a></span>, hx1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ink: <span class="ty"><a href="stdlib-types.html">u32</a></span>) {</span>
 <span id="src-raster-loft-L113">  <span class="kw">if</span> hy &lt; <span class="nm">0</span> || hy &gt;= cv.height { <span class="kw">return</span> }</span>
 <span id="src-raster-loft-L114">  lo = hx0;</span>
 <span id="src-raster-loft-L115">  hi = hx1;</span>
@@ -2484,280 +2484,279 @@
 <span id="src-raster-loft-L118">  <span class="kw">if</span> lo &gt; hi { <span class="kw">return</span> }</span>
 <span id="src-raster-loft-L119">  d = &amp;cv.data;</span>
 <span id="src-raster-loft-L120">  base = hy * cv.width;</span>
-<span id="src-raster-loft-L121">  px_ink: <span class="ty"><a href="stdlib-types.html">u32</a></span> = ink &amp; <span class="nm">4294967295l</span>;</span>
-<span id="src-raster-loft-L122">  <span class="kw">for</span> x <span class="kw">in</span> lo..=hi {</span>
-<span id="src-raster-loft-L123">    d[base + x] = px_ink;</span>
-<span id="src-raster-loft-L124">  }</span>
-<span id="src-raster-loft-L125">}</span>
-<span id="src-raster-loft-L126"></span>
-<span id="src-raster-loft-L127"><span class="cm">/// `polygon_generic` from `Draw.c`, in the non-blending 32-bit form</span></span>
-<span id="src-raster-loft-L128"><span class="cm">/// `ImageDraw.Draw(rgba_image)` selects.</span></span>
-<span id="src-raster-loft-L129"><span class="cm">///</span></span>
-<span id="src-raster-loft-L130"><span class="cm">/// Three things here look like mistakes and are the contract:</span></span>
-<span id="src-raster-loft-L131"><span class="cm">///</span></span>
-<span id="src-raster-loft-L132"><span class="cm">///  * a HORIZONTAL edge is drawn immediately, as a span from its own `xmin` to</span></span>
-<span id="src-raster-loft-L133"><span class="cm">///    its own `xmax`, and takes no part in the scanline crossings;</span></span>
-<span id="src-raster-loft-L134"><span class="cm">///  * an edge ending on this row contributes its crossing TWICE (unless the row</span></span>
-<span id="src-raster-loft-L135"><span class="cm">///    is the polygon's last), which is how a vertex the outline passes through</span></span>
-<span id="src-raster-loft-L136"><span class="cm">///    keeps the parity right;</span></span>
-<span id="src-raster-loft-L137"><span class="cm">///  * the "connect discontiguous corners" repair writes back to `xx[k]` where</span></span>
-<span id="src-raster-loft-L138"><span class="cm">///    `k` is an EDGE index, not a crossing index — so it can move a crossing</span></span>
-<span id="src-raster-loft-L139"><span class="cm">///    belonging to a different edge.  Reproduced verbatim, because the goldens</span></span>
-<span id="src-raster-loft-L140"><span class="cm">///    were rendered through it.</span></span>
-<span id="src-raster-loft-L141"><span class="cm">///</span></span>
-<span id="src-raster-loft-L142"><span class="cm">/// ⚠ It scores 124 for control-flow complexity and that is deliberate: this is a</span></span>
-<span id="src-raster-loft-L143"><span class="cm">/// line-for-line port of one C function, and the thing a reader needs to be able to</span></span>
-<span id="src-raster-loft-L144"><span class="cm">/// do is put the two side by side.  Splitting it would make the correspondence</span></span>
-<span id="src-raster-loft-L145"><span class="cm">/// unverifiable and would buy nothing — there is no second caller and no variation</span></span>
-<span id="src-raster-loft-L146"><span class="cm">/// to factor out.</span></span>
-<span id="src-raster-loft-L147"><span class="kw">fn</span> <span class="fn-call">polygon_generic</span>(cv: graphics::<span class="en">Canvas</span>, edges: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Edge</span>&gt;, ink: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
-<span id="src-raster-loft-L148">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(edges) &lt;= <span class="nm">0</span> { <span class="kw">return</span> }</span>
-<span id="src-raster-loft-L149">  table: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Edge</span>&gt; = [];</span>
-<span id="src-raster-loft-L150">  ymin = cv.height - <span class="nm">1</span>;</span>
-<span id="src-raster-loft-L151">  ymax = <span class="nm">0</span>;</span>
-<span id="src-raster-loft-L152">  <span class="kw">for</span> e <span class="kw">in</span> edges {</span>
-<span id="src-raster-loft-L153">    <span class="kw">if</span> ymin &gt; e.eymin { ymin = e.eymin; }</span>
-<span id="src-raster-loft-L154">    <span class="kw">if</span> ymax &lt; e.eymax { ymax = e.eymax; }</span>
-<span id="src-raster-loft-L155">    <span class="kw">if</span> e.eymin == e.eymax {</span>
-<span id="src-raster-loft-L156">      <span class="fn-call">pil_hline</span>(cv, e.exmin, e.eymin, e.exmax, ink);</span>
-<span id="src-raster-loft-L157">      <span class="kw">continue</span></span>
-<span id="src-raster-loft-L158">    }</span>
-<span id="src-raster-loft-L159">    table += [e];</span>
-<span id="src-raster-loft-L160">  }</span>
-<span id="src-raster-loft-L161">  <span class="kw">if</span> ymin &lt; <span class="nm">0</span> { ymin = <span class="nm">0</span>; }</span>
-<span id="src-raster-loft-L162">  <span class="kw">if</span> ymax &gt; cv.height { ymax = cv.height; }</span>
-<span id="src-raster-loft-L163">  ec = <span class="bi"><a href="stdlib-text.html">len</a></span>(table);</span>
-<span id="src-raster-loft-L164">  <span class="kw">if</span> ec == <span class="nm">0</span> { <span class="kw">return</span> }</span>
-<span id="src-raster-loft-L165">  <span class="cm">// One crossing buffer for the whole polygon, exactly as `Draw.c` allocates it:</span></span>
-<span id="src-raster-loft-L166">  <span class="cm">// the corner repair reaches back into it by edge index, so it must persist</span></span>
-<span id="src-raster-loft-L167">  <span class="cm">// across the row and must be at least two slots per edge.</span></span>
-<span id="src-raster-loft-L168">  xx: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; = [];</span>
-<span id="src-raster-loft-L169">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>(ec * <span class="nm">2</span>) { xx += [<span class="nm">0.0f</span>]; }</span>
-<span id="src-raster-loft-L170">  y = ymin;</span>
-<span id="src-raster-loft-L171">  while y &lt;= ymax {</span>
-<span id="src-raster-loft-L172">    j = <span class="nm">0</span>;</span>
-<span id="src-raster-loft-L173">    <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>ec {</span>
-<span id="src-raster-loft-L174">      cur = table[i]?;</span>
-<span id="src-raster-loft-L175">      <span class="kw">if</span> y &gt;= cur.eymin &amp;&amp; y &lt;= cur.eymax {</span>
-<span id="src-raster-loft-L176">        xx[j] = <span class="fn-call">edge_x</span>(cur, y);</span>
-<span id="src-raster-loft-L177">        j += <span class="nm">1</span>;</span>
-<span id="src-raster-loft-L178">        <span class="kw">if</span> y == cur.eymax &amp;&amp; y &lt; ymax {</span>
-<span id="src-raster-loft-L179">          xx[j] = xx[j - <span class="nm">1</span>]?;</span>
-<span id="src-raster-loft-L180">          j += <span class="nm">1</span>;</span>
-<span id="src-raster-loft-L181">        } <span class="kw">else</span> <span class="kw">if</span> cur.edx != <span class="nm">0.0f</span> &amp;&amp; <span class="fn-call">roundf</span>(xx[j - <span class="nm">1</span>]?) == xx[j - <span class="nm">1</span>]? {</span>
-<span id="src-raster-loft-L182">          <span class="kw">for</span> k <span class="kw">in</span> <span class="nm">0..</span>i {</span>
-<span id="src-raster-loft-L183">            oth = table[k]?;</span>
-<span id="src-raster-loft-L184">            <span class="kw">if</span> (cur.edx &gt; <span class="nm">0.0f</span> &amp;&amp; oth.edx &lt;= <span class="nm">0.0f</span>)</span>
-<span id="src-raster-loft-L185">               || (cur.edx &lt; <span class="nm">0.0f</span> &amp;&amp; oth.edx &gt;= <span class="nm">0.0f</span>) { <span class="kw">continue</span> }</span>
-<span id="src-raster-loft-L186">            <span class="kw">if</span> ((y == cur.eymin &amp;&amp; y == oth.eymin)</span>
-<span id="src-raster-loft-L187">                || (y == cur.eymax &amp;&amp; y == oth.eymax))</span>
-<span id="src-raster-loft-L188">               &amp;&amp; xx[j - <span class="nm">1</span>]? == <span class="fn-call">edge_x</span>(oth, y) {</span>
-<span id="src-raster-loft-L189">              <span class="cm">// The row below (or above, on the last row) says which side the</span></span>
-<span id="src-raster-loft-L190">              <span class="cm">// two edges leave the corner on.</span></span>
-<span id="src-raster-loft-L191">              off = <span class="kw">if</span> y == ymax { -<span class="nm">1</span> } <span class="kw">else</span> { <span class="nm">1</span> };</span>
-<span id="src-raster-loft-L192">              ac = <span class="fn-call">edge_x</span>(cur, y + off);</span>
-<span id="src-raster-loft-L193">              ao = <span class="fn-call">edge_x</span>(oth, y + off);</span>
-<span id="src-raster-loft-L194">              <span class="kw">if</span> y == cur.eymax {</span>
-<span id="src-raster-loft-L195">                <span class="kw">if</span> cur.edx &gt; <span class="nm">0.0f</span> {</span>
-<span id="src-raster-loft-L196">                  xx[k] = (<span class="kw">if</span> ac &gt; ao { ac } <span class="kw">else</span> { ao }) + <span class="nm">1.0f</span>;</span>
-<span id="src-raster-loft-L197">                } <span class="kw">else</span> {</span>
-<span id="src-raster-loft-L198">                  xx[k] = (<span class="kw">if</span> ac &lt; ao { ac } <span class="kw">else</span> { ao }) - <span class="nm">1.0f</span>;</span>
-<span id="src-raster-loft-L199">                }</span>
-<span id="src-raster-loft-L200">              } <span class="kw">else</span> {</span>
-<span id="src-raster-loft-L201">                <span class="kw">if</span> cur.edx &gt; <span class="nm">0.0f</span> {</span>
-<span id="src-raster-loft-L202">                  xx[k] = <span class="kw">if</span> ac &lt; ao { ac } <span class="kw">else</span> { ao };</span>
-<span id="src-raster-loft-L203">                } <span class="kw">else</span> {</span>
-<span id="src-raster-loft-L204">                  xx[k] = (<span class="kw">if</span> ac &gt; ao { ac } <span class="kw">else</span> { ao }) + <span class="nm">1.0f</span>;</span>
-<span id="src-raster-loft-L205">                }</span>
-<span id="src-raster-loft-L206">              }</span>
-<span id="src-raster-loft-L207">              <span class="kw">break</span></span>
-<span id="src-raster-loft-L208">            }</span>
-<span id="src-raster-loft-L209">          }</span>
-<span id="src-raster-loft-L210">        }</span>
-<span id="src-raster-loft-L211">      }</span>
-<span id="src-raster-loft-L212">    }</span>
-<span id="src-raster-loft-L213">    <span class="cm">// Insertion sort over `xx[0 .. j)` — a row holds a handful of crossings, and</span></span>
-<span id="src-raster-loft-L214">    <span class="cm">// equal ones are interchangeable, so this and `Draw.c`'s `qsort` agree.</span></span>
-<span id="src-raster-loft-L215">    s = <span class="nm">1</span>;</span>
-<span id="src-raster-loft-L216">    while s &lt; j {</span>
-<span id="src-raster-loft-L217">      v = xx[s]?;</span>
-<span id="src-raster-loft-L218">      t = s;</span>
-<span id="src-raster-loft-L219">      while t &gt; <span class="nm">0</span> &amp;&amp; xx[t - <span class="nm">1</span>]? &gt; v {</span>
-<span id="src-raster-loft-L220">        xx[t] = xx[t - <span class="nm">1</span>]?;</span>
-<span id="src-raster-loft-L221">        t -= <span class="nm">1</span>;</span>
-<span id="src-raster-loft-L222">      }</span>
-<span id="src-raster-loft-L223">      xx[t] = v;</span>
-<span id="src-raster-loft-L224">      s += <span class="nm">1</span>;</span>
-<span id="src-raster-loft-L225">    }</span>
-<span id="src-raster-loft-L226">    p = <span class="nm">1</span>;</span>
-<span id="src-raster-loft-L227">    while p &lt; j {</span>
-<span id="src-raster-loft-L228">      <span class="fn-call">pil_hline</span>(cv, <span class="fn-call">round_up</span>(xx[p - <span class="nm">1</span>]? <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>), y,</span>
-<span id="src-raster-loft-L229">                <span class="fn-call">round_down</span>(xx[p]? <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>), ink);</span>
-<span id="src-raster-loft-L230">      p += <span class="nm">2</span>;</span>
-<span id="src-raster-loft-L231">    }</span>
-<span id="src-raster-loft-L232">    y += <span class="nm">1</span>;</span>
-<span id="src-raster-loft-L233">  }</span>
-<span id="src-raster-loft-L234">}</span>
-<span id="src-raster-loft-L235"></span>
-<span id="src-raster-loft-L236"><span class="cm">/// Fill a polygon the way `ImageDraw.polygon(pts, fill=…)` does.</span></span>
-<span id="src-raster-loft-L237"><span class="cm">///</span></span>
-<span id="src-raster-loft-L238"><span class="cm">/// The outline closes itself only when the last point is not already the first —</span></span>
-<span id="src-raster-loft-L239"><span class="cm">/// a circle handed in with its start repeated gets no extra edge, which is how</span></span>
-<span id="src-raster-loft-L240"><span class="cm">/// `draw.py` passes one.</span></span>
-<span id="src-raster-loft-L241"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">fill_poly</span>(cv: graphics::<span class="en">Canvas</span>, pts: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Pt</span>&gt;, ink: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
-<span id="src-raster-loft-L242">  count = <span class="bi"><a href="stdlib-text.html">len</a></span>(pts);</span>
-<span id="src-raster-loft-L243">  <span class="kw">if</span> count &lt;= <span class="nm">0</span> { <span class="kw">return</span> }</span>
-<span id="src-raster-loft-L244">  xs: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-raster-loft-L245">  ys: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-raster-loft-L246">  <span class="kw">for</span> p <span class="kw">in</span> pts {</span>
-<span id="src-raster-loft-L247">    xs += [p.ptx <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>];</span>
-<span id="src-raster-loft-L248">    ys += [p.pty <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>];</span>
-<span id="src-raster-loft-L249">  }</span>
-<span id="src-raster-loft-L250">  edges: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Edge</span>&gt; = [];</span>
-<span id="src-raster-loft-L251">  i = <span class="nm">0</span>;</span>
-<span id="src-raster-loft-L252">  while i &lt; count - <span class="nm">1</span> {</span>
-<span id="src-raster-loft-L253">    x0 = xs[i]?;</span>
-<span id="src-raster-loft-L254">    y0 = ys[i]?;</span>
-<span id="src-raster-loft-L255">    x1 = xs[i + <span class="nm">1</span>]?;</span>
-<span id="src-raster-loft-L256">    y1 = ys[i + <span class="nm">1</span>]?;</span>
-<span id="src-raster-loft-L257">    merged = <span class="kw">false</span>;</span>
-<span id="src-raster-loft-L258">    <span class="cm">// Two horizontal steps running the same way are ONE span in Pillow, so the</span></span>
-<span id="src-raster-loft-L259">    <span class="cm">// second widens the first edge instead of adding its own.</span></span>
-<span id="src-raster-loft-L260">    <span class="kw">if</span> y0 == y1 &amp;&amp; i != <span class="nm">0</span> &amp;&amp; y0 == ys[i - <span class="nm">1</span>]? &amp;&amp; <span class="bi"><a href="stdlib-text.html">len</a></span>(edges) &gt; <span class="nm">0</span> {</span>
-<span id="src-raster-loft-L261">      prev = xs[i - <span class="nm">1</span>]?;</span>
-<span id="src-raster-loft-L262">      last = <span class="bi"><a href="stdlib-text.html">len</a></span>(edges) - <span class="nm">1</span>;</span>
-<span id="src-raster-loft-L263">      e = edges[last]?;</span>
-<span id="src-raster-loft-L264">      <span class="kw">if</span> x1 &gt; x0 &amp;&amp; x0 &gt; prev {</span>
-<span id="src-raster-loft-L265">        edges[last] = <span class="en">Edge</span> { exmin: e.exmin, exmax: x1, eymin: e.eymin,</span>
-<span id="src-raster-loft-L266">                             eymax: e.eymax, edx: e.edx, ex0: e.ex0,</span>
-<span id="src-raster-loft-L267">                             ey0: e.ey0 };</span>
-<span id="src-raster-loft-L268">        merged = <span class="kw">true</span>;</span>
-<span id="src-raster-loft-L269">      } <span class="kw">else</span> <span class="kw">if</span> x1 &lt; x0 &amp;&amp; x0 &lt; prev {</span>
-<span id="src-raster-loft-L270">        edges[last] = <span class="en">Edge</span> { exmin: x1, exmax: e.exmax, eymin: e.eymin,</span>
-<span id="src-raster-loft-L271">                             eymax: e.eymax, edx: e.edx, ex0: e.ex0,</span>
-<span id="src-raster-loft-L272">                             ey0: e.ey0 };</span>
-<span id="src-raster-loft-L273">        merged = <span class="kw">true</span>;</span>
-<span id="src-raster-loft-L274">      }</span>
-<span id="src-raster-loft-L275">    }</span>
-<span id="src-raster-loft-L276">    <span class="kw">if</span> !merged {</span>
-<span id="src-raster-loft-L277">      edges += [<span class="fn-call">make_edge</span>(x0, y0, x1, y1)];</span>
-<span id="src-raster-loft-L278">    }</span>
-<span id="src-raster-loft-L279">    i += <span class="nm">1</span>;</span>
-<span id="src-raster-loft-L280">  }</span>
-<span id="src-raster-loft-L281">  end = count - <span class="nm">1</span>;</span>
-<span id="src-raster-loft-L282">  <span class="kw">if</span> xs[end]? != xs[<span class="nm">0</span>]? || ys[end]? != ys[<span class="nm">0</span>]? {</span>
-<span id="src-raster-loft-L283">    edges += [<span class="fn-call">make_edge</span>(xs[end]?, ys[end]?, xs[<span class="nm">0</span>]?, ys[<span class="nm">0</span>]?)];</span>
-<span id="src-raster-loft-L284">  }</span>
-<span id="src-raster-loft-L285">  <span class="fn-call">polygon_generic</span>(cv, edges, ink);</span>
-<span id="src-raster-loft-L286">}</span>
-<span id="src-raster-loft-L287"></span>
-<span id="src-raster-loft-L288"><span class="cm">/// One thick segment, the way `ImageDraw.line(…, width=w)` draws it for `w &gt; 1`.</span></span>
-<span id="src-raster-loft-L289"><span class="cm">///</span></span>
-<span id="src-raster-loft-L290"><span class="cm">/// Pillow does not stroke — it builds a four-cornered quad around the segment</span></span>
-<span id="src-raster-loft-L291"><span class="cm">/// and fills that, with the two half-widths rounded APART (`ROUND_UP` one side,</span></span>
-<span id="src-raster-loft-L292"><span class="cm">/// `ROUND_DOWN` the other) so an even width still lands on whole pixels.  A</span></span>
-<span id="src-raster-loft-L293"><span class="cm">/// polyline is therefore a series of independent quads with no joins, and the</span></span>
-<span id="src-raster-loft-L294"><span class="cm">/// overlap at a bend is what rounds the corner.</span></span>
-<span id="src-raster-loft-L295"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">wide_line</span>(cv: graphics::<span class="en">Canvas</span>, wx0: <span class="ty"><a href="stdlib-types.html">float</a></span>, wy0: <span class="ty"><a href="stdlib-types.html">float</a></span>, wx1: <span class="ty"><a href="stdlib-types.html">float</a></span>, wy1: <span class="ty"><a href="stdlib-types.html">float</a></span>,</span>
-<span id="src-raster-loft-L296">                 ink: <span class="ty"><a href="stdlib-types.html">i64</a></span>, wwidth: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
-<span id="src-raster-loft-L297">  x0 = wx0 <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
-<span id="src-raster-loft-L298">  y0 = wy0 <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
-<span id="src-raster-loft-L299">  x1 = wx1 <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
-<span id="src-raster-loft-L300">  y1 = wy1 <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
-<span id="src-raster-loft-L301">  dx = x1 - x0;</span>
-<span id="src-raster-loft-L302">  dy = y1 - y0;</span>
-<span id="src-raster-loft-L303">  <span class="kw">if</span> dx == <span class="nm">0</span> &amp;&amp; dy == <span class="nm">0</span> {</span>
-<span id="src-raster-loft-L304">    cv.<span class="fn-call">set_pixel</span>(x0, y0, ink);</span>
-<span id="src-raster-loft-L305">    <span class="kw">return</span></span>
-<span id="src-raster-loft-L306">  }</span>
-<span id="src-raster-loft-L307">  big = <span class="bi"><a href="stdlib-math.html">sqrt</a></span>(((dx * dx + dy * dy) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>));</span>
-<span id="src-raster-loft-L308">  small = (((wwidth - <span class="nm">1</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>) / <span class="nm">2.0</span> ?? <span class="nm">0.0</span>);</span>
-<span id="src-raster-loft-L309">  rmax = ((<span class="fn-call">round_up</span>(small) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>) / big ?? <span class="nm">0.0</span>);</span>
-<span id="src-raster-loft-L310">  rmin = ((<span class="fn-call">round_down</span>(small) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>) / big ?? <span class="nm">0.0</span>);</span>
-<span id="src-raster-loft-L311">  dxmin = <span class="fn-call">round_down</span>(rmin * (dy <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>));</span>
-<span id="src-raster-loft-L312">  dxmax = <span class="fn-call">round_down</span>(rmax * (dy <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>));</span>
-<span id="src-raster-loft-L313">  dymin = <span class="fn-call">round_down</span>(rmin * (dx <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>));</span>
-<span id="src-raster-loft-L314">  dymax = <span class="fn-call">round_down</span>(rmax * (dx <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>));</span>
-<span id="src-raster-loft-L315">  vx: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [x0 - dxmin, x1 - dxmin,</span>
-<span id="src-raster-loft-L316">                         x1 + dxmax, x0 + dxmax];</span>
-<span id="src-raster-loft-L317">  vy: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [y0 + dymax, y1 + dymax,</span>
-<span id="src-raster-loft-L318">                         y1 - dymin, y0 - dymin];</span>
-<span id="src-raster-loft-L319">  edges: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Edge</span>&gt; = [];</span>
-<span id="src-raster-loft-L320">  <span class="kw">for</span> k <span class="kw">in</span> <span class="nm">0..4</span> {</span>
-<span id="src-raster-loft-L321">    edges += [<span class="fn-call">make_edge</span>(vx[k]?, vy[k]?, vx[(k + <span class="nm">1</span>) % <span class="nm">4</span>]?, vy[(k + <span class="nm">1</span>) % <span class="nm">4</span>]?)];</span>
-<span id="src-raster-loft-L322">  }</span>
-<span id="src-raster-loft-L323">  <span class="fn-call">polygon_generic</span>(cv, edges, ink);</span>
-<span id="src-raster-loft-L324">}</span>
-<span id="src-raster-loft-L325"></span>
-<span id="src-raster-loft-L326"><span class="cm">/// `line32` from `Draw.c` — Bresenham, and it stops one pixel SHORT of the end.</span></span>
-<span id="src-raster-loft-L327"><span class="cm">///</span></span>
-<span id="src-raster-loft-L328"><span class="cm">/// `draw_lines` puts that missing pixel back after the last segment, which is</span></span>
-<span id="src-raster-loft-L329"><span class="cm">/// why this is a polyline call rather than a segment one: split it into</span></span>
-<span id="src-raster-loft-L330"><span class="cm">/// segments and each one grows a pixel Pillow never drew.</span></span>
-<span id="src-raster-loft-L331"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">thin_line</span>(cv: graphics::<span class="en">Canvas</span>, pts: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Pt</span>&gt;, ink: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
-<span id="src-raster-loft-L332">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(pts);</span>
-<span id="src-raster-loft-L333">  <span class="kw">if</span> n &lt; <span class="nm">2</span> { <span class="kw">return</span> }</span>
-<span id="src-raster-loft-L334">  lx = <span class="nm">0</span>;</span>
-<span id="src-raster-loft-L335">  ly = <span class="nm">0</span>;</span>
-<span id="src-raster-loft-L336">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>(n - <span class="nm">1</span>) {</span>
-<span id="src-raster-loft-L337">    a = pts[i]?;</span>
-<span id="src-raster-loft-L338">    b = pts[i + <span class="nm">1</span>]?;</span>
-<span id="src-raster-loft-L339">    lx = b.ptx <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
-<span id="src-raster-loft-L340">    ly = b.pty <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
-<span id="src-raster-loft-L341">    <span class="fn-call">bresenham</span>(cv, a.ptx <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>, a.pty <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>, lx, ly, ink);</span>
-<span id="src-raster-loft-L342">  }</span>
-<span id="src-raster-loft-L343">  cv.<span class="fn-call">set_pixel</span>(lx, ly, ink);</span>
-<span id="src-raster-loft-L344">}</span>
-<span id="src-raster-loft-L345"></span>
-<span id="src-raster-loft-L346"><span class="cm">/// The Bresenham walk itself, end-exclusive.</span></span>
-<span id="src-raster-loft-L347"><span class="kw">fn</span> <span class="fn-call">bresenham</span>(cv: graphics::<span class="en">Canvas</span>, bx0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, bx1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by1: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
-<span id="src-raster-loft-L348">             ink: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
-<span id="src-raster-loft-L349">  x = bx0;</span>
-<span id="src-raster-loft-L350">  y = by0;</span>
-<span id="src-raster-loft-L351">  dx = bx1 - bx0;</span>
-<span id="src-raster-loft-L352">  xs = <span class="nm">1</span>;</span>
-<span id="src-raster-loft-L353">  <span class="kw">if</span> dx &lt; <span class="nm">0</span> { dx = -dx; xs = -<span class="nm">1</span>; }</span>
-<span id="src-raster-loft-L354">  dy = by1 - by0;</span>
-<span id="src-raster-loft-L355">  ys = <span class="nm">1</span>;</span>
-<span id="src-raster-loft-L356">  <span class="kw">if</span> dy &lt; <span class="nm">0</span> { dy = -dy; ys = -<span class="nm">1</span>; }</span>
-<span id="src-raster-loft-L357">  <span class="kw">if</span> dx == <span class="nm">0</span> {</span>
-<span id="src-raster-loft-L358">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>dy {</span>
-<span id="src-raster-loft-L359">      cv.<span class="fn-call">set_pixel</span>(x, y, ink);</span>
-<span id="src-raster-loft-L360">      y += ys;</span>
-<span id="src-raster-loft-L361">    }</span>
-<span id="src-raster-loft-L362">    <span class="kw">return</span></span>
-<span id="src-raster-loft-L363">  }</span>
-<span id="src-raster-loft-L364">  <span class="kw">if</span> dy == <span class="nm">0</span> {</span>
-<span id="src-raster-loft-L365">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>dx {</span>
-<span id="src-raster-loft-L366">      cv.<span class="fn-call">set_pixel</span>(x, y, ink);</span>
-<span id="src-raster-loft-L367">      x += xs;</span>
-<span id="src-raster-loft-L368">    }</span>
-<span id="src-raster-loft-L369">    <span class="kw">return</span></span>
-<span id="src-raster-loft-L370">  }</span>
-<span id="src-raster-loft-L371">  <span class="kw">if</span> dx &gt; dy {</span>
-<span id="src-raster-loft-L372">    n = dx;</span>
-<span id="src-raster-loft-L373">    dy += dy;</span>
-<span id="src-raster-loft-L374">    e = dy - dx;</span>
-<span id="src-raster-loft-L375">    dx += dx;</span>
-<span id="src-raster-loft-L376">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>n {</span>
-<span id="src-raster-loft-L377">      cv.<span class="fn-call">set_pixel</span>(x, y, ink);</span>
-<span id="src-raster-loft-L378">      <span class="kw">if</span> e &gt;= <span class="nm">0</span> { y += ys; e -= dx; }</span>
-<span id="src-raster-loft-L379">      e += dy;</span>
-<span id="src-raster-loft-L380">      x += xs;</span>
-<span id="src-raster-loft-L381">    }</span>
-<span id="src-raster-loft-L382">    <span class="kw">return</span></span>
-<span id="src-raster-loft-L383">  }</span>
-<span id="src-raster-loft-L384">  n = dy;</span>
-<span id="src-raster-loft-L385">  dx += dx;</span>
-<span id="src-raster-loft-L386">  e = dx - dy;</span>
-<span id="src-raster-loft-L387">  dy += dy;</span>
-<span id="src-raster-loft-L388">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>n {</span>
-<span id="src-raster-loft-L389">    cv.<span class="fn-call">set_pixel</span>(x, y, ink);</span>
-<span id="src-raster-loft-L390">    <span class="kw">if</span> e &gt;= <span class="nm">0</span> { x += xs; e -= dy; }</span>
-<span id="src-raster-loft-L391">    e += dx;</span>
-<span id="src-raster-loft-L392">    y += ys;</span>
-<span id="src-raster-loft-L393">  }</span>
-<span id="src-raster-loft-L394">}</span>
+<span id="src-raster-loft-L121">  <span class="kw">for</span> x <span class="kw">in</span> lo..=hi {</span>
+<span id="src-raster-loft-L122">    d[base + x] = ink;</span>
+<span id="src-raster-loft-L123">  }</span>
+<span id="src-raster-loft-L124">}</span>
+<span id="src-raster-loft-L125"></span>
+<span id="src-raster-loft-L126"><span class="cm">/// `polygon_generic` from `Draw.c`, in the non-blending 32-bit form</span></span>
+<span id="src-raster-loft-L127"><span class="cm">/// `ImageDraw.Draw(rgba_image)` selects.</span></span>
+<span id="src-raster-loft-L128"><span class="cm">///</span></span>
+<span id="src-raster-loft-L129"><span class="cm">/// Three things here look like mistakes and are the contract:</span></span>
+<span id="src-raster-loft-L130"><span class="cm">///</span></span>
+<span id="src-raster-loft-L131"><span class="cm">///  * a HORIZONTAL edge is drawn immediately, as a span from its own `xmin` to</span></span>
+<span id="src-raster-loft-L132"><span class="cm">///    its own `xmax`, and takes no part in the scanline crossings;</span></span>
+<span id="src-raster-loft-L133"><span class="cm">///  * an edge ending on this row contributes its crossing TWICE (unless the row</span></span>
+<span id="src-raster-loft-L134"><span class="cm">///    is the polygon's last), which is how a vertex the outline passes through</span></span>
+<span id="src-raster-loft-L135"><span class="cm">///    keeps the parity right;</span></span>
+<span id="src-raster-loft-L136"><span class="cm">///  * the "connect discontiguous corners" repair writes back to `xx[k]` where</span></span>
+<span id="src-raster-loft-L137"><span class="cm">///    `k` is an EDGE index, not a crossing index — so it can move a crossing</span></span>
+<span id="src-raster-loft-L138"><span class="cm">///    belonging to a different edge.  Reproduced verbatim, because the goldens</span></span>
+<span id="src-raster-loft-L139"><span class="cm">///    were rendered through it.</span></span>
+<span id="src-raster-loft-L140"><span class="cm">///</span></span>
+<span id="src-raster-loft-L141"><span class="cm">/// ⚠ It scores 124 for control-flow complexity and that is deliberate: this is a</span></span>
+<span id="src-raster-loft-L142"><span class="cm">/// line-for-line port of one C function, and the thing a reader needs to be able to</span></span>
+<span id="src-raster-loft-L143"><span class="cm">/// do is put the two side by side.  Splitting it would make the correspondence</span></span>
+<span id="src-raster-loft-L144"><span class="cm">/// unverifiable and would buy nothing — there is no second caller and no variation</span></span>
+<span id="src-raster-loft-L145"><span class="cm">/// to factor out.</span></span>
+<span id="src-raster-loft-L146"><span class="kw">fn</span> <span class="fn-call">polygon_generic</span>(cv: graphics::<span class="en">Canvas</span>, edges: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Edge</span>&gt;, ink: <span class="ty"><a href="stdlib-types.html">u32</a></span>) {</span>
+<span id="src-raster-loft-L147">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(edges) &lt;= <span class="nm">0</span> { <span class="kw">return</span> }</span>
+<span id="src-raster-loft-L148">  table: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Edge</span>&gt; = [];</span>
+<span id="src-raster-loft-L149">  ymin = cv.height - <span class="nm">1</span>;</span>
+<span id="src-raster-loft-L150">  ymax = <span class="nm">0</span>;</span>
+<span id="src-raster-loft-L151">  <span class="kw">for</span> e <span class="kw">in</span> edges {</span>
+<span id="src-raster-loft-L152">    <span class="kw">if</span> ymin &gt; e.eymin { ymin = e.eymin; }</span>
+<span id="src-raster-loft-L153">    <span class="kw">if</span> ymax &lt; e.eymax { ymax = e.eymax; }</span>
+<span id="src-raster-loft-L154">    <span class="kw">if</span> e.eymin == e.eymax {</span>
+<span id="src-raster-loft-L155">      <span class="fn-call">pil_hline</span>(cv, e.exmin, e.eymin, e.exmax, ink);</span>
+<span id="src-raster-loft-L156">      <span class="kw">continue</span></span>
+<span id="src-raster-loft-L157">    }</span>
+<span id="src-raster-loft-L158">    table += [e];</span>
+<span id="src-raster-loft-L159">  }</span>
+<span id="src-raster-loft-L160">  <span class="kw">if</span> ymin &lt; <span class="nm">0</span> { ymin = <span class="nm">0</span>; }</span>
+<span id="src-raster-loft-L161">  <span class="kw">if</span> ymax &gt; cv.height { ymax = cv.height; }</span>
+<span id="src-raster-loft-L162">  ec = <span class="bi"><a href="stdlib-text.html">len</a></span>(table);</span>
+<span id="src-raster-loft-L163">  <span class="kw">if</span> ec == <span class="nm">0</span> { <span class="kw">return</span> }</span>
+<span id="src-raster-loft-L164">  <span class="cm">// One crossing buffer for the whole polygon, exactly as `Draw.c` allocates it:</span></span>
+<span id="src-raster-loft-L165">  <span class="cm">// the corner repair reaches back into it by edge index, so it must persist</span></span>
+<span id="src-raster-loft-L166">  <span class="cm">// across the row and must be at least two slots per edge.</span></span>
+<span id="src-raster-loft-L167">  xx: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; = [];</span>
+<span id="src-raster-loft-L168">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>(ec * <span class="nm">2</span>) { xx += [<span class="nm">0.0f</span>]; }</span>
+<span id="src-raster-loft-L169">  y = ymin;</span>
+<span id="src-raster-loft-L170">  while y &lt;= ymax {</span>
+<span id="src-raster-loft-L171">    j = <span class="nm">0</span>;</span>
+<span id="src-raster-loft-L172">    <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>ec {</span>
+<span id="src-raster-loft-L173">      cur = table[i]?;</span>
+<span id="src-raster-loft-L174">      <span class="kw">if</span> y &gt;= cur.eymin &amp;&amp; y &lt;= cur.eymax {</span>
+<span id="src-raster-loft-L175">        xx[j] = <span class="fn-call">edge_x</span>(cur, y);</span>
+<span id="src-raster-loft-L176">        j += <span class="nm">1</span>;</span>
+<span id="src-raster-loft-L177">        <span class="kw">if</span> y == cur.eymax &amp;&amp; y &lt; ymax {</span>
+<span id="src-raster-loft-L178">          xx[j] = xx[j - <span class="nm">1</span>]?;</span>
+<span id="src-raster-loft-L179">          j += <span class="nm">1</span>;</span>
+<span id="src-raster-loft-L180">        } <span class="kw">else</span> <span class="kw">if</span> cur.edx != <span class="nm">0.0f</span> &amp;&amp; <span class="fn-call">roundf</span>(xx[j - <span class="nm">1</span>]?) == xx[j - <span class="nm">1</span>]? {</span>
+<span id="src-raster-loft-L181">          <span class="kw">for</span> k <span class="kw">in</span> <span class="nm">0..</span>i {</span>
+<span id="src-raster-loft-L182">            oth = table[k]?;</span>
+<span id="src-raster-loft-L183">            <span class="kw">if</span> (cur.edx &gt; <span class="nm">0.0f</span> &amp;&amp; oth.edx &lt;= <span class="nm">0.0f</span>)</span>
+<span id="src-raster-loft-L184">               || (cur.edx &lt; <span class="nm">0.0f</span> &amp;&amp; oth.edx &gt;= <span class="nm">0.0f</span>) { <span class="kw">continue</span> }</span>
+<span id="src-raster-loft-L185">            <span class="kw">if</span> ((y == cur.eymin &amp;&amp; y == oth.eymin)</span>
+<span id="src-raster-loft-L186">                || (y == cur.eymax &amp;&amp; y == oth.eymax))</span>
+<span id="src-raster-loft-L187">               &amp;&amp; xx[j - <span class="nm">1</span>]? == <span class="fn-call">edge_x</span>(oth, y) {</span>
+<span id="src-raster-loft-L188">              <span class="cm">// The row below (or above, on the last row) says which side the</span></span>
+<span id="src-raster-loft-L189">              <span class="cm">// two edges leave the corner on.</span></span>
+<span id="src-raster-loft-L190">              off = <span class="kw">if</span> y == ymax { -<span class="nm">1</span> } <span class="kw">else</span> { <span class="nm">1</span> };</span>
+<span id="src-raster-loft-L191">              ac = <span class="fn-call">edge_x</span>(cur, y + off);</span>
+<span id="src-raster-loft-L192">              ao = <span class="fn-call">edge_x</span>(oth, y + off);</span>
+<span id="src-raster-loft-L193">              <span class="kw">if</span> y == cur.eymax {</span>
+<span id="src-raster-loft-L194">                <span class="kw">if</span> cur.edx &gt; <span class="nm">0.0f</span> {</span>
+<span id="src-raster-loft-L195">                  xx[k] = (<span class="kw">if</span> ac &gt; ao { ac } <span class="kw">else</span> { ao }) + <span class="nm">1.0f</span>;</span>
+<span id="src-raster-loft-L196">                } <span class="kw">else</span> {</span>
+<span id="src-raster-loft-L197">                  xx[k] = (<span class="kw">if</span> ac &lt; ao { ac } <span class="kw">else</span> { ao }) - <span class="nm">1.0f</span>;</span>
+<span id="src-raster-loft-L198">                }</span>
+<span id="src-raster-loft-L199">              } <span class="kw">else</span> {</span>
+<span id="src-raster-loft-L200">                <span class="kw">if</span> cur.edx &gt; <span class="nm">0.0f</span> {</span>
+<span id="src-raster-loft-L201">                  xx[k] = <span class="kw">if</span> ac &lt; ao { ac } <span class="kw">else</span> { ao };</span>
+<span id="src-raster-loft-L202">                } <span class="kw">else</span> {</span>
+<span id="src-raster-loft-L203">                  xx[k] = (<span class="kw">if</span> ac &gt; ao { ac } <span class="kw">else</span> { ao }) + <span class="nm">1.0f</span>;</span>
+<span id="src-raster-loft-L204">                }</span>
+<span id="src-raster-loft-L205">              }</span>
+<span id="src-raster-loft-L206">              <span class="kw">break</span></span>
+<span id="src-raster-loft-L207">            }</span>
+<span id="src-raster-loft-L208">          }</span>
+<span id="src-raster-loft-L209">        }</span>
+<span id="src-raster-loft-L210">      }</span>
+<span id="src-raster-loft-L211">    }</span>
+<span id="src-raster-loft-L212">    <span class="cm">// Insertion sort over `xx[0 .. j)` — a row holds a handful of crossings, and</span></span>
+<span id="src-raster-loft-L213">    <span class="cm">// equal ones are interchangeable, so this and `Draw.c`'s `qsort` agree.</span></span>
+<span id="src-raster-loft-L214">    s = <span class="nm">1</span>;</span>
+<span id="src-raster-loft-L215">    while s &lt; j {</span>
+<span id="src-raster-loft-L216">      v = xx[s]?;</span>
+<span id="src-raster-loft-L217">      t = s;</span>
+<span id="src-raster-loft-L218">      while t &gt; <span class="nm">0</span> &amp;&amp; xx[t - <span class="nm">1</span>]? &gt; v {</span>
+<span id="src-raster-loft-L219">        xx[t] = xx[t - <span class="nm">1</span>]?;</span>
+<span id="src-raster-loft-L220">        t -= <span class="nm">1</span>;</span>
+<span id="src-raster-loft-L221">      }</span>
+<span id="src-raster-loft-L222">      xx[t] = v;</span>
+<span id="src-raster-loft-L223">      s += <span class="nm">1</span>;</span>
+<span id="src-raster-loft-L224">    }</span>
+<span id="src-raster-loft-L225">    p = <span class="nm">1</span>;</span>
+<span id="src-raster-loft-L226">    while p &lt; j {</span>
+<span id="src-raster-loft-L227">      <span class="fn-call">pil_hline</span>(cv, <span class="fn-call">round_up</span>(xx[p - <span class="nm">1</span>]? <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>), y,</span>
+<span id="src-raster-loft-L228">                <span class="fn-call">round_down</span>(xx[p]? <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>), ink);</span>
+<span id="src-raster-loft-L229">      p += <span class="nm">2</span>;</span>
+<span id="src-raster-loft-L230">    }</span>
+<span id="src-raster-loft-L231">    y += <span class="nm">1</span>;</span>
+<span id="src-raster-loft-L232">  }</span>
+<span id="src-raster-loft-L233">}</span>
+<span id="src-raster-loft-L234"></span>
+<span id="src-raster-loft-L235"><span class="cm">/// Fill a polygon the way `ImageDraw.polygon(pts, fill=…)` does.</span></span>
+<span id="src-raster-loft-L236"><span class="cm">///</span></span>
+<span id="src-raster-loft-L237"><span class="cm">/// The outline closes itself only when the last point is not already the first —</span></span>
+<span id="src-raster-loft-L238"><span class="cm">/// a circle handed in with its start repeated gets no extra edge, which is how</span></span>
+<span id="src-raster-loft-L239"><span class="cm">/// `draw.py` passes one.</span></span>
+<span id="src-raster-loft-L240"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">fill_poly</span>(cv: graphics::<span class="en">Canvas</span>, pts: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Pt</span>&gt;, ink: <span class="ty"><a href="stdlib-types.html">u32</a></span>) {</span>
+<span id="src-raster-loft-L241">  count = <span class="bi"><a href="stdlib-text.html">len</a></span>(pts);</span>
+<span id="src-raster-loft-L242">  <span class="kw">if</span> count &lt;= <span class="nm">0</span> { <span class="kw">return</span> }</span>
+<span id="src-raster-loft-L243">  xs: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-raster-loft-L244">  ys: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-raster-loft-L245">  <span class="kw">for</span> p <span class="kw">in</span> pts {</span>
+<span id="src-raster-loft-L246">    xs += [p.ptx <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>];</span>
+<span id="src-raster-loft-L247">    ys += [p.pty <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>];</span>
+<span id="src-raster-loft-L248">  }</span>
+<span id="src-raster-loft-L249">  edges: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Edge</span>&gt; = [];</span>
+<span id="src-raster-loft-L250">  i = <span class="nm">0</span>;</span>
+<span id="src-raster-loft-L251">  while i &lt; count - <span class="nm">1</span> {</span>
+<span id="src-raster-loft-L252">    x0 = xs[i]?;</span>
+<span id="src-raster-loft-L253">    y0 = ys[i]?;</span>
+<span id="src-raster-loft-L254">    x1 = xs[i + <span class="nm">1</span>]?;</span>
+<span id="src-raster-loft-L255">    y1 = ys[i + <span class="nm">1</span>]?;</span>
+<span id="src-raster-loft-L256">    merged = <span class="kw">false</span>;</span>
+<span id="src-raster-loft-L257">    <span class="cm">// Two horizontal steps running the same way are ONE span in Pillow, so the</span></span>
+<span id="src-raster-loft-L258">    <span class="cm">// second widens the first edge instead of adding its own.</span></span>
+<span id="src-raster-loft-L259">    <span class="kw">if</span> y0 == y1 &amp;&amp; i != <span class="nm">0</span> &amp;&amp; y0 == ys[i - <span class="nm">1</span>]? &amp;&amp; <span class="bi"><a href="stdlib-text.html">len</a></span>(edges) &gt; <span class="nm">0</span> {</span>
+<span id="src-raster-loft-L260">      prev = xs[i - <span class="nm">1</span>]?;</span>
+<span id="src-raster-loft-L261">      last = <span class="bi"><a href="stdlib-text.html">len</a></span>(edges) - <span class="nm">1</span>;</span>
+<span id="src-raster-loft-L262">      e = edges[last]?;</span>
+<span id="src-raster-loft-L263">      <span class="kw">if</span> x1 &gt; x0 &amp;&amp; x0 &gt; prev {</span>
+<span id="src-raster-loft-L264">        edges[last] = <span class="en">Edge</span> { exmin: e.exmin, exmax: x1, eymin: e.eymin,</span>
+<span id="src-raster-loft-L265">                             eymax: e.eymax, edx: e.edx, ex0: e.ex0,</span>
+<span id="src-raster-loft-L266">                             ey0: e.ey0 };</span>
+<span id="src-raster-loft-L267">        merged = <span class="kw">true</span>;</span>
+<span id="src-raster-loft-L268">      } <span class="kw">else</span> <span class="kw">if</span> x1 &lt; x0 &amp;&amp; x0 &lt; prev {</span>
+<span id="src-raster-loft-L269">        edges[last] = <span class="en">Edge</span> { exmin: x1, exmax: e.exmax, eymin: e.eymin,</span>
+<span id="src-raster-loft-L270">                             eymax: e.eymax, edx: e.edx, ex0: e.ex0,</span>
+<span id="src-raster-loft-L271">                             ey0: e.ey0 };</span>
+<span id="src-raster-loft-L272">        merged = <span class="kw">true</span>;</span>
+<span id="src-raster-loft-L273">      }</span>
+<span id="src-raster-loft-L274">    }</span>
+<span id="src-raster-loft-L275">    <span class="kw">if</span> !merged {</span>
+<span id="src-raster-loft-L276">      edges += [<span class="fn-call">make_edge</span>(x0, y0, x1, y1)];</span>
+<span id="src-raster-loft-L277">    }</span>
+<span id="src-raster-loft-L278">    i += <span class="nm">1</span>;</span>
+<span id="src-raster-loft-L279">  }</span>
+<span id="src-raster-loft-L280">  end = count - <span class="nm">1</span>;</span>
+<span id="src-raster-loft-L281">  <span class="kw">if</span> xs[end]? != xs[<span class="nm">0</span>]? || ys[end]? != ys[<span class="nm">0</span>]? {</span>
+<span id="src-raster-loft-L282">    edges += [<span class="fn-call">make_edge</span>(xs[end]?, ys[end]?, xs[<span class="nm">0</span>]?, ys[<span class="nm">0</span>]?)];</span>
+<span id="src-raster-loft-L283">  }</span>
+<span id="src-raster-loft-L284">  <span class="fn-call">polygon_generic</span>(cv, edges, ink);</span>
+<span id="src-raster-loft-L285">}</span>
+<span id="src-raster-loft-L286"></span>
+<span id="src-raster-loft-L287"><span class="cm">/// One thick segment, the way `ImageDraw.line(…, width=w)` draws it for `w &gt; 1`.</span></span>
+<span id="src-raster-loft-L288"><span class="cm">///</span></span>
+<span id="src-raster-loft-L289"><span class="cm">/// Pillow does not stroke — it builds a four-cornered quad around the segment</span></span>
+<span id="src-raster-loft-L290"><span class="cm">/// and fills that, with the two half-widths rounded APART (`ROUND_UP` one side,</span></span>
+<span id="src-raster-loft-L291"><span class="cm">/// `ROUND_DOWN` the other) so an even width still lands on whole pixels.  A</span></span>
+<span id="src-raster-loft-L292"><span class="cm">/// polyline is therefore a series of independent quads with no joins, and the</span></span>
+<span id="src-raster-loft-L293"><span class="cm">/// overlap at a bend is what rounds the corner.</span></span>
+<span id="src-raster-loft-L294"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">wide_line</span>(cv: graphics::<span class="en">Canvas</span>, wx0: <span class="ty"><a href="stdlib-types.html">float</a></span>, wy0: <span class="ty"><a href="stdlib-types.html">float</a></span>, wx1: <span class="ty"><a href="stdlib-types.html">float</a></span>, wy1: <span class="ty"><a href="stdlib-types.html">float</a></span>,</span>
+<span id="src-raster-loft-L295">                 ink: <span class="ty"><a href="stdlib-types.html">u32</a></span>, wwidth: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
+<span id="src-raster-loft-L296">  x0 = wx0 <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
+<span id="src-raster-loft-L297">  y0 = wy0 <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
+<span id="src-raster-loft-L298">  x1 = wx1 <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
+<span id="src-raster-loft-L299">  y1 = wy1 <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
+<span id="src-raster-loft-L300">  dx = x1 - x0;</span>
+<span id="src-raster-loft-L301">  dy = y1 - y0;</span>
+<span id="src-raster-loft-L302">  <span class="kw">if</span> dx == <span class="nm">0</span> &amp;&amp; dy == <span class="nm">0</span> {</span>
+<span id="src-raster-loft-L303">    cv.<span class="fn-call">set_pixel</span>(x0, y0, ink);</span>
+<span id="src-raster-loft-L304">    <span class="kw">return</span></span>
+<span id="src-raster-loft-L305">  }</span>
+<span id="src-raster-loft-L306">  big = <span class="bi"><a href="stdlib-math.html">sqrt</a></span>(((dx * dx + dy * dy) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>));</span>
+<span id="src-raster-loft-L307">  small = (((wwidth - <span class="nm">1</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>) / <span class="nm">2.0</span> ?? <span class="nm">0.0</span>);</span>
+<span id="src-raster-loft-L308">  rmax = ((<span class="fn-call">round_up</span>(small) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>) / big ?? <span class="nm">0.0</span>);</span>
+<span id="src-raster-loft-L309">  rmin = ((<span class="fn-call">round_down</span>(small) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>) / big ?? <span class="nm">0.0</span>);</span>
+<span id="src-raster-loft-L310">  dxmin = <span class="fn-call">round_down</span>(rmin * (dy <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>));</span>
+<span id="src-raster-loft-L311">  dxmax = <span class="fn-call">round_down</span>(rmax * (dy <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>));</span>
+<span id="src-raster-loft-L312">  dymin = <span class="fn-call">round_down</span>(rmin * (dx <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>));</span>
+<span id="src-raster-loft-L313">  dymax = <span class="fn-call">round_down</span>(rmax * (dx <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>));</span>
+<span id="src-raster-loft-L314">  vx: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [x0 - dxmin, x1 - dxmin,</span>
+<span id="src-raster-loft-L315">                         x1 + dxmax, x0 + dxmax];</span>
+<span id="src-raster-loft-L316">  vy: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [y0 + dymax, y1 + dymax,</span>
+<span id="src-raster-loft-L317">                         y1 - dymin, y0 - dymin];</span>
+<span id="src-raster-loft-L318">  edges: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Edge</span>&gt; = [];</span>
+<span id="src-raster-loft-L319">  <span class="kw">for</span> k <span class="kw">in</span> <span class="nm">0..4</span> {</span>
+<span id="src-raster-loft-L320">    edges += [<span class="fn-call">make_edge</span>(vx[k]?, vy[k]?, vx[(k + <span class="nm">1</span>) % <span class="nm">4</span>]?, vy[(k + <span class="nm">1</span>) % <span class="nm">4</span>]?)];</span>
+<span id="src-raster-loft-L321">  }</span>
+<span id="src-raster-loft-L322">  <span class="fn-call">polygon_generic</span>(cv, edges, ink);</span>
+<span id="src-raster-loft-L323">}</span>
+<span id="src-raster-loft-L324"></span>
+<span id="src-raster-loft-L325"><span class="cm">/// `line32` from `Draw.c` — Bresenham, and it stops one pixel SHORT of the end.</span></span>
+<span id="src-raster-loft-L326"><span class="cm">///</span></span>
+<span id="src-raster-loft-L327"><span class="cm">/// `draw_lines` puts that missing pixel back after the last segment, which is</span></span>
+<span id="src-raster-loft-L328"><span class="cm">/// why this is a polyline call rather than a segment one: split it into</span></span>
+<span id="src-raster-loft-L329"><span class="cm">/// segments and each one grows a pixel Pillow never drew.</span></span>
+<span id="src-raster-loft-L330"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">thin_line</span>(cv: graphics::<span class="en">Canvas</span>, pts: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Pt</span>&gt;, ink: <span class="ty"><a href="stdlib-types.html">u32</a></span>) {</span>
+<span id="src-raster-loft-L331">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(pts);</span>
+<span id="src-raster-loft-L332">  <span class="kw">if</span> n &lt; <span class="nm">2</span> { <span class="kw">return</span> }</span>
+<span id="src-raster-loft-L333">  lx = <span class="nm">0</span>;</span>
+<span id="src-raster-loft-L334">  ly = <span class="nm">0</span>;</span>
+<span id="src-raster-loft-L335">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>(n - <span class="nm">1</span>) {</span>
+<span id="src-raster-loft-L336">    a = pts[i]?;</span>
+<span id="src-raster-loft-L337">    b = pts[i + <span class="nm">1</span>]?;</span>
+<span id="src-raster-loft-L338">    lx = b.ptx <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
+<span id="src-raster-loft-L339">    ly = b.pty <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
+<span id="src-raster-loft-L340">    <span class="fn-call">bresenham</span>(cv, a.ptx <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>, a.pty <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>, lx, ly, ink);</span>
+<span id="src-raster-loft-L341">  }</span>
+<span id="src-raster-loft-L342">  cv.<span class="fn-call">set_pixel</span>(lx, ly, ink);</span>
+<span id="src-raster-loft-L343">}</span>
+<span id="src-raster-loft-L344"></span>
+<span id="src-raster-loft-L345"><span class="cm">/// The Bresenham walk itself, end-exclusive.</span></span>
+<span id="src-raster-loft-L346"><span class="kw">fn</span> <span class="fn-call">bresenham</span>(cv: graphics::<span class="en">Canvas</span>, bx0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, bx1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by1: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
+<span id="src-raster-loft-L347">             ink: <span class="ty"><a href="stdlib-types.html">u32</a></span>) {</span>
+<span id="src-raster-loft-L348">  x = bx0;</span>
+<span id="src-raster-loft-L349">  y = by0;</span>
+<span id="src-raster-loft-L350">  dx = bx1 - bx0;</span>
+<span id="src-raster-loft-L351">  xs = <span class="nm">1</span>;</span>
+<span id="src-raster-loft-L352">  <span class="kw">if</span> dx &lt; <span class="nm">0</span> { dx = -dx; xs = -<span class="nm">1</span>; }</span>
+<span id="src-raster-loft-L353">  dy = by1 - by0;</span>
+<span id="src-raster-loft-L354">  ys = <span class="nm">1</span>;</span>
+<span id="src-raster-loft-L355">  <span class="kw">if</span> dy &lt; <span class="nm">0</span> { dy = -dy; ys = -<span class="nm">1</span>; }</span>
+<span id="src-raster-loft-L356">  <span class="kw">if</span> dx == <span class="nm">0</span> {</span>
+<span id="src-raster-loft-L357">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>dy {</span>
+<span id="src-raster-loft-L358">      cv.<span class="fn-call">set_pixel</span>(x, y, ink);</span>
+<span id="src-raster-loft-L359">      y += ys;</span>
+<span id="src-raster-loft-L360">    }</span>
+<span id="src-raster-loft-L361">    <span class="kw">return</span></span>
+<span id="src-raster-loft-L362">  }</span>
+<span id="src-raster-loft-L363">  <span class="kw">if</span> dy == <span class="nm">0</span> {</span>
+<span id="src-raster-loft-L364">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>dx {</span>
+<span id="src-raster-loft-L365">      cv.<span class="fn-call">set_pixel</span>(x, y, ink);</span>
+<span id="src-raster-loft-L366">      x += xs;</span>
+<span id="src-raster-loft-L367">    }</span>
+<span id="src-raster-loft-L368">    <span class="kw">return</span></span>
+<span id="src-raster-loft-L369">  }</span>
+<span id="src-raster-loft-L370">  <span class="kw">if</span> dx &gt; dy {</span>
+<span id="src-raster-loft-L371">    n = dx;</span>
+<span id="src-raster-loft-L372">    dy += dy;</span>
+<span id="src-raster-loft-L373">    e = dy - dx;</span>
+<span id="src-raster-loft-L374">    dx += dx;</span>
+<span id="src-raster-loft-L375">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-raster-loft-L376">      cv.<span class="fn-call">set_pixel</span>(x, y, ink);</span>
+<span id="src-raster-loft-L377">      <span class="kw">if</span> e &gt;= <span class="nm">0</span> { y += ys; e -= dx; }</span>
+<span id="src-raster-loft-L378">      e += dy;</span>
+<span id="src-raster-loft-L379">      x += xs;</span>
+<span id="src-raster-loft-L380">    }</span>
+<span id="src-raster-loft-L381">    <span class="kw">return</span></span>
+<span id="src-raster-loft-L382">  }</span>
+<span id="src-raster-loft-L383">  n = dy;</span>
+<span id="src-raster-loft-L384">  dx += dx;</span>
+<span id="src-raster-loft-L385">  e = dx - dy;</span>
+<span id="src-raster-loft-L386">  dy += dy;</span>
+<span id="src-raster-loft-L387">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-raster-loft-L388">    cv.<span class="fn-call">set_pixel</span>(x, y, ink);</span>
+<span id="src-raster-loft-L389">    <span class="kw">if</span> e &gt;= <span class="nm">0</span> { x += xs; e -= dy; }</span>
+<span id="src-raster-loft-L390">    e += dx;</span>
+<span id="src-raster-loft-L391">    y += ys;</span>
+<span id="src-raster-loft-L392">  }</span>
+<span id="src-raster-loft-L393">}</span>
 </code></pre>
 <h2 id="src-scan-loft">src/scan.loft</h2>
 <pre class="src"><code><span id="src-scan-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -3079,7 +3078,7 @@
 <span id="tests-lock-loft-L152">  rd_n</span>
 <span id="tests-lock-loft-L153">}</span>
 <span id="tests-lock-loft-L154"></span>
-<span id="tests-lock-loft-L155"><span class="kw">fn</span> <span class="fn-call">lum</span>(c: <span class="ty"><a href="stdlib-types.html">i64</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span> {</span>
+<span id="tests-lock-loft-L155"><span class="kw">fn</span> <span class="fn-call">lum</span>(c: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span> {</span>
 <span id="tests-lock-loft-L156">  <span class="nm">0.299</span> * (graphics::<span class="fn-call">color_r</span>(c) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>) + <span class="nm">0.587</span> * (graphics::<span class="fn-call">color_g</span>(c) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>)</span>
 <span id="tests-lock-loft-L157">  + <span class="nm">0.114</span> * (graphics::<span class="fn-call">color_b</span>(c) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>)</span>
 <span id="tests-lock-loft-L158">}</span>
@@ -3532,7 +3531,7 @@
 <span id="tests-raster-agreement-loft-L28">  m</span>
 <span id="tests-raster-agreement-loft-L29">}</span>
 <span id="tests-raster-agreement-loft-L30"></span>
-<span id="tests-raster-agreement-loft-L31"><span class="kw">fn</span> <span class="fn-call">ink</span>() -&gt; <span class="ty"><a href="stdlib-types.html">i64</a></span> { graphics::<span class="fn-call">rgba</span>(<span class="nm">200</span>, <span class="nm">40</span>, <span class="nm">30</span>, <span class="nm">255</span>) }</span>
+<span id="tests-raster-agreement-loft-L31"><span class="kw">fn</span> <span class="fn-call">ink</span>() -&gt; <span class="ty"><a href="stdlib-types.html">u32</a></span> { graphics::<span class="fn-call">rgba</span>(<span class="nm">200</span>, <span class="nm">40</span>, <span class="nm">30</span>, <span class="nm">255</span>) }</span>
 <span id="tests-raster-agreement-loft-L32"></span>
 <span id="tests-raster-agreement-loft-L33"><span class="kw">fn</span> <span class="fn-call">test_polygon_matches_pillow</span>() {</span>
 <span id="tests-raster-agreement-loft-L34">  cv = graphics::<span class="fn-call">canvas</span>(<span class="en">N</span>, <span class="en">N</span>, <span class="nm">0</span>);</span>
