@@ -213,7 +213,7 @@ def program(kind, slot, fillers):
 def run(src, mode):
     with tempfile.TemporaryDirectory() as t:
         p = os.path.join(t, "cell.loft")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             fh.write(src)
         env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="300")
         strict = dict(LOFT_STRICT_STORES="1", LOFT_POISON="1")

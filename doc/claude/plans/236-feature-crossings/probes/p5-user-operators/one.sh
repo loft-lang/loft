@@ -4,6 +4,7 @@
 # @PLN236 P5 — one.sh PROBE — one probe in configuration $MODE (interp|w32|native|ship|records|html)
 # against its `// EXPECT:` header; LOFT names the binary.  Every cell of a batch:
 #   ls */*.loft | MODE=native xargs -P 3 -n 1 ./one.sh | sort -k2
+case ${1:-} in ""|-h|--help) sed -n 4,6p "$0"; exit 0 ;; esac
 f=$(realpath "$1"); here=$(dirname "$(realpath "$0")"); L=${LOFT:-$here/../../../../../../target/debug/loft}; MODE=${MODE:-interp}
 exp=$(grep -m1 -oE 'EXPECT: .*' "$f" | sed 's/^EXPECT: //')
 lib=$(grep -m1 -oE '^// Run: loft --lib [^ ]+' "$f" | sed 's/.*--lib //'); LIB=${lib:+--lib $(dirname "$f")/$lib}

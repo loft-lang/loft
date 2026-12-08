@@ -46,6 +46,10 @@ doc/claude/plans/236-feature-crossings/probes/p3-field-links/nested/pair_census.
 doc/claude/plans/236-feature-crossings/probes/p3-field-links/run_probes.sh	--help
 doc/claude/plans/236-feature-crossings/probes/p3-field-links/step/step_census.py	--help
 doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/update_census.py	--help
+doc/claude/plans/236-feature-crossings/probes/p4-record-update/view/loopvar_census.py	--help
+doc/claude/plans/236-feature-crossings/probes/p4-record-update/view/view_matrix.py	--help
+doc/claude/plans/236-feature-crossings/probes/p5-user-operators/one.sh	--help
+doc/claude/plans/236-feature-crossings/probes/p5-user-operators/operand/operand_matrix.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py	--help
 doc/claude/plans/238-dense-inline-hash/probes/densevar.py	--help

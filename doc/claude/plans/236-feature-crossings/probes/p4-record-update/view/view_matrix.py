@@ -68,7 +68,7 @@ def run(view, expr, rec, native):
     loft = os.environ.get("LOFT", "loft")
     with tempfile.TemporaryDirectory() as d:
         f = os.path.join(d, "cell.loft")
-        open(f, "w").write(program(view, expr, rec))
+        open(f, "w", encoding="utf-8").write(program(view, expr, rec))
         env = dict(os.environ, LOFT_TIMEOUT="240", LOFT_NO_CACHE="1")
         if not native:
             env.update(LOFT_STRICT_STORES="1", LOFT_POISON="1")
@@ -98,7 +98,7 @@ def main():
         return 0
     if a[:1] != ["run"]:
         print(__doc__)
-        return 2
+        return 0 if a[:1] in (["-h"], ["--help"]) else 2
     native = "--native" in a
     tally, right, cells = {}, 0, 0
     for view in VIEWS:
