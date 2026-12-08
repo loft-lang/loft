@@ -480,6 +480,18 @@ The sub-steps, each gated alone:
   view copied into the buffer, `materialized_view_return`'s exit), and the copy decided where
   the bind lowers to a copy (B/C), not only where the variant pass meets a join.  The 7 Unknown
   sites (fn-ref calls) are S7's: a call through a value adopts its buffer by type.
+  *As measured after S6a:* 207 call sites still bracket (corpus + suite, unique caller/callee):
+  Borrowed 95, Join 67, Owned 44, Unknown 1.  Part 1 (`9dd0a664b9`) reads two more exit shapes
+  as answering only the caller's stores — one of several parameters through its own `return`s,
+  and a checked element read's view local (`h.ds[i]!`) — and leaves 145 (Borrowed 33, Join 67,
+  Owned 44, Unknown 1).  The oracle's Owned is not trusted alone: a self tail call
+  (`pick(a, b, n) { if n == 0 { a } else { pick(b, a, n - 1) } }`) reads Owned while it answers
+  an argument, and unbracketed the copy freed the caller's record (R-TailSelf's swapped-pair
+  cell).  The remaining Borrowed callees mint on some path (`min_of`'s element copy, a tail call
+  to a borrowing callee, @C188's `__hoc_` copy).  So every one of the 145 is a callee that may
+  answer an argument OR mint, which is the copy variant's shape: part 2 widens `decide_copy` to
+  the B/C bind sites, to several parameters, to an exit answering a view, and to an exit that is
+  a call (the inner call takes its callee's copy variant, a self call the variant itself).
 - **S6c — the three swaps write into the place.**  A whole write through `&keyed` replaces the
   place's contents as the vector write does; `&S?` written null ends the record the place held,
   and a sibling argument naming that record is refused (`(B-Ref-Reshape)`); a function value
