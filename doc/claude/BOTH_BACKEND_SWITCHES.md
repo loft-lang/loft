@@ -487,6 +487,12 @@ the subject's place (`@FR-P-Cap-View`), so a whole write of the subject from it 
 **`LOFT_NO_NESTED_CAPTURE_VIEW=1`** leaves such a capture naming no place, and `b.e = inner` <!-- doc-lint: ok -->
 copies the record the write has just released (`null`).  Guards
 `loft-suite/rules/binding/P-Cap-View/a-capture-nested-in-a-capture-is-a-view-of-the-subjects-place.loft`.
+A whole write of a record to a loop variable — a call's result, another variable, an element of
+another collection — is copied into a work reference the function owns, and the variable keeps
+the view of its element (`@FR-I-Item`, `@FR-B-Copy`, @C194); **`LOFT_NO_LOOP_REBIND_APART=1`** <!-- doc-lint: ok -->
+binds the value to the variable directly, which makes it an owner: the loop's free of it releases
+the walked store (a store freed twice), and `e = u[0]` writes `u`'s record.  Guards
+`loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own.loft`.
 
 **A growth's reach (`@FR-B-Disturb`, @C189, default-ON, both backends, scope pass):** a growth
 ends the places one element read below its container and none deeper, in the walk (its

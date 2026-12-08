@@ -6422,6 +6422,8 @@ use a separate collection or add after the loop"
             && let Value::Var(v) = to
         {
             self.check_bind_spelling(*v, &s_type);
+            // @C194 — a loop variable rebound to a record of its own: built apart.
+            self.rebind_loop_var_apart(*v, code, &mut s_type);
         }
         // `@FR-O-Detach` — a tuple LITERAL rebinding the tuple it reads (`t = (t.1, t.0)`,
         // `t = ([for x in t.0 { x + 1 }], t.1)`) reads a snapshot taken first.  Each member's

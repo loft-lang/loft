@@ -8420,6 +8420,73 @@ impl Parser {
         self.vars.is_active_loop_var(v) || self.vars.pattern_captures.contains(&v)
     }
 
+    /// @C194 (`@FR-I-Item`, `@FR-B-Copy`) — a whole write to the variable of a `for` being
+    /// parsed gives the name a record of its own, and that record is BUILT APART: copied into
+    /// a work reference the function owns, frees once at its end, and claims again on every
+    /// evaluation (`OpDatabase` reuses the store its slot holds).  The variable views an
+    /// element, and a binding has one dep list for every path through the body, so it keeps
+    /// the view's deps and the loop frees nothing through it.  Bound to a call's result or to
+    /// another variable directly, the bind cleared those deps: the variable read as an
+    /// OWNER, and the loop's free of it released the walked store on every iteration.  A
+    /// literal and an update are built apart already (their `Object` block, the builder's own
+    /// name) and are their own record; any other record value is copied, as `(B-Copy)` says
+    /// a plain bind does.  `LOFT_NO_LOOP_REBIND_APART=1` binds the value directly.
+    pub(super) fn rebind_loop_var_apart(&mut self, v: u16, code: &mut Value, s_type: &mut Type) {
+        if self.first_pass
+            || self.amp_pending
+            || v == u16::MAX
+            || !self.vars.exists(v)
+            || self.vars.is_argument(v)
+            || !self.vars.is_active_loop_var(v)
+            || crate::env_once!(std::env::var_os("LOFT_NO_LOOP_REBIND_APART").is_some())
+        {
+            return;
+        }
+        // A dense record or struct-enum variable: the copy has a store to land in.
+        let (td, whole_enum) = match self.vars.tp(v) {
+            Type::Reference(td, _) => (*td, false),
+            Type::Enum(td, true, _) => (*td, true),
+            _ => return,
+        };
+        if !matches!(s_type, Type::Reference(..) | Type::Enum(_, true, _))
+            || matches!(code.unspan(), Value::Null)
+            || matches!(code.unspan(), Value::Block(b) if b.name == "Object")
+        {
+            return;
+        }
+        let typed = |deps: crate::data::Deps| {
+            if whole_enum {
+                Type::Enum(td, true, deps)
+            } else {
+                Type::Reference(td, deps)
+            }
+        };
+        let owned = typed(crate::data::Deps::none());
+        let w = self.vars.work_refs_p2(&owned, &mut self.lexer);
+        let kt = self.data.def(td).known_type();
+        let value = std::mem::replace(code, Value::Null);
+        let copy = self.copy_ref(&Value::Var(w), &value, &owned);
+        let tp = typed(crate::data::Deps::frame1(w));
+        *code = crate::data::v_block(
+            vec![
+                crate::data::v_set(w, Value::Null),
+                self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]),
+                copy,
+                Value::Var(w),
+            ],
+            tp.clone(),
+            "loop_rebind_apart",
+        );
+        *s_type = tp;
+        crate::copy_manifest::record(
+            &self.data,
+            self.context,
+            w,
+            kt,
+            crate::copy_manifest::Origin::ParserMaterialise,
+        );
+    }
+
     /// `@FR-B-Copy` — `S { f₁: e₁, …, ..base }`, the record UPDATE (loft-lang/plans#202 P2):
     /// the value is a COPY of `base` with the named fields written over it, and it lowers to
     /// the two statements it stands for — `dest = base;` then `dest.fᵢ = eᵢ;` for each named
