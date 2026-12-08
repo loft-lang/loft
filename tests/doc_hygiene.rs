@@ -4522,10 +4522,7 @@ fn loft_in_loft_fails_tsv_only_shrinks() {
             continue;
         }
         let (prog, fr, co) = (parts[0].trim(), parts[1].trim(), parts[2].trim());
-        if !std::path::Path::new(prog)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("loft"))
-        {
+        if !fa::extension(prog).is_some_and(|ext| ext.eq_ignore_ascii_case("loft")) {
             errors.push(format!("  line {ln}: `{prog}` is not a `.loft` path"));
         }
         if !prev.is_empty() && prog <= prev.as_str() {
@@ -4552,7 +4549,7 @@ fn loft_in_loft_fails_tsv_only_shrinks() {
                 "  line {ln}: `{prog}` records a silent-wrong verdict (`{fr}` / `{co}`)"
             ));
         }
-        if !prog.starts_with("loft-suite/") && !root.join(prog).is_file() {
+        if !prog.starts_with("loft-suite/") && !fa::is_file(root.join(prog)) {
             errors.push(format!(
                 "  line {ln}: listed holdout `{prog}` does not exist in the tree"
             ));
