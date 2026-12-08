@@ -1,19 +1,21 @@
-name: Loft in loft (the plain corpus)
+name: Loft in loft (defined test corpus)
 
-# @PLN91 — every plain corpus program not listed in `selfhost/bench/loft_in_loft.fails.tsv`,
-# checked through both halves: the whole loft interpreter path (elaborator, scope pass, IR
-# passes, bytecode writer, runner) runs it as `loft --interpret` does, and the C generator in loft
-# writes the Rust writer's unit for it, which runs alike.  An unlisted program that fails (or a
-# listed holdout that regresses to a wrong answer) fails its shard, naming the half
-# (`selfhost/bench/lil_check.py`).  Advisory: never a required check until the owner makes it one.
+# @PLN91 — every defined `.loft` test program across the pinned language suite
+# (`loft-suite/rules`), `tests/scripts`, `tests/docs`, `tests/reference`, `tests/comparisons`, and
+# `lib/*/tests` not listed in `selfhost/bench/loft_in_loft.fails.tsv` (a shrink-only ratchet guarded
+# by `tests/doc_hygiene.rs`), checked through both self-hosted halves (`selfhost/bench/lil_check.py`):
+# the loft front end + bytecode multi-function test runner, and the loft front end + loft C generator
+# (`cgen`), covering positive tests, `@ARGS`, `@ARMED`, `@SCRIPT`, `@EXPECT_FAIL`, `@EXPECT_ERROR`,
+# `@EXPECT_WARNING`, multi-round function peeling, and `[sandbox]` admission.  An unlisted program
+# that fails (or a listed holdout that regresses to a wrong answer) fails its shard, naming the half.
 #
 # Two stages so the ~20 min of tool compilation (`run_front` and `cgen --ship`, each 5–9 GB in cc1)
 # happens once in parallel across two 15 GB runners instead of serially or repeated per shard, and
-# four lightweight shards then sweep ~310 programs each in ~6–8 min without installing Rust.
+# four lightweight shards then sweep ~600 programs each without installing Rust.
 #
-# A diff can break it — the compiler (`src/`, `default/`) moves what the port must reproduce, and
-# the port (`selfhost/`) is what runs — so it runs on the pull requests that touch those, and on
-# main.  Re-pin the holdouts with `python3 selfhost/bench/lil_check.py --write`.
+# A diff can break it — the compiler (`src/`, `default/`) moves what the port must reproduce, the
+# port (`selfhost/`) is what runs, and any new defined test under `tests/` or `lib/` must pass
+# loft-in-loft — so it runs on pull requests touching those paths, and on main.
 
 on:
   pull_request:
@@ -22,6 +24,10 @@ on:
       - 'default/**'
       - 'selfhost/**'
       - 'tests/scripts/**'
+      - 'tests/docs/**'
+      - 'tests/reference/**'
+      - 'tests/comparisons/**'
+      - 'lib/**'
       - 'tests/loft-suite.pin'
       - 'Cargo.lock'
       - '.github/workflows/loft-in-loft.yml'

@@ -1363,7 +1363,7 @@ fn OpWalkEndFrame();
 #loft"s.walk_end_frame();"
 fn OpWalkReordered(vec: vector);
 #cold
-#rust"crate::walks::reordered(&@vec, &s.database.allocations);"
+#rust"crate::walks::reordered(&@vec, &mut s.database.allocations);"
 #loft"crt::walk_reordered(vec.store_nr, vec.rec, vec.pos);"
 fn OpCursorStageVecRemove(vec: vector, walk: integer, db_tp: const u16);
 #cold

@@ -135,6 +135,13 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       el::refuse(e, "a repeated vector item");
       return null;
     }
+    lwd = el_ex_into::link_word_elem_def(e, inner);
+    if lwd >= 0 {
+      lws = el_ex_into::link_word_push_item(e, vars, el_ir::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), lwd, it);
+      if lws == null { return null; }
+      if !e.first_pass { xs += [ex(ir::NdInsert { items: lws! }, inner)]; built += [true]; }
+      continue;
+    }
     // An item of a `vector<S?>` field (`parse_item`'s tagged arms, as `vector_build` has them).
     if is_nullable_wrapper(e, inner) {
       tsyn = el_types::struct_enum_def(inner);
@@ -2026,14 +2033,20 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
   ft = el_types::base(el_vars::tp(vars, v));
   pts: vector<ir::TypeT> = [];
   rt = ir::TyVoid;
+  fconsts = 0;
   match ft {
-    TyFunction { args: fa, result } => {
+    TyFunction { args: fa, result, consts } => {
       // A closure-carrying value is called as any other: the record rides in the value.
       pts = fa;
       rt = result;
+      fconsts = consts;
     },
     _ => {}
   }
+  saved_pres = vars.arg_pres;
+  saved_posts = vars.arg_posts;
+  vars.arg_pres = [];
+  vars.arg_posts = [];
   el_vars::in_use(vars, v, true);
   list: vector<ir::Node> = [];
   given: vector<Ex> = [];
@@ -2135,10 +2148,17 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
   // `try_fn_ref_call`: the first pass answers the call's shape over the arguments as parsed, so
   // a tail of such calls yields text there (`arm_yields_text`, the `___acc` delivery).
   if e.first_pass {
-    return ex(ir::NdCallRef { var: v, args: [for g in given { g.code }] }, rt);
+    p1_args = [for g in given { g.code }];
+    vars.arg_pres = saved_pres;
+    vars.arg_posts = saved_posts;
+    return el_ex_link::wrap_place_call_ref(e, vars, v, ir::NdCallRef { var: v, args: p1_args }, rt, pts, fconsts, p1_args);
   }
   list += push_fnref_text_buffers(e, work_vars);
   call = ir::NdCallRef { var: v, args: list };
+  pres = vars.arg_pres;
+  posts = vars.arg_posts;
+  vars.arg_pres = saved_pres;
+  vars.arg_posts = saved_posts;
   // A void call through a local holding a capturing lambda writes each BY-VALUE capture of the
   // closure record back to its variable (`parse_call_ref`'s write-back): the caller observes
   // what the body changed.  A shared capture (a reference with deps) is skipped.
@@ -2171,7 +2191,19 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       }
     }
   }
-  ex(call, rt)
+  wrapped = el_ex_link::wrap_place_call_ref(e, vars, v, call, rt, pts, fconsts, list);
+  if len(posts) > 0 {
+    if el_types::base(wrapped.tp) is TyVoid {
+      return ex(el_ir::v_block(pres + [wrapped.code] + posts, ir::TyVoid, "amp slot write-back"), ir::TyVoid);
+    }
+    ar = el_vars::create_unique(vars, "amp_ret", wrapped.tp);
+    el_vars::set_defined(vars, ar);
+    return ex(el_ir::v_block(pres + [el_ir::v_set(ar, wrapped.code)] + posts + [ir::NdVar { n: ar }], wrapped.tp, "amp slot write-back"), wrapped.tp);
+  }
+  if len(pres) > 0 {
+    return ex(el_ir::v_block(pres + [wrapped.code], wrapped.tp, "amp arg setup"), wrapped.tp);
+  }
+  wrapped
 }
 
 // port: control.rs fnref_text_buffer_vars
@@ -4724,10 +4756,22 @@ pub fn predict_template_return(e: el::El, d: integer, types: vector<ir::TypeT>, 
     ptbinds += [el_types::TypeBinding { holder: fb_vars[t#index] ?? -1, bound: t }];
   }
   r = el_types::close_open(e, r, ptbinds);
+  pos = if at >= 0 { el::pos_at(e, el::past_call(e, at)) } else if e.at >= 0 { el::pos_at(e, el::past_call(e, e.at)) } else { ir::Position { ..el::def(e, d).position } };
   if el::def(e, d).returned_ref {
+    rb = el_types::base(r);
+    if rb is TyTuple {
+      rel = match rb { TyTuple { elems } => elems, _ => [] };
+      if !el_types::any_names_type_var(e, rel) {
+        rtd = el_types::tuple_def(e, [for m in rel { el_types::without_deps(m) }], pos);
+        if rtd >= 0 {
+          return if r is TyOptional { ir::TyOptional { inner: ir::TyReference { n: rtd, dep: [] } } } else { ir::TyReference { n: rtd, dep: [] } };
+        }
+      }
+    } else if el_convert::plain_scalar(rb) || rb is TyText || match rb { TyEnum { is_ref } => !is_ref, _ => false } {
+      return ir::TyRefVar { inner: r };
+    }
     return r;
   }
-  pos = if at >= 0 { el::pos_at(e, el::past_call(e, at)) } else if e.at >= 0 { el::pos_at(e, el::past_call(e, e.at)) } else { ir::Position { ..el::def(e, d).position } };
   rw = el_ex_tuple::tuple_return_rewrite(e, r, from_tv, pos);
   rw
 }

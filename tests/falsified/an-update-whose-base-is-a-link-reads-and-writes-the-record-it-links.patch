@@ -1,0 +1,13 @@
+diff --git a/src/parser/objects.rs b/src/parser/objects.rs
+index 90ddc1ff2f..ea601c4a1a 100644
+--- a/src/parser/objects.rs
++++ b/src/parser/objects.rs
+@@ -8691,7 +8691,7 @@ impl Parser {
+         let through_link =
+             !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_THROUGH_LINK").is_some());
+         let base_tp = match base_tp {
+-            Type::RefVar(_) if through_link => {
++            Type::RefVar(_) if through_link && false => {
+                 let absent = base_tp.link_nullable();
+                 let shape = base_tp.peel_link().clone();
+                 if absent {

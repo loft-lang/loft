@@ -138,6 +138,7 @@ mechanisms did not grow.  So the audit reads the PR's diff for the thing itself:
    A site count is a trend, not a proof: a moved site counts once on each side, and a site
    that only RECOGNISES an op (a pattern match in an optimiser) counts like one that emits it,
    so a delta is read with `--sites` and a recogniser is reported as +0.
-4. **Analyse one register row toward its removal**, and put it in the PR body with the
-   census table: the row's sites, the static rule that would replace it, and the probe that
-   shows the rule holds.
+4. **Analyse one register row toward its removal**, and put it in a comment on the PR with
+   the census table: the row's sites, the static rule that would replace it, and the probe that
+   shows the rule holds.  The PR text itself describes only the PR's code
+   ([DEVELOPMENT.md § The PR cycle](DEVELOPMENT.md#the-pr-cycle), step 6).

@@ -105,6 +105,14 @@ the owner's call), or it moves to the suite's attic, which is still tested night
 count of unlinked programs is a ratchet ([TESTING.md § Curating the
 suite](doc/claude/TESTING.md)).
 
+**Every new defined `.loft` test must pass loft-in-loft** (owner): run
+`python3 selfhost/bench/lil_check.py <file.loft>` before committing any new suite cell,
+`tests/{scripts,docs,reference,comparisons}/*.loft`, or `lib/*/tests/*.loft` file.  Both
+self-hosted halves (loft front end + bytecode runner, and loft front end + loft `cgen`) must
+report `agree` and `pass`; `selfhost/bench/loft_in_loft.fails.tsv` is a shrink-only ratchet
+enforced by `tests/doc_hygiene.rs` and `.github/workflows/loft-in-loft.yml`
+([TESTING.md § Self-hosted test runner gate](doc/claude/TESTING.md#self-hosted-test-runner-gate)).
+
 ## Architecture — execution path
 
 ```

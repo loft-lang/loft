@@ -2452,7 +2452,7 @@ pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, h: in
 pub fn field_value_variant(t: ir::TypeT) -> text {
   match t {
     TyBoolean => "FvBool",
-    TyInteger { spec } => if spec.max > 2147483647 { "FvLong" } else { "FvInt" },
+    TyInteger { spec } => if spec.forced_size == 8 || spec.min > spec.max || spec.max > 2147483647 { "FvLong" } else { "FvInt" },
     TyFloat => "FvFloat",
     TySingle => "FvSingle",
     TyCharacter => "FvChar",
@@ -3253,10 +3253,25 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   };
   nested_want = match el_types::base(declared) { TyVector { inner: _ } => el_types::base(declared), _ => el_types::base(held_elem) };
   tsyn = match declared { TyEnum { n: tn } => if is_nullable_wrapper(e, declared) { tn } else { -1 }, _ => -1 };
+  lwd = match declared {
+    TyOptional { inner: lwi } => match lwi {
+      TyReference { n: lwn, dep: lwdep } => if !lwdep.contains(el_types::MARKER) && el_types::element_is_link_word(e, lwn) { lwn } else { -1 },
+      _ => -1
+    },
+    _ => -1
+  };
   for it in items {
     if e.p.nodes[it] is SRepeat {
       el::refuse(e, "a repeated vector item");
       return refused_build();
+    }
+    if lwd >= 0 {
+      if e.first_pass && !(e.p.nodes[it] is SNull) {
+        _ = el_ex_into::out_of_line_set(e, vars, ir::NdNull, 65535, lwd, it);
+      }
+      xs += [ex(ir::NdInsert { items: [] }, declared)];
+      rec_at += [-1];
+      continue;
     }
     // An item of a `vector<S?>` (`parse_item`'s tagged arms): a `null` leaves the fresh element's
     // tag absent, an `S { … }` literal is built as a `Some` and copied in, any other `S` is
@@ -3702,8 +3717,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       xs = carried;
     }
   }
-  // A link (`v: &vector<T>`) names the vector it appends to: its own type stays.
-  if !(el_vars::tp(vars, v) is TyRefVar) && !el_vars::change_var_type(e, vars, v, ir::TyVector { inner: in_t, dep: [] }) {
+  // A link (`v: &vector<T>` or `vec_links`) names the vector it appends to: its own type stays.
+  if !(el_vars::tp(vars, v) is TyRefVar) && !vars.vec_links.contains(v) && !el_vars::change_var_type(e, vars, v, ir::TyVector { inner: in_t, dep: [] }) {
     el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
     return refused_build();
   }
@@ -3784,7 +3799,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // unless an item reads the local, which Rust stages through `_build_val_N` first.
   vdeps = el_types::deps(el_vars::tp(vars, v));
   has_store = len([for dv0 in vdeps if dv0 != v { 1 }]) > 0 || vars.vars[v].argument;
-  append_init_store = append && !has_store && !value && !vars.vars[v].argument;
+  append_init_store = append && !has_store && !value && !vars.vars[v].argument && !vars.vec_links.contains(v);
   if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass {
     reads = false;
     for x in xs {
@@ -3893,8 +3908,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     if size == -2 && (len(recs) > 0 || struct_ref(e, in_t) >= 0 || in_t is TyTuple) {
       size = if !e.first_pass && linked_record(e, in_t) { 4 } else { record_size(e, in_t) };
     }
-    // A vector element is the four-byte handle of its own vector.
-    if el_types::base(in_t) is TyVector {
+    // A vector element is the four-byte handle of its own vector (or link word).
+    if el_types::base(in_t) is TyVector || lwd >= 0 {
       size = 4;
     }
     // (A type variable's element is reserved as the handle its placeholder is: twelve bytes;
@@ -4187,6 +4202,22 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // `build_vector_list`'s record arm for a struct enum: the element made through the vector, the
   // item's record copied into it (a call that gives its store away frees it after), finished.
   // A tagged element (`vector<S?>`): made through the vector, its item's steps written into it.
+  if lwd >= 0 && len(xs) > 0 {
+    lkt = el::def(e, lwd).known_type;
+    for it in items {
+      ls += [el_ir::cl(e, "OpPushInt4", [w, ir::NdInt { n: 0 }])];
+      if !(e.p.nodes[it] is SNull) {
+        lw_last = el_ir::cl(e, "OpMinInt", [el_ir::cl(e, "OpLengthVector", [w]), ir::NdInt { n: 1 }]);
+        lw_slot = el_ir::cl(e, "OpGetVector", [w, ir::NdInt { n: 4 }, lw_last]);
+        lw_field = el_ir::cl(e, "OpGetField", [lw_slot, ir::NdInt { n: 0 }, ir::NdInt { n: lkt }]);
+        lw_set = el_ex_into::out_of_line_set(e, vars, lw_field, lkt, lwd, it);
+        if lw_set != null {
+          ls += [lw_set!];
+        }
+      }
+    }
+    xs = [];
+  }
   if tsyn >= 0 && len(xs) > 0 {
     el_vars::set_var_type(vars, elm, ir::TyReference { n: el::variant_of(e, tsyn, "Some"), dep: [v] });
     at = ir::NdVar { n: elm };

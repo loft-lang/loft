@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a slice written whole to a generic struct's field (p4-record-update.md § Found on the way, P4-D9, P4-D11; `@FR-Slice-Value`).
+// EXPECT: [2,3] [8,9] 2 [2,3] [1,2,3,2,3]
+struct Bag { items: vector<integer>, n: integer }
+fn tl(b: Bag) -> Bag { q = b; q.items = q.items[1..]; q }
+fn put(b: Bag, v: vector<integer>) -> Bag { q = b; q.items = v[1..]; q }
+fn cnt(b: Bag) -> integer { s = b.items[1..]; len(s) }
+fn tlv(b: Bag) -> vector<integer> { s: vector<integer> = b.items[1..]; s }
+fn dup(b: Bag) -> Bag { q = b; q.items += q.items[1..]; q }
+fn main() { b = Bag { items: [1, 2, 3], n: 1 }; println("{tl(b).items} {put(b, [7, 8, 9]).items} {cnt(b)} {tlv(b)} {dup(b).items}"); }

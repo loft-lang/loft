@@ -236,7 +236,7 @@ fn inner_of(v: ir::Node) -> ir::Node {
 }
 
 fn respan(span: vector<ir::Position>, v: ir::Node) -> ir::Node {
-  if len(span) == 0 { v } else { ir::NdSpan { pos: span[0]!, inner: v } }
+  if len(span) == 0 || is_jump(v) { v } else { ir::NdSpan { pos: span[0]!, inner: v } }
 }
 
 // `block`: a block's operators.
@@ -297,7 +297,10 @@ fn block(b: ir::Bundle, ops: vector<ir::Node>, pos: integer, epi: vector<ir::Nod
 // `deliver_in`: the statement that writes the delivery place `x`.
 fn deliver_in(b: ir::Bundle, v: ir::Node, x: integer, epi: vector<ir::Node>, depth: integer, cx: Cx) -> ir::Node {
   match v {
-    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: deliver_in(b, inner, x, epi, depth, cx) },
+    NdSpan { pos, inner } => {
+      iv = deliver_in(b, inner, x, epi, depth, cx);
+      return if is_jump(iv) { iv } else { ir::NdSpan { pos: pos, inner: iv } };
+    },
     NdSet { var: y, inner: e } => if y == x { return keep_set(y, value(b, e, P_KEEP, epi, depth, cx)); },
     NdIf { cond, t, f } => return ir::NdIf { cond: cond, t: deliver_in(b, t, x, epi, depth, cx), f: deliver_in(b, f, x, epi, depth, cx) },
     NdBlock { block } => {
@@ -337,7 +340,10 @@ fn value(b: ir::Bundle, v: ir::Node, pos: integer, epi: vector<ir::Node>, depth:
     return if (scope_fn::unspan(v) is NdReturn) { v } else { ir::NdReturn { inner: v } };
   }
   match v {
-    NdSpan { pos: p, inner } => return ir::NdSpan { pos: p, inner: value(b, inner, pos, epi, depth, cx) },
+    NdSpan { pos: p, inner } => {
+      iv = value(b, inner, pos, epi, depth, cx);
+      return if is_jump(iv) { iv } else { ir::NdSpan { pos: p, inner: iv } };
+    },
     NdCall { def_nr, args } => {
       if def_nr == cx.d {
         cx.jumps += 1;
@@ -361,7 +367,10 @@ fn value(b: ir::Bundle, v: ir::Node, pos: integer, epi: vector<ir::Node>, depth:
 // `statement`: a statement outside a value position.
 fn statement(b: ir::Bundle, v: ir::Node, epi: vector<ir::Node>, depth: integer, cx: Cx) -> ir::Node {
   match v {
-    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: statement(b, inner, epi, depth, cx) },
+    NdSpan { pos, inner } => {
+      iv = statement(b, inner, epi, depth, cx);
+      return if is_jump(iv) { iv } else { ir::NdSpan { pos: pos, inner: iv } };
+    },
     NdReturn { inner } => return value(b, inner, P_RETURN, [], depth, cx),
     NdBlock { block } => return ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, block(b, block[0]!.operators, -1, epi, depth, cx))] },
     NdLoop { block } => return ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, [for op in block[0]!.operators { statement(b, op, epi, depth + 1, cx) }])] },

@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// P3 (L-CapRef): a closure over a `&S` parameter replaces the caller's record whole and writes its field.
+// EXPECT: 9 9 | 3 3
+struct S { a: integer }
+fn whole(p: &S) -> integer { f = fn() -> integer { p = S { a: 9 }; p.a }; f() }
+fn field(p: &S) -> integer { f = fn() -> integer { p.a = 3; p.a }; f() }
+fn main() { s = S { a: 1 }; a = whole(s); b = s.a; c = field(s); println("{a} {b} | {c} {s.a}"); }

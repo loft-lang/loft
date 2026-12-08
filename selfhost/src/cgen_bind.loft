@@ -22,6 +22,40 @@ use cgen_lazy;
 use cgen_tables;
 use cgen_w::*;
 
+// `@PLN239` P4 S4 (`src/bind_lowering.rs::moves_in`, `src/data.rs::moved_params`): does `bare_value`
+// call a moved variant (`<key>@mv<mask>`) passing `var` at a moved parameter bit?
+fn call_moves_var_in(b: ir::Bundle, bare_value: ir::Node, var: integer) -> boolean {
+  match bare_value {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || def_nr >= len(b.data.definitions) {
+        return false;
+      }
+      nm = b.data.definitions[def_nr]!.name;
+      at_mv = -1;
+      for i in 0..nm.size() - 3 {
+        if nm[i..i + 3] == "@mv" {
+          at_mv = i;
+        }
+      }
+      if at_mv < 0 {
+        return false;
+      }
+      mask = nm[at_mv + 3..nm.size()] as integer ?? 0;
+      if mask <= 0 {
+        return false;
+      }
+      for a in args {
+        idx = a#index;
+        if idx < 62 && (mask & (1 << idx)) != 0 && loop_shape::var_of(loop_shape::unspan(a)) == var {
+          return true;
+        }
+      }
+      false
+    }
+    _ => false
+  }
+}
+
 // `Cx::swap_safe`: may a record of type `tp` take a call's result by swapping the stores —
 // nothing in it names a record by reference?
 fn swap_safe(b: ir::Bundle, tp: integer, seen: vector<integer>) -> boolean {
@@ -319,6 +353,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
   }
   rb = if first { null } else { bgen_set::re_bind_of(b, x.ops, w.defs, d, var, value) };
   arm = if rb == null { "" } else { rb!.arm };
+  rb_free = if rb == null || call_moves_var_in(b, bare_value, var) { "none" } else { rb!.free };
   shape = binds::first_bind_shape(tp);
   record = if shape is TyOptional { -1 } else { record_of(binds::base(shape)) };
   callee = binds::callee_of(b, w.defs, value);
@@ -338,7 +373,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
   }
   joins = join_base >= 0;
   rebind_owned = !first && joins && binds::owns_displaced_store(b, f, var, value) && !binds::reads_var(value, var);
-  stashed_free = !rebind_owned && joins && arm == "R1" && rb != null && rb!.free == "stash" && (env_variable("LOFT_C_NO_STASHED_JOIN_FREE") ?? "") == "";
+  stashed_free = !rebind_owned && joins && arm == "R1" && rb != null && rb_free == "stash" && (env_variable("LOFT_C_NO_STASHED_JOIN_FREE") ?? "") == "";
   if joins && (first || rebind_owned || arm == "R1") {
     if (w.shapes[join_base] ?? "") != "ref" {
       refuse(w, "a join on a base of shape {w.shapes[join_base] ?? ""}");
@@ -563,7 +598,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       NdIf { cond: _, t: _, f: _ } => true,
       _ => false,
     };
-    if !(v.argument && entry == null) && compound && binds::owns_displaced_store(b, f, var, value) && rb!.free != "none" {
+    if !(v.argument && entry == null) && compound && binds::owns_displaced_store(b, f, var, value) && rb_free != "none" {
       old = temp(w, "ref");
       line(w, ind, "{old} = {name};");
       cgen_fn::assign(x, w, value, name, "ref", ind);

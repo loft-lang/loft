@@ -1,0 +1,12 @@
+diff --git a/src/parser/mod.rs b/src/parser/mod.rs
+index 165e9c70f4..1cfb3d50db 100644
+--- a/src/parser/mod.rs
++++ b/src/parser/mod.rs
+@@ -4016,6 +4016,7 @@ pub(crate) fn find_written_vars(
+             // A field write of an OPEN instance (`Parser::TV_FIELD_SET`) writes its receiver,
+             // as the instance's own field write does once it is lowered.
+             if block.name == Parser::TV_FIELD_SET
++                && false
+                 && let Some(receiver) = block.operators.get(3)
+             {
+                 collect_write_roots(receiver, data, written);

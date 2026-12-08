@@ -7531,7 +7531,7 @@ impl FnWriter<'_> {
                 {
                     keep.push(format!("{r}.store_nr != {held}.store_nr"));
                 }
-                for a in crate::use_analysis::protectable_ref_args(self.cx.data, self.d, x).0 {
+                for a in crate::use_analysis::bracketed_ref_args(self.cx.data, self.d, x) {
                     // `@FR-R-Transient`: an argument held in the arena has no store for the
                     // result to share — a pointer, where `.store_nr` is not even C.
                     if a != var && self.tr_is(a) {

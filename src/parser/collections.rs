@@ -3959,7 +3959,11 @@ use #count instead"
                     args.push(Value::str(spec));
                 }
                 Type::RefVar(_) => {
-                    let wv = self.vars.work_text(&mut self.lexer);
+                    // The hook's hidden `&text` result buffer is the caller's, so it comes from
+                    // the caller-buffer pool, as an ordinary call's does: a `__work_N` minted
+                    // here shifts the function's own work numbering between passes, and pass 2
+                    // then hands this scratch the name pass 1 gave the function's return buffer.
+                    let wv = self.vars.caller_text_buf(&mut self.lexer);
                     args.push(v_block(
                         vec![
                             v_set(wv, Value::Text(String::new())),

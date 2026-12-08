@@ -212,6 +212,7 @@ def run_one(f, loft, generator, tmp, env, timeout, bench=False, cacheable_gen=Fa
     the Rust generator's under the same switches (`=`) or not (`~`)."""
     use_oc = not bench and verdict_cache.enabled()
     use_stage = use_oc and cacheable_gen and not os.environ.get("LOFT_CGEN_SRC")
+    env = scratch.shared_native_env(ROOT_DIR, loft, env)
     if use_stage:
         ccv, ccwhat = verdict_cache.get_cgen_run_verdict(ROOT_DIR, loft, env, f)
         if ccv is not None:

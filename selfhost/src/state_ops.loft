@@ -42,7 +42,7 @@ pub fn new_child_rec(self: state::State, field: state::DbRef, tp: integer) -> st
 // released ends the run (`@FR-H-DropOnce`).
 pub fn drop_enter(self: state::State, r: state::DbRef, tp: integer) {
   if own_root(r, tp) && crt::drop_released(r.store_nr) {
-    panic("a value was released twice: its OpDrop ran again on record {r.rec} of store #{r.store_nr} — by a call of `OpDrop` in the program, or by a defect in the loft compiler (please report it)");
+    self.stop("a value was released twice: its OpDrop ran again on record {r.rec} of store #{r.store_nr} — by a call of `OpDrop` in the program, or by a defect in the loft compiler (please report it)");
   }
 }
 
@@ -51,6 +51,7 @@ pub fn drop_enter(self: state::State, r: state::DbRef, tp: integer) {
 pub fn drop_leave(self: state::State, r: state::DbRef, tp: integer) {
   if own_root(r, tp) {
     crt::drop_leave(r.store_nr, tp);
+    self.check_crt_fault();
   }
 }
 
@@ -158,6 +159,10 @@ pub fn light_call(self: state::State, h: integer, idx: integer) {
     return;
   }
   sp = natives::light(h, self.stk, self.stack_pos, self.lio, self.tbuf);
+  if crt::test_faulted() {
+    self.stop(crt::test_fault_msg());
+    return;
+  }
   if sp < 0 {
     self.stop("not carried: native handler {h}");
   } else {
@@ -474,9 +479,11 @@ pub fn reflect_field_native(self: state::State) {
   self.field_value_push(self.lio[0] ?? state::NULL_STORE, self.lio[1] ?? 0, self.lio[2] ?? 0, kt, [position]);
 }
 
-// `field_value(x, path)`: the type number, the path (a `vector<integer>`) and the record popped.
+// `field_value(x, path)`: the type number (with stride packed in high 16 bits), the path (a `vector<integer>`) and the record popped.
 pub fn reflect_field_path_native(self: state::State) {
-  kt = self.get_stack_i64() ?? -1;
+  raw = self.get_stack_i64() ?? -1;
+  stride = if raw >= 65536 { raw / 65536 } else { 8 };
+  kt = if raw >= 65536 { raw % 65536 } else { raw };
   if !self.can_pop(32) {
     return;
   }
@@ -488,8 +495,12 @@ pub fn reflect_field_path_native(self: state::State) {
   path: vector<integer> = [];
   n = crt::vec_len(ps, pr, pp);
   for i in 0..n {
-    crt::vec_get(self.lio, ps, pr, pp, 8, i);
-    path += [crt::get_int(self.lio[0] ?? state::NULL_STORE, self.lio[1] ?? 0, self.lio[2] ?? 0, 0) ?? -1];
+    crt::vec_get(self.lio, ps, pr, pp, stride, i);
+    es = self.lio[0] ?? state::NULL_STORE;
+    er = self.lio[1] ?? 0;
+    ep = self.lio[2] ?? 0;
+    val = if stride == 4 { crt::get_w(crt::W_INT4, es, er, ep, 0, 0) } else { crt::get_int(es, er, ep, 0) };
+    path += [val ?? -1];
   }
   crt::slot_ref(self.lio, self.stk, self.stack_pos);
   self.field_value_push(self.lio[0] ?? state::NULL_STORE, self.lio[1] ?? 0, self.lio[2] ?? 0, kt, path);

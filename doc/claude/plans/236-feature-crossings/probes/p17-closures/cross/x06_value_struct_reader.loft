@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// P5-R1 (ruled, not built): a value struct is a value everywhere, so a reading closure holds the value of its creation as a scalar's does.
+// EXPECT: 10 100
+value struct V { a: integer }
+fn main() { x = V { a: 10 }; g = fn() -> integer { x.a }; x.a = 100; println("{g()} {x.a}"); }

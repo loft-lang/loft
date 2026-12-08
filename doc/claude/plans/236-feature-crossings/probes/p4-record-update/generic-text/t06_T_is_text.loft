@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a generic struct's text field (p4-record-update.md § Found on the way, P4-D10, P4-D12; `@FR-E-Asgn`).
+// EXPECT: q a
+struct Pair<T> { a: T, n: integer }
+fn seta<T>(p: Pair<T>, v: T) -> Pair<T> { q = p; q.a = v; q }
+fn main() { p = Pair { a: "a", n: 0 }; println("{seta(p, "q").a} {p.a}"); }

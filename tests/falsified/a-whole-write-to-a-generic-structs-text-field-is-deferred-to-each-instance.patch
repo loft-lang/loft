@@ -1,0 +1,12 @@
+diff --git a/src/parser/operators.rs b/src/parser/operators.rs
+index 602c708895..b3de2d8423 100644
+--- a/src/parser/operators.rs
++++ b/src/parser/operators.rs
+@@ -281,6 +281,7 @@ impl Parser {
+         // …and its whole write is deferred as it is: each instance writes the value into the
+         // field as the twin's `b.name = x` does (`lower_open_field_set`).
+         if op == "="
++            && false
+             && let Some((open, f_nr, receiver)) = Self::open_field_place(to)
+         {
+             *code = v_block(

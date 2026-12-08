@@ -1,0 +1,700 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — diagnostic expectation matching, dedup (`loft#948`), 1-to-1 span-aware
+// `unanswered_claims` (`loft#1727`, `loft#929`), `--deny-warnings` (`@C123`), and multi-round
+// function peeling (`peel_failing_fns`, `MAX_PEEL = 8`, `loft#1242`) transcribed from
+// `src/test_runner.rs`.
+
+use diagnostics;
+use lil_test_ann;
+
+pub MAX_PEEL = 8;
+
+pub struct FullFnSpan {
+  pub name: text,
+  pub lo: integer,
+  pub hi: integer,
+  pub runnable: boolean,
+}
+
+pub struct PeelSpans {
+  pub ok: boolean,
+  pub spans: vector<FullFnSpan>,
+}
+
+pub struct PeelStep {
+  pub peeled: boolean,
+  pub next_src: text,
+  pub blanked_fns: vector<text>,
+}
+
+pub struct Claim {
+  pub owner: text,
+  pub sub: text,
+}
+
+pub struct DiagBuckets {
+  pub errors: vector<text>,
+  pub warnings: vector<text>,
+  pub advice: vector<text>,
+}
+
+pub struct DiagVerdict {
+  pub ok: boolean,
+  pub skip_exec: boolean,
+  pub print_lines: vector<text>,
+  pub summary_line: text,
+  pub credited_fns: vector<text>,
+}
+
+pub fn new_buckets() -> DiagBuckets {
+  DiagBuckets { errors: [], warnings: [], advice: [] }
+}
+
+pub fn push_round_lines(b: DiagBuckets, lines: vector<text>) -> vector<text> {
+  round_errors: vector<text> = [];
+  for ln in lines {
+    lvl = diagnostics::compact_level(ln);
+    if lvl == diagnostics::DG_WARNING {
+      b.warnings += [ln];
+    } else if lvl == diagnostics::DG_ADVICE {
+      b.advice += [ln];
+    } else {
+      round_errors += [ln];
+      b.errors += [ln];
+    }
+  }
+  round_errors
+}
+
+pub fn dedup_texts(items: vector<text>) -> vector<text> {
+  out: vector<text> = [];
+  for it in items {
+    if !out.contains(it) {
+      out += [it];
+    }
+  }
+  out
+}
+
+pub fn dedup_buckets(b: DiagBuckets) {
+  b.errors = dedup_texts(b.errors);
+  b.warnings = dedup_texts(b.warnings);
+  b.advice = dedup_texts(b.advice);
+}
+
+fn rfind_sub(hay: text, needle: text) -> integer {
+  nlen = needle.size();
+  hlen = hay.size();
+  if nlen == 0 || nlen > hlen {
+    return -1;
+  }
+  pos = hlen - nlen;
+  while pos >= 0 {
+    if hay[pos..pos + nlen] == needle {
+      return pos;
+    }
+    pos -= 1;
+  }
+  -1
+}
+
+fn rfind_byte(s: text, upto: integer, b: integer) -> integer {
+  i = upto - 1;
+  while i >= 0 {
+    if s.byte_at(i) == b {
+      return i;
+    }
+    i -= 1;
+  }
+  -1
+}
+
+// `src/test_runner.rs::diag_line_in_file`: 1-based line number a diagnostic points at when its
+// path ends with `file_name`, or `-1`.
+pub fn diag_line_in_file(d: text, file_name: text) -> integer {
+  at_idx = rfind_sub(d, " at ");
+  if at_idx < 0 {
+    return -1;
+  }
+  tail = d[at_idx + 4..d.size()].trim();
+  c2 = rfind_byte(tail, tail.size(), 58);
+  if c2 <= 0 {
+    return -1;
+  }
+  c1 = rfind_byte(tail, c2, 58);
+  if c1 <= 0 {
+    return -1;
+  }
+  p = tail[0..c1];
+  if !p.ends_with(file_name) {
+    return -1;
+  }
+  ln = tail[c1 + 1..c2] as integer ?? -1;
+  if ln <= 0 { -1 } else { ln }
+}
+
+fn is_ident_byte(b: integer) -> boolean {
+  (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+}
+
+fn extract_fn_ident(trimmed: text) -> text {
+  rest = if trimmed.starts_with("pub fn ") {
+    trimmed[7..trimmed.size()]
+  } else if trimmed.starts_with("fn ") {
+    trimmed[3..trimmed.size()]
+  } else {
+    ""
+  };
+  i = 0;
+  while i < rest.size() && is_ident_byte(rest.byte_at(i)) {
+    i += 1;
+  }
+  rest[0..i]
+}
+
+// `src/test_runner.rs::top_level_fn_spans_full` (`loft#1242`): top-level `fn NAME(...) { ... }`
+// 1-based inclusive line spans, or `ok: false` when brace matching is ambiguous.
+pub fn top_level_fn_spans_full(src: text) -> PeelSpans {
+  lines = src.split('\n');
+  spans: vector<FullFnSpan> = [];
+  start_idx = 0;
+  nlines = len(lines);
+  while start_idx < nlines {
+    raw_head = lines[start_idx]!;
+    trimmed = raw_head.trim();
+    is_fn = (raw_head.starts_with("fn ") || raw_head.starts_with("pub fn "))
+      || (trimmed.starts_with("fn ") || trimmed.starts_with("pub fn "));
+    // Only top-level functions (leading whitespace at most 0..2 spaces, never nested inside a body
+    // since `start_idx` advances past `end_idx` of each balanced top-level function).
+    if !(trimmed.starts_with("fn ") || trimmed.starts_with("pub fn ")) {
+      start_idx += 1;
+      continue;
+    }
+    name = extract_fn_ident(trimmed);
+    depth = 0;
+    opened = false;
+    end_idx = start_idx;
+    closed_ok = false;
+    while end_idx < nlines {
+      ln_str = lines[end_idx]!;
+      in_str = false;
+      prev_bs = false;
+      col_idx = 0;
+      llen = ln_str.size();
+      while col_idx < llen {
+        b = ln_str.byte_at(col_idx);
+        if in_str {
+          if b == 92 && !prev_bs {
+            prev_bs = true;
+            col_idx += 1;
+            continue;
+          }
+          if b == 34 && !prev_bs {
+            in_str = false;
+          }
+          prev_bs = false;
+        } else if b == 34 {
+          in_str = true;
+        } else if b == 47 && col_idx + 1 < llen && ln_str.byte_at(col_idx + 1) == 47 {
+          break;
+        } else if b == 123 {
+          depth += 1;
+          opened = true;
+        } else if b == 125 {
+          depth -= 1;
+          if depth < 0 {
+            return PeelSpans { ok: false, spans: [] };
+          }
+        }
+        col_idx += 1;
+      }
+      if opened && depth == 0 {
+        zero_param = raw_head.contains("{name}()");
+        asserts = false;
+        for k in start_idx..=end_idx {
+          if lines[k]!.contains("assert(") || lines[k]!.contains("assert_eq(") {
+            asserts = true;
+          }
+        }
+        spans += [FullFnSpan {
+          name: name,
+          lo: start_idx + 1,
+          hi: end_idx + 1,
+          runnable: is_fn && zero_param && asserts,
+        }];
+        closed_ok = true;
+        break;
+      }
+      end_idx += 1;
+    }
+    if !closed_ok {
+      return PeelSpans { ok: false, spans: [] };
+    }
+    start_idx = end_idx + 1;
+  }
+  PeelSpans { ok: true, spans: spans }
+}
+
+fn has_fn_claim(list: vector<lil_test_ann::FnSubs>, name: text) -> boolean {
+  for e in list {
+    if e.fn_name == name && len(e.subs) > 0 {
+      return true;
+    }
+  }
+  false
+}
+
+// `src/test_runner.rs::peel_failing_fns` (`loft#1242`): blank out every top-level function in
+// `src` that `round_errors` points into so a subsequent parse round can unmask pass-2 diagnostics
+// and run surviving cells.
+pub fn peel_failing_fns(src: text, round_errors: vector<text>, file_name: text, ann: lil_test_ann::Annotations) -> PeelStep {
+  no_peel = PeelStep { peeled: false, next_src: "", blanked_fns: [] };
+  if len(round_errors) == 0 || (len(ann.expect_errors) == 0 && len(ann.expect_errors_fn) == 0) {
+    return no_peel;
+  }
+  full = top_level_fn_spans_full(src);
+  if !full.ok || len(full.spans) == 0 {
+    return no_peel;
+  }
+  for sp in full.spans {
+    if sp.name == "main" {
+      return no_peel;
+    }
+  }
+  failing: vector<integer> = [];
+  for d in round_errors {
+    ln = diag_line_in_file(d, file_name);
+    if ln <= 0 {
+      return no_peel;
+    }
+    hit = -1;
+    for sp in full.spans {
+      if ln >= sp.lo && ln <= sp.hi {
+        hit = sp#index;
+        break;
+      }
+    }
+    if hit < 0 {
+      return no_peel;
+    }
+    if !failing.contains(hit) {
+      failing += [hit];
+    }
+  }
+  if len(failing) == len(full.spans) {
+    return no_peel;
+  }
+  worthwhile = false;
+  for sp in full.spans {
+    if !failing.contains(sp#index) {
+      if sp.runnable
+        || has_fn_claim(ann.expect_errors_fn, sp.name)
+        || has_fn_claim(ann.expect_warnings_fn, sp.name)
+        || len(ann.expect_errors) > 0
+        || len(ann.expect_warnings) > 0 {
+        worthwhile = true;
+      }
+    }
+  }
+  if !worthwhile {
+    return no_peel;
+  }
+  lines = src.split('\n');
+  surv_lines: vector<text> = [];
+  for raw in lines {
+    ln = raw#index + 1;
+    in_fail = false;
+    for fidx in failing {
+      fsp = full.spans[fidx]!;
+      if ln >= fsp.lo && ln <= fsp.hi {
+        in_fail = true;
+      }
+    }
+    if !in_fail {
+      surv_lines += [raw];
+    }
+  }
+  survivor_text = surv_lines.join("\n");
+  for fidx in failing {
+    called = "{full.spans[fidx]!.name}(";
+    if survivor_text.contains(called) {
+      return no_peel;
+    }
+  }
+  // Sort `failing` indices ascending to match `BTreeSet<usize>` order in Rust.
+  sorted_fail: vector<integer> = [];
+  for sp in full.spans {
+    if failing.contains(sp#index) {
+      sorted_fail += [sp#index];
+    }
+  }
+  out: vector<text> = [for raw in lines { raw }];
+  names: vector<text> = [];
+  for fidx in sorted_fail {
+    fsp = full.spans[fidx]!;
+    names += [fsp.name];
+    for ln in fsp.lo..=fsp.hi {
+      if ln >= 1 && ln <= len(out) {
+        out[ln - 1] = "";
+      }
+    }
+  }
+  PeelStep { peeled: true, next_src: out.join("\n"), blanked_fns: names }
+}
+
+pub fn sorted_fn_keys(list: vector<lil_test_ann::FnSubs>) -> vector<text> {
+  keys: vector<text> = [for e in list { e.fn_name }];
+  n = len(keys);
+  i = 0;
+  while i < n {
+    j = i + 1;
+    while j < n {
+      if keys[j]! < keys[i]! {
+        tmp = keys[i]!;
+        keys[i] = keys[j]!;
+        keys[j] = tmp;
+      }
+      j += 1;
+    }
+    i += 1;
+  }
+  keys
+}
+
+fn subs_for_fn(list: vector<lil_test_ann::FnSubs>, name: text) -> vector<text> {
+  for e in list {
+    if e.fn_name == name {
+      return e.subs;
+    }
+  }
+  []
+}
+
+// Build `(owner, sub)` claims in Rust's `BTreeMap` key order followed by file-level claims.
+pub fn claims_of(per_fn: vector<lil_test_ann::FnSubs>, file_subs: vector<text>) -> vector<Claim> {
+  out: vector<Claim> = [];
+  for nm in sorted_fn_keys(per_fn) {
+    for s in subs_for_fn(per_fn, nm) {
+      out += [Claim { owner: nm, sub: s }];
+    }
+  }
+  for s in file_subs {
+    out += [Claim { owner: "", sub: s }];
+  }
+  out
+}
+
+fn find_fn_span(spans: vector<lil_test_ann::FnSpan>, name: text) -> integer {
+  for sp in spans {
+    if sp.fn_name == name {
+      return sp#index;
+    }
+  }
+  -1
+}
+
+// `src/test_runner.rs::unanswered_claims` (`loft#1727`, `loft#929`): longest-substring-first 1-to-1
+// matching, preferring diagnostics inside a per-function claim's own source span first.
+pub fn unanswered_claims(claims: vector<Claim>, diags: vector<text>, spans: vector<lil_test_ann::FnSpan>, file_name: text) -> vector<Claim> {
+  lines: vector<integer> = [for d in diags { diag_line_in_file(d, file_name) }];
+  nc = len(claims);
+  order: vector<integer> = [for i in 0..nc { i }];
+  // Stable sort by descending `claims[i].sub.size()`.
+  i = 1;
+  while i < nc {
+    cur = order[i]!;
+    cur_len = claims[cur]!.sub.size();
+    j = i;
+    while j > 0 && claims[order[j - 1]!]!.sub.size() < cur_len {
+      order[j] = order[j - 1]!;
+      j -= 1;
+    }
+    order[j] = cur;
+    i += 1;
+  }
+  taken: vector<boolean> = [for _ in diags { false }];
+  open: vector<integer> = [];
+  for ci in order {
+    c = claims[ci]!;
+    sp_idx = if c.owner == "" { -1 } else { find_fn_span(spans, c.owner) };
+    matched = -1;
+    if sp_idx >= 0 {
+      sp = spans[sp_idx]!;
+      for d in diags {
+        di = d#index;
+        ln = lines[di]!;
+        if !taken[di] && d.contains(c.sub) && ln >= sp.lo && ln <= sp.hi {
+          matched = di;
+          break;
+        }
+      }
+    }
+    if matched >= 0 {
+      taken[matched] = true;
+    } else {
+      open += [ci];
+    }
+  }
+  missing_idx: vector<integer> = [];
+  for ci in open {
+    sub = claims[ci]!.sub;
+    matched = -1;
+    for d in diags {
+      di = d#index;
+      if !taken[di] && d.contains(sub) {
+        matched = di;
+        break;
+      }
+    }
+    if matched >= 0 {
+      taken[matched] = true;
+    } else {
+      missing_idx += [ci];
+    }
+  }
+  // Sort `missing_idx` ascending to return unanswered claims in original order.
+  m_len = len(missing_idx);
+  mi = 1;
+  while mi < m_len {
+    cur = missing_idx[mi]!;
+    mj = mi;
+    while mj > 0 && missing_idx[mj - 1]! > cur {
+      missing_idx[mj] = missing_idx[mj - 1]!;
+      mj -= 1;
+    }
+    missing_idx[mj] = cur;
+    mi += 1;
+  }
+  [for idx in missing_idx { claims[idx]! }]
+}
+
+fn any_claim_matches(file_subs: vector<text>, fn_subs: vector<lil_test_ann::FnSubs>, line: text) -> boolean {
+  for s in file_subs {
+    if line.contains(s) {
+      return true;
+    }
+  }
+  for e in fn_subs {
+    for s in e.subs {
+      if line.contains(s) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// `src/test_runner.rs:1447-1748`: evaluate all collected errors, warnings, and advice for a file
+// after the `0..=MAX_PEEL` compile rounds finish.
+pub fn evaluate_file_diagnostics(
+  display_name: text,
+  file_name: text,
+  ann: lil_test_ann::Annotations,
+  sel: lil_test_ann::Selector,
+  buckets: DiagBuckets,
+  all_blanked_fns: vector<text>,
+  final_round_clean: boolean,
+  no_warnings: boolean,
+  deny_warnings: boolean
+) -> DiagVerdict {
+  dedup_buckets(buckets);
+  has_expect_error = len(ann.expect_errors) > 0;
+  has_fn_errors = len(ann.expect_errors_fn) > 0;
+  has_expect_warning = len(ann.expect_warnings) > 0;
+  has_fn_warnings = len(ann.expect_warnings_fn) > 0;
+
+  err_keys = sorted_fn_keys(ann.expect_errors_fn);
+  warn_keys = sorted_fn_keys(ann.expect_warnings_fn);
+
+  unanswered_errors = unanswered_claims(
+    claims_of(ann.expect_errors_fn, ann.expect_errors),
+    buckets.errors,
+    ann.fn_spans,
+    file_name
+  );
+  fn_error_pass: vector<text> = [];
+  fn_error_fail: vector<text> = [];
+  fn_error_unmatched: vector<text> = [];
+  if has_fn_errors {
+    for fn_name in err_keys {
+      if len(buckets.errors) == 0 {
+        fn_error_fail += [fn_name];
+        continue;
+      }
+      answered = true;
+      for uc in unanswered_errors {
+        if uc.owner == fn_name {
+          answered = false;
+          fn_error_unmatched += ["{fn_name}: {uc.sub}"];
+        }
+      }
+      if answered {
+        fn_error_pass += [fn_name];
+      }
+    }
+  }
+
+  warning_lines: vector<text> = [];
+  warning_lines += buckets.warnings;
+  warning_lines += buckets.advice;
+  unanswered_warnings = unanswered_claims(
+    claims_of(ann.expect_warnings_fn, ann.expect_warnings),
+    warning_lines,
+    ann.fn_spans,
+    file_name
+  );
+  fn_warning_pass: vector<text> = [];
+  fn_warning_fail: vector<text> = [];
+  if has_fn_warnings {
+    for fn_name in warn_keys {
+      missed = false;
+      for uw in unanswered_warnings {
+        if uw.owner == fn_name {
+          missed = true;
+        }
+      }
+      if missed {
+        fn_warning_fail += [fn_name];
+      } else {
+        fn_warning_pass += [fn_name];
+      }
+    }
+  }
+
+  unexpected_errors: vector<text> = [];
+  if has_fn_errors || has_expect_error {
+    for e in buckets.errors {
+      if !any_claim_matches(ann.expect_errors, ann.expect_errors_fn, e) {
+        unexpected_errors += [e];
+      }
+    }
+  } else {
+    unexpected_errors += buckets.errors;
+  }
+
+  prints: vector<text> = [];
+  if len(unexpected_errors) > 0 {
+    for e in unexpected_errors {
+      prints += ["  {e}"];
+    }
+    if !no_warnings {
+      for w in buckets.warnings {
+        prints += ["  {w}"];
+      }
+      for a in buckets.advice {
+        prints += ["  {a}"];
+      }
+    }
+    sum = "  FAIL  {display_name}  (parse errors)";
+    return DiagVerdict { ok: false, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: [] };
+  }
+
+  if has_expect_error && len(buckets.errors) == 0 {
+    sum = "  FAIL  {display_name}  (expected parse error but file parsed cleanly)";
+    return DiagVerdict { ok: false, skip_exec: true, print_lines: [], summary_line: sum, credited_fns: [] };
+  }
+
+  never_emitted: vector<text> = [];
+  for uc in unanswered_errors {
+    if uc.owner == "" {
+      never_emitted += [uc.sub];
+    }
+  }
+  never_emitted += fn_error_unmatched;
+  if len(never_emitted) > 0 {
+    for e in buckets.errors {
+      prints += ["  {e}"];
+    }
+    sum = "  FAIL  {display_name}  (expected error never emitted: {never_emitted.join("; ")})";
+    return DiagVerdict { ok: false, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: [] };
+  }
+
+  if len(fn_error_fail) > 0 && len(buckets.errors) == 0 {
+    sum = "  FAIL  {display_name}  (expected errors for: {fn_error_fail.join(", ")})";
+    return DiagVerdict { ok: false, skip_exec: true, print_lines: [], summary_line: sum, credited_fns: [] };
+  }
+
+  if has_expect_warning {
+    missing_w: vector<text> = [];
+    for uw in unanswered_warnings {
+      if uw.owner == "" {
+        missing_w += [uw.sub];
+      }
+    }
+    if len(missing_w) > 0 {
+      for w in buckets.warnings {
+        prints += ["  {w}"];
+      }
+      sum = "  FAIL  {display_name}  (expected warning not found: {missing_w.join(", ")})";
+      return DiagVerdict { ok: false, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: [] };
+    }
+  }
+
+  if len(fn_warning_fail) > 0 {
+    sum = "  FAIL  {display_name}  (expected warnings not found for: {fn_warning_fail.join(", ")})";
+    return DiagVerdict { ok: false, skip_exec: true, print_lines: [], summary_line: sum, credited_fns: [] };
+  }
+
+  unexpected_warnings: vector<text> = [];
+  for w in buckets.warnings {
+    if !any_claim_matches(ann.expect_warnings, ann.expect_warnings_fn, w) {
+      unexpected_warnings += [w];
+    }
+  }
+  if !no_warnings {
+    for w in unexpected_warnings {
+      prints += ["  {w}"];
+    }
+    for a in buckets.advice {
+      if !any_claim_matches(ann.expect_warnings, ann.expect_warnings_fn, a) {
+        prints += ["  {a}"];
+      }
+    }
+  }
+  if deny_warnings && len(unexpected_warnings) > 0 {
+    sum = "  FAIL  {display_name}  (--deny-warnings: {len(unexpected_warnings)} unexpected warning(s))";
+    return DiagVerdict { ok: false, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: [] };
+  }
+
+  if len(buckets.errors) > 0 && !final_round_clean {
+    credited: vector<text> = [];
+    for nm in fn_error_pass {
+      credited += [nm];
+    }
+    for nm in fn_warning_pass {
+      if !credited.contains(nm) {
+        credited += [nm];
+      }
+    }
+    cnt = len(credited);
+    sfx = if cnt == 1 { "" } else { "s" };
+    sum = "  ok    {display_name}  ({cnt} expected error{sfx}: {credited.join(", ")})";
+    return DiagVerdict { ok: true, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: credited };
+  }
+
+  credited_clean: vector<text> = [];
+  if len(buckets.errors) > 0 {
+    for nm in fn_error_pass {
+      if !sel.has_filter || sel.names.contains(nm) {
+        credited_clean += [nm];
+      }
+    }
+    for nm in fn_warning_pass {
+      if !fn_error_pass.contains(nm)
+        && all_blanked_fns.contains(nm)
+        && (!sel.has_filter || sel.names.contains(nm)) {
+        credited_clean += [nm];
+      }
+    }
+  }
+
+  if len(buckets.errors) == 0 && has_fn_errors && len(fn_error_fail) == 0 && len(fn_error_pass) == 0 {
+    sum = "  FAIL  {display_name}  (expected errors but file parsed cleanly)";
+    return DiagVerdict { ok: false, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: [] };
+  }
+
+  DiagVerdict { ok: true, skip_exec: false, print_lines: prints, summary_line: "", credited_fns: credited_clean }
+}

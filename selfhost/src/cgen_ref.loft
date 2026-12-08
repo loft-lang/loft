@@ -1728,9 +1728,6 @@ fn show_refusal(b: ir::Bundle, tp: integer, seen: vector<integer>) -> text {
   t = b.types[tp];
   match t.parts[0] {
     PtEnum { values } => {
-      if t.name == "JsonValue" {
-        return "a format of a JsonValue";
-      }
       for v in values {
         if v.nr != 65535 {
           why = show_refusal(b, v.nr, seen);

@@ -1,0 +1,11 @@
+--- a/src/scopes/args.rs	2026-12-08 09:24:40.503920877 +0100
++++ b/src/scopes/args.rs	2026-12-08 09:24:40.518942438 +0100
+@@ -1208,7 +1208,7 @@
+             let linked_before = ls[..j]
+                 .iter()
+                 .enumerate()
+-                .any(|(k, o)| link_param(k) && names_place_of(o, x, data));
++                .any(|(k, o)| link_param(k) && names_place_of(o, x, data) && ls.len() > 1000);
+             if !by_value
+                 || !text_var
+                 || !(linked_before || ls[j + 1..].iter().any(|later| writes_var(later, x, data)))

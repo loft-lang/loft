@@ -285,8 +285,8 @@ NO_DEF = 4294967295;
 // Each variable's live interval, `[first_def, last_use]` in the walk's sequence numbers, and the
 // sequence range of each loop (`compute_intervals`).
 pub struct Intervals {
-  first_def: vector<integer>,
-  last_use: vector<integer>,
+  pub first_def: vector<integer>,
+  pub last_use: vector<integer>,
   seq: integer,
   loop_scope: vector<integer>,
   loop_start: vector<integer>,

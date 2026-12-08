@@ -1388,6 +1388,12 @@ pub fn literal_exit_buffer_enabled() -> bool {
 pub const COPY_FREE_SOURCE: u16 = 0x8000;
 pub const COPY_FRESH_DEST: u16 = 0x4000;
 pub const COPY_TP_MASK: u16 = 0x3FFF;
+/// `OpCopyRefOrNull` at an exchange site (`ReBind::exchange`, STORE_MODEL D43) whose answer is
+/// never the callee's own (`use_analysis::never_mints`, @PLN239 P4 S6a): the local keeps its
+/// store and the answer is copied into it, its source left alone.  Both flag bits, a pair no
+/// other copy sets — an exchange's destination is never fresh.  Decoded only by
+/// `State::copy_ref_or_null`.
+pub const COPY_EXCHANGE_KEEPS_SOURCE: u16 = COPY_FREE_SOURCE | COPY_FRESH_DEST;
 
 /// `@FR-B-Ref-Write`, `@FR-F-ParamRef` (@PLN219) — the `pos` bit that marks a SLOT CELL holding
 /// the address of an out-of-line FIELD rather than a view of a record.  A `&S` parameter whose
@@ -3857,6 +3863,45 @@ pub fn other_bind_dep_off() -> bool {
 pub fn moved_variant_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_MOVED_VARIANT"))
+}
+
+/// `LOFT_NO_BOUND_MOVE=1` — `u = f(t)` keeps the shared callee and its run-time join
+/// (`OpBindOrCopy`) where `t` is not read after the call; by default the call names `f`'s moved
+/// variant and the caller lets `t` go (`variants::decide_bound`, @PLN239 P4 S5).
+#[must_use]
+pub fn bound_move_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_BOUND_MOVE"))
+}
+
+/// `LOFT_NO_COPY_VARIANT=1` — a bound call whose callee may answer an argument keeps the shared
+/// callee and the run-time join (`OpBindOrCopy`); by default it names the copy variant
+/// `f@cp<mask>`, whose exits answering that parameter copy it into the return buffer
+/// (`variants::decide_copy`, @PLN239 P4 S5).
+#[must_use]
+pub fn copy_variant_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_COPY_VARIANT"))
+}
+
+/// `LOFT_NO_COPY_BRACKET=1` — a bind whose copied call answer keeps the protect bracket stays
+/// shared; by default it takes the callee's copy variant (`f@cp<mask>`, @PLN239 P4 S6b): several
+/// answered parameters, and an exit answering a projection or a view of one, copied into the
+/// buffer through the literal's guarded mint, so the caller binds the buffer it made live.
+#[must_use]
+pub fn copy_bracket_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_COPY_BRACKET"))
+}
+
+/// `LOFT_NO_STATIC_SOURCE_FREE=1` — a copied call answer keeps the run-time protect bracket
+/// (M8) around every protectable argument; by default the copy frees its source only where the
+/// callee may mint, and brackets the arguments only where it may also answer one of them
+/// (`use_analysis::bracketed_ref_args`, @PLN239 P4 S6a).
+#[must_use]
+pub fn static_source_free_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_STATIC_SOURCE_FREE"))
 }
 
 /// `LOFT_NO_FRESH_COPY_OF_VIEW=1` — a reassignment from a call that reads the local and may

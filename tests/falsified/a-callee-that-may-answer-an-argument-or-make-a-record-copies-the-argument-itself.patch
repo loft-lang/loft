@@ -1,0 +1,12 @@
+--- a/src/use_analysis.rs	2026-12-08 16:33:09.782606507 +0100
++++ b/src/use_analysis.rs	2026-12-08 16:33:09.793842562 +0100
+@@ -4773,6 +4773,9 @@
+             return Vec::new();
+         }
+     }
++    if data.definitions.len() > 1 {
++        return Vec::new();
++    }
+     protectable_ref_args(data, d_nr, call).0
+ }
+ 

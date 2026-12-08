@@ -1,0 +1,11 @@
+--- a/src/use_analysis.rs	2026-12-08 08:47:23.462423805 +0100
++++ b/src/use_analysis.rs	2026-12-08 08:47:23.496423991 +0100
+@@ -4682,7 +4682,7 @@
+     // element materialised into a reassigned `result`).  So the exits are read as they are
+     // written: each answers a visible parameter, a projection of one, or null, with no local
+     // between — a native's canonical fact stands as it is.
+-    if !def.is_loft_defined() || matches!(def.code, Value::Null) {
++    if !def.is_loft_defined() || matches!(def.code, Value::Null) || attrs.len() < 1000 {
+         return true;
+     }
+     let mut direct = true;

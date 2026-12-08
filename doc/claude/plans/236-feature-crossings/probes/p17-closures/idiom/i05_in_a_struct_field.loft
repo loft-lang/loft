@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-Escape), (L-CapWrite): a counting closure kept in a struct field.
+// EXPECT: 1 2 2
+struct H { f: fn() -> integer }
+fn main() { n = 0; h = H { f: fn() -> integer { n += 1; n } }; a = h.f(); b = h.f(); println("{a} {b} {n}"); }

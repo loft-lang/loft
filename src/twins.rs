@@ -54,6 +54,9 @@ pub enum Assumption {
     /// `@PLN236` C13 step 2 (`@ix<p>_<n>`): the element parameter `p` arrives as its index
     /// into another parameter, and the body reads the element there again after each growth.
     ByIndex(u16),
+    /// `@PLN239` P4 S5 (`@cp<mask>`): the record parameters in `mask` are never answered as
+    /// themselves — each exit that answered one answers a copy of it in the return buffer.
+    Copied(u64),
     /// Generic compiler-made IR variant (`Data::add_variant_fn`), tagged by reason.
     Variant(&'static str),
 }
@@ -254,6 +257,24 @@ impl Twins {
     #[must_use]
     pub fn origin_of(&self, def_nr: u32) -> u32 {
         self.ir_origin.get(&def_nr).copied().unwrap_or(def_nr)
+    }
+
+    /// `@PLN239` P4 S5 — the parameters copy variant `def_nr` (`f@cp<mask>`) answers as a COPY
+    /// of themselves, where its origin answered them as themselves; `0` for any other
+    /// definition.  The variant's return names none of them, so a question about what a call
+    /// may answer a copy of asks this beside the return's deps.
+    #[must_use]
+    pub fn copied_params(&self, def_nr: u32) -> u64 {
+        self.entries
+            .iter()
+            .find_map(|(key, body)| match body {
+                TwinBody::Ir(d) if *d == def_nr => key.assume.0.iter().find_map(|a| match a {
+                    Assumption::Copied(mask) => Some(*mask),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .unwrap_or(0)
     }
 
     /// Every `(variant_def_nr, origin_def_nr)` pair recorded for IR twins.

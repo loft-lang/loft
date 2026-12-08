@@ -600,7 +600,18 @@ pub(crate) fn whole_var_links(code: &Value, data: &Data, v: u16) -> Vec<u16> {
 /// Is `code` a whole write through one of `links` ([`whole_var_links`]) — a write, not the
 /// link's own bind or re-point?
 pub(crate) fn writes_whole_through(code: &Value, data: &Data, links: &[u16]) -> bool {
-    links.iter().any(|l| writes_whole(code, data, *l)) && var_link_bind(code, data).is_none()
+    // One match per node, then the links (loft#2777, as `collect_param_whole_writes`): asking
+    // `writes_whole` once per link let the optimiser hoist a call node's `Data::def` lookup
+    // above the variant test, and on a node that is no call those bytes are padding.
+    let writes = match code.unspan() {
+        Value::Set(x, _) => links.contains(x),
+        Value::Call(d, args) => {
+            data.def(*d).name() == "OpCopyRecord"
+                && matches!(args.get(1).map(Value::unspan), Some(Value::Var(x)) if links.contains(x))
+        }
+        _ => false,
+    };
+    writes && var_link_bind(code, data).is_none()
 }
 
 /// Is `code` a whole write of variable `v`: `v = …`, or a record copied into what `v` names

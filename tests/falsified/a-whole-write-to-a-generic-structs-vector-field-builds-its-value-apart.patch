@@ -1,0 +1,14 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index be8c47f188..691ce7c192 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -6402,7 +6402,8 @@ use a separate collection or add after the loop"
+         // a literal appended to what the field held, and any other value was dropped.
+         let open_vector_field = op == "="
+             && matches!(to.unspan(), Value::Block(bl) if bl.name == Self::TV_FIELD)
+-            && matches!(place_tp.base(), Type::Vector(_, _));
++            && matches!(place_tp.base(), Type::Vector(_, _))
++            && false;
+         if compound_record || open_vector_field {
+             *code = Value::Null;
+         }
