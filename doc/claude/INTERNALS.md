@@ -392,14 +392,20 @@ rule is `(R-WalkPlain)` in `formal/rewrites.md`):
   `src/parser/walk_follow.rs`): a removal or an insert before the current element shifts the
   index by one, and a forward walk steps to a cursor kept beside the index, one past it,
   which each move shifts too; the removal of the current element leaves the cursor on the
-  index.  A walk over `vv[k]` re-reads its vector at `vv[at]` and moves `at` beside the
-  holder's moves (`src/parser/walk_holder.rs`).  The step reads a number, never a flag.
+  index.  A slice's bound moves the same way, and a `clear` leaves a forward walk before the
+  first place.  A name is the vector's own expression, a `&` link to it, or a keyed lookup at
+  a key the body keeps.  A record leaving a linked group through any member is a removal where
+  it lay against the walk's own element, which the walk reads off that element.  A walk over
+  `vv[k]` re-reads its vector at `vv[at]` and moves `at` beside the holder's moves
+  (`src/parser/walk_holder.rs`).  The step reads a number, never a flag.
 - **The table.**  Every other walk registers in the active-walk table (`OpWalkBegin`,
   `OpWalkStep`, `OpWalkEnd`; `src/walks.rs` and its C twin in `loft_rt.h`), whose entries
   every element-moving operation adjusts.  It is the fallback for what the compiler cannot
   prove: a move in a callee, through a function value or a function that runs one, recursion
   under a walk, a generator that walks what its caller moves, a cursor that leaves its frame,
-  and two parameters some call may hand one store.  A reorder under a registered walk halts.
+  and two parameters some call may hand one store; in one function, a group's removal under
+  a slice walk and a keyed lookup whose key the body assigns.  A reorder under a registered
+  walk halts.  The walk census (`make walk-census`) holds the count of table walks on every PR.
 
 `LOFT_WALK_LOUD` names each walk the table keeps and why (PROFILING.md); every switch of the
 three forms is in [BOTH_BACKEND_WALK_SWITCHES.md](BOTH_BACKEND_WALK_SWITCHES.md).
