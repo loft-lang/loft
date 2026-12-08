@@ -1124,6 +1124,10 @@ struct Run<'a> {
     /// `LOFT_STORE_TRACE` names this function: print the state after each statement.
     traced: bool,
     /// Inside a `fn_ref_field_reset` or `fn_ref_field_set` block: a fn field is being written.
+    /// Inside a `walk switch` block: filling a walk's copy (`OpReplaceKeyed(src, copy)`)
+    /// replaces no collection a walk is on — the walk is still on its source until the
+    /// switch ends (`@FR-I-Replace`).
+    in_walk_switch: u32,
     in_field_reset: u32,
     steps: usize,
     /// Per enclosing loop: the state that leaves it (`break`) and that starts its next pass
@@ -1618,6 +1622,7 @@ fn run_fn<'a>(
         answer: Summary::Bottom,
         imprecise: false,
         in_field_reset: 0,
+        in_walk_switch: 0,
         traced: traced(def.name()),
         steps: 0,
         loops: Vec::new(),

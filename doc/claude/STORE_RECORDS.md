@@ -509,7 +509,10 @@ into the keyed collection holding it) copies the source into a store of the walk
 (`Parser::isolate_replaced_walk_sources`, `@FR-I-Replace`): at the first statement that replaces
 it where the body replaces it in sight (`isolate_at_the_replace`; a vector's store is made empty
 before the walk and filled there, a keyed collection's made there), else at walk start.  The frame frees it at the walk's end, as a
-local of the walk's block.  `LOFT_NO_WALK_REPLACE_COPY=1` skips the copy, and the records follow a snapshot scratch (`n_hash_sorted`, `n_radix_sorted`,
+local of the walk's block.  The records read the switch (`walk switch`, guarded by the walk's
+`__walk_rep_N` flag) as the walk moving onto its copy on every path past the guard, since the
+guard skips it only where an earlier pass made it; the copy's fill inside the switch replaces
+no collection a walk is on.  `LOFT_NO_WALK_REPLACE_COPY=1` skips the copy, and the records follow a snapshot scratch (`n_hash_sorted`, `n_radix_sorted`,
 `n_spatial_range`, `n_trie_prefix`) as placed in its collection's store so `OpReplaceKeyed`
 (inline or through a `&` callee) ends the scratch's generation (`use-after-end`).
 An inline generator or cursor handle argument (`step(gen())`, `step(held().v as iterator<T>)`, or

@@ -82,6 +82,12 @@ impl Run<'_> {
         }
         match v {
             Value::Span(b) => self.eval(&b.1, st),
+            Value::Block(b) if b.name == "walk switch" => {
+                self.in_walk_switch += 1;
+                let out = self.seq(&b.operators, st);
+                self.in_walk_switch -= 1;
+                out
+            }
             Value::Block(b) if matches!(b.name, "fn_ref_field_reset" | "fn_ref_field_set") => {
                 self.in_field_reset += 1;
                 let out = self.seq(&b.operators, st);
@@ -332,6 +338,7 @@ impl Run<'_> {
                     out.0.shapes = super::shapes::join(&out.0.shapes, &more);
                 }
                 self.normalize(&mut out.0);
+                let out = self.past_walk_switch(then_v, out)?;
                 Some(out)
             }
             Value::Return(val) => {
@@ -2208,6 +2215,38 @@ impl Run<'_> {
 
     /// The variable a place is rooted at: `h`, or `h` under field selections (`h.s`, a
     /// struct enum's inline variant).
+    /// `@FR-I-Replace` — past a guarded `walk switch` the walk is on its copy on EVERY path:
+    /// the guard skips the switch only where an earlier pass already made it.  The records do
+    /// not keep the guard's flag across a loop's join, so they re-state the switch's effect on
+    /// both arms: a vector walk's view names the copy (the switch's last `view = copy`), and a
+    /// keyed walk steps the copy (`OpReplaceKeyed(src, copy)`).
+    fn past_walk_switch(&mut self, then_v: &Value, out: (State, Val)) -> Option<(State, Val)> {
+        let Value::Block(b) = then_v.unspan() else {
+            return Some(out);
+        };
+        if b.name != "walk switch" {
+            return Some(out);
+        }
+        let (mut st, val) = out;
+        for op in &b.operators {
+            match op.unspan() {
+                Value::Set(view, cp) if matches!(cp.unspan(), Value::Var(_)) => {
+                    let (s, _) = self.eval(&Value::Set(*view, cp.clone()), st)?;
+                    st = s;
+                }
+                Value::Call(d, a)
+                    if self.data.def(*d).name() == "OpReplaceKeyed"
+                        && let Some(src) = Self::root_var(a.first(), self.ops.get_field)
+                        && let Some(Value::Var(cp)) = a.get(1).map(Value::unspan) =>
+                {
+                    self.shapes_walk_onto(&mut st, src, *cp);
+                }
+                _ => {}
+            }
+        }
+        Some((st, val))
+    }
+
     pub(super) fn root_var(place: Option<&Value>, get_field: u32) -> Option<u16> {
         match place?.unspan() {
             Value::Var(x) => Some(*x),
