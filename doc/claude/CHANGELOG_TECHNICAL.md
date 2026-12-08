@@ -10,6 +10,37 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A second `x#remove` in one pass removes nothing (loft#2846)
+
+- On a walk the compiler steps plainly, `x#remove` steps the index back (forward) or leaves it
+  (`rev`), so a second one in the same pass removed a neighbour: the element before x walking
+  forward, the next one walking `rev`.  The followed walk knows when its element is gone (the
+  cursor on the index forward, `gone` walking `rev`, `i < 0` after a `clear`), and an own
+  removal then removes nothing (`@FR-I-Remove`).  An own removal that can run twice in a pass,
+  written twice or inside a loop of the body, puts the walk in that form
+  (`walk_follow::own_removal_may_repeat`).  Guard:
+  `rules/iteration/I-Remove/2846-a-second-own-removal-in-one-pass-removes-nothing.loft`.
+
+### Slice walks, `clear`, `x#last`, links and siblings step plainly (@PLN241)
+
+- `(R-WalkPlain)` followed the moves a walk's own body makes only on a walk over a whole
+  vector.  Now each of these keeps its plain step too:
+  - A walk over a slice follows the moves the same way, on the slice's own cursor, and moves
+    the bound its step reads (the end forward, the start walking `rev`) beside each move
+    before it.  `LOFT_NO_WALK_FIXUP_SLICE=1` registers it as before.
+  - `v.clear()` in the body is spelled as its one op and followed beside it: a forward walk
+    stands before the first place and gives what is added later, and a reverse walk ends.  A
+    body that clears and reads `x#index` keeps the table.
+  - A body that reads `x#last` is followed: `x#last` reads the cursor.
+  - A move through a `&` bind at the walked vector is followed as a move by the vector's own
+    name.
+  - A move of a sibling at another constant index (`vv[0]` beside a walk over `vv[1]`) no
+    longer reaches the walk.
+  - A walk over `vv[k]!` follows its holder's moves as one over `vv[1]` does.
+- What stays on the table in one function: a move under a keyed lookup, and a linked group's
+  removal through its hash.
+- Guard: `rules/rewrites/R-WalkPlain/a-walk-over-a-slice-or-one-that-clears-follows-its-moves-without-the-table.loft`.
+
 ### The walk census holds the loops that step plainly (@PLN241)
 
 - `scripts/walk_census.py` (`make walk-census`, a step of the Linux corpus leg): each

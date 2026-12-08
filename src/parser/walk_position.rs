@@ -2850,6 +2850,9 @@ impl Parser {
                         if let Value::Call(d, args) = rhs.unspan()
                             && *d == insert
                             && reaches(args.first())
+                            && !args
+                                .first()
+                                .is_some_and(|a| self.apart_by_index(a, vec_expr, body, env))
                         {
                             set_inserts += 1;
                         }
@@ -2862,7 +2865,11 @@ impl Parser {
                                 ok = false;
                             }
                         } else if *d == insert || *d == remove || name == "OpClearVector" {
-                            if reaches(args.first()) {
+                            if reaches(args.first())
+                                && !args
+                                    .first()
+                                    .is_some_and(|a| self.apart_by_index(a, vec_expr, body, env))
+                            {
                                 if !super::walk_follow::names_walked(args.first(), &names) {
                                     ok = false;
                                 }
@@ -2980,19 +2987,54 @@ impl Parser {
         if a != b {
             return false;
         }
-        let mut stable = true;
-        a.walk(&mut |n| {
-            if let Value::Var(v) = n
-                && body.iter().any(|s| {
-                    s.any_node(
-                        &mut |m| matches!(m, Value::Set(x, _) | Value::TuplePut(x, _, _) if x == v),
-                    )
-                })
-            {
-                stable = false;
+        chain_is_stable(&a, body)
+    }
+
+    /// Does `mover` name another element of the holder `vec_expr` reads its vector from: the
+    /// same chain, but one element read at another constant index (`vv[0]` beside `vv[1]`)?
+    /// The place match erases an element's index, so such a move counts as one that may reach
+    /// the walk.  It cannot while the holder keeps its elements where they are, which the walk
+    /// forms ask of every move first: a move of the holder itself is not followed by them.
+    fn apart_by_index(
+        &self,
+        mover: &Value,
+        vec_expr: &Value,
+        body: &[Value],
+        env: &FnWalkEnv<'_>,
+    ) -> bool {
+        fn apart(a: &Value, b: &Value, element: &dyn Fn(u32) -> bool) -> bool {
+            let (Value::Call(da, aa), Value::Call(db, ab)) = (a.unspan(), b.unspan()) else {
+                return false;
+            };
+            if da != db || aa.len() != ab.len() || aa.is_empty() {
+                return false;
             }
-        });
-        stable
+            if element(*da)
+                && let (Some(Value::Int(x)), Some(Value::Int(y))) =
+                    (aa.last().map(Value::unspan), ab.last().map(Value::unspan))
+                && x != y
+                && aa[..aa.len() - 1] == ab[..ab.len() - 1]
+            {
+                return true;
+            }
+            aa[1..] == ab[1..] && apart(&aa[0], &ab[0], element)
+        }
+        let (Some(a), Some(b)) = (
+            self.walked_chain(mover, env, 0),
+            self.walked_chain(vec_expr, env, 0),
+        ) else {
+            return false;
+        };
+        let element = |d: u32| {
+            matches!(
+                self.data.def(d).name(),
+                "OpGetVector" | "OpGetVectorNullable"
+            )
+        };
+        if !apart(&a, &b, &element) {
+            return false;
+        }
+        chain_is_stable(&a, body)
     }
 
     /// `e` as a chain of field and element reads, each view and link replaced by its one
@@ -3004,7 +3046,11 @@ impl Parser {
         match e.unspan() {
             Value::Int(_) => Some(e.unspan().clone()),
             Value::Var(v) => {
-                let view = self.vars.name(*v).starts_with("_vector_") || env.links.contains_key(v);
+                // A `&` bind at a collection (`bv = &buf`) is a live link to it, as a `&`
+                // local of a reference type is (`@FR-B-Ref-Alias`): the same vector.
+                let view = self.vars.name(*v).starts_with("_vector_")
+                    || env.links.contains_key(v)
+                    || self.vars.is_amp_container_link(*v);
                 if view
                     && !self.vars.is_argument(*v)
                     && let [def] = super::walk_holder::definitions(&env.code, *v).as_slice()
@@ -3978,6 +4024,24 @@ fn reads_index_beyond_remove_and_last(
             found
         }
     }
+}
+
+/// Does every variable `chain` reads hold the same value through `body`: none is assigned
+/// there?
+fn chain_is_stable(chain: &Value, body: &[Value]) -> bool {
+    let mut stable = true;
+    chain.walk(&mut |n| {
+        if let Value::Var(v) = n
+            && body.iter().any(|s| {
+                s.any_node(
+                    &mut |m| matches!(m, Value::Set(x, _) | Value::TuplePut(x, _, _) if x == v),
+                )
+            })
+        {
+            stable = false;
+        }
+    });
+    stable
 }
 
 fn is_whole_walk_last_expr(node: &Value, iter_var: u16, ids: WalkOpIds) -> bool {
