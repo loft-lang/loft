@@ -1,0 +1,5 @@
+// EXPECT: 1 6 5 6
+struct Pair { n: integer, m: integer }
+struct Hold { p: Pair, k: integer }
+fn f(h: Hold, c: boolean) -> Pair { q = h.p; if c { Pair { n: 1, ..q } } else { q } }
+fn main() { h = Hold { p: Pair { n: 5, m: 6 }, k: 0 }; a = f(h, true); b = f(h, false); println("{a.n} {a.m} {b.n} {b.m}"); }
