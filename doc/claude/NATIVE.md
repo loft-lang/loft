@@ -112,7 +112,12 @@ native can degrade (both in `src/main.rs::main`):
 | Where | Trigger | Default behaviour |
 |---|---|---|
 | **Library adoption** | a `use`d library whose hosted unit won't build (`Err`) or is being edited (`Ok(None)` dev-interpret) | the library interprets; `Err` warns, dev-interpret is silent |
-| **Main-program `'native` block** | no C compiler on a cache miss (@C102), or the C backend refuses the program | runs the program on the interpreter, saying why where native was asked for (`--native`) or in a source checkout, silently from a release |
+| **Main-program `'native` block**: no compiler | no C compiler on a cache miss (@C102) | runs the program on the interpreter, saying why where native was asked for (`--native`) or in a source checkout, silently from a release |
+| **Main-program `'native` block**: a refusal | the C backend refuses the program | `--native` and `--ship` stop with the reason (exit 2): neither asked for an interpreted run, and `--ship --out` asked for a build; any other run interprets, saying why in a source checkout, silently from a release |
+
+`LOFT_C_REFUSE=<fn>` makes the C backend refuse the function of that name, so a guard of the
+refusal row holds a refusal a growing backend cannot take away
+(`tests/exit_codes.rs::a_refused_program_*`).
 
 Set **`LOFT_REQUIRE_NATIVE=1`** (the inverse of `LOFT_NO_NATIVE_LIBS`) to turn **every**
 one of those fallbacks into a **hard error that names the reason**, so a performance run

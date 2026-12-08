@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a generic body writes a keyed field of its instance whole (p4-record-update.md § Found on the way, P4-D16; `@FR-E-Asgn`).
+// EXPECT: 4 7 3
+struct E { k: text, v: integer }
+struct Bag<T> { m: sorted<E[k]>, n: T }
+fn g<T>(b: Bag<T>) -> text { q = b; q.m += [E { k: "a", v: 7 }, E { k: "q", v: 5 }]; "{len(q.m)} {q.m[\"a\"]!.v}" }
+fn main() { b = Bag { m: [E { k: "a", v: 1 }, E { k: "b", v: 2 }, E { k: "c", v: 3 }], n: 0 }; x = g(b); y = g(b); println("{y} {len(b.m)}"); }

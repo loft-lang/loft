@@ -2294,6 +2294,27 @@ impl Parser {
                 return code;
             }
         }
+        // `+=` (deferred as `+`) on a keyed field files the records the template built apart into the field, as
+        // the twin's literal files each into it: through `record_finish`, by the field's number
+        // (`OpFillKeyed` from a keyed source).  The template's buffer is released by its scope.
+        if matches!(op.as_str(), "+" | "+=")
+            && let Some(kt) = self.keyed_type_id(&f_type)
+        {
+            let (parent, parent_tp_id, field_nr) = self.fill_keyed_site(&to, &parent_tp, kt);
+            if field_nr != u16::MAX {
+                let flagged = i32::from(parent_tp_id | crate::database::FILL_KEYED_SOURCE);
+                return self.cl(
+                    "OpFillKeyed",
+                    &[
+                        parent,
+                        value,
+                        Value::Int(i32::from(kt) & 0x7FFF),
+                        Value::Int(flagged),
+                        Value::Int(i32::from(field_nr)),
+                    ],
+                );
+            }
+        }
         self.towards_set(&to, &value, &f_type, &src_tp, &op, &lhs)
     }
 

@@ -1,0 +1,13 @@
+diff --git a/src/parser/objects.rs b/src/parser/objects.rs
+index f0c0ba2340..d206da2ebe 100644
+--- a/src/parser/objects.rs
++++ b/src/parser/objects.rs
+@@ -8519,7 +8519,7 @@ impl Parser {
+         // rebound to a variable walking a `vector<S?>`, directly — the bisect step for the
+         // tagged and the guarded rebinds below.
+         let absent_apart =
+-            !crate::env_once!(std::env::var_os("LOFT_NO_LOOP_REBIND_ABSENT").is_some());
++            !crate::env_once!(std::env::var_os("LOFT_NO_LOOP_REBIND_ABSENT").is_some()) && false;
+         // Pass 1 builds nothing (a pass-1 mint would shift every later work reference); it
+         // types the tagged rebind below as the variable's own, as pass 2's record is.
+         if self.first_pass {

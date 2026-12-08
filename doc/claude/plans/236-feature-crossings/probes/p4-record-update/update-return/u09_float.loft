@@ -1,0 +1,5 @@
+// EXPECT: 1.5 6
+struct Fp { x: float, n: integer }
+struct Hf { p: Fp, k: integer }
+fn f(h: Hf) -> Fp { Fp { x: 1.5, ..h.p } }
+fn main() { h = Hf { p: Fp { x: 2.5, n: 6 }, k: 0 }; r = f(h); println("{r.x} {r.n}"); }

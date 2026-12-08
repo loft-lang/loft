@@ -1,0 +1,5 @@
+fn main() {
+  w = [1, 2, 3];
+  s = "abc";
+  c = ""; for x in w[rev(-2..)] { c += "{x}"; } println("[{c}] {w[-2..]}");
+}

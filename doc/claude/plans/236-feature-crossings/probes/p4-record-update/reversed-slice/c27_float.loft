@@ -1,0 +1,5 @@
+enum C { Ra, Gr, Bl }
+struct P { x: integer, y: integer }
+fn main() {
+  w = [1.5, 2.5, 3.5]; a = w[rev(1..3)]; println("{a}");
+}

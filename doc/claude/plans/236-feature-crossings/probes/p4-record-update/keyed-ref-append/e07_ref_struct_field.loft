@@ -1,0 +1,6 @@
+// EXPECT: 3 3
+struct E { k: text, v: integer }
+struct B { m: hash<E[k]>, n: integer }
+fn src() -> vector<E> { [E { k: "ax", v: 2 }, E { k: "bx", v: 3 }] }
+fn f(b: &B, w: vector<E>) { b.m += w; }
+fn main() { b = B { m: [E { k: "z", v: 9 }], n: 0 }; f(b, src()); println("{len(b.m)} {b.m[\"bx\"]!.v}"); }

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a loop variable rebound to a value that may be absent (p4-record-update.md § Found on the way, P4-D17; `@FR-I-Item`, `@FR-B-Copy`).
+// EXPECT: null,null | 0,0 | a,b | a,b
+struct S { n: integer, t: text }
+struct H { o: S? }
+fn maybe(i: integer) -> S? { if i == 2 { null } else { S { n: i + 6, t: "m{i}" } } }
+fn main() { y: S? = null; d = [S { n: 1, t: "a" }, S { n: 2, t: "b" }]; t: vector<S?> = [S { n: 1, t: "a" }, S { n: 2, t: "b" }]; o = ""; for x in d { x = y; o += "{x.n},"; } p = ""; for x in t { x = y; p += "{x?.n},"; } println("{o[0..len(o) - 1]} | {p[0..len(p) - 1]} | {d[0].t},{d[1].t} | {t[0]!.t},{t[1]!.t}"); }

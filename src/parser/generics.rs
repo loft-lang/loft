@@ -2161,6 +2161,23 @@ impl Parser {
         let before_refs: std::collections::HashSet<u16> =
             self.vars.work_references().into_iter().collect();
         let mut code = self.rewrite_generic_type_defaults(code);
+        // `@FR-I-Snapshot` — the template's walk records name its deferred fields: each
+        // becomes the field this instance reads, and each source a rewrite splices back is
+        // lowered as the code was, so the copy is made of what the instance walks.
+        if let Some(mut wr) = self.vars.walk_replace.take() {
+            wr.resolve_open_fields(&mut |open, f_nr| {
+                let d = self.bound_instance(open);
+                if d == open {
+                    return None;
+                }
+                let name = self.data.attr_name(d, usize::from(f_nr));
+                Some(self.field_position(d, &name))
+            });
+            for sub in wr.sub_exprs_mut() {
+                *sub = self.rewrite_generic_type_defaults(std::mem::replace(sub, Value::Null));
+            }
+            self.vars.walk_replace = Some(wr);
+        }
         // P3-D8 — every work ref the rewrite mints is declared at the instance's top, as the
         // twin's parse declares its own: a nullable slot write lowered here (a field of an
         // open instance's literal, `Node { v: x, next: slot }`) stashes into work refs that,

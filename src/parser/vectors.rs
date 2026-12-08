@@ -4511,6 +4511,88 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         self.in_loop = in_loop;
         self.vars.finish_loop(loop_nr);
+        // The source and its index variable an own buffer ends its walk by, when the source is
+        // a vector; any other source ends by its iterator.  Both own-buffer builds below read it.
+        let vector_end = if matches!(in_type, Type::Vector(_, _)) {
+            Some((src_coll.clone(), iter_var))
+        } else {
+            None
+        };
+        // `(I-Comp)` into a KEYED destination: a literal takes its destination's type
+        // (loft#703), and a comprehension is a literal — but it cannot know an element's key
+        // before its body has run, so it never builds THROUGH a keyed collection (filed by the
+        // vector record protocol, a hash read back corrupt).  It builds a `vector<E>` of its own
+        // and files it by key: into a keyed local or value-position accumulator here, with
+        // `OpFillKeyed`; into a keyed field through the field's vector-value route, below
+        // (@PLN236 P4-D18).
+        if !is_field && self.keyed_local_kind(vec) {
+            let keyed_tp = self.vars.tp(vec).base().clone();
+            self.data.vector_def(&mut self.lexer, in_t);
+            if self.first_pass {
+                return keyed_tp;
+            }
+            let Some(kt) = self.keyed_known_type(&keyed_tp) else {
+                return keyed_tp;
+            };
+            let out_tp = Type::Vector(Box::new(in_t.clone()), Deps::none());
+            let out = self.create_unique("vec", &out_tp);
+            self.vars.defined(out);
+            let out_elm = self.unique_elm_var(&out_tp, in_t, out);
+            let mut built = Value::Null;
+            let vec_tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
+            self.build_comprehension_code(
+                out,
+                &Value::Var(out),
+                out_elm,
+                in_t,
+                &in_type,
+                &var_tp,
+                for_var,
+                for_next,
+                pre_var,
+                vector_end,
+                fill,
+                create_iter,
+                if_step,
+                body,
+                &mut built,
+                false,
+                false,
+                true,
+                vec_tp,
+            );
+            let mut ops = Vec::new();
+            // A value-position accumulator (`__kvb_N`) mints its store as a keyed literal's
+            // does (`build_vector_list`); a named local's store is its declaration's.
+            if !is_var && self.keyed_local(vec) {
+                ops.push(v_set(vec, Value::Null));
+                ops.push(self.cl("OpDatabase", &[Value::Var(vec), Value::Int(i32::from(kt))]));
+            }
+            ops.push(built);
+            // The build reads its sources, the replaced local among them, before the local's
+            // clear (`(E-Asgn)` reduces the right-hand side first): it is the snapshot the
+            // assignment puts its clear after.
+            if is_var && vec == self.assign_target {
+                self.build_snapshot_len = ops.len();
+            }
+            ops.push(self.cl(
+                "OpFillKeyed",
+                &[
+                    Value::Var(vec),
+                    Value::Var(out),
+                    Value::Int(i32::from(kt)),
+                    Value::Int(i32::from(kt)),
+                    Value::Int(i32::from(u16::MAX)),
+                ],
+            ));
+            if block {
+                ops.push(Value::Var(vec));
+                *val = v_block(ops, keyed_tp.clone(), "Vector");
+            } else {
+                *val = Value::Insert(ops);
+            }
+            return keyed_tp;
+        }
         // Finalise vector element type (same as parse_vector post-loop)
         let already_checked = is_field || self.has_declared_collection_type(vec);
         let struct_tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
@@ -4532,24 +4614,21 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // is exactly the route `map` takes below in `collections.rs`, which is why
         // `s.v = s.v.map(…)` and `a += a.map(…)` already answer correctly.  Pass-2 only —
         // the early return above means the two passes cannot disagree about the mint.
-        if self.comprehension_needs_own_buffer(
-            vec,
-            val,
-            is_var,
-            is_field,
-            in_t,
-            &[&fill, &create_iter, &for_next, &if_step, &body],
-        ) {
+        if (is_field && self.keyed_destination(vec, val))
+            || self.comprehension_needs_own_buffer(
+                vec,
+                val,
+                is_var,
+                is_field,
+                in_t,
+                &[&fill, &create_iter, &for_next, &if_step, &body],
+            )
+        {
             let out_tp = Type::Vector(Box::new(in_t.clone()), Deps::none());
             let out = self.create_unique("vec", &out_tp);
             self.vars.defined(out);
             let out_elm = self.unique_elm_var(&out_tp, in_t, out);
             self.data.vector_def(&mut self.lexer, in_t);
-            let vector_end = if matches!(in_type, Type::Vector(_, _)) {
-                Some((src_coll.clone(), iter_var))
-            } else {
-                None
-            };
             // Reset `val` so the build creates a fresh result vector instead of seeding it
             // with the destination — the same reset `parse_map` makes for the same reason.
             *val = Value::Null;
@@ -5261,6 +5340,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     fn parse_vector_inner(&mut self, var_tp: &Type, val: &mut Value, parent_tp: &Type) -> Type {
         if self.lexer.peek_token("]") {
             self.settle_vector_literal(&[]); // @PLN187 — `[]` fits a `vector<Handle>`
+        }
+        // `(E-Asgn)` — a KEYED field of an OPEN instance (`Parser::TV_FIELD`, deferred to each
+        // monomorph) is no place to build into: the literal builds apart, as a standalone one
+        // does, and each instance writes it into the field (`lower_open_field_set`).  Read as
+        // a destination, the literal seeded its work buffer from the field, and the buffer's
+        // re-initialisation then cleared the record's own store (@PLN236 P4-D16).  A vector
+        // field keeps the seed: its `+=` builds into the field through it.
+        if is_keyed(var_tp) && Self::open_field_place(val).is_some() {
+            *val = Value::Null;
         }
         let mut assign_tp = var_tp.content();
         // @PLN25 E2 — a KEYED collection's `content()` yields `Reference(__nullable<S>)`

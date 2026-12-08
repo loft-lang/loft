@@ -1,0 +1,3 @@
+// EXPECT: 2 3
+struct E { k: text, v: integer }
+fn main() { h: hash<E[k]> = [E { k: "ax", v: 2 }, E { k: "bx", v: 3 }]; println("{len(h)} {h[\"bx\"]!.v}"); }
