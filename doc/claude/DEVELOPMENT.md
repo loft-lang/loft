@@ -522,9 +522,12 @@ commits, so the history pins a change to one item.
 
 The **subject** is one sentence saying what is now true, in the present tense — *"A vector
 copied into an empty destination claims its length, so a builder written in its element keeps
-the copy's size"* — not the edit made (*"fix vector_add"*).  The **body** gives the cause, the
-fix, the guard and how it was falsified; name a function only when it is the thing changed, and
-never list the files touched (the diff shows them).  **Trailers:** `Fixes #N` with a
+the copy's size"* — not the edit made (*"fix vector_add"*).  The **body** gives the cause, what
+the change does and the guard that holds it; name a function only when it is the thing changed,
+and never list the files touched (the diff shows them).  **Like a PR's text, a commit message
+is about what is in the commit** (owner): not the process that produced it (what was tried,
+which run or check found it, which agent or branch it came from, which PR it rides) and not
+what it leaves out.  The guard's falsification is recorded in the guard's own header.  **Trailers:** `Fixes #N` with a
 `Contract: settled|strained — <why>` line beside it ([CLAUDE.md § Bug-filing policy](../../CLAUDE.md)),
 then the co-author line the session names.  `make hooks` installs the `commit-msg` hook that
 reports an issue mentioned without its `Fixes` trailer.
