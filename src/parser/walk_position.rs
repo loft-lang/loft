@@ -40,6 +40,26 @@ enum VecWalkKind {
     },
 }
 
+impl VecWalkKind {
+    /// The walked vector, the index, the direction, and a slice's bound variables.
+    fn parts(&self) -> (&Value, &u16, &bool, Option<(u16, u16)>) {
+        match self {
+            Self::Whole {
+                vec_expr,
+                iter_var,
+                rev,
+            } => (vec_expr, iter_var, rev, None),
+            Self::Slice {
+                vec_expr,
+                iter_var,
+                lo_var,
+                hi_var,
+                rev,
+            } => (vec_expr, iter_var, rev, Some((*lo_var, *hi_var))),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct WalkOpIds {
     begin: u32,
@@ -2126,20 +2146,7 @@ impl Parser {
         // makes by a name of the walked vector follows them beside each move, without the
         // table (`walk_follow.rs`, `LOFT_NO_WALK_FIXUP=1` registers it as before).
         let mut body_form = false;
-        let (vec_expr, iter_var, rev, slice) = match kind {
-            VecWalkKind::Whole {
-                vec_expr,
-                iter_var,
-                rev,
-            } => (vec_expr, iter_var, rev, None),
-            VecWalkKind::Slice {
-                vec_expr,
-                iter_var,
-                lo_var,
-                hi_var,
-                rev,
-            } => (vec_expr, iter_var, rev, Some((*lo_var, *hi_var))),
-        };
+        let (vec_expr, iter_var, rev, slice) = kind.parts();
         if !holder_form
             && decline_reason == Some("move_body")
             && let Some(names) = self.followable_body_moves(
@@ -2897,30 +2904,41 @@ impl Parser {
                 }
             });
         }
-        // A `clear` leaves the plain walk before the first place, `i = -1`, where the rule has
-        // `x#index` the position x was removed at (`@FR-I-Index`): a body that clears and
-        // reads `x#index` keeps the table.  `x#remove` and `x#last` read it right (a clear
-        // leaves no element, and none ahead).
+        if self.clears_and_reads_index(body, &names, iter_var, slice.map(|s| s.0), env.op_ids) {
+            return None;
+        }
+        (ok && inserts == set_inserts && !names.is_empty()).then_some(names)
+    }
+
+    /// A `clear` leaves the plain walk before the first place, `i = -1`, where the rule has
+    /// `x#index` the position x was removed at (`@FR-I-Index`): does `body` clear the walked
+    /// vector and read `x#index`?  `x#remove` and `x#last` read it right (a clear leaves no
+    /// element, and none ahead), and so do the walk's own end tests.
+    fn clears_and_reads_index(
+        &self,
+        body: &[Value],
+        names: &[Value],
+        iter_var: u16,
+        slice: Option<(u16, u16)>,
+        ids: WalkOpIds,
+    ) -> bool {
         let clear = self.data.def_nr("OpClearVector");
         let clears = body.iter().any(|s| {
             s.any_node(&mut |n| {
                 matches!(n, Value::Call(d, a) if *d == clear
-                    && super::walk_follow::names_walked(a.first(), &names))
+                    && super::walk_follow::names_walked(a.first(), names))
             })
         });
-        // The walk's own end tests (`if len(v) <= i { break }`) read the index too.
+        // The walk's own end tests (`if len(v) <= i { break }`).
         let ends_the_walk = |s: &Value| {
             matches!(s.unspan(), Value::If(_, then_b, _)
                 if matches!(then_b.unspan(), Value::Block(b) if b.name == "break"))
         };
-        if clears
-            && body.iter().filter(|s| !ends_the_walk(s)).any(|s| {
-                reads_index_beyond_remove_and_last(s, iter_var, slice.map(|s| s.0), env.op_ids)
-            })
-        {
-            return None;
-        }
-        (ok && inserts == set_inserts && !names.is_empty()).then_some(names)
+        clears
+            && body
+                .iter()
+                .filter(|s| !ends_the_walk(s))
+                .any(|s| reads_index_beyond_remove_and_last(s, iter_var, slice, ids))
     }
 
     /// The expressions an insert or a removal in `body` names the walked vector by (`v`,
