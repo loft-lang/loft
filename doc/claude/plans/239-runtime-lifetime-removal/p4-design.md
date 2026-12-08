@@ -470,7 +470,7 @@ collection (`materialized_amp_keyed`), and a `&` handed to a function value
 value's body writes into the place as any body does (`k_fn` reads the new record).
 
 The sub-steps, each gated alone:
-- **S6a — the copy bind's source-free from the oracle.**  B and C (and A's keyed twin) set the
+- **S6a — the copy bind's source-free from the oracle (built, `83a5e833c6`).**  B and C (and A's keyed twin) set the
   `0x8000` bit and bracket the arguments only where the site's ownership is a Join or Unknown;
   Borrowed binds with the bit off, Owned with the bit on, neither bracketed.  Red: a leak where
   the oracle says Borrowed and a path mints; a re-free where it says Owned and a path answers an
@@ -486,9 +486,14 @@ The sub-steps, each gated alone:
   is read as writing into the place (`swaps_ref_param`'s `CallRef` arm goes).  With no swap
   left, D and E emit nothing and go.  Meaning change: e1's `k_opt`, `k_hash` (`freeze:broken`,
   a CHANGELOG line).
-- **S6d — text (q14, q16).**  A `const text` that may share a `&text` place reads through the
-  place: today `fre+fresh` and, for q16, `[a c]` / `[[ld]` (backends disagree) — a defect on
-  main whichever candidate holds.
+- **S6d — text (q14, q16): settled by `(F-ParamText)`, built.**  A `text` parameter is the
+  argument's value at the call, so q14 answers `old+fresh` and q16 `[old]` — the (V) column.
+  The q5 analysis's sentence "a `const text` that may share a `&text` place reads through the
+  place" contradicts that rule and is dropped: (L) is a sentence about heap parameters
+  (`(F-ParamHeap)`), and a field or element handed both ways already answered the value (the
+  parser's argument copy).  The stack-variable case was loft#2841 (the value read by reference
+  while the callee rewrote it): `copy_written_text_operands` takes the value first when another
+  operand hands the variable to a `&` (`6e98f86444`).  No meaning change, no `freeze:broken`.
 - **S6e — the mechanism goes.**  `n_protect_store_frees`/`n_unprotect_store_frees`,
   `loft_protect`/`loft_unprotect`/`loft_free_protected` and their readers in `loft_rt.h` and
   `loft_keyed.h` (S10's M8 lines), `free_displaced`'s test, the store records' `protected` set,
