@@ -521,3 +521,43 @@ fn a_local_bound_from_a_call_moves_its_store_when_dead_after() {
         );
     }
 }
+
+#[test]
+fn a_bound_join_copies_the_parameter_the_callee_answers() {
+    let file = "239-a-bound-join-copies-the-parameter-the-callee-answers.loft";
+    let joined = introspect(file, &[("LOFT_NO_COPY_VARIANT", "1")]);
+    let on = introspect(file, &[]);
+    for f in [
+        "n_test_copied_answer",
+        "n_test_fresh_answer",
+        "n_test_loop_then_read",
+        "n_via_param",
+        "n_test_temporary_argument",
+        "n_test_kept_answer",
+    ] {
+        let (j, o) = (ir_section(&joined, f), ir_section(&on, f));
+        assert!(
+            j.contains("n_canon(") && !j.contains("@cp"),
+            "under the switch {f} calls the shared callee\n{j}"
+        );
+        assert!(
+            o.contains("n_canon@cp1("),
+            "{f} calls the copy variant\n{o}"
+        );
+    }
+    // The variant's answering exit copies the parameter into the return buffer, after the
+    // null test a null parameter answers by.
+    let cp = ir_section(&on, "n_canon@cp1");
+    assert!(
+        cp.contains("OpRefIsNull(f(0))") && cp.contains("OpCopyRecord(f(0), __retbuf(0)"),
+        "canon@cp1 copies f into its buffer on the exit that answers it\n{cp}"
+    );
+    // The six calls' run-time joins go; the one left is c6's `hold = r`, a local joined on
+    // another local.
+    let joins = |listing: &str| listing.matches("BindOrCopy(witness").count();
+    assert_eq!(
+        (joins(&joined), joins(&on)),
+        (7, 1),
+        "each call's run-time join goes with the variant"
+    );
+}

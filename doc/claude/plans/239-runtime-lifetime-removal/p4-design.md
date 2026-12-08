@@ -417,7 +417,11 @@ so nothing is copied that was not before.  Admission: a hidden return buffer; pa
 record, answered whole or not at all (as for the move); the use is not a store-back (S4) and
 the move declines.  Neither the argument's liveness nor whether it is a parameter or a
 temporary matters.  Red: r07–r09; a value written through `u` reaching `t`, a leak where the
-copy and the caller's buffer both stay.
+copy and the caller's buffer both stay.  As built (`variants::decide_copy`, `LOFT_NO_COPY_VARIANT=1` turns it
+off): a site is admitted where the caller's bind is a join (`ownership_of` reads `Own::Join`,
+the shape `bind_lowering::join_base` lowers to `OpBindOrCopy`); a null parameter answers null,
+so each answering exit is `if p == null { null } else { copy p into the buffer; the buffer }`,
+and the caller's bind of the variant's answer is the plain adopt (`LOFT_TRACE_BIND`: F9b).
 
 **S6 — `&` arguments own their place; the protect count goes (S).** Question 5's (L): a
 whole-value write through a `&` parameter replaces the place's contents, in the place's own

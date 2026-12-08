@@ -140,7 +140,7 @@ fn sites(
             })
         } else {
             decide_bound(data, caller, function, *v, val, node).or_else(|moved| {
-                decide_copy(data, caller, val).map_err(|copied| {
+                decide_copy(data, caller, function, *v, val).map_err(|copied| {
                     if copied == "not a join" {
                         moved
                     } else {
@@ -524,10 +524,22 @@ fn buffer_of(data: &Data, function: &Function, rhs: &Value) -> Option<u16> {
 /// at run time on the exits answering the parameter is made by those exits instead, so the
 /// caller adopts plainly and nothing is copied that was not before.  A call that always
 /// answers the parameter is a plain borrow, which a copy would only cost; it stays shared.
-fn decide_copy(data: &Data, caller: u32, val: &Value) -> Result<Moved, &'static str> {
+fn decide_copy(
+    data: &Data,
+    caller: u32,
+    function: &Function,
+    v: u16,
+    val: &Value,
+) -> Result<Moved, &'static str> {
     let Value::Call(f, _) = val.unspan() else {
         return Err("not a call");
     };
+    // `@FR-B-OutOfLine` — a borrow its bind never frees (the out-of-line write's
+    // `_written_back_N`, which S4's store body answers in the host's store) is bound as it is,
+    // never joined: a copy there would only cost.
+    if function.is_skip_free(v) {
+        return Err("a borrow the bind never frees");
+    }
     if !movable_callee(data, *f) {
         return Err("not a user function");
     }
