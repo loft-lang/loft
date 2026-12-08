@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
+"""Self-hosted `loft` CLI driver (`doc/claude/plans/91-self-host/test-runner.md` Sub-arc E).
+
+Provides CLI parity with the Rust `loft` binary for `loft test` and `loft --tests` across both
+the self-hosted bytecode runner (`run_front`) and the self-hosted C emitter (`run_front --emit-image`
+-> `cgen` -> `cc`), so `loft-suite run --loft <this-driver> --mode both-c` runs unmodified.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import lil_check  # noqa: E402
+import scratch  # noqa: E402
+import verdict_cache  # noqa: E402
+
+DISPATCH_FN_RE = re.compile(r'!strcmp\(\s*loft_only\s*,\s*"([^"]+)"\s*\)')
+SANDBOX_TOML_RE = re.compile(r"^\s*\[\s*sandbox\b", re.M)
+
+
+def _find_tools():
+    loft_host = os.environ.get("LOFT_HOST_BIN") or os.path.join(ROOT, "target", "release", "loft")
+    env = scratch.shared_native_env(ROOT, loft_host, dict(os.environ))
+    runner = os.environ.get("LOFT_LIL_RUNNER")
+    cgen = os.environ.get("LOFT_LIL_CGEN")
+    std = os.environ.get("LOFT_LIL_STD_STORE")
+    if not runner:
+        runner = lil_check.build_runner(loft_host, None, {**env, "LOFT_NO_WARNINGS": "1"})
+    if not cgen:
+        cgen = lil_check.build_cgen(loft_host, None, {**env, "LOFT_NO_WARNINGS": "1"})
+    if not std or not os.path.isfile(std):
+        std = os.path.join(ROOT, "target", "selfhost-tools", "std.store")
+        os.makedirs(os.path.dirname(std), exist_ok=True)
+        if not os.path.isfile(std):
+            verdict_cache.ensure_std_store(ROOT, loft_host, {**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_NO_WARNINGS": "1"}, std)
+    return loft_host, runner, cgen, std, env
+
+
+def _collect_dir_loft(d, out):
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return
+    for nm in names:
+        if nm.startswith("."):
+            continue
+        p = os.path.join(d, nm)
+        if os.path.isfile(p) and nm.endswith(".loft"):
+            out.append(p)
+        elif os.path.isdir(p) and nm not in ("target", "node_modules"):
+            _collect_dir_loft(p, out)
+
+
+def _collect_specs(inputs):
+    eff = inputs if inputs else [os.path.abspath(os.getcwd())]
+    out = []
+    for inp in eff:
+        if "::" in inp:
+            p_part, s_part = inp.split("::", 1)
+            out.append(f"{os.path.abspath(p_part)}::{s_part}")
+        elif inp.endswith(".loft"):
+            out.append(os.path.abspath(inp))
+        elif os.path.isdir(os.path.join(inp, "tests")) and os.path.isfile(os.path.join(inp, "loft.toml")):
+            _collect_dir_loft(os.path.abspath(os.path.join(inp, "tests")), out)
+        elif os.path.isdir(inp):
+            _collect_dir_loft(os.path.abspath(inp), out)
+        else:
+            out.append(inp)
+    return out
+
+
+def _has_sandbox_policy(file_path, cli_project):
+    cands = []
+    if cli_project:
+        cands.append(os.path.join(cli_project, "loft.toml"))
+    cur = os.path.dirname(os.path.abspath(file_path))
+    for _ in range(12):
+        cands.append(os.path.join(cur, "loft.toml"))
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    for toml in cands:
+        if os.path.isfile(toml):
+            try:
+                txt = open(toml, encoding="utf-8", errors="replace").read()
+            except OSError:
+                return False
+            return SANDBOX_TOML_RE.search(txt) is not None
+    return False
+
+
+def _run_native_tests(runner, cgen, std, base_env, specs, cli_libs, cli_project, no_warn, deny_warn, timeout):
+    if not specs:
+        print("loft: no test files found", file=sys.stderr)
+        return 1
+    total_pass = 0
+    total_fail = 0
+    total_ign = 0
+    total_skipped = 0
+    files_failed = 0
+    sb_seen = False
+    sb_files = 0
+    tmp = scratch.run_dir("loft-lil-native-test-")
+    try:
+        for idx, spec in enumerate(specs):
+            if "::" in spec:
+                path_part, sel_part = spec.split("::", 1)
+                sel_names = [s.strip() for s in sel_part.split(",") if s.strip()]
+            else:
+                path_part, sel_names = spec, []
+            if not os.path.isfile(path_part):
+                print(f"stopped: cannot read {path_part}", file=sys.stderr)
+                return 2
+            src = open(path_part, encoding="utf-8", errors="replace").read()
+            ignore_file, ignore_fns, fail_file, fail_fns, user_args, _ = lil_check._parse_test_meta(src)
+            if _has_sandbox_policy(path_part, cli_project):
+                sb_seen = True
+                sb_files += 1
+            if ignore_file:
+                total_ign += 1
+                if len(specs) == 1:
+                    print(f"  ok    {path_part}  (0 fns, 1 ignored)")
+                continue
+            cenv = lil_check._cell_env_for(src, base_env)
+            if not no_warn:
+                cenv.pop("LOFT_NO_WARNINGS", None)
+            else:
+                cenv["LOFT_NO_WARNINGS"] = "1"
+            if deny_warn:
+                cenv["LOFT_DENY_WARNINGS"] = "1"
+
+            st_path = os.path.join(tmp, f"p_{idx}.store")
+            c_path = os.path.join(tmp, f"p_{idx}.c")
+            eflags = []
+            for lb in cli_libs:
+                eflags.extend(["--lib", lb])
+            if cli_project:
+                eflags.extend(["--project", cli_project])
+            if no_warn:
+                eflags.append("--no-warnings")
+            if deny_warn:
+                eflags.append("--deny-warnings")
+
+            rc_e, out_e, err_e = lil_check._proc(
+                [runner, "--emit-image", *eflags, st_path, spec, std], cenv, timeout
+            )
+            if rc_e != 0:
+                if out_e.strip():
+                    print(out_e.rstrip())
+                if err_e.strip():
+                    print(err_e.rstrip(), file=sys.stderr)
+                files_failed += 1
+                total_fail += 1
+                if len(specs) == 1 and rc_e >= 2:
+                    return rc_e
+                continue
+
+            if not os.path.exists(st_path):
+                # Pure compile-time diagnostic test: all expected errors/warnings verified by run_front.
+                if out_e.strip():
+                    print(out_e.rstrip())
+                m_cnt = re.search(r"\((\d+)\s+fns?", out_e)
+                total_pass += int(m_cnt.group(1)) if m_cnt else 1
+                continue
+
+            # Print any peeled expectation lines emitted during `--emit-image`.
+            peeled_credited = []
+            for ln in out_e.splitlines():
+                print(ln)
+                m_peel = re.match(r"^\s*ok\s+\S+::([A-Za-z0-9_]+)\s+\(expected error", ln)
+                if m_peel:
+                    peeled_credited.append(m_peel.group(1))
+
+            if fail_file:
+                total_skipped += 1
+                if len(specs) == 1:
+                    print(f"  ok    {path_part}  (0 fns)")
+                continue
+
+            is_script = lil_check.SCRIPT_ANN.search(src) is not None
+            has_cwd = lil_check.CWD_DIRECTIVE_RE.search(src) is not None
+            abs_file = os.path.abspath(path_part)
+            exec_cwd = os.getcwd() if has_cwd else (os.path.dirname(abs_file) or ".")
+            exec_env = {**cenv, "LOFT_SOURCE_DIR": os.path.dirname(abs_file)}
+
+            cgen_cmd = [cgen, st_path, c_path, lil_check.RUNTIME_DIR]
+            if not is_script and not (user_args and not sel_names):
+                cgen_cmd.append("--tests")
+                for sn in sel_names:
+                    cgen_cmd.extend(["--fn", sn])
+            rc_c, _, err_c = lil_check._proc(cgen_cmd, cenv, timeout)
+            if rc_c != 0 or not os.path.exists(c_path):
+                err_txt = err_c.strip()
+                if "no test functions" in err_txt and peeled_credited:
+                    total_pass += len(peeled_credited)
+                    plural = "" if len(peeled_credited) == 1 else "s"
+                    print(f"  ok    {path_part}  ({len(peeled_credited)} fn{plural}: {', '.join(peeled_credited)})")
+                    continue
+                if err_txt:
+                    print(err_txt, file=sys.stderr)
+                print(f"  FAIL  {path_part}  —  cgen exit {rc_c}")
+                files_failed += 1
+                total_fail += 1
+                continue
+
+            rc_cc, bin_path, err_cc, _ = scratch.compile_emitted_c(
+                ROOT, c_path, lil_check.RUNTIME_DIR, cenv, timeout
+            )
+            if rc_cc != 0 or not bin_path:
+                if err_cc.strip():
+                    print(err_cc.rstrip(), file=sys.stderr)
+                print(f"  FAIL  {path_part}  —  cc exit {rc_cc}")
+                files_failed += 1
+                total_fail += 1
+                continue
+
+            if is_script or (user_args and "--tests" not in cgen_cmd):
+                rc_x, out_x, err_x = lil_check._proc([bin_path, *user_args], exec_env, timeout, cwd=exec_cwd)
+                if out_x:
+                    sys.stdout.write(out_x)
+                if rc_x == 0:
+                    total_pass += 1
+                    print(f"  ok    {path_part}  (1 fn: main)")
+                else:
+                    if err_x.strip():
+                        print(err_x.rstrip(), file=sys.stderr)
+                    print(f"  FAIL  {path_part}::main  —  exit {rc_x}")
+                    print(f"  FAIL  {path_part}  (1 failed, 0 passed)")
+                    total_fail += 1
+                    files_failed += 1
+                continue
+
+            c_src = open(c_path, encoding="utf-8", errors="replace").read()
+            emitted_fns = []
+            for fn in DISPATCH_FN_RE.findall(c_src):
+                if fn not in emitted_fns:
+                    emitted_fns.append(fn)
+            if sel_names:
+                emitted_fns = [fn for fn in emitted_fns if fn in sel_names]
+
+            file_pass = len(peeled_credited)
+            file_fail = 0
+            file_ign = 0
+            passed_names = list(peeled_credited)
+            fail_lines = []
+            for fn in emitted_fns:
+                if fn in peeled_credited:
+                    continue
+                if fn in ignore_fns:
+                    file_ign += 1
+                    continue
+                if fn in fail_fns:
+                    total_skipped += 1
+                    continue
+                rc_x, out_x, err_x = lil_check._proc([bin_path, fn], exec_env, timeout, cwd=exec_cwd)
+                if rc_x == 0:
+                    file_pass += 1
+                    passed_names.append(fn)
+                else:
+                    file_fail += 1
+                    msg = (err_x.strip() or out_x.strip() or f"exit {rc_x}").splitlines()[-1]
+                    fail_lines.append(f"  FAIL  {path_part}::{fn}  —  {msg}")
+
+            total_pass += file_pass
+            total_fail += file_fail
+            total_ign += file_ign
+            if file_fail == 0:
+                plural = "" if file_pass == 1 else "s"
+                ign_s = f", {file_ign} ignored" if file_ign > 0 else ""
+                lst = f": {', '.join(passed_names)}" if passed_names else ""
+                print(f"  ok    {path_part}  ({file_pass} fn{plural}{ign_s}{lst})")
+            else:
+                files_failed += 1
+                for fl in fail_lines:
+                    print(fl)
+                print(f"  FAIL  {path_part}  ({file_fail} failed, {file_pass} passed)")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    ign_note = f", {total_ign} ignored" if total_ign > 0 else ""
+    skip_note = f", {total_skipped} skipped" if total_skipped > 0 else ""
+    if sb_files > 0:
+        adm_note = f"; admission checked on {sb_files} file{'' if sb_files == 1 else 's'}"
+    elif sb_seen:
+        adm_note = "; a [sandbox] policy is present but designated nothing here — admission covered NO code (check the selectors)"
+    else:
+        adm_note = "; no [sandbox] policy — admission not exercised"
+    status_word = "ok" if files_failed == 0 else "FAILED"
+    fword = "file" if len(specs) == 1 else "files"
+    print(f"\ntest result: {status_word}. {total_pass} passed; {total_fail} failed{ign_note} "
+          f"({len(specs)} {fword})  [ran on native only{skip_note} — the interpreter not exercised: loft test{adm_note}]")
+    return 1 if files_failed > 0 else 0
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] in ("--version", "-V"):
+        print("loft (self-hosted)")
+        return 0
+    if args and args[0] in ("--help", "-h"):
+        print(__doc__.strip())
+        return 0
+
+    _, runner, cgen, std, env = _find_tools()
+    timeout = int(os.environ.get("LOFT_TIMEOUT") or "300")
+
+    if args and args[0] in ("introspect", "--introspect"):
+        run_env = dict(env, LOFT_LIL_STD_STORE=std)
+        p = subprocess.run([runner, "introspect", *args[1:]], env=run_env, timeout=timeout)
+        return p.returncode
+
+    is_test_subcmd = bool(args and args[0] == "test")
+    has_tests_flag = "--tests" in args
+    if is_test_subcmd or has_tests_flag:
+        native_mode = False
+        no_warn = os.environ.get("LOFT_NO_WARNINGS", "") in ("1", "true")
+        deny_warn = os.environ.get("LOFT_DENY_WARNINGS", "") in ("1", "true")
+        cli_libs = []
+        cli_project = ""
+        targets = []
+        i = 1 if is_test_subcmd else 0
+        while i < len(args):
+            t = args[i]
+            if t in ("--tests", "--interpret", "--production"):
+                i += 1
+            elif t in ("--native", "--native-c"):
+                native_mode = True
+                i += 1
+            elif t == "--no-warnings":
+                no_warn = True
+                i += 1
+            elif t == "--deny-warnings":
+                deny_warn = True
+                i += 1
+            elif t == "--lib" and i + 1 < len(args):
+                cli_libs.append(args[i + 1])
+                i += 2
+            elif t == "--project" and i + 1 < len(args):
+                cli_project = args[i + 1]
+                i += 2
+            elif t == "--timeout" and i + 1 < len(args):
+                try:
+                    timeout = int(args[i + 1])
+                except ValueError:
+                    pass
+                i += 2
+            elif t in ("--log-conf", "--width") and i + 1 < len(args):
+                i += 2
+            else:
+                targets.append(t)
+                i += 1
+
+        if not native_mode:
+            run_env = dict(env, LOFT_LIL_STD_STORE=std)
+            if not no_warn:
+                run_env.pop("LOFT_NO_WARNINGS", None)
+            fwd = ["test"]
+            if no_warn:
+                fwd.append("--no-warnings")
+            if deny_warn:
+                fwd.append("--deny-warnings")
+            for lb in cli_libs:
+                fwd.extend(["--lib", lb])
+            if cli_project:
+                fwd.extend(["--project", cli_project])
+            fwd.extend(_collect_specs(targets))
+            p = subprocess.run([runner, *fwd], env=run_env, timeout=timeout)
+            return p.returncode
+
+        specs = _collect_specs(targets)
+        return _run_native_tests(runner, cgen, std, env, specs, cli_libs, cli_project, no_warn, deny_warn, timeout)
+
+    # Non-test execution (`loft [--interpret | --native | --native-c] [--lib <dir>]... <file.loft> [args...]`)
+    native_prog = False
+    cli_libs = []
+    cli_project = ""
+    rest = []
+    i = 0
+    while i < len(args):
+        t = args[i]
+        if not rest and t == "--interpret":
+            i += 1
+        elif not rest and t in ("--native", "--native-c"):
+            native_prog = True
+            i += 1
+        elif not rest and t == "--lib" and i + 1 < len(args):
+            cli_libs.append(args[i + 1])
+            i += 2
+        elif not rest and t == "--project" and i + 1 < len(args):
+            cli_project = args[i + 1]
+            i += 2
+        elif not rest and t == "--timeout" and i + 1 < len(args):
+            try:
+                timeout = int(args[i + 1])
+            except ValueError:
+                pass
+            i += 2
+        elif not rest and t in ("--no-warnings", "--deny-warnings", "--production"):
+            i += 1
+        else:
+            rest.append(t)
+            rest.extend(args[i + 1:])
+            break
+    if not rest:
+        print("usage: loft [test | --tests] [--interpret | --native | --native-c] [options] [file_or_dir]", file=sys.stderr)
+        return 2
+    prog, prog_args = rest[0], rest[1:]
+    lflags = [a for lb in cli_libs for a in ("--lib", lb)] + (["--project", cli_project] if cli_project else [])
+    if not native_prog:
+        p = subprocess.run([runner, "--pure", *lflags, std, prog, *prog_args], env=env, timeout=timeout)
+        return p.returncode
+    tmp = scratch.run_dir("loft-lil-native-prog-")
+    try:
+        st_path = os.path.join(tmp, "prog.store")
+        c_path = os.path.join(tmp, "prog.c")
+        p_e = subprocess.run([runner, "--emit-image", *lflags, st_path, prog, std], env=env, timeout=timeout)
+        if p_e.returncode != 0 or not os.path.exists(st_path):
+            return p_e.returncode or 1
+        p_c = subprocess.run([cgen, st_path, c_path, lil_check.RUNTIME_DIR], env=env, timeout=timeout)
+        if p_c.returncode != 0 or not os.path.exists(c_path):
+            return p_c.returncode or 3
+        rc_cc, bin_path, err_cc, _ = scratch.compile_emitted_c(ROOT, c_path, lil_check.RUNTIME_DIR, env, timeout)
+        if rc_cc != 0 or not bin_path:
+            sys.stderr.write(err_cc)
+            return rc_cc or 1
+        p_x = subprocess.run([bin_path, *prog_args], env=env, timeout=timeout)
+        return p_x.returncode
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

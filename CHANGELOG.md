@@ -167,6 +167,12 @@ record under the wrong key.  Write the record through the link instead.
 
 ### New
 
+**The self-hosted compiler and runner execute `loft test` suites.**  The loft-written front end,
+bytecode runner, and C generator now run multi-function test files (`fn test_*`, selectors,
+`--lib` and package tests, beginner scripts, expected compile-time errors and warnings, expected
+runtime faults, sandbox capability checks, and function coverage lists) across both self-hosted
+backends.
+
 **A vector built only to be walked once is not built.**  `sum([for x in v if x % 3 == 0 { x * 2
 }])`, `v.filter(…).map(…).reduce(…)`, a `for` over a comprehension, and a call of your own
 function that walks its vector argument once (`total([for …])`, with the parameter declared

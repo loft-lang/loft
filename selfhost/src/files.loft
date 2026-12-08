@@ -146,8 +146,8 @@ fn ser(ts: vector<ir::DbType>, at: crt::Pos, tp: integer, le: boolean) {
     PtStruct { fields } => ser_fields(ts, at, fields, le),
     PtEnumValue { value: _, fields } => ser_fields(ts, at, fields, le),
     PtEnum { values: _ } => crt::ser_at(at.s, at.r, at.p, 1, le),
-    PtByte { start: _, nullable: _ } => crt::ser_at(at.s, at.r, at.p, 1, le),
-    PtShort { start: _, nullable: _ } => crt::ser_int(crt::get_w(3, at.s, at.r, at.p, 0, 0) ?? 0, 2, le),
+    PtByte { start, nullable: _ } => crt::ser_int(crt::get_w(1, at.s, at.r, at.p, 0, start) ?? 0, 1, le),
+    PtShort { start, nullable: _ } => crt::ser_int(crt::get_w(3, at.s, at.r, at.p, 0, start) ?? 0, 2, le),
     PtShortRaw { start, nullable: _ } => crt::ser_int(crt::get_w(4, at.s, at.r, at.p, 0, start) ?? 0, 2, le),
     PtInt { start: _, nullable: _ } => crt::ser_at(at.s, at.r, at.p, 4, le),
     PtIntRaw { start: _, nullable: _ } => crt::ser_at(at.s, at.r, at.p, 4, le),
@@ -201,6 +201,12 @@ pub fn read(ts: vector<ir::DbType>, file: crt::Pos, val: crt::Pos, n: integer, t
   }
 }
 
+// `@FR-L-Narrow-Decode` — decode wire bytes modulo `1 << bits` into `[min_v, min_v + (1 << bits))`.
+fn wire_value(raw: integer, min_v: integer, bits: integer) -> integer {
+  mask = (1 << bits) - 1;
+  min_v + ((raw - min_v) & mask)
+}
+
 // `write_data`: the read bytes `off..end` decoded into the value of type `tp` at a place.
 fn de(ts: vector<ir::DbType>, at: crt::Pos, tp: integer, le: boolean, off: integer, end: integer) {
   if tp == 0 || tp == 1 || tp == 3 {
@@ -223,9 +229,9 @@ fn de(ts: vector<ir::DbType>, at: crt::Pos, tp: integer, le: boolean, off: integ
     PtStruct { fields } => de_fields(ts, at, fields, le, off, end),
     PtEnumValue { value: _, fields } => de_fields(ts, at, fields, le, off, end),
     PtEnum { values: _ } => crt::de_at(at.s, at.r, at.p, off, 1, le),
-    PtByte { start: _, nullable: _ } => crt::de_at(at.s, at.r, at.p, off, 1, le),
-    PtShort { start: _, nullable: _ } => crt::set_w(3, at.s, at.r, at.p, 0, 0, crt::de_int(off, 2, true, le)),
-    PtShortRaw { start, nullable: _ } => crt::set_w(4, at.s, at.r, at.p, 0, start, crt::de_int(off, 2, true, le)),
+    PtByte { start, nullable: _ } => crt::set_w(1, at.s, at.r, at.p, 0, start, wire_value(crt::de_int(off, 1, false, le), start, 8)),
+    PtShort { start, nullable: _ } => crt::set_w(3, at.s, at.r, at.p, 0, start, wire_value(crt::de_int(off, 2, false, le), start, 16)),
+    PtShortRaw { start, nullable: _ } => crt::set_w(4, at.s, at.r, at.p, 0, start, wire_value(crt::de_int(off, 2, false, le), start, 16)),
     PtInt { start: _, nullable: _ } => crt::de_at(at.s, at.r, at.p, off, 4, le),
     PtIntRaw { start: _, nullable: _ } => crt::de_at(at.s, at.r, at.p, off, 4, le),
     PtVector { content } => {

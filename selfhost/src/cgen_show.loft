@@ -166,8 +166,13 @@ fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -
 
 // `enum_body`: an enum's variant name (and fields), or a `__nullable<S>`'s dense value.
 fn enum_body(x: Cx, name: text, values: vector<ir::EnumPair>, complex: integer, brace: text) -> text {
+  jv_prefix = if name == "JsonValue" {
+    "    if (fmt & 2) {{ loft_jv_render(cx, s, r, fmt & 1, ind); return; }}\n"
+  } else {
+    ""
+  };
   if name.starts_with("__nullable<") {
-    out = "    switch (*loft_at(cx, loft_store_of(cx, r), r.rec, r.pos)) {{\n";
+    out = "{jv_prefix}    switch (*loft_at(cx, loft_store_of(cx, r), r.rec, r.pos)) {{\n";
     for v in values {
       if v.nr >= 0 && v.nr < len(x.b.types) {
         match x.b.types[v.nr]!.parts[0]! {
@@ -185,7 +190,7 @@ fn enum_body(x: Cx, name: text, values: vector<ir::EnumPair>, complex: integer, 
     }
     return out + "    case 0: loft_push(cx, s, \"null\", 4); return;\n    default: return;\n    }}\n";
   }
-  out = "    uint8_t v = *loft_at(cx, loft_store_of(cx, r), r.rec, r.pos);\n    switch (v) {{\n";
+  out = "{jv_prefix}    uint8_t v = *loft_at(cx, loft_store_of(cx, r), r.rec, r.pos);\n    switch (v) {{\n";
   for v in values {
     payload = v.nr >= 0 && v.nr < len(x.b.types) && (x.b.types[v.nr]!.parts[0]! is PtEnumValue);
     json_open = c_string("{{\"{v.name}\":");

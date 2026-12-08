@@ -45,6 +45,13 @@ pub struct Unit {
   pub refused: text,
 }
 
+// Expected runtime failure substrings for one test function (`fn_name == ""` for a file-level
+// `@EXPECT_FAIL` fallback).
+pub struct ExpectedFail {
+  pub fn_name: text,
+  pub subs: vector<text>,
+}
+
 fn refuse(why: text) -> Unit {
   Unit { code: "", refused: why }
 }
@@ -417,6 +424,17 @@ pub fn unit_roots(b: ir::Bundle) -> vector<integer> {
   if mi >= 0 { [mi] } else { test_functions(b) }
 }
 
+// The `MAIN_SOURCE` function named `name`, or -1 for none (`cgen --tests --fn <name>`).
+pub fn test_fn_named(b: ir::Bundle, name: text) -> integer {
+  want = "n_{name}";
+  for d in b.data.definitions {
+    if d.def_type == 1 && d.source == 1 && d.name == want {
+      return d#index;
+    }
+  }
+  -1
+}
+
 fn def_index(b: ir::Bundle, name: text) -> integer {
   for d in b.data.definitions {
     if d.name == name {
@@ -435,7 +453,11 @@ pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
   mi = cgen_names::main_index(b);
   main = if mi < 0 { null } else { b.data.definitions[mi] };
   if main == null {
-    return refuse("no main: the tests' unit");
+    tests = test_functions(b);
+    if len(tests) == 0 {
+      return refuse("main: neither a main nor a test");
+    }
+    return emit_tests_of(b, runtime_text, tests, []);
   }
   // `program_main`: a `main` that takes nothing, or the program's arguments as a
   // `vector<text>` (`loft_arguments`, the ones after its name), freed when `main` returns.
@@ -490,6 +512,83 @@ pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
   out += "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n";
   // The finished program names what it uses: what nothing names is not written.
   Unit { code: cgen_tidy::drop_unnamed(out, RUNTIME_END), refused: "" }
+}
+
+fn expected_subs_for(expected: vector<ExpectedFail>, name: text) -> vector<text> {
+  for ef in expected {
+    if ef.fn_name == name {
+      return ef.subs;
+    }
+  }
+  for ef in expected {
+    if ef.fn_name == "" {
+      return ef.subs;
+    }
+  }
+  []
+}
+
+fn test_run_call(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
+  call = cgen_names::c_name(b, dups, d);
+  def = b.data.definitions[d]!;
+  match binds::base(def.returned[0] ?? ir::TyVoid) {
+    TyReference { n: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
+    TyVector { inner: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
+    TyHash { n: _, names: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
+    TySorted { n: _, keys: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
+    TyIndex { n: _, keys: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
+    TyRadix { n: _, names: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
+    TyTrie { n: _, key: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
+    TyEnum { n: _, is_ref, dep: _ } => if is_ref { "loft_free_ref(cx, {call}(cx));" } else { "{call}(cx);" },
+    TyText { dep: _ } => "loft_text loft_r = {call}(cx); loft_text_free(cx, &loft_r);",
+    _ => "{call}(cx);",
+  }
+}
+
+// `src/c/mod.rs::emit_tests_of` (`@PLN203` C5): `tests` assembled as one C unit whose `main`
+// runs each test in turn (or only the one `argv[1]` names), catching `test_jmp` faults,
+// releasing leaked stores on fault, checking `@EXPECT_FAIL` substrings, and reporting store
+// leaks when no test failed.
+pub fn emit_tests_of(b: ir::Bundle, runtime_text: text, tests: vector<integer>, expected: vector<ExpectedFail>) -> Unit {
+  a = cgen_unit::assemble_roots(b, tests, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH);
+  if a.refused != "" {
+    return refuse(a.refused);
+  }
+  bind = bind_tables();
+  if a.written.find("static const uint32_t loft_ntypes =") != null {
+    bind = bind.replace("    loft_warn_logger = loft_log_warn;\n", "    loft_warn_logger = loft_log_warn;\n    loft_T = loft_types;\n    loft_T_n = loft_ntypes;\n");
+  }
+  if a.written.find("static const loft_lazy_driver loft_lazy_driver_table[]") != null {
+    bind = bind.replace("}}\n", "    loft_lazy_drivers = loft_lazy_driver_table;\n    loft_nlazy_drivers = loft_nlazy_driver_table;\n    loft_lazy_driver_refusal = loft_lazy_driver_refusal_text;\n}}\n");
+  }
+  out = "#define LOFT_HALT_RELEASE 1\n{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{cgen_tidy::tidy_unit("{a.written}{bind}")}";
+  anchor = if load::program_relative(b) { 1 } else { 0 };
+  dups = cgen_names::duplicate_fn_names(b);
+  wrappers = "";
+  main_body = "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    volatile int failed = 0;\n    volatile uint64_t loft_mark = 0;\n    const char *volatile loft_only = argc > 1 ? argv[1] : 0;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    cx->in_test = 1;\n";
+  for d in tests {
+    i = d#index;
+    def = b.data.definitions[d]!;
+    name = cgen_names::original_name(def);
+    subs = expected_subs_for(expected, name);
+    main_body += "    if (!loft_only || !strcmp(loft_only, {c_string(name)})) {{\n";
+    run_call = test_run_call(b, dups, d);
+    wrappers += "static void loft_test_run{i}(loft_cx *cx) {{ {run_call} }}\n";
+    run_stmt = "{{ void (*volatile loft_f)(loft_cx *) = loft_test_run{i}; loft_f(cx); }}";
+    if len(subs) == 0 {
+      main_body += "    LOFT_FRAMES_RESET();\n    loft_mark = cx->stores_allocated;\n    if (setjmp(cx->test_jmp) == 0) {{ {run_stmt} }} else {{ loft_release_stores_since(cx, loft_mark); failed++; fputs(\"FAIL {name}\\n\", stderr); }}\n";
+    } else {
+      list: vector<text> = [];
+      for s in subs {
+        list += ["loft_lit(cx, {c_string(s)}, {s.size()})"];
+      }
+      main_body += "    LOFT_FRAMES_RESET();\n    loft_mark = cx->stores_allocated;\n    {{ const loft_str want[] = {{ {list.join(", ")} }};\n      if (setjmp(cx->test_jmp) == 0) {{ {run_stmt} failed++; fputs(\"FAIL {name} (expected to fail)\\n\", stderr); }}\n      else {{ loft_release_stores_since(cx, loft_mark); if (!loft_failed_with(cx, want, {len(subs)})) {{ failed++; fputs(\"FAIL {name}\\n\", stderr); }} }} }}\n";
+    }
+    main_body += "    }}\n";
+  }
+  main_body += "    if (!failed) loft_leak_report(cx);\n    return failed ? 1 : 0;\n}}\n";
+  full = "{out}\n{wrappers}{main_body}";
+  Unit { code: cgen_tidy::drop_unnamed(full, RUNTIME_END), refused: "" }
 }
 
 // One function body's line of the `bodies` layer.
@@ -558,11 +657,10 @@ pub fn layer(b: ir::Bundle, name: text) -> text? {
   if name == "tables" {
     // `LOFT_TRACE_TABLES`: the unit's type tables as its bodies registered them — for a unit
     // this generator writes whole.
-    root = cgen_names::main_index(b);
-    if root < 0 {
+    if len(roots) == 0 {
       return "";
     }
-    a = cgen_unit::assemble(b, root, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH);
+    a = cgen_unit::assemble_roots(b, roots, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH);
     return if a.refused == "" { "{a.tables}\n" } else { "[refused]\tunit\t{a.refused}\n" };
   }
   if name == "writes" {

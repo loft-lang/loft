@@ -1,0 +1,1219 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — multi-function self-hosted test runner (`doc/claude/plans/91-self-host/test-runner.md`
+// Sub-arcs A & B): compiles `.loft` test files purely in loft from a single standard-library image
+// (`std.store`, zero per-test host `loft` calls), desugaring beginner/comparison scripts
+// (`script.loft`), resolving `@ARGS` (`--lib`, `--project`, `--production`, `--log-conf`,
+// `--width 32`, positional `argv`), sharing `TestBase` library parses across sibling files with
+// identical leading `#directive` + `use` regions (`loft#925`), anchoring execution at `source_dir`
+// unless `#cwd` (`loft#2234`), and executing every discovered test function on a fresh `State`
+// with store-watermark isolation, void-return leak checks, `@EXPECT_FAIL`, `@IGNORE`, and
+// `@STORE_LIMIT` — or saving the closed `ir::Bundle` (`emit_closed_image`) for `cgen`.
+
+use lex;
+use syntax;
+use el;
+use el_definitions;
+use el_ex_call;
+use el_buffers;
+use el_store_text;
+use el_tret;
+use el_drop;
+use el_upgrade;
+use el_refhome;
+use ir;
+use load;
+use binds;
+use front_bundle;
+use scope;
+use scope_check;
+use store_records;
+use ir_passes;
+use native_table;
+use bgen_image;
+use state;
+use fill_run;
+use crt;
+use script;
+use diagnostics;
+use lex_syntax_diag;
+use el_diag;
+use post_scope_lints;
+use sandbox;
+use lil_test_ann;
+use lil_test_diag;
+use debug_log;
+
+pub struct TestOutcome {
+  pub fn_name: text,
+  pub passed: boolean,
+  pub ignored: boolean,
+  pub message: text,
+}
+
+pub struct CovEntry {
+  pub key: text,
+  pub rel_file: text,
+  pub line: integer,
+  pub shown: text,
+  pub hit: boolean,
+}
+
+pub struct FileReport {
+  pub path: text,
+  pub outcomes: vector<TestOutcome>,
+  pub passed: integer,
+  pub failed: integer,
+  pub ignored: integer,
+  pub stop_code: integer,
+  pub stop_reason: text,
+  pub is_script: boolean,
+  pub diag_lines: vector<text>,
+  pub diag_done: boolean,
+  pub sandbox_policy_seen: boolean,
+  pub sandbox_checked: boolean,
+  pub cov_entries: vector<CovEntry>,
+}
+
+pub struct TestBaseSlot {
+  pub key: text,
+  pub seen: integer,
+  pub ok: boolean,
+  pub el: el::El,
+}
+
+fn empty_report(path: text) -> FileReport {
+  FileReport {
+    path: path,
+    outcomes: [],
+    passed: 0,
+    failed: 0,
+    ignored: 0,
+    stop_code: 0,
+    stop_reason: "",
+    is_script: false,
+    diag_lines: [],
+    diag_done: false,
+    sandbox_policy_seen: false,
+    sandbox_checked: false,
+    cov_entries: [],
+  }
+}
+
+fn parent_dir(f: text) -> text {
+  last = -1;
+  for i in 0..f.size() {
+    if f.byte_at(i) == 47 {
+      last = i;
+    }
+  }
+  if last < 0 { "" } else if last == 0 { "/" } else { f[0..last] }
+}
+
+fn base_name(f: text) -> text {
+  d = parent_dir(f);
+  if d == "" { f } else if d == "/" { f[1..f.size()] } else { f[d.size() + 1..f.size()] }
+}
+
+// Resolve a `--lib` or `--project` directory from `@ARGS` / CLI against the invocation directory,
+// falling back to the language-suite root when `f` lies inside `<suite>/rules/...` (`elab_gate.py`).
+fn resolve_dir_for(f: text, raw: text) -> text {
+  if raw == "" || raw.starts_with("/") || exists(raw) {
+    return raw;
+  }
+  rules_at = f.find("/rules/") ?? -1;
+  if rules_at > 0 {
+    suite_cand = "{f[0..rules_at]}/{raw}";
+    if exists(suite_cand) {
+      return suite_cand;
+    }
+  }
+  fdir = parent_dir(f);
+  if fdir != "" {
+    rel_cand = "{fdir}/{raw}";
+    if exists(rel_cand) {
+      return rel_cand;
+    }
+  }
+  raw
+}
+
+struct ResolvedLibs {
+  lib_dirs: vector<text>,
+  flag_lib_dirs: vector<text>,
+}
+
+fn resolve_libs(f: text, cli_libs: vector<text>, cli_project: text, ann: lil_test_ann::Annotations) -> ResolvedLibs {
+  lib_dirs: vector<text> = [];
+  flag_dirs: vector<text> = [];
+  if ann.project != "" {
+    p = resolve_dir_for(f, ann.project);
+    lib_dirs += ["{p}/lib"];
+  }
+  if cli_project != "" {
+    p = resolve_dir_for(f, cli_project);
+    pl = "{p}/lib";
+    if !lib_dirs.contains(pl) {
+      lib_dirs += [pl];
+    }
+  }
+  for cl in cli_libs {
+    r = resolve_dir_for(f, cl);
+    if r != "" {
+      if !flag_dirs.contains(r) {
+        flag_dirs += [r];
+      }
+      if !lib_dirs.contains(r) {
+        lib_dirs += [r];
+      }
+    }
+  }
+  for ex in ann.extra_lib_dirs {
+    r = resolve_dir_for(f, ex);
+    if r != "" {
+      if !flag_dirs.contains(r) {
+        flag_dirs += [r];
+      }
+      if !lib_dirs.contains(r) {
+        lib_dirs += [r];
+      }
+    }
+  }
+  ResolvedLibs { lib_dirs: lib_dirs, flag_lib_dirs: flag_dirs }
+}
+
+// `src/test_runner.rs::leading_use_region` (`loft#925`): verbatim optional top-of-file `#directive`
+// plus complete `;`-terminated `use` statements, or `""` when the file must parse on its own.
+pub fn leading_use_region(source: text) -> text {
+  region = "";
+  pending = "";
+  saw_use = false;
+  for raw in source.split('\n') {
+    line = raw.trim();
+    if pending != "" {
+      pending += " {line}";
+    } else if line == "" || line.starts_with("//") {
+      continue;
+    } else if line.starts_with("#") {
+      if saw_use || region != "" {
+        return "";
+      }
+      region += "{line}\n";
+      continue;
+    } else if !(line == "use" || line.starts_with("use ") || line.starts_with("use\t")) {
+      break;
+    } else {
+      pending = line;
+    }
+    semi = pending.find(";") ?? -1;
+    if semi < 0 {
+      continue;
+    }
+    tail = pending[semi + 1..pending.size()].trim();
+    if tail != "" && !tail.starts_with("//") {
+      return "";
+    }
+    region += "{pending[0..semi + 1]}\n";
+    pending = "";
+    saw_use = true;
+  }
+  if pending != "" || !saw_use {
+    return "";
+  }
+  region
+}
+
+fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
+  e.source = el::MAIN_SOURCE;
+  e.first_pass = true;
+  e.line = 0;
+  el::reset_uses(e);
+  el_definitions::elab_file(e, tree);
+  el_definitions::resolve_adopted_stubs(e);
+  el_definitions::reserve_late_return_buffers(e);
+  e.first_pass = false;
+  e.line = 0;
+  el::reset_uses(e);
+  el_definitions::elab_file(e, tree);
+  el_definitions::finish_deferred_imports(e);
+  el_ex_call::rebuild_stale(e);
+  el_tret::promote_text_returns(e);
+  el_buffers::promote_work_buffers(e);
+  el_store_text::mint_store_text_instances(e);
+  el_refhome::check_stored_reference_homes(e);
+  el_refhome::check_later_fresh_binds(e);
+  el_drop::synth_copy_cascades(e);
+  el_upgrade::synth_upgrade_drain(e);
+  el_drop::synth_drop_cascades(e);
+  el_definitions::mark_width32(e, upto);
+}
+
+fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs) -> el::El? {
+  p = syntax::prepare(lex::lex(region));
+  tree = syntax::parse_file(p);
+  if tree == null {
+    return null;
+  }
+  e = el::new_el(p, base_file, false);
+  e.lib_dirs = libs.lib_dirs;
+  e.flag_lib_dirs = libs.flag_lib_dirs;
+  for ln in region.split('\n') {
+    e.lines += [ln];
+  }
+  el::load_base(e, base, upto, types_upto);
+  finish_elab_passes(e, tree ?? 0, upto);
+  if len(e.refused) > 0 || diagnostics::has_errors(e.diags) {
+    return null;
+  }
+  el::freeze_uses(e);
+  e
+}
+
+fn env_flag_on(name: text) -> boolean {
+  v = env_variable(name) ?? "";
+  v == "1" || v == "true"
+}
+
+fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f: text, active_src: text, libs: ResolvedLibs, bases: &vector<TestBaseSlot>) -> el::El? {
+  if env_flag_on("LOFT_NO_TEST_BASE") {
+    return null;
+  }
+  region = leading_use_region(active_src);
+  if region == "" {
+    return null;
+  }
+  dir = parent_dir(f);
+  key = "{dir}\t{libs.lib_dirs.join(":")}\t{libs.flag_lib_dirs.join(":")}\t{region}";
+  idx = -1;
+  for s in bases {
+    if s.key == key {
+      idx = s#index;
+    }
+  }
+  if idx < 0 {
+    dummy = el::new_el(syntax::prepare(lex::lex("")), "", false);
+    bases += [TestBaseSlot { key: key, seen: 1, ok: false, el: dummy }];
+    return null;
+  }
+  if bases[idx]!.seen == 1 {
+    base_file = if dir == "" { "__loft_test_base.loft" } else { "{dir}/__loft_test_base.loft" };
+    built = build_test_base_el(base, upto, types_upto, base_file, region, libs);
+    if env_flag_on("LOFT_TEST_BASE_REPORT") {
+      one_line = region.replace("\n", " ").trim();
+      if built != null {
+        eprintln("loft: test base shared — {one_line}");
+      } else {
+        eprintln("loft: test base refused — {one_line}");
+      }
+    }
+    bases[idx].seen = 2;
+    if built != null {
+      bases[idx].ok = true;
+      bases[idx].el = built!;
+    }
+  }
+  if !bases[idx]!.ok {
+    return null;
+  }
+  bases[idx]!.el
+}
+
+// `src/test_runner.rs:1758-1812`: callable `MAIN_SOURCE` functions, narrowed to `test_*` when any
+// `test_*` exists unless a `::selector` overrides the set — or narrowed to `n_main` when `is_script`.
+pub fn discover_tests_mode(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::Selector, is_script: boolean) -> vector<integer> {
+  if is_script && !sel.has_filter {
+    main_nr = -1;
+    for d in b.data.definitions {
+      if d.def_type == 1 && d.source == el::MAIN_SOURCE && d.name == "n_main" {
+        main_nr = d#index;
+      }
+    }
+    return if main_nr >= 0 { [main_nr] } else { [] };
+  }
+  discover_tests(b, has_user_args, sel)
+}
+
+pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::Selector) -> vector<integer> {
+  raw: vector<integer> = [];
+  has_test_prefix = false;
+  for d in b.data.definitions {
+    if d.def_type != 1 || d.source != el::MAIN_SOURCE {
+      continue;
+    }
+    if !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") || d.name.starts_with("n___dflt_") {
+      continue;
+    }
+    if binds::base(d.returned[0] ?? ir::TyVoid) is TyIterator {
+      continue;
+    }
+    callable = len(d.attributes) == 0
+      || (has_user_args
+        && len(d.attributes) == 1
+        && !d.attributes[0]!.hidden
+        && (binds::base(d.attributes[0]!.typedef[0] ?? ir::TyVoid) is TyVector));
+    if !callable {
+      continue;
+    }
+    user_name = d.name[2..d.name.size()];
+    if user_name.find("@") != null {
+      continue;
+    }
+    raw += [d#index];
+    if user_name.starts_with("test_") {
+      has_test_prefix = true;
+    }
+  }
+  if sel.has_filter {
+    filtered: vector<integer> = [];
+    for d in raw {
+      nm = b.data.definitions[d]!.name[2..b.data.definitions[d]!.name.size()];
+      if sel.names.contains(nm) {
+        filtered += [d];
+      }
+    }
+    return filtered;
+  }
+  if !has_test_prefix {
+    return raw;
+  }
+  tests: vector<integer> = [];
+  for d in raw {
+    if b.data.definitions[d]!.name.starts_with("n_test_") {
+      tests += [d];
+    }
+  }
+  tests
+}
+
+fn env_store_limit() -> integer {
+  ev = env_variable("LOFT_STORE_LIMIT") ?? "";
+  if ev == "" { 0 } else { ev.trim() as integer ?? 0 }
+}
+
+// Compile `f` through the loft front end (`script` -> `el` -> `scope_check` -> `ir_passes` ->
+// `post_scope_lints` -> `sandbox` -> `store_records`) across up to `MAX_PEEL` error-peeling rounds
+// (`loft#1242`), evaluating `@EXPECT_ERROR` / `@EXPECT_WARNING` / `--deny-warnings` claims and
+// returning the closed `ir::Bundle` when runtime execution should proceed.
+pub fn compile_bundle_with_diags(
+  base: ir::Bundle,
+  std: ir::Bundle,
+  f: text,
+  raw_src: text,
+  ann: lil_test_ann::Annotations,
+  sel: lil_test_ann::Selector,
+  cli_libs: vector<text>,
+  cli_project: text,
+  no_warnings: boolean,
+  deny_warnings: boolean,
+  bases: &vector<TestBaseSlot>,
+  rep: FileReport
+) -> ir::Bundle? {
+  upto = el::std_count(std);
+  types_upto = el::type_count(std);
+  des = script::script_desugar_mapped(raw_src);
+  active_src = if des.ok { des.source } else { raw_src };
+  rep.is_script = des.ok || ann.script;
+  libs = resolve_libs(f, cli_libs, cli_project, ann);
+  eff_proj = if ann.project != "" {
+    resolve_dir_for(f, ann.project)
+  } else if cli_project != "" {
+    resolve_dir_for(f, cli_project)
+  } else {
+    ""
+  };
+  sb_cfg = sandbox::sandbox_policy_for(f, eff_proj);
+  if sb_cfg.active {
+    rep.sandbox_policy_seen = true;
+  }
+  buckets = lil_test_diag::new_buckets();
+  all_blanked_fns: vector<text> = [];
+  final_bundle: ir::Bundle? = null;
+  final_round_clean = false;
+  file_short = base_name(f);
+  fdir = parent_dir(f);
+  base_pseudo = if fdir == "" { "__loft_test_base.loft" } else { "{fdir}/__loft_test_base.loft" };
+  wants_diag = len(ann.expect_errors) > 0 || len(ann.expect_errors_fn) > 0;
+
+  depth = 0;
+  while depth <= lil_test_diag::MAX_PEEL {
+    seeded = if sb_cfg.active { null } else { maybe_seed_from_base(base, upto, types_upto, f, active_src, libs, bases) };
+    p = syntax::prepare(lex::lex(active_src));
+    tree = syntax::parse_file(p);
+    if tree == null {
+      pdg = diagnostics::new_diagnostics();
+      lex_syntax_diag::emit_parse_failure(p, f, pdg);
+      if des.ok {
+        diagnostics::remap_lines(pdg, f, des.line_map);
+      }
+      round_errors = lil_test_diag::push_round_lines(buckets, diagnostics::compact_lines(pdg));
+      if depth < lil_test_diag::MAX_PEEL {
+        ps = lil_test_diag::peel_failing_fns(active_src, round_errors, file_short, ann);
+        if ps.peeled {
+          all_blanked_fns += ps.blanked_fns;
+          active_src = ps.next_src;
+          depth += 1;
+          continue;
+        }
+      }
+      if !wants_diag {
+        rep.stop_code = 2;
+        rep.stop_reason = "stopped: {f} does not parse";
+        return null;
+      }
+      final_round_clean = false;
+      break;
+    }
+
+    e = if seeded != null {
+      el::clone_base(seeded!, p, f)
+    } else {
+      ne = el::new_el(p, f, false);
+      ne.lib_dirs = libs.lib_dirs;
+      ne.flag_lib_dirs = libs.flag_lib_dirs;
+      el::load_base(ne, base, upto, types_upto);
+      ne
+    };
+    for ln in active_src.split('\n') {
+      e.lines += [ln];
+    }
+    if ann.width == 32 && !e.width32_files.contains(f) {
+      e.width32_files += [f];
+    }
+    finish_elab_passes(e, tree ?? 0, upto);
+    cap_info = sandbox::collect_syntax_caps(e, tree ?? 0);
+    el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0, upto);
+
+    if !diagnostics::has_errors(e.diags) && len(e.refused) > 0 {
+      rep.stop_code = 4;
+      rep.stop_reason = "refused: {e.refused[0] ?? ""}";
+      return null;
+    }
+
+    sb_errs: vector<text> = [];
+    cur_bundle: ir::Bundle? = null;
+    if !diagnostics::has_errors(e.diags) {
+      b = front_bundle::graft(base, e.b);
+      port = (env_variable("LOFT_SCOPE_PORT") ?? "1") != "0";
+      sr = if port { scope_check::check(b, upto) } else { scope::scope_bundle(b) };
+      if len(sr) > 0 {
+        rep.stop_code = 5;
+        rep.stop_reason = "unscoped: {sr[0] ?? ""}";
+        return null;
+      }
+      pr = ir_passes::close_program(b);
+      if len(pr) > 0 {
+        rep.stop_code = 6;
+        rep.stop_reason = "unpassed: {pr[0] ?? ""}";
+        return null;
+      }
+      post_scope_lints::run_post_scope_lints(e, b, tree ?? 0);
+      store_records::observe(b, upto);
+      sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
+      if sb_res.checked_file {
+        rep.sandbox_checked = true;
+      }
+      sb_errs = sb_res.errors;
+      cur_bundle = b;
+    }
+
+    if des.ok {
+      diagnostics::remap_lines(e.diags, f, des.line_map);
+    }
+    round_lines: vector<text> = [];
+    if depth == 0 && seeded != null {
+      round_lines += diagnostics::compact_lines_outside(seeded!.diags, base_pseudo);
+    }
+    round_lines += diagnostics::compact_lines(e.diags);
+    round_errors = lil_test_diag::push_round_lines(buckets, round_lines);
+    for sbe in sb_errs {
+      round_errors += [sbe];
+      buckets.errors += [sbe];
+    }
+
+    if len(round_errors) == 0 {
+      final_bundle = cur_bundle;
+      final_round_clean = true;
+      break;
+    }
+    if depth < lil_test_diag::MAX_PEEL {
+      ps = lil_test_diag::peel_failing_fns(active_src, round_errors, file_short, ann);
+      if ps.peeled {
+        all_blanked_fns += ps.blanked_fns;
+        active_src = ps.next_src;
+        depth += 1;
+        continue;
+      }
+    }
+    final_round_clean = false;
+    break;
+  }
+
+  verdict = lil_test_diag::evaluate_file_diagnostics(
+    f,
+    file_short,
+    ann,
+    sel,
+    buckets,
+    all_blanked_fns,
+    final_round_clean,
+    no_warnings,
+    deny_warnings
+  );
+  rep.diag_lines = verdict.print_lines;
+  for cfn in verdict.credited_fns {
+    rep.passed += 1;
+    rep.outcomes += [TestOutcome { fn_name: cfn, passed: true, ignored: false, message: "" }];
+  }
+  if verdict.skip_exec {
+    if verdict.summary_line != "" {
+      rep.diag_lines += [verdict.summary_line];
+    }
+    rep.diag_done = true;
+    if !verdict.ok {
+      rep.failed += 1;
+    }
+    return null;
+  }
+  final_bundle
+}
+
+pub fn compile_bundle(base: ir::Bundle, std: ir::Bundle, f: text, raw_src: text, ann: lil_test_ann::Annotations, cli_libs: vector<text>, cli_project: text, bases: &vector<TestBaseSlot>, rep: FileReport) -> ir::Bundle? {
+  no_warn = env_flag_on("LOFT_NO_WARNINGS");
+  deny_warn = env_flag_on("LOFT_DENY_WARNINGS");
+  compile_bundle_with_diags(base, std, f, raw_src, ann, lil_test_ann::parse_selector(f), cli_libs, cli_project, no_warn, deny_warn, bases, rep)
+}
+
+// Compile `f` and install its bytecode + pure-Loft tables onto `img`.
+fn compile_into(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, f: text, src: text, ann: lil_test_ann::Annotations, sel: lil_test_ann::Selector, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean, bases: &vector<TestBaseSlot>, rep: FileReport) -> ir::Bundle? {
+  compiled = compile_bundle_with_diags(base, std, f, src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep);
+  if compiled == null {
+    return null;
+  }
+  b = compiled!;
+  nats = native_table::of(b);
+  st = bgen_image::stream(b, nats);
+  if st.why != "" {
+    rep.stop_code = 3;
+    rep.stop_reason = "stopped: not carried by the bytecode writer in loft: {st.why}";
+    return null;
+  }
+  bgen_image::install(b, img, nats, st);
+  b
+}
+
+fn strip_dot_slash(p: text) -> text {
+  cur = p;
+  while cur.starts_with("./") {
+    cur = cur[2..cur.size()];
+  }
+  cur
+}
+
+fn find_pkg_root(f: text) -> text {
+  norm = strip_dot_slash(f);
+  cur = parent_dir(norm);
+  steps = 0;
+  while steps < 16 {
+    steps += 1;
+    toml = if cur == "" { "loft.toml" } else if cur == "/" { "/loft.toml" } else { "{cur}/loft.toml" };
+    if exists(toml) {
+      return if cur == "" { "." } else { cur };
+    }
+    if cur == "" || cur == "/" {
+      break;
+    }
+    cur = parent_dir(cur);
+  }
+  ""
+}
+
+fn coverage_rel_path(src: text, test_file: text, pkg_root: text) -> text {
+  if src == "" || pkg_root == "" {
+    return "";
+  }
+  sn = strip_dot_slash(src);
+  tn = strip_dot_slash(test_file);
+  if sn == tn {
+    return "";
+  }
+  if pkg_root == "." {
+    if sn.starts_with("/") || sn.starts_with("../") {
+      return "";
+    }
+    return sn;
+  }
+  rn = strip_dot_slash(pkg_root);
+  pref = if rn == "/" { "/" } else { "{rn}/" };
+  if !sn.starts_with(pref) {
+    return "";
+  }
+  sn[pref.size()..sn.size()]
+}
+
+fn display_cov_fn_name(raw: text) -> text {
+  if raw.starts_with("n_") {
+    return raw[2..raw.size()];
+  }
+  if raw.starts_with("t_") {
+    i = 2;
+    n = 0;
+    while i < raw.size() {
+      b = raw.byte_at(i);
+      if b < 48 || b > 57 {
+        break;
+      }
+      n = n * 10 + (b - 48);
+      i += 1;
+    }
+    if i > 2 && n > 0 && i + n < raw.size() && raw.byte_at(i + n) == 95 {
+      ty = raw[i..i + n];
+      rest = raw[i + n + 1..raw.size()];
+      return "{ty}.{rest}";
+    }
+  }
+  raw
+}
+
+fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, sel: lil_test_ann::Selector, ann: lil_test_ann::Annotations, leak_check: boolean, rep: FileReport) -> FileReport {
+  test_defs = discover_tests_mode(b, len(ann.user_args) > 0, sel, rep.is_script);
+  if sel.has_filter && len(test_defs) == 0 && len(rep.outcomes) == 0 {
+    rep.stop_code = 1;
+    rep.stop_reason = "loft: no test function matching '{sel.names.join(", ")}' in '{f}'";
+    rep.failed = 1;
+    return rep;
+  }
+  pkg_root = find_pkg_root(f);
+  ndefs = len(b.data.definitions);
+  ebase = if pkg_root != "" && ndefs > 0 { crt::hold_room(ndefs) } else { 0 };
+  if ebase != 0 {
+    for zi in 0..ndefs {
+      crt::poke_u8(ebase, zi, 0);
+    }
+  }
+  src_dir = parent_dir(f);
+  anchor_dir = if src_dir == "" { "." } else { src_dir };
+  img.source = anchor_dir;
+  crt::clear_args();
+  for ua in ann.user_args {
+    crt::add_arg(ua);
+  }
+  slim = if ann.store_limit > 0 { ann.store_limit } else { env_store_limit() };
+  crt::set_store_limit(slim);
+  crt::enter_source_dir(anchor_dir, !b.cwd);
+  crt::test_arm(true);
+  log_cfg = debug_log::from_env();
+  dbg_st = if log_cfg.active { bgen_image::stream_debug(b, img.natives, true) } else { bgen_image::Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], why: "" } };
+  for d in test_defs {
+    def = b.data.definitions[d]!;
+    fn_name = def.name[2..def.name.size()];
+    if lil_test_ann::is_ignored_fn(ann, fn_name) {
+      rep.ignored += 1;
+      rep.outcomes += [TestOutcome { fn_name: fn_name, passed: true, ignored: true, message: "ignored" }];
+      continue;
+    }
+    crt::test_arm(true);
+    s = state::new_state(img, 1 << 16);
+    if ebase != 0 {
+      s.ebase = ebase;
+      s.elen = ndefs;
+    }
+    mark = crt::serial_now();
+    live_before = crt::live_stores();
+    ok = if log_cfg.active {
+      debug_log::run_def_logged(b, img, dbg_st, s, d, fn_name, log_cfg, true)
+    } else {
+      fill_run::run_def(b, img, s, d)
+    };
+    fault = !ok || s.fault != "";
+    fault_msg = s.fault;
+    returns_void = (def.returned[0] ?? ir::TyVoid) is TyVoid;
+    leaked = if !fault && leak_check && returns_void { crt::live_stores() - live_before } else { 0 };
+    crt::release_stores_since(mark);
+    s.free_state();
+    want_fail = lil_test_ann::should_fail(ann, fn_name);
+    passed = false;
+    msg = "";
+    if fault && fault_msg.starts_with("not carried") && !(want_fail && lil_test_ann::matches_expect_fail(ann, fn_name, fault_msg)) {
+      if rep.stop_code == 0 {
+        rep.stop_code = 3;
+        rep.stop_reason = "stopped: {fault_msg}";
+      }
+      passed = false;
+      msg = fault_msg;
+    } else if !fault && leaked > 0 {
+      passed = false;
+      msg = "{leaked} store(s) not freed at exit";
+    } else if fault {
+      if want_fail && lil_test_ann::matches_expect_fail(ann, fn_name, fault_msg) {
+        passed = true;
+      } else if want_fail {
+        passed = false;
+        msg = "failed, but the error did not match @EXPECT_FAIL: {fault_msg}";
+      } else {
+        passed = false;
+        msg = fault_msg;
+      }
+    } else if want_fail {
+      passed = false;
+      msg = "expected failure but function returned cleanly";
+    } else {
+      passed = true;
+    }
+    if passed {
+      rep.passed += 1;
+    } else {
+      rep.failed += 1;
+    }
+    rep.outcomes += [TestOutcome { fn_name: fn_name, passed: passed, ignored: false, message: msg }];
+  }
+  crt::test_arm(false);
+  crt::set_store_limit(0);
+  crt::leave_source_dir();
+  if ebase != 0 {
+    for d_nr in std_upto..ndefs {
+      cd = b.data.definitions[d_nr]!;
+      if cd.def_type != 1 || cd.source == el::STD_SOURCE || cd.native != "" {
+        continue;
+      }
+      if cd.name.starts_with("n___lambda_") || cd.name.starts_with("n___dflt_") || cd.name.starts_with("i_") || cd.name.find("<") != null {
+        continue;
+      }
+      rel = coverage_rel_path(cd.position.file, f, pkg_root);
+      if rel == "" {
+        continue;
+      }
+      shown = display_cov_fn_name(cd.name);
+      lpad = "{1000000 + cd.position.line}";
+      hit = crt::peek_u8(ebase, d_nr) != 0;
+      rep.cov_entries += [CovEntry {
+        key: "{rel}\t{lpad}\t{shown}",
+        rel_file: rel,
+        line: cd.position.line,
+        shown: shown,
+        hit: hit,
+      }];
+    }
+    crt::free_held(ebase);
+  }
+  rep
+}
+
+pub fn run_loaded_file_opts(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, spec: text, cli_libs: vector<text>, cli_project: text, leak_check: boolean, no_warnings: boolean, deny_warnings: boolean, bases: &vector<TestBaseSlot>) -> FileReport {
+  sel = lil_test_ann::parse_selector(spec);
+  f = sel.path;
+  rep = empty_report(f);
+  raw_src = file(f).content();
+  if raw_src == null {
+    rep.stop_code = 2;
+    rep.stop_reason = "stopped: cannot read {f}";
+    return rep;
+  }
+  src = raw_src ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  if ann.ignore_file {
+    rep.ignored = 1;
+    rep.outcomes += [TestOutcome { fn_name: "<file>", passed: true, ignored: true, message: "ignored" }];
+    return rep;
+  }
+  compiled = compile_into(img, base, std, f, src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep);
+  if compiled == null {
+    return rep;
+  }
+  execute_loaded(img, compiled!, el::std_count(std), f, sel, ann, leak_check, rep)
+}
+
+pub fn run_loaded_file_with(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, spec: text, cli_libs: vector<text>, cli_project: text, leak_check: boolean, bases: &vector<TestBaseSlot>) -> FileReport {
+  no_warn = env_flag_on("LOFT_NO_WARNINGS");
+  deny_warn = env_flag_on("LOFT_DENY_WARNINGS");
+  run_loaded_file_opts(img, base, std, spec, cli_libs, cli_project, leak_check, no_warn, deny_warn, bases)
+}
+
+pub fn run_loaded_file(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, spec: text, leak_check: boolean) -> FileReport {
+  bases: vector<TestBaseSlot> = [];
+  run_loaded_file_with(img, base, std, spec, [], "", leak_check, bases)
+}
+
+pub fn run_pure_file_opts(std: ir::Bundle, spec: text, cli_libs: vector<text>, cli_project: text, leak_check: boolean, no_warnings: boolean, deny_warnings: boolean, bases: &vector<TestBaseSlot>) -> FileReport {
+  img = ir::empty_run_image();
+  run_loaded_file_opts(img, std, std, spec, cli_libs, cli_project, leak_check, no_warnings, deny_warnings, bases)
+}
+
+pub fn run_pure_file(std: ir::Bundle, spec: text, cli_libs: vector<text>, cli_project: text, leak_check: boolean, bases: &vector<TestBaseSlot>) -> FileReport {
+  no_warn = env_flag_on("LOFT_NO_WARNINGS");
+  deny_warn = env_flag_on("LOFT_DENY_WARNINGS");
+  run_pure_file_opts(std, spec, cli_libs, cli_project, leak_check, no_warn, deny_warn, bases)
+}
+
+// Run a standalone program or `@SCRIPT` file (`n_main`) purely from `std_path` + `prog_path`,
+// preserving its stdout/stderr verbatim and returning the runner exit code (0/1/2/3/4/5/6).
+pub fn run_pure_program(std_path: text, prog_path: text, cli_libs: vector<text>, cli_project: text, user_args: vector<text>) -> integer {
+  std = load::load(std_path);
+  if std == null {
+    eprintln("stopped: cannot load std image {std_path}");
+    return 2;
+  }
+  raw_src = file(prog_path).content();
+  if raw_src == null {
+    eprintln("stopped: cannot read {prog_path}");
+    return 2;
+  }
+  src = raw_src ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  rep = empty_report(prog_path);
+  img = ir::empty_run_image();
+  bases: vector<TestBaseSlot> = [];
+  no_warn = env_flag_on("LOFT_NO_WARNINGS");
+  deny_warn = env_flag_on("LOFT_DENY_WARNINGS");
+  compiled = compile_into(img, std!, std!, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warn, deny_warn, bases, rep);
+  if compiled == null {
+    if rep.diag_done {
+      for dl in rep.diag_lines {
+        eprintln(dl);
+      }
+      return if rep.failed > 0 { 1 } else { 0 };
+    }
+    eprintln(rep.stop_reason);
+    return if rep.stop_code != 0 { rep.stop_code } else { 2 };
+  }
+  b = compiled!;
+  src_dir = parent_dir(prog_path);
+  anchor_dir = if src_dir == "" { "." } else { src_dir };
+  img.source = anchor_dir;
+  crt::clear_args();
+  eff_args = if len(user_args) > 0 { user_args } else { ann.user_args };
+  for ua in eff_args {
+    crt::add_arg(ua);
+  }
+  slim = if ann.store_limit > 0 { ann.store_limit } else { env_store_limit() };
+  crt::set_store_limit(slim);
+  crt::enter_source_dir(anchor_dir, !b.cwd);
+  s = state::new_state(img, 1 << 16);
+  log_cfg = debug_log::from_env();
+  ok = if log_cfg.active {
+    dbg_st = bgen_image::stream_debug(b, img.natives, true);
+    debug_log::run_def_logged(b, img, dbg_st, s, img.main, "main", log_cfg, false)
+  } else {
+    fill_run::run_main(img, s)
+  };
+  fault = s.fault;
+  s.free_state();
+  crt::set_store_limit(0);
+  crt::leave_source_dir();
+  if !ok {
+    eprintln("stopped: {fault}");
+    return if fault.starts_with("not carried") { 3 } else { 1 };
+  }
+  0
+}
+
+pub fn run_pure_introspect(std_path: text, prog_path: text, cli_libs: vector<text>, cli_project: text, sections: vector<text>, fn_filter: vector<text>, all_fns: boolean, as_json: boolean) -> integer {
+  std = load::load(std_path);
+  if std == null {
+    eprintln("stopped: cannot load std image {std_path}");
+    return 2;
+  }
+  raw_src = file(prog_path).content();
+  if raw_src == null {
+    eprintln("stopped: cannot read {prog_path}");
+    return 2;
+  }
+  src = raw_src ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  rep = empty_report(prog_path);
+  bases: vector<TestBaseSlot> = [];
+  no_warn = env_flag_on("LOFT_NO_WARNINGS");
+  deny_warn = env_flag_on("LOFT_DENY_WARNINGS");
+  compiled = compile_bundle_with_diags(std!, std!, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warn, deny_warn, bases, rep);
+  if compiled == null {
+    for dl in rep.diag_lines {
+      eprintln(dl);
+    }
+    if rep.stop_reason != "" && len(rep.diag_lines) == 0 {
+      eprintln(rep.stop_reason);
+    }
+    return if rep.stop_code != 0 { rep.stop_code } else { 1 };
+  }
+  b = compiled!;
+  img = ir::empty_run_image();
+  nats = native_table::of(b);
+  st = bgen_image::stream_debug(b, nats, true);
+  if st.why != "" {
+    eprintln("stopped: not carried by the bytecode writer in loft: {st.why}");
+    return 3;
+  }
+  bgen_image::install(b, img, nats, st);
+  print(debug_log::introspect_report(b, img, st, sections, fn_filter, all_fns, as_json));
+  0
+}
+
+pub fn emit_closed_image_opts(std_path: text, spec: text, out_store: text, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean) -> FileReport {
+  sel = lil_test_ann::parse_selector(spec);
+  f = sel.path;
+  rep = empty_report(f);
+  std = load::load(std_path);
+  if std == null {
+    rep.stop_code = 2;
+    rep.stop_reason = "stopped: cannot load std image {std_path}";
+    return rep;
+  }
+  raw_src = file(f).content();
+  if raw_src == null {
+    rep.stop_code = 2;
+    rep.stop_reason = "stopped: cannot read {f}";
+    return rep;
+  }
+  src = raw_src ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  if ann.ignore_file {
+    rep.ignored = 1;
+    rep.outcomes += [TestOutcome { fn_name: "<file>", passed: true, ignored: true, message: "ignored" }];
+    return rep;
+  }
+  bases: vector<TestBaseSlot> = [];
+  compiled = compile_bundle_with_diags(std!, std!, f, src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep);
+  if compiled == null {
+    return rep;
+  }
+  b = compiled!;
+  if !load::save(b, out_store) {
+    rep.stop_code = 2;
+    rep.stop_reason = "stopped: cannot write image {out_store}";
+  }
+  rep
+}
+
+pub fn emit_closed_image(std_path: text, spec: text, out_store: text, cli_libs: vector<text>, cli_project: text) -> FileReport {
+  no_warn = env_flag_on("LOFT_NO_WARNINGS");
+  deny_warn = env_flag_on("LOFT_DENY_WARNINGS");
+  emit_closed_image_opts(std_path, spec, out_store, cli_libs, cli_project, no_warn, deny_warn)
+}
+
+fn collect_dir_loft(dir: text, out: &vector<text>) {
+  entries: vector<text> = [];
+  for ent in file(dir).files() {
+    p = ent.path;
+    nm = base_name(p);
+    if nm.starts_with(".") {
+      continue;
+    }
+    entries += [p];
+  }
+  entries.sort();
+  for p in entries {
+    if p.ends_with(".loft") {
+      out += [p];
+    } else if is_dir(p) {
+      nm = base_name(p);
+      if nm != "target" && nm != "node_modules" {
+        collect_dir_loft(p, out);
+      }
+    }
+  }
+}
+
+pub fn collect_test_specs(inputs: vector<text>) -> vector<text> {
+  eff = if len(inputs) == 0 { ["."] } else { inputs };
+  out: vector<text> = [];
+  for inp in eff {
+    if inp.find("::") != null || inp.ends_with(".loft") {
+      out += [inp];
+    } else if exists("{inp}/tests") && is_dir("{inp}/tests") && exists("{inp}/loft.toml") {
+      collect_dir_loft("{inp}/tests", out);
+    } else if exists(inp) && is_dir(inp) {
+      collect_dir_loft(inp, out);
+    } else {
+      out += [inp];
+    }
+  }
+  out
+}
+
+fn merge_cov_entries(acc: &vector<CovEntry>, incoming: vector<CovEntry>) {
+  for ce in incoming {
+    found = -1;
+    for ex in acc {
+      if ex.key == ce.key {
+        found = ex#index;
+        break;
+      }
+    }
+    if found >= 0 {
+      if ce.hit && !acc[found]!.hit {
+        acc[found].hit = true;
+      }
+    } else {
+      acc += [ce];
+    }
+  }
+}
+
+fn print_coverage_summary(cov_map: vector<CovEntry>) {
+  if len(cov_map) == 0 {
+    return;
+  }
+  keys: vector<text> = [];
+  for ce in cov_map {
+    if !ce.hit {
+      keys += [ce.key];
+    }
+  }
+  if len(keys) == 0 {
+    println("coverage: all {len(cov_map)} functions were entered by these tests");
+    return;
+  }
+  keys.sort();
+  println("coverage: {len(keys)} of {len(cov_map)} functions were never entered by these tests");
+  full = (env_variable("LOFT_COVERAGE") ?? "") == "list";
+  limit = if full || len(keys) <= 10 { len(keys) } else { 10 };
+  for ki in 0..limit {
+    k = keys[ki]!;
+    for ce in cov_map {
+      if ce.key == k {
+        println("  {ce.rel_file}:{ce.line}  {ce.shown}");
+        break;
+      }
+    }
+  }
+  if len(keys) > limit {
+    println("  … and {len(keys) - limit} more (LOFT_COVERAGE=list for the full list)");
+  }
+}
+
+pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean, no_warnings: boolean, deny_warnings: boolean, cli_mode: boolean) -> integer {
+  std = load::load(std_path);
+  if std == null {
+    eprintln("stopped: no std image at {std_path}");
+    return 2;
+  }
+  specs = collect_test_specs(inputs);
+  if len(specs) == 0 {
+    eprintln("loft: no test files found");
+    return 1;
+  }
+  bases: vector<TestBaseSlot> = [];
+  cov_map: vector<CovEntry> = [];
+  cur_dir = "";
+  total_pass = 0;
+  total_fail = 0;
+  total_ign = 0;
+  files_failed = 0;
+  first_stop = 0;
+  sb_seen = false;
+  sb_files = 0;
+  for sp in specs {
+    sel = lil_test_ann::parse_selector(sp);
+    d = parent_dir(sel.path);
+    if d != cur_dir {
+      bases = [];
+      cur_dir = d;
+    }
+    rep = run_pure_file_opts(std!, sp, cli_libs, cli_project, leak_check, no_warnings, deny_warnings, bases);
+    if rep.sandbox_policy_seen {
+      sb_seen = true;
+    }
+    if rep.sandbox_checked {
+      sb_files += 1;
+    }
+    merge_cov_entries(cov_map, rep.cov_entries);
+    if rep.ignored > 0 && rep.passed == 0 && rep.failed == 0 && !rep.diag_done && len(specs) > 1 {
+      total_ign += rep.ignored;
+      continue;
+    }
+    print(format_file_report(rep));
+    total_pass += rep.passed;
+    total_fail += rep.failed;
+    total_ign += rep.ignored;
+    if rep.failed > 0 || rep.stop_code != 0 {
+      files_failed += 1;
+      if rep.stop_code >= 2 && first_stop == 0 {
+        first_stop = rep.stop_code;
+      }
+      if len(specs) == 1 && rep.stop_reason != "" {
+        eprintln(rep.stop_reason);
+      }
+    }
+  }
+  if cli_mode || len(specs) > 1 {
+    ign_note = if total_ign > 0 { ", {total_ign} ignored" } else { "" };
+    adm_note = if sb_files > 0 {
+      "; admission checked on {sb_files} file{if sb_files == 1 { "" } else { "s" }}"
+    } else if sb_seen {
+      "; a [sandbox] policy is present but designated nothing here — admission covered NO code (check the selectors)"
+    } else {
+      "; no [sandbox] policy — admission not exercised"
+    };
+    status_word = if files_failed == 0 { "ok" } else { "FAILED" };
+    file_word = if len(specs) == 1 { "file" } else { "files" };
+    println("\ntest result: {status_word}. {total_pass} passed; {total_fail} failed{ign_note} ({len(specs)} {file_word})  [ran on the interpreter only — native not exercised: loft test --native{adm_note}]");
+  }
+  if cli_mode || len(specs) > 1 || (env_variable("LOFT_COVERAGE") ?? "") != "" {
+    print_coverage_summary(cov_map);
+  }
+  if len(specs) == 1 && first_stop >= 2 {
+    return first_stop;
+  }
+  if files_failed > 0 { 1 } else { 0 }
+}
+
+pub fn run_pure_batch_opts(std_path: text, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean, no_warnings: boolean, deny_warnings: boolean) -> integer {
+  run_pure_batch_full(std_path, inputs, cli_libs, cli_project, leak_check, no_warnings, deny_warnings, false)
+}
+
+pub fn run_pure_batch(std_path: text, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean) -> integer {
+  no_warn = env_flag_on("LOFT_NO_WARNINGS");
+  deny_warn = env_flag_on("LOFT_DENY_WARNINGS");
+  run_pure_batch_opts(std_path, inputs, cli_libs, cli_project, leak_check, no_warn, deny_warn)
+}
+
+pub fn run_file_from_paths(run_path: text, spec: text, image_path: text, std_image_path: text, leak_check: boolean) -> FileReport {
+  sel = lil_test_ann::parse_selector(spec);
+  rep = empty_report(sel.path);
+  img = load::load_run(run_path);
+  base = load::load(image_path);
+  std = load::load(std_image_path);
+  if img == null || base == null || std == null {
+    rep.stop_code = 2;
+    rep.stop_reason = "stopped: an image does not load ({run_path}, {image_path}, {std_image_path})";
+    return rep;
+  }
+  run_loaded_file(img!, base!, std!, spec, leak_check)
+}
+
+pub fn format_file_report(rep: FileReport) -> text {
+  prefix = "";
+  for dl in rep.diag_lines {
+    prefix += "{dl}\n";
+  }
+  if rep.diag_done {
+    return prefix;
+  }
+  if rep.stop_code != 0 && len(rep.outcomes) == 0 {
+    return "{prefix}  FAIL  {rep.path}  —  {rep.stop_reason}\n";
+  }
+  if rep.failed == 0 {
+    names: vector<text> = [];
+    for o in rep.outcomes {
+      if !o.ignored {
+        names += [o.fn_name];
+      }
+    }
+    plural = if rep.passed == 1 { "" } else { "s" };
+    ign = if rep.ignored > 0 { ", {rep.ignored} ignored" } else { "" };
+    list = if len(names) > 0 { ": {names.join(", ")}" } else { "" };
+    return "{prefix}  ok    {rep.path}  ({rep.passed} fn{plural}{ign}{list})\n";
+  }
+  out = prefix;
+  for o in rep.outcomes {
+    if !o.passed {
+      if o.message != "" {
+        out += "  FAIL  {rep.path}::{o.fn_name}  —  {o.message}\n";
+      } else {
+        out += "  FAIL  {rep.path}::{o.fn_name}\n";
+      }
+    }
+  }
+  out += "  FAIL  {rep.path}  ({rep.failed} failed, {rep.passed} passed)\n";
+  out
+}

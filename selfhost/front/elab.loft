@@ -15,6 +15,7 @@ use el_ex_call;
 use report;
 use load;
 use el_buffers;
+use el_store_text;
 use el_tret;
 use el_drop;
 use el_upgrade;
@@ -133,6 +134,7 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
   // promotion, then the work buffers.
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
+  el_store_text::mint_store_text_instances(e);
   // Then `synth_drop_cascades`: the layout-upgrade drain first, then the drop cascades.
   el_refhome::check_stored_reference_homes(e);
   // `synth_drop_cascades` makes the copy cascades first (`synth_copy_cascades`).

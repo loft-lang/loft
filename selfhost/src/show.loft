@@ -29,9 +29,6 @@ pub fn refusal(ts: vector<ir::DbType>, tp: integer, seen: vector<boolean>) -> te
   }
   match t.parts[0]! {
     PtEnum { values } => {
-      if t.name == "JsonValue" {
-        return "a format of a JsonValue";
-      }
       for v in values {
         if v.nr != 65535 {
           r = refusal(ts, v.nr, seen);
@@ -587,6 +584,20 @@ fn show_fields(c: Ctx, ts: vector<ir::DbType>, fields: vector<ir::DbField>, at: 
 // carries.
 fn show_enum(c: Ctx, ts: vector<ir::DbType>, t: ir::DbType, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
   name = t.name;
+  if name == "JsonValue" && (fmt & 2 != 0) {
+    ptold: vector<boolean> = [false, false];
+    ptypes::json_layout(ts, ptold);
+    txt = crt::jv_text(if fmt & 1 != 0 { 43 } else { 42 }, at.s, at.r, at.p) ?? "null";
+    if fmt & 1 != 0 && ind > 0 {
+      pad = "";
+      for _ in 0..ind {
+        pad += "  ";
+      }
+      txt = txt.replace("\n", "\n{pad}");
+    }
+    o += txt;
+    return;
+  }
   complex = t.complex;
   values = match t.parts[0]! { PtEnum { values: vs } => vs, _ => [] };
   v = crt::get_w(crt::W_BYTE, at.s, at.r, at.p, 0, 0) ?? 0;

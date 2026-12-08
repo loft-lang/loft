@@ -1,0 +1,1436 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — Debug logging (`LOFT_LOG`) and `loft introspect` parity with the Rust interpreter
+// (`src/log_config.rs`, `src/compile.rs::show_code`, `src/state/debug.rs::dump_code` /
+// `execute_log`, `src/database/format.rs::dump_compact`, and `src/introspect.rs`).
+
+use ir;
+use crt;
+use frame;
+use report;
+use scope;
+use own;
+use state;
+use fill_run;
+use bgen_image;
+
+pub struct LogConfig {
+  pub active: boolean,
+  pub ir: boolean,
+  pub bytecode: boolean,
+  pub execution: boolean,
+  pub has_fn_filter: boolean,
+  pub show_functions: vector<text>,
+  pub has_op_filter: boolean,
+  pub trace_opcodes: vector<text>,
+  pub trace_tail: integer,
+  pub annotate_slots: boolean,
+  pub check_bridging: boolean,
+  pub show_variables: boolean,
+  pub show_all_functions: boolean,
+  pub trace_alloc_free: boolean,
+}
+
+pub fn inactive_config() -> LogConfig {
+  LogConfig {
+    active: false,
+    ir: false,
+    bytecode: false,
+    execution: false,
+    has_fn_filter: false,
+    show_functions: [],
+    has_op_filter: false,
+    trace_opcodes: [],
+    trace_tail: 0,
+    annotate_slots: false,
+    check_bridging: false,
+    show_variables: false,
+    show_all_functions: false,
+    trace_alloc_free: false,
+  }
+}
+
+pub fn full_config() -> LogConfig {
+  cfg = inactive_config();
+  cfg.active = true;
+  cfg.ir = true;
+  cfg.bytecode = true;
+  cfg.execution = true;
+  cfg.annotate_slots = true;
+  cfg
+}
+
+pub fn static_config() -> LogConfig {
+  cfg = inactive_config();
+  cfg.active = true;
+  cfg.ir = true;
+  cfg.bytecode = true;
+  cfg
+}
+
+pub fn is_active() -> boolean {
+  (env_variable("LOFT_LOG") ?? "") != ""
+}
+
+pub fn from_env() -> LogConfig {
+  raw = env_variable("LOFT_LOG") ?? "";
+  if raw == "" {
+    return inactive_config();
+  }
+  if raw == "full" || raw == "poison_free" || raw == "locks" || raw.starts_with("type_timeline:") {
+    return full_config();
+  }
+  if raw == "alloc_free" {
+    cfg = full_config();
+    cfg.trace_alloc_free = true;
+    return cfg;
+  }
+  if raw == "static" {
+    return static_config();
+  }
+  if raw == "minimal" {
+    cfg = inactive_config();
+    cfg.active = true;
+    cfg.execution = true;
+    cfg.has_fn_filter = true;
+    cfg.show_functions = ["test"];
+    return cfg;
+  }
+  if raw == "ref_debug" {
+    return full_config();
+  }
+  if raw == "bridging" {
+    cfg = inactive_config();
+    cfg.active = true;
+    cfg.execution = true;
+    cfg.check_bridging = true;
+    return cfg;
+  }
+  if raw == "variables" {
+    cfg = static_config();
+    cfg.annotate_slots = true;
+    cfg.show_variables = true;
+    return cfg;
+  }
+  if raw == "scope_debug" {
+    cfg = static_config();
+    cfg.show_variables = true;
+    return cfg;
+  }
+  if raw == "all_fns" {
+    cfg = static_config();
+    cfg.annotate_slots = true;
+    cfg.show_all_functions = true;
+    return cfg;
+  }
+  if raw.starts_with("ir:") {
+    cfg = inactive_config();
+    cfg.active = true;
+    cfg.ir = true;
+    cfg.annotate_slots = true;
+    cfg.has_fn_filter = true;
+    cfg.show_functions = [raw[3..raw.size()]];
+    return cfg;
+  }
+  if raw.starts_with("fn:") {
+    cfg = full_config();
+    cfg.annotate_slots = false;
+    cfg.has_fn_filter = true;
+    cfg.show_functions = [raw[3..raw.size()]];
+    return cfg;
+  }
+  if raw.starts_with("crash_tail") {
+    rest = raw[10..raw.size()];
+    if rest.starts_with(":") {
+      rest = rest[1..rest.size()];
+    }
+    n = (rest as integer?) ?? 50;
+    if n <= 0 {
+      n = 50;
+    }
+    cfg = inactive_config();
+    cfg.active = true;
+    cfg.execution = true;
+    cfg.trace_tail = n;
+    return cfg;
+  }
+  full_config()
+}
+
+pub fn show_function(cfg: LogConfig, name: text) -> boolean {
+  if !cfg.has_fn_filter {
+    return true;
+  }
+  for f in cfg.show_functions {
+    if name.contains(f) {
+      return true;
+    }
+  }
+  false
+}
+
+fn trace_opcode(cfg: LogConfig, op_base: text) -> boolean {
+  if !cfg.has_op_filter {
+    return true;
+  }
+  for o in cfg.trace_opcodes {
+    if op_base.contains(o) {
+      return true;
+    }
+  }
+  false
+}
+
+// Binary search over sorted `(pc, val)` pairs in `tbl`; returns `-1` if `pc` is absent.
+fn pair_at(tbl: vector<u32>, pc: integer) -> integer {
+  n = len(tbl) / 2;
+  lo = 0;
+  hi = n - 1;
+  target = pc as u32;
+  while lo <= hi {
+    mid = (lo + hi) / 2;
+    k = tbl[2 * mid] ?? 0;
+    if k == target {
+      return (tbl[2 * mid + 1] ?? 0) as integer;
+    }
+    if k < target {
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  -1
+}
+
+// Map operator opcode `0..N` to its `Definition` index in `b.data.definitions` (`-1` if absent).
+fn build_op_defs(b: ir::Bundle) -> vector<integer> {
+  out: vector<integer> = [];
+  for d in b.data.definitions {
+    if report::is_op_name(d.name) && d.op_code != 65535 {
+      while len(out) <= d.op_code {
+        out += [-1];
+      }
+      out[d.op_code] = d#index;
+    }
+  }
+  out
+}
+
+fn read_u8(code: vector<u8>, p: integer) -> integer {
+  (code[p] ?? (0 as u8)) as integer
+}
+
+fn read_i8(code: vector<u8>, p: integer) -> integer {
+  v = read_u8(code, p);
+  if v >= 128 { v - 256 } else { v }
+}
+
+fn read_u16(code: vector<u8>, p: integer) -> integer {
+  read_u8(code, p) | (read_u8(code, p + 1) << 8)
+}
+
+fn read_i16(code: vector<u8>, p: integer) -> integer {
+  v = read_u16(code, p);
+  if v >= 32768 { v - 65536 } else { v }
+}
+
+fn read_u32(code: vector<u8>, p: integer) -> integer {
+  read_u8(code, p) | (read_u8(code, p + 1) << 8) | (read_u8(code, p + 2) << 16) | (read_u8(code, p + 3) << 24)
+}
+
+fn read_i32(code: vector<u8>, p: integer) -> integer {
+  v = read_u32(code, p);
+  if v >= 2147483648 { v - 4294967296 } else { v }
+}
+
+fn read_i64(code: vector<u8>, p: integer) -> integer {
+  lo = read_u32(code, p);
+  hi = read_i32(code, p + 4);
+  lo + (hi << 32)
+}
+
+fn escape_code_text(code: vector<u8>, at: integer, n: integer) -> text {
+  if n == 1 && read_u8(code, at) == 0 {
+    return "null";
+  }
+  out = "\"";
+  for i in 0..n {
+    c = read_u8(code, at + i);
+    if c == 10 {
+      out += "\\n";
+    } else if c == 13 {
+      out += "\\r";
+    } else if c == 9 {
+      out += "\\t";
+    } else if c == 34 {
+      out += "\\\"";
+    } else if c == 92 {
+      out += "\\\\";
+    } else if c == 0 {
+      out += "\\0";
+    } else {
+      out += "{c as character}";
+    }
+  }
+  out + "\""
+}
+
+fn is_pos_u16_attr(a: ir::Attribute, a_nr: integer) -> boolean {
+  if a_nr != 0 || a.mutable || a.name != "pos" {
+    return false;
+  }
+  match a.typedef[0] ?? ir::TyVoid {
+    TyInteger { spec } => spec.min == 0 && (spec.max == 65535 || spec.max == 65536) && spec.forced_size != 4,
+    _ => false,
+  }
+}
+
+// Return byte length of a constant operand at `cursor` in `code`.
+fn const_operand_len(code: vector<u8>, cursor: integer, tp: ir::TypeT) -> integer {
+  match tp {
+    TyInteger { spec } => {
+      rng = spec.max - spec.min;
+      if spec.forced_size == 4 {
+        4
+      } else if rng <= 256 {
+        1
+      } else if rng <= 65536 {
+        2
+      } else {
+        8
+      }
+    }
+    TyBoolean => 1,
+    TyEnum { n: _, is_ref: _, dep: _ } => 1,
+    TySingle => 4,
+    TyFloat => 8,
+    TyCharacter => 4,
+    TyText { dep: _ } => 1 + read_u8(code, cursor),
+    TyKeys => 1 + 7 * read_u8(code, cursor),
+    _ => 0,
+  }
+}
+
+fn instruction_len(b: ir::Bundle, op_defs: vector<integer>, code: vector<u8>, pc: integer) -> integer {
+  if pc < 0 || pc >= len(code) {
+    return 0;
+  }
+  first = read_u8(code, pc);
+  op = if first == 255 { 255 + read_u8(code, pc + 1) } else { first };
+  lead = if first == 255 { 2 } else { 1 };
+  od = op_defs[op] ?? -1;
+  if od < 0 {
+    return 0;
+  }
+  def = b.data.definitions[od]!;
+  cur = pc + lead;
+  for a in def.attributes {
+    if a.constant {
+      cur += const_operand_len(code, cur, a.typedef[0] ?? ir::TyVoid);
+    }
+  }
+  cur - pc
+}
+
+fn collect_jump_targets(b: ir::Bundle, op_defs: vector<integer>, code: vector<u8>, start: integer, end_pos: integer) -> vector<integer> {
+  targets: vector<integer> = [];
+  pc = start;
+  while pc < end_pos && pc < len(code) {
+    first = read_u8(code, pc);
+    op = if first == 255 { 255 + read_u8(code, pc + 1) } else { first };
+    ilen = instruction_len(b, op_defs, code, pc);
+    if ilen <= 0 {
+      break;
+    }
+    od = op_defs[op] ?? -1;
+    if od >= 0 {
+      nm = b.data.definitions[od]!.name;
+      tgt = -1;
+      if (nm == "OpGoto" || nm == "OpGotoFalse") && ilen == 2 && pc + 1 < end_pos {
+        tgt = pc + 2 + read_i8(code, pc + 1);
+      } else if (nm == "OpGotoWord" || nm == "OpGotoFalseWord") && ilen == 5 && pc + 4 < end_pos {
+        tgt = pc + 5 + read_i32(code, pc + 1);
+      } else if nm.ends_with("Jump") && pc + ilen <= end_pos {
+        e = pc + ilen;
+        tgt = e + read_i32(code, e - 4);
+      }
+      if tgt >= 0 && !targets.contains(tgt) {
+        targets += [tgt];
+      }
+    }
+    pc += ilen;
+  }
+  targets
+}
+
+fn fn_name_at_addr(b: ir::Bundle, starts: vector<u32>, addr: integer) -> text {
+  best = "Unknown[{addr}]";
+  for d in 0..len(b.data.definitions) {
+    def = b.data.definitions[d]!;
+    if def.def_type == 1 && !report::is_op_name(def.name) {
+      st = (starts[d] ?? 0) as integer;
+      en = (starts[d + 1] ?? 0) as integer;
+      if st == addr && en > st {
+        return def.name;
+      }
+      if st == addr {
+        best = def.name;
+      }
+    }
+  }
+  best
+}
+
+fn fn_d_nr_for_pos(b: ir::Bundle, starts: vector<u32>, pos: integer) -> integer {
+  for d in 0..len(b.data.definitions) {
+    def = b.data.definitions[d]!;
+    if def.def_type != 1 || report::is_op_name(def.name) {
+      continue;
+    }
+    st = (starts[d] ?? 0) as integer;
+    en = (starts[d + 1] ?? 0) as integer;
+    if st <= pos && pos < en {
+      return d;
+    }
+  }
+  -1
+}
+
+// Read and format a constant attribute from `code` at `cur[0]`, advancing `cur[0]`.
+fn dump_const_attr(code: vector<u8>, code_held: integer, cur: &vector<integer>, tp: ir::TypeT) -> text {
+  p = cur[0] ?? 0;
+  match tp {
+    TyInteger { spec } => {
+      rng = spec.max - spec.min;
+      if spec.forced_size == 4 && spec.min >= 0 {
+        cur[0] = p + 4;
+        return "{read_u32(code, p)}";
+      }
+      if spec.forced_size == 4 {
+        cur[0] = p + 4;
+        return "{read_i32(code, p)}";
+      }
+      if rng <= 256 && spec.min == 0 {
+        cur[0] = p + 1;
+        return "{read_u8(code, p)}";
+      }
+      if rng <= 65536 && spec.min == 0 {
+        cur[0] = p + 2;
+        return "{read_u16(code, p)}";
+      }
+      if rng <= 256 {
+        cur[0] = p + 1;
+        return "{read_i8(code, p)}";
+      }
+      if rng <= 65536 {
+        cur[0] = p + 2;
+        return "{read_i16(code, p)}";
+      }
+      cur[0] = p + 8;
+      if code_held != 0 {
+        v = crt::peek_i64(code_held, p);
+        return if v == null { "-9223372036854775808" } else { "{v}" };
+      }
+      return "{read_i64(code, p)}";
+    }
+    TyBoolean => {
+      cur[0] = p + 1;
+      return if read_u8(code, p) == 1 { "true" } else { "false" };
+    }
+    TyEnum { n: _, is_ref: _, dep: _ } => {
+      cur[0] = p + 1;
+      return "{read_u8(code, p)}";
+    }
+    TySingle => {
+      cur[0] = p + 4;
+      if code_held != 0 {
+        return "{crt::peek_f32(code_held, p)}";
+      }
+      return "0";
+    }
+    TyFloat => {
+      cur[0] = p + 8;
+      if code_held != 0 {
+        return "{crt::peek_f64(code_held, p)}";
+      }
+      return "0";
+    }
+    TyText { dep: _ } => {
+      n = read_u8(code, p);
+      cur[0] = p + 1 + n;
+      return escape_code_text(code, p + 1, n);
+    }
+    TyCharacter => {
+      c = read_u32(code, p);
+      cur[0] = p + 4;
+      return "{c as character}";
+    }
+    TyKeys => {
+      n = read_u8(code, p);
+      q = p + 1;
+      out = "[";
+      for i in 0..n {
+        if i > 0 {
+          out += ", ";
+        }
+        tn = read_i8(code, q);
+        kp = read_u16(code, q + 1);
+        ks = read_i32(code, q + 3);
+        out += "Key {{ type_nr: {tn}, position: {kp}, start: {ks} }}";
+        q += 7;
+      }
+      cur[0] = q;
+      return out + "]";
+    }
+    _ => {
+      return "unknown";
+    }
+  }
+}
+
+// `State::dump_code` for one definition `d_nr`.
+pub fn dump_fn_bytecode(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, op_defs: vector<integer>, code_held: integer, d_nr: integer, annotate_slots: boolean) -> text {
+  def = b.data.definitions[d_nr]!;
+  f = def.variables;
+  r = "{def.name}(";
+  sig_sp = 0;
+  for a in def.attributes {
+    if a#index > 0 {
+      r += ", ";
+    }
+    atp = a.typedef[0] ?? ir::TyVoid;
+    r += "{a.name}: {report::type_show_in(b, f, atp)}[{sig_sp}]";
+    sig_sp += frame::width(atp, true);
+  }
+  r += ")";
+  ret_tp = def.returned[0] ?? ir::TyVoid;
+  if !(ret_tp is TyVoid) {
+    r += " -> {report::type_show_in(b, f, ret_tp)}";
+  }
+  r += "\n";
+
+  start_pos = (st.starts[d_nr] ?? 0) as integer;
+  end_pos = (st.starts[d_nr + 1] ?? 0) as integer;
+  targets = collect_jump_targets(b, op_defs, st.code, start_pos, end_pos);
+  r += "{0:4}[{sig_sp}]: return-address  @abs={start_pos}\n";
+
+  cur: vector<integer> = [start_pos];
+  while (cur[0] ?? 0) < end_pos {
+    p = cur[0] ?? 0;
+    rel = p - start_pos;
+    if targets.contains(p) {
+      r += ":POS{rel}\n";
+    }
+    first = read_u8(st.code, p);
+    op = if first == 255 { 255 + read_u8(st.code, p + 1) } else { first };
+    cur[0] = p + (if first == 255 { 2 } else { 1 });
+    od = op_defs[op] ?? -1;
+    if od < 0 {
+      r += "{rel:4}: ??? (opcode {op})\n";
+      break;
+    }
+    odef = b.data.definitions[od]!;
+    r += "{rel:4}";
+    sp = pair_at(st.stacks, p);
+    if sp >= 0 {
+      r += "[{sp}]";
+    }
+    ln = pair_at(st.lines, p);
+    if ln >= 0 {
+      r += ": [{ln}] ";
+    } else {
+      r += ": ";
+    }
+    r += "{odef.name[2..odef.name.size()]}(";
+    for a in odef.attributes {
+      a_nr = a#index;
+      if a_nr > 0 {
+        r += ", ";
+      }
+      atp = a.typedef[0] ?? ir::TyVoid;
+      if (odef.name == "OpGotoFalseWord" || odef.name == "OpGotoWord") && a_nr == 0 {
+        disp = read_i32(st.code, cur[0] ?? 0);
+        cur[0] = (cur[0] ?? 0) + 4;
+        to = p + 5 + disp - start_pos;
+        r += "jump=:POS{to}";
+      } else if odef.name.ends_with("Jump") && a.name == "step" {
+        disp = read_i32(st.code, cur[0] ?? 0);
+        cur[0] = (cur[0] ?? 0) + 4;
+        to = (cur[0] ?? 0) + disp - start_pos;
+        r += "jump=:POS{to}";
+      } else if (odef.name == "OpGoto" || odef.name == "OpGotoFalse") && a_nr == 0 {
+        disp = read_i8(st.code, cur[0] ?? 0);
+        cur[0] = (cur[0] ?? 0) + 1;
+        to = p + 2 + disp - start_pos;
+        r += "jump=:POS{to}";
+      } else if odef.name == "OpCall" && a_nr == 2 {
+        addr = read_i64(st.code, cur[0] ?? 0) & 4294967295;
+        cur[0] = (cur[0] ?? 0) + 8;
+        r += "fn={fn_name_at_addr(b, st.starts, addr)}";
+      } else if odef.name == "OpStaticCall" {
+        nat_nr = read_u16(st.code, cur[0] ?? 0);
+        cur[0] = (cur[0] ?? 0) + 2;
+        r += img.natives[nat_nr] ?? "lib_fn#{nat_nr}";
+      } else if is_pos_u16_attr(a, a_nr) && sp >= 0 {
+        pos = read_u16(st.code, cur[0] ?? 0);
+        cur[0] = (cur[0] ?? 0) + 2;
+        r += "var[{sp - pos}]";
+      } else if a.mutable {
+        r += "{a.name}: {report::type_show_in(b, f, atp)}";
+      } else {
+        r += "{a.name}={dump_const_attr(st.code, code_held, cur, atp)}";
+      }
+    }
+    r += ")";
+    oret = odef.returned[0] ?? ir::TyVoid;
+    if !(oret is TyVoid) {
+      r += " -> {report::type_show_in(b, f, oret)}";
+    }
+    ktp = pair_at(st.types, p);
+    if ktp >= 0 && ktp != 65535 {
+      if ktp < len(b.types) {
+        r += " type={b.types[ktp]!.name} {ktp}";
+      } else {
+        r += " type=?{ktp}";
+      }
+    }
+    if annotate_slots {
+      vnr = pair_at(st.vars, p);
+      if vnr >= 0 && vnr < len(f.variables) {
+        vv = f.variables[vnr]!;
+        vslot = frame::position(f, vnr) ?? 65535;
+        r += " var={vv.name}[{vslot}]:{report::type_show_in(b, f, vv.type_def[0] ?? ir::TyVoid)}";
+      }
+    }
+    if odef.name == "OpConvRefFromNull" {
+      r += " ; [store-alloc]";
+    } else if odef.name == "OpFreeRef" {
+      r += " ; [store-free]";
+    }
+    r += "\n";
+  }
+  r + "\n"
+}
+
+pub fn dump_variables_with_live(b: ir::Bundle, d: ir::Definition, sops: scope::Ops) -> text {
+  dashes = "";
+  for _ in 0..70 {
+    dashes += "-";
+  }
+  f = d.variables;
+  iv = scope::intervals(d.code[0] ?? ir::NdNull, f, sops);
+  r = "  {"#":<4} {"arg":<4} {"name":<20} {"type":<14} {"scope":<6} {"slot":<12} live\n";
+  r += "  {dashes}\n";
+  for v in f.variables {
+    vi = v#index;
+    arg = if v.argument { "arg" } else { "" };
+    sc = if v.argument { "0" } else if v.scope == 65535 { "-" } else { "{v.scope}" };
+    fd = iv.first_def[vi] ?? 4294967295;
+    lu = iv.last_use[vi] ?? 0;
+    live = if v.argument || fd == 4294967295 { "-" } else { "[{fd}, {lu}]" };
+    r += "  {vi:<4} {arg:<4} {v.name:<20} {report::short_type(v.type_def[0] ?? ir::TyVoid):<14} {sc:<6} {frame::slot(f, vi):<12} {live}\n";
+  }
+  r + "\n"
+}
+
+// `compile::show_code` across all matching definitions in `b`.
+pub fn show_code_str(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, cfg: LogConfig) -> text {
+  op_defs = build_op_defs(b);
+  code_held = if len(st.code) > 0 { crt::hold_bytes(st.code) } else { 0 };
+  sops = scope::ops_of(b);
+  r = "";
+  for d_nr in 0..len(b.data.definitions) {
+    d = b.data.definitions[d_nr]!;
+    if d.def_type != 1 && d.def_type != 2 {
+      continue;
+    }
+    if report::is_op_name(d.name) && !cfg.show_all_functions {
+      continue;
+    }
+    if report::is_stdlib(d.position.file) && !cfg.show_all_functions {
+      continue;
+    }
+    if !show_function(cfg, d.name) {
+      continue;
+    }
+    if cfg.ir {
+      r += report::fn_ir_block(b, d);
+    }
+    if cfg.bytecode && (st.starts[d_nr + 1] ?? 0) > (st.starts[d_nr] ?? 0) {
+      r += "byte-code for {d.position.file}:";
+      r += dump_fn_bytecode(b, img, st, op_defs, code_held, d_nr, cfg.annotate_slots);
+    }
+    if cfg.show_variables {
+      r += "variables for {d.position.file}:{report::header(b, d)}\n";
+      r += dump_variables_with_live(b, d, sops);
+    }
+  }
+  if code_held != 0 {
+    crt::free_held(code_held);
+  }
+  r
+}
+
+fn show_ir_only_str(b: ir::Bundle, cfg: LogConfig) -> text {
+  r = "";
+  for d in b.data.definitions {
+    if d.def_type != 1 && d.def_type != 2 {
+      continue;
+    }
+    if report::is_op_name(d.name) && !cfg.show_all_functions {
+      continue;
+    }
+    if report::is_stdlib(d.position.file) && !cfg.show_all_functions {
+      continue;
+    }
+    if !show_function(cfg, d.name) {
+      continue;
+    }
+    r += report::fn_ir_block(b, d);
+  }
+  r
+}
+
+// ── Compact store value dumper (`Stores::dump_compact`, `src/database/format.rs:2800`) ──
+
+fn shown_dump_field(f: ir::DbField) -> boolean {
+  f.name != "enum" && !f.name.starts_with("#")
+}
+
+fn enum_val_name(ts: vector<ir::DbType>, tp: integer, val: integer) -> text {
+  if val <= 0 {
+    return "null";
+  }
+  if tp < 0 || tp >= len(ts) {
+    return "?";
+  }
+  match ts[tp]!.parts[0]! {
+    PtEnum { values } => {
+      if val - 1 < len(values) {
+        return values[val - 1]!.name;
+      }
+      "?"
+    }
+    _ => "?",
+  }
+}
+
+fn dump_compact_at(buf: &vector<u8>, ts: vector<ir::DbType>, store_nr: integer, rec: integer, pos: integer, tp: integer, indent: integer, max_depth: integer, max_elems: integer, o: &text) {
+  if rec == 0 {
+    o += "null";
+    return;
+  }
+  if !crt::store_live(store_nr) {
+    o += "ref({store_nr},{rec},{pos})=<freed>";
+    return;
+  }
+  if tp == 0 {
+    o += crt::show_leaf_in(buf, 0, store_nr, rec, pos, 0, 0, false);
+    return;
+  }
+  if tp == 1 {
+    o += "{crt::show_leaf_in(buf, 1, store_nr, rec, pos, 0, 0, false)}l";
+    return;
+  }
+  if tp == 2 {
+    o += "{crt::show_leaf_in(buf, 2, store_nr, rec, pos, 0, 0, false)}f";
+    return;
+  }
+  if tp == 3 {
+    o += crt::show_leaf_in(buf, 3, store_nr, rec, pos, 0, 0, false);
+    return;
+  }
+  if tp == 4 {
+    b = crt::get_w(crt::W_BYTE, store_nr, rec, pos, 0, 0) ?? 255;
+    o += if b == 0 { "false" } else if b == 255 { "null" } else { "true" };
+    return;
+  }
+  if tp == 5 {
+    s = crt::show_leaf_in(buf, 5, store_nr, rec, pos, 2, 0, false);
+    o += s;
+    return;
+  }
+  if tp == 6 {
+    ch = crt::get_w(8, store_nr, rec, pos, 0, 0) ?? 0;
+    o += "'{ch as character}'";
+    return;
+  }
+  if tp < 0 || tp >= len(ts) {
+    o += "?type({tp})";
+    return;
+  }
+  match ts[tp]!.parts[0]! {
+    PtEnum { values } => {
+      v = crt::get_w(crt::W_BYTE, store_nr, rec, pos, 0, 0) ?? 0;
+      if v <= 0 {
+        o += "null";
+      } else if v - 1 < len(values) {
+        ev = values[v - 1]!;
+        o += ev.name;
+        if ev.nr != 65535 && ev.nr < len(ts) {
+          match ts[ev.nr]!.parts[0]! {
+            PtEnumValue { value: _, fields } => {
+              o += " ";
+              dump_compact_struct(buf, ts, store_nr, rec, pos, fields, indent, max_depth, max_elems, o);
+            }
+            _ => {}
+          }
+        }
+      } else {
+        o += "?";
+      }
+    }
+    PtStruct { fields } => dump_compact_struct(buf, ts, store_nr, rec, pos, fields, indent, max_depth, max_elems, o),
+    PtEnumValue { value: _, fields } => dump_compact_struct(buf, ts, store_nr, rec, pos, fields, indent, max_depth, max_elems, o),
+    PtVector { content } => dump_compact_list(buf, ts, store_nr, rec, pos, content, indent, max_depth, max_elems, o),
+    PtArray { content } => dump_compact_list(buf, ts, store_nr, rec, pos, content, indent, max_depth, max_elems, o),
+    PtSorted { content, keys: _ } => dump_compact_list(buf, ts, store_nr, rec, pos, content, indent, max_depth, max_elems, o),
+    PtOrdered { content, keys: _ } => dump_compact_list(buf, ts, store_nr, rec, pos, content, indent, max_depth, max_elems, o),
+    PtIndex { content, keys: _ } => dump_compact_list(buf, ts, store_nr, rec, pos, content, indent, max_depth, max_elems, o),
+    PtHash { content: _, fields: _ } => {
+      n = crt::vec_len(store_nr, rec, pos);
+      o += "#{store_nr}.? [{n} items]";
+    }
+    PtRadix { content: _, fields: _ } => {
+      n = crt::vec_len(store_nr, rec, pos);
+      o += "#{store_nr}.? [{n} items]";
+    }
+    PtTrie { content: _, key: _ } => {
+      n = crt::vec_len(store_nr, rec, pos);
+      o += "#{store_nr}.? [{n} items]";
+    }
+    PtByte { start, nullable } => {
+      o += crt::show_leaf_in(buf, crt::SHOW_BYTE, store_nr, rec, pos, 0, start, nullable);
+    }
+    PtShort { start, nullable } => {
+      o += crt::show_leaf_in(buf, crt::SHOW_SHORT, store_nr, rec, pos, 0, start, nullable);
+    }
+    PtShortRaw { start, nullable } => {
+      o += crt::show_leaf_in(buf, crt::SHOW_SHORT_RAW, store_nr, rec, pos, 0, start, nullable);
+    }
+    PtInt { start: _, nullable } => {
+      o += crt::show_leaf_in(buf, crt::SHOW_INT4, store_nr, rec, pos, 0, 0, nullable);
+    }
+    PtIntRaw { start: _, nullable } => {
+      o += crt::show_leaf_in(buf, crt::SHOW_INT_RAW, store_nr, rec, pos, 0, 0, nullable);
+    }
+    PtDbRef => {
+      rs = (crt::get_w(8, store_nr, rec, pos, 0, 0) ?? 65535) & 65535;
+      rr = crt::get_w(8, store_nr, rec, pos, 4, 0) ?? 0;
+      rp = crt::get_w(8, store_nr, rec, pos, 8, 0) ?? 0;
+      if rr == 0 || crt::ref_removed(rs, rr) {
+        o += "null";
+      } else if rs >= 65534 {
+        o += "iterator";
+      } else {
+        o += "DbRef({rs},{rr},{rp})";
+      }
+    }
+    PtChildRec { content } => {
+      crec = crt::get_w(8, store_nr, rec, pos, 0, 0) ?? 0;
+      if crec == 0 {
+        o += "null";
+      } else {
+        dump_compact_at(buf, ts, store_nr, crec, 8, content, indent, max_depth, max_elems, o);
+      }
+    }
+    _ => {
+      o += "?base({tp})";
+    }
+  }
+}
+
+fn dump_compact_struct(buf: &vector<u8>, ts: vector<ir::DbType>, store_nr: integer, rec: integer, pos: integer, fields: vector<ir::DbField>, indent: integer, max_depth: integer, max_elems: integer, o: &text) {
+  o += "#{store_nr}.{rec}";
+  if indent >= max_depth {
+    o += " {{...}}";
+    return;
+  }
+  o += " {{";
+  first = true;
+  for fld in fields {
+    if !shown_dump_field(fld) {
+      continue;
+    }
+    if !first {
+      o += ",";
+    }
+    first = false;
+    o += " {fld.name}: ";
+    dump_compact_at(buf, ts, store_nr, rec, pos + fld.position, fld.content, indent + 1, max_depth, max_elems, o);
+  }
+  o += " }}";
+}
+
+fn dump_compact_list(buf: &vector<u8>, ts: vector<ir::DbType>, store_nr: integer, rec: integer, pos: integer, content: integer, indent: integer, max_depth: integer, max_elems: integer, o: &text) {
+  vec_rec = if rec > 0 { crt::get_w(8, store_nr, rec, pos, 0, 0) ?? 0 } else { 0 };
+  total = if rec > 0 { crt::vec_len(store_nr, rec, pos) } else { 0 };
+  o += "#{store_nr}.{vec_rec}";
+  if indent >= max_depth {
+    o += " [{total} items...]";
+    return;
+  }
+  o += " [";
+  esz = if content >= 0 && content < len(ts) { ts[content]!.size } else { 4 };
+  got = crt::null_ref();
+  limit = if total > max_elems { max_elems } else { total };
+  for i in 0..limit {
+    if i > 0 {
+      o += ",";
+    }
+    o += " ";
+    crt::vec_get(got, store_nr, rec, pos, esz, i);
+    dump_compact_at(buf, ts, got[0] ?? store_nr, got[1] ?? 0, got[2] ?? 0, content, indent + 1, max_depth, max_elems, o);
+  }
+  if total > max_elems {
+    o += " ...{total - max_elems} more";
+  }
+  o += " ]";
+}
+
+// Pop and format one stack value according to `tp` (`State::dump_stack`).
+fn dump_stack_val(b: ir::Bundle, st: bgen_image::Stream, s: state::State, tp: ir::TypeT, code: integer, buf: &vector<u8>) -> text {
+  match tp {
+    TyInteger { spec: _ } => {
+      if s.stack_pos < 8 {
+        return "<stack-oob>";
+      }
+      s.stack_pos -= 8;
+      v = crt::stack_get(crt::SW_I64, s.stk, s.stack_pos);
+      return if v == null { "-9223372036854775808" } else { "{v}" };
+    }
+    TyCharacter => {
+      c = s.get_stack_char();
+      return if c == 0 { "null" } else { "'{c as character}'" };
+    }
+    TyEnum { n, is_ref, dep: _ } => {
+      if !is_ref {
+        val = s.get_stack_u8();
+        if code < 0 {
+          return "{val}";
+        }
+        ktp = pair_at(st.types, code);
+        if ktp < 0 {
+          ktp = if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.known_type } else { code };
+        }
+        return "{enum_val_name(s.types, ktp, val)}({val})";
+      }
+      val = s.get_stack_dbref();
+      ktp = pair_at(st.types, code);
+      if ktp < 0 && n >= 0 && n < len(b.data.definitions) {
+        ktp = b.data.definitions[n]!.known_type;
+      }
+      if ktp < 0 || ktp == 65535 || val.store_nr == state::NULL_STORE {
+        return "ref({val.store_nr},{val.rec},{val.pos})";
+      }
+      if !crt::store_live(val.store_nr) {
+        return "ref({val.store_nr},{val.rec},{val.pos})=<freed>";
+      }
+      out = "";
+      dump_compact_at(buf, s.types, val.store_nr, val.rec, val.pos, ktp, 0, 2, 8, out);
+      return out;
+    }
+    TySingle => "{s.get_stack_f32()}",
+    TyFloat => "{s.get_stack_f64()}",
+    TyText { dep: _ } => {
+      if s.stack_pos < 16 {
+        return "<stack-oob>";
+      }
+      sv = s.get_stack_str();
+      if sv == null {
+        return "null";
+      }
+      escaped = sv!.replace("\"", "\\\"");
+      return "\"{escaped}\"";
+    }
+    TyBoolean => if s.get_stack_u8() == 1 { "true" } else { "false" },
+    TyReference { n, dep: _ } => {
+      val = s.get_stack_dbref();
+      ktp = if code >= 0 { pair_at(st.types, code) } else { -1 };
+      if ktp < 0 && n >= 0 && n < len(b.data.definitions) {
+        ktp = b.data.definitions[n]!.known_type;
+      }
+      if ktp < 0 || ktp == 65535 || val.store_nr == state::NULL_STORE {
+        return "ref({val.store_nr},{val.rec},{val.pos})";
+      }
+      if !crt::store_live(val.store_nr) {
+        return "ref({val.store_nr},{val.rec},{val.pos})=<freed>";
+      }
+      out = "";
+      dump_compact_at(buf, s.types, val.store_nr, val.rec, val.pos, ktp, 0, 2, 8, out);
+      return out;
+    }
+    TyVector { inner: _, dep: _ } => {
+      val = s.get_stack_dbref();
+      ktp = if code >= 0 { pair_at(st.types, code) } else { -1 };
+      if ktp < 0 || ktp == 65535 || val.store_nr == state::NULL_STORE {
+        return "ref({val.store_nr},{val.rec},{val.pos})";
+      }
+      if !crt::store_live(val.store_nr) {
+        return "ref({val.store_nr},{val.rec},{val.pos})=<freed>";
+      }
+      out = "";
+      dump_compact_at(buf, s.types, val.store_nr, val.rec, val.pos, ktp, 0, 2, 8, out);
+      return out;
+    }
+    _ => "unknown",
+  }
+}
+
+fn dump_return_result(st: bgen_image::Stream, s: state::State, code: integer, buf: &vector<u8>) -> text {
+  ktp = pair_at(st.types, code);
+  if ktp < 0 || ktp == 65535 {
+    return "";
+  }
+  saved = s.stack_pos;
+  res = "";
+  if ktp == 0 || ktp == 1 {
+    s.stack_pos -= 8;
+    v = crt::stack_get(crt::SW_I64, s.stk, s.stack_pos);
+    res = if v == null { "-9223372036854775808" } else { "{v}" };
+  } else if ktp == 2 {
+    res = "{s.get_stack_f32()}";
+  } else if ktp == 3 {
+    res = "{s.get_stack_f64()}";
+  } else if ktp == 4 {
+    res = if s.get_stack_u8() == 1 { "true" } else { "false" };
+  } else if ktp == 5 {
+    sv = s.get_stack_str();
+    res = if sv == null { "null" } else { "\"{sv!.replace("\"", "\\\"")}\"" };
+  } else if ktp == 6 {
+    res = "{s.get_stack_char() as character}";
+  } else if ktp < len(s.types) {
+    match s.types[ktp]!.parts[0]! {
+      PtEnum { values: _ } => {
+        val = s.get_stack_u8();
+        res = "{enum_val_name(s.types, ktp, val)}({val})";
+      }
+      PtStruct { fields: _ } => {
+        val = s.get_stack_dbref();
+        dump_compact_at(buf, s.types, val.store_nr, val.rec, val.pos, ktp, 0, 2, 8, res);
+      }
+      PtEnumValue { value: _, fields: _ } => {
+        val = s.get_stack_dbref();
+        dump_compact_at(buf, s.types, val.store_nr, val.rec, val.pos, ktp, 0, 2, 8, res);
+      }
+      PtVector { content: _ } => {
+        val = s.get_stack_dbref();
+        dump_compact_at(buf, s.types, val.store_nr, val.rec, val.pos, ktp, 0, 2, 8, res);
+      }
+      _ => {}
+    }
+  }
+  after = s.stack_pos;
+  s.stack_pos = saved;
+  if res == "" { "" } else { " -> {res}[{after}]" }
+}
+
+struct TraceSink {
+  tail_cap: integer,
+  ring: vector<text>,
+  head: integer,
+}
+
+fn emit_trace_line(sink: &TraceSink, line: text) {
+  if sink.tail_cap <= 0 {
+    eprintln(line);
+    return;
+  }
+  if len(sink.ring) < sink.tail_cap {
+    sink.ring += [line];
+  } else {
+    sink.ring[sink.head] = line;
+    sink.head = (sink.head + 1) % sink.tail_cap;
+  }
+}
+
+fn flush_trace_sink(sink: TraceSink) {
+  n = len(sink.ring);
+  for i in 0..n {
+    idx = (sink.head + i) % n;
+    eprintln(sink.ring[idx] ?? "");
+  }
+}
+
+// Format one step's prefix (`State::log_step`), preserving `s.code_pos` and `s.stack_pos`.
+fn format_log_step(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, s: state::State, odef: ir::Definition, code: integer, def_pos: integer, end_pc: integer, cur_d_nr: integer, frame_offset: integer, cfg: LogConfig, buf: &vector<u8>) -> text {
+  cur = s.code_pos;
+  stack = s.stack_pos;
+  minus = if cur > def_pos { def_pos } else { 0 };
+  shown_pc = cur - minus - 1;
+  out = "{shown_pc:5}:[{stack}]";
+  if cfg.check_bridging {
+    compile_pos = pair_at(st.stacks, code);
+    if compile_pos >= 0 {
+      expected = compile_pos + frame_offset;
+      if stack != expected {
+        out += " [BRIDGING VIOLATION: runtime={stack} expected={expected}]";
+      }
+    }
+  }
+  ln = pair_at(st.lines, cur);
+  if ln >= 0 {
+    out += " [{ln}]";
+  }
+  out += " {odef.name[2..odef.name.size()]}(";
+  n_attrs = len(odef.attributes);
+  parts: vector<text> = [for _ in 0..n_attrs { "" }];
+  pc_cur: vector<integer> = [cur];
+  for a in odef.attributes {
+    a_nr = a#index;
+    if !a.mutable {
+      if odef.name == "OpStaticCall" {
+        nr = read_u16(st.code, pc_cur[0] ?? 0);
+        s.code_pos = cur;
+        s.stack_pos = stack;
+        return "{out}{img.natives[nr] ?? "lib_fn#{nr}"})";
+      } else if odef.name == "OpReturn" && a_nr == 0 {
+        p0 = pc_cur[0] ?? 0;
+        ret_b = read_u16(st.code, p0);
+        disc_b = read_u16(st.code, p0 + 4);
+        pc_cur[0] = p0 + 2;
+        ret_sp = stack - disc_b + ret_b;
+        addr = crt::stack_get(crt::SW_U32, s.stk, ret_sp);
+        shown_addr = if addr == end_pc { 4294967295 } else { addr };
+        parts[a_nr] = "ret={shown_addr}[{ret_sp}]";
+      } else if odef.name == "OpCall" && a_nr == 2 {
+        addr = read_i64(st.code, pc_cur[0] ?? 0) & 4294967295;
+        pc_cur[0] = (pc_cur[0] ?? 0) + 8;
+        parts[a_nr] = "fn={fn_name_at_addr(b, st.starts, addr)}";
+      } else if odef.name.starts_with("OpGoto") && a_nr == 0 {
+        p0 = pc_cur[0] ?? 0;
+        disp = if odef.name.ends_with("Word") { read_i32(st.code, p0) } else { read_i8(st.code, p0) };
+        w = if odef.name.ends_with("Word") { 5 } else { 2 };
+        pc_cur[0] = p0 + (w - 1);
+        to = cur + w + disp - minus;
+        parts[a_nr] = "jump={to}";
+      } else if (odef.name.starts_with("OpIntV") || odef.name.starts_with("OpCmpIntV")) && (a.name == "a" || a.name == "b") {
+        pos = read_u16(st.code, pc_cur[0] ?? 0);
+        pc_cur[0] = (pc_cur[0] ?? 0) + 2;
+        abs_slot = stack - pos;
+        key = code + (if a.name == "a" { 1 } else { 2 });
+        ann = "";
+        if cfg.annotate_slots && cur_d_nr >= 0 {
+          vnr = pair_at(st.vars, key);
+          if vnr >= 0 && vnr < len(b.data.definitions[cur_d_nr]!.variables.variables) {
+            ann = "={b.data.definitions[cur_d_nr]!.variables.variables[vnr]!.name}";
+          }
+        }
+        parts[a_nr] = "{a.name}=var[{abs_slot}]{ann}";
+      } else if is_pos_u16_attr(a, a_nr) {
+        pos = read_u16(st.code, pc_cur[0] ?? 0);
+        pc_cur[0] = (pc_cur[0] ?? 0) + 2;
+        abs_slot = stack - pos;
+        ann = "";
+        if cfg.annotate_slots && cur_d_nr >= 0 {
+          vnr = pair_at(st.vars, code);
+          if vnr >= 0 && vnr < len(b.data.definitions[cur_d_nr]!.variables.variables) {
+            ann = "={b.data.definitions[cur_d_nr]!.variables.variables[vnr]!.name}";
+          }
+        }
+        parts[a_nr] = "var[{abs_slot}]{ann}";
+      } else {
+        parts[a_nr] = "{a.name}={dump_const_attr(st.code, s.code_held, pc_cur, a.typedef[0] ?? ir::TyVoid)}";
+      }
+    }
+  }
+  // Pop mutable stack operands in reverse attribute order (`src/state/debug.rs:1798`).
+  a_rev = n_attrs - 1;
+  while a_rev >= 0 {
+    a = odef.attributes[a_rev]!;
+    if a.mutable {
+      atp = a.typedef[0] ?? ir::TyVoid;
+      if (odef.name == "OpPutFnRef" || odef.name == "OpVarFnRef") && (atp is TyText) {
+        s.stack_pos -= 16;
+        parts[a_rev] = "{a.name}: fn-ref[{s.stack_pos}]";
+      } else {
+        v = dump_stack_val(b, st, s, atp, -1, buf);
+        parts[a_rev] = "{a.name}={v}[{s.stack_pos}]";
+      }
+    }
+    a_rev -= 1;
+  }
+  for p_str in parts {
+    if p_str#index > 0 {
+      out += ", ";
+    }
+    out += p_str;
+  }
+  s.code_pos = cur;
+  s.stack_pos = stack;
+  out + ")"
+}
+
+fn format_log_result(b: ir::Bundle, st: bgen_image::Stream, s: state::State, odef: ir::Definition, code: integer, buf: &vector<u8>) -> text {
+  if odef.name == "OpReturn" {
+    return dump_return_result(st, s, code, buf);
+  }
+  oret = odef.returned[0] ?? ir::TyVoid;
+  if oret is TyVoid {
+    if odef.name == "OpFreeRef" {
+      return " ; store-free max={crt::live_stores()}";
+    }
+    return "";
+  }
+  saved = s.stack_pos;
+  v = dump_stack_val(b, st, s, oret, code, buf);
+  after = s.stack_pos;
+  s.stack_pos = saved;
+  " -> {v}[{after}]"
+}
+
+// Run entry definition `d` under `LOFT_LOG` (`src/test_runner.rs:2034` + `State::execute_log`).
+pub fn run_def_logged(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, s: state::State, d: integer, fn_name: text, cfg: LogConfig, emit_header: boolean) -> boolean {
+  if emit_header {
+    eprintln("=== {fn_name} ===");
+    static_txt = show_code_str(b, img, st, cfg);
+    if static_txt != "" {
+      eprint(static_txt);
+    }
+  }
+  if cfg.ir {
+    ir_txt = show_ir_only_str(b, cfg);
+    if ir_txt != "" {
+      eprint(ir_txt);
+    }
+  }
+  if !cfg.execution || !show_function(cfg, fn_name) {
+    return fill_run::run_def(b, img, s, d);
+  }
+
+  // Align entry stack base to 8 (`entry_base = aligned_stack_step(4)`) so runtime `[sp]` and
+  // `var[slot]` offsets match the Rust interpreter's `execute_log_steps`.
+  s.stack_pos = 8;
+  ef = fill_run::prepare_def(b, img, s, d);
+  if !ef.ok {
+    return false;
+  }
+  op_defs = build_op_defs(b);
+  def_pos = (st.starts[d] ?? 0) as integer;
+  prev_fn_start = def_pos;
+  root_compile_start = pair_at(st.stacks, def_pos);
+  if root_compile_start < 0 {
+    root_compile_start = 8;
+  }
+  frame_offset = 8 - root_compile_start;
+
+  sink = TraceSink { tail_cap: cfg.trace_tail, ring: [], head: 0 };
+  emit_trace_line(sink, "Execute {fn_name}:");
+  ctx = fill_run::new_step_ctx(img);
+  buf: vector<u8> = [for _ in 0..256 { 0 as u8 }];
+  steps = 0;
+
+  while s.code_pos != ef.end_pc && !s.stopped {
+    code = s.code_pos;
+    op = s.code_u8();
+    if op == 255 {
+      op = 255 + s.code_u8();
+    }
+    od = op_defs[op] ?? -1;
+    cur_d_nr = fn_d_nr_for_pos(b, st.starts, code);
+    if cur_d_nr >= 0 {
+      fn_st = (st.starts[cur_d_nr] ?? 0) as integer;
+      if fn_st != prev_fn_start {
+        prev_fn_start = fn_st;
+        cst = pair_at(st.stacks, fn_st);
+        if cst >= 0 {
+          frame_offset = s.stack_pos - cst;
+        }
+      }
+    }
+    trace_this = false;
+    step_prefix = "";
+    if od >= 0 {
+      odef = b.data.definitions[od]!;
+      op_base = odef.name[2..odef.name.size()];
+      trace_this = trace_opcode(cfg, op_base);
+      if trace_this {
+        step_prefix = format_log_step(b, img, st, s, odef, code, def_pos, ef.end_pc, cur_d_nr, frame_offset, cfg, buf);
+      }
+    }
+    arm_done = fill_run::exec_fetched_op(img, s, op, ctx);
+    if trace_this && od >= 0 {
+      odef = b.data.definitions[od]!;
+      suffix = format_log_result(b, st, s, odef, code, buf);
+      emit_trace_line(sink, "{step_prefix}{suffix}");
+      steps += 1;
+      if steps >= 10000000 {
+        s.stop("Too many operations");
+      }
+    }
+    if arm_done {
+      break;
+    }
+  }
+  if s.fault == "" {
+    emit_trace_line(sink, "Finished");
+  }
+  if sink.tail_cap > 0 {
+    flush_trace_sink(sink);
+  }
+  fill_run::finish_def(b, s, d, ef);
+  s.fault == ""
+}
+
+// ── `loft introspect` report (`src/introspect.rs::emit_all`) ──
+
+fn json_escape_str(s: text) -> text {
+  out = "\"";
+  for i in 0..s.size() {
+    b = s.byte_at(i);
+    if b == 34 {
+      out += "\\\"";
+    } else if b == 92 {
+      out += "\\\\";
+    } else if b == 10 {
+      out += "\\n";
+    } else if b == 13 {
+      out += "\\r";
+    } else if b == 9 {
+      out += "\\t";
+    } else {
+      out += "{b as character}";
+    }
+  }
+  out + "\""
+}
+
+fn fn_matches_filter(name: text, fn_filter: vector<text>) -> boolean {
+  if len(fn_filter) == 0 {
+    return true;
+  }
+  for f in fn_filter {
+    if name == f || name == "n_{f}" || name.contains(f) {
+      return true;
+    }
+  }
+  false
+}
+
+fn emit_introspect_slots(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolean) -> text {
+  sops = scope::ops_of(b);
+  r = "";
+  for d in b.data.definitions {
+    if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") {
+      continue;
+    }
+    if !all_fns && report::is_stdlib(d.position.file) {
+      continue;
+    }
+    if !fn_matches_filter(d.name, fn_filter) || len(d.variables.variables) == 0 {
+      continue;
+    }
+    r += "fn {d.name}:\n";
+    r += dump_variables_with_live(b, d, sops);
+    r += "\n";
+  }
+  r
+}
+
+fn emit_introspect_types(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolean) -> text {
+  dashes = "";
+  for _ in 0..70 {
+    dashes += "-";
+  }
+  r = "";
+  for d in b.data.definitions {
+    if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") {
+      continue;
+    }
+    if !all_fns && report::is_stdlib(d.position.file) {
+      continue;
+    }
+    if !fn_matches_filter(d.name, fn_filter) || len(d.variables.variables) == 0 {
+      continue;
+    }
+    f = d.variables;
+    r += "fn {d.name} -> {report::type_show_in(b, f, d.returned[0] ?? ir::TyVoid)}:\n";
+    r += "  {"#":<4} {"arg":<4} {"name":<24} type [deps]\n";
+    r += "  {dashes}\n";
+    for v in f.variables {
+      arg = if v.argument { "arg" } else { "" };
+      r += "  {v#index:<4} {arg:<4} {v.name:<24} {report::type_show_in(b, f, v.type_def[0] ?? ir::TyVoid)}\n";
+    }
+    r += "\n";
+  }
+  r
+}
+
+pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, sections: vector<text>, fn_filter: vector<text>, all_fns: boolean, as_json: boolean) -> text {
+  want_all = len(sections) == 0;
+  want_bc = want_all || sections.contains("bytecode");
+  want_slots = want_all || sections.contains("slots");
+  want_types = want_all || sections.contains("types");
+  want_own = sections.contains("ownership");
+
+  bc_txt = "";
+  if want_bc {
+    cfg = static_config();
+    cfg.annotate_slots = true;
+    cfg.show_all_functions = all_fns;
+    if len(fn_filter) > 0 {
+      cfg.has_fn_filter = true;
+      cfg.show_functions = fn_filter;
+    } else if !all_fns {
+      user_fns: vector<text> = [];
+      for d in b.data.definitions {
+        if d.def_type == 1 && (d.name.starts_with("n_") || d.name.starts_with("t_")) && !d.name.starts_with("n___lambda_") && !report::is_stdlib(d.position.file) {
+          user_fns += [d.name];
+        }
+      }
+      cfg.has_fn_filter = true;
+      cfg.show_functions = user_fns;
+    }
+    bc_txt = show_code_str(b, img, st, cfg);
+  }
+  slots_txt = if want_slots { emit_introspect_slots(b, fn_filter, all_fns) } else { "" };
+  types_txt = if want_types { emit_introspect_types(b, fn_filter, all_fns) } else { "" };
+  own_txt = if want_own { own::ownership_report(b) } else { "" };
+
+  if as_json {
+    jparts: vector<text> = [];
+    if want_bc {
+      jparts += ["\"bytecode\":{json_escape_str(bc_txt)}"];
+    }
+    if want_slots {
+      jparts += ["\"slots\":{json_escape_str(slots_txt)}"];
+    }
+    if want_types {
+      jparts += ["\"types\":{json_escape_str(types_txt)}"];
+    }
+    if want_own {
+      jparts += ["\"ownership\":{json_escape_str(own_txt)}"];
+    }
+    return "{{{jparts.join(",")}}}\n";
+  }
+
+  out = "";
+  first = true;
+  if want_bc {
+    out += "=== bytecode ===\n{bc_txt}";
+    first = false;
+  }
+  if want_slots {
+    if !first {
+      out += "\n";
+    }
+    out += "=== slots ===\n{slots_txt}";
+    first = false;
+  }
+  if want_types {
+    if !first {
+      out += "\n";
+    }
+    out += "=== types ===\n{types_txt}";
+    first = false;
+  }
+  if want_own {
+    if !first {
+      out += "\n";
+    }
+    out += "=== ownership ===\n{own_txt}";
+  }
+  out
+}
