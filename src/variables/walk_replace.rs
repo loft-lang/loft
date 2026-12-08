@@ -196,6 +196,7 @@ impl WalkReplaceFn {
                 .for_each(&mut fix);
         }
         self.writes.iter_mut().for_each(|w| fix(&mut w.place));
+        self.marks.iter_mut().for_each(|m| fix(&mut m.place));
         for w in &mut self.walks {
             w.src_places
                 .iter_mut()
