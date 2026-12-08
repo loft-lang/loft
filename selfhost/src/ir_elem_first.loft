@@ -149,7 +149,10 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     }
     b.data.definitions[d#index].code = [code];
     // Each paired temp now IS its element's field: it depends on the element.
-    f = b.data.definitions[d#index]!.variables;
+    f = &b.data.definitions[d#index].variables;
+    if f == null {
+      continue;
+    }
     for p in map.pairs {
       for bd in p.binds {
         f.variables[bd.tmp].type_def = [el_types::with_deps(f.variables[bd.tmp]!.type_def[0] ?? ir::TyVoid, [p.elm])];

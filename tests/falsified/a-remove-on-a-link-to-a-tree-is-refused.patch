@@ -1,0 +1,13 @@
+diff --git a/src/parser/list_unlink.rs b/src/parser/list_unlink.rs
+index c075af6abe..fe524c08a2 100644
+--- a/src/parser/list_unlink.rs
++++ b/src/parser/list_unlink.rs
+@@ -192,7 +192,7 @@ impl Parser {
+             .map(|a| self.data.attr_name(d, a))
+             .collect();
+         let tp = self.data.def(d).name().to_string();
+-        if own.is_empty() {
++        if own.len() != 1 {
+             diagnostic!(
+                 self.lexer,
+                 Level::Error,

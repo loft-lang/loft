@@ -1213,6 +1213,7 @@ fn cell_every_whole_image_loader_converts() {
     let _ = loft::file_access::remove_dir_all(&dir);
 }
 
+// Guards the finding written up in doc/security/2026-11-store-load-url-sidecar-pin.md.
 /// `store_load_url`'s fourth argument pins the layout sidecar beside the image: the
 /// `.dschema` decides how the pinned bytes are read, so whoever can change it on the host
 /// could change what the image means.  Expected, both backends: the image pin alone loads
@@ -2216,6 +2217,7 @@ fn an_added_or_removed_child_field_upgrades() {
     assert!(text.contains("T.next"), "named as a removed field:\n{text}");
 }
 
+// Guards the finding written up in doc/security/2026-11-c-layout-reader-overflow.md.
 /// A struct with more fields of one type than the layout has types, four times over: 60 texts
 /// in a layout of five types.  The C converter's walk of the types a type reaches kept a work
 /// stack of `count * 4 + 8` entries and pushed a field's type once per FIELD that named it, so
@@ -2243,6 +2245,7 @@ fn cell_a_struct_wider_than_its_layout_has_types() {
     );
 }
 
+// Guards the finding written up in doc/security/2026-11-c-layout-reader-overflow.md.
 /// A sidecar that states one field's index group twice: the second statement replaces the
 /// first, as each backend's layout reader keeps the last fact it reads.  The first statement
 /// here names 400 members and the second one, so a reader that kept counting from the first
@@ -2393,6 +2396,7 @@ fn cell_a_qualified_type_whose_field_changed_is_still_refused() {
     }
 }
 
+// Guards the finding written up in doc/security/2026-11-lone-nul-text-read-as-null.md.
 /// `@FR-L-Null-Text` × `@FR-S-Format`, `@C171` — an image written while a null text was stored as a
 /// record holding one NUL byte still reads every such slot as null.  The image is
 /// `tests/golden/images/null-text-n0` (`tests/golden/images/null-text.loft`): a nullable and a

@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// a variant base that is a PARAMETER, a FIELD and a CALL result.
+// EXPECT: B1,2,x B1,0,x B2,0,y
+enum Node { Leaf { v: integer }, Bin { l: integer, r: integer, tag: text } }
+fn show(n: Node) -> text { match n { Leaf { v } => "L{v}", Bin { l, r, tag } => "B{l},{r},{tag}" } }
+struct H { b: Bin, n: integer }
+fn bump(b: Bin) -> Bin { Bin { l: b.l + 1, ..b } }
+fn main() {
+  h = H { b: Bin { l: 1, r: 2, tag: "x" }, n: 3 };
+  d = Bin { r: 0, ..h.b };
+  e = Bin { tag: "y", ..bump(d) };
+  println("{show(h.b)} {show(d)} {show(e)}");
+}

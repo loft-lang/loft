@@ -9253,6 +9253,33 @@ impl Data {
         self.out_of_line_def(inner)
     }
 
+    /// `@C192`, `@FR-I-Remove` — the one field of the struct `d` that links to its own kind, when
+    /// `d` is a LIST node: a struct with exactly one out-of-line field of its own type.  `None` for
+    /// a tree (two such fields), a struct-enum, and a struct with none.
+    #[must_use]
+    pub fn list_link_field(&self, d: u32) -> Option<usize> {
+        if d == u32::MAX || !matches!(self.def_type(d), DefType::Struct) {
+            return None;
+        }
+        let mut found = None;
+        for a in 0..self.attributes(d) {
+            if !self.field_is_out_of_line(d, a) {
+                continue;
+            }
+            let Some(fd) = self.out_of_line_def(&self.attr_type(d, a)) else {
+                continue;
+            };
+            if self.nullable_payload_struct(fd).unwrap_or(fd) != d {
+                continue;
+            }
+            if found.is_some() {
+                return None;
+            }
+            found = Some(a);
+        }
+        found
+    }
+
     /// `@FR-B-OutOfLine`, `@FR-B-RefType-Return` — the definition `d` of an out-of-line struct or
     /// struct-enum named by `tp` (peeling `&` and `?`), or `None` for any other type.
     #[must_use]

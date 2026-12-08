@@ -131,6 +131,11 @@ one of the points named here.
                 that starts a worker makes the worker's context before the thread starts; the
                 worker alone uses it until it ends, and ends it itself; the starter reads what the
                 worker left only after joining it.  Thread start and join are the only hand-overs.
+                A hosted unit called on an interpreter's `Stores` works IN that context: its
+                vector walks are walks of the context, kept in the unit and told every move
+                the interpreter or another unit makes (`walks::moved`), as it tells them its
+                own (`HostedTable::walk`), so a move either side makes reaches a walk either
+                side runs (loft#2843).
   (C-Shared)    a worker's store table is ITS OWN copy of its starter's, in which every store the
                 starter had is shared and read-only.  A context writes only the stores its own
                 table made; a shared store is never grown while workers run (a call that would

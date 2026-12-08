@@ -51,6 +51,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       register_enum(e, d#index);
     }
   }
+  note_stored_ref_targets(e);
   synth_nullable_struct_fields(e);
   // A unit variant of a struct enum is a record too: its one field, `enum`, holds its ordinal.
   for d in e.b.data.definitions {
@@ -456,6 +457,52 @@ fn register_enum(e: el::El, d: integer) {
   e.b.data.definitions[d].known_type = num;
 }
 
+// `@FR-H-Removed`, `@C145` (`src/data.rs:8981` `note_stored_ref_targets`): record structs named by
+// any non-closure stored `reference<T>` field.
+pub fn note_stored_ref_targets(e: el::El) {
+  targets: vector<integer> = [];
+  for d in e.b.data.definitions {
+    if !(d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) || starts_with(d.name, "__closure_") {
+      continue;
+    }
+    for at in d.attributes {
+      match el_types::base(at.typedef[0] ?? ir::TyVoid) {
+        TyReference { n: t, dep } => {
+          if len(dep) > 0 && t >= 0 && t < len(e.b.data.definitions) && el::def(e, t).def_type == el::DT_STRUCT && !starts_with(el::def(e, t).name, "__") && !targets.contains(t) {
+            targets += [t];
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  e.stored_ref_targets = targets;
+}
+
+pub fn payload_has_home(e: el::El, sd: integer) -> boolean {
+  sd >= 0 && e.stored_ref_targets.contains(sd) && !on_size_cycle(e, sd)
+}
+
+pub fn element_is_link_word(e: el::El, d: integer) -> boolean {
+  d >= 0 && el::def(e, d).def_type == el::DT_STRUCT && !starts_with(el::def(e, d).name, "__") && on_size_cycle(e, d)
+}
+
+pub fn link_word_row(e: el::El, t: ir::TypeT) -> integer {
+  if !(t is TyOptional) {
+    return -1;
+  }
+  match el_types::base(t) {
+    TyReference { n: d, dep } => {
+      if dep.contains(el_types::MARKER) || !element_is_link_word(e, d) {
+        return -1;
+      }
+      kt = el::def(e, d).known_type;
+      if kt == NO_TYPE { -1 } else { child_rec(e, kt) }
+    },
+    _ => -1
+  }
+}
+
 // `typedef::synth_nullable_struct_fields` (`@FR-L-Null-Which`): an embedded record
 // field `item: S?` becomes the tagged `__nullable<S>`, so absence is discriminant 0 and has
 // somewhere to live; a `reference<S>?` keeps the pointer's own null.  Then every enum still
@@ -473,8 +520,8 @@ fn synth_nullable_struct_fields(e: el::El) {
       if sd < 0 {
         continue;
       }
-      // `@FR-L-OutOfLine`: a `S?` whose `S` holds the host is out of line, record 0 its null.
-      if holds_record(e, sd, host#index, []) {
+      // `@FR-L-OutOfLine`: a `S?` whose `S` holds the host (or lies on a size cycle itself) is out of line, record 0 its null.
+      if holds_record(e, sd, host#index, []) || on_size_cycle(e, sd) {
         continue;
       }
       syn = nullable_enum_for(e, sd);
@@ -718,6 +765,7 @@ fn fill_database(e: el::El, d: integer) {
                 vtd = match el_types::base(ove) { TyReference { n: oen } => oen, TyEnum { n: oen } => oen, _ => if el::source_nr(e, 0, el_types::elem_name(e, el_types::base(ove))) >= 0 { el::source_nr(e, 0, el_types::elem_name(e, el_types::base(ove))) } else { el::source_nr(e, 0, "vector") } };
               }
             },
+            TyReference { n: ord, dep: ordp } => { if !ordp.contains(el_types::MARKER) && element_is_link_word(e, ord) { vtd = ord; } },
             TyFloat => { vtd = el::source_nr(e, 0, "float"); },
             TySingle => { vtd = el::source_nr(e, 0, "single"); },
             TyBoolean => { vtd = el::source_nr(e, 0, "boolean"); },
@@ -772,8 +820,43 @@ pub fn out_of_line(e: el::El, d: integer, a: integer) -> boolean {
   if at == null || at!.constant {
     return false;
   }
-  sd = out_of_line_content(e, at!.typedef[0] ?? ir::TyVoid);
-  sd >= 0 && holds_record(e, sd, d, [])
+  ft = at!.typedef[0] ?? ir::TyVoid;
+  sd = out_of_line_content(e, ft);
+  if sd >= 0 && holds_record(e, sd, d, []) {
+    return true;
+  }
+  if at!.name == "payload" && el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 && starts_with(el::def(e, el::def(e, d).parent).name, "__nullable<") {
+    match el_types::base(ft) {
+      TyReference { n: t } => { return payload_has_home(e, t); },
+      _ => {}
+    }
+  }
+  (ft is TyOptional) && sd >= 0 && on_size_cycle(e, sd)
+}
+
+pub fn on_size_cycle(e: el::El, d: integer) -> boolean {
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return false;
+  }
+  for x in e.b.data.definitions {
+    if x#index == d || (x.parent == d && x.def_type == el::DT_ENUM_VALUE) {
+      for a in x.attributes {
+        if a.constant {
+          continue;
+        }
+        t = a.typedef[0] ?? ir::TyVoid;
+        inner = match el_types::base(t) {
+          TyReference { n, dep } => if dep.contains(el_types::MARKER) { -1 } else { n },
+          TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+          _ => -1
+        };
+        if inner >= 0 && holds_record(e, inner, d, []) {
+          return true;
+        }
+      }
+    }
+  }
+  false
 }
 
 // The definition an out-of-line field of type `t` would hold: a plain struct's, or a struct
@@ -894,7 +977,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
     // A nullable struct enum's slot is the enum's record (its null the zero tag).
     // (A nullable plain enum is stored as the enum's byte, its null inside: `vector<C?>` is laid
     // out as `vector<C>`.)
-    TyOptional { inner } => match inner { TyEnum { n, is_ref: _ } => enum_content(e, n), TyInteger { spec: ns } => if el_types::int4(ns) || el_types::uint4(ns) || el_types::narrow_width(ns) > 0 { int_part(e, ns, el::NONE, true) } else if el_types::nullable_scalar_elem(e, t) == "integer" { schema_type(e, "integer") } else { -1 }, TyFloat => known(e, "float"), TyBoolean => known(e, "boolean"), TyText { dep: _ } => known(e, "text"), TyCharacter => known(e, "character"), _ => -1 },
+    TyOptional { inner } => match inner { TyEnum { n, is_ref: _ } => enum_content(e, n), TyReference { n: rd, dep: rdp } => if !rdp.contains(el_types::MARKER) && element_is_link_word(e, rd) { if el::def(e, rd).known_type == NO_TYPE && el::def(e, rd).source == e.source { fill_database(e, rd); } if el::def(e, rd).known_type == NO_TYPE { -1 } else { child_rec(e, el::def(e, rd).known_type) } } else { -1 }, TyInteger { spec: ns } => if el_types::int4(ns) || el_types::uint4(ns) || el_types::narrow_width(ns) > 0 { int_part(e, ns, el::NONE, true) } else if el_types::nullable_scalar_elem(e, t) == "integer" { schema_type(e, "integer") } else { -1 }, TyFloat => known(e, "float"), TySingle => known(e, "single"), TyBoolean => known(e, "boolean"), TyText { dep: _ } => known(e, "text"), TyCharacter => known(e, "character"), _ => -1 },
     TyBoolean => known(e, "boolean"),
     TyFloat => known(e, "float"),
     TySingle => known(e, "single"),
@@ -1617,8 +1700,19 @@ fn finish(e: el::El) {
         }
       }
       if !starts_with(t.name, "__closure_") && f.target != NO_TYPE && (e.b.types[f.content]!.parts[0] ?? ir::PtBase) is PtDbRef && record_target(e.b.types[f.target]!) && !starts_with(e.b.types[f.target]!.name, "__") {
-        linked += [f.target];
+        if !linked.contains(f.target) {
+          linked += [f.target];
+        }
       }
+    }
+  }
+  for lt in linked {
+    e.b.types[lt].linked = true;
+  }
+  link_inline_holders(e, linked);
+  for rt in e.b.types {
+    if rt.linked && (rt.parts[0] ?? ir::PtBase) is PtStruct && !linked.contains(rt#index) {
+      linked += [rt#index];
     }
   }
   // Only a FIELD's collection is laid out again (`finish_type` walks the struct's fields): a
@@ -1664,6 +1758,56 @@ fn finish(e: el::El) {
       e.b.types[t#index].keys = key_descriptors(e, t#index);
     }
   }
+}
+
+fn link_inline_holders(e: el::El, linked: &vector<integer>) {
+  if len(linked) == 0 || env_variable("LOFT_NO_INLINE_HOLDER_LINK") != null {
+    return;
+  }
+  while true {
+    grown: vector<integer> = [];
+    for t in e.b.types {
+      tn = t#index;
+      if linked.contains(tn) || starts_with(t.name, "__closure_") || starts_with(t.name, "__tuple<") {
+        continue;
+      }
+      holds = match t.parts[0] ?? ir::PtBase {
+        PtStruct { fields } => len([for f in fields if linked.contains(f.content) && is_inline_record_part(e, f.content) { 1 }]) > 0,
+        PtEnumValue { fields } => len([for f in fields if linked.contains(f.content) && is_inline_record_part(e, f.content) { 1 }]) > 0,
+        PtEnum { values } => len([for v in values if v.nr != NO_TYPE && linked.contains(v.nr) { 1 }]) > 0,
+        _ => false
+      };
+      if holds {
+        if !grown.contains(tn) {
+          grown += [tn];
+        }
+        for et in e.b.types {
+          match et.parts[0] ?? ir::PtBase {
+            PtEnum { values } => {
+              for ev in values {
+                if ev.nr == tn && !linked.contains(et#index) && !grown.contains(et#index) {
+                  grown += [et#index];
+                }
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+    }
+    if len(grown) == 0 {
+      return;
+    }
+    for g in grown {
+      linked += [g];
+      e.b.types[g].linked = true;
+    }
+  }
+}
+
+fn is_inline_record_part(e: el::El, tn: integer) -> boolean {
+  p = e.b.types[tn]!.parts[0] ?? ir::PtBase;
+  p is PtStruct || p is PtEnumValue || p is PtEnum
 }
 
 // `finish_type`'s enum arm: as large and as aligned as its largest variant record, one byte

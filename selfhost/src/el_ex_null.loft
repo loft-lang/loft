@@ -34,6 +34,7 @@ use el_ex_deliver;
 use el_ex_name;
 use el_ex_into;
 use el_ex_proof;
+use el_ex_link;
 
 pub fn peel_coalesce_link(e: el::El, x: Ex) -> Ex {
   opt = x.tp is TyOptional;
@@ -157,8 +158,8 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       NdCall { def_nr: tfd, args: tfa } => el::def(e, tfd).name == "OpGetField" && len(tfa) == 3 && el_ir::unspan(tfa[0]!) is NdIf,
       _ => false
     };
-    // (So is a vector field of a keyed lookup's record, `h[2].tags ?? []`.)
-    if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && (copies_whole_vector(e, vars, x.code) || field_path(e, x.code) || elem_subject || linked_field || tag_field || keyed_field_read(e, x.code)) {
+    // (So is a vector field of a keyed lookup's record, `h[2].tags ?? []`, or a call's answer.)
+    if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && (copies_whole_vector(e, vars, x.code) || field_path(e, x.code) || calls(e, el_ir::unspan(x.code), "OpGetField") || elem_subject || linked_field || tag_field || keyed_field_read(e, x.code)) {
       held = el_vars::create_unique(vars, "_ncc", lhs);
       el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
       el_vars::register_work_ref(vars, held);
@@ -186,7 +187,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     }
     // `own_fresh_binds` wraps the holder's bind of a callee declared further down, not of one
     // declared above (the pass-order window `el_refhome` names): refused by name.
-    later = match el_ir::unspan(x.code) { NdCall { def_nr } => def_nr > e.context && el::def(e, def_nr).source == el::MAIN_SOURCE, _ => false };
+    later = !el_ex_call::buffered_loft_call(e, x.code) && match el_ir::unspan(x.code) { NdCall { def_nr } => def_nr > e.context && el::def(e, def_nr).source == el::MAIN_SOURCE, _ => false };
     if later {
       el::refuse(e, "a vector local bound from a later-declared function's vector result (own_fresh_binds' pass order)");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -629,6 +630,23 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
       return ex(el_ir::v_block([el_ir::v_set(tmp, ir::NdNull), read, ir::NdVar { n: tmp }], rt, "reading file"), rt);
     },
     _ => {}
+  }
+  rd_read = struct_ref(e, rt);
+  if rd_read >= 0 && el::def(e, rd_read).def_type == el::DT_STRUCT {
+    n_rec = if arg != null { el_ex_assign::expression(e, vars, arg!).code } else { ir::NdInt { n: el_ex_base::record_size(e, rt) } };
+    el_vars::in_use(vars, fv, true);
+    el_ex_pattern::io_rows(e, rt);
+    tmp_rec = el_vars::create_unique(vars, "read", rt);
+    if e.first_pass {
+      return ex(ir::NdNull, rt);
+    }
+    db_tp = el::def(e, rd_read).known_type;
+    if db_tp == el_schema::NO_TYPE {
+      el::refuse(e, "a file read of a value with no byte layout: {type_kind(rt)}");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    read_rec = el_ir::cl(e, "OpReadFile", [ir::NdVar { n: fv }, el_ir::cl(e, "OpCreateStack", [ir::NdVar { n: tmp_rec }]), n_rec, ir::NdInt { n: db_tp }]);
+    return ex(el_ir::v_block([el_ir::v_set(tmp_rec, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: tmp_rec }, ir::NdInt { n: db_tp }]), read_rec, ir::NdVar { n: tmp_rec }], rt, "reading file"), rt);
   }
   if !el_convert::plain_scalar(rt) && !(rt is TyText) || el_convert::plain_enum(rt) {
     el::refuse(e, "a file read of this type: {type_kind(rt)}");
@@ -1166,7 +1184,15 @@ pub fn enum_null_test(e: el::El, vars: el_vars::Vars, x: ir::Node, vb: ir::TypeT
     return el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromEnum", [x])]);
   }
   ux = el_ir::unspan(x);
-  if !(ux is NdVar && views_nullable_element_slot(vars, vb)) {
+  if el_ex_link::call_returns_enum_slot(e, vars, ux) {
+    w_es = el_vars::work_ref(vars, el_types::without_deps(vb));
+    el_vars::set_skip_free(vars, w_es, "enum_null_test");
+    el_vars::mark_inline(vars, w_es, "enum_null_test");
+    w_empty = el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpGetInt4", [ir::NdVar { n: w_es }, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]);
+    return el_ir::v_block([el_ir::v_set(w_es, x), el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: w_es }]), ir::NdBoolean { b: true }, w_empty)], ir::TyBoolean, "enum slot call null-test");
+  }
+  holds_slot = match ux { NdVar { n: sv } => views_nullable_element_slot(vars, vb) || vars.amp_places.contains(sv), _ => false };
+  if !holds_slot {
     match ux {
       NdCall { def_nr, args } => {
         if el::def(e, def_nr).name == "OpGetField" && len(args) >= 2 {
@@ -1221,14 +1247,29 @@ pub fn arith_form(op: text) -> text {
   ""
 }
 
+pub fn op_left_enum(e: el::El, form: text, tp: ir::TypeT) -> ir::TypeT {
+  if form == "" || el_types::is_unknown(tp) {
+    return tp;
+  }
+  ut = el_types::unrewritten(tp);
+  ub = el_types::base(ut);
+  vd = match ub { TyReference { n } => if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { n } else { -1 }, _ => -1 };
+  if vd < 0 || find_op_method(e, form, ut) >= 0 {
+    return tp;
+  }
+  widened = ir::TyEnum { n: el::def(e, vd).parent, is_ref: true, dep: el_types::deps(ub) };
+  if tp is TyOptional { ir::TyOptional { inner: widened } } else { widened }
+}
+
 // `Parser::operator_member` / `operator_unary` (`@FR-Op-Back`, `@FR-Op-Left`): the `operator
 // <form>` of the LEFT (or only) operand's own record or enum type taking `arity` operands, or
 // -1.  A plain method of the name backs nothing (`@FR-Op-Mark`), which Rust refuses; a template
 // member and an overload set are not carried.
-pub fn operator_member(e: el::El, form: text, lt: ir::TypeT, rt: ir::TypeT) -> integer {
+pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> integer {
   if el_types::is_unknown(rt) {
     return -1;
   }
+  lt = op_left_enum(e, form, lt0);
   // `Parser::operator_member`: a type with several of the name has them in the overload set
   // under the bare name (the library's `compare` carries a program's two `operator compare`),
   // chosen among as `a.compare(b)` would choose (`@FR-Disp-Select`); none applying, or no set,
@@ -1271,10 +1312,11 @@ pub fn find_op_method(e: el::El, form: text, tp: ir::TypeT) -> integer {
   el::def_nr(e, "t_{len(base)}{base}_{opk}")
 }
 
-pub fn operator_of(e: el::El, form: text, lt: ir::TypeT, arity: integer) -> integer {
-  if form == "" || el_types::is_unknown(lt) {
+pub fn operator_of(e: el::El, form: text, lt0: ir::TypeT, arity: integer) -> integer {
+  if form == "" || el_types::is_unknown(lt0) {
     return -1;
   }
+  lt = op_left_enum(e, form, lt0);
   left = match el_types::base(el_types::unrewritten(lt)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
   if left < 0 {
     return -1;
@@ -2114,7 +2156,7 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
     return ex(el_ir::v_if(c.code, t.code, f.code), if f.tp is TyOptional || el_types::is_unknown(f.tp) { f.tp } else { ir::TyOptional { inner: f.tp } });
   }
   if null_then {
-    if f.tp is TyNever {
+    if f.tp is TyNever || f.tp is TyNull {
       forget_facts(vars, facts);
       return ex(el_ir::v_if(c.code, t.code, f.code), ir::TyNull);
     }
@@ -2421,6 +2463,19 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
     return ex(joined, jt);
   }
   // (`text?` beside `text` is no difference: the text join below is the `N-Join` of the two.)
+  if !el_types::is_equal(e, t.tp, f.tp) {
+    if t.tp is TyTuple && f.tp is TyReference {
+      ab_f = el_ex_tuple::arm_boxed_tuple(e, vars, f.code, f.tp, t.tp);
+      if ab_f != null {
+        f = ab_f!;
+      }
+    } else if f.tp is TyTuple && t.tp is TyReference {
+      ab_t = el_ex_tuple::arm_boxed_tuple(e, vars, t.code, t.tp, f.tp);
+      if ab_t != null {
+        t = ab_t!;
+      }
+    }
+  }
   text_pair = el_types::base(t.tp) is TyText && el_types::base(f.tp) is TyText;
   if !e.first_pass && !el_types::is_equal(e, t.tp, f.tp) && !text_pair {
     el::refuse(e, "`if` arms of different types: {type_kind(t.tp)}, {type_kind(f.tp)}");
@@ -2506,7 +2561,7 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
     // return buffer (`vector_return`'s `arm_delivery`).
     fres = el::def(e, e.context).returned[0] ?? ir::TyVoid;
     delivered = fres is TyVector && el_ex_deliver::tail_if(e, vars, then) && (param_or_no_var(e, vars, t.code) && param_or_no_var(e, vars, f.code) || el_ex_deliver::tail_arm_local(e, vars, el_ex_deliver::tail_syntax(e, vars.body)) >= 0);
-    if (arm_answers_var(t.code) || arm_answers_var(f.code)) && expected is TyVoid && !delivered {
+    if (arm_answers_var(t.code) || arm_answers_var(f.code)) && expected is TyVoid && !delivered && !vars.in_tuple_member {
       el::refuse(e, "a vector `if` an arm of which answers a variable");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -3062,7 +3117,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // `convert`'s tagged arm (`@FR-L-Null-Tag`) at a `return`, as at a body's tail: a
     // `__nullable<S>` value of a `-> S?` function is read through its tag, absence the
     // reference null sentinel (`return h.a;` with `a: R?`).
-    if !e.first_pass && is_nullable_wrapper(e, v.tp) && result is TyOptional && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(v.tp)) {
+    if !e.first_pass && !(el::def(e, e.context).returned_ref && !el::def(e, e.context).returned_const) && is_nullable_wrapper(e, v.tp) && result is TyOptional && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(v.tp)) {
       tagged = el_ex_into::read_through_tag(e, vars, v);
       if tagged == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -3076,20 +3131,15 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     // @FR-B-RefType-Return — a `-> &T` function's `return` hands back the place itself.
     if el::def(e, e.context).returned_ref {
-      if result is TyRefVar {
-        rvi0 = match result { TyRefVar { inner: ri0 } => ri0, _ => ir::TyVoid };
-        if el_convert::plain_scalar(rvi0) {
-          rvc = match el_ir::unspan(v.code) {
-            NdCall { def_nr: rvd, args: rva } => if len(rva) == 2 && starts_with(el::def(e, rvd).name, "OpGet") && el::def(e, rvd).name != "OpGetVector" && el::def(e, rvd).name != "OpGetDbRef" && el::def(e, rvd).name != "OpGetText" { el_ir::cl(e, "OpGetField", [rva[0]!, rva[1]!]) } else { v.code },
-            _ => v.code
-          };
-          return ex(ir::NdReturn { inner: rvc }, ir::TyNever);
-        }
-        el::refuse(e, "a `&` scalar, text or tuple return");
-        return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+      prep = el_ex_link::prepare_place_return_expr(e, vars, v.code, v.tp, result);
+      if prep != null {
+        return ex(ir::NdReturn { inner: prep!.code }, ir::TyNever);
       }
       if v.tp is TyNull {
         return ex(ir::NdReturn { inner: el_ir::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
+      }
+      if is_nullable_wrapper(e, result) || el_ex_link::enum_slot_form(e, result, true, el::def(e, e.context).returned_const) {
+        return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       rc = el_convert::convert_store(e, vars, v.code, v.tp, result);
       return ex(ir::NdReturn { inner: rc ?? v.code }, ir::TyNever);
@@ -3271,7 +3321,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if result is TyOptional && el_types::base(result) is TyVector && ((e.first_pass && slice_syn) || match el_ir::unspan(v.code) { NdBlock { block: sb } => sb[0].name == "iter_vec", _ => false }) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
-    if el_types::base(result) is TyVector && !(result is TyOptional) && (e.first_pass || vector_buffer(e, vars) >= 0 || renamed) {
+    if el_types::base(result) is TyVector && !(result is TyOptional) && (e.first_pass || vector_buffer(e, vars) >= 0 || renamed || el::def(e, e.context).def_type == el::DT_GENERIC) {
       // `return q ?? [literal]` over a nullable vector parameter (`parse_return`'s `clear +
       // append + Return(buf)` over the `??`'s whole branch): the first pass merges the parameter
       // into the result, the second borrows the buffer alone.
@@ -3339,7 +3389,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       }
       // A fresh literal is returned as it is; the tail's delivery copies it into the buffer.  The
       // first pass builds no literal block yet: the syntax says what it is.
-      if e.first_pass && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension || slice_syn || (v.code is NdNull && match e.p.nodes[x!] { SVarAttr { attr: ra } => ra == "read", _ => false })) {
+      if (e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension || slice_syn || (v.code is NdNull && match e.p.nodes[x!] { SVarAttr { attr: ra } => ra == "read", _ => false })) {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       match el_ir::unspan(v.code) {
@@ -3383,7 +3433,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             lb = ir::NdVar { n: lr1 };
             return ex(ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [lb]), el_ir::cl(e, "OpAppendVector", [lb, v.code, ir::NdInt { n: lrow }]), ir::NdReturn { inner: lb }] }, ir::TyNever);
           }
-          if (!vars.vars[n].argument || e.first_pass) && el_types::base(el_vars::tp(vars, n)) is TyVector {
+          if (!vars.vars[n].argument || e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && el_types::base(el_vars::tp(vars, n)) is TyVector {
             return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
           }
           // The local the first pass renamed the buffer onto answers itself.

@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// an update as a `match` arm's value, its base the subject's capture typed as the variant's field.
+// EXPECT: B1,2,x L8
+enum Node { Leaf { v: integer }, Bin { l: integer, r: integer, tag: text } }
+fn show(n: Node) -> text { match n { Leaf { v } => "L{v}", Bin { l, r, tag } => "B{l},{r},{tag}" } }
+struct Box { u: Unit, n: Node }
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  b = Box { u: Unit { hp: 7, name: "orc", items: [] }, n: Leaf { v: 1 } };
+  r = match b.n { Leaf { v } => Unit { hp: v + 7, ..b.u }, Bin { l, r, tag } => Unit { hp: l + r, name: tag, ..b.u } };
+  n2: Node = Bin { l: 1, r: 2, tag: "x" };
+  println("{show(n2)} L{r.hp}");
+}

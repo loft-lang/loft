@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
+// control: `const` operands, nothing written: the form answers and the operands keep their values.
+// EXPECT: 11 1 10
+struct M { c: integer }
+operator plus(self: const M, o: const M) -> M { M { c: self.c + o.c } }
+fn main() { a = M { c: 1 }; b = M { c: 10 }; s = a + b; println("{s.c} {a.c} {b.c}"); }

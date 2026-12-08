@@ -1,0 +1,13 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 475439154f..d5ced8a6f5 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -7950,7 +7950,7 @@ use a separate collection or add after the loop"
+         //      `s.v = fresh_vec` whole-vector field-replace.
+         if materialisable_iter_shape
+             && let Some(elm_tp) = iter_elm_tp
+-            && matches!(f_type.base(), Type::Vector(_, _))
++            && matches!(f_type, Type::Vector(_, _))
+             && var_nr == u16::MAX
+             && op == "="
+             && !self.first_pass

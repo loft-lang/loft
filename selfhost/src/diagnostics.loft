@@ -1,0 +1,246 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — structured front-end diagnostics collector (`src/diagnostics.rs`), carrying the five
+// diagnostic tiers (`Debug`, `Advice`, `Warning`, `Error`, `Fatal`), frozen kebab-case diagnostic
+// codes, script-desugar line remapping (`remap_lines`), and author-reach lint scoping (`LintScope`,
+// `loft#1260`, `loft#2364`).
+
+pub DG_DEBUG = 0;
+pub DG_ADVICE = 1;
+pub DG_WARNING = 2;
+pub DG_ERROR = 3;
+pub DG_FATAL = 4;
+
+pub SCOPE_NONE = 0;
+pub SCOPE_PROJECT = 1;
+pub SCOPE_DIRECTORY = 2;
+pub SCOPE_VIRTUAL = 3;
+
+pub struct DiagEntry {
+  pub level: integer,
+  pub code: text,
+  pub message: text,
+  pub file: text,
+  pub line: integer,
+  pub col: integer,
+}
+
+pub struct Diagnostics {
+  pub entries: vector<DiagEntry>,
+  pub max_level: integer,
+  pub scope_kind: integer,
+  pub scope_path: text,
+  pub last_dropped: boolean,
+}
+
+pub fn new_diagnostics() -> Diagnostics {
+  Diagnostics {
+    entries: [],
+    max_level: DG_DEBUG,
+    scope_kind: SCOPE_NONE,
+    scope_path: "",
+    last_dropped: false,
+  }
+}
+
+fn diag_parent_dir(p: text) -> text {
+  last = -1;
+  for i in 0..p.size() {
+    if p.byte_at(i) == 47 {
+      last = i;
+    }
+  }
+  if last < 0 { "" } else if last == 0 { "/" } else { p[0..last] }
+}
+
+// Nearest ancestor directory (climbing up to 6 levels) holding a `loft.toml`, or `""`.
+pub fn nearest_project_root(f: text) -> text {
+  d = diag_parent_dir(f);
+  steps = 0;
+  while d != "" && steps < 6 {
+    cand = if d == "/" { "/loft.toml" } else { "{d}/loft.toml" };
+    if exists(cand) && !is_dir(cand) {
+      return d;
+    }
+    if d == "/" {
+      return "";
+    }
+    d = diag_parent_dir(d);
+    steps += 1;
+  }
+  ""
+}
+
+pub fn set_lint_scope_for(d: Diagnostics, entry: text) {
+  proj = nearest_project_root(entry);
+  if proj != "" {
+    d.scope_kind = SCOPE_PROJECT;
+    d.scope_path = proj;
+    return;
+  }
+  pdir = diag_parent_dir(entry);
+  if pdir != "" {
+    d.scope_kind = SCOPE_DIRECTORY;
+    d.scope_path = pdir;
+    return;
+  }
+  d.scope_kind = SCOPE_VIRTUAL;
+  d.scope_path = entry;
+}
+
+// `src/diagnostics.rs::reaches_author`: a warning or advice reaches only whoever owns the file
+// its cure edits (`loft#1260`), excluding nested path-dependency packages (`loft#2364`).
+pub fn reaches_author(d: Diagnostics, target_file: text) -> boolean {
+  if d.scope_kind == SCOPE_NONE || target_file == "" {
+    return true;
+  }
+  if d.scope_kind == SCOPE_VIRTUAL {
+    return target_file == d.scope_path;
+  }
+  if d.scope_kind == SCOPE_DIRECTORY {
+    return diag_parent_dir(target_file) == d.scope_path;
+  }
+  if d.scope_kind == SCOPE_PROJECT {
+    if !(target_file == d.scope_path || target_file.starts_with("{d.scope_path}/")) {
+      return false;
+    }
+    own = nearest_project_root(target_file);
+    return own == d.scope_path;
+  }
+  true
+}
+
+pub fn level_name(lvl: integer) -> text {
+  if lvl == DG_DEBUG { return "Debug"; }
+  if lvl == DG_ADVICE { return "Advice"; }
+  if lvl == DG_WARNING { return "Warning"; }
+  if lvl == DG_ERROR { return "Error"; }
+  if lvl == DG_FATAL { return "Fatal"; }
+  "Error"
+}
+
+pub fn to_compact(e: DiagEntry) -> text {
+  lvl = level_name(e.level);
+  tag = if e.code == "" { "" } else { "[{e.code}]" };
+  if e.file == "" {
+    "{lvl}{tag}: {e.message}"
+  } else {
+    "{lvl}{tag}: {e.message} at {e.file}:{e.line}:{e.col}"
+  }
+}
+
+// Parse the diagnostic tier of a `to_compact` line, tolerating `[code]` (`src/diagnostics.rs:341`).
+pub fn compact_level(s: text) -> integer {
+  for idx in 0..5 {
+    lvl = 4 - idx;
+    nm = level_name(lvl);
+    if s.starts_with(nm) {
+      rest = s[nm.size()..s.size()];
+      if rest.starts_with(":") || (rest.starts_with("[") && rest.find("]:") != null) {
+        return lvl;
+      }
+    }
+  }
+  -1
+}
+
+pub fn strip_compact_code(s: text) -> text {
+  for idx in 0..5 {
+    lvl = 4 - idx;
+    nm = level_name(lvl);
+    if s.starts_with(nm) {
+      rest = s[nm.size()..s.size()];
+      if rest.starts_with("[") {
+        close = rest.find("]:") ?? -1;
+        if close >= 0 {
+          return "{nm}{rest[close + 1..rest.size()]}";
+        }
+      }
+    }
+  }
+  s
+}
+
+pub fn add_at_coded(d: Diagnostics, lvl: integer, code: text, msg: text, target_file: text, ln: integer, cl: integer) {
+  drop_it = (lvl == DG_ADVICE || lvl == DG_WARNING) && !reaches_author(d, target_file);
+  d.last_dropped = drop_it;
+  if drop_it {
+    return;
+  }
+  d.entries += [DiagEntry {
+    level: lvl,
+    code: code,
+    message: msg,
+    file: target_file,
+    line: ln,
+    col: cl,
+  }];
+  if lvl > d.max_level {
+    d.max_level = lvl;
+  }
+}
+
+pub fn add_at(d: Diagnostics, lvl: integer, msg: text, target_file: text, ln: integer, cl: integer) {
+  add_at_coded(d, lvl, "", msg, target_file, ln, cl);
+}
+
+pub fn add_plain(d: Diagnostics, lvl: integer, msg: text) {
+  d.last_dropped = false;
+  d.entries += [DiagEntry {
+    level: lvl,
+    code: "",
+    message: msg,
+    file: "",
+    line: 0,
+    col: 0,
+  }];
+  if lvl > d.max_level {
+    d.max_level = lvl;
+  }
+}
+
+// Rewrite generated line numbers for `target_file` back to original user coordinates (`script.loft`).
+pub fn remap_lines(d: Diagnostics, target_file: text, line_map: vector<integer>) {
+  if len(line_map) == 0 {
+    return;
+  }
+  for e in d.entries {
+    if e.file == target_file && e.line >= 1 && e.line <= len(line_map) {
+      e.line = line_map[e.line - 1]!;
+    }
+  }
+}
+
+pub fn has_errors(d: Diagnostics) -> boolean {
+  d.max_level >= DG_ERROR
+}
+
+pub fn error_count(d: Diagnostics) -> integer {
+  n = 0;
+  for e in d.entries {
+    if e.level >= DG_ERROR {
+      n += 1;
+    }
+  }
+  n
+}
+
+pub fn compact_lines(d: Diagnostics) -> vector<text> {
+  out: vector<text> = [];
+  for e in d.entries {
+    out += [to_compact(e)];
+  }
+  out
+}
+
+pub fn compact_lines_outside(d: Diagnostics, excluded_file: text) -> vector<text> {
+  out: vector<text> = [];
+  for e in d.entries {
+    if e.file != excluded_file {
+      out += [to_compact(e)];
+    }
+  }
+  out
+}

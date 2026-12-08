@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators across a library (p5-user-operators.md § The crossing batch).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// an operator defined on a library's type from outside is refused (Op-Home).
+// EXPECT: error: `operator times` on `Money` can only be defined where `Money` is declared
+use oplib::*;
+operator times(self: Money, k: integer) -> Money { Money { cents: self.cents * k } }
+fn main() { a = 5 as Money; b = a * 2; println("{b.cents}"); }

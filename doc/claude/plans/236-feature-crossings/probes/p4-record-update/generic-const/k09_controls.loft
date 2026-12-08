@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a field write through a generic const parameter, and a generic loop writing the field it walks (p4-record-update.md § Found on the way, P4-D12, P4-D14; `@FR-Const-Value`).
+// EXPECT: 0 a [1,2] | 5 x [1,2,3] | 0 7
+struct Bag<T> { items: vector<T>, n: integer, t: text, v: T }
+struct Box<T> { bag: Bag<T>, k: integer }
+fn copyw<T>(b: const Bag<T>) -> Bag<T> { q = b; q.n = 7; q }
+fn plain<T>(b: Bag<T>) -> integer { b.n }
+fn refw<T>(b: &Bag<T>) { b.n = 5; b.t = "x"; b.items += [b.v]; }
+fn main() {
+  b = Bag { items: [1, 2], n: 0, t: "a", v: 3 };
+  print("{b.n} {b.t} {b.items} | ");
+  refw(b);
+  println("{b.n} {b.t} {b.items} | {plain(Bag { items: [1], n: 0, t: "", v: 1 })} {copyw(b).n}");
+}

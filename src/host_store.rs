@@ -170,7 +170,7 @@ fn rewrite(n: &mut Value, data: &Data, ids: &Ids, me: &Me, count: &mut usize) {
                 if matches!(then.unspan(), Value::Call(d, _) if *d == ids.free_distinct))
         {
             bl.operators.pop();
-            crate::rewrite_census::fired("R-HostStore-Static", 1);
+            crate::rewrite_census::fired("R-HostStore/static", 1);
         }
         *count += 1;
     }

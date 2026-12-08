@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// the forms of c01–c07 given an OPERATOR's result, and an operand under an index that is a call: the operator runs once
+// in each, its operand's index once, and every store is released once.
+// plus adds the radii or widths of two of a kind, else answers the left.  n counts the operator's runs, c the index's.
+// EXPECT: Circle {r:3} | 3 | yes | Circle {r:3} | Circle {r:3} Box {w:2} | Circle {r:2} | 7 6
+enum E { Circle { r: integer }, Sphere { r: integer }, Box { w: integer } }
+struct O { e: E? }
+struct Ctr { calls: integer = 0 }
+operator plus(self: E, o: E) -> E {
+  match self {
+    Circle { r } => match o { Circle { r: q } => Circle { r: r + q }, _ => self },
+    _ => self
+  }
+}
+fn tick(n: Ctr, e: E) -> E { n.calls += 1; e }
+fn step(c: Ctr) -> integer { c.calls += 1; c.calls - 1 }
+fn main() {
+  n = Ctr {}; c = Ctr {}; a = Circle { r: 1 }; b = Circle { r: 2 }; o = O {};
+  es = [Circle { r: 1 }, Circle { r: 1 }, Circle { r: 1 }, Circle { r: 1 }, Circle { r: 1 }, Circle { r: 1 }, Box { w: 2 }];
+  o.e = tick(n, a) + b;
+  s = "none"; if tick(n, a) + b is Circle { r } | Sphere { r } { s = "{r}"; }
+  t = "no"; if tick(n, a) + b is Sphere | Circle { t = "yes"; }
+  x = tick(n, a) + b ?? Box { w: 0 };
+  vs = [Box { w: 1 }, Box { w: 2 }]; vs[0] = tick(n, a) + b;
+  y = es[step(c)] + es[step(c)];
+  if (es[step(c)] + tick(n, a)) is Circle | Box { c.calls += 0; }
+  z = es[step(c)] + tick(n, a); if z is Box { c.calls += 100; }
+  w = es[step(c)] + es[step(c)]; if w is Box { c.calls += 100; }
+  println("{o.e} | {s} | {t} | {x} | {vs[0]} {vs[1]} | {y} | {n.calls + 0} {c.calls}");
+}

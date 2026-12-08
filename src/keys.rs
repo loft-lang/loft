@@ -3540,6 +3540,24 @@ pub fn loop_buffer_capture_borrows() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_BUFFER_CAPTURE_BORROWS"))
 }
 
+/// `LOFT_NO_CAPTURED_VIEW_BORROWS=1` — a closure over a view the loop binds again (a loop
+/// variable, a field projection) adopts the viewed store, and where the build is conditional
+/// the frame releases a view it does not own: the store is freed twice (loft#2835).
+#[must_use]
+pub fn captured_view_borrows() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_VIEW_BORROWS"))
+}
+
+/// `LOFT_NO_PASS_CAPTURE_RECORD=1` — a closure record slot that guards a capture the loop binds
+/// to a store of its own each pass is not cleared where the pass ends, so a record built in an
+/// earlier pass keeps every later pass's copy from its release: each leaks (loft#2835).
+#[must_use]
+pub fn pass_capture_record() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_PASS_CAPTURE_RECORD"))
+}
+
 /// `LOFT_NO_FDISP_KEEP_TEMP=1` — a rebind's displaced fn-ref snapshot (`__fdisp_N = f`) counts as
 /// reading `f` as a value when confinement is asked after the scope pass (`closure_keep`), so
 /// the two readings disagree and a capture is released by the frame and by the record.

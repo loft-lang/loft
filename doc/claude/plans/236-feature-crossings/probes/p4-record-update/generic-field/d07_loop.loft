@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a generic struct's field (p4-record-update.md § Found on the way, P4-D7; `@FR-E-Asgn`).
+// EXPECT: [2] 3
+struct Bag<T> { items: vector<T>, n: integer }
+fn cycle<T>(b: Bag<T>, xs: vector<T>) -> Bag<T> { q = b; for x in xs { q.items = [x]; q.n += 1; } q }
+fn main() {
+  b = Bag { items: [5], n: 0 };
+  c = cycle(b, [0, 1, 2]);
+  println("{c.items} {c.n}");
+}

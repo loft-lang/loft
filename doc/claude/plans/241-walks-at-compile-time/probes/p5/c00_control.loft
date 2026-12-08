@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P5 control: a plain walk that removes before its place, with a WRONG expectation.
+// @CONTROL
+// @EXPECT: 1 2 4 | 2,3,4
+fn main() {
+  v = [1, 2, 3, 4]; out = "";
+  for e in v { out += "{e} "; if e == 2 { v.remove(0); } }
+  println("{out}| {v[0]},{v[1]},{v[2]}");
+}

@@ -707,6 +707,7 @@ fn start_server_libs(port: u16, file: String, libs: Vec<String>) {
     panic!("server did not start listening on {port}");
 }
 
+// Guards the finding written up in doc/security/2026-11-debug-control-origin.md.
 #[test]
 fn serve_game_debug_control_end_to_end() {
     // @PLN18 08-S7 editor support — the EXACT flow the editor shell drives:
@@ -1253,6 +1254,8 @@ fn serve_apply_holds_saved_edits_and_carries_the_world() {
     let _ = fa::remove_file(&path);
 }
 
+// Guards the finding written up in doc/security/2026-11-debug-channel-run-token.md.
+// Guards the finding written up in doc/security/2026-11-debug-serve-origin.md.
 /// The session evaluates code with the user's file access, and any site open in a browser
 /// can reach a loopback port — so the server answers only what is addressed to it, and
 /// upgrades only for the page it served.  One server, four requests, the status line of each:

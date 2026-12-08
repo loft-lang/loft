@@ -335,7 +335,7 @@ pub fn elem_name(e: el::El, t: ir::TypeT) -> text {
     // the enum's records, null the zero tag.
     // A nullable plain integer, float or boolean is named the same way (`vector<integer?>`):
     // stored as the scalar it is, null its sentinel.
-    TyOptional { inner } => match inner { TyEnum { n, is_ref } => if !starts_with(el::def(e, n).name, "__nullable<") { "{el::def(e, n).name}?" } else { "" }, TyInteger { spec: ons } => if elem_name(e, inner) == "integer" { "integer?" } else if narrow_width(ons) > 0 || uint4(ons) { "{elem_name(e, inner)}?" } else { "" }, TyFloat => "float?", TyBoolean => "boolean?", TyText { dep: _ } => "text?", TyCharacter => "character?", _ => "" },
+    TyOptional { inner } => match inner { TyEnum { n, is_ref } => if !starts_with(el::def(e, n).name, "__nullable<") { "{el::def(e, n).name}?" } else { "" }, TyReference { n: rn, dep: rdp } => if !rdp.contains(MARKER) && el::def(e, rn).def_type == el::DT_STRUCT && !starts_with(el::def(e, rn).name, "__") { "{el::def(e, rn).name}?" } else { "" }, TyInteger { spec: ons } => if elem_name(e, inner) == "integer" { "integer?" } else if narrow_width(ons) > 0 || uint4(ons) { "{elem_name(e, inner)}?" } else { "" }, TyFloat => "float?", TySingle => "single?", TyBoolean => "boolean?", TyText { dep: _ } => "text?", TyCharacter => "character?", _ => "" },
     // A vector of vectors: its element is named as the inner vector's own type.
     TyVector { inner } => if elem_name(e, inner) == "" { "" } else { "vector<{elem_name(e, inner)}>" },
     // A function value is named as its type is spelled (`fn(integer) -> integer`).
@@ -412,6 +412,7 @@ pub fn nullable_scalar_elem(e: el::El, t: ir::TypeT) -> text {
     TyOptional { inner } => match inner {
       TyInteger { spec: _ } => if elem_name(e, inner) == "integer" { "integer" } else { "" },
       TyFloat => "float",
+      TySingle => "single",
       TyBoolean => "boolean",
       // (A `text?` element is stored as a `text`, null the text sentinel.)
       TyText { dep: _ } => "text",
@@ -610,12 +611,16 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
             };
           }
           if sd >= 0 && el::def(e, sd).source != el::STD_SOURCE {
-            close = args[0];
-            match e.p.nodes[args[0]] { STy { at: ia } => { close = ia; }, _ => {} }
-            while close < len(e.p.src) && !(e.p.src[close] is Gt || e.p.src[close] is GtGlued) {
-              close += 1;
+            if element_is_link_word(e, sd) {
+              el_t = ir::TyOptional { inner: ir::TyReference { n: sd, dep: [] } };
+            } else {
+              close = args[0];
+              match e.p.nodes[args[0]] { STy { at: ia } => { close = ia; }, _ => {} }
+              while close < len(e.p.src) && !(e.p.src[close] is Gt || e.p.src[close] is GtGlued) {
+                close += 1;
+              }
+              el_t = ir::TyEnum { n: nullable_enum_for(e, sd, el::pos_at(e, close + 1)), is_ref: true, dep: [] };
             }
-            el_t = ir::TyEnum { n: nullable_enum_for(e, sd, el::pos_at(e, close + 1)), is_ref: true, dep: [] };
           }
         }
         // `parse_type`'s postfix `?`: the optional former over the collection.
@@ -877,6 +882,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         TyInteger { spec } => {
           if name != "integer" && fs > 0 && fs != 8 {
             t = ir::TyInteger { spec: ir::IntegerSpec { min: spec.min, max: spec.max, not_null: spec.not_null, forced_size: fs } };
+          } else if name != "integer" && fs == 8 {
+            t = ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 4294967295, not_null: spec.not_null, forced_size: 0 } };
           }
         },
         _ => {}
@@ -943,10 +950,16 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         if ret_amp {
           rb = base(rt);
           if rb is TyTuple {
-            el::refuse(e, "a function type with a `&` tuple return");
-            return null;
-          }
-          if rb is TyInteger || rb is TyFloat || rb is TySingle || rb is TyBoolean || rb is TyCharacter || rb is TyText || match rb { TyEnum { is_ref } => !is_ref, _ => false } {
+            rel = match rb { TyTuple { elems: te } => te, _ => [] };
+            if !any_names_type_var(e, rel) {
+              rtd = tuple_def(e, [for m in rel { without_deps(m) }], el::pos_at(e, if ret != null { ret! } else { 0 }));
+              if rtd < 0 {
+                el::refuse(e, "a function type with a `&` tuple return");
+                return null;
+              }
+              rt = if rt is TyOptional { ir::TyOptional { inner: ir::TyReference { n: rtd, dep: [] } } } else { ir::TyReference { n: rtd, dep: [] } };
+            }
+          } else if rb is TyInteger || rb is TyFloat || rb is TySingle || rb is TyBoolean || rb is TyCharacter || rb is TyText || match rb { TyEnum { is_ref } => !is_ref, _ => false } {
             rt = ir::TyRefVar { inner: rt };
           }
           bits += 1 << 32;
@@ -989,7 +1002,27 @@ pub fn function_value_type(e: el::El, d: integer) -> ir::TypeT {
   if el::def(e, d).returned_const {
     bits += 1 << 33;
   }
-  ir::TyFunction { args: ts, result: el::def(e, d).returned[0] ?? ir::TyVoid, dep: [], consts: bits }
+  fret = el::def(e, d).returned[0] ?? ir::TyVoid;
+  if el::def(e, d).returned_ref {
+    match base(fret) {
+      TyEnum { n: syn, is_ref } => {
+        if is_ref && starts_with(el::def(e, syn).name, "__nullable<") {
+          for v in e.b.data.definitions {
+            if v.parent == syn && v.def_type == el::DT_ENUM_VALUE && len(v.attributes) >= 2 {
+              match base(v.attributes[1]!.typedef[0] ?? ir::TyVoid) {
+                TyReference { n: pay } => {
+                  fret = with_deps(ir::TyOptional { inner: ir::TyReference { n: pay, dep: [] } }, deps(fret));
+                },
+                _ => {}
+              }
+            }
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  ir::TyFunction { args: ts, result: fret, dep: [], consts: bits }
 }
 
 // A tuple member's stored spelling and width, for the members this port carries: a plain
@@ -1139,7 +1172,17 @@ pub fn tuple_def(e: el::El, elems: vector<ir::TypeT>, pos: ir::Position) -> inte
 // pointer marker (`u16::MAX`, a written `reference<T>`) kept.
 fn tuple_member_stored(t: ir::TypeT) -> ir::TypeT {
   match t {
+    TyText { dep: _ } => ir::TyText { dep: [] },
     TyReference { n, dep } => if len(dep) > 0 && !dep.contains(65535) { ir::TyReference { n: n, dep: [] } } else { t },
+    TyEnum { n, is_ref, dep: _ } => ir::TyEnum { n: n, is_ref: is_ref, dep: [] },
+    TyIndex { n, keys, dep: _ } => ir::TyIndex { n: n, keys: keys, dep: [] },
+    TyRadix { n, names, dep: _ } => ir::TyRadix { n: n, names: names, dep: [] },
+    TyTrie { n, key, dep: _ } => ir::TyTrie { n: n, key: key, dep: [] },
+    TyHash { n, names, dep: _ } => ir::TyHash { n: n, names: names, dep: [] },
+    TySorted { n, keys, dep: _ } => ir::TySorted { n: n, keys: keys, dep: [] },
+    TyVector { inner, dep: _ } => ir::TyVector { inner: tuple_member_stored(inner), dep: [] },
+    TyFunction { args, result, dep: _, consts } => ir::TyFunction { args: [for a in args { tuple_member_stored(a) }], result: tuple_member_stored(result), dep: [], consts: consts },
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { tuple_member_stored(m) }] },
     TyOptional { inner } => ir::TyOptional { inner: tuple_member_stored(inner) },
     _ => t
   }
@@ -1695,6 +1738,13 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
     TyReference { n, dep } => {
       for b in bindings {
         if b.holder == n {
+          if dep.contains(MARKER) {
+            return match base(b.bound) {
+              TyReference { n: rn } => ir::TyReference { n: rn, dep: dep },
+              TyEnum { n: en, is_ref } => if is_ref { ir::TyReference { n: en, dep: dep } } else { b.bound },
+              _ => b.bound
+            };
+          }
           return b.bound;
         }
       }
@@ -1704,6 +1754,9 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
         if closed_a != orig_a {
           inst = instance_def(e, el::def(e, n).instance_of, closed_a);
           if inst >= 0 {
+            if dep.contains(MARKER) {
+              return ir::TyReference { n: inst, dep: dep };
+            }
             return match el::def(e, inst).returned[0] ?? ir::TyVoid { TyEnum { n: en, is_ref } => ir::TyEnum { n: en, is_ref: is_ref, dep: dep }, _ => ir::TyReference { n: inst, dep: dep } };
           }
         }
@@ -2182,4 +2235,65 @@ pub fn refresh_instances(e: el::El, template: integer) {
     }
     d += 1;
   }
+}
+
+fn holds_record_t(e: el::El, d: integer, host: integer, seen: vector<integer>) -> boolean {
+  if d == host {
+    return true;
+  }
+  if seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  for x in e.b.data.definitions {
+    if x#index == d || (x.parent == d && x.def_type == el::DT_ENUM_VALUE) {
+      if x#index == host {
+        return true;
+      }
+      for a in x.attributes {
+        if a.constant {
+          continue;
+        }
+        t = a.typedef[0] ?? ir::TyVoid;
+        inner = match base(t) {
+          TyReference { n, dep } => if dep.contains(MARKER) { -1 } else { n },
+          TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+          _ => -1
+        };
+        if inner >= 0 && holds_record_t(e, inner, host, seen) {
+          return true;
+        }
+      }
+    }
+  }
+  false
+}
+
+pub fn on_size_cycle(e: el::El, d: integer) -> boolean {
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return false;
+  }
+  for x in e.b.data.definitions {
+    if x#index == d || (x.parent == d && x.def_type == el::DT_ENUM_VALUE) {
+      for a in x.attributes {
+        if a.constant {
+          continue;
+        }
+        t = a.typedef[0] ?? ir::TyVoid;
+        inner = match base(t) {
+          TyReference { n, dep } => if dep.contains(MARKER) { -1 } else { n },
+          TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+          _ => -1
+        };
+        if inner >= 0 && holds_record_t(e, inner, d, []) {
+          return true;
+        }
+      }
+    }
+  }
+  false
+}
+
+pub fn element_is_link_word(e: el::El, d: integer) -> boolean {
+  d >= 0 && el::def(e, d).def_type == el::DT_STRUCT && !starts_with(el::def(e, d).name, "__") && on_size_cycle(e, d)
 }

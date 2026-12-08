@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
+// an operator that WRITES and answers its left operand: today's only linear accumulator, and `c = b + 1` changes `b`.  Today's answer (P5-Q2).
+// EXPECT: 16000 16000 15999 | 2 1 2 [1,2] [1] [1,2]
+struct Path { pts: vector<integer>, n: integer }
+operator plus(self: Path, p: integer) -> Path { self.pts += [p]; self.n += 1; self }
+fn main() {
+  a = Path { pts: [], n: 0 }; for i in 0..16000 { a += i; }
+  b = Path { pts: [], n: 0 }; c = b + 1; d = b + 2;
+  println("{a.n} {len(a.pts)} {a.pts[15999]} | {b.n} {c.n} {d.n} {b.pts} {c.pts} {d.pts}");
+}

@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// LOFT_DATA § Structs: the update is `d = u; d.hp = 0;` in one expression, and `u` keeps its value.
+// EXPECT: 7 0 0 orc orc 3 3
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  u = Unit { hp: 7, name: "orc", items: [1, 2, 3] };
+  d = Unit { hp: 0, ..u };
+  e = u;
+  e.hp = 0;
+  println("{u.hp} {d.hp} {e.hp} {d.name} {e.name} {len(d.items)} {len(e.items)}");
+}

@@ -201,11 +201,13 @@ fn run(backend: &str) {
     let _ = fa::remove_dir_all(&dir);
 }
 
+// Guards the finding written up in doc/security/2026-11-ssh-host-key-not-checked.md.
 #[test]
 fn the_ssh_natives_keep_their_promises_on_the_interpreter() {
     run("--interpret");
 }
 
+// Guards the finding written up in doc/security/2026-11-ssh-host-key-not-checked.md.
 #[test]
 fn the_ssh_natives_keep_their_promises_on_the_c() {
     run("--native-c");
@@ -284,11 +286,15 @@ fn host_keys(backend: &str) {
     let _ = fa::remove_dir_all(&dir);
 }
 
+// Guards the finding written up in doc/security/2026-11-ssh-host-key-not-checked.md.
+// Guards the finding written up in doc/security/2026-11-tls-ssh-and-websocket-floors.md.
 #[test]
 fn the_ssh_client_holds_the_host_key_it_accepted_on_the_interpreter() {
     host_keys("--interpret");
 }
 
+// Guards the finding written up in doc/security/2026-11-ssh-host-key-not-checked.md.
+// Guards the finding written up in doc/security/2026-11-tls-ssh-and-websocket-floors.md.
 #[test]
 fn the_ssh_client_holds_the_host_key_it_accepted_on_the_c() {
     host_keys("--native-c");

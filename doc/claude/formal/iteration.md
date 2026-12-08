@@ -135,7 +135,13 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         is not given again; one inserted or appended ahead of the
                                         walk (`i > place` forward; `i <= place` walking `rev`) is
                                         given in its turn, so a forward walk whose every step
-                                        appends does not end.  After `clear` nothing is ahead, and
+                                        appends does not end.  Where the element given last was
+                                        removed, the walk stands in the gap it left until its
+                                        next step: an element inserted into that gap is behind
+                                        the walk, as if inserted before the removed element.  So
+                                        a removal and an insert at its index — a replacement, in
+                                        either order — give the replacement no turn, as
+                                        `v[i] = x` gives it none.  After `clear` nothing is ahead, and
                                         an element appended later is given by a forward walk.
                                         A slice's end follows the element it ends before: an insert
                                         or a removal ahead of it moves it.
@@ -183,6 +189,14 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         removal a locked store discards
                                         removes nothing, and the walk still goes on with the
                                         next element (collections.md Col-Remove).
+               l#remove                 on a `&` link to a node of a LIST — a struct with
+                                        exactly one field of its own kind, `next` — removes the
+                                        node l names: the place l names takes l.next, and l
+                                        still names that place, so it names the node that
+                                        followed (binding.md B-OutOfLine).  On an empty place
+                                        it removes nothing.  Refused on a link to a record of
+                                        any other shape: on a tree, which child takes the place
+                                        is the program's to write (`l = l.left`).  @C192
   (I-Item)     the loop variable x of a walk over a collection of records is a VIEW of the
                                         element it was given: a loop variable is not a bind, so
                                         binding.md B-Copy does not reach it.  When the
@@ -200,6 +214,22 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         neither written since — renumbers no position up to x's
                                         (B-Disturb), so it does not disturb x: x stays a view
                                         and a write through it lands (@C190).
+                                        A move of the walked vector written in the body — an
+                                        insert, a removal — does not disturb x either where
+                                        x follows it (C13): x is read again at x#index (I-Index)
+                                        beside the move, so a write through it lands in its
+                                        element.  A removal of x's own element leaves x a copy
+                                        of it: x can be read and changed, and the changes land
+                                        nowhere (C14).  x follows only where every
+                                        disturbance in the body is such a move and no move can
+                                        run after a removal in one step — no move written
+                                        after it, no removal inside a loop of the body;
+                                        anywhere else x keeps the copy above.
+                                        A WHOLE write to x (`x = …`: a literal, an update, a
+                                        variable, a call) gives x a value of its own and
+                                        leaves the collection, as calls.md F-ParamRebind does
+                                        for a parameter; a later field write reaches x's own
+                                        record.  Only a `&` name writes its place (@C194).
 ```
 
 **In words.** A loop and a cursor are one walk, and a write between its steps is classified

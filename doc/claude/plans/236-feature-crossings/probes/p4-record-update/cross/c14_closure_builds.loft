@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// an update INSIDE a closure, its base the captured variable: each call reads the variable as it then is.
+// EXPECT: 1 orc 2 elf 7
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  u = Unit { hp: 7, name: "orc", items: [1, 2, 3] };
+  mk = fn(k: integer) -> Unit { Unit { hp: k, ..u } };
+  a = mk(1);
+  u.name = "elf";
+  b = mk(2);
+  println("{a.hp} {a.name} {b.hp} {b.name} {u.hp}");
+}

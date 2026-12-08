@@ -5561,6 +5561,56 @@ impl Function {
             && !var.observed
     }
 
+    /// @C194 (`@FR-I-Item`) — a loop variable's last write in its iteration that
+    /// nothing read since: the next item rebinds the name, so the write reaches no one, as a
+    /// parameter's last write reaches no one (`unread_last_write`).  Asked when the body ends,
+    /// before the loop restores the write state; a write in a branch was restored already, so
+    /// only one made at the body's own level is pending.  Reported once, on the final pass.
+    pub fn report_unread_loop_write(&self, lexer: &mut Lexer, v: u16) {
+        if v == u16::MAX || (v as usize) >= self.variables.len() {
+            return;
+        }
+        let var = &self.variables[v as usize];
+        // A name never read at all is `never-read`'s, which `test_used` reports.
+        if var.write_source == (0, 0)
+            || var.reads() == 0
+            || var.reads() != var.uses_at_write
+            || var.captured
+            || var.observed
+        {
+            return;
+        }
+        let here = lexer.at();
+        let spelled = self.written_name(v);
+        lexer.to(var.write_source);
+        diagnostic!(
+            lexer,
+            Level::Warning,
+            code = "dead-assignment",
+            "Dead assignment — '{}' is never read after this, and the next item rebinds it: a \
+             whole write to a loop variable gives the name a value of its own and leaves the \
+             collection as it was",
+            spelled,
+        );
+        lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: format!("write the fields, `{spelled}.f = …`, to change the item"),
+            condition: Some("the collection is meant to change".to_string()),
+            edit: None,
+            concept: "loop variable",
+            concept_ref: "@F21",
+        });
+        lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: "delete the assignment".to_string(),
+            condition: Some("nothing needs the new value".to_string()),
+            edit: None,
+            concept: "dead-code lint",
+            concept_ref: "@F100",
+        });
+        lexer.to(here);
+    }
+
     fn report_unread_last_write(lexer: &mut Lexer, var: &Variable, spelled: &str) {
         lexer.to(var.write_source);
         diagnostic!(

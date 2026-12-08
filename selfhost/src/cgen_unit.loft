@@ -92,8 +92,7 @@ fn hands_up(t: ir::TypeT) -> boolean {
 // `dv_frame`: the frame a `@FR-R-DecodeView` root names for the length of its call ("" none).
 pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
   def = x.b.data.definitions[d]!;
-  frame_name = if def.name.starts_with("n_") { cgen_names::original_name(def) } else { def.name };
-  push = "    loft_frame_push(cx, {c_string(frame_name)}, {c_string(source_name(x, def.position.file))}, {def.position.line});\n    LOFT_HOLD_MARK(hm);\n";
+  push = cgen_fn::frame_push(x, d) + "    LOFT_HOLD_MARK(hm);\n";
   ret_up = len(def.returned) > 0 && hands_up(def.returned[0]!);
   guard_free = !ret_up && (env_variable("LOFT_NO_GUARD_FREE") ?? "0") == "0" && opt_frame_calls::is_guard_free(x.b, x.guard, d);
   release = "";
@@ -271,6 +270,11 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   // The JSON reader (`loft_json.h`) is compiled in for a unit that reads JSON: the JsonValue
   // tree with its layout read from this program's type table for one that reaches a JSON
   // native, the typed walk (`loft_parse.h`) for one that parses a type.
+  for tp in 0..len(x.shows) {
+    if (x.shows[tp] ?? false) && tp < len(b.types) && b.types[tp]!.name == "JsonValue" {
+      json_tree = true;
+    }
+  }
   parses = cgen_parse::parses(x) || parse_errors;
   json = if json_tree || parses { "#define LOFT_JSON 1\n" } else { "" };
   if json_tree {
@@ -397,17 +401,25 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
 // `emit_unit_for` for the program's `main` (`root`): the unit after the runtime text, without
 // the C libraries' and the type names' tables (the caller writes those) — or why not.
 pub fn assemble(b: ir::Bundle, root: integer, head: text, names: text, max_depth: integer) -> Assembled {
+  assemble_roots(b, [root], head, names, max_depth)
+}
+
+// `emit_unit_for` for one or more roots (`[main]` or `tests`).
+pub fn assemble_roots(b: ir::Bundle, roots_in: vector<integer>, head: text, names: text, max_depth: integer) -> Assembled {
   x = new_cx(b);
   why = "";
   // Every lazy driver is a root (@PLN133 S9): a miss calls it through the table the unit
   // writes, and a driver left out would be a pointer to a body never written.
   drivers: vector<integer> = [];
-  if opt_names::reachable_functions(b, [root])[def_named(b, "n_store_bind_lazy")] ?? false {
+  if opt_names::reachable_functions(b, roots_in)[def_named(b, "n_store_bind_lazy")] ?? false {
     for dr in b.lazy_drivers {
       drivers += [dr.d];
     }
   }
-  roots: vector<integer> = [root];
+  roots: vector<integer> = [];
+  for r in roots_in {
+    roots += [r];
+  }
   for dr in drivers {
     roots += [dr];
   }
@@ -435,7 +447,7 @@ pub fn assemble(b: ir::Bundle, root: integer, head: text, names: text, max_depth
       x.ps.asked = true;
     }
   }
-  for f in opt_names::written_functions_from(b, root, drivers) {
+  for f in opt_names::written_functions_of(b, roots_in, drivers) {
     why = write_one(x, cgen_names::plain(f), pieces, candidates);
     if why != "" {
       return not_carried(why);
@@ -452,7 +464,7 @@ pub fn assemble(b: ir::Bundle, root: integer, head: text, names: text, max_depth
   }
   // The dispatchers call place twins too: those are written, and the dispatchers again, until
   // nothing new is asked.
-  dispatch = cgen_fnval::dispatch_code(x, opt_names::written_functions_from(b, root, drivers));
+  dispatch = cgen_fnval::dispatch_code(x, opt_names::written_functions_of(b, roots_in, drivers));
   for _ in 0..1000 {
     if dispatch.refused != "" || done == len(x.twins) {
       break;
@@ -467,7 +479,7 @@ pub fn assemble(b: ir::Bundle, root: integer, head: text, names: text, max_depth
       }
       done += 1;
     }
-    dispatch = cgen_fnval::dispatch_code(x, opt_names::written_functions_from(b, root, drivers));
+    dispatch = cgen_fnval::dispatch_code(x, opt_names::written_functions_of(b, roots_in, drivers));
   }
   decls = x.gen_decls;
   protos = pieces.protos;
@@ -486,7 +498,7 @@ pub fn assemble(b: ir::Bundle, root: integer, head: text, names: text, max_depth
   // The closure release only where something calls it.
   drops = "";
   if fr_bodies.find("loft_drop_closure(cx, ") != null || bodies.find("loft_drop_closure(cx, ") != null || dispatch.code.find("loft_drop_closure(cx, ") != null || x.tr.bodies.find("loft_drop_closure(cx, ") != null {
-    drops = cgen_fnval::drop_code(x, opt_names::written_functions_from(b, root, drivers));
+    drops = cgen_fnval::drop_code(x, opt_names::written_functions_of(b, roots_in, drivers));
   }
   // The dispatchers name their signatures' shapes: a tuple among them is numbered there.
   dispatch.code = resolve_tuples(x, dispatch.code);

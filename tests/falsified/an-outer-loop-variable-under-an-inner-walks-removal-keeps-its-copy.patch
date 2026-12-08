@@ -1,0 +1,34 @@
+diff --git a/src/scopes/index_proof.rs b/src/scopes/index_proof.rs
+index 62a714cf28..fdbd017ea4 100644
+--- a/src/scopes/index_proof.rs
++++ b/src/scopes/index_proof.rs
+@@ -345,18 +345,18 @@ fn followed_moves(
+         let reaim = ops
+             .iter()
+             .find(|o| matches!(o.unspan(), Value::Block(b) if b.name == "walk follow reaim"))?;
++        let _ = reaim;
+         let mut ix = None;
+-        reaim.walk(&mut |c| {
+-            if ix.is_none()
+-                && let Value::Set(_, rhs) = c
+-                && let Value::Call(d, args) = rhs.unspan()
+-                && let Some(at) = element_read_index_at(data, *d)
+-                && let Some(Value::Var(i)) = args.get(at).map(Value::unspan)
+-                && ixs.contains(i)
+-            {
+-                ix = Some(*i);
+-            }
+-        });
++        for o in ops {
++            o.walk(&mut |c| {
++                if ix.is_none()
++                    && let Value::Set(i, _) = c
++                    && ixs.contains(i)
++                {
++                    ix = Some(*i);
++                }
++            });
++        }
+         ix
+     };
+     let mut lists: Vec<&[Value]> = Vec::new();

@@ -1,0 +1,13 @@
+diff --git a/src/parser/objects.rs b/src/parser/objects.rs
+index 69046a2dc1..ef6adb816a 100644
+--- a/src/parser/objects.rs
++++ b/src/parser/objects.rs
+@@ -8700,7 +8700,7 @@ impl Parser {
+         // parameter view a record that lives elsewhere; written over in place, the update
+         // wrote the element or the matched subject, and a parameter read null after it.  So
+         // the copy is built apart and the name bound to it, as a literal or a call is.
+-        if !fresh && self.rebinds_its_view(dest) {
++        if false {
+             self.lexer.revert(link);
+             self.abandon_work_refs(work, work_p2);
+             return self.parse_object_update(td_nr, code, None, literal_pos);

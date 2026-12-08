@@ -342,26 +342,36 @@ download   = os.environ.get("DOWNLOAD", "1") == "1"
 pp = (prev.get("packages") or {}) if isinstance(prev, dict) else {}
 
 
-def thirdparty_gate(data):
+def extract_package(data, into):
+    """The package directory of a release's bytes, extracted under `into`.  A library ships a
+    `.tar.gz`; the toolchain entry (`packages.loft`) ships its source as `loft-<v>-src.zip`,
+    which thirdparty.py recognises as loft's own tree."""
+    import io, tarfile, zipfile
+    if zipfile.is_zipfile(io.BytesIO(data)):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            z.extractall(into)
+    else:
+        with tarfile.open(fileobj=io.BytesIO(data)) as t:
+            t.extractall(into, filter="data")
+    tops = [os.path.join(into, e) for e in os.listdir(into)]
+    return tops[0] if len(tops) == 1 and os.path.isdir(tops[0]) else into
+
+
+def thirdparty_gate(data, batch):
     """THIRDPARTY.md, on the bytes about to be signed: None when every third-party file, link
     and load the package ships is declared, else what is not.  Whatever route the version
-    came by — our publish run or a submitter's PR — it is refused here before it is signed."""
-    import io, tarfile, tempfile, zipfile
+    came by — our publish run or a submitter's PR — it is refused here before it is signed.
+    `batch` holds every package this run signs, one directory per name: a shim is built
+    against the headers of the dependency it is published WITH, not an older installed copy
+    (a `gpu_gl` that takes `gpu` 0.5.0's `uint32_t` colour failed against 0.4.3's header)."""
+    import tempfile
     gate = os.environ.get("THIRDPARTY")
     if not gate or not os.path.exists(gate):
         return "the third-party gate (scripts/thirdparty.py) is not beside this script"
     with tempfile.TemporaryDirectory() as tmp:
-        # A library ships a `.tar.gz`; the toolchain entry (`packages.loft`) ships its source
-        # as `loft-<v>-src.zip`, which thirdparty.py recognises as loft's own tree.
-        if zipfile.is_zipfile(io.BytesIO(data)):
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                z.extractall(tmp)
-        else:
-            with tarfile.open(fileobj=io.BytesIO(data)) as t:
-                t.extractall(tmp, filter="data")
-        tops = [os.path.join(tmp, e) for e in os.listdir(tmp)]
-        pkg = tops[0] if len(tops) == 1 and os.path.isdir(tops[0]) else tmp
-        r = subprocess.run([sys.executable, gate, "--gate", "--repo", pkg], capture_output=True, text=True)
+        pkg = extract_package(data, tmp)
+        r = subprocess.run([sys.executable, gate, "--gate", "--repo", pkg], capture_output=True,
+                           text=True, env={**os.environ, "THIRDPARTY_BATCH": batch})
     if r.returncode == 0:
         return None
     return "ships third-party code or links it does not declare (THIRDPARTY.md):\n" + "\n".join(
@@ -547,6 +557,7 @@ if expect or expect_yank or expect_meta:
                 print(f"      was: {was!r}")
                 print(f"      now: {now!r}")
     print()
+to_gate = []  # (name, ver, bytes) — every download that matched, for the third-party gate
 failures = []  # (name, ver, reason) — collected so the end-of-run summary names each
 for name, ver, meta, is_new in changes:
     url, sha, size = meta.get("url", ""), meta.get("sha256", ""), meta.get("size")
@@ -617,10 +628,9 @@ for name, ver, meta, is_new in changes:
             got = hashlib.sha256(data).hexdigest()
             if got == sha:
                 print(f"        VERIFY   : sha256 MATCH ({len(data)} bytes downloaded)")
-                why_not = thirdparty_gate(data)
-                print(f"        VERIFY   : third-party {'declared' if why_not is None else 'UNDECLARED !!'}")
-                if why_not:
-                    failures.append((name, ver, why_not))
+                # Gated once every download is in: a dependency signed in this same run is
+                # what its dependents are checked against (`thirdparty_gate`).
+                to_gate.append((name, ver, data))
                 if size is not None and len(data) != size:
                     print(f"        VERIFY   : size MISMATCH !!  downloaded {len(data)} != declared {size}")
                     failures.append((name, ver,
@@ -635,6 +645,30 @@ for name, ver, meta, is_new in changes:
                     "             Fix: re-cut the release so its bytes match `loft package` at the tag "
                     "(bump the version + re-release if main has changed).\n"
                     f"             url: {url}"))
+    print()
+
+# ---- the third-party gate, over the whole batch ------------------------------------
+#
+# Each package is checked with every package of this run beside it under its own name, so a
+# shim that includes a dependency's header reads the version it will be installed with.  With
+# two versions of one name in the run, the newest stands for it.
+if to_gate:
+    import shutil, tempfile
+    def _vkey(v):
+        return [int(x) if x.isdigit() else 0 for x in re.split(r"[.-]", v)]
+    newest = {}
+    for name, ver, data in to_gate:
+        if name not in newest or _vkey(ver) > _vkey(newest[name][0]):
+            newest[name] = (ver, data)
+    with tempfile.TemporaryDirectory() as batch:
+        for name, (ver, data) in newest.items():
+            with tempfile.TemporaryDirectory() as one:
+                shutil.copytree(extract_package(data, one), os.path.join(batch, name))
+        for name, ver, data in to_gate:
+            why_not = thirdparty_gate(data, batch)
+            print(f"  {name} {ver}: third-party {'declared' if why_not is None else 'UNDECLARED !!'}")
+            if why_not:
+                failures.append((name, ver, why_not))
     print()
 
 if failures:

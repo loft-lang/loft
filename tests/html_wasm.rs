@@ -1482,6 +1482,7 @@ fn pln24_a_reachable_c_binding_is_refused_end_to_end_on_wasm() {
     let _ = fa::remove_dir_all(&tmp);
 }
 
+// Guards the finding written up in doc/security/2026-11-html-per-page-save-key.md.
 /// loft#851 — the page filesystem's own unit tests (`tools/loft_fs_unit.mjs`),
 /// driven from here so they run in the ordinary suite.
 ///

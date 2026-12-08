@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// an operator's result used where it stands: a field, a method, an index bound, a range bound, a condition, a default, a return.
+// a + b = (11,22): field 11; method 33; v[(b - a).x - 8] = v[1] = 20; range 0..(a+a).x = 0,1 -> 2 rounds;
+// EXPECT: 11 33 20 2 yes 11 22
+struct V { x: integer, y: integer }
+operator plus(self: V, o: V) -> V { V { x: self.x + o.x, y: self.y + o.y } }
+operator minus(self: V, o: V) -> V { V { x: self.x - o.x, y: self.y - o.y } }
+operator compare(self: V, o: V) -> Ordering { if self.x != o.x { self.x <=> o.x } else { self.y <=> o.y } }
+fn total(self: V) -> integer { self.x + self.y }
+fn mid(a: V, b: V) -> V { a + b }
+fn main() {
+  a = V { x: 1, y: 2 }; b = V { x: 10, y: 20 }; v = [10, 20, 30];
+  n = 0; for _i in 0..(a + a).x { n += 1; }
+  w = if a + b > b { "yes" } else { "no" };
+  m = mid(a, b);
+  println("{(a + b).x} {(a + b).total()} {v[(b - a).x - 8]} {n} {w} {m.x} {m.y}");
+}

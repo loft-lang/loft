@@ -1,0 +1,13 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 0f580f1004..ca3af1b6ee 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -6423,7 +6423,7 @@ use a separate collection or add after the loop"
+         {
+             self.check_bind_spelling(*v, &s_type);
+             // @C194 — a loop variable rebound to a record of its own: built apart.
+-            self.rebind_loop_var_apart(*v, code, &mut s_type);
++            let _ = &mut s_type;
+         }
+         // `@FR-O-Detach` — a tuple LITERAL rebinding the tuple it reads (`t = (t.1, t.0)`,
+         // `t = ([for x in t.0 { x + 1 }], t.1)`) reads a snapshot taken first.  Each member's

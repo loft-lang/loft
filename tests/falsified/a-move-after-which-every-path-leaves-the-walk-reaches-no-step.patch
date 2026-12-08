@@ -1,0 +1,25 @@
+diff --git a/src/parser/walk_position.rs b/src/parser/walk_position.rs
+index bf7dcc9806..3ab7ea8e31 100644
+--- a/src/parser/walk_position.rs
++++ b/src/parser/walk_position.rs
+@@ -2998,10 +2998,11 @@ fn seq_leaves(ops: &[Value]) -> bool {
+ /// branches do.  Anything else may finish normally, so it answers no.
+ fn always_leaves(v: &Value) -> bool {
+     match v.unspan() {
+-        Value::Return(_) => true,
++        Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
+         Value::Block(b) => seq_leaves(&b.operators),
+         Value::Insert(ops) => seq_leaves(ops),
+-        Value::If(c, t, e) => !has_jump(c) && always_leaves(t) && always_leaves(e),
++        Value::Loop(b) => seq_leaves(&b.operators),
++        Value::If(_, t, e) => always_leaves(t) || always_leaves(e),
+         _ => false,
+     }
+ }
+@@ -3009,5 +3010,5 @@ fn always_leaves(v: &Value) -> bool {
+ /// `v` holds a `break` or `continue` anywhere, in an inner loop too: read as one that may jump
+ /// to the walk's next step, the refusing direction.
+ fn has_jump(v: &Value) -> bool {
+-    v.any_node(&mut |n| matches!(n, Value::Break(_) | Value::Continue(_)))
++    matches!(v, Value::Null) && v.any_node(&mut |n| matches!(n, Value::Break(_) | Value::Continue(_)))
+ }

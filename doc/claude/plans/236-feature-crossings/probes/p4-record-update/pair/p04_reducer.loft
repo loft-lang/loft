@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// the reducer `s = step(s)` after a plain bind of the state: the bind keeps the first state.
+// EXPECT: 0 2 1 1
+struct State { tick: integer, log: vector<integer> }
+fn step(s: State) -> State { State { tick: s.tick + 1, ..s } }
+fn main() {
+  s = State { tick: 0, log: [5] };
+  old = s;
+  s = step(s);
+  s = step(s);
+  println("{old.tick} {s.tick} {len(old.log)} {len(s.log)}");
+}

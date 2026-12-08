@@ -15,6 +15,8 @@ use lower;
 use types;
 use frame;
 use bgen;
+use consts;
+use crt;
 
 // The stream and each definition's start in it, one more entry for its end; `why` says what
 // stopped the writer where it wrote none.
@@ -22,6 +24,10 @@ pub struct Stream {
   pub code: vector<u8>,
   pub starts: vector<u32>,
   pub const_texts: vector<u8>,
+  pub lines: vector<u32>,
+  pub stacks: vector<u32>,
+  pub types: vector<u32>,
+  pub vars: vector<u32>,
   pub why: text,
 }
 
@@ -114,9 +120,13 @@ fn coded(b: ir::Bundle, d: integer) -> boolean {
 
 // `State::def_code` for every definition, laid out as the run image holds them.
 pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
+  stream_debug(b, natives, false)
+}
+
+pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Stream {
   ops = bgen::oracle(b);
   n = len(b.data.definitions);
-  out = Stream { code: [], starts: [], const_texts: [], why: "" };
+  out = Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], why: "" };
   why: vector<text> = [""];
   // First the lengths, every call aimed at position zero.
   blank: vector<u32> = [];
@@ -125,7 +135,7 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   }
   starts: vector<u32> = [];
   at = 0;
-  t1 = bgen::ConstTexts { mode: 1, next_rec: 101, bytes: [] };
+  t1 = bgen::ConstTexts { mode: 1, next_rec: 101, bytes: [], lines: [], dbg_on: false, stacks: [], types: [], vars: [] };
   for d in 0..n {
     starts += [at & 4294967295];
     if coded(b, d) {
@@ -139,7 +149,7 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   }
   starts += [at & 4294967295];
   // Then the stream, every call aimed at its callee.
-  t2 = bgen::ConstTexts { mode: 2, next_rec: 101, bytes: [] };
+  t2 = bgen::ConstTexts { mode: 2, next_rec: 101, bytes: [], lines: [], dbg_on: dbg, stacks: [], types: [], vars: [] };
   for d in 0..n {
     if coded(b, d) {
       bytes = bgen::function_texts(b, ops, d, starts, natives, why, t2);
@@ -152,6 +162,10 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   }
   out.starts = starts;
   out.const_texts = t2.bytes;
+  out.lines = t2.lines;
+  out.stacks = t2.stacks;
+  out.types = t2.types;
+  out.vars = t2.vars;
   out
 }
 
@@ -167,6 +181,33 @@ pub fn set_const_texts(img: ir::RunImage, const_texts: vector<u8>) {
     kept += [ir::RunConst { def: -1, rec: 0, pos: 0, bytes: const_texts }];
   }
   img.consts = kept;
+}
+
+// Build `RunImage.consts` purely in loft (`consts::build_store` + `crt::store_bytes`), falling back
+// to any pre-loaded `existing` entry when `consts::build_store` declines a shape.
+fn build_consts(b: ir::Bundle, existing: vector<ir::RunConst>, const_texts: vector<u8>) -> vector<ir::RunConst> {
+  kept: vector<ir::RunConst> = [];
+  for d in 0..len(b.data.definitions) {
+    if b.data.definitions[d]!.def_type != 8 {
+      continue;
+    }
+    store = consts::build_store(b, d);
+    if store != consts::NULL_STORE {
+      bytes = crt::store_bytes(store);
+      crt::free_constant(store);
+      kept += [ir::RunConst { def: d, rec: 1, pos: 8, bytes: bytes }];
+      continue;
+    }
+    for c in existing {
+      if c.def == d {
+        kept += [c];
+      }
+    }
+  }
+  if len(const_texts) > 0 {
+    kept += [ir::RunConst { def: -1, rec: 0, pos: 0, bytes: const_texts }];
+  }
+  kept
 }
 
 // `ir_store::operand_layout`: the letter of one constant operand's bytes.
@@ -241,10 +282,198 @@ pub fn tables(b: ir::Bundle, img: ir::RunImage) {
     }
     shared += [nr];
   }
+  store_insts: vector<integer> = [];
+  for d in b.data.definitions {
+    if d.def_type != 1 {
+      continue;
+    }
+    at = d.name.rfind("@st");
+    if at == null {
+      continue;
+    }
+    mask = d.name[at! + 3..] as integer ?? -1;
+    if mask < 0 {
+      continue;
+    }
+    base_name = d.name[0..at!];
+    orig = -1;
+    for od in b.data.definitions {
+      if od.def_type == 1 && od.source == d.source && od.name == base_name && orig < 0 {
+        orig = od#index;
+      }
+    }
+    if orig >= 0 {
+      store_insts += [orig, mask, d#index];
+    }
+  }
+  img.types = b.types;
+  img.store_insts = store_insts;
   img.ops = ops;
   img.layouts = layouts;
   img.shared = shared;
   img.main = main;
+  debug_tables(b, img);
+}
+
+fn c_words(s: text) -> text {
+  out: vector<text> = [];
+  for w in s.split(' ') {
+    t = w.trim();
+    if t != "" {
+      out += [t];
+    }
+  }
+  out.join(" ")
+}
+
+// Host C integer/void width for `ir_store::run_image_c_call`: "v", "s8".."u64", or "" otherwise.
+fn c_int_code(src: text) -> text {
+  n = c_words(src.trim());
+  if n == "void" { return "v"; }
+  if n == "char" || n == "signed char" || n == "int8_t" { return "s8"; }
+  if n == "unsigned char" || n == "uint8_t" || n == "_Bool" || n == "bool" { return "u8"; }
+  if n == "short" || n == "short int" || n == "signed short" || n == "int16_t" { return "s16"; }
+  if n == "unsigned short" || n == "unsigned short int" || n == "uint16_t" { return "u16"; }
+  if n == "int" || n == "signed" || n == "signed int" || n == "int32_t" { return "s32"; }
+  if n == "unsigned" || n == "unsigned int" || n == "uint32_t" { return "u32"; }
+  if n == "long" || n == "long int" || n == "signed long" || n == "long long" || n == "long long int" || n == "signed long long" || n == "ssize_t" || n == "intptr_t" || n == "ptrdiff_t" || n == "int64_t" || n == "loft_int" {
+    return "s64";
+  }
+  if n == "unsigned long" || n == "unsigned long int" || n == "unsigned long long" || n == "unsigned long long int" || n == "size_t" || n == "uintptr_t" || n == "uint64_t" || n == "loft_uint" {
+    return "u64";
+  }
+  ""
+}
+
+fn c_slot_letter(t: ir::TypeT, allow_void: boolean) -> text {
+  match bgen::base(t) {
+    TyVoid => if allow_void { "v" } else { "" },
+    TyBoolean => "b",
+    TyEnum { n: _, is_ref, dep: _ } => if is_ref { "" } else { "b" },
+    TyCharacter => "c",
+    TyInteger { spec: _ } => "i",
+    _ => "",
+  }
+}
+
+fn run_image_c_call(b: ir::Bundle, name: text) -> text {
+  def_nr = -1;
+  for d in b.data.definitions {
+    if d.name == name && def_nr < 0 {
+      def_nr = d#index;
+    }
+  }
+  if def_nr < 0 {
+    return "";
+  }
+  def = b.data.definitions[def_nr]!;
+  if def.c_sig == "" || !bgen::body_null(def) {
+    return "";
+  }
+  sig = def.c_sig.trim();
+  open = sig.find("(") ?? -1;
+  if open < 0 || !sig.ends_with(")") {
+    return "";
+  }
+  ret = c_int_code(sig[0..open]);
+  if ret == "" {
+    return "";
+  }
+  inner = sig[open + 1..sig.size() - 1].trim();
+  pcount = 0;
+  if inner != "" && inner != "void" {
+    for piece in inner.split(',') {
+      p = piece.trim();
+      pc = c_int_code(p);
+      if p == "..." || pc == "" || pc == "v" {
+        return "";
+      }
+      pcount += 1;
+    }
+  }
+  args = "";
+  for a in def.attributes {
+    if a.name.starts_with("__") || a.name.starts_with("#") {
+      continue;
+    }
+    ch = c_slot_letter(a.typedef[0] ?? ir::TyVoid, false);
+    if ch == "" {
+      return "";
+    }
+    args += ch;
+  }
+  if args.size() != pcount {
+    return "";
+  }
+  answer = c_slot_letter(def.returned[0] ?? ir::TyVoid, true);
+  if answer == "" {
+    return "";
+  }
+  "{def.c_symbol};{args};{ret};{answer}"
+}
+
+fn trace_name_of(d: ir::Definition) -> text {
+  if d.def_type != 1 {
+    return "";
+  }
+  if !d.name.starts_with("n_") {
+    return d.name;
+  }
+  rest = d.name[2..d.name.size()];
+  at = rest.find("@");
+  if at != null { rest[0..at!] } else { rest }
+}
+
+// `ir_store::run_image_debug` (sans `lines`, which `install` sets from `Stream`): `names`,
+// `def_files`, `files`, and `cnatives` derived from `b` and `img.natives`.
+fn debug_tables(b: ir::Bundle, img: ir::RunImage) {
+  files: vector<text> = [];
+  names: vector<text> = [];
+  def_files: vector<u32> = [];
+  for d in b.data.definitions {
+    names += [trace_name_of(d)];
+    f = d.position.file;
+    at = -1;
+    for ef in files {
+      if ef == f && at < 0 {
+        at = ef#index;
+      }
+    }
+    if at < 0 {
+      at = len(files);
+      files += [f];
+    }
+    def_files += [at as u32];
+  }
+  cnatives: vector<text> = [];
+  for nm in img.natives {
+    cnatives += [run_image_c_call(b, nm)];
+  }
+  img.names = names;
+  img.def_files = def_files;
+  img.files = files;
+  img.cnatives = cnatives;
+}
+
+// Install the freshly generated bytecode stream, tables, native list, constants, workers,
+// generators and fnrefs onto `img` in place (avoiding optional `img!.field = ...` copy semantics).
+pub fn install(b: ir::Bundle, img: ir::RunImage, natives: vector<text>, st: Stream) {
+  img.natives = natives;
+  tables(b, img);
+  img.cwd = b.cwd;
+  if img.oldest == "" {
+    img.oldest = b.oldest;
+  }
+  if img.bridge == "" {
+    img.bridge = b.bridge;
+  }
+  img.consts = build_consts(b, img.consts, st.const_texts);
+  img.workers = workers(b);
+  img.gens = gens(b);
+  img.fnrefs = fnrefs(b);
+  img.code = st.code;
+  img.starts = st.starts;
+  img.lines = st.lines;
 }
 
 // ── generators (`src/gen_facts.rs`, `ir_store::run_image_gens`) ──
@@ -528,6 +757,301 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
       continue;
     }
     out += [ir::RunFnRef { def: d#index, drop: drop, kind: kind, cascade: cascade, hidden: hidden }];
+  }
+  out
+}
+
+// ── `par` workers (`src/par_facts.rs`, `ir_store::run_image_workers`) ──
+
+fn par_worker_arg_at(name: text) -> integer {
+  if name == "n_parallel_queue"
+    || name == "n_parallel_queue_text"
+    || name == "n_parallel_queue_ref"
+    || name == "n_parallel_queue_narrow"
+    || name == "n_parallel_queue_fn"
+    || name == "n_parallel_for"
+    || name == "n_parallel_for_light"
+    || name == "n_parallel_discard" {
+    return 4;
+  }
+  if name == "n_parallel_fold" {
+    return 2;
+  }
+  -1
+}
+
+fn walk_workers(b: ir::Bundle, node: ir::Node, defs: &vector<integer>) {
+  match lower::unspan(node) {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) {
+        at = par_worker_arg_at(b.data.definitions[def_nr]!.name);
+        if at >= 0 && at < len(args) {
+          match lower::unspan(args[at]!) {
+            NdInt { n: w } => {
+              if w >= 0 && w < len(b.data.definitions) && !defs.contains(w) {
+                defs += [w];
+              }
+            }
+            _ => {}
+          }
+        }
+      }
+      for a in args {
+        walk_workers(b, a, defs);
+      }
+    }
+    NdCallRef { var: _, args } => {
+      for a in args {
+        walk_workers(b, a, defs);
+      }
+    }
+    NdBlock { block } => {
+      for blk in block {
+        for op in blk.operators {
+          walk_workers(b, op, defs);
+        }
+      }
+    }
+    NdLoop { block } => {
+      for blk in block {
+        for op in blk.operators {
+          walk_workers(b, op, defs);
+        }
+      }
+    }
+    NdInsert { items } => {
+      for it in items {
+        walk_workers(b, it, defs);
+      }
+    }
+    NdTuple { items } => {
+      for it in items {
+        walk_workers(b, it, defs);
+      }
+    }
+    NdParallel { arms } => {
+      for a in arms {
+        walk_workers(b, a, defs);
+      }
+    }
+    NdSet { var: _, inner } => walk_workers(b, inner, defs),
+    NdReturn { inner } => walk_workers(b, inner, defs),
+    NdDrop { inner } => walk_workers(b, inner, defs),
+    NdYield { inner } => walk_workers(b, inner, defs),
+    NdTuplePut { var: _, idx: _, inner } => walk_workers(b, inner, defs),
+    NdIf { cond, t, f } => {
+      walk_workers(b, cond, defs);
+      walk_workers(b, t, defs);
+      walk_workers(b, f, defs);
+    }
+    NdIter { var: _, create, next, init } => {
+      walk_workers(b, create, defs);
+      walk_workers(b, next, defs);
+      walk_workers(b, init, defs);
+    }
+    _ => {}
+  }
+}
+
+fn int_byte_width(spec: ir::IntegerSpec) -> integer {
+  if spec.forced_size > 0 {
+    return spec.forced_size;
+  }
+  if (spec.min == 0 && spec.max == 255) || (spec.min == -128 && spec.max == 127) {
+    return 1;
+  }
+  if (spec.min == 0 && spec.max == 65535) || (spec.min == -32768 && spec.max == 32767) {
+    return 2;
+  }
+  if (spec.min == 0 && spec.max == 4294967295) || (spec.min >= -2147483647 && spec.max <= 2147483647) {
+    return 4;
+  }
+  8
+}
+
+fn elem_storage_align(t: ir::TypeT) -> integer {
+  match bgen::base(t) {
+    TyInteger { spec } => int_byte_width(spec),
+    TyBoolean => 1,
+    TyEnum { n: _, is_ref, dep: _ } => if is_ref { 4 } else { 1 },
+    TyCharacter => 4,
+    TySingle => 4,
+    TyText { dep: _ } => 4,
+    TyFunction { args: _, result: _, dep: _, consts: _ } => 4,
+    TyFloat => 8,
+    TyTuple { elems } => {
+      mx = 1;
+      for e in elems {
+        a = elem_storage_align(e);
+        if a > mx {
+          mx = a;
+        }
+      }
+      mx
+    }
+    _ => 4,
+  }
+}
+
+fn elem_storage_size(t: ir::TypeT) -> integer {
+  match bgen::base(t) {
+    TyInteger { spec } => int_byte_width(spec),
+    TyBoolean => 1,
+    TyEnum { n: _, is_ref, dep: _ } => if is_ref { 4 } else { 1 },
+    TyCharacter => 4,
+    TySingle => 4,
+    TyText { dep: _ } => 4,
+    TyFunction { args: _, result: _, dep: _, consts: _ } => 8,
+    TyFloat => 8,
+    TyTuple { elems } => {
+      offs = fallback_tuple_offsets(elems);
+      end = 0;
+      for e in elems {
+        cand = (offs[e#index] ?? 0) + elem_storage_size(e);
+        if cand > end {
+          end = cand;
+        }
+      }
+      al = elem_storage_align(t);
+      rem = end % al;
+      if rem == 0 { end } else { end + (al - rem) }
+    }
+    _ => 4,
+  }
+}
+
+fn fallback_tuple_offsets(elems: vector<ir::TypeT>) -> vector<integer> {
+  n = len(elems);
+  offs: vector<integer> = [for _ in 0..n { -1 }];
+  at = 0;
+  for al in [8, 4, 2, 1] {
+    for i in 0..n {
+      if (offs[i] ?? -1) >= 0 {
+        continue;
+      }
+      t = elems[i]!;
+      if elem_storage_align(t) == al {
+        rem = at % al;
+        if rem != 0 {
+          at += al - rem;
+        }
+        offs[i] = at;
+        at += elem_storage_size(t);
+      }
+    }
+  }
+  offs
+}
+
+fn stored_tuple_offsets_of(b: ir::Bundle, elems: vector<ir::TypeT>) -> vector<integer> {
+  for d in b.data.definitions {
+    if !d.name.starts_with("__tuple<") || len(d.attributes) != len(elems) || d.known_type < 0 || d.known_type >= len(b.types) {
+      continue;
+    }
+    same = true;
+    for i in 0..len(elems) {
+      if frame::width(d.attributes[i]!.typedef[0] ?? ir::TyVoid, true) != frame::width(elems[i]!, true)
+        || elem_storage_size(d.attributes[i]!.typedef[0] ?? ir::TyVoid) != elem_storage_size(elems[i]!) {
+        same = false;
+      }
+    }
+    if !same {
+      continue;
+    }
+    fields = types::record_fields(b.types, d.known_type);
+    if len(fields) == len(elems) {
+      ok = true;
+      offs: vector<integer> = [];
+      for f in fields {
+        if f.position == 65535 {
+          ok = false;
+        }
+        offs += [f.position];
+      }
+      if ok {
+        return offs;
+      }
+    }
+  }
+  fallback_tuple_offsets(elems)
+}
+
+fn worker_input_code(def: ir::Definition) -> integer {
+  if len(def.attributes) == 0 {
+    return 0;
+  }
+  tp = bgen::base(def.attributes[0]!.typedef[0] ?? ir::TyVoid);
+  match tp {
+    TyText { dep: _ } => -1,
+    TyBoolean => 1,
+    TyEnum { n: _, is_ref, dep: _ } => if is_ref { 0 } else { 1 },
+    TySingle => 4,
+    TyCharacter => 4,
+    TyInteger { spec: _ } => 8,
+    TyFloat => 8,
+    TyFunction { args: _, result: _, dep: _, consts: _ } => {
+      sz = frame::width(tp, true);
+      if sz > 0 && sz <= 64 { 1000 + sz } else { 0 }
+    }
+    TyTuple { elems: _ } => {
+      sz = frame::width(tp, true);
+      if sz > 0 && sz <= 64 { 1000 + sz } else { 0 }
+    }
+    _ => 0,
+  }
+}
+
+pub fn workers(b: ir::Bundle) -> vector<ir::RunWorker> {
+  defs: vector<integer> = [];
+  for d in b.data.definitions {
+    if len(d.code) > 0 {
+      walk_workers(b, d.code[0]!, defs);
+    }
+  }
+  out: vector<ir::RunWorker> = [];
+  for w in defs {
+    def = b.data.definitions[w]!;
+    texts = text_work_buffers(def);
+    dests = 0;
+    for a in def.attributes {
+      if !a.hidden {
+        continue;
+      }
+      match a.typedef[0] ?? ir::TyVoid {
+        TyReference { n: _, dep: _ } => { dests += 1; }
+        TyVector { inner: _, dep: _ } => { dests += 1; }
+        TyEnum { n: _, is_ref, dep: _ } => {
+          if is_ref {
+            dests += 1;
+          }
+        }
+        _ => {}
+      }
+    }
+    input = worker_input_code(def);
+    ret = frame::width(def.returned[0] ?? ir::TyVoid, true);
+    row: vector<integer> = [];
+    if input >= 1000 && len(def.attributes) > 0 {
+      first_tp = bgen::base(def.attributes[0]!.typedef[0] ?? ir::TyVoid);
+      elems: vector<ir::TypeT> = match first_tp {
+        TyTuple { elems: es } => es,
+        TyFunction { args: _, result: _, dep: _, consts: _ } => [first_tp],
+        _ => [],
+      };
+      if len(elems) > 0 {
+        offs = stored_tuple_offsets_of(b, elems);
+        for t in elems {
+          bt = bgen::base(t);
+          kind = match bt {
+            TyText { dep: _ } => 1,
+            TyFunction { args: _, result: _, dep: _, consts: _ } => 2,
+            _ => 0,
+          };
+          row += [offs[t#index] ?? 0, elem_storage_size(t), frame::width(t, true), kind];
+        }
+      }
+    }
+    out += [ir::RunWorker { def: w, input: input, ret: ret, texts: texts, dests: dests, row: row }];
   }
   out
 }

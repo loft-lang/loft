@@ -179,13 +179,16 @@ pub struct ArmMismatch {
 #[derive(Default, Clone, Copy)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "four independent facts pass 1 records per link; no state machine joins them"
+    reason = "five independent facts pass 1 records per link; no state machine joins them"
 )]
 pub(crate) struct SlotLinkFacts {
     /// Bound `&` to an out-of-line field (`cur = &t.left`).
     pub(crate) field: bool,
     /// Bound `&` to anything else (`cur = &t`).
     pub(crate) other: bool,
+    /// One such other bind named a field or element stored in line (`cur = &b.root` for a
+    /// dense `root: T`), not a variable: the refusal's cure is the field's declaration.
+    pub(crate) inline: bool,
     /// Written whole (`cur = cur.right`, `cur = null`).
     pub(crate) whole: bool,
     /// Handed to a `&` parameter whose type is held out of line (`take_min(cur)`, @PLN219):
@@ -667,6 +670,14 @@ pub struct Parser {
     /// `parse_assign_op` to lower a SCALAR reference to `OpCreateStack`. Cleared per
     /// binding so it never leaks into the next statement.
     pub(crate) amp_pending: bool,
+    /// `@C192` — set while `slot#remove` on a link to a list node parses as the unlink
+    /// `slot = slot.next` it is: the refusal of that spelling and the `walk-or-write` warning
+    /// stand aside, since the word says the removal is meant.
+    pub(crate) unlink_word: bool,
+    /// The deps of the value the assignment being parsed stores, once its type is final: what
+    /// a lowering that moves the value into a temporary hands that temporary, so the temporary
+    /// owns or views what the value does (`rebind_local_heap_param`).  `None` until then.
+    pub(crate) assign_value_deps: Option<Vec<u16>>,
     /// `@FR-B-Ref-Lvalue` — `x = &E!`: the halt the `!` stands for, kept by `handle_present`
     /// while the `&` operand stays the place `E`; the bind follows its `Set` with the presence
     /// check and reads `x` present for the rest of the block.  Cleared per statement.
@@ -1197,6 +1208,27 @@ pub struct Parser {
     /// link name, local)`: the local gets its head node only when every link that names it
     /// names fields alone (`mint_head_cells`), and the link's slot facts are settled then.
     head_links: Vec<(u32, String, u16)>,
+    /// `(F-Order)` — pass 1's last field read off a receiver whose type was not declared yet
+    /// (`l.next` with `struct L` below): the local it starts at and the field names, one per
+    /// `.`, which the read's `Value::Drop` chain does not spell (`Parser::note_unresolved_read`).
+    unresolved_read: Option<(u16, Vec<String>)>,
+    /// `(F-Order)` — pass 1's `&` binds of a local link to such a read, `(function, link name,
+    /// local, field names)`: whether each names a field held out of line is judged once every
+    /// declaration is in (`Parser::settle_unresolved_binds`), so the link's facts are those of
+    /// the same program with the types declared above.
+    unresolved_binds: Vec<(u32, String, u16, Vec<String>)>,
+    /// `(F-Order)` — pass 1's last value of an item declared further down: a call of a function
+    /// (`n_<name>`) or a literal of a struct (its name), `None` after any other call.  Set where
+    /// the value is finished, so an enclosing call or literal replaces it.
+    pub(crate) last_forward_value: Option<String>,
+    /// `(F-Order)` — pass 1's inferred locals bound to such a value whole, `(function, local,
+    /// item)`: the type pass 1 could not give them, read back at its end
+    /// (`Parser::late_local_type`).
+    late_local_sources: Vec<(u32, u16, String)>,
+    /// `(F-Order)` — pass 2's links whose last `&` bind named a DENSE head-node local, `(function,
+    /// link) → local`: a `null` written whole through one is refused as pass 1 refuses it when
+    /// it typed the link `&τ` (`Parser::refuse_null_into_dense_head`).
+    dense_head_link: HashMap<(u32, u16), u16>,
     /// C18 step 3 — pass 1's whole-value binds `x = v` of a head-node candidate `v`, `(function,
     /// v)`: a bind of a whole local copies it (`@FR-B-Copy`) where a bind of a field views it,
     /// so such a local keeps its frame slot.
@@ -2221,7 +2253,7 @@ pub use definitions::UpgradeRoutineDef;
 pub(super) mod dispatch;
 pub(super) mod expressions;
 pub(super) mod fields;
-pub(super) mod fit;
+pub(crate) mod fit;
 pub(super) mod objects;
 pub(super) mod operators;
 mod result_buffer;
@@ -2255,12 +2287,14 @@ mod condition_facts;
 mod contract;
 mod convert;
 pub(super) mod exposed_write;
+mod forward_links;
 mod generic_writes;
 mod generics;
 mod head_cells;
 mod hints;
 mod imports;
 pub(crate) mod length_locals;
+mod list_unlink;
 mod match_captures;
 mod match_expr;
 mod match_fields;
@@ -2285,6 +2319,7 @@ mod type_intrinsics;
 pub(super) mod vectors;
 mod visibility;
 mod walk_follow;
+mod walk_holder;
 pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
 mod width32;
@@ -2455,6 +2490,8 @@ impl Parser {
             postfix_member: String::new(),
             pending_param_positions: Vec::new(),
             amp_pending: false,
+            unlink_word: false,
+            assign_value_deps: None,
             amp_present: None,
             first_bind_targets: Vec::new(),
             first_bind_at: HashMap::new(),
@@ -2523,6 +2560,11 @@ impl Parser {
             head_cell_last: None,
             head_cell_narrowed: Vec::new(),
             head_links: Vec::new(),
+            unresolved_read: None,
+            unresolved_binds: Vec::new(),
+            last_forward_value: None,
+            late_local_sources: Vec::new(),
+            dense_head_link: HashMap::new(),
             head_copied: Vec::new(),
             head_refused: Vec::new(),
             tuple_param_seeds: Vec::new(),
@@ -2903,6 +2945,10 @@ impl Parser {
     /// One field of a [`Parser::TV_OBJECT`]: `[Text(field), value]`, its `result` the
     /// value's static type.
     pub(crate) const TV_OBJECT_FIELD: &'static str = "tvobjectfield";
+    /// The `..base` of a [`Parser::TV_OBJECT`] update (`@FR-B-Copy`): `[base]`, its `result`
+    /// the base's static type.  Each monomorph copies the base into the fresh record and
+    /// writes the named fields over it, as the update of a concrete type does.
+    pub(crate) const TV_OBJECT_BASE: &'static str = "tvobjectbase";
 
     /// The `tp` a bound `==` is marked with until its schema row is known (`(G-Sat-Eq)`).
     const CONTENT_EQ_PENDING: i32 = i32::MIN;
@@ -3967,6 +4013,13 @@ pub(crate) fn find_written_vars(
             }
         }
         Value::Block(block) | Value::Loop(block) => {
+            // A field write of an OPEN instance (`Parser::TV_FIELD_SET`) writes its receiver,
+            // as the instance's own field write does once it is lowered.
+            if block.name == Parser::TV_FIELD_SET
+                && let Some(receiver) = block.operators.get(3)
+            {
+                collect_write_roots(receiver, data, written);
+            }
             for item in &block.operators {
                 find_written_vars(item, data, vars, written, callee_cache);
             }

@@ -701,6 +701,7 @@ pub fn decide_cond(r: Run, cond: ir::Node, st: State) -> ArmPair {
                   next_s += [ni];
                 }
                 s.stores = next_s;
+                same_st = s;
               }
             }
             _ => {}

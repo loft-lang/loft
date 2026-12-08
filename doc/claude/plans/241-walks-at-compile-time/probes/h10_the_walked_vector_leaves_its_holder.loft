@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 holder case — the walked vector vv[0] is itself removed from its holder while the walk
+// stands on 2.  Guards @FR-I-Position: a walk whose vector leaves ends there, as with `clear`.
+// Hand-computed: the walk gives 1 2 and ends; vv holds [8,9].
+// EXPECT: 1 2 | 1 [8,9]
+fn main() {
+  vv = [[1, 2, 3], [8, 9]];
+  out = "";
+  for n in vv[0] { if n == 2 { vv.remove(0); } out += "{n} "; }
+  println("{out}| {len(vv)} {vv[0]}");
+}

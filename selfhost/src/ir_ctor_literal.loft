@@ -820,7 +820,10 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     if len(done) == 0 {
       continue;
     }
-    f = b.data.definitions[caller]!.variables;
+    f = &b.data.definitions[caller].variables;
+    if f == null {
+      continue;
+    }
     for x in done {
       match cgen_types::base(tp(f, x.target)) {
         TyReference { n: r } => { f.variables[x.target].type_def = [ir::TyReference { n: r, dep: [] }]; },

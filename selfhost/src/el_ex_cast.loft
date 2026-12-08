@@ -221,6 +221,18 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
           return ex(if e.first_pass { ir::NdNull } else { c! }, to);
         }
       }
+      fb = el_types::base(x.tp);
+      if !(x.tp is TyNever) && !(x.tp is TyNull) && !el_types::is_unknown(x.tp) && el_types::type_var(e, fb) < 0 && (el_types::is_collection(fb) || el_ex_base::struct_ref(e, fb) >= 0 || el_types::struct_enum_def(fb) >= 0 || fb is TyTuple) {
+        w = el_vars::work_text(vars);
+        wt = ir::TyText { dep: [w] };
+        if e.first_pass {
+          return ex(ir::NdNull, wt);
+        }
+        ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdText { s: "" })];
+        el_ex_call::append_data(e, vars, ops, w, x.code, x.tp);
+        ops += [ir::NdVar { n: w }];
+        return ex(el_ir::v_block(ops, wt, "Formatted string"), wt);
+      }
     },
     _ => {}
   }

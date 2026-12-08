@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a value struct at a call (p5-user-operators.md).
+// a local link to a value-struct element and field writes the place (P5-D2).
+// EXPECT: 6 8 40
+value struct V { x: integer }
+struct Hold { h: V }
+fn main() {
+  v = [V { x: 5 }]; r = &v[0]; r.x += 1;
+  s = Hold { h: V { x: 7 } }; q = &s.h; q.x += 1;
+  w = [V { x: 5 }]; k = &w[0]; k = V { x: 40 };
+  println("{v[0].x} {s.h.x} {w[0].x}");
+}

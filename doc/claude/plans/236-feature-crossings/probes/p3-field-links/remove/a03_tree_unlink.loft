@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C16 ruling probe — on a list, the unlink is the word `#remove`; `slot = slot.next` through a link is refused.
+// LEGAL: on a tree the whole write names which child moves up (remove_key).
+// EXPECT: 20 50 70 
+struct T { k: integer, left: T?, right: T? }
+fn walk(t: T?) -> text { if t == null { return ""; } "{walk(t.left)}{t.k} {walk(t.right)}" }
+fn mkt() -> T { T { k: 50, left: T { k: 30, left: T { k: 20 }, right: T { k: 40 } }, right: T { k: 70 } } }
+fn drop_root(slot: &T?) { slot = slot.left; }
+fn main() { t = mkt(); drop_root(t.left); println(walk(t)); }

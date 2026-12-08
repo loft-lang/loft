@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P3 probe — what the first batch did not cross (p3-field-links.md § The second batch).
 // A variant's child walked by a LOCAL link from a holder's field, then written whole (the `&` parameter twin is c04b, which runs).
-// EXPECT: --0 7
+// Refused (`(B-OutOfLine)`): `b.e` is stored in line, a child is a slot of its own — no one kind of place.  The cure, the field declared `Expr?`, runs (`enumroot/e15`).
+// EXPECT: error: 'cur' is linked to a record stored in line
 enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
 struct Box { e: Expr, n: integer }
 fn shape(x: Expr) -> text { match x { Num { v } => "{v}", Add { l, r } => "({shape(l)}+{shape(r)})", Neg { e } => "-{shape(e)}" } }

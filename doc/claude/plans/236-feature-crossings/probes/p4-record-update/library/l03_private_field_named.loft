@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// naming the PRIVATE field in an update from outside is refused.
+// EXPECT: error: `Card` cannot be built outside `updlib`: its field `secret` is not `pub`
+use updlib::*;
+fn main() {
+  c = mk(3);
+  d = Card { secret: 1, ..c };
+  println("{peek(d)}");
+}

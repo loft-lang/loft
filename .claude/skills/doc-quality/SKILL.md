@@ -47,7 +47,8 @@ companion beside it:
   reads its entries.
 - The deletion test below decides a borderline sentence.  A RECORD doc (CHANGELOG, a
   `releases/` cycle, a plan, a `-history.md`) keeps its dates: it IS the history.
-- The story itself also belongs in the commit message and the issue.
+- The cause and what the change does go in the commit message; the story of how it was
+  found goes in the issue or the `-history.md` companion.
 
 **2. No working doc passes 1000 lines, at any time** (owner: a hard rule, all the time).
 Before you add to a doc, `wc -l` it.  If the edit would cross 1000 lines — or the doc is
@@ -104,7 +105,7 @@ AFTER:  "Every gate here asks the shape question about the return TYPE.  Asking 
 A regression test's doc names the PROPERTY it guards and cites the issue, never the episode.
 Where `doc/claude/formal/` states the invariant, cite `@FR-<Rule>` — the ideal comment says
 what the code guarantees and resolves (`scripts/rule_tags.py sites @FR-…`) to every other
-site guaranteeing it.  The story itself goes to the commit message and the issue.
+site guaranteeing it.  The cause goes to the commit message; the story to the issue.
 
 ### Stamp or pointer?
 

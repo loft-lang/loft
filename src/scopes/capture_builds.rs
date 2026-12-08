@@ -1375,6 +1375,10 @@ pub(super) fn adoption_build_is_conditional(builds: &CaptureBuilds, v: u16) -> b
 /// would name one store.  Without the witness the free is plain.
 ///
 /// `hook` is the release's drop (`@FR-H-Drop`), run ahead of the free on the same path.
+///
+/// For a local the loop binds again, "a record is there" is asked of a record slot the pass
+/// ends: the scope pass clears it where the pass's frees end (`pass_records`, loft#2835), so a
+/// record there is this pass's, and holds this pass's store.
 pub(super) fn free_unless_record_built(
     v: u16,
     records: &[u16],

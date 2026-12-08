@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// Guards the finding written up in doc/security/2026-11-file-read-text-utf8-validation.md.
 
 //! @PLN47 — binary file I/O type matrix (write ↔ read round-trip).
 //!

@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// conversions between two types of the source, to a built-in type, from one, and chained.
+// EXPECT: 27 300 300 278
+struct Celsius { d: integer }
+struct Kelvin { d: integer }
+operator to_kelvin(self: Celsius) -> Kelvin { Kelvin { d: self.d + 273 } }
+operator to_integer(self: Kelvin) -> integer { self.d }
+operator to_celsius(self: integer) -> Celsius { Celsius { d: self } }
+fn main() { c = 27 as Celsius; k = c as Kelvin; n = k as integer; m = 5 as Celsius as Kelvin as integer; println("{c.d} {k.d} {n} {m}"); }

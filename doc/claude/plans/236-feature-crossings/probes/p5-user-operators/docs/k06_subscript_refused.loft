@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the claims of the docs (p5-user-operators.md § The claims check).
+// LOFT_OPERATORS.md: `[…]` belongs to the built-in collections.
+// EXPECT: error: `M` cannot be indexed
+struct M { c: integer }
+fn main() { a = M { c: 1 }; println("{a[0]}"); }

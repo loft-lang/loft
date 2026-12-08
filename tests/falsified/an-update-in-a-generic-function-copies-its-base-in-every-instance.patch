@@ -1,0 +1,13 @@
+diff --git a/src/parser/objects.rs b/src/parser/objects.rs
+index 11cbcd8acd..6158463fc0 100644
+--- a/src/parser/objects.rs
++++ b/src/parser/objects.rs
+@@ -7437,7 +7437,7 @@ impl Parser {
+         let mut base = None;
+         self.lexer.token("{");
+         while !self.lexer.peek_token("}") {
+-            if self.lexer.has_token("..") {
++            if false && self.lexer.has_token("..") {
+                 base = Some(self.open_update_base(open));
+                 break;
+             }

@@ -3461,11 +3461,17 @@ use #count instead"
                     *code = self.emit_cursor_remove_op(name, loop_cur);
                     return;
                 }
+                // `@C192` — on a `&` link to a list node: the unlink of the node it names.
+                if let Some(unlink) = self.remove_through_link(name, index_var) {
+                    *t = Type::Void;
+                    *code = unlink;
+                    return;
+                }
                 if !self.first_pass {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "'{}#remove' is only valid on a loop iteration variable (e.g. 'for {} in collection {{ {}#remove }}')",
+                        "'{}#remove' is only valid on a loop iteration variable (e.g. 'for {} in collection {{ {}#remove }}') or on a `&` link to a node of a list",
                         name,
                         name,
                         name
@@ -3953,7 +3959,11 @@ use #count instead"
                     args.push(Value::str(spec));
                 }
                 Type::RefVar(_) => {
-                    let wv = self.vars.work_text(&mut self.lexer);
+                    // The hook's hidden `&text` result buffer is the caller's, so it comes from
+                    // the caller-buffer pool, as an ordinary call's does: a `__work_N` minted
+                    // here shifts the function's own work numbering between passes, and pass 2
+                    // then hands this scratch the name pass 1 gave the function's return buffer.
+                    let wv = self.vars.caller_text_buf(&mut self.lexer);
                     args.push(v_block(
                         vec![
                             v_set(wv, Value::Text(String::new())),
@@ -5875,6 +5885,9 @@ use #count instead"
             // iteration unpacks the loop var into the user-named binders
             // before the user's body runs.
             Self::prepend_destructure(&mut block, destructure_setup, &Type::Void);
+            if !self.first_pass {
+                self.vars.report_unread_loop_write(&mut self.lexer, for_var);
+            }
             self.vars.restore_write_state(&loop_write_state);
             let count = self.vars.loop_counter();
             let existing_step = self.vars.loop_step_var(loop_nr);
@@ -10387,7 +10400,7 @@ impl Parser {
     /// container variable while a loop item view is open?  `Some` names the clause that
     /// answered yes — the reason a loop item is split, which the decline census records
     /// against the `R-RecPtr/held` it costs.
-    fn disturbance_in(&self, body: &Value, walked: &Type) -> Option<&'static str> {
+    pub(super) fn disturbance_in(&self, body: &Value, walked: &Type) -> Option<&'static str> {
         let mut why = None;
         // Only a concrete collection type can be told apart from an argument's: for anything
         // else (a type variable, an unresolved type) every call that may write counts, as before.

@@ -1,0 +1,13 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 7f4e8f6a0f..7a9932ee53 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -9257,7 +9257,7 @@ use a separate collection or add after the loop"
+             // `integer` is refused with a message.
+             if var_nr == u16::MAX
+                 && lhs_base_var(to, &self.data) == u16::MAX
+-                && !Self::roots_in_open_field(to)
++                && !(false && Self::roots_in_open_field(to))
+             {
+                 if !self.first_pass {
+                     diagnostic!(

@@ -81,7 +81,11 @@ mod backings;
 mod branches;
 mod buffer_detach;
 mod buffers;
+mod by_index;
 pub(crate) use buffers::body_block_mut;
+pub(crate) use by_index::{
+    rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
+};
 mod capture_adoption;
 mod capture_builds;
 mod closure_keep;
@@ -90,6 +94,7 @@ mod construct_elide;
 mod convert;
 mod disturbance;
 mod drops;
+mod fn_param_targets;
 mod free_vars;
 mod get_free_vars;
 mod handles;

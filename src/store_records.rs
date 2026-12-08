@@ -1169,6 +1169,9 @@ struct Run<'a> {
     /// a fn-ref names them so a call through it reads them, but its own release frees its
     /// closure record, never them.
     factory_shared: BTreeSet<u32>,
+    /// `@FR-H-FreeTwice` — the findings the release of a frame stopped at a yield made
+    /// (`Run::stop_at_yield`).  The heap graphs follow no such stop, so they veto none of them.
+    stop_found: BTreeSet<Finding>,
     /// loft#2831 — per fn-ref variable, the stores it reaches through a factory's capture: a
     /// borrow, never its own record.  A store can be one fn-ref's own closure record (a fresh
     /// fn answer, `fn_fresh_sites`) and another's borrow, so this is per holder.
@@ -1477,7 +1480,20 @@ impl Run<'_> {
 
     /// A read of `v` that goes through the store it names.
     fn use_var(&mut self, st: &State, v: u16, how: &str) {
+        self.use_stores(st, v, how, false);
+    }
+
+    /// [`Self::use_var`] for a fn-ref's own operation: the stores it only borrows through a
+    /// factory's capture are not read (@C180).
+    fn use_var_except_borrowed(&mut self, st: &State, v: u16, how: &str) {
+        self.use_stores(st, v, how, true);
+    }
+
+    fn use_stores(&mut self, st: &State, v: u16, how: &str, own_only: bool) {
         for k in Self::stores_of(&Self::pts(st, v)) {
+            if own_only && self.borrowed_by(v, k) {
+                continue;
+            }
             self.sites[k.site as usize].uses.insert(how.to_string());
             let info = info_of(st, k);
             // …or a name that MAY still point into a store ended on every path: on the path where
@@ -1617,6 +1633,7 @@ fn run_fn<'a>(
         released_records: BTreeSet::new(),
         fn_record: BTreeMap::new(),
         factory_shared: BTreeSet::new(),
+        stop_found: BTreeSet::new(),
         fn_borrowed: BTreeMap::new(),
         fn_fresh_sites: BTreeSet::new(),
         fn_fresh_calls: BTreeSet::new(),
@@ -1968,13 +1985,14 @@ fn analyse_all(
                         let subject = f.detail.split('`').nth(1).unwrap_or_default();
                         // @C180 — not a store a factory's closure shares: the graphs do not
                         // follow a call's answer into the arguments it captured.
-                        let vetoed = if run.factory_shared.contains(&f.site) {
-                            false
-                        } else if f.kind == "leak" {
-                            run.shape.vetoes_leak(f.site)
-                        } else {
-                            run.shape.vetoes(f.kind, subject, *line)
-                        };
+                        let vetoed =
+                            if run.factory_shared.contains(&f.site) || run.stop_found.contains(f) {
+                                false
+                            } else if f.kind == "leak" {
+                                run.shape.vetoes_leak(f.site)
+                            } else {
+                                run.shape.vetoes(f.kind, subject, *line)
+                            };
                         if f.kind == "leak"
                             && run.shape.explain
                             && let Some(why) = run.shape.leak_kept_by(f.site)

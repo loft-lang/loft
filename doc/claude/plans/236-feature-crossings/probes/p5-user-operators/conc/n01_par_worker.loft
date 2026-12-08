@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// a `par` worker that uses the operators of its element's type, answering a number and answering the type.
+// (1,2)*2+(1,1) = (3,5); (3,4) -> (7,9); (5,6) -> (11,13); (7,8) -> (15,17)
+// EXPECT: 305;709;1113;1517; | 2,4;6,8;10,12;14,16;
+struct V { x: integer, y: integer }
+operator plus(self: V, o: V) -> V { V { x: self.x + o.x, y: self.y + o.y } }
+operator times(self: V, k: integer) -> V { V { x: self.x * k, y: self.y * k } }
+fn work(a: V) -> integer { r = a * 2 + V { x: 1, y: 1 }; r.x * 100 + r.y }
+fn twice(a: V) -> V { a * 2 }
+fn main() {
+  vs = [V { x: 1, y: 2 }, V { x: 3, y: 4 }, V { x: 5, y: 6 }, V { x: 7, y: 8 }];
+  s = ""; for a in vs par(b = work(a), 2) { s += "{b};"; }
+  t = ""; for a in vs par(b = twice(a), 2) { t += "{b.x},{b.y};"; }
+  println("{s} | {t}");
+}

@@ -3495,6 +3495,7 @@ impl Parser {
             // `Never`; single-pass #284/#302 got this for free by skipping
             // pass 2, but two-pass deferral needs the explicit poison.)
             if self.first_pass {
+                self.last_forward_value = Some(name.to_string());
                 return Type::Unknown(0);
             }
             return Type::Never;
@@ -6252,6 +6253,26 @@ impl Parser {
         hits_destination || occurrences > disjoint
     }
 
+    /// Is `value` the place `(root, off)` itself — `root.f` read whole, through its
+    /// `OpRefFromChildRec` — rather than something read through it?  The whole variable
+    /// (`ANY_FIELD`) is never read by a projection, which reads a part of it.
+    fn is_the_place(&self, value: &Value, root: u16, off: u32) -> bool {
+        if off == crate::use_analysis::ANY_FIELD {
+            return false;
+        }
+        let mut at = value.unspan();
+        if let Value::Call(d, a) = at
+            && self.data.def(*d).name() == "OpRefFromChildRec"
+            && let Some(inner) = a.first()
+        {
+            at = inner.unspan();
+        }
+        matches!(at, Value::Call(d, a) if self.data.def(*d).name() == "OpGetField"
+            && matches!(a.first().map(Value::unspan), Some(Value::Var(b)) if *b == root)
+            && matches!(a.get(1).map(Value::unspan),
+                Some(Value::Int(o)) if u32::try_from(*o).is_ok_and(|o| o == off)))
+    }
+
     /// `@FR-R-InPlaceLiteral`'s staging clause under `@FR-B-Copy` (loft#2117) — what a field
     /// initialiser stages for a literal written into a PROJECTION place must be the VALUE the
     /// copy road would have read.  Bound to a temp, an embedded record's read is a VIEW
@@ -7097,8 +7118,27 @@ impl Parser {
                 if staged_view {
                     self.vars.set_skip_free(tmp);
                 }
+                let whole_place =
+                    self_read_root.is_some_and(|(xv, xoff)| self.is_the_place(&value, xv, xoff));
                 let prev = std::mem::replace(&mut value, Value::Var(tmp));
                 sinks.hoists.push(v_set(tmp, prev));
+                // `@FR-E-Record`, `@FR-B-Copy` (P4-D2) — every field is reduced before the record
+                // is built, and the build re-initialises the place this view names: the view
+                // is read into a temp of its own, a copy the frame owns (`BindOrCopy`), as a
+                // field value bound first (`l = a.left; a = T { left: l }`) is.  Read later,
+                // the view saw the re-initialised record: a child freed, a struct field zero.
+                // A read of the destination place ITSELF is not copied: the old record moves
+                // into the new one's field (`@FR-R-Demote`'s place clause), and nothing else
+                // reads it.
+                if staged_view
+                    && !whole_place
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_PART_READ_COPY").is_some())
+                {
+                    let own = self.vars.work_refs(&exp_tp, &mut self.lexer);
+                    self.change_var_type(own, &exp_tp.without_deps());
+                    let view = std::mem::replace(&mut value, Value::Var(own));
+                    sinks.hoists.push(v_set(own, view));
+                }
             }
             if let Some(bulk) = self.handle_field(
                 td_nr,
@@ -7233,6 +7273,28 @@ impl Parser {
                 break;
             }
         }
+        // An update's base is a record of the literal's own type (`@FR-B-Copy`), so its type
+        // names the instance outright — `p = Pair { n: 9, ..p }` names no `T` through its
+        // fields (@PLN236 P4-G2).  A `&` base by the record it links (`@FR-C-Ref`).
+        let mut from_base = None;
+        if self.lexer.has_token("..") {
+            let outer = std::mem::replace(&mut self.expected, Type::Unknown(0));
+            let mut value = Value::Null;
+            let tp = self.expression(&mut value);
+            self.expected = outer;
+            self.lexer.has_token(",");
+            from_base = match tp.peel_link().base() {
+                Type::Reference(d, _) if self.data.def(*d).instance_of == template => Some(*d),
+                Type::Reference(d, _)
+                    if self.data.def_type(*d) == DefType::EnumValue
+                        && self.data.def(self.data.def(*d).parent).instance_of == template =>
+                {
+                    Some(self.data.def(*d).parent)
+                }
+                Type::Enum(e, _, _) if self.data.def(*e).instance_of == template => Some(*e),
+                _ => None,
+            };
+        }
         self.discovering -= 1;
         let reported = self.lexer.diagnostics().error_count() > errors;
         let closed = self.lexer.has_token("}");
@@ -7243,6 +7305,11 @@ impl Parser {
             self.lexer.revert(link);
             self.lexer.rewind_diagnostics(mark);
             return Some(expected);
+        }
+        if let Some(inst) = from_base {
+            self.lexer.revert(link);
+            self.lexer.rewind_diagnostics(mark);
+            return Some(inst);
         }
         let name = self.data.def(fields_of).name().to_string();
         // (field, its declared type, its value's type) — an unknown field is the second
@@ -7367,8 +7434,13 @@ impl Parser {
     /// builds into a fresh record of the instance it names (`lower_open_object`).
     fn open_literal(&mut self, open: u32, code: &mut Value) -> Type {
         let mut fields = vec![Value::Int(open as i32)];
+        let mut base = None;
         self.lexer.token("{");
         while !self.lexer.peek_token("}") {
+            if self.lexer.has_token("..") {
+                base = Some(self.open_update_base(open));
+                break;
+            }
             let field_link = self.lexer.link();
             let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
                 (id, true)
@@ -7427,8 +7499,45 @@ impl Parser {
         fields.insert(1, self.site_file(pos.file.as_str()));
         fields.insert(2, Value::Int(pos.line as i32));
         let tp = self.literal_type(open);
+        match base {
+            Some(Some(b)) => fields.push(b),
+            // A base the update refuses: reported, and the literal is no value.
+            Some(None) => {
+                *code = Value::Null;
+                return Type::Never;
+            }
+            None => {}
+        }
         *code = v_block(fields, tp.clone(), Self::TV_OBJECT);
         tp
+    }
+
+    /// The `..base` of an update of the OPEN instance `open` (`@FR-B-Copy`, @PLN236 P4-G2),
+    /// the cursor past the `..`: the base judged as [`Parser::parse_object_update`] judges
+    /// it — a `&` name by the record it links (`@FR-C-Ref`), an absent one refused, one of
+    /// another type refused — and carried as a [`Parser::TV_OBJECT_BASE`] for each monomorph
+    /// to copy.  `None` when it is refused (reported on pass 2); the base is the last entry.
+    fn open_update_base(&mut self, open: u32) -> Option<Value> {
+        let base_pos = *self.lexer.peek_pos();
+        let mut base = Value::Null;
+        let own = self.literal_type(open);
+        let outer = std::mem::replace(&mut self.expected, own);
+        let base_tp = self.expression(&mut base);
+        self.expected = outer;
+        self.lexer.has_token(",");
+        if !self.lexer.peek_token("}") {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`..base` is the last entry of the literal — write the named fields before it"
+                );
+            }
+            self.skip_object_body();
+            return None;
+        }
+        let base_tp = self.judge_update_base(open, base_tp, &base_pos)?;
+        Some(v_block(vec![base], base_tp, Self::TV_OBJECT_BASE))
     }
 
     /// The open instance `d` is a variant of (@PLN165 D8), when it is one.
@@ -8366,6 +8475,97 @@ impl Parser {
         copy
     }
 
+    /// @C194 — is `v` a plain name that VIEWS a record living elsewhere, which a whole write
+    /// rebinds: the variable of a `for` being parsed, a pattern capture, a by-value parameter.
+    /// A `&` parameter writes its place, and a compiler-promoted return buffer is written in
+    /// place by contract (`Parser::is_hidden_param`).
+    fn rebinds_its_view(&self, v: u16) -> bool {
+        if v == u16::MAX || !self.vars.exists(v) {
+            return false;
+        }
+        if self.vars.is_argument(v) {
+            return !matches!(self.vars.tp(v).base(), Type::RefVar(_)) && !self.is_hidden_param(v);
+        }
+        self.vars.is_active_loop_var(v) || self.vars.pattern_captures.contains(&v)
+    }
+
+    /// @C194 (`@FR-I-Item`, `@FR-B-Copy`) — a whole write to the variable of a `for` being
+    /// parsed gives the name a record of its own, and that record is BUILT APART: copied into
+    /// a work reference the function owns, frees once at its end, and claims again on every
+    /// evaluation (`OpDatabase` reuses the store its slot holds).  The variable views an
+    /// element, and a binding has one dep list for every path through the body, so it keeps
+    /// the view's deps and the loop frees nothing through it.  Bound to a call's result or to
+    /// another variable directly, the bind cleared those deps: the variable read as an
+    /// OWNER, and the loop's free of it released the walked store on every iteration.  A
+    /// literal and an update are built apart already (their `Object` block, the builder's own
+    /// name) and are their own record; any other record value is copied, as `(B-Copy)` says
+    /// a plain bind does.  `LOFT_NO_LOOP_REBIND_APART=1` binds the value directly.
+    pub(super) fn rebind_loop_var_apart(&mut self, v: u16, code: &mut Value, s_type: &mut Type) {
+        if self.first_pass
+            || self.amp_pending
+            || v == u16::MAX
+            || !self.vars.exists(v)
+            || self.vars.is_argument(v)
+            || !self.vars.is_active_loop_var(v)
+            || crate::env_once!(std::env::var_os("LOFT_NO_LOOP_REBIND_APART").is_some())
+        {
+            return;
+        }
+        // A dense record or struct-enum variable: the copy has a store to land in.  A
+        // variable typed `τ?` (`@FR-N-Shape`: `τ`'s layout) is not built apart, and neither is
+        // a value that may be absent: the copy (`OpCopyRecord`) cannot carry the absence, so
+        // a null would read back as an empty record.  Both are bound directly, which leaks
+        // the value or frees it twice — @PLN236 P4-D17.
+        let (td, whole_enum) = match self.vars.tp(v) {
+            Type::Optional(_) => return,
+            Type::Reference(td, _) => (*td, false),
+            Type::Enum(td, true, _) => (*td, true),
+            _ => return,
+        };
+        let present_record = match s_type {
+            Type::Optional(_) => false,
+            Type::Reference(..) | Type::Enum(_, true, _) => true,
+            _ => false,
+        };
+        if !present_record
+            || matches!(code.unspan(), Value::Null)
+            || matches!(code.unspan(), Value::Block(b) if b.name == "Object")
+        {
+            return;
+        }
+        let typed = |deps: crate::data::Deps| {
+            if whole_enum {
+                Type::Enum(td, true, deps)
+            } else {
+                Type::Reference(td, deps)
+            }
+        };
+        let owned = typed(crate::data::Deps::none());
+        let w = self.vars.work_refs_p2(&owned, &mut self.lexer);
+        let kt = self.data.def(td).known_type();
+        let value = std::mem::replace(code, Value::Null);
+        let copy = self.copy_ref(&Value::Var(w), &value, &owned);
+        let tp = typed(crate::data::Deps::frame1(w));
+        *code = crate::data::v_block(
+            vec![
+                crate::data::v_set(w, Value::Null),
+                self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]),
+                copy,
+                Value::Var(w),
+            ],
+            tp.clone(),
+            "loop_rebind_apart",
+        );
+        *s_type = tp;
+        crate::copy_manifest::record(
+            &self.data,
+            self.context,
+            w,
+            kt,
+            crate::copy_manifest::Origin::ParserMaterialise,
+        );
+    }
+
     /// `@FR-B-Copy` — `S { f₁: e₁, …, ..base }`, the record UPDATE (loft-lang/plans#202 P2):
     /// the value is a COPY of `base` with the named fields written over it, and it lowers to
     /// the two statements it stands for — `dest = base;` then `dest.fᵢ = eᵢ;` for each named
@@ -8560,78 +8760,14 @@ impl Parser {
         self.lexer.token("}");
         // Both passes judge the base; pass 2 says so.  A pass-1 bind of a base of another type
         // would type `dest` as that type, and pass 2 then reported the mismatch in the
-        // assignment's words instead of these.
-        let is_same = if whole_enum {
-            // The enum, or one of its variants (`(C-Var)`): either is a whole `E` to copy.
-            match base_tp.base() {
-                Type::Enum(e, true, _) => *e == td_nr,
-                Type::Reference(v, _) => {
-                    self.data.def_type(*v) == DefType::EnumValue
-                        && self.data.def(*v).parent == td_nr
-                }
-                _ => false,
-            }
-        } else {
-            matches!(base_tp.base(), Type::Reference(d, _) if *d == td_nr)
-        };
-        let absent = is_same && matches!(base_tp, Type::Optional(_));
-        // A variant literal over a base typed as its ENUM: which variant the base holds is a
-        // runtime fact, and the update makes no runtime check (loft-lang/plans#202 P2b) — the
-        // cure names the variant statically, through the checked cast.
-        let enum_base = variant
-            && matches!(base_tp.base(), Type::Enum(e, true, _) if *e == self.data.def(td_nr).parent());
-        let judged = !matches!(base_tp.base(), Type::Never | Type::Unknown(_));
-        if judged && (absent || !is_same) {
-            if absent && !self.first_pass {
-                self.lexer.pos_diagnostic(
-                    Level::Error,
-                    &base_pos,
-                    &format!(
-                        "the base after `..` may be absent ({}) — discharge it first, \
-                         `..(base ?? …)` or `..base?`",
-                        base_tp.source_name(&self.data)
-                    ),
-                );
-            } else if enum_base && !self.first_pass {
-                // The cure must compile where it is named (P8's lesson): a generic enum's
-                // variant has no static type — `as V` resolves the bare name to the TEMPLATE's
-                // variant, which no instance's value is — so there the cure is the `match`.
-                // Erring toward the `match` is safe: it compiles for every enum.
-                let cure = if self.data.is_template_part(self.data.def_nr(&name)) {
-                    format!("`match` on it and build `{name}` from its fields")
-                } else {
-                    format!("name the variant: `..(base as {name})` inside `if base is {name}`")
-                };
-                self.lexer.pos_diagnostic(
-                    Level::Error,
-                    &base_pos,
-                    &format!(
-                        "the base after `..` is a `{}`, which may hold any of its variants — \
-                         {cure}",
-                        base_tp.source_name(&self.data)
-                    ),
-                );
-            } else if !absent && !self.first_pass {
-                let kind = if variant {
-                    "variant"
-                } else if whole_enum {
-                    "enum or one of its variants"
-                } else {
-                    "type"
-                };
-                self.lexer.pos_diagnostic(
-                    Level::Error,
-                    &base_pos,
-                    &format!(
-                        "the base after `..` must be a `{name}`, the literal's own {kind} — got {}",
-                        base_tp.source_name(&self.data)
-                    ),
-                );
-            }
-            // The bind would report the same mismatch again, in its own words.
+        // assignment's words instead of these.  The bind would report the same mismatch
+        // again, in its own words, so a refused base ends the literal.
+        let Some(base_tp) = self.judge_update_base(td_nr, base_tp, &base_pos) else {
             *code = Value::Null;
             return Type::Never;
-        }
+        };
+        let through_link =
+            !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_THROUGH_LINK").is_some());
         // A postfix on the literal (`m = S { … }.f(…)`) makes it a sub-expression, which the
         // user's variable is not the destination of (loft#1304): built again as a temporary.
         // So is an update whose field value reads the destination (`p = P { x: p.y, y: p.x,
@@ -8641,7 +8777,29 @@ impl Parser {
             || self.lexer.peek_token("}")
             || self.lexer.peek_token(",")
             || self.lexer.peek_token(")");
-        if !fresh && (!ends_here || reads_dest) {
+        // @C194 (`@FR-F-ParamRebind`, `@FR-I-Item`, `@FR-P-Cap-View`) — a plain name REBINDS,
+        // only a `&` name writes its place.  A loop variable, a pattern capture and a by-value
+        // parameter view a record that lives elsewhere; written over in place, the update
+        // wrote the element or the matched subject, and a parameter read null after it.  So
+        // the copy is built apart and the name bound to it, as a literal or a call is.
+        if !fresh && self.rebinds_its_view(dest) {
+            self.lexer.revert(link);
+            self.abandon_work_refs(work, work_p2);
+            return self.parse_object_update(td_nr, code, None, literal_pos);
+        }
+        // A `&` PARAMETER writes its caller's record, and that write is a WHOLE write: built
+        // apart, the bind copies into the place (`@FR-B-Ref-Write`, @C185), the spelling the
+        // `slow-reference-parameter` advice and a forwarder's caller read as one.  Written
+        // over in place, the update left only its field writes, and the advice said to drop
+        // the `&` that makes it reach the caller (@PLN236 P4-G1).  Bound in place from another
+        // record (`u = U { hp: 4, ..w }`), the bind took the literal's own type and so
+        // re-pointed the parameter at `w` where `u = w` copies into the caller's record: `w`
+        // took the named fields and its store was freed twice (P4-D6).
+        let into_caller = through_link
+            && self.vars.is_argument(dest)
+            && matches!(self.vars.tp(dest).base(), Type::RefVar(_))
+            && !self.is_hidden_param(dest);
+        if !fresh && (!ends_here || reads_dest || into_caller) {
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
             return self.parse_object_update(td_nr, code, None, literal_pos);
@@ -8773,6 +8931,115 @@ impl Parser {
             *code = Value::Insert(ops);
             Type::Rewritten(Box::new(value_tp(crate::data::Deps::none())))
         }
+    }
+
+    /// The base of an update of `td_nr` (`@FR-B-Copy`, `@FR-E-Record`), judged once for the
+    /// concrete update (`parse_object_update`) and the generic one (`open_update_base`): its
+    /// type with a link peeled, or `None` when it is refused (reported on pass 2).
+    ///
+    /// `@FR-C-Ref`, `@FR-B-Ref-Uniform` — a `&τ` is accepted wherever a `τ` is, so a `&`
+    /// parameter or a link is judged by the record it links (`peel_link`), and a link to a
+    /// `τ?` is absent as a `τ?` is (@PLN236 P4-G1; `LOFT_NO_UPDATE_THROUGH_LINK` judges it as
+    /// declared).  A base must be the literal's own type — for a whole-enum copy the enum or
+    /// one of its variants (`(C-Var)`) — and present.  A variant over a base typed as its
+    /// ENUM is refused with its cure: which variant the base holds is a runtime fact, and the
+    /// update makes no runtime check (loft-lang/plans#202 P2b).  A base whose type is not
+    /// known (`Never`, `Unknown`) is not judged: its own report stands.
+    fn judge_update_base(
+        &mut self,
+        td_nr: u32,
+        base_tp: Type,
+        base_pos: &crate::lexer::Position,
+    ) -> Option<Type> {
+        let name = self.data.def(td_nr).name().to_string();
+        let variant = self.data.def_type(td_nr) == DefType::EnumValue;
+        let whole_enum = self.data.def_type(td_nr) == DefType::Enum
+            && matches!(
+                self.data.def(td_nr).returned().base(),
+                Type::Enum(_, true, _)
+            );
+        // The type the literal names, as its author spelled it: an open instance's own name
+        // carries the parser's numbering of its type variable (`Pair<T#4>`).
+        let shown = if variant || whole_enum {
+            name.clone()
+        } else {
+            Type::Reference(td_nr, crate::data::Deps::none()).source_name(&self.data)
+        };
+        let through_link =
+            !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_THROUGH_LINK").is_some());
+        // A `?` over the link (`@FR-N-Shape`) says what `link_nullable` says inside it: the
+        // base may be absent.
+        let base_tp = match base_tp.base() {
+            Type::RefVar(_) if through_link => {
+                let link = base_tp.base();
+                let absent = matches!(base_tp, Type::Optional(_)) || link.link_nullable();
+                let shape = link.peel_link().clone();
+                if absent {
+                    Type::Optional(Box::new(shape))
+                } else {
+                    shape
+                }
+            }
+            _ => base_tp,
+        };
+        let is_same = if whole_enum {
+            // The enum, or one of its variants (`(C-Var)`): either is a whole `E` to copy.
+            match base_tp.base() {
+                Type::Enum(e, true, _) => *e == td_nr,
+                Type::Reference(v, _) => {
+                    self.data.def_type(*v) == DefType::EnumValue
+                        && self.data.def(*v).parent == td_nr
+                }
+                _ => false,
+            }
+        } else {
+            matches!(base_tp.base(), Type::Reference(d, _) if *d == td_nr)
+        };
+        let absent = is_same && matches!(base_tp, Type::Optional(_));
+        let enum_base = variant
+            && matches!(base_tp.base(), Type::Enum(e, true, _) if *e == self.data.def(td_nr).parent());
+        let judged = !matches!(base_tp.base(), Type::Never | Type::Unknown(_));
+        if !judged || (is_same && !absent) {
+            return Some(base_tp);
+        }
+        if self.first_pass {
+            return None;
+        }
+        let message = if absent {
+            format!(
+                "the base after `..` may be absent ({}) — discharge it first, \
+                 `..(base ?? …)` or `..base?`",
+                base_tp.source_name(&self.data)
+            )
+        } else if enum_base {
+            // The cure must compile where it is named (P8's lesson): a generic enum's variant
+            // has no static type — `as V` resolves the bare name to the TEMPLATE's variant,
+            // which no instance's value is — so there the cure is the `match`.  Erring toward
+            // the `match` is safe: it compiles for every enum.
+            let cure = if self.data.is_template_part(self.data.def_nr(&name)) {
+                format!("`match` on it and build `{name}` from its fields")
+            } else {
+                format!("name the variant: `..(base as {name})` inside `if base is {name}`")
+            };
+            format!(
+                "the base after `..` is a `{}`, which may hold any of its variants — {cure}",
+                base_tp.source_name(&self.data)
+            )
+        } else {
+            let kind = if variant {
+                "variant"
+            } else if whole_enum {
+                "enum or one of its variants"
+            } else {
+                "type"
+            };
+            format!(
+                "the base after `..` must be a `{shown}`, the literal's own {kind} — got {}",
+                base_tp.source_name(&self.data)
+            )
+        };
+        self.lexer.pos_diagnostic(Level::Error, base_pos, &message);
+        None
     }
 
     /// Consume the rest of a `{ … }` body after an error inside it, so the parser continues at

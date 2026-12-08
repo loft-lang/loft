@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// second form by hand — a reducer with TWO exits, each an update of the one parameter.
+// EXPECT: 1 1
+struct State { tick: integer, log: vector<integer> }
+fn clamp(s: State) -> State { if s.tick > 9 { State { tick: 0, ..s } } else { State { tick: s.tick + 1, ..s } } }
+fn clamp_ip(s: &State) { if s.tick > 9 { s.tick = 0; } else { s.tick += 1; } }
+fn main() {
+  a = State { tick: 8, log: [5] };
+  b = State { tick: 8, log: [5] };
+  for _i in 0..4 { a = clamp(a); clamp_ip(b); }
+  println("{a.tick} {b.tick}");
+}

@@ -293,11 +293,12 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
   }
   // A text is set as it is (`OpSetText` copies it into the cell's own field).
   // (`null` into a nullable cell is its value type's own null: `OpConvIntFromNull()`.)
+  diag_before = len(e.diags.entries);
   narrow_opt_int = op == "=" && vt is TyOptional && match el_types::base(vt) { TyInteger { spec: cs } => !(cs.forced_size == 0 && cs.min == -2147483647 && (cs.max == 2147483647 || cs.max == 4294967295)), _ => false };
   if narrow_opt_int {
     vars.assign_seam = true;
   }
-  conv: ir::Node? = if (el_types::base(vt) is TyText && el_types::base(x.tp) is TyText) { val } else if x.tp is TyNull && vt is TyOptional { el_convert::null_of(e, el_types::without_deps(el_types::base(vt))) } else if narrow_opt_int { el_convert::convert_store(e, vars, val, x.tp, vt) } else if vt is TyOptional && el_convert::plain_scalar(el_types::base(vt)) && el_types::is_equal(e, el_types::base(vt), el_types::base(x.tp)) { val } else { el_convert::convert(e, vars, val, x.tp, vt, false) };
+  conv: ir::Node? = if (el_types::base(vt) is TyText && el_types::base(x.tp) is TyText) { val } else if x.tp is TyNull && vt is TyOptional { el_convert::null_of(e, el_types::without_deps(el_types::base(vt))) } else if narrow_opt_int { el_convert::convert_store(e, vars, val, x.tp, vt) } else if vt is TyOptional && el_convert::plain_scalar(el_types::base(vt)) && el_types::is_equal(e, el_types::base(vt), el_types::base(x.tp)) { val } else { el_convert::convert_store(e, vars, val, x.tp, vt) };
   if narrow_opt_int && c.v < 0 && conv != null && !e.first_pass && match el_ir::unspan(conv!) { NdBlock { block: cb } => cb[0].name == "dn4cast", _ => false } {
     conv = el_convert::convert_store(e, vars, val, x.tp, vt);
   }
@@ -306,7 +307,9 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
     conv = el_convert::guard_range(e, conv!, vt, el_convert::guard_source(vars, conv!, x.tp), true);
   }
   if conv == null {
-    refuse_known(e, x.tp, "a value of another type written to a cell: {type_kind(x.tp)}");
+    if len(e.diags.entries) == diag_before {
+      refuse_known(e, x.tp, "a value of another type written to a cell: {type_kind(x.tp)}");
+    }
     return ex(ir::NdNull, ir::TyVoid);
   }
   write = el_ir::cl(e, setter, [c.place, ir::NdInt { n: 0 }, conv!]);

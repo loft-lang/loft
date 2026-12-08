@@ -1,0 +1,26 @@
+diff --git a/src/parser/walk_follow.rs b/src/parser/walk_follow.rs
+index e42713202c..72e4f4ba97 100644
+--- a/src/parser/walk_follow.rs
++++ b/src/parser/walk_follow.rs
+@@ -169,7 +169,7 @@ impl Parser {
+         // takes depends on declarations far from the walk, so both follow alike (@C191).
+         let size = match (self.data.def(*read).name(), args.len()) {
+             ("OpGetVectorNullable" | "OpGetVector", 3) => Some(args[1].clone()),
+-            ("OpVectorRefNullable" | "OpVectorRef", 2) => None,
++            ("OpVectorRefNullable_" | "OpVectorRef_", 2) => None,
+             _ => return None,
+         };
+         let views: Vec<u16> = ops[1..]
+diff --git a/src/scopes/index_proof.rs b/src/scopes/index_proof.rs
+index 4af303730c..a8d2585040 100644
+--- a/src/scopes/index_proof.rs
++++ b/src/scopes/index_proof.rs
+@@ -54,7 +54,7 @@ impl ProvenRemovals {
+                 Value::Call(d, args)
+                     if let Some(at) = match data.def(*d).name() {
+                         "OpGetVectorNullable" | "OpGetVector" => Some(2),
+-                        "OpVectorRefNullable" | "OpVectorRef" => Some(1),
++                        "OpVectorRefNullable_" | "OpVectorRef_" => Some(1),
+                         _ => None,
+                     } =>
+                 {

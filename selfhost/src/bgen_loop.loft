@@ -287,6 +287,7 @@ pub fn loop_of(g: bgen::Gen, bl: ir::Block) -> ir::TypeT {
 
 // `State::gen_rotated_loop`: entered by a jump to its test, which sits under the body.
 fn rotated(g: bgen::Gen, ops: vector<ir::Node>, r: Rotation) -> ir::TypeT {
+  loop_line = bgen::last_line(g);
   seeded = r.seed_ix >= 0;
   if seeded {
     bgen::generate(g, ir::NdSet { var: r.seed_ix, inner: ir::NdVar { n: r.seed_nxt } }, false);
@@ -318,6 +319,9 @@ fn rotated(g: bgen::Gen, ops: vector<ir::Node>, r: Rotation) -> ir::TypeT {
   bgen::clear_stack(g, 0);
   if !seeded {
     bgen::patch_i32(g.o, entry, len(g.o.code) - entry - 4);
+  }
+  if loop_line >= 0 {
+    bgen::note_line(g, loop_line);
   }
   land(g, g.continues, me);
   for p in r.pre {

@@ -45,6 +45,11 @@ most of them — an unknown local draws no finding, so this too only drops findi
   gets the buffer's store back only through the answer (`@FR-O-Buffer`, loft#2727).  The <!-- doc-lint: ok -->
   joined records read every store a buffer holds as handed back (`exit`), so this one is
   judged per graph only (`LOFT_RECORDS_NO_BUFFER_LEFT=1` judges none);
+- an exit reads the store each `&` parameter names: the name is the caller's binding, so a
+  store this frame freed there is read by the caller after its end (`@FR-B-Ref-Write`).  A
+  plain `u = w` re-pointing a `&` parameter at a local, which the frame then frees, is the
+  fault it sees; the records report it as a `wrong-end` the graphs would otherwise veto
+  (`LOFT_RECORDS_NO_REF_PARAM_EXIT=1` judges none);
 - a statement that answers no value — a bind, a void call, a release, an inserted statement,
   a test whose arms are such statements — leaves the block's value as it was (the cleanup a
   coalesce block runs after its value, as the records' `seq` keeps it);
@@ -78,6 +83,13 @@ Their findings print as `SHAPE <fn>: store-<kind>` beside the `RED` lines, with
 the arms the records rule out where a graph runs.  The checker is both layers: a `SHAPE`
 finding counts as a `RED` one does — in `scripts/own_sweep.py` (so the catches gate), and in
 the lifetime report (`LOFT_LIFETIME_CHECK`, the `leak-scan` job), tagged `(heap graphs)`.
+One leak is the graphs' own: a store let go live (no name, argument or slot reaches it) that
+no record's slot held before the statement, of a site whose older generation a closure
+record captured (`ShapeRun::shapes_map`; `LOFT_RECORDS_NO_CAPTURED_LOST=1` reports none).
+The records read a captured site's store as the record's on every path, so a later loop
+pass's copy let go where no record took it is no records leak.  Guard:
+`rules/closures/L-CapOwn/2835-a-closure-over-a-view-the-loop-binds-again-borrows-it.loft`
+under `LOFT_NO_PASS_CAPTURE_RECORD=1`.
 The graphs also VETO a records finding (`VETO <fn>:` in place of its `RED` line, counted in
 `STORE-SHAPES:`): a `use-after-end`, `re-free`, `double-end` or `wrong-end` about a local (the
 first name in its text) at a line where the graphs followed the whole function (none gave

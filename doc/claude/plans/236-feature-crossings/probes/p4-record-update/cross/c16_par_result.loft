@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// under `par`: each worker answers an update of its element; the source vector is as it was.
+// EXPECT: 17elf 18orc 7
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn up(u: Unit, k: integer) -> Unit { Unit { hp: u.hp + k, ..u } }
+fn main() {
+  v = [Unit { hp: 7, name: "elf", items: [1] }, Unit { hp: 8, name: "orc", items: [1, 2] }];
+  out = "";
+  for a in v par(b = up(a, 10), 2) {
+    if out != "" { out += " "; }
+    out += "{b.hp}{b.name}";
+  }
+  println("{out} {v[0].hp}");
+}

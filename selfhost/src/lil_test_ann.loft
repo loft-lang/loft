@@ -1,0 +1,403 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — test-runner annotation and selector parser (`src/test_runner.rs::parse_annotations`,
+// `tests/native.rs::armed_switches`, `src/limits.rs::Limits::from_annotations`).  Header comments
+// before the first definition apply to the whole file; comments after the first definition bind
+// to the next `fn` (or promote to file-level when followed by a `struct`, `enum`, non-blank
+// code line, or EOF).
+
+pub struct FnSubs {
+  pub fn_name: text,
+  pub subs: vector<text>,
+}
+
+pub struct FnSpan {
+  pub fn_name: text,
+  pub lo: integer,
+  pub hi: integer,
+}
+
+pub struct ArmedVar {
+  pub key: text,
+  pub val: text,
+}
+
+pub struct Selector {
+  pub path: text,
+  pub has_filter: boolean,
+  pub names: vector<text>,
+}
+
+pub struct Annotations {
+  pub expect_errors: vector<text>,
+  pub expect_errors_fn: vector<FnSubs>,
+  pub expect_warnings: vector<text>,
+  pub expect_warnings_fn: vector<FnSubs>,
+  pub expect_fail_file: vector<text>,
+  pub expect_fail_fn: vector<FnSubs>,
+  pub fn_spans: vector<FnSpan>,
+  pub ignore_file: boolean,
+  pub ignore_fn: vector<text>,
+  pub extra_lib_dirs: vector<text>,
+  pub project: text,
+  pub production: boolean,
+  pub log_conf: text,
+  pub width: integer,
+  pub user_args: vector<text>,
+  pub store_limit: integer,
+  pub limit: integer,
+  pub frame_limit: integer,
+  pub script: boolean,
+  pub armed: vector<ArmedVar>,
+}
+
+struct Pending {
+  fail: vector<text>,
+  error: vector<text>,
+  warning: vector<text>,
+  ignore: boolean,
+}
+
+fn empty_pending() -> Pending {
+  Pending { fail: [], error: [], warning: [], ignore: false }
+}
+
+pub fn empty_annotations() -> Annotations {
+  Annotations {
+    expect_errors: [],
+    expect_errors_fn: [],
+    expect_warnings: [],
+    expect_warnings_fn: [],
+    expect_fail_file: [],
+    expect_fail_fn: [],
+    fn_spans: [],
+    ignore_file: false,
+    ignore_fn: [],
+    extra_lib_dirs: [],
+    project: "",
+    production: false,
+    log_conf: "",
+    width: 0,
+    user_args: [],
+    store_limit: 0,
+    limit: 0,
+    frame_limit: 0,
+    script: false,
+    armed: [],
+  }
+}
+
+fn append_fn_subs(list: &vector<FnSubs>, fn_name: text, items: vector<text>) {
+  if len(items) == 0 {
+    return;
+  }
+  for entry in list {
+    if entry.fn_name == fn_name {
+      entry.subs += items;
+      return;
+    }
+  }
+  list += [FnSubs { fn_name: fn_name, subs: items }];
+}
+
+fn bind_pending(p: Pending, ann: Annotations, fn_name: text) {
+  append_fn_subs(ann.expect_fail_fn, fn_name, p.fail);
+  append_fn_subs(ann.expect_errors_fn, fn_name, p.error);
+  append_fn_subs(ann.expect_warnings_fn, fn_name, p.warning);
+  if p.ignore && !ann.ignore_fn.contains(fn_name) {
+    ann.ignore_fn += [fn_name];
+  }
+}
+
+fn promote_pending(p: &Pending, ann: Annotations) {
+  if len(p.fail) > 0 {
+    ann.expect_fail_file += p.fail;
+    p.fail = [];
+  }
+  if len(p.error) > 0 {
+    ann.expect_errors += p.error;
+    p.error = [];
+  }
+  if len(p.warning) > 0 {
+    ann.expect_warnings += p.warning;
+    p.warning = [];
+  }
+}
+
+fn split_ws(s: text) -> vector<text> {
+  out: vector<text> = [];
+  cur = "";
+  for ch in s {
+    if ch == ' ' || ch == '\t' || ch == '\r' {
+      if cur != "" {
+        out += [cur];
+        cur = "";
+      }
+    } else {
+      cur += "{ch}";
+    }
+  }
+  if cur != "" {
+    out += [cur];
+  }
+  out
+}
+
+fn parse_args_annotation(s: text, ann: Annotations) {
+  tokens = split_ws(s);
+  i = 0;
+  while i < len(tokens) {
+    t = tokens[i]!;
+    i += 1;
+    if t == "--lib" {
+      if i < len(tokens) {
+        ann.extra_lib_dirs += [tokens[i]!];
+        i += 1;
+      }
+    } else if t == "--project" {
+      if i < len(tokens) {
+        ann.project = tokens[i]!;
+        i += 1;
+      }
+    } else if t == "--production" {
+      ann.production = true;
+    } else if t == "--log-conf" {
+      if i < len(tokens) {
+        ann.log_conf = tokens[i]!;
+        i += 1;
+      }
+    } else if t == "--width" {
+      if i < len(tokens) {
+        ann.width = tokens[i]! as integer ?? 0;
+        i += 1;
+      }
+    } else if t.starts_with("-") {
+      if i < len(tokens) && !tokens[i]!.starts_with("-") {
+        i += 1;
+      }
+    } else {
+      ann.user_args += [t];
+      while i < len(tokens) {
+        ann.user_args += [tokens[i]!];
+        i += 1;
+      }
+      return;
+    }
+  }
+}
+
+fn is_upper_env_name(k: text) -> boolean {
+  if !k.starts_with("LOFT_") {
+    return false;
+  }
+  for ch in k {
+    ok = (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_';
+    if !ok {
+      return false;
+    }
+  }
+  true
+}
+
+fn parse_armed(rest: text, ann: Annotations) {
+  for tok in split_ws(rest) {
+    eq = tok.find("=") ?? -1;
+    if eq > 0 && eq + 1 < tok.size() {
+      k = tok[0..eq];
+      v = tok[eq + 1..tok.size()];
+      if is_upper_env_name(k) {
+        ann.armed += [ArmedVar { key: k, val: v }];
+      }
+    }
+  }
+}
+
+fn annotation_comment(comment: text, line_nr: integer, in_header: boolean, ann: Annotations, p: &Pending) {
+  if comment.starts_with("@EXPECT_ERROR:") {
+    sub = comment[14..comment.size()].trim();
+    if sub != "" {
+      if in_header { ann.expect_errors += [sub]; } else { p.error += [sub]; }
+    }
+  } else if comment.starts_with("@EXPECT_WARNING:") {
+    sub = comment[16..comment.size()].trim();
+    if sub != "" {
+      if in_header { ann.expect_warnings += [sub]; } else { p.warning += [sub]; }
+    }
+  } else if comment.starts_with("#warn ") || comment.starts_with("#warn\t") {
+    sub = comment[6..comment.size()].trim();
+    if sub != "" {
+      if in_header { ann.expect_warnings += [sub]; } else { p.warning += [sub]; }
+    }
+  } else if comment.starts_with("@EXPECT_FAIL:") {
+    sub = comment[13..comment.size()].trim();
+    if sub != "" {
+      if in_header { ann.expect_fail_file += [sub]; } else { p.fail += [sub]; }
+    }
+  } else if comment.starts_with("@IGNORE") {
+    if in_header { ann.ignore_file = true; } else { p.ignore = true; }
+  } else if comment.starts_with("@ARGS:") {
+    parse_args_annotation(comment[6..comment.size()].trim(), ann);
+  } else if comment == "@SCRIPT" || comment.starts_with("@SCRIPT ") || comment.starts_with("@SCRIPT\t") {
+    if line_nr <= 20 {
+      ann.script = true;
+    }
+  } else if comment.starts_with("@STORE_LIMIT:") {
+    n = comment[13..comment.size()].trim() as integer ?? 0;
+    if n > 0 && ann.store_limit == 0 {
+      ann.store_limit = n;
+    }
+  } else if comment.starts_with("@LIMIT:") {
+    if line_nr <= 20 {
+      n = comment[7..comment.size()].trim() as integer ?? 0;
+      if n > 0 && ann.limit == 0 {
+        ann.limit = n;
+      }
+    }
+  } else if comment.starts_with("@FRAME_LIMIT:") {
+    if line_nr <= 20 {
+      n = comment[13..comment.size()].trim() as integer ?? 0;
+      if n > 0 && ann.frame_limit == 0 {
+        ann.frame_limit = n;
+      }
+    }
+  } else if comment.starts_with("@ARMED:") {
+    parse_armed(comment[7..comment.size()], ann);
+  }
+}
+
+fn fn_after_prefix(trimmed: text) -> text {
+  if trimmed.starts_with("fn ") {
+    return trimmed[3..trimmed.size()];
+  }
+  if trimmed.starts_with("pub fn ") {
+    return trimmed[7..trimmed.size()];
+  }
+  ""
+}
+
+fn is_type_decl(trimmed: text) -> boolean {
+  trimmed.starts_with("struct ")
+    || trimmed.starts_with("pub struct ")
+    || trimmed.starts_with("value struct ")
+    || trimmed.starts_with("pub value struct ")
+    || trimmed.starts_with("enum ")
+    || trimmed.starts_with("pub enum ")
+}
+
+fn head_fn_name(rest: text) -> text {
+  out = "";
+  for ch in rest.trim() {
+    if ch == '(' || ch == '<' || ch == ' ' || ch == '\t' || ch == '{' {
+      break;
+    }
+    out += "{ch}";
+  }
+  out.trim()
+}
+
+pub fn parse_annotations(src: text) -> Annotations {
+  ann = empty_annotations();
+  pending = empty_pending();
+  in_header = true;
+  open_name = "";
+  open_start = 0;
+  lines = src.split('\n');
+  for raw in lines {
+    line_nr = raw#index + 1;
+    trimmed = raw.trim();
+    fn_rest = fn_after_prefix(trimmed);
+    type_decl = is_type_decl(trimmed);
+    if fn_rest != "" || type_decl {
+      if open_name != "" {
+        ann.fn_spans += [FnSpan { fn_name: open_name, lo: open_start, hi: line_nr - 1 }];
+        open_name = "";
+      }
+    }
+    if fn_rest != "" {
+      in_header = false;
+      nm = head_fn_name(fn_rest);
+      if nm != "" {
+        open_name = nm;
+        open_start = line_nr;
+        bind_pending(pending, ann, nm);
+      }
+      pending = empty_pending();
+      continue;
+    }
+    if type_decl {
+      in_header = false;
+      pending.ignore = false;
+      promote_pending(pending, ann);
+      continue;
+    }
+    if !trimmed.starts_with("//") {
+      if trimmed != "" {
+        promote_pending(pending, ann);
+        pending.ignore = false;
+      }
+      continue;
+    }
+    comment = trimmed[2..trimmed.size()].trim();
+    annotation_comment(comment, line_nr, in_header, ann, pending);
+  }
+  if open_name != "" {
+    ann.fn_spans += [FnSpan { fn_name: open_name, lo: open_start, hi: len(lines) }];
+  }
+  promote_pending(pending, ann);
+  if pending.ignore {
+    ann.ignore_file = true;
+  }
+  ann
+}
+
+// Parse `"file.loft"`, `"file.loft::name"`, or `"file.loft::{a,b}"`.
+pub fn parse_selector(spec: text) -> Selector {
+  pos = spec.find("::") ?? -1;
+  if pos < 0 {
+    return Selector { path: spec, has_filter: false, names: [] };
+  }
+  path = spec[0..pos];
+  raw = spec[pos + 2..spec.size()];
+  names: vector<text> = [];
+  if raw.starts_with("{{") && raw.ends_with("}}") && raw.size() >= 2 {
+    inner = raw[1..raw.size() - 1];
+    for part in inner.split(',') {
+      nm = part.trim();
+      if nm != "" {
+        names += [nm];
+      }
+    }
+  } else if raw != "" {
+    names += [raw];
+  }
+  Selector { path: path, has_filter: true, names: names }
+}
+
+pub fn is_ignored_fn(ann: Annotations, fn_name: text) -> boolean {
+  ann.ignore_file || ann.ignore_fn.contains(fn_name)
+}
+
+pub fn expect_fail_subs(ann: Annotations, fn_name: text) -> vector<text> {
+  for entry in ann.expect_fail_fn {
+    if entry.fn_name == fn_name {
+      return entry.subs;
+    }
+  }
+  ann.expect_fail_file
+}
+
+pub fn should_fail(ann: Annotations, fn_name: text) -> boolean {
+  len(expect_fail_subs(ann, fn_name)) > 0
+}
+
+pub fn matches_expect_fail(ann: Annotations, fn_name: text, msg: text) -> boolean {
+  subs = expect_fail_subs(ann, fn_name);
+  for s in subs {
+    if msg.contains(s) {
+      return true;
+    }
+  }
+  false
+}

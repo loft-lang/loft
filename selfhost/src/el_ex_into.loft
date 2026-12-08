@@ -147,6 +147,9 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     SStructLit { at: fat, name: sn, member, fields: fs, base } => {
       // (Declared below: not built on the first pass, `forward_literal`.)
       if base == null && el_ex_object::forward_literal(e, vars, sn, member, fat) {
+        if member == "" {
+          defer_forward_literal_fields(e, vars, sn, fs);
+        }
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
       if (member != "" && !el::use_exists(e, sn)) || base != null {
@@ -169,6 +172,9 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   // (A struct declared below its literal: not built on the first pass, `forward_literal`.)
   lat = match e.p.nodes[n] { SStructLit { at: sat } => sat, _ => -1 };
   if lat >= 0 && el_ex_object::forward_literal(e, vars, name, qual, lat) {
+    if qual == "" {
+      defer_forward_literal_fields(e, vars, name, fields);
+    }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if el_types::is_open_instance(e, d) || (d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, d).parent)) {
@@ -1426,9 +1432,15 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
         fc: ir::Node? = null;
         if el_types::is_pointer(at) {
           // A pointer field names the record given, or nothing.
+          ptr_td = match el_types::base(at) { TyReference { n: ptn } => ptn, _ => -1 };
+          val_td = match el_types::base(x.tp) {
+            TyReference { n: vrn } => if el::def(e, vrn).def_type == el::DT_ENUM_VALUE && el::def(e, vrn).parent >= 0 { el::def(e, vrn).parent } else { vrn },
+            TyEnum { n: ven, is_ref } => if is_ref { ven } else { -1 },
+            _ => -1
+          };
           if x.tp is TyNull {
             fc = el_ir::cl(e, "OpNullRefSentinel", []);
-          } else if struct_ref(e, el_types::base(x.tp)) == struct_ref(e, el_types::base(at)) {
+          } else if ptr_td >= 0 && val_td == ptr_td {
             // A pointer field takes a nullable or dense record: its null is the reference
             // sentinel either way (`@FR-L-Null`, `@FR-N-Store`).
             fc = x.code;
@@ -1947,6 +1959,33 @@ pub fn literal_of(e: el::El, node: integer, sd: integer) -> boolean {
 
 // `build_nullable_set_null` (loft#896): the slot `to` set absent — a present payload's heap
 // claims released first (`OpClearKeyed`), then discriminant 0.
+pub fn defer_forward_literal_fields(e: el::El, vars: el_vars::Vars, name: text, fields: vector<integer>) {
+  if !e.first_pass {
+    return;
+  }
+  stub = el::def_nr(e, name);
+  saved_exp = vars.expect;
+  saved_node = vars.expect_node;
+  vars.expect = ir::TyUnknown { n: 0 };
+  vars.expect_node = -1;
+  for fi in fields {
+    match e.p.nodes[fi] {
+      SFieldInit { name: fname, e: fe } => {
+        if fe != null {
+          _ = el_ex_assign::expression(e, vars, fe!);
+          lam = el_ex_object::closure_lambda_at(e, vars, fe!);
+          if stub >= 0 && lam >= 0 {
+            e.deferred_lambda_fields += [el::DeferredLambdaField { stub: stub, field: fname, lambda: lam }];
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  vars.expect = saved_exp;
+  vars.expect_node = saved_node;
+}
+
 pub fn nullable_set_null(e: el::El, syn: integer, to: ir::Node) -> ir::Node {
   set_null = el_ir::cl(e, "OpSetEnum", [to, ir::NdInt { n: 0 }, ir::NdEnum { ord: 0, tp: el_schema::NO_TYPE }]);
   kt = el::def(e, syn).known_type;
@@ -1961,17 +2000,24 @@ pub fn nullable_set_null(e: el::El, syn: integer, to: ir::Node) -> ir::Node {
 // discriminant set present and the payload copied in; where absent, the slot is set absent.
 pub fn nullable_slot_write_from(e: el::El, syn: integer, slot_ref: ir::Node, src: integer, fresh: boolean = false) -> ir::Node {
   sd = nullable_payload(e, syn);
+  homed = el_schema::payload_has_home(e, sd);
   kt = el::def(e, syn).known_type;
   some_kt = el::def(e, el::variant_of(e, syn, "Some")).known_type;
   present: vector<ir::Node> = [];
   // `@FR-H-Claim`: a FRESH slot (an element the construction just minted) holds no value to
   // release; its payload copy is flagged a fresh destination and its absent arm only sets the tag.
-  if kt != el_schema::NO_TYPE && !fresh {
+  if kt != el_schema::NO_TYPE && !fresh && !homed {
     present += [el_ir::cl(e, "OpClearKeyed", [slot_ref, ir::NdInt { n: kt }])];
   }
   s_kt = ir::NdInt { n: el::def(e, sd).known_type + (if fresh { 16384 } else { 0 }) };
   pay_kt = ir::NdInt { n: el::def(e, sd).known_type };
-  present += [el_ir::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 2, tp: el_schema::NO_TYPE }]), el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: src }, el_ir::cl(e, "OpGetField", [slot_ref, ir::NdInt { n: el_schema::field_position(e, some_kt, "payload") }, pay_kt]), s_kt])];
+  pay_field = el_ir::cl(e, "OpGetField", [slot_ref, ir::NdInt { n: el_schema::field_position(e, some_kt, "payload") }, pay_kt]);
+  copy_op = if homed {
+    el_ir::cl(e, "OpSetChildRec", [pay_field, ir::NdVar { n: src }, pay_kt])
+  } else {
+    el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: src }, pay_field, s_kt])
+  };
+  present += [el_ir::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 2, tp: el_schema::NO_TYPE }]), copy_op];
   test = el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: src }])]);
   absent = if fresh { el_ir::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 0, tp: el_schema::NO_TYPE }]) } else { nullable_set_null(e, syn, slot_ref) };
   el_ir::v_if(test, ir::NdInsert { items: present }, absent)
@@ -2018,8 +2064,9 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     return ex(x.code, rt);
   }
   pp = el_schema::field_position(e, some_kt, "payload");
+  homed = el_schema::payload_has_home(e, sd);
   if el_ex_name::repeatable_place(e, el_ir::unspan(x.code)) {
-    return ex(nullable_pick(e, x.code, pp, s_kt), rt);
+    return ex(nullable_pick(e, x.code, pp, s_kt, homed: homed), rt);
   }
   scall_d = slot_call_def(e, x.code);
   if scall_d >= 0 {
@@ -2030,14 +2077,14 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
       scall = slot_call_node(e, x.code);
       rooted = replace_slot_root(e, x.code, ir::NdVar { n: owner });
       viewed = ir::TyOptional { inner: ir::TyReference { n: sd, dep: [owner] } };
-      return ex(el_ir::v_block([el_ir::v_set(owner, scall), nullable_pick(e, rooted, pp, s_kt)], viewed, "nullable_slot_read"), viewed);
+      return ex(el_ir::v_block([el_ir::v_set(owner, scall), nullable_pick(e, rooted, pp, s_kt, homed: homed)], viewed, "nullable_slot_read"), viewed);
     }
   }
   // Anything else is named first, in a work-ref that borrows the slot's store.
   named = el_vars::work_ref(vars, x.tp);
   el_vars::set_skip_free(vars, named, "emit_nullable_slot_read");
   el_vars::mark_inline(vars, named, "emit_nullable_slot_read");
-  ex(el_ir::v_block([el_ir::v_set(named, x.code), nullable_pick(e, ir::NdVar { n: named }, pp, s_kt)], rt, "nullable_slot_read"), rt)
+  ex(el_ir::v_block([el_ir::v_set(named, x.code), nullable_pick(e, ir::NdVar { n: named }, pp, s_kt, homed: homed)], rt, "nullable_slot_read"), rt)
 }
 
 fn slot_call_def(e: el::El, n: ir::Node) -> integer {
@@ -2116,11 +2163,18 @@ pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::V
   if e.first_pass || !(tp is TyOptional) || el_types::struct_enum_def(el_types::base(tp)) < 0 || is_nullable_wrapper(e, tp) {
     return code;
   }
+  if vars != null && el_ex_link::call_returns_enum_slot(e, vars, code) {
+    named_c = el_vars::work_ref(vars!, el_types::without_deps(el_types::base(tp)));
+    el_vars::set_skip_free(vars!, named_c, "enum_slot_read");
+    el_vars::mark_inline(vars!, named_c, "enum_slot_read");
+    absent_c = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: named_c }]), ir::NdBoolean { b: true }, el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpGetInt4", [ir::NdVar { n: named_c }, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
+    return el_ir::v_block([el_ir::v_set(named_c, code), el_ir::v_if(absent_c, el_ir::cl(e, "OpNullRefSentinel", []), ir::NdVar { n: named_c })], tp, "enum_slot_read_named");
+  }
   match el_ir::unspan(code) {
-    // (A variable viewing a `vector<E?>` element slot — a `for e in v` loop variable — is a
-    // sub-reference into the slot: absent where its handle is null or its tag is zero.)
+    // (A variable viewing a `vector<E?>` element slot — a `for e in v` loop variable — or a `&`
+    // link to an `E?` slot is a sub-reference into the slot: absent where its handle is null or its tag is zero.)
     NdVar { n: sv } => {
-      if vars != null && el_ex_null::views_nullable_element_slot(vars!, tp) {
+      if vars != null && (el_ex_null::views_nullable_element_slot(vars!, tp) || vars!.amp_places.contains(sv)) {
         absent = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [code]), ir::NdBoolean { b: true }, el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpGetInt4", [code, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
         return el_ir::v_if(absent, el_ir::cl(e, "OpNullRefSentinel", []), code);
       }
@@ -2147,9 +2201,10 @@ pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::V
 
 // `nullable_pick`: the payload of slot `slot` where its discriminant says present, else the
 // reference null sentinel.
-pub fn nullable_pick(e: el::El, slot: ir::Node, payload_pos: integer, s_kt: integer) -> ir::Node {
+pub fn nullable_pick(e: el::El, slot: ir::Node, payload_pos: integer, s_kt: integer, homed: boolean = false) -> ir::Node {
   present = el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpConvIntFromEnum", [el_ir::cl(e, "OpGetEnum", [slot, ir::NdInt { n: 0 }])]), ir::NdInt { n: 0 }])]);
-  payload = el_ir::cl(e, "OpGetField", [slot, ir::NdInt { n: payload_pos }, ir::NdInt { n: s_kt }]);
+  raw = el_ir::cl(e, "OpGetField", [slot, ir::NdInt { n: payload_pos }, ir::NdInt { n: s_kt }]);
+  payload = if homed { el_ir::cl(e, "OpRefFromChildRec", [raw]) } else { raw };
   el_ir::v_if(present, payload, el_ir::cl(e, "OpNullRefSentinel", []))
 }
 
@@ -2168,9 +2223,20 @@ pub fn nullable_some_literal(e: el::El, vars: el_vars::Vars, syn: integer, node:
     return ir::NdInsert { items: [] };
   }
   some_kt = el::def(e, some_d).known_type;
+  s_kt = el::def(e, sd).known_type;
   w = el_vars::work_ref(vars, ir::TyEnum { n: syn, is_ref: true, dep: [] });
   list = [el_ir::v_set(w, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: some_kt }]), el_ir::cl(e, "OpSetEnum", [ir::NdVar { n: w }, ir::NdInt { n: el_schema::field_position(e, some_kt, "enum") }, ir::NdEnum { ord: 2, tp: el_schema::NO_TYPE }])];
-  payload = el_ir::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: el_schema::field_position(e, some_kt, "payload") }, ir::NdInt { n: el::def(e, sd).known_type }]);
+  payload = el_ir::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: el_schema::field_position(e, some_kt, "payload") }, ir::NdInt { n: s_kt }]);
+  if el_schema::payload_has_home(e, sd) {
+    c = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [w] });
+    el_vars::set_skip_free(vars, c, "nullable_some_literal");
+    built_h = fields_at(e, vars, c, ir::NdVar { n: c }, sd, fields);
+    if built_h == null {
+      return null;
+    }
+    list += [el_ir::v_set(c, el_ir::cl(e, "OpChildRecInPlace", [payload, ir::NdInt { n: s_kt }])), ir::NdInsert { items: built_h! }, ir::NdVar { n: w }];
+    return el_ir::v_block(list, ir::TyEnum { n: syn, is_ref: true, dep: [w] }, "NullableSome");
+  }
   built = fields_at(e, vars, w, payload, sd, fields);
   if built == null {
     return null;
@@ -2242,6 +2308,38 @@ fn sets_child_from(e: el::El, n: ir::Node, field: ir::Node) -> boolean {
   false
 }
 
+pub fn link_word_elem_def(e: el::El, inner: ir::TypeT) -> integer {
+  match inner {
+    TyOptional { inner: lwi } => match lwi {
+      TyReference { n: lwn, dep: lwdep } => if !lwdep.contains(el_types::MARKER) && el_types::element_is_link_word(e, lwn) { lwn } else { -1 },
+      _ => -1
+    },
+    _ => -1
+  }
+}
+
+pub fn link_word_push_item(e: el::El, vars: el_vars::Vars, vec_expr: ir::Node, lwd: integer, it: integer) -> vector<ir::Node>? {
+  if e.first_pass {
+    if !(e.p.nodes[it] is SNull) {
+      _ = out_of_line_set(e, vars, ir::NdNull, 65535, lwd, it);
+    }
+    return [];
+  }
+  lkt = el::def(e, lwd).known_type;
+  out: vector<ir::Node> = [el_ir::cl(e, "OpPushInt4", [vec_expr, ir::NdInt { n: 0 }])];
+  if !(e.p.nodes[it] is SNull) {
+    lw_last = el_ir::cl(e, "OpMinInt", [el_ir::cl(e, "OpLengthVector", [vec_expr]), ir::NdInt { n: 1 }]);
+    lw_slot = el_ir::cl(e, "OpGetVector", [vec_expr, ir::NdInt { n: 4 }, lw_last]);
+    lw_field = el_ir::cl(e, "OpGetField", [lw_slot, ir::NdInt { n: 0 }, ir::NdInt { n: lkt }]);
+    lw_set = out_of_line_set(e, vars, lw_field, lkt, lwd, it);
+    if lw_set == null {
+      return null;
+    }
+    out += [lw_set!];
+  }
+  out
+}
+
 // `out_of_line_set` (`@FR-B-OutOfLine`): the value at `fe` written into the out-of-line field
 // at `field` (content row `kt`, record `sd`).  `null` releases the child (`OpSetChildRec` of the
 // null sentinel); a literal of the record whose values read no record is built IN the child
@@ -2284,14 +2382,6 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     if vpr >= 0 && literal_place_read(e, vars, x.code, vpr, vpl) {
       vars.lit_declined = "variant_reads_place";
     }
-  }
-  // `place_demote` (`@FR-R-Demote`, the place clause): a literal written into this out-of-line
-  // field whose own out-of-line field is given the field's child (`h.next = N { …, next:
-  // h.next }`) moves the old child's payload instead of copying it, behind the place read the
-  // literal hoists first (`#330`) — neither carried: refused by name.
-  if literal && sets_child_from(e, x.code, el_ir::unspan(field)) {
-    el::refuse(e, "an out-of-line field of a literal given the place it is written into (the place demote)");
-    return null;
   }
   if !literal {
     xc = el_ir::unspan(x.code);

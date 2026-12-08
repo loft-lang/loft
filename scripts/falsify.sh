@@ -169,6 +169,16 @@ if [ -n "$PATCHFILE" ]; then
   # the branch had left, and scored the guard against semantics HEAD no longer has).
   SHA="patch-$(git hash-object "$PATCHFILE" | cut -c1-12)-$(git rev-parse --short=12 HEAD)"
   WT="$CACHE/$SHA"; TGT="$CACHE/$SHA-target"
+  # LOFT_FALSIFY_ONE_CONTROL=1: every patch control of this checkout is built in ONE worktree
+  # and ONE target directory, reset to HEAD and re-patched each run.  A control then differs
+  # from the last one by a patch, so cargo recompiles the loft crate alone, incrementally,
+  # instead of building the whole dependency tree into a fresh directory per receipt.  For a
+  # caller that scores receipts one after another (`receipts_ci.py`): two runs at once would
+  # build over each other's control, so a hand run keeps the per-patch directory.
+  if [ "${LOFT_FALSIFY_ONE_CONTROL:-0}" = "1" ]; then
+    ONE_KEY=$(printf '%s' "$ROOT" | sha256sum | cut -c1-12)
+    WT="$CACHE/patch-control-$ONE_KEY"; TGT="$CACHE/patch-control-$ONE_KEY-target"
+  fi
 elif [ -n "$INSTALLED_BIN" ]; then
   # The installed build is a control only when we know which commit it is: `make install`
   # writes `<prefix>/share/loft/SOURCE` ("<sha> clean|dirty").  A dirty install is a build of
@@ -589,8 +599,19 @@ if [ -n "$INSTALLED_BIN" ]; then
     case "${e##*/}" in Cargo.toml|target|.git) continue ;; esac
     ln -s "$e" "$RUN_DIR/${e##*/}"
   done
-elif [ ! -x "$TGT/debug/loft" ]; then
+elif [ ! -x "$TGT/debug/loft" ] || [ -n "${ONE_KEY:-}" ]; then
   if [ -n "$PATCHFILE" ]; then
+    # The one shared control worktree goes back to HEAD, with the last patch's files gone,
+    # before this patch is applied.
+    if [ -n "${ONE_KEY:-}" ] && [ -d "$WT" ]; then
+      git -C "$WT" checkout -q --force --detach "$(git rev-parse HEAD)" &&
+        git -C "$WT" clean -fdq || { echo "cannot reset the control worktree $WT" >&2; exit 1; }
+      ( cd "$WT" && git apply "${RETIRED_EXCLUDES[@]}" "$PATCH_ABS" ) || {
+        echo "the recorded patch no longer applies to HEAD: $PATCHFILE" >&2
+        echo "  The receipt still RECORDS the defect, but it can no longer be re-run here." >&2
+        echo "  Re-derive it against a tree it applies to, or score the guard by hand." >&2
+        exit 3; }
+    fi
     [ -d "$WT" ] || {
       git worktree add --detach "$WT" HEAD >/dev/null 2>&1 || {
         echo "cannot create a worktree at HEAD" >&2; exit 1; }
@@ -625,7 +646,7 @@ fi
 # worktrees with them.
 keep="${LOFT_FALSIFY_KEEP:-4}"
 for old in $(ls -td "$CACHE"/*-target 2>/dev/null | tail -n +$((keep + 1))); do
-  case "$old" in */head-target|*/shared-target) continue;; esac
+  case "$old" in */head-target|*/shared-target|*/patch-control-*-target) continue;; esac
   sha=${old##*/}; sha=${sha%-target}
   git -C "$ROOT" worktree remove --force "$CACHE/$sha" >/dev/null 2>&1 || rm -rf "$CACHE/$sha"
   rm -rf "$old" "$old.lock" "$CACHE/$sha.stub"

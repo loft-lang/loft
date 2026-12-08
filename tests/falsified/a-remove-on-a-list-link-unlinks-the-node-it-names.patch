@@ -1,0 +1,13 @@
+diff --git a/src/parser/collections.rs b/src/parser/collections.rs
+index db2f1b27c1..88455957c1 100644
+--- a/src/parser/collections.rs
++++ b/src/parser/collections.rs
+@@ -3462,7 +3462,7 @@ use #count instead"
+                     return;
+                 }
+                 // `@C192` — on a `&` link to a list node: the unlink of the node it names.
+-                if let Some(unlink) = self.remove_through_link(name, index_var) {
++                if let Some(unlink) = None::<crate::data::Value> {
+                     *t = Type::Void;
+                     *code = unlink;
+                     return;

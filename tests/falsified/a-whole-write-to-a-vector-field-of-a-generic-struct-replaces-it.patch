@@ -1,0 +1,13 @@
+diff --git a/src/parser/monomorph.rs b/src/parser/monomorph.rs
+index 056315f0f6..9056c78163 100644
+--- a/src/parser/monomorph.rs
++++ b/src/parser/monomorph.rs
+@@ -2288,7 +2288,7 @@ impl Parser {
+         };
+         // `(E-Asgn)` — a whole write of a vector field empties it and refills it from the value,
+         // which the template built apart.
+-        if op == "=" && matches!(f_type.base(), Type::Vector(_, _)) {
++        if op == "=" && matches!(f_type.base(), Type::Vector(_, _)) && false {
+             let mut code = value.clone();
+             if self.assign_vector_field(&mut code, &to, &f_type, &src_tp, &parent_tp, 0) {
+                 return code;

@@ -827,6 +827,7 @@ mod tests {
         );
     }
 
+    // Guards the finding written up in doc/security/2026-11-self-update-staging.md.
     /// A manifest path may not reach outside the installation it describes.
     #[test]
     fn a_bundle_listing_an_escaping_path_is_refused() {
@@ -966,6 +967,7 @@ mod tests {
         assert!(unexpected.is_empty(), "{unexpected:?}");
     }
 
+    // Guards the finding written up in doc/security/2026-11-self-update-staging.md.
     /// @PLN78 step 4 — the download half, where the signature stops being a claim about
     /// a JSON file and becomes a claim about the bytes replacing the running loft.
     ///
@@ -1032,6 +1034,7 @@ mod tests {
     // the same invariant: nothing lands outside the directory the operation owns
     // (alongside `a_bundle_listing_an_escaping_path_is_refused` above).
 
+    // Guards the finding written up in doc/security/2026-11-self-update-staging.md.
     /// A zip whose ENTRY NAMES escape — `../x`, an absolute path — must leave nothing
     /// outside the staging directory, whatever the extractor does with the entries
     /// themselves.  The hash MATCHES on purpose: traversal is a property of the
@@ -1082,6 +1085,7 @@ mod tests {
         let _ = file_access::remove_dir_all(&base);
     }
 
+    // Guards the finding written up in doc/security/2026-11-self-update-staging.md.
     /// The absolute-path sibling of the manifest `..` cell: `/etc/...` carries no `..`,
     /// so it needs its own refusal (and its own test — the guard tests the two shapes
     /// with separate predicates).

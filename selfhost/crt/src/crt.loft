@@ -488,7 +488,7 @@ pub fn bind_copy(io: vector<integer>, tp: integer, s_store: integer, s_rec: inte
 fn c_body_find(name: text, bytes: integer) -> integer;
 #c "loft_body_find" "int64_t(const char*, int64_t)"
 fn c_body_call(entry: integer, store: integer, sp: integer) -> integer;
-#c "loft_body_call" "int64_t(int64_t, int64_t, int64_t)"
+#c "loft_crt_body_call" "int64_t(int64_t, int64_t, int64_t)"
 fn c_hold_bytes(b: const vector<u8>) -> integer;
 #c "loft_crt_hold_bytes" "int64_t(const uint8_t*, int64_t)"
 fn c_stack_str_held(store: integer, at: integer, base: integer, from: integer, len: integer);
@@ -2274,6 +2274,12 @@ pub fn trace_mark() {
 fn c_fs_anchor(program_relative: boolean);
 #c "loft_crt_fs_anchor" "void(int64_t)"
 
+fn c_enter_source_dir(dir: text, dir_len: integer, program_relative: boolean);
+#c "loft_crt_enter_source_dir" "void(const char*, int64_t, int64_t)"
+
+fn c_leave_source_dir();
+#c "loft_crt_leave_source_dir" "void(void)"
+
 fn c_get_file(store: integer, rec: integer, pos: integer) -> integer;
 #c "loft_crt_get_file" "int64_t(int64_t, int64_t, int64_t)"
 
@@ -2320,6 +2326,16 @@ fn c_de_int(off: integer, w: integer, sgn: boolean, le: boolean) -> integer;
 // directory for a program that declared `#cwd` (`program_relative` false).
 pub fn fs_anchor(program_relative: boolean) {
   c_fs_anchor(program_relative);
+}
+
+// Anchor a single test file's execution at `dir` (`program_relative` false for `#cwd`), saving the
+// invocation cwd so `leave_source_dir` restores it before the next file compiles (`loft#2234`).
+pub fn enter_source_dir(dir: text, program_relative: boolean) {
+  c_enter_source_dir(dir, dir.size(), program_relative);
+}
+
+pub fn leave_source_dir() {
+  c_leave_source_dir();
 }
 
 // `OpGetFile`: what the File's path names.
@@ -2648,7 +2664,7 @@ pub fn lex(source: text) -> vector<u8> {
 // and `body_call` are above) ──
 
 fn c_body_call_dest(entry: integer, stk: integer, sp: integer, s: integer, r: integer, p: integer) -> integer;
-#c "loft_body_call_dest" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+#c "loft_crt_body_call_dest" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 
 // The destination form of a body that answers a text (`loft_shared_<fn>#dest`): the answer
 // appended to the text `(s, r, p)` names, nothing pushed; the new top is the arguments' base.
@@ -2783,4 +2799,75 @@ pub fn coro_op(which: integer, c_rec: integer, a: integer?, b: integer?) -> inte
 
 pub fn coro_stage_rem(c_rec: integer, ckind: integer, tp: integer, cs: integer, cr: integer, cp: integer, es: integer, er: integer, ep: integer) {
   c_coro_stage_rem(c_rec, ckind, tp, cs, cr, cp, es, er, ep);
+}
+
+// ── Self-hosted test runner hooks (`@PLN91` Sub-arc A) ───────────────────────────────────────────
+
+fn c_test_arm(on: boolean);
+#c "loft_crt_test_arm" "void(int64_t)"
+
+fn c_test_faulted_now() -> integer;
+#c "loft_crt_test_faulted_now" "int64_t(void)"
+
+fn c_test_fault_msg(out: vector<u8>) -> integer;
+#c "loft_crt_test_fault_msg" "int64_t(char*, int64_t)"
+
+fn c_release_stores_since(mark: integer);
+#c "loft_crt_release_stores_since" "void(int64_t)"
+
+fn c_free_held(ptr: integer);
+#c "loft_crt_free_held" "void(int64_t)"
+
+fn c_set_store_limit(limit: integer);
+#c "loft_crt_set_store_limit" "void(int64_t)"
+
+fn c_clear_args();
+#c "loft_crt_clear_args" "void(void)"
+
+fn c_assert(test: boolean, msg: text, mlen: integer, file: text, flen: integer, line: integer);
+#c "loft_crt_assert" "void(int64_t, const char*, int64_t, const char*, int64_t, int64_t)"
+
+fn c_exit(code: integer);
+#c "loft_crt_exit" "void(int64_t)"
+
+pub fn test_arm(on: boolean) {
+  c_test_arm(on);
+}
+
+pub fn test_faulted() -> boolean {
+  c_test_faulted_now() != 0
+}
+
+pub fn test_fault_msg() -> text {
+  buf = room(256);
+  n = c_test_fault_msg(buf);
+  if n > len(buf) {
+    buf = room(n);
+    n = c_test_fault_msg(buf);
+  }
+  text_from_byte_range(buf, 0, n)
+}
+
+pub fn release_stores_since(mark: integer) {
+  c_release_stores_since(mark);
+}
+
+pub fn free_held(ptr: integer) {
+  c_free_held(ptr);
+}
+
+pub fn set_store_limit(limit: integer) {
+  c_set_store_limit(limit);
+}
+
+pub fn clear_args() {
+  c_clear_args();
+}
+
+pub fn assert_at(test: boolean, message: text, file: text, line: integer) {
+  c_assert(test, message, message.size(), file, file.size(), line);
+}
+
+pub fn exit_at(code: integer) {
+  c_exit(code);
 }

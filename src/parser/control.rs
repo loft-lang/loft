@@ -1558,7 +1558,7 @@ impl Parser {
                     // return … }` (or `if !(s is Circle) { return … }`) proves `s` is `Circle`
                     // (or in `V₁ | … | Vₖ`) for the rest of this block.
                     if let Some((subj, discs, false)) = self.variant_proof_from_condition(d) {
-                        self.variant_proven.push((subj, discs));
+                        self.prove_variant(subj, discs);
                     }
                 }
             }
@@ -1604,7 +1604,7 @@ impl Parser {
                     self.math_sign_proven.push((v, sg));
                 }
                 if let Some((subj, discs, true)) = self.variant_proof_from_condition(&test) {
-                    self.variant_proven.push((subj, discs));
+                    self.prove_variant(subj, discs);
                 }
             }
             if let Value::Insert(ls) = n {
@@ -8743,7 +8743,8 @@ impl Parser {
             {
                 yielded.push(param);
             }
-            if let Some(&first) = yielded.first()
+            let rebound = self.locals_returned_from_another_store(&bl.operators);
+            if let Some(&first) = yielded.first().or(rebound.first())
                 && let Type::Vector(elm, _) = self.vars.tp(first).base().clone()
             {
                 let owned = Type::Vector(elm.clone(), Deps::none());
@@ -8940,6 +8941,55 @@ impl Parser {
             w.walk(op, i + 1 == n, &mut acc);
         }
         acc.0 && acc.1
+    }
+
+    /// `@FR-H-Read` — an instance hands the caller the store its returned local's
+    /// dependencies name, and frees every other.  A local bound in more than one store
+    /// holds, at the return, the store of whichever bind ran last on the path taken
+    /// (`r = []; for x in v { r = [x] + r; } r` holds the first bind's store when the
+    /// loop ran no round), and a rebind can leave its dependencies naming no store at
+    /// all (`r = v; while … { r = r + v; } r` appends in place and depends on itself).
+    /// Either way the dependencies are not the store the value is in, so the return
+    /// delivers a copy, and every store the local held is freed as any local's is.  The
+    /// concrete twin writes each bind into its return buffer instead.
+    fn locals_returned_from_another_store(&self, ops: &[Value]) -> Vec<u16> {
+        (0..self.vars.count())
+            .filter(|&y| {
+                !self.vars.is_argument(y)
+                    && matches!(self.vars.tp(y).base(), Type::Vector(_, _))
+                    && Self::yields_var(ops, y)
+                    && {
+                        let stores = self.bound_stores(ops, y);
+                        let mut deps = self.vars.tp(y).depend();
+                        deps.sort_unstable();
+                        deps.dedup();
+                        !stores.is_empty() && deps != stores
+                    }
+            })
+            .collect()
+    }
+
+    /// The stores the body binds `x` in, sorted: the `s` of each `Set(x, OpGetField(s, …))` a
+    /// whole write of a vector local lowers to.  A bind of any other shape (a call's result) is
+    /// not counted, so an empty answer means "not known here" and leaves the return alone.
+    fn bound_stores(&self, ops: &[Value], x: u16) -> Vec<u16> {
+        let get_field = self.data.def_nr("OpGetField");
+        let mut stores = Vec::new();
+        for op in ops {
+            op.walk(&mut |v| {
+                if let Value::Set(y, rhs) = v
+                    && *y == x
+                    && let Value::Call(d, args) = rhs.unspan()
+                    && *d == get_field
+                    && let Some(Value::Var(s)) = args.first().map(Value::unspan)
+                {
+                    stores.push(*s);
+                }
+            });
+        }
+        stores.sort_unstable();
+        stores.dedup();
+        stores
     }
 
     /// Does the body hand `x` up — as the tail or through a `return`?
@@ -10554,11 +10604,10 @@ impl Parser {
     }
 
     /// The source of [`Self::unless_source_is_buffer`]'s guard, where there is one.
-    fn copy_source_may_be_buffer(&self, orig: &Value) -> Option<u16> {
+    fn copy_source_may_be_buffer(&self, orig: &Value, w: u16) -> Option<u16> {
         match orig.unspan() {
             Value::Var(src)
-                if self.ret_copy_may_alias
-                    && !self.ret_buffer_tested_absent
+                if (*src == w || (self.ret_copy_may_alias && !self.ret_buffer_tested_absent))
                     && crate::keys::self_copy_guard() =>
             {
                 Some(*src)
@@ -10567,14 +10616,41 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Ret` — does `v` already deliver its record in `w` on every non-null path (a bare
+    /// `Var(w)`, a `Block`/`Insert` whose tail delivers `w`, or a branch whose arms each deliver
+    /// `w` or a null sentinel)?  Any other shape — a call, a projection, or a literal/local in
+    /// another variable — produces its value outside `w`, so answering `false` conservatively
+    /// copies it into `w`.
+    fn tail_delivers_var(&self, v: &Value, w: u16) -> bool {
+        match v.unspan() {
+            Value::Var(x) => *x == w,
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|last| self.tail_delivers_var(last, w)),
+            Value::Insert(ops) => ops
+                .last()
+                .is_some_and(|last| self.tail_delivers_var(last, w)),
+            Value::If(_, t, f) => {
+                let t_null = self.is_null_value(t);
+                let f_null = self.is_null_value(f);
+                (!t_null || !f_null)
+                    && (t_null || self.tail_delivers_var(t, w))
+                    && (f_null || self.tail_delivers_var(f, w))
+            }
+            _ => false,
+        }
+    }
+
     fn materialize_return_into(&mut self, td: u32, tail: &mut Value, w: u16) {
         let td = self.return_copy_type(td);
         if let Value::Return(inner) = tail {
             return self.materialize_return_into(td, inner, w);
         }
-        // `@FR-F-Ret`, loft#2673 — a leaf that IS the buffer is already where the copy would put
-        // it; copied, `OpDatabase(w)` cleared the record and the copy read the cleared record.
-        if matches!(tail.unspan(), Value::Var(v) if *v == w) {
+        // `@FR-F-Ret`, loft#2673 — a tail that already delivers `w` (a bare `Var(w)` or an
+        // already-materialised block/branch into `w`) is where the copy would put it; copied
+        // again, `OpDatabase(w)` cleared the record before `OpCopyRecord` read it back.
+        if self.tail_delivers_var(tail, w) {
             return;
         }
         // A branch that can yield null is copied ARM BY ARM, and a null arm is left as it
@@ -10687,7 +10763,7 @@ impl Parser {
             }
             _ => None,
         };
-        let self_source = self.copy_source_may_be_buffer(&orig);
+        let self_source = self.copy_source_may_be_buffer(&orig, w);
         let copy = crate::data::v_block(
             vec![
                 crate::data::v_set(w, Value::Null),
@@ -14248,7 +14324,9 @@ impl Parser {
                             // one-store-per-call leak that leaves on a `return <call>`
                             // forward); a conditional delivery is what would close it.
                             match ret.clone() {
-                                Type::Reference(td, _) | Type::Enum(td, true, _) => {
+                                Type::Reference(td, _) | Type::Enum(td, true, _)
+                                    if !tail_copied =>
+                                {
                                     let outer =
                                         std::mem::replace(&mut self.ret_copy_may_alias, assigned);
                                     self.materialize_return_into(td, tail, buf_var);
@@ -14390,6 +14468,7 @@ impl Parser {
                                     } else if let Type::Reference(td, _) | Type::Enum(td, true, _) =
                                         inner.base()
                                         && inner.takes_ret_buffer()
+                                        && !tail_copied
                                     {
                                         // loft#1934 — a nullable RECORD takes the buffer as its
                                         // dense twin does, so it is delivered as the twin is:
@@ -15570,7 +15649,9 @@ impl Parser {
                 def.clear();
                 def.push_str("n_");
                 def.push_str(name);
-                self.last_forward_call = (self.data.def_nr(&def) == u32::MAX).then(|| def.clone());
+                let d = self.data.def_nr(&def);
+                self.last_forward_call = (d == u32::MAX).then(|| def.clone());
+                self.last_forward_value = self.forward_value(d, &def);
                 self.call_def_name = def;
             }
             return self.call(val, source, name, &list, &Vec::new(), &[], &[], name_pos);
@@ -15812,6 +15893,7 @@ impl Parser {
             def.push_str(name);
             named = self.data.def_nr(&def);
             self.last_forward_call = (named == u32::MAX).then(|| def.clone());
+            self.last_forward_value = self.forward_value(named, &def);
             self.call_def_name = def;
         }
         // The untyped lambda refused above is the whole answer (`@FR-Disp-Hint`).

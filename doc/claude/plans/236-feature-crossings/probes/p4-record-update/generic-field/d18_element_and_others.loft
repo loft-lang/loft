@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a generic struct's field (p4-record-update.md § Found on the way, P4-D7; `@FR-E-Asgn`).
+// EXPECT: [8,2] 7 4 | [1,2] 0
+struct P { x: integer }
+struct Bag<T> { items: vector<T>, n: integer, t: text, p: P }
+fn poke<T>(b: Bag<T>, x: T) -> Bag<T> { q = b; q.items[0] = x; q.n = 7; q.p = P { x: 4 }; q }
+fn main() {
+  b = Bag { items: [1, 2], n: 0, t: "a", p: P { x: 1 } };
+  c = poke(b, 8);
+  println("{c.items} {c.n} {c.p.x} | {b.items} {b.n}");
+}

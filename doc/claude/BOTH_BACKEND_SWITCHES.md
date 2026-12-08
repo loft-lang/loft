@@ -477,11 +477,30 @@ from every argument reaching a collection (`@FR-B-Ref-Reshape`, @C187);
 **`LOFT_NO_FN_VALUE_RESHAPE=1`** reads a call by name only, so `g = spawn; g(v[1], v)` compiles <!-- doc-lint: ok -->
 and the callee's write through the element is lost or lands on the next one.  Guards
 `loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused.loft`.
+A function-value parameter whose every call hands it a named function, directly or forwarded,
+answers with those functions' facts (`@FR-B-Ref-Reshape`, @C187); **`LOFT_NO_FN_PARAM_TARGETS=1`** <!-- doc-lint: ok -->
+reads it as one that may hold any, so a walk handed only readers refuses the element and
+container it is handed beside them.  `LOFT_TRACE_FN_PARAM_TARGETS=1` prints each parameter's
+answer, or why it may hold any.  Guards `loft-suite/rules/binding/B-Ref-Reshape/a-function-parameter-*`.
 A match capture taken out of another capture, or bound by a nested sub-pattern, is a view of
 the subject's place (`@FR-P-Cap-View`), so a whole write of the subject from it copies it first;
 **`LOFT_NO_NESTED_CAPTURE_VIEW=1`** leaves such a capture naming no place, and `b.e = inner` <!-- doc-lint: ok -->
 copies the record the write has just released (`null`).  Guards
 `loft-suite/rules/binding/P-Cap-View/a-capture-nested-in-a-capture-is-a-view-of-the-subjects-place.loft`.
+A whole write of a record to a loop variable — a call's result, another variable, an element of
+another collection — is copied into a work reference the function owns, and the variable keeps
+the view of its element (`@FR-I-Item`, `@FR-B-Copy`, @C194); **`LOFT_NO_LOOP_REBIND_APART=1`** <!-- doc-lint: ok -->
+binds the value to the variable directly, which makes it an owner: the loop's free of it releases
+the walked store (a store freed twice), and `e = u[0]` writes `u`'s record.  Guards
+`loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own.loft`.
+A record update reads a `&` name as the record it links and writes through it
+(`@FR-C-Ref`, `@FR-B-Ref-Write`, @C194): `u = Unit { hp: u.hp + 1, ..u }` with `u: &Unit` updates
+the caller's record, and an update bound to a `&` parameter is built apart and copied into the
+caller's record; **`LOFT_NO_UPDATE_THROUGH_LINK=1`** judges the base as declared (a `&Unit` base <!-- doc-lint: ok -->
+is refused) and binds a `&` destination as the literal's own type, which re-points the parameter
+at the base: the named fields land in the base and its store is freed twice.  Guards
+`loft-suite/rules/binding/B-Copy/an-update-whose-base-is-a-link-*` and
+`…/an-update-bound-to-a-link-parameter-copies-into-its-callers-record.loft`.
 
 **A growth's reach (`@FR-B-Disturb`, @C189, default-ON, both backends, scope pass):** a growth
 ends the places one element read below its container and none deeper, in the walk (its
@@ -500,6 +519,19 @@ again.  It is the first bisect step for a link that names the wrong element afte
 or a refusal across an append that the rule says is followed.  Guards
 `loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft`.
 
+**An element handed with its container follows it across the callee's growth
+(`@FR-B-Ref-Reshape`, @C193, default-ON, both backends, parser rewrite):** a call that hands a
+callee an element and the container the callee only appends to names the callee's by-index
+form `f@ix<j>_<n>`, which takes the element's indices and binds the link on entry
+(`scopes::by_index`); a link open across a call whose callee only appends is bound again after
+it (`ViewWalk::disturb_via_calls`).  **`LOFT_NO_BY_INDEX=1`** makes no form, so `spawn(v[1], v)`
+is refused again; it is the first bisect step for a write through an element that lands in the
+wrong element, or is lost, after a call that grows its container.  **`LOFT_BY_INDEX=report`**
+prints one line per hazard call, `by-index<TAB>caller<TAB>callee<TAB>taken` or the reason it
+was declined, and `withdrawn` for a form whose body stays refused.  Guards
+`loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft`
+and `…/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused.loft`.
+
 **A removal proved after the walk's current element (`@FR-I-Item`, @C190, default-ON, both
 backends, scope pass):** a removal from the walked vector reached only where `x#index < k`
 held, neither written since, leaves the loop variable a view (`scopes::index_proof`).
@@ -517,6 +549,17 @@ fix-up, so `v.remove(0); v[e#index].n = 20` writes the element after `e`.  Guard
 `loft-suite/rules/iteration/I-Index/a-walks-index-follows-a-move-before-its-element.loft`; the
 removal proof keeping its facts across the fix-up (`index_proof::Prover::lowers`):
 `…/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view.loft`.
+
+**A walk's loop variable follows a move before its element (`@FR-I-Item`, default-ON, both
+backends, parser and scope pass):** beside each followed move the loop variable is read again
+at `x#index`, and a removal of its own element first copies it into the iteration's keep
+local (`Parser::loop_views`, `src/parser/walk_follow.rs`); the scope pass then leaves the
+variable a view across a move holding that re-read (`index_proof::followed_moves`).  Only
+where every disturbance in the body is a followed move and a removal is the last move its pass
+can make.  **`LOFT_NO_LOOP_VAR_FOLLOW=1`** keeps `(I-Item)`'s copy, so
+`v.remove(0); e.n += 10` loses the write.  It is the first bisect step for a loop variable that
+reads or writes the wrong element after an insert or a removal in its walk.  Guards
+`loft-suite/rules/iteration/I-Item/a-loop-variable-follows-its-element-across-a-move-before-it.loft`.
 
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
@@ -650,6 +693,18 @@ at its end unwritten when an earlier arm ran.  **`LOFT_NO_COND_HOIST_ENTRY_INIT=
 right of `&&` / `||`, where the other path skips it.  The records report both as
 `store-unwritten-free`; guards `loft-suite/rules/heap/H-Drop/2759-…`, `H-Free/2761-…`.
 
+**A rebound by-value parameter's store is released after its new value (`@FR-O-Detach`,
+`@FR-F-ParamRebind`, BOTH backends, parse time):** `cur = cur.next` on a heap parameter that
+already holds a store of its own hoists the value, keeps the old store in a keep, detaches,
+copies, and only then releases the keep (`OpFreeRefIfDistinct(keep, w)`; the owner form,
+`opt::param_rebind`, frees its witness at the same place).  **`LOFT_NO_DEFERRED_REBIND_FREE=1`**
+frees before the copy — the copy then reads the freed store, a use after free that
+`LOFT_POISON=1` shows and the store records report (`store-use-after-end`, "read by a copy").
+The hoisted value's temporary takes the deps of the value, not the parameter's, so it frees what
+the value made and leaves alone what it views; **`LOFT_NO_HOIST_VALUE_DEPS=1`** gives it the
+parameter's — `cur = cur.next!` on `cur: L` freed twice, `cur = bump(cur.next)` leaked.
+Guards `loft-suite/rules/calls/F-ParamRebind/`.
+
 ## Lowering: adopting and minting call buffers
 
 The switches over a call's result buffer — minted, adopted, handed back — are in
@@ -730,67 +785,8 @@ release that appeared with that pass.  The falsifiers are `LOFT_STRICT_STORES=1`
 
 ## Layout: out-of-line fields
 
-**A field whose type would contain its host is a child record (@C159, `@FR-L-OutOfLine`,
-default-ON, both backends, at layout):** `left: Tree?` in `Tree` holds the number of a record
-in `Tree`'s store, written by `OpSetChildRec` and read through `OpRefFromChildRec`.
-**`LOFT_NO_OUT_OF_LINE=1`** lays nothing out of line, so such a type is refused again as one
-that contains itself; it is the first bisect step only for a program whose types do not
-recurse, since a recursive one stops compiling.  For a wrong value, a leak or a double release
-in a recursive type, the falsifiers are `LOFT_STRICT_STORES=1` and `LOFT_POISON=1` against
-hand-computed values (`loft-suite/rules/binding/B-OutOfLine/`).
-
-**A type holding a linked one inline is laid out by reference too (@C145, `@FR-H-LongRef`,
-default-ON, both backends, at layout):** when a stored `reference<P>` or a keyed collection
-links `P`, a `vector<W>` with `W { p: P }` and a `vector<E>` whose variant holds a `P` become
-`array`s, so a reference into such an element keeps its record while the vector moves
-(`Stores::link_inline_holders`).  A tuple's `__tuple<…>` stays inline.
-**`LOFT_NO_INLINE_HOLDER_LINK=1`** leaves the holders inline, and the reference reads the
-element's old place after growth
-(`loft-suite/rules/heap/H-LongRef/a-linked-type-held-inline-moves-out-with-its-holder.loft`).
-
-**A `P?` slot of a referenced `P` keeps its payload in a record of its own (`@FR-H-Removed`,
-`@FR-L-Null-Tag`, default-ON, both backends, at layout):** when a stored `reference<P>` targets
-`P`, the `__nullable<P>` of every `P?` field, element and stored tuple member holds the tag and
-the payload's 4-byte record id (`Data::payload_has_home`), so a null written into the slot,
-through any channel, ends the record and a reference to it reads null.
-**`LOFT_NO_PAYLOAD_HOME=1`** keeps the payload inline: the slot's null leaves its bytes, and the
-reference reads a `P` the program never built
-(`loft-suite/rules/heap/H-Removed/a-null-written-into-a-nullable-slot-ends-the-record-a-reference-names.loft`).
-
-**A local a stored reference names is reassigned in place (`@FR-H-RefHome`, `@FR-H-Removed`,
-default-ON, both backends, parser and scope pass):** `p = value` copies the value into `p`'s
-record, so a reference reads the new value; `p = null` first sets to null each holder field the
-compiler proves still names the record, with no test at run time, and refuses where it cannot
-tell.  **`LOFT_NO_HOME_IN_PLACE=1`** reassigns such a local as any other: the reference reads
-the freed store
-(`loft-suite/rules/heap/H-RefHome/a-reassigned-home-local-writes-in-place-and-its-null-clears-the-references.loft`).
-A tuple local's member is no such local: its whole write is refused where a stored reference may
-name its record.  **`LOFT_NO_MEMBER_HOME_REFUSAL=1`** lets it through: the reference reads the
-freed store
-(`loft-suite/rules/heap/H-RefHome/a-whole-write-of-a-tuple-member-a-stored-reference-names-is-refused.loft`).
-
-**A field write frees a call's answer once (both backends, scope pass):** `OpSetChildRec`, like
-`OpCopyRecord` and `OpReplaceKeyed`, frees its source store under `COPY_FREE_SOURCE`, so the
-call's `__lift_N` is read back as null after it and keeps no free (`OpSets::freed_source_arg`).
-**`LOFT_NO_CHILD_REC_TAKES=1`** leaves `OpSetChildRec` out: the first bisect step for a
-re-free (`LOFT_DOUBLE_FREE`) after `cur = f(…)` through a link (`B-Ref-Write/2433-…`).
-
-**The writes into an out-of-line field that copy nothing (default-ON, BOTH backends).**  Each
-switch restores the copy its rewrite removed, and is the first bisect step for a wrong value,
-a leak or a double release in a user's tree or list at the shape it names; the falsifiers are
-`LOFT_STRICT_STORES=1` and `LOFT_POISON=1` against hand-computed values.
-
-| switch | rule | with it set | the shape |
-|---|---|---|---|
-| `LOFT_NO_MOVE_CHILD=1` | `@FR-R-MoveChild` (parse time) | the surviving subtree is copied into a fresh record and the old one released (`OpSetChildRec`) | an unlink: `h.f = h.f.g`, `cur = cur.left` through a field link, `slot = slot.right` through a slot parameter |
-| `LOFT_NO_CHILD_LITERAL=1` | `@FR-R-InPlaceLiteral`, out-of-line clause (parse time) | the literal is built in a store of its own, copied in and the store freed | an insert: `t.left = Tree { … }`, `cur = Tree { … }` through a field link |
-| `LOFT_NO_DIRECT_DEMOTE=1` | `@FR-R-Demote` (parse time) | the demote runs as its five-op form through a temporary record, not `OpDemoteRec`; over a field linking a tagged `__nullable<T>` record (`@C182`), its wrapper is placed, marked present, filled and adopted op by op | a front push: `h = T { …, f: h }`; a place push `h.f = T { …, f: h.f }` |
-| `LOFT_NO_COPY_VIEW_WALK=1` | `@FR-R-CopyView`, walk clause (scope pass) | a cursor that only walks (`t = t.left`, a `match` payload stepped into it) is a copy again | a read-only lookup or a walk over a list |
-| `LOFT_NO_HOST_STORE=1` | `@FR-R-HostStore` (after every body is settled) | a write-back `t.f = g(t.f, …)` mints a store per call and copies the result into `t`'s | the textbook recursion that builds a tree |
-| `LOFT_NO_HOST_RESULT=1` | `@FR-R-HostStore`, literal clause | a call's answer handed to a literal's out-of-line field is copied in, not adopted by its number | `Add { l: gen(…), r: gen(…) }` |
-| `LOFT_NO_HOST_NODE_STORE=1` | `@FR-R-HostStore`, result clause | a call inside an answered literal is handed the caller's buffer, not the literal's store: with no result bound before the literal each child's store leaks | `Add { l: dbl(l), r: dbl(r) }` in every arm of `dbl` |
-
-`LOFT_TRACE_HOST_STORE=1` names each call `(R-HostStore)` admits or declines.
+The switches of a field stored out of line, a child record (@C159, `@FR-L-OutOfLine`):
+[BOTH_BACKEND_LAYOUT_SWITCHES.md](BOTH_BACKEND_LAYOUT_SWITCHES.md).
 
 ## Lowering: `??` chains and nested literals
 
@@ -938,6 +934,15 @@ field expressions run between the element's mint and its finish again — with i
 that reads or grows its own container (`s.qs += [Q { b: g(s) }]`) is evaluated first; it is
 the bisect step for a lost or overwritten element out of such an append.
 
+**A literal assigned to the record it reads reads the old record (`@FR-E-Record`, `@FR-B-Copy`,
+default-ON, parse time, both backends):** a field that reads a PART of the target (`a = T {
+left: a.right, right: a.left }`, `o = O { a: o.b, b: o.a }`) is copied into a temp of its own
+before the build re-initialises the place; a read of the target place whole moves into the new
+record (`@FR-R-Demote`'s place clause).  **`LOFT_NO_PART_READ_COPY=1`** stages the read as a view
+of the place again, which the re-init frees or zeroes, and is the first bisect step for a lost
+child or a zero field out of such a rebuild
+(`loft-suite/rules/operational/E-Record/a-literal-assigned-to-the-record-it-reads-reads-the-old-record.loft`).
+
 **`LOFT_NO_LIFT_CALL_VIEW=1`** (`@FR-B-RefType-Return`, `@FR-H-FreeTwice`, default-ON, scope pass,
 BOTH backends) omits `returned_ref` user accessors (`make_holder().view_pool()`) from
 `call_view_root`, leaving a single-bind local or `_par_ex` slot without its dep on `__lift_N` so
@@ -948,24 +953,11 @@ place-returning call.  **`LOFT_NO_LITERAL_MEMBER_VIEW=1`** (`@FR-H-Drop`, `@FR-H
 skips rooting inline store-carrying tuple context arguments (`par(r = w(x, (cfg, "p")), n)`) into a
 frame `_par_ex` slot, leaving minted tuple member copies as unrooted call temporaries.
 
-**`LOFT_NO_WALK_REPLACE_COPY=1`** (`@FR-I-Replace`, default-ON, post-pass-2, BOTH backends)
-skips copying a walked or cursor-cast collection whose source place is replaced with `=` during
-the walk (`Parser::isolate_replaced_walk_sources`), reproducing the freed-store read and
-switched-collection faults caught by `rules/iteration/I-Replace/`.
+## Walks
 
-**`LOFT_NO_WALK_PLAIN=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2, BOTH
-backends) registers every vector and slice walk in the runtime active-walk table (`OpWalkBegin` /
-`OpWalkStep` / `OpWalkEnd`), even when no element move, `CallRef`, or `yield` can reach the
-walked vector (`Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`); it is the
-first bisect step when a walk skips or repeats an element after a move that `(R-WalkPlain)` missed.
-
-**`LOFT_NO_WALK_APART=1`** (`@FR-R-WalkPlain`, default-ON, post-pass-2, BOTH backends) registers
-a walk whose only possible mover is rooted at ANOTHER parameter and is apart from it by type —
-the moved place's declared type is not the walked vector's and cannot hold it
-(`Parser::place_types`, `walk_decline_reason`).  With the switch such a walk is registered as it
-was when the two parameters' types alone were compared; the decline census names the class
-`move_param_apart_by_type`.  The bisect step when a walk skips or repeats an element while a
-callee or the body moves a vector through another parameter.
+Which walks the walk table registers, and how each walk it leaves out follows the moves that
+reach it — `LOFT_NO_WALK_PLAIN`, the apart measures, the holder form, the fix-ups — is in
+[BOTH_BACKEND_WALK_SWITCHES.md](BOTH_BACKEND_WALK_SWITCHES.md).
 
 ## Runtime policies
 

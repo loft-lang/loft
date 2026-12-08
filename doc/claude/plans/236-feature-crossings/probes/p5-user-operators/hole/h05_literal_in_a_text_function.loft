@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// a text function whose result is a format text, with a local text formed from a literal of a type with its own `operator to_text`.
+// EXPECT: [<1,2>] <3,4>
+struct T { x: integer, y: integer }
+operator to_text(self: T) -> text { "<{self.x},{self.y}>" }
+fn label() -> text { o = "{T { x: 1, y: 2 }}"; "[{o}]" }
+fn plain() -> text { "{T { x: 3, y: 4 }}" }
+fn main() { println("{label()} {plain()}"); }

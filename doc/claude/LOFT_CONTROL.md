@@ -93,6 +93,7 @@ Inside a loop, the iteration variable supports several attributes using `#`:
 | `v#first`    | `true` for the first element only (works on all collection types).                   |
 | `v#last`     | `true` for the last element only: a vector, a slice, a literal, a range, a text, a `sorted`, an `index`, or a cursor typed `iterator<T[#last]>`.  Computed when read, so a loop that never asks pays nothing; refused on a filtered loop or a `hash`, `spatial` or `trie`. |
 | `v#remove`   | Remove the current element — in a plain or filtered loop over a vector, slice, or keyed collection, or via `it#remove` / `x#remove` on a mutable collection cursor (see below). |
+|              | On a `&` link to a node of a linked list, in a loop or not: `slot#remove` removes the node the link names, and the link then names the node that followed.  The list spelling `slot = slot.next` is refused, since it differs from the step `slot = &slot.next` by one `&` ([LOFT_DECLARATIONS.md](LOFT_DECLARATIONS.md)). |
 
 **Collection type support matrix:**
 

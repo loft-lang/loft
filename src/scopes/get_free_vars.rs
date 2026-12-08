@@ -263,6 +263,9 @@ impl Scopes<'_> {
         // store, on the FIRST release of it (a view and its backing free one store).
         let mut guarded_hooks: std::collections::HashSet<u16> =
             std::collections::HashSet::default();
+        // loft#2835 — the record slots a pass's guarded frees read, cleared after them: the
+        // record is held by the fn-ref the build bound, and the next pass asks of its own.
+        let mut pass_records: Vec<u16> = Vec::new();
         let vars = self.claimants_after_their_tuples(self.variables(to_scope));
         // loft#2145 — the view locals among them a `&` callee may have rebound (released last
         // below, from this list: the sweep consumes `vars`).
@@ -717,7 +720,14 @@ impl Scopes<'_> {
                 // loft#2281 — the records whose hold on this capture the run decides.
                 // A per-run group needs one fn-ref bound to two records, which always gates the
                 // frame's keep set (`closure_keep_set`): the cheap test goes first.
-                let per_run = if !emit && captured_ref && self.closure_keep.gated {
+                // Both guarded releases below stand in for the frame's OWN release, so they
+                // exist only where it does (`@FR-L-CapOwn`: the frame hands over the release it
+                // has).  A captured view — a loop variable over its vector's element — names a
+                // store another binding owns: freed here, the vector died at the end of the
+                // first pass that skipped the build.
+                let stands_in = !crate::keys::captured_view_borrows()
+                    || (owns || is_work_ref) && !function.is_skip_free(v);
+                let per_run = if !emit && captured_ref && stands_in && self.closure_keep.gated {
                     per_run_capture_owners(
                         data,
                         function,
@@ -762,6 +772,7 @@ impl Scopes<'_> {
                     guarded.push(free_unless_leaver_holds(v, &owners, &rets, hook, data));
                 } else if !emit
                     && captured_ref
+                    && stands_in
                     && adoption_build_is_conditional(&self.capture_build_backing, v)
                     && let records = owning_record_locals(
                         data,
@@ -785,6 +796,20 @@ impl Scopes<'_> {
                     let hook = owner
                         .filter(|o| guarded_hooks.insert(*o))
                         .and_then(|o| self.scope_end_drop(function, o, data));
+                    // loft#2835, `@FR-L-CapOwn` — a local the loop binds again holds a store of
+                    // its own each pass, and a build takes the store of the pass it runs in.  The
+                    // record slot ends with the pass (cleared after the guarded frees, below), so
+                    // a record there is this pass's: the compiler places which pass's store it
+                    // took, and the other passes free theirs.
+                    if crate::keys::pass_capture_record()
+                        && self.capture_build_backing.rebound_in_loop.contains(&v)
+                    {
+                        for r in &records {
+                            if !pass_records.contains(r) {
+                                pass_records.push(*r);
+                            }
+                        }
+                    }
                     guarded.push(free_unless_record_built(v, &records, None, hook, data));
                 }
                 if function.is_skip_free(v) && inject_free_skipfree() == Some(function.name(v)) {
@@ -1492,6 +1517,7 @@ impl Scopes<'_> {
             ls = guarded;
         }
         self.pair_literal_buffers(&mut ls, data, function, return_sources);
+        ls.extend(pass_records.into_iter().map(|r| v_set(r, Value::Null)));
         ls
     }
 

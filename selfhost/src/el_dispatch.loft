@@ -1103,7 +1103,7 @@ fn template_ranks(e: el::El, d: integer, args: vector<ir::TypeT>) -> vector<inte
   r
 }
 
-fn content_comparable(e: el::El, concrete: integer) -> boolean {
+pub fn content_comparable(e: el::El, concrete: integer) -> boolean {
   nm = el::def(e, concrete).name;
   dt = el::def(e, concrete).def_type;
   dt == el::DT_STRUCT || dt == el::DT_ENUM || dt == el::DT_ENUM_VALUE || nm == "vector" || nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
@@ -1457,7 +1457,8 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_ex_object::Binding) -> e
       continue;
     }
     concrete_type = el::def(e, concrete).returned[0] ?? ir::TyVoid;
-    for iface in var_bounds(e, g, holder, holder#index == 0) {
+    ifaces = var_bounds(e, g, holder, holder#index == 0);
+    for iface in ifaces {
       for ph_def in e.b.data.definitions {
         ph = ph_def#index;
         if ph_def.parent != iface || ph_def.def_type != el::DT_STRUCT {
@@ -1466,7 +1467,7 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_ex_object::Binding) -> e
         found_tp: ir::TypeT = ir::TyUnknown { n: 0 };
         for child_def in e.b.data.definitions {
           child_nr = child_def#index;
-          if child_def.parent != iface || child_def.def_type != el::DT_FUNCTION {
+          if !ifaces.contains(child_def.parent) || child_def.def_type != el::DT_FUNCTION {
             continue;
           }
           method = el_definitions::interface_method_name(child_def.name);
@@ -2009,7 +2010,15 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   }
   if ret_ref {
     rb = el_types::base(ret);
-    if !(rb is TyTuple) && !(rb is TyRefVar) {
+    if rb is TyRefVar {
+      match rb {
+        TyRefVar { inner: rvi } => if el_types::base(rvi) is TyText {
+          rvi2 = el_types::with_deps(el_types::without_deps(rvi), [0]);
+          ret = if ret is TyOptional { ir::TyOptional { inner: ir::TyRefVar { inner: rvi2 } } } else { ir::TyRefVar { inner: rvi2 } };
+        },
+        _ => {}
+      }
+    } else if !(rb is TyTuple) {
       rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
       ret = if ret is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
     }
@@ -2193,7 +2202,15 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   ret = el::def(e, from).returned[0] ?? ir::TyVoid;
   if ret_ref {
     rb = el_types::base(ret);
-    if !(rb is TyTuple) && !(rb is TyRefVar) {
+    if rb is TyRefVar {
+      match rb {
+        TyRefVar { inner: rvi } => if el_types::base(rvi) is TyText {
+          rvi2 = el_types::with_deps(el_types::without_deps(rvi), [0]);
+          ret = if ret is TyOptional { ir::TyOptional { inner: ir::TyRefVar { inner: rvi2 } } } else { ir::TyRefVar { inner: rvi2 } };
+        },
+        _ => {}
+      }
+    } else if !(rb is TyTuple) {
       rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
       ret = if ret is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
     }

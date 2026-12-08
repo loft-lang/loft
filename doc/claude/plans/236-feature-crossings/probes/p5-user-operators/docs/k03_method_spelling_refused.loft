@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the claims of the docs (p5-user-operators.md § The claims check).
+// LOFT_OPERATORS.md: `a.plus(b)` is refused saying `a + b`.
+// EXPECT: error: `plus` is an `operator` definition and is not called by name — write `a + b`
+struct M { c: integer }
+operator plus(self: M, o: M) -> M { M { c: self.c + o.c } }
+fn main() { a = M { c: 1 }; b = a.plus(a); println("{b.c}"); }

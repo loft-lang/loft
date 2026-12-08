@@ -7,13 +7,25 @@
 
 use ir;
 
-// `image` with its definitions and types replaced by the elaborator's `elaborated` (the library's
-// first ones included: the elaborator loaded them from `image`); every other part of `image` —
-// constants, sidecars, the host's facts — stays as the image holds it.
+// Return `elaborated` carrying `image`'s non-IR metadata (constants, sidecars, host facts), leaving
+// `image` untouched so a shared `std` bundle can be reused across any number of files in a batch.
 pub fn graft(image: ir::Bundle, elaborated: ir::Bundle) -> ir::Bundle {
-  image.data.definitions = elaborated.data.definitions;
-  image.types = elaborated.types;
-  image
+  elaborated.data.source = 1;
+  elaborated.c_libraries = image.c_libraries;
+  elaborated.sidecars = image.sidecars;
+  elaborated.upgrades = image.upgrades;
+  elaborated.upgrade_types = image.upgrade_types;
+  elaborated.oldest = image.oldest;
+  elaborated.bridge = image.bridge;
+  elaborated.version = image.version;
+  elaborated.reflect = image.reflect;
+  elaborated.tls_lines = image.tls_lines;
+  elaborated.sql_plans = image.sql_plans;
+  elaborated.lazy_drivers = image.lazy_drivers;
+  elaborated.lazy_refusal = image.lazy_refusal;
+  elaborated.open_world = image.open_world;
+  elaborated.consts = image.consts;
+  elaborated
 }
 
 // Each program function's locals with the flags the scope pass reads (`run_front`'s

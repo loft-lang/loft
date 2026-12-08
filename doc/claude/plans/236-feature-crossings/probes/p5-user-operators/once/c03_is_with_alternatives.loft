@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// (E-Once): the subject of `is` with two plain arms: its index runs once (element 0 matches the second arm).
+// EXPECT: yes / 1
+enum E { Circle { r: integer }, Sphere { r: integer }, Box { w: integer } }
+struct W { e: E?, items: vector<integer> }
+struct O { e: E? }
+struct Ctr { calls: integer = 0 }
+// the index answers 0, 1, 2 … on successive calls: a second evaluation reads another element
+fn step(c: Ctr) -> integer { c.calls += 1; c.calls - 1 }
+fn main() {
+  c = Ctr {};
+  es = [Box { w: 1 }, Sphere { r: 3 }, Sphere { r: 4 }]; s = "no";
+  if es[step(c)] is Circle | Box { s = "yes"; }
+  println("{s} / {c.calls}");
+}

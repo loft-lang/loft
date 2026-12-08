@@ -10,6 +10,120 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### `x#index` after `x#remove` is where x was removed (loft#2844)
+
+- `x#remove` on a forward walk over a whole vector is `OpRemove`, which steps the index back
+  for the plain `i + 1` step, so `x#index` read after it named the element before.
+  `own_removal_by_index` now respells it as the removal by index (`v.remove(x#index)`) where
+  `x#index` is read after it, as it did where a loop variable is: the removal by index leaves
+  the index on the place (`@FR-I-Index`), and the walk follows it as any removal.  The index
+  the removal itself reads does not count.  Guard:
+  `rules/iteration/I-Index/x-index-after-the-own-removal-is-where-x-was-removed.loft`.
+
+### An insert into the gap a walk's removed element left is behind the walk (@PLN241)
+
+- `(I-Position)` decides the case it left open (owner): where the element a walk gave last
+  was removed, the walk stands in the gap until its next step, and an insert into the gap is
+  behind it.  The table's slot (`walks.rs`, `loft_walk_slot`) carries `gone`, set where a
+  removal takes `item_at`, cleared at each step, at begin and at a clear, and kept across a
+  rotation; `apply_inserted_slot` moves the place for an insert at `place + 1` forward, and
+  leaves it for one at `place` walking `rev`.
+- The compiled forward walk reads `gone` off `n == i`: an insert moves `n` where `k <= i`
+  (was `k < n`).  `x#remove` there (`OpRemove`, which steps the index back) now leaves the
+  index on the place x was removed at (`@FR-I-Index`) and `n` on it, the state a removal by
+  index leaves.  A compiled reverse walk whose body both removes and inserts keeps a
+  `walk_gone` local (`Own::Down`).  Guard:
+  `rules/iteration/I-Position/an-insert-where-the-walks-own-element-was-removed-is-behind-the-walk.loft`.
+
+### A move reaches every walk of its context, on either side of a library (loft#2843)
+
+- The interpreter kept one walk table per `Stores` (`src/walks.rs`) and a hosted C unit its
+  own in its `loft_cx`, so a move made on one side of a compiled library did not reach a walk
+  running on the other, and a reorder there went unseen.  Each side keeps its own table and
+  steps its own walks inline; the two tell each other the moves they make.  A unit's first
+  walk joins it to the context's peers (`HostedTable::walk_peer`, `walks::add_peer`: its live
+  count and `loft_walk_peer_apply`).  An interpreter move goes through `walks::moved`, which
+  applies it to its own walks and to every peer with a live walk.  A unit move applies
+  locally and goes to `HostedTable::walk` (`walks::WalkCall`, `op` naming the move) only when
+  the interpreter has a live walk or another peer: the unit reads both counts in place at
+  `LOFT_WALKS_LIVE_AT`, so a move nobody else walks costs no call.  A reorder asks every side
+  and halts if one walks the vector.  `HOST_ABI` 10.
+- Cost: a unit's walk steps are untouched (0.49 s for 25M table-walk steps, as before); a
+  move in a unit pays the in-place read, 0.3 ns (`v.insert(0, i); v.remove(0)` 30M times:
+  0.24 s against 0.23 s with the read cut out).
+- A panic in an interpreted function a unit calls back (`host_call_ref`) no longer aborts the
+  process at the C frame: it is caught and the run ends with status 101, its message printed,
+  as in one unit.
+- `(C-Own)` states that a hosted unit works in its caller's context.  Guard:
+  `tests/library_walks_and_moves_meet.rs`.
+
+### A library text function gets the whole function value (loft#2842)
+
+- From the interpreter, a library's text function is called through its compiled artifact with
+  the destination passed along (`gen_cdylib_text_dest_call`, and `gen_text_dest_call` for a
+  `_dest` native).  `gen_dest_call_args` pushed a `fn` argument with a plain `generate`, so a
+  literal that captures nothing and a function name pushed only the `d_nr`, and the bridge
+  popped the closure half out of the frame beneath.  It now pushes through `gen_fn_ref_value`,
+  as the ordinary call path does (loft#1285).  Guard: `tests/library_text_fn_takes_a_function_value.rs`.
+
+### A walk follows a move a closure over the walked vector makes (loft#2840)
+
+- The vector effect maps did not see a closure as a mover: a closure that captures the walked
+  vector and moves it, called in the walk's body, left the walk on its plain step.  The maps
+  now read each closure's build (`collect_closure_builds`: `OpSetDbRef(clos, off, place)`) and
+  map a capture field's moves to the place it was built from; the walk's own body, which is
+  taken out of its definition while it is decided, gives them through `FnWalkEnv::clos_builds`
+  (`LOFT_NO_WALK_CLOSURE_BUILDS=1` switches it off).
+- A function that calls its function parameter runs what its caller hands it.
+  `FnValueCalls` records which parameter slots a function calls and what it hands each call;
+  `handed_param_effects` maps the handed value's moves at the call through those places.  A
+  function that reaches a call of a value no bind resolves and no parameter holds
+  (`opaque_callers`, a transitive closure) may move anything, so a walk that calls one stays
+  on the table (`LOFT_NO_WALK_OPAQUE_CALLEE=1`).  `ReplacePlace::replaces` takes a written
+  prefix of a read place as covering it.
+- A forward walk under P1b step b keeps a cursor one past its place, which each move shifts
+  as it shifts the index.
+- The selfhost's registered walks: 15 more under `call_ref`, each a visitor function that calls
+  a value handed to it through a callee.  Guard:
+  `rules/iteration/I-Position/2840-a-walk-follows-a-move-a-closure-over-the-walked-vector-makes.loft`;
+  the closure-sorts refusals are in `a-reorder-under-a-visible-walk-is-refused.loft`.
+
+### Self-hosted `loft test` / `--tests` runner and full defined-test parity gate (@PLN91)
+
+- `selfhost/src/lil_test_{ann,diag,run}.loft` + `selfhost/src/cgen.loft` (`emit_tests_of`) execute
+  multi-function `.loft` test files across both self-hosted halves (loft front end + bytecode
+  runner, and loft front end + loft `cgen`) with zero per-test host `loft` calls: `test_*`
+  discovery, `::selector` filtering, per-function store watermark isolation and void-return leak
+  checks, `@IGNORE`, `@EXPECT_FAIL`, `@ARGS` (`--lib`, `--project`, `--width 32`, positional
+  `argv`), `#cwd` vs `source_dir` anchoring, beginner script desugar (`script.loft`), shared
+  `TestBase` library parses, structured diagnostics (`lex_syntax_diag.loft`, `el_diag.loft`,
+  `post_scope_lints.loft`, `sandbox.loft`), span-aware 1-to-1 `@EXPECT_ERROR` / `@EXPECT_WARNING`
+  matching, `--deny-warnings`, multi-round function peeling (`MAX_PEEL = 8`), and package function
+  coverage (`LOFT_COVERAGE=list`).
+- `selfhost/bench/lil_loft.py` provides `loft test` / `--tests` (`--interpret` and
+  `--native` / `--native-c`) CLI parity for `loft-suite run --loft ... --mode both-c`;
+  `selfhost/bench/scratch.py` and `verdict_cache.py` cache compiled C test units and verdicts by
+  emitted-C hash under `LOFT_NATIVE_CACHE_DIR`; and `selfhost/bench/lil_check.py` gates all defined
+  `.loft` tests against the shrink-only `selfhost/bench/loft_in_loft.fails.tsv` ceiling.
+
+### A closure over a view the loop binds again borrows it (loft#2835)
+
+- `@FR-L-CapOwn`'s two halves disagreed for a view the loop binds again (a loop variable, a
+  field projection bound in the pass).  `get_free_vars` stood a "free unless the record was
+  built" in for the frame's release of the captured local, which a view does not have; it now
+  does so only where the frame owns the local (`stands_in`).  `record_adopts_capture` followed
+  the view's deps to the frame-owned backing and adopted it while `backs_an_adopted_capture`
+  kept the backing's release for a capture rebound in a loop; a struct reference with deps
+  rebound in a loop is now a borrow (`LOFT_NO_CAPTURED_VIEW_BORROWS=1` undoes both).
+- A capture the loop binds to a store of its own each pass is kept from its pass's release only
+  by a record built in that pass: the scope pass clears the record slot where the pass's frees
+  end (`get_free_vars`' `pass_records`), so "a record is there" is decided at compile time and
+  no identity test runs; before, any record there kept every later pass's copy
+  (`LOFT_NO_PASS_CAPTURE_RECORD=1`).  The store checker catches both halves: the heap graphs
+  report a store of a captured site let go live where no record held it
+  (`LOFT_RECORDS_NO_CAPTURED_LOST=1` leaves it to the records, which miss it).
+- Guard: `rules/closures/L-CapOwn/2835-a-closure-over-a-view-the-loop-binds-again-borrows-it.loft`.
+
 ### A callee's change deeper than any walked place is kept by its root (loft#2779)
 
 - A function's effect summary (`build_vector_effect_maps`: reorder, move, grow) dropped a place
@@ -20,6 +134,60 @@ All notable changes to the loft language and interpreter.
   such a place at the bound and ends it with `PlaceStep::Deeper`, which matches no step.
 - Guard: `tests/walk_apart_param_deep.rs`, three programs on both backends.
 
+### A walk follows the moves of what it walks, and only those (loft#2833, loft#2834)
+
+- A walk whose source is a view the alias map cannot place — `vv[k]!`, `vv[k]?`, `a ?? b`, a
+  choice — took it for a vector no move reaches and kept its plain step.  `replace_place_of`
+  now reads `x!` as `x`, and `walk_source_places` reads a view local where each value of its
+  one definition can be (`alternative_places`).
+- A move was followed as the walked vector's where their places matched; a place erases an
+  element's index and reads a bind (a copy) as its source.  `exprs_moving_the_walked_vector`
+  now also asks `names_exactly`: the same chain through the compiler's views, links and `x!`.
+- Guards: `rules/iteration/I-Position/2833-…` and `2834-…`.
+
+### A walk over an element of a vector follows the holder's moves (@PLN241 step 3)
+
+- A walk over `vv[k]` whose body inserts into or removes from `vv` registered in the walk
+  table.  It now reads its vector at `vv[at]`, `at` set before the loop and moved beside each
+  such move by the fix-up a walk's own index takes; the removal of the walked vector sets a
+  flag its next step ends the walk on (`Parser::follow_holder_moves`,
+  `Parser::follow_holder_index`).  `LOFT_NO_WALK_HOLDER_MOVES=1` registers it as before.
+
+### A walk that moves its own vector follows each move without the table (@PLN241 P1b)
+
+- `(R-WalkPlain)` registered every walk whose own body inserts into or removes from the
+  vector it walks.  A whole-vector walk whose every such move is made by a name of the walked
+  vector now keeps its plain step, and beside each move the compiler writes the fix-up of the
+  index: one down for a removal before the element, one up for an insert before it, nothing
+  for a move ahead.  The removal of the element itself sets a flag the next forward step reads
+  to stay on the index (`Parser::follow_moves_in_a_plain_walk`, `src/parser/walk_follow.rs`).
+  A walk whose holder grows as well re-reads its vector past the growth.  The removal proof
+  (`@C190`, `scopes::index_proof`) reads a plain walk's index off its step.
+  `LOFT_NO_WALK_FIXUP=1` registers such a walk as before.
+- Guard: `rules/rewrites/R-WalkPlain/a-walk-that-moves-its-own-vector-follows-each-move-without-the-table.loft`.
+
+### Two fields of one record are apart at a walking function's calls (@PLN241 P1d)
+
+- The call measure of `(R-WalkPlain)` counted two arguments read under one variable as one
+  store.  Two places that read different fields of one struct record (`t.a.items` and `t.b`,
+  `rs[0].a.items` and `rs[0].b`) are now apart (`Parser::places_part`), and a choice is apart
+  where every arm is (`choice_arms`).  A field and the record holding it, one element read
+  twice, and a variant's fields stay shared.  `LOFT_NO_WALK_APART_PARTS=1` and
+  `LOFT_NO_WALK_APART_CHOICE=1` take each back.
+- Guard: `rules/rewrites/R-WalkPlain/two-fields-of-one-record-are-apart-and-a-choice-is-apart-when-each-arm-is.loft`.
+
+### A walk only a holder's growth reaches re-reads its vector (@PLN241 P1c)
+
+- `(R-WalkPlain)` registered a walk over a vector held in another (`vv[0]`, a `match` capture
+  of a node's vector field) whenever the holder could grow, because the walk read its vector
+  through a view taken before the loop, and growth moves the holder's elements.  It now
+  replaces each such view inside the loop by its one definition, down to a root the growth
+  does not move (`Parser::reread_holder_views`, `src/parser/walk_holder.rs`), and the walk
+  keeps its plain step.  The chain must be field and element reads with constant,
+  once-assigned or unwrapped (`x!`) indices; any other shape stays on the table.
+  `LOFT_NO_WALK_HOLDER=1` registers such a walk as before.
+- Guard: `rules/rewrites/R-WalkPlain/a-walk-only-a-holders-growth-reaches-re-reads-its-vector.loft`.
+
 ### A walk that a move through another parameter cannot reach, by type, is plain (@PLN241)
 
 - `(R-WalkPlain)` compared the TYPES OF TWO PARAMETERS to decide whether a move rooted at one
@@ -28,6 +196,24 @@ All notable changes to the loft language and interpreter.
   type with the walked vector's (`Parser::place_types`, `data::type_may_hold`): a move reaches a
   walk only on the walked vector or on one whose elements hold it.  A walk every such mover is
   apart from keeps its plain step.  `LOFT_NO_WALK_APART=1` registers it as before.
+- `(R-WalkPlain)` also leaves plain a walk whose mover sits under another parameter that
+  EVERY CALL shows apart from the walked one (`Parser::param_pairs_shared_at_calls`,
+  `arguments_apart`): both arguments are variables of the caller that own their stores, or the
+  caller's own parameters shown apart by its calls (a fixpoint).  Never shown apart: an
+  argument with no place, one whose type holds a stored reference, a function taken as a value
+  or named by no call, and a function a unit built without its callers exports
+  (`callable_from_outside`: the standard library, a `pub` function under a `loft.toml`).
+  `LOFT_NO_WALK_APART_CALLS=1` registers such a walk as before.
+- The measure behind it roots a call's result delivered into the buffer the caller hands at
+  that buffer (`result_buffer_root`), and a block where the place it ends in is, when each base
+  of that place is a store the block opens or a variable from outside it (`built_value_root`:
+  a record or vector literal, the null check of `x!`).  A `-> &` result, a block ending in a
+  temporary of its own and a value holding a stored reference stay unplaced.
+  `LOFT_NO_WALK_APART_RESULT=1` and `LOFT_NO_WALK_APART_BUILT=1` turn each off.
+- `(R-WalkPlain)` reads a walk's moves off its body without the statements after which every
+  path reaches a `return` before any `break` or `continue` (`body_without_exits`): such a move
+  meets no next step.  `v.remove(i); return;` and `return []` into the return buffer the walk
+  reads keep their plain step.  `LOFT_NO_WALK_EXIT=1` reads the whole body.
 - A field read from a struct-enum value whose variant the place does not name is typed over every
   variant with a field at that position; a candidate the place's later steps rule out (no
   element, no field there), a walked candidate that is no vector and a moved one that is a
@@ -36,6 +222,15 @@ All notable changes to the loft language and interpreter.
 - The decline reason `move` is split by where the movers sit: `move_body`, `move_callee`,
   `move_param` and their mixes, `move_param_apart_by_type` (under the switch),
   `move_param_type_unknown`, `move_cursor`.
+
+### A return tail borrowing two parameters delivers into the return buffer once
+
+- A record or struct-enum return tail whose branch may borrow from two or more parameters (`ls`
+  holding multiple roots) and also evaluates a user call is materialised into `__retbuf` once
+  (`Parser::tail_delivers_var`, `copy_source_may_be_buffer`, and `!tail_copied` in `ref_return`,
+  `@FR-F-Ret`): a second `materialize_return_into` pass let `bind_call_block_source` split the
+  first `materialized_view_return` block out before the second `OpDatabase(__retbuf)`, clearing
+  the record `__retbuf` had just received (`tests/scripts/a-return-borrowing-two-parameters-with-a-call-delivers-once.loft`).
 
 ### A `??` is its reader's: inline the statement's, bound the local's; a null answer is handed no placeholder
 

@@ -98,6 +98,18 @@ the scope pass has placed the frees, so it describes exactly what both backends 
 - **Guarded free**: a free that is a no-op when this path's store is already ended, as in
   the free each arm of a value branch emits.  It is a separate kind, so a deliberate guarded
   re-free is never counted as a double free, and an unguarded one always is.
+- **Stop at a yield**: a generator's consumer may stop it at any yield, and its frame then
+  releases what its locals hold (`gen_facts::stopped_frame_release`, the one answer the C
+  release reads too): each owned local, freed only where it does not name its witness's store
+  when a guard or a bind (`v = f(…, w)`, `v = {…; w}`) says it may.  The records run that
+  release at each yield over a copy of the state, through the same frees the body's own run
+  through, so a store it ends twice is a finding at the yield, and the heap graphs, which
+  follow no such stop, do not veto it.  A yield of a number, a boolean or a character hands the
+  consumer a copy and leaves the frame's stores as they were, so it keeps the function
+  precise; any other yield still does not (`LOFT_RECORDS_NO_SCALAR_YIELD=1`,
+  `LOFT_RECORDS_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
+  handed is held by it (`(G-Hold)`): its free there is the release of that hold, never a
+  wrong end of the caller's store, and the stop leaves it to that cascade.
 
 **Return summary.**  A function's records answer what its result is to a caller: a fresh
 store, a view of parameter *i*, or a join of the two.  The summaries are the least fixpoint
@@ -545,6 +557,8 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_FDISP_KEEP_TEMP` — a displaced fn-ref snapshot reads as a value use after the scope pass.
 - `LOFT_NO_LOOP_BUFFER_CAPTURE_BORROWS` — a staying record owns a capture rebound from a call buffer.
 - `LOFT_NO_VIEW_TEMP_TRANSITION_GUARD` — a rebind's displaced free releases a frame temporary's store.
+- `LOFT_NO_CAPTURED_VIEW_BORROWS` — a record adopts a view the loop binds again; the frame frees a view.
+- `LOFT_NO_PASS_CAPTURE_RECORD` — a record an earlier pass built keeps a pass's own capture from release (a leak).
 - `LOFT_NO_FKEEP_REBUILD_DETACH` — a rebuild's release leaves the `__fkeep_N` snapshot naming the record.  Two closure records
 built over a loop-reassigned capture between the same two assignments group by the store
 they adopt, so one owns it (`capture_adoption`, `@FR-L-CapOne`);
@@ -612,7 +626,9 @@ or a wrong free — is fixed in three places, in the same change:
    new origin, use or end kind, or the shape the record builder did not follow).
 3. **The checker**: with the cure switched off (its `LOFT_NO_*` switch, or the build `make
    falsify` uses), the checker reports the defect.  `scripts/own_sweep.py --cell <cell>`
-   with that switch reads CAUGHT, not MISS.
+   with that switch reads CAUGHT, not MISS.  A defect only the C pipeline makes (a call's
+   buffer minted before the call, then its guard removed) is read with `--native`, which runs
+   the cell's `main` as a C program.
 
 A **scope defect** follows the same rule: a pass that leaves a use of a variable outside its
 scope (`@FR-B-Scope`) is cured in the compiler, and with the cure switched off the check reports

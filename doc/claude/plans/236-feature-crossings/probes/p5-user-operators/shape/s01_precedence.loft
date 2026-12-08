@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// the forms keep the grammar's precedence and grouping with a program's operators.
+// a=(1,2) b=(10,20) c=(100,200), k=3:  a - b - c = (-109,-218);  a + b * k = (31,62);  -a * k = (-3,-6);
+// a * k + b * k < c  is (33,66) < (100,200) true;  -(a - b) = (9,18);  a - (b - c) = (91,182)
+// EXPECT: -109,-218 31,62 -3,-6 true 9,18 91,182 true false
+struct V { x: integer, y: integer }
+operator plus(self: V, o: V) -> V { V { x: self.x + o.x, y: self.y + o.y } }
+operator minus(self: V, o: V) -> V { V { x: self.x - o.x, y: self.y - o.y } }
+operator times(self: V, k: integer) -> V { V { x: self.x * k, y: self.y * k } }
+operator negate(self: V) -> V { V { x: 0 - self.x, y: 0 - self.y } }
+operator compare(self: V, o: V) -> Ordering { if self.x != o.x { self.x <=> o.x } else { self.y <=> o.y } }
+fn f(v: V) -> text { "{v.x},{v.y}" }
+fn main() {
+  a = V { x: 1, y: 2 }; b = V { x: 10, y: 20 }; c = V { x: 100, y: 200 }; k = 3;
+  println("{f(a - b - c)} {f(a + b * k)} {f(-a * k)} {a * k + b * k < c} {f(-(a - b))} {f(a - (b - c))} {a < b and b < c} {!(a < b) or a + b > c}");
+}

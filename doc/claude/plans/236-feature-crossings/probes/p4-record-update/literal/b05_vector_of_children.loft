@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a full literal that READS the record it is assigned to (p4-record-update.md § The literal that reads its target).
+// a vector of child records rebuilt in the other order from itself.
+// EXPECT: 0: 2 1
+struct Nd { k: integer, kids: vector<Nd> }
+fn main() { a = Nd { k: 0, kids: [Nd { k: 1, kids: [] }, Nd { k: 2, kids: [] }] }; a = Nd { k: a.k, kids: [a.kids[1], a.kids[0]] }; println("{a.k}: {a.kids[0].k} {a.kids[1].k}"); }

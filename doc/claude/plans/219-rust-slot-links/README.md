@@ -24,7 +24,7 @@ This file is the closure record.  How it works today is in:
 | the two spellings side by side, as a program that runs | `doc/00-vs-rust.html#slots`, `tests/comparisons/slots.loft` |
 | the `walk-or-write` warning and its two cures | [DIAGNOSTICS.md](../../DIAGNOSTICS.md) |
 | the rewrites that make such code cost what Rust's does | [formal/rewrites.md](../../formal/rewrites.md): `(R-MoveChild)`, `(R-HostStore)`, `(R-NoThreads)`, `(R-ExpPow)`, and the clauses of `(R-CopyView)`, `(R-InPlaceLiteral)`, `(R-Demote)`, `(R-Range)`, `(R-ForwardWalk)`, `(R-Counter)`, `(R-PushFill)`, `(R-TypedKeyed)`, `(R-SameRead)`, `(R-GuardedChain)`, `(R-Version)` |
-| their bisect switches | [BOTH_BACKEND_SWITCHES.md § Layout: out-of-line fields](../../BOTH_BACKEND_SWITCHES.md#layout-out-of-line-fields); the C-only ones with their rules in `formal/rewrites.md` |
+| their bisect switches | [BOTH_BACKEND_LAYOUT_SWITCHES.md § Layout: out-of-line fields](../../BOTH_BACKEND_LAYOUT_SWITCHES.md#layout-out-of-line-fields); the C-only ones with their rules in `formal/rewrites.md` |
 | the decision | [DESIGN_DECISIONS_OWNERSHIP.md § C77](../../DESIGN_DECISIONS_OWNERSHIP.md) |
 | the bench rows | [bench/README.md](../../../../bench/README.md) rows 21 to 23 |
 

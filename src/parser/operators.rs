@@ -278,6 +278,24 @@ impl Parser {
             *code = Value::Insert(ls);
             return;
         }
+        // …and its whole write is deferred as it is: each instance writes the value into the
+        // field as the twin's `b.name = x` does (`lower_open_field_set`).
+        if op == "="
+            && let Some((open, f_nr, receiver)) = Self::open_field_place(to)
+        {
+            *code = v_block(
+                vec![
+                    Value::Int(open),
+                    Value::Int(f_nr),
+                    Value::Text("=".to_string()),
+                    receiver,
+                    v_block(vec![code.clone()], tp.clone(), Self::TV_SELECT_ARG),
+                ],
+                Type::Void,
+                Self::TV_FIELD_SET,
+            );
+            return;
+        }
         if let Value::Call(_, parms) = to.unspan().clone() {
             if op == "=" {
                 let mut p = parms.clone();
@@ -2119,6 +2137,20 @@ impl Parser {
         if op == "=" {
             return (val.clone(), src_tp.clone());
         }
+        // `@FR-N-Guard` — the READ half of `a ⊕= b` reads `a` where a guard proved it present,
+        // so it is typed as that read is (`τ`); the write keeps the place's declared `τ?`.
+        let narrowed;
+        let f_type = match to.unspan() {
+            Value::Var(v)
+                if self.vars.exists(*v)
+                    && self.narrowed_non_null.contains(v)
+                    && matches!(f_type, Type::Optional(_)) =>
+            {
+                narrowed = f_type.base().clone();
+                &narrowed
+            }
+            _ => f_type,
+        };
         // `@FR-Op-Compound` — `a ⊕= b` is `a = a.m(b)` for ⊕'s `operator` method m; the place
         // is read once here and written by the caller.
         if let Some(form) = Self::arith_form(op)
@@ -7745,6 +7777,18 @@ impl Parser {
                     reassigned = true;
                 }
             });
+            // A whole write through a local link to the parameter (`cur = &l; cur#remove`)
+            // is the parameter's own whole write.
+            if !reassigned {
+                let links = crate::parser::closures::whole_var_links(body, data, var);
+                if !links.is_empty() {
+                    body.walk(&mut |node| {
+                        if crate::parser::closures::writes_whole_through(node, data, &links) {
+                            reassigned = true;
+                        }
+                    });
+                }
+            }
             if !reassigned {
                 body.walk(&mut |node| {
                     if let Value::Call(fn_nr, args) = node.unspan()

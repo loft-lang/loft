@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// (E-Once), (F-FaultSafe): the subject of a hole whose type has its own `operator to_text` is read once — an indexed element,
+// a field of one, a keyed record's field, under a width, and under `as text`.  The index answers 0, 1, 2 … on successive calls.
+// EXPECT: <1,2> <3,4> <5,6> |   <7,8> <9,10> / 5
+struct T { x: integer, y: integer }
+struct W { t: T }
+struct K { key: text, t: T }
+struct Ctr { calls: integer = 0 }
+operator to_text(self: T) -> text { "<{self.x},{self.y}>" }
+fn step(c: Ctr) -> integer { c.calls += 1; c.calls - 1 }
+fn key(c: Ctr) -> text { c.calls += 1; "k{c.calls - 1}" }
+fn main() {
+  v = [T { x: 1, y: 2 }, T { x: 0, y: 0 }, T { x: 0, y: 0 }, T { x: 7, y: 8 }, T { x: 9, y: 10 }];
+  ws = [W { t: T { x: 0, y: 0 } }, W { t: T { x: 3, y: 4 } }];
+  h: hash<K[key]> = [K { key: "k2", t: T { x: 5, y: 6 } }];
+  c = Ctr {};
+  a = "{v[step(c)]}"; b = "{ws[step(c)].t}"; d = "{h[key(c)].t}"; e = "{v[step(c)]:>7}"; f = v[step(c)] as text;
+  println("{a} {b} {d} | {e} {f} / {c.calls}");
+}

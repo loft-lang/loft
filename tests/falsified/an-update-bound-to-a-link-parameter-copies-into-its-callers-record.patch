@@ -1,0 +1,13 @@
+diff --git a/src/parser/objects.rs b/src/parser/objects.rs
+index 90ddc1ff2f..2cb285b509 100644
+--- a/src/parser/objects.rs
++++ b/src/parser/objects.rs
+@@ -8800,7 +8800,7 @@ impl Parser {
+         // record (`u = U { hp: 4, ..w }`), the bind took the literal's own type and so
+         // re-pointed the parameter at `w` where `u = w` copies into the caller's record: `w`
+         // took the named fields and its store was freed twice (P4-D6).
+-        let into_caller = through_link
++        let into_caller = false && through_link
+             && self.vars.is_argument(dest)
+             && matches!(self.vars.tp(dest).base(), Type::RefVar(_))
+             && !self.is_hidden_param(dest);

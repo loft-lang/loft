@@ -1,0 +1,13 @@
+diff --git a/src/scopes/disturbance.rs b/src/scopes/disturbance.rs
+index 0646bc556d..7b1a7ad6bc 100644
+--- a/src/scopes/disturbance.rs
++++ b/src/scopes/disturbance.rs
+@@ -1385,7 +1385,7 @@ fn through_fn_values(
+                     if let Some((place, at)) = call_arg_at(arg, data)
+                         && function.is_argument(place.0)
+                     {
+-                        forwards.entry((t, i)).or_default().push((d_nr, place, at));
++                        let _ = (t, i, place, at);
+                     }
+                 }
+             }

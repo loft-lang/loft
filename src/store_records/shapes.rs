@@ -797,13 +797,51 @@ impl Run<'_> {
         let Shapes::Set(gs) = std::mem::take(&mut st.shapes) else {
             return;
         };
+        // Each node a record's slot held before the statement, by the output graph: `f` keeps
+        // the node numbers of the graph it reads, only adding nodes.
         let mut out = Vec::new();
+        let mut held: Vec<BTreeSet<u16>> = Vec::new();
         for g in gs {
-            out.extend(f(self, g));
+            let in_slot: BTreeSet<u16> = g
+                .nodes
+                .iter()
+                .flat_map(|n| n.slots.values())
+                .filter_map(|t| match t {
+                    Tgt::Node(m) => Some(*m),
+                    _ => None,
+                })
+                .collect();
+            let next = f(self, g);
+            held.extend(std::iter::repeat_n(in_slot, next.len()));
+            out.extend(next);
         }
-        for g in &out {
+        // loft#2835 — the records read a store a closure record captured on some path as the
+        // record's wherever it lives on, so a later loop pass's store of the same site (an
+        // older generation a record captured beside it), let go where no record took it, is no
+        // records leak.  A graph that lets such a store go live
+        // with no slot reaching it, and that no record's slot held before the statement (a
+        // record rebuilt in place lets its old capture go by a free the graphs do not model),
+        // shows the path: a leak (`LOFT_RECORDS_NO_CAPTURED_LOST=1`
+        // leaves it to the records).
+        let captured_lost =
+            !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CAPTURED_LOST").is_some())
+                && !self.shape.in_shadow;
+        let mut leaks: Vec<String> = Vec::new();
+        for (g, held) in out.iter().zip(&held) {
             let reached = g.reach(g.names.values().chain(g.args.values()).copied());
             for n in Self::own_live(g) {
+                let node = &g.nodes[n as usize];
+                if captured_lost
+                    && !reached.contains(&n)
+                    && node.freed == LIVE
+                    && !held.contains(&n)
+                    && st
+                        .stores
+                        .iter()
+                        .any(|(k, i)| k.site == node.site && k.older && !i.captured_by.is_empty())
+                {
+                    leaks.push(self.label(g, Tgt::Node(n)));
+                }
                 if !reached.contains(&n)
                     && self.shape.lost.insert(g.nodes[n as usize].site)
                     && self.shape.explain
@@ -822,6 +860,15 @@ impl Run<'_> {
                     );
                 }
             }
+        }
+        for what in leaks {
+            self.shape_find(
+                "leak",
+                format!(
+                    "{what} is let go live on a path where no closure record holds it, though \
+                     a record captured a store of its site on another"
+                ),
+            );
         }
         st.shapes = Shapes::from_graphs(out);
         self.shapes_note(st);
@@ -2345,11 +2392,41 @@ impl Run<'_> {
     /// answer and the parameters do not reach is a leak there (`ShapeRun::exit_live`), unless
     /// an unknown target among them could be it (`exit_unsure`).  The parameters' own names
     /// count: a store bound to a buffer parameter goes back to the caller.
+    ///
+    /// `@FR-B-Ref-Write` — and a `&` parameter's name is its CALLER's binding, so the store it
+    /// names at an exit is read by the caller after it: freed here, that is a use after the
+    /// end, as the records judge every parameter at an exit (`Run::exit`'s holders).  A
+    /// plain bind re-pointing the parameter at a local of this frame (`u = w`, lowered as a
+    /// `Set` and not as the copy into the caller's record) hands the caller a store the
+    /// frame then frees; without this the graphs followed that free with nothing to say, and
+    /// vetoed the records' finding.  `LOFT_RECORDS_NO_REF_PARAM_EXIT=1` judges no parameter.
     pub(super) fn shapes_exit(&mut self, st: &mut State) {
         if !st.shapes.active() {
             return;
         }
         let params: Vec<u16> = self.params.clone();
+        if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_REF_PARAM_EXIT").is_some()) {
+            let attrs = self.data.def(self.d_nr).attributes();
+            let links: Vec<(u16, String)> = params
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| {
+                    attrs.get(*i).is_some_and(|a| {
+                        !a.hidden && matches!(a.typedef.base(), crate::data::Type::RefVar(_))
+                    })
+                })
+                .map(|(_, p)| (*p, self.var_name(*p)))
+                .collect();
+            if !links.is_empty() {
+                self.shapes_map(st, |run, g| {
+                    for (p, name) in &links {
+                        let what = format!("the caller, through the `&` parameter `{name}`,");
+                        run.shape_use(&g, g.get(*p), &what);
+                    }
+                    vec![g]
+                });
+            }
+        }
         self.shapes_map(st, |run, g| {
             let roots: Vec<Tgt> = std::iter::once(g.get(RESULT))
                 .chain(g.args.values().copied())

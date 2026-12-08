@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// an operator that may answer nothing: its result is a value that may be absent.
+// EXPECT: 5 true 2
+struct M { c: integer }
+operator divided_by(self: M, n: integer) -> M? { if n == 0 { return null; } M { c: self.c / n } }
+fn main() { a = M { c: 10 }; q = a / 2; r = a / 0; f = a / 5 ?? M { c: -1 }; println("{q?.c ?? -1} {r == null} {f.c}"); }

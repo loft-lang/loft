@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 holder case — the walked vector is vv[1], and a removal of vv[0] moves it to vv[0]
+// while the walk runs.  Guards @FR-I-Position, as h8.
+// Hand-computed: the walk gives 1 2 3; vv holds one vector, [1,2,3].
+// EXPECT: 1 2 3 | 1 [1,2,3]
+fn main() {
+  vv = [[0], [1, 2, 3]];
+  out = "";
+  for n in vv[1] { if n == 2 { vv.remove(0); } out += "{n} "; }
+  println("{out}| {len(vv)} {vv[0]}");
+}

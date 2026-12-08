@@ -290,7 +290,7 @@ impl Parser {
         if let Some((subj, discs, pol)) = self.variant_proof_from_condition(test)
             && pol == side
         {
-            self.variant_proven.push((subj, discs));
+            self.prove_variant(subj, discs);
         }
         let caps = std::collections::HashMap::new();
         let pairs = if side {
@@ -483,6 +483,20 @@ impl Parser {
     /// The `(subject, discriminants, polarity)` an `is` / `is not` test proves: `polarity = true`
     /// when `test` holds where `subject` is one of `discriminants`, `polarity = false` under `OpNot`
     /// (`is not` / `!(… is …)`), where `subject` is one of `discriminants` on the FALSE side.
+    /// `@FR-N-Guard` — record that `subj` holds one of the variants `discs`.  Null is none of
+    /// them, so a name `v: τ?` is proven present too and reads as `τ`, as after `v != null`:
+    /// `if c is Neg { c.e }` reads the field of the record `c` names, a place.
+    pub(super) fn prove_variant(&mut self, subj: Value, discs: Vec<i32>) {
+        if let Value::Var(v) = subj.unspan()
+            && !discs.is_empty()
+            && !discs.contains(&0)
+            && !self.narrowed_non_null.contains(v)
+        {
+            self.narrowed_non_null.push(*v);
+        }
+        self.variant_proven.push((subj, discs));
+    }
+
     pub(super) fn variant_proof_from_condition(
         &self,
         test: &Value,

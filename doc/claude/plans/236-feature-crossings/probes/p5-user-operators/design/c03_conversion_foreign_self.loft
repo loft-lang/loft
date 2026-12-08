@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
+// control: the exception a conversion already has — a foreign `self` INTO a type of this source.
+// EXPECT: 7
+struct Money { cents: integer }
+operator to_money(self: integer) -> Money { Money { cents: self } }
+fn main() { m = 7 as Money; println("{m.cents}"); }

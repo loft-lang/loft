@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-CapScalar), (L-CapKeep): a closure made in a loop holds that pass's value of the loop variable — the trap of JavaScript, Go and Python does not exist.
+// EXPECT: 30 20
+fn main() {
+  total = 0; k = fn() -> integer { 0 };
+  for i in 0..3 { f = fn() -> integer { i * 10 }; total += f(); }
+  for i in 1..4 { if i == 2 { k = fn() -> integer { i * 10 }; } }
+  println("{total} {k()}");
+}

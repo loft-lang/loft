@@ -430,7 +430,7 @@ fn type_argument_one(b: ir::Bundle, d: ir::Definition, t: ir::TypeT) -> text {
 }
 
 // `Definition::header`.
-fn header(b: ir::Bundle, d: ir::Definition) -> text {
+pub fn header(b: ir::Bundle, d: ir::Definition) -> text {
   r = "fn {d.name}(";
   for a in d.attributes {
     if a#index > 0 {
@@ -618,7 +618,7 @@ fn is_line(n: ir::Node) -> boolean {
 }
 
 // Is `file` a standard-library source: a directory named `default` on its path?
-fn is_stdlib(file: text) -> boolean {
+pub fn is_stdlib(file: text) -> boolean {
   parts = file.split('/');
   for p in parts {
     if p#index < len(parts) - 1 && p == "default" {
@@ -626,6 +626,33 @@ fn is_stdlib(file: text) -> boolean {
     }
   }
   false
+}
+
+// Single-function IR dump (`compile::show_code` for one definition `d`): `{header} {code}\n\n`.
+pub fn fn_ir_block(b: ir::Bundle, d: ir::Definition) -> text {
+  r = "{header(b, d)} ";
+  code = d.code[0];
+  if code != null {
+    show_code(b, d.variables, code, 0, false, r);
+  }
+  r + "\n\n"
+}
+
+// Single-function variable slot table (`variables::dump_variables` for one definition `d`).
+pub fn fn_vars_table(d: ir::Definition) -> text {
+  dashes = "";
+  for _ in 0..70 {
+    dashes += "-";
+  }
+  f = d.variables;
+  r = "  {"#":<4} {"arg":<4} {"name":<20} {"type":<14} {"scope":<6} slot\n";
+  r += "  {dashes}\n";
+  for v in f.variables {
+    arg = if v.argument { "arg" } else { "" };
+    scope = if v.scope == 65535 { "-" } else { "{v.scope}" };
+    r += "  {v#index:<4} {arg:<4} {v.name:<20} {short_type(v.type_def[0] ?? ir::TypeT.TyVoid):<14} {scope:<6} {frame::slot(f, v#index)}\n";
+  }
+  r + "\n"
 }
 
 // The IR section of `introspect`: `{header} {code}` and a blank line, in definition order, for
@@ -668,7 +695,7 @@ fn names_any(name: text, names: vector<text>) -> boolean {
 }
 
 // `Definition::is_operator`: `Op` and then a capital.
-fn is_op_name(name: text) -> boolean {
+pub fn is_op_name(name: text) -> boolean {
   len(name) > 2 && name.starts_with("Op") && "{name[2]}" >= "A" && "{name[2]}" <= "Z"
 }
 
@@ -705,7 +732,7 @@ pub fn types_report(b: ir::Bundle) -> text {
 // ── slots: each function's frame, `introspect --show-slots`'s table (1b-compare.md C-3) ──
 
 // `validate::short_type`: the type as the slot table writes it.
-fn short_type(t: ir::TypeT) -> text {
+pub fn short_type(t: ir::TypeT) -> text {
   match t {
     TyOptional { inner } => "{short_type(inner)}?",
     TyUnknown { n: _ } => "?",

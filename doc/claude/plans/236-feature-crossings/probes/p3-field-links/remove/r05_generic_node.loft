@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C16 ruling probe — on a list, the unlink is the word `#remove`; `slot = slot.next` through a link is refused.
+// REFUSED: a generic node, the unlink in the generic body.
+// EXPECT: error: `slot = slot.next`
+
+struct N<T> { v: T, next: N<T>? }
+fn shw<T: Printable>(l: N<T>?) -> text { if l == null { return "."; } "{l.v},{shw(l.next)}" }
+fn pop1<T>(slot: &N<T>?) { slot = slot.next; }
+fn main() { l = N { v: 0, next: N { v: 10, next: N { v: 20 } } }; pop1(l.next); println(shw(l)); }

@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// (E-Asgn-Compound): the place of a compound form backed by a program's operator is addressed once — an element, a keyed record's field.
+// EXPECT: 11 2 3 | 15 / 2
+struct M { c: integer }
+operator plus(self: M, o: M) -> M { M { c: self.c + o.c } }
+struct K { key: text, m: M }
+struct Hold { v: vector<M>, h: hash<K[key]> }
+struct Ctr { calls: integer = 0 }
+fn step(c: Ctr) -> integer { c.calls += 1; c.calls - 1 }
+fn key(c: Ctr) -> text { c.calls += 1; "a" }
+fn main() {
+  h = Hold { v: [M { c: 1 }, M { c: 2 }, M { c: 3 }], h: [K { key: "a", m: M { c: 5 } }] };
+  c = Ctr {}; d = M { c: 10 };
+  h.v[step(c)] += d;
+  h.h[key(c)].m += d;
+  println("{h.v[0].c} {h.v[1].c} {h.v[2].c} | {h.h["a"].m.c} / {c.calls}");
+}

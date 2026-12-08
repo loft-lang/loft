@@ -196,6 +196,13 @@ LAVITION_GOALS.md § What the goals stand on, taken that day and the day before:
 - one test file of `hex_edge`, on the branch `details-at-scale`, passed on the interpreter,
   on `--native`, and on both under `--width 32`.
 
+The link matrix read again on 2026-12-07, on `main` at `405faba78` with a bind's copy
+built: all 600 cells right on the interpreter and all 600 on the C backend, and its three
+further passes (other start places, a tree, 32-bit integers) clean on the interpreter.
+The same day the record update's crossing found two forms that still answer wrong without
+a diagnostic, a full literal assigned to the record it reads among them
+([plans/236-feature-crossings/p4-record-update.md](plans/236-feature-crossings/p4-record-update.md)).
+
 The same answer found three sentences missing from the story, which the page then gained:
 loft is the one tool left to learn; exact is the promise for what stands and determined the
 promise for what moves; and the stack is itself more than a small team's work, so the

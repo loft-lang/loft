@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// a vector of ordered records: `sort`, `max_of`, `min_of`, and `contains` and `==` by the fields.
+// EXPECT: 1z 3a 3b b 1 true true
+struct Card { rank: integer, suit: text }
+operator compare(self: Card, o: Card) -> Ordering { (self.rank <=> o.rank).then(self.suit <=> o.suit) }
+fn main() {
+  v = [Card { rank: 3, suit: "b" }, Card { rank: 1, suit: "z" }, Card { rank: 3, suit: "a" }];
+  v.sort();
+  o = ""; for c in v { o += "{c.rank}{c.suit} "; }
+  println("{o}{max_of(v).suit} {min_of(v).rank} {v.contains(Card { rank: 3, suit: "a" })} {v[0] == Card { rank: 1, suit: "z" }}");
+}

@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// P4 (E-Record) inside a closure: an update of a captured record, as (L-CapHeap) shares it.  Under P4-R1's sentence for a plain name it would leave the outer record (7 5).
+// EXPECT: 7 0
+struct Unit { hp: integer, n: integer }
+fn main() { u = Unit { hp: 5, n: 7 }; f = fn() -> integer { u = Unit { hp: 0, ..u }; u.hp * 10 + u.n }; a = f(); println("{a} {u.hp}"); }

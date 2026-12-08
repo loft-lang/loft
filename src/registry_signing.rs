@@ -194,6 +194,7 @@ mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
 
+    // Guards the finding written up in doc/security/2026-11-registry-signature-domains.md.
     /// The contract of the transition: the prefixed signature decides when it is there,
     /// the raw one while the transition lasts, and a signature made for one purpose never
     /// verifies a document of the other.

@@ -65,6 +65,7 @@ fn main() {
 }
 "#;
 
+// Guards the finding written up in doc/security/2026-11-path-inside-and-viewer-traversal.md.
 #[test]
 fn a_path_from_elsewhere_stays_inside_its_root() {
     let dir = std::env::temp_dir().join(format!("loft_path_inside_{}", std::process::id()));

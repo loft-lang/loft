@@ -1,0 +1,620 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — port of `src/script.rs` (`@F48`, `@PLN13`, `doc/claude/plans/91-self-host/test-runner.md`
+// Sub-arc B): classify a beginner-style `.loft` script (loose top-level statements and no explicit
+// `fn main`) and desugar it to hoisted definitions plus one run-once `fn main()`, recording the
+// 1-based generated-line -> original-line table (`Desugared.line_map`).
+
+pub struct TopItem {
+  pub start: integer,
+  pub end: integer,
+  pub item: text,
+}
+
+pub struct Desugared {
+  pub ok: boolean,
+  pub source: text,
+  pub line_map: vector<integer>,
+}
+
+fn is_ascii_ws(b: integer) -> boolean {
+  b == 32 || b == 9 || b == 10 || b == 13 || b == 11 || b == 12
+}
+
+fn is_ascii_alpha(b: integer) -> boolean {
+  (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+fn is_ascii_upper(b: integer) -> boolean {
+  b >= 65 && b <= 90
+}
+
+fn is_ascii_alnum(b: integer) -> boolean {
+  is_ascii_alpha(b) || (b >= 48 && b <= 57)
+}
+
+fn is_ident_cont(b: integer) -> boolean {
+  is_ascii_alnum(b) || b == 95
+}
+
+fn is_ident_cont_utf8(b: integer) -> boolean {
+  is_ident_cont(b) || b >= 128
+}
+
+fn is_keyword(w: text) -> boolean {
+  w == "as"
+    || w == "if"
+    || w == "in"
+    || w == "else"
+    || w == "for"
+    || w == "while"
+    || w == "continue"
+    || w == "break"
+    || w == "return"
+    || w == "yield"
+    || w == "true"
+    || w == "false"
+    || w == "null"
+    || w == "struct"
+    || w == "fn"
+    || w == "type"
+    || w == "enum"
+    || w == "interface"
+    || w == "pub"
+    || w == "and"
+    || w == "or"
+    || w == "use"
+    || w == "match"
+    || w == "sizeof"
+    || w == "debug_assert"
+    || w == "assert"
+    || w == "panic"
+    || w == "is"
+    || w == "operator"
+}
+
+pub fn starts_top_level_def(input: text) -> boolean {
+  n = input.size();
+  i = 0;
+  while i < n && is_ascii_ws(input.byte_at(i)) {
+    i += 1;
+  }
+  start = i;
+  while i < n && is_ident_cont_utf8(input.byte_at(i)) {
+    i += 1;
+  }
+  w = input[start..i];
+  w == "struct"
+    || w == "enum"
+    || w == "fn"
+    || w == "operator"
+    || w == "type"
+    || w == "pub"
+    || w == "use"
+    || w == "interface"
+    || w == "typedef"
+    || w == "const"
+    || w == "capability"
+}
+
+// `Parser::statement_incomplete`: open string, positive bracket depth, or trailing continuation op.
+pub fn statement_incomplete(input: text) -> boolean {
+  n = input.size();
+  depth = 0;
+  in_str = false;
+  esc = false;
+  last = 0;
+  i = 0;
+  while i < n {
+    c = input.byte_at(i);
+    if in_str {
+      if esc {
+        esc = false;
+      } else if c == 92 {
+        esc = true;
+      } else if c == 34 {
+        in_str = false;
+        last = 34;
+      }
+      i += 1;
+      continue;
+    }
+    if c == 47 && i + 1 < n && input.byte_at(i + 1) == 47 {
+      while i < n && input.byte_at(i) != 10 {
+        i += 1;
+      }
+      continue;
+    }
+    if c == 34 {
+      in_str = true;
+    } else if c == 40 || c == 91 || c == 123 {
+      depth += 1;
+      last = c;
+    } else if c == 41 || c == 93 || c == 125 {
+      depth -= 1;
+      last = c;
+    } else if !is_ascii_ws(c) {
+      last = c;
+    }
+    i += 1;
+  }
+  if in_str || depth > 0 {
+    return true;
+  }
+  last == 43
+    || last == 45
+    || last == 42
+    || last == 47
+    || last == 37
+    || last == 38
+    || last == 124
+    || last == 94
+    || last == 61
+    || last == 60
+    || last == 62
+    || last == 44
+    || last == 46
+}
+
+fn skip_trivia(src: text, pos: integer) -> integer {
+  n = src.size();
+  i = pos;
+  while true {
+    while i < n && is_ascii_ws(src.byte_at(i)) {
+      i += 1;
+    }
+    if i + 1 < n && src.byte_at(i) == 47 && src.byte_at(i + 1) == 47 {
+      while i < n && src.byte_at(i) != 10 {
+        i += 1;
+      }
+      continue;
+    }
+    if i + 1 < n && src.byte_at(i) == 47 && src.byte_at(i + 1) == 42 {
+      i += 2;
+      while i + 1 < n && !(src.byte_at(i) == 42 && src.byte_at(i + 1) == 47) {
+        i += 1;
+      }
+      i = if i + 2 < n { i + 2 } else { n };
+      continue;
+    }
+    return i;
+  }
+  i
+}
+
+// Scan past a `"` string literal (including nested `{ ... }` format holes and strings inside them).
+fn scan_string_end(src: text, open: integer) -> integer {
+  n = src.size();
+  ctx: vector<boolean> = [true];
+  i = open + 1;
+  while i < n {
+    b = src.byte_at(i);
+    if b == 92 {
+      i += 2;
+      continue;
+    }
+    in_str = if len(ctx) > 0 { ctx[len(ctx) - 1]! } else { true };
+    if in_str {
+      if (b == 123 || b == 125) && i + 1 < n && src.byte_at(i + 1) == b {
+        i += 2;
+      } else if b == 123 {
+        ctx += [false];
+        i += 1;
+      } else if b == 34 {
+        if len(ctx) <= 1 {
+          return i + 1;
+        }
+        ctx = ctx[0..len(ctx) - 1];
+        i += 1;
+      } else {
+        i += 1;
+      }
+    } else {
+      if b == 34 {
+        ctx += [true];
+        i += 1;
+      } else if b == 123 {
+        ctx += [false];
+        i += 1;
+      } else if b == 125 {
+        if len(ctx) > 0 {
+          ctx = ctx[0..len(ctx) - 1];
+        }
+        i += 1;
+      } else if b == 39 || b == 96 {
+        close = b;
+        i += 1;
+        while i < n && src.byte_at(i) != close {
+          i += if src.byte_at(i) == 92 { 2 } else { 1 };
+        }
+        i += 1;
+      } else {
+        i += 1;
+      }
+    }
+  }
+  n
+}
+
+fn continues_with_else(src: text, pos: integer) -> boolean {
+  n = src.size();
+  at = skip_trivia(src, pos);
+  if at + 4 > n || src[at..at + 4] != "else" {
+    return false;
+  }
+  if at + 4 == n {
+    return true;
+  }
+  !is_ident_cont(src.byte_at(at + 4))
+}
+
+fn word_end(src: text, pos: integer) -> integer {
+  n = src.size();
+  j = pos;
+  while j < n && is_ident_cont(src.byte_at(j)) {
+    j += 1;
+  }
+  j
+}
+
+fn file_directive_prefix(item: text) -> integer {
+  n = item.size();
+  end = 0;
+  i = skip_trivia(item, 0);
+  while i < n && item.byte_at(i) == 35 {
+    name_end = word_end(item, i + 1);
+    nm = item[i + 1..name_end];
+    j = -1;
+    if nm == "width" || nm == "link" {
+      a = name_end;
+      while a < n && (item.byte_at(a) == 32 || item.byte_at(a) == 9) {
+        a += 1;
+      }
+      j = word_end(item, a);
+    } else if nm == "cwd" || nm == "package" {
+      j = name_end;
+    } else {
+      break;
+    }
+    while j < n && (item.byte_at(j) == 32 || item.byte_at(j) == 9) {
+      j += 1;
+    }
+    if j < n && item.byte_at(j) == 59 {
+      j += 1;
+    }
+    end = j;
+    i = skip_trivia(item, j);
+  }
+  end
+}
+
+fn strip_leading_annotations(item: text) -> text {
+  n = item.size();
+  i = skip_trivia(item, file_directive_prefix(item));
+  while i < n && item.byte_at(i) == 35 {
+    i += 1;
+    while i < n && is_ident_cont(item.byte_at(i)) {
+      i += 1;
+    }
+    while i < n && (item.byte_at(i) == 32 || item.byte_at(i) == 9) {
+      i += 1;
+    }
+    while i < n {
+      b = item.byte_at(i);
+      if b == 34 {
+        i += 1;
+        while i < n && item.byte_at(i) != 34 {
+          i += if item.byte_at(i) == 92 { 2 } else { 1 };
+        }
+        if i < n {
+          i += 1;
+        }
+      } else if b == 40 {
+        d = 0;
+        while i < n {
+          ch = item.byte_at(i);
+          if ch == 40 {
+            d += 1;
+          } else if ch == 41 {
+            d -= 1;
+            i += 1;
+            if d == 0 {
+              break;
+            }
+            continue;
+          }
+          i += 1;
+        }
+      } else {
+        break;
+      }
+      j = i;
+      while j < n && (item.byte_at(j) == 32 || item.byte_at(j) == 9) {
+        j += 1;
+      }
+      if j < n && (item.byte_at(j) == 34 || item.byte_at(j) == 40) {
+        i = j;
+      } else {
+        break;
+      }
+    }
+    i = skip_trivia(item, i);
+  }
+  while i < n && is_ascii_ws(item.byte_at(i)) {
+    i += 1;
+  }
+  item[i..n]
+}
+
+fn is_top_level_const(core: text) -> boolean {
+  n = core.size();
+  if n == 0 || !is_ascii_upper(core.byte_at(0)) {
+    return false;
+  }
+  i = 1;
+  while i < n && is_ident_cont_utf8(core.byte_at(i)) {
+    i += 1;
+  }
+  while i < n && is_ascii_ws(core.byte_at(i)) {
+    i += 1;
+  }
+  i < n && (core.byte_at(i) == 61 || core.byte_at(i) == 58)
+}
+
+fn is_def_item(item: text) -> boolean {
+  core = strip_leading_annotations(item);
+  core == "" || starts_top_level_def(core) || is_top_level_const(core)
+}
+
+fn item_at_is_def(src: text, start: integer) -> boolean {
+  is_def_item(src[start..src.size()])
+}
+
+fn is_def_shaped(item: text) -> boolean {
+  core = strip_leading_annotations(item);
+  n = core.size();
+  if n == 0 || !(is_ascii_alpha(core.byte_at(0)) || core.byte_at(0) == 95) {
+    return false;
+  }
+  i = 0;
+  while i < n && is_ident_cont(core.byte_at(i)) {
+    i += 1;
+  }
+  if is_keyword(core[0..i]) {
+    return false;
+  }
+  if i >= n || !is_ascii_ws(core.byte_at(i)) {
+    return false;
+  }
+  while i < n && is_ascii_ws(core.byte_at(i)) {
+    i += 1;
+  }
+  i < n && (is_ascii_alpha(core.byte_at(i)) || core.byte_at(i) == 95)
+}
+
+fn is_fn_main(item: text) -> boolean {
+  core = strip_leading_annotations(item);
+  if !core.starts_with("fn") {
+    return false;
+  }
+  n = core.size();
+  i = 2;
+  if i >= n || !is_ascii_ws(core.byte_at(i)) {
+    return false;
+  }
+  while i < n && is_ascii_ws(core.byte_at(i)) {
+    i += 1;
+  }
+  if i + 4 > n || core[i..i + 4] != "main" {
+    return false;
+  }
+  if i + 4 == n {
+    return true;
+  }
+  !is_ident_cont_utf8(core.byte_at(i + 4))
+}
+
+fn scan_item_end(src: text, start: integer, stmt_boundary: boolean) -> integer {
+  n = src.size();
+  i = start;
+  depth = 0;
+  while i < n {
+    b = src.byte_at(i);
+    if b == 34 {
+      i = scan_string_end(src, i);
+      continue;
+    }
+    if b == 96 {
+      i += 1;
+      while i < n && src.byte_at(i) != 96 {
+        i += 1;
+      }
+      i = if i + 1 < n { i + 1 } else { n };
+      continue;
+    }
+    if b == 47 && i + 1 < n && src.byte_at(i + 1) == 47 {
+      while i < n && src.byte_at(i) != 10 {
+        i += 1;
+      }
+      continue;
+    }
+    if b == 47 && i + 1 < n && src.byte_at(i + 1) == 42 {
+      i += 2;
+      while i + 1 < n && !(src.byte_at(i) == 42 && src.byte_at(i + 1) == 47) {
+        i += 1;
+      }
+      i = if i + 2 < n { i + 2 } else { n };
+      continue;
+    }
+    if b == 40 || b == 91 || b == 123 {
+      depth += 1;
+    } else if b == 41 || b == 93 {
+      depth -= 1;
+    } else if b == 125 {
+      depth -= 1;
+      if depth <= 0 && !continues_with_else(src, i + 1) {
+        return i + 1;
+      }
+    } else if b == 59 && depth == 0 {
+      return i + 1;
+    } else if b == 10 && stmt_boundary && depth == 0 && !statement_incomplete(src[start..i].trim()) && !continues_with_else(src, i) {
+      return i;
+    }
+    i += 1;
+  }
+  n
+}
+
+pub fn split_top_level(src: text) -> vector<TopItem> {
+  n = src.size();
+  items: vector<TopItem> = [];
+  i = 0;
+  if n >= 2 && src.byte_at(0) == 35 && src.byte_at(1) == 33 {
+    while i < n && src.byte_at(i) != 10 {
+      i += 1;
+    }
+  }
+  i = skip_trivia(src, i);
+  while i < n {
+    start = i;
+    i = scan_item_end(src, start, !item_at_is_def(src, start));
+    if i <= start {
+      break;
+    }
+    lo = start;
+    hi = i;
+    while lo < hi && is_ascii_ws(src.byte_at(lo)) {
+      lo += 1;
+    }
+    while hi > lo && is_ascii_ws(src.byte_at(hi - 1)) {
+      hi -= 1;
+    }
+    if hi > lo {
+      items += [TopItem { start: lo, end: hi, item: src[lo..hi] }];
+    }
+    i = skip_trivia(src, i);
+  }
+  items
+}
+
+pub fn is_script(src: text) -> boolean {
+  items = split_top_level(src);
+  for it in items {
+    if is_fn_main(it.item) {
+      return false;
+    }
+  }
+  has_loose_stmt = false;
+  for it in items {
+    if is_def_item(it.item) {
+      continue;
+    }
+    if is_def_shaped(it.item) {
+      return false;
+    }
+    has_loose_stmt = true;
+  }
+  has_loose_stmt
+}
+
+fn line_of(src: text, off: integer) -> integer {
+  lines = 1;
+  lim = if off < src.size() { off } else { src.size() };
+  for i in 0..lim {
+    if src.byte_at(i) == 10 {
+      lines += 1;
+    }
+  }
+  lines
+}
+
+fn count_newlines(s: text) -> integer {
+  c = 0;
+  for i in 0..s.size() {
+    if s.byte_at(i) == 10 {
+      c += 1;
+    }
+  }
+  c
+}
+
+fn push_mapped(out: &text, map: &vector<integer>, piece: text, orig: integer) {
+  out += piece;
+  nl = count_newlines(piece);
+  extra = if piece.size() > 0 && piece.byte_at(piece.size() - 1) == 10 { 0 } else { 1 };
+  total = nl + extra;
+  if total < 1 {
+    total = 1;
+  }
+  for k in 0..total {
+    map += [orig + k];
+  }
+}
+
+pub fn script_desugar_mapped(src: text) -> Desugared {
+  if !is_script(src) {
+    return Desugared { ok: false, source: "", line_map: [] };
+  }
+  defs: vector<TopItem> = [];
+  body: vector<TopItem> = [];
+  head: vector<TopItem> = [];
+  for it in split_top_level(src) {
+    k = file_directive_prefix(it.item);
+    if k > 0 {
+      head += [TopItem { start: it.start, end: it.start + k, item: it.item[0..k] }];
+    }
+    lo = it.start + k;
+    hi = it.end;
+    while lo < hi && is_ascii_ws(src.byte_at(lo)) {
+      lo += 1;
+    }
+    if lo >= hi {
+      continue;
+    }
+    rest = src[lo..hi];
+    sub = TopItem { start: lo, end: hi, item: rest };
+    if is_def_item(rest) {
+      defs += [sub];
+    } else {
+      body += [sub];
+    }
+  }
+  out = "";
+  map: vector<integer> = [];
+  last = 1;
+  for h in head {
+    orig = line_of(src, h.start);
+    last = orig;
+    push_mapped(out, map, h.item, orig);
+    out += "\n";
+  }
+  for d in defs {
+    orig = line_of(src, d.start);
+    last = orig;
+    push_mapped(out, map, d.item, orig);
+    out += "\n";
+  }
+  out += "fn main() {{\n";
+  map += [last];
+  for st in body {
+    orig = line_of(src, st.start);
+    last = orig;
+    push_mapped(out, map, st.item, orig);
+    trimmed = st.item.trim();
+    if !trimmed.ends_with(";") {
+      out += "\n;";
+      map += [orig];
+    }
+    out += "\n";
+  }
+  out += "}}\n";
+  map += [last];
+  Desugared { ok: true, source: out, line_map: map }
+}
+
+pub fn script_desugar(src: text) -> text {
+  d = script_desugar_mapped(src);
+  if d.ok { d.source } else { "" }
+}

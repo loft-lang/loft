@@ -20,6 +20,7 @@ documentation and tooling above code.  Everything needed to work on loft is in t
   [Opening a PR is the owner's call](#opening-a-pr-is-the-owners-call)
   · [The PR cycle](#the-pr-cycle) · [Probing a red step](#probing-a-red-step-during-pr-validation)
 - [Working on a change](#working-on-a-change) —
+  [Keeping the context budget small](#keeping-the-context-budget-small) ·
   [Inserting Discovered Enhancements](#inserting-discovered-enhancements-into-the-active-plan) ·
   [Where a rule's letter and the code disagree](#where-a-rules-letter-and-the-code-disagree) ·
   [Bug-filing During a Hunt](#bug-filing-during-a-hunt--mandatory)
@@ -181,14 +182,23 @@ waits on them, and none touches their trees):
    a store and ask whether the release is decided by the compiler or by a value only the run
    knows; no count catches every such decider, so the reading is the audit.  Then run the
    floor, `scripts/runtime_lifetime.py --against origin/main`.  A run-time decider the PR adds
-   is removed before opening, or carries the owner's recorded acceptance.  The PR body
-   carries the census table and the analysis of one register row toward its removal.
+   is removed before opening, or carries the owner's recorded acceptance.  The census table
+   and the analysis of one register row toward its removal go in a comment on the PR, not in
+   its text (step 6).
 5. **Check each fix on its own**, with a targeted CI probe on the step it repairs
    (`gh workflow run linux-probe.yml -f filter=…` or `-f run=…`; `windows-probe.yml` for a
    Windows step), not with a full gate.  A probe that cannot fail proves nothing: check that
    its filter selects the test.
 6. **Open the PR** on the joined branch, current on `origin/main` (CLAUDE.md § Branch policy
-   rule 6), and arm `gh pr merge --auto --squash`.  Then dispatch the PR-head nightly
+   rule 6), and arm `gh pr merge --auto --squash`.  **The PR text is written for someone reading
+   it a year later with nothing else** (owner): what a program does differently after the PR —
+   a wrong answer it fixes, a feature it adds, a refusal it widens, a contract it breaks — each
+   in one plain sentence with its durable link (`#N`, `@C<n>`), then the `Fixes #N` lines.
+   The text may elaborate on the benefit, as long as it is what a loft programmer gains (what
+   now works, what is faster, which mistake is now caught), not the way we got there.
+   How the PR came to be — agents and branches, plan phase ids, the
+   joining, the checks run, open questions, what was left for later — generally stays out.  A check's output the process
+   asks for, such as step 4's census, goes in a comment.  Then dispatch the PR-head nightly
    (§ The PR-head nightly below), so its reds join run 1's.
 7. **Validate and fix red steps on the stacked branch** (`<host>-pr<N>-next`), each checked
    with its own probe as in step 5.  **Work each red job as it
@@ -314,7 +324,6 @@ keeps the PR's own jobs queued.  The failing names come from the red job's log.
 | A sanitizer or assertion gate (ASan, `LOFT_POISON*`, `LOFT_VERIFY_STACK`, debug assertions, `stack_align_guard`) | first the failing test in an ordinary build, since a guard or census failure fails there too; under its instrument only if the failure needs it.  `gate-probe.yml -f legs=da` re-runs the debug-assertions sweep alone |
 | A library leg (`revalidate-libs`, `<pkg> <version>`) | locally: `loft test --native-c` (or the failing backend) in a COPY of `~/.loft/registry/<pkg>-<version>/`, on the branch's build and on the released one |
 | `Language suite` | locally: `python3 ../loft-suite/loft-suite check`, or `make suite ARGS="@FR-<Rule>"` |
-| `Refresh and score stale patch receipts` | `receipts.yml -f only='<patch> …'` for the receipts re-derived by hand |
 | Format, clippy, doc hygiene, feature catalogue, the censuses | locally; no runner needed |
 | A nightly red (the daily build, the miri nightly) | the platform probe above for exactly the failing tests, on the PR's next branch |
 
@@ -332,6 +341,33 @@ State the name of every step as you start or finish it, with the issue or item I
 exists: *"Starting #1703: reducing the repro"*, *"Finished: clippy clean, both variants"*.  The
 user sees text output, not tool calls; a running status line lets them interrupt early when
 the plan is wrong and resume efficiently when context runs out.
+
+### Keeping the context budget small
+
+Token cost scales with turns times context size: every large file slice or build log brought
+into the main conversation is paid again on every later turn.
+
+1. **Read narrow and act in parallel.**  Find exact lines with `grep -n`, then read 30–60-line
+   windows rather than hundreds of lines of a large module.  Issue independent reads — and
+   independent edits — in one parallel turn rather than one tool call per turn.
+2. **Delegate broad reads to a read-only subagent.**  When a task needs a cross-module survey
+   or a side-by-side comparison across large files (such as porting a pass or comparing two
+   implementations), run the reading in a read-only subagent and have it return only the sites,
+   the invariant, and the exact diff specification.  The source text stays in the subagent's
+   disposable context.
+3. **Batch compatible changes per slow build, and pre-flight with `--timeout <secs> --check`.**
+   Where verification compiles a heavy target (a release binary, a full front-end image, or a
+   corpus survey), group independent edits into one build-and-measure pass.  Audit every touched
+   site against the language's common traps (sentinel indices such as `NO_TYPE`, `??` operator
+   precedence, cross-module visibility — see the `loft-write` skill), and run a bounded
+   front-end check (`loft --timeout 30 --no-warnings --check … <entry.loft>`, never `--dump`)
+   before launching a multi-minute C-units build.
+4. **Keep command output quiet.**  Pass `-q` to `cargo` when crate progress adds no signal, and
+   trim verbose command output to what answers the question so routine build logs do not live
+   in the transcript.
+5. **Compact between committed batches.**  Once a batch is verified, committed, and pushed,
+   compact the conversation (`/compact`) or start a fresh session so the next batch starts from
+   the repository state rather than carrying finished diffs.
 
 ### Splitting a large change
 
@@ -487,9 +523,15 @@ commits, so the history pins a change to one item.
 
 The **subject** is one sentence saying what is now true, in the present tense — *"A vector
 copied into an empty destination claims its length, so a builder written in its element keeps
-the copy's size"* — not the edit made (*"fix vector_add"*).  The **body** gives the cause, the
-fix, the guard and how it was falsified; name a function only when it is the thing changed, and
-never list the files touched (the diff shows them).  **Trailers:** `Fixes #N` with a
+the copy's size"* — not the edit made (*"fix vector_add"*).  The **body** gives the cause, what
+the change does and the guard that holds it; name a function only when it is the thing changed,
+and never list the files touched (the diff shows them).  **Like a PR's text and a code comment,
+a commit message describes and explains what is in the commit** (owner, a guideline rather
+than a ban; commits, PR text and code are public facing, read by people outside the project
+who have only what is written — the maintainer docs under `doc/claude/` stay as detailed as
+the work needs): mostly not the process that produced it (what was tried, which run found it,
+which agent or branch it came from) or what it leaves out.  The guard's falsification is
+recorded in the guard's own header.  **Trailers:** `Fixes #N` with a
 `Contract: settled|strained — <why>` line beside it ([CLAUDE.md § Bug-filing policy](../../CLAUDE.md)),
 then the co-author line the session names.  `make hooks` installs the `commit-msg` hook that
 reports an issue mentioned without its `Fixes` trailer.

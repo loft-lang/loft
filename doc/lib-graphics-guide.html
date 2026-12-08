@@ -50,8 +50,8 @@
   outside: true
 </code></pre>
 <h2 id="the-one-that-bites-a-colour-has-a-byte-you-did-not-write">The one that bites: a colour has a byte you did not write</h2>
-<p>A colour is ONE <code>integer</code>, packed <code>0xAARRGGBB</code>. So <code>rgb(255, 0, 0)</code> is <code>0xFFFF0000</code> — and the hex literal that names the same three channels, <code>0xFF0000</code>, leaves the top byte zero. That is a fully TRANSPARENT red.</p>
-<p>Nothing catches it. Both are <code>integer</code>, both report <code>color_r</code> 255, and <code>set_pixel</code> stores either one happily. But every compositing path reads the alpha, so the literal blends to nothing — and <code>save_png</code> picks RGB or RGBA off the pixels, so one hand-written literal in an otherwise opaque picture adds an alpha channel to the file and punches a transparent hole exactly there. In a viewer with a white background that looks like nothing at all.</p>
+<p>A colour is ONE <code>u32</code>, packed <code>0xAARRGGBB</code>. So <code>rgb(255, 0, 0)</code> is <code>0xFFFF0000</code> — and the hex literal that names the same three channels, <code>0xFF0000</code>, leaves the top byte zero. That is a fully TRANSPARENT red.</p>
+<p>Nothing catches it. Both are <code>u32</code>, both report <code>color_r</code> 255, and <code>set_pixel</code> stores either one happily. But every compositing path reads the alpha, so the literal blends to nothing — and <code>save_png</code> picks RGB or RGBA off the pixels, so one hand-written literal in an otherwise opaque picture adds an alpha channel to the file and punches a transparent hole exactly there. In a viewer with a white background that looks like nothing at all.</p>
 <p>Write colours with <code>rgb</code> and <code>rgba</code>. If you must write a literal, write all eight digits.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">the_alpha_byte_you_cannot_see</span>() {
   red = graphics::<span class="fn-call">rgb</span>(<span class="nm">255</span>, <span class="nm">0</span>, <span class="nm">0</span>);

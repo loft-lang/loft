@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators across a library (p5-user-operators.md § The crossing batch).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// a library's bounded generics given a type of this source with its own operators.
+// EXPECT: 2 3
+use oplib::*;
+struct Ver { n: integer }
+operator compare(self: Ver, o: Ver) -> Ordering { self.n <=> o.n }
+operator plus(self: Ver, o: Ver) -> Ver { Ver { n: self.n + o.n } }
+fn main() { println("{top(Ver { n: 1 }, Ver { n: 2 }).n} {sum(Ver { n: 1 }, Ver { n: 2 }).n}"); }

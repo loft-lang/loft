@@ -654,10 +654,15 @@ def shim_closure(root, d, shim):
 
 def dep_package_dir(root, d, dep):
     """Where the declared dependency `dep` of the package at `root/d` is: beside it in the same
-    tree (a family repo, a checkout of one package among its siblings), else the newest copy
-    `loft install` extracted.  None when it is in neither place."""
+    tree (a family repo, a checkout of one package among its siblings), else in the batch a
+    registry signing run publishes it with (`THIRDPARTY_BATCH`, one directory per name), else
+    the newest copy `loft install` extracted.  None when it is in none of those places."""
     here = os.path.join(root, d)
-    for cand in (os.path.join(here, "..", dep), os.path.join(root, dep)):
+    batch = os.environ.get("THIRDPARTY_BATCH")
+    cands = [os.path.join(here, "..", dep), os.path.join(root, dep)]
+    if batch:
+        cands.append(os.path.join(batch, dep))
+    for cand in cands:
         if os.path.isfile(os.path.join(cand, "loft.toml")):
             return os.path.normpath(cand)
     cache = os.path.expanduser("~/.loft/registry")

@@ -1,0 +1,35 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: what they cost (p5-user-operators.md § What exists).
+// Timing: `p = p + v * dt`, 20,000,000 steps, over three types with the same fields and the same operators —
+// a value struct and a plain struct whose operators are used in ONE place each, and a plain struct whose
+// operators are used in TWO.  The line before the last holds the times in ms.
+// EXPECT: 20000 40000 | 20000 40000 | 20000 40000 | 20000 40000
+value struct V3 { x: float, y: float, z: float }
+operator plus(self: V3, o: V3) -> V3 { V3 { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z } }
+operator times(self: V3, k: float) -> V3 { V3 { x: self.x * k, y: self.y * k, z: self.z * k } }
+struct H3 { x: float, y: float, z: float }
+operator plus(self: H3, o: H3) -> H3 { H3 { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z } }
+operator times(self: H3, k: float) -> H3 { H3 { x: self.x * k, y: self.y * k, z: self.z * k } }
+struct W3 { x: float, y: float, z: float }
+operator plus(self: W3, o: W3) -> W3 { W3 { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z } }
+operator times(self: W3, k: float) -> W3 { W3 { x: self.x * k, y: self.y * k, z: self.z * k } }
+fn r(f: float) -> integer { (f + 0.5) as integer }
+fn main() {
+  n = 20000000; dt = 0.001;
+  t0 = ticks();
+  p = V3 { x: 0.0, y: 0.0, z: 0.0 }; v = V3 { x: 1.0, y: 2.0, z: 3.0 };
+  for _i in 0..n { p = p + v * dt; }
+  t1 = ticks();
+  hp = H3 { x: 0.0, y: 0.0, z: 0.0 }; hv = H3 { x: 1.0, y: 2.0, z: 3.0 };
+  for _i in 0..n { hp = hp + hv * dt; }
+  t2 = ticks();
+  wp = W3 { x: 0.0, y: 0.0, z: 0.0 }; wv = W3 { x: 1.0, y: 2.0, z: 3.0 };
+  for _i in 0..n { wp = wp + wv * dt; }
+  t3 = ticks();
+  wq = W3 { x: 0.0, y: 0.0, z: 0.0 };
+  for _i in 0..n { wq = wq + wv * dt; }
+  t4 = ticks();
+  println("value struct, one site {(t1 - t0) / 1000}  plain struct, one site {(t2 - t1) / 1000}  plain struct, two sites {(t3 - t2) / 1000} and {(t4 - t3) / 1000}");
+  println("{r(p.x)} {r(p.y)} | {r(hp.x)} {r(hp.y)} | {r(wp.x)} {r(wp.y)} | {r(wq.x)} {r(wq.y)}");
+}

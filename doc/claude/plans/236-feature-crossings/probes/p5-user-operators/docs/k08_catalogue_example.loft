@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the claims of the docs (p5-user-operators.md § The claims check).
+// @F124's example, its seven printed lines joined.
+// EXPECT: 15.50 9.50 9.00 -3.00 3.12 0.04 true false false 15.50 true
+struct Money { cents: integer }
+operator compare(self: Money, other: Money) -> Ordering {
+    if self.cents < other.cents { Less } else if self.cents > other.cents { Greater } else { Equal }
+}
+operator plus(self: Money, other: Money) -> Money { Money { cents: self.cents + other.cents } }
+operator minus(self: Money, other: Money) -> Money { Money { cents: self.cents - other.cents } }
+operator times(self: Money, n: integer) -> Money { Money { cents: self.cents * n } }
+operator negate(self: Money) -> Money { Money { cents: 0 - self.cents } }
+operator divided_by(self: Money, n: integer) -> Money { Money { cents: self.cents / n ?? 0 } }
+operator remainder(self: Money, n: integer) -> Money { Money { cents: self.cents % n ?? 0 } }
+operator to_text(self: Money) -> text { "{self.cents / 100}.{self.cents % 100:02}" }
+fn main() {
+    a = Money { cents: 1250 };
+    b = Money { cents: 300 };
+    o = "{a + b} {a - b} {b * 3} {-b}";
+    o += " {a / 4} {a % 7}";
+    o += " {a > b} {a <= b} {a == b}";
+    a += b;
+    o += " {a}";
+    o += " {Money { cents: 5 } == Money { cents: 5 }}";
+    println("{o}");
+}

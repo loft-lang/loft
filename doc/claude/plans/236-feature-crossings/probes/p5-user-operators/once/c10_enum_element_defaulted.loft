@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// (E-Once): an enum-with-fields element under `??`: its index runs once (the index answers 8, 9 … — past the end both times).
+// EXPECT: Pt {x:3,y:4} / 1
+enum T { Pt { x: integer, y: integer }, Nil }
+struct Ctr { calls: integer = 0 }
+fn step(c: Ctr) -> integer { c.calls += 1; c.calls + 7 }
+fn main() { c = Ctr {}; v = [Pt { x: 1, y: 2 }]; a = Pt { x: 3, y: 4 }; r = v[step(c)] ?? a; println("{r} / {c.calls}"); }

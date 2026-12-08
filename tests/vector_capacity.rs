@@ -23,6 +23,7 @@ const PROGRAM: &str = r#"fn main() {
 }
 "#;
 
+// Guards the finding written up in doc/security/2026-11-vector-fill-capacity-overflow.md.
 #[test]
 fn a_vector_too_large_for_a_store_stops_the_program() {
     let dir = std::env::temp_dir().join(format!("loft_vector_capacity_{}", std::process::id()));
@@ -72,6 +73,7 @@ const READ: &str = r#"fn main() {
 }
 "#;
 
+// Guards the finding written up in doc/security/2026-11-read-bytes-4gib-overflow.md.
 /// `read_bytes` of a file with more bytes than a vector counts (4 GiB and 10 bytes, one past
 /// 32 bits' reach by 11) stops the program with the capacity message, count held at the
 /// largest, on both backends — and the file is refused by its size, before a byte of it is

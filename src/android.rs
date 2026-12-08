@@ -941,6 +941,7 @@ mod tests {
         }
     }
 
+    // Guards the finding written up in doc/security/2026-11-android-ship-debug-keystore.md.
     /// A `--ship` build signs with the key `[android]` names: the keystore resolved against the
     /// loft.toml, the alias, and both passwords handed to apksigner exactly as written, with
     /// apksigner run in the loft.toml's directory so a `file:` password resolves as the
@@ -1004,6 +1005,7 @@ mod tests {
         let _ = crate::file_access::remove_dir_all(&dir);
     }
 
+    // Guards the finding written up in doc/security/2026-11-android-ship-debug-keystore.md.
     /// A password written into the manifest (`pass:`) is refused, for either password and on a
     /// debug build too; so is a value apksigner does not read a password from.  `env:`,
     /// `file:` and `stdin` are taken.
@@ -1043,6 +1045,7 @@ mod tests {
         }
     }
 
+    // Guards the finding written up in doc/security/2026-11-android-ship-debug-keystore.md.
     /// A `--ship` build of a program whose manifest names no key is aligned and left unsigned:
     /// the APK is the aligned one, the debug key is never made or read, and the notice names
     /// the apksigner command that signs it.
@@ -1095,6 +1098,7 @@ mod tests {
         assert!(notice.contains("[android]"), "{notice}");
     }
 
+    // Guards the finding written up in doc/security/2026-11-android-ship-debug-keystore.md.
     /// A debug build signs with the per-tree debug key, also when the manifest names a
     /// release key.
     /// @falsified-at: 04818af26 — by hand: with `signing` answering the release key for a

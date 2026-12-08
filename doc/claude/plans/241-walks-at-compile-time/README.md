@@ -13,8 +13,22 @@ settle is not wanted, and the walk table is a mechanism a reader cannot hold in 
 The owner's condition is care: the table is built and its answers are right, so nothing of it is
 removed before P0's cells have each been tried and the old and the new lowering have run side
 by side.  P0 is done, the count by class, and P1 is built: a walk that a move through another parameter
-cannot reach, by type, is off the table (117 → 40 registered walks in the sample).  Three hand-written probes and the census are measured (§ What is
+cannot reach, by type, is off the table (119 → 41 registered walks in the sample).  P1a's rule
+is built and verified: a walk whose two parameters every call shows apart is off it too (41 → 28),
+P1b's first step takes off the two walks whose move is followed by a `return` (28 → 26), and
+P1a's two trials, a call's result and a block as arguments, take off seven more (26 → 19).  Three hand-written probes and the census are measured (§ What is
 measured); P0 holds the cells that could still prove the design false.
+
+**The plan is finished and closed, not parked (owner, 2026-12-07).**  The table stays where
+the compiler cannot prove another form, and no other structure is built in its place.  The
+path, each class with its case, what each class is for in loft, what real code does (four
+classes occur in it: F2, the holder, a callee's move, the generator) and each route:
+[finishing.md](finishing.md).  Every class has its cases, written and answering on both
+backends.  The holder form (P1c), F2's finer proof (P1d) and P1b step b are built, what the
+table is for is written (`@C195`), P5's crossing pass is done and its defect (loft#2840) fixed,
+and the docs are written.  The close waits on one owner call: where the walk count is held
+(open question 4).  An insert at the place of the walk's own removed element is behind the
+walk (`(I-Position)`, finishing.md § The order to close).
 
 ## Goal
 
@@ -95,17 +109,19 @@ counted once:
 
 | reason | what registers the walk | walks |
 |---|---|---|
-| `move_param_apart_by_type` | a move rooted at ANOTHER parameter that may share the walked one's store (`data::store_sharing_params`), where the moved place's declared type is not the walked vector's and cannot hold it | 77 — plain since P1 |
-| `move_param` | the same, where the moved place is of the walked vector's type or may hold it | 37 |
+| `move_param_apart_by_type` | a move rooted at ANOTHER parameter that may share the walked one's store (`data::store_sharing_params`), where the moved place's declared type is not the walked vector's and cannot hold it | 78 — plain since P1 |
+| `move_param_apart_at_calls` | the same, where the moved place is of the walked vector's type or may hold it, and every call shows the two parameters apart | 20 — plain since P1a: 13 handed variables, 7 more a call's result or a block |
+| `move_param` | the same, where some call does not show them apart | 18 |
 | `move_param_type_unknown` | the same, where a place's type cannot be read off its steps (`Parser::place_types`: a keyed lookup, an unknown layout — here the record that holds a vector inside a vector) | 1 |
-| `move_body` | a move the body makes on the walked vector | 2 |
+| `move_body` | a move the body makes on the walked vector | 2 — plain since P1b step a |
 | `move_callee`, and every mix | a move a callee makes | 0 |
 | `move_cursor`, `call_ref`, `yield`, `holder` | a cursor's removal, an unresolved function value, a generator, a holder that grows | 0 |
 
-117 walks, a function's walks counted once at its largest count over the programs (the unsplit
-reason gives 117 by the same counting).  All are in the self-hosted compiler; the libraries register none, and no `as
+119 walks, a function's walks counted once at its largest count over the programs, each walk its
+own census site (`R-WalkPlain` keyed a site by function name and loop variable until 1135b816d6,
+which folded the selfhost's sixteen `fn call` into one name and gave 117, then 40 after P1).  All are in the self-hosted compiler; the libraries register none, and no `as
 iterator<…>` cursor or iterator-typed field occurs in the sample.  **So the table is not, in
-this code, serving walks whose vector changes under them: 115 of its 117 walks are there because
+this code, serving walks whose vector changes under them: 116 of its 119 walks are there because
 the compiler cannot rule out that two parameters name one store.**  What takes them off is a
 proof that the two are apart, and then nothing reaches the walk — no fix-up is needed at all.
 
@@ -115,7 +131,7 @@ Every walk still registered for a move through another parameter is one shape: t
 walks a vector it was HANDED — a parameter, or the capture of a parameter's field — and calls
 on with a context record (`e`, `vars`, `x`, `w`, `s`) whose own fields the callee changes.
 The declared types cannot tell the two apart; only the call can.  Counted with the five
-programs that abort after the pass (99 walks in 77 functions; the 37 above are the part in
+programs that abort after the pass (99 walks in 77 functions, counted with the folding key; the 38 above are the part in
 programs that compile):
 
 | why the types do not separate them | walks |
@@ -158,20 +174,22 @@ table and is listed here as what the table is still for.
 | F4 | **a generator that walks** a vector its caller moves between two steps | the walk's frame is suspended while the mover runs | `probes/f4-*`: the caller holding the place for the generator, by hand |
 | F5 | **nested walks** of one vector, and a slice walk whose END moves | one move, several places; a place with two numbers | `probes/f5-*`: two and three levels; `c10-shared-cursor/full/f10` by hand |
 | F6 | **a move two calls deep** and through a function value holding one function (`w6`, @C187) | the form must reach through every call between | `probes/f6-*` |
-| F7 | **a keyed cursor's change stamp** (`c10-shared-cursor.md`): it resumes by key and uses a stamp on the collection to skip the seek | a run-time check, but one that hides nothing: resuming by key is the meaning | measure the seek at every step against the stamp; the owner decides whether the stamp stays |
+| F7 | **a keyed walk's resume** (`c10-shared-cursor.md` planned a change stamp on the collection; none was built): a body that cannot write the collection steps by position; one that can steps by key, from a per-thread hint of its last tree position that one key compare checks before each use, and seeks the key otherwise (`btree::step_by_key`, `loft_bt_step_by_key`) | a run-time check, but one that hides nothing: resuming by key is the meaning, and the hint holds no fact a program depends on | measured in open question 3 |
 
 ## Phases
 
 | phase | size | what | red when |
 |---|---|---|---|
 | **P0 — the count, by class — DONE** | XS | `(R-WalkPlain)`'s reason `move` split by where the movers sit (`walk_decline_reason`, `src/parser/walk_position.rs`): `move_body`, `move_callee`, `move_param` and their mixes, `move_cursor`.  The classes add up to the 116 of the unsplit count, and the IR of 13 programs is byte-identical before and after.  Owed: the count as a ratchet in CI, the five programs, a recursive cycle told from a plain callee | — |
-| **P1 — a move that cannot reach the walk, by type — BUILT** | S | the class that held 115 of 117.  The shared-parameter test compares the MOVED place's own type with the walked vector's — the same vector type, or one that may hold it (`data::type_may_hold`) — and a walk every such mover is apart from stays plain; `LOFT_NO_WALK_APART=1` registers it as before.  A field read from a struct-enum value whose variant the place does not name counts every variant with a field there, less the candidates the place's later steps or its use rule out: a field that has no element or no field where the place reads one, a walked place that is no vector, a mover that is a scalar.  A walk's source places are names of one vector (`walk_source_places`), so its type is one every name gives: the local a capture binds names it exactly where the resolved place counts every variant.  Registered walks over the sample: 117 → 40.  The cells answer alike with the rule on and off on both backends, as do 64 walk and cursor probes of @PLN236 and the 65 programs that compile; a build that clears the same-type class too answers `1 2 4` in `f2b` and `1 2` in `f2c`.  Owed: the six cells as suite cells under `(R-WalkPlain)` with their `@falsified-at` receipt | `probes/f2a` (cleared, answers unchanged), `f2b` (one vector through two parameters), `f2c` (the moved vector holds the walked one), `f2d` (a variant's fields: one cleared, one kept), `f2e` (another variant holds a scalar at the field's position: one cleared, one kept), `f2f` (a capture names the walked type where another variant holds the mover's: one cleared, one kept; a build that takes every name's candidates registers both) |
-| **P1a — two parameters proved apart at the calls** | M | what P1 leaves: by type the two may be one.  The fact is each call's: a pass over every call of the function shows the two arguments share no store, and one call that cannot show it leaves the function on the table.  A twin per call (`src/twins.rs`) only if that holds back functions whose other calls can show it.  Steps a (the measure, report only) and b (15 cells where the two do share) are done; step c, the rule, waits on what "every call" means for a package built as its own unit.  Design, the claims and what the cells found: [p1a-apart-at-the-calls.md](p1a-apart-at-the-calls.md) | one cell per claim C1–C3: the two parameters do share, the vector changes under the walk |
-| **P1b — a move in the walk's own body** | S | the fix-up beside each move the body makes, for the walk's POSITION only (the loop variable keeps today's behaviour); a walk whose every mover is in its body leaves the table.  The old lowering stays behind `LOFT_NO_WALK_FIXUP` for the comparison | `follow/w1` `w2` `w3` `w4` `w7`, `u8`, `v1`, `v2`, `k1`–`k7` differ from the table's answers on either backend |
-| **P2 — a move in a callee** | M | the followed form, on the variant registry (after @PLN239 P4 S4's first step) | `follow/w5`, `w6`, `u3`, `k4`; a callee two deep (F6) |
-| **P3 — the loop variable** | S | @PLN236 C13 step 4 for the walks P1 and P2 took off the table: the variable follows too, the copy only at the removal of its own element | `follow/u1`, `u3`, `u8`, `v1`, `v2` |
-| **P4 — one hard class at a time** | S–M each | F1–F5 in the order P0's count gives: its cell written by hand first, its walks off the table when the hand form is right | the class's cell; a walk of that class answering other than the table did |
-| **P5 — the crossing pass** | S | the feature crossing pass over walks against links, `par`, closures and keyed collections (STABILITY_METHOD.md) | — |
+| **P1 — a move that cannot reach the walk, by type — BUILT** | S | the class that held 116 of 119.  The shared-parameter test compares the MOVED place's own type with the walked vector's — the same vector type, or one that may hold it (`data::type_may_hold`) — and a walk every such mover is apart from stays plain; `LOFT_NO_WALK_APART=1` registers it as before.  A field read from a struct-enum value whose variant the place does not name counts every variant with a field there, less the candidates the place's later steps or its use rule out: a field that has no element or no field where the place reads one, a walked place that is no vector, a mover that is a scalar.  A walk's source places are names of one vector (`walk_source_places`), so its type is one every name gives: the local a capture binds names it exactly where the resolved place counts every variant.  Registered walks over the sample: 119 → 41.  The cells answer alike with the rule on and off on both backends, as do 64 walk and cursor probes of @PLN236 and the 65 programs that compile; a build that clears the same-type class too answers `1 2 4` in `f2b` and `1 2` in `f2c`.  Its cell: `rules/rewrites/R-WalkPlain/a-move-through-another-parameter-is-apart-by-type-only-when-it-cannot-hold-the-walked-vector.loft` in the suite, falsified by a patch that takes every such move as apart by type | `probes/f2a` (cleared, answers unchanged), `f2b` (one vector through two parameters), `f2c` (the moved vector holds the walked one), `f2d` (a variant's fields: one cleared, one kept), `f2e` (another variant holds a scalar at the field's position: one cleared, one kept), `f2f` (a capture names the walked type where another variant holds the mover's: one cleared, one kept; a build that takes every name's candidates registers both) |
+| **P1a — two parameters proved apart at the calls — BUILT** | M | what P1 leaves: by type the two may be one.  The fact is each call's: a pass over every call of the function shows the two arguments share no store, and one call that cannot show it leaves the function on the table.  A twin per call (`src/twins.rs`) only if that holds back functions whose other calls can show it.  Steps a (the measure, report only) and b (15 cells where the two do share) are done; a `pub` function of a library package and the standard library are refused, each being built without its callers (the two-program cell `probes/p1a/c4_library/`).  Step c, the rule, is built behind `LOFT_NO_WALK_APART_CALLS=1`: registered walks 41 → 28 (13 walks in 11 functions), and the walks it leaves are those its measure leaves, rule on and off.  Its cells are three suite cells under `rules/rewrites/R-WalkPlain/` (claims C1–C3, the `c1`–`c3` and `d` probes), each failing with `1 2 4` on a build whose measure answers "apart" for every pair; the library case is `tests/walk_apart_at_calls.rs`, which `loft --tests` cannot reach.  The full suite is green with the rule on.  The two trials are built: a call's result is rooted at the buffer its caller hands (`LOFT_NO_WALK_APART_RESULT=1`), a block where the place it ends in is (`LOFT_NO_WALK_APART_BUILT=1`); 26 → 19, with the cell `a-fresh-value-handed-to-a-walking-function-is-apart`.  Design, the claims and what the cells found: [p1a-apart-at-the-calls.md](p1a-apart-at-the-calls.md) | one cell per claim C1–C3: the two parameters do share, the vector changes under the walk |
+| **P1b — a move in the walk's own body** | S | **Step a, BUILT:** a move after which every path reaches a `return` before any `break` or `continue` meets no next step (`body_without_exits`, `LOFT_NO_WALK_EXIT=1` reads the whole body).  The sample's two `move_body` walks are this shape — `own::remove_value` removes and returns, `store_records_state::normal_alts` writes `return []` into the return buffer it walks — and both keep their plain step.  Its cell: `rules/rewrites/R-WalkPlain/a-move-after-which-every-path-leaves-the-walk-reaches-no-step.loft`, falsified by a build that counts a jump, a loop or a one-branch `if` as leaving.  **Step b, BUILT:** the fix-up beside each move the body makes, for the walk's POSITION only (the loop variable keeps today's behaviour); a whole-vector walk whose every move is an insert or a removal its body makes by a name of the walked vector leaves the table (`follow_moves_in_a_plain_walk`, `src/parser/walk_follow.rs`).  A forward walk keeps a cursor one past its place, which the step reads, so the removal of the current element leaves it on the place with no flag; a reverse walk needs none.  A walk whose holder grows as well also re-reads its vector (P1c's form), and the removal proof `@C190` reads a plain walk's index off its step.  `LOFT_NO_WALK_FIXUP=1` registers it as before.  No walk of the sample needs it; 20 probe walks leave the table, and every probe answers alike with the step on and off on both backends.  Its cell: `rules/rewrites/R-WalkPlain/a-walk-that-moves-its-own-vector-follows-each-move-without-the-table.loft`, falsified by a build that takes the walk off the table without writing the fix-ups.  Registered walks over the sample: 28 → 26; the 266 walk and cursor probes of @PLN236 and this plan answer alike with the step on and off on both backends, but for the timing probes' milliseconds | `follow/w1` `w2` `w3` `w4` `w7`, `u8`, `v1`, `v2`, `k1`–`k7`, `b3`, `b4`, `b6`, `b7`, `f5` and the suite's `I-Position` cell differ from the table's answers on either backend |
+| **P1c — the holder, growth — BUILT** | S | the walk re-reads its vector at each use through the expression that defined its view, down to a root the growth does not move (`reread_holder_views`, `src/parser/walk_holder.rs`): a chain of field and element reads with constant, once-assigned or unwrapped (`x!`) indices; any other shape keeps the table.  `LOFT_NO_WALK_HOLDER=1` registers it as before.  An element move of the holder itself (an insert or a removal before the walked vector, or of it) is followed by step 3's holder index: the walk reads its vector at `vv[at]` and `at` takes the fix-up; the removal of the walked vector ends the walk (`follow_holder_moves`, `LOFT_NO_WALK_HOLDER_MOVES=1`; `h8`–`h10`, and a matrix of ten more shapes).  Its cell: `rules/rewrites/R-WalkPlain/a-walk-only-a-holders-growth-reaches-re-reads-its-vector.loft`, falsified by a build that takes the walk off the table without the re-read (it walks 103 elements and grows the holder five times) | `h7`, `h12`, `h13`, `h14`, the suite cell's `test_outer_growth_rekey_early_return_and_forward_callee` |
+| **P1d — F2's finer proof — BUILT** | S–M | inside P1a's measure: two places read under one variable are apart where they read different fields of one struct record (`places_part`), a choice where every arm is (`choice_arms`); an operator's result is an unwrap, which P1a's block rule already places, and a mover typed through a call needed nothing more.  `LOFT_NO_WALK_APART_PARTS=1` and `LOFT_NO_WALK_APART_CHOICE=1` take each back.  It clears the `g` cases and none of the selfhost's walks (69 `move_param` before and after): those chains end where no call can show the two apart, a `pub` function or a function value, which is what the table is for.  Its cell: `rules/rewrites/R-WalkPlain/two-fields-of-one-record-are-apart-and-a-choice-is-apart-when-each-arm-is.loft`, falsified by a build whose measure answers "apart" for every two places under one variable.  No twins, no contract | `g1`–`g3`, each one call cleared and one kept |
+| **P2 — a move in a callee — STAYS ON THE TABLE** (P4) | M | **the table**, unless @PLN239's variant *by index, followed* exists for its own reasons; then the followed form on its registry | `follow/w5`, `w6`, `u3`, `k4`; a callee two deep (F6) |
+| **P3 — the loop variable — DONE by @PLN236 C13 step 4** | S | @PLN236 C13 step 4 for the walks P1 and P2 took off the table: the variable follows too, the copy only at the removal of its own element | `follow/u1`, `u3`, `u8`, `v1`, `v2` |
+| **P4 — what the table is for — DONE** (`@C195`) | S | F1 (recursion), F3 (a cursor leaving its frame), F4 (a generator), a function value and a callee's move stay on the table (owner, 2026-12-07: no other structure replaces it).  Their cases graduate to suite cells under `I-Position`, and `(I-Position)` and `c10-full-iterator.md` name each class with its case | `f1`, `f4`, `f6`, `follow/w6`, `full/r01`–`r08` differ from the table's answers |
+| **P5 — the crossing pass — DONE** | S | the feature crossing pass over walks against links, `par`, closures and keyed collections (STABILITY_METHOD.md): [`probes/p5/`](probes/p5/); it found loft#2840, a closure over the walked vector that moves it, fixed with the cell `rules/iteration/I-Position/2840-…`; across a library it found loft#2842 and loft#2843 (walks and moves across a compiled library), both fixed | `probes/p5/c01`–`c09` differ from their hand-computed lines |
 
 Each phase compares old and new side by side: the same programs with and without the switch,
 identical output on both backends, `introspect_diff.sh` confined to the walks the phase moved.
@@ -195,11 +213,24 @@ Each cell that graduates becomes a suite cell under its rule with a `@falsified-
 
 ## Open questions
 
-1. Which hard class is worth a compile-time form at all?  P0's count decides the order; a
-   class with a handful of walks may stay on the table for good.
+1. Which hard class is worth a compile-time form at all?  Answered: those the compiler can
+   prove (own body, holder, F2); the rest stay on the table (finishing.md § The classes).
 2. Does the sample's picture (no `call_ref`, no `yield`, no cursor) hold in the games and in
-   the five programs that do not compile?
-3. F7: is a change stamp that only skips a seek run-time logic to remove?
+   the five programs that do not compile?  In the 245 real-code programs that compile, yes
+   (finishing.md § What real code does); `crawler`, the game's `main.loft` and the five
+   programs still do not compile.
+3. F7: is a change stamp that only skips a seek run-time logic to remove?  Answered: no stamp
+   exists, and the hint that took its place stays.  Seeking at every step instead gives the same
+   answers (the `I-Resume` cells and @PLN236 `full/f13`, `f14`, both backends) and costs 1.6× on
+   the interpreter, 5.5× native (finishing.md § F7, measured).  A change stamp would cost every
+   write into every keyed collection a counter bump to save what the hint saves with one compare.
+4. Where is the count of registered walks held?  The rewrite census (a PR step, seconds) holds
+   the benches at zero.  The selfhost's walks sit in two programs: `selfhost/compare/scoped.loft`
+   (19 walks, 77 s for the census on the release binary) and `selfhost/front/cgen.loft` (14,
+   71 s); the other compiling entry programs hold none or one, at 16 s and up.  The count is
+   the same on a second run, and `LOFT_NO_WALK_APART_CALLS=1` raises `scoped`'s to 40.  The
+   owner's call: a PR step over the two programs, a nightly step over every entry program, or
+   no ratchet.
 
 ## Cross-arc dependencies
 
@@ -216,7 +247,7 @@ Each cell that graduates becomes a suite cell under its rule with a `@falsified-
 - `doc/claude/plans/236-feature-crossings/c10-full-iterator.md` — which walks the table
   still serves.
 - `doc/claude/INTERNALS.md` — the fix-up lowering, and the table as the fallback.
-- `doc/claude/BOTH_BACKEND_SWITCHES.md` — `LOFT_NO_WALK_FIXUP`, the comparison switch.
+- `doc/claude/BOTH_BACKEND_WALK_SWITCHES.md` — `LOFT_NO_WALK_FIXUP`, the comparison switch, and every other switch of the rule.
 - `doc/claude/DESIGN_DECISIONS.md` — the decision, with its `@C` tag and guard.
 - `CHANGELOG_TECHNICAL.md` — each class that left the table; no answer changes.
 

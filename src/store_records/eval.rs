@@ -513,6 +513,15 @@ impl Run<'_> {
                         info.ended.remove(&w);
                     }
                 }
+                self.stop_at_yield(&s);
+                Some((s, Val::null()))
+            }
+            // A yield of a value that names no store hands the consumer a copy: the frame holds
+            // what it held when it resumes.  `LOFT_RECORDS_NO_SCALAR_YIELD=1` reads it as before
+            // (the function imprecise).
+            Value::Yield(y) if self.scalar_yield() => {
+                let (s, _) = self.eval(y, st)?;
+                self.stop_at_yield(&s);
                 Some((s, Val::null()))
             }
             Value::Yield(_) | Value::Iter(..) => {
@@ -1477,6 +1486,12 @@ impl Run<'_> {
         // came from moves it to the older generation, and a key kept outside the state would
         // then name the new store (a loop's `class = pick(class, c)`).
         s.vars.insert(OLD_NAME, old.clone());
+        // A copy reads every record of its source: a source that names a store already freed
+        // is read after its end (`@FR-O-Detach`: a rebind of a by-value parameter that freed its
+        // store before copying out of a view of it, `cur = cur.next`).
+        if let ReArm::VarCopy { src, .. } = rb.arm {
+            self.use_var(&s, src, "a copy");
+        }
         let bound = match rb.arm {
             ReArm::KeyedNull => Self::read(&s, x),
             // `OpBindOrCopy` copies what lies in the witness's store and adopts the rest, as at
@@ -2241,4 +2256,71 @@ impl Run<'_> {
 /// place, as every other copy is.
 fn reset_copies_fresh() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_RESET_COPY_FRESH").is_some())
+}
+
+impl Run<'_> {
+    /// Does this generator yield a value that names no store (a number, a boolean, a
+    /// character)?  Its consumer gets a copy, so the frame's stores stay as they were.
+    fn scalar_yield(&self) -> bool {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SCALAR_YIELD").is_some()) {
+            return false;
+        }
+        matches!(self.data.def(self.d_nr).returned().base(),
+            crate::data::Type::Iterator(inner, ..)
+                if matches!(inner.base(),
+                    crate::data::Type::Integer(..)
+                        | crate::data::Type::Boolean
+                        | crate::data::Type::Float
+                        | crate::data::Type::Single
+                        | crate::data::Type::Character))
+    }
+
+    /// `@FR-H-FreeTwice` — the consumer may stop the generator at this yield, and its frame
+    /// then releases what its locals hold (`gen_facts::stopped_frame_release`, the one answer
+    /// the code generator's release reads).  That release runs here over a copy of the state,
+    /// through the frees the body's own run through, so a store it ends twice is a finding at
+    /// the yield.  The copy is dropped, and with it every end it made: the frame that resumes
+    /// holds what it held.  `LOFT_RECORDS_NO_STOP_AT_YIELD=1` skips it.
+    pub(super) fn stop_at_yield(&mut self, st: &State) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_STOP_AT_YIELD").is_some()) {
+            return;
+        }
+        // A generator handle the frame was handed is held by it (`(G-Hold)`) and released with
+        // it, but the records do not follow a generator handed on into another generator
+        // (§ Call, generator frame): here it is the caller's, and its release is that cascade's.
+        let function = &self.data.def(self.d_nr).variables;
+        let release: Vec<(u16, Option<u16>)> =
+            crate::gen_facts::stopped_frame_release(self.data, self.d_nr)
+                .into_iter()
+                .filter(|(v, _)| !function.is_argument(*v))
+                .collect();
+        if release.is_empty() {
+            return;
+        }
+        let before: BTreeSet<Finding> = self.findings.keys().cloned().collect();
+        let ends: Vec<BTreeSet<String>> = self.sites.iter().map(|s| s.ends.clone()).collect();
+        let end_lines = self.end_lines.clone();
+        let mut stop = st.clone();
+        for (v, w) in release {
+            stop = match w {
+                Some(w) => self.free_op(
+                    self.ops.free_if_distinct,
+                    &[Value::Var(v), Value::Var(w)],
+                    stop,
+                ),
+                None => self.free_op(self.ops.free_ref, &[Value::Var(v)], stop),
+            };
+        }
+        for (site, e) in self.sites.iter_mut().zip(ends) {
+            site.ends = e;
+        }
+        self.end_lines = end_lines;
+        let made: Vec<Finding> = self
+            .findings
+            .keys()
+            .filter(|f| !before.contains(*f))
+            .cloned()
+            .collect();
+        self.stop_found.extend(made);
+    }
 }

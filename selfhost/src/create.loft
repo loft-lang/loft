@@ -413,7 +413,7 @@ fn call_arm(slot: integer) -> text {
   out += "      ri0 = crt::peek_i64(cbase, ip + 1);\n";
   out += "      ri1 = crt::peek_u16(cbase, ip + 9);\n";
   out += "      ri2 = crt::peek_i64(cbase, ip + 11);\n";
-  out += "      if fd < state::MAX_CALL_DEPTH && sp + state::FRAME_HEADROOM <= cap {{\n";
+  out += "      if s.elen == 0 && fd < state::MAX_CALL_DEPTH && sp + state::FRAME_HEADROOM <= cap {{\n";
   out += "        ip += 19;\n";
   out += "        ri3 = fd * state::FRAME_BYTES;\n";
   out += "        crt::poke_i64(fbase, ri3, ri0);\n";

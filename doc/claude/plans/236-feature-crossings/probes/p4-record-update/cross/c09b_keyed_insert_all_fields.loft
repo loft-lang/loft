@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// the same insert with every field named: the only way to place a record under another key (P4-K1).
+// EXPECT: x1 y1
+struct E { key: text, value: integer }
+struct T { data: hash<E[key]>, n: integer }
+fn keys(t: T) -> text { r = ""; for row in t.data { if r != "" { r += " "; } r += "{row.key}{row.value}"; } r }
+fn none() -> E { E { key: "-", value: 0 } }
+fn main() {
+  t = T { data: [], n: 1 };
+  t.data += [E { key: "x", value: 1 }];
+  b = t.data["x"] ?? none();
+  t.data += [E { key: "y", value: b.value }];
+  println("{keys(t)}");
+}

@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a generic struct's text field (p4-record-update.md § Found on the way, P4-D10, P4-D12; `@FR-E-Asgn`).
+// EXPECT: r | n | x2 | ax
+struct Bag<T> { items: vector<T>, t: text }
+struct Box<T> { bag: Bag<T>, k: integer }
+fn setr<T>(b: &Bag<T>) { b.t = "r"; }
+fn deep<T>(b: Box<T>) -> Box<T> { q = b; q.bag.t = "n"; q }
+fn loop1<T>(b: Bag<T>) -> Bag<T> { q = b; for i in 0..3 { q.t = "x{i}"; } q }
+fn app<T>(b: Bag<T>) -> Bag<T> { q = b; q.t += "x"; q }
+fn main() {
+  b = Bag { items: [1], t: "a" };
+  setr(b);
+  x = Box { bag: Bag { items: [1], t: "a" }, k: 0 };
+  c = Bag { items: [1], t: "a" };
+  println("{b.t} | {deep(x).bag.t} | {loop1(c).t} | {app(c).t}");
+}

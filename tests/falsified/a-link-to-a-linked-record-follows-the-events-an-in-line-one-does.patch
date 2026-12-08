@@ -1,0 +1,35 @@
+diff --git a/src/scopes/by_index.rs b/src/scopes/by_index.rs
+index f8e86ad74e..0c69668699 100644
+--- a/src/scopes/by_index.rs
++++ b/src/scopes/by_index.rs
+@@ -122,7 +122,7 @@ fn split(proj: &Value, root: &Value, data: &Data, holes: &mut Vec<Value>) -> Opt
+         }
+         // A LINKED record type (one a keyed collection holds) is stored in a vector as a
+         // pointer, and its element read is `OpVectorRef(v, i)`: the same projection.
+-        "OpVectorRef" if args.len() == 2 => {
++        "OpVectorRef_" if args.len() == 2 => {
+             let base = split(&args[0], root, data, holes)?;
+             let n = u16::try_from(holes.len()).ok().filter(|n| *n < 60)?;
+             holes.push(args[1].clone());
+diff --git a/src/scopes/link_reaim.rs b/src/scopes/link_reaim.rs
+index 28a6e31289..5facf3ca08 100644
+--- a/src/scopes/link_reaim.rs
++++ b/src/scopes/link_reaim.rs
+@@ -517,7 +517,7 @@ fn element_read<'a>(rhs: &'a Value, data: &Data) -> Option<ElementRead<'a>> {
+             size: Some(size),
+             index: k,
+         }),
+-        ("OpVectorRef", [c, k]) => Some(ElementRead {
++        ("OpVectorRef_", [c, k]) => Some(ElementRead {
+             container: c,
+             size: None,
+             index: k,
+@@ -554,7 +554,7 @@ fn pure_element_projection(rhs: &Value, data: &Data) -> bool {
+             Value::Call(d, args) => {
+                 let name = data.def(*d).name();
+                 match name {
+-                    "OpGetVector" | "OpVectorRef" => *elements = elements.saturating_add(1),
++                    "OpGetVector" => *elements = elements.saturating_add(1),
+                     "OpGetField" => {}
+                     _ => return false,
+                 }

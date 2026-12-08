@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// second form by hand — a method answering an update of `self`.
+// EXPECT: 3 3
+struct State { tick: integer, log: vector<integer> }
+fn next(self: State) -> State { State { tick: self.tick + 1, ..self } }
+fn next_ip(self: &State) { self.tick += 1; }
+fn main() {
+  a = State { tick: 0, log: [5] };
+  b = State { tick: 0, log: [5] };
+  for _i in 0..3 { a = a.next(); b.next_ip(); }
+  println("{a.tick} {b.tick}");
+}

@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// a recursive enum built and rewritten by operators: the operands keep their values.
+// EXPECT: 1 2 3 4 40
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr } }
+fn eval(e: Expr) -> integer { match e { Num { v } => v, Add { l, r } => eval(l) + eval(r) } }
+operator plus(self: Expr, o: Expr) -> Expr { Add { l: self, r: o } }
+operator times(self: Expr, k: integer) -> Expr { match self { Num { v } => Num { v: v * k }, Add { l, r } => Add { l: l * k, r: r * k } } }
+fn main() { a = Num { v: 1 }; b = Num { v: 2 }; c = a + b; d = c + a; e = d * 10; println("{eval(a)} {eval(b)} {eval(c)} {eval(d)} {eval(e)}"); }

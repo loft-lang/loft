@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — a value struct is a value everywhere (P5-R1, p5-user-operators.md): a write through a new name leaves the source.
+// a bind of a local, an element and a field.
+// EXPECT: 1 5 7 | 9 9 9
+value struct V { x: integer }
+struct Hold { h: V }
+fn main() { a = V { x: 1 }; v = [V { x: 5 }]; s = Hold { h: V { x: 7 } }; b = a; b.x = 9; c = v[0]; c.x = 9; d = s.h; d.x = 9; println("{a.x} {v[0].x} {s.h.x} | {b.x} {c.x} {d.x}"); }

@@ -1362,7 +1362,7 @@ fn leaf_answers(data: &Data, f: u32, vars: &Function, p: u16, val: &Value, whole
 
 /// Build `f`'s variant with the parameters in `mask` moved in: a copy whose body binds each to
 /// an owned local at entry (`_mv_N = OpRefAlias(param)`) and reads the local everywhere it read
-/// the parameter, and whose return no longer names the moved parameters — the answer is a
+/// the parameter, and whose return names none of the moved parameters — the answer is a
 /// store the caller owns.
 fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
     let name = format!("{}@mv{mask}", data.def(f).name);

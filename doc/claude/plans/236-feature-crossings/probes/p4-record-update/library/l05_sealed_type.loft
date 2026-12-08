@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// a type the library does not show (`pub fn` answers it): an update from outside cannot name it.
+// EXPECT: error: `Hidden` is not `pub` in `updlib`, so it cannot be built outside that file
+use updlib::*;
+fn main() {
+  h = hid();
+  g = Hidden { n: 2, ..h };
+  println("{g.n}");
+}

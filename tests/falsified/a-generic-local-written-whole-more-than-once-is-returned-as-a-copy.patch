@@ -1,0 +1,13 @@
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+index d2f98c46d1..2a43eb0ef1 100644
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -8953,7 +8953,7 @@ impl Parser {
+                         let mut deps = self.vars.tp(y).depend();
+                         deps.sort_unstable();
+                         deps.dedup();
+-                        !stores.is_empty() && deps != stores
++                        !stores.is_empty() && deps != stores && false
+                     }
+             })
+             .collect()

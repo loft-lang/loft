@@ -220,3 +220,30 @@ Decided 2026-10-23 (owner) — [record](DESIGN_DECISIONS-history.md#c152--a-data
 `tests/scripts/a-store-holds-every-hash-layout-side-by-side.loft`, and `tests/layout_golden.rs`
 `an_older_hash_token_this_build_reads_hands_the_store_over_raw`.
 **Catalogue:** @F7 (`hash<T[keys]>` keyed collection).
+
+## C195 — A vector walk follows its moves in the compiled code where the compiler can prove the form; the walk table serves the rest
+
+**Decision.** A walk over a vector or a slice answers `(I-Position)` in the compiled code
+wherever the compiler can prove the form: the plain step where no move can reach the walk, and
+a fix-up beside each move the walk's own body or its holder makes.  Every other walk registers
+in the active-walk table, which follows any move.  No other structure is built in the table's
+place: no twin of a function per call, no chain of places handed down the frames, no second
+registry, no new refusal.  The classes the table keeps are named, each with its case: a move
+in a callee or through a function value, a function that runs a function value, recursion
+under a walk, a generator that walks what its caller moves, a cursor that leaves its frame, and
+two parameters some call may hand one store.  **Why.** The owner's ruling at @PLN241: run-time
+logic that covers for what the compiler did not settle is not wanted, so the compiler settles
+every walk it can.  The table's answers are right and its base implementation is sound, and
+every structure proposed to replace it for the rest was the table in another shape.
+**Revisit when.** A class the table keeps gets a compile-time form for a reason of its own (the
+@PLN239 variant *by index, followed* would carry a callee's move), or real code shows a class
+the census counts as rare on a hot path.
+Decided 2026-12-07 (owner) — [record](DESIGN_DECISIONS-history.md#c195--a-vector-walk-follows-its-moves-in-the-compiled-code-where-the-compiler-can-prove-the-form-the-walk-table-serves-the-rest).
+**Holds at:** `@C195` — `Parser::register_moved_vector_walks` (`src/parser/walk_position.rs`),
+`(R-WalkPlain)` in [formal/rewrites.md](formal/rewrites.md), the class list in
+[plans/236-feature-crossings/c10-full-iterator.md](plans/236-feature-crossings/c10-full-iterator.md)
+§ S2v; guards: the `loft-suite` cells
+`rewrites/R-WalkPlain/a-walk-that-moves-its-own-vector-follows-each-move-without-the-table`
+(the form) and `iteration/I-Position/a-generator-that-walks-a-vector-follows-the-moves-its-caller-makes`
+(a class the table keeps).
+**Catalogue:** `(I-Position)`, `(R-WalkPlain)` · [plans/241-walks-at-compile-time](plans/241-walks-at-compile-time/README.md).

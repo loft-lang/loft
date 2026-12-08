@@ -93,6 +93,35 @@ fn flag(on: boolean) -> integer {
 
 // `fields_fn`: `write_struct` over `fields` as `loft_showf{tp}`, framed by the `complex` flag
 // of the type the caller renders.
+// `@C182`, C18 step 5b — the payload type and position of a tagged `__nullable<S>` child.
+fn tagged_child_payload(b: ir::Bundle, c: integer, ptp_out: &integer, pp_out: &integer) -> boolean {
+  if c < 0 || c >= len(b.types) || !b.types[c]!.name.starts_with("__nullable<") {
+    return false;
+  }
+  match b.types[c]!.parts[0]! {
+    PtEnum { values } => {
+      for vp in values {
+        if vp.nr >= 0 && vp.nr < len(b.types) {
+          match b.types[vp.nr]!.parts[0]! {
+            PtEnumValue { value: _, fields: st } => {
+              for pf in st {
+                if pf.name == "payload" {
+                  ptp_out = pf.content;
+                  pp_out = pf.position;
+                  return true;
+                }
+              }
+            },
+            _ => {},
+          }
+        }
+      }
+      false
+    },
+    _ => false,
+  }
+}
+
 fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -> text {
   shown: vector<ir::DbField> = [];
   for f in fields {
@@ -115,7 +144,13 @@ fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -
         _ => -1,
       };
       if tail >= 0 {
-        out += "    loft_show_tail(cx, s, loft_show1_{tail}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), ind + 1);\n";
+        ptp = -1;
+        pp = 0;
+        if tagged_child_payload(x.b, tail, ptp, pp) {
+          out += "    loft_show_tail_tagged(cx, s, loft_show1_{ptp}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), {pp}, ind + 1);\n";
+        } else {
+          out += "    loft_show_tail(cx, s, loft_show1_{tail}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), ind + 1);\n";
+        }
         continue;
       }
     }
@@ -131,8 +166,13 @@ fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -
 
 // `enum_body`: an enum's variant name (and fields), or a `__nullable<S>`'s dense value.
 fn enum_body(x: Cx, name: text, values: vector<ir::EnumPair>, complex: integer, brace: text) -> text {
+  jv_prefix = if name == "JsonValue" {
+    "    if (fmt & 2) {{ loft_jv_render(cx, s, r, fmt & 1, ind); return; }}\n"
+  } else {
+    ""
+  };
   if name.starts_with("__nullable<") {
-    out = "    switch (*loft_at(cx, loft_store_of(cx, r), r.rec, r.pos)) {{\n";
+    out = "{jv_prefix}    switch (*loft_at(cx, loft_store_of(cx, r), r.rec, r.pos)) {{\n";
     for v in values {
       if v.nr >= 0 && v.nr < len(x.b.types) {
         match x.b.types[v.nr]!.parts[0]! {
@@ -150,7 +190,7 @@ fn enum_body(x: Cx, name: text, values: vector<ir::EnumPair>, complex: integer, 
     }
     return out + "    case 0: loft_push(cx, s, \"null\", 4); return;\n    default: return;\n    }}\n";
   }
-  out = "    uint8_t v = *loft_at(cx, loft_store_of(cx, r), r.rec, r.pos);\n    switch (v) {{\n";
+  out = "{jv_prefix}    uint8_t v = *loft_at(cx, loft_store_of(cx, r), r.rec, r.pos);\n    switch (v) {{\n";
   for v in values {
     payload = v.nr >= 0 && v.nr < len(x.b.types) && (x.b.types[v.nr]!.parts[0]! is PtEnumValue);
     json_open = c_string("{{\"{v.name}\":");

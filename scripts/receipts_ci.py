@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Re-score the falsification patch receipts a change reaches — on a runner, once per PR.
+"""Re-score the falsification patch receipts a change reaches — on a runner, nightly.
 
 A patch receipt (`tests/falsified/<guard>.patch`, GUARDS.md § The patch receipt) reintroduces
 its guard's defect on top of HEAD.  Scoring one builds a whole control tree, so it runs here,
@@ -222,7 +222,10 @@ def main():
         for guard in cites[name]:
             r = subprocess.run(["scripts/falsify.sh", guard, "--patch", str(patch)], cwd=ROOT,
                                capture_output=True, text=True,
-                               env={**os.environ, **armed(guard, name)})
+                               # One control worktree and target for the whole sweep: each
+                               # receipt then rebuilds the loft crate alone (falsify.sh).
+                               env={**os.environ, "LOFT_FALSIFY_ONE_CONTROL": "1",
+                                    **armed(guard, name)})
             got = re.search(r"// @falsified-by: \S+ — (.*)", r.stdout)
             got = got.group(1).strip() if got else ""
             if r.returncode != 0:

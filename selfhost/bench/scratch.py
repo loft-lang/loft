@@ -32,10 +32,20 @@ CACHE_KEEP_PER_TOOL = 4
 DOT_LOFT_BINARY_KEEP = 8
 CACHE_MIN_AGE_SECONDS = 600
 SOURCE_EXTS = (".loft", ".c", ".h", ".toml")
+INERT_CACHE_VARS = {
+    "LOFT_NO_VERDICT_CACHE",
+    "LOFT_NO_TOOL_CACHE",
+    "LOFT_NO_CACHE",
+    "LOFT_NO_WARNINGS",
+    "LOFT_NATIVE_CACHE_DIR",
+    "LOFT_STDLIB_UNIT_DIR",
+}
 _BUILD_LOCKS_GUARD = threading.Lock()
 _BUILD_LOCKS = {}
 _LOFT_ID_GUARD = threading.Lock()
 _LOFT_ID_MEMO = {}
+_CC_ID_MEMO = {}
+_RUNTIME_DIGEST_MEMO = {}
 
 
 def sweep(base, prefix):
@@ -196,9 +206,8 @@ def tool_digest(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
     h = hashlib.sha256()
     rel_src = os.path.relpath(os.path.abspath(src), root)
     rel_libs = [os.path.relpath(os.path.abspath(d), root) for d in libs]
-    ignore_sw = {"LOFT_NO_VERDICT_CACHE", "LOFT_NO_TOOL_CACHE", "LOFT_NO_CACHE", "LOFT_NO_WARNINGS"}
     build_switches = sorted((k, v) for k, v in env.items()
-                            if (k.startswith("LOFT_NO_") and k not in ignore_sw) or k == "LOFT_C_SPLIT_SHIP")
+                            if (k.startswith("LOFT_NO_") and k not in INERT_CACHE_VARS) or k == "LOFT_C_SPLIT_SHIP")
     h.update(repr((rel_src, bool(ship), bool(split_ship), rel_libs, build_switches)).encode())
     h.update(loft_compiler_identity(root, loft).encode())
     h.update(b"\0")
@@ -287,6 +296,198 @@ def _entry_lock(lock_path):
     return tlk
 
 
+def _format_build_err(stderr):
+    lines = stderr.splitlines()
+    errs = []
+    keep = 0
+    for ln in lines:
+        if ln.startswith("error"):
+            keep = 5
+        if keep > 0:
+            errs.append(ln)
+            keep -= 1
+    if errs:
+        return "\n".join(errs[-120:])
+    return stderr[-3000:]
+
+
+def shared_native_cache_dir(root, env=None):
+    """Shared C-build cache directory (`LOFT_NATIVE_CACHE_DIR`, `c_driver::shared_cache`),
+    bounded by use (`scripts/native_cache_prune.py`) rather than per-directory count."""
+    src_env = os.environ if env is None else env
+    explicit = src_env.get("LOFT_NATIVE_CACHE_DIR") or os.environ.get("LOFT_NATIVE_CACHE_DIR")
+    if explicit:
+        return os.path.abspath(explicit)
+    cache_base = src_env.get("LOFT_TOOL_CACHE") or os.environ.get("LOFT_TOOL_CACHE") \
+        or os.path.join(os.path.abspath(root), "target", "selfhost-tools")
+    return os.path.join(os.path.abspath(cache_base), "native-cache")
+
+
+def shared_stdlib_unit_dir(root, loft, env=None):
+    """Shared compiled-stdlib C unit directory (`LOFT_STDLIB_UNIT_DIR`, `platform_process.rs`)."""
+    src_env = os.environ if env is None else env
+    explicit = src_env.get("LOFT_STDLIB_UNIT_DIR") or os.environ.get("LOFT_STDLIB_UNIT_DIR")
+    if explicit:
+        return os.path.abspath(explicit)
+    loft_dir = os.path.dirname(os.path.abspath(loft))
+    if os.path.basename(os.path.dirname(loft_dir)) == "target":
+        return os.path.join(loft_dir, "stdlib-units")
+    cache_base = src_env.get("LOFT_TOOL_CACHE") or os.environ.get("LOFT_TOOL_CACHE") \
+        or os.path.join(os.path.abspath(root), "target", "selfhost-tools")
+    return os.path.join(os.path.abspath(cache_base), "stdlib-units")
+
+
+def shared_native_env(root, loft, env):
+    """Return `env` augmented with `LOFT_NATIVE_CACHE_DIR` and `LOFT_STDLIB_UNIT_DIR` when unset."""
+    out = dict(env)
+    if not out.get("LOFT_NATIVE_CACHE_DIR"):
+        out["LOFT_NATIVE_CACHE_DIR"] = shared_native_cache_dir(root, out)
+    if not out.get("LOFT_STDLIB_UNIT_DIR"):
+        out["LOFT_STDLIB_UNIT_DIR"] = shared_stdlib_unit_dir(root, loft, out)
+    return out
+
+
+def note_native_cache_use(cache_dir, rel_name):
+    """Append `rel_name` to `<cache_dir>/used-keys` (`c_driver::note_used`)."""
+    try:
+        os.makedirs(cache_dir, mode=0o700, exist_ok=True)
+        line = (rel_name.replace("\\", "/") + "\n").encode("utf-8")
+        fd = os.open(os.path.join(cache_dir, "used-keys"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, line)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def _cc_identity(cc):
+    with _LOFT_ID_GUARD:
+        hit = _CC_ID_MEMO.get(cc)
+    if hit is not None:
+        return hit
+    ident = cc
+    try:
+        p = subprocess.run([cc, "--version"], capture_output=True, text=True, errors="replace", timeout=15)
+        if p.returncode == 0 and p.stdout:
+            ident = p.stdout.splitlines()[0].strip() or cc
+    except Exception:
+        pass
+    with _LOFT_ID_GUARD:
+        _CC_ID_MEMO[cc] = ident
+    return ident
+
+
+def _runtime_headers_digest(runtime_dir):
+    rdir = os.path.abspath(runtime_dir)
+    with _LOFT_ID_GUARD:
+        hit = _RUNTIME_DIGEST_MEMO.get(rdir)
+    if hit is not None:
+        return hit
+    h = hashlib.sha256()
+    if os.path.isdir(rdir):
+        for fn in sorted(os.listdir(rdir)):
+            if fn.endswith((".h", ".c")):
+                full = os.path.join(rdir, fn)
+                if os.path.isfile(full):
+                    h.update(fn.encode("utf-8"))
+                    h.update(b"\0")
+                    _hash_file(h, full)
+    dig = h.digest()
+    with _LOFT_ID_GUARD:
+        _RUNTIME_DIGEST_MEMO[rdir] = dig
+    return dig
+
+
+def emitted_c_key(c_bytes, runtime_dir, cc="cc", flags=("-O1", "-std=c11"), libs=("-lm", "-lpthread", "-ldl")):
+    """16-hex-char build key over emitted C bytes, C runtime headers, compiler identity, and flags
+    (mirroring `src/c_driver.rs::build_key`)."""
+    h = hashlib.sha256()
+    h.update(c_bytes)
+    h.update(cc.encode("utf-8"))
+    h.update(b"\0")
+    h.update(_cc_identity(cc).encode("utf-8"))
+    h.update(b"\0")
+    h.update(_runtime_headers_digest(runtime_dir))
+    for f in flags:
+        h.update(f.encode("utf-8"))
+        h.update(b"\0")
+    for l in libs:
+        h.update(l.encode("utf-8"))
+        h.update(b"\0")
+    return h.digest()[:8].hex()
+
+
+def compile_emitted_c(root, c_path, runtime_dir, env, timeout, *,
+                      cc=None, flags=("-O1", "-std=c11"), libs=("-lm", "-lpthread", "-ldl"), cwd=None):
+    """Compile `c_path` or serve a cached binary from `LOFT_NATIVE_CACHE_DIR` keyed by emitted-C hash.
+
+    Returns `(returncode, binary_path, stderr, c_key)`, recording `native-c-<c_key>` in
+    `<cache_dir>/used-keys` so `scripts/native_cache_prune.py` retains what the run used.
+    """
+    cc_prog = cc or env.get("LOFT_CC") or env.get("CC") or "cc"
+    with open(c_path, "rb") as fh:
+        c_bytes = fh.read()
+    c_key = emitted_c_key(c_bytes, runtime_dir, cc_prog, flags, libs)
+    cache_dir = shared_native_cache_dir(root, env)
+    exe_suffix = ".exe" if os.name == "nt" else ""
+    rel_name = f"native-c-{c_key}{exe_suffix}"
+    cached = os.path.join(cache_dir, rel_name)
+    no_cache = bool(env.get("LOFT_NO_CACHE") or env.get("LOFT_NATIVE_NO_CACHE"))
+    if not no_cache and os.path.isfile(cached) and os.access(cached, os.X_OK):
+        note_native_cache_use(cache_dir, rel_name)
+        return 0, cached, "", c_key
+    with _entry_lock(cached):
+        if not no_cache and os.path.isfile(cached) and os.access(cached, os.X_OK):
+            note_native_cache_use(cache_dir, rel_name)
+            return 0, cached, "", c_key
+        os.makedirs(cache_dir, mode=0o700, exist_ok=True)
+        if os.name != "nt":
+            try:
+                os.chmod(cache_dir, 0o700)
+            except OSError:
+                pass
+        tmp_exe = os.path.join(cache_dir, f".{rel_name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            p = subprocess.run(
+                [cc_prog, *flags, f"-I{runtime_dir}", c_path, *libs, "-o", tmp_exe],
+                capture_output=True, text=True, errors="replace", env=env, timeout=timeout, cwd=cwd,
+            )
+        except subprocess.TimeoutExpired:
+            try:
+                os.unlink(tmp_exe)
+            except OSError:
+                pass
+            return -9, "", "timeout", c_key
+        if p.returncode != 0 or not os.path.isfile(tmp_exe):
+            try:
+                os.unlink(tmp_exe)
+            except OSError:
+                pass
+            return (p.returncode or 1), "", p.stderr, c_key
+        if no_cache:
+            return 0, tmp_exe, p.stderr, c_key
+        try:
+            os.replace(tmp_exe, cached)
+        except OSError:
+            try:
+                os.unlink(tmp_exe)
+            except OSError:
+                pass
+            if not os.path.isfile(cached):
+                raise
+        note_native_cache_use(cache_dir, rel_name)
+        return 0, cached, p.stderr, c_key
+
+
+def prune_shared_native_cache(root, env=None):
+    """Prune entries in `shared_native_cache_dir` not listed in `used-keys` after a complete run."""
+    cdir = shared_native_cache_dir(root, env)
+    prune_script = os.path.join(os.path.abspath(root), "scripts", "native_cache_prune.py")
+    if os.path.isdir(cdir) and os.path.isfile(os.path.join(cdir, "used-keys")) and os.path.isfile(prune_script):
+        subprocess.run([sys.executable, prune_script, cdir], check=False)
+
+
 def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, timeout=1800, out=None):
     """Build `src` with `loft --native-c` or return a content-addressed cached executable."""
     root = os.path.abspath(root)
@@ -296,7 +497,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
     bin_name = name + exe_suffix
     cmd = [loft, "--native-c", *(["--ship"] if ship else []), "--out"]
     lib_args = [a for d in libs for a in ("--lib", d)]
-    benv = dict(env, LOFT_TIMEOUT=str(timeout))
+    benv = shared_native_env(root, loft, dict(env, LOFT_TIMEOUT=str(timeout)))
     if "PATH" not in benv and "PATH" in os.environ:
         benv["PATH"] = os.environ["PATH"]
     benv.pop("LOFT_NO_CACHE", None)
@@ -313,7 +514,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
                            env=benv, timeout=timeout + 60)
         exe = os.path.join(dest, bin_name)
         if not os.path.exists(exe):
-            sys.exit(f"{os.path.basename(src)} did not build:\n{p.stderr[-3000:]}")
+            sys.exit(f"{os.path.basename(src)} did not build:\n{_format_build_err(p.stderr)}")
         return exe
     cache_base = os.environ.get("LOFT_TOOL_CACHE") or os.path.join(root, "target", "selfhost-tools")
     os.makedirs(cache_base, exist_ok=True)
@@ -340,7 +541,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
                     stage_exe = os.path.join(stage, bin_name)
                     if not os.path.exists(stage_exe):
                         shutil.rmtree(stage, ignore_errors=True)
-                        sys.exit(f"{os.path.basename(src)} did not build:\n{p.stderr[-3000:]}")
+                        sys.exit(f"{os.path.basename(src)} did not build:\n{_format_build_err(p.stderr)}")
                     try:
                         os.replace(stage, entry_dir)
                     except OSError:
@@ -366,7 +567,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
 
 def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
     """Build `selfhost/bench/run_front.loft` once and return an executable shim for `role`
-    (`'run_front'`, `'elab'`, `'defs'`, or `'scoped'`), sharing one compiled binary across tools."""
+    (`'run_front'`, `'elab'`, `'defs'`, `'scoped'`, or `'passed'`), sharing one compiled binary across tools."""
     root = os.path.abspath(root)
     libs = (os.path.join(root, "selfhost", "src"), os.path.join(root, "selfhost", "crt", "src"))
     rf_src = os.path.join(root, "selfhost", "bench", "run_front.loft")

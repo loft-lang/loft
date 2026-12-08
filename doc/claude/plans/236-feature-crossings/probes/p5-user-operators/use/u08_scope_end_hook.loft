@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a use case (p5-user-operators.md).
+// a type with a scope-end hook as operand and result: four values made, four released, each once.
+// EXPECT: drop1 11 11 drop11 drop10 drop11 end
+struct R { id: integer }
+fn OpDrop(self: R) { print("drop{self.id} "); }
+operator plus(self: R, o: R) -> R { R { id: self.id + o.id } }
+fn work() { a = R { id: 1 }; b = R { id: 10 }; c = a + b; a += b; print("{c.id} {a.id} "); }
+fn main() { work(); println("end"); }

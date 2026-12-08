@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// an operator inside a lambda that captures one operand, and inside a function value.
+// EXPECT: 11 24 24 46 1
+struct V2 { x: integer, y: integer }
+operator plus(self: V2, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } }
+operator negate(self: V2) -> V2 { V2 { x: 0 - self.x, y: 0 - self.y } }
+fn main() {
+  d = V2 { x: 10, y: 20 };
+  ps = [V2 { x: 1, y: 2 }, V2 { x: 3, y: 4 }];
+  shift = fn(p: V2) -> V2 { p + d };
+  qs = [for p in ps { shift(p) }];
+  add = fn(a: V2, b: V2) -> V2 { a + b };
+  t = add(qs[0], qs[1]);
+  println("{qs[0].x} {qs[1].y} {t.x} {t.y} {ps[0].x}");
+}

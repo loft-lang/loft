@@ -1,0 +1,1163 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — post-scope diagnostics and lints (`src/use_analysis.rs::post_scope_lints`,
+// `src/lease.rs`, `src/spent.rs`), checking `(H-Copy-Refuse)`, `(H-Spent)`, `lost-write`, and
+// `#superseded` steer diagnostics over the settled program definitions.
+
+use ir;
+use syntax;
+use el;
+use el_ir;
+use el_types;
+use binds;
+use diagnostics;
+
+struct VarMove {
+  name: text,
+  moved_line: integer,
+  owner: text = "",
+}
+
+fn block_tail_expr(p: syntax::Syntax, stmts: vector<integer>) -> integer {
+  if len(stmts) == 0 {
+    return -1;
+  }
+  match p.nodes[stmts[-1]!]! {
+    SStmt { e, semi } => if !semi && e != null { e! } else { -1 },
+    _ => -1
+  }
+}
+
+fn resolve_view_owner(view_owners: vector<VarMove>, rname: text) -> text {
+  cur = rname;
+  for vo in view_owners {
+    if vo.name == rname && vo.owner != "" {
+      cur = vo.owner;
+    }
+  }
+  cur
+}
+
+fn upsert_view_owner(view_owners: &vector<VarMove>, vname: text, owner: text) {
+  for vo in view_owners {
+    if vo.name == vname {
+      view_owners[vo#index]!.owner = owner;
+      view_owners[vo#index]!.moved_line = 1;
+      return;
+    }
+  }
+  view_owners += [VarMove { name: vname, moved_line: 1, owner: owner }];
+}
+
+fn remove_view_owner(view_owners: &vector<VarMove>, vname: text) {
+  kept: vector<VarMove> = [];
+  for vo in view_owners {
+    if vo.name != vname {
+      kept += [vo];
+    }
+  }
+  view_owners = kept;
+}
+
+fn proj_recv_idx(p: syntax::Syntax, idx: integer) -> integer {
+  if idx < 0 || idx >= len(p.nodes) {
+    return -1;
+  }
+  match p.nodes[idx]! {
+    SMember { e, call } => if !call && e != null { e! } else { -1 },
+    SIndex { e, range } => if !range && e != null { e! } else { -1 },
+    STupleGet { e } => if e != null { e! } else { -1 },
+    _ => -1
+  }
+}
+
+fn is_temp_call_proj(b: ir::Bundle, p: syntax::Syntax, idx: integer) -> boolean {
+  cur = proj_recv_idx(p, idx);
+  if cur < 0 {
+    return false;
+  }
+  while cur >= 0 && cur < len(p.nodes) {
+    nd = p.nodes[cur]!;
+    match nd {
+      SMember { e, name: mname, call } => {
+        if !call && e != null {
+          cur = e!;
+          continue;
+        }
+        if call {
+          for cd in b.data.definitions {
+            if cd.def_type == 1 && cd.returned_ref && ends_with(cd.name, "_{mname}") {
+              return false;
+            }
+          }
+          return true;
+        }
+        return false;
+      }
+      SIndex { e, range } => {
+        if !range && e != null {
+          cur = e!;
+          continue;
+        }
+        return false;
+      }
+      STupleGet { e } => {
+        if e != null {
+          cur = e!;
+          continue;
+        }
+        return false;
+      }
+      SParen { e } => {
+        if e != null {
+          cur = e!;
+          continue;
+        }
+        return false;
+      }
+      SCall { f } => {
+        if f != null {
+          match p.nodes[f!]! {
+            SName { name: cfn } => {
+              for cd in b.data.definitions {
+                if cd.def_type == 1 && cd.name == "n_{cfn}" && cd.returned_ref {
+                  return false;
+                }
+              }
+            }
+            _ => {}
+          }
+        }
+        return true;
+      }
+      _ => { return false; }
+    }
+  }
+  false
+}
+
+fn env_on_flag(name: text) -> boolean {
+  v = env_variable(name) ?? "";
+  v == "1" || v == "true"
+}
+
+fn type_def_name(b: ir::Bundle, tp: ir::TypeT) -> text {
+  bt = el_types::base(tp);
+  match bt {
+    TyReference { n } => if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.name } else { "" },
+    TyEnum { n, is_ref } => if is_ref && n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.name } else { "" },
+    TyIterator { step } => "iterator<{type_def_name(b, step)}>",
+    TyVector { inner } => "vector<{type_def_name(b, inner)}>",
+    _ => ""
+  }
+}
+
+fn def_exists_named(b: ir::Bundle, nm: text) -> boolean {
+  for d in b.data.definitions {
+    if d.name == nm {
+      return true;
+    }
+  }
+  false
+}
+
+// True when `tp` owns a droppable resource (declares `OpDrop`/`OpDropAll` or holds a generator)
+// and does NOT lease copies via `OpCopy`/`OpCopyAll` (`@FR-H-Copy-Refuse`, `@FR-H-Copy-Lease`).
+pub fn type_refuses_copy(b: ir::Bundle, tp: ir::TypeT) -> boolean {
+  bt = el_types::base(tp);
+  match bt {
+    TyIterator { step: _ } => { return true; }
+    TyTuple { elems } => {
+      for el_tp in elems {
+        if type_refuses_copy(b, el_tp) {
+          return true;
+        }
+      }
+      return false;
+    }
+    TyVector { inner } => {
+      rv = type_refuses_copy(b, inner);
+      return rv;
+    }
+    TyReference { n } => {
+      if n < 0 || n >= len(b.data.definitions) {
+        return false;
+      }
+      tnm = b.data.definitions[n]!.name;
+      if tnm.starts_with("__tuple<") {
+        for attr in b.data.definitions[n]!.attributes {
+          if len(attr.typedef) > 0 && type_refuses_copy(b, attr.typedef[0]!) {
+            return true;
+          }
+        }
+        return false;
+      }
+      tlen = len(tnm);
+      has_drop = def_exists_named(b, "t_{tlen}{tnm}_OpDrop") || def_exists_named(b, "t_{tlen}{tnm}_OpDropAll");
+      has_copy = def_exists_named(b, "t_{tlen}{tnm}_OpCopy") || def_exists_named(b, "t_{tlen}{tnm}_OpCopyAll");
+      if has_copy {
+        return false;
+      }
+      if has_drop {
+        return true;
+      }
+      for attr in b.data.definitions[n]!.attributes {
+        if len(attr.typedef) > 0 && (el_types::base(attr.typedef[0]!) is TyIterator) {
+          return true;
+        }
+      }
+      return false;
+    }
+    TyEnum { n, is_ref } => {
+      if !is_ref || n < 0 || n >= len(b.data.definitions) {
+        return false;
+      }
+      tnm = b.data.definitions[n]!.name;
+      tlen = len(tnm);
+      has_drop = def_exists_named(b, "t_{tlen}{tnm}_OpDrop") || def_exists_named(b, "t_{tlen}{tnm}_OpDropAll");
+      has_copy = def_exists_named(b, "t_{tlen}{tnm}_OpCopy") || def_exists_named(b, "t_{tlen}{tnm}_OpCopyAll");
+      return has_drop && !has_copy;
+    }
+    _ => { return false; }
+  }
+}
+
+fn find_var_type(f: ir::Function, name: text) -> ir::TypeT {
+  for v in f.variables {
+    if v.name == name && len(v.type_def) > 0 {
+      return v.type_def[0]!;
+    }
+  }
+  ir::TyVoid
+}
+
+fn is_param_var(def: ir::Definition, name: text) -> boolean {
+  for a in def.attributes {
+    if !a.hidden && a.name == name {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_captured_var(f: ir::Function, name: text) -> boolean {
+  for v in f.variables {
+    if v.name == name && v.captured {
+      return true;
+    }
+  }
+  false
+}
+
+fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: text) {
+  twice = "so the copy releases it a second time";
+  it = if who == "" { "a value of `{tp_name}`" } else { "`{who}`" };
+  msg = if kind == "container" {
+    owner = if who == "" { "the container" } else { "`{who}`" };
+    "cannot copy a member of {owner} here — {owner} still owns that member and releases it when it goes, {twice}. Read it where it lives, or build a new value here"
+  } else if kind == "caller" {
+    "cannot copy {it} here — the caller still owns what it passed and releases it, {twice}. Read it where it lives, or return the owner"
+  } else if kind == "captured" {
+    "cannot copy {it} here — the closure that captured it still owns it, {twice}. Read it where it lives, or build a new value here"
+  } else {
+    "cannot copy {it} here — `{tp_name}` owns a resource, and a copy is a second structure that releases it a second time. Use it where it is, pass it as an argument, or build a new value here"
+  };
+  el::diag_error_coded(e, "copy-of-droppable", at, msg);
+}
+
+// Classify a syntax expression being placed into a new structure (`SLet`, `SStructLit` field,
+// `SVecLit` item, `STupleLit` member, `+= [...]` append, or `return` of a parameter/member).
+// Answers `("fresh" | "var" | "container" | "caller" | "captured", who_name, tp_name)`.
+struct SourceClass {
+  kind: text,
+  who: text,
+  tp_name: text,
+}
+
+fn classify_syn_copy_source(
+  b: ir::Bundle,
+  p: syntax::Syntax,
+  def: ir::Definition,
+  view_owners: vector<VarMove>,
+  loop_vars: vector<text>,
+  idx: integer,
+  is_return: boolean
+) -> SourceClass {
+  none = SourceClass { kind: "fresh", who: "", tp_name: "" };
+  if idx < 0 || idx >= len(p.nodes) {
+    return none;
+  }
+  nd = p.nodes[idx]!;
+  if nd is SParen { e } {
+    if e == null {
+      return none;
+    }
+    res_p = classify_syn_copy_source(b, p, def, view_owners, loop_vars, e!, is_return);
+    return res_p;
+  }
+  if nd is SBlock { stmts } {
+    te = block_tail_expr(p, stmts);
+    if te < 0 {
+      return none;
+    }
+    res_blk = classify_syn_copy_source(b, p, def, view_owners, loop_vars, te, is_return);
+    return res_blk;
+  }
+  if nd is SIf { then, other } {
+    c1 = classify_syn_copy_source(b, p, def, view_owners, loop_vars, then, is_return);
+    if c1.kind != "fresh" {
+      return c1;
+    }
+    if other == null {
+      return none;
+    }
+    res_if = classify_syn_copy_source(b, p, def, view_owners, loop_vars, other!, is_return);
+    return res_if;
+  }
+  if nd is SBin { op, l, r } {
+    if op == "??" {
+      c1 = classify_syn_copy_source(b, p, def, view_owners, loop_vars, l, is_return);
+      if c1.kind != "fresh" {
+        return c1;
+      }
+      res_b = classify_syn_copy_source(b, p, def, view_owners, loop_vars, r, is_return);
+      return res_b;
+    }
+    return none;
+  }
+  match nd {
+    SStructLit { name: sname, base } => {
+      if base != null {
+        // Record update `T { ..base, ... }` copies droppable fields from `base`!
+        bc = classify_syn_copy_source(b, p, def, view_owners, loop_vars, base!, false);
+        if bc.kind != "fresh" {
+          return SourceClass { kind: bc.kind, who: bc.who, tp_name: if bc.tp_name != "" { bc.tp_name } else { sname } };
+        }
+      }
+      return none;
+    }
+    SMember { e: recv, call: mcall } => {
+      if !mcall {
+        if recv == null {
+          return none;
+        }
+        rname = syn_root_var(p, recv!);
+        if rname == "" {
+          // Member of a temporary literal or call result (`mk().inner` placed into a structure):
+          return SourceClass { kind: "container", who: "", tp_name: "" };
+        }
+        // Check if `rname` is itself a view of a container/parameter:
+        owner = resolve_view_owner(view_owners, rname);
+        if owner != "" && is_param_var(def, owner) {
+          return SourceClass { kind: "caller", who: owner, tp_name: "" };
+        }
+        return SourceClass { kind: "container", who: owner, tp_name: "" };
+      }
+    }
+    STupleGet { e: recv } => {
+      if recv == null {
+        return none;
+      }
+      rname = syn_root_var(p, recv!);
+      owner = if rname == "" { "" } else { resolve_view_owner(view_owners, rname) };
+      if owner != "" && is_param_var(def, owner) {
+        return SourceClass { kind: "caller", who: owner, tp_name: "" };
+      }
+      return SourceClass { kind: "container", who: owner, tp_name: "" };
+    }
+    SIndex { e: recv, range: is_rng } => {
+      if !is_rng {
+        if recv == null {
+          return none;
+        }
+        rname = syn_root_var(p, recv!);
+        owner = if rname == "" { "" } else { resolve_view_owner(view_owners, rname) };
+        if owner != "" && is_param_var(def, owner) {
+          return SourceClass { kind: "caller", who: owner, tp_name: "" };
+        }
+        return SourceClass { kind: "container", who: owner, tp_name: "" };
+      }
+    }
+    SName { name: vname, member: vmemb } => {
+      if vmemb == "" {
+        vtp = find_var_type(def.variables, vname);
+        if !type_refuses_copy(b, vtp) {
+          return none;
+        }
+        tp_nm = type_def_name(b, vtp);
+        if loop_vars.contains(vname) {
+          return SourceClass { kind: "container", who: "", tp_name: tp_nm };
+        }
+        for vo in view_owners {
+          if vo.name == vname {
+            if vo.owner != "" && is_param_var(def, vo.owner) {
+              return SourceClass { kind: "caller", who: vo.owner, tp_name: tp_nm };
+            }
+            return SourceClass { kind: "container", who: vo.owner, tp_name: tp_nm };
+          }
+        }
+        if is_param_var(def, vname) {
+          return SourceClass { kind: "caller", who: vname, tp_name: tp_nm };
+        }
+        if is_captured_var(def.variables, vname) {
+          return SourceClass { kind: "captured", who: vname, tp_name: tp_nm };
+        }
+        if is_return {
+          // Returning an owned local variable moves it out of the function (`(H-Move)`).
+          return none;
+        }
+        return SourceClass { kind: "var", who: vname, tp_name: tp_nm };
+      }
+    }
+    _ => {}
+  }
+  none
+}
+
+fn syn_root_var(p: syntax::Syntax, idx: integer) -> text {
+  cur = idx;
+  while cur >= 0 && cur < len(p.nodes) {
+    nd = p.nodes[cur]!;
+    if nd is SName { name, member } {
+      if member == "" { return name; }
+      return "";
+    }
+    if nd is SMember { e, call } {
+      if !call && e != null { cur = e!; continue; }
+      return "";
+    }
+    if nd is STupleGet { e } {
+      if e != null { cur = e!; continue; }
+      return "";
+    }
+    if nd is SIndex { e } {
+      if e != null { cur = e!; continue; }
+      return "";
+    }
+    if nd is SParen { e } {
+      if e != null { cur = e!; continue; }
+      return "";
+    }
+    return "";
+  }
+  ""
+}
+
+fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx: integer) -> boolean {
+  if idx < 0 || idx >= len(p.nodes) {
+    return false;
+  }
+  nd = p.nodes[idx]!;
+  match nd {
+    SName { name } => {
+      return type_refuses_copy(b, find_var_type(def.variables, name));
+    }
+    SMember { e: recv, name: fname, call: mcall } => {
+      if !mcall {
+        if recv == null { return false; }
+        rname = syn_root_var(p, recv!);
+        if rname != "" {
+          rtp = el_types::base(find_var_type(def.variables, rname));
+          if rtp is TyReference { n } {
+            if n >= 0 && n < len(b.data.definitions) {
+              for attr in b.data.definitions[n]!.attributes {
+                if attr.name == fname && len(attr.typedef) > 0 {
+                  return type_refuses_copy(b, attr.typedef[0]!);
+                }
+              }
+            }
+          }
+        }
+        // Also check all struct fields named `fname` when receiver is a temp/call:
+        for sd in b.data.definitions {
+          if sd.def_type == el::DT_STRUCT {
+            for attr in sd.attributes {
+              if attr.name == fname && len(attr.typedef) > 0 && type_refuses_copy(b, attr.typedef[0]!) {
+                return true;
+              }
+            }
+          }
+        }
+      }
+    }
+    STupleGet { e: recv, index } => {
+      if recv == null { return false; }
+      rname = syn_root_var(p, recv!);
+      if rname != "" {
+        rtp = el_types::base(find_var_type(def.variables, rname));
+        if rtp is TyTuple { elems } {
+          if index >= 0 && index < len(elems) {
+            return type_refuses_copy(b, elems[index]!);
+          }
+        }
+        if rtp is TyReference { n } {
+          if n >= 0 && n < len(b.data.definitions) && index >= 0 && index < len(b.data.definitions[n]!.attributes) {
+            atp = b.data.definitions[n]!.attributes[index]!.typedef;
+            if len(atp) > 0 { return type_refuses_copy(b, atp[0]!); }
+          }
+        }
+      }
+    }
+    SIndex { e: recv, range: is_rng } => {
+      if !is_rng {
+        if recv == null { return false; }
+        rname = syn_root_var(p, recv!);
+        if rname != "" {
+          rtp = el_types::base(find_var_type(def.variables, rname));
+          if rtp is TyVector { inner } {
+            return type_refuses_copy(b, inner);
+          }
+        }
+      }
+    }
+    SStructLit { name: sname, base } => {
+      if base != null {
+        for sd in b.data.definitions {
+          if (sd.def_type == el::DT_STRUCT || sd.def_type == el::DT_ENUM) && sd.name == sname {
+            return type_refuses_copy(b, ir::TyReference { n: sd#index, dep: [] });
+          }
+        }
+      }
+    }
+    SBlock { stmts } => {
+      te = block_tail_expr(p, stmts);
+      if te >= 0 {
+        rb = expr_type_refuses(b, p, def, te);
+        return rb;
+      }
+      return false;
+    }
+    SMatch { arms } => {
+      for a in arms {
+        match p.nodes[a]! {
+          SArm { body: ab } => {
+            if ab != null && expr_type_refuses(b, p, def, ab!) {
+              return true;
+            }
+          }
+          _ => {}
+        }
+      }
+      return false;
+    }
+    SIf { then, other } => {
+      r1 = expr_type_refuses(b, p, def, then);
+      if r1 { return true; }
+      if other != null {
+        r2 = expr_type_refuses(b, p, def, other!);
+        return r2;
+      }
+      return false;
+    }
+    SBin { op, l, r } => {
+      if op == "??" {
+        r1 = expr_type_refuses(b, p, def, l);
+        if r1 { return true; }
+        r2 = expr_type_refuses(b, p, def, r);
+        return r2;
+      }
+    }
+    SParen { e } => {
+      if e != null {
+        rp = expr_type_refuses(b, p, def, e!);
+        return rp;
+      }
+      return false;
+    }
+    _ => {}
+  }
+  false
+}
+
+fn check_placed_expr(
+  e: el::El,
+  b: ir::Bundle,
+  def: ir::Definition,
+  view_owners: vector<VarMove>,
+  loop_vars: vector<text>,
+  at: integer,
+  expr_idx: integer,
+  is_return: boolean
+) {
+  p = e.p;
+  if !expr_type_refuses(b, p, def, expr_idx) {
+    return;
+  }
+  sc = classify_syn_copy_source(b, p, def, view_owners, loop_vars, expr_idx, is_return);
+  if sc.kind != "fresh" {
+    emit_copy_refusal(e, at, sc.kind, sc.who, sc.tp_name);
+  }
+}
+
+fn merge_moved_into(dst: &vector<VarMove>, arm: vector<VarMove>) {
+  for mv in arm {
+    known = false;
+    for cur in dst {
+      if cur.name == mv.name {
+        known = true;
+      }
+    }
+    if !known {
+      dst += [mv];
+    }
+  }
+}
+
+fn check_structure_slot(
+  e: el::El,
+  b: ir::Bundle,
+  def: ir::Definition,
+  view_owners: vector<VarMove>,
+  loop_vars: vector<text>,
+  loop_defined: vector<text>,
+  at: integer,
+  expr_idx: integer,
+  allow_local_move: boolean,
+  in_loop: boolean,
+  moved_vars: &vector<VarMove>
+) {
+  p = e.p;
+  if expr_idx < 0 || expr_idx >= len(p.nodes) {
+    return;
+  }
+  nd = p.nodes[expr_idx]!;
+  match nd {
+    SParen { e: pe } => {
+      if pe != null {
+        check_structure_slot(e, b, def, view_owners, loop_vars, loop_defined, at, pe!, allow_local_move, in_loop, moved_vars);
+      }
+      return;
+    }
+    _ => {}
+  }
+  if nd is SBlock { stmts } {
+    te = block_tail_expr(p, stmts);
+    if te >= 0 {
+      check_structure_slot(e, b, def, view_owners, loop_vars, loop_defined, at, te, allow_local_move, in_loop, moved_vars);
+    }
+    return;
+  }
+  if nd is SIf { then, other } {
+    m_then: vector<VarMove> = [for mv in moved_vars { mv }];
+    m_else: vector<VarMove> = [for mv in moved_vars { mv }];
+    check_structure_slot(e, b, def, view_owners, loop_vars, loop_defined, at, then, allow_local_move, in_loop, m_then);
+    if other != null {
+      check_structure_slot(e, b, def, view_owners, loop_vars, loop_defined, at, other!, allow_local_move, in_loop, m_else);
+    }
+    merge_moved_into(moved_vars, m_then);
+    merge_moved_into(moved_vars, m_else);
+    return;
+  }
+  if nd is SBin { op, l, r } {
+    if op == "??" {
+      m_l: vector<VarMove> = [for mv in moved_vars { mv }];
+      m_r: vector<VarMove> = [for mv in moved_vars { mv }];
+      check_structure_slot(e, b, def, view_owners, loop_vars, loop_defined, at, l, allow_local_move, in_loop, m_l);
+      check_structure_slot(e, b, def, view_owners, loop_vars, loop_defined, at, r, allow_local_move, in_loop, m_r);
+      merge_moved_into(moved_vars, m_l);
+      merge_moved_into(moved_vars, m_r);
+      return;
+    }
+  }
+  if nd is SMatch { arms } {
+    base_mv: vector<VarMove> = [for mv in moved_vars { mv }];
+    for a in arms {
+      match p.nodes[a]! {
+        SArm { body: ab } => {
+          if ab != null {
+            m_arm: vector<VarMove> = [for mv in base_mv { mv }];
+            check_structure_slot(e, b, def, view_owners, loop_vars, loop_defined, at, ab!, allow_local_move, in_loop, m_arm);
+            merge_moved_into(moved_vars, m_arm);
+          }
+        }
+        _ => {}
+      }
+    }
+    return;
+  }
+  if !expr_type_refuses(b, p, def, expr_idx) {
+    return;
+  }
+  sc = classify_syn_copy_source(b, p, def, view_owners, loop_vars, expr_idx, false);
+  if sc.kind == "var" && allow_local_move {
+    for mv in moved_vars {
+      if mv.name == sc.who {
+        el::diag_error_coded(
+          e,
+          "read-after-move",
+          at,
+          "`{sc.who}` is read after its value moved at line {mv.moved_line} — the structure it moved into releases it now"
+        );
+        return;
+      }
+    }
+    ln = el::start_pos_at(e, at).line;
+    if in_loop && !loop_defined.contains(sc.who) {
+      // Moving an outer local on every pass of a loop without a refill reads the value pass 1 moved (`@FR-H-Spent`).
+      el::diag_error_coded(
+        e,
+        "read-after-move",
+        at,
+        "`{sc.who}` is read after its value moved at line {ln} — the structure it moved into releases it now"
+      );
+      return;
+    }
+    moved_vars += [VarMove { name: sc.who, moved_line: ln }];
+    return;
+  }
+  if sc.kind != "fresh" {
+    emit_copy_refusal(e, at, sc.kind, sc.who, sc.tp_name);
+  }
+}
+
+fn check_reads_of_spent(cx: el::El, idx: integer, moved_vars: vector<VarMove>, skip_lhs_name: text) {
+  if len(moved_vars) == 0 || idx < 0 || idx >= len(cx.p.nodes) {
+    return;
+  }
+  nd = cx.p.nodes[idx]!;
+  if nd is SName { at, name, member } {
+    if member == "" && name != skip_lhs_name {
+      for mv in moved_vars {
+        if mv.name == name {
+          el::diag_error_coded(
+            cx,
+            "read-after-move",
+            at,
+            "`{name}` is read after its value moved at line {mv.moved_line} — the structure it moved into releases it now"
+          );
+          return;
+        }
+      }
+    }
+  }
+  // Recurse through subexpressions:
+  match nd {
+    SBlock { stmts } => { for s in stmts { check_reads_of_spent(cx, s, moved_vars, ""); } }
+    SStmt { e: se } => { if se != null { check_reads_of_spent(cx, se!, moved_vars, ""); } }
+    SBin { l, r } => { check_reads_of_spent(cx, l, moved_vars, ""); check_reads_of_spent(cx, r, moved_vars, ""); }
+    SUnary { e: se } => { if se != null { check_reads_of_spent(cx, se!, moved_vars, ""); } }
+    SMember { e: se, args } => {
+      if se != null { check_reads_of_spent(cx, se!, moved_vars, ""); }
+      for a in args { check_reads_of_spent(cx, a, moved_vars, ""); }
+    }
+    STupleGet { e: se } => { if se != null { check_reads_of_spent(cx, se!, moved_vars, ""); } }
+    SIndex { e: se, keys } => {
+      if se != null { check_reads_of_spent(cx, se!, moved_vars, ""); }
+      for k in keys { check_reads_of_spent(cx, k, moved_vars, ""); }
+    }
+    SCall { f, args } => {
+      if f != null { check_reads_of_spent(cx, f!, moved_vars, ""); }
+      for a in args { check_reads_of_spent(cx, a, moved_vars, ""); }
+    }
+    SArg { e: se } => { if se != null { check_reads_of_spent(cx, se!, moved_vars, ""); } }
+    SParen { e: se } => { if se != null { check_reads_of_spent(cx, se!, moved_vars, ""); } }
+    SString { parts } => { for pt in parts { check_reads_of_spent(cx, pt, moved_vars, ""); } }
+    SHole { e: se } => { if se != null { check_reads_of_spent(cx, se!, moved_vars, ""); } }
+    _ => {}
+  }
+}
+
+fn walk_fn_lints(
+  cx: el::El,
+  b: ir::Bundle,
+  def: ir::Definition,
+  idx: integer,
+  in_loop: boolean,
+  is_tail: boolean,
+  loop_vars: &vector<text>,
+  loop_defined: &vector<text>,
+  view_owners: &vector<VarMove>,
+  moved_vars: &vector<VarMove>,
+  superseded_fns: vector<VarMove>
+) {
+  if idx < 0 || idx >= len(cx.p.nodes) {
+    return;
+  }
+  nd = cx.p.nodes[idx]!;
+  match nd {
+    SBlock { stmts } => {
+      n = len(stmts);
+      for s in stmts {
+        walk_fn_lints(cx, b, def, s, in_loop, is_tail && s#index + 1 == n, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+      }
+      return;
+    }
+    SStmt { e: se, semi } => {
+      if se != null {
+        walk_fn_lints(cx, b, def, se!, in_loop, is_tail && !semi, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+      }
+      return;
+    }
+    SFor { binds: fbinds, source, filter, body } => {
+      check_reads_of_spent(cx, source, moved_vars, "");
+      saved_len = len(loop_vars);
+      saved_def_len = len(loop_defined);
+      for bn in fbinds {
+        loop_vars += [bn];
+      }
+      if filter != null {
+        walk_fn_lints(cx, b, def, filter!, true, false, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+      }
+      if body != null {
+        walk_fn_lints(cx, b, def, body!, true, false, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+      }
+      while len(loop_vars) > saved_len {
+        loop_vars.remove(len(loop_vars) - 1);
+      }
+      while len(loop_defined) > saved_def_len {
+        loop_defined.remove(len(loop_defined) - 1);
+      }
+      return;
+    }
+    SWhile { cond, body } => {
+      check_reads_of_spent(cx, cond, moved_vars, "");
+      saved_def_len = len(loop_defined);
+      if body != null {
+        walk_fn_lints(cx, b, def, body!, true, false, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+      }
+      while len(loop_defined) > saved_def_len {
+        loop_defined.remove(len(loop_defined) - 1);
+      }
+      return;
+    }
+    SIf { cond, then, other } => {
+      check_reads_of_spent(cx, cond, moved_vars, "");
+      m_then: vector<VarMove> = [for mv in moved_vars { mv }];
+      m_else: vector<VarMove> = [for mv in moved_vars { mv }];
+      walk_fn_lints(cx, b, def, then, in_loop, is_tail, loop_vars, loop_defined, view_owners, m_then, superseded_fns);
+      if other != null {
+        walk_fn_lints(cx, b, def, other!, in_loop, is_tail, loop_vars, loop_defined, view_owners, m_else, superseded_fns);
+      }
+      merge_moved_into(moved_vars, m_then);
+      merge_moved_into(moved_vars, m_else);
+      return;
+    }
+    SMatch { subject, arms } => {
+      check_reads_of_spent(cx, subject, moved_vars, "");
+      for a in arms {
+        match cx.p.nodes[a]! {
+          SArm { body: abody } => {
+            if abody != null {
+              m_arm: vector<VarMove> = [for mv in moved_vars { mv }];
+              walk_fn_lints(cx, b, def, abody!, in_loop, is_tail, loop_vars, loop_defined, view_owners, m_arm, superseded_fns);
+            }
+          }
+          _ => {}
+        }
+      }
+      return;
+    }
+    SLet { at, name: lname, amp, e: rhs } => {
+      if in_loop && !loop_defined.contains(lname) {
+        loop_defined += [lname];
+      }
+      if rhs != null {
+        check_reads_of_spent(cx, rhs!, moved_vars, "");
+        if !amp {
+          rnd = cx.p.nodes[rhs!]!;
+          is_proj_view = match rnd {
+            SMember { call } => !call,
+            SIndex { range } => !range,
+            STupleGet => true,
+            _ => false
+          };
+          if is_proj_view {
+            pr = proj_recv_idx(cx.p, rhs!);
+            rname = if pr >= 0 { syn_root_var(cx.p, pr) } else { "" };
+            if rname == "" && is_temp_call_proj(b, cx.p, rhs!) && type_refuses_copy(b, find_var_type(def.variables, lname)) {
+              emit_copy_refusal(cx, at, "container", "", "");
+            } else {
+              owner = if rname == "" { "" } else { resolve_view_owner(view_owners, rname) };
+              upsert_view_owner(view_owners, lname, owner);
+            }
+          } else {
+            remove_view_owner(view_owners, lname);
+            check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, at, rhs!, true, in_loop, moved_vars);
+          }
+          walk_expr_structures(cx, b, def, rhs!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+        }
+      }
+      kept: vector<VarMove> = [];
+      for mv in moved_vars {
+        if mv.name != lname {
+          kept += [mv];
+        }
+      }
+      moved_vars = kept;
+      return;
+    }
+    SAssign { at, op, target, e: rhs } => {
+      tnd = cx.p.nodes[target]!;
+      // Check lost write into a non-`&` call return temporary (`get_item().x = 1`):
+      match tnd {
+        SMember { e: recv, call: tcall } => {
+          if !tcall && recv != null {
+            match cx.p.nodes[recv!]! {
+              SCall { f: cf } => {
+                is_ref_ret = false;
+                if cf != null {
+                  match cx.p.nodes[cf!]! {
+                    SName { name: cfn } => {
+                      for cd in b.data.definitions {
+                        if cd.def_type == 1 && cd.name == "n_{cfn}" && cd.returned_ref {
+                          is_ref_ret = true;
+                        }
+                      }
+                    }
+                    _ => {}
+                  }
+                }
+                if !is_ref_ret {
+                  el::diag_warn(
+                    cx,
+                    "lost-write",
+                    at,
+                    "this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back."
+                  );
+                }
+              }
+              _ => {}
+            }
+          }
+        }
+        _ => {}
+      }
+      rebind_var = match tnd {
+        SName { name: tn, member: tm } => if op == "=" && tm == "" { tn } else { "" },
+        _ => ""
+      };
+      if rebind_var != "" && in_loop && !loop_defined.contains(rebind_var) {
+        loop_defined += [rebind_var];
+      }
+      if rebind_var == "" {
+        check_reads_of_spent(cx, target, moved_vars, "");
+      }
+      if rhs != null {
+        check_reads_of_spent(cx, rhs!, moved_vars, "");
+        is_amp_rhs = match cx.p.nodes[rhs!]! { SUnary { op: uop } => uop == "&", _ => false };
+        if !is_amp_rhs {
+          if op == "=" && rebind_var != "" {
+            rnd = cx.p.nodes[rhs!]!;
+            is_proj_view = match rnd {
+              SMember { call } => !call,
+              SIndex { range } => !range,
+              STupleGet => true,
+              _ => false
+            };
+            if is_proj_view {
+              pr = proj_recv_idx(cx.p, rhs!);
+              rname = if pr >= 0 { syn_root_var(cx.p, pr) } else { "" };
+              if rname == "" && is_temp_call_proj(b, cx.p, rhs!) && type_refuses_copy(b, find_var_type(def.variables, rebind_var)) {
+                emit_copy_refusal(cx, at, "container", "", "");
+              } else {
+                owner = if rname == "" { "" } else { resolve_view_owner(view_owners, rname) };
+                upsert_view_owner(view_owners, rebind_var, owner);
+              }
+            } else {
+              remove_view_owner(view_owners, rebind_var);
+              check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, at, rhs!, true, in_loop, moved_vars);
+            }
+          } else if op == "=" {
+            check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, at, rhs!, true, in_loop, moved_vars);
+          }
+          walk_expr_structures(cx, b, def, rhs!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+        }
+      }
+      if rebind_var != "" {
+        kept: vector<VarMove> = [];
+        for mv in moved_vars {
+          if mv.name != rebind_var {
+            kept += [mv];
+          }
+        }
+        moved_vars = kept;
+      }
+      return;
+    }
+    SJump { at, kind, e: je } => {
+      if kind == "return" && je != null {
+        check_reads_of_spent(cx, je!, moved_vars, "");
+        if !def.returned_ref {
+          check_placed_expr(cx, b, def, view_owners, loop_vars, at, je!, true);
+        }
+        walk_expr_structures(cx, b, def, je!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+        return;
+      }
+    }
+    _ => {}
+  }
+  check_reads_of_spent(cx, idx, moved_vars, "");
+  if is_tail && !def.returned_ref {
+    at_tail = syn_node_at(cx.p, idx);
+    check_placed_expr(cx, b, def, view_owners, loop_vars, at_tail, idx, true);
+  }
+  walk_expr_structures(cx, b, def, idx, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+}
+
+fn syn_node_at(p: syntax::Syntax, idx: integer) -> integer {
+  nd = p.nodes[idx]!;
+  if nd is SName { at } { return at; }
+  if nd is SMember { at } { return at; }
+  if nd is STupleGet { at } { return at; }
+  if nd is SIndex { at } { return at; }
+  if nd is SStructLit { at } { return at; }
+  if nd is SVecLit { at } { return at; }
+  if nd is STupleLit { at } { return at; }
+  if nd is SIf { at } { return at; }
+  if nd is SBin { at } { return at; }
+  if nd is SCall { at } { return at; }
+  0
+}
+
+fn walk_expr_structures(
+  cx: el::El,
+  b: ir::Bundle,
+  def: ir::Definition,
+  idx: integer,
+  in_loop: boolean,
+  loop_vars: vector<text>,
+  loop_defined: vector<text>,
+  view_owners: vector<VarMove>,
+  moved_vars: &vector<VarMove>,
+  superseded_fns: vector<VarMove>
+) {
+  if idx < 0 || idx >= len(cx.p.nodes) {
+    return;
+  }
+  nd = cx.p.nodes[idx]!;
+  match nd {
+    SStructLit { at, base, fields } => {
+      if base != null {
+        check_placed_expr(cx, b, def, view_owners, loop_vars, at, idx, false);
+      }
+      for fidx in fields {
+        match cx.p.nodes[fidx]! {
+          SFieldInit { at: fat, e: fe } => {
+            if fe != null {
+              check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, fat, fe!, true, in_loop, moved_vars);
+              walk_expr_structures(cx, b, def, fe!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+            }
+          }
+          _ => {}
+        }
+      }
+      return;
+    }
+    SVecLit { items } => {
+      for it in items {
+        iat = syn_node_at(cx.p, it);
+        check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, iat, it, true, in_loop, moved_vars);
+        walk_expr_structures(cx, b, def, it, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+      }
+      return;
+    }
+    STupleLit { elems } => {
+      for el_idx in elems {
+        eat = syn_node_at(cx.p, el_idx);
+        check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, eat, el_idx, true, in_loop, moved_vars);
+        walk_expr_structures(cx, b, def, el_idx, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+      }
+      return;
+    }
+    SCall { at, f: cf, args } => {
+      if cf != null {
+        match cx.p.nodes[cf!]! {
+          SName { name: cname } => {
+            for sf in superseded_fns {
+              if sf.name == cname {
+                el::diag_advice(cx, "superseded-call", at, "`{cname}` is superseded — (the old form keeps working)");
+              }
+            }
+          }
+          _ => {}
+        }
+      }
+      for a in args {
+        match cx.p.nodes[a]! {
+          SArg { e: ae } => {
+            if ae != null {
+              walk_expr_structures(cx, b, def, ae!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+            }
+          }
+          _ => {
+            walk_expr_structures(cx, b, def, a, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+          }
+        }
+      }
+      return;
+    }
+    SBin { l, r } => {
+      walk_expr_structures(cx, b, def, l, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+      walk_expr_structures(cx, b, def, r, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+    }
+    SMember { e: se, args } => {
+      if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+      for a in args { walk_expr_structures(cx, b, def, a, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+    }
+    SParen { e: se } => {
+      if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+    }
+    _ => {}
+  }
+}
+
+pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
+  if diagnostics::has_errors(e.diags) || tree < 0 || tree >= len(e.p.nodes) {
+    return;
+  }
+  refuse_lease = !env_on_flag("LOFT_NO_LEASE_REFUSE");
+  if !refuse_lease {
+    return;
+  }
+  items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
+  superseded_fns: vector<VarMove> = [];
+  for item in items {
+    match e.p.nodes[item]! {
+      SFn { name: fnm, annots } => {
+        for an in annots {
+          match e.p.nodes[an]! {
+            SAnnot { name: anm } => {
+              if anm == "superseded" {
+                superseded_fns += [VarMove { name: fnm, moved_line: 0 }];
+              }
+            }
+            _ => {}
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  // Known superseded stdlib shims (`sum_of`, etc.):
+  superseded_fns += [VarMove { name: "sum_of", moved_line: 0 }];
+
+  for item in items {
+    match e.p.nodes[item]! {
+      SFn { name: fnm, body } => {
+        if body == null {
+          continue;
+        }
+        def_idx = -1;
+        for d in b.data.definitions {
+          if d.def_type == 1 && d.source == el::MAIN_SOURCE && d.name == "n_{fnm}" {
+            def_idx = d#index;
+            break;
+          }
+        }
+        if def_idx < 0 {
+          continue;
+        }
+        def = b.data.definitions[def_idx]!;
+        loop_vars: vector<text> = [];
+        loop_defined: vector<text> = [];
+        view_owners: vector<VarMove> = [];
+        moved_vars: vector<VarMove> = [];
+        is_void = (def.returned[0] ?? ir::TyVoid) is TyVoid;
+        walk_fn_lints(e, b, def, body!, false, !is_void, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+      }
+      _ => {}
+    }
+  }
+}

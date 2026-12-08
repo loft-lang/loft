@@ -6,5 +6,5 @@
 struct L { v: integer, next: L? }
 fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
 fn mk() -> L { L { v: 0, next: L { v: 10, next: L { v: 20, next: L { v: 30, next: L { v: 40 } } } } } }
-fn drop_below(slot: &L?, v: integer) { while slot != null && slot.v < v { slot = slot.next; } }
+fn drop_below(slot: &L?, v: integer) { while slot != null && slot.v < v { slot#remove; } }
 fn main() { l = mk(); drop_below(l.next, 25); println(show(l)); }

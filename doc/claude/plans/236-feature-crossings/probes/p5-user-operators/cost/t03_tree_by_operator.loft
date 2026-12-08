@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — what operator arithmetic on a small record costs (p5-user-operators.md § The reading).
+// Timing: an expression of n terms built by `e = e + leaf(i)`, n = 500, 1000, 2000, 4000: the operator against the literal it stands for, written at the call.  The four lines before the last hold the times in ms.
+// EXPECT: 4000 4000 8002000 8002000
+enum Ex { Num { v: integer }, Add { l: Ex, r: Ex } }
+operator plus(self: Ex, o: Ex) -> Ex { Add { l: self, r: o } }
+fn leaf(i: integer) -> Ex { Num { v: i } }
+fn terms(e: Ex) -> integer { match e { Num { v } => 1, Add { l, r } => terms(l) + terms(r) } }
+fn total(e: Ex) -> integer { match e { Num { v } => v, Add { l, r } => total(l) + total(r) } }
+fn run(n: integer) -> text {
+  a: Ex = leaf(1); b: Ex = leaf(1);
+  t0 = ticks();
+  for i in 2..n + 1 { a = a + leaf(i); }
+  t1 = ticks();
+  for i in 2..n + 1 { b = Add { l: b, r: leaf(i) }; }
+  t2 = ticks();
+  println("n {n}: operator {(t1 - t0) / 1000}  literal {(t2 - t1) / 1000}");
+  "{terms(a)} {terms(b)} {total(a)} {total(b)}"
+}
+fn main() { run(500); run(1000); run(2000); println(run(4000)); }

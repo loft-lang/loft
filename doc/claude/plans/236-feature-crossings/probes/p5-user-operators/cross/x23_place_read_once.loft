@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// a compound form on an element whose index is a call: the call runs once.
+// EXPECT: 1 11 2
+struct M { c: integer }
+operator plus(self: M, o: M) -> M { M { c: self.c + o.c } }
+fn bump(c: &integer) -> integer { c += 1; c - 1 }
+fn main() { n = 0; v = [M { c: 1 }, M { c: 2 }]; v[bump(n)] += M { c: 10 }; println("{n} {v[0].c} {v[1].c}"); }

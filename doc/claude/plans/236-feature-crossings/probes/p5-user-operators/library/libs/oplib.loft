@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe library — a type with public operators, one private operator, and two bounded generics (p5-user-operators.md).
+pub struct Money { pub cents: integer }
+pub operator plus(self: Money, o: Money) -> Money { Money { cents: self.cents + o.cents } }
+pub operator compare(self: Money, o: Money) -> Ordering { self.cents <=> o.cents }
+pub operator to_money(self: integer) -> Money { Money { cents: self } }
+operator minus(self: Money, o: Money) -> Money { Money { cents: self.cents - o.cents } }
+pub fn less(a: Money, b: Money) -> Money { a - b }
+pub fn top<T: Ordered>(a: T, b: T) -> T { if a > b { a } else { b } }
+pub fn sum<T: Addable>(a: T, b: T) -> T { a + b }

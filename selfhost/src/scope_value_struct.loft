@@ -62,7 +62,10 @@ pub fn value_struct_copy(b: ir::Bundle, from: integer, own_ops: own::Ops, blocke
       continue;
     }
     b.data.definitions[d_nr].code = [code];
-    f = b.data.definitions[d_nr].variables;
+    f = &b.data.definitions[d_nr].variables;
+    if f == null {
+      continue;
+    }
     for v in cleared {
       match f.variables[v]!.type_def[0] ?? ir::TyVoid {
         TyReference { n: p } => { f.variables[v].type_def = [ir::TyReference { n: p, dep: [] }]; },
@@ -78,7 +81,10 @@ pub struct Walk { why: text }
 
 // port: value_struct.rs fn vs_source_temp
 fn vs_source_temp(b: ir::Bundle, d_nr: integer, vv: integer, source: ir::Node) -> integer {
-  f = b.data.definitions[d_nr].variables;
+  f = &b.data.definitions[d_nr].variables;
+  if f == null {
+    return -1;
+  }
   view_type = scope_fn::tp(f, vv);
   root = if scope_fn::unspan(source) is NdVar { -1 } else { vs_view_root(b, source) };
   if root >= 0 {
@@ -212,8 +218,9 @@ pub fn find_field_written_vars(b: ir::Bundle, n: ir::Node, written: vector<integ
       nm = b.data.definitions[def_nr]!.name;
       first = nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpAppendCopy"
         || nm == "OpAppendVector" || nm == "OpClearVector" || nm == "OpClearKeyed" || nm == "OpSetKeyed"
-        || nm == "OpHashRemove" || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector";
-      second = nm == "OpCopyRecord" || nm == "OpRemove";
+        || nm == "OpHashRemove" || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector"
+        || nm == "OpChildRecInPlace" || nm == "OpChildRec" || nm == "OpMoveChildRec" || nm == "OpDemoteRec" || nm == "OpMoveField";
+      second = nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpMoveField";
       for a in args {
         if a#index == 0 && first {
           collect_vars_in(a, written);

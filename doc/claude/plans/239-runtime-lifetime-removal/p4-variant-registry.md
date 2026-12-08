@@ -76,8 +76,10 @@ variant written by hand.  Hand-computed in its header; measured on both backends
   `(B-Ref-Reshape)`'s own measure.  Deciding the move after the index rewrite would compare
   the tree's place with an integer and take the move in B.  Then the body is built: the
   by-index rewrite first, the scope pass's placement over the rewritten body second.
-- **The source form is refused today** in both cells (`cannot pass both … and a reference
-  into it`), which is C13 step 2's open work; the hand form's answers are what it owes.
+- **The source form answers as the hand form** in both cells on both backends (C13 step 2,
+  @C193).  The two modes are made at different stages and compose as successive twins: the
+  by-index form before the scope pass, the moved variant during it, so a call names
+  `f@ix<j>_<n>@mv<mask>`.  The key needed no change for that.
 
 ## Found by the probe
 
@@ -120,8 +122,10 @@ Two faults of the hand-written move, on the branch tip, both backends; not measu
    its name carries the mode mask.  Next: the field store-back, which first needs the
    sentinel named there.
 2. **With S5:** the mode *copied at the answering exit*.
-3. **With C13 step 2:** the mode *by index* and its body builder.  Guard:
-   `v1-variant-crossing-src.loft` answering A `410 7 614` and B `7410 7 7614`.
+3. **With C13 step 2 — built (@C193):** the mode *by index* and its body builder
+   (`scopes::by_index`, twin tag `Assumption::ByIndex`).  Guard:
+   `v1-variant-crossing-src.loft` answering A `410 7 614` and B `7410 7 7614`, also the
+   suite cell `an-element-handed-with-its-container-follows-it-across-the-callees-growth`.
 4. **With C13 steps 4 and 5:** *by index, followed* — the index by `&`, the keep place, the
    fix-up at the callee's removals
    ([236 § A removal followed at compile time](../236-feature-crossings/p3-element-links.md#a-removal-followed-at-compile-time-2026-12-06)).

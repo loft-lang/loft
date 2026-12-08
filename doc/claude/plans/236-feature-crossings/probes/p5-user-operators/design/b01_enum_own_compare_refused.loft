@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: the declaration is a plain enum's order (P5-R2, p5-user-operators.md).
+// a plain enum's own `operator compare` is refused where it is written (P5-R2; today it is admitted and gives the enum two orders — its text is the builder's).
+// EXPECT: error:
+enum Rank { Low, Mid, High }
+operator compare(self: Rank, o: Rank) -> Ordering { (o as integer) <=> (self as integer) }
+fn main() { v = [Mid, Low, High]; v.sort(); println("{Low < High} {v}"); }

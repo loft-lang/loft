@@ -11,6 +11,7 @@
 use ir;
 use lex::*;
 use syntax::*;
+use diagnostics;
 
 // One `(source, name)` key of the definition table (`Data::def_names`).
 pub struct DefName {
@@ -75,6 +76,11 @@ pub struct SourceFile {
   pub source: integer
 }
 
+pub struct PreloadedUse {
+  pub name: text,
+  pub source: integer
+}
+
 // A plain `use`'s binding in its importer, `"{source}\t{key}"` -> definition: kept from whoever
 // imports that importer in turn (`Data::private_imports`).
 pub struct PrivateImport {
@@ -106,6 +112,12 @@ pub struct BodyBind {
   pub nr: integer
 }
 
+pub struct DeferredLambdaField {
+  pub stub: integer,
+  pub field: text,
+  pub lambda: integer
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -133,6 +145,8 @@ pub struct El {
   pub line: integer,
   // what elaboration does not carry yet, by name: the gate counts a program that reaches one
   pub refused: vector<text>,
+  // structured user diagnostics (`Error`, `Warning`, `Advice`) collected across passes
+  pub diags: diagnostics::Diagnostics,
   // the source line each refusal was first met on (`LOFT_ELAB_WHERE`), pairwise
   pub refused_at: vector<integer>,
   // every refusal with the function it was met in (front-end-instruments.md item 2): gate E's
@@ -284,7 +298,13 @@ pub struct El {
   pub unresolved_pass1: vector<integer>,
   pub par_deferred: vector<DeferredPar>,
   pub pending_reflect_types: vector<ir::TypeT> = [],
-  pub forward_bound_holders: vector<integer> = []
+  pub forward_bound_holders: vector<integer> = [],
+  pub deferred_lambda_fields: vector<DeferredLambdaField> = [],
+  pub returned_ref_ool: vector<integer> = [],
+  pub stored_ref_targets: vector<integer> = [],
+  pub lib_dirs: vector<text> = [],
+  pub flag_lib_dirs: vector<text> = [],
+  pub preloaded_uses: vector<PreloadedUse> = []
 }
 
 pub struct DeferredPar {
@@ -334,6 +354,10 @@ pub fn def_type_name(dt: integer) -> text {
 }
 
 pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
+  dg = diagnostics::new_diagnostics();
+  if !default && file != "" {
+    diagnostics::set_lint_scope_for(dg, file);
+  }
   El {
     b: ir::Bundle { data: ir::Data { definitions: [], source: 0 }, types: [], cwd: false },
     p: p,
@@ -346,6 +370,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     context: -1,
     line: 0,
     refused: [],
+    diags: dg,
     refused_at: [],
     refused_in: [],
     unbacked: [],
@@ -514,6 +539,39 @@ pub fn pos_at(el: El, i: integer) -> ir::Position {
   ir::Position { file: el.file, line: el.p.eline[j] ?? 0, pos: el.p.ecol[j] ?? 0 }
 }
 
+pub fn start_pos_at(el: El, i: integer) -> ir::Position {
+  if len(el.p.src) == 0 || i < 0 {
+    ln = if el.decl_line > el.line { el.decl_line } else { el.line };
+    return ir::Position { file: el.file, line: ln, pos: 0 };
+  }
+  j = if i >= len(el.p.src) { len(el.p.src) - 1 } else { i };
+  ir::Position { file: el.file, line: el.p.line[j] ?? 0, pos: el.p.col[j] ?? 0 }
+}
+
+pub fn diag_at_coded(el: El, lvl: integer, code: text, at: integer, msg: text) {
+  pos = if at >= 0 { start_pos_at(el, at) } else if el.at >= 0 { start_pos_at(el, el.at) } else {
+    ln = if el.decl_line > el.line { el.decl_line } else { el.line };
+    ir::Position { file: el.file, line: ln, pos: 0 }
+  };
+  diagnostics::add_at_coded(el.diags, lvl, code, msg, pos.file, pos.line, pos.pos);
+}
+
+pub fn diag_error(el: El, at: integer, msg: text) {
+  diag_at_coded(el, diagnostics::DG_ERROR, "", at, msg);
+}
+
+pub fn diag_error_coded(el: El, code: text, at: integer, msg: text) {
+  diag_at_coded(el, diagnostics::DG_ERROR, code, at, msg);
+}
+
+pub fn diag_warn(el: El, code: text, at: integer, msg: text) {
+  diag_at_coded(el, diagnostics::DG_WARNING, code, at, msg);
+}
+
+pub fn diag_advice(el: El, code: text, at: integer, msg: text) {
+  diag_at_coded(el, diagnostics::DG_ADVICE, code, at, msg);
+}
+
 // The first `Ident { name }` token at or after `from`.
 pub fn name_tok(el: El, from: integer, name: text) -> integer {
   i = from;
@@ -598,8 +656,58 @@ pub fn rename_def(el: El, d: integer, name: text) {
 // ── the libraries (src/data.rs `use_names`, the imports) ──────────────────────────────────
 
 // `Data::reset`'s part for the libraries: a pass loads them again, under the same sources.
+pub fn freeze_uses(el: El) {
+  frozen: vector<PreloadedUse> = [];
+  for u in el.use_names {
+    if u.name != "std" {
+      frozen += [PreloadedUse { name: u.name, source: u.source }];
+    }
+  }
+  el.preloaded_uses = frozen;
+}
+
+// `Parser::seed_from` (`loft#925`): build a fresh `El` in its own store seeded from a frozen
+// `TestBase` `El` so sibling test files never mutate the cached base in place.
+pub fn clone_base(base: El, p: syntax::Syntax, file: text) -> El {
+  e = new_el(p, file, false);
+  e.lib_dirs = [for x in base.lib_dirs { x }];
+  e.flag_lib_dirs = [for x in base.flag_lib_dirs { x }];
+  e.b.data.definitions = [for d in base.b.data.definitions { d }];
+  e.b.types = [for t in base.b.types { t }];
+  e.b.cwd = base.b.cwd;
+  for dn in base.names {
+    if sf_not_main(dn.key) {
+      e.names += [DefName { key: dn.key, nr: dn.nr }];
+    }
+  }
+  e.fn_fields_settled = base.fn_fields_settled;
+  e.value_structs = [for x in base.value_structs { x }];
+  e.lexeme_fields = [for x in base.lexeme_fields { x }];
+  e.width32_files = [for x in base.width32_files { x }];
+  e.bodies2 = [for x in base.bodies2 { x }];
+  e.preloaded_uses = [for u in base.preloaded_uses { PreloadedUse { name: u.name, source: u.source } }];
+  e.labels = [for l in base.labels { SourceLabel { name: l.name, source: l.source } }];
+  e.source_files = [for sf in base.source_files if sf.source != MAIN_SOURCE { SourceFile { name: sf.name, source: sf.source } }];
+  e.package_files = [for pf in base.package_files { pf }];
+  for pr in base.private {
+    if sf_not_main(pr.key) {
+      e.private += [PrivateImport { key: pr.key, nr: pr.nr }];
+    }
+  }
+  e.name_only = [for x in base.name_only { x }];
+  e.pass1_ended = [for x in base.pass1_ended { x }];
+  e
+}
+
+fn sf_not_main(k: text) -> boolean {
+  !k.starts_with("1\t")
+}
+
 pub fn reset_uses(el: El) {
   el.use_names = [UseSource { name: "std", source: STD_SOURCE }];
+  for u in el.preloaded_uses {
+    el.use_names += [UseSource { name: u.name, source: u.source }];
+  }
   el.pending = [];
   el.applied_imports = [];
   el.deferred_imports = [];

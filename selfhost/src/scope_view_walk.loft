@@ -35,6 +35,7 @@ use opt_vr_shape;
 use opt_names;
 use own;
 use cgen_types;
+use scope_value_struct;
 
 const ANY = 4294967295;
 const MAXD = 255;
@@ -68,7 +69,12 @@ struct VW {
   loop_level: integer,
   loop_edge: integer,
   dmap: vector<opt_vr_disturb::DPlace>,
-  dhas: vector<boolean>
+  dhas: vector<boolean>,
+  copy_rule_on: boolean,
+  copy_rule: vector<boolean>,
+  plain_binds: vector<boolean>,
+  cw_done: vector<boolean>,
+  cw_mask: vector<integer>
 }
 
 // The state an `if` arm or a loop's second walk starts from and leaves.
@@ -77,7 +83,8 @@ struct Snap {
   view_depth: vector<integer>,
   shaken: vector<integer>,
   shaken_by: vector<integer>,
-  maybe_own: vector<boolean>
+  maybe_own: vector<boolean>,
+  plain_binds: vector<boolean>
 }
 
 // `resolve_view_root`'s answer: the root place, the element reads the followed views add, and
@@ -106,6 +113,21 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
       dhas[e.d] = true;
     }
   }
+  nd = len(b.data.definitions);
+  copy_on = (env_variable("LOFT_NO_COPY_RULE") ?? "") == "";
+  cw_done: vector<boolean> = [for _ in 0..nd { false }];
+  cw_mask: vector<integer> = [for _ in 0..nd { 0 }];
+  crule: vector<boolean> = [for _ in 0..n { false }];
+  if copy_on {
+    wt = written_through_locals(b, code, cw_done, cw_mask);
+    links_reach_their_places(f, wt);
+    identity_compared_locals(b, code, wt);
+    for v in wt {
+      if v >= 0 && v < n {
+        crule[v] = true;
+      }
+    }
+  }
   w = VW {
     f: f,
     nframes: 1,
@@ -122,7 +144,12 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
     loop_level: 0,
     loop_edge: 0,
     dmap: dmap,
-    dhas: dhas
+    dhas: dhas,
+    copy_rule_on: copy_on,
+    copy_rule: crule,
+    plain_binds: [for _ in 0..n { false }],
+    cw_done: cw_done,
+    cw_mask: cw_mask
   };
   walk_block(w, b, [code]);
   res: vector<integer> = [for _ in 0..n { -1 }];
@@ -146,7 +173,8 @@ fn snap(w: VW) -> Snap {
     view_depth: [for x in w.view_depth { x }],
     shaken: [for x in w.shaken { x }],
     shaken_by: [for x in w.shaken_by { x }],
-    maybe_own: [for x in w.maybe_own { x }]
+    maybe_own: [for x in w.maybe_own { x }],
+    plain_binds: [for x in w.plain_binds { x }]
   }
 }
 
@@ -156,6 +184,7 @@ fn restore(w: VW, s: Snap) {
   w.shaken = [for x in s.shaken { x }];
   w.shaken_by = [for x in s.shaken_by { x }];
   w.maybe_own = [for x in s.maybe_own { x }];
+  w.plain_binds = [for x in s.plain_binds { x }];
 }
 
 fn has_entry(open: vector<Entry>, frame: integer, view: integer, c: integer, f: integer) -> boolean {
@@ -217,7 +246,13 @@ fn merge(a: Snap, b: Snap) -> Snap {
       own[e.view] = true;
     }
   }
-  Snap { open: open, view_depth: depth, shaken: shaken, shaken_by: shaken_by, maybe_own: own }
+  pb: vector<boolean> = [for x in a.plain_binds { x }];
+  for x in b.plain_binds {
+    if x {
+      pb[x#index] = true;
+    }
+  }
+  Snap { open: open, view_depth: depth, shaken: shaken, shaken_by: shaken_by, maybe_own: own, plain_binds: pb }
 }
 
 fn walk_block(w: VW, b: ir::Bundle, stmts: vector<ir::Node>) {
@@ -366,9 +401,11 @@ fn leaf(w: VW, b: ir::Bundle, stmt: ir::Node) {
   early = callee_argument_uses(w, b, stmt);
   if len(early) > 0 {
     producers(w, b, stmt);
+    shake_written_inline(w, b, stmt);
     established(w, b, stmt);
     note_uses(w, b, stmt, []);
     callees(w, b, stmt);
+    shake_written_by_calls(w, b, stmt);
     note_uses(w, b, stmt, early);
   } else {
     disturb(w, b, stmt);
@@ -509,8 +546,10 @@ fn int_arg(args: vector<ir::Node>, i: integer) -> integer? {
 // port: view_walk.rs fn disturb / disturb_parts — every disturbance anywhere in `stmt`.
 fn disturb(w: VW, b: ir::Bundle, stmt: ir::Node) {
   producers(w, b, stmt);
+  shake_written_inline(w, b, stmt);
   established(w, b, stmt);
   callees(w, b, stmt);
+  shake_written_by_calls(w, b, stmt);
 }
 
 // The inline producers of `disturbance.rs`: `reshaped_containers` (with `released_children`),
@@ -858,11 +897,21 @@ fn count_vars_in(n: ir::Node, st: Early) {
 fn walk_early(w: VW, b: ir::Bundle, n: ir::Node, st: Early) {
   match n {
     NdLoop => { st.has_loop = true; },
-    NdCall { def_nr, args } => if call_disturbs_below(w, b, def_nr, args) {
+    NdCall { def_nr, args } => if call_disturbs_below(w, b, def_nr, args) || call_writes_below(w, b, n) {
       st.calls += 1;
       if st.calls == 1 && !st.has_loop {
         for a in args {
           if argument_cannot_carry_a_view(b, def_nr, a#index, a) {
+            count_vars_in(a, st);
+          }
+        }
+      }
+    },
+    NdCallRef { args } => if call_writes_below(w, b, n) {
+      st.calls += 1;
+      if st.calls == 1 && !st.has_loop {
+        for a in args {
+          if argument_cannot_carry_a_view(b, -1, a#index, a) {
             count_vars_in(a, st);
           }
         }
@@ -1038,6 +1087,7 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   w.shaken[var] = -1;
   w.shaken_by[var] = -1;
   w.maybe_own[var] = false;
+  w.plain_binds[var] = false;
   w.open = [for e in w.open if e.view != var { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
   w.wc_c[var] = -1;
   w.wc_f[var] = -1;
@@ -1071,7 +1121,11 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
     idx = 0;
   }
   deepest = -1;
-  for p in value_view_places_depth(b, rhs, w.f) {
+  places = value_view_places_depth(b, rhs, w.f);
+  if len(places) == 0 {
+    inherit_linked_view(w, b, var, idx, rhs);
+  }
+  for p in places {
     r = resolve(w, p.v, p.f);
     for h in r.hops {
       if h#index % 2 == 0 && !has_entry(w.open, idx, var, h, r.hops[h#index + 1]!) {
@@ -1089,6 +1143,7 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   if deepest >= 0 {
     w.view_depth[var] = if deepest > MAXD { MAXD } else { deepest };
   }
+  note_plain_bind(w, var, rhs);
 }
 
 // A place a value views: the root variable, the field (`ANY` the whole variable), the depth.
@@ -1252,4 +1307,498 @@ fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: 
     }
   }
   view_place_in(b, ops[k]!, f, inner, depth + 1, out);
+}
+
+// `@FR-B-Ref-Intro`, `@FR-B-Ref-Repoint` — a link bound from another open link or local inherits its places.
+fn inherit_linked_view(w: VW, b: ir::Bundle, v: integer, idx: integer, rhs: ir::Node) {
+  src = -1;
+  match scope_fn::unspan(rhs) {
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      if (nm == "OpVarRef" || nm == "OpCreateStack") && len(args) > 0 {
+        match scope_fn::unspan(args[0]!) { NdVar { n } => { src = n; }, _ => {} }
+      } else if nm == "OpRefFromChildRec" && len(args) > 0 {
+        match scope_fn::unspan(args[0]!) {
+          NdVar { n } => if scope_fn::is_compiler_generated(w.f, n) { src = n; },
+          _ => {}
+        }
+      }
+    },
+    NdVar { n } => if scope_fn::has(own::tp_depend(w.f, v), n) { src = n; },
+    _ => {}
+  }
+  if src < 0 || src == v || !in_range(w, src) {
+    return;
+  }
+  copied_c: vector<integer> = [];
+  copied_f: vector<integer> = [];
+  for fr in 0..w.nframes {
+    for e in w.open {
+      if e.frame == fr && e.view == src {
+        copied_c += [e.c];
+        copied_f += [e.f];
+      }
+    }
+  }
+  if len(copied_c) == 0 {
+    if scope_fn::is_compiler_generated(w.f, src) || !holds_dbref_tp(scope_fn::tp(w.f, src)) {
+      return;
+    }
+    copied_c += [src];
+    copied_f += [ANY];
+    w.wc_c[v] = src;
+    w.wc_f[v] = ANY;
+  }
+  for c in copied_c {
+    fld = copied_f[c#index]!;
+    if !has_entry(w.open, idx, v, c, fld) {
+      w.open += [Entry { frame: idx, view: v, c: c, f: fld }];
+    }
+  }
+  if w.view_depth[src]! >= 0 {
+    w.view_depth[v] = w.view_depth[src]!;
+  }
+  if w.wc_c[src]! >= 0 {
+    w.wc_c[v] = w.wc_c[src]!;
+    w.wc_f[v] = w.wc_f[src]!;
+  }
+  if w.maybe_own[src]! {
+    w.maybe_own[v] = true;
+  }
+}
+
+fn holds_dbref_tp(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyReference => true,
+    TyEnum { is_ref } => is_ref,
+    TyVector => true,
+    TyRefVar => true,
+    _ => scope_fn::is_keyed(t)
+  }
+}
+
+// `@FR-B-Copy` — is `Set(v, rhs)` a plain bind the copy rule covers?
+fn is_plain_bind(f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
+  if v < 0 || v >= scope_fn::count(f) {
+    return false;
+  }
+  nm = scope_fn::name(f, v);
+  vr = f.variables[v]!;
+  if nm.starts_with("_") || scope_fn::is_compiler_generated(f, v) || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) || is_place_link(f, v) || vr.amp_link || scope_fn::was_loop_var(f, v) || nm.contains("#") {
+    return false;
+  }
+  // Keyed view / `&` container link (`h2 = &h` keeps deps, whereas plain `h2 = h` copies with no deps).
+  if scope_fn::is_keyed(scope_fn::tp(f, v)) && len(own::tp_depend(f, v)) > 0 {
+    return false;
+  }
+  match scope_fn::unspan(rhs) {
+    NdVar { n: src } => {
+      if own::is_loop_step_view(f, src) {
+        return false;
+      }
+      // `&` vector/keyed link (`lv = &vb` -> `lv: vector<T>["vb"] = vb`, whereas plain `lv = vb` copies).
+      if (scope_fn::base(scope_fn::tp(f, v)) is TyVector || scope_fn::is_keyed(scope_fn::tp(f, v))) && scope_fn::has(own::tp_depend(f, v), src) {
+        return false;
+      }
+    },
+    _ => {}
+  }
+  true
+}
+
+fn note_plain_bind(w: VW, v: integer, rhs: ir::Node) {
+  if !in_range(w, v) {
+    return;
+  }
+  w.plain_binds[v] = false;
+  if !w.copy_rule_on || !is_plain_bind(w.f, v, rhs) {
+    return;
+  }
+  k = first_entry(w, v);
+  if k < 0 {
+    return;
+  }
+  container = w.open[k]!.c;
+  w.plain_binds[v] = true;
+  if w.copy_rule[v]! {
+    record(w.out, w.out_c, v, container, w.loop_edge);
+  }
+}
+
+fn identity_compared_locals(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      if (nm == "OpEqRef" || nm == "OpNeRef") && len(args) == 2 && !is_null_node(b, args[0]!) && !is_null_node(b, args[1]!) {
+        for side in args {
+          match scope_fn::unspan(side) {
+            NdVar { n: v } => if !scope_fn::has(out, v) { out += [v]; },
+            _ => {}
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    identity_compared_locals(b, c, out);
+  }
+}
+
+fn is_null_node(b: ir::Bundle, x: ir::Node) -> boolean {
+  match scope_fn::unspan(x) {
+    NdNull => true,
+    NdCall { def_nr, args } => len(args) == 0 && scope_args::def_name(b, def_nr) == "OpNullRefSentinel",
+    _ => false
+  }
+}
+
+fn links_reach_their_places(f: ir::Function, written: vector<integer>) {
+  n = scope_fn::count(f);
+  more = true;
+  while more {
+    more = false;
+    added: vector<integer> = [];
+    for v in written {
+      if v >= 0 && v < n && !scope_fn::is_argument(f, v) {
+        vr = f.variables[v]!;
+        is_lk = scope_fn::is_compiler_generated(f, v) || vr.amp_link || scope_fn::was_loop_var(f, v) || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar);
+        if is_lk {
+          for d in own::tp_depend(f, v) {
+            if d >= 0 && d < n && !scope_fn::has(written, d) && !scope_fn::has(added, d) {
+              added += [d];
+              more = true;
+            }
+          }
+        }
+      }
+    }
+    written += added;
+  }
+}
+
+fn collect_arg_roots(b: ir::Bundle, arg: ir::Node, env: Env, depth: integer, out: vector<integer>) {
+  if depth > 16 {
+    return;
+  }
+  u = scope_fn::unspan(arg);
+  match u {
+    NdVar { n: v } => {
+      k = len(env.vars) - 1;
+      while k >= 0 {
+        if env.vars[k]! == v {
+          collect_arg_roots(b, env.vals[k]!, env, depth + 1, out);
+          return;
+        }
+        k -= 1;
+      }
+      if !scope_fn::has(out, v) {
+        out += [v];
+      }
+    },
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      if own::is_projection_op(b, def_nr) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable" || ((nm == "OpCreateStack" || nm == "OpVarRef") && len(args) == 1) {
+        if len(args) > 0 {
+          collect_arg_roots(b, args[0]!, env, depth + 1, out);
+        }
+      } else if b.data.definitions[def_nr] != null && b.data.definitions[def_nr]!.returned_ref {
+        rdeps = scope_fn::depend(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid);
+        p = if len(rdeps) > 0 { rdeps[0]! } else { 0 };
+        if p >= 0 && p < len(args) {
+          collect_arg_roots(b, args[p]!, env, depth + 1, out);
+        }
+      }
+    },
+    NdIf { t, f } => {
+      collect_arg_roots(b, t, env, depth + 1, out);
+      collect_arg_roots(b, f, env, depth + 1, out);
+    },
+    NdInsert { items } => collect_seq_arg_roots(b, items, true, env, depth, out),
+    NdBlock { block } => collect_seq_arg_roots(b, block[0]!.operators, false, env, depth, out),
+    _ => {}
+  }
+}
+
+fn collect_seq_arg_roots(b: ir::Bundle, items: vector<ir::Node>, is_ins: boolean, env: Env, depth: integer, out: vector<integer>) {
+  if len(items) == 0 {
+    return;
+  }
+  last = items[len(items) - 1]!;
+  inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }] };
+  for it in items[0..len(items) - 1] {
+    match scope_fn::unspan(it) {
+      NdSet { var, inner: val } => {
+        inner.vars += [var];
+        inner.vals += [val];
+      },
+      _ => {}
+    }
+  }
+  before = len(out);
+  collect_arg_roots(b, last, inner, depth + 1, out);
+  if len(out) == before && is_ins {
+    match scope_fn::unspan(last) {
+      NdCall { args: li } => if len(li) > 0 {
+        match scope_fn::unspan(li[0]!) {
+          NdVar { n: t } => if !scope_fn::has(out, t) { out += [t]; },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+fn arg_roots(b: ir::Bundle, arg: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  collect_arg_roots(b, arg, Env { vars: [], vals: [] }, 0, out);
+  out
+}
+
+fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, visiting: vector<integer>) -> integer {
+  if callee < 0 || callee >= len(b.data.definitions) {
+    return 0;
+  }
+  if cw_done[callee]! {
+    return cw_mask[callee]!;
+  }
+  def = b.data.definitions[callee]!;
+  if len(def.code) == 0 || (def.code[0]! is NdNull) || scope_fn::has(visiting, callee) {
+    return 0;
+  }
+  vis: vector<integer> = [for x in visiting { x }];
+  vis += [callee];
+  written: vector<integer> = [];
+  scope_value_struct::find_field_written_vars(b, def.code[0]!, written);
+  func = def.variables;
+  links_reach_their_places(func, written);
+  mask = 0;
+  for v in written {
+    if v >= 0 && v < 60 && scope_fn::is_argument(func, v) && !(scope_fn::tp(func, v) is TyRefVar) && !scope_fn::name(func, v).starts_with("__") {
+      mask = mask | (1 << v);
+    }
+  }
+  onward: vector<integer> = [];
+  collect_onward_calls(b, func, def.code[0]!, onward);
+  k = 0;
+  while k + 2 < len(onward) {
+    c = onward[k]!;
+    i = onward[k + 1]!;
+    v = onward[k + 2]!;
+    cm = callee_written_mask(b, c, cw_done, cw_mask, vis);
+    if i >= 0 && i < 60 && ((cm >> i) & 1) != 0 && v >= 0 && v < 60 {
+      mask = mask | (1 << v);
+    }
+    k += 3;
+  }
+  cw_done[callee] = true;
+  cw_mask[callee] = mask;
+  mask
+}
+
+fn collect_onward_calls(b: ir::Bundle, func: ir::Function, n: ir::Node, onward: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: c, args } => {
+      if c >= 0 && c < len(b.data.definitions) && !b.data.definitions[c]!.name.starts_with("Op") {
+        for arg in args {
+          i = arg#index;
+          for v in arg_roots(b, arg) {
+            if scope_fn::is_argument(func, v) {
+              onward += [c, i, v];
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    collect_onward_calls(b, func, ch, onward);
+  }
+}
+
+fn call_written_roots(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+  written: vector<integer> = [];
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: callee, args } => {
+      if callee < 0 || callee >= len(b.data.definitions) {
+        return written;
+      }
+      def = b.data.definitions[callee]!;
+      if def.name.starts_with("Op") {
+        return written;
+      }
+      pmask = callee_written_mask(b, callee, cw_done, cw_mask, []);
+      no_body = len(def.code) == 0 || (def.code[0]! is NdNull);
+      safe_native = def.name == "n_hash_sorted" || def.name == "n_hash_unsorted";
+      for arg in args {
+        i = arg#index;
+        is_ref_param = i < len(def.attributes) && (scope_fn::base(def.attributes[i]!.typedef[0] ?? ir::TyVoid) is TyRefVar);
+        param_written = i < 60 && ((pmask >> i) & 1) != 0;
+        if param_written || (no_body && !safe_native) || is_ref_param {
+          for r in arg_roots(b, arg) {
+            if !scope_fn::has(written, r) {
+              written += [r];
+            }
+          }
+        }
+      }
+    },
+    NdCallRef { args } => {
+      for arg in args {
+        for r in arg_roots(b, arg) {
+          if !scope_fn::has(written, r) {
+            written += [r];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  written
+}
+
+fn written_through_locals(b: ir::Bundle, body: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+  written: vector<integer> = [];
+  scope_value_struct::find_field_written_vars(b, body, written);
+  walk_written_calls(b, body, cw_done, cw_mask, written);
+  written
+}
+
+fn walk_written_calls(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>, written: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall => {
+      for r in call_written_roots(b, u, cw_done, cw_mask) {
+        if !scope_fn::has(written, r) {
+          written += [r];
+        }
+      }
+    },
+    NdCallRef => {
+      for r in call_written_roots(b, u, cw_done, cw_mask) {
+        if !scope_fn::has(written, r) {
+          written += [r];
+        }
+      }
+    },
+    NdReturn { inner } => {
+      match scope_fn::unspan(inner) {
+        NdVar { n: v } => if !scope_fn::has(written, v) { written += [v]; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    walk_written_calls(b, ch, cw_done, cw_mask, written);
+  }
+}
+
+fn call_writes_below(w: VW, b: ir::Bundle, n: ir::Node) -> boolean {
+  w.copy_rule_on && len(call_written_roots(b, n, w.cw_done, w.cw_mask)) > 0
+}
+
+fn has_any_plain_bind(w: VW) -> boolean {
+  for x in w.plain_binds {
+    if x {
+      return true;
+    }
+  }
+  false
+}
+
+fn collect_stmt_call_roots(w: VW, b: ir::Bundle, n: ir::Node, roots: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) && !b.data.definitions[def_nr]!.name.starts_with("Op") {
+        for r in written_through_locals(b, u, w.cw_done, w.cw_mask) {
+          if !scope_fn::has(roots, r) {
+            roots += [r];
+          }
+        }
+      }
+    },
+    NdCallRef => {
+      for r in written_through_locals(b, u, w.cw_done, w.cw_mask) {
+        if !scope_fn::has(roots, r) {
+          roots += [r];
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    collect_stmt_call_roots(w, b, ch, roots);
+  }
+}
+
+// `@FR-B-Copy` — shake plain binds whose place `stmt` writes by a CALL.
+fn shake_written_by_calls(w: VW, b: ir::Bundle, stmt: ir::Node) {
+  if !w.copy_rule_on || !has_any_plain_bind(w) {
+    return;
+  }
+  roots: vector<integer> = [];
+  collect_stmt_call_roots(w, b, stmt, roots);
+  if len(roots) == 0 {
+    return;
+  }
+  containers: vector<integer> = [for r in roots { r }];
+  for e in w.open {
+    if scope_fn::has(roots, e.view) && !scope_fn::has(containers, e.c) {
+      containers += [e.c];
+    }
+  }
+  for e in w.open {
+    if in_range(w, e.view) && w.plain_binds[e.view]! && !scope_fn::has(roots, e.view) && scope_fn::has(containers, e.c) {
+      record(w.shaken, w.shaken_by, e.view, e.c, w.loop_edge);
+    }
+  }
+}
+
+// `@FR-B-Copy` — shake plain binds whose place `stmt` writes inline by another route (`a.left.key = 9` after `ka = a.left`).
+fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
+  if !w.copy_rule_on || !has_any_plain_bind(w) {
+    return;
+  }
+  u = scope_fn::unspan(stmt);
+  match u {
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
+      if nm == "OpCopyRecord" && len(args) == 3 {
+        raw = int_arg(args, 2);
+        if raw != null && raw! >= 0 && raw! <= 65535 && (raw! & 16384) == 0 {
+          p = arg_place(b, args, 1);
+        }
+      } else if nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpMoveChildRec" || nm == "OpClearVector" || nm == "OpChildRecInPlace" || nm == "OpNewRecord" || nm == "OpHashRemove" {
+        p = arg_place(b, args, 0);
+        if nm.starts_with("OpSet") && nm != "OpSetChildRec" && len(args) >= 2 && p.depth == 0 {
+          off = int_arg(args, 1);
+          if off != null {
+            p = opt_vr_disturb::Place { v: p.v, f: opt_vr_disturb::add_offset(p.f, off!), depth: 0 };
+          }
+        }
+      } else if nm == "OpRemove" {
+        p = arg_place(b, args, 1);
+      }
+      if p.v >= 0 {
+        r = resolve(w, p.v, p.f);
+        for e in w.open {
+          if in_range(w, e.view) && w.plain_binds[e.view]! && p.v != e.view && e.c == r.c && (e.f == r.f || e.f == ANY || r.f == ANY) {
+            record(w.shaken, w.shaken_by, e.view, r.c, w.loop_edge);
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    shake_written_inline(w, b, ch);
+  }
 }

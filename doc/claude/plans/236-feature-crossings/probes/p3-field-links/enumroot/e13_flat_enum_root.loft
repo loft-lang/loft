@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link from a struct-enum local, the `is` proof of presence (p3-field-links.md § the enum root).
+// a non-recursive enum root keeps its frame slot
+// EXPECT: 9
+enum Sh { Sq { s: integer }, Ci { r: integer } }
+fn main() { x: Sh = Sq { s: 2 }; c = &x; c = Ci { r: 9 }; match x { Ci { r } => println("{r}"), Sq { s } => println("{s}") } }

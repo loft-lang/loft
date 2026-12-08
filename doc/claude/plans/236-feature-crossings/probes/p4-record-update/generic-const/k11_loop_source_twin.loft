@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a field write through a generic const parameter, and a generic loop writing the field it walks (p4-record-update.md § Found on the way, P4-D12, P4-D14; `@FR-Const-Value`).
+// EXPECT: (what the concrete body answers)
+struct Bag { items: vector<integer>, n: integer }
+fn f(b: Bag) -> integer { q = b; s = 0; for x in q.items { q.items = [x]; s += 1; } s }
+fn main() { b = Bag { items: [1, 2, 3], n: 0 }; println("{f(b)}"); }

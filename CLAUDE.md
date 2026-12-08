@@ -105,6 +105,14 @@ the owner's call), or it moves to the suite's attic, which is still tested night
 count of unlinked programs is a ratchet ([TESTING.md § Curating the
 suite](doc/claude/TESTING.md)).
 
+**Every new defined `.loft` test must pass loft-in-loft** (owner): run
+`python3 selfhost/bench/lil_check.py <file.loft>` before committing any new suite cell,
+`tests/{scripts,docs,reference,comparisons}/*.loft`, or `lib/*/tests/*.loft` file.  Both
+self-hosted halves (loft front end + bytecode runner, and loft front end + loft `cgen`) must
+report `agree` and `pass`; `selfhost/bench/loft_in_loft.fails.tsv` is a shrink-only ratchet
+enforced by `tests/doc_hygiene.rs` and `.github/workflows/loft-in-loft.yml`
+([TESTING.md § Self-hosted test runner gate](doc/claude/TESTING.md#self-hosted-test-runner-gate)).
+
 ## Architecture — execution path
 
 ```
@@ -170,6 +178,10 @@ src/main.rs            CLI; loads default/ then user file
 - **Shared knowledge:** anything durable an agent records to private memory must ALSO land in the
   right repo doc (memory is per-agent; the repo is the shared channel). Keep machine-specific values
   out of shared docs.
+- **Context budget:** read narrow (`grep -n` + 30–60-line windows), batch parallel reads/edits in
+  one turn, delegate broad cross-file reads to a read-only subagent that returns a diff spec,
+  batch compatible edits per slow build, pass `-q` to noisy commands, and `/compact` after each
+  committed batch ([DEVELOPMENT.md § Keeping the context budget small](doc/claude/DEVELOPMENT.md#keeping-the-context-budget-small)).
 
 ---
 

@@ -55,6 +55,22 @@ Do not draw the candidate rules from the rule text or from the defect list. Both
 model in force, so every option derived from them inherits it. A defect list in particular
 cannot question its own premise: it records what the current rule calls wrong.
 
+### When the corpus never writes the form
+
+The use cases come from the implementation corpus: the consumers and the libraries, on the
+same footing as the speed tests, which are built only from routines real programs contain.
+But the corpus is written against the language as it is, so its absences are biased (the
+owner). A form the language refuses or punishes never appears, and the workaround reads as
+the natural form. An absence counts as *nobody wants this* only when all three hold:
+
+1. **The form compiles and runs.** A refused form is absent by construction. For it, look
+   for the workaround's signature instead: an inline index where an accessor would be, a
+   consumer's gotcha note, an issue.
+2. **Nothing steered writers away from it**: not the `loft-write` skill, the docs or a
+   diagnostic.
+3. **It was never tried and removed.** Run `git log -G '<form>'` over the consumers and the
+   libraries. A form added and rewritten later was wanted, and then pushed off.
+
 ### Worked example — copy leases (`@PLN163`)
 
 The question began as a family of "released twice" defects for types with an `OpDrop` hook, and

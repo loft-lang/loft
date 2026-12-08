@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — a value struct is a value everywhere (P5-R1, p5-user-operators.md): a write through a new name leaves the source.
+// control: `&` is the link — a local written through a `&` parameter and through a local link.
+// EXPECT: 9 40
+value struct V { x: integer }
+struct Hold { h: V }
+fn bump(q: &V) { q.x = 9; }
+fn main() { a = V { x: 1 }; bump(a); b = V { x: 1 }; r = &b; r = V { x: 40 }; println("{a.x} {b.x}"); }
