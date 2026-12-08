@@ -345,6 +345,33 @@ fn run() -> integer {
     .result(Value::Int(8_000_900));
 }
 
+// `@FR-O-Witness` (loft#2848) — a local with an owner witness is never freed by name: the frame
+// releases its store through the witness.  The debug build's leak checker must read that leg as
+// the emitter does, or it calls the local a leak.  `x` is captured over `mk(1)`'s store and then
+// rebound to a copy of `base.inner` (`@FR-B-Copy`): 40 * 100 + 1, and `base` keeps 40.
+// @falsified-at: dc17c73ce8 (main) under debug assertions — `check_ref_leaks` panics on `x`.
+#[test]
+fn issue_2848_a_witnessed_captured_local_is_released_through_its_witness() {
+    code!(
+        "struct In { v: integer }
+struct Bx { inner: In }
+fn mk(n: integer) -> In { In { v: n } }
+fn early(base: Bx) -> integer {
+    x = mk(1);
+    f = fn() -> integer { x.v };
+    x = base.inner;
+    x.v = 9;
+    base.inner.v * 100 + f()
+}
+fn run() -> integer {
+    b = Bx { inner: In { v: 40 } };
+    early(b) * 100 + b.inner.v
+}"
+    )
+    .expr("run()")
+    .result(Value::Int(400_140));
+}
+
 // Within-frame closures keep working: the record's frame-exit free cascades
 // the captured store, so nothing leaks and the capture stays live for the
 // whole frame.
