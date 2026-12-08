@@ -4048,7 +4048,7 @@ use a separate collection or add after the loop"
         // split one type's behaviour in two — the declared-nullable field cleared while
         // the identical field spelled without the `?` dropped the statement in silence,
         // keeping the records it was told to release.
-        if matches!(s_type, Type::Null) {
+        if matches!(s_type.base(), Type::Null) {
             // loft#917 — and now it also MARKS the field absent, which is what makes
             // the reader half work: `= null` and `= []` both release the records, and
             // only the first leaves the reserved id behind.
@@ -10044,7 +10044,7 @@ use a separate collection or add after the loop"
             && var_nr == u16::MAX
             && op == "+="
             && dbref_append_target
-            && let Type::Vector(elm_tp, _) = f_type
+            && let Type::Vector(elm_tp, _) = f_type.base()
             && !matches!(code, Value::Insert(_))
         {
             let elm_tp = (**elm_tp).clone();
