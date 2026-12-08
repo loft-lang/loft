@@ -247,13 +247,14 @@ class the README started from, and no program measured has it.
    `INTERNALS.md` § Vector walks, `BOTH_BACKEND_WALK_SWITCHES.md`, `@C195`,
    `CHANGELOG_TECHNICAL.md`.  Then the close, which waits on the owner's two calls below.
 
-**Left to the owner.**  (1) Where the count of registered walks is held (README open
-question 4).  (2) An insert at the place of the walk's own removed element: the walk's next
-element is the one now at that place, so is the inserted one ahead of the walk or behind it?
-`(I-Position)` does not say.  The table gives it (the place is one less after the removal, so
-the insert lands ahead), and the cursor form now does the same:
-`a = [1, 2, 3, 4]; for x in a { if x == 2 { a.remove(1); a.insert(1, 9); } }` visits
-`1 2 9 3 4`.  The other reading visits `1 2 3 4`.
+**Left to the owner.**  Where the count of registered walks is held (README open question 4).
+The insert at the place of the walk's own removed element is decided (owner, 2026-12-08):
+it is behind the walk, `(I-Position)`.  The walk stands in the gap the element left until
+its next step, so `a.remove(1); a.insert(1, 9)` at 2 visits `1 2 3 4`, and a replacement by
+removal and insert gives the replacement no turn in either order.  The table and the C
+runtime carry it as each walk's `gone`; the compiled forward walk reads it off `n == i`, and a
+compiled reverse walk keeps a `walk_gone` local.  The cell is
+`rules/iteration/I-Position/an-insert-where-the-walks-own-element-was-removed-is-behind-the-walk`.
 
 P2 joins step 3 only if @PLN239's variant *by index, followed* is built before this plan
 closes.  Otherwise a move in a callee is a class the table keeps.

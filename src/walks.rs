@@ -64,6 +64,9 @@ struct Slot {
     site: u16,
     generation: u32,
     live: bool,
+    /// The element given last was removed since the step (`@FR-I-Position`): the walk stands
+    /// in the gap it left, and an insert there is behind it.
+    gone: bool,
 }
 
 #[derive(Default)]
@@ -261,6 +264,7 @@ pub fn begin(
             site: 0,
             generation: 0,
             live: false,
+            gone: false,
         });
         t.slots.len() - 1
     };
@@ -279,6 +283,7 @@ pub fn begin(
         site,
         generation,
         live: true,
+        gone: false,
     };
     wt.live += 1;
     handle(idx as u32, generation)
@@ -349,6 +354,7 @@ pub fn step(h: i64, db: &DbRef, alloc: &mut Allocations) -> i64 {
     }
     t.slots[idx].place = next;
     t.slots[idx].item_at = next;
+    t.slots[idx].gone = false;
     next
 }
 
@@ -471,6 +477,7 @@ pub fn begin_item(db: &DbRef, at: i64, coro_uid: u64, alloc: &mut Allocations) -
             site: 0,
             generation: 0,
             live: false,
+            gone: false,
         });
         t.slots.len() - 1
     };
@@ -489,6 +496,7 @@ pub fn begin_item(db: &DbRef, at: i64, coro_uid: u64, alloc: &mut Allocations) -
         site: 0,
         generation,
         live: true,
+        gone: false,
     };
     wt.live += 1;
     handle(idx as u32, generation)
@@ -597,8 +605,11 @@ fn apply_own(wt: &mut WalkTable, c: &WalkCall) -> bool {
             let k = c.a;
             for s in &mut t.slots {
                 if s.live && s.store_nr == store_nr && s.vec_rec == target {
+                    // A rotation moves the walk's element, it does not remove it.
+                    let gone = s.gone;
                     apply_removed_slot(s, 0);
                     apply_inserted_slot(s, k - 1, 1);
+                    s.gone = gone;
                 }
             }
         }
@@ -670,6 +681,7 @@ fn walks_vector(t: &Table, c: &WalkCall) -> bool {
 fn clear_slot(s: &mut Slot, reset_rec: bool) {
     s.place = -1;
     s.item_at = -1;
+    s.gone = false;
     s.lo = 0;
     if s.hi != OPEN_HI {
         s.hi = 0;
@@ -738,7 +750,15 @@ fn apply_inserted_slot(s: &mut Slot, at: i64, count: i64) {
     if count <= 0 || s.place == EXHAUSTED {
         return;
     }
-    if at <= s.place {
+    // An insert behind the walk moves its place.  Where the walk's element was removed since
+    // the step, the walk stands in the gap it left, and an insert into that gap is behind it:
+    // as if inserted before the element (`@FR-I-Position`).
+    let behind = if s.rev {
+        at < s.place || (at == s.place && !s.gone)
+    } else {
+        at <= s.place || (s.gone && at == s.place + 1)
+    };
+    if behind {
         s.place += count;
     }
     if s.item_at >= 0 && at <= s.item_at {
@@ -759,6 +779,7 @@ fn apply_removed_slot(s: &mut Slot, at: i64) {
     if s.item_at >= 0 {
         if at == s.item_at {
             s.item_at = -1;
+            s.gone = true;
         } else if at < s.item_at {
             s.item_at -= 1;
         }

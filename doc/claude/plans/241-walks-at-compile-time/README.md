@@ -26,9 +26,9 @@ classes occur in it: F2, the holder, a callee's move, the generator) and each ro
 [finishing.md](finishing.md).  Every class has its cases, written and answering on both
 backends.  The holder form (P1c), F2's finer proof (P1d) and P1b step b are built, what the
 table is for is written (`@C195`), P5's crossing pass is done and its defect (loft#2840) fixed,
-and the docs are written.  The close waits on two owner calls: where the walk count is held
-(open question 4), and whether an insert at the place of the walk's own removed element is
-ahead of the walk (finishing.md § The order to close).
+and the docs are written.  The close waits on one owner call: where the walk count is held
+(open question 4).  An insert at the place of the walk's own removed element is behind the
+walk (`(I-Position)`, finishing.md § The order to close).
 
 ## Goal
 

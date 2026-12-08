@@ -32,6 +32,14 @@ what to write instead: declare the value `const` (a parameter `p: const T`, a lo
 happened — instead of stopping the program when it runs.  To change a copy, bind one
 (`w = x`).
 
+**An element inserted where a loop's current element was removed is not visited.**  When a
+`for` loop over a vector removes the element it is on and inserts at that index — a
+replacement — the inserted element used to be visited next, so replacing every element this
+way never ended.  It is now behind the loop, as if inserted before the removed element, in
+either order of the two calls: `for x in v { v.remove(i); v.insert(i, x * 10); i += 1; }`
+visits each element once, as `v[i] = x * 10` does.  A loop that relied on visiting the
+inserted element can insert one index further on.
+
 **On a linked list, a removal through a link is `slot#remove`.**  Through a `&` link to a node
 of a list, `slot = slot.next` (remove the node) and `slot = &slot.next` (step to the next one)
 differed by one `&`, and a forgotten `&` emptied the list without a word.  `slot = slot.next`

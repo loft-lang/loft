@@ -96,13 +96,18 @@ struct Walked<'a> {
 /// What a move does to a plain walk beyond the index `x#index` (`@FR-I-Index`).
 #[derive(Clone, Copy)]
 enum Own {
-    /// A registered walk steps from the table, and a reverse walk steps down from the index
-    /// to the element before the place, which no removal at or after it moves.
+    /// A registered walk steps from the table.
     Index,
+    /// A plain reverse walk steps down from the index to the element before the place, which
+    /// no removal at or after it moves.  Where its body both removes and inserts, `gone` says
+    /// the element given last was removed since the step: the walk stands in the gap it left,
+    /// and an insert at the index is behind it, as the table's `gone` (`@FR-I-Position`).
+    Down(Option<u16>),
     /// A plain forward walk steps to its cursor `n`, `(I-Next)`'s next position, kept beside
     /// the index: `n` is one past the index until the element itself is removed, then the
     /// index itself, where the element after it now is.  Each move shifts `n` by the
-    /// lowering table as it shifts the index, so the step reads a number, not a mark.
+    /// lowering table as it shifts the index, so the step reads a number, not a mark.  So
+    /// `n == i` is the table's `gone`: an insert at `i` then lands behind the walk.
     Next(u16),
     /// A walk whose vector is `holder[at]`, `at` the index: the removal of the walked vector
     /// itself leaves no place for it, so `at` becomes null and the walk's next read of its
@@ -454,7 +459,16 @@ impl Parser {
         let views = self.loop_views(&lp.operators, vec_expr, vectors, ids, scope);
         let (header, body) = lp.operators.split_first_mut()?;
         let (own, init) = if rev {
-            (Own::Index, Vec::new())
+            if removes_and_inserts(body, vectors, ids, index) {
+                let gone = self.vars.add_unique("walk_gone", &Type::Boolean, scope);
+                self.vars.defined(gone);
+                (
+                    Own::Down(Some(gone)),
+                    vec![v_set(gone, Value::Boolean(false))],
+                )
+            } else {
+                (Own::Down(None), Vec::new())
+            }
         } else {
             let tp = self.vars.tp(index).clone();
             let next = self.vars.add_unique("walk_next", &tp, scope);
@@ -481,6 +495,9 @@ impl Parser {
         }
         if let Own::Next(next) = own {
             lp.operators.insert(1, v_set(next, one_past(index, ids)));
+        }
+        if let Own::Down(Some(gone)) = own {
+            lp.operators.insert(1, v_set(gone, Value::Boolean(false)));
         }
         Some(init)
     }
@@ -542,19 +559,32 @@ impl Parser {
             *node.unspan_mut() = self.followed_removal(args, w);
             return;
         }
-        // `x#remove` is `OpRemove` on the walk's own index, which steps the index back to the
-        // element before the place: the cursor is the place again, one past that index.
-        if let Own::Next(n) = w.own
-            && let Value::Call(d, args) = node.unspan()
+        // `x#remove` is `OpRemove` on the walk's own index.  Forward it steps the index back to
+        // the element before the place when it removed: the cursor is the place again, one
+        // past that index, and the index the place x was removed at (`@FR-I-Index`), so
+        // `n == i` says the walk stands in the gap.  Reverse it leaves the index, and `gone`
+        // says so.
+        if let Value::Call(d, args) = node.unspan()
             && *d == w.ids.own_remove
             && matches!(args.first().map(Value::unspan), Some(Value::Var(x)) if *x == w.index)
         {
             let call = node.unspan().clone();
-            *node.unspan_mut() = v_block(
-                vec![call, v_set(n, one_past(w.index, w.ids))],
-                Type::Void,
-                "walk follow",
-            );
+            let ops = match w.own {
+                Own::Next(n) => {
+                    let tp = self.vars.tp(w.index).clone();
+                    let at = self.vars.add_unique("walk_own_at", &tp, w.scope);
+                    self.vars.defined(at);
+                    vec![
+                        v_set(at, Value::Var(w.index)),
+                        call,
+                        v_set(n, one_past(w.index, w.ids)),
+                        v_set(w.index, Value::Var(at)),
+                    ]
+                }
+                Own::Down(Some(gone)) => vec![call, v_set(gone, Value::Boolean(true))],
+                Own::Index | Own::Down(None) | Own::Gone => return,
+            };
+            *node.unspan_mut() = v_block(ops, Type::Void, "walk follow");
         }
     }
 
@@ -618,30 +648,7 @@ impl Parser {
             own
         });
         ops.push(v_set(r, FollowIds::call(w.ids.remove, args)));
-        let i = w.index;
-        let fix = match w.own {
-            Own::Index => index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, (i, i), w),
-            // The cursor moves where the removal lay before IT: before the element, or the
-            // element itself, which leaves the cursor on the index (`n` was `i + 1`).
-            Own::Next(next) => v_block(
-                vec![
-                    index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, (next, next), w),
-                    index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, (i, i), w),
-                ],
-                Type::Void,
-                "walk follow",
-            ),
-            // Asked of the index before the fix-up: null compares below every position, so
-            // the fix-up then leaves it null.
-            Own::Gone => v_block(
-                vec![
-                    own_place_gone(k, &vector, w),
-                    index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, (i, i), w),
-                ],
-                Type::Void,
-                "walk follow",
-            ),
-        };
+        let fix = removal_fixup(k, &vector, w);
         ops.push(v_if(
             Value::Var(r),
             v_block(vec![fix], Type::Void, "walk follow"),
@@ -686,19 +693,33 @@ impl Parser {
         let vector = args[0].clone();
         ops.push(v_set(x, FollowIds::call(w.ids.insert, args)));
         let i = w.index;
-        // An insert before the cursor moves it: `k < n`, which is `k <= i` while `n` is one past
-        // the place.  Where the walk's own element was removed `n` is the place itself, and an
-        // insert there lands ahead of the walk and is given, as the table gives it.
+        // An insert at or before the index moves the cursor: `k <= i`, which is `k < n` while
+        // `n` is one past the place.  Where the walk's own element was removed `n` is the index
+        // itself, and an insert there lands in the gap the element left, behind the walk, as
+        // the table's `gone` places it (`@FR-I-Position`).
         let fix = match w.own {
             Own::Next(next) => v_block(
                 vec![
-                    index_fixup(k, &vector, -1, w.ids.lt, w.ids.add, (next, next), w),
+                    index_fixup(k, &vector, -1, w.ids.le, w.ids.add, (next, i), w),
                     index_fixup(k, &vector, -1, w.ids.le, w.ids.add, (i, i), w),
                 ],
                 Type::Void,
                 "walk follow",
             ),
-            Own::Index | Own::Gone => index_fixup(k, &vector, -1, w.ids.le, w.ids.add, (i, i), w),
+            // Reverse, an insert at the index lands before the element given last, ahead of
+            // the walk, unless that element was removed: then it is in the gap, behind.
+            Own::Down(Some(gone)) => v_if(
+                FollowIds::call(w.ids.eq, vec![at_of(k, &vector, -1, w.ids), Value::Var(i)]),
+                v_if(
+                    Value::Var(gone),
+                    Value::Null,
+                    index_fixup(k, &vector, -1, w.ids.le, w.ids.add, (i, i), w),
+                ),
+                index_fixup(k, &vector, -1, w.ids.le, w.ids.add, (i, i), w),
+            ),
+            Own::Index | Own::Down(None) | Own::Gone => {
+                index_fixup(k, &vector, -1, w.ids.le, w.ids.add, (i, i), w)
+            }
         };
         let inserted = FollowIds::call(
             w.ids.not,
@@ -746,6 +767,95 @@ impl Parser {
 /// `if k < 0 { if k + len + bias < p { t ± 1 } } else if k < p (or <=) { t ± 1 }`: the
 /// position `k` names, against the length after the move, compared with `p` and moving `t`
 /// (`(t, p)` is `(i, i)` for the index, `(n, n)` or `(n, i)` for a forward walk's cursor).
+/// The fix-up beside a removal at `k` of the walked vector, run where it removed: the index,
+/// and what the walk keeps beside it ([`Own`]), move where the removal lay before them.
+fn removal_fixup(k: u16, vector: &Value, w: &Walked<'_>) -> Value {
+    let i = w.index;
+    match w.own {
+        Own::Index | Own::Down(None) => index_fixup(k, vector, 1, w.ids.lt, w.ids.min, (i, i), w),
+        // The element itself, asked before the fix-up moves the index: the walk then
+        // stands in the gap it left.
+        Own::Down(Some(gone)) => v_block(
+            vec![
+                v_if(
+                    FollowIds::call(w.ids.eq, vec![at_of(k, vector, 1, w.ids), Value::Var(i)]),
+                    v_set(gone, Value::Boolean(true)),
+                    Value::Null,
+                ),
+                index_fixup(k, vector, 1, w.ids.lt, w.ids.min, (i, i), w),
+            ],
+            Type::Void,
+            "walk follow",
+        ),
+        // The cursor moves where the removal lay before IT: before the element, or the
+        // element itself, which leaves the cursor on the index (`n` was `i + 1`).
+        Own::Next(next) => v_block(
+            vec![
+                index_fixup(k, vector, 1, w.ids.lt, w.ids.min, (next, next), w),
+                index_fixup(k, vector, 1, w.ids.lt, w.ids.min, (i, i), w),
+            ],
+            Type::Void,
+            "walk follow",
+        ),
+        // Asked of the index before the fix-up: null compares below every position, so
+        // the fix-up then leaves it null.
+        Own::Gone => v_block(
+            vec![
+                own_place_gone(k, vector, w),
+                index_fixup(k, vector, 1, w.ids.lt, w.ids.min, (i, i), w),
+            ],
+            Type::Void,
+            "walk follow",
+        ),
+    }
+}
+
+/// The position a move at `k` names, after it: a negative `k` counts from the end, the length
+/// before the move being `len + bias`.
+fn at_of(k: u16, vector: &Value, bias: i32, ids: FollowIds) -> Value {
+    v_if(
+        FollowIds::call(ids.lt, vec![Value::Var(k), Value::Int(0)]),
+        FollowIds::call(
+            ids.add,
+            vec![
+                Value::Var(k),
+                FollowIds::call(
+                    ids.add,
+                    vec![
+                        FollowIds::call(ids.len, vec![vector.clone()]),
+                        Value::Int(bias),
+                    ],
+                ),
+            ],
+        ),
+        Value::Var(k),
+    )
+}
+
+/// Whether `body` both removes from the walked vector (by any spelling) and inserts into it:
+/// only then can an insert land in the gap a removed element left.
+fn removes_and_inserts(body: &[Value], vectors: &[Value], ids: FollowIds, index: u16) -> bool {
+    let mut removes = false;
+    let mut inserts = false;
+    for stmt in body {
+        stmt.any_node(&mut |n| {
+            if let Value::Call(d, args) = n {
+                if *d == ids.insert && names_walked(args.first(), vectors) {
+                    inserts = true;
+                }
+                if (*d == ids.remove && names_walked(args.first(), vectors))
+                    || (*d == ids.own_remove
+                        && matches!(args.first().map(Value::unspan), Some(Value::Var(x)) if *x == index))
+                {
+                    removes = true;
+                }
+            }
+            false
+        });
+    }
+    removes && inserts
+}
+
 fn index_fixup(
     k: u16,
     vector: &Value,

@@ -135,7 +135,13 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         is not given again; one inserted or appended ahead of the
                                         walk (`i > place` forward; `i <= place` walking `rev`) is
                                         given in its turn, so a forward walk whose every step
-                                        appends does not end.  After `clear` nothing is ahead, and
+                                        appends does not end.  Where the element given last was
+                                        removed, the walk stands in the gap it left until its
+                                        next step: an element inserted into that gap is behind
+                                        the walk, as if inserted before the removed element.  So
+                                        a removal and an insert at its index — a replacement, in
+                                        either order — give the replacement no turn, as
+                                        `v[i] = x` gives it none.  After `clear` nothing is ahead, and
                                         an element appended later is given by a forward walk.
                                         A slice's end follows the element it ends before: an insert
                                         or a removal ahead of it moves it.

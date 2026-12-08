@@ -1771,10 +1771,10 @@ typedef struct {
     const unsigned char *(*component)(const char *file, size_t len, size_t *out_len);
     /* `@FR-C-Own` — a move the unit made, told to the context's walks and every other unit's
      * (`walks::moved`); for a reorder, whether one of them walks the vector. */
-    int64_t (*walk)(void *stores, void *unit, const void *call);
+    loft_word (*walk)(void *stores, void *unit, const void *call);
     /* The unit's walk table joins the context's peers, at its first walk (`walks::add_peer`). */
     void (*walk_peer)(void *stores, void *unit, const uint32_t *live,
-                      int64_t (*apply)(void *unit, const void *call));
+                      loft_word (*apply)(void *unit, const void *call));
 } loft_hosted_table;
 LOFT_STATE const loft_hosted_table *loft_hosted LOFT_INIT(0);
 /* The depth of the routine a bridge call called, less one: set by the bridge, restored after. */
@@ -2472,7 +2472,7 @@ LOFT_NOINLINE static void loft_release_stores_since(loft_cx *cx, uint64_t mark) 
 #ifdef LOFT_HOSTED
 typedef struct {
     uint32_t op, flag, store_nr, rec, pos, target;
-    int64_t a, b;
+    loft_word a, b;
 } loft_walk_call;
 enum {
     LOFT_WC_ALLOCATED, LOFT_WC_REKEY, LOFT_WC_INSERTED, LOFT_WC_REMOVED, LOFT_WC_CLEARED,
@@ -2488,12 +2488,12 @@ static inline int loft_walk_tell(loft_cx *cx) {
     return 1;
 #endif
 }
-static int64_t loft_walk_tell_host(loft_cx *cx, uint32_t op, loft_ref v, uint32_t target, uint32_t flag,
-                                   int64_t a, int64_t b) {
+static loft_word loft_walk_tell_host(loft_cx *cx, uint32_t op, loft_ref v, uint32_t target, uint32_t flag,
+                                     loft_word a, loft_word b) {
     loft_walk_call c = { op, flag, v.store_nr, v.rec, v.pos, target, a, b };
     return loft_hosted->walk(cx->host_stores, cx, &c);
 }
-static int64_t loft_walk_peer_apply(void *unit, const void *call);
+static loft_word loft_walk_peer_apply(void *unit, const void *call);
 static void loft_walk_join(loft_cx *cx) {
     if (cx->walk_peer || !cx->host_stores || !loft_hosted) return;
     cx->walk_peer = 1;
@@ -2515,6 +2515,9 @@ typedef struct loft_walk_slot {
     uint8_t rev;
     uint8_t owner_kind;
     uint8_t live;
+    /* The element given last was removed since the step (`@FR-I-Position`): the walk stands in
+     * the gap it left, and an insert there is behind it. */
+    uint8_t gone;
 } loft_walk_slot;
 
 static void loft_walk_free_slot(loft_cx *cx, uint32_t i) {
@@ -2603,6 +2606,7 @@ static loft_int loft_walk_begin(loft_cx *cx, loft_ref v, loft_int lo_in, loft_in
     s->holder = v;
     s->place = place;
     s->item_at = -1;
+    s->gone = 0;
     s->lo = lo;
     s->hi = hi;
     s->owner_id = owner_id;
@@ -2655,6 +2659,7 @@ static loft_int loft_walk_step(loft_cx *cx, loft_ref v, loft_int h) {
     }
     s->place = next;
     s->item_at = next;
+    s->gone = 0;
     return (loft_int) next;
 }
 
@@ -2750,6 +2755,7 @@ static loft_int loft_walk_begin_item(loft_cx *cx, loft_ref v, loft_word at, uint
     s->holder = v;
     s->place = at;
     s->item_at = at;
+    s->gone = 0;
     s->lo = 0;
     s->hi = LOFT_WALK_OPEN_HI;
     s->owner_id = uid;
@@ -2800,7 +2806,11 @@ static inline void loft_walk_rekey(loft_cx *cx, uint16_t store_nr, uint32_t old_
 
 static void loft_walk_apply_inserted(loft_walk_slot *s, loft_word at, loft_word count) {
     if (count <= 0 || s->place == (loft_word) LOFT_WALK_EXHAUSTED) return;
-    if (at <= s->place) s->place += count;
+    /* An insert behind the walk moves its place; one into the gap the walk's removed element
+     * left is behind it (`walks::apply_inserted_slot`). */
+    int behind = s->rev ? (at < s->place || (at == s->place && !s->gone))
+                        : (at <= s->place || (s->gone && at == s->place + 1));
+    if (behind) s->place += count;
     if (s->item_at >= 0 && at <= s->item_at) s->item_at += count;
     if (at < s->lo) s->lo += count;
     if (s->hi != LOFT_WALK_OPEN_HI && at < s->hi) s->hi += count;
@@ -2809,7 +2819,10 @@ static void loft_walk_apply_inserted(loft_walk_slot *s, loft_word at, loft_word 
 static void loft_walk_apply_removed(loft_walk_slot *s, loft_word at) {
     if (s->place == (loft_word) LOFT_WALK_EXHAUSTED) return;
     if (s->item_at >= 0) {
-        if (at == s->item_at) s->item_at = -1;
+        if (at == s->item_at) {
+            s->item_at = -1;
+            s->gone = 1;
+        }
         else if (at < s->item_at) s->item_at -= 1;
     }
     if (s->rev) {
@@ -2894,6 +2907,7 @@ static void loft_walk_cleared_local(loft_cx *cx, loft_ref v, uint32_t target, in
         if (match) {
             s->place = -1;
             s->item_at = -1;
+            s->gone = 0;
             s->lo = 0;
             if (s->hi != LOFT_WALK_OPEN_HI) s->hi = 0;
             if (reset_rec) s->vec_rec = 0;
@@ -2960,8 +2974,11 @@ static void loft_walk_rotated_local(loft_cx *cx, loft_ref v, uint32_t target, lo
     for (uint32_t i = 0; i < cx->nwalks; i++) {
         loft_walk_slot *s = &cx->walks[i];
         if (s->live && s->store_nr == v.store_nr && s->vec_rec == target) {
+            /* A rotation moves the walk's element, it does not remove it. */
+            uint8_t gone = s->gone;
             loft_walk_apply_removed(s, 0);
             loft_walk_apply_inserted(s, k - 1, 1);
+            s->gone = gone;
         }
     }
 }
@@ -3016,7 +3033,7 @@ static void loft_walk_reordered(loft_cx *cx, loft_ref v) {
 /* `walks::PeerApply` — a move the interpreter or another unit made, on this unit's walks; for a
  * reorder, whether one of them runs over the vector.  The vector's record comes worked out
  * (`target`): the unit's view of the store table may be behind while the interpreter runs. */
-static int64_t loft_walk_peer_apply(void *unit, const void *call) {
+static loft_word loft_walk_peer_apply(void *unit, const void *call) {
     loft_cx *cx = (loft_cx *) unit;
     const loft_walk_call *c = (const loft_walk_call *) call;
     loft_ref v = { (uint16_t) c->store_nr, c->rec, c->pos, 0 };

@@ -10,6 +10,21 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### An insert into the gap a walk's removed element left is behind the walk (@PLN241)
+
+- `(I-Position)` decides the case it left open (owner): where the element a walk gave last
+  was removed, the walk stands in the gap until its next step, and an insert into the gap is
+  behind it.  The table's slot (`walks.rs`, `loft_walk_slot`) carries `gone`, set where a
+  removal takes `item_at`, cleared at each step, at begin and at a clear, and kept across a
+  rotation; `apply_inserted_slot` moves the place for an insert at `place + 1` forward, and
+  leaves it for one at `place` walking `rev`.
+- The compiled forward walk reads `gone` off `n == i`: an insert moves `n` where `k <= i`
+  (was `k < n`).  `x#remove` there (`OpRemove`, which steps the index back) now leaves the
+  index on the place x was removed at (`@FR-I-Index`) and `n` on it, the state a removal by
+  index leaves.  A compiled reverse walk whose body both removes and inserts keeps a
+  `walk_gone` local (`Own::Down`).  Guard:
+  `rules/iteration/I-Position/an-insert-where-the-walks-own-element-was-removed-is-behind-the-walk.loft`.
+
 ### A move reaches every walk of its context, on either side of a library (loft#2843)
 
 - The interpreter kept one walk table per `Stores` (`src/walks.rs`) and a hosted C unit its
@@ -56,9 +71,8 @@ All notable changes to the loft language and interpreter.
   (`opaque_callers`, a transitive closure) may move anything, so a walk that calls one stays
   on the table (`LOFT_NO_WALK_OPAQUE_CALLEE=1`).  `ReplacePlace::replaces` takes a written
   prefix of a read place as covering it.
-- A forward walk under P1b step b keeps a cursor one past its place; an insert moves it where
-  `k < n`, so an insert at the place of the walk's own removed element lands ahead of the walk,
-  as the table gives it.
+- A forward walk under P1b step b keeps a cursor one past its place, which each move shifts
+  as it shifts the index.
 - The selfhost's registered walks: 15 more under `call_ref`, each a visitor function that calls
   a value handed to it through a callee.  Guard:
   `rules/iteration/I-Position/2840-a-walk-follows-a-move-a-closure-over-the-walked-vector-makes.loft`;
