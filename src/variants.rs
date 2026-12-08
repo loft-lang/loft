@@ -1039,7 +1039,13 @@ fn answers_params_whole(
     }
     let views = view_locals(&def.variables, &def.code, &masked);
     let joins = join_locals(&def.variables, &def.code, &masked);
-    let ok_leaf = |x: &Value| copy_leaf_answers(data, f, &masked, &views, &joins, x, true, arms);
+    let leaves = Leaves {
+        masked: &masked,
+        views: &views,
+        joins: &joins,
+        arms,
+    };
+    let ok_leaf = |x: &Value| copy_leaf_answers(data, f, &leaves, x, true);
     let mut ok = true;
     def.code.walk(&mut |n| {
         if let Value::Return(x) = n {
@@ -1146,7 +1152,15 @@ fn join_answers(data: &Data, f: u32, masked: &[u16], views: &[u16], j: u16) -> b
             Value::If(_, t, e) => {
                 arms(data, f, masked, views, t) && arms(data, f, masked, views, e)
             }
-            leaf => copy_leaf_answers(data, f, masked, views, &[], leaf, true, false),
+            leaf => {
+                let leaves = Leaves {
+                    masked,
+                    views,
+                    joins: &[],
+                    arms: false,
+                };
+                copy_leaf_answers(data, f, &leaves, leaf, true)
+            }
         }
     }
     let mut ok = true;
@@ -1181,24 +1195,31 @@ fn is_projection(data: &Data, op: u32) -> bool {
         )
 }
 
+/// The locals a copy variant's exit is read against: the masked parameters, the views of them,
+/// the join locals, and whether a parameter answered in an arm of a value `if` is copied there
+/// (`arms`).
+struct Leaves<'a> {
+    masked: &'a [u16],
+    views: &'a [u16],
+    joins: &'a [u16],
+    arms: bool,
+}
+
 /// A leaf of a copy variant's exit the copy can answer for: a masked parameter or a view of
 /// one (copied into the buffer, [`copy_leaf`]), null, or a store the callee makes — a call only
 /// where neither the return type nor the oracle lets its callee answer a borrow (a self call
-/// may answer an argument the oracle reads as owned).  `whole`, as [`leaf_answers`] has it: a
-/// parameter answered in an arm of a value `if` is delivered through a join temporary that
-/// copies already, so the variant would copy twice; such an exit stays shared.
-fn copy_leaf_answers(
-    data: &Data,
-    f: u32,
-    masked: &[u16],
-    views: &[u16],
-    joins: &[u16],
-    val: &Value,
-    whole: bool,
-    arms: bool,
-) -> bool {
-    let leaf =
-        |l: &Value, whole: bool| copy_leaf_answers(data, f, masked, views, joins, l, whole, arms);
+/// may answer an argument the oracle reads as owned).  `whole`, as [`leaf_answers`] has it.  A
+/// parameter answered in an arm of a value `if` is copied in that arm where `leaves.arms` says
+/// so; otherwise it is delivered through a join temporary that copies already, so the variant
+/// would copy twice, and such an exit stays shared.
+fn copy_leaf_answers(data: &Data, f: u32, leaves: &Leaves, val: &Value, whole: bool) -> bool {
+    let Leaves {
+        masked,
+        views,
+        joins,
+        arms,
+    } = *leaves;
+    let leaf = |l: &Value, whole: bool| copy_leaf_answers(data, f, leaves, l, whole);
     match val.unspan() {
         Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
         Value::If(_, t, e) => leaf(t, whole && arms) && leaf(e, whole && arms),
