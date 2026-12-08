@@ -508,7 +508,7 @@ fn reaching_buffer(
 fn buffer_of(data: &Data, function: &Function, rhs: &Value) -> Option<u16> {
     if let Value::Call(g, args) = rhs.unspan()
         && (*g as usize) < data.definitions.len()
-        && let Some(i) = crate::opt::attrs::ret_buffer_attr(data.def(*g))
+        && let Some(i) = data.def(*g).hidden_return_buffer_attr()
         && let Some(Value::Var(b)) = args.get(i).map(Value::unspan)
         && function.is_compiler_generated(*b)
     {
@@ -541,13 +541,15 @@ fn decide_copy(data: &Data, caller: u32, val: &Value) -> Result<Moved, &'static 
         return Err("LOFT_NO_COPY_VARIANT");
     }
     let def = data.def(*f);
-    if crate::opt::attrs::retbuf_var(data, *f).is_none() {
+    if retbuf_var(data, *f).is_none() {
         return Err("the callee has no return buffer");
     }
     let attrs = def.attributes();
-    let mut named = def.returned().depend().into_iter().filter(|&d| {
-        d != u16::MAX && attrs.get(usize::from(d)).is_some_and(|a| !a.hidden)
-    });
+    let mut named = def
+        .returned()
+        .depend()
+        .into_iter()
+        .filter(|&d| d != u16::MAX && attrs.get(usize::from(d)).is_some_and(|a| !a.hidden));
     let (Some(i), None) = (named.next(), named.next()) else {
         return Err("the return names no one parameter");
     };
@@ -578,7 +580,7 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         &name,
         "a parameter answered by a copy (@PLN239 P4 S5)",
     );
-    let w = crate::opt::attrs::retbuf_var(data, v).expect("decide_copy asked for a buffer");
+    let w = retbuf_var(data, v).expect("decide_copy asked for a buffer");
     let ops = CopyOps {
         copy: data.def_nr("OpCopyRecord"),
         db: data.def_nr("OpDatabase"),
@@ -618,7 +620,10 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
     }
     for &(p, _, _) in &params {
         if def.returned_ref_param != u16::MAX
-            && def.variables.var(&def.attributes[usize::from(def.returned_ref_param)].name) == p
+            && def
+                .variables
+                .var(&def.attributes[usize::from(def.returned_ref_param)].name)
+                == p
         {
             def.returned_ref_param = u16::MAX;
         }
@@ -626,6 +631,14 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
     def.code = code;
     def.returned = new_returned;
     v
+}
+
+/// The variable of `f`'s hidden return buffer, when it has one.
+fn retbuf_var(data: &Data, f: u32) -> Option<u16> {
+    let def = data.def(f);
+    let attr = def.hidden_return_buffer_attr()?;
+    let v = def.variables.var(&def.attributes[attr].name);
+    (v != u16::MAX).then_some(v)
 }
 
 /// The operators a copied exit is written with.

@@ -247,8 +247,7 @@ impl Flow<'_> {
                     }
                     self.check_reads(op.unspan(), &live);
                     self.collect(op.unspan(), &mut group);
-                    let start = group.start.clone();
-                    self.nested_exits(op.unspan(), &start, 0);
+                    self.nested_exits(op.unspan(), group.start.as_ref(), 0);
                 }
                 // A whole-value assignment to a name the AUTHOR wrote ends its statement: the
                 // parts of a construction come before the bind that takes them, so nothing of
@@ -323,7 +322,7 @@ impl Flow<'_> {
     fn leaf(&mut self, node: &Value, st: State) -> State {
         let arrived = st?;
         self.check_reads(node, &arrived);
-        self.nested_exits(node, &Some(arrived.clone()), 0);
+        self.nested_exits(node, Some(&arrived), 0);
         let mut group = Group {
             start: Some(arrived.clone()),
             ..Group::default()
@@ -338,7 +337,7 @@ impl Flow<'_> {
     /// its statement, so none of this one's has.  `inner` counts the loops of the expression
     /// itself between `node` and the exit, whose exits are their own (loft#2837: without this
     /// a `for` loop never left, and no read after one was checked).
-    fn nested_exits(&mut self, node: &Value, st: &State, inner: usize) {
+    fn nested_exits(&mut self, node: &Value, st: Option<&HashMap<u16, u32>>, inner: usize) {
         match node.unspan() {
             Value::Break(n) | Value::Continue(n) => {
                 let Some(out) = (*n as usize).checked_sub(inner) else {
@@ -352,7 +351,7 @@ impl Flow<'_> {
                 } else {
                     &mut self.loops[i].continues
                 };
-                *slot = union(slot.take(), st.clone());
+                *slot = union(slot.take(), st.cloned());
             }
             Value::Loop(_) => node.for_each_child(&mut |c| self.nested_exits(c, st, inner + 1)),
             _ => node.for_each_child(&mut |c| self.nested_exits(c, st, inner)),
