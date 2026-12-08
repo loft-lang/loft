@@ -217,3 +217,5 @@ tools/audience-demo/run-demo.sh	--help
 tools/indexer/fix_broken_links.py	--help
 tools/indexer/migrate.py	--help
 tools/indexer/rewrite_links.py	--help
+doc/claude/plans/236-feature-crossings/probes/p17-closures/capture/capture_matrix.py	--help
+selfhost/bench/lil_loft.py	--help
