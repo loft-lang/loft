@@ -232,6 +232,14 @@ pub(crate) fn lhs_base_var(v: &Value, data: &crate::parser::Data) -> u16 {
         // `ncc`/`ncr` block instead.  Only a discharge block is seen through: a
         // `fn_ref_field_read` / `tuple_unbox` block is a different question, and answering it
         // here would be guessing.
+        // A field of an OPEN instance (`Parser::TV_FIELD`, deferred to each monomorph) is the
+        // other spelling of `OpGetField`: its receiver is the place it projects from, so a
+        // write through a `const` parameter is refused as the concrete field write is
+        // (`@FR-Const-Value`).
+        Value::Block(bl) if bl.name == crate::parser::Parser::TV_FIELD => bl
+            .operators
+            .get(2)
+            .map_or(u16::MAX, |r| lhs_base_var(r, data)),
         Value::Block(_) => {
             null_discharge_subject(v, data).map_or(u16::MAX, |s| lhs_base_var(s, data))
         }
