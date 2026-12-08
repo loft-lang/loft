@@ -145,6 +145,11 @@ impl Parser {
         )
     }
 
+    /// `@C195`, `@FR-R-WalkPlain` — decide each vector and slice walk's form after pass 2: the
+    /// plain step where no move can reach it, the fix-ups beside the moves its own body or its
+    /// holder makes, and the active-walk table for every walk the compiler cannot prove one of
+    /// those for (a callee's move, a function value, recursion, a generator, a cursor leaving
+    /// its frame, two parameters a call may hand one store).
     pub(crate) fn register_moved_vector_walks(&mut self) {
         let Some(op_ids) = WalkOpIds::lookup(&self.data) else {
             return;

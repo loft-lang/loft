@@ -8761,7 +8761,7 @@ a callee, a function value, another parameter shared at a call, a sibling or a c
 the walked vector — keeps the walk on the table, which follows any move.  A walk's source read
 through `x!`, a `??` default or a choice is where each value it can be is (guard
 `loft-suite/rules/iteration/I-Position/2833-a-walk-over-an-unwrap-a-default-or-a-choice-follows-the-moves-of-what-it-walks.loft`).
-The table is what the compiler falls back on where it cannot prove a form, and each class it
+The table is what the compiler falls back on where it cannot prove a form (`@C195`), and each class it
 keeps has a case: a move through another parameter some call may hand the same store, a move
 in a callee (two deep: `f6`), a function value that may hold any function, recursion under a
 walk (`f1`), a generator that walks what its caller moves (`f4`), a cursor that leaves its

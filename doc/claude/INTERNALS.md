@@ -13,6 +13,7 @@ This document covers source files that are part of the runtime and build infrast
 - [Radix Tree (`src/radix_tree.rs`)](#radix-tree-srcradix_treers)
 - [`Str` vs `String` in Native Functions](#str-vs-string-in-native-functions)
 - [Parallel Execution (`src/parallel.rs`)](#parallel-execution-srcparallelrs)
+- [Vector walks: the plain step, the fix-ups and the table](#vector-walks-the-plain-step-the-fix-ups-and-the-table)
 - [CLI Binary (`src/main.rs`)](#cli-binary-srcmainrs)
 - [Runtime Logging (`src/logger.rs`)](#runtime-logging-srcloggerrs)
 
@@ -373,6 +374,35 @@ struct Pairs { data: vector<Pair> }   // data is at pos=8 within the record
 - No nested parallelism: `parallel_ctx` is set to `None` in worker `Stores`, so calling `parallel_for_int` from within a worker will panic.
 - Workers must not write to the input stores. Writing is prevented at runtime by the `locked` flag on cloned stores.
 - `element_size` must be a compile-time constant matching the byte size of the struct pointed to by the worker's argument type.
+
+---
+
+## Vector walks: the plain step, the fix-ups and the table
+
+`(I-Position)` says a walk over a vector or a slice follows the element it gave last while the
+vector changes, whoever changes it.  The compiler answers that in one of three ways, chosen per
+walk after pass 2 (`Parser::register_moved_vector_walks`, `src/parser/walk_position.rs`; the
+rule is `(R-WalkPlain)` in `formal/rewrites.md`):
+
+- **The plain step.**  A walk no move can reach steps a counter, `i = i + 1`, and pays
+  nothing.  Moves through another parameter count only where the two may share a store: by
+  type, and then by every call of the function (`move_param_apart_*`).
+- **The fix-ups.**  A move the walk's own body makes by a name of the walked vector is
+  followed beside the move, in the IR (`follow_moves_in_a_plain_walk`,
+  `src/parser/walk_follow.rs`): a removal or an insert before the current element shifts the
+  index by one, and a forward walk steps to a cursor kept beside the index, one past it,
+  which each move shifts too; the removal of the current element leaves the cursor on the
+  index.  A walk over `vv[k]` re-reads its vector at `vv[at]` and moves `at` beside the
+  holder's moves (`src/parser/walk_holder.rs`).  The step reads a number, never a flag.
+- **The table.**  Every other walk registers in the active-walk table (`OpWalkBegin`,
+  `OpWalkStep`, `OpWalkEnd`; `src/walks.rs` and its C twin in `loft_rt.h`), whose entries
+  every element-moving operation adjusts.  It is the fallback for what the compiler cannot
+  prove: a move in a callee, through a function value or a function that runs one, recursion
+  under a walk, a generator that walks what its caller moves, a cursor that leaves its frame,
+  and two parameters some call may hand one store.  A reorder under a registered walk halts.
+
+`LOFT_WALK_LOUD` names each walk the table keeps and why (PROFILING.md); every switch of the
+three forms is in [BOTH_BACKEND_WALK_SWITCHES.md](BOTH_BACKEND_WALK_SWITCHES.md).
 
 ---
 
