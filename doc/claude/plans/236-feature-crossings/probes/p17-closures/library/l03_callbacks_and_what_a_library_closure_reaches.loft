@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// a capturing callback into a library; a library closure over its file-scope constant and over its private function.
+// EXPECT: 18 3 6 14
+use clolib::*;
+fn main() {
+  k = 3; seen = 0;
+  s = each([1, 2, 3], fn(x: integer) -> integer { seen += 1; x * k });
+  f = stepper(); g = secret_caller();
+  println("{s} {seen} {f(1)} {g(2)}");
+}

@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-CapScalar) a closure that captures a `T` and answers it, `T` an integer — make_adder's shape with the type a parameter.
+// EXPECT: 7
+fn keep<T>(x: T) -> fn() -> T { fn() -> T { x } }
+fn main() { a = keep(7); println("{a()}"); }

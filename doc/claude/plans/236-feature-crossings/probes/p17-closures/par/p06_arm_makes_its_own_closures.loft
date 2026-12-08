@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// a parallel arm makes closures of its own: one reads an enclosing local, one counts a local of the arm.
+// EXPECT: ok
+fn main() {
+  n = 10;
+  parallel {
+    { g = fn() -> integer { n * 2 }; assert(g() == 20, "an arm's closure reads the enclosing local"); }
+    { m = 5; h = fn() -> integer { m += 1; m }; assert(h() + h() == 13, "an arm's closure counts the arm's local"); }
+  }
+  println("ok");
+}

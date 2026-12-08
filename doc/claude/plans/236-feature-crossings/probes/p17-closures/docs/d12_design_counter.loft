@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// LOFT_DESIGN.md § Closure capture, the counter.
+// EXPECT: 1 2 3 3
+fn main() { counter = 0; inc = fn() -> integer { counter += 1; counter }; a = inc(); b = inc(); c = inc(); println("{a} {b} {c} {counter}"); }

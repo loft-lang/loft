@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// decided (@C93): a worker is a function named at the call; a function value held in a local is refused, capturing or not.
+// EXPECT: error: `mul` holds a function value, and a parallel worker is a function named at the call
+fn main() {
+  vs = [1, 2, 3, 4]; k = 3;
+  mul = fn(x: integer) -> integer { x * k };
+  s = "";
+  for a in vs par(b = mul(a), 2) { s += "{b};"; }
+  println("{s}");
+}

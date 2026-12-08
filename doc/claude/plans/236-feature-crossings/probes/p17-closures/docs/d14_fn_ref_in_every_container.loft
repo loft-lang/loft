@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// formal/closures.md § Conformance: a plain fn-ref in a vector, a keyed collection, a variant's field and a struct in a vector.
+// EXPECT: 1 3 2 2 2
+fn one() -> integer { 1 }
+fn two() -> integer { 2 }
+struct E { k: integer, f: fn() -> integer }
+struct H { f: fn() -> integer }
+enum V { None, Call { f: fn() -> integer } }
+fn main() {
+  v = [one, two]; v += [fn() -> integer { 3 }];
+  h: hash<E[k]> = [E { k: 1, f: two }];
+  hs = [H { f: one }, H { f: two }];
+  c: V = Call { f: two };
+  r = match c { Call { f } => f(), None => 0 };
+  println("{v[0]()} {v[2]()} {h[1].f() ?? -1} {hs[1].f()} {r}");
+}

@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// a closure made on each pass of a generator's loop over a local of the frame; two frames walked in turn count apart, both walked to their end.
+// EXPECT: 0,1,0,3,1,3,-1,-1
+fn gen(n: integer) -> iterator<integer> {
+  x = 0;
+  for i in 0..n { c = fn() -> integer { x += i; x }; yield c(); }
+}
+fn main() {
+  a = gen(3); b = gen(3);
+  s = "{next(a) ?? -1},{next(a) ?? -1},{next(b) ?? -1},{next(a) ?? -1},{next(b) ?? -1},{next(b) ?? -1},{next(a) ?? -1},{next(b) ?? -1}";
+  println("{s}");
+}

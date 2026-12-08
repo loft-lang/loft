@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// § Who frees a shared capture: a closure over a walk's element and over a parameter leaves the owner's value sound; a closure over a bind of an element has the bind's copy (P2-R1), over a `&` of it the element.
+// EXPECT: 12 2 | 13 13 | 12 | 41 42 42
+struct Chunk { n: integer }
+struct World { chunks: vector<Chunk> }
+fn touch(c: Chunk) -> integer { f = fn() -> integer { c.n += 1; c.n }; f() }
+fn main() {
+  w = World { chunks: [Chunk { n: 1 }, Chunk { n: 2 }, Chunk { n: 3 }] };
+  ch = w.chunks[1];
+  bump = fn() -> integer { ch.n += 10; ch.n };
+  a = bump(); a2 = w.chunks[1].n;
+  l = &w.chunks[2];
+  lb = fn() -> integer { l.n += 10; l.n };
+  b = lb(); b2 = w.chunks[2].n;
+  t = 0;
+  for c in w.chunks { g = fn() -> integer { c.n * 2 }; t += g(); }
+  mine = Chunk { n: 40 };
+  d = touch(mine); e = touch(mine);
+  println("{a} {a2} | {b} {b2} | {t - 20} | {d} {e} {mine.n}");
+}

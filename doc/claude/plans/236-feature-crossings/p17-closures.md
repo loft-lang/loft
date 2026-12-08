@@ -3,21 +3,33 @@
 
 # P17 — closures: what a captured name is
 
-The first batch of @PLN236's pass over closures and function values
+@PLN236's pass over closures and function values
 ([formal/closures.md](../../formal/closures.md)), started at the owner's word on
 2026-12-08 ahead of the pacing rule, because it repeats questions the earlier passes
 already asked.  Nothing in loft was changed.  Measured on `main` at `dc17c73ce`;
-probes in [probes/p17-closures/](probes/p17-closures/).  The idioms a programmer brings
-answer right.  What the batch found is underneath them: **a write to a captured name
-means four different things, by the kind of value the name holds**, and the three texts
-that describe it — the formal chapter, the user docs, the build — give three answers.
-The owner ruled the question the same day (P17-R1): **a written capture is a link**.
+probes in [probes/p17-closures/](probes/p17-closures/).  Two batches, the same day.
+
+The first found that **a write to a captured name means four different things, by the
+kind of value the name holds**, and that the formal chapter, the user docs and the build
+gave three answers.  The owner ruled it (P17-R1): **a written capture is a link**.
+
+The second crossed the rest — the other kinds, every configuration, the neighbours, the
+ownership edges, the decided limits and the docs' claims.  What it found is one level
+up from the first: **a closure that writes its capture reaches a parallel worker past
+the compile-time check**, by five routes.  The interpreter stops on a run-time lock; the
+compiled build runs, and loses updates.  And a lambda that answers the type parameter
+of a generic function crashes.
 
 - [The reading](#the-reading)
-- [The capture matrix](#the-capture-matrix) — 105 cells a backend, generated
-- [The cells](#the-cells) — 22, 17 right
+- [The capture matrix](#the-capture-matrix) — 171 cells a configuration, 119 as ruled
+- [The ownership matrix](#the-ownership-matrix) — 128 cells, 122 right
+- [The cells](#the-cells) — 105, 81 right
+- [A writing closure in a parallel worker](#a-writing-closure-in-a-parallel-worker)
+- [A lambda that answers a generic's type](#a-lambda-that-answers-a-generics-type)
+- [The other neighbours](#the-other-neighbours) — generators, a library, the decided limits, the docs
 - [What it repeats from the earlier passes](#what-it-repeats-from-the-earlier-passes)
 - [What a captured name is](#what-a-captured-name-is--ruled-p17-r1) — **ruled (P17-R1): a written capture is a link**
+- [One fact, asked in five places](#one-fact-asked-in-five-places) — a recommendation
 - [Found](#found)
 - [Not crossed](#not-crossed)
 
@@ -26,49 +38,98 @@ The owner ruled the question the same day (P17-R1): **a written capture is a lin
 A closure over a counter, a total, a log, a record or a growing vector does what the
 programmer of any language expects: the counter counts, the caller reads the count,
 two closures write one record, a closure made in a loop holds that pass's value.  Every
-idiom tried is right on both backends but one, and that one is refused with its cure
-named.
+idiom tried is right on every configuration but one, and that one is refused with its
+cure named.  So is a closure handed to a generator, made in a generator's frame, made
+by a library, handed to one, and everything the user docs claim about closures.
 
 The trouble starts when both sides write.  `x = …` inside a closure reaches the outer
 name for a number and a text; replaces the outer record in place for a struct and a
-vector; and silently stays the closure's own for a tuple, an enum with fields and a
-record that was absent.  `x = …` outside, after the closure is made, reaches the closure
-for a number the closure also writes, and for nothing else.  The formal chapter has a
-rule for each of these — nine capture rules, by kind — and no sentence that says what
-a captured name is.  That is one rule collecting exceptions, and it is the same
-question P2, P4 and P5 each settled for a bind, a plain name and a value struct.
+collection; and silently stays the closure's own for a tuple, an enum with fields, a
+function value and a record that was absent.  `x = …` outside, after the closure is
+made, reaches the closure for a number the closure also writes, and for nothing else.
+The formal chapter has a rule for each of these — nine capture rules, by kind — and no
+sentence that says what a captured name is.  That is one rule collecting exceptions,
+and it is the same question P2, P4 and P5 each settled for a bind, a plain name and a
+value struct.
+
+The second trouble is what a function type does not say.  `fn() -> integer` is the type
+of a named function, of a closure that reads and of a closure that writes a variable of
+its maker.  Five checks need to know which, each asks in its own way, and the routes one
+of them follows another does not ([§ One fact](#one-fact-asked-in-five-places)).
 
 ## The capture matrix
 
-[capture/capture_matrix.py](probes/p17-closures/capture/capture_matrix.py) crosses 10
-kinds of captured value (integer, `integer?`, float, text, a tuple, a value struct, a
-struct, an enum with fields, a vector, a vector of records) with 12 orders of reads and
-writes on the two sides: the closure reads; the outer name is written whole or into
-after the build; the closure writes whole or into; it counts twice; it counts, the outer
-writes, it counts again; a reading closure beside a counting one; the closure leaves its
-function; the captured name is a parameter.  Each cell prints what the closure answers
-and what the outer name holds, and the script gives the answer of three candidate rules
-(§ What a captured name is).  105 cells; the interpreter with the store checks on and `--native` answer
-alike in every one.
+[capture/capture_matrix.py](probes/p17-closures/capture/capture_matrix.py) crosses 16
+kinds of captured value with 12 orders of reads and writes on the two sides: the closure
+reads; the outer name is written whole or into after the build; the closure writes whole
+or into; it counts twice; it counts, the outer writes, it counts again; a reading
+closure beside a counting one; the closure leaves its function; the captured name is a
+parameter.  Each cell prints what the closure answers and what the outer name holds, and
+the script gives the answer of three candidate rules (§ What a captured name is).
+**171 cells; the interpreter with the store checks on, `--width 32`, `--native`,
+`--native --ship` and the browser answer alike in every one; 119 are as ruled.**
 
-| Kind | Cells | What a write does today |
-|---|---:|---|
-| integer, `integer?`, float, text | 36 | **rule B in all 32 that answer**: read only, the closure holds the value of its build; written by the closure, the name is shared both ways.  A reader beside a counter is refused, as decided (@C74) |
-| struct, vector, vector of records | 36 | **rule C** (the chapter as written): a whole write inside replaces the shared contents; the outer name written whole afterwards moves away, and the closure keeps the old record — also when the closure writes it |
-| tuple | 12 | **no rule, 8 cells**: a write inside — whole or to a member — is the closure's own; the outer tuple never changes, and nothing says so |
-| value struct | 12 | as a struct, where P5-R1 makes it a value; 2 cells fit no rule |
-| enum with fields | 9 | **1 right**: a whole write inside is the closure's own (5 cells, 4 of them answering null), and the outer name written after the build frees a store twice (3) |
+| Kind | Cells | As ruled | What a write does today |
+|---|---:|---:|---|
+| integer, `integer?`, float, text, a plain enum | 45 | 40 | **rule B**: read only, the closure holds the value of its build; written by the closure, the name is shared both ways.  A reader beside a counter is refused, as decided (@C74; 5) |
+| struct, `struct?`, vector, vector of records, `hash`, `sorted`, `index` | 84 | 63 | **rule C** (the chapter as written): a whole write inside replaces the shared contents; the outer name written whole afterwards moves away, and the closure keeps the old record — also when the closure writes it (14).  A captured parameter written whole is refused (7) |
+| tuple | 12 | 4 | **no rule, 8 cells**: a write inside — whole or to a member — is the closure's own; the outer tuple never changes, and nothing says so |
+| value struct | 12 | 7 | as a struct, where P5-R1 makes it a value (4); the parameter is refused (1) |
+| enum with fields | 9 | 2 | a whole write inside is the closure's own (4), and the outer name written after the build frees a store twice (3) |
+| function value | 9 | 3 | **no rule, 6 cells**: `x = other_fn` inside is the closure's own, silently |
 
-Of the 105: 52 are the same under every rule, 27 pick a rule (9 A or B, 10 B or C, 6 C,
-2 A), 15 fit none, 11 are refused — 4 as decided, 4 a captured parameter written whole,
-3 the double free.
+Of the 171: 92 are the same under every rule, 43 pick a rule (11 A or B, 16 B or C, 14 C,
+2 A), 20 fit none, 16 are refused — 5 as decided, 8 a captured parameter written whole,
+3 the double free.  In the browser the three print the fault after the answer, where
+the other four stop.
+
+The first batch ran 10 of the kinds on two configurations: 105 cells, 71 as ruled.  The
+same ten are 72 now, because the enum's count reads before it writes — its literal that
+reads the name it is assigned to is a fault of its own (`cross/x08`) and hid the
+capture's answer in two cells.  A keyed collection's count is written the same way for
+the same reason (`cross/x09`).
+
+## The ownership matrix
+
+[own/own_matrix.py](probes/p17-closures/own/own_matrix.py) crosses the same 16 kinds
+with the 8 edges the chapter names for a closure record's lifetime: a closure built on
+each pass of a loop and dropped, one pass kept in a name declared outside, the kept one
+counting on; closures in the two arms of an `if`, in an arm that returns and after it,
+in two `if`s that can both run; a fn-ref copied out of a struct field that is then
+overwritten; a struct with a counting closure answered by a function, then rebound.
+**128 cells: 122 right on the interpreter and at `--width 32`, 123 on `--native`,
+`--native --ship` and in the browser.**  The static store checker
+(`LOFT_OWN_ORACLE=check-records`) reports nothing on any of them.
+
+| Edge | Rule | Right of 16 |
+|---|---|---:|
+| a loop's passes, dropped / one kept / the kept one counts on | `(L-CapKeep)` | 15 / 16 / 16 |
+| opposite arms / an arm that returns / two `if`s | `(L-CapOne)` | 16 / 11 / 16 |
+| copied out of a field / a struct answered and rebound | `(L-CapKeep)`, `(L-Escape)` | 16 / 16 |
+
+The six: five are one refusal — a written scalar in an arm that returns and in the code
+after it, refused as *"captured by 2 closures"* where one of the two is built on any run
+(P17-G4).  The sixth is an enum with fields written by a closure built on each pass of a
+loop: the interpreter stops on *"a store was freed twice"*, `--native` answers 69, and
+the static checker is silent (P17-D3).
 
 ## The cells
 
-22 cells with a hand-computed answer, [idiom/](probes/p17-closures/idiom/) and
-[cross/](probes/p17-closures/cross/): **17 right**, the same 17 on the interpreter, at
-`--width 32`, on `--native`, on `--native --ship` and in the browser.  The store checker
-is silent on 21 and reports `x07`.
+105 cells with a hand-computed answer: **81 right** on the interpreter and at
+`--width 32`, 83 on `--native`, `--native --ship` and in the browser.  The two more are
+`gen/g10` and `g11`, whose answer is right and whose unfreed store only the
+interpreter's check sees.  The static store checker reports `cross/x07` and nothing else.
+
+| Group | What | Cells | Right |
+|---|---|---:|---:|
+| [idiom/](probes/p17-closures/idiom/) | what a programmer brings from another language | 14 | 13 |
+| [cross/](probes/p17-closures/cross/) | the earlier passes' rulings inside a closure | 9 | 4 |
+| [par/](probes/p17-closures/par/) | a parallel worker and a parallel arm | 18 | 12 |
+| [gen/](probes/p17-closures/gen/) | generators | 12 | 10 |
+| [generic/](probes/p17-closures/generic/) | a closure in a generic function | 12 | 6 |
+| [library/](probes/p17-closures/library/) | across a library's boundary | 10 | 8 |
+| [refused/](probes/p17-closures/refused/) | the chapter's decided limits and the cures they name | 12 | 10 |
+| [docs/](probes/p17-closures/docs/) | the claims of the user docs, as programs | 18 | 18 |
 
 **Right.**  Two counters from one factory count apart (`i01`); a closure made in a loop
 holds that pass's loop variable, also when kept past the loop — the trap of JavaScript,
@@ -85,8 +146,127 @@ closures over one record (`i14`); a returned closure that grows its vector (`i15
 | `i09` | a function value that calls itself by its name | refused, the message names the cure (a file-scope `fn`) |
 | `x04` | a closure fills a record that was absent at the build | the outer name stays absent, silently (`1 -1` for `1 4`) |
 | `x06` | a reading closure over a value struct holds the value of its build (P5-R1) | reads the outer's later write (`100 100` for `10 100`); waits on P5-R1's build |
-| `x07` | the outer name of a captured enum with fields, written after the build | the answers print, then *"a store was freed twice"*, both backends |
+| `x07` | the outer name of a captured enum with fields, written after the build | the answers print, then *"a store was freed twice"*, every configuration |
 | `x08` | `x = A { a: ea(x) + 1 }` inside a closure, `x` captured | answers null (`null null` for `11 12`), silently; the same line outside a closure answers 11 |
+| `x09` | `h = [K { k: 1, a: h[1].a + 1 }]` for a `hash`, a `sorted` and an `index` — no closure in it | reads its target empty (`0 0 0 11` for `11 11 11 11`), silently; a vector is right |
+| `par/p13`–`p17`, `library/l08` | a closure that writes its capture, in a parallel worker | [§](#a-writing-closure-in-a-parallel-worker) |
+| `generic/t05`, `t06`, `t08`, `t09`, `t10`, `t11` | a lambda that answers the generic's `T` | [§](#a-lambda-that-answers-a-generics-type) |
+| `gen/g10`, `g11` | a generator dropped before its end, a closure in its frame | the answer is right; what the closure adopted is never freed |
+| `library/l09` | a caller builds a library's struct with a capturing closure in its field | the LIBRARY's own function stops compiling |
+| `refused/r10` | two counters, each over its own variable, in two values of one struct type | refused: *"`x` is … captured by 2 closures"*; it is captured by one |
+| `refused/r11` | a written scalar in an arm that returns and after it | refused the same way; one closure is built on any run |
+
+## A writing closure in a parallel worker
+
+The rule is decided (@C93, [THREADING.md](../../THREADING.md)): a worker's inputs are
+read-only, and *"a write to shared parent state is a data race, which loft disallows
+rather than run"* — at compile time, where the worker is named.  The direct forms are
+refused, each with its cure: a function value as the worker (`p07`), a capturing closure
+as a worker's function argument or in a tuple argument (`p08`, `p09`), a capturing fold
+(`p10`), a worker that writes a record handed to it (`p11`), an arm that writes an
+enclosing local (`p12`).  A closure a worker makes over its own locals and reads of its
+parameters is right (`p01`, `p02`), and so is a closure made in an arm (`p06`).
+
+**Five routes carry a closure that writes its capture into a worker, and none is
+refused:**
+
+| Route | Cell |
+|---|---|
+| the closure is the field of a struct argument | `par/p13`, `p13b` |
+| …or of a variant argument | `par/p14` |
+| the worker makes a closure that writes the worker's record parameter — `p11` with the write inside a lambda | `par/p15` |
+| a `parallel` arm calls a closure made outside it, or hands it to a named function | `par/p16`, `p17` |
+| a library runs the workers; its caller builds the struct | `library/l08` |
+
+| Configuration | What happens |
+|---|---|
+| the interpreter, `--width 32` | the run stops at a worker's write: a Rust panic, *"Write to read-only store … (locked by: borrow_locked_for_light_worker)"*, exit 101, a backtrace, no line of the program |
+| `--native`, `--native --ship` | the program runs.  `p13b` — 400 items, 1000 calls each, 4 workers — must count 400,000 and printed 190,306 and 262,517; six more runs gave 400,000 twice, 340,593, 320,516, 299,553 and 390,758.  Nothing is reported.  The four-item cells print the right count |
+| the browser | one thread: 400,000 |
+
+So one program has three behaviours, and the compiled one is a wrong answer that
+differs from run to run.
+
+**What the rule gives, without a further question.**  P17-R1 says a written capture is
+a link, and a worker already takes no link: a `&` parameter of a worker is refused
+(*"a par worker's inputs are read-only"*).  So a closure that writes a captured name, or
+writes into a captured record, is refused by whatever route it reaches a worker, and a
+closure that only reads is admitted — it holds values taken at its build.  That is what
+`p05` and `library/l08b` do today, and they are right.  Today's refusal of every
+capturing closure as a direct function argument (`p08`) is wider than this and stays as
+decided.  The cells expect the refusal the direct form gets.
+
+## A lambda that answers a generic's type
+
+`make_adder` with the type a parameter:
+
+```loft
+fn keep<T>(x: T) -> fn() -> T { fn() -> T { x } }
+fn main() { a = keep(7); println("{a()}"); }
+```
+
+The interpreter crashes (SIGSEGV; for a text it prints the answer and then panics), and
+`--native` refuses: *"the C backend does not carry this program yet: main: a function
+value __lambda_keep_0_in_i_7integer_n_keep with a hidden __retbuf buffer"*.
+[generic/generic_matrix.py](probes/p17-closures/generic/generic_matrix.py) crosses 6
+lambda shapes with 8 types for `T` — 48 cells, 31 right, the same 31 on both backends —
+and puts the boundary at **a lambda that answers a `T` it captured**: the capture
+itself, or a field of a captured generic struct (`t11`).
+
+| The lambda | integer, float, boolean, text, tuple, plain enum | struct | vector |
+|---|---|---|---|
+| captures a `T` and answers it — called in place or returned | crash; `--native` refuses | frees twice in place; right when returned (`t07`) | frees twice |
+| captures nothing, takes and answers a `T` | right (`t03`) | the answer IS the argument, then frees twice (`t10`) | right |
+| captures an integer, takes and answers a `T` | right | frees twice | right |
+| captures a `T`, answers an integer; takes a `T`, answers an integer | right (`t04`) | right | right |
+
+The record column is a second fault: `r = g(s)` through a generic function whose lambda
+answers `T` gives `r` and `s` one record — `r.a = 9` prints `9 9` where the same
+function with the type written out prints `9 7` (`t10b`) — and the record is freed
+twice, on every configuration.  A closure over a bounded `T` that calls the bound's
+method, and a capturing closure handed to a generic function, are right (`t01`, `t02`).
+
+## The other neighbours
+
+**Generators — right, but for a walk left early.**  A counting closure handed to a
+generator (`g01`), made in its frame and counting across yields (`g02`), a generator of
+closures (`g03`), a closure over a generator sharing its cursor (`g04`), over the walk's
+variable (`g05`), one closure in two frames (`g06`), a comprehension and `map` over a
+generator (`g08`), two frames counting apart (`g09`).  `g07` is P17-R1 inside a frame:
+the frame doubles a number between the closure's calls, and the closure counts on from
+it.  A generator dropped before its end — after two reads (`g11`) or by `break` (`g10`)
+— releases its frame's own record (`g11b`) and not what a closure in the frame adopted:
+the interpreter's store check reports one store never freed, and the static checker is
+silent.
+
+**A library — right, with one refusal that lands on the wrong side.**  Counters from a
+library's factory, a closure over a library's record writing its `pub` field, one made
+inside writing its private field, a callback, a library closure over its file-scope
+constant and its private function (`l01`–`l03`); a capturing closure handed to a library
+function that keeps it is refused where the caller hands it over (`l04`, `l05`), and a
+closure written outside does not reach a private field (`l06`).  `l09`: the caller
+builds the library's `Holder` with a capturing closure in its field — which a struct
+field may hold — and the library's `pub fn hold(f) -> Holder { Holder { f: f } }`, which
+the program does not call, stops compiling: *"only inline lambda literals can be stored
+in fn-ref struct fields; non-inline … sources are not yet supported when the source
+closure may capture (P215-deferred)"*, at a line of the library.
+
+**The decided limits — as decided, and the cures work.**  A capturing closure in a
+collection, by literal and by append (`r01`, `r02`); a struct holding one in a vector
+and in a keyed collection, also when built before it is put in (`r03`, `r04`); two
+closures over one written scalar (`r05`); a write to a captured `&` scalar (`r06`).
+Each message names a cure, and each cure runs: the state in a struct beside a function
+that captures nothing (`r07`), the shared state in a record (`r08`), a local copy
+written back (`r09`).  Two refusals reach further than their reason: `r10` and `r11`.
+
+**The docs — every claim holds.**  18 claims of LOFT_LITERALS.md § Closures,
+LOFT_DESIGN.md § Closure capture, LOFT_DATA.md and the chapter's conformance list, each
+as a program: 18 right.  One sentence is out of date in its wording: § Who frees a
+shared capture names `ch = w.chunks[1]` as a local that views into something else.
+Since P2-R1's build a bind copies, so a closure over `ch` writes the copy, and over
+`l = &w.chunks[2]` the element (`docs/d09`).  The `loft-write` skill's second trap says
+the same of a struct-element bind and warns off a swap through a temporary, which now
+swaps.
 
 ## What it repeats from the earlier passes
 
@@ -94,21 +274,23 @@ closures over one record (`i14`); a returned closure that grows its vector (`i15
 |---|---|---|
 | P2-R1 | a bind copies; `&` is the link | holds: a bind of a capture inside a closure is a copy, and the lost write is told (`x02`).  The capture itself is not a bind: a record is shared |
 | P4-R1 | a plain name rebinds, only `&` writes its place | **the opposite for a captured record**: `u = Unit { hp: 0, ..u }` inside a closure writes the outer record (`x01`, `7 0`); it rebinds for a tuple and an enum; outside, it rebinds.  A captured PARAMETER written whole is refused |
-| P4-D2 | a literal that reads its target | the form inside a closure over an enum answers null (`x08`) |
-| P4-D4 | a loop variable rebound frees a store twice | the same fault on a captured enum rebound (`x07`) |
+| P4-D2 | a literal that reads its target | the form inside a closure over an enum answers null (`x08`), and a keyed collection's literal reads its target empty anywhere (`x09`) |
+| P4-D4 | a loop variable rebound frees a store twice | the same fault on a captured enum rebound (`x07`) and on one written by a closure built on each pass of a loop |
 | P3, (L-CapRef) | a link is followed | holds: a closure over a `&S` parameter and over `l = &r` writes the place (`x05`, `i10`) |
-| P5-R1 | a value struct is a value everywhere | not built: captured, it is a struct (`x06`; 5 matrix cells) |
-| P5-D9, P5-G5 | an enum with fields answers differently from a struct | again: 8 of its 9 matrix cells are not right, where a struct's are |
+| P5-R1 | a value struct is a value everywhere | not built: captured, it is a struct (`x06`; 4 matrix cells) |
+| P5-D9, P5-G5 | an enum with fields answers differently from a struct | again: 7 of its 9 matrix cells are not right, where a struct's are |
 | P5, (E-Asgn-Compound) | a compound form through a type's own operator | holds on a captured record (`x03`) |
 
-Most of what is wrong here is an earlier pass's finding met again at one more site.
-What is new is the question below, ruled the same day, and it is the one those rulings share.
+Most of what is wrong in the first batch is an earlier pass's finding met again at one
+more site.  What is new there is the question below, and it is the one those rulings
+share.  What is new in the second batch — the worker, the generic — no earlier pass met.
 
 ## What a captured name is — ruled (P17-R1)
 
 The chapter says how each kind is captured and never what the name IS, so each new kind
-— a tuple, an enum, an absent record, a value struct — got whatever its storage gave.
-Three rules can be stated in one sentence each, and they answer differently:
+— a tuple, an enum, an absent record, a value struct, a function value — got whatever
+its storage gave.  Three rules can be stated in one sentence each, and they answer
+differently:
 
 - **A — one variable.**  A captured name is the outer variable.  Either side sees every
   write of the other.  JavaScript, Python, Go, Swift, C#.
@@ -126,18 +308,18 @@ Three rules can be stated in one sentence each, and they answer differently:
 | `c = fn { x += 1; x }; c(); x = 100; c()` | 101 | 101 | 12, and `x` is 12: the 100 is lost | 101 for a number; 12 for a record, with `x` 100 |
 | the same, the outer write before the first call | 101 | 101 | 11 | 101; 11 for a record |
 | `g` reads, `c` counts; `c(); g()`, a number | 11 | 10 | 10 | refused; a record answers 11 under each rule and today |
-| a tuple, an enum, an absent record written inside | reaches the outer name | reaches | reaches | the closure's own |
+| a tuple, an enum, a function value, an absent record written inside | reaches the outer name | reaches | reaches | the closure's own |
 | the user docs' example: `greeting = "Bye"` after the build | the closure greets "Bye" | "Hello" | "Hello" | "Hello" |
 | every idiom cell (`i01`–`i15`) | as today | as today | as today | — |
 
 **Ruled (owner, 2026-12-08): B — *"a written capture is a link"*.**  A name the
 closure only reads is taken at the build, as an argument is at a call; a name the
 closure writes is a link to the outer variable, and both sides see every write.  It is
-what the build does for a number and a text in every cell that answers, on both
-backends, and what LOFT_LITERALS.md § Closures says (*"writes propagate both ways"*);
-the formal text of `(L-CapWrite)` is the one that differs.  It is decided where the
-closure is compiled — does its body write the name — so nothing is tested at run time.
-**71 of the matrix's 105 cells answer as ruled today; 34 do not.**
+what the build does for a number and a text in every cell that answers, on every
+configuration, and what LOFT_LITERALS.md § Closures says (*"writes propagate both
+ways"*); the formal text of `(L-CapWrite)` is the one that differs.  It is decided where
+the closure is compiled — does its body write the name — so nothing is tested at run
+time.  **119 of the matrix's 171 cells answer as ruled today; 52 do not.**
 
 **What follows from it, without a further question** — the simplest reading of the
 sentence, each a cell of the matrix:
@@ -145,16 +327,18 @@ sentence, each a cell of the matrix:
 - **A write INTO a captured value is a write of the name.**  A tuple's member and a
   value struct's field written inside a closure reach the outer name, as `x += 1` does
   for a number (`inner-into`, `into-count`).
-- **Every kind alike.**  A tuple, an enum with fields and a record that was absent at
-  the build, written inside, reach the outer name (13 cells and `x04`, today the
-  closure's own).
+- **Every kind alike.**  A tuple, an enum with fields, a function value and a record
+  that was absent at the build, written inside, reach the outer name (18 cells and
+  `x04`, today the closure's own).
 - **The outer name's later whole write is seen by a closure that writes the name**, for
-  a record and a collection as for a number (6 cells; today the closure keeps the old
+  a record and a collection as for a number (14 cells; today the closure keeps the old
   record).  A closure that only reads keeps the record of its build, as today
   (`(L-CapRebind)`).
 - **A captured parameter is the function's own name**: written whole inside a closure
   it rebinds the parameter and leaves the caller's record, as P4-R1 says a whole write
-  to a parameter does (4 cells; today refused, P17-G1).
+  to a parameter does (8 cells; today refused, P17-G1).
+- **A worker takes no link**, so no closure that writes its capture
+  ([§](#a-writing-closure-in-a-parallel-worker)).
 - **A reader beside a counter has an answer** — the reader holds the value of its build
   — but the refusal of two closures over one written scalar is a decided limit (@C74),
   and lifting it is a call of its own.  The same for a write to a captured `&` scalar
@@ -165,37 +349,75 @@ closure sees the outer's later writes.  Under A that could not happen; A would h
 changed the documented behaviour of a reading closure and needed a rule that each pass
 of a loop has a variable of its own.
 
-**What waits on the build.**  The 34 cells; `(L-CapWrite)`'s text and LOFT_DESIGN.md
-§ Closure capture, which say the outer's later write is not seen; the rule's `@C` id
-and its guard.  Not measured: how many programs rest on a WRITING closure keeping the
-old record after the outer name is rebound.
+**What waits on the build.**  The 47 cells that are not a decided refusal;
+`(L-CapWrite)`'s text and LOFT_DESIGN.md § Closure capture, which say the outer's later
+write is not seen; the rule's `@C` id and its guard.  Not measured: how many programs
+rest on a WRITING closure keeping the old record after the outer name is rebound.
+
+## One fact, asked in five places
+
+A recommendation of this stream, for the builder; nothing here needs the owner.
+
+A function type does not say whether the value behind it captures, or whether it writes
+what it captured.  Five checks need that, and each has its own way of finding out — their
+messages come from five files of `src/parser/` (`collections.rs`, `parallel.rs`,
+`closure_flow.rs`, `vectors.rs`, `closures.rs`):
+
+| The check | Its message | Where it does not reach |
+|---|---|---|
+| a worker writes no parent state (@C93) | *"… writes captured `r` — a par worker's captured state is READ-ONLY"*, *"function argument for 'f' must be a named function or non-capturing"* | a closure in a struct or a variant; a write inside a lambda the worker makes; a library's worker (P17-D6) |
+| an arm writes no enclosing state | *"cannot write or mutate enclosing-scope variable … inside a parallel arm"* | a closure the arm calls or hands on (P17-D6) |
+| a collection holds no capturing closure (@C116) | *"a capturing closure cannot be passed to 'hold' as 'f': 'hold' keeps it …"* | it follows a closure through a call and into a library (`l04`, `l05`) — the one that does |
+| a written scalar has one closure (@C74) | *"captured by 2 closures"* | it counts the closures of a function's text, so two that cannot both be built (P17-G4); and the closures of one struct type's field, so two over different variables (P17-G3) |
+| a fn field takes a capturing closure only as a literal | *"only inline lambda literals can be stored in fn-ref struct fields"* | it fires in a function that fills the field from a parameter once any caller puts a capturing closure in that struct type's field, so a caller's closure fails a library (P17-G5) |
+
+In [DESIGN_PROTOCOL.md](../../DESIGN_PROTOCOL.md)'s terms this is one invariant restated
+at five sites, where a route one site misses is silent.  The collection rule already
+carries the fact with the value, through calls and across a library.  The recommendation
+is that one fact — *captures nothing, reads, or writes* — is computed once for a
+function value and travels with it the way that rule's does, and that the five checks
+ask it.  It is a compile-time fact; P17-R1 needs the same one to decide whether a
+capture is a link.
 
 ## Found
 
 | ID | Kind | What | Cells | Owner |
 |---|---|---|---|---|
-| P17-R1 | **Ruling (owner, 2026-12-08)** | **A written capture is a link**: a name the closure only reads is taken at the build as an argument is; one it writes is a link to the outer variable | [§](#what-a-captured-name-is--ruled-p17-r1); `capture_matrix.py`, 71 of 105 as ruled | the rule's text, its `@C` id and guard: with the build |
-| P17-C1 | Rule conflict | `(L-CapWrite)` and LOFT_DESIGN.md say the outer's later write is not seen; LOFT_LITERALS.md says both ways; the build does both ways | `count-outer-count`, `outer-count`, 4 scalar kinds | settled by P17-R1: both ways; the two texts follow the build |
+| P17-R1 | **Ruling (owner, 2026-12-08)** | **A written capture is a link**: a name the closure only reads is taken at the build as an argument is; one it writes is a link to the outer variable | [§](#what-a-captured-name-is--ruled-p17-r1); `capture_matrix.py`, 119 of 171 as ruled | the rule's text, its `@C` id and guard: with the build |
+| P17-C1 | Rule conflict | `(L-CapWrite)` and LOFT_DESIGN.md say the outer's later write is not seen; LOFT_LITERALS.md says both ways; the build does both ways | `count-outer-count`, `outer-count`, 5 scalar kinds | settled by P17-R1: both ways; the two texts follow the build |
 | P17-D1 | Defect (silent) | a tuple written inside a closure — whole or one member — is the closure's own; the outer tuple is unchanged and no lost write is told.  Wrong under A, B and C | 8 matrix cells | the compiler |
-| P17-D2 | Defect (silent) | an enum with fields written whole inside a closure is the closure's own | `enum inner-whole`, `parameter`, `reader-and-counter` | the compiler |
-| P17-D3 | Defect (the run stops, both backends) | the outer name of a captured enum with fields, written whole after the build, frees a store twice; the store checker reports it | `cross/x07`; 3 matrix cells | the compiler: `(L-CapRebind)`, `(L-CapOwn)` |
-| P17-D4 | Defect (silent) | a variant literal that reads the captured name it is assigned to answers null inside a closure | `cross/x08`; `enum count-twice`, `escape` | the compiler: `(E-Record)`, P4-D2's form |
+| P17-D2 | Defect (silent) | an enum with fields written whole inside a closure is the closure's own | `enum inner-whole`, `count-twice`, `reader-and-counter`, `parameter` | the compiler |
+| P17-D3 | Defect (the run stops) | the outer name of a captured enum with fields, written whole after the build, frees a store twice; the static checker reports it.  The same enum written by a closure built on each pass of a loop frees twice in the interpreter only, and the static checker is silent | `cross/x07`; 3 matrix cells; `own_matrix.py enum loop-count` | the compiler: `(L-CapRebind)`, `(L-CapOwn)`; the checker |
+| P17-D4 | Defect (silent) | a variant literal that reads the captured name it is assigned to answers null inside a closure | `cross/x08` | the compiler: `(E-Record)`, P4-D2's form |
 | P17-D5 | Defect (silent) | a closure's whole write to a record that was absent at the build does not reach the outer name | `cross/x04` | the compiler; `(L-CapHeap)` shares nothing when there is no record |
-| P17-G1 | Gap | a captured record or collection PARAMETER written whole inside a closure is refused (*"Cannot replace the whole value of the captured parameter"*), where a scalar parameter is admitted and stays the function's own | 4 matrix cells | admitted under P17-R1: the parameter rebinds |
+| P17-D6 | **Defect (silent on the compiled build)** | **a closure that writes its capture runs in a parallel worker**, by five routes the compile-time check does not follow.  The interpreter stops on a run-time lock with a Rust panic; `--native` runs and loses updates — 400,000 counted as 190,306 | `par/p13`–`p17`, `library/l08` | the compiler: @C93; [§](#a-writing-closure-in-a-parallel-worker) |
+| P17-D7 | Defect (crash; and silent) | in a generic function, a lambda that answers a `T` it captured crashes the interpreter for a scalar, a text, a tuple and a plain enum, and `--native` refuses it with internal names and *"yet"*; a lambda that answers a record `T` answers the argument itself and the record is freed twice | `generic/t05`, `t06`, `t08`, `t09`, `t10`, `t11`; `generic_matrix.py`, 31 of 48 | the compiler: `(G-Mono)`, `(B-Copy)` |
+| P17-D8 | Defect (leak) | a generator dropped before its end does not release what a closure in its frame adopted; the static checker is silent | `gen/g10`, `g11` | the compiler: `(L-CapOwn)`; the checker |
+| P17-D9 | Defect (silent) | a function value written inside a closure is the closure's own | 6 matrix cells | the compiler; settled by P17-R1 |
+| P17-D10 | Defect (silent) | a `hash`, `sorted` or `index` literal that reads the name it is assigned to reads it empty — with no closure in the program | `cross/x09` | the compiler: `(E-Asgn)`; P4-D2's form at one more site |
+| P17-G1 | Gap | a captured record or collection PARAMETER written whole inside a closure is refused (*"Cannot replace the whole value of the captured parameter"*), where a scalar parameter is admitted and stays the function's own | 8 matrix cells | admitted under P17-R1: the parameter rebinds |
 | P17-G2 | Gap, told | a function value cannot call itself through its name; the message names the cure | `idiom/i09` | a feature candidate, on evidence |
-| — | Known | a captured value struct is a struct | `cross/x06` | P5-R1's build |
+| P17-G3 | Gap, and its message | two counters, each over a variable of its own, kept in two values of ONE struct type are refused; the message says each variable is *"captured by 2 closures"*, which it is not.  Two struct types are admitted | `refused/r10`, `r10b` | the compiler; the message |
+| P17-G4 | Gap | @C74 counts the closures in a function's text: two that cannot both be built — an arm that returns, and the code after it — are refused, where `(L-CapOne)` already knows they are exclusive | `refused/r11`; 5 `arms-return` cells | the compiler; the decided limit is wider than its reason |
+| P17-G5 | Gap, addressed to the wrong side | a caller that builds a library's struct with a capturing closure in its field makes the library's own function — one that fills the field from a parameter, not called — stop compiling, at a line of the library, with a plan tag and *"not yet supported"* in the message | `library/l09` | the compiler; DIAGNOSTICS.md § Who a diagnostic is addressed to |
+| P17-L1 | Doc | LOFT_LITERALS.md § Who frees a shared capture and the `loft-write` skill's second trap describe a bind of a struct element as a view; since P2-R1's build it is a copy | `docs/d09` | the docs |
+| — | Known | a captured value struct is a struct | `cross/x06`; 4 matrix cells | P5-R1's build |
+
+**The static store checker** was run on the 105 cells and the 128 cells of the ownership
+matrix.  It reports `cross/x07` and misses the other three store faults: P17-D3's loop
+form, P17-D7's record freed twice (`generic/t10`) and P17-D8.
 
 ## Not crossed
 
-- **Configurations**: the matrix ran on the interpreter and `--native` only; the cells
-  on all five.
-- **The other kinds**: `hash`, `sorted`, `index`; a function value as the capture; a
-  plain enum; a nullable record that is present.
-- **The other neighbours**: a closure handed to a `par` worker and to a generator; one
-  made in a generator's frame; generics (a closure over a `T`); a closure in a library
-  called from outside it.
-- **Ownership at the edges the chapter names**: `(L-CapKeep)`'s loop runs, `(L-CapOne)`'s
-  arms, a closure copied out of a struct field — each has guards; none is crossed with
-  the kinds above.
-- **The chapter's decided refusals** (a capturing closure in a collection, two closures
-  over one written scalar) as "cannot" claims with a cell each: P13's.
+- **What the build of P17-R1 makes reachable.**  52 matrix cells change their answer or
+  stop being refused; every cell is run again on that build, and the kinds the ruling
+  moves — a tuple, an enum, a function value — get the neighbour cells a number has now.
+- **A captured closure.**  A closure that captures a closure it then replaces is the
+  `fn` kind with a capturing value; here the function values capture nothing.
+- **`trie` and `spatial`**: the two keyed collections the matrix leaves out.
+- **Depth**: a closure three levels deep, a link through two closures, and a closure
+  kept across a `yield from`.
+- **Cost**: what a call through a capturing closure, a counter's write and a copied
+  fn-ref cost against the same code written with a struct — no cell measures it.
+- **The surfaces P13 owns**: the "cannot" ratchet over the user docs.  This pass's
+  `refused/` cells are its closure rows.

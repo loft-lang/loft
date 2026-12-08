@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe library — a library that makes, takes and keeps closures (p17-closures.md).
+pub struct Acc { pub total: integer, hidden: integer }
+pub struct Holder { pub f: fn() -> integer }
+pub fn new_acc() -> Acc { Acc { total: 0, hidden: 100 } }
+pub fn hidden_of(a: Acc) -> integer { a.hidden }
+pub fn counter(start: integer) -> fn() -> integer { n = start; fn() -> integer { n += 1; n } }
+pub fn hidden_bumper(a: Acc) -> fn() -> integer { fn() -> integer { a.hidden += 1; a.hidden } }
+pub fn call_n(f: fn() -> integer, n: integer) -> integer { r = 0; for _i in 0..n { r = f(); } r }
+pub fn hold(f: fn() -> integer) -> Holder { Holder { f: f } }
+pub fn each(v: vector<integer>, f: fn(integer) -> integer) -> integer { s = 0; for x in v { s += f(x); } s }
+STEP = 5;
+pub fn stepper() -> fn(integer) -> integer { fn(x: integer) -> integer { x + STEP } }
+fn secret(x: integer) -> integer { x * 7 }
+pub fn secret_caller() -> fn(integer) -> integer { fn(x: integer) -> integer { secret(x) } }
+pub fn keep_in_list(f: fn() -> integer) -> integer { fs: vector<fn() -> integer> = []; fs += [f]; fs[0]() }

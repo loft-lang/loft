@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// a closure over a `Box<T>` answers its field: the box is shared, so the field written after the build is read.
+// EXPECT: 11 y
+struct Box<T> { v: T }
+fn reader<T>(b: Box<T>) -> fn() -> T { fn() -> T { b.v } }
+fn main() {
+  b = Box { v: 10 }; g = reader(b); b.v = 11;
+  t = Box { v: "x" }; h = reader(t); t.v = "y";
+  println("{g()} {h()}");
+}

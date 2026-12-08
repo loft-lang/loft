@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// a capturing closure handed to a generic function, at two types.
+// EXPECT: 15 a3 1 1
+fn apply<T>(x: T, f: fn(T) -> T) -> T { f(x) }
+fn main() {
+  k = 3; calls = 0; calls2 = 0;
+  r = apply(5, fn(v: integer) -> integer { calls += 1; v * k });
+  t = apply("a", fn(v: text) -> text { calls2 += 1; "{v}{k}" });
+  println("{r} {t} {calls} {calls2}");
+}

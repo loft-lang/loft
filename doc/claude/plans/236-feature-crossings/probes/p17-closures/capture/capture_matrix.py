@@ -4,8 +4,10 @@
 """@PLN236 P17 — what a capture is: every kind of captured value x every order of
 reads and writes on the two sides of a closure.
 
-  capture_matrix.py run [--native] [--kind K] [--scene S]   run the cells, print each answer
-  capture_matrix.py show KIND SCENE                         print one cell's program
+  capture_matrix.py run [--mode M] [--jobs N] [--kind K] [--scene S]   run the cells, print each answer
+  capture_matrix.py show KIND SCENE                                    print one cell's program
+
+M is interp (the default, with the store checks on), w32, native, ship or html.
 
 A cell prints what the closure answers and what the outer name holds afterwards, and
 which of three candidate rules that answer fits (`models`): A one variable, B taken
@@ -13,14 +15,34 @@ at the build when only read and a link when the closure writes it, C the formal
 chapter as written.  B is the rule (P17-R1); the last line counts the cells as ruled.
 LOFT names the binary.
 """
+import concurrent.futures
 import os
 import subprocess
 import sys
 import tempfile
 
 S = "struct S { a: integer }\n"
+K = "struct K { k: integer, a: integer }\n"
+NUMS = (10, 11, 12, 13, 50, 51, 100, 101, 102)   # every value a scene reaches, and its successor
+STEP = [(n, n + 1) for n in NUMS if n + 1 in NUMS]
+PLAIN = ("enum P { " + ", ".join(f"P{n}" for n in NUMS) + " }\n"
+         "fn pv(p: P) -> integer { match p { " + ", ".join(f"P{n} => {n}" for n in NUMS) + " } }\n"
+         "fn pn(p: P) -> P { match p { " + ", ".join(f"P{a} => P{b}" for a, b in STEP) + ", _ => p } }\n")
+FNS = ("".join(f"fn f{n}() -> integer {{ {n} }}\n" for n in NUMS)
+       + "fn nx(f: fn() -> integer) -> fn() -> integer { v = f(); "
+       + " else ".join(f"if v == {a} {{ f{b} }}" for a, b in STEP) + " else { f } }\n")
+
+
+def keyed(word):
+    return ("collection", K, f"x: {word}<K[k]> = [K {{ k: 1, a: 10 }}];", "(x[1].a ?? -1)",
+            "x = [K {{ k: 1, a: {n} }}];", "n = (x[1].a ?? -1) + 1; x = [K {{ k: 1, a: n }}];", "x[1].a = {n};")
+
+
 KINDS = {
     # name: (class, declarations, bind x to 10, read as integer, whole write, bump by one, write into it)
+    # An enum's and a keyed collection's bump reads before it writes: a literal that reads the name it
+    # is assigned to answers wrong for these two outside any closure too (cross/x08, x09), and the
+    # matrix asks about the capture.
     "integer":  ("scalar", "", "x = 10;", "x", "x = {n};", "x += 1;", None),
     "integer?": ("scalar", "", "x: integer? = 10;", "(x ?? -1)", "x = {n};", "x = (x ?? -1) + 1;", None),
     "float":    ("scalar", "", "x = 10.0;", "(x as integer)", "x = {n}.0;", "x += 1.0;", None),
@@ -33,14 +55,22 @@ KINDS = {
                  "x.a = {n};"),
     "enum":     ("record", "enum E { A { a: integer }, B }\n"
                  "fn ea(e: E) -> integer { match e { A { a } => a, B => -2 } }\n",
-                 "x: E = A { a: 10 };", "ea(x)", "x = A {{ a: {n} }};", "x = A {{ a: ea(x) + 1 }};", None),
+                 "x: E = A { a: 10 };", "ea(x)", "x = A {{ a: {n} }};", "n = ea(x) + 1; x = A {{ a: n }};", None),
     "vector":   ("collection", "", "x = [10];", "x[0]", "x = [{n}];", "x = [x[0] + 1];", "x[0] = {n};"),
     "records":  ("collection", S, "x = [S { a: 10 }];", "x[0].a", "x = [S {{ a: {n} }}];",
                  "x = [S {{ a: x[0].a + 1 }}];", "x[0].a = {n};"),
+    "plain":    ("scalar", PLAIN, "x = P.P10;", "pv(x)", "x = P.P{n};", "x = pn(x);", None),
+    "fn":       ("scalar", FNS, "x = f10;", "x()", "x = f{n};", "x = nx(x);", None),
+    "struct?":  ("record", S, "x: S? = S { a: 10 };", "(x.a ?? -1)", "x = S {{ a: {n} }};",
+                 "x = S {{ a: (x.a ?? -1) + 1 }};", "x.a = {n};"),
+    "hash":     keyed("hash"),
+    "sorted":   keyed("sorted"),
+    "index":    keyed("index"),
 }
 TYPES = {"integer": "integer", "integer?": "integer?", "float": "float", "text": "text",
          "tuple": "(integer, integer)", "value": "V", "struct": "S", "enum": "E",
-         "vector": "vector<integer>", "records": "vector<S>"}
+         "vector": "vector<integer>", "records": "vector<S>", "plain": "P", "fn": "fn() -> integer",
+         "struct?": "S?", "hash": "hash<K[k]>", "sorted": "sorted<K[k]>", "index": "index<K[k]>"}
 
 FN = "fn() -> integer"
 RULED = "B"   # P17-R1 (owner, 2026-12-08): a written capture is a link
@@ -132,22 +162,35 @@ def models(kind, scene):
     raise KeyError(scene)
 
 
-def run(kind, scene, native):
+HTML_RUN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "p3-field-links", "html_run.js")
+MODES = {"interp": ["--interpret"], "w32": ["--interpret", "--width", "32"], "native": ["--native"],
+         "ship": ["--native", "--ship"], "html": ["--html", "page.html"]}
+
+
+def run(kind, scene, mode):
     loft = os.environ.get("LOFT", "loft")
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "cell.loft")
         with open(p, "w", encoding="utf-8") as fh:
             fh.write(program(kind, scene))
-        env = dict(os.environ, LOFT_TIMEOUT="240", LOFT_NO_CACHE="1")
-        if not native:
+        env = dict(os.environ, LOFT_TIMEOUT="300", LOFT_NO_CACHE="1")
+        if mode in ("interp", "w32"):
             env.update(LOFT_STRICT_STORES="1", LOFT_POISON="1")
-        cmd = [loft, "--native", p] if native else [loft, "--interpret", p]
-        r = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=d)
-        outl = [ln for ln in r.stdout.splitlines() if ln.strip()]
-        errl = [ln for ln in (r.stderr + r.stdout).splitlines()
+        r = subprocess.run([loft] + MODES[mode] + [p], capture_output=True, text=True, env=env, cwd=d)
+        out, err, rc = r.stdout, r.stderr + r.stdout, r.returncode
+        if mode == "html" and rc == 0:
+            pg = next((q for q in (os.path.join(d, "page.html"), os.path.join(d, ".loft", "page.html"))
+                       if os.path.exists(q)), None)
+            if pg is None:
+                rc = 1
+            else:
+                h = subprocess.run(["node", HTML_RUN, pg], capture_output=True, text=True, timeout=90)
+                out, err, rc = h.stdout, err + h.stderr + h.stdout, h.returncode
+        outl = [ln for ln in out.splitlines() if ln.strip()]
+        errl = [ln for ln in err.splitlines()
                 if ln.startswith(("error", "warning", "Error", "panic", "thread"))
                 or "freed twice" in ln or "leak" in ln.lower() or "defect" in ln]
-        ans = outl[-1].strip() if outl and r.returncode == 0 else f"rc={r.returncode}"
+        ans = outl[-1].strip() if outl and rc == 0 else f"rc={rc}"
         return ans, (errl[0][:150] if errl else "")
 
 
@@ -159,24 +202,26 @@ def main():
     if a[:1] != ["run"]:
         print(__doc__)
         return 0 if a[:1] in (["-h"], ["--help"]) else 2
-    native = "--native" in a
+    mode = a[a.index("--mode") + 1] if "--mode" in a else ("native" if "--native" in a else "interp")
+    jobs = int(a[a.index("--jobs") + 1]) if "--jobs" in a else 1
     only_k = a[a.index("--kind") + 1] if "--kind" in a else None
     only_s = a[a.index("--scene") + 1] if "--scene" in a else None
-    tally, ruled, cells = {}, 0, 0
-    for kind in KINDS:
-        if only_k and kind != only_k:
-            continue
-        for scene in all_scenes(kind):
-            if only_s and scene != only_s:
-                continue
-            ans, note = run(kind, scene, native)
-            m = models(kind, scene)
-            fits = "".join(k for k in "ABC" if m[k] == ans) or ("refused" if ans.startswith("rc=") else "none")
-            tally[fits] = tally.get(fits, 0) + 1
-            ruled += RULED in fits
-            cells += 1
-            want = " ".join(f"{k}[{m[k]}]" for k in "ABC") if len(set(m.values())) > 1 else f"all[{m['A']}]"
-            print(f"{kind:9} {scene:19} {fits:8} got[{ans}] {want}" + (f"  {note}" if note else ""))
+    todo = [(k, sc) for k in KINDS if not only_k or k == only_k
+            for sc in all_scenes(k) if not only_s or sc == only_s]
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        got = list(pool.map(lambda c: run(c[0], c[1], mode), todo))
+    tally, ruled, per = {}, 0, {}
+    for (kind, scene), (ans, note) in zip(todo, got):
+        m = models(kind, scene)
+        fits = "".join(k for k in "ABC" if m[k] == ans) or ("refused" if ans.startswith("rc=") else "none")
+        tally[fits] = tally.get(fits, 0) + 1
+        ruled += RULED in fits
+        n, r = per.get(kind, (0, 0))
+        per[kind] = (n + 1, r + (RULED in fits))
+        want = " ".join(f"{k}[{m[k]}]" for k in "ABC") if len(set(m.values())) > 1 else f"all[{m['A']}]"
+        print(f"{kind:9} {scene:19} {fits:8} got[{ans}] {want}" + (f"  {note}" if note else ""))
+    cells = len(todo)
+    print("; ".join(f"{k} {r}/{n}" for k, (n, r) in per.items()))
     print("; ".join(f"{v} {k}" for k, v in sorted(tally.items())))
     print(f"{cells} cells, {ruled} as ruled ({RULED}), {cells - ruled} not")
     return 0

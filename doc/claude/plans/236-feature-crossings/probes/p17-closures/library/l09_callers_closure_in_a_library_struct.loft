@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// (L-Escape) a struct field holds a capturing closure: the caller builds the library's `Holder` over a counter.  The library's `hold` is not called.
+// EXPECT: 1 2 2
+use clolib::*;
+fn main() {
+  n = 0;
+  h = Holder { f: fn() -> integer { n += 1; n } };
+  a = h.f(); b = h.f();
+  println("{a} {b} {n}");
+}

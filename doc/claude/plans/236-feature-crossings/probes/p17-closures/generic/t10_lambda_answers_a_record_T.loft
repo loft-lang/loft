@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (B-Copy) a function that answers a record answers a copy: the generic form answers what t10b's plain form does.
+// EXPECT: 9 7
+struct S { a: integer }
+fn g<T>(x: T) -> T { f = fn(v: T) -> T { v }; f(x) }
+fn main() { s = S { a: 7 }; r = g(s); r.a = 9; println("{r.a} {s.a}"); }

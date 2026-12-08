@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// a closure made outside over a library's record writes its `pub` field; one made inside writes its private field.
+// EXPECT: 6 6 101 102 102
+use clolib::*;
+fn main() {
+  a = new_acc();
+  add = fn() -> integer { a.total += 2; a.total };
+  r = call_n(add, 3);
+  b = hidden_bumper(a);
+  println("{r} {a.total} {b()} {b()} {hidden_of(a)}");
+}
