@@ -41,6 +41,10 @@ use crate::variables::Function;
 /// Retarget every `t = f(t)` in `fresh` (and in the variants this builds, closed under their
 /// own calls) to `f`'s moved variant where the move cannot be observed.  Answers the variants
 /// built, which the caller adds to the functions its pass checks.
+///
+/// # Panics
+/// When the deciding and the retargeting walk meet another number of sites in a function: a
+/// decision would land on another call.
 pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
     if crate::keys::moved_variant_off() {
         return Vec::new();
