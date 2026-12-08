@@ -531,29 +531,42 @@ The sub-steps, each gated alone:
   the caller's live buffer in place, the re-make dropped that store, and a self tail call
   (`shape_tail(c.next, k)`) answered null at depth 2 with the caller's buffer freed
   (`N-Road/a-record-copied-from-a-calls-answer-is-absent-where-the-answer-is` read `-1`).
-  *Part 4, measured and not taken.*  The 332 protect lines left (corpus + suite) were
-  attributed to the variant pass's decline reasons (`LOFT_MOVED_VARIANT=report` joined to
-  the bracketed calls of the bytecode).  The largest group is a call no `Set` binds: an
-  argument of a function answering a scalar (`weight(via_call(…))`), lifted later by the
-  scope pass.  Then a parameter answered in a `match` arm, a struct-enum parameter, and a
-  call stored back (`ft = join(ft, b)`), which the move declines and nothing then tries to
-  copy.  Admitting all four (`24ef7a2699`, the switches `LOFT_TMP_X=A|S|E|I`) takes the
-  protect lines from 146 to 34 over the 63 programs that change, and moves the cost into
-  M3: `DistinctStore` 450 → 595, `CopyRecord` 316 → 430, the buffer guard's
-  `Database`/`Clear` +120, against `BindOrCopy` 366 → 219 and `CopyRefOrNull` 177 → 121.
-  45 of the 63 lose no bracket and only trade the run-time join for the guard.  Narrowing
-  the wider shapes to a store-back, a temporary or a bracketed non-join keeps 80 of the 112
-  and still adds 66 guards; the oracle's bracket question (`bracketed_ref_args`) does not
-  predict the lowering — a join's first bind lowers to `BindOrCopy`, which no bracket
-  guards, and which bind lowers to the bracketed copy is settled only in the scope pass.
-  The guard stays because an exit answers another store than the caller's buffer: a null
-  (`Sc?`), or a record an arm builds in the parser's work buffer (`LOFT_LIVE_BUFFER_MISSES`:
-  "an exit answers another store"); and a discharge (`s = f(…) ?? return`) binds through a
-  block the guard pass does not read into.  So part 4 waits on its prerequisite: every exit
-  of a copy variant answers the buffer or null (the arm's record built into `__retbuf`), and
-  `buffer_guards` drops the answer's guard `(v, b)` for an answer that is the buffer or null,
-  read through the discharge block.  Then the copy variant removes the join and the bracket
-  with no guard left, and part 4's four shapes are taken as measured.
+  *Part 4: the trade is measured in time, not in check counts.*  The 332 protect lines left
+  (corpus + suite) were attributed to the variant pass's decline reasons
+  (`LOFT_MOVED_VARIANT=report` joined to the bracketed calls of the bytecode).  Four shapes
+  hold them: a call no `Set` binds (`weight(pick(a, b, k))`, arm A), a call stored back
+  (`ft = join(ft, b)`, which the move declines, arm S), a struct-enum parameter or answer
+  (arm E), and a parameter answered in an arm (arm I).  `24ef7a2699` builds all four, each
+  switched off by a letter of `LOFT_TMP_X`.  Over the 63 programs that change:
+
+  | | protect | DistinctStore | BindOrCopy | CopyRecord |
+  |---|---|---|---|---|
+  | part 4 off | 146 | 450 | 366 | 316 |
+  | all four arms | 34 | 595 | 219 | 430 |
+  | all but E | 98 | 519 | 253 | 388 |
+
+  Counting the checks is the wrong measure: the three cost the C compiler very differently.
+  The protect bracket is `cx->stores[nr].protect++`/`--` around the call and a read of it in
+  the copy's source-free — stores through a pointer that the callee reads, so gcc and clang
+  keep every one.  `DistinctStore` is `a.store_nr != b.store_nr` on two values in registers,
+  which folds where both are known; `BindOrCopy` is the same compare with a copy on one side.
+  Timed on `--ship` (median of 5–7, answers computed by hand; a probe whose code part 4 does
+  not change moves under 1 %):
+
+  | probe | part 4 off | all four arms | all but E |
+  |---|---|---|---|
+  | argument site, `s += weight(pick(a, b, i % 3))` | 1062 ms | 808 | 804 |
+  | stored back, `ft = join(ft, b, i)` in `match` arms | 1221 ms | 869 | 872 |
+  | `held`: a struct-enum self call discharged (`?? return null`) | 876 ms | 1020 | 866 |
+
+  The interpreter agrees (2 M iterations): argument site −32 %, stored back −53 %.  No guard
+  shows in a profile.  The one slowdown is copy WORK: arm E gives `held` a variant whose
+  inner calls copy the whole `TT` record (a vector of enums) at every level, where the shared
+  body passed a view up and copied once (`loft_copy_claims_one`, 61 % of the run).  The
+  pushed build (`bb66ac4f01`) makes no variant for `held` and runs at 876 ms.  So part 4 is
+  taken: arms A, S and I as built, and arm E once its rule keeps a variant out of a callee
+  whose own calls would copy a record the shared body only reads — E alone removes 64 of the
+  112 brackets, so it is narrowed, not dropped.
 - **S6c — the three swaps write into the place.**  A whole write through `&keyed` replaces the
   place's contents as the vector write does; `&S?` written null ends the record the place held,
   and a sibling argument naming that record is refused (`(B-Ref-Reshape)`); a function value
