@@ -7449,6 +7449,9 @@ fn main() {
     let mut native_c = c_driver::c_backend_selected();
     // The C asked for by name (`--native-c`, `LOFT_NATIVE_BACKEND=c`), not only by default.
     let mut native_c_named = c_driver::c_backend_named();
+    // `--native-c` itself on the command line, as a refusal names it (the variable above is
+    // also set by `LOFT_NATIVE_BACKEND=c`, which a user did not type).
+    let mut native_c_typed = false;
     // @PLN203 C9 — `--native-rust`: the Rust writer and rustc for this run, whatever
     // `LOFT_NATIVE_BACKEND` selects.  Kept one release past the flip; until then it is how a
     // test of the Rust writer itself (its emission, its rewrites, the `[native] crate` layer)
@@ -7803,6 +7806,7 @@ fn main() {
             native_requested = true;
             native_c = true;
             native_c_named = true;
+            native_c_typed = true;
             native_rust = false;
         } else if a == "--native-rust" {
             native_rust = true;
@@ -9419,7 +9423,7 @@ fn main() {
             ("--introspect", introspect_mode),
             ("sandbox-check", sandbox_check_mode),
             ("--native-debug", native_debug),
-            ("--native-c", native_c_named && native_requested),
+            ("--native-c", native_c_typed),
             ("--native", native_requested),
             ("--native-emit", native_emit.is_some()),
             ("--native-wasm", native_wasm.is_some()),
