@@ -2544,6 +2544,8 @@ use a separate collection or add after the loop"
         let open_root = Self::open_field_place(code).map(|(_, _, receiver)| receiver);
         let owned_field_read = if let Some(receiver) = &open_root {
             if let Value::Var(bv) = receiver.unspan() {
+                // @FR-O-Proxy asks copy — a receiver that owns its record is no view, so the
+                // bind copies the field; it chooses copy-vs-alias and authorises no free.
                 matches!(self.vars.tp(*bv).base(), Type::Reference(_, _))
                     && self.vars.tp(*bv).base().depend().is_empty()
             } else {
