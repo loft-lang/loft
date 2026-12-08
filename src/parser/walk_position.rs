@@ -2818,27 +2818,7 @@ impl Parser {
             return None;
         };
         let body = &lp.operators[1..];
-        // The step the form rewrites must be there before anything is rewritten: a walk
-        // that falls back to the table is left as the parser wrote it.  A forward slice
-        // steps on its own cursor, which the form reads in place.
-        let rev = match slice {
-            Some((_, rev)) => rev,
-            None => {
-                has_rev_init_for(iter_var, &[], env.op_ids.len_vec)
-                    || lp.operators[0]
-                        .any_node(&mut |n| matches!(n, Value::Block(rb) if rb.name == "rev step"))
-            }
-        };
-        if !rev
-            && slice.is_none()
-            && !super::walk_follow::has_forward_step(
-                &lp.operators[0],
-                iter_var,
-                self.data.def_nr("OpAddInt"),
-            )
-        {
-            return None;
-        }
+        self.steps_plainly(&lp.operators[0], iter_var, slice, env)?;
         let movers = self.exprs_moving_the_walked_vector(body, src_places, vec_expr, env);
         let names = super::walk_follow::followable_names(body, movers, vec_expr, &self.data);
         let insert = self.data.def_nr("OpInsertVector");
@@ -2885,21 +2865,13 @@ impl Parser {
                                 }
                             }
                         } else if name == "OpHashRemove" && reaches(args.first()) {
-                            // `@FR-Col-Group` — a record leaves a linked group through one
-                            // unlink per member.  The vector member's is followed by name,
-                            // outside a slice; a keyed sibling's moves no vector.
-                            ok &= if self.unlinks_from_a_vector(args) {
-                                slice.is_none()
-                                    && super::walk_follow::names_walked(args.first(), &names)
-                            } else {
-                                args.first()
-                                    .and_then(|a| {
-                                        self.resolve_vec_place(a, &env.links, &env.aliases)
-                                    })
-                                    .is_some_and(|p| {
-                                        places_match_same_vec(&p, src_places, &self.database)
-                                    })
-                            };
+                            ok &= self.group_unlink_followed(
+                                args,
+                                slice.is_some(),
+                                &names,
+                                src_places,
+                                env,
+                            );
                         } else if matches!(
                             name,
                             "OpClear"
@@ -2998,6 +2970,50 @@ impl Parser {
             });
         }
         out
+    }
+
+    /// Is the step the plain form rewrites there, before anything is rewritten (a walk that
+    /// falls back to the table is left as the parser wrote it)?  `Some` with the direction.
+    /// A forward slice steps on its own cursor, which the form reads in place.
+    fn steps_plainly(
+        &self,
+        header: &Value,
+        iter_var: u16,
+        slice: Option<((u16, u16), bool)>,
+        env: &FnWalkEnv<'_>,
+    ) -> Option<bool> {
+        let rev = match slice {
+            Some((_, rev)) => rev,
+            None => {
+                has_rev_init_for(iter_var, &[], env.op_ids.len_vec)
+                    || header
+                        .any_node(&mut |n| matches!(n, Value::Block(rb) if rb.name == "rev step"))
+            }
+        };
+        (rev || slice.is_some()
+            || super::walk_follow::has_forward_step(header, iter_var, self.data.def_nr("OpAddInt")))
+        .then_some(rev)
+    }
+
+    /// `@FR-Col-Group` — may the plain walk follow `OpHashRemove(c, rec, tp)`?  A record leaves
+    /// a linked group through one unlink per member.  The vector member's is followed when it
+    /// names the walked vector, outside a slice (whose bound needs the true place); a keyed
+    /// sibling's, at the walked vector's own depth, moves no vector.  Anything else — a
+    /// removal from a keyed holder the walked vector lies in — keeps the table.
+    fn group_unlink_followed(
+        &self,
+        args: &[Value],
+        slice: bool,
+        names: &[Value],
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+    ) -> bool {
+        if self.unlinks_from_a_vector(args) {
+            return !slice && super::walk_follow::names_walked(args.first(), names);
+        }
+        args.first()
+            .and_then(|a| self.resolve_vec_place(a, &env.links, &env.aliases))
+            .is_some_and(|p| places_match_same_vec(&p, src_places, &self.database))
     }
 
     /// Does `OpHashRemove(c, rec, tp)` unlink from a vector — a linked group's vector member —

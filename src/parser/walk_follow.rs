@@ -124,7 +124,7 @@ fn live_view(vec_expr: &Value, code: &[Value]) -> Option<Value> {
     };
     code.iter()
         .any(|s| s.any_node(&mut |n| matches!(n, Value::Var(x) if x == v)))
-        .then(|| Value::Var(*v))
+        .then_some(Value::Var(*v))
 }
 
 /// What a move does to a plain walk beyond the index `x#index` (`@FR-I-Index`).
@@ -807,12 +807,12 @@ impl Parser {
             Value::Var(v) => self.vars.tp(*v).without_deps(),
             _ => Type::Reference(0, crate::data::Deps::none()),
         };
-        let ref_tp = match root_var(&vector) {
+        let cur_tp = match root_var(&vector) {
             Some(root) => rec_tp.with_deps(&crate::data::Deps::frame1(root)),
             None => rec_tp,
         };
         let hl = self.vars.add_unique("walk_hash_len", &int_tp, w.scope);
-        let cur = self.vars.add_unique("_ref_walk_cur", &ref_tp, w.scope);
+        let cur = self.vars.add_unique("_ref_walk_cur", &cur_tp, w.scope);
         let own = self.vars.add_unique("walk_own", &Type::Boolean, w.scope);
         let r = self
             .vars
