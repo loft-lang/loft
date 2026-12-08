@@ -10,6 +10,28 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A move reaches every walk of its context, on either side of a library (loft#2843)
+
+- The interpreter kept one walk table per `Stores` (`src/walks.rs`) and a hosted C unit its
+  own in its `loft_cx`, so a move made on one side of a compiled library did not reach a walk
+  running on the other, and a reorder there went unseen.  Each side keeps its own table and
+  steps its own walks inline; the two tell each other the moves they make.  A unit's first
+  walk joins it to the context's peers (`HostedTable::walk_peer`, `walks::add_peer`: its live
+  count and `loft_walk_peer_apply`).  An interpreter move goes through `walks::moved`, which
+  applies it to its own walks and to every peer with a live walk.  A unit move applies
+  locally and goes to `HostedTable::walk` (`walks::WalkCall`, `op` naming the move) only when
+  the interpreter has a live walk or another peer: the unit reads both counts in place at
+  `LOFT_WALKS_LIVE_AT`, so a move nobody else walks costs no call.  A reorder asks every side
+  and halts if one walks the vector.  `HOST_ABI` 10.
+- Cost: a unit's walk steps are untouched (0.49 s for 25M table-walk steps, as before); a
+  move in a unit pays the in-place read, 0.3 ns (`v.insert(0, i); v.remove(0)` 30M times:
+  0.24 s against 0.23 s with the read cut out).
+- A panic in an interpreted function a unit calls back (`host_call_ref`) no longer aborts the
+  process at the C frame: it is caught and the run ends with status 101, its message printed,
+  as in one unit.
+- `(C-Own)` states that a hosted unit works in its caller's context.  Guard:
+  `tests/library_walks_and_moves_meet.rs`.
+
 ### A library text function gets the whole function value (loft#2842)
 
 - From the interpreter, a library's text function is called through its compiled artifact with
@@ -18,8 +40,6 @@ All notable changes to the loft language and interpreter.
   literal that captures nothing and a function name pushed only the `d_nr`, and the bridge
   popped the closure half out of the frame beneath.  It now pushes through `gen_fn_ref_value`,
   as the ordinary call path does (loft#1285).  Guard: `tests/library_text_fn_takes_a_function_value.rs`.
-- Found beside it and filed: a walk and a vector move on opposite sides of a compiled library
-  do not see each other on `--interpret` (loft#2843): each runtime keeps its own walk table.
 
 ### A walk follows a move a closure over the walked vector makes (loft#2840)
 

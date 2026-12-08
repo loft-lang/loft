@@ -38,6 +38,7 @@ pub(crate) fn defines() -> String {
          #define LOFT_HT_CALL_REF {}\n\
          #define LOFT_HT_FN_ID {}\n\
          #define LOFT_STORES_VIEW_AT {}\n\
+         #define LOFT_WALKS_LIVE_AT {}\n\
          #define LOFT_LA_SIZE {}\n#define LOFT_LA_SCALAR {}\n#define LOFT_LA_DBREF {}\n\
          #define LOFT_LA_TPTR {}\n#define LOFT_LA_TLEN {}\n\
          #define LOFT_DB_STORE {}\n#define LOFT_DB_REC {}\n#define LOFT_DB_POS {}\n",
@@ -48,6 +49,9 @@ pub(crate) fn defines() -> String {
         offset_of!(HostTable, call_ref),
         offset_of!(HostTable, fn_id),
         offset_of!(crate::database::Stores, hosted_view),
+        offset_of!(crate::database::Stores, allocations)
+            + crate::database::Allocations::WALKS_AT
+            + crate::walks::LIVE_AT,
         size_of::<LibArg>(),
         offset_of!(LibArg, scalar),
         offset_of!(LibArg, dbref),

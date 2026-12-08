@@ -294,7 +294,10 @@ resolves stays on the table.  Guard:
 P5 across a library found two defects of main.  loft#2842, fixed: from the interpreter a
 library's text function is called through its compiled artifact, and a function literal that
 captures nothing or a function name was pushed short, so the call crashed or answered wrong
-(guard `tests/library_text_fn_takes_a_function_value.rs`).  loft#2843, filed: a walk and a
-vector move on opposite sides of the artifact do not see each other, because the interpreter
-and a hosted C unit each keep their own walk table.  Which side owns a walk across the boundary
-is a design call; `LOFT_NO_NATIVE_LIBS=1` answers right.
+(guard `tests/library_text_fn_takes_a_function_value.rs`).  loft#2843, fixed: a walk and a
+vector move on opposite sides of the artifact did not see each other, because the interpreter
+and a hosted C unit each kept their own walk table.  Each still does, and steps its walks
+inline, but tells the other every move a walk there may meet: the walks of a context are
+one set wherever they run `(C-Own)`.  A unit move that nobody else walks costs one in-place
+read (guard
+`tests/library_walks_and_moves_meet.rs`).

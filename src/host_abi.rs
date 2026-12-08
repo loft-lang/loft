@@ -95,9 +95,9 @@ pub struct HostTable {
     pub hosted: &'static HostedTable,
 }
 
-/// The [`HostTable`] layout version; a cdylib refuses a table of another.  9: a null text
-/// crosses as [`TEXT_NULL_LEN`].
-pub const HOST_ABI: u32 = 9;
+/// The [`HostTable`] layout version; a cdylib refuses a table of another.  10: a hosted unit
+/// and the interpreter tell each other their vector moves (`HostedTable::walk`, `walk_peer`).
+pub const HOST_ABI: u32 = 10;
 
 /// The `text_len` of a text answer that is the null text (`@FR-L-Null-Text`): its pointer is
 /// not null, because a null `text_ptr` says the call answered no text at all.
@@ -201,6 +201,23 @@ pub struct HostedTable {
     /// (`@FR-Art-Key`, loft#2654).  Appended last, as `cx_of` was.
     pub component:
         unsafe extern "C" fn(file: *const u8, len: usize, out_len: *mut usize) -> *const u8,
+    /// `@FR-C-Own` — a move of a vector the unit made, told to this context's walks and to
+    /// every other unit's (`walks::moved`), or for a reorder whether any of them walks the
+    /// vector: a move either side makes reaches a walk either side runs (loft#2843).  Appended
+    /// last, as `component` was.
+    pub walk: unsafe extern "C" fn(
+        stores: *mut Stores,
+        unit: *mut std::ffi::c_void,
+        call: *const crate::walks::WalkCall,
+    ) -> i64,
+    /// The unit's walk table joins this context's peers (`walks::add_peer`): `live` is its
+    /// live count, `apply` its `loft_walk_peer_apply`.  Asked once per context, at its first walk.
+    pub walk_peer: unsafe extern "C" fn(
+        stores: *mut Stores,
+        unit: *mut std::ffi::c_void,
+        live: *const u32,
+        apply: crate::walks::PeerApply,
+    ),
 }
 
 /// `@FR-C-Boundary` — the store contexts hosted C units keep for one `Stores`, one per unit it called

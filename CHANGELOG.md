@@ -237,6 +237,12 @@ the interpreter, `lib::tag(v, fn(x: integer) -> integer { x + 1 })` or `lib::tag
 where `tag` comes from a library and returns `text`, crashed, stopped with an internal error, or
 gave an empty text.  It now runs as it does compiled (loft#2842).
 
+**A loop and a library change the same vector and see each other.**  Run with the interpreter,
+a loop over a vector whose body calls a library function that removes from it skipped the next
+element, and so did a loop inside a library function whose function argument removed from it.
+Sorting the vector there went unnoticed.  Both now answer as they do compiled, and the sort
+stops the program with its message (loft#2843).
+
 **A loop over a vector no longer skips an element, or runs forever, when a function it calls changes
 that vector through another parameter.**  `for n in walked { helper(c) }` with `walked` being
 `c.items`: when `helper` removed from `c.items`, the loop skipped the element after the removal, and
