@@ -2392,11 +2392,41 @@ impl Run<'_> {
     /// answer and the parameters do not reach is a leak there (`ShapeRun::exit_live`), unless
     /// an unknown target among them could be it (`exit_unsure`).  The parameters' own names
     /// count: a store bound to a buffer parameter goes back to the caller.
+    ///
+    /// `@FR-B-Ref-Write` — and a `&` parameter's name is its CALLER's binding, so the store it
+    /// names at an exit is read by the caller after it: freed here, that is a use after the
+    /// end, as the records judge every parameter at an exit (`Run::exit`'s holders).  A
+    /// plain bind re-pointing the parameter at a local of this frame (`u = w`, lowered as a
+    /// `Set` and not as the copy into the caller's record) hands the caller a store the
+    /// frame then frees; without this the graphs followed that free with nothing to say, and
+    /// vetoed the records' finding.  `LOFT_RECORDS_NO_REF_PARAM_EXIT=1` judges no parameter.
     pub(super) fn shapes_exit(&mut self, st: &mut State) {
         if !st.shapes.active() {
             return;
         }
         let params: Vec<u16> = self.params.clone();
+        if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_REF_PARAM_EXIT").is_some()) {
+            let attrs = self.data.def(self.d_nr).attributes();
+            let links: Vec<(u16, String)> = params
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| {
+                    attrs.get(*i).is_some_and(|a| {
+                        !a.hidden && matches!(a.typedef.base(), crate::data::Type::RefVar(_))
+                    })
+                })
+                .map(|(_, p)| (*p, self.var_name(*p)))
+                .collect();
+            if !links.is_empty() {
+                self.shapes_map(st, |run, g| {
+                    for (p, name) in &links {
+                        let what = format!("the caller, through the `&` parameter `{name}`,");
+                        run.shape_use(&g, g.get(*p), &what);
+                    }
+                    vec![g]
+                });
+            }
+        }
         self.shapes_map(st, |run, g| {
             let roots: Vec<Tgt> = std::iter::once(g.get(RESULT))
                 .chain(g.args.values().copied())

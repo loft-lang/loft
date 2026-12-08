@@ -493,6 +493,14 @@ the view of its element (`@FR-I-Item`, `@FR-B-Copy`, @C194); **`LOFT_NO_LOOP_REB
 binds the value to the variable directly, which makes it an owner: the loop's free of it releases
 the walked store (a store freed twice), and `e = u[0]` writes `u`'s record.  Guards
 `loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own.loft`.
+A record update reads a `&` name as the record it links and writes through it
+(`@FR-C-Ref`, `@FR-B-Ref-Write`, @C194): `u = Unit { hp: u.hp + 1, ..u }` with `u: &Unit` updates
+the caller's record, and an update bound to a `&` parameter is built apart and copied into the
+caller's record; **`LOFT_NO_UPDATE_THROUGH_LINK=1`** judges the base as declared (a `&Unit` base <!-- doc-lint: ok -->
+is refused) and binds a `&` destination as the literal's own type, which re-points the parameter
+at the base: the named fields land in the base and its store is freed twice.  Guards
+`loft-suite/rules/binding/B-Copy/an-update-whose-base-is-a-link-*` and
+`…/an-update-bound-to-a-link-parameter-copies-into-its-callers-record.loft`.
 
 **A growth's reach (`@FR-B-Disturb`, @C189, default-ON, both backends, scope pass):** a growth
 ends the places one element read below its container and none deeper, in the walk (its

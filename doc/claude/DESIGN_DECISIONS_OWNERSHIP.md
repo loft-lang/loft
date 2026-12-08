@@ -945,13 +945,17 @@ restores the write state, the reach the parameter's report has); a program that 
 the case for widening the report.
 **Holds at:** `@C194` — `Parser::rebinds_its_view` in `parse_object_update` and
 `Parser::rebind_loop_var_apart` (a loop variable's record copied into a work reference, switch
-`LOFT_NO_LOOP_REBIND_APART`; `src/parser/objects.rs`), `Variables::report_unread_loop_write`
-(`src/variables/mod.rs`, called where a `for` body ends in `src/parser/collections.rs`); `(I-Item)` in
+`LOFT_NO_LOOP_REBIND_APART`; `src/parser/objects.rs`), the `&` base and destination of an
+update in `parse_object_update` (switch `LOFT_NO_UPDATE_THROUGH_LINK`),
+`Variables::report_unread_loop_write` (`src/variables/mod.rs`, called where a `for` body ends in
+`src/parser/collections.rs`); `(I-Item)` in
 [formal/iteration.md](formal/iteration.md), `(P-Cap-View)` in [formal/binding.md](formal/binding.md),
 `(F-ParamRebind)` in [formal/calls.md](formal/calls.md); guards: the `loft-suite` cells
 `iteration/I-Item/a-whole-write-to-a-plain-name-rebinds-it-and-leaves-the-place` and
 `…/a-whole-write-to-a-loop-variable-nothing-reads-is-told`,
-`…/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own`; the @PLN236 probes
+`…/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own`,
+`binding/B-Copy/an-update-whose-base-is-a-link-reads-and-writes-the-record-it-links`,
+`…/an-update-bound-to-a-link-parameter-copies-into-its-callers-record`; the @PLN236 probes
 `p4-record-update/view/view_matrix.py`, `view/r01`–`r04`, `cross/c26`.
 **Catalogue:** extends `(F-ParamRebind)` to `(I-Item)` and `(P-Cap-View)` · P4-R1 of
 [plans/236-feature-crossings](plans/236-feature-crossings/p4-record-update.md) · @F21 (references)

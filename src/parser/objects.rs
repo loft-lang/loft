@@ -8682,6 +8682,26 @@ impl Parser {
         // Both passes judge the base; pass 2 says so.  A pass-1 bind of a base of another type
         // would type `dest` as that type, and pass 2 then reported the mismatch in the
         // assignment's words instead of these.
+        //
+        // `@FR-C-Ref`, `@FR-B-Ref-Uniform` — a `&τ` is accepted wherever a `τ` is, so a `&`
+        // parameter or a link is judged by the record it links (`peel_link`), and a link to a
+        // `τ?` is absent as a `τ?` is.  Judged as declared, `u = U { hp: 1, ..u }` was refused
+        // in a function handed `u: &U` (@PLN236 P4-G1): the update that writes its caller's
+        // record, the in-place case `@C194` keeps for a `&` name.
+        let through_link =
+            !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_THROUGH_LINK").is_some());
+        let base_tp = match base_tp {
+            Type::RefVar(_) if through_link => {
+                let absent = base_tp.link_nullable();
+                let shape = base_tp.peel_link().clone();
+                if absent {
+                    Type::Optional(Box::new(shape))
+                } else {
+                    shape
+                }
+            }
+            other => other,
+        };
         let is_same = if whole_enum {
             // The enum, or one of its variants (`(C-Var)`): either is a whole `E` to copy.
             match base_tp.base() {
@@ -8772,7 +8792,19 @@ impl Parser {
             self.abandon_work_refs(work, work_p2);
             return self.parse_object_update(td_nr, code, None, literal_pos);
         }
-        if !fresh && (!ends_here || reads_dest) {
+        // A `&` PARAMETER writes its caller's record, and that write is a WHOLE write: built
+        // apart, the bind copies into the place (`@FR-B-Ref-Write`, @C185), the spelling the
+        // `slow-reference-parameter` advice and a forwarder's caller read as one.  Written
+        // over in place, the update left only its field writes, and the advice said to drop
+        // the `&` that makes it reach the caller (@PLN236 P4-G1).  Bound in place from another
+        // record (`u = U { hp: 4, ..w }`), the bind took the literal's own type and so
+        // re-pointed the parameter at `w` where `u = w` copies into the caller's record: `w`
+        // took the named fields and its store was freed twice (P4-D6).
+        let into_caller = through_link
+            && self.vars.is_argument(dest)
+            && matches!(self.vars.tp(dest).base(), Type::RefVar(_))
+            && !self.is_hidden_param(dest);
+        if !fresh && (!ends_here || reads_dest || into_caller) {
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
             return self.parse_object_update(td_nr, code, None, literal_pos);
