@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a field write through a generic const parameter, and a generic loop writing the field it walks (p4-record-update.md § Found on the way, P4-D12, P4-D14; `@FR-Const-Value`).
+// EXPECT: error: Cannot modify const parameter 'b'; remove 'const' or use a local copy
+struct Bag { items: vector<integer>, n: integer }
+fn f(b: const Bag) { b.items[0] = 9; }
+fn main() { b = Bag { items: [1, 2], n: 0 }; f(b); println("{b.items}"); }
