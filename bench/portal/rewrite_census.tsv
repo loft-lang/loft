@@ -850,7 +850,7 @@
 21_tree	-	c	R-GuardedChain/operators	28
 21_tree	-	c	R-Header	1
 21_tree	-	c	R-HostStore	4
-21_tree	-	c	R-HostStore-Static	4
+21_tree	-	c	R-HostStore/static	4
 21_tree	-	c	R-InPlaceLiteral/child	1
 21_tree	-	c	R-Inline	4
 21_tree	-	c	R-InlineLeaf	16
