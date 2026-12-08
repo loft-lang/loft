@@ -324,7 +324,6 @@ keeps the PR's own jobs queued.  The failing names come from the red job's log.
 | A sanitizer or assertion gate (ASan, `LOFT_POISON*`, `LOFT_VERIFY_STACK`, debug assertions, `stack_align_guard`) | first the failing test in an ordinary build, since a guard or census failure fails there too; under its instrument only if the failure needs it.  `gate-probe.yml -f legs=da` re-runs the debug-assertions sweep alone |
 | A library leg (`revalidate-libs`, `<pkg> <version>`) | locally: `loft test --native-c` (or the failing backend) in a COPY of `~/.loft/registry/<pkg>-<version>/`, on the branch's build and on the released one |
 | `Language suite` | locally: `python3 ../loft-suite/loft-suite check`, or `make suite ARGS="@FR-<Rule>"` |
-| `Refresh and score stale patch receipts` | `receipts.yml -f only='<patch> …'` for the receipts re-derived by hand |
 | Format, clippy, doc hygiene, feature catalogue, the censuses | locally; no runner needed |
 | A nightly red (the daily build, the miri nightly) | the platform probe above for exactly the failing tests, on the PR's next branch |
 
