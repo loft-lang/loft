@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a generic struct's text field (p4-record-update.md § Found on the way, P4-D10, P4-D12; `@FR-E-Asgn`).
+// EXPECT: n1 n2 n3
+struct Bag<T> { v: T, t: text }
+fn nm<T>(b: &Bag<T>, k: integer) { b.t = "n{k}"; }
+fn main() {
+  a = Bag { v: 1, t: "" }; b = Bag { v: "s", t: "" }; c = Bag { v: 2.5, t: "" };
+  nm(a, 1); nm(b, 2); nm(c, 3);
+  println("{a.t} {b.t} {c.t}");
+}

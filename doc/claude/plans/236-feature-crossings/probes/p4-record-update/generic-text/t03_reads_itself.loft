@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a generic struct's text field (p4-record-update.md § Found on the way, P4-D10, P4-D12; `@FR-E-Asgn`).
+// EXPECT: a! !a a
+struct Bag<T> { items: vector<T>, t: text }
+fn tail<T>(b: Bag<T>) -> Bag<T> { q = b; q.t = q.t + "!"; q }
+fn head<T>(b: Bag<T>) -> Bag<T> { q = b; q.t = "!{q.t}"; q }
+fn main() { b = Bag { items: [1], t: "a" }; println("{tail(b).t} {head(b).t} {b.t}"); }

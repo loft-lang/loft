@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a generic struct's text field (p4-record-update.md § Found on the way, P4-D10, P4-D12; `@FR-E-Asgn`).
+// EXPECT: big small | pos neg
+struct Bag<T> { v: T, t: text }
+fn tag<T>(b: Bag<T>, n: integer) -> Bag<T> { q = b; if n > 5 { q.t = "big"; } else { q.t = "small"; } q }
+fn sgn<T>(b: Bag<T>, n: integer) -> Bag<T> { q = b; match n >= 0 { true => q.t = "pos", false => q.t = "neg" } q }
+fn main() { b = Bag { v: 1.5, t: "" }; println("{tag(b, 9).t} {tag(b, 1).t} | {sgn(b, 3).t} {sgn(b, -3).t}"); }

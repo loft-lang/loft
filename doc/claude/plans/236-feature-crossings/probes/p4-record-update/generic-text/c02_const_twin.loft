@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a generic struct's text field (p4-record-update.md § Found on the way, P4-D10, P4-D12; `@FR-E-Asgn`).
+// EXPECT: refused
+struct Bag { items: vector<integer>, n: integer }
+fn f(b: const Bag) -> integer { b.n = 5; b.n }
+fn main() { b = Bag { items: [1], n: 0 }; println("{f(b)} {b.n}"); }
