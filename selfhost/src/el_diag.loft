@@ -1,0 +1,573 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — front-end semantic diagnostics over the syntax arena and elaborated definitions
+// (`src/parser/`): reserved stdlib names, `fn OpEq` / `fn OpNe` warning, duplicate type/field
+// declarations, `const virtual(…)`, empty keyed-collection keys, generator `yield` / `return`
+// rules, `const` parameter/local mutation, `&` reference misuse, `#index` / `#remove` outside an
+// active `for` loop, format-spec mismatches, and `(I-Narrow)` / `(N-Reserve)` / `(N-Store)`
+// store-type checks.
+
+use lex::*;
+use ir;
+use syntax;
+use el;
+use el_types;
+use diagnostics;
+
+struct ConstBind {
+  name: text,
+  kind: text, // "param" | "var" | "view_param"
+  view_of: text,
+}
+
+fn is_keyed_collection_name(nm: text) -> boolean {
+  nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
+}
+
+fn check_syn_type(e: el::El, tp_idx: integer?) {
+  if tp_idx == null {
+    return;
+  }
+  nd = e.p.nodes[tp_idx!]!;
+  if nd is STy { at, name, args, keys } {
+    if is_keyed_collection_name(name) && len(args) > 0 && len(keys) == 0 {
+      el::diag_error(e, at, "a keyed collection needs at least one key field");
+    }
+    for a in args {
+      check_syn_type(e, a);
+    }
+  } else if nd is STyTuple { elems } {
+    for el_t in elems {
+      check_syn_type(e, el_t);
+    }
+  } else if nd is STyFn { args, ret } {
+    for a in args {
+      if e.p.nodes[a]! is STyArg { tp } {
+        check_syn_type(e, tp);
+      }
+    }
+    check_syn_type(e, ret);
+  }
+}
+
+fn is_iterator_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
+  if tp_idx == null {
+    return false;
+  }
+  match p.nodes[tp_idx!]! {
+    STy { name } => name == "iterator",
+    _ => false
+  }
+}
+
+fn is_amp_unary(p: syntax::Syntax, idx: integer?) -> boolean {
+  if idx == null { return false; }
+  match p.nodes[idx!]! {
+    SUnary { op } => op == "&",
+    _ => false
+  }
+}
+
+fn is_coal_bin(p: syntax::Syntax, idx: integer) -> boolean {
+  cur = idx;
+  while cur >= 0 && cur < len(p.nodes) {
+    nd = p.nodes[cur]!;
+    if nd is SBin { op } {
+      return op == "??";
+    }
+    if nd is SParen { e } {
+      if e == null {
+        return false;
+      }
+      cur = e!;
+      continue;
+    }
+    return false;
+  }
+  false
+}
+
+fn find_const_bind(consts: vector<ConstBind>, nm: text) -> integer {
+  for cb in consts {
+    if cb.name == nm {
+      return cb#index;
+    }
+  }
+  -1
+}
+
+fn emit_const_modify_err(e: el::El, at: integer, cb: ConstBind) {
+  if cb.kind == "param" {
+    el::diag_error(e, at, "Cannot modify const parameter '{cb.name}'");
+  } else if cb.kind == "view_param" {
+    el::diag_error(e, at, "Cannot modify '{cb.name}': it is a view of const parameter '{cb.view_of}'");
+  } else {
+    el::diag_error(e, at, "Cannot modify const variable '{cb.name}'");
+  }
+}
+
+fn hole_spec_text(p: syntax::Syntax, spec: integer, spec_end: integer) -> text {
+  out = "";
+  i = spec;
+  while i < spec_end && i < len(p.src) {
+    t = p.src[i]!;
+    if t is Int { v, zero } {
+      if zero { out += "0"; }
+      out += "{v}";
+    } else if t is Float { v, zero } {
+      if zero { out += "0"; }
+      out += "{v}";
+    } else if t is Dot {
+      out += ".";
+    } else if t is Ident { name } {
+      out += name;
+    } else if t is Minus {
+      out += "-";
+    } else if t is Plus {
+      out += "+";
+    } else if t is Lt {
+      out += "<";
+    } else if t is Gt {
+      out += ">";
+    } else if t is Caret {
+      out += "^";
+    }
+    i += 1;
+  }
+  out
+}
+
+fn infer_simple_syn_kind(cx: el::El, b: ir::Bundle, def: ir::Definition?, idx: integer?) -> text {
+  if idx == null {
+    return "";
+  }
+  nd = cx.p.nodes[idx!]!;
+  if nd is SText || nd is SString { return "text"; }
+  if nd is SInt || nd is SLong || nd is SWide { return "integer"; }
+  if nd is SFloat || nd is SDouble || nd is SSingle { return "float"; }
+  if nd is SBool { return "boolean"; }
+  if nd is SName { name, member } {
+    if member == "" && def != null {
+      for v in def!.variables.variables {
+        if v.name == name && len(v.type_def) > 0 {
+          bt = el_types::base(v.type_def[0]!);
+          if bt is TyText { return "text"; }
+          if bt is TyInteger { return "integer"; }
+          if bt is TyFloat || bt is TySingle { return "float"; }
+          if bt is TyTuple { return "tuple"; }
+          if bt is TyReference { n } {
+            if n >= 0 && n < len(b.data.definitions) && b.data.definitions[n]!.name.starts_with("__tuple<") {
+              return "tuple";
+            }
+          }
+        }
+      }
+    }
+  }
+  ""
+}
+
+fn walk_call_arg_diag(
+  cx: el::El,
+  b: ir::Bundle,
+  def: ir::Definition?,
+  a: integer,
+  is_gen: boolean,
+  loop_vars: &vector<text>,
+  consts: &vector<ConstBind>,
+  amp_vars: &vector<text>
+) {
+  match cx.p.nodes[a]! {
+    SArg { e: ae } => {
+      if ae != null {
+        match cx.p.nodes[ae!]! {
+          SUnary { op: uop1, e: inner_a } => {
+            if uop1 == "&" {
+              if inner_a != null { walk_fn_syn_diags(cx, b, def, inner_a!, is_gen, false, loop_vars, consts, amp_vars); }
+            } else {
+              walk_fn_syn_diags(cx, b, def, ae!, is_gen, false, loop_vars, consts, amp_vars);
+            }
+          }
+          _ => { walk_fn_syn_diags(cx, b, def, ae!, is_gen, false, loop_vars, consts, amp_vars); }
+        }
+      }
+    }
+    _ => {}
+  }
+}
+
+fn walk_fn_syn_diags(
+  cx: el::El,
+  b: ir::Bundle,
+  def: ir::Definition?,
+  idx: integer,
+  is_gen: boolean,
+  in_stmt_top: boolean,
+  loop_vars: &vector<text>,
+  consts: &vector<ConstBind>,
+  amp_vars: &vector<text>
+) {
+  if idx < 0 || idx >= len(cx.p.nodes) {
+    return;
+  }
+  nd = cx.p.nodes[idx]!;
+  match nd {
+    SBlock { stmts } => {
+      for s in stmts {
+        walk_fn_syn_diags(cx, b, def, s, is_gen, true, loop_vars, consts, amp_vars);
+      }
+    }
+    SStmt { e: se } => {
+      if se != null {
+        // Check bare `&a;` statement discarding a reference:
+        match cx.p.nodes[se!]! {
+          SUnary { at, op: uop, e: ue } => {
+            if uop == "&" {
+              uname = if ue == null { "a" } else {
+                match cx.p.nodes[ue!]! { SName { name: un } => un, _ => "a" }
+              };
+              el::diag_error(cx, at, "a bare `&{uname}` discards the reference");
+              return;
+            }
+          }
+          _ => {}
+        }
+        walk_fn_syn_diags(cx, b, def, se!, is_gen, true, loop_vars, consts, amp_vars);
+      }
+    }
+    SYield { at, e: ye } => {
+      if !is_gen {
+        el::diag_error(cx, at, "yield is only allowed inside generator functions (return type must be iterator<T>)");
+      }
+      if ye != null {
+        walk_fn_syn_diags(cx, b, def, ye!, is_gen, false, loop_vars, consts, amp_vars);
+      }
+    }
+    SJump { at, kind, e: je } => {
+      if kind == "return" && is_gen && je != null {
+        el::diag_error(cx, at, "a generator's body produces values only through `yield`");
+      }
+      if je != null {
+        walk_fn_syn_diags(cx, b, def, je!, is_gen, false, loop_vars, consts, amp_vars);
+      }
+    }
+    SFor { binds: fbinds, source, filter, body } => {
+      walk_fn_syn_diags(cx, b, def, source, is_gen, false, loop_vars, consts, amp_vars);
+      src_root = match cx.p.nodes[source]! { SName { name: sn } => sn, _ => "" };
+      saved_loops = len(loop_vars);
+      saved_consts = len(consts);
+      src_ci = if src_root != "" { find_const_bind(consts, src_root) } else { -1 };
+      for bn in fbinds {
+        loop_vars += [bn];
+        if src_ci >= 0 && consts[src_ci]!.kind == "param" {
+          consts += [ConstBind { name: bn, kind: "view_param", view_of: src_root }];
+        }
+      }
+      if filter != null {
+        walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, loop_vars, consts, amp_vars);
+      }
+      if body != null {
+        walk_fn_syn_diags(cx, b, def, body!, is_gen, false, loop_vars, consts, amp_vars);
+      }
+      while len(loop_vars) > saved_loops { loop_vars.remove(len(loop_vars) - 1); }
+      while len(consts) > saved_consts { consts.remove(len(consts) - 1); }
+    }
+    SWhile { cond, body } => {
+      walk_fn_syn_diags(cx, b, def, cond, is_gen, false, loop_vars, consts, amp_vars);
+      if body != null {
+        walk_fn_syn_diags(cx, b, def, body!, is_gen, false, loop_vars, consts, amp_vars);
+      }
+    }
+    SLet { at, fixed, name: lname, amp, tp, e: rhs } => {
+      check_syn_type(cx, tp);
+      existing_ci = find_const_bind(consts, lname);
+      if existing_ci >= 0 {
+        emit_const_modify_err(cx, at, consts[existing_ci]!);
+      }
+      is_amp_rhs = is_amp_unary(cx.p, rhs);
+      if (amp || is_amp_rhs) && !amp_vars.contains(lname) {
+        amp_vars += [lname];
+      }
+      if fixed && existing_ci < 0 {
+        consts += [ConstBind { name: lname, kind: "var", view_of: "" }];
+      }
+      if rhs != null && !is_amp_rhs {
+        walk_fn_syn_diags(cx, b, def, rhs!, is_gen, false, loop_vars, consts, amp_vars);
+      }
+    }
+    SAssign { at, target, e: rhs } => {
+      tnd = cx.p.nodes[target]!;
+      if is_coal_bin(cx.p, target) {
+        el::diag_error(cx, at, "the left side of this assignment is a `??` coalesce");
+      }
+      // Check const modification on `x = ...`, `x.f = ...`, `x[i] = ...`:
+      root_nm = match tnd {
+        SName { name: tn } => tn,
+        SMember { e: re } => if re == null { "" } else { match cx.p.nodes[re!]! { SName { name: rn } => rn, _ => "" } },
+        SIndex { e: re } => if re == null { "" } else { match cx.p.nodes[re!]! { SName { name: rn } => rn, _ => "" } },
+        _ => ""
+      };
+      if root_nm != "" {
+        ci = find_const_bind(consts, root_nm);
+        if ci >= 0 {
+          emit_const_modify_err(cx, at, consts[ci]!);
+        }
+      }
+      // Check rebinding a plain non-`&` variable to `&place` (`x = &p`):
+      is_amp_rhs = is_amp_unary(cx.p, rhs);
+      if is_amp_rhs {
+        match tnd {
+          SName { name: tn2 } => {
+            if !amp_vars.contains(tn2) {
+              el::diag_error(cx, at, "`{tn2}` was bound without `&`, so it holds a copy of its own; it cannot also link a place");
+            }
+          }
+          _ => {}
+        }
+      }
+      walk_fn_syn_diags(cx, b, def, target, is_gen, false, loop_vars, consts, amp_vars);
+      if rhs != null && !is_amp_rhs {
+        walk_fn_syn_diags(cx, b, def, rhs!, is_gen, false, loop_vars, consts, amp_vars);
+      }
+    }
+    SUnary { at, op, e: ue } => {
+      if op == "&" && !in_stmt_top {
+        // An inline `&expr` outside a binding RHS or call argument is not a general unary operator!
+        el::diag_error(cx, at, "`&` is not a general operator");
+      }
+      if ue != null {
+        walk_fn_syn_diags(cx, b, def, ue!, is_gen, false, loop_vars, consts, amp_vars);
+      }
+    }
+    SCall { f: cf, args } => {
+      if cf != null {
+        walk_fn_syn_diags(cx, b, def, cf!, is_gen, false, loop_vars, consts, amp_vars);
+      }
+      for a in args {
+        walk_call_arg_diag(cx, b, def, a, is_gen, loop_vars, consts, amp_vars);
+      }
+    }
+    SVarAttr { at, var, attr } => {
+      if (attr == "index" || attr == "remove" || attr == "count" || attr == "first") && !loop_vars.contains(var) {
+        el::diag_error(cx, at, "`{var}#{attr}` is only available on an active `for` loop variable");
+      }
+    }
+    SIndex { at, e: recv, keys } => {
+      if infer_simple_syn_kind(cx, b, def, recv) == "tuple" {
+        el::diag_error(cx, at, "Tuple element access requires a numeric index (e.g. `t.0`)");
+      }
+      if recv != null { walk_fn_syn_diags(cx, b, def, recv!, is_gen, false, loop_vars, consts, amp_vars); }
+      for k in keys { walk_fn_syn_diags(cx, b, def, k, is_gen, false, loop_vars, consts, amp_vars); }
+    }
+    SMember { at, e: recv, name: mname, args, call } => {
+      if !call && infer_simple_syn_kind(cx, b, def, recv) == "tuple" {
+        el::diag_error(cx, at, "Tuple element access requires a numeric index, got `.{mname}`");
+      }
+      if recv != null { walk_fn_syn_diags(cx, b, def, recv!, is_gen, false, loop_vars, consts, amp_vars); }
+      for a in args {
+        walk_call_arg_diag(cx, b, def, a, is_gen, loop_vars, consts, amp_vars);
+      }
+    }
+    SHole { at, e: he, spec, spec_end } => {
+      if he != null {
+        walk_fn_syn_diags(cx, b, def, he!, is_gen, false, loop_vars, consts, amp_vars);
+        if spec < spec_end {
+          sp = hole_spec_text(cx.p, spec, spec_end);
+          k = infer_simple_syn_kind(cx, b, def, he);
+          if k == "text" && sp.starts_with("0") && sp.size() > 1 && sp.byte_at(1) >= 48 && sp.byte_at(1) <= 57 {
+            el::diag_error(cx, at, "Zero-padding has no effect on text");
+          } else if k == "integer" && sp.find(".") != null {
+            el::diag_error(cx, at, "a precision has no effect on integer");
+          }
+        }
+      }
+    }
+    SIf { cond, then, other } => {
+      walk_fn_syn_diags(cx, b, def, cond, is_gen, false, loop_vars, consts, amp_vars);
+      walk_fn_syn_diags(cx, b, def, then, is_gen, false, loop_vars, consts, amp_vars);
+      if other != null { walk_fn_syn_diags(cx, b, def, other!, is_gen, false, loop_vars, consts, amp_vars); }
+    }
+    SBin { l, r } => {
+      walk_fn_syn_diags(cx, b, def, l, is_gen, false, loop_vars, consts, amp_vars);
+      walk_fn_syn_diags(cx, b, def, r, is_gen, false, loop_vars, consts, amp_vars);
+    }
+    SParen { e: pe } => {
+      if pe != null { walk_fn_syn_diags(cx, b, def, pe!, is_gen, false, loop_vars, consts, amp_vars); }
+    }
+    SString { parts } => {
+      for pt in parts { walk_fn_syn_diags(cx, b, def, pt, is_gen, false, loop_vars, consts, amp_vars); }
+    }
+    SVecLit { items } => {
+      for it in items { walk_fn_syn_diags(cx, b, def, it, is_gen, false, loop_vars, consts, amp_vars); }
+    }
+    STupleLit { elems } => {
+      for el_i in elems { walk_fn_syn_diags(cx, b, def, el_i, is_gen, false, loop_vars, consts, amp_vars); }
+    }
+    SStructLit { fields, base } => {
+      if base != null { walk_fn_syn_diags(cx, b, def, base!, is_gen, false, loop_vars, consts, amp_vars); }
+      for fi in fields {
+        match cx.p.nodes[fi]! {
+          SFieldInit { e: fe } => {
+            if fe != null { walk_fn_syn_diags(cx, b, def, fe!, is_gen, false, loop_vars, consts, amp_vars); }
+          }
+          _ => {}
+        }
+      }
+    }
+    SAs { e: ae, tp } => {
+      check_syn_type(cx, tp);
+      if ae != null { walk_fn_syn_diags(cx, b, def, ae!, is_gen, false, loop_vars, consts, amp_vars); }
+    }
+    SMatch { subject, arms } => {
+      walk_fn_syn_diags(cx, b, def, subject, is_gen, false, loop_vars, consts, amp_vars);
+      for a in arms {
+        if cx.p.nodes[a]! is SArm { guard, body } {
+          if guard != null { walk_fn_syn_diags(cx, b, def, guard!, is_gen, false, loop_vars, consts, amp_vars); }
+          if body != null { walk_fn_syn_diags(cx, b, def, body!, is_gen, false, loop_vars, consts, amp_vars); }
+        }
+      }
+    }
+    _ => {}
+  }
+}
+
+// Run read-only syntax + declaration semantic diagnostics over `tree`.
+pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer) {
+  if tree < 0 || tree >= len(e.p.nodes) {
+    return;
+  }
+  items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
+  seen_types: vector<text> = [];
+  for d in b.data.definitions {
+    if d#index < std_upto && (d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM || d.def_type == el::DT_TYPE) {
+      seen_types += [d.name];
+    }
+  }
+
+  for item in items {
+    nd = e.p.nodes[item]!;
+    match nd {
+      SStruct { at, name: sname, fields } => {
+        if seen_types.contains(sname) {
+          el::diag_error(e, at, "Struct `{sname}` conflicts with a type of the same name");
+        } else {
+          seen_types += [sname];
+        }
+        field_names: vector<text> = [];
+        for fi in fields {
+          fnd = e.p.nodes[fi]!;
+          match fnd {
+            SFieldDecl { at: fat, fixed, name: fnm, mods } => {
+              if field_names.contains(fnm) {
+                el::diag_error(e, fat, "Duplicate field `{fnm}` in struct `{sname}`");
+              } else {
+                field_names += [fnm];
+              }
+              if fixed {
+                for mi in mods {
+                  match e.p.nodes[mi]! {
+                    SFieldMod { kind: mkind } => {
+                      if mkind == "virtual" {
+                        el::diag_error(e, fat, "`const virtual(…)` is redundant — a virtual field is already computed and read-only");
+                      }
+                    }
+                    _ => {}
+                  }
+                }
+              }
+            }
+            SFieldType { tp } => {
+              check_syn_type(e, tp);
+            }
+            _ => {}
+          }
+        }
+      }
+      SEnum { at, name: ename, variants } => {
+        if seen_types.contains(ename) {
+          el::diag_error(e, at, "Enum `{ename}` conflicts with a type of the same name");
+        } else {
+          seen_types += [ename];
+        }
+        for vi in variants {
+          match e.p.nodes[vi]! {
+            SVariant { fields: vfields } => {
+              for vfi in vfields {
+                if e.p.nodes[vfi]! is SFieldType { tp } {
+                  check_syn_type(e, tp);
+                }
+              }
+            }
+            _ => {}
+          }
+        }
+      }
+      SFn { at, is_op, name: fnm, params, ret, body } => {
+        check_syn_type(e, ret);
+        if !is_op && (fnm == "OpEq" || fnm == "OpNe") {
+          el::diag_warn(e, "op-eq-ordinary", at, "`fn {fnm}` is an ordinary function and is not called by `==` or `!=`");
+        }
+        // Reserved free stdlib function check (only for non-method free functions with 0 self param):
+        has_self = len(params) > 0 && (match e.p.nodes[params[0]!]! { SParam { name: pn } => pn == "self", _ => false });
+        if !has_self && !is_op {
+          for sd in b.data.definitions {
+            if sd#index < std_upto && sd.def_type == 1 && sd.name == "n_{fnm}" {
+              el::diag_error(e, at, "`{fnm}` is a standard-library function, and its name is reserved for it");
+              break;
+            }
+          }
+        }
+        consts: vector<ConstBind> = [];
+        amp_vars: vector<text> = [];
+        for pi in params {
+          match e.p.nodes[pi]! {
+            SParam { name: pnm, amp, fixed, tp } => {
+              check_syn_type(e, tp);
+              if fixed {
+                consts += [ConstBind { name: pnm, kind: "param", view_of: "" }];
+              }
+              if amp {
+                amp_vars += [pnm];
+              }
+            }
+            _ => {}
+          }
+        }
+        if body != null {
+          def_opt: ir::Definition? = null;
+          for d in b.data.definitions {
+            if d.def_type == 1 && d.source == el::MAIN_SOURCE && d.name == "n_{fnm}" {
+              def_opt = d;
+              break;
+            }
+          }
+          is_gen = is_iterator_syn_type(e.p, ret);
+          loop_vars: vector<text> = [];
+          walk_fn_syn_diags(e, b, def_opt, body!, is_gen, false, loop_vars, consts, amp_vars);
+        }
+      }
+      _ => {}
+    }
+  }
+}
+
+// Format an integer type using its narrow alias (`u8`, `i8`, `u16`, `i16`, `i32`, `u32`, `limit`).
+pub fn int_alias_name(tp: ir::TypeT) -> text {
+  match el_types::base(tp) {
+    TyInteger { spec } => {
+      if spec.forced_size == 1 && spec.min == 0 && spec.max == 255 { return "u8"; }
+      if spec.forced_size == 1 && spec.min == -128 && spec.max == 127 { return "i8"; }
+      if spec.forced_size == 2 && spec.min == 0 && spec.max == 65535 { return "u16"; }
+      if spec.forced_size == 2 && spec.min == -32768 && spec.max == 32767 { return "i16"; }
+      if spec.forced_size == 4 && spec.min == 0 && spec.max == 4294967295 { return "u32"; }
+      if spec.forced_size == 4 && spec.min <= -2147483647 && spec.max == 2147483647 { return "i32"; }
+      if spec.forced_size == 0 && (spec.min > -2147483647 || spec.max < 2147483647) {
+        return "integer limit({spec.min}, {spec.max})";
+      }
+      "integer"
+    }
+    _ => "integer"
+  }
+}

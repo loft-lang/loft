@@ -11,6 +11,7 @@
 use ir;
 use lex::*;
 use syntax::*;
+use diagnostics;
 
 // One `(source, name)` key of the definition table (`Data::def_names`).
 pub struct DefName {
@@ -144,6 +145,8 @@ pub struct El {
   pub line: integer,
   // what elaboration does not carry yet, by name: the gate counts a program that reaches one
   pub refused: vector<text>,
+  // structured user diagnostics (`Error`, `Warning`, `Advice`) collected across passes
+  pub diags: diagnostics::Diagnostics,
   // the source line each refusal was first met on (`LOFT_ELAB_WHERE`), pairwise
   pub refused_at: vector<integer>,
   // every refusal with the function it was met in (front-end-instruments.md item 2): gate E's
@@ -351,6 +354,10 @@ pub fn def_type_name(dt: integer) -> text {
 }
 
 pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
+  dg = diagnostics::new_diagnostics();
+  if !default && file != "" {
+    diagnostics::set_lint_scope_for(dg, file);
+  }
   El {
     b: ir::Bundle { data: ir::Data { definitions: [], source: 0 }, types: [], cwd: false },
     p: p,
@@ -363,6 +370,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     context: -1,
     line: 0,
     refused: [],
+    diags: dg,
     refused_at: [],
     refused_in: [],
     unbacked: [],
@@ -529,6 +537,39 @@ pub fn past_call(e: El, from: integer) -> integer {
 pub fn pos_at(el: El, i: integer) -> ir::Position {
   j = if i >= len(el.p.src) { len(el.p.src) - 1 } else { i };
   ir::Position { file: el.file, line: el.p.eline[j] ?? 0, pos: el.p.ecol[j] ?? 0 }
+}
+
+pub fn start_pos_at(el: El, i: integer) -> ir::Position {
+  if len(el.p.src) == 0 || i < 0 {
+    ln = if el.decl_line > el.line { el.decl_line } else { el.line };
+    return ir::Position { file: el.file, line: ln, pos: 0 };
+  }
+  j = if i >= len(el.p.src) { len(el.p.src) - 1 } else { i };
+  ir::Position { file: el.file, line: el.p.line[j] ?? 0, pos: el.p.col[j] ?? 0 }
+}
+
+pub fn diag_at_coded(el: El, lvl: integer, code: text, at: integer, msg: text) {
+  pos = if at >= 0 { start_pos_at(el, at) } else if el.at >= 0 { start_pos_at(el, el.at) } else {
+    ln = if el.decl_line > el.line { el.decl_line } else { el.line };
+    ir::Position { file: el.file, line: ln, pos: 0 }
+  };
+  diagnostics::add_at_coded(el.diags, lvl, code, msg, pos.file, pos.line, pos.pos);
+}
+
+pub fn diag_error(el: El, at: integer, msg: text) {
+  diag_at_coded(el, diagnostics::DG_ERROR, "", at, msg);
+}
+
+pub fn diag_error_coded(el: El, code: text, at: integer, msg: text) {
+  diag_at_coded(el, diagnostics::DG_ERROR, code, at, msg);
+}
+
+pub fn diag_warn(el: El, code: text, at: integer, msg: text) {
+  diag_at_coded(el, diagnostics::DG_WARNING, code, at, msg);
+}
+
+pub fn diag_advice(el: El, code: text, at: integer, msg: text) {
+  diag_at_coded(el, diagnostics::DG_ADVICE, code, at, msg);
 }
 
 // The first `Ident { name }` token at or after `from`.
