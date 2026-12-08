@@ -616,6 +616,8 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         db: data.def_nr("OpDatabase"),
         is_null: data.def_nr("OpRefIsNull"),
         sentinel: data.def_nr("OpNullRefSentinel"),
+        has_rec: data.def_nr("OpConvBoolFromRef"),
+        dense: !matches!(data.def(v).returned, Type::Optional(_)),
         proj: [
             "OpGetField",
             "OpGetVector",
@@ -629,7 +631,7 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         views: if crate::keys::copy_bracket_off() {
             Vec::new()
         } else {
-            view_locals(&data.def(v).variables, &masked)
+            view_locals(&data.def(v).variables, &data.def(v).code, &masked)
         },
         masked: if crate::keys::copy_bracket_off() {
             Vec::new()
@@ -698,6 +700,9 @@ struct CopyOps {
     db: u32,
     is_null: u32,
     sentinel: u32,
+    has_rec: u32,
+    /// The answer is not optional: no exit answers null, so a copied leaf is never null.
+    dense: bool,
     /// The projection operators, read through to a leaf's root.
     proj: Vec<u32>,
     /// The locals typed as a view of a copied parameter.
@@ -709,6 +714,38 @@ struct CopyOps {
 }
 
 impl CopyOps {
+    /// The statement that leaves the buffer `w` naming a live record.  S5b's form drops the
+    /// caller's buffer and mints one per call (`w = null; OpDatabase(w)`); with S6b's copy
+    /// on, the literal's guarded mint (`if present null else OpDatabase(w)`) reuses a buffer the
+    /// caller made live, so the caller's identity guard has one answer
+    /// (`opt::buffer_guards::answers_live_buffer`).  A live buffer arrives cleared
+    /// (`@FR-H-ClearRelease`), as a literal written into it expects.
+    fn mint(&self, w: u16, kt: &Value) -> Vec<Value> {
+        let db = Value::Call(self.db, vec![Value::Var(w), kt.clone()]);
+        if self.masked.is_empty() {
+            return vec![crate::data::v_set(w, Value::Null), db];
+        }
+        let present = crate::data::v_if(
+            Value::Call(self.is_null, vec![Value::Var(w)]),
+            Value::Boolean(false),
+            Value::Call(self.has_rec, vec![Value::Var(w)]),
+        );
+        vec![crate::data::v_if(present, Value::Null, db)]
+    }
+
+    /// The copy of `leaf` into the buffer, behind a null test unless the answer is dense (S6b:
+    /// then every exit answers the buffer, as `answers_live_buffer` asks).
+    fn guard_null(&self, leaf: Value, copy: Value) -> Value {
+        if self.dense && !self.masked.is_empty() {
+            return copy;
+        }
+        crate::data::v_if(
+            Value::Call(self.is_null, vec![leaf]),
+            Value::Call(self.sentinel, Vec::new()),
+            copy,
+        )
+    }
+
     /// The root of a projection chain under `v`, or `v`'s own variable.
     fn root(&self, v: &Value) -> Option<u16> {
         match v.unspan() {
@@ -758,21 +795,18 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
                 return;
             };
             let kt = Value::Int(i32::from(kt));
+            let mut ls = ops.mint(w, &kt);
+            ls.push(Value::Call(
+                ops.copy,
+                vec![Value::Var(p), Value::Var(w), kt],
+            ));
+            ls.push(Value::Var(w));
             let copy = crate::data::v_block(
-                vec![
-                    crate::data::v_set(w, Value::Null),
-                    Value::Call(ops.db, vec![Value::Var(w), kt.clone()]),
-                    Value::Call(ops.copy, vec![Value::Var(p), Value::Var(w), kt]),
-                    Value::Var(w),
-                ],
+                ls,
                 Type::Reference(td, crate::data::Deps::frame1(w)),
                 "materialized_view_return",
             );
-            *node = crate::data::v_if(
-                Value::Call(ops.is_null, vec![Value::Var(p)]),
-                Value::Call(ops.sentinel, Vec::new()),
-                copy,
-            );
+            *node = ops.guard_null(Value::Var(p), copy);
         }
         // S6b: a view of a copied parameter — a projection rooted in one, or a local typed
         // as one — is copied into the buffer as the parameter is.  A projection is a pure
@@ -786,21 +820,15 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
             };
             let leaf = std::mem::replace(node, Value::Null);
             let kt = Value::Int(i32::from(kt));
+            let mut ls = ops.mint(w, &kt);
+            ls.push(Value::Call(ops.copy, vec![leaf.clone(), Value::Var(w), kt]));
+            ls.push(Value::Var(w));
             let copy = crate::data::v_block(
-                vec![
-                    crate::data::v_set(w, Value::Null),
-                    Value::Call(ops.db, vec![Value::Var(w), kt.clone()]),
-                    Value::Call(ops.copy, vec![leaf.clone(), Value::Var(w), kt]),
-                    Value::Var(w),
-                ],
+                ls,
                 Type::Reference(td, crate::data::Deps::frame1(w)),
                 "materialized_view_return",
             );
-            *node = crate::data::v_if(
-                Value::Call(ops.is_null, vec![leaf]),
-                Value::Call(ops.sentinel, Vec::new()),
-                copy,
-            );
+            *node = ops.guard_null(leaf, copy);
         }
         _ => {}
     }
@@ -855,7 +883,7 @@ fn answers_params_whole(data: &Data, f: u32, i: usize, mask: u64) -> Result<(), 
     {
         return Err("the callee writes the parameter's slot");
     }
-    let views = view_locals(&def.variables, &masked);
+    let views = view_locals(&def.variables, &def.code, &masked);
     let ok_leaf = |x: &Value| copy_leaf_answers(data, f, &masked, &views, x, true);
     let mut ok = true;
     def.code.walk(&mut |n| {
@@ -884,13 +912,21 @@ fn masked_params(data: &Data, f: u32, mask: u64) -> Vec<u16> {
 }
 
 /// The locals typed as a view of a masked parameter (`_ncr_1` under `h.ds[i]!`): no bind copies
-/// into a local with deps, so its value is a projection of the parameter.
-fn view_locals(vars: &Function, masked: &[u16]) -> Vec<u16> {
+/// into a local with deps, so its value is a projection of the parameter.  A local bound from a
+/// value `if` is not one: the scope pass delivers each arm through a join temporary that copies
+/// already (`___ret_join_1` over `__lift_1 = a`), so copied into the buffer it would be twice.
+fn view_locals(vars: &Function, code: &Value, masked: &[u16]) -> Vec<u16> {
     (0..vars.count())
         .filter(|&v| !masked.contains(&v) && !vars.is_argument(v))
         .filter(|&v| {
             let deps = vars.tp(v).depend();
             !deps.is_empty() && deps.iter().all(|d| masked.contains(d))
+        })
+        .filter(|&v| {
+            !code.any_node(&mut |n| {
+                matches!(n, Value::Set(x, val) if *x == v
+                    && matches!(last_value(val), Value::If(..)))
+            })
         })
         .collect()
 }

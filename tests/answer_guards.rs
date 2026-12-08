@@ -545,11 +545,14 @@ fn a_bound_join_copies_the_parameter_the_callee_answers() {
             "{f} calls the copy variant\n{o}"
         );
     }
-    // The variant's answering exit copies the parameter into the return buffer, after the
-    // null test a null parameter answers by.
+    // The variant's answering exit copies the parameter into the return buffer, minted only
+    // where the caller offered none.  The answer is dense, so `f` is never null: no null test,
+    // and every exit answers the buffer (`answers_live_buffer`).
     let cp = ir_section(&on, "n_canon@cp1");
     assert!(
-        cp.contains("OpRefIsNull(f(0))") && cp.contains("OpCopyRecord(f(0), __retbuf(0)"),
+        !cp.contains("OpRefIsNull(f(0))")
+            && cp.contains("OpConvBoolFromRef(__retbuf(0)) null else OpDatabase(__retbuf(0)")
+            && cp.contains("OpCopyRecord(f(0), __retbuf(0)"),
         "canon@cp1 copies f into its buffer on the exit that answers it\n{cp}"
     );
     // The six calls' run-time joins go; the one left is c6's `hold = r`, a local joined on
