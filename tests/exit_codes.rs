@@ -1674,6 +1674,52 @@ fn a_missing_c_compiler_falls_back_to_the_interpreter_unless_native_is_required(
     let _ = fa::remove_dir_all(&tmp);
 }
 
+/// A program the C backend refuses (`LOFT_C_REFUSE=main`, NATIVE.md § Native→interpreter
+/// fallback) is no build where one was asked for: `--native` and `--ship` stop with the reason
+/// and exit 2, and `--ship --out` writes no artefact — the program never runs, interpreted or
+/// otherwise.
+#[test]
+fn a_refused_program_stops_where_native_was_asked_for() {
+    let tmp = std::env::temp_dir().join(format!("loft_refused_ship_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&tmp);
+    fa::create_dir_all(&tmp).expect("temp dir");
+    let prog = tmp.join("p.loft");
+    fa::write(&prog, "fn main() { println(\"answer {6 * 7}\"); }\n").expect("program");
+    for flags in [&["--native"][..], &["--ship"], &["--ship", "--out", "dist"]] {
+        let out = loft::platform::process::harness_command(loft_bin())
+            .args(flags)
+            .arg(&prog)
+            .current_dir(&tmp)
+            .env("LOFT_C_REFUSE", "main")
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_TIMEOUT", "120")
+            .output()
+            .expect("run loft");
+        let (stdout, stderr) = (
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{flags:?}: exit code\n{stdout}{stderr}"
+        );
+        assert!(
+            stderr.contains("refused on request (LOFT_C_REFUSE)"),
+            "{flags:?}: the stop names the refusal\n{stderr}"
+        );
+        assert!(
+            !stdout.contains("answer 42"),
+            "{flags:?}: the program did not run\n{stdout}"
+        );
+        assert!(
+            !tmp.join("dist").exists(),
+            "{flags:?}: no artefact was written"
+        );
+    }
+    let _ = fa::remove_dir_all(&tmp);
+}
+
 /// @C102 — the moments that belong to a developer name a missing C compiler, while a program
 /// run stays silent (the test above): `loft --version` says which toolchain native would use,
 /// and the `loft test` summary names what would let it exercise native (not `loft test
