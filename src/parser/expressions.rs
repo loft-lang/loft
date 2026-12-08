@@ -3973,6 +3973,21 @@ use a separate collection or add after the loop"
         )
     }
 
+    /// The `(open, field, receiver)` of a field place of an OPEN instance
+    /// (`Parser::TV_FIELD`, deferred to each monomorph) — the second spelling of a field
+    /// place beside `OpGetField`, which [`Parser::is_field`] matches.
+    pub(crate) fn open_field_place(to: &Value) -> Option<(i32, i32, Value)> {
+        match to.unspan() {
+            Value::Block(bl) if bl.name == Self::TV_FIELD => match &bl.operators[..] {
+                [Value::Int(open), Value::Int(f_nr), receiver] => {
+                    Some((*open, *f_nr, receiver.clone()))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The whole write `s.v = value` of a plain vector FIELD (`@FR-B-Copy`, `(E-Asgn)`): the
     /// field is emptied and refilled from the value, so `=` never means `+=`.  `true` when
     /// `code` now holds the write; `false` for a right side that is no vector, which the
@@ -7927,7 +7942,7 @@ use a separate collection or add after the loop"
             && var_nr == u16::MAX
             && op == "="
             && !self.first_pass
-            && self.is_field(to)
+            && (self.is_field(to) || Self::open_field_place(to).is_some())
         {
             let iter_tp = Type::Iterator(
                 Box::new(elm_tp.clone()),
@@ -7941,6 +7956,23 @@ use a separate collection or add after the loop"
             //     Pass the rebuilt iter_tp so materialize_iterator's destructure
             //     succeeds even when s_type was silently converted upstream.
             self.materialize_iterator(code, &iter_tp, &Value::Var(tmp), &lhs_parent_tp, tmp, op);
+            // (3) a field of an OPEN instance (`Parser::TV_FIELD`) is written by each
+            // instance, which replaces it with the temp (`lower_open_field_set`).
+            if let Some((open, f_nr, receiver)) = Self::open_field_place(to) {
+                let write = v_block(
+                    vec![
+                        Value::Int(open),
+                        Value::Int(f_nr),
+                        Value::Text("=".to_string()),
+                        receiver,
+                        v_block(vec![Value::Var(tmp)], vec_tp, Self::TV_SELECT_ARG),
+                    ],
+                    Type::Void,
+                    Self::TV_FIELD_SET,
+                );
+                *code = Value::Insert(vec![code.clone(), write]);
+                return Type::Void;
+            }
             // (3) emit clear + append on the destination field.
             let dn = self.data.type_def_nr(&elm_tp);
             let rec_tp = Value::Int(i32::from(self.data.def(dn).known_type()));
