@@ -182,14 +182,19 @@ waits on them, and none touches their trees):
    a store and ask whether the release is decided by the compiler or by a value only the run
    knows; no count catches every such decider, so the reading is the audit.  Then run the
    floor, `scripts/runtime_lifetime.py --against origin/main`.  A run-time decider the PR adds
-   is removed before opening, or carries the owner's recorded acceptance.  The PR body
-   carries the census table and the analysis of one register row toward its removal.
+   is removed before opening, or carries the owner's recorded acceptance.  The census table
+   and the analysis of one register row toward its removal go in a comment on the PR, not in
+   its text (step 6).
 5. **Check each fix on its own**, with a targeted CI probe on the step it repairs
    (`gh workflow run linux-probe.yml -f filter=…` or `-f run=…`; `windows-probe.yml` for a
    Windows step), not with a full gate.  A probe that cannot fail proves nothing: check that
    its filter selects the test.
 6. **Open the PR** on the joined branch, current on `origin/main` (CLAUDE.md § Branch policy
-   rule 6), and arm `gh pr merge --auto --squash`.  Then dispatch the PR-head nightly
+   rule 6), and arm `gh pr merge --auto --squash`.  **The PR text describes only the code in
+   the PR** (owner): what each change fixes or adds, a refusal it widens, a contract it breaks,
+   and the `Fixes #N` lines.  What was tested, the questions for the owner, and what was left
+   for a later PR stay out; a check's output the process asks for, such as step 4's census,
+   goes in a comment.  Then dispatch the PR-head nightly
    (§ The PR-head nightly below), so its reds join run 1's.
 7. **Validate and fix red steps on the stacked branch** (`<host>-pr<N>-next`), each checked
    with its own probe as in step 5.  **Work each red job as it
