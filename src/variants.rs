@@ -85,7 +85,7 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
         let mut code = std::mem::replace(&mut data.definitions[caller as usize].code, Value::Null);
         let mut k = 0;
         let mut owners: Vec<u16> = Vec::new();
-        retarget(&mut code, &targets, &mut k, &mut owners);
+        retarget(data, &mut code, &targets, &mut k, &mut owners);
         // The local's dep on itself was the shared callee's borrowed answer; the moved one
         // answers a store the local owns, as the shared bind's join leaves it once placed.
         let vars = &mut data.definitions[caller as usize].variables;
@@ -132,15 +132,25 @@ fn sites(
         let stored_back = matches!(val.unspan(), Value::Call(_, args)
             if args.iter().any(|a| matches!(a.unspan(), Value::Var(x) if x == v)));
         let d = if stored_back || !matches!(val.unspan(), Value::Call(..)) {
-            decide(data, caller, function, *v, val).map(|(callee, mask)| Moved {
-                callee,
-                mask,
-                let_go: Vec::new(),
-                copy: false,
-            })
+            decide(data, caller, function, *v, val)
+                .map(|(callee, mask)| Moved {
+                    callee,
+                    mask,
+                    let_go: Vec::new(),
+                    copy: false,
+                })
+                .or_else(|moved| {
+                    decide_copy(data, caller, function, Some(*v), val).map_err(|copied| {
+                        if copied == "not a join" || copied == "not a call" {
+                            moved
+                        } else {
+                            copied
+                        }
+                    })
+                })
         } else {
             decide_bound(data, caller, function, *v, val, node).or_else(|moved| {
-                decide_copy(data, caller, function, *v, val).map_err(|copied| {
+                decide_copy(data, caller, function, Some(*v), val).map_err(|copied| {
                     if copied == "not a join" {
                         moved
                     } else {
@@ -168,10 +178,47 @@ fn sites(
         }
         out.push(d.ok());
     }
+    if let Value::Call(p, args) = node
+        && answers_no_store(data, *p)
+    {
+        for a in args {
+            if let Value::Call(f, _) = a.unspan() {
+                let d = decide_copy(data, caller, function, None, a.unspan());
+                if report() && movable_callee(data, *f) {
+                    let why = d.as_ref().map_or_else(|w| *w, |_| "copied");
+                    eprintln!(
+                        "moved-variant\t{}\t(argument of {})\t{}\t{why}",
+                        data.def(caller).name,
+                        data.def(*p).name,
+                        data.def(*f).name
+                    );
+                }
+                out.push(d.ok());
+            }
+        }
+    }
     node.for_each_child(&mut |c| sites(data, caller, function, c, out));
 }
 
+/// A call or operator whose answer holds no store: a scalar.  A call answer it reads is a
+/// temporary the statement frees (`__lift_N`), so no name can keep that answer, and its copy
+/// variant changes no caller's reading of what the answer borrows (S6b: the argument site).
+/// A record, collection or text answer may be a view of the argument, and the enclosing
+/// function's own declared return may name what a tail call answers: neither is such a site.
+fn answers_no_store(data: &Data, p: u32) -> bool {
+    matches!(
+        data.def(p).returned.base(),
+        Type::Integer(..)
+            | Type::Float
+            | Type::Single
+            | Type::Boolean
+            | Type::Character
+            | Type::Void
+    )
+}
+
 fn retarget(
+    data: &Data,
     node: &mut Value,
     targets: &[Option<(u32, Vec<u16>)>],
     k: &mut usize,
@@ -190,6 +237,18 @@ fn retarget(
         }
         *k += 1;
     }
+    if let Value::Call(p, args) = node
+        && answers_no_store(data, *p)
+    {
+        for a in args.iter_mut() {
+            if let Value::Call(f, _) = a.unspan_mut() {
+                if let Some(Some((t, _))) = targets.get(*k) {
+                    *f = *t;
+                }
+                *k += 1;
+            }
+        }
+    }
     // A bound move lets its argument go after the statement that made it: a bare null, which
     // releases nothing (`Function::owns_displaced_store`) — the store is the callee's now.
     let list = match node {
@@ -201,7 +260,7 @@ fn retarget(
         let mut out = Vec::with_capacity(list.len());
         for mut op in std::mem::take(list) {
             let at = *k;
-            retarget(&mut op, targets, k, owners);
+            retarget(data, &mut op, targets, k, owners);
             let let_go: &[u16] = match (op.unspan(), targets.get(at)) {
                 (Value::Set(..), Some(Some((_, g)))) => g,
                 _ => &[],
@@ -218,7 +277,7 @@ fn retarget(
         *list = out;
         return;
     }
-    node.for_each_child_mut(&mut |c| retarget(c, targets, k, owners));
+    node.for_each_child_mut(&mut |c| retarget(data, c, targets, k, owners));
 }
 
 /// `LOFT_MOVED_VARIANT=report`: one line per bind of a user call, moved or why not.
@@ -237,6 +296,15 @@ fn is_null(data: &Data, val: &Value) -> bool {
 /// A by-value record parameter or local: a store the frame can own.
 fn is_record(tp: &Type) -> bool {
     matches!(tp.base(), Type::Reference(_, _))
+}
+
+/// The record type a copy variant copies: a by-value record, or a struct-enum, whose value is a
+/// record before the scope pass types the local as its reference.
+fn copied_record(tp: &Type) -> Option<u32> {
+    match tp.base() {
+        Type::Reference(td, _) | Type::Enum(td, true, _) => Some(*td),
+        _ => None,
+    }
 }
 
 /// A fn-ref parameter or local: the closure record it holds is a store the frame can own
@@ -528,7 +596,7 @@ fn decide_copy(
     data: &Data,
     caller: u32,
     function: &Function,
-    v: u16,
+    v: Option<u16>,
     val: &Value,
 ) -> Result<Moved, &'static str> {
     let Value::Call(f, _) = val.unspan() else {
@@ -537,7 +605,7 @@ fn decide_copy(
     // `@FR-B-OutOfLine` — a borrow its bind never frees (the out-of-line write's
     // `_written_back_N`, which S4's store body answers in the host's store) is bound as it is,
     // never joined: a copy there would only cost.
-    if function.is_skip_free(v) {
+    if v.is_some_and(|v| function.is_skip_free(v)) {
         return Err("a borrow the bind never frees");
     }
     if !movable_callee(data, *f) {
@@ -581,7 +649,7 @@ fn decide_copy(
     }
     let mut mask = 0u64;
     for &i in &named {
-        if i >= 64 || !is_record(&attrs[i].typedef) {
+        if i >= 64 || copied_record(&attrs[i].typedef).is_none() {
             return Err("the answered parameter is not a record");
         }
         mask |= 1u64 << i;
@@ -613,10 +681,7 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
     );
     let w = retbuf_var(data, v).expect("decide_copy asked for a buffer");
     let masked = masked_params(data, v, mask);
-    let ret = match data.def(v).returned.base() {
-        Type::Reference(td, _) => Some((*td, data.def(*td).known_type())),
-        _ => None,
-    };
+    let ret = copied_record(&data.def(v).returned).map(|td| (td, data.def(td).known_type()));
     let ops = CopyOps {
         copy: data.def_nr("OpCopyRecord"),
         db: data.def_nr("OpDatabase"),
@@ -659,8 +724,8 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
                 continue;
             }
             let p = def.variables.var(&def.attributes[i].name);
-            if let Type::Reference(td, _) = def.variables.tp(p).base() {
-                params.push((p, *td, data.def(*td).known_type()));
+            if let Some(td) = copied_record(def.variables.tp(p)) {
+                params.push((p, td, data.def(td).known_type()));
             }
         }
     }
