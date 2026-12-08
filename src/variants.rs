@@ -646,6 +646,11 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         },
         ret,
     };
+    let joins = if crate::keys::copy_bracket_off() {
+        Vec::new()
+    } else {
+        join_locals(&data.def(v).variables, &data.def(v).code, &ops.masked)
+    };
     let mut params = Vec::new();
     {
         let def = data.def(v);
@@ -669,6 +674,11 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
     let new_returned = returned.with_deps(&crate::data::Deps::attrs(kept));
     let mut code = std::mem::replace(&mut def.code, Value::Null);
     copy_returns(&mut code, &params, w, &ops);
+    for &j in &joins {
+        copy_joins(&mut code, j, &params, w, &ops);
+        let tp = def.variables.tp(j).with_deps(&crate::data::Deps::frame1(w));
+        def.variables.set_type(j, tp);
+    }
     if let Value::Block(bl) = &mut code {
         if bl.result == returned {
             bl.result = new_returned.clone();
@@ -768,6 +778,17 @@ fn copy_returns(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &Copy
         copy_leaf(x, params, w, ops);
     }
     node.for_each_child_mut(&mut |c| copy_returns(c, params, w, ops));
+}
+
+/// The binds of join local `j` ([`join_locals`]): each arm's leaf is copied into `w`.
+fn copy_joins(node: &mut Value, j: u16, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps) {
+    if let Value::Set(x, val) = node
+        && *x == j
+    {
+        copy_leaf(val, params, w, ops);
+        return;
+    }
+    node.for_each_child_mut(&mut |c| copy_joins(c, j, params, w, ops));
 }
 
 /// The leaves of an answer, through the arms and blocks that pass a value up: a leaf that is a
@@ -890,7 +911,8 @@ fn answers_params_whole(data: &Data, f: u32, i: usize, mask: u64) -> Result<(), 
         return Err("the callee writes the parameter's slot");
     }
     let views = view_locals(&def.variables, &def.code, &masked);
-    let ok_leaf = |x: &Value| copy_leaf_answers(data, f, &masked, &views, x, true);
+    let joins = join_locals(&def.variables, &def.code, &masked);
+    let ok_leaf = |x: &Value| copy_leaf_answers(data, f, &masked, &views, &joins, x, true);
     let mut ok = true;
     def.code.walk(&mut |n| {
         if let Value::Return(x) = n {
@@ -937,6 +959,80 @@ fn view_locals(vars: &Function, code: &Value, masked: &[u16]) -> Vec<u16> {
         .collect()
 }
 
+/// The compiler's join locals over masked parameters (`___ret_join_1 = if c { a } else { b }`,
+/// then answered): bound from a value `if` whose arms answer the parameters, and read only as
+/// an exit.  The copy variant copies each arm into the buffer ([`copy_joins`]) and the local
+/// answers the buffer, so the scope pass needs no join temporary that copies an arm.
+fn join_locals(vars: &Function, code: &Value, masked: &[u16]) -> Vec<u16> {
+    let is_j = |x: &Value, j: u16| matches!(last_value(x), Value::Var(y) if *y == j);
+    let exits = |j: u16| {
+        let mut n = 0usize;
+        code.any_node(&mut |node| {
+            if let Value::Return(x) = node
+                && is_j(x, j)
+            {
+                n += 1;
+            }
+            false
+        });
+        if let Value::Block(bl) = code.unspan()
+            && bl.operators.last().is_some_and(|l| is_j(l, j))
+        {
+            n += 1;
+        }
+        n
+    };
+    let reads = |j: u16| {
+        let mut n = 0usize;
+        code.any_node(&mut |node| {
+            if matches!(node, Value::Var(y) if *y == j) {
+                n += 1;
+            }
+            false
+        });
+        n
+    };
+    (0..vars.count())
+        .filter(|&v| !masked.contains(&v) && !vars.is_argument(v) && vars.is_compiler_generated(v))
+        .filter(|&v| {
+            let deps = vars.tp(v).depend();
+            !deps.is_empty() && deps.iter().all(|d| masked.contains(d))
+        })
+        .filter(|&v| {
+            code.any_node(&mut |n| {
+                matches!(n, Value::Set(x, val) if *x == v
+                    && matches!(last_value(val), Value::If(..)))
+            })
+        })
+        .filter(|&v| {
+            let e = exits(v);
+            e > 0 && e == reads(v)
+        })
+        .collect()
+}
+
+/// Does every value bound to join local `j` answer something the copy can place: each arm of
+/// its value `if` a whole leaf ([`copy_leaf_answers`]), the arms copied in place.
+fn join_answers(data: &Data, f: u32, masked: &[u16], views: &[u16], j: u16) -> bool {
+    fn arms(data: &Data, f: u32, masked: &[u16], views: &[u16], val: &Value) -> bool {
+        match last_value(val) {
+            Value::If(_, t, e) => {
+                arms(data, f, masked, views, t) && arms(data, f, masked, views, e)
+            }
+            leaf => copy_leaf_answers(data, f, masked, views, &[], leaf, true),
+        }
+    }
+    let mut ok = true;
+    data.def(f).code.walk(&mut |n| {
+        if let Value::Set(x, val) = n
+            && *x == j
+        {
+            ok = ok && arms(data, f, masked, views, val);
+        }
+    });
+    ok
+}
+
 /// The root variable of a projection chain (`p.f[i].g`), or of a plain variable.
 fn projection_root(data: &Data, v: &Value) -> Option<u16> {
     match v.unspan() {
@@ -969,15 +1065,17 @@ fn copy_leaf_answers(
     f: u32,
     masked: &[u16],
     views: &[u16],
+    joins: &[u16],
     val: &Value,
     whole: bool,
 ) -> bool {
-    let leaf = |l: &Value, whole: bool| copy_leaf_answers(data, f, masked, views, l, whole);
+    let leaf = |l: &Value, whole: bool| copy_leaf_answers(data, f, masked, views, joins, l, whole);
     match val.unspan() {
         Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
         Value::If(_, t, e) => leaf(t, false) && leaf(e, false),
         Value::Block(bl) => bl.operators.last().is_none_or(|l| leaf(l, whole)),
         Value::Insert(ops) => ops.last().is_none_or(|l| leaf(l, whole)),
+        Value::Var(j) if joins.contains(j) => whole && join_answers(data, f, masked, views, *j),
         _ if projection_root(data, val)
             .is_some_and(|r| masked.contains(&r) || views.contains(&r)) =>
         {

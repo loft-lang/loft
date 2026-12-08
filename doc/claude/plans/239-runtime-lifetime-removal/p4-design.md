@@ -504,8 +504,22 @@ The sub-steps, each gated alone:
   still: a parameter answered in an arm of a value `if` (`if c { a } else { b }`), the common
   shape — the scope pass delivers each arm through a join temporary that copies already
   (`__lift_1 = a`), so the variant would copy twice; a view local bound from a value `if` is
-  that shape too.  Owed: the arm shape (the variant's arms copied in place of the join
-  temporaries), and dropping an original body no call reaches.
+  that shape too.
+  *The arm shape (part 3):* the parser's join local (`___ret_join_1 = if c { a } else { b }`,
+  compiler-made, read only as an exit, deps on copied parameters only) is a `join_locals`
+  entry: each arm of its bind is copied into the buffer (`copy_joins`) and the local is retyped
+  onto the buffer, so the scope pass's join needs no temporary that copies an arm.  Over corpus
+  + suite the bracket lines fall from 806 to 702 (52 more pairs), `OpCopyRefOrNull` by 19 more;
+  every changed program (31) clean on both backends under strict stores + poison + leak check.
+  Two costs, both narrow, owed: an arm that makes a record builds it in a work buffer the
+  parser placed for the shared callee, so that exit answers another store and the caller keeps
+  its guard over the answer; and a local first bound to a literal and rebound from a variant
+  (store_swap's `ANSWER_COPIED`, `a-rebound-literal-local-copies-a-call-answering-an-argument`)
+  copies the literal where the shared callee's join handed it over (8 stores for 6) — the
+  parser places the literal in a buffer from the shared callee's facts, and with the variant
+  the local is owned, so the scope pass's flatten binds it by copy.  Both want the variant
+  decided before the parser places a literal.  Also owed: dropping an original body no call
+  reaches.  `LOFT_NO_COPY_BRACKET=1` switches parts 2 and 3 off.
 - **S6c — the three swaps write into the place.**  A whole write through `&keyed` replaces the
   place's contents as the vector write does; `&S?` written null ends the record the place held,
   and a sibling argument naming that record is refused (`(B-Ref-Reshape)`); a function value

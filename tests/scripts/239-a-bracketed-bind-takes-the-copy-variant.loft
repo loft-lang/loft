@@ -11,6 +11,8 @@
 //   several: one of two parameters, or a record made (mask 3);
 //   inner / elem: a field or a checked element of a parameter, or a record made — the dense
 //     answer copies without a null test;
+//   arms: a parameter answered in an arm of a value `if`, or a record made — each arm copied
+//     into the buffer, so the scope pass's join needs no copying temporary;
 //   tail: a self tail call answering either parameter stays shared and bracketed.
 //
 // @falsified-at: none — the control is the switch tests/answer_guards.rs runs itself:
@@ -33,6 +35,9 @@ fn inner_or_new(b: Box, k: integer) -> R {
 fn elem_or_new(h: Hold, k: integer) -> R {
   if k < 2 { return h.rs[k]!; }
   R { n: 50 + k, tag: "new" }
+}
+fn arm_or_new(a: R, b: R, k: integer) -> R {
+  if k == 0 { a } else if k == 1 { b } else { R { n: 70 + k, tag: "new" } }
 }
 fn swap_pick(a: R, b: R, n: integer) -> R {
   if n == 0 { return a; }
@@ -73,6 +78,18 @@ fn elem() -> integer {
   assert(h.rs[0].n == 8 && h.rs[1].n == 9, "elem changed an argument");
   s
 }
+fn arms() -> integer {
+  a = R { n: 1, tag: "a" };
+  b = R { n: 2, tag: "b" };
+  s = 0;
+  for k in 0..6 {
+    x = arm_or_new(a, b, k % 3);
+    x.n += 100;
+    s += x.n;
+  }
+  assert(a.n == 1 && b.n == 2, "arms changed an argument");
+  s
+}
 fn tail() -> integer {
   a = R { n: 1, tag: "a" };
   b = R { n: 2, tag: "b" };
@@ -91,8 +108,10 @@ fn main() {
   v2 = inner();
   v3 = elem();
   v4 = tail();
+  v5 = arms();
   assert(v1 == 610, "several {v1}");
   assert(v2 == 100, "inner {v2}");
   assert(v3 == 72, "elem {v3}");
   assert(v4 == 57, "tail {v4}");
+  assert(v5 == 750, "arms {v5}");
 }

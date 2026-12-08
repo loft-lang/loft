@@ -573,14 +573,20 @@ fn bc_section<'a>(listing: &'a str, name: &str) -> &'a str {
         .and_then(|i| listing[..i].rfind("byte-code for").map(|_| i))
         .unwrap_or_else(|| panic!("{name}'s bytecode is not in the introspect listing"));
     let rest = &listing[start..];
-    let end = rest.find("\nbyte-code for").unwrap_or(rest.len());
+    // The listing interleaves: the next function's IR (`fn …`) or bytecode ends this one.
+    let end = [rest.find("\nbyte-code for"), rest.find("\nfn ")]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(rest.len());
     &rest[..end]
 }
 
 /// @PLN239 P4 S6b (`@FR-O-Move`, `@FR-B-Copy`): a bind whose copied answer kept the protect
 /// bracket — one of several parameters, or a field or checked element of one, else a record the
-/// callee made — calls the callee's copy variant and adopts its buffer: no bracket, no run-time
-/// join, no copy at the caller.  A self tail call answering either parameter stays shared.
+/// callee made, also in an arm of a value `if` — calls the callee's copy variant and adopts its
+/// buffer: no bracket, no run-time join, no copy at the caller.  A self tail call answering
+/// either parameter stays shared.
 /// @falsified-at: none — the receipt is the switch the test runs itself:
 ///   `LOFT_NO_COPY_BRACKET=1` brings back `several`'s bracket and copy and `inner`'s and
 ///   `elem`'s run-time join.  CHANNEL: the bytecode listing.  HOLDS: the program's own asserts.
@@ -611,6 +617,19 @@ fn a_bracketed_bind_takes_the_copy_variant() {
             "{f} calls {callee} and decides nothing at run time\n{n}"
         );
     }
+    // A parameter answered in an arm of a value `if`: each arm copies into the buffer.  The
+    // arm that makes a record builds it in a work buffer of its own (placed by the parser for
+    // the shared callee), so the caller keeps its guard over the answer: no bracket, no join,
+    // no copy.
+    let (o, n) = (bc_section(&off, "n_arms"), bc_section(&on, "n_arms"));
+    assert!(
+        count(o, "StaticCall(n_protect_store_frees)") > 0 && !o.contains("@cp"),
+        "under the switch arms brackets its call\n{o}"
+    );
+    assert!(
+        n.contains("fn=n_arm_or_new@cp3") && runtime(n) == count(n, "FreeRefIfDistinct("),
+        "arms calls arm_or_new@cp3 with no bracket, join or copy\n{n}"
+    );
     let t = bc_section(&on, "n_tail");
     assert!(
         !t.contains("@cp") && count(t, "StaticCall(n_protect_store_frees)") > 0,
