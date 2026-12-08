@@ -291,17 +291,33 @@ jobs:
                     # that lists a test NAMED `…_fails` or `…_is_an_error` and the expected
                     # `FAILED at line` output of tests that check a failure is reported, and
                     # the 40-line window filled with those before the real one arrived.
-                    echo "::error title=$name ($mode): tests fail on loft main::$(grep -E '^ *FAIL +tests/' "/tmp/$name$mode.log" | head -3 | tr '\n' ' ')"
+                    echo "::error title=$name ($mode): tests fail on loft main::$(grep -E '^ *FAIL +tests/' "/tmp/$name$mode.log" | head -3 | tr '\n' ' ')$(grep -m1 -E '^ *Error' "/tmp/$name$mode.log" | cut -c1-400)"
                     # A run that ends without a runner verdict — the LOFT_TIMEOUT hard-kill, a
                     # crash, a missing binary — has no `FAIL` line to show, and the step used to
                     # fail with an empty group.  The log's tail is the only evidence then.
                     # The runner prints a file's diagnostics INDENTED, each on its own line,
-                    # just BEFORE that file's `  FAIL  tests/<file>  (parse errors)` line — so a
-                    # window anchored on `^error` showed every FAIL and not one cause, and
-                    # a consumer red for weeks read "(parse errors)" with nothing to act on.
-                    # The lines before each FAIL are the diagnostics; the verdict line closes.
+                    # just BEFORE that file's verdict line (`  ok    <file>` or `  FAIL  <file>`),
+                    # errors first, then warnings, then advice.  A fixed window before the FAIL
+                    # line shows the advice and never the error once a file has a few advice
+                    # lines, so each failing file's block is kept whole and its `Error` lines
+                    # shown (at most five); a block with none (a panic, an assertion) shows its
+                    # last six lines.  The verdict line closes each block.
                     if grep -qE '^ *FAIL +tests/|test result' "/tmp/$name$mode.log"; then
-                      grep -E -B6 '^ *FAIL +tests/' "/tmp/$name$mode.log" | grep -vE '^--$' | head -60
+                      awk '
+                        /^ *(ok|FAIL) +[^ ]+\.loft/ {
+                          if ($1 == "FAIL") {
+                            n = 0
+                            for (i = 1; i <= c; i++)
+                              if (b[i] ~ /^ *Error/ && n < 5) { print b[i]; n++ }
+                            if (n == 0)
+                              for (i = (c > 6 ? c - 5 : 1); i <= c; i++) print b[i]
+                            print
+                          }
+                          c = 0
+                          next
+                        }
+                        { b[++c] = $0 }
+                      ' "/tmp/$name$mode.log" | head -60
                       grep -E 'test result' "/tmp/$name$mode.log" | head -2
                     else
                       echo "no test verdict in the log — its last lines:"
