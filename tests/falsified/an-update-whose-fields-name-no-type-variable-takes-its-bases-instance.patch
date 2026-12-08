@@ -1,0 +1,13 @@
+diff --git a/src/parser/objects.rs b/src/parser/objects.rs
+index 11cbcd8acd..3184b195ec 100644
+--- a/src/parser/objects.rs
++++ b/src/parser/objects.rs
+@@ -7306,7 +7306,7 @@ impl Parser {
+             self.lexer.rewind_diagnostics(mark);
+             return Some(expected);
+         }
+-        if let Some(inst) = from_base {
++        if let Some(inst) = from_base.filter(|_| false) {
+             self.lexer.revert(link);
+             self.lexer.rewind_diagnostics(mark);
+             return Some(inst);
