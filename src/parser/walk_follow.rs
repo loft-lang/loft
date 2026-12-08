@@ -87,8 +87,8 @@ struct Walked<'a> {
     ids: FollowIds,
     views: Option<&'a LoopViews>,
     kept: std::cell::Cell<bool>,
-    /// A plain forward walk's flag that its next step stays on the index: the element there
-    /// was removed, and the one after it moved into its place (@PLN241 P1b step b).  A
+    /// A plain forward walk's flag that its next step stays on the index: a removal took the element
+    /// there out, and the one after it moved into its place (@PLN241 P1b step b).  A
     /// registered walk steps from the table and has none.
     stay: Option<u16>,
 }
@@ -184,7 +184,7 @@ impl Parser {
     /// the block as a removal its loop variables follow (`ViewWalk::kept_by_own_removal`), so
     /// they stay views of the record up to it.  Unfollowed, the variable was copied at its bind
     /// and every write before the removal was lost.  A loop that rebinds a loop variable itself
-    /// is left alone: the variable may no longer name the record the removal takes.
+    /// is left alone: the variable may name another record than the one the removal takes.
     /// `LOFT_NO_OWN_KEYED_REMOVAL_KEEP=1`.
     pub(super) fn own_keyed_removal_keep(&mut self, loop_node: &mut Value, scope: u16) {
         if crate::env_once!(std::env::var_os("LOFT_NO_OWN_KEYED_REMOVAL_KEEP").is_some()) {
@@ -601,7 +601,7 @@ impl Parser {
         ops.push(v_set(r, FollowIds::call(w.ids.remove, args)));
         let mut fix = index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, w);
         if let Some(stay) = w.stay {
-            // Asked of the index before the fix-up moves it: a removal before the element
+            // Asked of the index ahead of the fix-up that moves it: a removal before the element
             // moves the index onto the place the check would compare.
             fix = v_block(
                 vec![stay_at_own_removal(k, &vector, stay, w), fix],

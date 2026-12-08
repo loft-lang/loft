@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
 //! `@FR-R-InPlaceLiteral` for an EMBEDDED enum place (loft#2832): a value built where it will
 //! live starts as `OpDatabase` leaves a fresh record.
 //!

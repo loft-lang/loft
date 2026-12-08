@@ -1210,7 +1210,7 @@ pub struct Parser {
     head_links: Vec<(u32, String, u16)>,
     /// `(F-Order)` — pass 1's last field read off a receiver whose type was not declared yet
     /// (`l.next` with `struct L` below): the local it starts at and the field names, one per
-    /// `.`, which the read's `Value::Drop` chain no longer spells (`Parser::note_unresolved_read`).
+    /// `.`, which the read's `Value::Drop` chain does not spell (`Parser::note_unresolved_read`).
     unresolved_read: Option<(u16, Vec<String>)>,
     /// `(F-Order)` — pass 1's `&` binds of a local link to such a read, `(function, link name,
     /// local, field names)`: whether each names a field held out of line is judged once every

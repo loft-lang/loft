@@ -223,9 +223,8 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                  · `if v is V₁ | … | Vₖ` (and negated forms on the complementary side) narrows a
                    struct-enum variable `v` to the proven variant subset `{V₁ … Vₖ}`, silencing
                    `variant-field-unchecked` on any field declared by every variant in that set;
-                   null is none of those variants, so it proves a `v: τ?` (a local, a `&` link,
-                   a `&` parameter) present too, and `&v.f` names the field of the record `v`
-                   holds;
+                   null is none of them, so it also proves a `v: τ?` local, `&` link or `&`
+                   parameter present, and `&v.f` names the field of the record `v` holds;
                  · `assert(t, …)` proves t after it: checked in every build, a failed one HALTS
                    a development or test run (operational.md); `--production` reports it and
                    goes on (@C66), t then possibly false.  (`debug_assert` proves nothing.)

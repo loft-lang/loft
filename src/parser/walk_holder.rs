@@ -8,7 +8,7 @@
 //!
 //! A walk over `vv[0]` reads the vector through a view, `_vector_1 = vv[0]`, taken once before
 //! the loop.  When `vv` grows past its allocation every element of it moves, so the view names
-//! storage `vv` no longer uses.  The walk table follows such a move (`walks::rekey` moves the
+//! storage `vv` has left.  The walk table follows such a move (`walks::rekey` moves the
 //! slot's holder); this form needs no table: inside the loop, each view whose place lies
 //! strictly below a grown holder is replaced by the expression that defined it, down to a
 //! variable that does not move.  A vector slice walk already reads its vector this way
