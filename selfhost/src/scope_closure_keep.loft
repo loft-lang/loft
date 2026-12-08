@@ -46,22 +46,16 @@ struct CWalk {
   flows: vector<Flow>,
   argument_flows: vector<Flow>,
   loft_fns: vector<boolean>,
-  fn_refs: vector<integer>
+  fn_refs: vector<integer>,
+  all_builds: vector<Flow>,
+  all_argument_builds: vector<Flow>,
+  every_build: vector<integer>,
+  reads: vector<integer>,
+  returned: vector<integer>,
+  writes: vector<integer>
 }
 
-// port: closure_keep.rs fn pass_confined_records — the closure record TYPES built in a loop
-// body into a fn-ref local that lives only in that pass of the loop, or handed to a callee that
-// only calls (or returns to a pass-confined holder) the closure.
-pub fn pass_confined_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
-  any = false;
-  for v in 0..scope_fn::count(f) {
-    if scope_fn::base(scope_fn::tp(f, v)) is TyFunction || scope_fn::name(f, v).starts_with("___clos_") {
-      any = true;
-    }
-  }
-  if !any {
-    return [];
-  }
+fn make_cwalk(b: ir::Bundle, f: ir::Function) -> CWalk {
   release: vector<integer> = [];
   for nm in ["OpFreeRef", "OpFreeRefIfDistinct", "OpConvBoolFromRef", "OpRefIsNull", "OpDistinctStore", "OpFnRefDetachShared", "OpDropFnRef"] {
     d = scope_fn::def_nr(b, nm);
@@ -71,7 +65,13 @@ pub fn pass_confined_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> 
   }
   keep: vector<integer> = [];
   fn_refs: vector<integer> = [];
+  zeros_r: vector<integer> = [];
+  zeros_ret: vector<integer> = [];
+  zeros_w: vector<integer> = [];
   for v in 0..scope_fn::count(f) {
+    zeros_r += [0];
+    zeros_ret += [0];
+    zeros_w += [0];
     n = scope_fn::name(f, v);
     if n.starts_with("__fkeep_") || n.starts_with("__fklink_") || (n.starts_with("__fdisp_") && env_variable("LOFT_NO_FDISP_KEEP_TEMP") == null) {
       keep += [v];
@@ -85,12 +85,16 @@ pub fn pass_confined_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> 
   for d in b.data.definitions {
     lf += [argument_confined && binds::is_loft_defined(d)];
   }
-  w = CWalk {
+  CWalk {
     release_ops: release, fn_closure: scope_fn::def_nr(b, "OpFnRefClosure"), keep_temps: keep,
     next_id: 0, builds: [], sets: [], read_as_value: [], held_f: [], held_r: [],
-    argument_builds: [], leaving: [], flows: [], argument_flows: [], loft_fns: lf, fn_refs: fn_refs
-  };
-  cwalk(b, w, code, -1);
+    argument_builds: [], leaving: [], flows: [], argument_flows: [], loft_fns: lf, fn_refs: fn_refs,
+    all_builds: [], all_argument_builds: [], every_build: [],
+    reads: zeros_r, returned: zeros_ret, writes: zeros_w
+  }
+}
+
+fn settle_cwalk(b: ir::Bundle, w: CWalk, f: ir::Function) -> vector<integer> {
   loop_out: vector<integer> = [];
   while true {
     out = confined(b, w, f);
@@ -110,6 +114,207 @@ pub fn pass_confined_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> 
     }
   }
   loop_out
+}
+
+// port: closure_keep.rs fn pass_confined_records — the closure record TYPES built in a loop
+// body into a fn-ref local that lives only in that pass of the loop, or handed to a callee that
+// only calls (or returns to a pass-confined holder) the closure.
+pub fn pass_confined_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  any = false;
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::base(scope_fn::tp(f, v)) is TyFunction || scope_fn::name(f, v).starts_with("___clos_") {
+      any = true;
+    }
+  }
+  if !any {
+    return [];
+  }
+  w = make_cwalk(b, f);
+  cwalk(b, w, code, -1);
+  settle_cwalk(b, w, f)
+}
+
+// port: closure_keep.rs fn ConfinementWalk::tail_var — -1 for none.
+fn tail_var(v: ir::Node) -> integer {
+  match scope_fn::unspan(v) {
+    NdVar { n: x } => x,
+    NdBlock { block } => {
+      n = len(block[0].operators);
+      if n == 0 { -1 } else { tail_var(block[0].operators[n - 1]!) }
+    },
+    NdInsert { items } => if len(items) == 0 { -1 } else { tail_var(items[len(items) - 1]!) },
+    _ => -1
+  }
+}
+
+// port: closure_keep.rs fn closure_classes + introspect.rs `build ___clos_N class=...` lines.
+pub fn closure_build_lines(b: ir::Bundle, f: ir::Function, code: ir::Node) -> text {
+  has_clos = false;
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::name(f, v).starts_with("___clos_") {
+      has_clos = true;
+    }
+  }
+  if !has_clos {
+    return "";
+  }
+  w = make_cwalk(b, f);
+  cwalk(b, w, code, -1);
+  match scope_fn::unspan(code) {
+    NdBlock { block } => {
+      n = len(block[0].operators);
+      if n > 0 {
+        tail = block[0].operators[n - 1]!;
+        trec = built_record(tail);
+        if trec >= 0 {
+          scope_scan::set_add(w.leaving, trec);
+        }
+        tx = tail_var(tail);
+        if tx >= 0 && tx < len(w.returned) {
+          w.returned[tx] = w.returned[tx]! + 1;
+        }
+      }
+    },
+    _ => {}
+  }
+  pass = settle_cwalk(b, w, f);
+  out_rec: vector<integer> = [];
+  out_cls: vector<integer> = [];
+  for bu in w.all_builds {
+    fv = bu.a;
+    rec = bu.g;
+    sc = bu.lp;
+    w_once = (w.writes[fv] ?? 0) == 1;
+    ret_only = w_once && (w.reads[fv] ?? 0) > 0 && (w.reads[fv] ?? 0) == (w.returned[fv] ?? 0)
+      && len(scope_scan::list_of(w.sets, fv)) == 1 && !scope_fn::is_argument(f, fv);
+    rtp = scope_capture_builds_record(f, rec);
+    tp_conf = rtp >= 0 && scope_fn::has(pass, rtp);
+    cls = 2;
+    if scope_fn::has(w.leaving, rec) || ret_only {
+      cls = 1;
+    } else if scope_fn::is_argument(f, fv) {
+      cls = 2;
+    } else if sc != -1 {
+      cls = if tp_conf { 0 } else { 2 };
+    } else {
+      ids = scope_scan::list_of(w.sets, fv);
+      has_flow = false;
+      for fl in w.flows {
+        if fl.a == fv {
+          has_flow = true;
+        }
+      }
+      held_ok = true;
+      for k in 0..len(w.held_f) {
+        if w.held_f[k]! == fv {
+          ht = scope_capture_builds_record(f, w.held_r[k]!);
+          if ht < 0 || !scope_fn::has(pass, ht) {
+            held_ok = false;
+          }
+        }
+      }
+      if w_once && len(ids) == 1 && scope_fn::has(ids, -1) && !scope_fn::has(w.read_as_value, fv) && !has_flow && held_ok {
+        cls = 0;
+      } else {
+        cls = 2;
+      }
+    }
+    found = false;
+    for oi in 0..len(out_rec) {
+      if out_rec[oi]! == rec {
+        if out_cls[oi]! != cls {
+          out_cls[oi] = 2;
+        }
+        found = true;
+      }
+    }
+    if !found {
+      out_rec += [rec];
+      out_cls += [cls];
+    }
+  }
+  for ab in w.all_argument_builds {
+    rec = ab.a;
+    rtp = scope_capture_builds_record(f, rec);
+    tp_conf = rtp >= 0 && scope_fn::has(pass, rtp);
+    cls = 2;
+    if scope_fn::has(w.leaving, rec) {
+      cls = 1;
+    } else if ab.lp != -1 {
+      cls = if tp_conf { 0 } else { 2 };
+    } else if only_called(b, w, ab.callee, ab.arg) {
+      cls = 0;
+    }
+    found = false;
+    for oi in 0..len(out_rec) {
+      if out_rec[oi]! == rec {
+        if out_cls[oi]! != cls {
+          out_cls[oi] = 2;
+        }
+        found = true;
+      }
+    }
+    if !found {
+      out_rec += [rec];
+      out_cls += [cls];
+    }
+  }
+  rest: vector<integer> = [];
+  for eb in w.every_build {
+    if !scope_fn::has(out_rec, eb) {
+      scope_scan::set_add(rest, eb);
+    }
+  }
+  for se in w.sets {
+    if scope_fn::name(f, se.v).starts_with("___clos_") && !scope_fn::has(out_rec, se.v) {
+      scope_scan::set_add(rest, se.v);
+    }
+  }
+  for rec in scope_handles::sorted(rest) {
+    rtp = scope_capture_builds_record(f, rec);
+    tp_conf = rtp >= 0 && scope_fn::has(pass, rtp);
+    cls = if scope_fn::has(w.leaving, rec) { 1 } else if tp_conf { 0 } else { 2 };
+    out_rec += [rec];
+    out_cls += [cls];
+  }
+  if len(out_rec) == 0 {
+    return "";
+  }
+  for si in 0..len(out_rec) {
+    for sj in (si + 1)..len(out_rec) {
+      if out_rec[sj]! < out_rec[si]! {
+        tr = out_rec[si]!;
+        tc = out_cls[si]!;
+        out_rec[si] = out_rec[sj]!;
+        out_cls[si] = out_cls[sj]!;
+        out_rec[sj] = tr;
+        out_cls[sj] = tc;
+      }
+    }
+  }
+  admitted_pass = pass_confined_records(b, f, code);
+  res = "";
+  for oi in 0..len(out_rec) {
+    rec = out_rec[oi]!;
+    cls = out_cls[oi]!;
+    cls_name = if cls == 0 { "Confined" } else if cls == 1 { "OneHolder" } else { "PerRun" };
+    rtp = scope_capture_builds_record(f, rec);
+    suffix = if rtp >= 0 && scope_fn::has(admitted_pass, rtp) { " pass" } else { "" };
+    res += "  build {scope_fn::name(f, rec)} class={cls_name}{suffix}\n";
+  }
+  res
+}
+
+pub fn all_closure_build_lines(b: ir::Bundle) -> vector<text> {
+  out: vector<text> = [];
+  for d in b.data.definitions {
+    if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") || len(d.variables.variables) == 0 || len(d.code) == 0 {
+      out += [""];
+    } else {
+      out += [closure_build_lines(b, d.variables, d.code[0]!)];
+    }
+  }
+  out
 }
 
 // `Type::Reference(rec, _)` of a local's type, -1 for another.
@@ -186,6 +391,9 @@ fn cwalk(b: ir::Bundle, w: CWalk, node: ir::Node, lp: integer) {
       }
       if loop_id >= 0 && returned_confined && is_loft_fn(w, cd) {
         scope_scan::list_add(w.sets, v, loop_id);
+        if v >= 0 && v < len(w.writes) {
+          w.writes[v] = w.writes[v]! + 1;
+        }
         for a in cargs {
           i = a#index;
           fv = var_of(a);
@@ -202,9 +410,13 @@ fn cwalk(b: ir::Bundle, w: CWalk, node: ir::Node, lp: integer) {
         return;
       }
       scope_scan::list_add(w.sets, v, loop_id);
-      if loop_id >= 0 {
-        rec = built_record(rhs);
-        if rec >= 0 {
+      if v >= 0 && v < len(w.writes) {
+        w.writes[v] = w.writes[v]! + 1;
+      }
+      rec = built_record(rhs);
+      if rec >= 0 {
+        w.all_builds += [Flow { a: v, g: rec, callee: -1, arg: -1, lp: loop_id }];
+        if loop_id >= 0 {
           w.builds += [Flow { a: v, g: rec, callee: -1, arg: -1, lp: loop_id }];
         }
       }
@@ -213,24 +425,39 @@ fn cwalk(b: ir::Bundle, w: CWalk, node: ir::Node, lp: integer) {
       loop_id = w.next_id;
       w.next_id += 1;
     },
-    NdVar { n: v } => scope_scan::set_add(w.read_as_value, v),
+    NdVar { n: v } => {
+      scope_scan::set_add(w.read_as_value, v);
+      if v >= 0 && v < len(w.reads) {
+        w.reads[v] = w.reads[v]! + 1;
+      }
+    },
     NdCall { def_nr: d, args } => {
       if scope_fn::has(w.release_ops, d) {
         return;
       }
-      if loop_id >= 0 && is_loft_fn(w, d) {
+      if is_loft_fn(w, d) {
         for a in args {
           rec = built_record(a);
           if rec >= 0 {
-            w.argument_builds += [Flow { a: rec, g: -1, callee: d, arg: a#index, lp: loop_id }];
+            w.all_argument_builds += [Flow { a: rec, g: -1, callee: d, arg: a#index, lp: loop_id }];
+            if loop_id >= 0 {
+              w.argument_builds += [Flow { a: rec, g: -1, callee: d, arg: a#index, lp: loop_id }];
+            }
           }
         }
       }
+    },
+    NdFnRef { var: rec } => if rec != scope_fn::NONE {
+      scope_scan::set_add(w.every_build, rec);
     },
     NdReturn { inner } => {
       rec = built_record(inner);
       if rec >= 0 {
         scope_scan::set_add(w.leaving, rec);
+      }
+      tx = tail_var(inner);
+      if tx >= 0 && tx < len(w.returned) {
+        w.returned[tx] = w.returned[tx]! + 1;
       }
     },
     NdYield { inner } => {

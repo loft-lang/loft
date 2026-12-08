@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// § Capture rules, collections: look up, walk, point-assign and append through closures over one hash and one vector.
+// EXPECT: 5 7 -1 21 3 9
+struct Row { k: text, v: integer }
+fn main() {
+  h: hash<Row[k]> = [Row { k: "a", v: 1 }];
+  xs = [1];
+  look = fn(k: text) -> integer { (h[k] ?? Row { k: "", v: -1 }).v };
+  put = fn(k: text, v: integer) { h[k] = Row { k: k, v: v }; };
+  add = fn(k: text, v: integer) { h += Row { k: k, v: v }; xs += [v]; };
+  sum = fn() -> integer { t = 0; for e in h { t += e.v; } t };
+  put("a", 5); add("b", 7); add("c", 9);
+  println("{look("a")} {look("b")} {look("z")} {sum()} {len(xs)} {h["c"].v ?? -1}");
+}

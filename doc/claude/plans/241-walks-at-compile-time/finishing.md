@@ -228,7 +228,15 @@ class the README started from, and no program measured has it.
    step 4 (`loop_views`), which places the variable at compile time; a removal kept apart from
    its element lands in a keep record per pass.  This plan's own form (a walk-owned home and a
    run-time `at_home` flag) was removed for it.  The matrix's `m03`, `m06` and `m07` answer
-   right on main.
+   right on main.  The same form takes a walk over a slice (F5's slice whose end moves: the
+   bound its step reads moves too), a `clear`, a body that reads `x#last`, a move through a `&`
+   bind at the walked vector, a sibling at another constant index and a walk over `vv[k]!`.  A
+   second own removal in one pass removes nothing (loft#2846).  A move through a keyed lookup
+   at a key the body keeps (`db.bags["a"]!.items`) and a linked group's removal through a
+   keyed member (`g.by_id[k] = null`) are followed too; both left `x#index` stale on the table
+   on main (loft#2852, loft#2851, fixed).  In one function the table keeps only what needs a
+   place the compiler cannot know: a group's removal under a slice walk (the bound needs the
+   record's true place) and a lookup whose key the body assigns.
 4. **What the table is for — DONE**: `c10-full-iterator.md` § S2v names each class that stays
    with its case, `(R-WalkPlain)` and `INTERNALS.md` § Vector walks say the same, and the
    decision is `@C195`.  The cases are suite cells under `I-Position`: F1
@@ -245,10 +253,10 @@ class the README started from, and no program measured has it.
    it was handed through a callee, which is the function-value class.
 6. **The Documentation lines — DONE** (README § Documentation): `(R-WalkPlain)`,
    `INTERNALS.md` § Vector walks, `BOTH_BACKEND_WALK_SWITCHES.md`, `@C195`,
-   `CHANGELOG_TECHNICAL.md`.  Then the close, which waits on the owner's two calls below.
+   `CHANGELOG_TECHNICAL.md`.
 
-**Left to the owner.**  Where the count of registered walks is held (README open question 4).
-The insert at the place of the walk's own removed element is decided (owner, 2026-12-08):
+**The owner's calls, answered.**  The count of walks left on the table is held on the PR by
+the walk census over every selfhost entry program (README open question 4).  The insert at the place of the walk's own removed element is decided (owner, 2026-12-08):
 it is behind the walk, `(I-Position)`.  The walk stands in the gap the element left until
 its next step, so `a.remove(1); a.insert(1, 9)` at 2 visits `1 2 3 4`, and a replacement by
 removal and insert gives the replacement no turn in either order.  The table and the C

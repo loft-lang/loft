@@ -2656,9 +2656,9 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
     el::refuse(e, "a `map` over or to an element of this kind: {type_kind(in_elem)} to {type_kind(out)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  ops = el_ex_pattern::literal_store(e, vars, res, rows!);
   comp = el_vars::create_unique(vars, "comp", out);
   el_vars::set_defined(vars, comp);
+  ops = el_ex_pattern::literal_store(e, vars, res, rows!);
   w = ir::NdVar { n: res };
   steps: vector<ir::Node> = [el_ir::v_set(step_v, nx!), vector_past_end(e, mv, idx)];
   if step_v != elm_v {

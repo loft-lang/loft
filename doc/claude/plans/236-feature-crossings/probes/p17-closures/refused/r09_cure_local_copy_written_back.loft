@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// the cure r06 names: `local = p; …; p = local;`.
+// EXPECT: 11 11
+fn f(p: &integer) -> integer { local = p; c = fn() -> integer { local += 1; local }; r = c(); p = local; r }
+fn main() { x = 10; r = f(x); println("{r} {x}"); }

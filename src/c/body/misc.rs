@@ -103,6 +103,14 @@ impl FnWriter<'_> {
             ("OpWalkEndFrame", []) => {
                 Ok(E::new("loft_walk_end_frame(cx, cx->walk_depth)", K::Void))
             }
+            ("OpWalkOnto", [v, w]) => {
+                let v = self.expr(v, ind)?;
+                let w = self.expr(w, ind)?;
+                Ok(E::new(
+                    format!("loft_walk_onto(cx, {}, {})", as_ref(v)?, as_int(w)?),
+                    K::Void,
+                ))
+            }
             ("OpWalkReordered", [v]) => {
                 let v = self.expr(v, ind)?;
                 Ok(E::new(

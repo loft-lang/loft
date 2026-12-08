@@ -384,6 +384,10 @@ pub fn walk_step(g: bgen::Gen, c: integer, value: ir::Node) -> boolean {
     return false;
   }
   g.allocated[c] = true;
+  pc = g.fn_start + len(g.o.code);
+  bgen::note_var_at(g, pc + 1, w.index);
+  bgen::note_var_at(g, pc + 2, w.next);
+  bgen::note_var_at(g, pc + 3, w.src);
   bgen::add_op(g, "OpTextWalkStep");
   bgen::put_u16(g.o, bgen::var_pos(g, c));
   bgen::put_u16(g.o, bgen::var_pos(g, w.index));

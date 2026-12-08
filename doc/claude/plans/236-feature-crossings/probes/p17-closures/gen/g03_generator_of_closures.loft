@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// a generator that yields closures, each over that pass's loop variable.
+// EXPECT: 0;10;20;
+fn gen(n: integer) -> iterator<fn() -> integer> { for i in 0..n { yield fn() -> integer { i * 10 }; } }
+fn main() { s = ""; for f in gen(3) { s += "{f()};"; } println("{s}"); }

@@ -190,7 +190,6 @@ open plan.  Silent-wrong defects are issues, not plans: `gh issue list --label s
 | [@PLN203](https://github.com/loft-lang/plans/issues/203) | active | The C99 backend as the only compiled target — the driver, diagnostics parity, the stdlib census, `par` with threads, libraries and hosts without rustc, the wasm and browser targets from C, the perf lane, three platforms, then the flip that makes it the default ([plan](plans/203-c99-default-backend.md)) |
 | [@PLN236](plans/236-feature-crossings/README.md) | active | Feature crossings — the recent additions probed against idioms from outside loft, their neighbours and every configuration, each defect fixed before the next pass |
 | [@PLN239](https://github.com/loft-lang/plans/issues/239) | active | Every release placed by the compiler — no count, table of holders, thread local or per-run identity test picks a store's release ([plan](plans/239-runtime-lifetime-removal/README.md)) |
-| [@PLN241](https://github.com/loft-lang/plans/issues/241) | active | A walk follows its elements at compile time — the fix-up written beside each move; the walk table serves only what the compiler cannot prove (`@C195`).  Built and crossed; the close waits on two owner calls ([finishing.md](plans/241-walks-at-compile-time/finishing.md) § The order to close) |
 | [@PLN82](https://github.com/loft-lang/plans/issues/82) | parked | Constant store, phases B and C |
 
 ### N — Niche / opportunistic

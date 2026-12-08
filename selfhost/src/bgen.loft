@@ -170,7 +170,7 @@ pub fn note_var(g: Gen, v: integer) {
   }
 }
 
-fn note_var_at(g: Gen, pos: integer, v: integer) {
+pub fn note_var_at(g: Gen, pos: integer, v: integer) {
   if g.dbg_on && v >= 0 {
     note_pair(g.vars, pos, v);
   }
@@ -179,6 +179,12 @@ fn note_var_at(g: Gen, pos: integer, v: integer) {
 pub fn note_type(g: Gen, tp: integer) {
   if g.dbg_on && tp >= 0 && tp < 65535 {
     note_pair(g.types, g.fn_start + len(g.o.code), tp);
+  }
+}
+
+fn note_type_at(g: Gen, pos: integer, tp: integer) {
+  if g.dbg_on && pos >= 0 && tp >= 0 && tp < 65535 {
+    note_pair(g.types, pos, tp);
   }
 }
 
@@ -195,9 +201,16 @@ fn known_type_of(b: ir::Bundle, tp: ir::TypeT) -> integer {
     TyVector { inner, dep: _ } => {
       elem_tp = known_type_of(b, inner);
       if elem_tp >= 0 && elem_tp < len(b.types) {
-        vn = "vector<{b.types[elem_tp]!.name}>";
+        enm = b.types[elem_tp]!.name;
+        vn = "vector<{enm}>";
         for ti in 0..len(b.types) {
           if b.types[ti]!.name == vn {
+            return ti;
+          }
+        }
+        an = "array<{enm}>";
+        for ti in 0..len(b.types) {
+          if b.types[ti]!.name == an {
             return ti;
           }
         }
@@ -209,6 +222,27 @@ fn known_type_of(b: ir::Bundle, tp: ir::TypeT) -> integer {
     TyIndex { n: _, keys: _, dep: _ } => lower::hash_type_of(b, [tp]) ?? 65535,
     TyRadix { n: _, names: _, dep: _ } => lower::hash_type_of(b, [tp]) ?? 65535,
     TyTrie { n: _, key: _, dep: _ } => lower::hash_type_of(b, [tp]) ?? 65535,
+    _ => 65535,
+  }
+}
+
+// `data.def(data.type_def_nr(tp)).known_type` (`src/data.rs:15922`).
+fn type_def_known(b: ir::Bundle, tp: ir::TypeT) -> integer {
+  match tp {
+    TyRewritten { inner } => type_def_known(b, inner),
+    TyOptional { inner } => type_def_known(b, inner),
+    TyInteger { spec: _ } => 0,
+    TyBoolean => 4,
+    TyFloat => 3,
+    TyText { dep: _ } => 5,
+    TySingle => 2,
+    TyCharacter => 6,
+    TyRoutine { n } => b.data.definitions[n]?.known_type ?? 65535,
+    TyEnum { n, is_ref: _, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
+    TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
+    TyRefVar { inner } => {
+      if record_like(base(inner)) { type_def_known(b, inner) } else { 65535 }
+    }
     _ => 65535,
   }
 }
@@ -632,6 +666,11 @@ fn if_test(g: Gen, test: ir::Node) -> integer {
     if src >= 0 && (null_test || idx >= 0) {
       sp = var_pos(g, src);
       ip = if idx >= 0 { var_pos(g, idx) } else { 0 };
+      pc = g.fn_start + len(g.o.code);
+      note_var_at(g, pc + 1, src);
+      if end_test {
+        note_var_at(g, pc + 2, idx);
+      }
       add_op(g, if end_test { "OpTextEndJump" } else { "OpTextNullJump" });
       put_u16(g.o, sp);
       put_u8(g.o, if var_of(g, src).argument { 1 } else { 0 });
@@ -650,6 +689,9 @@ fn if_test(g: Gen, test: ir::Node) -> integer {
     if vec >= 0 && idx >= 0 {
       vp = var_pos(g, vec);
       ip = var_pos(g, idx);
+      pc = g.fn_start + len(g.o.code);
+      note_var_at(g, pc + 1, vec);
+      note_var_at(g, pc + 2, idx);
       add_op(g, "OpVecEndJump");
       put_u16(g.o, vp);
       put_u16(g.o, ip);
@@ -705,6 +747,8 @@ fn if_test(g: Gen, test: ir::Node) -> integer {
       slot = g.slots[local] ?? 65535;
       if fits && (g.allocated[local] ?? false) && slot != 65535 && slot <= g.position {
         a = var_pos(g, local);
+        pc = g.fn_start + len(g.o.code);
+        note_var_at(g, pc + 1, local);
         add_op(g, "OpTagVCJump");
         put_u8(g.o, of);
         put_u16(g.o, a);
@@ -963,6 +1007,9 @@ fn fused_vec(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
   if store {
     generate(g, args[2]!, false);
   }
+  pc = g.fn_start + len(g.o.code);
+  note_var_at(g, pc + 1, vec);
+  note_var_at(g, pc + 2, idx);
   add_op(g, if store { "OpVecSetInt" } else if inner == "OpGetVector" { "OpVecGetInt" } else { "OpVecGetIntNullable" });
   put_u16(g.o, vp);
   put_u16(g.o, size);
@@ -1288,6 +1335,7 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
     _ => false,
   };
   operator_def = def.name.starts_with("Op");
+  arg0_tp: ir::TypeT = ir::TyVoid;
   for a in def.attributes {
     if a.mutable {
       before = g.position;
@@ -1305,8 +1353,14 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
       };
       if link_param && link_arg {
         init_slot(g, forwarded, "OpVarRef");
+        if a#index == 0 {
+          arg0_tp = var_of(g, forwarded).type_def[0] ?? ir::TyVoid;
+        }
       } else {
-        generate(g, arg, false);
+        gen_tp = generate(g, arg, false);
+        if a#index == 0 {
+          arg0_tp = gen_tp;
+        }
         if raw_null(arg) && g.position == before {
           typed_null(g, at);
         }
@@ -1433,7 +1487,34 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
     }
     before = g.position;
     actual = no_prefill_twin(g, stack_variant(g, op, args), args);
-    if g.dbg_on {
+    vec_ret: ir::TypeT = ir::TyVoid;
+    has_vec_ret = false;
+    if (def.name == "OpGetVector" || def.name == "OpGetVectorNullable" || def.name == "OpVectorRef" || def.name == "OpVectorRefNullable" || def.name == "OpInsertVector" || def.name == "OpAppendVector") {
+      match arg0_tp {
+        TyVector { inner, dep: _ } => {
+          note_type(g, type_def_known(g.b, inner));
+          vec_ret = inner;
+          has_vec_ret = true;
+        }
+        _ => {}
+      }
+    } else if def.name == "OpGetHash" {
+      match arg0_tp {
+        TyHash { n, names: _, dep } => { vec_ret = ir::TyReference { n: n, dep: dep }; has_vec_ret = true; }
+        _ => {}
+      }
+    } else if def.name == "OpGetIndex" {
+      match arg0_tp {
+        TyIndex { n, keys: _, dep } => { vec_ret = ir::TyReference { n: n, dep: dep }; has_vec_ret = true; }
+        _ => {}
+      }
+    } else if def.name == "OpGetRadix" {
+      match arg0_tp {
+        TyRadix { n, names: _, dep } => { vec_ret = ir::TyReference { n: n, dep: dep }; has_vec_ret = true; }
+        TyTrie { n, key: _, dep } => { vec_ret = ir::TyReference { n: n, dep: dep }; has_vec_ret = true; }
+        _ => {}
+      }
+    } else if g.dbg_on {
       anm = def_of(g, actual).name;
       if (anm == "OpDatabase" || anm == "OpDatabaseNP") && len(args) >= 2 {
         db_tp = match unspan(args[1]!) { NdInt { n } => n, _ => -1 };
@@ -1441,6 +1522,12 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
       } else if (anm == "OpAppend" || anm == "OpConvEnumFromNull" || anm == "OpCastEnumFromInt" || anm == "OpCastEnumFromText" || anm == "OpGetField") && len(args) > 0 {
         last_tp = match unspan(args[len(args) - 1]!) { NdInt { n } => n, _ => -1 };
         note_type(g, last_tp);
+      } else if anm == "OpVarEnum" {
+        match arg0_tp {
+          TyEnum { n, is_ref: _, dep: _ } => note_type(g, g.b.data.definitions[n]?.known_type ?? 65535),
+          TyReference { n, dep: _ } => note_type(g, g.b.data.definitions[n]?.known_type ?? 65535),
+          _ => {}
+        }
       }
     }
     put_op(g, actual);
@@ -1450,7 +1537,7 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
         add_const(g, a.typedef[0] ?? ir::TyVoid, args[a#index]!, before);
       }
     }
-    return ret;
+    return if has_vec_ret { vec_ret } else { ret };
   }
   body = match def.code[0] {
     null => false,
@@ -1566,10 +1653,6 @@ fn reserve_ref_slot(g: Gen, v: integer) {
 
 fn init_slot(g: Gen, v: integer, op: text) {
   at = var_pos(g, v);
-  note_var(g, v);
-  if g.dbg_on && (op == "OpVarRef" || op == "OpVarEnum" || op == "OpVarVector") {
-    note_type(g, known_type_of(g.b, var_of(g, v).type_def[0] ?? ir::TyVoid));
-  }
   add_op(g, op);
   put_u16(g.o, at);
 }
@@ -2164,6 +2247,11 @@ fn assign(g: Gen, v: integer, value: ir::Node) {
           at = var_pos(g, f.a);
           bt = if f.b >= 0 { var_pos(g, f.b) } else { 0 };
           dst = g.position + 8 - (g.slots[v] ?? 0);
+          pc = g.fn_start + len(g.o.code);
+          note_var_at(g, pc + 1, f.a);
+          if f.b >= 0 {
+            note_var_at(g, pc + 2, f.b);
+          }
           add_op(g, if f.b >= 0 { "OpIntVVPut" } else { "OpIntVCPut" });
           put_u8(g.o, f.kind);
           put_u16(g.o, dst);
@@ -2337,6 +2425,7 @@ fn narrow_operands(g: Gen, sl: narrow::Slot?) {
 fn variable(g: Gen, v: integer) -> ir::TypeT {
   var = var_of(g, v);
   tp = var.type_def[0] ?? ir::TyVoid;
+  note_var(g, v);
   // `@PLN167` decision 1: a LINKED narrow local holds its field encoding; the read takes the
   // slot's `min` and kind after the position (`generate_var`).
   if var.linked_narrow {
@@ -2425,7 +2514,6 @@ fn variable(g: Gen, v: integer) -> ir::TypeT {
     stop(g, "not written yet: a read through a link to {if through == "narrow" { "a narrow integer" } else if through == "record" { "a record" } else if through == "tuple" { "a tuple" } else { "another shape" }}");
     return tp;
   }
-  note_var(g, v);
   if g.dbg_on && (name == "OpVarRef" || name == "OpVarEnum" || name == "OpVarVector") {
     note_type(g, known_type_of(g.b, tp));
   }
@@ -2534,30 +2622,15 @@ fn return_known_type(b: ir::Bundle, tp: ir::TypeT) -> integer {
     TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
     TyEnum { n, is_ref, dep: _ } => if is_ref { b.data.definitions[n]?.known_type ?? 65535 } else {
       nm = lower::type_key(b, tp) ?? "";
-      if nm == "" { 65535 } else {
-        tn = types::named(b.types, nm) ?? 65535;
-        if tn < 7 { 65535 } else { tn }
-      }
+      if nm == "" { 65535 } else { types::named(b.types, nm) ?? 65535 }
     },
-    _ => {
-      nm = lower::type_key(b, tp) ?? "";
-      if nm == "" { 65535 } else {
-        found = 65535;
-        for ti in 7..len(b.types) {
-          if b.types[ti]!.name == nm {
-            found = ti;
-            break;
-          }
-        }
-        found
-      }
-    }
+    _ => known_type_of(b, tp),
   }
 }
 
-// `State::add_return`: the return, with the arguments' bytes, the answer's and the evaluation
-// position.
-fn add_return(g: Gen) {
+// `State::add_return(stack, code)`: the return, with the arguments' bytes, the answer's and the
+// evaluation position (`code < 0` suppresses recording `types`, matching `return_expr == 0`).
+fn add_return_at(g: Gen, code_at: integer, by_type_def: boolean) {
   ret = def_of(g, g.d).returned[0] ?? ir::TyVoid;
   match ret {
     TyIterator { step, inner: _ } => {
@@ -2569,8 +2642,9 @@ fn add_return(g: Gen) {
     }
     _ => {}
   }
-  if !(ret is TyVoid) {
-    note_type(g, return_known_type(g.b, ret));
+  if !(ret is TyVoid) && code_at >= 0 {
+    kt = if by_type_def { type_def_known(g.b, ret) } else { return_known_type(g.b, ret) };
+    note_type_at(g, code_at, kt);
   }
   add_op(g, "OpReturn");
   put_u16(g.o, g.arguments);
@@ -2595,10 +2669,10 @@ fn block(g: Gen, bl: ir::Block, top: boolean) -> ir::TypeT {
     if own::has(delivery, n#index) {
       continue;
     }
-    match unspan(n) {
+    match n {
       NdReturn { inner } => {
         returned_value(g, inner);
-        add_return(g);
+        add_return_at(g, -1, false);
         returned = true;
         tp = ir::TyVoid;
       }
@@ -2621,7 +2695,7 @@ fn block(g: Gen, bl: ir::Block, top: boolean) -> ir::TypeT {
   }
   if top {
     if !returned {
-      add_return(g);
+      add_return_at(g, g.fn_start + len(g.o.code), false);
     }
     return tp;
   }
@@ -2712,7 +2786,7 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
     NdBlock { block: bl } => block(g, bl[0]!, top),
     NdReturn { inner } => {
       returned_value(g, inner);
-      add_return(g);
+      add_return_at(g, g.fn_start + len(g.o.code), true);
       ir::TyVoid
     }
     NdSet { var, inner } => {
@@ -3102,7 +3176,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
     // No body: the arguments, the return slot, and a return of the declared size.
     g.arguments = arguments_size(def);
     g.position = g.arguments + 8;
-    add_return(g);
+    add_return_at(g, g.fn_start, false);
   } else {
     hwm = 0;
     for v in def.variables.variables {
@@ -3172,7 +3246,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
         } else if kind == 2 {
           push_sentinel(g);
         }
-        add_return(g);
+        add_return_at(g, g.fn_start, false);
         why[0] = g.why;
         if g.why != "" {
           return null;

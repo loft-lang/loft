@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-FnAbsent) an element of a `vector<fn(…)>` out of range is the absent function: its arguments run, the call answers null, the program goes on.
+// EXPECT: 1 -1 1
+fn one() -> integer { 1 }
+fn main() {
+  v = [one]; seen = 0;
+  w: vector<fn(integer) -> integer> = [fn(x: integer) -> integer { x }];
+  tick = fn() -> integer { seen += 1; seen };
+  a = v[0]();
+  b = w[3](tick()) ?? -1;
+  println("{a} {b} {seen}");
+}

@@ -392,6 +392,41 @@ fn env_store_limit() -> integer {
   if ev == "" { 0 } else { ev.trim() as integer ?? 0 }
 }
 
+// Normalize `.` and `..` segments in an absolute POSIX path (`src/file_access.rs::plain_canonical_str`).
+fn normalize_abs_path(p: text) -> text {
+  segs: vector<text> = [];
+  for part in p.split('/') {
+    if part == "" || part == "." {
+      continue;
+    }
+    if part == ".." {
+      if len(segs) > 0 {
+        segs = [for k in 0..len(segs) - 1 { segs[k]! }];
+      }
+      continue;
+    }
+    segs += [part];
+  }
+  if len(segs) == 0 { "/" } else { "/{segs.join("/")}" }
+}
+
+pub fn canonical_path(p: text) -> text {
+  if p == "" {
+    return "";
+  }
+  if p.starts_with("/") {
+    return normalize_abs_path(p);
+  }
+  pwd = env_variable("PWD") ?? "";
+  if pwd.starts_with("/") {
+    cand = normalize_abs_path("{pwd}/{p}");
+    if exists(cand) || exists(parent_dir(cand)) {
+      return cand;
+    }
+  }
+  p
+}
+
 // Compile `f` through the loft front end (`script` -> `el` -> `scope_check` -> `ir_passes` ->
 // `post_scope_lints` -> `sandbox` -> `store_records`) across up to `MAX_PEEL` error-peeling rounds
 // (`loft#1242`), evaluating `@EXPECT_ERROR` / `@EXPECT_WARNING` / `--deny-warnings` claims and
@@ -399,7 +434,7 @@ fn env_store_limit() -> integer {
 pub fn compile_bundle_with_diags(
   base: ir::Bundle,
   std: ir::Bundle,
-  f: text,
+  raw_f: text,
   raw_src: text,
   ann: lil_test_ann::Annotations,
   sel: lil_test_ann::Selector,
@@ -410,6 +445,8 @@ pub fn compile_bundle_with_diags(
   bases: &vector<TestBaseSlot>,
   rep: FileReport
 ) -> ir::Bundle? {
+  display_f = if rep.path != "" { rep.path } else { raw_f };
+  f = canonical_path(raw_f);
   upto = el::std_count(std);
   types_upto = el::type_count(std);
   des = script::script_desugar_mapped(raw_src);
@@ -551,7 +588,7 @@ pub fn compile_bundle_with_diags(
   }
 
   verdict = lil_test_diag::evaluate_file_diagnostics(
-    f,
+    display_f,
     file_short,
     ann,
     sel,
@@ -821,7 +858,7 @@ pub fn run_loaded_file_opts(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle
   if compiled == null {
     return rep;
   }
-  execute_loaded(img, compiled!, el::std_count(std), f, sel, ann, leak_check, rep)
+  execute_loaded(img, compiled!, el::std_count(std), canonical_path(f), sel, ann, leak_check, rep)
 }
 
 pub fn run_loaded_file_with(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, spec: text, cli_libs: vector<text>, cli_project: text, leak_check: boolean, bases: &vector<TestBaseSlot>) -> FileReport {
@@ -945,6 +982,47 @@ pub fn run_pure_introspect(std_path: text, prog_path: text, cli_libs: vector<tex
   }
   bgen_image::install(b, img, nats, st);
   print(debug_log::introspect_report(b, img, st, sections, fn_filter, all_fns, as_json));
+  0
+}
+
+pub fn run_pure_dump(std_path: text, prog_path: text, cli_libs: vector<text>, cli_project: text) -> integer {
+  std = load::load(std_path);
+  if std == null {
+    eprintln("stopped: cannot load std image {std_path}");
+    return 2;
+  }
+  raw_src = file(prog_path).content();
+  if raw_src == null {
+    eprintln("stopped: cannot read {prog_path}");
+    return 2;
+  }
+  src = raw_src ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  rep = empty_report(prog_path);
+  bases: vector<TestBaseSlot> = [];
+  no_warn = env_flag_on("LOFT_NO_WARNINGS");
+  deny_warn = env_flag_on("LOFT_DENY_WARNINGS");
+  compiled = compile_bundle_with_diags(std!, std!, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warn, deny_warn, bases, rep);
+  if compiled == null {
+    for dl in rep.diag_lines {
+      eprintln(dl);
+    }
+    if rep.stop_reason != "" && len(rep.diag_lines) == 0 {
+      eprintln(rep.stop_reason);
+    }
+    return if rep.stop_code != 0 { rep.stop_code } else { 1 };
+  }
+  b = compiled!;
+  img = ir::empty_run_image();
+  nats = native_table::of(b);
+  st = bgen_image::stream_debug(b, nats, true);
+  if st.why != "" {
+    eprintln("stopped: not carried by the bytecode writer in loft: {st.why}");
+    return 3;
+  }
+  bgen_image::install(b, img, nats, st);
+  cfg = if debug_log::is_active() { debug_log::from_env() } else { debug_log::static_config() };
+  eprint(debug_log::show_code_str(b, img, st, cfg));
   0
 }
 
@@ -1097,7 +1175,6 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
   cur_dir = "";
   total_pass = 0;
   total_fail = 0;
-  total_ign = 0;
   files_failed = 0;
   first_stop = 0;
   sb_seen = false;
@@ -1118,13 +1195,11 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
     }
     merge_cov_entries(cov_map, rep.cov_entries);
     if rep.ignored > 0 && rep.passed == 0 && rep.failed == 0 && !rep.diag_done && len(specs) > 1 {
-      total_ign += rep.ignored;
       continue;
     }
     print(format_file_report(rep));
     total_pass += rep.passed;
     total_fail += rep.failed;
-    total_ign += rep.ignored;
     if rep.failed > 0 || rep.stop_code != 0 {
       files_failed += 1;
       if rep.stop_code >= 2 && first_stop == 0 {
@@ -1136,7 +1211,6 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
     }
   }
   if cli_mode || len(specs) > 1 {
-    ign_note = if total_ign > 0 { ", {total_ign} ignored" } else { "" };
     adm_note = if sb_files > 0 {
       "; admission checked on {sb_files} file{if sb_files == 1 { "" } else { "s" }}"
     } else if sb_seen {
@@ -1144,9 +1218,14 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
     } else {
       "; no [sandbox] policy — admission not exercised"
     };
-    status_word = if files_failed == 0 { "ok" } else { "FAILED" };
     file_word = if len(specs) == 1 { "file" } else { "files" };
-    println("\ntest result: {status_word}. {total_pass} passed; {total_fail} failed{ign_note} ({len(specs)} {file_word})  [ran on the interpreter only — native not exercised: loft test --native{adm_note}]");
+    scope_note = "[ran on the interpreter only — native not exercised: loft test --native{adm_note}]";
+    if files_failed == 0 && total_fail == 0 {
+      println("\ntest result: ok. {total_pass} passed; {len(specs)} {file_word}  {scope_note}");
+    } else {
+      tot = total_pass + total_fail;
+      println("\ntest result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(specs)} {file_word}  {scope_note}");
+    }
   }
   if cli_mode || len(specs) > 1 || (env_variable("LOFT_COVERAGE") ?? "") != "" {
     print_coverage_summary(cov_map);

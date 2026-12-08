@@ -526,6 +526,15 @@ impl FrameReleases {
         {
             return true;
         }
+        // `@FR-O-Witness` — a witnessed local is never-free: the emitter releases its store
+        // through the witness (`get_free_vars`' witness leg), which names the store only while
+        // the local holds it.  Explained when the frame frees that witness.
+        if function
+            .owner_witness(v)
+            .is_some_and(|w| self.freed.contains(&w))
+        {
+            return true;
+        }
         if v == self.direct_ret_var {
             return true; // ownership transferred to caller
         }

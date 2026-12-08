@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// l08 with a closure that only reads its capture (taken at the build, P17-R1): 7 in each of four workers, and 100+200+300+400.
+// EXPECT: 1028
+use parlib::*;
+fn main() {
+  k = 7;
+  j = Job { f: fn() -> integer { k } };
+  println("{run_all(j, [1, 2, 3, 4])}");
+}

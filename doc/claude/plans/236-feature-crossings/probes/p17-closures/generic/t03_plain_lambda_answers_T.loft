@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// a lambda that captures nothing takes and answers a `T`, at five types.
+// EXPECT: 7 s 7.5 8 true
+enum P { Q, R }
+fn idf<T>(x: T) -> T { f = fn(v: T) -> T { v }; f(x) }
+fn main() { v = idf([7, 8]); println("{idf(7)} {idf("s")} {idf(7.5)} {v[1]} {idf(P.Q) == P.Q}"); }

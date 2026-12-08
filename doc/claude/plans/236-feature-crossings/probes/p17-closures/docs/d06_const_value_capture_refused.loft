@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// § Capture rules: a capture of a `const` value is read-only inside the closure.
+// EXPECT: error: Cannot modify 'v' from a closure
+struct S { a: integer }
+fn f(v: const S) -> integer { c = fn() -> integer { v.a = 2; v.a }; c() }
+fn main() { s = S { a: 1 }; println("{f(s)} {s.a}"); }

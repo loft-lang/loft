@@ -11,7 +11,20 @@
 //   several: one of two parameters, or a record made (mask 3);
 //   inner / elem: a field or a checked element of a parameter, or a record made — the dense
 //     answer copies without a null test;
-//   tail: a self tail call answering either parameter stays shared and bracketed.
+//   arms: a parameter answered in an arm of a value `if`, or a record made — each arm copied
+//     into the buffer, so the scope pass's join needs no copying temporary;
+//   tail: a self tail call answering either parameter stays shared and bracketed;
+//   handed: the call's answer handed to a function answering a scalar (`weight(pick2(…))`) —
+//     the statement's temporary owns the copy, as a bound local does;
+//   shapes: a struct-enum answer is a record — the variant copies a view of the parameter
+//     (`return c.shape`) into the buffer, as it copies a record answer's; and a struct-enum
+//     stored back (`ft = widen(ft, b)`), the parameter answered in the arms of a `match`;
+//   rows: an element of the one parameter answered in an arm, or null, joined on that parameter —
+//     the bind lowers to the run-time join with no bracket, so no variant is made: it would
+//     only add a copy into a buffer minted per call;
+//   shape_tail: a struct-enum self tail call hands its own buffer to the call, whose answer
+//     the parser copies again — a variant filling a live buffer would have that copy re-mint
+//     over it, so it stays shared and bracketed.
 //
 // @falsified-at: none — the control is the switch tests/answer_guards.rs runs itself:
 //   `LOFT_NO_COPY_BRACKET=1` brings back the bracket and the run-time joins.  The asserts here
@@ -34,9 +47,86 @@ fn elem_or_new(h: Hold, k: integer) -> R {
   if k < 2 { return h.rs[k]!; }
   R { n: 50 + k, tag: "new" }
 }
+fn arm_or_new(a: R, b: R, k: integer) -> R {
+  if k == 0 { a } else if k == 1 { b } else { R { n: 70 + k, tag: "new" } }
+}
 fn swap_pick(a: R, b: R, n: integer) -> R {
   if n == 0 { return a; }
   swap_pick(b, a, n - 1)
+}
+
+enum Shape { Dot { r: integer }, Rect { w: integer, h: integer } }
+struct Cell { key: integer, shape: Shape, next: Cell? }
+
+fn shape_or_new(c: Cell, k: integer) -> Shape {
+  if c.key == k { return c.shape; }
+  Rect { w: k, h: 10 }
+}
+fn widen(a: Shape, b: Shape) -> Shape {
+  match a {
+    Rect { w: wa, h: ha } => match b {
+      Rect { w: wb, h: hb } => Rect { w: if wa > wb { wa } else { wb }, h: if ha > hb { ha } else { hb } },
+      _ => b
+    },
+    _ => b
+  }
+}
+fn shape_tail(c: Cell?, k: integer) -> Shape? {
+  if c == null { return null; }
+  if c.key == k { return c.shape; }
+  shape_tail(c.next, k)
+}
+fn area(s: Shape?) -> integer {
+  if s == null { return -1; }
+  match s { Dot { r } => r * 10, Rect { w, h } => w * h }
+}
+fn weight(r: R) -> integer { r.n * 2 + len(r.tag) }
+
+fn handed() -> integer {
+  p = R { n: 1, tag: "p" };
+  q = R { n: 2, tag: "q" };
+  s = 0;
+  for k in 0..6 {
+    s += weight(pick2(p, q, k % 3));
+  }
+  assert(p.n == 1 && q.n == 2, "handed changed an argument");
+  s
+}
+fn shapes() -> integer {
+  l = Cell { key: 3, shape: Dot { r: 4 } };
+  s = 0;
+  for i in 0..4 {
+    x = shape_or_new(l, 2 + i % 2);
+    s += area(x);
+  }
+  ft = Rect { w: 1, h: 1 };
+  vs = [Rect { w: 2, h: 5 }, Dot { r: 6 }, Rect { w: 3, h: 1 }];
+  for v in vs {
+    ft = widen(ft, v);
+    s += area(ft);
+  }
+  assert(area(l.shape) == 40 && area(vs[0]) == 10 && area(vs[1]) == 60, "shapes changed an argument");
+  s
+}
+fn shape_tails() -> integer {
+  l = Cell { key: 3, shape: Rect { w: 3, h: 2 }, next: Cell { key: 5, shape: Dot { r: 4 }, next: Cell { key: 7, shape: Dot { r: 9 } } } };
+  s = 0;
+  for i in 0..4 {
+    x = shape_tail(l, 3 + 2 * (i % 3));
+    s += area(x);
+  }
+  s
+}
+
+fn row_or_none(h: Hold, k: integer) -> R? { if k < len(h.rs) { h.rs[k] } else { null } }
+fn rows() -> integer {
+  h = Hold { rs: [R { n: 8, tag: "r0" }, R { n: 9, tag: "r1" }] };
+  s = 0;
+  for k in 0..3 {
+    y = row_or_none(h, k) ?? continue;
+    s += y.n;
+  }
+  s
 }
 
 fn several() -> integer {
@@ -73,6 +163,18 @@ fn elem() -> integer {
   assert(h.rs[0].n == 8 && h.rs[1].n == 9, "elem changed an argument");
   s
 }
+fn arms() -> integer {
+  a = R { n: 1, tag: "a" };
+  b = R { n: 2, tag: "b" };
+  s = 0;
+  for k in 0..6 {
+    x = arm_or_new(a, b, k % 3);
+    x.n += 100;
+    s += x.n;
+  }
+  assert(a.n == 1 && b.n == 2, "arms changed an argument");
+  s
+}
 fn tail() -> integer {
   a = R { n: 1, tag: "a" };
   b = R { n: 2, tag: "b" };
@@ -91,8 +193,18 @@ fn main() {
   v2 = inner();
   v3 = elem();
   v4 = tail();
+  v5 = arms();
+  v6 = handed();
+  v7 = shapes();
+  v8 = shape_tails();
+  v9 = rows();
   assert(v1 == 610, "several {v1}");
   assert(v2 == 100, "inner {v2}");
   assert(v3 == 72, "elem {v3}");
   assert(v4 == 57, "tail {v4}");
+  assert(v5 == 750, "arms {v5}");
+  assert(v6 == 30, "handed {v6}");
+  assert(v7 == 193, "shapes {v7}");
+  assert(v8 == 142, "shape_tails {v8}");
+  assert(v9 == 17, "rows {v9}");
 }

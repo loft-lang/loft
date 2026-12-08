@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// decided (@C116): the same for an append to a typed vector.
+// EXPECT: error: a capturing closure cannot be stored in a collection
+fn main() { a = 1; v: vector<fn() -> integer> = []; v += [fn() -> integer { a }]; println("{v[0]()}"); }

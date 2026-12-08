@@ -239,6 +239,10 @@ fn strict_swaps(mode: &str, tag: &str, program: &str) -> (usize, String) {
         .env("LOFT_NO_CACHE", "1")
         .env("LOFT_STRICT_STORES", "1")
         .env("LOFT_TRACE_STORE_SWAP", "1")
+        // The copy variant (@PLN239 P4 S6b) takes a `pick`-shaped rebind by default: the
+        // answer is copied into the call's buffer and the local adopts it, so nothing is
+        // exchanged.  The exchange is measured on the shared callee.
+        .env("LOFT_NO_COPY_BRACKET", "1")
         .env_remove("LOFT_NO_STORE_SWAP")
         .output()
         .expect("spawn loft");
@@ -341,7 +345,8 @@ fn main() { u = S { v: 5, t: \"u\" }; w = S { v: 7, t: \"w\" }; println(\"{one_o
 ";
 
 /// The interpreter's store makes for `ANSWER_COPIED` (`LOFT_TRACE_DB`'s `OpDatabase` lines)
-/// under `env`, and its output.
+/// under `env` (on the shared callee unless `env` removes `LOFT_NO_COPY_BRACKET`), and its
+/// output.
 fn interpreter_makes(env: &[(&str, &str)]) -> (usize, String) {
     let dir = std::env::temp_dir().join(format!("loft_swap_copied_{}", std::process::id()));
     loft::file_access::create_dir_all(&dir).expect("probe dir");
@@ -353,9 +358,15 @@ fn interpreter_makes(env: &[(&str, &str)]) -> (usize, String) {
         .arg(&src)
         .env("LOFT_TRACE_DB", "1")
         .env("LOFT_STRICT_STORES", "1")
-        .env("LOFT_NO_CACHE", "1");
+        .env("LOFT_NO_CACHE", "1")
+        .env("LOFT_NO_COPY_BRACKET", "1");
+    // An empty value removes the switch: a switch is read by its presence.
     for (k, v) in env {
-        cmd.env(k, v);
+        if v.is_empty() {
+            cmd.env_remove(k);
+        } else {
+            cmd.env(k, v);
+        }
     }
     let out = cmd.output().expect("spawn loft");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -380,6 +391,19 @@ fn a_copied_answer_is_exchanged_into_the_store_the_local_holds() {
         "--interpret under the switch: the answer"
     );
     assert_eq!(off, 8, "--interpret: the stores made without the exchange");
+    // With the copy variant (the default), `either@cp3` answers its buffer and the literal
+    // the parser placed in a buffer for the shared callee is copied into `x` (p4-design.md
+    // § S6b, owed): eight stores, no bracket.
+    let (variant, out) = interpreter_makes(&[("LOFT_NO_COPY_BRACKET", "")]);
+    assert_eq!(
+        out.trim(),
+        "16 5 7",
+        "--interpret with the copy variant: the answer"
+    );
+    assert_eq!(
+        variant, 8,
+        "--interpret with the copy variant: the stores made"
+    );
     let (n, out) = strict_swaps("--native", "copied", ANSWER_COPIED);
     assert_eq!(out.trim(), "16 5 7", "--native: the answer");
     assert_eq!(n, 2, "--native: one exchange per iteration");

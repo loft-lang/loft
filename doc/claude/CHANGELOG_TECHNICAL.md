@@ -10,6 +10,82 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A replaced walk copies its collection at the replace, not at its start (loft#2853)
+
+- A same-key insert (`c += [r]`) into the keyed collection holding a walked vector replaces the
+  record the vector lives in, and no check saw it as a replace: the walk ended on a `hash`,
+  mixed two vectors on a `sorted` and read a corrupt reference on an `index`.  It is now a
+  replace (I-Write), and the walk goes on over the vector it walked (I-Replace).
+- A walk whose collection the body replaces copied the collection when the walk started, so
+  it lost the removals and inserts the body made before the replace, also when the replace was
+  never taken.  The parser now marks each statement that may replace an active walk's source,
+  and the walk copies its collection there, once, into a store of its own the compiler frees
+  (`walk switch`; a keyed insert only before a record at the walked key).  A vector walk
+  rebinds its view to the copy; a `sorted`, `index` or `ordered` walk reads the copy from the
+  key it gave last; a walk on the table moves its slot onto the copy (`OpWalkOnto`).  A
+  replace through a call or a link still copies at the start (`LOFT_WALK_LOUD=1` names each).
+- Switch: `LOFT_NO_WALK_LATE_COPY=1` copies at the start again.
+- Guards: `rules/iteration/I-Replace/2853-a-same-key-insert-replaces-the-walked-element-and-the-walk-goes-on-over-the-one-it-started-with.loft`,
+  `rules/iteration/I-Replace/a-walk-follows-its-own-moves-up-to-a-replace.loft`.
+
+### A walk inside a `sorted` record follows it past an insert before it (loft#2854)
+
+- A `sorted` keeps its records inline.  An insert shifts the records after the insert point,
+  and a growth moves them all, and neither told the walk table.  So a walk over a vector
+  inside one of them read the record that moved into the old place, and ended early.
+  `sorted_finish` now reports the insert and `sorted_new` the growth, as a vector's insert
+  and growth do, in the Rust runtime and the C runtime alike.
+- Guard: `rules/iteration/I-Position/2854-a-walk-over-a-vector-inside-a-sorted-record-follows-it-past-an-insert-before-it.loft`.
+
+### A second `x#remove` in one pass removes nothing (loft#2846)
+
+- On a walk the compiler steps plainly, `x#remove` steps the index back (forward) or leaves it
+  (`rev`), so a second one in the same pass removed a neighbour: the element before x walking
+  forward, the next one walking `rev`.  The followed walk knows when its element is gone (the
+  cursor on the index forward, `gone` walking `rev`, `i < 0` after a `clear`), and an own
+  removal then removes nothing (`@FR-I-Remove`).  An own removal that can run twice in a pass,
+  written twice or inside a loop of the body, puts the walk in that form
+  (`walk_follow::own_removal_may_repeat`).  Guard:
+  `rules/iteration/I-Remove/2846-a-second-own-removal-in-one-pass-removes-nothing.loft`.
+
+### Slice walks, `clear`, `x#last`, links and siblings step plainly (@PLN241)
+
+- `(R-WalkPlain)` followed the moves a walk's own body makes only on a walk over a whole
+  vector.  Now each of these keeps its plain step too:
+  - A walk over a slice follows the moves the same way, on the slice's own cursor, and moves
+    the bound its step reads (the end forward, the start walking `rev`) beside each move
+    before it.  `LOFT_NO_WALK_FIXUP_SLICE=1` registers it as before.
+  - `v.clear()` in the body is spelled as its one op and followed beside it: a forward walk
+    stands before the first place and gives what is added later, and a reverse walk ends.  A
+    body that clears and reads `x#index` keeps the table.
+  - A body that reads `x#last` is followed: `x#last` reads the cursor.
+  - A move through a `&` bind at the walked vector is followed as a move by the vector's own
+    name.
+  - A move of a sibling at another constant index (`vv[0]` beside a walk over `vv[1]`) no
+    longer reaches the walk.
+  - A walk over `vv[k]!` follows its holder's moves as one over `vv[1]` does.
+  - A move through a keyed lookup at a key the body keeps (`db.bags["a"]!.items`) is followed
+    as one by the walked vector's name; two lookups at two constant keys are apart.  On the
+    table such a walk read `x#index` stale after the move (loft#2852).
+  - A record leaving a linked group through a keyed member (`g.by_id[k] = null`) is followed
+    as a removal where the record lay against the walk's own element.  On the table, `x#index`
+    read stale after it (loft#2851); a walk on the table now moves its index there too.
+- What stays on the table in one function: a group's removal under a slice walk, and a lookup
+  whose key the body assigns.
+- Guards: `rules/rewrites/R-WalkPlain/a-walk-over-a-slice-or-one-that-clears-follows-its-moves-without-the-table.loft`,
+  `rules/iteration/I-Index/2851-a-walk-follows-a-record-leaving-its-linked-group-through-a-keyed-member.loft`,
+  `rules/iteration/I-Index/2852-a-walk-over-a-keyed-lookup-follows-a-move-through-the-same-lookup.loft`.
+
+### The walk census holds the loops that step plainly (@PLN241)
+
+- `scripts/walk_census.py` (`make walk-census`, a step of the Linux corpus leg): each
+  self-hosted compiler entry program is compiled by the C writer under `LOFT_WALK_LOUD`, and
+  every walk it leaves on the run-time table, keyed by reason, file, function and loop
+  variable, is compared with `bench/portal/walk_census.tsv`.  A new one fails: a change that
+  proves less sends a loop to the table while every answer stays right.  A walk that left the
+  table, a new program and a removed one pass and are printed; `--bless` records them.  A
+  program that does not compile in 300 s is a `skip` row with its reason.
+
 ### `x#index` after `x#remove` is where x was removed (loft#2844)
 
 - `x#remove` on a forward walk over a whole vector is `OpRemove`, which steps the index back

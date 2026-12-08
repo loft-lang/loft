@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// decided (@C116): the same for a keyed collection in a field.
+// EXPECT: error: collection of a struct type that holds a capturing closure is not supported
+struct E { k: integer, f: fn() -> integer }
+struct T { h: hash<E[k]> }
+fn main() { a = 1; t = T { h: [] }; t.h += [E { k: 1, f: fn() -> integer { a } }]; println("{t.h[1].f() ?? -1}"); }

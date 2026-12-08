@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// a closure made inside a par worker counts a local of that worker: step() twice is a*k then 2*a*k.
+// EXPECT: 20;40;60;80;
+fn work(a: integer, k: integer) -> integer { n = 0; step = fn() -> integer { n += a * k; n }; step(); step() }
+fn main() {
+  vs = [1, 2, 3, 4]; s = "";
+  for a in vs par(b = work(a, 10), 2) { s += "{b};"; }
+  println("{s}");
+}
