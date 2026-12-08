@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a generic loop that writes the field it walks, and its neighbours (p4-record-update.md § Found on the way, P4-D14, P4-D15, P4-D16; `@FR-I-Snapshot`).
+// EXPECT: 3 0
+struct E { k: text, v: integer }
+struct Bag<T> { m: sorted<E[k]>, n: T }
+fn g<T>(b: Bag<T>) -> integer { q = b; s = 0; for e in q.m { q.m = []; s += 1; } s * 10 + len(q.m) }
+fn main() { b = Bag { m: [E { k: "a", v: 1 }, E { k: "b", v: 2 }, E { k: "c", v: 3 }], n: 0 }; println("{g(b) / 10} {g(b) % 10}"); }
