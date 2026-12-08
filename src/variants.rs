@@ -93,10 +93,13 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
             let tp = vars.tp(v).without_deps();
             vars.set_type(v, tp);
         }
-        debug_assert_eq!(
+        // Where the walks disagree, a decision lands on another call — of the same arity, a
+        // wrong callee nothing reports — so this holds in every build.
+        assert_eq!(
             k,
             targets.len(),
-            "the two walks met another number of binds"
+            "the variant pass's two walks met another number of sites in {}",
+            data.def(caller).name
         );
         data.definitions[caller as usize].code = code;
     }
@@ -243,6 +246,14 @@ fn retarget(
     k: &mut usize,
     owners: &mut Vec<u16>,
 ) {
+    // `sites` gives a `return_source` block one undecided entry per `Set` and walks no
+    // further into it; the walks must meet the same sites in the same order.
+    if let Value::Block(b) = node
+        && b.name == "return_source"
+    {
+        node.walk(&mut |x| *k += usize::from(matches!(x, Value::Set(..))));
+        return;
+    }
     if let Value::Set(v, val) = node {
         if let Some(Some((t, _))) = targets.get(*k) {
             owners.push(*v);
