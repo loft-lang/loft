@@ -140,6 +140,11 @@ fn sites(
                     copy: false,
                 })
                 .or_else(|moved| {
+                    // `@FR-R-Rebind` keeps its claim: the local's record as the buffer costs
+                    // no store, where the copy would make one.
+                    if moved == REBIND_SITE {
+                        return Err(moved);
+                    }
                     decide_copy(data, caller, function, Some(*v), val).map_err(|copied| {
                         if copied == "not a join" || copied == "not a call" {
                             moved
@@ -317,6 +322,8 @@ fn is_fn_ref(tp: &Type) -> bool {
 /// visible by-value record parameter; `v` is a local owning its store; no other argument reads
 /// `v` or a view of it; and the callee answers that parameter only as itself
 /// ([`answers_param_whole`]).  Everything else stays shared, which is right whatever the call.
+const REBIND_SITE: &str = "@FR-R-Rebind's site: the local's record can be the buffer";
+
 fn decide(
     data: &Data,
     caller: u32,
@@ -355,7 +362,7 @@ fn decide(
             .hidden_return_buffer_attr()
             .is_some_and(|b| attrs[b].name == "__retbuf")
     {
-        return Err("@FR-R-Rebind's site: the local's record can be the buffer");
+        return Err(REBIND_SITE);
     }
     let i = handed_at(data, caller, function, *f, v, args, fn_ref)?;
     answers_param_whole(data, *f, i, fn_ref)?;
@@ -1137,7 +1144,7 @@ fn copy_leaf_answers(
     let leaf = |l: &Value, whole: bool| copy_leaf_answers(data, f, masked, views, joins, l, whole);
     match val.unspan() {
         Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
-        Value::If(_, t, e) => leaf(t, false) && leaf(e, false),
+        Value::If(_, t, e) => leaf(t, whole) && leaf(e, whole),
         Value::Block(bl) => bl.operators.last().is_none_or(|l| leaf(l, whole)),
         Value::Insert(ops) => ops.last().is_none_or(|l| leaf(l, whole)),
         Value::Var(j) if joins.contains(j) => whole && join_answers(data, f, masked, views, *j),
@@ -1246,7 +1253,7 @@ fn leaf_answers(data: &Data, f: u32, vars: &Function, p: u16, val: &Value, whole
     match val.unspan() {
         Value::Var(x) if *x == p => whole,
         Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
-        Value::If(_, t, e) => leaf(t, false) && leaf(e, false),
+        Value::If(_, t, e) => leaf(t, whole) && leaf(e, whole),
         Value::Block(bl) => bl.operators.last().is_none_or(|l| leaf(l, whole)),
         Value::Insert(ops) => ops.last().is_none_or(|l| leaf(l, whole)),
         _ => match crate::use_analysis::ownership_of(data, f, val) {
