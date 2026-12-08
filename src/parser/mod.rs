@@ -2945,6 +2945,10 @@ impl Parser {
     /// One field of a [`Parser::TV_OBJECT`]: `[Text(field), value]`, its `result` the
     /// value's static type.
     pub(crate) const TV_OBJECT_FIELD: &'static str = "tvobjectfield";
+    /// The `..base` of a [`Parser::TV_OBJECT`] update (`@FR-B-Copy`): `[base]`, its `result`
+    /// the base's static type.  Each monomorph copies the base into the fresh record and
+    /// writes the named fields over it, as the update of a concrete type does.
+    pub(crate) const TV_OBJECT_BASE: &'static str = "tvobjectbase";
 
     /// The `tp` a bound `==` is marked with until its schema row is known (`(G-Sat-Eq)`).
     const CONTENT_EQ_PENDING: i32 = i32::MIN;

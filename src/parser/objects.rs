@@ -7273,6 +7273,28 @@ impl Parser {
                 break;
             }
         }
+        // An update's base is a record of the literal's own type (`@FR-B-Copy`), so its type
+        // names the instance outright — `p = Pair { n: 9, ..p }` names no `T` through its
+        // fields (@PLN236 P4-G2).  A `&` base by the record it links (`@FR-C-Ref`).
+        let mut from_base = None;
+        if self.lexer.has_token("..") {
+            let outer = std::mem::replace(&mut self.expected, Type::Unknown(0));
+            let mut value = Value::Null;
+            let tp = self.expression(&mut value);
+            self.expected = outer;
+            self.lexer.has_token(",");
+            from_base = match tp.peel_link().base() {
+                Type::Reference(d, _) if self.data.def(*d).instance_of == template => Some(*d),
+                Type::Reference(d, _)
+                    if self.data.def_type(*d) == DefType::EnumValue
+                        && self.data.def(self.data.def(*d).parent).instance_of == template =>
+                {
+                    Some(self.data.def(*d).parent)
+                }
+                Type::Enum(e, _, _) if self.data.def(*e).instance_of == template => Some(*e),
+                _ => None,
+            };
+        }
         self.discovering -= 1;
         let reported = self.lexer.diagnostics().error_count() > errors;
         let closed = self.lexer.has_token("}");
@@ -7283,6 +7305,11 @@ impl Parser {
             self.lexer.revert(link);
             self.lexer.rewind_diagnostics(mark);
             return Some(expected);
+        }
+        if let Some(inst) = from_base {
+            self.lexer.revert(link);
+            self.lexer.rewind_diagnostics(mark);
+            return Some(inst);
         }
         let name = self.data.def(fields_of).name().to_string();
         // (field, its declared type, its value's type) — an unknown field is the second
@@ -7407,8 +7434,13 @@ impl Parser {
     /// builds into a fresh record of the instance it names (`lower_open_object`).
     fn open_literal(&mut self, open: u32, code: &mut Value) -> Type {
         let mut fields = vec![Value::Int(open as i32)];
+        let mut base = None;
         self.lexer.token("{");
         while !self.lexer.peek_token("}") {
+            if self.lexer.has_token("..") {
+                base = Some(self.open_update_base(open));
+                break;
+            }
             let field_link = self.lexer.link();
             let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
                 (id, true)
@@ -7467,8 +7499,45 @@ impl Parser {
         fields.insert(1, self.site_file(pos.file.as_str()));
         fields.insert(2, Value::Int(pos.line as i32));
         let tp = self.literal_type(open);
+        match base {
+            Some(Some(b)) => fields.push(b),
+            // A base the update refuses: reported, and the literal is no value.
+            Some(None) => {
+                *code = Value::Null;
+                return Type::Never;
+            }
+            None => {}
+        }
         *code = v_block(fields, tp.clone(), Self::TV_OBJECT);
         tp
+    }
+
+    /// The `..base` of an update of the OPEN instance `open` (`@FR-B-Copy`, @PLN236 P4-G2),
+    /// the cursor past the `..`: the base judged as [`Parser::parse_object_update`] judges
+    /// it — a `&` name by the record it links (`@FR-C-Ref`), an absent one refused, one of
+    /// another type refused — and carried as a [`Parser::TV_OBJECT_BASE`] for each monomorph
+    /// to copy.  `None` when it is refused (reported on pass 2); the base is the last entry.
+    fn open_update_base(&mut self, open: u32) -> Option<Value> {
+        let base_pos = *self.lexer.peek_pos();
+        let mut base = Value::Null;
+        let own = self.literal_type(open);
+        let outer = std::mem::replace(&mut self.expected, own);
+        let base_tp = self.expression(&mut base);
+        self.expected = outer;
+        self.lexer.has_token(",");
+        if !self.lexer.peek_token("}") {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`..base` is the last entry of the literal — write the named fields before it"
+                );
+            }
+            self.skip_object_body();
+            return None;
+        }
+        let base_tp = self.judge_update_base(open, base_tp, &base_pos)?;
+        Some(v_block(vec![base], base_tp, Self::TV_OBJECT_BASE))
     }
 
     /// The open instance `d` is a variant of (@PLN165 D8), when it is one.
@@ -8681,98 +8750,14 @@ impl Parser {
         self.lexer.token("}");
         // Both passes judge the base; pass 2 says so.  A pass-1 bind of a base of another type
         // would type `dest` as that type, and pass 2 then reported the mismatch in the
-        // assignment's words instead of these.
-        //
-        // `@FR-C-Ref`, `@FR-B-Ref-Uniform` — a `&τ` is accepted wherever a `τ` is, so a `&`
-        // parameter or a link is judged by the record it links (`peel_link`), and a link to a
-        // `τ?` is absent as a `τ?` is.  Judged as declared, `u = U { hp: 1, ..u }` was refused
-        // in a function handed `u: &U` (@PLN236 P4-G1): the update that writes its caller's
-        // record, the in-place case `@C194` keeps for a `&` name.
-        let through_link =
-            !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_THROUGH_LINK").is_some());
-        let base_tp = match base_tp {
-            Type::RefVar(_) if through_link => {
-                let absent = base_tp.link_nullable();
-                let shape = base_tp.peel_link().clone();
-                if absent {
-                    Type::Optional(Box::new(shape))
-                } else {
-                    shape
-                }
-            }
-            other => other,
-        };
-        let is_same = if whole_enum {
-            // The enum, or one of its variants (`(C-Var)`): either is a whole `E` to copy.
-            match base_tp.base() {
-                Type::Enum(e, true, _) => *e == td_nr,
-                Type::Reference(v, _) => {
-                    self.data.def_type(*v) == DefType::EnumValue
-                        && self.data.def(*v).parent == td_nr
-                }
-                _ => false,
-            }
-        } else {
-            matches!(base_tp.base(), Type::Reference(d, _) if *d == td_nr)
-        };
-        let absent = is_same && matches!(base_tp, Type::Optional(_));
-        // A variant literal over a base typed as its ENUM: which variant the base holds is a
-        // runtime fact, and the update makes no runtime check (loft-lang/plans#202 P2b) — the
-        // cure names the variant statically, through the checked cast.
-        let enum_base = variant
-            && matches!(base_tp.base(), Type::Enum(e, true, _) if *e == self.data.def(td_nr).parent());
-        let judged = !matches!(base_tp.base(), Type::Never | Type::Unknown(_));
-        if judged && (absent || !is_same) {
-            if absent && !self.first_pass {
-                self.lexer.pos_diagnostic(
-                    Level::Error,
-                    &base_pos,
-                    &format!(
-                        "the base after `..` may be absent ({}) — discharge it first, \
-                         `..(base ?? …)` or `..base?`",
-                        base_tp.source_name(&self.data)
-                    ),
-                );
-            } else if enum_base && !self.first_pass {
-                // The cure must compile where it is named (P8's lesson): a generic enum's
-                // variant has no static type — `as V` resolves the bare name to the TEMPLATE's
-                // variant, which no instance's value is — so there the cure is the `match`.
-                // Erring toward the `match` is safe: it compiles for every enum.
-                let cure = if self.data.is_template_part(self.data.def_nr(&name)) {
-                    format!("`match` on it and build `{name}` from its fields")
-                } else {
-                    format!("name the variant: `..(base as {name})` inside `if base is {name}`")
-                };
-                self.lexer.pos_diagnostic(
-                    Level::Error,
-                    &base_pos,
-                    &format!(
-                        "the base after `..` is a `{}`, which may hold any of its variants — \
-                         {cure}",
-                        base_tp.source_name(&self.data)
-                    ),
-                );
-            } else if !absent && !self.first_pass {
-                let kind = if variant {
-                    "variant"
-                } else if whole_enum {
-                    "enum or one of its variants"
-                } else {
-                    "type"
-                };
-                self.lexer.pos_diagnostic(
-                    Level::Error,
-                    &base_pos,
-                    &format!(
-                        "the base after `..` must be a `{name}`, the literal's own {kind} — got {}",
-                        base_tp.source_name(&self.data)
-                    ),
-                );
-            }
-            // The bind would report the same mismatch again, in its own words.
+        // assignment's words instead of these.  The bind would report the same mismatch
+        // again, in its own words, so a refused base ends the literal.
+        let Some(base_tp) = self.judge_update_base(td_nr, base_tp, &base_pos) else {
             *code = Value::Null;
             return Type::Never;
-        }
+        };
+        let through_link =
+            !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_THROUGH_LINK").is_some());
         // A postfix on the literal (`m = S { … }.f(…)`) makes it a sub-expression, which the
         // user's variable is not the destination of (loft#1304): built again as a temporary.
         // So is an update whose field value reads the destination (`p = P { x: p.y, y: p.x,
@@ -8936,6 +8921,112 @@ impl Parser {
             *code = Value::Insert(ops);
             Type::Rewritten(Box::new(value_tp(crate::data::Deps::none())))
         }
+    }
+
+    /// The base of an update of `td_nr` (`@FR-B-Copy`, `@FR-E-Record`), judged once for the
+    /// concrete update (`parse_object_update`) and the generic one (`open_update_base`): its
+    /// type with a link peeled, or `None` when it is refused (reported on pass 2).
+    ///
+    /// `@FR-C-Ref`, `@FR-B-Ref-Uniform` — a `&τ` is accepted wherever a `τ` is, so a `&`
+    /// parameter or a link is judged by the record it links (`peel_link`), and a link to a
+    /// `τ?` is absent as a `τ?` is (@PLN236 P4-G1; `LOFT_NO_UPDATE_THROUGH_LINK` judges it as
+    /// declared).  A base must be the literal's own type — for a whole-enum copy the enum or
+    /// one of its variants (`(C-Var)`) — and present.  A variant over a base typed as its
+    /// ENUM is refused with its cure: which variant the base holds is a runtime fact, and the
+    /// update makes no runtime check (loft-lang/plans#202 P2b).  A base whose type is not
+    /// known (`Never`, `Unknown`) is not judged: its own report stands.
+    fn judge_update_base(
+        &mut self,
+        td_nr: u32,
+        base_tp: Type,
+        base_pos: &crate::lexer::Position,
+    ) -> Option<Type> {
+        let name = self.data.def(td_nr).name().to_string();
+        let variant = self.data.def_type(td_nr) == DefType::EnumValue;
+        let whole_enum = self.data.def_type(td_nr) == DefType::Enum
+            && matches!(
+                self.data.def(td_nr).returned().base(),
+                Type::Enum(_, true, _)
+            );
+        // The type the literal names, as its author spelled it: an open instance's own name
+        // carries the parser's numbering of its type variable (`Pair<T#4>`).
+        let shown = if variant || whole_enum {
+            name.clone()
+        } else {
+            Type::Reference(td_nr, crate::data::Deps::none()).source_name(&self.data)
+        };
+        let through_link =
+            !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_THROUGH_LINK").is_some());
+        let base_tp = match base_tp {
+            Type::RefVar(_) if through_link => {
+                let absent = base_tp.link_nullable();
+                let shape = base_tp.peel_link().clone();
+                if absent {
+                    Type::Optional(Box::new(shape))
+                } else {
+                    shape
+                }
+            }
+            other => other,
+        };
+        let is_same = if whole_enum {
+            // The enum, or one of its variants (`(C-Var)`): either is a whole `E` to copy.
+            match base_tp.base() {
+                Type::Enum(e, true, _) => *e == td_nr,
+                Type::Reference(v, _) => {
+                    self.data.def_type(*v) == DefType::EnumValue
+                        && self.data.def(*v).parent == td_nr
+                }
+                _ => false,
+            }
+        } else {
+            matches!(base_tp.base(), Type::Reference(d, _) if *d == td_nr)
+        };
+        let absent = is_same && matches!(base_tp, Type::Optional(_));
+        let enum_base = variant
+            && matches!(base_tp.base(), Type::Enum(e, true, _) if *e == self.data.def(td_nr).parent());
+        let judged = !matches!(base_tp.base(), Type::Never | Type::Unknown(_));
+        if !judged || (is_same && !absent) {
+            return Some(base_tp);
+        }
+        if self.first_pass {
+            return None;
+        }
+        let message = if absent {
+            format!(
+                "the base after `..` may be absent ({}) — discharge it first, \
+                 `..(base ?? …)` or `..base?`",
+                base_tp.source_name(&self.data)
+            )
+        } else if enum_base {
+            // The cure must compile where it is named (P8's lesson): a generic enum's variant
+            // has no static type — `as V` resolves the bare name to the TEMPLATE's variant,
+            // which no instance's value is — so there the cure is the `match`.  Erring toward
+            // the `match` is safe: it compiles for every enum.
+            let cure = if self.data.is_template_part(self.data.def_nr(&name)) {
+                format!("`match` on it and build `{name}` from its fields")
+            } else {
+                format!("name the variant: `..(base as {name})` inside `if base is {name}`")
+            };
+            format!(
+                "the base after `..` is a `{}`, which may hold any of its variants — {cure}",
+                base_tp.source_name(&self.data)
+            )
+        } else {
+            let kind = if variant {
+                "variant"
+            } else if whole_enum {
+                "enum or one of its variants"
+            } else {
+                "type"
+            };
+            format!(
+                "the base after `..` must be a `{shown}`, the literal's own {kind} — got {}",
+                base_tp.source_name(&self.data)
+            )
+        };
+        self.lexer.pos_diagnostic(Level::Error, base_pos, &message);
+        None
     }
 
     /// Consume the rest of a `{ … }` body after an error inside it, so the parser continues at
