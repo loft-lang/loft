@@ -451,7 +451,7 @@ fn check_structure_slot(
     return;
   }
   sc = classify_syn_copy_source(b, p, def, view_owners, loop_vars, expr_idx, false);
-  if sc.kind == "var" && allow_local_move && !in_loop {
+  if sc.kind == "var" && allow_local_move {
     for mv in moved_vars {
       if mv.name == sc.who {
         el::diag_error_coded(
@@ -464,6 +464,16 @@ fn check_structure_slot(
       }
     }
     ln = el::start_pos_at(e, at).line;
+    if in_loop {
+      // Moving an outer local on every pass of a loop without a refill reads the value pass 1 moved (`@FR-H-Spent`).
+      el::diag_error_coded(
+        e,
+        "read-after-move",
+        at,
+        "`{sc.who}` is read after its value moved at line {ln} — the structure it moved into releases it now"
+      );
+      return;
+    }
     moved_vars += [VarMove { name: sc.who, moved_line: ln }];
     return;
   }
@@ -622,7 +632,7 @@ fn walk_fn_lints(
           if is_proj_view {
             view_owners += [VarMove { name: lname, moved_line: 1 }];
           } else {
-            check_placed_expr(cx, b, def, view_owners, loop_vars, at, rhs!, false);
+            check_structure_slot(cx, b, def, view_owners, loop_vars, at, rhs!, true, in_loop, moved_vars);
           }
           walk_expr_structures(cx, b, def, rhs!, in_loop, loop_vars, view_owners, moved_vars, superseded_fns);
         }
@@ -681,12 +691,26 @@ fn walk_fn_lints(
       }
       if rhs != null {
         check_reads_of_spent(cx, rhs!, moved_vars, "");
-        if op == "=" && rebind_var != "" {
-          check_placed_expr(cx, b, def, view_owners, loop_vars, at, rhs!, false);
-        } else if op == "=" {
-          check_structure_slot(cx, b, def, view_owners, loop_vars, at, rhs!, true, in_loop, moved_vars);
+        is_amp_rhs = match cx.p.nodes[rhs!]! { SUnary { op: uop } => uop == "&", _ => false };
+        if !is_amp_rhs {
+          if op == "=" && rebind_var != "" {
+            rnd = cx.p.nodes[rhs!]!;
+            is_proj_view = match rnd {
+              SMember { call } => !call,
+              SIndex { range } => !range,
+              STupleGet => true,
+              _ => false
+            };
+            if is_proj_view {
+              view_owners += [VarMove { name: rebind_var, moved_line: 1 }];
+            } else {
+              check_structure_slot(cx, b, def, view_owners, loop_vars, at, rhs!, true, in_loop, moved_vars);
+            }
+          } else if op == "=" {
+            check_structure_slot(cx, b, def, view_owners, loop_vars, at, rhs!, true, in_loop, moved_vars);
+          }
+          walk_expr_structures(cx, b, def, rhs!, in_loop, loop_vars, view_owners, moved_vars, superseded_fns);
         }
-        walk_expr_structures(cx, b, def, rhs!, in_loop, loop_vars, view_owners, moved_vars, superseded_fns);
       }
       if rebind_var != "" {
         kept: vector<VarMove> = [];

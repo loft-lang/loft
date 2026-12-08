@@ -10,6 +10,24 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### Self-hosted `loft test` / `--tests` runner and full defined-test parity gate (@PLN91)
+
+- `selfhost/src/lil_test_{ann,diag,run}.loft` + `selfhost/src/cgen.loft` (`emit_tests_of`) execute
+  multi-function `.loft` test files across both self-hosted halves (loft front end + bytecode
+  runner, and loft front end + loft `cgen`) with zero per-test host `loft` calls: `test_*`
+  discovery, `::selector` filtering, per-function store watermark isolation and void-return leak
+  checks, `@IGNORE`, `@EXPECT_FAIL`, `@ARGS` (`--lib`, `--project`, `--width 32`, positional
+  `argv`), `#cwd` vs `source_dir` anchoring, beginner script desugar (`script.loft`), shared
+  `TestBase` library parses, structured diagnostics (`lex_syntax_diag.loft`, `el_diag.loft`,
+  `post_scope_lints.loft`, `sandbox.loft`), span-aware 1-to-1 `@EXPECT_ERROR` / `@EXPECT_WARNING`
+  matching, `--deny-warnings`, multi-round function peeling (`MAX_PEEL = 8`), and package function
+  coverage (`LOFT_COVERAGE=list`).
+- `selfhost/bench/lil_loft.py` provides `loft test` / `--tests` (`--interpret` and
+  `--native` / `--native-c`) CLI parity for `loft-suite run --loft ... --mode both-c`;
+  `selfhost/bench/scratch.py` and `verdict_cache.py` cache compiled C test units and verdicts by
+  emitted-C hash under `LOFT_NATIVE_CACHE_DIR`; and `selfhost/bench/lil_check.py` gates all defined
+  `.loft` tests against the shrink-only `selfhost/bench/loft_in_loft.fails.tsv` ceiling.
+
 ### A closure over a view the loop binds again borrows it (loft#2835)
 
 - `@FR-L-CapOwn`'s two halves disagreed for a view the loop binds again (a loop variable, a

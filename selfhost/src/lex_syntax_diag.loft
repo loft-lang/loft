@@ -70,8 +70,46 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
   prev = tok_at(p, f - 1);
   prev2 = tok_at(p, f - 2);
 
-  // `&T` in a cast (`x as &T`), collection type argument (`vector<&T>`), struct field (`f: &T`),
-  // or type alias (`type A = &T`): `&` is valid only on a variable, parameter, or return type.
+  // `&T` in a cast (`x as &T`), collection type argument (`vector<&T>`), tuple type (`(&T, U)`),
+  // struct field (`f: &T`), or type alias (`type A = &T`): `&` is valid only on a variable,
+  // parameter, or return type (`-> &T`).  Scan tokens on the failing line `ln` because PEG
+  // fallback to expression parsing (`vector < &T >`) can advance `p.farthest` past `&`.
+  ti = 0;
+  while ti < len(p.src) {
+    if (p.line[ti] ?? 0) == ln && (p.src[ti]! is Amp) {
+      p1 = tok_at(p, ti - 1);
+      p2 = tok_at(p, ti - 2);
+      n1 = tok_at(p, ti + 1);
+      // Legal `&` positions on a line: `-> &T` (`p1 is Arrow`), `x: &T =` in a local/param
+      // (`p1 is Colon` when NOT inside a `struct` declaration), `= &place`, `(&place)` expr,
+      // `return &place`.  Type-level invalid `&T` has `n1 is Ident` after `<`, `as`, `type X =`,
+      // `: (` tuple type, or `, &T` inside `<...>` / `: (...)`.
+      bad_amp = false;
+      if n1 is Ident {
+        if (p1 is KwAs) || (p1 is Lt) {
+          bad_amp = true;
+        } else if (p1 is LParen) && (p2 is Colon || p2 is Lt || p2 is KwAs) {
+          bad_amp = true;
+        } else if (p1 is Assign) && (p2 is Ident) && (tok_at(p, ti - 3) is KwType) {
+          bad_amp = true;
+        }
+      }
+      if bad_amp {
+        amp_col = p.col[ti] ?? cl;
+        diagnostics::add_at(
+          d,
+          diagnostics::DG_ERROR,
+          "`&` marks a variable, a parameter or a return type as a link to a place",
+          target_file,
+          ln,
+          amp_col
+        );
+        return;
+      }
+    }
+    ti += 1;
+  }
+
   if cur is Amp && ((prev is KwAs) || (prev is Lt) || (prev is Comma && !(prev2 is LParen)) || (prev is Colon) || (prev is Assign && (prev2 is Ident))) {
     diagnostics::add_at(
       d,

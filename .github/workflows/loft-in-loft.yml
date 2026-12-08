@@ -1,12 +1,13 @@
 name: Loft in loft (defined test corpus)
 
-# @PLN91 — every non-diagnostic defined `.loft` test program across the pinned language suite
+# @PLN91 — every defined `.loft` test program across the pinned language suite
 # (`loft-suite/rules`), `tests/scripts`, `tests/docs`, `tests/reference`, `tests/comparisons`, and
 # `lib/*/tests` not listed in `selfhost/bench/loft_in_loft.fails.tsv` (a shrink-only ratchet guarded
 # by `tests/doc_hygiene.rs`), checked through both self-hosted halves (`selfhost/bench/lil_check.py`):
 # the loft front end + bytecode multi-function test runner, and the loft front end + loft C generator
-# (`cgen`).  An unlisted program that fails (or a listed holdout that regresses to a wrong answer)
-# fails its shard, naming the half.
+# (`cgen`), covering positive tests, `@ARGS`, `@ARMED`, `@SCRIPT`, `@EXPECT_FAIL`, `@EXPECT_ERROR`,
+# `@EXPECT_WARNING`, multi-round function peeling, and `[sandbox]` admission.  An unlisted program
+# that fails (or a listed holdout that regresses to a wrong answer) fails its shard, naming the half.
 #
 # Two stages so the ~20 min of tool compilation (`run_front` and `cgen --ship`, each 5–9 GB in cc1)
 # happens once in parallel across two 15 GB runners instead of serially or repeated per shard, and

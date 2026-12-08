@@ -61,6 +61,7 @@ pub struct SyntaxCapInfo {
   pub fn_caps: vector<SandboxDesig>,
   pub field_links: vector<FieldCapLink>,
   pub param_locks: vector<ParamCapLock>,
+  pub const_ints: vector<ParamCapLock>,
 }
 
 pub struct SandboxCheckResult {
@@ -324,20 +325,30 @@ fn syn_type_is_collection(p: syntax::Syntax, tp_idx: integer?) -> boolean {
   }
 }
 
-fn eval_const_syn_int(p: syntax::Syntax, idx: integer?) -> integer? {
+fn eval_const_syn_int(p: syntax::Syntax, idx: integer?, const_ints: vector<ParamCapLock>) -> integer? {
   if idx == null {
     return null;
   }
   match p.nodes[idx!]! {
     SInt { v } => v,
     SLong { v } => v,
+    SName { name, member } => {
+      if member == "" {
+        for ci in const_ints {
+          if ci.fn_name == name {
+            return ci.default_int;
+          }
+        }
+      }
+      null
+    }
     SUnary { op, e } => {
-      sub = eval_const_syn_int(p, e);
+      sub = eval_const_syn_int(p, e, const_ints);
       if sub == null { null } else if op == "-" { 0 - sub! } else { null }
     }
     SBin { op, l, r } => {
-      lv = eval_const_syn_int(p, l);
-      rv = eval_const_syn_int(p, r);
+      lv = eval_const_syn_int(p, l, const_ints);
+      rv = eval_const_syn_int(p, r, const_ints);
       if lv == null || rv == null {
         null
       } else if op == "+" {
@@ -351,7 +362,7 @@ fn eval_const_syn_int(p: syntax::Syntax, idx: integer?) -> integer? {
       }
     }
     SParen { e } => {
-      rp = eval_const_syn_int(p, e);
+      rp = eval_const_syn_int(p, e, const_ints);
       rp
     }
     _ => null
@@ -362,7 +373,7 @@ fn eval_const_syn_int(p: syntax::Syntax, idx: integer?) -> integer? {
 // `#default` locks from the syntax arena (`p.nodes`), emitting compile errors for invalid links
 // (such as `#append` on a scalar field).
 pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
-  info = SyntaxCapInfo { declared_groups: [], fn_caps: [], field_links: [], param_locks: [] };
+  info = SyntaxCapInfo { declared_groups: [], fn_caps: [], field_links: [], param_locks: [], const_ints: [] };
   p = e.p;
   if tree < 0 || tree >= len(p.nodes) {
     return info;
@@ -370,8 +381,22 @@ pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
   items: vector<integer> = match p.nodes[tree]! { SFile { items: it } => it, _ => [] };
   for item in items {
     nd = p.nodes[item]!;
+    if nd is SConst { name, value } {
+      cv = eval_const_syn_int(p, value, info.const_ints);
+      if cv != null {
+        info.const_ints += [ParamCapLock {
+          fn_name: name, param_idx: 0, token: "",
+          default_int: cv!, has_default_int: true,
+          default_text: "", has_default_text: false,
+          default_bool: false, has_default_bool: false,
+        }];
+      }
+    }
+  }
+  for item in items {
+    nd = p.nodes[item]!;
     if nd is SCapability { name, path } {
-      grp = if len(path) > 0 { path.join(".") } else { name };
+      grp = if len(path) > 0 { "{name}.{path.join(".")}" } else { name };
       if grp != "" && !info.declared_groups.contains(grp) {
         info.declared_groups += [grp];
       }
@@ -388,7 +413,7 @@ pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
             if pcap != null {
               ptok = format_cap_link(p, pcap!);
               if ptok.ends_with("#default") {
-                ci = eval_const_syn_int(p, init);
+                ci = eval_const_syn_int(p, init, info.const_ints);
                 ct = "";
                 has_ct = false;
                 cb = false;
@@ -419,40 +444,33 @@ pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
       }
     } else if nd is SStruct { name, fields } {
       sname = name;
-      i = 0;
-      pending_names: vector<text> = [];
-      pending_ats: vector<integer> = [];
-      while i < len(fields) {
-        fnd = p.nodes[fields[i]!]!;
-        match fnd {
-          SFieldDecl { at: fat, name: fname } => {
-            pending_names += [fname];
-            pending_ats += [fat];
-          }
-          SFieldType { tp, caps } => {
-            is_col = syn_type_is_collection(p, tp);
-            for cidx in caps {
-              ctok = format_cap_link(p, cidx);
-              for fnm in pending_names {
-                fat = pending_ats[fnm#index] ?? 0;
-                if ctok.ends_with("#append") && !is_col {
-                  el::diag_error(e, fat, "`{ctok}` on `{fnm}`: an append grows a collection — a scalar field takes `#update`");
+      for f_idx in fields {
+        match p.nodes[f_idx]! {
+          SFieldDecl { at: fat, name: fname, mods } => {
+            for mi in mods {
+              match p.nodes[mi]! {
+                SFieldType { tp, caps } => {
+                  is_col = syn_type_is_collection(p, tp);
+                  for cidx in caps {
+                    ctok = format_cap_link(p, cidx);
+                    if ctok.ends_with("#append") && !is_col {
+                      el::diag_error(e, fat, "`{ctok}` on `{fname}`: an append grows a collection — a scalar field takes `#update`");
+                    }
+                    info.field_links += [FieldCapLink {
+                      struct_name: sname,
+                      field_name: fname,
+                      token: ctok,
+                      is_collection: is_col,
+                      at: fat,
+                    }];
+                  }
                 }
-                info.field_links += [FieldCapLink {
-                  struct_name: sname,
-                  field_name: fnm,
-                  token: ctok,
-                  is_collection: is_col,
-                  at: fat,
-                }];
+                _ => {}
               }
             }
-            pending_names = [];
-            pending_ats = [];
           }
           _ => {}
         }
-        i += 1;
       }
     }
   }
@@ -481,6 +499,16 @@ fn display_def_name(nm: text) -> text {
 fn def_lib_name(e: el::El, b: ir::Bundle, d_nr: integer) -> text {
   def = b.data.definitions[d_nr]!;
   if def.source == el::STD_SOURCE {
+    fp = def.position.file;
+    if fp.ends_with("02_files.loft") || fp.find("02_files") != null {
+      return "files";
+    }
+    if fp.ends_with("03_text.loft") || fp.find("03_text") != null {
+      return "text";
+    }
+    if fp.ends_with("01_code.loft") || fp.find("01_code") != null {
+      return "code";
+    }
     return "std";
   }
   if def.source == el::MAIN_SOURCE {
@@ -525,11 +553,27 @@ fn field_links_for(cap_info: SyntaxCapInfo, sname: text, fname: text, suffix: te
   out
 }
 
-fn struct_has_private_read(cap_info: SyntaxCapInfo, sname: text) -> vector<text> {
+fn struct_has_private_read_all(b: ir::Bundle, cap_info: SyntaxCapInfo, sname: text) -> vector<text> {
   out: vector<text> = [];
-  for fl in cap_info.field_links {
-    if fl.struct_name == sname && fl.token.ends_with("#read") && !out.contains(fl.token) {
-      out += [fl.token];
+  if sname == "" {
+    return out;
+  }
+  all_snames: vector<text> = [sname];
+  for d in b.data.definitions {
+    if d.def_type == el::DT_STRUCT && d.name == sname {
+      for attr in d.attributes {
+        if len(attr.typedef) > 0 {
+          type_struct_names(b, attr.typedef[0]!, all_snames);
+        }
+      }
+      break;
+    }
+  }
+  for sn in all_snames {
+    for fl in cap_info.field_links {
+      if fl.struct_name == sn && fl.token.ends_with("#read") && !out.contains(fl.token) {
+        out += [fl.token];
+      }
     }
   }
   out
@@ -628,7 +672,8 @@ fn check_sandboxed_syn_body(
     }
   }
 
-  // First scan `SLet` bindings in the function's syntax subtree to mark fresh-literal locals.
+  // First scan `SLet` and untyped `SAssign` bindings in the function's syntax subtree to mark
+  // script-owned locals (`@FR-Cap-Own`: any non-`&` local binding owns its freshly built or copied store).
   body_idx: integer? = match p.nodes[fn_syn_idx]! { SFn { body } => body, _ => null };
   if body_idx == null {
     return;
@@ -643,13 +688,24 @@ fn check_sandboxed_syn_body(
     }
     nd = p.nodes[cur_idx]!;
     match nd {
-      SLet { name: lname, e: rhs } => {
-        if rhs != null {
-          rnd = p.nodes[rhs!]!;
-          if rnd is SStructLit || rnd is SVecLit {
-            if !owned_locals.contains(lname) {
-              owned_locals += [lname];
+      SLet { name: lname, amp, e: rhs } => {
+        is_amp_r = rhs != null && (match p.nodes[rhs!]! { SUnary { op } => op == "&", _ => false });
+        if !amp && !is_amp_r && !param_names.contains(lname) && !owned_locals.contains(lname) {
+          owned_locals += [lname];
+        }
+      }
+      SAssign { op, target, e: rhs } => {
+        if op == "=" {
+          match p.nodes[target]! {
+            SName { name: lname, member: lmem } => {
+              if lmem == "" && !param_names.contains(lname) {
+                is_amp_r = rhs != null && (match p.nodes[rhs!]! { SUnary { op: uop } => uop == "&", _ => false });
+                if !is_amp_r && !owned_locals.contains(lname) {
+                  owned_locals += [lname];
+                }
+              }
             }
+            _ => {}
           }
         }
       }
@@ -658,6 +714,21 @@ fn check_sandboxed_syn_body(
     // Enqueue child syntax indices:
     for ch in syn_children(p, cur_idx) {
       work += [ch];
+    }
+  }
+
+  // Also track `for x in vec` loop binder struct types so `for p in ps { p.hidden }` knows `p` is `P`:
+  for d_item in work {
+    match p.nodes[d_item]! {
+      SFor { binds: fbs, source } => {
+        if len(fbs) == 1 {
+          src_sn = expr_struct_name(p, source, param_names, param_struct, local_struct);
+          if src_sn != "" {
+            local_struct += [SandboxDesig { selector: fbs[0]!, profile: src_sn }];
+          }
+        }
+      }
+      _ => {}
     }
   }
 
@@ -701,7 +772,7 @@ fn check_sandboxed_syn_body(
               arg_e: integer? = match arg_nd { SArg { e: ae } => ae, _ => args[lk.param_idx]! };
               overridden = true;
               if lk.has_default_int {
-                av = eval_const_syn_int(p, arg_e);
+                av = eval_const_syn_int(p, arg_e, cap_info.const_ints);
                 if av != null && av! == lk.default_int { overridden = false; }
               } else if lk.has_default_text && arg_e != null {
                 match p.nodes[arg_e!]! {
@@ -818,6 +889,16 @@ fn root_ident_of(p: syntax::Syntax, idx: integer?) -> text {
 }
 
 fn expr_struct_name(p: syntax::Syntax, idx: integer, param_names: vector<text>, param_struct: vector<text>, local_struct: vector<SandboxDesig>) -> text {
+  nd = p.nodes[idx]!;
+  if nd is SStructLit { name } {
+    return name;
+  }
+  if nd is SVecLit { items } {
+    if len(items) > 0 {
+      s0 = expr_struct_name(p, items[0]!, param_names, param_struct, local_struct);
+      return s0;
+    }
+  }
   rv = root_ident_of(p, idx);
   if rv != "" {
     for pn in param_names {
@@ -848,12 +929,11 @@ fn check_expr_private_reads(
   local_struct: vector<SandboxDesig>,
   errors: &vector<text>
 ) {
-  _ = b;
   sname = expr_struct_name(p, expr_idx, param_names, param_struct, local_struct);
   if sname == "" {
     return;
   }
-  for tok in struct_has_private_read(cap_info, sname) {
+  for tok in struct_has_private_read_all(b, cap_info, sname) {
     if !(has_prof && profile_allows(prof, tok)) {
       msg = "{pos_str}: sandboxed `{dfn.fn_name}` reads a host field that needs capability `{tok}` — not granted.";
       if !errors.contains(msg) {
@@ -931,6 +1011,10 @@ fn syn_children(p: syntax::Syntax, idx: integer) -> vector<integer> {
     if body != null { out += [body!]; }
     return out;
   }
+  if nd is SLambda { body } {
+    if body != null { out += [body!]; }
+    return out;
+  }
   if nd is SString { parts } { return parts; }
   if nd is SHole { e } { if e != null { out += [e!]; } return out; }
   if nd is SMatch { subject, arms } {
@@ -960,7 +1044,7 @@ fn check_reached_symbol(
 ) {
   _ = cfg;
   sym = b.data.definitions[sym_nr]!;
-  if sym.name.starts_with("Op") || sym.name.starts_with("n___") {
+  if sym.name.starts_with("Op") || sym.name.starts_with("n___") || sym.name.starts_with("n_parallel_") {
     return;
   }
   sym_name = display_def_name(sym.name);

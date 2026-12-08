@@ -894,6 +894,27 @@ The `cargo test` path uses `run_test` from `tests/wrap.rs` (§ [`tests/wrap.rs`]
 an unexpected error or an unclaimed warning fails the file, and a failing `assert` panics
 with its message, naming the function.
 
+### Self-hosted test runner gate
+
+Every defined `.loft` test across the pinned language suite (`loft-suite/rules`),
+`tests/scripts`, `tests/docs`, `tests/reference`, `tests/comparisons`, and `lib/*/tests` —
+including `@EXPECT_ERROR`, `@EXPECT_WARNING`, `@EXPECT_FAIL`, `@IGNORE`, `@ARGS`, `@ARMED`,
+`@STORE_LIMIT`, and `@SCRIPT` files — is gated through both self-hosted halves by
+`selfhost/bench/lil_check.py` (`.github/workflows/loft-in-loft.yml`):
+
+- **Interpreter half:** `selfhost/bench/run_front.loft` (`lil_test_run.loft`) elaborates from
+  source, verifies diagnostics, error peeling, and `[sandbox]` admission, lowers to bytecode,
+  and executes every discovered test function with store-leak checking and `LOFT_COVERAGE=list`.
+- **Compiler half:** `run_front --emit-image` writes the closed `ir::Bundle`, `selfhost/front/cgen.loft`
+  emits the C program or `--tests` dispatcher (`cgen::emit_tests_of`), and `cc` compiles and runs
+  each native-eligible test function (cached by emitted-C hash under `LOFT_NATIVE_CACHE_DIR`).
+
+Verify any new defined `.loft` test with `python3 selfhost/bench/lil_check.py <file.loft>`, or
+run suite chapters directly through the self-hosted CLI wrapper (`selfhost/bench/lil_loft.py`)
+via `loft-suite run --loft selfhost/bench/lil_loft.py --mode both-c`.  Pre-existing holdouts
+live in `selfhost/bench/loft_in_loft.fails.tsv`, enforced as a shrink-only ceiling by
+`tests/doc_hygiene.rs`.
+
 ### Known language quirks affecting test authoring
 
 The following behaviours differ from what one might naively expect:

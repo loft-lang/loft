@@ -20,6 +20,112 @@ struct ConstBind {
   name: text,
   kind: text, // "param" | "var" | "view_param"
   view_of: text,
+  scalar: boolean,
+}
+
+struct SynDiagState {
+  loop_vars: vector<text>,
+  index_ok_vars: vector<text>,
+  consts: vector<ConstBind>,
+  amp_vars: vector<text>,
+  plain_vars: vector<text>,
+  live_vars: vector<text>,
+  ended_vars: vector<text>,
+  known_globals: vector<text>,
+  skip_scope_name: text,
+}
+
+fn is_scalar_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
+  if tp_idx == null { return false; }
+  match p.nodes[tp_idx!]! {
+    STy { name } => name == "integer" || name == "long" || name == "u8" || name == "i8" || name == "u16" || name == "i16" || name == "u32" || name == "i32" || name == "text" || name == "float" || name == "single" || name == "boolean" || name == "character",
+    _ => false
+  }
+}
+
+fn is_file_or_iter_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
+  if tp_idx == null { return false; }
+  match p.nodes[tp_idx!]! {
+    STy { name } => name == "File" || name == "iterator",
+    _ => false
+  }
+}
+
+fn fn_has_file_or_cursor_var(p: syntax::Syntax, root_idx: integer, out: &vector<text>) {
+  work: vector<integer> = [root_idx];
+  wi = 0;
+  while wi < len(work) {
+    cur = work[wi]!;
+    wi += 1;
+    if cur < 0 || cur >= len(p.nodes) { continue; }
+    nd = p.nodes[cur]!;
+    match nd {
+      SVarAttr { var, attr } => {
+        if (attr == "read" || attr == "next" || attr == "size" || attr == "format") && !out.contains(var) {
+          out += [var];
+        }
+      }
+      SLet { name: lnm, tp, e: rhs } => {
+        if is_file_or_iter_syn_type(p, tp) && !out.contains(lnm) { out += [lnm]; }
+        if rhs != null {
+          if (p.nodes[rhs!]! is SIterWrap) && !out.contains(lnm) { out += [lnm]; }
+          work += [rhs!];
+        }
+      }
+      SAssign { op, target, e: rhs } => {
+        if op == "=" && rhs != null && (p.nodes[rhs!]! is SIterWrap) {
+          if p.nodes[target]! is SName { name } {
+            if !out.contains(name) { out += [name]; }
+          }
+        }
+        work += [target];
+        if rhs != null { work += [rhs!]; }
+      }
+      SBlock { stmts } => { for s in stmts { work += [s]; } }
+      SStmt { e: se } => { if se != null { work += [se!]; } }
+      SFor { source, filter, body } => {
+        work += [source];
+        if filter != null { work += [filter!]; }
+        if body != null { work += [body!]; }
+      }
+      SWhile { cond, body } => {
+        work += [cond];
+        if body != null { work += [body!]; }
+      }
+      SIf { cond, then, other } => {
+        work += [cond, then];
+        if other != null { work += [other!]; }
+      }
+      SMatch { subject, arms } => {
+        work += [subject];
+        for a in arms {
+          if p.nodes[a]! is SArm { guard, body } {
+            if guard != null { work += [guard!]; }
+            if body != null { work += [body!]; }
+          }
+        }
+      }
+      SCall { f: cf, args } => {
+        if cf != null { work += [cf!]; }
+        for a in args { work += [a]; }
+      }
+      SArg { e: se } => { if se != null { work += [se!]; } }
+      SIntrinsic { args } => { for a in args { work += [a]; } }
+      SMember { e: se, args } => {
+        if se != null { work += [se!]; }
+        for a in args { work += [a]; }
+      }
+      SBin { l, r } => { work += [l, r]; }
+      SUnary { e: se } => { if se != null { work += [se!]; } }
+      SPostfix { e: se } => { if se != null { work += [se!]; } }
+      SParen { e: se } => { if se != null { work += [se!]; } }
+      SString { parts } => { for pt in parts { work += [pt]; } }
+      SHole { e: se } => { if se != null { work += [se!]; } }
+      SVecLit { items } => { for it in items { work += [it]; } }
+      STupleLit { elems } => { for el_i in elems { work += [el_i]; } }
+      _ => {}
+    }
+  }
 }
 
 fn is_keyed_collection_name(nm: text) -> boolean {
@@ -169,32 +275,235 @@ fn infer_simple_syn_kind(cx: el::El, b: ir::Bundle, def: ir::Definition?, idx: i
   ""
 }
 
+fn is_addressable_syn(p: syntax::Syntax, idx: integer?) -> boolean {
+  cur = idx;
+  while cur != null {
+    ci = cur!;
+    if ci < 0 || ci >= len(p.nodes) { return false; }
+    nd = p.nodes[ci]!;
+    if nd is SInt || nd is SLong || nd is SWide || nd is SFloat || nd is SDouble || nd is SSingle || nd is SChar || nd is SBool || nd is SNull || nd is SText || nd is SString || nd is SStructLit || nd is SVecLit || nd is STupleLit {
+      return false;
+    }
+    if nd is SBin { op } {
+      return op == "??";
+    }
+    if nd is SParen { e } { cur = e; continue; }
+    return true;
+  }
+  false
+}
+
+fn add_live_var(st: &SynDiagState, nm: text) {
+  if nm == "" || nm == "_" {
+    return;
+  }
+  if !st.live_vars.contains(nm) {
+    st.live_vars += [nm];
+  }
+  if st.ended_vars.contains(nm) {
+    kept: vector<text> = [];
+    for ev in st.ended_vars {
+      if ev != nm { kept += [ev]; }
+    }
+    st.ended_vars = kept;
+  }
+}
+
+fn pop_block_live(st: &SynDiagState, saved_live: integer, saved_plain: integer, saved_amp: integer, record_ended: boolean) {
+  while len(st.live_vars) > saved_live {
+    nm = st.live_vars[len(st.live_vars) - 1]!;
+    st.live_vars.remove(len(st.live_vars) - 1);
+    if record_ended && !st.known_globals.contains(nm) && !st.ended_vars.contains(nm) {
+      st.ended_vars += [nm];
+    }
+  }
+  while len(st.plain_vars) > saved_plain {
+    st.plain_vars.remove(len(st.plain_vars) - 1);
+  }
+  while len(st.amp_vars) > saved_amp {
+    st.amp_vars.remove(len(st.amp_vars) - 1);
+  }
+}
+
+fn collect_pat_binders(p: syntax::Syntax, idx: integer?, st: &SynDiagState) {
+  if idx == null { return; }
+  ci = idx!;
+  if ci < 0 || ci >= len(p.nodes) { return; }
+  nd = p.nodes[ci]!;
+  match nd {
+    PName { name, member, fields, braces } => {
+      if !braces && member == "" && len(fields) == 0 && !st.known_globals.contains(name) {
+        add_live_var(st, name);
+      }
+      for fi in fields { collect_pat_binders(p, fi, st); }
+    }
+    PFieldPat { name, pat } => {
+      if pat == null {
+        add_live_var(st, name);
+      } else {
+        collect_pat_binders(p, pat, st);
+      }
+    }
+    PCap { name, pat } => {
+      add_live_var(st, name);
+      collect_pat_binders(p, pat, st);
+    }
+    PRest { name } => { add_live_var(st, name); }
+    PTuple { elems } => { for el_i in elems { collect_pat_binders(p, el_i, st); } }
+    PSlice { elems } => { for el_i in elems { collect_pat_binders(p, el_i, st); } }
+    PAlt { alts } => { for a in alts { collect_pat_binders(p, a, st); } }
+    PGroup { seqs } => { for s in seqs { collect_pat_binders(p, s, st); } }
+    PSeq { items } => { for it in items { collect_pat_binders(p, it, st); } }
+    PQuant { pat } => { collect_pat_binders(p, pat, st); }
+    _ => {}
+  }
+}
+
+fn collect_is_binders(p: syntax::Syntax, idx: integer?, want_negated: boolean, st: &SynDiagState) {
+  if idx == null { return; }
+  ci = idx!;
+  if ci < 0 || ci >= len(p.nodes) { return; }
+  nd = p.nodes[ci]!;
+  match nd {
+    SIs { caps, negated, arms } => {
+      if negated == want_negated {
+        for c in caps { add_live_var(st, c); }
+        for a in arms {
+          match p.nodes[a]! {
+            SIsArm { caps: acaps } => {
+              for ac in acaps { add_live_var(st, ac); }
+            }
+            _ => {}
+          }
+        }
+      }
+    }
+    SBin { op, l, r } => {
+      if (!want_negated && op == "&&") || (want_negated && op == "||") {
+        collect_is_binders(p, l, want_negated, st);
+        collect_is_binders(p, r, want_negated, st);
+      }
+    }
+    SParen { e } => { collect_is_binders(p, e, want_negated, st); }
+    _ => {}
+  }
+}
+
+fn expr_reads_var_at(p: syntax::Syntax, idx: integer, target_nm: text, known_globals: vector<text>) -> integer {
+  if known_globals.contains(target_nm) {
+    return -1;
+  }
+  work: vector<integer> = [idx];
+  wi = 0;
+  while wi < len(work) {
+    cur = work[wi]!;
+    wi += 1;
+    if cur < 0 || cur >= len(p.nodes) { continue; }
+    nd = p.nodes[cur]!;
+    match nd {
+      SName { at, name, member } => {
+        if member == "" && name == target_nm {
+          return at;
+        }
+      }
+      SBlock { stmts } => { for s in stmts { work += [s]; } }
+      SStmt { e: se } => { if se != null { work += [se!]; } }
+      SBin { l, r } => { work += [l, r]; }
+      SUnary { e: se } => { if se != null { work += [se!]; } }
+      SPostfix { e: se } => { if se != null { work += [se!]; } }
+      SParen { e: se } => { if se != null { work += [se!]; } }
+      SIf { cond, then, other } => {
+        work += [cond, then];
+        if other != null { work += [other!]; }
+      }
+      SCall { f: cf, args } => {
+        // Note: if `cf` is `SName(target_nm)`, only treat as variable read if not a known global fn:
+        if cf != null { work += [cf!]; }
+        for a in args { work += [a]; }
+      }
+      SArg { e: se } => { if se != null { work += [se!]; } }
+      SMember { e: se, args } => {
+        if se != null { work += [se!]; }
+        for a in args { work += [a]; }
+      }
+      STupleGet { e: se } => { if se != null { work += [se!]; } }
+      SIndex { e: se, keys, hi } => {
+        if se != null { work += [se!]; }
+        for k in keys { work += [k]; }
+        for h in hi { work += [h]; }
+      }
+      SString { parts } => { for pt in parts { work += [pt]; } }
+      SHole { e: se } => { if se != null { work += [se!]; } }
+      SVecLit { items } => { for it in items { work += [it]; } }
+      STupleLit { elems } => { for el_i in elems { work += [el_i]; } }
+      SStructLit { fields, base } => {
+        if base != null { work += [base!]; }
+        for fi in fields { work += [fi]; }
+      }
+      SFieldInit { e: se } => { if se != null { work += [se!]; } }
+      SAs { e: se } => { if se != null { work += [se!]; } }
+      SIs { e: se } => { if se != null { work += [se!]; } }
+      SIntrinsic { args } => { for a in args { work += [a]; } }
+      SVectorParse { args } => { for a in args { work += [a]; } }
+      SSizeof { e: se } => { if se != null { work += [se!]; } }
+      SRepeat { e: se, n } => { if se != null { work += [se!]; } work += [n]; }
+      SRange { lo, hi } => { if lo != null { work += [lo!]; } if hi != null { work += [hi!]; } }
+      SIterWrap { e: se } => { if se != null { work += [se!]; } }
+      _ => {}
+    }
+  }
+  -1
+}
+
+fn check_amp_operand(cx: el::El, at: integer, inner: integer?, st: SynDiagState) {
+  _ = st;
+  if inner != null && !is_addressable_syn(cx.p, inner) {
+    el::diag_error(cx, at, "`&` requires an addressable operand (variable, field, or element)");
+  }
+}
+
+fn walk_allow_amp_expr(
+  cx: el::El,
+  b: ir::Bundle,
+  def: ir::Definition?,
+  expr_idx: integer?,
+  is_gen: boolean,
+  st: &SynDiagState
+) {
+  if expr_idx == null {
+    return;
+  }
+  ei = expr_idx!;
+  match cx.p.nodes[ei]! {
+    SUnary { at: uat, op: uop1, e: inner_a } => {
+      if uop1 == "&" {
+        check_amp_operand(cx, uat, inner_a, st);
+        if inner_a != null { walk_fn_syn_diags(cx, b, def, inner_a!, is_gen, false, st); }
+      } else {
+        walk_fn_syn_diags(cx, b, def, ei, is_gen, false, st);
+      }
+    }
+    _ => {
+      walk_fn_syn_diags(cx, b, def, ei, is_gen, false, st);
+    }
+  }
+}
+
 fn walk_call_arg_diag(
   cx: el::El,
   b: ir::Bundle,
   def: ir::Definition?,
   a: integer,
   is_gen: boolean,
-  loop_vars: &vector<text>,
-  consts: &vector<ConstBind>,
-  amp_vars: &vector<text>
+  st: &SynDiagState
 ) {
   match cx.p.nodes[a]! {
     SArg { e: ae } => {
-      if ae != null {
-        match cx.p.nodes[ae!]! {
-          SUnary { op: uop1, e: inner_a } => {
-            if uop1 == "&" {
-              if inner_a != null { walk_fn_syn_diags(cx, b, def, inner_a!, is_gen, false, loop_vars, consts, amp_vars); }
-            } else {
-              walk_fn_syn_diags(cx, b, def, ae!, is_gen, false, loop_vars, consts, amp_vars);
-            }
-          }
-          _ => { walk_fn_syn_diags(cx, b, def, ae!, is_gen, false, loop_vars, consts, amp_vars); }
-        }
-      }
+      walk_allow_amp_expr(cx, b, def, ae, is_gen, st);
     }
-    _ => {}
+    _ => {
+      walk_allow_amp_expr(cx, b, def, a, is_gen, st);
+    }
   }
 }
 
@@ -205,36 +514,57 @@ fn walk_fn_syn_diags(
   idx: integer,
   is_gen: boolean,
   in_stmt_top: boolean,
-  loop_vars: &vector<text>,
-  consts: &vector<ConstBind>,
-  amp_vars: &vector<text>
+  st: &SynDiagState
 ) {
   if idx < 0 || idx >= len(cx.p.nodes) {
     return;
   }
   nd = cx.p.nodes[idx]!;
   match nd {
-    SBlock { stmts } => {
-      for s in stmts {
-        walk_fn_syn_diags(cx, b, def, s, is_gen, true, loop_vars, consts, amp_vars);
+    SName { at, name, member } => {
+      if member == "" && name != st.skip_scope_name && !st.live_vars.contains(name) && st.ended_vars.contains(name) {
+        el::diag_error_coded(cx, "local-out-of-scope", at, "`{name}` was bound inside a block that has ended");
       }
     }
-    SStmt { e: se } => {
+    SBlock { stmts } => {
+      saved_live = len(st.live_vars);
+      saved_plain = len(st.plain_vars);
+      saved_amp = len(st.amp_vars);
+      for s in stmts {
+        walk_fn_syn_diags(cx, b, def, s, is_gen, true, st);
+      }
+      pop_block_live(st, saved_live, saved_plain, saved_amp, true);
+    }
+    SStmt { e: se, semi } => {
       if se != null {
-        // Check bare `&a;` statement discarding a reference:
-        match cx.p.nodes[se!]! {
-          SUnary { at, op: uop, e: ue } => {
-            if uop == "&" {
-              uname = if ue == null { "a" } else {
-                match cx.p.nodes[ue!]! { SName { name: un } => un, _ => "a" }
-              };
-              el::diag_error(cx, at, "a bare `&{uname}` discards the reference");
-              return;
+        // Check bare `&a;` statement discarding a reference (only when terminated with `;`):
+        if semi {
+          match cx.p.nodes[se!]! {
+            SUnary { at, op: uop, e: ue } => {
+              if uop == "&" {
+                uname = if ue == null { "a" } else {
+                  match cx.p.nodes[ue!]! { SName { name: un } => un, _ => "a" }
+                };
+                el::diag_error(cx, at, "a bare `&{uname}` discards the reference");
+                return;
+              }
             }
+            _ => {}
           }
-          _ => {}
+        } else {
+          // Tail expression `&place` in a `-> &T` block/arm:
+          match cx.p.nodes[se!]! {
+            SUnary { at: uat, op: uop, e: ue } => {
+              if uop == "&" {
+                check_amp_operand(cx, uat, ue, st);
+                if ue != null { walk_fn_syn_diags(cx, b, def, ue!, is_gen, false, st); }
+                return;
+              }
+            }
+            _ => {}
+          }
         }
-        walk_fn_syn_diags(cx, b, def, se!, is_gen, true, loop_vars, consts, amp_vars);
+        walk_fn_syn_diags(cx, b, def, se!, is_gen, true, st);
       }
     }
     SYield { at, e: ye } => {
@@ -242,7 +572,7 @@ fn walk_fn_syn_diags(
         el::diag_error(cx, at, "yield is only allowed inside generator functions (return type must be iterator<T>)");
       }
       if ye != null {
-        walk_fn_syn_diags(cx, b, def, ye!, is_gen, false, loop_vars, consts, amp_vars);
+        walk_fn_syn_diags(cx, b, def, ye!, is_gen, false, st);
       }
     }
     SJump { at, kind, e: je } => {
@@ -250,129 +580,310 @@ fn walk_fn_syn_diags(
         el::diag_error(cx, at, "a generator's body produces values only through `yield`");
       }
       if je != null {
-        walk_fn_syn_diags(cx, b, def, je!, is_gen, false, loop_vars, consts, amp_vars);
+        // `return &place` is valid in a `-> &T` function: step inside `&` and verify addressable!
+        match cx.p.nodes[je!]! {
+          SUnary { at: uat, op: uop, e: inner_r } => {
+            if kind == "return" && uop == "&" {
+              check_amp_operand(cx, uat, inner_r, st);
+              if inner_r != null { walk_fn_syn_diags(cx, b, def, inner_r!, is_gen, false, st); }
+              return;
+            }
+          }
+          _ => {}
+        }
+        walk_fn_syn_diags(cx, b, def, je!, is_gen, false, st);
       }
     }
     SFor { binds: fbinds, source, filter, body } => {
-      walk_fn_syn_diags(cx, b, def, source, is_gen, false, loop_vars, consts, amp_vars);
+      walk_fn_syn_diags(cx, b, def, source, is_gen, false, st);
       src_root = match cx.p.nodes[source]! { SName { name: sn } => sn, _ => "" };
-      saved_loops = len(loop_vars);
-      saved_consts = len(consts);
-      src_ci = if src_root != "" { find_const_bind(consts, src_root) } else { -1 };
+      saved_loops = len(st.loop_vars);
+      saved_consts = len(st.consts);
+      saved_live = len(st.live_vars);
+      saved_plain = len(st.plain_vars);
+      saved_amp = len(st.amp_vars);
+      src_ci = if src_root != "" { find_const_bind(st.consts, src_root) } else { -1 };
       for bn in fbinds {
-        loop_vars += [bn];
-        if src_ci >= 0 && consts[src_ci]!.kind == "param" {
-          consts += [ConstBind { name: bn, kind: "view_param", view_of: src_root }];
+        st.loop_vars += [bn];
+        add_live_var(st, bn);
+        if src_ci >= 0 && st.consts[src_ci]!.kind == "param" {
+          st.consts += [ConstBind { name: bn, kind: "view_param", view_of: src_root, scalar: false }];
         }
       }
       if filter != null {
-        walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, loop_vars, consts, amp_vars);
+        walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st);
       }
       if body != null {
-        walk_fn_syn_diags(cx, b, def, body!, is_gen, false, loop_vars, consts, amp_vars);
+        walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
       }
-      while len(loop_vars) > saved_loops { loop_vars.remove(len(loop_vars) - 1); }
-      while len(consts) > saved_consts { consts.remove(len(consts) - 1); }
+      while len(st.loop_vars) > saved_loops { st.loop_vars.remove(len(st.loop_vars) - 1); }
+      while len(st.consts) > saved_consts { st.consts.remove(len(st.consts) - 1); }
+      pop_block_live(st, saved_live, saved_plain, saved_amp, true);
+    }
+    SComprehension { binds: fbinds, source, filter, body } => {
+      walk_fn_syn_diags(cx, b, def, source, is_gen, false, st);
+      saved_loops = len(st.loop_vars);
+      saved_live = len(st.live_vars);
+      saved_plain = len(st.plain_vars);
+      saved_amp = len(st.amp_vars);
+      for bn in fbinds {
+        st.loop_vars += [bn];
+        add_live_var(st, bn);
+      }
+      if filter != null { walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st); }
+      if body != null { walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st); }
+      while len(st.loop_vars) > saved_loops { st.loop_vars.remove(len(st.loop_vars) - 1); }
+      pop_block_live(st, saved_live, saved_plain, saved_amp, true);
     }
     SWhile { cond, body } => {
-      walk_fn_syn_diags(cx, b, def, cond, is_gen, false, loop_vars, consts, amp_vars);
+      saved_live = len(st.live_vars);
+      saved_plain = len(st.plain_vars);
+      saved_amp = len(st.amp_vars);
+      collect_is_binders(cx.p, cond, false, st);
+      walk_fn_syn_diags(cx, b, def, cond, is_gen, false, st);
       if body != null {
-        walk_fn_syn_diags(cx, b, def, body!, is_gen, false, loop_vars, consts, amp_vars);
+        walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
       }
+      pop_block_live(st, saved_live, saved_plain, saved_amp, true);
     }
     SLet { at, fixed, name: lname, amp, tp, e: rhs } => {
       check_syn_type(cx, tp);
-      existing_ci = find_const_bind(consts, lname);
+      existing_ci = find_const_bind(st.consts, lname);
       if existing_ci >= 0 {
-        emit_const_modify_err(cx, at, consts[existing_ci]!);
+        emit_const_modify_err(cx, at, st.consts[existing_ci]!);
+      }
+      if rhs != null && !st.live_vars.contains(lname) {
+        self_at = expr_reads_var_at(cx.p, rhs!, lname, st.known_globals);
+        if self_at >= 0 {
+          el::diag_error(cx, self_at, "`{lname}` is read in the statement that binds it");
+        }
       }
       is_amp_rhs = is_amp_unary(cx.p, rhs);
-      if (amp || is_amp_rhs) && !amp_vars.contains(lname) {
-        amp_vars += [lname];
+      if is_amp_rhs && rhs != null {
+        match cx.p.nodes[rhs!]! {
+          SUnary { at: uat, e: inner_u } => {
+            check_amp_operand(cx, uat, inner_u, st);
+            prev_skip = st.skip_scope_name;
+            if !st.live_vars.contains(lname) { st.skip_scope_name = lname; }
+            if inner_u != null { walk_fn_syn_diags(cx, b, def, inner_u!, is_gen, false, st); }
+            st.skip_scope_name = prev_skip;
+          }
+          _ => {}
+        }
+      } else if rhs != null {
+        prev_skip = st.skip_scope_name;
+        if !st.live_vars.contains(lname) { st.skip_scope_name = lname; }
+        walk_fn_syn_diags(cx, b, def, rhs!, is_gen, false, st);
+        st.skip_scope_name = prev_skip;
+      }
+      add_live_var(st, lname);
+      if amp || is_amp_rhs {
+        if !st.amp_vars.contains(lname) { st.amp_vars += [lname]; }
+      } else if !st.amp_vars.contains(lname) && !st.plain_vars.contains(lname) {
+        st.plain_vars += [lname];
       }
       if fixed && existing_ci < 0 {
-        consts += [ConstBind { name: lname, kind: "var", view_of: "" }];
-      }
-      if rhs != null && !is_amp_rhs {
-        walk_fn_syn_diags(cx, b, def, rhs!, is_gen, false, loop_vars, consts, amp_vars);
+        st.consts += [ConstBind { name: lname, kind: "var", view_of: "", scalar: is_scalar_syn_type(cx.p, tp) }];
       }
     }
-    SAssign { at, target, e: rhs } => {
+    SDestructure { places, e: drhs } => {
+      if drhs != null {
+        walk_fn_syn_diags(cx, b, def, drhs!, is_gen, false, st);
+      }
+      for pl in places {
+        match cx.p.nodes[pl]! {
+          SName { name: pnm, member: pm } => {
+            if pm == "" {
+              add_live_var(st, pnm);
+              if !st.amp_vars.contains(pnm) && !st.plain_vars.contains(pnm) {
+                st.plain_vars += [pnm];
+              }
+            }
+          }
+          _ => {
+            walk_fn_syn_diags(cx, b, def, pl, is_gen, false, st);
+          }
+        }
+      }
+    }
+    SAssign { at, op, target, e: rhs } => {
       tnd = cx.p.nodes[target]!;
       if is_coal_bin(cx.p, target) {
         el::diag_error(cx, at, "the left side of this assignment is a `??` coalesce");
       }
-      // Check const modification on `x = ...`, `x.f = ...`, `x[i] = ...`:
+      // Check const modification on `x = ...`, `x += ...`, `x.f = ...`, `x[i] = ...`:
+      // Note: repointing a `&` link variable (`x = &other` when `x` is in `amp_vars`) reaims `x` and does not mutate a `const` target,
+      // and `@FR-F-ParamRebind` allows plain `=` rebinding of a non-scalar `const` parameter (`v = other`).
+      is_amp_rhs = is_amp_unary(cx.p, rhs);
+      is_plain_rebind = op == "=" && (match tnd { SName { member: tm } => tm == "", _ => false });
       root_nm = match tnd {
-        SName { name: tn } => tn,
+        SName { name: tn } => if is_amp_rhs && st.amp_vars.contains(tn) { "" } else { tn },
         SMember { e: re } => if re == null { "" } else { match cx.p.nodes[re!]! { SName { name: rn } => rn, _ => "" } },
         SIndex { e: re } => if re == null { "" } else { match cx.p.nodes[re!]! { SName { name: rn } => rn, _ => "" } },
         _ => ""
       };
       if root_nm != "" {
-        ci = find_const_bind(consts, root_nm);
+        ci = find_const_bind(st.consts, root_nm);
         if ci >= 0 {
-          emit_const_modify_err(cx, at, consts[ci]!);
+          cb = st.consts[ci]!;
+          if !(is_plain_rebind && cb.kind == "param" && !cb.scalar) {
+            emit_const_modify_err(cx, at, cb);
+          }
+        }
+      }
+      plain_lhs = match tnd {
+        SName { name: tn, member: tm } => if op == "=" && tm == "" { tn } else { "" },
+        _ => ""
+      };
+      if plain_lhs != "" && rhs != null && !st.live_vars.contains(plain_lhs) {
+        self_at = expr_reads_var_at(cx.p, rhs!, plain_lhs, st.known_globals);
+        if self_at >= 0 {
+          el::diag_error(cx, self_at, "`{plain_lhs}` is read in the statement that binds it");
         }
       }
       // Check rebinding a plain non-`&` variable to `&place` (`x = &p`):
-      is_amp_rhs = is_amp_unary(cx.p, rhs);
       if is_amp_rhs {
         match tnd {
           SName { name: tn2 } => {
-            if !amp_vars.contains(tn2) {
+            if st.plain_vars.contains(tn2) && !st.amp_vars.contains(tn2) {
               el::diag_error(cx, at, "`{tn2}` was bound without `&`, so it holds a copy of its own; it cannot also link a place");
+            } else if !st.amp_vars.contains(tn2) {
+              st.amp_vars += [tn2];
             }
           }
           _ => {}
         }
+      } else if plain_lhs != "" && !st.amp_vars.contains(plain_lhs) && !st.plain_vars.contains(plain_lhs) {
+        st.plain_vars += [plain_lhs];
       }
-      walk_fn_syn_diags(cx, b, def, target, is_gen, false, loop_vars, consts, amp_vars);
-      if rhs != null && !is_amp_rhs {
-        walk_fn_syn_diags(cx, b, def, rhs!, is_gen, false, loop_vars, consts, amp_vars);
+      if plain_lhs == "" {
+        walk_fn_syn_diags(cx, b, def, target, is_gen, false, st);
+      }
+      if is_amp_rhs && rhs != null {
+        match cx.p.nodes[rhs!]! {
+          SUnary { at: uat, e: inner_u } => {
+            check_amp_operand(cx, uat, inner_u, st);
+            prev_skip = st.skip_scope_name;
+            if plain_lhs != "" && !st.live_vars.contains(plain_lhs) { st.skip_scope_name = plain_lhs; }
+            if inner_u != null { walk_fn_syn_diags(cx, b, def, inner_u!, is_gen, false, st); }
+            st.skip_scope_name = prev_skip;
+          }
+          _ => {}
+        }
+      } else if rhs != null {
+        prev_skip = st.skip_scope_name;
+        if plain_lhs != "" && !st.live_vars.contains(plain_lhs) { st.skip_scope_name = plain_lhs; }
+        walk_fn_syn_diags(cx, b, def, rhs!, is_gen, false, st);
+        st.skip_scope_name = prev_skip;
+      }
+      if plain_lhs != "" {
+        add_live_var(st, plain_lhs);
       }
     }
     SUnary { at, op, e: ue } => {
       if op == "&" && !in_stmt_top {
-        // An inline `&expr` outside a binding RHS or call argument is not a general unary operator!
+        // An inline `&expr` outside a binding RHS, `return &expr`, or call argument is not a general unary operator!
         el::diag_error(cx, at, "`&` is not a general operator");
       }
       if ue != null {
-        walk_fn_syn_diags(cx, b, def, ue!, is_gen, false, loop_vars, consts, amp_vars);
+        walk_fn_syn_diags(cx, b, def, ue!, is_gen, false, st);
       }
     }
     SCall { f: cf, args } => {
       if cf != null {
-        walk_fn_syn_diags(cx, b, def, cf!, is_gen, false, loop_vars, consts, amp_vars);
+        walk_fn_syn_diags(cx, b, def, cf!, is_gen, false, st);
       }
       for a in args {
-        walk_call_arg_diag(cx, b, def, a, is_gen, loop_vars, consts, amp_vars);
+        walk_call_arg_diag(cx, b, def, a, is_gen, st);
       }
     }
-    SVarAttr { at, var, attr } => {
-      if (attr == "index" || attr == "remove" || attr == "count" || attr == "first") && !loop_vars.contains(var) {
+    SIntrinsic { args } => {
+      for a in args {
+        walk_call_arg_diag(cx, b, def, a, is_gen, st);
+      }
+    }
+    SVectorParse { args } => {
+      for a in args {
+        walk_call_arg_diag(cx, b, def, a, is_gen, st);
+      }
+    }
+    SSizeof { tp, e: se } => {
+      check_syn_type(cx, tp);
+      if se != null { walk_fn_syn_diags(cx, b, def, se!, is_gen, false, st); }
+    }
+    SRepeat { e: re, n: rn } => {
+      if re != null { walk_fn_syn_diags(cx, b, def, re!, is_gen, false, st); }
+      walk_fn_syn_diags(cx, b, def, rn, is_gen, false, st);
+    }
+    SRange { lo, hi } => {
+      if lo != null { walk_fn_syn_diags(cx, b, def, lo!, is_gen, false, st); }
+      if hi != null { walk_fn_syn_diags(cx, b, def, hi!, is_gen, false, st); }
+    }
+    SIterWrap { e: ie } => {
+      if ie != null { walk_fn_syn_diags(cx, b, def, ie!, is_gen, false, st); }
+    }
+    SVarAttr { at, var, attr, arg, tp } => {
+      check_syn_type(cx, tp);
+      if arg != null {
+        walk_fn_syn_diags(cx, b, def, arg!, is_gen, false, st);
+      }
+      if !st.live_vars.contains(var) && st.ended_vars.contains(var) {
+        el::diag_error_coded(cx, "local-out-of-scope", at, "`{var}` was bound inside a block that has ended");
+        return;
+      }
+      is_file_or_cur = st.index_ok_vars.contains(var);
+      if !is_file_or_cur && def != null {
+        for v in def!.variables.variables {
+          if v.name == var && len(v.type_def) > 0 {
+            bt = el_types::base(v.type_def[0]!);
+            if bt is TyIterator {
+              is_file_or_cur = true;
+            } else if bt is TyReference { n } {
+              if n >= 0 && n < len(b.data.definitions) && b.data.definitions[n]!.name == "File" {
+                is_file_or_cur = true;
+              }
+            }
+          }
+        }
+      }
+      if attr == "index" && !st.loop_vars.contains(var) && !is_file_or_cur {
+        el::diag_error(cx, at, "`{var}#index` is only available on an active `for` loop variable");
+      } else if (attr == "count" || attr == "first") && !st.loop_vars.contains(var) {
         el::diag_error(cx, at, "`{var}#{attr}` is only available on an active `for` loop variable");
+      } else if attr == "remove" && !st.loop_vars.contains(var) && !st.amp_vars.contains(var) {
+        el::diag_error(cx, at, "`{var}#remove` is only available on an active `for` loop variable");
       }
     }
     SIndex { at, e: recv, keys } => {
       if infer_simple_syn_kind(cx, b, def, recv) == "tuple" {
         el::diag_error(cx, at, "Tuple element access requires a numeric index (e.g. `t.0`)");
       }
-      if recv != null { walk_fn_syn_diags(cx, b, def, recv!, is_gen, false, loop_vars, consts, amp_vars); }
-      for k in keys { walk_fn_syn_diags(cx, b, def, k, is_gen, false, loop_vars, consts, amp_vars); }
+      if recv != null { walk_fn_syn_diags(cx, b, def, recv!, is_gen, false, st); }
+      for k in keys { walk_fn_syn_diags(cx, b, def, k, is_gen, false, st); }
     }
     SMember { at, e: recv, name: mname, args, call } => {
       if !call && infer_simple_syn_kind(cx, b, def, recv) == "tuple" {
         el::diag_error(cx, at, "Tuple element access requires a numeric index, got `.{mname}`");
       }
-      if recv != null { walk_fn_syn_diags(cx, b, def, recv!, is_gen, false, loop_vars, consts, amp_vars); }
+      if call && (mname == "clear" || mname == "remove") && recv != null {
+        match cx.p.nodes[recv!]! {
+          SName { name: rnm } => {
+            ci = find_const_bind(st.consts, rnm);
+            if ci >= 0 {
+              emit_const_modify_err(cx, at, st.consts[ci]!);
+            }
+          }
+          _ => {}
+        }
+      }
+      if recv != null { walk_fn_syn_diags(cx, b, def, recv!, is_gen, false, st); }
       for a in args {
-        walk_call_arg_diag(cx, b, def, a, is_gen, loop_vars, consts, amp_vars);
+        walk_call_arg_diag(cx, b, def, a, is_gen, st);
       }
     }
     SHole { at, e: he, spec, spec_end } => {
       if he != null {
-        walk_fn_syn_diags(cx, b, def, he!, is_gen, false, loop_vars, consts, amp_vars);
+        walk_fn_syn_diags(cx, b, def, he!, is_gen, false, st);
         if spec < spec_end {
           sp = hole_spec_text(cx.p, spec, spec_end);
           k = infer_simple_syn_kind(cx, b, def, he);
@@ -385,32 +896,55 @@ fn walk_fn_syn_diags(
       }
     }
     SIf { cond, then, other } => {
-      walk_fn_syn_diags(cx, b, def, cond, is_gen, false, loop_vars, consts, amp_vars);
-      walk_fn_syn_diags(cx, b, def, then, is_gen, false, loop_vars, consts, amp_vars);
-      if other != null { walk_fn_syn_diags(cx, b, def, other!, is_gen, false, loop_vars, consts, amp_vars); }
+      walk_fn_syn_diags(cx, b, def, cond, is_gen, false, st);
+      saved_then = len(st.live_vars);
+      saved_p1 = len(st.plain_vars);
+      saved_a1 = len(st.amp_vars);
+      collect_is_binders(cx.p, cond, false, st);
+      walk_allow_amp_expr(cx, b, def, then, is_gen, st);
+      pop_block_live(st, saved_then, saved_p1, saved_a1, true);
+      if other != null {
+        saved_else = len(st.live_vars);
+        saved_p2 = len(st.plain_vars);
+        saved_a2 = len(st.amp_vars);
+        collect_is_binders(cx.p, cond, true, st);
+        walk_allow_amp_expr(cx, b, def, other!, is_gen, st);
+        pop_block_live(st, saved_else, saved_p2, saved_a2, true);
+      } else {
+        // `if x is not V { r } { return ...; }`: captures from a negated `is not` guard remain live after a diverging `then`.
+        collect_is_binders(cx.p, cond, true, st);
+      }
     }
-    SBin { l, r } => {
-      walk_fn_syn_diags(cx, b, def, l, is_gen, false, loop_vars, consts, amp_vars);
-      walk_fn_syn_diags(cx, b, def, r, is_gen, false, loop_vars, consts, amp_vars);
+    SBin { op, l, r } => {
+      if op == "==" || op == "!=" || op == "??" {
+        walk_allow_amp_expr(cx, b, def, l, is_gen, st);
+        walk_allow_amp_expr(cx, b, def, r, is_gen, st);
+      } else {
+        walk_fn_syn_diags(cx, b, def, l, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, r, is_gen, false, st);
+      }
     }
     SParen { e: pe } => {
-      if pe != null { walk_fn_syn_diags(cx, b, def, pe!, is_gen, false, loop_vars, consts, amp_vars); }
+      walk_allow_amp_expr(cx, b, def, pe, is_gen, st);
+    }
+    SPostfix { e: pe } => {
+      walk_allow_amp_expr(cx, b, def, pe, is_gen, st);
     }
     SString { parts } => {
-      for pt in parts { walk_fn_syn_diags(cx, b, def, pt, is_gen, false, loop_vars, consts, amp_vars); }
+      for pt in parts { walk_fn_syn_diags(cx, b, def, pt, is_gen, false, st); }
     }
     SVecLit { items } => {
-      for it in items { walk_fn_syn_diags(cx, b, def, it, is_gen, false, loop_vars, consts, amp_vars); }
+      for it in items { walk_allow_amp_expr(cx, b, def, it, is_gen, st); }
     }
     STupleLit { elems } => {
-      for el_i in elems { walk_fn_syn_diags(cx, b, def, el_i, is_gen, false, loop_vars, consts, amp_vars); }
+      for el_i in elems { walk_allow_amp_expr(cx, b, def, el_i, is_gen, st); }
     }
     SStructLit { fields, base } => {
-      if base != null { walk_fn_syn_diags(cx, b, def, base!, is_gen, false, loop_vars, consts, amp_vars); }
+      if base != null { walk_fn_syn_diags(cx, b, def, base!, is_gen, false, st); }
       for fi in fields {
         match cx.p.nodes[fi]! {
           SFieldInit { e: fe } => {
-            if fe != null { walk_fn_syn_diags(cx, b, def, fe!, is_gen, false, loop_vars, consts, amp_vars); }
+            walk_allow_amp_expr(cx, b, def, fe, is_gen, st);
           }
           _ => {}
         }
@@ -418,14 +952,51 @@ fn walk_fn_syn_diags(
     }
     SAs { e: ae, tp } => {
       check_syn_type(cx, tp);
-      if ae != null { walk_fn_syn_diags(cx, b, def, ae!, is_gen, false, loop_vars, consts, amp_vars); }
+      if ae != null { walk_fn_syn_diags(cx, b, def, ae!, is_gen, false, st); }
+    }
+    SIs { e: ie } => {
+      if ie != null { walk_fn_syn_diags(cx, b, def, ie!, is_gen, false, st); }
+    }
+    SLambda { params: lparams, ret: lret, body: lbody, names: lnames } => {
+      check_syn_type(cx, lret);
+      saved_live = len(st.live_vars);
+      saved_plain = len(st.plain_vars);
+      saved_amp = len(st.amp_vars);
+      prev_ended: vector<text> = [for ev in st.ended_vars { ev }];
+      for lp in lparams {
+        match cx.p.nodes[lp]! {
+          SParam { name: lpnm, amp: lamp, tp: lptp } => {
+            check_syn_type(cx, lptp);
+            add_live_var(st, lpnm);
+            if lamp { st.amp_vars += [lpnm]; } else { st.plain_vars += [lpnm]; }
+          }
+          _ => {}
+        }
+      }
+      for lnm in lnames {
+        add_live_var(st, lnm);
+        st.plain_vars += [lnm];
+      }
+      if lbody != null {
+        lam_gen = is_iterator_syn_type(cx.p, lret);
+        walk_allow_amp_expr(cx, b, def, lbody, lam_gen, st);
+      }
+      pop_block_live(st, saved_live, saved_plain, saved_amp, false);
+      st.ended_vars = prev_ended;
     }
     SMatch { subject, arms } => {
-      walk_fn_syn_diags(cx, b, def, subject, is_gen, false, loop_vars, consts, amp_vars);
+      walk_fn_syn_diags(cx, b, def, subject, is_gen, false, st);
       for a in arms {
-        if cx.p.nodes[a]! is SArm { guard, body } {
-          if guard != null { walk_fn_syn_diags(cx, b, def, guard!, is_gen, false, loop_vars, consts, amp_vars); }
-          if body != null { walk_fn_syn_diags(cx, b, def, body!, is_gen, false, loop_vars, consts, amp_vars); }
+        if cx.p.nodes[a]! is SArm { pats, guard, body } {
+          saved_arm = len(st.live_vars);
+          saved_p = len(st.plain_vars);
+          saved_a = len(st.amp_vars);
+          for pt in pats {
+            collect_pat_binders(cx.p, pt, st);
+          }
+          if guard != null { walk_fn_syn_diags(cx, b, def, guard!, is_gen, false, st); }
+          if body != null { walk_allow_amp_expr(cx, b, def, body, is_gen, st); }
+          pop_block_live(st, saved_arm, saved_p, saved_a, true);
         }
       }
     }
@@ -440,9 +1011,43 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
   }
   items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
   seen_types: vector<text> = [];
+  known_globals: vector<text> = ["len", "assert", "panic", "print", "println", "eprint", "eprintln", "sizeof"];
   for d in b.data.definitions {
-    if d#index < std_upto && (d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM || d.def_type == el::DT_TYPE) {
+    if d.def_type == 1 && d.name.starts_with("n_") {
+      fn_short = d.name[2..d.name.size()];
+      if !known_globals.contains(fn_short) { known_globals += [fn_short]; }
+    } else if d.def_type == 1 && d.name.starts_with("t_") {
+      us = d.name[2..d.name.size()].find("_") ?? -1;
+      if us > 0 {
+        m_short = d.name[2 + us + 1..d.name.size()];
+        if !known_globals.contains(m_short) { known_globals += [m_short]; }
+      }
+    } else if d.def_type == el::DT_ENUM_VALUE || d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM || d.def_type == el::DT_CONSTANT {
+      if !known_globals.contains(d.name) { known_globals += [d.name]; }
+    }
+    // `@PLN22 Phase 2`: prelude structs/enums (`Format`, `File`, …) are shadowable; only
+    // built-in type-keywords (`DT_TYPE`: `integer`, `vector`, `hash`, `sorted`, `iterator`, …) are not.
+    if d#index < std_upto && d.def_type == el::DT_TYPE {
       seen_types += [d.name];
+    }
+  }
+  for item in items {
+    match e.p.nodes[item]! {
+      SFn { name: fnm } => { if !known_globals.contains(fnm) { known_globals += [fnm]; } }
+      SConst { name: cnm } => { if !known_globals.contains(cnm) { known_globals += [cnm]; } }
+      SStruct { name: snm } => { if !known_globals.contains(snm) { known_globals += [snm]; } }
+      SEnum { name: enm, variants } => {
+        if !known_globals.contains(enm) { known_globals += [enm]; }
+        for vi in variants {
+          match e.p.nodes[vi]! {
+            SVariant { name: vnm } => {
+              if !known_globals.contains(vnm) { known_globals += [vnm]; }
+            }
+            _ => {}
+          }
+        }
+      }
+      _ => {}
     }
   }
 
@@ -465,16 +1070,17 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
               } else {
                 field_names += [fnm];
               }
-              if fixed {
-                for mi in mods {
-                  match e.p.nodes[mi]! {
-                    SFieldMod { kind: mkind } => {
-                      if mkind == "virtual" {
-                        el::diag_error(e, fat, "`const virtual(…)` is redundant — a virtual field is already computed and read-only");
-                      }
+              for mi in mods {
+                match e.p.nodes[mi]! {
+                  SFieldMod { kind: mkind } => {
+                    if fixed && mkind == "virtual" {
+                      el::diag_error(e, fat, "`const virtual(…)` is redundant — a virtual field is already computed and read-only");
                     }
-                    _ => {}
                   }
+                  SFieldType { tp } => {
+                    check_syn_type(e, tp);
+                  }
+                  _ => {}
                 }
               }
             }
@@ -495,13 +1101,31 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
           match e.p.nodes[vi]! {
             SVariant { fields: vfields } => {
               for vfi in vfields {
-                if e.p.nodes[vfi]! is SFieldType { tp } {
-                  check_syn_type(e, tp);
+                match e.p.nodes[vfi]! {
+                  SFieldDecl { mods: vmods } => {
+                    for vmi in vmods {
+                      if e.p.nodes[vmi]! is SFieldType { tp } {
+                        check_syn_type(e, tp);
+                      }
+                    }
+                  }
+                  SFieldType { tp } => {
+                    check_syn_type(e, tp);
+                  }
+                  _ => {}
                 }
               }
             }
             _ => {}
           }
+        }
+      }
+      SAlias { at, name: aname, tp: atp } => {
+        check_syn_type(e, atp);
+        if seen_types.contains(aname) {
+          el::diag_error(e, at, "type '{aname}' conflicts with a type of the same name");
+        } else {
+          seen_types += [aname];
         }
       }
       SFn { at, is_op, name: fnm, params, ret, body } => {
@@ -519,23 +1143,39 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
             }
           }
         }
-        consts: vector<ConstBind> = [];
-        amp_vars: vector<text> = [];
+        st = SynDiagState {
+          loop_vars: [],
+          index_ok_vars: [],
+          consts: [],
+          amp_vars: [],
+          plain_vars: [],
+          live_vars: [],
+          ended_vars: [],
+          known_globals: known_globals,
+          skip_scope_name: "",
+        };
         for pi in params {
           match e.p.nodes[pi]! {
             SParam { name: pnm, amp, fixed, tp } => {
               check_syn_type(e, tp);
+              add_live_var(st, pnm);
+              if is_file_or_iter_syn_type(e.p, tp) && !st.index_ok_vars.contains(pnm) {
+                st.index_ok_vars += [pnm];
+              }
               if fixed {
-                consts += [ConstBind { name: pnm, kind: "param", view_of: "" }];
+                st.consts += [ConstBind { name: pnm, kind: "param", view_of: "", scalar: is_scalar_syn_type(e.p, tp) }];
               }
               if amp {
-                amp_vars += [pnm];
+                st.amp_vars += [pnm];
+              } else {
+                st.plain_vars += [pnm];
               }
             }
             _ => {}
           }
         }
         if body != null {
+          fn_has_file_or_cursor_var(e.p, body!, st.index_ok_vars);
           def_opt: ir::Definition? = null;
           for d in b.data.definitions {
             if d.def_type == 1 && d.source == el::MAIN_SOURCE && d.name == "n_{fnm}" {
@@ -544,8 +1184,16 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
             }
           }
           is_gen = is_iterator_syn_type(e.p, ret);
-          loop_vars: vector<text> = [];
-          walk_fn_syn_diags(e, b, def_opt, body!, is_gen, false, loop_vars, consts, amp_vars);
+          // Warn on empty body `fn f() -> T {}` returning implicit default on a non-void function:
+          if ret != null && !is_gen {
+            if e.p.nodes[body!]! is SBlock { stmts } {
+              if len(stmts) == 0 {
+                rnm = match e.p.nodes[ret!]! { STy { name: tn } => tn, _ => "default" };
+                el::diag_warn(e, "empty-body-return", at, "empty body on `{fnm}` implicitly returns the default `{rnm}`");
+              }
+            }
+          }
+          walk_fn_syn_diags(e, b, def_opt, body!, is_gen, false, st);
         }
       }
       _ => {}

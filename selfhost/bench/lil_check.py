@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""The loft-in-loft gate: non-diagnostic defined test programs held through both self-hosted halves.
+"""The loft-in-loft gate: all defined test programs held through both self-hosted halves.
 
-Every non-diagnostic defined `.loft` test program across the pinned language suite (`loft-suite/rules`),
+Every defined `.loft` test program across the pinned language suite (`loft-suite/rules`),
 `tests/scripts`, `tests/docs`, `tests/reference`, `tests/comparisons`, and `lib/*/tests` not listed in
 `loft_in_loft.fails.tsv` beside this file must pass both halves of the loft-written toolchain
-(@PLN91, doc/claude/plans/91-self-host/test-runner.md Sub-arc C):
+(@PLN91, doc/claude/plans/91-self-host/test-runner.md Sub-arcs C–E):
 
-  interpreter  the whole loft path — script desugar, elaborator (`--lib`, `loft.toml`), scope pass,
-               IR passes, bytecode writer and multi-function test runner (`run_front --tests` /
-               `--pure`) — agrees with `loft --tests` / `--interpret` under `LOFT_LEAK_CHECK=1`,
-               `@ARMED`, `@STORE_LIMIT`, `@EXPECT_FAIL`, `@IGNORE`, and `@ARGS`;
+  interpreter  the whole loft path — script desugar, elaborator (`--lib`, `loft.toml`), structured
+               diagnostics (`@EXPECT_ERROR`, `@EXPECT_WARNING`, `--deny-warnings`, function peeling,
+               `[sandbox]` admission), scope pass, IR passes, bytecode writer and multi-function test
+               runner (`run_front --tests` / `--pure`) — agrees with `loft --tests` / `--interpret`
+               under `LOFT_LEAK_CHECK=1`, `@ARMED`, `@STORE_LIMIT`, `@EXPECT_FAIL`, `@IGNORE`, `@ARGS`;
   compiler     the loft front end writes the closed `ir::Bundle` (`run_front --emit-image`) and the
                C generator in loft (`selfhost/front/cgen.loft`) emits the C program or `--tests`
                unit, which compiles and passes every native-eligible test function.
@@ -30,8 +31,8 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
                                                 corpus entries in loft_in_loft.fails.tsv
   lil_check.py --write [--jobs N]               sweep the defined corpus and re-pin
                                                 loft_in_loft.fails.tsv to what still fails
-  lil_check.py --build-tool {runner,cgen} [--out DIR]
-                                                build one self-host tool into DIR and exit
+  lil_check.py --build-tool {runner,cgen,cli} [--out DIR]
+                                                build one self-host tool (or full CLI dir) into DIR and exit
 
 Tools are cached by content digest under `target/selfhost-tools/` (`LOFT_NO_TOOL_CACHE=1`
 rebuilds); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
@@ -85,6 +86,37 @@ def build_cgen(loft, out, env):
         timeout=3600, out=out)
 
 
+def build_cli(loft, out, env):
+    os.makedirs(out, exist_ok=True)
+    runner = os.environ.get("LOFT_LIL_RUNNER") or build_runner(loft, None, env)
+    cgen = os.environ.get("LOFT_LIL_CGEN") or build_cgen(loft, None, env)
+    std = os.path.join(out, "std.store")
+    if not verdict_cache.ensure_std_store(ROOT, loft, {**env, "LOFT_NO_TEXT_BORROW": "1"}, std):
+        sys.exit("the empty program wrote no image")
+    cli_exe = os.path.join(out, "loft.cmd" if os.name == "nt" else "loft")
+    lil_loft = os.path.join(HERE, "lil_loft.py")
+    if os.name == "nt":
+        body = (
+            f'@set "LOFT_LIL_RUNNER={runner}"\r\n'
+            f'@set "LOFT_LIL_CGEN={cgen}"\r\n'
+            f'@set "LOFT_LIL_STD_STORE={std}"\r\n'
+            f'@"{sys.executable}" "{lil_loft}" %*\r\n'
+        )
+    else:
+        body = (
+            "#!/bin/sh\n"
+            f'export LOFT_LIL_RUNNER="{runner}"\n'
+            f'export LOFT_LIL_CGEN="{cgen}"\n'
+            f'export LOFT_LIL_STD_STORE="{std}"\n'
+            f'exec "{sys.executable}" "{lil_loft}" "$@"\n'
+        )
+    with open(cli_exe, "w", encoding="utf-8") as fh:
+        fh.write(body)
+    if os.name != "nt":
+        os.chmod(cli_exe, 0o755)
+    return cli_exe
+
+
 def path_of(name, suite):
     """The file a corpus name names: `loft-suite/…` under the suite checkout, the rest under the tree."""
     if name.startswith("loft-suite/"):
@@ -101,7 +133,7 @@ def is_diagnostic_file(path):
 
 
 def defined_corpus(suite):
-    """Sorted machine-free names of every non-diagnostic defined `.loft` test across all 6 corpora."""
+    """Sorted machine-free names of every defined `.loft` test across all 6 corpora."""
     files = []
     if suite and os.path.isdir(os.path.join(suite, "rules")):
         for dp, _, fns in os.walk(os.path.join(suite, "rules")):
@@ -126,7 +158,7 @@ def defined_corpus(suite):
     return sorted({
         baseline.name_of(os.path.abspath(f), ROOT, suite)
         for f in files
-        if os.path.isfile(f) and not is_diagnostic_file(f)
+        if os.path.isfile(f)
     })
 
 
@@ -161,9 +193,9 @@ def _clean_cell(s):
 def write_fails(rows):
     """Write `rows` (`{program: (interpreter_verdict, compiler_verdict)}`) sorted by program."""
     with open(FAILS, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("# Non-diagnostic defined test programs that do not yet pass both halves of loft-in-loft:\n"
+        fh.write("# Defined test programs that do not yet pass both halves of loft-in-loft:\n"
                  "#   <program> <TAB> <interpreter> <TAB> <compiler>\n"
-                 "# Every non-diagnostic defined test not listed here must pass both halves (`agree` and `pass`).\n"
+                 "# Every defined test not listed here must pass both halves (`agree` and `pass`).\n"
                  "# Shrink-only ratchet checked by `selfhost/bench/lil_check.py` and `tests/doc_hygiene.rs`.\n")
         for n in sorted(rows):
             fr, co = rows[n]
@@ -265,6 +297,8 @@ def _parse_test_meta(src):
 def _cell_env_for(src, base_env):
     cenv = {**base_env, "LOFT_LEAK_CHECK": "1", "LOFT_NATIVE_LEAK_CHECK": "1",
             "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
+    if DIAGNOSTIC_ANN.search(src) is not None:
+        cenv.pop("LOFT_NO_WARNINGS", None)
     m = STORE_LIMIT_RE.search(src)
     if m:
         cenv["LOFT_STORE_LIMIT"] = m.group(1)
@@ -414,6 +448,8 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
             verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, "agree", "pass")
         return "agree", "pass"
 
+    is_diag = DIAGNOSTIC_ANN.search(src) is not None
+    cell_timeout = min(timeout, 30) if is_diag else timeout
     is_script = SCRIPT_ANN.search(src) is not None
     has_cwd = CWD_DIRECTIVE_RE.search(src) is not None
     suite_abs = os.path.abspath(suite) if suite else ""
@@ -426,8 +462,8 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
         # ── Half 1: Self-hosted front end + bytecode runner ──
         discovered_fns = None
         if is_script:
-            rc_w, out_w, err_w = _proc([loft, "--interpret", f], cenv, timeout, cwd=run_cwd)
-            rc_g, out_g, err_g = _proc([runner, "--tests", std, f], cenv, timeout, cwd=run_cwd)
+            rc_w, out_w, err_w = _proc([loft, "--interpret", f], cenv, cell_timeout, cwd=run_cwd)
+            rc_g, out_g, err_g = _proc([runner, "--tests", std, f], cenv, cell_timeout, cwd=run_cwd)
             stop = _classify_runner_stop(rc_g, out_g, err_g)
             if stop:
                 front = stop
@@ -435,12 +471,16 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                 front = "fault double-free"
             elif rc_w == 0 and rc_g == 0:
                 g_lines = out_g.splitlines()
-                if g_lines and OK_SUMMARY_RE.match(g_lines[-1]):
-                    m_ok = OK_SUMMARY_RE.match(g_lines[-1])
-                    discovered_fns = [x.strip() for x in (m_ok.group(2) or "").split(",") if x.strip()]
-                    body_g = "\n".join(g_lines[:-1]) + ("\n" if len(g_lines) > 1 else "")
-                else:
-                    body_g = out_g
+                kept_lines = []
+                for gl in g_lines:
+                    m_ok = OK_SUMMARY_RE.match(gl)
+                    if m_ok:
+                        discovered_fns = [x.strip() for x in (m_ok.group(2) or "").split(",") if x.strip()]
+                        continue
+                    if re.match(r"^\s*ok\s+\S+\s+\(expected (?:error|warning)", gl):
+                        continue
+                    kept_lines.append(gl)
+                body_g = "\n".join(kept_lines) + ("\n" if kept_lines else "")
                 if STORE_REPORT_RE.sub("", body_g) == STORE_REPORT_RE.sub("", out_w):
                     front = "agree"
                 else:
@@ -450,18 +490,19 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
             else:
                 front = _fmt_runner_fault(out_g, err_g, rc_g)
         else:
-            rc_w, out_w, err_w = _proc([loft, "--tests", f], cenv, timeout, cwd=run_cwd)
-            rc_g, out_g, err_g = _proc([runner, "--tests", std, f], cenv, timeout, cwd=run_cwd)
+            rc_w, out_w, err_w = _proc([loft, "--tests", f], cenv, cell_timeout, cwd=run_cwd)
+            rc_g, out_g, err_g = _proc([runner, "--tests", std, f], cenv, cell_timeout, cwd=run_cwd)
             stop = _classify_runner_stop(rc_g, out_g, err_g)
             if stop:
                 front = stop
             elif check_df and DOUBLE_FREE_RE.search(out_g + err_g):
                 front = "fault double-free"
             elif rc_w == 0 and rc_g == 0:
-                g_lines = out_g.splitlines()
-                if g_lines and OK_SUMMARY_RE.match(g_lines[-1]):
-                    m_ok = OK_SUMMARY_RE.match(g_lines[-1])
-                    discovered_fns = [x.strip() for x in (m_ok.group(2) or "").split(",") if x.strip()]
+                for gl in reversed(out_g.splitlines()):
+                    m_ok = OK_SUMMARY_RE.match(gl)
+                    if m_ok:
+                        discovered_fns = [x.strip() for x in (m_ok.group(2) or "").split(",") if x.strip()]
+                        break
                 front = "agree"
             elif rc_w != 0:
                 front = f"differ silent-pass (oracle exit {rc_w})" if rc_g == 0 else f"oracle-fail exit {rc_w}"
@@ -474,9 +515,19 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
             return front, "skipped (front held)"
 
         # ── Half 2: Pure Loft front end (`--emit-image`) -> Loft `cgen` -> `cc` -> execute ──
+        if is_diag and front == "fault timeout":
+            comp = "refused (fault timeout)"
+            if cacheable and verdict_cache.enabled():
+                verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, comp)
+            return front, comp
         st_path = os.path.join(job_tmp, "prog.store")
         got_c = os.path.join(job_tmp, "prog.c")
-        rc_e, out_e, err_e = _proc([runner, "--emit-image", st_path, f, std], cenv, timeout, cwd=run_cwd)
+        rc_e, out_e, err_e = _proc([runner, "--emit-image", st_path, f, std], cenv, cell_timeout, cwd=run_cwd)
+        if rc_e == 0 and not os.path.exists(st_path):
+            comp = "pass"
+            if cacheable and verdict_cache.enabled():
+                verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, comp)
+            return front, comp
         if rc_e != 0 or not os.path.exists(st_path):
             stop_e = _classify_runner_stop(rc_e, out_e, err_e) or f"exit {rc_e}"
             comp = f"refused ({stop_e})"
@@ -484,6 +535,7 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                 verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, comp)
             return front, comp
 
+        peeled_fns = set(re.findall(r"^\s*ok\s+\S+::([A-Za-z0-9_]+)\s+\(expected error", out_e, re.M))
         exec_cwd = run_cwd if has_cwd else os.path.dirname(f)
         exec_env = {**cenv, "LOFT_SOURCE_DIR": os.path.dirname(f)}
 
@@ -502,12 +554,12 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                         check_df=check_df, cacheable=cacheable,
                     )
         else:
-            # Native test mode skips @IGNORE and @EXPECT_FAIL functions (`src/test_runner.rs:1869-1895`).
+            # Native test mode skips @IGNORE, @EXPECT_FAIL, and peeled compile-time functions (`src/test_runner.rs:1869-1895`).
             if fail_file:
                 comp = "pass"
             else:
                 cand_fns = discovered_fns if discovered_fns is not None else src_test_fns
-                native_fns = [fn for fn in cand_fns if fn not in ignore_fns and fn not in fail_fns]
+                native_fns = [fn for fn in cand_fns if fn not in ignore_fns and fn not in fail_fns and fn not in peeled_fns]
                 if not native_fns:
                     comp = "pass"
                 elif user_args and native_fns == ["main"]:
@@ -600,9 +652,6 @@ def resolve_candidates(raw_items, suite):
         if name in seen:
             continue
         seen.add(name)
-        if is_diagnostic_file(abs_p):
-            skipped.append((name, "diagnostic (@EXPECT_ERROR/@EXPECT_WARNING) test — gated in Sub-arc D"))
-            continue
         entries.append((name, abs_p))
     return entries, skipped
 
@@ -618,11 +667,11 @@ def main():
     ap.add_argument("--shard", default=None, help="K/N: check every N-th defined corpus program from offset K")
     ap.add_argument("--only-failing", action="store_true",
                     help="re-check only the holdouts currently listed in loft_in_loft.fails.tsv")
-    ap.add_argument("--build-tool", choices=("runner", "cgen"), default=None,
-                    help="build only one self-host tool into --out and exit")
+    ap.add_argument("--build-tool", choices=("runner", "cgen", "cli"), default=None,
+                    help="build only one self-host tool (or full CLI dir) into --out and exit")
     ap.add_argument("--out", default=None, help="output directory for --build-tool")
     ap.add_argument("--discover", action="store_true",
-                    help="check the whole non-diagnostic defined corpus (default when no files or --shard are given)")
+                    help="check the whole defined corpus (default when no files or --shard are given)")
     ap.add_argument("--both-halves", action="store_true",
                     help="kept for CLI compatibility (both halves now run on holdouts too)")
     ap.add_argument("--skip-cgen-on-hold", action="store_true",
@@ -644,11 +693,14 @@ def main():
     suite = os.path.realpath(run_image_survey.pinned_suite(ROOT))
     env = scratch.shared_native_env(ROOT, o.loft, {**os.environ, "LOFT_NO_WARNINGS": "1"})
     if o.build_tool:
-        out = os.path.abspath(o.out or scratch.run_dir("loft-lil-tool-"))
+        default_out = os.path.join(ROOT, "target", "selfhost-tools", "lil-cli") if o.build_tool == "cli" else scratch.run_dir("loft-lil-tool-")
+        out = os.path.abspath(o.out or default_out)
         if o.build_tool == "runner":
             print(build_runner(o.loft, out, env))
-        else:
+        elif o.build_tool == "cgen":
             print(build_cgen(o.loft, out, env))
+        else:
+            print(build_cli(o.loft, out, env))
         return 0
     corpus = defined_corpus(suite)
     corpus_set = set(corpus)

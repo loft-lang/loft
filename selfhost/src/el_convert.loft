@@ -756,8 +756,8 @@ fn implicit_checked_narrow(e: el::El, vars: el_vars::Vars, code: ir::Node, src: 
       inm = int_alias_name(inner);
       el::diag_error(
         e,
-        -1,
-        "{cv!} does not fit `{inm}?` — a nullable {inm} holds {ur.lo}..={ur.hi} (the remaining code is its null), so this constant would be stored as null"
+        e.at,
+        "{cv!} does not fit `{inm}?` — a nullable {inm} holds {ur.lo}..={ur.hi} (the remaining code is its null), so this constant would be stored as null.  Use a wider nullable type, or the non-null `{inm}`, which holds its whole range"
       );
     }
   }
@@ -912,6 +912,88 @@ fn is_nullable_slot(e: el::El, tp: ir::TypeT) -> boolean {
   }
 }
 
+fn nstore_place_what(e: el::El) -> text {
+  at = e.at;
+  if at < 0 || at >= len(e.p.src) {
+    return "the slot";
+  }
+  ln = e.p.line[at] ?? 0;
+  // Walk backwards on the same line from `at - 1` to identify call parameter, typed local, return, or assignment:
+  paren_depth = 0;
+  commas = 0;
+  i = at - 1;
+  while i >= 0 && (e.p.line[i] ?? -1) == ln {
+    tk = e.p.src[i]!;
+    if tk is RParen || tk is RBracket || tk is RBrace {
+      paren_depth += 1;
+    } else if tk is LParen {
+      if paren_depth > 0 {
+        paren_depth -= 1;
+      } else {
+        if i > 0 {
+          fn_nm = match e.p.src[i - 1]! { Ident { name } => name, _ => "" };
+          if fn_nm != "" {
+            return "parameter {commas + 1} of `{fn_nm}`";
+          }
+        }
+        break;
+      }
+    } else if tk is LBrace {
+      if paren_depth > 0 {
+        paren_depth -= 1;
+      } else {
+        return "the field";
+      }
+    } else if tk is LBracket {
+      if paren_depth > 0 {
+        paren_depth -= 1;
+      } else {
+        break;
+      }
+    } else if paren_depth == 0 && (tk is Comma) {
+      commas += 1;
+    } else if paren_depth == 0 && (tk is KwReturn) {
+      return "the return value";
+    } else if paren_depth == 0 && (tk is Colon) {
+      if i > 0 {
+        fnm = match e.p.src[i - 1]! { Ident { name } => name, _ => "" };
+        if fnm != "" {
+          return "the field";
+        }
+      }
+    } else if paren_depth == 0 && (tk is Assign) {
+      // Check if `Ident : Type =` precedes `=`:
+      j = i - 1;
+      has_colon = false;
+      loc_nm = "";
+      while j >= 0 && (e.p.line[j] ?? -1) == ln {
+        jt = e.p.src[j]!;
+        if jt is Semi || jt is LBrace { break; }
+        if jt is Colon {
+          has_colon = true;
+          if j > 0 {
+            loc_nm = match e.p.src[j - 1]! { Ident { name } => name, _ => "" };
+          }
+          break;
+        }
+        j -= 1;
+      }
+      if has_colon && loc_nm != "" {
+        return "the local `{loc_nm}`";
+      }
+      return "the assignment target";
+    }
+    i -= 1;
+  }
+  if e.context >= 0 && e.context < len(e.b.data.definitions) {
+    ret_tp = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+    if !(ret_tp is TyVoid) {
+      return "the return value";
+    }
+  }
+  "the slot"
+}
+
 fn report_narrowing_if_applicable(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT) {
   if e.first_pass || e.source != el::MAIN_SOURCE {
     return;
@@ -933,7 +1015,7 @@ fn report_narrowing_if_applicable(e: el::El, vars: el_vars::Vars, code: ir::Node
   };
   el::diag_error(
     e,
-    -1,
+    e.at,
     "cannot implicitly narrow {src_desc} to {dst_nm} — cast explicitly with `as {dst_nm}` or `{dst_nm}?`"
   );
 }
@@ -998,12 +1080,13 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
     narrow_int = match should { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || nsp.forced_size != 0, _ => false };
     if !quiet && !e.first_pass && e.source == el::MAIN_SOURCE && !is_nullable_slot(e, should) && (env_variable("LOFT_NO_NULLFLOW") ?? "") == "" {
       nm = source_type_name(e, should);
+      what = nstore_place_what(e);
       if narrow_int {
-        el::diag_error(e, -1, "`null` cannot be stored into the slot of the non-null scalar type `{nm}` — declare it `{nm}?` to allow null");
+        el::diag_error(e, e.at, "`null` cannot be stored into {what} of the non-null scalar type `{nm}` — declare it `{nm}?` to allow null");
       } else {
         is_heap = el_types::is_collection(should) || (should is TyReference) || (should is TyEnum);
         kind = if is_heap { "" } else { "scalar " };
-        el::diag_warn(e, "null-into-non-null", -1, "`null` is stored into the slot of the non-null {kind}type `{nm}` — the slot holds null; declare it `{nm}?` to make that explicit");
+        el::diag_warn(e, "null-into-non-null", e.at, "`null` is stored into {what} of the non-null {kind}type `{nm}` — the slot holds null; declare it `{nm}?` to make that explicit");
       }
     }
     if !narrow_int && (sentinel_value(should) || plain_enum(should)) {
@@ -1055,11 +1138,13 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
       if !quiet && !e.first_pass && e.source == el::MAIN_SOURCE && !is_nullable_slot(e, should) && (env_variable("LOFT_NO_NULLFLOW") ?? "") == "" {
         nm = source_type_name(e, inner);
         dst_nm = source_type_name(e, should);
+        what = nstore_place_what(e);
+        cure = "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare {what} `{dst_nm}?` (`?` takes the type's default — only when that default is the answer)";
         if narrow_target {
-          el::diag_error(e, -1, "a nullable `{nm}?` cannot be stored into the slot of the non-null type `{dst_nm}` — write `!`, `?? <value>`, or declare it `{nm}?`");
+          el::diag_error(e, e.at, "a nullable `{nm}?` cannot be stored into {what} of the non-null type `{dst_nm}` — {cure}");
           return null;
         }
-        el::diag_warn(e, "nullable-into-non-null", -1, "a nullable `{nm}?` is stored into the slot of the non-null type `{dst_nm}` — it becomes null there");
+        el::diag_warn(e, "nullable-into-non-null", e.at, "a nullable `{nm}?` is stored into {what} of the non-null type `{dst_nm}` — it becomes null there; {cure}");
       }
       return convert_store(e, vars, code, inner, should, quiet: true);
     },

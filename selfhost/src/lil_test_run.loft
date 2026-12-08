@@ -52,6 +52,14 @@ pub struct TestOutcome {
   pub message: text,
 }
 
+pub struct CovEntry {
+  pub key: text,
+  pub rel_file: text,
+  pub line: integer,
+  pub shown: text,
+  pub hit: boolean,
+}
+
 pub struct FileReport {
   pub path: text,
   pub outcomes: vector<TestOutcome>,
@@ -65,6 +73,7 @@ pub struct FileReport {
   pub diag_done: boolean,
   pub sandbox_policy_seen: boolean,
   pub sandbox_checked: boolean,
+  pub cov_entries: vector<CovEntry>,
 }
 
 pub struct TestBaseSlot {
@@ -88,6 +97,7 @@ fn empty_report(path: text) -> FileReport {
     diag_done: false,
     sandbox_policy_seen: false,
     sandbox_checked: false,
+    cov_entries: [],
   }
 }
 
@@ -592,13 +602,94 @@ fn compile_into(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, f: text, s
   b
 }
 
-fn execute_loaded(img: ir::RunImage, b: ir::Bundle, f: text, sel: lil_test_ann::Selector, ann: lil_test_ann::Annotations, leak_check: boolean, rep: FileReport) -> FileReport {
+fn strip_dot_slash(p: text) -> text {
+  cur = p;
+  while cur.starts_with("./") {
+    cur = cur[2..cur.size()];
+  }
+  cur
+}
+
+fn find_pkg_root(f: text) -> text {
+  norm = strip_dot_slash(f);
+  cur = parent_dir(norm);
+  steps = 0;
+  while steps < 16 {
+    steps += 1;
+    toml = if cur == "" { "loft.toml" } else if cur == "/" { "/loft.toml" } else { "{cur}/loft.toml" };
+    if exists(toml) {
+      return if cur == "" { "." } else { cur };
+    }
+    if cur == "" || cur == "/" {
+      break;
+    }
+    cur = parent_dir(cur);
+  }
+  ""
+}
+
+fn coverage_rel_path(src: text, test_file: text, pkg_root: text) -> text {
+  if src == "" || pkg_root == "" {
+    return "";
+  }
+  sn = strip_dot_slash(src);
+  tn = strip_dot_slash(test_file);
+  if sn == tn {
+    return "";
+  }
+  if pkg_root == "." {
+    if sn.starts_with("/") || sn.starts_with("../") {
+      return "";
+    }
+    return sn;
+  }
+  rn = strip_dot_slash(pkg_root);
+  pref = if rn == "/" { "/" } else { "{rn}/" };
+  if !sn.starts_with(pref) {
+    return "";
+  }
+  sn[pref.size()..sn.size()]
+}
+
+fn display_cov_fn_name(raw: text) -> text {
+  if raw.starts_with("n_") {
+    return raw[2..raw.size()];
+  }
+  if raw.starts_with("t_") {
+    i = 2;
+    n = 0;
+    while i < raw.size() {
+      b = raw.byte_at(i);
+      if b < 48 || b > 57 {
+        break;
+      }
+      n = n * 10 + (b - 48);
+      i += 1;
+    }
+    if i > 2 && n > 0 && i + n < raw.size() && raw.byte_at(i + n) == 95 {
+      ty = raw[i..i + n];
+      rest = raw[i + n + 1..raw.size()];
+      return "{ty}.{rest}";
+    }
+  }
+  raw
+}
+
+fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, sel: lil_test_ann::Selector, ann: lil_test_ann::Annotations, leak_check: boolean, rep: FileReport) -> FileReport {
   test_defs = discover_tests_mode(b, len(ann.user_args) > 0, sel, rep.is_script);
   if sel.has_filter && len(test_defs) == 0 && len(rep.outcomes) == 0 {
     rep.stop_code = 1;
     rep.stop_reason = "loft: no test function matching '{sel.names.join(", ")}' in '{f}'";
     rep.failed = 1;
     return rep;
+  }
+  pkg_root = find_pkg_root(f);
+  ndefs = len(b.data.definitions);
+  ebase = if pkg_root != "" && ndefs > 0 { crt::hold_room(ndefs) } else { 0 };
+  if ebase != 0 {
+    for zi in 0..ndefs {
+      crt::poke_u8(ebase, zi, 0);
+    }
   }
   src_dir = parent_dir(f);
   anchor_dir = if src_dir == "" { "." } else { src_dir };
@@ -621,6 +712,10 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, f: text, sel: lil_test_ann::
     }
     crt::test_arm(true);
     s = state::new_state(img, 1 << 16);
+    if ebase != 0 {
+      s.ebase = ebase;
+      s.elen = ndefs;
+    }
     mark = crt::serial_now();
     live_before = crt::live_stores();
     ok = fill_run::run_def(b, img, s, d);
@@ -669,6 +764,32 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, f: text, sel: lil_test_ann::
   crt::test_arm(false);
   crt::set_store_limit(0);
   crt::leave_source_dir();
+  if ebase != 0 {
+    for d_nr in std_upto..ndefs {
+      cd = b.data.definitions[d_nr]!;
+      if cd.def_type != 1 || cd.source == el::STD_SOURCE || cd.native != "" {
+        continue;
+      }
+      if cd.name.starts_with("n___lambda_") || cd.name.starts_with("n___dflt_") || cd.name.starts_with("i_") || cd.name.find("<") != null {
+        continue;
+      }
+      rel = coverage_rel_path(cd.position.file, f, pkg_root);
+      if rel == "" {
+        continue;
+      }
+      shown = display_cov_fn_name(cd.name);
+      lpad = "{1000000 + cd.position.line}";
+      hit = crt::peek_u8(ebase, d_nr) != 0;
+      rep.cov_entries += [CovEntry {
+        key: "{rel}\t{lpad}\t{shown}",
+        rel_file: rel,
+        line: cd.position.line,
+        shown: shown,
+        hit: hit,
+      }];
+    }
+    crt::free_held(ebase);
+  }
   rep
 }
 
@@ -693,7 +814,7 @@ pub fn run_loaded_file_opts(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle
   if compiled == null {
     return rep;
   }
-  execute_loaded(img, compiled!, f, sel, ann, leak_check, rep)
+  execute_loaded(img, compiled!, el::std_count(std), f, sel, ann, leak_check, rep)
 }
 
 pub fn run_loaded_file_with(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, spec: text, cli_libs: vector<text>, cli_project: text, leak_check: boolean, bases: &vector<TestBaseSlot>) -> FileReport {
@@ -774,7 +895,7 @@ pub fn run_pure_program(std_path: text, prog_path: text, cli_libs: vector<text>,
   0
 }
 
-pub fn emit_closed_image(std_path: text, spec: text, out_store: text, cli_libs: vector<text>, cli_project: text) -> FileReport {
+pub fn emit_closed_image_opts(std_path: text, spec: text, out_store: text, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean) -> FileReport {
   sel = lil_test_ann::parse_selector(spec);
   f = sel.path;
   rep = empty_report(f);
@@ -792,8 +913,13 @@ pub fn emit_closed_image(std_path: text, spec: text, out_store: text, cli_libs: 
   }
   src = raw_src ?? "";
   ann = lil_test_ann::parse_annotations(src);
+  if ann.ignore_file {
+    rep.ignored = 1;
+    rep.outcomes += [TestOutcome { fn_name: "<file>", passed: true, ignored: true, message: "ignored" }];
+    return rep;
+  }
   bases: vector<TestBaseSlot> = [];
-  compiled = compile_bundle(std!, std!, f, src, ann, cli_libs, cli_project, bases, rep);
+  compiled = compile_bundle_with_diags(std!, std!, f, src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep);
   if compiled == null {
     return rep;
   }
@@ -803,6 +929,12 @@ pub fn emit_closed_image(std_path: text, spec: text, out_store: text, cli_libs: 
     rep.stop_reason = "stopped: cannot write image {out_store}";
   }
   rep
+}
+
+pub fn emit_closed_image(std_path: text, spec: text, out_store: text, cli_libs: vector<text>, cli_project: text) -> FileReport {
+  no_warn = env_flag_on("LOFT_NO_WARNINGS");
+  deny_warn = env_flag_on("LOFT_DENY_WARNINGS");
+  emit_closed_image_opts(std_path, spec, out_store, cli_libs, cli_project, no_warn, deny_warn)
 }
 
 fn collect_dir_loft(dir: text, out: &vector<text>) {
@@ -829,8 +961,9 @@ fn collect_dir_loft(dir: text, out: &vector<text>) {
 }
 
 pub fn collect_test_specs(inputs: vector<text>) -> vector<text> {
+  eff = if len(inputs) == 0 { ["."] } else { inputs };
   out: vector<text> = [];
-  for inp in inputs {
+  for inp in eff {
     if inp.find("::") != null || inp.ends_with(".loft") {
       out += [inp];
     } else if exists("{inp}/tests") && is_dir("{inp}/tests") && exists("{inp}/loft.toml") {
@@ -844,7 +977,58 @@ pub fn collect_test_specs(inputs: vector<text>) -> vector<text> {
   out
 }
 
-pub fn run_pure_batch_opts(std_path: text, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean, no_warnings: boolean, deny_warnings: boolean) -> integer {
+fn merge_cov_entries(acc: &vector<CovEntry>, incoming: vector<CovEntry>) {
+  for ce in incoming {
+    found = -1;
+    for ex in acc {
+      if ex.key == ce.key {
+        found = ex#index;
+        break;
+      }
+    }
+    if found >= 0 {
+      if ce.hit && !acc[found]!.hit {
+        acc[found].hit = true;
+      }
+    } else {
+      acc += [ce];
+    }
+  }
+}
+
+fn print_coverage_summary(cov_map: vector<CovEntry>) {
+  if len(cov_map) == 0 {
+    return;
+  }
+  keys: vector<text> = [];
+  for ce in cov_map {
+    if !ce.hit {
+      keys += [ce.key];
+    }
+  }
+  if len(keys) == 0 {
+    println("coverage: all {len(cov_map)} functions were entered by these tests");
+    return;
+  }
+  keys.sort();
+  println("coverage: {len(keys)} of {len(cov_map)} functions were never entered by these tests");
+  full = (env_variable("LOFT_COVERAGE") ?? "") == "list";
+  limit = if full || len(keys) <= 10 { len(keys) } else { 10 };
+  for ki in 0..limit {
+    k = keys[ki]!;
+    for ce in cov_map {
+      if ce.key == k {
+        println("  {ce.rel_file}:{ce.line}  {ce.shown}");
+        break;
+      }
+    }
+  }
+  if len(keys) > limit {
+    println("  … and {len(keys) - limit} more (LOFT_COVERAGE=list for the full list)");
+  }
+}
+
+pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean, no_warnings: boolean, deny_warnings: boolean, cli_mode: boolean) -> integer {
   std = load::load(std_path);
   if std == null {
     eprintln("stopped: no std image at {std_path}");
@@ -856,6 +1040,7 @@ pub fn run_pure_batch_opts(std_path: text, inputs: vector<text>, cli_libs: vecto
     return 1;
   }
   bases: vector<TestBaseSlot> = [];
+  cov_map: vector<CovEntry> = [];
   cur_dir = "";
   total_pass = 0;
   total_fail = 0;
@@ -878,6 +1063,7 @@ pub fn run_pure_batch_opts(std_path: text, inputs: vector<text>, cli_libs: vecto
     if rep.sandbox_checked {
       sb_files += 1;
     }
+    merge_cov_entries(cov_map, rep.cov_entries);
     if rep.ignored > 0 && rep.passed == 0 && rep.failed == 0 && !rep.diag_done && len(specs) > 1 {
       total_ign += rep.ignored;
       continue;
@@ -896,7 +1082,7 @@ pub fn run_pure_batch_opts(std_path: text, inputs: vector<text>, cli_libs: vecto
       }
     }
   }
-  if len(specs) > 1 {
+  if cli_mode || len(specs) > 1 {
     ign_note = if total_ign > 0 { ", {total_ign} ignored" } else { "" };
     adm_note = if sb_files > 0 {
       "; admission checked on {sb_files} file{if sb_files == 1 { "" } else { "s" }}"
@@ -906,12 +1092,20 @@ pub fn run_pure_batch_opts(std_path: text, inputs: vector<text>, cli_libs: vecto
       "; no [sandbox] policy — admission not exercised"
     };
     status_word = if files_failed == 0 { "ok" } else { "FAILED" };
-    println("\ntest result: {status_word}. {total_pass} passed; {total_fail} failed{ign_note} ({len(specs)} files)  [ran on the interpreter only — native not exercised: loft test --native{adm_note}]");
+    file_word = if len(specs) == 1 { "file" } else { "files" };
+    println("\ntest result: {status_word}. {total_pass} passed; {total_fail} failed{ign_note} ({len(specs)} {file_word})  [ran on the interpreter only — native not exercised: loft test --native{adm_note}]");
+  }
+  if cli_mode || len(specs) > 1 || (env_variable("LOFT_COVERAGE") ?? "") != "" {
+    print_coverage_summary(cov_map);
   }
   if len(specs) == 1 && first_stop >= 2 {
     return first_stop;
   }
   if files_failed > 0 { 1 } else { 0 }
+}
+
+pub fn run_pure_batch_opts(std_path: text, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean, no_warnings: boolean, deny_warnings: boolean) -> integer {
+  run_pure_batch_full(std_path, inputs, cli_libs, cli_project, leak_check, no_warnings, deny_warnings, false)
 }
 
 pub fn run_pure_batch(std_path: text, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean) -> integer {

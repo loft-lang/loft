@@ -284,6 +284,8 @@ fn main() {
   if len(a) > 0 && a[0] == "--emit-image" {
     cli_libs: vector<text> = [];
     cli_project = "";
+    no_warn = (env_variable("LOFT_NO_WARNINGS") ?? "") == "1" || (env_variable("LOFT_NO_WARNINGS") ?? "") == "true";
+    deny_warn = (env_variable("LOFT_DENY_WARNINGS") ?? "") == "1" || (env_variable("LOFT_DENY_WARNINGS") ?? "") == "true";
     pos_args: vector<text> = [];
     i = 1;
     while i < len(a) {
@@ -294,25 +296,38 @@ fn main() {
       } else if tok == "--project" && i + 1 < len(a) {
         cli_project = a[i + 1] ?? "";
         i += 2;
+      } else if tok == "--no-warnings" {
+        no_warn = true;
+        i += 1;
+      } else if tok == "--deny-warnings" {
+        deny_warn = true;
+        i += 1;
+      } else if (tok == "--log-conf" || tok == "--timeout" || tok == "--width") && i + 1 < len(a) {
+        i += 2;
+      } else if tok == "--production" {
+        i += 1;
       } else {
         pos_args += [tok];
         i += 1;
       }
     }
     if len(pos_args) < 3 {
-      eprintln("usage: run_front --emit-image [--lib <dir>]... [--project <dir>] <out.store> <program.loft> <std.store>");
+      eprintln("usage: run_front --emit-image [--no-warnings] [--deny-warnings] [--lib <dir>]... [--project <dir>] <out.store> <program.loft> <std.store>");
       exit(2);
     }
-    rep = lil_test_run::emit_closed_image(pos_args[2] ?? "", pos_args[1] ?? "", pos_args[0] ?? "", cli_libs, cli_project);
+    rep = lil_test_run::emit_closed_image_opts(pos_args[2] ?? "", pos_args[1] ?? "", pos_args[0] ?? "", cli_libs, cli_project, no_warn, deny_warn);
     if rep.stop_code != 0 {
       eprintln(rep.stop_reason);
       exit(rep.stop_code);
     }
     if rep.failed > 0 {
       for dl in rep.diag_lines {
-        eprintln(dl);
+        println(dl);
       }
       exit(1);
+    }
+    for dl in rep.diag_lines {
+      println(dl);
     }
     return;
   }
@@ -345,9 +360,18 @@ fn main() {
     }
     return;
   }
-  if len(a) > 0 && a[0] == "--tests" {
+  has_test_cli = (len(a) > 0 && a[0] == "test");
+  if !has_test_cli {
+    for tok_chk in a {
+      if tok_chk == "--tests" {
+        has_test_cli = true;
+        break;
+      }
+    }
+  }
+  if has_test_cli {
     leak_check = (env_variable("LOFT_LEAK_CHECK") ?? "") != "" || (env_variable("LOFT_NATIVE_LEAK_CHECK") ?? "") != "";
-    if len(a) == 5 && (a[1] ?? "").ends_with(".run") {
+    if len(a) == 5 && a[0] == "--tests" && (a[1] ?? "").ends_with(".run") {
       rep = lil_test_run::run_file_from_paths(a[1] ?? "", a[2] ?? "", a[3] ?? "", a[4] ?? "", leak_check);
       print(lil_test_run::format_file_report(rep));
       if rep.stop_code >= 2 {
@@ -367,36 +391,57 @@ fn main() {
     no_warn = (env_variable("LOFT_NO_WARNINGS") ?? "") == "1" || (env_variable("LOFT_NO_WARNINGS") ?? "") == "true";
     deny_warn = (env_variable("LOFT_DENY_WARNINGS") ?? "") == "1" || (env_variable("LOFT_DENY_WARNINGS") ?? "") == "true";
     pos_args: vector<text> = [];
-    i = 1;
+    is_subcmd = (a[0] ?? "") == "test";
+    i = if is_subcmd { 1 } else { 0 };
     while i < len(a) {
       tok = a[i] ?? "";
-      if tok == "--lib" && i + 1 < len(a) {
+      if tok == "--tests" || tok == "--interpret" || tok == "--production" {
+        i += 1;
+      } else if (tok == "--lib") && i + 1 < len(a) {
         cli_libs += [a[i + 1] ?? ""];
         i += 2;
-      } else if tok == "--project" && i + 1 < len(a) {
+      } else if (tok == "--project") && i + 1 < len(a) {
         cli_project = a[i + 1] ?? "";
         i += 2;
-      } else if tok == "--log-conf" && i + 1 < len(a) {
+      } else if (tok == "--log-conf" || tok == "--timeout" || tok == "--width") && i + 1 < len(a) {
         i += 2;
-      } else if tok == "--production" {
-        i += 1;
       } else if tok == "--no-warnings" {
         no_warn = true;
         i += 1;
       } else if tok == "--deny-warnings" {
         deny_warn = true;
         i += 1;
+      } else if tok == "--native" || tok == "--native-c" {
+        eprintln("stopped: native test mode requires the `lil-loft` driver (`cgen` + `cc`)");
+        exit(2);
       } else {
         pos_args += [tok];
         i += 1;
       }
     }
-    if len(pos_args) < 2 {
-      eprintln("usage: run_front --tests [--no-warnings] [--deny-warnings] [--lib <dir>]... [--project <dir>] <std.store> <file_or_dir[::selector]>...");
+    explicit_store = !is_subcmd && len(pos_args) >= 2 && (pos_args[0] ?? "").ends_with(".store");
+    std_path = if explicit_store {
+      pos_args[0] ?? ""
+    } else {
+      env_std = env_variable("LOFT_LIL_STD_STORE") ?? "";
+      if env_std != "" {
+        env_std
+      } else if exists("target/selfhost-tools/std.store") {
+        "target/selfhost-tools/std.store"
+      } else {
+        ""
+      }
+    };
+    if std_path == "" {
+      eprintln("usage: loft test [--no-warnings] [--deny-warnings] [--lib <dir>]... [--project <dir>] [file_or_dir[::selector]...]");
       exit(2);
     }
-    inputs: vector<text> = [for j in 1..len(pos_args) { pos_args[j]! }];
-    rc = lil_test_run::run_pure_batch_opts(pos_args[0] ?? "", inputs, cli_libs, cli_project, leak_check, no_warn, deny_warn);
+    inputs: vector<text> = if explicit_store {
+      [for j in 1..len(pos_args) { pos_args[j]! }]
+    } else {
+      pos_args
+    };
+    rc = lil_test_run::run_pure_batch_full(std_path, inputs, cli_libs, cli_project, leak_check, no_warn, deny_warn, !explicit_store);
     if rc != 0 {
       exit(rc);
     }
