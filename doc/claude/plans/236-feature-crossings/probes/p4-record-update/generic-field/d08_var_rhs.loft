@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a generic struct's field (p4-record-update.md § Found on the way, P4-D7; `@FR-E-Asgn`).
+// EXPECT: [7,8] [7,8,7,0] [1,2] | ["u"] ["a"]
+struct Bag<T> { items: vector<T>, n: integer }
+fn put<T>(b: Bag<T>, w: vector<T>) -> Bag<T> { q = b; q.items = w; w += [w[0]]; q }
+fn main() {
+  b = Bag { items: [1, 2], n: 1 };
+  w = [7, 8];
+  c = put(b, w);
+  w += [0];
+  t = Bag { items: ["a"], n: 7 };
+  println("{c.items} {w} {b.items} | {put(t, ["u"]).items} {t.items}");
+}
