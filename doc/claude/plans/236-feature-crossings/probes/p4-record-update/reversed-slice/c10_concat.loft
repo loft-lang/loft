@@ -1,0 +1,11 @@
+struct B { a: vector<integer> }
+struct R { k: integer }
+struct G<T> { a: vector<T>, n: integer }
+fn ret(v: vector<integer>) -> vector<integer> { v[rev(1..3)] }
+fn arg(v: vector<integer>) -> text { "{v}" }
+fn gen<T>(g: G<T>) -> vector<T> { q = g; q.a = q.a[rev(1..3)]; q.a }
+fn gbind<T>(g: G<T>) -> vector<T> { s = g.a[rev(1..3)]; s }
+fn main() {
+  w = [1, 2, 3];
+  a = w[rev(1..3)] + [7]; println("{a}");
+}
