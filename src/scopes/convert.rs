@@ -8,7 +8,7 @@
 use super::backings::literal_backing_of;
 use super::branches::needs_pre_init;
 use super::drops::drop_hook;
-use super::handoff::{copy_hands_off, copy_moves_drop_from, drop_handoff_node};
+use super::handoff::{copy_hands_off, copy_moves_drop_from, subtree_handoffs};
 use super::{Scopes, call};
 use crate::data::{Block, Data, Type, Value, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -383,16 +383,14 @@ impl Scopes<'_> {
                     scope,
                     ..
                 } = self;
-                v.walk(&mut |n| {
-                    drop_handoff_node(
-                        n,
-                        function,
-                        data,
-                        drop_transferred,
-                        arm_lift_temps,
-                        per_path_pairs,
-                    );
-                });
+                subtree_handoffs(
+                    v,
+                    function,
+                    data,
+                    drop_transferred,
+                    arm_lift_temps,
+                    per_path_pairs,
+                );
                 // A call-minted tuple member's release moves only where the copy is CERTAIN to
                 // run: a copy of a tuple in the tuple's own scope, and not inside an `if` arm or
                 // a loop body below this statement.  A copy that only some runs perform would
