@@ -1438,7 +1438,7 @@ impl Parser {
             let key_def = lookups[at].key_def;
             let mut elms = Vec::new();
             loop_ir_marked(code, rw, k, &mut |n| {
-                if let Value::Call(d, args) = n
+                if let Value::Call(d, args) = n.unspan()
                     && *d == op_finish
                     && let Some(Value::Var(e)) = args.get(1).map(Value::unspan)
                 {
@@ -1472,7 +1472,7 @@ impl Parser {
     ) -> Vec<usize> {
         let mut inside = Vec::new();
         loop_ir.any_node(&mut |n| {
-            if let Value::Block(b) = n
+            if let Value::Block(b) = n.unspan()
                 && b.name == "walk replace"
                 && b.var_size > 0
             {

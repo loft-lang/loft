@@ -1706,7 +1706,7 @@ impl Function {
                     match p.unspan() {
                         Value::Call(_, args) if !args.is_empty() => p = &args[0],
                         // A field of an OPEN instance: its receiver, as `OpGetField`'s.
-                        Value::Block(bl) if bl.name == crate::parser::Parser::TV_FIELD => {
+                        Value::Block(bl) if bl.name == crate::data::TV_FIELD => {
                             match bl.operators.get(2) {
                                 Some(r) => p = r,
                                 None => break,
