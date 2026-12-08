@@ -2929,7 +2929,7 @@ impl Parser {
     /// `[Int(open instance), Int(field), receiver]`, its `result` the field's type.  The
     /// field has no position until the instance is known, so each instance lowers it through
     /// `get_field` on the instance its bindings name.
-    pub(crate) const TV_FIELD: &'static str = "tvfield";
+    pub(crate) const TV_FIELD: &'static str = crate::data::TV_FIELD;
     /// @PLN236 P3-D8 — the ADDRESS of an out-of-line child field of an OPEN instance, the
     /// operand of the `OpSlotTag` a `&` parameter's re-point stores into its cell
     /// (`slot = &slot.next` with `slot: &Node<T>?`): `[tvfield]`.  Each instance lowers it to
