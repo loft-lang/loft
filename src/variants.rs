@@ -353,6 +353,17 @@ fn decide(
         return Err("not a user function");
     }
     let fn_ref = is_fn_ref(function.tp(v));
+    // The frame's own return buffer promoted onto a named local (`d = step(d, k)` in a
+    // builder) is the one argument `@FR-R-Rebind` takes as the buffer
+    // (`rebind_place`'s `own_buffer`): its site is left to it, as a local's is below.
+    let own_buffer = function.is_argument(v)
+        && data
+            .def(caller)
+            .hidden_return_buffer_attr()
+            .is_some_and(|i| function.var(&data.def(caller).attributes()[i].name) == v);
+    if own_buffer && fills_plain_retbuf(data, function, v, *f) {
+        return Err(REBIND_SITE);
+    }
     if function.is_argument(v) || !(is_record(function.tp(v)) || fn_ref) {
         return Err("not a record local");
     }
@@ -364,24 +375,29 @@ fn decide(
     if !owns_store(function, v, fn_ref) {
         return Err("the local does not own its store");
     }
-    let attrs = data.def(*f).attributes();
     // `@FR-R-Rebind` takes a dense local handed to a callee that fills an unpromoted
     // `__retbuf`: the local's own record is the buffer, written in place, which costs no store
     // where the move frees one and mints another.  Its other conditions are read only on the
     // settled IR, so every such site is left to it, and a variant is made only where that
     // rewrite cannot take the call (a nullable local, a callee with no such buffer) — so no
     // variant is left that nothing calls.
-    if !function.tp(v).peel_optional().1
-        && data
-            .def(*f)
-            .hidden_return_buffer_attr()
-            .is_some_and(|b| attrs[b].name == "__retbuf")
-    {
+    if fills_plain_retbuf(data, function, v, *f) {
         return Err(REBIND_SITE);
     }
     let i = handed_at(data, caller, function, *f, v, args, fn_ref)?;
     answers_param_whole(data, *f, i, fn_ref)?;
     Ok((*f, 1u64 << i))
+}
+
+/// `@FR-R-Rebind`'s callee: a dense local `v` handed to `f`, which fills an unpromoted
+/// `__retbuf` — the shape whose remaining conditions the rebind reads on the settled IR.
+fn fills_plain_retbuf(data: &Data, function: &Function, v: u16, f: u32) -> bool {
+    let attrs = data.def(f).attributes();
+    !function.tp(v).peel_optional().1
+        && data
+            .def(f)
+            .hidden_return_buffer_attr()
+            .is_some_and(|b| attrs[b].name == "__retbuf")
 }
 
 /// An owner, read as the emitted bind will read it (`Function::owns_its_binding`): its deps
