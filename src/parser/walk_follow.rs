@@ -42,6 +42,7 @@ struct FollowIds {
     own_remove: u32,
     create_stack: u32,
     var_ref: u32,
+    clear: u32,
 }
 
 impl FollowIds {
@@ -60,6 +61,7 @@ impl FollowIds {
             own_remove: data.def_nr("OpRemove"),
             create_stack: data.def_nr("OpCreateStack"),
             var_ref: data.def_nr("OpVarRef"),
+            clear: data.def_nr("OpClearVector"),
         };
         let all = [
             ids.remove,
@@ -91,6 +93,10 @@ struct Walked<'a> {
     kept: std::cell::Cell<bool>,
     /// What a removal of the walk's own place moves besides the index (@PLN241 P1b step b).
     own: Own,
+    /// A slice walk's bound its step reads: the end `hi` forward, the start `lo` reverse.  A
+    /// move before it shifts it as it shifts the index, so the slice keeps the elements it
+    /// had (`@FR-I-Position`, the table's `lo` and `hi`).
+    bound: Option<u16>,
 }
 
 /// What a move does to a plain walk beyond the index `x#index` (`@FR-I-Index`).
@@ -360,6 +366,7 @@ impl Parser {
             views: views.as_ref(),
             kept: std::cell::Cell::new(false),
             own: Own::Index,
+            bound: None,
         };
         for stmt in &mut ops[1..] {
             self.follow_in(stmt, &w);
@@ -453,8 +460,15 @@ impl Parser {
     /// The lowering).  A reverse walk steps down from the index and needs no cursor.  The loop
     /// variables follow their element as a registered walk's do ([`Self::loop_views`],
     /// `@FR-I-Item`): the plain step changes how the index moves, not what the loop variable
-    /// names.  Answers the statements to put before the loop (the cursor's start), or `None`
-    /// when the step is not the shape this rewrites (the walk then stays on the table).
+    /// names.  A walk over a slice `v[lo..hi]` (`slice`, its two bound variables) keeps the
+    /// bound its step reads on the same elements: `hi` forward, where the slice's own cursor
+    /// `_next` is the walk's `n`, and `lo` reverse.  Answers the statements to put before the
+    /// loop (the cursor's start), or `None` when the step is not the shape this rewrites (the
+    /// walk then stays on the table).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one walk's shape: its index, vector, names, direction, slice and scope"
+    )]
     pub(super) fn follow_moves_in_a_plain_walk(
         &mut self,
         loop_node: &mut Value,
@@ -462,19 +476,27 @@ impl Parser {
         vec_expr: &Value,
         vectors: &[Value],
         rev: bool,
+        slice: Option<(u16, u16)>,
         scope: u16,
     ) -> Option<Vec<Value>> {
         let ids = FollowIds::of(&self.data)?;
         let Value::Loop(lp) = loop_node.unspan_mut() else {
             return None;
         };
-        if !rev && !has_forward_step(lp.operators.first()?, index, ids.add) {
+        let slice_cursor = match slice {
+            Some(_) if !rev => Some(slice_cursor(lp.operators.first()?, index, ids.add)?),
+            _ => None,
+        };
+        if !rev && slice.is_none() && !has_forward_step(lp.operators.first()?, index, ids.add) {
             return None;
         }
         let views = self.loop_views(&lp.operators, vec_expr, vectors, ids, scope);
         let (header, body) = lp.operators.split_first_mut()?;
         let (own, init) = if rev {
-            if removes_and_inserts(body, vectors, ids, index) {
+            if removes_and_inserts(body, vectors, ids, index)
+                || own_removal_may_repeat(body, index, ids.own_remove)
+                || clears(body, vectors, ids)
+            {
                 let gone = self.vars.add_unique("walk_gone", &Type::Boolean, scope);
                 self.vars.defined(gone);
                 (
@@ -484,6 +506,9 @@ impl Parser {
             } else {
                 (Own::Down(None), Vec::new())
             }
+        } else if let Some(next) = slice_cursor {
+            // The slice's step already reads its cursor: `i = n; n = i + 1`.
+            (Own::Next(next), Vec::new())
         } else {
             let tp = self.vars.tp(index).clone();
             let next = self.vars.add_unique("walk_next", &tp, scope);
@@ -491,6 +516,15 @@ impl Parser {
             cursor_step(header, index, next, ids.add);
             (Own::Next(next), vec![v_set(next, one_past(index, ids))])
         };
+        // `x#last` asks whether a next element is there: forward at `i + 1`, which is the
+        // cursor until the element itself goes; then the cursor is the index, where the
+        // element after it now is.  So it reads the cursor (`@FR-I-Position`).  A slice reads
+        // its cursor already, and a reverse walk the index below, which the fix-ups keep.
+        if let Own::Next(next) = own {
+            for stmt in body.iter_mut() {
+                last_reads_cursor(stmt, index, next, ids);
+            }
+        }
         let w = Walked {
             index,
             vectors,
@@ -499,6 +533,7 @@ impl Parser {
             views: views.as_ref(),
             kept: std::cell::Cell::new(false),
             own,
+            bound: slice.map(|(lo, hi)| if rev { lo } else { hi }),
         };
         for stmt in body {
             self.follow_in(stmt, &w);
@@ -508,7 +543,9 @@ impl Parser {
         {
             lp.operators.insert(1, v_set(lv.keep, Value::Null));
         }
-        if let Own::Next(next) = own {
+        if let Own::Next(next) = own
+            && slice_cursor.is_none()
+        {
             lp.operators.insert(1, v_set(next, one_past(index, ids)));
         }
         if let Own::Down(Some(gone)) = own {
@@ -548,6 +585,7 @@ impl Parser {
             views: None,
             kept: std::cell::Cell::new(false),
             own: Own::Gone,
+            bound: None,
         };
         for stmt in body {
             self.follow_in(stmt, &w);
@@ -566,6 +604,26 @@ impl Parser {
             return;
         }
         node.for_each_child_mut(&mut |c| self.follow_in(c, w));
+        // `clear`: nothing is ahead, and the element given last is gone.  Forward the walk
+        // stands before the first place, `i = -1; n = 0`, so an element added later is given
+        // (`@FR-I-Position`, as the table's `place = -1`); a slice ends where it starts.
+        // Reverse it ends.
+        if let Value::Call(d, args) = node.unspan()
+            && *d == w.ids.clear
+            && names_walked(args.first(), w.vectors)
+        {
+            let mut ops = vec![node.unspan().clone(), v_set(w.index, Value::Int(-1))];
+            match w.own {
+                Own::Next(n) => ops.push(v_set(n, Value::Int(0))),
+                Own::Down(Some(gone)) => ops.push(v_set(gone, Value::Boolean(true))),
+                Own::Index | Own::Down(None) | Own::Gone => return,
+            }
+            if let Some(b) = w.bound {
+                ops.push(v_set(b, Value::Int(0)));
+            }
+            *node.unspan_mut() = v_block(ops, Type::Void, "walk follow");
+            return;
+        }
         if let Value::Call(d, args) = node.unspan()
             && *d == w.ids.remove
             && names_walked(args.first(), w.vectors)
@@ -578,28 +636,57 @@ impl Parser {
         // the element before the place when it removed: the cursor is the place again, one
         // past that index, and the index the place x was removed at (`@FR-I-Index`), so
         // `n == i` says the walk stands in the gap.  Reverse it leaves the index, and `gone`
-        // says so.
+        // says so.  Where the element is already gone it removes nothing (`@FR-I-Remove`):
+        // asked of `n == i` or `gone`, so a second removal in one pass reads no neighbour.
         if let Value::Call(d, args) = node.unspan()
             && *d == w.ids.own_remove
             && matches!(args.first().map(Value::unspan), Some(Value::Var(x)) if *x == w.index)
         {
             let call = node.unspan().clone();
+            // Forward, a `clear` leaves `i` before the first place: no element there either.
+            let present = match w.own {
+                Own::Next(n) => v_if(
+                    FollowIds::call(w.ids.lt, vec![Value::Var(w.index), Value::Int(0)]),
+                    Value::Boolean(false),
+                    FollowIds::call(
+                        w.ids.not,
+                        vec![FollowIds::call(
+                            w.ids.eq,
+                            vec![Value::Var(n), Value::Var(w.index)],
+                        )],
+                    ),
+                ),
+                Own::Down(Some(gone)) => FollowIds::call(w.ids.not, vec![Value::Var(gone)]),
+                Own::Index | Own::Down(None) | Own::Gone => return,
+            };
             let ops = match w.own {
                 Own::Next(n) => {
                     let tp = self.vars.tp(w.index).clone();
                     let at = self.vars.add_unique("walk_own_at", &tp, w.scope);
                     self.vars.defined(at);
-                    vec![
+                    let mut ops = vec![
                         v_set(at, Value::Var(w.index)),
                         call,
                         v_set(n, one_past(w.index, w.ids)),
                         v_set(w.index, Value::Var(at)),
-                    ]
+                    ];
+                    // Forward, a slice's end lies past the element: one less.
+                    if let Some(hi) = w.bound {
+                        ops.push(v_set(
+                            hi,
+                            FollowIds::call(w.ids.min, vec![Value::Var(hi), Value::Int(1)]),
+                        ));
+                    }
+                    ops
                 }
                 Own::Down(Some(gone)) => vec![call, v_set(gone, Value::Boolean(true))],
                 Own::Index | Own::Down(None) | Own::Gone => return,
             };
-            *node.unspan_mut() = v_block(ops, Type::Void, "walk follow");
+            *node.unspan_mut() = v_if(
+                present,
+                v_block(ops, Type::Void, "walk follow"),
+                Value::Null,
+            );
         }
     }
 
@@ -663,10 +750,13 @@ impl Parser {
             own
         });
         ops.push(v_set(r, FollowIds::call(w.ids.remove, args)));
-        let fix = removal_fixup(k, &vector, w);
+        let mut fix = vec![removal_fixup(k, &vector, w)];
+        if let Some(b) = w.bound {
+            fix.push(index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, (b, b), w));
+        }
         ops.push(v_if(
             Value::Var(r),
-            v_block(vec![fix], Type::Void, "walk follow"),
+            v_block(fix, Type::Void, "walk follow"),
             Value::Null,
         ));
         if let (Some(lv), Some(own)) = (w.views, own) {
@@ -741,6 +831,11 @@ impl Parser {
             vec![FollowIds::call(w.ids.is_null, vec![Value::Var(x)])],
         );
         let mut then = vec![fix];
+        // An insert before a slice's bound moves it (`k < b`): one at the end itself lands
+        // past the slice.
+        if let Some(b) = w.bound {
+            then.push(index_fixup(k, &vector, -1, w.ids.lt, w.ids.add, (b, b), w));
+        }
         if let Some(lv) = w.views {
             then.push(v_block(
                 self.reaim(&vector, lv, w),
@@ -975,6 +1070,71 @@ impl MoveOrder {
     }
 }
 
+/// Does `body` clear the walked vector?  A reverse walk then keeps `gone`, which the clear
+/// sets: no element is left for `x#remove`.
+fn clears(body: &[Value], vectors: &[Value], ids: FollowIds) -> bool {
+    body.iter().any(|s| {
+        s.any_node(
+            &mut |n| matches!(n, Value::Call(d, a) if *d == ids.clear && names_walked(a.first(), vectors)),
+        )
+    })
+}
+
+/// `@FR-I-Position` — `v.clear()` in a walk's body is the standard library's one-statement
+/// `clear`, which the walk forms read as the move it makes: `OpClearVector(v)` in its place.
+pub(super) fn spell_vector_clears(body: &mut [Value], data: &Data) {
+    let op = data.def_nr("OpClearVector");
+    if op == u32::MAX {
+        return;
+    }
+    let is_clear = |d: u32| {
+        let def = data.def(d);
+        def.original_name() == "clear" && def.position.file.as_str().ends_with("01_code.loft") && {
+            let mut calls = 0;
+            let mut only = true;
+            def.code.walk(&mut |n| {
+                if let Value::Call(c, a) = n {
+                    calls += 1;
+                    only &= *c == op
+                        && matches!(a.as_slice(), [x] if matches!(x.unspan(), Value::Var(0)));
+                }
+            });
+            calls == 1 && only
+        }
+    };
+    for stmt in body {
+        stmt.map_nodes(&mut |n| {
+            if let Value::Call(d, args) = n
+                && args.len() == 1
+                && is_clear(*d)
+            {
+                *n = Value::Call(op, std::mem::take(args));
+            }
+        });
+    }
+}
+
+/// Can the walk's own removal `x#remove` run twice in one pass: it is written twice, or once
+/// inside a loop of the body?  The plain step steps the index back at each, so only the walk
+/// that knows its element is gone answers the second ([`Own`]).
+pub(super) fn own_removal_may_repeat(body: &[Value], index: u16, own_remove: u32) -> bool {
+    fn count(n: &Value, index: u16, own_remove: u32, in_loop: bool, seen: &mut usize) {
+        if let Value::Call(d, args) = n
+            && *d == own_remove
+            && matches!(args.first().map(Value::unspan), Some(Value::Var(x)) if *x == index)
+        {
+            *seen += if in_loop { 2 } else { 1 };
+        }
+        let in_loop = in_loop || matches!(n, Value::Loop(_));
+        n.for_each_child(&mut |c| count(c, index, own_remove, in_loop, seen));
+    }
+    let mut seen = 0;
+    for s in body {
+        count(s, index, own_remove, false, &mut seen);
+    }
+    seen > 1
+}
+
 /// `if (k < 0 ? k + len + 1 : k) == at { at = null }`: the removal took the walked vector
 /// out of its holder (`len` is the length after it).
 fn own_place_gone(k: u16, vector: &Value, w: &Walked<'_>) -> Value {
@@ -1022,6 +1182,53 @@ fn is_forward_step(n: &Value, index: u16, add: u32) -> bool {
         && matches!(rhs.unspan(), Value::Call(d, a) if *d == add
             && matches!(a.as_slice(), [l, r] if matches!(l.unspan(), Value::Var(v) if *v == index)
                 && matches!(r.unspan(), Value::Int(1)))))
+}
+
+/// In each `x#last` of a forward whole walk, `if i + 1 < 0 { true } else { len(v) <= i + 1 }`,
+/// `i + 1` becomes the cursor `n`.
+fn last_reads_cursor(node: &mut Value, index: u16, next: u16, ids: FollowIds) {
+    let one_on = |e: &Value| {
+        matches!(e.unspan(), Value::Call(d, a) if *d == ids.add
+            && matches!(a.as_slice(), [l, r] if matches!(l.unspan(), Value::Var(v) if *v == index)
+                && matches!(r.unspan(), Value::Int(1))))
+    };
+    let is_last = |n: &Value| {
+        let Value::If(cond, then_b, else_b) = n.unspan() else {
+            return false;
+        };
+        matches!(then_b.unspan(), Value::Boolean(true))
+            && matches!(cond.unspan(), Value::Call(d, a) if *d == ids.lt
+                && matches!(a.as_slice(), [e, z] if one_on(e) && matches!(z.unspan(), Value::Int(0))))
+            && matches!(else_b.unspan(), Value::Call(d, a) if *d == ids.le
+                && matches!(a.as_slice(), [l, e] if one_on(e)
+                    && matches!(l.unspan(), Value::Call(ld, _) if *ld == ids.len)))
+    };
+    if is_last(node) {
+        node.map_nodes(&mut |n| {
+            if one_on(n) {
+                *n = Value::Var(next);
+            }
+        });
+        return;
+    }
+    node.for_each_child_mut(&mut |c| last_reads_cursor(c, index, next, ids));
+}
+
+/// A forward slice walk's cursor `n`, read off its step `i = n; n = n + 1`.
+fn slice_cursor(header: &Value, index: u16, add: u32) -> Option<u16> {
+    let mut found = None;
+    header.any_node(&mut |n| {
+        if let Value::Set(x, rhs) = n
+            && *x == index
+            && let Value::Var(c) = rhs.unspan()
+            && header.any_node(&mut |m| is_forward_step(m, *c, add))
+        {
+            found = Some(*c);
+            return true;
+        }
+        false
+    });
+    found
 }
 
 /// `i = i + 1` becomes `i = n`: the step reads the cursor the moves kept.

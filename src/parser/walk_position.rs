@@ -2101,6 +2101,9 @@ impl Parser {
         fn_scope: u16,
     ) -> Option<&'static str> {
         let mut grown = Vec::new();
+        if let Value::Loop(lp) = ops[*i].unspan_mut() {
+            super::walk_follow::spell_vector_clears(&mut lp.operators[1..], &self.data);
+        }
         let decline_reason = self.walk_decline_reason(&ops[*i], kind, src_places, env, &mut grown);
         // @PLN241 P1c — a walk that only a holder's growth reaches re-reads its vector
         // from a root the growth does not move, and keeps its plain step
@@ -2123,15 +2126,30 @@ impl Parser {
         // makes by a name of the walked vector follows them beside each move, without the
         // table (`walk_follow.rs`, `LOFT_NO_WALK_FIXUP=1` registers it as before).
         let mut body_form = false;
-        if !holder_form
-            && decline_reason == Some("move_body")
-            && let VecWalkKind::Whole {
+        let (vec_expr, iter_var, rev, slice) = match kind {
+            VecWalkKind::Whole {
                 vec_expr,
                 iter_var,
                 rev,
-            } = kind
-            && let Some(names) =
-                self.followable_body_moves(&ops[*i], *iter_var, vec_expr, src_places, env)
+            } => (vec_expr, iter_var, rev, None),
+            VecWalkKind::Slice {
+                vec_expr,
+                iter_var,
+                lo_var,
+                hi_var,
+                rev,
+            } => (vec_expr, iter_var, rev, Some((*lo_var, *hi_var))),
+        };
+        if !holder_form
+            && decline_reason == Some("move_body")
+            && let Some(names) = self.followable_body_moves(
+                &ops[*i],
+                *iter_var,
+                vec_expr,
+                slice.map(|s| (s, *rev)),
+                src_places,
+                env,
+            )
             && (grown.is_empty() || {
                 let scope = HolderScope {
                     code: &env.code,
@@ -2147,6 +2165,7 @@ impl Parser {
                 vec_expr,
                 &names,
                 *rev,
+                slice,
                 fn_scope,
             )
         {
@@ -2359,10 +2378,19 @@ impl Parser {
             VecWalkKind::Whole { iter_var, .. } | VecWalkKind::Slice { iter_var, .. } => *iter_var,
         };
         let is_slice = matches!(kind, VecWalkKind::Slice { .. });
+        // `@FR-I-Remove` — the plain step answers a walk's own removal by stepping the index
+        // back, which a second removal in one pass would read as the element before: one that
+        // can run twice is a move the plain walk follows (`walk_follow.rs`), which knows the
+        // element is gone and removes nothing then.
         let has_whole_last = !is_slice
-            && body_stmts
+            && (body_stmts
                 .iter()
-                .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)));
+                .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)))
+                || super::walk_follow::own_removal_may_repeat(
+                    body_stmts,
+                    iter_var,
+                    env.op_ids.op_remove,
+                ));
 
         // @PLN241 P1b — what a statement after which every path leaves the walk moves, the walk
         // never steps over: its effects are read off the body without those statements.
@@ -2758,35 +2786,44 @@ impl Parser {
     /// of a `Set`, as [`Parser::follow_moves_in_a_plain_walk`] rewrites it) or a removal by
     /// one of those names.  `None` keeps the table: a move of another kind (`clear`,
     /// `keep_range`, a keyed removal, another walk's `#remove`), a move of the holder or by a
-    /// name the body re-binds or hands on, and a body that reads `#last`, which the plain
-    /// step answers against the index, which an own removal leaves behind its cursor.
+    /// name the body re-binds or hands on.  A body that reads `#last` is followed too: the
+    /// form has it read the cursor.  A
+    /// walk over a slice (`slice`: its bounds and direction) is followed the same way; the
+    /// slice's own cursor is its step's.
     fn followable_body_moves(
         &self,
         loop_node: &Value,
         iter_var: u16,
         vec_expr: &Value,
+        slice: Option<((u16, u16), bool)>,
         src_places: &[ReplacePlace],
         env: &FnWalkEnv<'_>,
     ) -> Option<Vec<Value>> {
         if crate::env_once!(std::env::var("LOFT_NO_WALK_FIXUP").is_ok_and(|v| v != "0")) {
             return None;
         }
+        if slice.is_some()
+            && crate::env_once!(std::env::var("LOFT_NO_WALK_FIXUP_SLICE").is_ok_and(|v| v != "0"))
+        {
+            return None;
+        }
         let Value::Loop(lp) = loop_node.unspan() else {
             return None;
         };
         let body = &lp.operators[1..];
-        if body
-            .iter()
-            .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)))
-        {
-            return None;
-        }
         // The step the form rewrites must be there before anything is rewritten: a walk
-        // that falls back to the table is left as the parser wrote it.
-        let rev = has_rev_init_for(iter_var, &[], env.op_ids.len_vec)
-            || lp.operators[0]
-                .any_node(&mut |n| matches!(n, Value::Block(rb) if rb.name == "rev step"));
+        // that falls back to the table is left as the parser wrote it.  A forward slice
+        // steps on its own cursor, which the form reads in place.
+        let rev = match slice {
+            Some((_, rev)) => rev,
+            None => {
+                has_rev_init_for(iter_var, &[], env.op_ids.len_vec)
+                    || lp.operators[0]
+                        .any_node(&mut |n| matches!(n, Value::Block(rb) if rb.name == "rev step"))
+            }
+        };
         if !rev
+            && slice.is_none()
             && !super::walk_follow::has_forward_step(
                 &lp.operators[0],
                 iter_var,
@@ -2824,7 +2861,7 @@ impl Parser {
                             if !own && reaches(args.get(1)) {
                                 ok = false;
                             }
-                        } else if *d == insert || *d == remove {
+                        } else if *d == insert || *d == remove || name == "OpClearVector" {
                             if reaches(args.first()) {
                                 if !super::walk_follow::names_walked(args.first(), &names) {
                                     ok = false;
@@ -2835,8 +2872,7 @@ impl Parser {
                             }
                         } else if matches!(
                             name,
-                            "OpClearVector"
-                                | "OpClear"
+                            "OpClear"
                                 | "OpKeepRange"
                                 | "OpKeepVectorRange"
                                 | "OpPrependVector"
@@ -2853,6 +2889,29 @@ impl Parser {
                     _ => {}
                 }
             });
+        }
+        // A `clear` leaves the plain walk before the first place, `i = -1`, where the rule has
+        // `x#index` the position x was removed at (`@FR-I-Index`): a body that clears and
+        // reads `x#index` keeps the table.  `x#remove` and `x#last` read it right (a clear
+        // leaves no element, and none ahead).
+        let clear = self.data.def_nr("OpClearVector");
+        let clears = body.iter().any(|s| {
+            s.any_node(&mut |n| {
+                matches!(n, Value::Call(d, a) if *d == clear
+                    && super::walk_follow::names_walked(a.first(), &names))
+            })
+        });
+        // The walk's own end tests (`if len(v) <= i { break }`) read the index too.
+        let ends_the_walk = |s: &Value| {
+            matches!(s.unspan(), Value::If(_, then_b, _)
+                if matches!(then_b.unspan(), Value::Block(b) if b.name == "break"))
+        };
+        if clears
+            && body.iter().filter(|s| !ends_the_walk(s)).any(|s| {
+                reads_index_beyond_remove_and_last(s, iter_var, slice.map(|s| s.0), env.op_ids)
+            })
+        {
+            return None;
         }
         (ok && inserts == set_inserts && !names.is_empty()).then_some(names)
     }
@@ -2879,6 +2938,7 @@ impl Parser {
         let movers = [
             self.data.def_nr("OpRemoveVector"),
             self.data.def_nr("OpInsertVector"),
+            self.data.def_nr("OpClearVector"),
         ];
         let mut out = Vec::new();
         for stmt in body {
@@ -3883,6 +3943,40 @@ fn rewrite_walk_last_in_body(
             rewrite_walk_last_in_body(r, iter_var, slice_bounds, last_call, ids);
         }
         _ => {}
+    }
+}
+
+/// Does `node` read the walk's index `i` other than as `x#remove`'s place or in `x#last`?
+fn reads_index_beyond_remove_and_last(
+    node: &Value,
+    iter_var: u16,
+    slice: Option<(u16, u16)>,
+    ids: WalkOpIds,
+) -> bool {
+    let last = match slice {
+        None => is_whole_walk_last_expr(node, iter_var, ids),
+        Some((lo, hi)) => is_slice_walk_last_expr(node, iter_var, lo, hi, ids),
+    };
+    if last {
+        return false;
+    }
+    match node {
+        Value::Var(v) => *v == iter_var,
+        Value::Call(d, args)
+            if *d == ids.op_remove
+                && matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == iter_var) =>
+        {
+            args[1..]
+                .iter()
+                .any(|a| reads_index_beyond_remove_and_last(a, iter_var, slice, ids))
+        }
+        _ => {
+            let mut found = false;
+            node.for_each_child(&mut |c| {
+                found = found || reads_index_beyond_remove_and_last(c, iter_var, slice, ids);
+            });
+            found
+        }
     }
 }
 
