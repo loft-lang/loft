@@ -38,9 +38,11 @@ Two reader groups must always be able to follow the text:
 
 **Where this bar applies (audience matters):**
 
-- **Always — no exception:** code comments, and any **user-facing** or
-  **on-ramp** documentation (install guide, first-program walkthrough, library
-  usage). This is where these two reader groups actually land, and it is exactly
+- **Always — no exception:** code comments, commit messages, PR text, and any
+  **user-facing** or **on-ramp** documentation (install guide, first-program
+  walkthrough, library usage).  Commits and PR text are public: they describe and
+  explain what is in the change, not how it was made
+  ([DEVELOPMENT.md § Commit message style](DEVELOPMENT.md#commit-message-style)). This is where these two reader groups actually land, and it is exactly
   [Goal B — "legible on contact"](GOALS_RELEASE.md#goal-b--release--legibility). A clean
   on-ramp that only a senior native speaker can read fails Goal B.
 - **Maintainer-facing design docs** (most of `doc/claude/`, e.g. `GOALS.md`,
@@ -64,7 +66,7 @@ short is the goal — not long and simple.
 
 ### Earn trust, do not ask for it
 
-A guideline for public text — the release notes, CHANGELOG.md, user docs, a post: earn a
+A guideline for public text — the release notes, CHANGELOG.md, user docs, a commit, a PR, a post: earn a
 programmer's trust with facts the reader can check, rather than asking for it.  Say what
 changed and what a program now does, and keep superlatives out ("ahead of", "the first").  A
 measured comparison is fine when it names what it measured; a sweeping claim is not.

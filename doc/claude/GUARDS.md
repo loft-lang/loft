@@ -241,15 +241,15 @@ debug build of its commit, and one per fix adds up to hours on a loaded box.
 ### The patch receipt — `@falsified-by:`
 
 The durable form carries the defect instead of pointing at it, and it stays durable only while
-it APPLIES.  A receipt the code moved out from under is cured at PR time, on a runner, not on
-each join: `.github/workflows/receipts.yml` (`scripts/receipts_ci.py`) re-applies every stale
+it APPLIES.  A receipt the code moved out from under is cured nightly on `main`, on a runner,
+not on each join or PR: `.github/workflows/receipts.yml` (`scripts/receipts_ci.py`) re-applies every stale
 patch by a clean three-way merge, re-scores it with `falsify.sh --patch` — under every
 `LOFT_X=value` its receipt's **ARMED** label names, so a receipt that needs a switch is scored
 the way it was recorded (`FALSIFY_NATIVE=rust` there is refused: the rustc writer is gone, and
 such a guard is falsified again on the C leg or the interpreter) — and then runs
 `doc_hygiene::every_patch_receipt_still_applies` (ignored per commit for that reason).  A
 dispatch on the branch commits the refreshed patches back (`scripts/derive-ci.sh --workflow
-receipts.yml`); the PR's own run fails only on a WILD SWING — a guard its patch fails to
+receipts.yml`); the nightly run fails only on a WILD SWING — a guard its patch fails to
 falsify, or a patch whose own lines changed, which is re-derived by hand at the current tree.
 `tests/falsified_patches.baseline` lists the known-stale receipts, and it only shrinks.
 **`// @falsified-by: tests/falsified/<guard>.patch`** names a patch that reintroduces the fault
