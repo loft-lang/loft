@@ -3040,7 +3040,8 @@ impl Parser {
     }
 
     /// Does `mover` name another element of the holder `vec_expr` reads its vector from: the
-    /// same chain, but one element read at another constant index (`vv[0]` beside `vv[1]`)?
+    /// same chain, but one element read at another constant index (`vv[0]` beside `vv[1]`),
+    /// or one keyed lookup at another constant key (`h["a"]` beside `h["b"]`)?
     /// The place match erases an element's index, so such a move counts as one that may reach
     /// the walk.  It cannot while the holder keeps its elements where they are, which the walk
     /// forms ask of every move first: a move of the holder itself is not followed by them.
@@ -3058,12 +3059,14 @@ impl Parser {
             if da != db || aa.len() != ab.len() || aa.is_empty() {
                 return false;
             }
-            if element(*da)
-                && let (Some(Value::Int(x)), Some(Value::Int(y))) =
-                    (aa.last().map(Value::unspan), ab.last().map(Value::unspan))
-                && x != y
-                && aa[..aa.len() - 1] == ab[..ab.len() - 1]
-            {
+            // Two constants of one kind: two elements, or two records under two keys (a
+            // keyed collection holds one record per key).
+            let differ = match (aa.last().map(Value::unspan), ab.last().map(Value::unspan)) {
+                (Some(Value::Int(x)), Some(Value::Int(y))) => x != y,
+                (Some(Value::Text(x)), Some(Value::Text(y))) => x != y,
+                _ => false,
+            };
+            if element(*da) && differ && aa[..aa.len() - 1] == ab[..ab.len() - 1] {
                 return true;
             }
             aa[1..] == ab[1..] && apart(&aa[0], &ab[0], element)
@@ -3077,7 +3080,7 @@ impl Parser {
         let element = |d: u32| {
             matches!(
                 self.data.def(d).name(),
-                "OpGetVector" | "OpGetVectorNullable"
+                "OpGetVector" | "OpGetVectorNullable" | "OpGetRecord"
             )
         };
         if !apart(&a, &b, &element) {
@@ -3120,6 +3123,9 @@ impl Parser {
                 if matches!(name, "OpCreateStack" | "OpVarRef") {
                     return self.walked_chain(&args[0], env, depth + 1);
                 }
+                // A keyed lookup (`db.bags["a"]`) names one record while the walk runs: a key
+                // field cannot be written, and a removal, replacement or clear of the keyed
+                // collection is a move of the walk's holder, which keeps the table.
                 if !matches!(
                     name,
                     "OpGetField"
@@ -3127,6 +3133,7 @@ impl Parser {
                         | "OpGetVectorNullable"
                         | "OpVectorRef"
                         | "OpVectorRefNullable"
+                        | "OpGetRecord"
                 ) {
                     return None;
                 }
@@ -3135,6 +3142,7 @@ impl Parser {
                 for a in &args[1..] {
                     match a.unspan() {
                         Value::Int(_) | Value::Var(_) => out.push(a.unspan().clone()),
+                        Value::Text(_) if name == "OpGetRecord" => out.push(a.unspan().clone()),
                         _ => return None,
                     }
                 }

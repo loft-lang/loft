@@ -99,6 +99,32 @@ struct Walked<'a> {
     /// move before it shifts it as it shifts the index, so the slice keeps the elements it
     /// had (`@FR-I-Position`, the table's `lo` and `hi`).
     bound: Option<u16>,
+    /// The walk's own view of its vector (`_vector_N`), where the loop still reads it: a
+    /// fix-up reads the vector through it rather than through a mover's expression that
+    /// unwraps a lookup, which it would otherwise repeat at each use.
+    view: Option<Value>,
+}
+
+impl Walked<'_> {
+    /// The vector a fix-up beside `mover` reads: the walk's view where the mover's
+    /// expression holds a block (`db.bags["a"]!.items`), the expression itself otherwise.
+    /// Both name the walked vector (`names_exactly`).
+    fn fixup_vector(&self, mover: &Value) -> Value {
+        match &self.view {
+            Some(v) if mover.any_node(&mut |n| matches!(n, Value::Block(_))) => v.clone(),
+            _ => mover.clone(),
+        }
+    }
+}
+
+/// The walk's view `vec_expr`, where it is a variable `code` still reads.
+fn live_view(vec_expr: &Value, code: &[Value]) -> Option<Value> {
+    let Value::Var(v) = vec_expr.unspan() else {
+        return None;
+    };
+    code.iter()
+        .any(|s| s.any_node(&mut |n| matches!(n, Value::Var(x) if x == v)))
+        .then(|| Value::Var(*v))
 }
 
 /// What a move does to a plain walk beyond the index `x#index` (`@FR-I-Index`).
@@ -369,6 +395,7 @@ impl Parser {
             kept: std::cell::Cell::new(false),
             own: Own::Index,
             bound: None,
+            view: live_view(vec_expr, ops),
         };
         for stmt in &mut ops[1..] {
             self.follow_in(stmt, &w);
@@ -493,6 +520,7 @@ impl Parser {
             return None;
         }
         let views = self.loop_views(&lp.operators, vec_expr, vectors, ids, scope);
+        let view = live_view(vec_expr, &lp.operators);
         let (header, body) = lp.operators.split_first_mut()?;
         let (own, init) = if rev {
             if removes_and_inserts(body, vectors, ids, index)
@@ -536,6 +564,7 @@ impl Parser {
             kept: std::cell::Cell::new(false),
             own,
             bound: slice.map(|(lo, hi)| if rev { lo } else { hi }),
+            view,
         };
         for stmt in body {
             self.follow_in(stmt, &w);
@@ -588,6 +617,7 @@ impl Parser {
             kept: std::cell::Cell::new(false),
             own: Own::Gone,
             bound: None,
+            view: None,
         };
         for stmt in body {
             self.follow_in(stmt, &w);
@@ -731,7 +761,7 @@ impl Parser {
             .vars
             .add_unique("walk_removed", &Type::Boolean, w.scope);
         self.vars.defined(r);
-        let vector = args[0].clone();
+        let vector = w.fixup_vector(&args[0]);
         // C14 — the element itself: copied into the keep record before it goes.
         let own = w.views.map(|lv| {
             let own = self.vars.add_unique("walk_own", &Type::Boolean, w.scope);
@@ -767,7 +797,7 @@ impl Parser {
     fn followed_hash_removal(&mut self, args: Vec<Value>, w: &Walked<'_>) -> Value {
         let ids = w.ids;
         let i = Value::Var(w.index);
-        let vector = args[0].clone();
+        let vector = w.fixup_vector(&args[0]);
         let int_tp = self.vars.tp(w.index).clone();
         // The element's identity, borrowed from the walked vector's root.  Named as the
         // lowering's record lookups are (`__ref_`), which the scope pass keeps a view across a
@@ -937,7 +967,7 @@ impl Parser {
     fn followed_insert(&mut self, x: u16, mut args: Vec<Value>, w: &Walked<'_>) -> Value {
         let mut ops = Vec::new();
         let k = self.move_index(&mut args, 2, &mut ops, w);
-        let vector = args[0].clone();
+        let vector = w.fixup_vector(&args[0]);
         ops.push(v_set(x, FollowIds::call(w.ids.insert, args)));
         let i = w.index;
         // An insert at or before the index moves the cursor: `k <= i`, which is `k < n` while
@@ -1402,11 +1432,16 @@ pub(super) fn names_walked(arg: Option<&Value>, vectors: &[Value]) -> bool {
     arg.is_some_and(|a| vectors.contains(a.unspan()))
 }
 
-/// The variable a vector expression is read from: `v`, or `b` of `b.v` / `b.s.v`.
+/// The variable a vector expression is read from: `v`, or `b` of `b.v` / `b.s.v`, or of
+/// `b.h["k"]!.v` (the unwrap reads what its temporary was set to).
 fn root_var(expr: &Value) -> Option<u16> {
     match expr.unspan() {
         Value::Var(v) => Some(*v),
         Value::Call(_, args) => root_var(args.first()?),
+        Value::Block(bl) if bl.name == "ncr" => match bl.operators.first().map(Value::unspan) {
+            Some(Value::Set(_, rhs)) => root_var(rhs),
+            _ => None,
+        },
         _ => None,
     }
 }
