@@ -1,0 +1,13 @@
+diff --git a/src/parser/walk_position.rs b/src/parser/walk_position.rs
+index d0dab2d343..f88889f882 100644
+--- a/src/parser/walk_position.rs
++++ b/src/parser/walk_position.rs
+@@ -248,7 +248,7 @@ impl Parser {
+             let fnref_targets = collect_fnref_targets(&code_snapshot);
+             // `LOFT_NO_WALK_CLOSURE_BUILDS=1` reads them off the emptied definition, as none.
+             let clos_builds =
+-                if crate::env_once!(std::env::var_os("LOFT_NO_WALK_CLOSURE_BUILDS").is_some()) {
++                if true {
+                     HashMap::default()
+                 } else {
+                     collect_closure_builds(&code_snapshot, &self.data, self)

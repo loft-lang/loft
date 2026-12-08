@@ -126,6 +126,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C147](DESIGN_DECISIONS_COLLECTIONS.md#c147--an-index-is-a-btree-of-key-parts-and-record-numbers-kept-apart-from-the-records) — An `index` is a B+tree of key parts and record numbers, kept apart from the records
 - [C151](DESIGN_DECISIONS_COLLECTIONS.md#c151--a-hash-walks-in-key-order-a-walk-that-needs-no-order-says-unorderedh) — A hash walks in key order; a walk that needs no order says `unordered(h)`
 - [C152](DESIGN_DECISIONS_COLLECTIONS.md#c152--a-data-structure-may-have-several-layouts-side-by-side-and-every-build-reads-and-writes-them-all) — A data structure may have several layouts side by side, and every build reads and writes them all
+- [C195](DESIGN_DECISIONS_COLLECTIONS.md#c195--a-vector-walk-follows-its-moves-in-the-compiled-code-where-the-compiler-can-prove-the-form-the-walk-table-serves-the-rest) — A vector walk follows its moves in the compiled code where the compiler can prove the form; the walk table serves the rest
 
 ## Failure — [DESIGN_DECISIONS_FAILURE.md](DESIGN_DECISIONS_FAILURE.md)
 

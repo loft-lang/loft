@@ -7372,7 +7372,7 @@ fn walk_end_frame_r(s: &mut State, r: Regs) -> Regs {
 #[inline(always)]
 fn walk_reordered<const F: bool>(s: &mut State) {
     let v_vec = s.get_stack_m::<F, DbRef>();
-    crate::walks::reordered(&v_vec, &s.database.allocations);
+    crate::walks::reordered(&v_vec, &mut s.database.allocations);
 }
 
 fn walk_reordered_r(s: &mut State, r: Regs) -> Regs {
