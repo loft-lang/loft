@@ -8733,29 +8733,7 @@ impl Parser {
             {
                 yielded.push(param);
             }
-            // `@FR-H-Read` — an instance hands the caller the store its returned local's
-            // dependencies name, and frees every other.  A local bound in more than one store
-            // holds, at the return, the store of whichever bind ran last on the path taken
-            // (`r = []; for x in v { r = [x] + r; } r` holds the first bind's store when the
-            // loop ran no round), and a rebind can leave its dependencies naming no store at
-            // all (`r = v; while … { r = r + v; } r` appends in place and depends on itself).
-            // Either way the dependencies are not the store the value is in, so the return
-            // delivers a copy, and every store the local held is freed as any local's is.  The
-            // concrete twin writes each bind into its return buffer instead.
-            let rebound: Vec<u16> = (0..self.vars.count())
-                .filter(|&y| {
-                    !self.vars.is_argument(y)
-                        && matches!(self.vars.tp(y).base(), Type::Vector(_, _))
-                        && Self::yields_var(&bl.operators, y)
-                        && {
-                            let stores = self.bound_stores(&bl.operators, y);
-                            let mut deps = self.vars.tp(y).depend();
-                            deps.sort_unstable();
-                            deps.dedup();
-                            !stores.is_empty() && deps != stores
-                        }
-                })
-                .collect();
+            let rebound = self.locals_returned_from_another_store(&bl.operators);
             if let Some(&first) = yielded.first().or(rebound.first())
                 && let Type::Vector(elm, _) = self.vars.tp(first).base().clone()
             {
@@ -8955,7 +8933,32 @@ impl Parser {
         acc.0 && acc.1
     }
 
-    /// Does the body hand `x` up — as the tail or through a `return`?
+    /// `@FR-H-Read` — an instance hands the caller the store its returned local's
+    /// dependencies name, and frees every other.  A local bound in more than one store
+    /// holds, at the return, the store of whichever bind ran last on the path taken
+    /// (`r = []; for x in v { r = [x] + r; } r` holds the first bind's store when the
+    /// loop ran no round), and a rebind can leave its dependencies naming no store at
+    /// all (`r = v; while … { r = r + v; } r` appends in place and depends on itself).
+    /// Either way the dependencies are not the store the value is in, so the return
+    /// delivers a copy, and every store the local held is freed as any local's is.  The
+    /// concrete twin writes each bind into its return buffer instead.
+    fn locals_returned_from_another_store(&self, ops: &[Value]) -> Vec<u16> {
+        (0..self.vars.count())
+            .filter(|&y| {
+                !self.vars.is_argument(y)
+                    && matches!(self.vars.tp(y).base(), Type::Vector(_, _))
+                    && Self::yields_var(ops, y)
+                    && {
+                        let stores = self.bound_stores(ops, y);
+                        let mut deps = self.vars.tp(y).depend();
+                        deps.sort_unstable();
+                        deps.dedup();
+                        !stores.is_empty() && deps != stores
+                    }
+            })
+            .collect()
+    }
+
     /// The stores the body binds `x` in, sorted: the `s` of each `Set(x, OpGetField(s, …))` a
     /// whole write of a vector local lowers to.  A bind of any other shape (a call's result) is
     /// not counted, so an empty answer means "not known here" and leaves the return alone.
@@ -8979,6 +8982,7 @@ impl Parser {
         stores
     }
 
+    /// Does the body hand `x` up — as the tail or through a `return`?
     fn yields_var(ops: &[Value], x: u16) -> bool {
         fn leaf(v: &Value, x: u16, tail: bool) -> bool {
             match v.unspan() {
