@@ -11,6 +11,7 @@ use crt;
 use frame;
 use report;
 use scope;
+use scope_closure_keep;
 use own;
 use state;
 use fill_run;
@@ -256,22 +257,45 @@ fn escape_code_text(code: vector<u8>, at: integer, n: integer) -> text {
     return "null";
   }
   out = "\"";
-  for i in 0..n {
-    c = read_u8(code, at + i);
-    if c == 10 {
+  i = 0;
+  while i < n {
+    b0 = read_u8(code, at + i);
+    cp = b0;
+    if b0 < 128 {
+      i += 1;
+    } else if b0 >= 192 && b0 < 224 && i + 1 < n {
+      b1 = read_u8(code, at + i + 1);
+      cp = ((b0 & 31) << 6) | (b1 & 63);
+      i += 2;
+    } else if b0 >= 224 && b0 < 240 && i + 2 < n {
+      b1 = read_u8(code, at + i + 1);
+      b2 = read_u8(code, at + i + 2);
+      cp = ((b0 & 15) << 12) | ((b1 & 63) << 6) | (b2 & 63);
+      i += 3;
+    } else if b0 >= 240 && i + 3 < n {
+      b1 = read_u8(code, at + i + 1);
+      b2 = read_u8(code, at + i + 2);
+      b3 = read_u8(code, at + i + 3);
+      cp = ((b0 & 7) << 18) | ((b1 & 63) << 12) | ((b2 & 63) << 6) | (b3 & 63);
+      i += 4;
+    } else {
+      cp = 65533;
+      i += 1;
+    }
+    if cp == 10 {
       out += "\\n";
-    } else if c == 13 {
+    } else if cp == 13 {
       out += "\\r";
-    } else if c == 9 {
+    } else if cp == 9 {
       out += "\\t";
-    } else if c == 34 {
+    } else if cp == 34 {
       out += "\\\"";
-    } else if c == 92 {
+    } else if cp == 92 {
       out += "\\\\";
-    } else if c == 0 {
+    } else if cp == 0 {
       out += "\\0";
     } else {
-      out += "{c as character}";
+      out += "{cp as character}";
     }
   }
   out + "\""
@@ -629,7 +653,7 @@ pub fn dump_variables_with_live(b: ir::Bundle, d: ir::Definition, sops: scope::O
     sc = if v.argument { "0" } else if v.scope == 65535 { "-" } else { "{v.scope}" };
     fd = iv.first_def[vi] ?? 4294967295;
     lu = iv.last_use[vi] ?? 0;
-    live = if v.argument || fd == 4294967295 { "-" } else { "[{fd}, {lu}]" };
+    live = if fd == 4294967295 { "-" } else { "[{fd}, {lu}]" };
     r += "  {vi:<4} {arg:<4} {v.name:<20} {report::short_type(v.type_def[0] ?? ir::TyVoid):<14} {sc:<6} {frame::slot(f, vi):<12} {live}\n";
   }
   r + "\n"
@@ -700,21 +724,29 @@ fn shown_dump_field(f: ir::DbField) -> boolean {
 }
 
 fn enum_val_name(ts: vector<ir::DbType>, tp: integer, val: integer) -> text {
+  if tp < 0 || tp >= len(ts) {
+    return "unknown";
+  }
   if val <= 0 {
     return "null";
-  }
-  if tp < 0 || tp >= len(ts) {
-    return "?";
   }
   match ts[tp]!.parts[0]! {
     PtEnum { values } => {
       if val - 1 < len(values) {
         return values[val - 1]!.name;
       }
-      "?"
+      "null"
     }
-    _ => "?",
+    _ => "null",
   }
+}
+
+fn dump_child_is_value(ts: vector<ir::DbType>, content: integer) -> boolean {
+  if content < 0 || content >= len(ts) {
+    return false;
+  }
+  nm = ts[content]!.name;
+  !nm.starts_with("__closure_")
 }
 
 fn dump_compact_at(buf: &vector<u8>, ts: vector<ir::DbType>, store_nr: integer, rec: integer, pos: integer, tp: integer, indent: integer, max_depth: integer, max_elems: integer, o: &text) {
@@ -748,6 +780,11 @@ fn dump_compact_at(buf: &vector<u8>, ts: vector<ir::DbType>, store_nr: integer, 
     return;
   }
   if tp == 5 {
+    text_nr = crt::get_w(8, store_nr, rec, pos, 0, 0) ?? 0;
+    if text_nr == 0 {
+      o += "<bad-text:0>";
+      return;
+    }
     s = crt::show_leaf_in(buf, 5, store_nr, rec, pos, 2, 0, false);
     o += s;
     return;
@@ -832,8 +869,10 @@ fn dump_compact_at(buf: &vector<u8>, ts: vector<ir::DbType>, store_nr: integer, 
       crec = crt::get_w(8, store_nr, rec, pos, 0, 0) ?? 0;
       if crec == 0 {
         o += "null";
-      } else {
+      } else if dump_child_is_value(ts, content) {
         dump_compact_at(buf, ts, store_nr, crec, 8, content, indent, max_depth, max_elems, o);
+      } else {
+        o += "ChildRec({crec})";
       }
     }
     _ => {
@@ -1278,20 +1317,20 @@ pub fn run_def_logged(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, 
 
 fn json_escape_str(s: text) -> text {
   out = "\"";
-  for i in 0..s.size() {
-    b = s.byte_at(i);
-    if b == 34 {
+  for ch in s {
+    cp = ch as integer;
+    if cp == 34 {
       out += "\\\"";
-    } else if b == 92 {
+    } else if cp == 92 {
       out += "\\\\";
-    } else if b == 10 {
+    } else if cp == 10 {
       out += "\\n";
-    } else if b == 13 {
+    } else if cp == 13 {
       out += "\\r";
-    } else if b == 9 {
+    } else if cp == 9 {
       out += "\\t";
     } else {
-      out += "{b as character}";
+      out += "{ch}";
     }
   }
   out + "\""
@@ -1387,7 +1426,7 @@ pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Strea
   }
   slots_txt = if want_slots { emit_introspect_slots(b, fn_filter, all_fns) } else { "" };
   types_txt = if want_types { emit_introspect_types(b, fn_filter, all_fns) } else { "" };
-  own_txt = if want_own { own::ownership_report(b) } else { "" };
+  own_txt = if want_own { own::ownership_report_ext(b, scope_closure_keep::all_closure_build_lines(b), fn_filter, all_fns) } else { "" };
 
   if as_json {
     jparts: vector<text> = [];
@@ -1407,30 +1446,17 @@ pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Strea
   }
 
   out = "";
-  first = true;
   if want_bc {
     out += "=== bytecode ===\n{bc_txt}";
-    first = false;
   }
   if want_slots {
-    if !first {
-      out += "\n";
-    }
-    out += "=== slots ===\n{slots_txt}";
-    first = false;
+    out += "\n=== slots ===\n{slots_txt}";
   }
   if want_types {
-    if !first {
-      out += "\n";
-    }
-    out += "=== types ===\n{types_txt}";
-    first = false;
+    out += "\n=== types ===\n{types_txt}";
   }
   if want_own {
-    if !first {
-      out += "\n";
-    }
-    out += "=== ownership ===\n{own_txt}";
+    out += "\n=== ownership ===\n{own_txt}";
   }
   out
 }
