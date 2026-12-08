@@ -543,10 +543,16 @@ fn decide_copy(
     if !movable_callee(data, *f) {
         return Err("not a user function");
     }
-    if !matches!(
+    // A join (S5b), and any bind whose copy still keeps the arguments from its source-free
+    // (S6b): the callee answers an argument on some exits and a store of its own on others.
+    let joined = matches!(
         crate::use_analysis::ownership_of(data, caller, val),
         Own::Join { .. }
-    ) {
+    );
+    if !joined
+        && (crate::keys::copy_bracket_off()
+            || crate::use_analysis::bracketed_ref_args(data, caller, val).is_empty())
+    {
         return Err("not a join");
     }
     if crate::keys::copy_variant_off() {
@@ -557,22 +563,29 @@ fn decide_copy(
         return Err("the callee has no return buffer");
     }
     let attrs = def.attributes();
-    let mut named = def
+    let named: Vec<usize> = def
         .returned()
         .depend()
         .into_iter()
-        .filter(|&d| d != u16::MAX && attrs.get(usize::from(d)).is_some_and(|a| !a.hidden));
-    let (Some(i), None) = (named.next(), named.next()) else {
+        .filter(|&d| d != u16::MAX && attrs.get(usize::from(d)).is_some_and(|a| !a.hidden))
+        .map(usize::from)
+        .collect();
+    if named.is_empty() || (named.len() > 1 && (!joined || crate::keys::copy_bracket_off())) {
         return Err("the return names no one parameter");
-    };
-    let i = usize::from(i);
-    if i >= 64 || !is_record(&attrs[i].typedef) {
-        return Err("the answered parameter is not a record");
     }
-    answers_param_whole(data, *f, i, false)?;
+    let mut mask = 0u64;
+    for &i in &named {
+        if i >= 64 || !is_record(&attrs[i].typedef) {
+            return Err("the answered parameter is not a record");
+        }
+        mask |= 1u64 << i;
+    }
+    for &i in &named {
+        answers_params_whole(data, *f, i, mask)?;
+    }
     Ok(Moved {
         callee: *f,
-        mask: 1u64 << i,
+        mask,
         let_go: Vec::new(),
         copy: true,
     })
@@ -593,11 +606,37 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         "a parameter answered by a copy (@PLN239 P4 S5)",
     );
     let w = retbuf_var(data, v).expect("decide_copy asked for a buffer");
+    let masked = masked_params(data, v, mask);
+    let ret = match data.def(v).returned.base() {
+        Type::Reference(td, _) => Some((*td, data.def(*td).known_type())),
+        _ => None,
+    };
     let ops = CopyOps {
         copy: data.def_nr("OpCopyRecord"),
         db: data.def_nr("OpDatabase"),
         is_null: data.def_nr("OpRefIsNull"),
         sentinel: data.def_nr("OpNullRefSentinel"),
+        proj: [
+            "OpGetField",
+            "OpGetVector",
+            "OpGetVectorNullable",
+            "OpVectorRef",
+            "OpVectorRefNullable",
+        ]
+        .iter()
+        .map(|n| data.def_nr(n))
+        .collect(),
+        views: if crate::keys::copy_bracket_off() {
+            Vec::new()
+        } else {
+            view_locals(&data.def(v).variables, &masked)
+        },
+        masked: if crate::keys::copy_bracket_off() {
+            Vec::new()
+        } else {
+            masked
+        },
+        ret,
     };
     let mut params = Vec::new();
     {
@@ -659,6 +698,25 @@ struct CopyOps {
     db: u32,
     is_null: u32,
     sentinel: u32,
+    /// The projection operators, read through to a leaf's root.
+    proj: Vec<u32>,
+    /// The locals typed as a view of a copied parameter.
+    views: Vec<u16>,
+    /// The copied parameters' variables (S6b: a projection of one is copied too).
+    masked: Vec<u16>,
+    /// The answer's record: its definition and known type.
+    ret: Option<(u32, u16)>,
+}
+
+impl CopyOps {
+    /// The root of a projection chain under `v`, or `v`'s own variable.
+    fn root(&self, v: &Value) -> Option<u16> {
+        match v.unspan() {
+            Value::Var(x) => Some(*x),
+            Value::Call(op, args) if self.proj.contains(op) => self.root(args.first()?),
+            _ => None,
+        }
+    }
 }
 
 /// Every `return x` of the body: its leaves that answer a copied parameter answer the copy.
@@ -695,7 +753,7 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
                 copy_leaf(last, params, w, ops);
             }
         }
-        Value::Var(p) => {
+        Value::Var(p) if params.iter().any(|(q, _, _)| q == p) => {
             let Some(&(p, td, kt)) = params.iter().find(|(q, _, _)| q == p) else {
                 return;
             };
@@ -712,6 +770,34 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
             );
             *node = crate::data::v_if(
                 Value::Call(ops.is_null, vec![Value::Var(p)]),
+                Value::Call(ops.sentinel, Vec::new()),
+                copy,
+            );
+        }
+        // S6b: a view of a copied parameter — a projection rooted in one, or a local typed
+        // as one — is copied into the buffer as the parameter is.  A projection is a pure
+        // read, so the null test and the copy read it twice.
+        _ if ops
+            .root(node)
+            .is_some_and(|r| ops.masked.contains(&r) || ops.views.contains(&r)) =>
+        {
+            let Some((td, kt)) = ops.ret else {
+                return;
+            };
+            let leaf = std::mem::replace(node, Value::Null);
+            let kt = Value::Int(i32::from(kt));
+            let copy = crate::data::v_block(
+                vec![
+                    crate::data::v_set(w, Value::Null),
+                    Value::Call(ops.db, vec![Value::Var(w), kt.clone()]),
+                    Value::Call(ops.copy, vec![leaf.clone(), Value::Var(w), kt]),
+                    Value::Var(w),
+                ],
+                Type::Reference(td, crate::data::Deps::frame1(w)),
+                "materialized_view_return",
+            );
+            *node = crate::data::v_if(
+                Value::Call(ops.is_null, vec![leaf]),
                 Value::Call(ops.sentinel, Vec::new()),
                 copy,
             );
@@ -743,11 +829,150 @@ fn movable_callee(data: &Data, f: u32) -> bool {
 /// parameter: a variant answering the caller's other argument would change what the caller
 /// binds.  A leaf the ownership oracle cannot place answers no.
 fn answers_param_whole(data: &Data, f: u32, i: usize, fn_ref: bool) -> Result<(), &'static str> {
+    answers_param_whole_in(data, f, i, 1u64 << i.min(63), fn_ref)
+}
+
+/// [`answers_param_whole`] for parameter `i` of a copy variant copying every parameter in
+/// `mask`: the return may also name the others in the mask, whose exits copy them too.
+fn answers_params_whole(data: &Data, f: u32, i: usize, mask: u64) -> Result<(), &'static str> {
+    if crate::keys::copy_bracket_off() {
+        return answers_param_whole_in(data, f, i, mask, false);
+    }
+    let def = data.def(f);
+    let attrs = def.attributes();
+    if def.returned().depend().iter().any(|&d| {
+        d != u16::MAX
+            && (d >= 64 || mask & (1u64 << d) == 0)
+            && !attrs.get(usize::from(d)).is_some_and(|a| a.hidden)
+    }) {
+        return Err("the return may answer another parameter");
+    }
+    let masked = masked_params(data, f, mask);
+    let p = def.variables.var(&attrs[i].name);
+    if def
+        .code
+        .any_node(&mut |n| crate::use_analysis::writes_slot_here(n, p, data, false))
+    {
+        return Err("the callee writes the parameter's slot");
+    }
+    let views = view_locals(&def.variables, &masked);
+    let ok_leaf = |x: &Value| copy_leaf_answers(data, f, &masked, &views, x, true);
+    let mut ok = true;
+    def.code.walk(&mut |n| {
+        if let Value::Return(x) = n {
+            ok = ok && ok_leaf(x);
+        }
+    });
+    let tail = match def.code.unspan() {
+        Value::Block(bl) => bl.result == Type::Void || bl.operators.last().is_none_or(ok_leaf),
+        _ => true,
+    };
+    if ok && tail {
+        Ok(())
+    } else {
+        Err("an exit answers a value the copy cannot place")
+    }
+}
+
+/// The variables of `f`'s parameters in `mask`.
+fn masked_params(data: &Data, f: u32, mask: u64) -> Vec<u16> {
+    let def = data.def(f);
+    (0..def.attributes.len().min(64))
+        .filter(|&i| mask & (1u64 << i) != 0)
+        .map(|i| def.variables.var(&def.attributes[i].name))
+        .collect()
+}
+
+/// The locals typed as a view of a masked parameter (`_ncr_1` under `h.ds[i]!`): no bind copies
+/// into a local with deps, so its value is a projection of the parameter.
+fn view_locals(vars: &Function, masked: &[u16]) -> Vec<u16> {
+    (0..vars.count())
+        .filter(|&v| !masked.contains(&v) && !vars.is_argument(v))
+        .filter(|&v| {
+            let deps = vars.tp(v).depend();
+            !deps.is_empty() && deps.iter().all(|d| masked.contains(d))
+        })
+        .collect()
+}
+
+/// The root variable of a projection chain (`p.f[i].g`), or of a plain variable.
+fn projection_root(data: &Data, v: &Value) -> Option<u16> {
+    match v.unspan() {
+        Value::Var(x) => Some(*x),
+        Value::Call(op, args) if is_projection(data, *op) => projection_root(data, args.first()?),
+        _ => None,
+    }
+}
+
+fn is_projection(data: &Data, op: u32) -> bool {
+    (op as usize) < data.definitions.len()
+        && matches!(
+            data.def(op).name(),
+            "OpGetField"
+                | "OpGetVector"
+                | "OpGetVectorNullable"
+                | "OpVectorRef"
+                | "OpVectorRefNullable"
+        )
+}
+
+/// A leaf of a copy variant's exit the copy can answer for: a masked parameter or a view of
+/// one (copied into the buffer, [`copy_leaf`]), null, or a store the callee makes — a call only
+/// where neither the return type nor the oracle lets its callee answer a borrow (a self call
+/// may answer an argument the oracle reads as owned).  `whole`, as [`leaf_answers`] has it: a
+/// parameter answered in an arm of a value `if` is delivered through a join temporary that
+/// copies already, so the variant would copy twice; such an exit stays shared.
+fn copy_leaf_answers(
+    data: &Data,
+    f: u32,
+    masked: &[u16],
+    views: &[u16],
+    val: &Value,
+    whole: bool,
+) -> bool {
+    let leaf = |l: &Value, whole: bool| copy_leaf_answers(data, f, masked, views, l, whole);
+    match val.unspan() {
+        Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
+        Value::If(_, t, e) => leaf(t, false) && leaf(e, false),
+        Value::Block(bl) => bl.operators.last().is_none_or(|l| leaf(l, whole)),
+        Value::Insert(ops) => ops.last().is_none_or(|l| leaf(l, whole)),
+        _ if projection_root(data, val)
+            .is_some_and(|r| masked.contains(&r) || views.contains(&r)) =>
+        {
+            whole
+        }
+        Value::Call(g, _) if !is_projection(data, *g) && data.def(*g).is_loft_defined() => {
+            *g != f && !crate::use_analysis::may_return_a_borrow(data, *g)
+        }
+        _ => match crate::use_analysis::ownership_of(data, f, val) {
+            Own::Owned => true,
+            Own::Borrowed { base } | Own::Join { base } => {
+                let vars = &data.def(f).variables;
+                base != u16::MAX
+                    && !masked.contains(&base)
+                    && !views.contains(&base)
+                    && !vars.tp(base).depend().iter().any(|d| masked.contains(d))
+            }
+            Own::Unknown => false,
+        },
+    }
+}
+
+fn answers_param_whole_in(
+    data: &Data,
+    f: u32,
+    i: usize,
+    mask: u64,
+    fn_ref: bool,
+) -> Result<(), &'static str> {
     let def = data.def(f);
     let attrs = def.attributes();
     let p = def.variables.var(&attrs[i].name);
     if def.returned().depend().iter().any(|&d| {
-        d != u16::MAX && usize::from(d) != i && !attrs.get(usize::from(d)).is_some_and(|a| a.hidden)
+        d != u16::MAX
+            && usize::from(d) != i
+            && (d >= 64 || mask & (1u64 << d) == 0)
+            && !attrs.get(usize::from(d)).is_some_and(|a| a.hidden)
     }) {
         return Err("the return may answer another parameter");
     }

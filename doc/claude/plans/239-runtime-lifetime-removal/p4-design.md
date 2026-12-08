@@ -492,6 +492,17 @@ The sub-steps, each gated alone:
   answer an argument OR mint, which is the copy variant's shape: part 2 widens `decide_copy` to
   the B/C bind sites, to several parameters, to an exit answering a view, and to an exit that is
   a call (the inner call takes its callee's copy variant, a self call the variant itself).
+  *Part 2 as first built (opt-in `LOFT_COPY_BRACKET=1`):* `decide_copy` admits a bracketed
+  bind, several answered parameters, and an exit answering a projection of one or a local
+  typed as its view (`copy_leaf` copies it); a call leaf counts as fresh only where its callee
+  may answer no borrow by the type and the oracle.  Measured over corpus + suite: 17 programs
+  change, about 69 bracket pairs fall, but the variant bodies duplicate their originals'
+  `OpBindOrCopy`/`OpFreeRefIfDistinct` (the originals stay emitted uncalled) and the callers
+  gain 16 `OpFreeRefIfDistinct` and 8 `OpDistinctStore`: the bind of a variant's answer is not
+  yet the plain adopt.  A parameter in an arm of a value `if` stays shared (S5b's rule): the
+  scope pass delivers that arm through a join temporary that copies already, so the variant
+  copied twice (1368's `pick_dense`).  Owed before it is on: the callers' adopt, and dropping
+  the uncalled original body.
 - **S6c — the three swaps write into the place.**  A whole write through `&keyed` replaces the
   place's contents as the vector write does; `&S?` written null ends the record the place held,
   and a sibling argument naming that record is refused (`(B-Ref-Reshape)`); a function value

@@ -3866,6 +3866,17 @@ pub fn copy_variant_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_COPY_VARIANT"))
 }
 
+/// `LOFT_COPY_BRACKET=1` (opt-in, work in progress) — a bind whose copied call answer keeps the
+/// protect bracket takes the callee's copy variant (`f@cp<mask>`, @PLN239 P4 S6b part 2): several
+/// answered parameters, and an exit answering a view of one, copied into the buffer.  Off by
+/// default: as built, the callers of a variant gain run-time `OpFreeRefIfDistinct` and
+/// `OpDistinctStore` where the plain adopt was meant (p4-design.md § S6b).
+#[must_use]
+pub fn copy_bracket_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_COPY_BRACKET"))
+}
+
 /// `LOFT_NO_STATIC_SOURCE_FREE=1` — a copied call answer keeps the run-time protect bracket
 /// (M8) around every protectable argument; by default the copy frees its source only where the
 /// callee may mint, and brackets the arguments only where it may also answer one of them
