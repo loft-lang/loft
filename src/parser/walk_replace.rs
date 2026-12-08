@@ -49,6 +49,20 @@ impl Parser {
             return self.replace_place_of(rhs);
         }
         match inner {
+            // A field of an OPEN instance, deferred to each monomorph (`Parser::TV_FIELD`): the
+            // other spelling of `OpGetField`, so a generic body's walk over `q.items` and its
+            // write to `q.items` are one place (`@FR-I-Snapshot`).
+            Value::Block(bl) if bl.name == Self::TV_FIELD => {
+                let [Value::Int(open), Value::Int(f_nr), receiver] = bl.operators.as_slice() else {
+                    return None;
+                };
+                let mut p = self.replace_place_of(receiver)?;
+                p.steps.push(PlaceStep::OpenField {
+                    open: u32::try_from(*open).ok()?,
+                    f_nr: u16::try_from(*f_nr).ok()?,
+                });
+                Some(p)
+            }
             Value::Var(v) => Some(ReplacePlace {
                 root: *v,
                 steps: Vec::new(),

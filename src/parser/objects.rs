@@ -5882,6 +5882,11 @@ impl Parser {
     pub(crate) fn is_source_place(v: &Value, data: &crate::data::Data) -> bool {
         match v.unspan() {
             Value::Var(_) => true,
+            // A field of an OPEN instance (`Parser::TV_FIELD`), the deferred `OpGetField`.
+            Value::Block(bl) if bl.name == Self::TV_FIELD => bl
+                .operators
+                .get(2)
+                .is_some_and(|root| Self::is_source_place(root, data)),
             Value::Call(d, args) => {
                 // `OpVarRef(t)` is a store-kind text link's own place, spelled as the field
                 // it names (`OpGetText(OpVarRef(t), 0)`, @PLN167 decision 2).
