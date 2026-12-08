@@ -10,7 +10,8 @@ reads and writes on the two sides of a closure.
 A cell prints what the closure answers and what the outer name holds afterwards, and
 which of three candidate rules that answer fits (`models`): A one variable, B taken
 at the build when only read and a link when the closure writes it, C the formal
-chapter as written.  LOFT names the binary.
+chapter as written.  B is the rule (P17-R1); the last line counts the cells as ruled.
+LOFT names the binary.
 """
 import os
 import subprocess
@@ -42,6 +43,7 @@ TYPES = {"integer": "integer", "integer?": "integer?", "float": "float", "text":
          "vector": "vector<integer>", "records": "vector<S>"}
 
 FN = "fn() -> integer"
+RULED = "B"   # P17-R1 (owner, 2026-12-08): a written capture is a link
 
 
 def fmt(t, n):
@@ -160,7 +162,7 @@ def main():
     native = "--native" in a
     only_k = a[a.index("--kind") + 1] if "--kind" in a else None
     only_s = a[a.index("--scene") + 1] if "--scene" in a else None
-    tally = {}
+    tally, ruled, cells = {}, 0, 0
     for kind in KINDS:
         if only_k and kind != only_k:
             continue
@@ -171,9 +173,12 @@ def main():
             m = models(kind, scene)
             fits = "".join(k for k in "ABC" if m[k] == ans) or ("refused" if ans.startswith("rc=") else "none")
             tally[fits] = tally.get(fits, 0) + 1
+            ruled += RULED in fits
+            cells += 1
             want = " ".join(f"{k}[{m[k]}]" for k in "ABC") if len(set(m.values())) > 1 else f"all[{m['A']}]"
             print(f"{kind:9} {scene:19} {fits:8} got[{ans}] {want}" + (f"  {note}" if note else ""))
     print("; ".join(f"{v} {k}" for k, v in sorted(tally.items())))
+    print(f"{cells} cells, {ruled} as ruled ({RULED}), {cells - ruled} not")
     return 0
 
 

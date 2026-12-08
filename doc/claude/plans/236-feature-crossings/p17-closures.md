@@ -11,12 +11,13 @@ probes in [probes/p17-closures/](probes/p17-closures/).  The idioms a programmer
 answer right.  What the batch found is underneath them: **a write to a captured name
 means four different things, by the kind of value the name holds**, and the three texts
 that describe it — the formal chapter, the user docs, the build — give three answers.
+The owner ruled the question the same day (P17-R1): **a written capture is a link**.
 
 - [The reading](#the-reading)
 - [The capture matrix](#the-capture-matrix) — 105 cells a backend, generated
 - [The cells](#the-cells) — 22, 17 right
 - [What it repeats from the earlier passes](#what-it-repeats-from-the-earlier-passes)
-- [What a captured name is (P17-Q1)](#what-a-captured-name-is-p17-q1) — the owner's call; B recommended
+- [What a captured name is](#what-a-captured-name-is--ruled-p17-r1) — **ruled (P17-R1): a written capture is a link**
 - [Found](#found)
 - [Not crossed](#not-crossed)
 
@@ -47,7 +48,7 @@ after the build; the closure writes whole or into; it counts twice; it counts, t
 writes, it counts again; a reading closure beside a counting one; the closure leaves its
 function; the captured name is a parameter.  Each cell prints what the closure answers
 and what the outer name holds, and the script gives the answer of three candidate rules
-(§ P17-Q1).  105 cells; the interpreter with the store checks on and `--native` answer
+(§ What a captured name is).  105 cells; the interpreter with the store checks on and `--native` answer
 alike in every one.
 
 | Kind | Cells | What a write does today |
@@ -101,9 +102,9 @@ closures over one record (`i14`); a returned closure that grows its vector (`i15
 | P5, (E-Asgn-Compound) | a compound form through a type's own operator | holds on a captured record (`x03`) |
 
 Most of what is wrong here is an earlier pass's finding met again at one more site.
-What is new is the question below, and it is the one those rulings share.
+What is new is the question below, ruled the same day, and it is the one those rulings share.
 
-## What a captured name is (P17-Q1)
+## What a captured name is — ruled (P17-R1)
 
 The chapter says how each kind is captured and never what the name IS, so each new kind
 — a tuple, an enum, an absent record, a value struct — got whatever its storage gave.
@@ -129,42 +130,58 @@ Three rules can be stated in one sentence each, and they answer differently:
 | the user docs' example: `greeting = "Bye"` after the build | the closure greets "Bye" | "Hello" | "Hello" | "Hello" |
 | every idiom cell (`i01`–`i15`) | as today | as today | as today | — |
 
-**Recommended: B.**  It is what the build does for a number and a text in all 36 cells,
-on both backends, and what LOFT_LITERALS.md § Closures says (*"writes propagate both
-ways"*); the formal text of `(L-CapWrite)` is the one that differs, and C's lost update
-is the answer no programmer would predict.  B is decided where the closure is compiled
-— does its body write the name — so nothing is tested at run time.  It keeps the
-documented *"captured at definition time"* and the loop cell `i02` without a rule about
-loop variables.  And it is one sentence over every kind: a tuple, an enum, a value
-struct and an absent record follow from it, where today each needs its own rule.
+**Ruled (owner, 2026-12-08): B — *"a written capture is a link"*.**  A name the
+closure only reads is taken at the build, as an argument is at a call; a name the
+closure writes is a link to the outer variable, and both sides see every write.  It is
+what the build does for a number and a text in every cell that answers, on both
+backends, and what LOFT_LITERALS.md § Closures says (*"writes propagate both ways"*);
+the formal text of `(L-CapWrite)` is the one that differs.  It is decided where the
+closure is compiled — does its body write the name — so nothing is tested at run time.
+**71 of the matrix's 105 cells answer as ruled today; 34 do not.**
 
-**What B changes.**  A record or collection the closure writes whole: the outer name
-written whole afterwards is seen by the closure (today the closure keeps the old
-record: 6 matrix cells).  A tuple, an enum with fields and an absent record written
-inside reach the outer name (today the closure's own: 13 cells and `x04`).  A captured
-record parameter written whole rebinds the function's parameter, as P4-R1 says a whole
-write to a parameter does (today refused: 4 cells).
+**What follows from it, without a further question** — the simplest reading of the
+sentence, each a cell of the matrix:
 
-**What speaks for A.**  B has one property a reader may trip over: adding a write to a
-closure's body changes whether the closure sees the outer's later writes.  Under A
-that cannot happen.  A costs the documented behaviour of a reading closure, and needs a
-rule that each pass of a loop has a variable of its own.
+- **A write INTO a captured value is a write of the name.**  A tuple's member and a
+  value struct's field written inside a closure reach the outer name, as `x += 1` does
+  for a number (`inner-into`, `into-count`).
+- **Every kind alike.**  A tuple, an enum with fields and a record that was absent at
+  the build, written inside, reach the outer name (13 cells and `x04`, today the
+  closure's own).
+- **The outer name's later whole write is seen by a closure that writes the name**, for
+  a record and a collection as for a number (6 cells; today the closure keeps the old
+  record).  A closure that only reads keeps the record of its build, as today
+  (`(L-CapRebind)`).
+- **A captured parameter is the function's own name**: written whole inside a closure
+  it rebinds the parameter and leaves the caller's record, as P4-R1 says a whole write
+  to a parameter does (4 cells; today refused, P17-G1).
+- **A reader beside a counter has an answer** — the reader holds the value of its build
+  — but the refusal of two closures over one written scalar is a decided limit (@C74),
+  and lifting it is a call of its own.  The same for a write to a captured `&` scalar
+  parameter (@C115): under the ruling it is a link to a link.
 
-Not measured: how many programs rest on a WRITING closure keeping the old record after
-the outer name is rebound.  A reading closure keeps it under B as today.
+**What the ruling costs.**  Adding a write to a closure's body changes whether the
+closure sees the outer's later writes.  Under A that could not happen; A would have
+changed the documented behaviour of a reading closure and needed a rule that each pass
+of a loop has a variable of its own.
+
+**What waits on the build.**  The 34 cells; `(L-CapWrite)`'s text and LOFT_DESIGN.md
+§ Closure capture, which say the outer's later write is not seen; the rule's `@C` id
+and its guard.  Not measured: how many programs rest on a WRITING closure keeping the
+old record after the outer name is rebound.
 
 ## Found
 
 | ID | Kind | What | Cells | Owner |
 |---|---|---|---|---|
-| P17-Q1 | Question of meaning | what a captured name is; three rules, B recommended | the matrix | the owner |
-| P17-C1 | Rule conflict | `(L-CapWrite)` and LOFT_DESIGN.md say the outer's later write is not seen; LOFT_LITERALS.md says both ways; the build does both ways | `count-outer-count`, `outer-count`, 4 scalar kinds | settled by P17-Q1 |
+| P17-R1 | **Ruling (owner, 2026-12-08)** | **A written capture is a link**: a name the closure only reads is taken at the build as an argument is; one it writes is a link to the outer variable | [§](#what-a-captured-name-is--ruled-p17-r1); `capture_matrix.py`, 71 of 105 as ruled | the rule's text, its `@C` id and guard: with the build |
+| P17-C1 | Rule conflict | `(L-CapWrite)` and LOFT_DESIGN.md say the outer's later write is not seen; LOFT_LITERALS.md says both ways; the build does both ways | `count-outer-count`, `outer-count`, 4 scalar kinds | settled by P17-R1: both ways; the two texts follow the build |
 | P17-D1 | Defect (silent) | a tuple written inside a closure — whole or one member — is the closure's own; the outer tuple is unchanged and no lost write is told.  Wrong under A, B and C | 8 matrix cells | the compiler |
 | P17-D2 | Defect (silent) | an enum with fields written whole inside a closure is the closure's own | `enum inner-whole`, `parameter`, `reader-and-counter` | the compiler |
 | P17-D3 | Defect (the run stops, both backends) | the outer name of a captured enum with fields, written whole after the build, frees a store twice; the store checker reports it | `cross/x07`; 3 matrix cells | the compiler: `(L-CapRebind)`, `(L-CapOwn)` |
 | P17-D4 | Defect (silent) | a variant literal that reads the captured name it is assigned to answers null inside a closure | `cross/x08`; `enum count-twice`, `escape` | the compiler: `(E-Record)`, P4-D2's form |
 | P17-D5 | Defect (silent) | a closure's whole write to a record that was absent at the build does not reach the outer name | `cross/x04` | the compiler; `(L-CapHeap)` shares nothing when there is no record |
-| P17-G1 | Gap | a captured record or collection PARAMETER written whole inside a closure is refused (*"Cannot replace the whole value of the captured parameter"*), where a scalar parameter is admitted and stays the function's own | 4 matrix cells | follows P17-Q1 |
+| P17-G1 | Gap | a captured record or collection PARAMETER written whole inside a closure is refused (*"Cannot replace the whole value of the captured parameter"*), where a scalar parameter is admitted and stays the function's own | 4 matrix cells | admitted under P17-R1: the parameter rebinds |
 | P17-G2 | Gap, told | a function value cannot call itself through its name; the message names the cure | `idiom/i09` | a feature candidate, on evidence |
 | — | Known | a captured value struct is a struct | `cross/x06` | P5-R1's build |
 
