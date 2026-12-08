@@ -2286,6 +2286,14 @@ impl Parser {
             fn_attr: None,
             rhs_link: false,
         };
+        // `(E-Asgn)` — a whole write of a vector field empties it and refills it from the value,
+        // which the template built apart.
+        if op == "=" && matches!(f_type.base(), Type::Vector(_, _)) {
+            let mut code = value.clone();
+            if self.assign_vector_field(&mut code, &to, &f_type, &src_tp, &parent_tp, 0) {
+                return code;
+            }
+        }
         self.towards_set(&to, &value, &f_type, &src_tp, &op, &lhs)
     }
 

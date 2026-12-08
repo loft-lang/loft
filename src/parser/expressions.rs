@@ -3973,6 +3973,246 @@ use a separate collection or add after the loop"
         )
     }
 
+    /// The whole write `s.v = value` of a plain vector FIELD (`@FR-B-Copy`, `(E-Asgn)`): the
+    /// field is emptied and refilled from the value, so `=` never means `+=`.  `true` when
+    /// `code` now holds the write; `false` for a right side that is no vector, which the
+    /// caller lowers as before.  Shared by a concrete field and by each instance of a
+    /// generic struct's field (`lower_open_field_set`), which reaches it with the right
+    /// side built apart and no snapshot (`snapshot_len` 0).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one write, lowered by what its value is: null, a literal, a value built in place, an owned or borrowed local, a call or a projection"
+    )]
+    pub(crate) fn assign_vector_field(
+        &mut self,
+        code: &mut Value,
+        to: &Value,
+        f_type: &Type,
+        s_type: &Type,
+        lhs_parent_tp: &Type,
+        snapshot_len: usize,
+    ) -> bool {
+        // Read the `?` BEFORE `.base()` peels it away — it is the whole difference
+        // between a field that may record absence and one that may not (loft#917).
+        let declared_nullable = matches!(f_type, Type::Optional(_));
+        let f_type = f_type.base();
+        // loft#917 — `q.xs = null` on a `vector<T>?` field emitted a discarded null
+        // sentinel: the field kept its records (leaking them) and kept its length, so
+        // the clear the author asked for did not happen at all.  What the storage can
+        // express today is exactly the empty vector — a vector field holds a record id
+        // and `0` means "no records", with no room left to say *absent* rather than
+        // *empty* — so `= null` does what `= []` does, and the reader half of this
+        // issue (`q.xs == null` still answering false) waits on that representation.
+        // Freeing what the field holds is the part the write side owns, and it is
+        // strictly better than dropping the statement.
+        //
+        // loft#922 — and it does NOT depend on the `?`.  Under the null model only the
+        // SCALAR default flips to non-null: a heap type stays nullable, so `vector<T>`
+        // and `vector<T>?` are one type with one layout, and (N-Store) has nothing to
+        // say about a `null` reaching either.  Gating the clear on the `?` therefore
+        // split one type's behaviour in two — the declared-nullable field cleared while
+        // the identical field spelled without the `?` dropped the statement in silence,
+        // keeping the records it was told to release.
+        if matches!(s_type, Type::Null) {
+            // loft#917 — and now it also MARKS the field absent, which is what makes
+            // the reader half work: `= null` and `= []` both release the records, and
+            // only the first leaves the reserved id behind.
+            let ops = self.clear_vector_field_as(to, lhs_parent_tp, f_type, declared_nullable);
+            *code = Value::Insert(ops);
+            return true;
+        }
+        let is_empty_literal = matches!(code, Value::Insert(ls) if ls.is_empty());
+        let is_nonempty_literal = matches!(code, Value::Insert(ls) if !ls.is_empty());
+        // A vector LITERAL assigned to a CAPTURED collection arrives as a `Block` that
+        // builds its elements STRAIGHT INTO the destination — @PLN93's build-into-target,
+        // which is what makes `coll += [x]` work through a capture — where a struct field
+        // gets a `Value::Insert` of the same ops.  Different wrapper, same situation, and
+        // the cure is P261's either way: run the clear FIRST and let the construction
+        // fill an emptied collection.  Treating it as an ordinary value RHS instead is
+        // what read back EMPTY — the clear ran after the build and erased it.
+        let literal_builds_into_dest =
+            matches!(code, Value::Block(_)) && self.value_writes_into(code, to);
+        let rhs_is_vector = matches!(s_type.base(), Type::Vector(_, _));
+        if is_empty_literal {
+            *code = Value::Insert(self.clear_vector_field(to, lhs_parent_tp));
+            return true;
+        }
+        if is_nonempty_literal {
+            let clear = self.clear_vector_field(to, lhs_parent_tp);
+            if let Value::Insert(ls) = code {
+                // After the literal's snapshot of this field, when it took one
+                // (`snapshot_read_destination`): the clear is the detach it precedes.
+                let at = snapshot_len;
+                for (i, op) in clear.into_iter().enumerate() {
+                    ls.insert(at + i, op);
+                }
+            }
+            return true;
+        }
+        if literal_builds_into_dest {
+            let clear = self.clear_vector_field(to, lhs_parent_tp);
+            // After the literal's snapshot of this destination, when it took one: the
+            // clear is the detach the snapshot must precede (`@FR-O-Detach`).  Put it
+            // INSIDE the block at the snapshot's end rather than ahead of the whole
+            // block, or the snapshot copies an already-emptied destination and the build
+            // reads its own result — which is what a CAPTURED collection did, the one
+            // destination that reaches this arm and reads itself (loft#1391).
+            if snapshot_len > 0
+                && let Value::Block(bl) = code
+            {
+                for (i, op) in clear.into_iter().enumerate() {
+                    bl.operators.insert(snapshot_len + i, op);
+                }
+            } else {
+                let mut ops = clear;
+                ops.push(code.clone());
+                *code = Value::Insert(ops);
+            }
+            return true;
+        }
+        if !is_nonempty_literal
+            && rhs_is_vector
+            && let Type::Vector(elm_tp, _) = f_type
+        {
+            // `s.v = s.v` is a no-op; don't
+            // emit a clear (which would wipe the field) + append (which
+            // would then see an empty source).
+            // Plan-07 phase 1: compare via unspan() so the same
+            // expression wrapped at two different source positions
+            // (LHS `s.v` at one column, RHS `s.v` at another) still
+            // compares equal.
+            if *code.unspan() == *to.unspan() {
+                *code = Value::Insert(Vec::new());
+                return true;
+            }
+            let elm_tp_clone = (**elm_tp).clone();
+            // @P314 — narrow-aware element type (see `append_elem_tp`).
+            let rec_tp = Value::Int(self.append_elem_tp(&elm_tp_clone));
+            // When the RHS may alias the destination, the OpClearVector
+            // below would wipe that data before OpAppendVector can copy
+            // it — capture the RHS into a fresh local first so its
+            // storage is independent of the clear.  Two aliasing shapes:
+            // - a non-Var RHS (e.g. `s.v = pop_tail(s.v, 1)`), and
+            // - #320: a Var that BORROWS the destination (`w = s.v;
+            //   w += [43]; s.v = w` — w and the field share one store;
+            //   clear+append emptied the field).  A borrow is visible in
+            //   the var's type deps; only a dep-free (owned) var is
+            //   provably alias-free and may take the direct fast path.
+            // @FR-O-Proxy asks copy — an ALIASING question: only a dep-free var is
+            // provably independent of the destination, so only it may take the direct
+            // clear+append.  The other arm materialises into a temp; neither frees.
+            let owned_var_rhs = matches!(
+                code.unspan(),
+                Value::Var(rv) if self.vars.tp(*rv).depend().is_empty()
+            );
+            // A field that may record absence takes the whole-value REPLACE for every
+            // copy below, temp fills included: an append cannot make its target absent,
+            // so `o.v = o2.v` with `o2.v` null read back `[]`.  The rule the local
+            // destination follows (`lower_vec_copy_bind`) and the keyed field's
+            // `OpReplaceKeyed` carries; a dense field keeps the append and its IR.
+            let whole = if declared_nullable {
+                "OpReplaceVector"
+            } else {
+                "OpAppendVector"
+            };
+            if owned_var_rhs {
+                let mut ops = self.clear_vector_field(to, lhs_parent_tp);
+                let append = self.cl(whole, &[to.clone(), code.clone(), rec_tp]);
+                ops.push(append);
+                *code = Value::Insert(ops);
+            } else if matches!(code.unspan(), Value::Var(_)) {
+                // Borrowed Var: a synthetic `Set(tmp, Var(w))` would alias
+                // again (it bypasses the parse-time vector deep-copy
+                // lowering) — build the temp as a fresh empty vector and
+                // element-append the borrow into it BEFORE the clear.
+                let rhs_saved = code.clone();
+                let dep_free_tp = Type::Vector(Box::new(elm_tp_clone.clone()), Deps::none());
+                let tmp = self.vars.unique("_p154_rhs", &dep_free_tp, &mut self.lexer);
+                let init_tmp = v_set(tmp, Value::Null);
+                let fill_tmp = self.cl(whole, &[Value::Var(tmp), rhs_saved, rec_tp.clone()]);
+                let clear = self.clear_vector_field(to, lhs_parent_tp);
+                let append = self.cl(whole, &[to.clone(), Value::Var(tmp), rec_tp]);
+                let mut ops = vec![init_tmp, fill_tmp];
+                ops.extend(clear);
+                ops.push(append);
+                *code = Value::Insert(ops);
+            } else if !(declared_nullable && matches!(s_type, Type::Optional(_)))
+                && let Some(ops) =
+                    self.buffer_is_the_place(to, &code.clone(), lhs_parent_tp, &rec_tp)
+            {
+                // Not for a `?` field fed by a `?` call: the field is handed over as the
+                // callee's return BUFFER, and a `return null` answers the null VALUE and
+                // leaves the buffer untouched, so the field read back `[]`.  The general
+                // arm below binds the result and replaces, which sees the null.
+                *code = Value::Insert(ops);
+            } else {
+                let rhs_saved = code.clone();
+                // Dep-free, like the borrowed-Var arm above: the temp holds the
+                // RHS's OWN storage, so its type must say it owns it.  Built from
+                // `f_type` — the destination FIELD's type — it inherited the
+                // field's deps, read as a borrow of the struct, and was never
+                // freed at scope end.  An RHS that allocates then leaked its store
+                // for the lifetime of the program: `b.d = f#read(8) as
+                // vector<single>` (loft#897), where binding the same expression to
+                // a local first was clean, because a user local has no such dep.
+                let dep_free_tp = Type::Vector(Box::new(elm_tp_clone.clone()), Deps::none());
+                let tmp = self.vars.unique("_p154_rhs", &dep_free_tp, &mut self.lexer);
+                // …but that is only true when the RHS ALLOCATED what it hands
+                // back.  Where it hands back storage someone else owns — a
+                // return buffer the caller allocated, or a projection into a
+                // record the temp merely names — the `Set` below aliases that
+                // storage, and owning it here frees it at the temp's scope exit
+                // while its real owner is still live.  Inside a loop that scope
+                // exit is once per ITERATION (loft#906); across a call it is the
+                // caller's argument (loft#939).  The real owner still frees it.
+                //
+                // Silent in a release build until the slot is REUSED, which is
+                // what turns it from a dangling read into a wrong answer: the
+                // `LOFT_POISON` gate makes the loop shape a SIGSEGV instead,
+                // because `b.items = add(b.items, k)` then reads a record
+                // overwritten with 0xDEADBEEF.
+                //
+                // @FR-H-CopySelf — and a PROJECTION may be the destination itself
+                // (`o.inner.sub = o.inner.sub`) or live inside it (`n.kids =
+                // n.kids[0].kids`), so a temp that only names it is emptied or freed by
+                // the clear below before the append reads it (loft#1916).  A projection
+                // is COPIED into a fresh temp first, as the borrowed-Var arm above does;
+                // the temp then owns its copy and frees it.
+                // The type's deps are one spelling of a projection; the value's SHAPE is the
+                // other — a destructured tuple member (`(s.n, s.t, s.v) = trio(…)` reads
+                // `OpGetField(__ref_N, …)`) carries no dep, and staged as an owner the temp
+                // freed the call's tuple store beside `__ref_N` (`@FR-H-FreeTwice`).
+                // `LOFT_NO_UNTYPED_PROJECTION_COPY=1` reads the type only.
+                let projection = !s_type.depend().is_empty()
+                    || !s_type.base().depend().is_empty()
+                    || (matches!(rhs_saved.unspan(), Value::Call(d, _)
+                        if crate::use_analysis::is_projection_op(&self.data, *d))
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_NO_UNTYPED_PROJECTION_COPY").is_some()
+                        ));
+                let fill_tmp = if projection {
+                    vec![
+                        v_set(tmp, Value::Null),
+                        self.cl(whole, &[Value::Var(tmp), rhs_saved, rec_tp.clone()]),
+                    ]
+                } else {
+                    if Self::borrows_its_storage(&self.data, &rhs_saved, s_type) {
+                        self.vars.set_skip_free(tmp);
+                    }
+                    vec![v_set(tmp, rhs_saved)]
+                };
+                let clear = self.clear_vector_field(to, lhs_parent_tp);
+                let append = self.cl(whole, &[to.clone(), Value::Var(tmp), rec_tp]);
+                let mut ops = fill_tmp;
+                ops.extend(clear);
+                ops.push(append);
+                *code = Value::Insert(ops);
+            }
+            return true;
+        }
+        false
+    }
+
     /// The clear a `= null` performs, plus the mark that says *absent* (loft#917).
     ///
     /// Releasing the records is the same work `= []` does and is not in question — the
@@ -6156,8 +6396,19 @@ use a separate collection or add after the loop"
                 place_tp.base(),
                 Type::Reference(_, _) | Type::Enum(_, true, _)
             ) || (matches!(place_tp.base(), Type::Text(_)) && self.lexer.peek_token("[")));
-        if compound_record {
+        // `(E-Asgn)` — a whole write to a vector field of an OPEN instance
+        // (`Parser::TV_FIELD`) builds its value apart, and each instance replaces the field with
+        // it (`lower_open_field_set`), as the twin's write does.  Built into the deferred place,
+        // a literal appended to what the field held, and any other value was dropped.
+        let open_vector_field = op == "="
+            && matches!(to.unspan(), Value::Block(bl) if bl.name == Self::TV_FIELD)
+            && matches!(place_tp.base(), Type::Vector(_, _));
+        if compound_record || open_vector_field {
             *code = Value::Null;
+        }
+        // Nor does it take its deps from the place's record: it owns its storage.
+        if open_vector_field {
+            parent_tp = Type::Null;
         }
         // An ended LOOP variable views an element of the collection it walked, so building
         // into it would write that element: it starts from nothing too.  So does an
@@ -9100,225 +9351,9 @@ use a separate collection or add after the loop"
             && var_nr == u16::MAX
             && matches!(f_type.base(), Type::Vector(_, _))
             && (self.is_field(to) || self.is_captured_dbref(to))
+            && self.assign_vector_field(code, to, f_type, &s_type, &lhs_parent_tp, snapshot_len)
         {
-            // Read the `?` BEFORE `.base()` peels it away — it is the whole difference
-            // between a field that may record absence and one that may not (loft#917).
-            let declared_nullable = matches!(f_type, Type::Optional(_));
-            let f_type = f_type.base();
-            // loft#917 — `q.xs = null` on a `vector<T>?` field emitted a discarded null
-            // sentinel: the field kept its records (leaking them) and kept its length, so
-            // the clear the author asked for did not happen at all.  What the storage can
-            // express today is exactly the empty vector — a vector field holds a record id
-            // and `0` means "no records", with no room left to say *absent* rather than
-            // *empty* — so `= null` does what `= []` does, and the reader half of this
-            // issue (`q.xs == null` still answering false) waits on that representation.
-            // Freeing what the field holds is the part the write side owns, and it is
-            // strictly better than dropping the statement.
-            //
-            // loft#922 — and it does NOT depend on the `?`.  Under the null model only the
-            // SCALAR default flips to non-null: a heap type stays nullable, so `vector<T>`
-            // and `vector<T>?` are one type with one layout, and (N-Store) has nothing to
-            // say about a `null` reaching either.  Gating the clear on the `?` therefore
-            // split one type's behaviour in two — the declared-nullable field cleared while
-            // the identical field spelled without the `?` dropped the statement in silence,
-            // keeping the records it was told to release.
-            if matches!(s_type, Type::Null) {
-                // loft#917 — and now it also MARKS the field absent, which is what makes
-                // the reader half work: `= null` and `= []` both release the records, and
-                // only the first leaves the reserved id behind.
-                let ops = self.clear_vector_field_as(to, &lhs_parent_tp, f_type, declared_nullable);
-                *code = Value::Insert(ops);
-                return Type::Void;
-            }
-            let is_empty_literal = matches!(code, Value::Insert(ls) if ls.is_empty());
-            let is_nonempty_literal = matches!(code, Value::Insert(ls) if !ls.is_empty());
-            // A vector LITERAL assigned to a CAPTURED collection arrives as a `Block` that
-            // builds its elements STRAIGHT INTO the destination — @PLN93's build-into-target,
-            // which is what makes `coll += [x]` work through a capture — where a struct field
-            // gets a `Value::Insert` of the same ops.  Different wrapper, same situation, and
-            // the cure is P261's either way: run the clear FIRST and let the construction
-            // fill an emptied collection.  Treating it as an ordinary value RHS instead is
-            // what read back EMPTY — the clear ran after the build and erased it.
-            let literal_builds_into_dest =
-                matches!(code, Value::Block(_)) && self.value_writes_into(code, to);
-            let rhs_is_vector = matches!(s_type.base(), Type::Vector(_, _));
-            if is_empty_literal {
-                *code = Value::Insert(self.clear_vector_field(to, &lhs_parent_tp));
-                return Type::Void;
-            }
-            if is_nonempty_literal {
-                let clear = self.clear_vector_field(to, &lhs_parent_tp);
-                if let Value::Insert(ls) = code {
-                    // After the literal's snapshot of this field, when it took one
-                    // (`snapshot_read_destination`): the clear is the detach it precedes.
-                    let at = snapshot_len;
-                    for (i, op) in clear.into_iter().enumerate() {
-                        ls.insert(at + i, op);
-                    }
-                }
-                return Type::Void;
-            }
-            if literal_builds_into_dest {
-                let clear = self.clear_vector_field(to, &lhs_parent_tp);
-                // After the literal's snapshot of this destination, when it took one: the
-                // clear is the detach the snapshot must precede (`@FR-O-Detach`).  Put it
-                // INSIDE the block at the snapshot's end rather than ahead of the whole
-                // block, or the snapshot copies an already-emptied destination and the build
-                // reads its own result — which is what a CAPTURED collection did, the one
-                // destination that reaches this arm and reads itself (loft#1391).
-                if snapshot_len > 0
-                    && let Value::Block(bl) = code
-                {
-                    for (i, op) in clear.into_iter().enumerate() {
-                        bl.operators.insert(snapshot_len + i, op);
-                    }
-                } else {
-                    let mut ops = clear;
-                    ops.push(code.clone());
-                    *code = Value::Insert(ops);
-                }
-                return Type::Void;
-            }
-            if !is_nonempty_literal
-                && rhs_is_vector
-                && let Type::Vector(elm_tp, _) = f_type
-            {
-                // `s.v = s.v` is a no-op; don't
-                // emit a clear (which would wipe the field) + append (which
-                // would then see an empty source).
-                // Plan-07 phase 1: compare via unspan() so the same
-                // expression wrapped at two different source positions
-                // (LHS `s.v` at one column, RHS `s.v` at another) still
-                // compares equal.
-                if *code.unspan() == *to.unspan() {
-                    *code = Value::Insert(Vec::new());
-                    return Type::Void;
-                }
-                let elm_tp_clone = (**elm_tp).clone();
-                // @P314 — narrow-aware element type (see `append_elem_tp`).
-                let rec_tp = Value::Int(self.append_elem_tp(&elm_tp_clone));
-                // When the RHS may alias the destination, the OpClearVector
-                // below would wipe that data before OpAppendVector can copy
-                // it — capture the RHS into a fresh local first so its
-                // storage is independent of the clear.  Two aliasing shapes:
-                // - a non-Var RHS (e.g. `s.v = pop_tail(s.v, 1)`), and
-                // - #320: a Var that BORROWS the destination (`w = s.v;
-                //   w += [43]; s.v = w` — w and the field share one store;
-                //   clear+append emptied the field).  A borrow is visible in
-                //   the var's type deps; only a dep-free (owned) var is
-                //   provably alias-free and may take the direct fast path.
-                // @FR-O-Proxy asks copy — an ALIASING question: only a dep-free var is
-                // provably independent of the destination, so only it may take the direct
-                // clear+append.  The other arm materialises into a temp; neither frees.
-                let owned_var_rhs = matches!(
-                    code.unspan(),
-                    Value::Var(rv) if self.vars.tp(*rv).depend().is_empty()
-                );
-                // A field that may record absence takes the whole-value REPLACE for every
-                // copy below, temp fills included: an append cannot make its target absent,
-                // so `o.v = o2.v` with `o2.v` null read back `[]`.  The rule the local
-                // destination follows (`lower_vec_copy_bind`) and the keyed field's
-                // `OpReplaceKeyed` carries; a dense field keeps the append and its IR.
-                let whole = if declared_nullable {
-                    "OpReplaceVector"
-                } else {
-                    "OpAppendVector"
-                };
-                if owned_var_rhs {
-                    let mut ops = self.clear_vector_field(to, &lhs_parent_tp);
-                    let append = self.cl(whole, &[to.clone(), code.clone(), rec_tp]);
-                    ops.push(append);
-                    *code = Value::Insert(ops);
-                } else if matches!(code.unspan(), Value::Var(_)) {
-                    // Borrowed Var: a synthetic `Set(tmp, Var(w))` would alias
-                    // again (it bypasses the parse-time vector deep-copy
-                    // lowering) — build the temp as a fresh empty vector and
-                    // element-append the borrow into it BEFORE the clear.
-                    let rhs_saved = code.clone();
-                    let dep_free_tp = Type::Vector(Box::new(elm_tp_clone.clone()), Deps::none());
-                    let tmp = self.vars.unique("_p154_rhs", &dep_free_tp, &mut self.lexer);
-                    let init_tmp = v_set(tmp, Value::Null);
-                    let fill_tmp = self.cl(whole, &[Value::Var(tmp), rhs_saved, rec_tp.clone()]);
-                    let clear = self.clear_vector_field(to, &lhs_parent_tp);
-                    let append = self.cl(whole, &[to.clone(), Value::Var(tmp), rec_tp]);
-                    let mut ops = vec![init_tmp, fill_tmp];
-                    ops.extend(clear);
-                    ops.push(append);
-                    *code = Value::Insert(ops);
-                } else if !(declared_nullable && matches!(s_type, Type::Optional(_)))
-                    && let Some(ops) =
-                        self.buffer_is_the_place(to, &code.clone(), &lhs_parent_tp, &rec_tp)
-                {
-                    // Not for a `?` field fed by a `?` call: the field is handed over as the
-                    // callee's return BUFFER, and a `return null` answers the null VALUE and
-                    // leaves the buffer untouched, so the field read back `[]`.  The general
-                    // arm below binds the result and replaces, which sees the null.
-                    *code = Value::Insert(ops);
-                } else {
-                    let rhs_saved = code.clone();
-                    // Dep-free, like the borrowed-Var arm above: the temp holds the
-                    // RHS's OWN storage, so its type must say it owns it.  Built from
-                    // `f_type` — the destination FIELD's type — it inherited the
-                    // field's deps, read as a borrow of the struct, and was never
-                    // freed at scope end.  An RHS that allocates then leaked its store
-                    // for the lifetime of the program: `b.d = f#read(8) as
-                    // vector<single>` (loft#897), where binding the same expression to
-                    // a local first was clean, because a user local has no such dep.
-                    let dep_free_tp = Type::Vector(Box::new(elm_tp_clone.clone()), Deps::none());
-                    let tmp = self.vars.unique("_p154_rhs", &dep_free_tp, &mut self.lexer);
-                    // …but that is only true when the RHS ALLOCATED what it hands
-                    // back.  Where it hands back storage someone else owns — a
-                    // return buffer the caller allocated, or a projection into a
-                    // record the temp merely names — the `Set` below aliases that
-                    // storage, and owning it here frees it at the temp's scope exit
-                    // while its real owner is still live.  Inside a loop that scope
-                    // exit is once per ITERATION (loft#906); across a call it is the
-                    // caller's argument (loft#939).  The real owner still frees it.
-                    //
-                    // Silent in a release build until the slot is REUSED, which is
-                    // what turns it from a dangling read into a wrong answer: the
-                    // `LOFT_POISON` gate makes the loop shape a SIGSEGV instead,
-                    // because `b.items = add(b.items, k)` then reads a record
-                    // overwritten with 0xDEADBEEF.
-                    //
-                    // @FR-H-CopySelf — and a PROJECTION may be the destination itself
-                    // (`o.inner.sub = o.inner.sub`) or live inside it (`n.kids =
-                    // n.kids[0].kids`), so a temp that only names it is emptied or freed by
-                    // the clear below before the append reads it (loft#1916).  A projection
-                    // is COPIED into a fresh temp first, as the borrowed-Var arm above does;
-                    // the temp then owns its copy and frees it.
-                    // The type's deps are one spelling of a projection; the value's SHAPE is the
-                    // other — a destructured tuple member (`(s.n, s.t, s.v) = trio(…)` reads
-                    // `OpGetField(__ref_N, …)`) carries no dep, and staged as an owner the temp
-                    // freed the call's tuple store beside `__ref_N` (`@FR-H-FreeTwice`).
-                    // `LOFT_NO_UNTYPED_PROJECTION_COPY=1` reads the type only.
-                    let projection = !s_type.depend().is_empty()
-                        || !s_type.base().depend().is_empty()
-                        || (matches!(rhs_saved.unspan(), Value::Call(d, _)
-                            if crate::use_analysis::is_projection_op(&self.data, *d))
-                            && !crate::env_once!(
-                                std::env::var_os("LOFT_NO_UNTYPED_PROJECTION_COPY").is_some()
-                            ));
-                    let fill_tmp = if projection {
-                        vec![
-                            v_set(tmp, Value::Null),
-                            self.cl(whole, &[Value::Var(tmp), rhs_saved, rec_tp.clone()]),
-                        ]
-                    } else {
-                        if Self::borrows_its_storage(&self.data, &rhs_saved, &s_type) {
-                            self.vars.set_skip_free(tmp);
-                        }
-                        vec![v_set(tmp, rhs_saved)]
-                    };
-                    let clear = self.clear_vector_field(to, &lhs_parent_tp);
-                    let append = self.cl(whole, &[to.clone(), Value::Var(tmp), rec_tp]);
-                    let mut ops = fill_tmp;
-                    ops.extend(clear);
-                    ops.push(append);
-                    *code = Value::Insert(ops);
-                }
-                return Type::Void;
-            }
+            return Type::Void;
         }
         // @P307 — keyed-collection STRUCT FIELD replace: `s.h = [..]` where
         // `s.h: sorted`/`hash`/`index<T[K]>`.  The vector-field branch above

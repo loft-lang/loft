@@ -4013,6 +4013,13 @@ pub(crate) fn find_written_vars(
             }
         }
         Value::Block(block) | Value::Loop(block) => {
+            // A field write of an OPEN instance (`Parser::TV_FIELD_SET`) writes its receiver,
+            // as the instance's own field write does once it is lowered.
+            if block.name == Parser::TV_FIELD_SET
+                && let Some(receiver) = block.operators.get(3)
+            {
+                collect_write_roots(receiver, data, written);
+            }
             for item in &block.operators {
                 find_written_vars(item, data, vars, written, callee_cache);
             }
