@@ -2098,9 +2098,21 @@ fn is_stdlib(file: text) -> boolean {
   false
 }
 
+fn own_fn_matches_filter(def_name: text, fn_filter: vector<text>) -> boolean {
+  if len(fn_filter) == 0 {
+    return true;
+  }
+  for pat in fn_filter {
+    if def_name == pat || def_name == "n_{pat}" || def_name.contains(pat) {
+      return true;
+    }
+  }
+  false
+}
+
 // src/introspect.rs:789 fn emit_ownership — its verdict lines, without the overlays (the `!!`
 // lines of `per_iteration_frees`, the `⚠` lines and the `delivery:` line).
-pub fn ownership_report(b: ir::Bundle) -> text {
+pub fn ownership_report_ext(b: ir::Bundle, build_lines: vector<text>, fn_filter: vector<text>, all_fns: boolean) -> text {
   ops = ops_of(b);
   r = "# store ownership is backend-shared (interp + native lower the same verdict)\n";
   dashes = "";
@@ -2111,12 +2123,16 @@ pub fn ownership_report(b: ir::Bundle) -> text {
     if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") {
       continue;
     }
-    if is_stdlib(d.position.file) || len(d.variables.variables) == 0 {
+    if (!all_fns && is_stdlib(d.position.file)) || !own_fn_matches_filter(d.name, fn_filter) || len(d.variables.variables) == 0 {
       continue;
     }
     d_nr = d#index;
     vars = d.variables;
     r += "fn {d.name} -> {fmt_own(return_ownership_of(b, ops, d_nr), vars)}:\n";
+    bl = build_lines[d_nr] ?? "";
+    if bl != "" {
+      r += bl;
+    }
     r += "  {"#":<4} {"arg":<4} {"name":<22} ownership\n";
     r += "  {dashes}\n";
     for v in vars.variables {
@@ -2130,4 +2146,8 @@ pub fn ownership_report(b: ir::Bundle) -> text {
     r += "\n";
   }
   r
+}
+
+pub fn ownership_report(b: ir::Bundle) -> text {
+  ownership_report_ext(b, [], [], false)
 }

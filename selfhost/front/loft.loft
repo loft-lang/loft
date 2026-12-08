@@ -22,7 +22,49 @@ use lil_test;
 use lil_test_run;
 
 fn main() {
-  a = arguments();
+  raw_a = arguments();
+  a: vector<text> = [];
+  ai = 0;
+  while ai < len(raw_a) {
+    rt = raw_a[ai] ?? "";
+    if rt == "--path" && ai + 1 < len(raw_a) {
+      ai += 2;
+    } else {
+      a += [rt];
+      ai += 1;
+    }
+  }
+  if len(a) > 0 && a[0] == "--dump" {
+    cli_libs: vector<text> = [];
+    cli_project = "";
+    pos_args: vector<text> = [];
+    i = 1;
+    while i < len(a) {
+      tok = a[i] ?? "";
+      if tok == "--lib" && i + 1 < len(a) {
+        cli_libs += [a[i + 1] ?? ""];
+        i += 2;
+      } else if tok == "--project" && i + 1 < len(a) {
+        cli_project = a[i + 1] ?? "";
+        i += 2;
+      } else if tok == "--interpret" || tok == "--bytecode" {
+        i += 1;
+      } else {
+        pos_args += [tok];
+        i += 1;
+      }
+    }
+    std_path = env_variable("LOFT_LIL_STD_STORE") ?? "target/selfhost-tools/std.store";
+    if len(pos_args) == 0 {
+      eprintln("usage: loft [--interpret] --dump [--lib <dir>]... <file.loft>");
+      exit(2);
+    }
+    rc = lil_test_run::run_pure_dump(std_path, pos_args[0] ?? "", cli_libs, cli_project);
+    if rc != 0 {
+      exit(rc);
+    }
+    return;
+  }
   if len(a) > 0 && (a[0] == "introspect" || a[0] == "--introspect") {
     cli_libs: vector<text> = [];
     cli_project = "";
