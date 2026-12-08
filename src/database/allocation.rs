@@ -749,6 +749,14 @@ impl Stores {
     /// cannot own — the destination's own store, the eval-stack store, a freed, locked or
     /// free-protected one — which is every case the copy's earlier guard declined.
     pub fn release_copy_source(&mut self, data: &DbRef, to: &DbRef) {
+        if std::env::var_os("LOFT_TMP_PROT").is_some()
+            && data.store_nr != to.store_nr
+            && (data.store_nr as usize) < self.allocations.len()
+            && self.allocations[data.store_nr as usize].live
+            && self.allocations[data.store_nr as usize].is_free_protected()
+        {
+            eprintln!("TMPPROT copy-source-declined store={}", data.store_nr);
+        }
         if data.store_nr != to.store_nr
             && (data.store_nr as usize) < self.allocations.len()
             && !self.is_stack_store(data.store_nr)
@@ -1456,6 +1464,9 @@ impl Stores {
         if (displaced.store_nr as usize) < self.allocations.len()
             && self.allocations[displaced.store_nr as usize].is_free_protected()
         {
+            if std::env::var_os("LOFT_TMP_PROT").is_some() {
+                eprintln!("TMPPROT displaced-declined store={}", displaced.store_nr);
+            }
             return;
         }
         self.free_named(displaced, "");
