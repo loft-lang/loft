@@ -245,10 +245,10 @@ class the README started from, and no program measured has it.
    it was handed through a callee, which is the function-value class.
 6. **The Documentation lines — DONE** (README § Documentation): `(R-WalkPlain)`,
    `INTERNALS.md` § Vector walks, `BOTH_BACKEND_WALK_SWITCHES.md`, `@C195`,
-   `CHANGELOG_TECHNICAL.md`.  Then the close, which waits on the owner's two calls below.
+   `CHANGELOG_TECHNICAL.md`.
 
-**Left to the owner.**  Where the count of registered walks is held (README open question 4).
-The insert at the place of the walk's own removed element is decided (owner, 2026-12-08):
+**The owner's calls, answered.**  The count of walks left on the table is held on the PR by
+the walk census over every selfhost entry program (README open question 4).  The insert at the place of the walk's own removed element is decided (owner, 2026-12-08):
 it is behind the walk, `(I-Position)`.  The walk stands in the gap the element left until
 its next step, so `a.remove(1); a.insert(1, 9)` at 2 visits `1 2 3 4`, and a replacement by
 removal and insert gives the replacement no turn in either order.  The table and the C

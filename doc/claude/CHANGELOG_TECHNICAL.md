@@ -10,6 +10,16 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### The walk census holds the loops that step plainly (@PLN241)
+
+- `scripts/walk_census.py` (`make walk-census`, a step of the Linux corpus leg): each
+  self-hosted compiler entry program is compiled by the C writer under `LOFT_WALK_LOUD`, and
+  every walk it leaves on the run-time table, keyed by reason, file, function and loop
+  variable, is compared with `bench/portal/walk_census.tsv`.  A new one fails: a change that
+  proves less sends a loop to the table while every answer stays right.  A walk that left the
+  table, a new program and a removed one pass and are printed; `--bless` records them.  A
+  program that does not compile in 300 s is a `skip` row with its reason.
+
 ### `x#index` after `x#remove` is where x was removed (loft#2844)
 
 - `x#remove` on a forward walk over a whole vector is `OpRemove`, which steps the index back

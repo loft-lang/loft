@@ -8742,8 +8742,8 @@ A move the walk's own body makes on the walked vector, by a name the body neithe
 hands on, is followed where it is made: beside an insert or a removal before the current
 element the index moves one.  A forward walk steps to a cursor kept beside its index, one past
 it, which each move shifts as it shifts the index; the removal of the current element leaves
-the cursor on the index, where the element after it now is, and an insert there is ahead of
-the walk (`(I-Position)`'s lowering table; `LOFT_NO_WALK_FIXUP=1`, guard
+the cursor on the index, where the element after it now is, and an insert there lands in the
+gap the element left, behind the walk (`(I-Position)`; `LOFT_NO_WALK_FIXUP=1`, guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-that-moves-its-own-vector-follows-each-move-without-the-table.loft`).
 A closure the body calls moves the caller's place each capture was built from, read off the
 walk's own snapshot (`LOFT_NO_WALK_CLOSURE_BUILDS=1` reads none).  A function that calls its
@@ -8772,7 +8772,10 @@ frame, and a reorder the compiler cannot see — the cases under
 registers every vector and slice walk (`both-backend` switch A/B); guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
 Sites: `Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`,
-`Parser::after_pass2` in `src/parser/passes.rs`.
+`Parser::after_pass2` in `src/parser/passes.rs`.  Its reach is held by the walk census
+(`scripts/walk_census.py`, a PR step): a walk of the self-hosted compiler's entry programs that
+lands on the table and is not in `bench/portal/walk_census.tsv` fails it, since every answer
+stays right and no test can.
 
 ### Proposed clauses on existing rules
 
