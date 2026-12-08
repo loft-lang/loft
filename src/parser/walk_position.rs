@@ -3449,21 +3449,23 @@ fn park_switched_writes(node: &mut Value, view: u16, parked: &mut Vec<Vec<Value>
         {
             let part: Vec<Value> = stmts.drain(i..=i + 1 + rel).collect();
             parked.push(part);
-            stmts.insert(i, v_block(Vec::new(), Type::Void, "walk replace held"));
+            stmts.insert(i, held_place());
         } else if matches!(stmts[i].unspan(), Value::If(_, then, _)
             if matches!(then.unspan(), Value::Block(b) if b.name == "walk switch")
                 && switches_view(then, view))
         {
-            let guard = std::mem::replace(
-                &mut stmts[i],
-                v_block(Vec::new(), Type::Void, "walk replace held"),
-            );
+            let guard = std::mem::replace(&mut stmts[i], held_place());
             parked.push(vec![guard]);
         } else {
             park_switched_writes(&mut stmts[i], view, parked);
         }
         i += 1;
     }
+}
+
+/// The empty block that holds a parked part's place until [`unpark_switched_writes`].
+fn held_place() -> Value {
+    v_block(Vec::new(), Type::Void, "walk replace held")
 }
 
 /// Put the parked parts back, in the order [`park_switched_writes`] took them.
