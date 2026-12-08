@@ -7950,7 +7950,7 @@ use a separate collection or add after the loop"
         //      `s.v = fresh_vec` whole-vector field-replace.
         if materialisable_iter_shape
             && let Some(elm_tp) = iter_elm_tp
-            && matches!(f_type, Type::Vector(_, _))
+            && matches!(f_type.base(), Type::Vector(_, _))
             && var_nr == u16::MAX
             && op == "="
             && !self.first_pass
@@ -7988,6 +7988,8 @@ use a separate collection or add after the loop"
             // (3) emit clear + append on the destination field.
             let dn = self.data.type_def_nr(&elm_tp);
             let rec_tp = Value::Int(i32::from(self.data.def(dn).known_type()));
+            // A `vector<T>?` field (`.base()` above) takes the same two ops: the clear
+            // releases what it held and leaves it present, absent or not.
             let clear = self.cl("OpClearVector", std::slice::from_ref(to));
             let append = self.cl("OpAppendVector", &[to.clone(), Value::Var(tmp), rec_tp]);
             *code = Value::Insert(vec![code.clone(), clear, append]);
