@@ -5262,6 +5262,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if self.lexer.peek_token("]") {
             self.settle_vector_literal(&[]); // @PLN187 — `[]` fits a `vector<Handle>`
         }
+        // `(E-Asgn)` — a KEYED field of an OPEN instance (`Parser::TV_FIELD`, deferred to each
+        // monomorph) is no place to build into: the literal builds apart, as a standalone one
+        // does, and each instance writes it into the field (`lower_open_field_set`).  Read as
+        // a destination, the literal seeded its work buffer from the field, and the buffer's
+        // re-initialisation then cleared the record's own store (@PLN236 P4-D16).  A vector
+        // field keeps the seed: its `+=` builds into the field through it.
+        if is_keyed(var_tp) && Self::open_field_place(val).is_some() {
+            *val = Value::Null;
+        }
         let mut assign_tp = var_tp.content();
         // @PLN25 E2 — a KEYED collection's `content()` yields `Reference(__nullable<S>)`
         // (Hash/Sorted/Index wrap the content def in a Reference), but literal-element

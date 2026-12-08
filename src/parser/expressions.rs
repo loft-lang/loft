@@ -3442,7 +3442,7 @@ use a separate collection or add after the loop"
     /// It carries the one list of the keyed kinds and the `?` peel, so the two cannot give
     /// different answers about the same collection — which is what they did while each
     /// spelled the five kinds itself.
-    fn keyed_type_id(&mut self, tp: &Type) -> Option<u16> {
+    pub(super) fn keyed_type_id(&mut self, tp: &Type) -> Option<u16> {
         self.keyed_known_type(tp)
     }
 
