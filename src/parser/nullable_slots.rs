@@ -108,7 +108,7 @@ impl Parser {
     /// literal wrapped as the slot's record and read back, `w = I { … }` through `w = &p.inner`).
     /// Typed as an owner, the stash was freed at the scope's end beside the root's own release
     /// (`@FR-H-FreeTwice`), and the store records read its bind as a copy left to leak.
-    fn stash_views(&mut self, src: u16, val: &Value) {
+    pub(super) fn stash_views(&mut self, src: u16, val: &Value) {
         if let Some(root) = crate::use_analysis::projection_root(val, &self.data)
             && root < self.vars.count()
         {

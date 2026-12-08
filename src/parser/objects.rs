@@ -8506,8 +8506,7 @@ impl Parser {
     /// name) and are their own record; any other record value is copied, as `(B-Copy)` says
     /// a plain bind does.  `LOFT_NO_LOOP_REBIND_APART=1` binds the value directly.
     pub(super) fn rebind_loop_var_apart(&mut self, v: u16, code: &mut Value, s_type: &mut Type) {
-        if self.first_pass
-            || self.amp_pending
+        if self.amp_pending
             || v == u16::MAX
             || !self.vars.exists(v)
             || self.vars.is_argument(v)
@@ -8516,25 +8515,63 @@ impl Parser {
         {
             return;
         }
+        // `LOFT_NO_LOOP_REBIND_ABSENT=1` binds a value that may be absent, and a dense value
+        // rebound to a variable walking a `vector<S?>`, directly — the bisect step for the
+        // tagged and the guarded rebinds below.
+        let absent_apart =
+            !crate::env_once!(std::env::var_os("LOFT_NO_LOOP_REBIND_ABSENT").is_some());
+        // Pass 1 builds nothing (a pass-1 mint would shift every later work reference); it
+        // types the tagged rebind below as the variable's own, as pass 2's record is.
+        if self.first_pass {
+            if !absent_apart {
+                return;
+            }
+            if let Type::Enum(syn, true, _) = self.vars.tp(v).base()
+                && let Some(payload) = self.nullable_payload_struct(*syn)
+                && matches!(s_type.base(), Type::Reference(d, _) if *d == payload)
+            {
+                *s_type = Type::Enum(*syn, true, crate::data::Deps::none());
+            }
+            return;
+        }
         // A dense record or struct-enum variable: the copy has a store to land in.  A
-        // variable typed `τ?` (`@FR-N-Shape`: `τ`'s layout) is not built apart, and neither is
-        // a value that may be absent: the copy (`OpCopyRecord`) cannot carry the absence, so
-        // a null would read back as an empty record.  Both are bound directly, which leaks
-        // the value or frees it twice — @PLN236 P4-D17.
+        // variable typed `τ?` (`@FR-N-Shape`: `τ`'s layout) is not built apart.  A bare
+        // `null` and a literal (built in a store of its own) are bound as they are.
         let (td, whole_enum) = match self.vars.tp(v) {
             Type::Optional(_) => return,
             Type::Reference(td, _) => (*td, false),
             Type::Enum(td, true, _) => (*td, true),
             _ => return,
         };
-        let present_record = match s_type {
-            Type::Optional(_) => false,
-            Type::Reference(..) | Type::Enum(_, true, _) => true,
-            _ => false,
-        };
-        if !present_record
-            || matches!(code.unspan(), Value::Null)
+        if matches!(code.unspan(), Value::Null)
             || matches!(code.unspan(), Value::Block(b) if b.name == "Object")
+        {
+            return;
+        }
+        // `@FR-L-Null-Tag` — a variable walking a `vector<S?>` views the element's tagged
+        // `__nullable<S>` record, so a dense `S` or a pointer `S?` takes a tagged record of its
+        // own, written as an element write writes the slot: present with the payload copied,
+        // or absent.
+        if absent_apart
+            && whole_enum
+            && let Some(payload) = self.nullable_payload_struct(td)
+            && matches!(s_type.base(), Type::Reference(d, _) if *d == payload)
+        {
+            self.rebind_loop_var_tagged(td, payload, code, s_type);
+            return;
+        }
+        // A value that may be absent: the copy (`OpCopyRecord`) cannot carry the absence, so
+        // a null would read back as an empty record.  The copy is guarded by the null instead.
+        if absent_apart
+            && !whole_enum
+            && matches!(s_type, Type::Optional(_))
+            && matches!(s_type.base(), Type::Reference(d, _) if *d == td)
+        {
+            self.rebind_loop_var_guarded(td, code, s_type);
+            return;
+        }
+        if matches!(s_type, Type::Optional(_))
+            || !matches!(s_type.base(), Type::Reference(..) | Type::Enum(_, true, _))
         {
             return;
         }
@@ -8561,6 +8598,104 @@ impl Parser {
             tp.clone(),
             "loop_rebind_apart",
         );
+        *s_type = tp;
+        crate::copy_manifest::record(
+            &self.data,
+            self.context,
+            w,
+            kt,
+            crate::copy_manifest::Origin::ParserMaterialise,
+        );
+    }
+
+    /// The value of a loop variable's rebind, held once in a reference of the payload struct
+    /// so a test and a copy can both read it: a variable as it is, anything else stashed in a
+    /// `__ref_p2_N` (pass 2 mints only from that sequence).  Answers the stash's statements
+    /// and the variable holding the value.
+    fn rebind_stash(&mut self, payload: u32, code: &mut Value, s_type: &Type) -> (Vec<Value>, u16) {
+        let value = std::mem::replace(code, Value::Null);
+        if let Value::Var(src) = value.unspan() {
+            return (Vec::new(), *src);
+        }
+        let src_tp = Type::Reference(payload, crate::data::Deps::none());
+        let src = self.vars.work_refs_p2(&src_tp, &mut self.lexer);
+        // `@FR-B-View` — the stash borrows what the value borrows (an element read through its
+        // tag, a field): typed as an owner, the store it starts with is lost when the view
+        // overwrites it.
+        self.stash_views(src, &value);
+        for d in s_type.depend() {
+            if d < self.vars.count() {
+                self.vars.depend(src, d);
+            }
+        }
+        (vec![crate::data::v_set(src, value)], src)
+    }
+
+    /// @C194 for a loop variable over a `vector<S?>`, typed as the element's tagged
+    /// `__nullable<S>` record (`syn`): a dense `S` or a pointer `S?` rebound to it takes a tagged
+    /// record of its own in a work reference, written present or absent by the slot write
+    /// (`@FR-L-Null-Tag`, `nullable_slot_write_from`); the element is not written.
+    fn rebind_loop_var_tagged(
+        &mut self,
+        syn: u32,
+        payload: u32,
+        code: &mut Value,
+        s_type: &mut Type,
+    ) {
+        let w = self.vars.work_refs_p2(
+            &Type::Enum(syn, true, crate::data::Deps::none()),
+            &mut self.lexer,
+        );
+        let kt = self.data.def(syn).known_type();
+        let (mut steps, src) = self.rebind_stash(payload, code, s_type);
+        steps.insert(0, crate::data::v_set(w, Value::Null));
+        steps.insert(
+            1,
+            self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]),
+        );
+        steps.push(self.nullable_slot_write_from(syn, &Value::Var(w), src, true));
+        steps.push(Value::Var(w));
+        let tp = Type::Enum(syn, true, crate::data::Deps::frame1(w));
+        *code = crate::data::v_block(steps, tp.clone(), "loop_rebind_apart");
+        *s_type = tp;
+        crate::copy_manifest::record(
+            &self.data,
+            self.context,
+            w,
+            kt,
+            crate::copy_manifest::Origin::ParserMaterialise,
+        );
+    }
+
+    /// @C194 for a value that may be absent (`S?`) rebound to an `S` loop variable: the copy
+    /// into the variable's own record is guarded by the null, so an absent value binds the
+    /// variable null (`@FR-L-Null`'s sentinel) and a present one a copy; the element is not
+    /// written, and the record a call answered in is released as any stash's is.
+    fn rebind_loop_var_guarded(&mut self, td: u32, code: &mut Value, s_type: &mut Type) {
+        let owned = Type::Reference(td, crate::data::Deps::none());
+        let w = self.vars.work_refs_p2(&owned, &mut self.lexer);
+        let kt = self.data.def(td).known_type();
+        let (mut steps, src) = self.rebind_stash(td, code, s_type);
+        let tp = Type::Reference(td, crate::data::Deps::frame1(w));
+        let copy_tp = i32::from(kt) | i32::from(crate::keys::COPY_FRESH_DEST);
+        let present = crate::data::v_block(
+            vec![
+                self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]),
+                self.cl(
+                    "OpCopyRecord",
+                    &[Value::Var(src), Value::Var(w), Value::Int(copy_tp)],
+                ),
+                Value::Var(w),
+            ],
+            tp.clone(),
+            "loop_rebind_present",
+        );
+        let is_null = self.cl("OpRefIsNull", &[Value::Var(src)]);
+        let not_null = self.cl("OpNot", &[is_null]);
+        let absent = self.cl("OpNullRefSentinel", &[]);
+        steps.insert(0, crate::data::v_set(w, Value::Null));
+        steps.push(crate::data::v_if(not_null, present, absent));
+        *code = crate::data::v_block(steps, tp.clone(), "loop_rebind_apart");
         *s_type = tp;
         crate::copy_manifest::record(
             &self.data,
