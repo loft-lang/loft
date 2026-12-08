@@ -11,6 +11,8 @@ use state;
 use fill;
 use crt;
 use natives;
+use binds;
+use own;
 
 // The number of the definition named `name` in the program image `b`; -1 for none.
 pub fn def_named(b: ir::Bundle, name: text) -> integer {
@@ -106,8 +108,10 @@ fn run_to(img: ir::RunImage, s: state::State, end: integer) {
         s.unknown = op;
         s.stop("not carried");
       }
+      s.check_crt_fault();
     } else {
       fill::run(s, end);
+      s.check_crt_fault();
     }
     if s.unknown >= 0 {
       // The reason names the operator: the table knows only its slot.
@@ -172,6 +176,10 @@ fn run_to(img: ir::RunImage, s: state::State, end: integer) {
         tl[0] = s.table_loaded;
         sp = natives::call_native(s.handlers[idx] ?? -1, idx, img, s.stk, s.stack_pos, io, tl, sidecar_ix, s.ptold, why);
         s.table_loaded = tl[0] ?? false;
+        s.check_crt_fault();
+        if s.stopped {
+          break;
+        }
         if sp < 0 {
           s.stop("not carried: {img.natives[idx] ?? "native {idx}"}");
         } else {
@@ -231,5 +239,89 @@ pub fn run_main(img: ir::RunImage, s: state::State) -> boolean {
   s.code_pos = end;
   s.fn_call(img.main, 0, img.starts[img.main] ?? 0);
   run_to(img, s, end);
+  s.fault == ""
+}
+
+// Entry definition `d` (`State::execute_argv`) run to its end on `s`: supports zero-parameter
+// entry points, `fn(vector<text>)` entry points (from `crt::arguments_into`), and hidden text or
+// heap return buffers, releasing those entry buffers on a clean return.
+pub fn run_def(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer) -> boolean {
+  def = b.data.definitions[d];
+  if def == null {
+    s.stop("unknown entry definition {d}");
+    return false;
+  }
+  text_bufs: vector<integer> = [];
+  for a in def!.attributes {
+    if a.hidden && (a.typedef[0] is TyRefVar) {
+      s.ensure_stack(24);
+      crt::slot_text_init(s.stk, s.stack_pos);
+      text_bufs += [s.stack_pos];
+      s.stack_pos += 24;
+    }
+  }
+  args_base = s.stack_pos;
+  argv_store = state::NULL_STORE;
+  vec_bufs: vector<integer> = [];
+  io: vector<integer> = [state::NULL_STORE, 0, 0];
+  next_tb = 0;
+  for a in def!.attributes {
+    t = binds::base(a.typedef[0] ?? ir::TyVoid);
+    if !a.hidden {
+      if t is TyVector {
+        crt::arguments_into(io);
+        argv_store = io[0] ?? state::NULL_STORE;
+        s.put_stack_dbref(state::DbRef { store_nr: argv_store, rec: io[1] ?? 0, pos: io[2] ?? 0 });
+      } else {
+        s.stop("not carried: an entry parameter other than vector<text>");
+        return false;
+      }
+    } else if a.typedef[0] is TyRefVar {
+      tb = text_bufs[next_tb] ?? 0;
+      next_tb += 1;
+      s.put_stack_dbref(state::DbRef { store_nr: s.stk, rec: 1, pos: 8 + tb });
+    } else if t is TyVector {
+      io[0] = state::NULL_STORE;
+      io[1] = 0;
+      io[2] = 0;
+      crt::database(io, 24, 0);
+      vs = io[0] ?? state::NULL_STORE;
+      vec_bufs += [vs];
+      s.put_stack_dbref(state::DbRef { store_nr: vs, rec: io[1] ?? 0, pos: io[2] ?? 0 });
+    } else {
+      s.put_stack_dbref(state::DbRef { store_nr: state::NULL_STORE, rec: 0, pos: 0 });
+    }
+  }
+  args_size = s.stack_pos - args_base;
+  end = len(img.code);
+  s.code_pos = end;
+  s.fn_call(d, args_size, img.starts[d] ?? 0);
+  run_to(img, s, end);
+  if s.fault == "" {
+    ret_t = binds::base(def!.returned[0] ?? ir::TyVoid);
+    freed_ret = state::NULL_STORE;
+    if own::is_dbref(ret_t) && s.stack_pos >= args_base + 16 {
+      r = s.get_stack_dbref();
+      if r.store_nr != state::NULL_STORE {
+        freed_ret = r.store_nr;
+        s.load_table();
+        crt::free_ref(r.store_nr, r.rec, r.pos);
+      }
+    }
+    for vs in vec_bufs {
+      if vs != state::NULL_STORE && vs != freed_ret && crt::store_live(vs) {
+        s.load_table();
+        crt::free_ref(vs, 1, 8);
+      }
+    }
+    if argv_store != state::NULL_STORE && crt::store_live(argv_store) {
+      s.load_table();
+      crt::free_ref(argv_store, 1, 8);
+    }
+    for tb in text_bufs {
+      crt::slot_text_free(s.stk, tb);
+    }
+    s.stack_pos = 0;
+  }
   s.fault == ""
 }

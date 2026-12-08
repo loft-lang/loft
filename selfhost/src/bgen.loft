@@ -35,6 +35,7 @@ pub struct ConstTexts {
   pub mode: integer,
   pub next_rec: integer,
   pub bytes: vector<u8>,
+  pub lines: vector<u32>,
 }
 
 // `State::code_add::<u8>` and its wider forms: little-endian, as the runner reads them.
@@ -134,7 +135,27 @@ pub struct Gen {
   text_mode: integer,
   text_rec: integer,
   text_strs: vector<text>,
+  fn_start: integer,
+  lines: vector<u32>,
   why: text,
+}
+
+pub fn note_line(g: Gen, ln: integer) {
+  if g.text_mode != 2 {
+    return;
+  }
+  pos = (g.fn_start + len(g.o.code)) as u32;
+  n = len(g.lines);
+  if n >= 2 && (g.lines[n - 2] ?? 0) == pos {
+    g.lines[n - 1] = ln as u32;
+  } else {
+    g.lines += [pos, ln as u32];
+  }
+}
+
+pub fn last_line(g: Gen) -> integer {
+  n = len(g.lines);
+  if n >= 2 { (g.lines[n - 1] ?? 0) as integer } else { -1 }
 }
 
 fn stop(g: Gen, why: text) {
@@ -2455,7 +2476,7 @@ fn block(g: Gen, bl: ir::Block, top: boolean) -> ir::TypeT {
         returned = true;
         tp = ir::TyVoid;
       }
-      NdLine { n: _ } => {}
+      NdLine { n: ln } => { note_line(g, ln); }
       _ => {
         // A release after a return leaves the block returned (`OpSets::frees`).
         cleanup = match n {
@@ -2554,7 +2575,7 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
     }
     NdVar { n } => variable(g, n),
     NdNull => ir::TyVoid,
-    NdLine { n: _ } => ir::TyVoid,
+    NdLine { n: ln } => { note_line(g, ln); ir::TyVoid }
     NdInsert { items } => {
       for i in items {
         generate(g, i, false);
@@ -2931,14 +2952,15 @@ fn adopted_bind(g: Gen, v: integer, value: ir::Node) -> boolean {
 // `State::def_code` for definition `d`: its bytes, or null for a function this writer does
 // not write yet (`why[0]` says what stopped it).  `starts` and `natives` are the image's.
 pub fn function(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u32>, natives: vector<text>, why: vector<text>) -> vector<u8>? {
-  texts = ConstTexts { mode: 0, next_rec: 101, bytes: [] };
+  texts = ConstTexts { mode: 0, next_rec: 101, bytes: [], lines: [] };
   function_texts(b, ops, d, starts, natives, why, texts)
 }
 
 pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u32>, natives: vector<text>, why: vector<text>, texts: ConstTexts) -> vector<u8>? {
   def = b.data.definitions[d]!;
   ret = def.returned[0] ?? ir::TyVoid;
-  g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, text_rec: texts.next_rec, text_strs: [], why: "" };
+  fn_start = (starts[d] ?? 0) as integer;
+  g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, text_rec: texts.next_rec, text_strs: [], fn_start: fn_start, lines: [], why: "" };
   if !body_null(def) {
     g.defs = own::function_defs(b, d, ops);
     if def.code[0] != null {
@@ -3085,6 +3107,9 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
       }
       r += (nb + 15) / 8;
     }
+  }
+  if g.text_mode == 2 && len(g.lines) > 0 {
+    texts.lines += g.lines;
   }
   texts.next_rec = g.text_rec;
   g.o.code

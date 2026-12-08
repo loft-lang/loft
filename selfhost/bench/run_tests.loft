@@ -1,0 +1,59 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — Sub-arc A standalone driver for the self-hosted multi-function test runner:
+//   `run_tests <run image> <program.loft[::selector]> <program image> <std image>`
+//   `run_tests --check-ann <program.loft>`
+#cwd
+use lil_test_ann;
+use lil_test_run;
+
+fn print_ann(path: text) {
+  src = file(path).content() ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  println("ignore_file={ann.ignore_file} ignore_fn={ann.ignore_fn} script={ann.script} width={ann.width} store_limit={ann.store_limit} limit={ann.limit} frame_limit={ann.frame_limit}");
+  println("user_args={ann.user_args} libs={ann.extra_lib_dirs} project={ann.project}");
+  println("expect_fail_file={ann.expect_fail_file}");
+  for ef in ann.expect_fail_fn {
+    println("expect_fail_fn[{ef.fn_name}]={ef.subs}");
+  }
+  println("expect_errors={ann.expect_errors}");
+  for ee in ann.expect_errors_fn {
+    println("expect_errors_fn[{ee.fn_name}]={ee.subs}");
+  }
+  println("expect_warnings={ann.expect_warnings}");
+  for ew in ann.expect_warnings_fn {
+    println("expect_warnings_fn[{ew.fn_name}]={ew.subs}");
+  }
+  for ar in ann.armed {
+    println("armed[{ar.key}]={ar.val}");
+  }
+  for sp in ann.fn_spans {
+    println("span[{sp.fn_name}]={sp.lo}..{sp.hi}");
+  }
+}
+
+fn main() {
+  a = arguments();
+  if len(a) > 1 && a[0] == "--check-ann" {
+    print_ann(a[1] ?? "");
+    return;
+  }
+  if len(a) < 4 {
+    eprintln("usage: run_tests <run image> <program.loft[::selector]> <program image> <std image>");
+    exit(2);
+  }
+  leak_check = (env_variable("LOFT_LEAK_CHECK") ?? "") != "";
+  rep = lil_test_run::run_file_from_paths(a[0] ?? "", a[1] ?? "", a[2] ?? "", a[3] ?? "", leak_check);
+  print(lil_test_run::format_file_report(rep));
+  if rep.stop_code >= 2 {
+    eprintln(rep.stop_reason);
+    exit(rep.stop_code);
+  }
+  if rep.failed > 0 || rep.stop_code != 0 {
+    if rep.stop_reason != "" && len(rep.outcomes) == 0 {
+      eprintln(rep.stop_reason);
+    }
+    exit(1);
+  }
+}

@@ -1172,7 +1172,7 @@ fn native_assert(_nh: integer, stk: integer, sp0: integer, _io: vector<integer>,
   message = crt::stack_str_in(tb, stk, sp - 40);
   test = get_bool(stk, sp - 48);
   sp -= 48;
-  assert(test, message ?? "", file ?? "", line ?? 0);
+  crt::assert_at(test, message ?? "", file ?? "", line ?? 0);
   sp
 }
 
@@ -1838,7 +1838,7 @@ fn native_ymd_days_ago_dest(_nh: integer, stk: integer, sp0: integer, io: vector
 }
 
 fn native_exit(_nh: integer, stk: integer, sp0: integer, _io: vector<integer>, _tb: vector<u8>) -> integer {
-  exit(get(stk, sp0 - 8) ?? 0);
+  crt::exit_at(get(stk, sp0 - 8) ?? 0);
   sp0 - 8
 }
 

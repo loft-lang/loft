@@ -44,6 +44,7 @@ use bgen_image;
 use native_table;
 use front_bundle;
 use report;
+use lil_test_run;
 
 fn run_defs(a: vector<text>) {
   b = load::load(a[0] ?? "");
@@ -278,6 +279,26 @@ fn main() {
   }
   if len(a) > 0 && a[0] == "--elab" {
     run_elab([for i in 1..len(a) { a[i]! }]);
+    return;
+  }
+  if len(a) > 0 && a[0] == "--tests" {
+    if len(a) < 5 {
+      eprintln("usage: run_front --tests <run image> <program.loft[::selector]> <program image> <std image>");
+      exit(2);
+    }
+    leak_check = (env_variable("LOFT_LEAK_CHECK") ?? "") != "";
+    rep = lil_test_run::run_file_from_paths(a[1] ?? "", a[2] ?? "", a[3] ?? "", a[4] ?? "", leak_check);
+    print(lil_test_run::format_file_report(rep));
+    if rep.stop_code >= 2 {
+      eprintln(rep.stop_reason);
+      exit(rep.stop_code);
+    }
+    if rep.failed > 0 || rep.stop_code != 0 {
+      if rep.stop_reason != "" && len(rep.outcomes) == 0 {
+        eprintln(rep.stop_reason);
+      }
+      exit(1);
+    }
     return;
   }
   run_path = a[0] ?? "";

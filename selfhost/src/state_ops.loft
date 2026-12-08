@@ -42,7 +42,7 @@ pub fn new_child_rec(self: state::State, field: state::DbRef, tp: integer) -> st
 // released ends the run (`@FR-H-DropOnce`).
 pub fn drop_enter(self: state::State, r: state::DbRef, tp: integer) {
   if own_root(r, tp) && crt::drop_released(r.store_nr) {
-    panic("a value was released twice: its OpDrop ran again on record {r.rec} of store #{r.store_nr} — by a call of `OpDrop` in the program, or by a defect in the loft compiler (please report it)");
+    self.stop("a value was released twice: its OpDrop ran again on record {r.rec} of store #{r.store_nr} — by a call of `OpDrop` in the program, or by a defect in the loft compiler (please report it)");
   }
 }
 
@@ -51,6 +51,7 @@ pub fn drop_enter(self: state::State, r: state::DbRef, tp: integer) {
 pub fn drop_leave(self: state::State, r: state::DbRef, tp: integer) {
   if own_root(r, tp) {
     crt::drop_leave(r.store_nr, tp);
+    self.check_crt_fault();
   }
 }
 
@@ -158,6 +159,10 @@ pub fn light_call(self: state::State, h: integer, idx: integer) {
     return;
   }
   sp = natives::light(h, self.stk, self.stack_pos, self.lio, self.tbuf);
+  if crt::test_faulted() {
+    self.stop(crt::test_fault_msg());
+    return;
+  }
   if sp < 0 {
     self.stop("not carried: native handler {h}");
   } else {

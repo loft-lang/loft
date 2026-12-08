@@ -267,6 +267,12 @@ pub fn stop(self: State, why: text) {
   }
 }
 
+pub fn check_crt_fault(self: State) {
+  if crt::test_faulted() {
+    self.stop(crt::test_fault_msg());
+  }
+}
+
 // `State::MAX_CALL_DEPTH`.
 pub MAX_CALL_DEPTH = 10000;
 
@@ -371,6 +377,19 @@ pub fn new_state(img: ir::RunImage, size: integer) -> State {
     }
   }
   s
+}
+
+// Release the pinned stores and C-held buffers `new_state` allocated for one run.
+pub fn free_state(self: State) {
+  for c in self.consts {
+    if c.store_nr != NULL_STORE {
+      crt::free_constant(c.store_nr);
+    }
+  }
+  crt::stack_free(self.stk);
+  crt::free_held(self.fbase);
+  crt::free_held(self.code_held);
+  crt::free_held(self.texts_held);
 }
 
 // `State::ensure_stack`: room for `step` more bytes above the top, the stack store doubled
@@ -1029,6 +1048,7 @@ fn make_store(self: State, at: integer, tp: integer) {
   } else {
     crt::database(io, bytes, tp);
   }
+  self.check_crt_fault();
   crt::set_slot_ref(self.stk, at, io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0);
 }
 
@@ -1049,6 +1069,7 @@ pub fn free_ref(self: State) {
   if r.store_nr != NULL_STORE {
     self.load_table();
     crt::free_ref(r.store_nr, r.rec, r.pos);
+    self.check_crt_fault();
   } else if r.rec != 0 {
     // A generator's handle (`free_ref_db`'s coroutine arm).
     self.co_free(r.rec, r.pos);
@@ -1077,6 +1098,10 @@ pub fn static_call(self: State) {
     // against.
     self.load_table();
     top = crt::body_call(body, self.stk, self.stack_pos);
+    self.check_crt_fault();
+    if self.stopped {
+      return;
+    }
     if top >= 0 {
       self.stack_pos = top;
       return;
@@ -1093,6 +1118,10 @@ pub fn static_call(self: State) {
       // The compiled body appends its answer to the destination itself.
       self.load_table();
       top = crt::body_call_dest(twin, self.stk, self.stack_pos, dest.store_nr, dest.rec, dest.pos);
+      self.check_crt_fault();
+      if self.stopped {
+        return;
+      }
       if top >= 0 {
         self.stack_pos = top;
         return;
@@ -1560,6 +1589,7 @@ pub fn vec_set_int(self: State, vec: integer, size: integer, idx: integer, fld: 
   db = self.vec_get_or_raise(r, size, self.get_var_i64(idx));
   if db.rec != 0 {
     crt::set_int(db.store_nr, db.rec, db.pos, fld, val);
+    self.check_crt_fault();
   }
 }
 
@@ -1782,7 +1812,9 @@ pub fn vec_remove(self: State, r: DbRef, tp: integer, index: integer?) -> boolea
 pub fn vec_remove_at(self: State, rs: integer, rr: integer, rp: integer, tp: integer, index: integer?) -> boolean {
   self.load_table();
   mode = if self.types[tp]?.linked ?? false { 2 } else if self.has(F_OWNS_HEAP, tp) { 1 } else { 0 };
-  crt::vec_remove(rs, rr, rp, tp, self.types[tp]?.size ?? 0, mode, index)
+  ok = crt::vec_remove(rs, rr, rp, tp, self.types[tp]?.size ?? 0, mode, index);
+  self.check_crt_fault();
+  ok
 }
 
 // `Stores::keep_vector_range`: the vector cut to its elements `lo..hi`.
@@ -1790,6 +1822,7 @@ pub fn vec_keep(self: State, r: DbRef, tp: integer, lo: integer?, hi: integer?) 
   et = self.types[tp]!;
   self.load_table();
   crt::vec_keep(r.store_nr, r.rec, r.pos, tp, if et.linked { 0 } else { et.size }, lo, hi);
+  self.check_crt_fault();
 }
 
 // `Stores::vector_slice` / `vector_slice_view`: `r` made the elements `lo..hi` of `src`, a
@@ -2538,6 +2571,7 @@ pub fn set_keyed(self: State) {
   value = self.get_stack_dbref();
   coll = self.get_stack_dbref();
   crt::set_keyed(coll.store_nr, coll.rec, coll.pos, value.store_nr, value.rec, value.pos, self.kfacts[f + 3] ?? 0, tp, no_keys, raw >= 32768, kind);
+  self.check_crt_fault();
 }
 
 // `State::replace_keyed`: a keyed local rebound from a call (`h = f()`) — `dest`, popped
@@ -2880,16 +2914,21 @@ fn handle_coro_c_rec(self: State, gen: DbRef) -> integer {
 
 pub fn walk_begin(self: State, vec: DbRef, lo: integer?, hi: integer?, flags: integer, site: integer) -> integer? {
   c_rec = if flags & 2 != 0 { self.active_coro_c_rec() } else { 0 };
-  crt::walk_begin(vec.store_nr, vec.rec, vec.pos, lo, hi, flags, site, self.depth, c_rec)
+  w = crt::walk_begin(vec.store_nr, vec.rec, vec.pos, lo, hi, flags, site, self.depth, c_rec);
+  self.check_crt_fault();
+  w
 }
 
 pub fn walk_vec(self: State, vec: DbRef, walk: integer?) -> DbRef {
   crt::walk_vec(self.lio, vec.store_nr, vec.rec, vec.pos, walk ?? 0);
+  self.check_crt_fault();
   DbRef { store_nr: self.lio[0] ?? NULL_STORE, rec: self.lio[1] ?? 0, pos: self.lio[2] ?? 0 }
 }
 
 pub fn walk_step(self: State, vec: DbRef, walk: integer?) -> integer? {
-  crt::walk_step(vec.store_nr, vec.rec, vec.pos, walk ?? 0)
+  ans = crt::walk_step(vec.store_nr, vec.rec, vec.pos, walk ?? 0);
+  self.check_crt_fault();
+  ans
 }
 
 pub fn walk_end_frame(self: State) {
@@ -3104,12 +3143,15 @@ pub fn sort_vector(self: State, r: DbRef, tp: integer) {
     _ => false,
   };
   crt::vec_sort(r.store_nr, r.rec, r.pos, self.types[tp]?.size ?? 8, tp == 2 || tp == 3, tp == 5, raw);
+  self.check_crt_fault();
 }
 
 // `Stores::prepend_vector`: `g`'s elements in front of `r`'s; whether any were.
 pub fn vec_prepend(self: State, r: DbRef, g: DbRef, tp: integer) -> boolean {
   self.load_table();
-  crt::vec_prepend(r.store_nr, r.rec, r.pos, g.store_nr, g.rec, g.pos, tp, self.types[tp]?.linked ?? false)
+  ok = crt::vec_prepend(r.store_nr, r.rec, r.pos, g.store_nr, g.rec, g.pos, tp, self.types[tp]?.linked ?? false);
+  self.check_crt_fault();
+  ok
 }
 
 // `Stores::child_rec_in_place`: the field's child record of type `tp`, made with its defaults
@@ -3251,6 +3293,7 @@ pub fn set_slot_ref(self: State) {
   r = self.get_stack_dbref();
   self.load_table();
   crt::slot_set(raw, wkt, pp, r.store_nr, r.rec, r.pos, v.store_nr, v.rec, v.pos);
+  self.check_crt_fault();
 }
 
 pub fn move_slot_ref(self: State) {
@@ -3261,4 +3304,5 @@ pub fn move_slot_ref(self: State) {
   r = self.get_stack_dbref();
   self.load_table();
   crt::slot_move(raw, wkt, pp, r.store_nr, r.rec, r.pos, src.store_nr, src.rec, src.pos);
+  self.check_crt_fault();
 }

@@ -15,6 +15,19 @@
 use load;
 use cgen;
 
+fn add_expect_fail(expected: &vector<cgen::ExpectedFail>, spec: text) {
+  colon = spec.find(":") ?? -1;
+  fn_nm = if colon >= 0 { spec[0..colon] } else { "" };
+  sub = if colon >= 0 { spec[colon + 1..spec.size()] } else { spec };
+  for ef in expected {
+    if ef.fn_name == fn_nm {
+      ef.subs += [sub];
+      return;
+    }
+  }
+  expected += [cgen::ExpectedFail { fn_name: fn_nm, subs: [sub] }];
+}
+
 fn main(args: vector<text>) {
   if len(args) < 3 {
     eprintln("usage: cgen <image> <out.c> <src/c dir>");
@@ -41,7 +54,32 @@ fn main(args: vector<text>) {
     eprintln("cgen: the runtime header {missing} cannot be read");
     exit(2);
   }
-  unit = cgen::emit_program(b, runtime);
+  unit = if len(args) > 3 && args[3] == "--tests" {
+    fns: vector<integer> = [];
+    expected: vector<cgen::ExpectedFail> = [];
+    i = 4;
+    while i < len(args) {
+      flag = args[i] ?? "";
+      if flag == "--fn" && i + 1 < len(args) {
+        d = cgen::test_fn_named(b, args[i + 1] ?? "");
+        if d >= 0 {
+          fns += [d];
+        }
+        i += 2;
+      } else if flag == "--expect-fail" && i + 1 < len(args) {
+        add_expect_fail(expected, args[i + 1] ?? "");
+        i += 2;
+      } else {
+        i += 1;
+      }
+    }
+    if len(fns) == 0 {
+      fns = cgen::test_functions(b);
+    }
+    cgen::emit_tests_of(b, runtime, fns, expected)
+  } else {
+    cgen::emit_program(b, runtime)
+  };
   if unit.refused != "" {
     eprintln("cgen: not carried: {unit.refused}");
     exit(3);

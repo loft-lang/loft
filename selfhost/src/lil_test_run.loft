@@ -1,0 +1,336 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — multi-function self-hosted test runner (`doc/claude/plans/91-self-host/test-runner.md`
+// Sub-arc A): compiles a `.loft` test file once through the loft front end (`el` -> `scope_check`
+// -> `ir_passes` -> `bgen_image`), discovers its callable test entry points (`test_*` narrowing
+// and `::name` / `::{a,b}` selectors), and executes each on a fresh `State` with store-mark
+// isolation, void-return store-leak verification (`LOFT_LEAK_CHECK`), `@EXPECT_FAIL` substring
+// matching, `@IGNORE`, `@STORE_LIMIT`, and `@ARGS` positional arguments.
+
+use lex;
+use syntax;
+use el;
+use el_definitions;
+use el_ex_call;
+use el_buffers;
+use el_store_text;
+use el_tret;
+use el_drop;
+use el_upgrade;
+use el_refhome;
+use ir;
+use load;
+use binds;
+use front_bundle;
+use scope;
+use scope_check;
+use store_records;
+use ir_passes;
+use native_table;
+use bgen_image;
+use state;
+use fill_run;
+use crt;
+use lil_test_ann;
+
+pub struct TestOutcome {
+  pub fn_name: text,
+  pub passed: boolean,
+  pub ignored: boolean,
+  pub message: text,
+}
+
+pub struct FileReport {
+  pub path: text,
+  pub outcomes: vector<TestOutcome>,
+  pub passed: integer,
+  pub failed: integer,
+  pub ignored: integer,
+  pub stop_code: integer,
+  pub stop_reason: text,
+}
+
+fn empty_report(path: text) -> FileReport {
+  FileReport {
+    path: path,
+    outcomes: [],
+    passed: 0,
+    failed: 0,
+    ignored: 0,
+    stop_code: 0,
+    stop_reason: "",
+  }
+}
+
+// `src/test_runner.rs:1758-1812`: callable `MAIN_SOURCE` functions, narrowed to `test_*` when any
+// `test_*` exists unless a `::selector` overrides the set.
+pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::Selector) -> vector<integer> {
+  raw: vector<integer> = [];
+  has_test_prefix = false;
+  for d in b.data.definitions {
+    if d.def_type != 1 || d.source != el::MAIN_SOURCE {
+      continue;
+    }
+    if !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") || d.name.starts_with("n___dflt_") {
+      continue;
+    }
+    if binds::base(d.returned[0] ?? ir::TyVoid) is TyIterator {
+      continue;
+    }
+    callable = len(d.attributes) == 0
+      || (has_user_args
+        && len(d.attributes) == 1
+        && !d.attributes[0]!.hidden
+        && (binds::base(d.attributes[0]!.typedef[0] ?? ir::TyVoid) is TyVector));
+    if !callable {
+      continue;
+    }
+    user_name = d.name[2..d.name.size()];
+    if user_name.find("@") != null {
+      continue;
+    }
+    raw += [d#index];
+    if user_name.starts_with("test_") {
+      has_test_prefix = true;
+    }
+  }
+  if sel.has_filter {
+    filtered: vector<integer> = [];
+    for d in raw {
+      nm = b.data.definitions[d]!.name[2..b.data.definitions[d]!.name.size()];
+      if sel.names.contains(nm) {
+        filtered += [d];
+      }
+    }
+    return filtered;
+  }
+  if !has_test_prefix {
+    return raw;
+  }
+  tests: vector<integer> = [];
+  for d in raw {
+    if b.data.definitions[d]!.name.starts_with("n_test_") {
+      tests += [d];
+    }
+  }
+  tests
+}
+
+fn env_store_limit() -> integer {
+  ev = env_variable("LOFT_STORE_LIMIT") ?? "";
+  if ev == "" { 0 } else { ev.trim() as integer ?? 0 }
+}
+
+// Compile `f` through the loft front end and install its bytecode + debug tables onto `img`.
+fn compile_into(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, f: text, src: text, ann: lil_test_ann::Annotations, rep: FileReport) -> ir::Bundle? {
+  upto = el::std_count(std);
+  types_upto = el::type_count(std);
+  p = syntax::prepare(lex::lex(src));
+  tree = syntax::parse_file(p);
+  if tree == null {
+    rep.stop_code = 2;
+    rep.stop_reason = "stopped: {f} does not parse";
+    return null;
+  }
+  e = el::new_el(p, f, false);
+  for ln in src.split('\n') {
+    e.lines += [ln];
+  }
+  if ann.width == 32 && !e.width32_files.contains(f) {
+    e.width32_files += [f];
+  }
+  el::load_base(e, base, upto, types_upto);
+  e.source = el::MAIN_SOURCE;
+  e.first_pass = true;
+  e.line = 0;
+  el::reset_uses(e);
+  el_definitions::elab_file(e, tree ?? 0);
+  el_definitions::resolve_adopted_stubs(e);
+  el_definitions::reserve_late_return_buffers(e);
+  e.first_pass = false;
+  e.line = 0;
+  el::reset_uses(e);
+  el_definitions::elab_file(e, tree ?? 0);
+  el_definitions::finish_deferred_imports(e);
+  el_ex_call::rebuild_stale(e);
+  el_tret::promote_text_returns(e);
+  el_buffers::promote_work_buffers(e);
+  el_store_text::mint_store_text_instances(e);
+  el_refhome::check_stored_reference_homes(e);
+  el_refhome::check_later_fresh_binds(e);
+  el_drop::synth_copy_cascades(e);
+  el_upgrade::synth_upgrade_drain(e);
+  el_drop::synth_drop_cascades(e);
+  el_definitions::mark_width32(e, upto);
+  if len(e.refused) > 0 {
+    rep.stop_code = 4;
+    rep.stop_reason = "refused: {e.refused[0] ?? ""}";
+    return null;
+  }
+  b = front_bundle::graft(base, e.b);
+  port = (env_variable("LOFT_SCOPE_PORT") ?? "1") != "0";
+  sr = if port { scope_check::check(b, upto) } else { scope::scope_bundle(b) };
+  if len(sr) > 0 {
+    rep.stop_code = 5;
+    rep.stop_reason = "unscoped: {sr[0] ?? ""}";
+    return null;
+  }
+  pr = ir_passes::close_program(b);
+  if len(pr) > 0 {
+    rep.stop_code = 6;
+    rep.stop_reason = "unpassed: {pr[0] ?? ""}";
+    return null;
+  }
+  store_records::observe(b, upto);
+  nats = native_table::of(b);
+  st = bgen_image::stream(b, nats);
+  if st.why != "" {
+    rep.stop_code = 3;
+    rep.stop_reason = "stopped: not carried by the bytecode writer in loft: {st.why}";
+    return null;
+  }
+  bgen_image::install(b, img, nats, st);
+  b
+}
+
+pub fn run_loaded_file(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, spec: text, leak_check: boolean) -> FileReport {
+  sel = lil_test_ann::parse_selector(spec);
+  f = sel.path;
+  rep = empty_report(f);
+  raw_src = file(f).content();
+  if raw_src == null {
+    rep.stop_code = 2;
+    rep.stop_reason = "stopped: cannot read {f}";
+    return rep;
+  }
+  src = raw_src ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  if ann.ignore_file {
+    rep.ignored = 1;
+    rep.outcomes += [TestOutcome { fn_name: "<file>", passed: true, ignored: true, message: "ignored" }];
+    return rep;
+  }
+  compiled = compile_into(img, base, std, f, src, ann, rep);
+  if compiled == null {
+    return rep;
+  }
+  b = compiled!;
+  test_defs = discover_tests(b, len(ann.user_args) > 0, sel);
+  if sel.has_filter && len(test_defs) == 0 {
+    rep.stop_code = 1;
+    rep.stop_reason = "loft: no test function matching '{sel.names.join(", ")}' in '{f}'";
+    rep.failed = 1;
+    return rep;
+  }
+  crt::clear_args();
+  for ua in ann.user_args {
+    crt::add_arg(ua);
+  }
+  slim = if ann.store_limit > 0 { ann.store_limit } else { env_store_limit() };
+  crt::set_store_limit(slim);
+  crt::fs_anchor(false);
+  crt::test_arm(true);
+  for d in test_defs {
+    def = b.data.definitions[d]!;
+    fn_name = def.name[2..def.name.size()];
+    if lil_test_ann::is_ignored_fn(ann, fn_name) {
+      rep.ignored += 1;
+      rep.outcomes += [TestOutcome { fn_name: fn_name, passed: true, ignored: true, message: "ignored" }];
+      continue;
+    }
+    crt::test_arm(true);
+    s = state::new_state(img, 1 << 16);
+    mark = crt::serial_now();
+    live_before = crt::live_stores();
+    ok = fill_run::run_def(b, img, s, d);
+    fault = !ok || s.fault != "";
+    fault_msg = s.fault;
+    returns_void = (def.returned[0] ?? ir::TyVoid) is TyVoid;
+    leaked = if !fault && leak_check && returns_void { crt::live_stores() - live_before } else { 0 };
+    crt::release_stores_since(mark);
+    s.free_state();
+    want_fail = lil_test_ann::should_fail(ann, fn_name);
+    passed = false;
+    msg = "";
+    if fault && fault_msg.starts_with("not carried") && !(want_fail && lil_test_ann::matches_expect_fail(ann, fn_name, fault_msg)) {
+      if rep.stop_code == 0 {
+        rep.stop_code = 3;
+        rep.stop_reason = "stopped: {fault_msg}";
+      }
+      passed = false;
+      msg = fault_msg;
+    } else if !fault && leaked > 0 {
+      passed = false;
+      msg = "{leaked} store(s) not freed at exit";
+    } else if fault {
+      if want_fail && lil_test_ann::matches_expect_fail(ann, fn_name, fault_msg) {
+        passed = true;
+      } else if want_fail {
+        passed = false;
+        msg = "failed, but the error did not match @EXPECT_FAIL: {fault_msg}";
+      } else {
+        passed = false;
+        msg = fault_msg;
+      }
+    } else if want_fail {
+      passed = false;
+      msg = "expected failure but function returned cleanly";
+    } else {
+      passed = true;
+    }
+    if passed {
+      rep.passed += 1;
+    } else {
+      rep.failed += 1;
+    }
+    rep.outcomes += [TestOutcome { fn_name: fn_name, passed: passed, ignored: false, message: msg }];
+  }
+  crt::test_arm(false);
+  crt::set_store_limit(0);
+  rep
+}
+
+pub fn run_file_from_paths(run_path: text, spec: text, image_path: text, std_image_path: text, leak_check: boolean) -> FileReport {
+  sel = lil_test_ann::parse_selector(spec);
+  rep = empty_report(sel.path);
+  img = load::load_run(run_path);
+  base = load::load(image_path);
+  std = load::load(std_image_path);
+  if img == null || base == null || std == null {
+    rep.stop_code = 2;
+    rep.stop_reason = "stopped: an image does not load ({run_path}, {image_path}, {std_image_path})";
+    return rep;
+  }
+  run_loaded_file(img!, base!, std!, spec, leak_check)
+}
+
+pub fn format_file_report(rep: FileReport) -> text {
+  if rep.stop_code != 0 && len(rep.outcomes) == 0 {
+    return "  FAIL  {rep.path}  —  {rep.stop_reason}\n";
+  }
+  if rep.failed == 0 {
+    names: vector<text> = [];
+    for o in rep.outcomes {
+      if !o.ignored {
+        names += [o.fn_name];
+      }
+    }
+    plural = if rep.passed == 1 { "" } else { "s" };
+    ign = if rep.ignored > 0 { ", {rep.ignored} ignored" } else { "" };
+    return "  ok    {rep.path}  ({rep.passed} fn{plural}{ign}: {names.join(", ")})\n";
+  }
+  out = "";
+  for o in rep.outcomes {
+    if !o.passed {
+      if o.message != "" {
+        out += "  FAIL  {rep.path}::{o.fn_name}  —  {o.message}\n";
+      } else {
+        out += "  FAIL  {rep.path}::{o.fn_name}\n";
+      }
+    }
+  }
+  out += "  FAIL  {rep.path}  ({rep.failed} failed, {rep.passed} passed)\n";
+  out
+}

@@ -22,6 +22,7 @@ pub struct Stream {
   pub code: vector<u8>,
   pub starts: vector<u32>,
   pub const_texts: vector<u8>,
+  pub lines: vector<u32>,
   pub why: text,
 }
 
@@ -116,7 +117,7 @@ fn coded(b: ir::Bundle, d: integer) -> boolean {
 pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   ops = bgen::oracle(b);
   n = len(b.data.definitions);
-  out = Stream { code: [], starts: [], const_texts: [], why: "" };
+  out = Stream { code: [], starts: [], const_texts: [], lines: [], why: "" };
   why: vector<text> = [""];
   // First the lengths, every call aimed at position zero.
   blank: vector<u32> = [];
@@ -125,7 +126,7 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   }
   starts: vector<u32> = [];
   at = 0;
-  t1 = bgen::ConstTexts { mode: 1, next_rec: 101, bytes: [] };
+  t1 = bgen::ConstTexts { mode: 1, next_rec: 101, bytes: [], lines: [] };
   for d in 0..n {
     starts += [at & 4294967295];
     if coded(b, d) {
@@ -139,7 +140,7 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   }
   starts += [at & 4294967295];
   // Then the stream, every call aimed at its callee.
-  t2 = bgen::ConstTexts { mode: 2, next_rec: 101, bytes: [] };
+  t2 = bgen::ConstTexts { mode: 2, next_rec: 101, bytes: [], lines: [] };
   for d in 0..n {
     if coded(b, d) {
       bytes = bgen::function_texts(b, ops, d, starts, natives, why, t2);
@@ -152,6 +153,7 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   }
   out.starts = starts;
   out.const_texts = t2.bytes;
+  out.lines = t2.lines;
   out
 }
 
@@ -271,6 +273,147 @@ pub fn tables(b: ir::Bundle, img: ir::RunImage) {
   img.layouts = layouts;
   img.shared = shared;
   img.main = main;
+  debug_tables(b, img);
+}
+
+fn c_words(s: text) -> text {
+  out: vector<text> = [];
+  for w in s.split(' ') {
+    t = w.trim();
+    if t != "" {
+      out += [t];
+    }
+  }
+  out.join(" ")
+}
+
+// Host C integer/void width for `ir_store::run_image_c_call`: "v", "s8".."u64", or "" otherwise.
+fn c_int_code(src: text) -> text {
+  n = c_words(src.trim());
+  if n == "void" { return "v"; }
+  if n == "char" || n == "signed char" || n == "int8_t" { return "s8"; }
+  if n == "unsigned char" || n == "uint8_t" || n == "_Bool" || n == "bool" { return "u8"; }
+  if n == "short" || n == "short int" || n == "signed short" || n == "int16_t" { return "s16"; }
+  if n == "unsigned short" || n == "unsigned short int" || n == "uint16_t" { return "u16"; }
+  if n == "int" || n == "signed" || n == "signed int" || n == "int32_t" { return "s32"; }
+  if n == "unsigned" || n == "unsigned int" || n == "uint32_t" { return "u32"; }
+  if n == "long" || n == "long int" || n == "signed long" || n == "long long" || n == "long long int" || n == "signed long long" || n == "ssize_t" || n == "intptr_t" || n == "ptrdiff_t" || n == "int64_t" || n == "loft_int" {
+    return "s64";
+  }
+  if n == "unsigned long" || n == "unsigned long int" || n == "unsigned long long" || n == "unsigned long long int" || n == "size_t" || n == "uintptr_t" || n == "uint64_t" || n == "loft_uint" {
+    return "u64";
+  }
+  ""
+}
+
+fn c_slot_letter(t: ir::TypeT, allow_void: boolean) -> text {
+  match bgen::base(t) {
+    TyVoid => if allow_void { "v" } else { "" },
+    TyBoolean => "b",
+    TyEnum { n: _, is_ref, dep: _ } => if is_ref { "" } else { "b" },
+    TyCharacter => "c",
+    TyInteger { spec: _ } => "i",
+    _ => "",
+  }
+}
+
+fn run_image_c_call(b: ir::Bundle, name: text) -> text {
+  def_nr = -1;
+  for d in b.data.definitions {
+    if d.name == name && def_nr < 0 {
+      def_nr = d#index;
+    }
+  }
+  if def_nr < 0 {
+    return "";
+  }
+  def = b.data.definitions[def_nr]!;
+  if def.c_sig == "" || !bgen::body_null(def) {
+    return "";
+  }
+  sig = def.c_sig.trim();
+  open = sig.find("(") ?? -1;
+  if open < 0 || !sig.ends_with(")") {
+    return "";
+  }
+  ret = c_int_code(sig[0..open]);
+  if ret == "" {
+    return "";
+  }
+  inner = sig[open + 1..sig.size() - 1].trim();
+  pcount = 0;
+  if inner != "" && inner != "void" {
+    for piece in inner.split(',') {
+      p = piece.trim();
+      pc = c_int_code(p);
+      if p == "..." || pc == "" || pc == "v" {
+        return "";
+      }
+      pcount += 1;
+    }
+  }
+  args = "";
+  for a in def.attributes {
+    if a.name.starts_with("__") || a.name.starts_with("#") {
+      continue;
+    }
+    ch = c_slot_letter(a.typedef[0] ?? ir::TyVoid, false);
+    if ch == "" {
+      return "";
+    }
+    args += ch;
+  }
+  if args.size() != pcount {
+    return "";
+  }
+  answer = c_slot_letter(def.returned[0] ?? ir::TyVoid, true);
+  if answer == "" {
+    return "";
+  }
+  "{def.c_symbol};{args};{ret};{answer}"
+}
+
+fn trace_name_of(d: ir::Definition) -> text {
+  if d.def_type != 1 {
+    return "";
+  }
+  if !d.name.starts_with("n_") {
+    return d.name;
+  }
+  rest = d.name[2..d.name.size()];
+  at = rest.find("@");
+  if at != null { rest[0..at!] } else { rest }
+}
+
+// `ir_store::run_image_debug` (sans `lines`, which `install` sets from `Stream`): `names`,
+// `def_files`, `files`, and `cnatives` derived from `b` and `img.natives`.
+fn debug_tables(b: ir::Bundle, img: ir::RunImage) {
+  files: vector<text> = [];
+  names: vector<text> = [];
+  def_files: vector<u32> = [];
+  for d in b.data.definitions {
+    names += [trace_name_of(d)];
+    f = d.position.file;
+    at = -1;
+    for ef in files {
+      if ef == f && at < 0 {
+        at = ef#index;
+      }
+    }
+    if at < 0 {
+      at = len(files);
+      files += [f];
+    }
+    def_files += [at as u32];
+  }
+  cnatives: vector<text> = [];
+  for nm in img.natives {
+    cnatives += [run_image_c_call(b, nm)];
+  }
+  img.names = names;
+  img.def_files = def_files;
+  img.files = files;
+  img.cnatives = cnatives;
 }
 
 // Install the freshly generated bytecode stream, tables, native list, generators and fnrefs
@@ -283,6 +426,7 @@ pub fn install(b: ir::Bundle, img: ir::RunImage, natives: vector<text>, st: Stre
   img.fnrefs = fnrefs(b);
   img.code = st.code;
   img.starts = st.starts;
+  img.lines = st.lines;
 }
 
 // ── generators (`src/gen_facts.rs`, `ir_store::run_image_gens`) ──

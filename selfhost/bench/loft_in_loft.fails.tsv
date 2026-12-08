@@ -62,7 +62,6 @@ loft-suite/rules/ownership/O-Derived/1701-a-carried-record-passed-through-an-inl
 loft-suite/rules/ownership/O-Latest/a-branch-arm-releases-the-source-the-other-arm-took.loft	fault the code position 654321686 is outside the bytecode (26921 bytes)	pass
 loft-suite/rules/ownership/O-Latest/a-whole-value-copy-of-a-droppable-releases-once.loft	fault the stack holds 32 bytes where 40 are popped	pass
 loft-suite/rules/ownership/O-NoDiverge/1627-a-linked-locals-slot-is-not-handed-on.loft	fault exit 1	pass
-loft-suite/rules/rewrites/R-CallLine/1753-a-stack-frame-line-is-the-call-that-entered-it.loft	fault exit 1	pass
 loft-suite/rules/rewrites/R-Prefill/164-prefill-image.loft	fault exit 1	pass
 loft-suite/rules/tuples/T-Cons/1698-a-tuple-held-as-a-vector-element-is-a-place.loft	refused a tuple member of this subject: TyTuple	pass
 loft-suite/rules/tuples/T-Cons/2253-a-compound-member-copies-the-local-it-answers.loft	refused a vector `if` an arm of which answers a variable	pass
@@ -73,7 +72,6 @@ loft-suite/rules/types/N-Road/a-record-copied-from-a-calls-answer-is-absent-wher
 loft-suite/rules/types/N-Shape/1739-a-null-inner-vector-element-is-absent-on-every-route.loft	fault exit 1	pass
 tests/scripts/14-formatting.loft	fault exit 1	pass
 tests/scripts/167-a-frame-reader-decodes-a-linked-narrow-local.loft	fault exit 1	pass
-tests/scripts/2217-a-c-call-reads-a-scalar-argument-at-its-own-width.loft	stopped n_c_labs_bool	pass
 tests/scripts/2561-a-record-copied-out-of-a-view-is-absent-where-its-source-is.loft	fault exit 1	pass
 tests/scripts/2703-generic-type-inference-binds-through-amp-param.loft	fault exit 1	pass
 tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	refused a comprehension of this element type: TyTuple	pass
