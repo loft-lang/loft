@@ -6214,10 +6214,53 @@ use a separate collection or add after the loop"
             && self.lexer.peek_token("[")
         {
             let elm_tp = f_type.peel_link().content();
+            let before = self.lexer.link();
             self.lexer.token("[");
             // Empty literal `+= []` — no-op append.
             if self.lexer.has_token("]") {
                 *code = Value::Insert(Vec::new());
+                return Type::Void;
+            }
+            // `(I-Comp)` — `h += [for …]` cannot know a record's key before its body runs: it
+            // is built as the `vector<E>` value it is and each record filed by its key, the
+            // route `h += <vector>` takes (loft#1237, @PLN236 P4-D18).
+            if self.lexer.peek_token("for") {
+                self.lexer.revert(before);
+                let vec_tp = Type::Vector(Box::new(elm_tp.clone()), Deps::none());
+                let mut src = Value::Null;
+                let mut src_parent = Type::Null;
+                self.parse_operators(&vec_tp, &mut src, &mut src_parent, 0);
+                if self.first_pass {
+                    *code = Value::Insert(Vec::new());
+                    return Type::Void;
+                }
+                // `keyed_type_id` peels a `&`: a `&hash<E[k]>` parameter is filled in place.
+                let Some(kt) = self.keyed_type_id(f_type) else {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a keyed collection whose type is not resolved here cannot be appended to"
+                    );
+                    *code = Value::Null;
+                    return Type::Void;
+                };
+                // A capture has no owning struct: it is the collection the fill names, as
+                // the literal's capture arm below has it.
+                let (parent, parent_tp_id, field_nr) = if captured_keyed {
+                    (to.clone(), kt, u16::MAX)
+                } else {
+                    self.fill_keyed_site(to, &lhs_parent_tp, kt)
+                };
+                *code = Value::Insert(vec![self.cl(
+                    "OpFillKeyed",
+                    &[
+                        parent,
+                        src,
+                        Value::Int(i32::from(kt)),
+                        Value::Int(i32::from(parent_tp_id)),
+                        Value::Int(i32::from(field_nr)),
+                    ],
+                )]);
                 return Type::Void;
             }
             // Every item is parsed into ONE element variable and the items are built by ONE
@@ -9675,8 +9718,10 @@ use a separate collection or add after the loop"
                     None => v_set(var_nr, Value::Null),
                 }
             };
+            // After the literal's snapshot (`build_snapshot_len`): a build that reads the
+            // local it replaces reads what it held, as the vector routes' clear does.
             if let Value::Insert(ls) = code {
-                ls.insert(0, clear);
+                ls.insert(snapshot_len.min(ls.len()), clear);
             }
             return Type::Void;
         }
