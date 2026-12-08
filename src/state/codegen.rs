@@ -3111,6 +3111,8 @@ impl State {
                         value,
                     ) {
                         i32::from(tp_nr) | 0x8000
+                    } else if rb.exchange {
+                        i32::from(tp_nr | crate::keys::COPY_EXCHANGE_KEEPS_SOURCE)
                     } else {
                         i32::from(tp_nr)
                     };
@@ -3162,8 +3164,7 @@ impl State {
                     // protection is lifted through a copy of the old reference stashed on the
                     // stack, since `v` names the new store by then.
                     let mut ref_args: Vec<u16> =
-                        crate::use_analysis::protectable_ref_args(stack.data, stack.def_nr, value)
-                            .0;
+                        crate::use_analysis::bracketed_ref_args(stack.data, stack.def_nr, value);
                     // …and on the fresh path wherever the value READS `v` (`class = pick(class,
                     // c)` answering `class`): left out of the bracket, the copy's source-free
                     // released `v`'s old store and the stashed free released it again
@@ -4293,7 +4294,7 @@ impl State {
         // derivation, shared with the source-free gate below (which asks whether these
         // cover every ref argument) and with the native backend.
         let ref_args: Vec<u16> =
-            crate::use_analysis::protectable_ref_args(stack.data, stack.def_nr, value).0;
+            crate::use_analysis::bracketed_ref_args(stack.data, stack.def_nr, value);
         // @PLAN51 Cluster II Step 2 — collect caller-hidden-buf work-ref
         // args for the post-wrap sentinel reset (see the reassignment
         // path's matching comment for rationale).
@@ -6856,6 +6857,17 @@ impl State {
     fn gen_dest_call_args(&mut self, stack: &mut Stack, args: &[Value], attr_types: &[Type]) {
         for (a_nr, arg_val) in args.iter().enumerate() {
             let stack_before = stack.position;
+            // A `fn(…)` parameter takes the whole pair (d_nr and closure), and a literal that
+            // captures nothing or a function name pushes only the d_nr: topped up as the
+            // ordinary call path does it (loft#1285), or the call pops into the frame
+            // beneath (loft#2842).
+            if attr_types
+                .get(a_nr)
+                .is_some_and(|t| matches!(t.base(), Type::Function(..)))
+            {
+                self.gen_fn_ref_value(arg_val, stack);
+                continue;
+            }
             self.generate(arg_val, stack, false);
             if matches!(arg_val.unspan(), Value::Null)
                 && stack.position == stack_before

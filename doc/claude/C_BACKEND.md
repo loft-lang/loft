@@ -779,6 +779,14 @@ interpreter (`HostTable::hosted`), and the unit reads the store table in place
     written outside the struct's own source takes its closure half from the program
     (`@FR-L-Escape`).  The unit is the library's, so its field is four bytes there;
     the program's run interprets those sources (`c::hosted::program_laid_out_sources`).
+- **Walks** (`@FR-C-Own`, `@FR-I-Position`): a unit keeps its vector walks in its own
+  `loft_cx` and steps them inline; at its first walk it joins the context's peers
+  (`HostedTable::walk_peer`).  A move it makes goes to the interpreter (`HostedTable::walk`,
+  `walks::moved`) when the interpreter or another unit walks, read in place at
+  `LOFT_WALKS_LIVE_AT`; a move the interpreter makes reaches the unit through
+  `loft_walk_peer_apply`.  So a move either side makes reaches a walk either side runs, and a
+  reorder under a walk on the other side halts the run as it does in one unit
+  (`host_call_ref`).  Guard: `tests/library_walks_and_moves_meet.rs`.
 - **Coverage**: `scripts/hosted_coverage.py` builds each package and holds what stays
   interpreted to a baseline that only shrinks (`scripts/hosted_coverage.baseline`; the guard
   `tests/hosted_coverage.rs`, the nightly `lib-main-health.yml`).  Library CI's **Hosted C**

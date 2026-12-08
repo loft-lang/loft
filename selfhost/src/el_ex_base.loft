@@ -756,7 +756,7 @@ pub fn rename_list(l: vector<ir::Node>, from: integer, to: integer) -> vector<ir
 }
 
 pub fn projection_op(nm: text) -> boolean {
-  nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetRecord" || nm == "OpRefFromChildRec"
+  nm == "OpGetField" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetRecord" || nm == "OpRefFromChildRec"
 }
 
 // A value meeting a declared slot (a local's annotation, a field, a return): as it is where its
@@ -1093,7 +1093,7 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
         }
         return found;
       }
-      if bl.name == "nullable_slot_read" && len(bl.operators) > 0 {
+      if (bl.name == "nullable_slot_read" || bl.name == "ncr") && len(bl.operators) > 0 {
         return match el_ir::unspan(bl.operators[0]!) {
           NdSet { inner: rhs } => place_root(e, rhs),
           _ => -1,
@@ -3447,6 +3447,10 @@ pub fn elem_size(t: ir::TypeT) -> integer {
 // The store type of a `vector<T>` (`vector<…>` of the element's store type): a narrow integer's
 // is named after its width (`vector<byte>`), not its definition (`vector<integer(0, 255)>`).
 pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
+  lwr = el_schema::link_word_row(e, t);
+  if lwr >= 0 {
+    return el_schema::vector_type(e, lwr);
+  }
   // A function value is stored as its four-byte definition number (`vector<int<0,false>>`).
   if t is TyFunction {
     return el_schema::vector_type(e, el_schema::content_type(e, t));

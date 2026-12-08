@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-CapRebind) on an enum with fields: the outer name rebound after the build; the closure answers the build-time value and each store is released once.
+// EXPECT: 10 100
+enum E { A { a: integer }, B }
+fn ea(e: E) -> integer { match e { A { a } => a, B => -2 } }
+fn main() { x: E = A { a: 10 }; g = fn() -> integer { ea(x) }; x = A { a: 100 }; println("{g()} {ea(x)}"); }

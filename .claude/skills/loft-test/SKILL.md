@@ -436,6 +436,7 @@ for runtime panics that have no diagnostic-printing path.
 - [ ] Every new suite cell and `tests/scripts/*.loft` records `@falsified-at:` (run `make falsify` — the doc_hygiene gate fails without it).
 - [ ] `@EXPECT_ERROR:` / `@EXPECT_WARNING:` substrings do NOT include the `at file:line:col` tail.
 - [ ] `@EXPECT_FAIL` placement is correct: file-level only when the comment is in the header above the first declaration; fn-level only when the comment is the line(s) immediately above the target `fn`.
+- [ ] Every new defined `.loft` test passes both self-hosted halves (`python3 selfhost/bench/lil_check.py <file.loft>`); never add a new test to the shrink-only `selfhost/bench/loft_in_loft.fails.tsv` baseline.
 
 ---
 

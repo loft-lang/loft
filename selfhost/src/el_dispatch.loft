@@ -2010,7 +2010,15 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   }
   if ret_ref {
     rb = el_types::base(ret);
-    if !(rb is TyTuple) && !(rb is TyRefVar) {
+    if rb is TyRefVar {
+      match rb {
+        TyRefVar { inner: rvi } => if el_types::base(rvi) is TyText {
+          rvi2 = el_types::with_deps(el_types::without_deps(rvi), [0]);
+          ret = if ret is TyOptional { ir::TyOptional { inner: ir::TyRefVar { inner: rvi2 } } } else { ir::TyRefVar { inner: rvi2 } };
+        },
+        _ => {}
+      }
+    } else if !(rb is TyTuple) {
       rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
       ret = if ret is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
     }
@@ -2194,7 +2202,15 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   ret = el::def(e, from).returned[0] ?? ir::TyVoid;
   if ret_ref {
     rb = el_types::base(ret);
-    if !(rb is TyTuple) && !(rb is TyRefVar) {
+    if rb is TyRefVar {
+      match rb {
+        TyRefVar { inner: rvi } => if el_types::base(rvi) is TyText {
+          rvi2 = el_types::with_deps(el_types::without_deps(rvi), [0]);
+          ret = if ret is TyOptional { ir::TyOptional { inner: ir::TyRefVar { inner: rvi2 } } } else { ir::TyRefVar { inner: rvi2 } };
+        },
+        _ => {}
+      }
+    } else if !(rb is TyTuple) {
       rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
       ret = if ret is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
     }

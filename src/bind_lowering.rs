@@ -1120,7 +1120,11 @@ fn exchange_if_free(data: &Data, d_nr: u32, value: &Value, rb: &mut ReBind, firs
         && rb.owned_ref
         && !rb.witnessed
         && crate::keys::swap_rebind_enabled()
-        && crate::use_analysis::call_return_frees_source(data, d_nr, value)
+        && (crate::use_analysis::call_return_frees_source(data, d_nr, value)
+            // @PLN239 P4 S6a — an answer the callee never made is copied into the kept store
+            // (`keys::COPY_EXCHANGE_KEEPS_SOURCE`), as the refused exchange copied it.
+            || crate::use_analysis::callee_of(data, d_nr, value)
+                .is_some_and(|f| crate::use_analysis::never_mints(data, f)))
     {
         rb.free = DisplacedFree::None;
         rb.exchange = true;

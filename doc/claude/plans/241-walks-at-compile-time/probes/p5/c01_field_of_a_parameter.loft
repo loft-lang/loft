@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P5 × a parameter's field: the walk over `b.items` removes and inserts through the same
+// name.  Hand-computed: at 2 (index 1) remove index 0 -> on index 0, next 3; at 3 insert 9 at
+// index 0 (behind) -> next 4.  @FR-I-Position.
+// @EXPECT: 1 2 3 4 | 9,2,3,4
+struct Bag { items: vector<integer> }
+fn walk(b: Bag) -> text {
+  out = "";
+  for e in b.items { out += "{e} "; if e == 2 { b.items.remove(0); } if e == 3 { b.items.insert(0, 9); } }
+  out
+}
+fn main() {
+  b = Bag { items: [1, 2, 3, 4] };
+  out = walk(b);
+  println("{out}| {b.items[0]},{b.items[1]},{b.items[2]},{b.items[3]}");
+}

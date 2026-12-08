@@ -97,7 +97,11 @@ def _parser_switches(env):
 
 
 def _scope_oracle_switches(env):
-    ignore = {"LOFT_NO_CACHE", "LOFT_NO_WARNINGS", "LOFT_NO_VERDICT_CACHE", "LOFT_NO_TOOL_CACHE", "LOFT_NO_TEXT_BORROW"}
+    ignore = {
+        "LOFT_NO_CACHE", "LOFT_NO_WARNINGS", "LOFT_NO_VERDICT_CACHE",
+        "LOFT_NO_TOOL_CACHE", "LOFT_NO_TEXT_BORROW",
+        "LOFT_NATIVE_CACHE_DIR", "LOFT_STDLIB_UNIT_DIR",
+    }
     return tuple(
         (k, v) for k, v in sorted(env.items())
         if (k.startswith("LOFT_NO_") and k not in ignore) or k == "LOFT_LINK_WIDEN"
@@ -105,7 +109,10 @@ def _scope_oracle_switches(env):
 
 
 def _rust_switches(env):
-    ignore = {"LOFT_NO_CACHE", "LOFT_NO_WARNINGS", "LOFT_NO_VERDICT_CACHE", "LOFT_NO_TOOL_CACHE"}
+    ignore = {
+        "LOFT_NO_CACHE", "LOFT_NO_WARNINGS", "LOFT_NO_VERDICT_CACHE",
+        "LOFT_NO_TOOL_CACHE", "LOFT_NATIVE_CACHE_DIR", "LOFT_STDLIB_UNIT_DIR",
+    }
     return tuple(
         (k, v) for k, v in sorted(env.items())
         if (k.startswith("LOFT_NO_") and k not in ignore) or k in ("LOFT_C_SPLIT_SHIP", "LOFT_LINK_WIDEN")
@@ -627,6 +634,51 @@ def set_cgen_unit_exec(root, loft, env, path, got_c_sha, nrc, nout, nerr):
     pk = prog_digest(path)
     update_verdicts(root, cl["oracle"], pk, {
         "cgen_unit_exec": {"c_sha": got_c_sha, "nrc": nrc, "nout": nout, "nerr": nerr}
+    })
+
+
+def get_lil_defined_verdict(root, loft, env, path, libs=()):
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    all_v = read_verdicts(root, cl["oracle"], pk)
+    frec = all_v.get("lil_def_front")
+    crec = all_v.get("lil_def_comp")
+    fr = frec.get("v") if frec and frec.get("d") == cl["front"] else None
+    co_dig = f"{cl['front']}:{cl['cgen']}"
+    co = crec.get("v") if crec and crec.get("d") == co_dig else None
+    return fr, co
+
+
+def set_lil_defined_verdict(root, loft, env, path, libs, fr, co):
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    updates = {}
+    if fr is not None:
+        updates["lil_def_front"] = {"d": cl["front"], "v": fr}
+    if co is not None:
+        updates["lil_def_comp"] = {"d": f"{cl['front']}:{cl['cgen']}", "v": co}
+    if updates:
+        update_verdicts(root, cl["oracle"], pk, updates)
+
+
+def get_lil_c_exec(root, loft, env, path, libs, c_key, exec_sig):
+    """Return cached compiler-half verdict keyed by emitted-C hash `c_key` and `exec_sig`."""
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    rec = read_verdicts(root, cl["oracle"], pk).get("lil_c_exec")
+    if rec and rec.get("c_key") == c_key and rec.get("sig") == exec_sig:
+        return rec.get("v")
+    return None
+
+
+def set_lil_c_exec(root, loft, env, path, libs, c_key, exec_sig, verdict):
+    """Persist compiler-half verdict `verdict` under emitted-C hash `c_key`."""
+    if verdict != "pass":
+        return
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    update_verdicts(root, cl["oracle"], pk, {
+        "lil_c_exec": {"c_key": c_key, "sig": exec_sig, "v": verdict},
     })
 
 

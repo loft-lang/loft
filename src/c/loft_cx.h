@@ -262,6 +262,8 @@ struct loft_cx {
     uint32_t capwalks;
     uint32_t nlive_walks;
     uint32_t walk_depth;
+    /* A hosted unit's walk table joined its context's peers (`loft_walk_join`). */
+    uint32_t walk_peer;
     uint64_t active_gen_uid;
     uint64_t next_gen_uid;
     /* stored images (`loft_image.h`) */

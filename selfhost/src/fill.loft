@@ -3215,7 +3215,7 @@ pub fn run(s: state::State, end: integer) {
       ri0 = crt::peek_i64(cbase, ip + 1);
       ri1 = crt::peek_u16(cbase, ip + 9);
       ri2 = crt::peek_i64(cbase, ip + 11);
-      if fd < state::MAX_CALL_DEPTH && sp + state::FRAME_HEADROOM <= cap {
+      if s.elen == 0 && fd < state::MAX_CALL_DEPTH && sp + state::FRAME_HEADROOM <= cap {
         ip += 19;
         ri3 = fd * state::FRAME_BYTES;
         crt::poke_i64(fbase, ri3, ri0);

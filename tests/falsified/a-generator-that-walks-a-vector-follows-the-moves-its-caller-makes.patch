@@ -1,0 +1,13 @@
+diff --git a/src/parser/walk_position.rs b/src/parser/walk_position.rs
+index d0dab2d343..30d6fc27fa 100644
+--- a/src/parser/walk_position.rs
++++ b/src/parser/walk_position.rs
+@@ -2324,7 +2324,7 @@ impl Parser {
+                 _ => {}
+             });
+         }
+-        if has_yield {
++        if false && has_yield {
+             return Some("yield");
+         }
+         if has_opaque_callref {

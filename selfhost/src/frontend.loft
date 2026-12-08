@@ -15,6 +15,7 @@ use el_expressions;
 use el_ex_call;
 use el_tret;
 use el_buffers;
+use el_store_text;
 use el_refhome;
 use el_drop;
 use el_upgrade;
@@ -66,10 +67,12 @@ fn settle(e: el::El) {
   el_ex_call::rebuild_stale(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
+  el_store_text::mint_store_text_instances(e);
   el_refhome::check_stored_reference_homes(e);
   el_drop::synth_copy_cascades(e);
   el_upgrade::synth_upgrade_drain(e);
   el_drop::synth_drop_cascades(e);
+  el_definitions::mark_width32(e, 0);
 }
 
 // The standard library elaborated from its sources in `dir` (`default/`), source 0.

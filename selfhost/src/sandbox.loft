@@ -1,0 +1,1184 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 / @PLN86 — `[sandbox]` policy parser and compile-time capability admission walk
+// (`src/sandbox.rs`, `src/parser/sandbox.rs`), enforcing `@FR-Cap-Deny`, `@FR-Cap-Call`,
+// `@FR-Cap-Trusted`, `@FR-Cap-Own`, `@FR-Cap-Read`, `@FR-Cap-Write`, `@FR-Cap-Set`, and
+// `@FR-Cap-Safe`.
+
+use ir;
+use syntax;
+use el;
+use el_ir;
+use el_types;
+use diagnostics;
+
+pub struct SandboxProfile {
+  pub name: text,
+  pub allow_libs: vector<text>,
+  pub allow: vector<text>,
+  pub native_ffi: boolean,
+  pub max_input_n: integer,
+  pub max_depth: integer,
+  pub max_string_len: integer,
+  pub data_budget: integer,
+}
+
+pub struct SandboxDesig {
+  pub selector: text,
+  pub profile: text,
+}
+
+pub struct SandboxConfig {
+  pub active: boolean,
+  pub profiles: vector<SandboxProfile>,
+  pub designations: vector<SandboxDesig>,
+}
+
+pub struct FieldCapLink {
+  pub struct_name: text,
+  pub field_name: text,
+  pub token: text,
+  pub is_collection: boolean,
+  pub at: integer,
+}
+
+pub struct ParamCapLock {
+  pub fn_name: text,
+  pub param_idx: integer,
+  pub token: text,
+  pub default_int: integer,
+  pub has_default_int: boolean,
+  pub default_text: text,
+  pub has_default_text: boolean,
+  pub default_bool: boolean,
+  pub has_default_bool: boolean,
+}
+
+pub struct SyntaxCapInfo {
+  pub declared_groups: vector<text>,
+  pub fn_caps: vector<SandboxDesig>,
+  pub field_links: vector<FieldCapLink>,
+  pub param_locks: vector<ParamCapLock>,
+  pub const_ints: vector<ParamCapLock>,
+}
+
+pub struct SandboxCheckResult {
+  pub policy_seen: boolean,
+  pub checked_file: boolean,
+  pub errors: vector<text>,
+}
+
+struct DesigFn {
+  def_nr: integer,
+  fn_name: text,
+  profile: text,
+}
+
+pub fn empty_sandbox_config() -> SandboxConfig {
+  SandboxConfig { active: false, profiles: [], designations: [] }
+}
+
+fn sb_parent_dir(p: text) -> text {
+  last = -1;
+  for i in 0..p.size() {
+    if p.byte_at(i) == 47 {
+      last = i;
+    }
+  }
+  if last < 0 { "" } else if last == 0 { "/" } else { p[0..last] }
+}
+
+fn strip_toml_comment(line: text) -> text {
+  in_quotes = false;
+  for i in 0..line.size() {
+    b = line.byte_at(i);
+    if b == 34 {
+      in_quotes = !in_quotes;
+    } else if b == 35 && !in_quotes {
+      return line[0..i];
+    }
+  }
+  line
+}
+
+fn unquote_trim(s: text) -> text {
+  t = s.trim();
+  if t.size() >= 2 && t.starts_with("\"") && t.ends_with("\"") {
+    return t[1..t.size() - 1].trim();
+  }
+  t
+}
+
+fn parse_str_list(val: text) -> vector<text> {
+  t = val.trim();
+  inner = if t.size() >= 2 && t.starts_with("[") && t.ends_with("]") {
+    t[1..t.size() - 1]
+  } else {
+    t
+  };
+  out: vector<text> = [];
+  for part in inner.split(',') {
+    item = unquote_trim(part);
+    if item != "" {
+      out += [item];
+    }
+  }
+  out
+}
+
+fn parse_int_val(val: text) -> integer {
+  digits = "";
+  for ch in unquote_trim(val) {
+    if ch >= '0' && ch <= '9' {
+      digits += "{ch}";
+    }
+  }
+  if digits == "" { 0 } else { digits as integer ?? 0 }
+}
+
+fn ensure_profile(cfg: SandboxConfig, name: text) -> integer {
+  for p in cfg.profiles {
+    if p.name == name {
+      return p#index;
+    }
+  }
+  cfg.profiles += [SandboxProfile {
+    name: name,
+    allow_libs: [],
+    allow: [],
+    native_ffi: false,
+    max_input_n: 0,
+    max_depth: 0,
+    max_string_len: 0,
+    data_budget: 0,
+  }];
+  len(cfg.profiles) - 1
+}
+
+// `src/sandbox.rs::parse_sandbox_config`: parse `[sandbox]` and `[profile.<name>]` from `loft.toml`.
+pub fn parse_sandbox_config(content: text) -> SandboxConfig {
+  cfg = empty_sandbox_config();
+  section = "";
+  for raw in content.split('\n') {
+    line = strip_toml_comment(raw).trim();
+    if line == "" {
+      continue;
+    }
+    if line.size() >= 2 && line.starts_with("[") && line.ends_with("]") {
+      section = line[1..line.size() - 1].trim();
+      if section.starts_with("profile.") {
+        ensure_profile(cfg, section[8..section.size()]);
+      }
+      continue;
+    }
+    eq = line.find("=") ?? -1;
+    if eq <= 0 {
+      continue;
+    }
+    k = line[0..eq].trim();
+    v = line[eq + 1..line.size()].trim();
+    if section == "sandbox" {
+      for sel in parse_str_list(v) {
+        cfg.designations += [SandboxDesig { selector: sel, profile: k }];
+      }
+    } else if section.starts_with("profile.") {
+      pidx = ensure_profile(cfg, section[8..section.size()]);
+      if k == "allow_libs" {
+        cfg.profiles[pidx].allow_libs = parse_str_list(v);
+      } else if k == "allow" {
+        cfg.profiles[pidx].allow = parse_str_list(v);
+      } else if k == "native_ffi" {
+        cfg.profiles[pidx].native_ffi = v == "true";
+      } else if k == "max_input_n" {
+        cfg.profiles[pidx].max_input_n = parse_int_val(v);
+      } else if k == "max_depth" {
+        cfg.profiles[pidx].max_depth = parse_int_val(v);
+      } else if k == "max_string_len" {
+        cfg.profiles[pidx].max_string_len = parse_int_val(v);
+      } else if k == "data_budget" {
+        cfg.profiles[pidx].data_budget = parse_int_val(v);
+      }
+    }
+  }
+  cfg.active = len(cfg.designations) > 0;
+  cfg
+}
+
+// `src/test_runner.rs::sandbox_policy_for`: climb up to 4 parent directories for an active `[sandbox]`.
+pub fn sandbox_policy_for(f: text, project_override: text) -> SandboxConfig {
+  if project_override != "" {
+    toml = "{project_override}/loft.toml";
+    if exists(toml) && !is_dir(toml) {
+      cfg = parse_sandbox_config(file(toml).content() ?? "");
+      if cfg.active {
+        return cfg;
+      }
+    }
+  }
+  d = sb_parent_dir(f);
+  steps = 0;
+  while d != "" && steps < 4 {
+    cand = if d == "/" { "/loft.toml" } else { "{d}/loft.toml" };
+    if exists(cand) && !is_dir(cand) {
+      cfg = parse_sandbox_config(file(cand).content() ?? "");
+      if cfg.active {
+        return cfg;
+      }
+    }
+    if d == "/" {
+      break;
+    }
+    d = sb_parent_dir(d);
+    steps += 1;
+  }
+  empty_sandbox_config()
+}
+
+pub fn cap_prefix_match(allow: text, grp: text) -> boolean {
+  if allow == "" {
+    return false;
+  }
+  grp == allow || (grp.size() > allow.size() && grp.starts_with(allow) && grp.byte_at(allow.size()) == 46)
+}
+
+pub fn profile_allows(p: SandboxProfile, token: text) -> boolean {
+  h = token.find("#") ?? -1;
+  if h <= 0 || h + 1 >= token.size() {
+    return false;
+  }
+  grp = token[0..h];
+  right = token[h + 1..token.size()];
+  for a in p.allow {
+    ah = a.find("#") ?? -1;
+    if ah > 0 && ah + 1 < a.size() {
+      ag = a[0..ah];
+      ar = a[ah + 1..a.size()];
+      if ar == right && cap_prefix_match(ag, grp) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+pub fn profile_allows_lib(p: SandboxProfile, lib: text) -> boolean {
+  lib != "" && p.allow_libs.contains(lib)
+}
+
+fn find_profile(cfg: SandboxConfig, name: text) -> integer {
+  for p in cfg.profiles {
+    if p.name == name {
+      return p#index;
+    }
+  }
+  -1
+}
+
+// Match path selector like `"src/oplog.loft"` or `"mods/**/*.loft"` against `target_file`.
+pub fn path_selector_matches(pat: text, target_file: text) -> boolean {
+  if pat == "" || target_file == "" {
+    return false;
+  }
+  norm_f = target_file.replace("\\", "/");
+  norm_p = pat.replace("\\", "/");
+  if norm_p.find("*") == null {
+    return norm_f == norm_p || norm_f.ends_with("/{norm_p}");
+  }
+  if norm_p.ends_with("/**/*.loft") {
+    pfx = norm_p[0..norm_p.size() - 10];
+    return norm_f.ends_with(".loft") && (norm_f.starts_with("{pfx}/") || norm_f.find("/{pfx}/") != null);
+  }
+  if norm_p.ends_with("/*.loft") {
+    pfx = norm_p[0..norm_p.size() - 7];
+    d = sb_parent_dir(norm_f);
+    return norm_f.ends_with(".loft") && (d == pfx || d.ends_with("/{pfx}"));
+  }
+  false
+}
+
+pub fn designation_for(cfg: SandboxConfig, fn_name: text, target_file: text) -> text {
+  fn_sel = "fn:{fn_name}";
+  for d in cfg.designations {
+    if d.selector == fn_sel || (!d.selector.starts_with("fn:") && path_selector_matches(d.selector, target_file)) {
+      return d.profile;
+    }
+  }
+  ""
+}
+
+fn format_cap_link(p: syntax::Syntax, link_idx: integer) -> text {
+  match p.nodes[link_idx]! {
+    SCapLink { path, right } => "{path.join(".")}#{right}",
+    _ => ""
+  }
+}
+
+fn syn_type_is_collection(p: syntax::Syntax, tp_idx: integer?) -> boolean {
+  if tp_idx == null {
+    return false;
+  }
+  match p.nodes[tp_idx!]! {
+    STy { name } => name == "vector" || name == "sorted" || name == "index" || name == "hash" || name == "spatial" || name == "trie",
+    _ => false
+  }
+}
+
+fn eval_const_syn_int(p: syntax::Syntax, idx: integer?, const_ints: vector<ParamCapLock>) -> integer? {
+  if idx == null {
+    return null;
+  }
+  match p.nodes[idx!]! {
+    SInt { v } => v,
+    SLong { v } => v,
+    SName { name, member } => {
+      if member == "" {
+        for ci in const_ints {
+          if ci.fn_name == name {
+            return ci.default_int;
+          }
+        }
+      }
+      null
+    }
+    SUnary { op, e } => {
+      sub = eval_const_syn_int(p, e, const_ints);
+      if sub == null { null } else if op == "-" { 0 - sub! } else { null }
+    }
+    SBin { op, l, r } => {
+      lv = eval_const_syn_int(p, l, const_ints);
+      rv = eval_const_syn_int(p, r, const_ints);
+      if lv == null || rv == null {
+        null
+      } else if op == "+" {
+        lv! + rv!
+      } else if op == "-" {
+        lv! - rv!
+      } else if op == "*" {
+        lv! * rv!
+      } else {
+        null
+      }
+    }
+    SParen { e } => {
+      rp = eval_const_syn_int(p, e, const_ints);
+      rp
+    }
+    _ => null
+  }
+}
+
+// Extract `capability` declarations, function `#cap` links, field capability links, and parameter
+// `#default` locks from the syntax arena (`p.nodes`), emitting compile errors for invalid links
+// (such as `#append` on a scalar field).
+pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
+  info = SyntaxCapInfo { declared_groups: [], fn_caps: [], field_links: [], param_locks: [], const_ints: [] };
+  p = e.p;
+  if tree < 0 || tree >= len(p.nodes) {
+    return info;
+  }
+  items: vector<integer> = match p.nodes[tree]! { SFile { items: it } => it, _ => [] };
+  for item in items {
+    nd = p.nodes[item]!;
+    if nd is SConst { name, value } {
+      cv = eval_const_syn_int(p, value, info.const_ints);
+      if cv != null {
+        info.const_ints += [ParamCapLock {
+          fn_name: name, param_idx: 0, token: "",
+          default_int: cv!, has_default_int: true,
+          default_text: "", has_default_text: false,
+          default_bool: false, has_default_bool: false,
+        }];
+      }
+    }
+  }
+  for item in items {
+    nd = p.nodes[item]!;
+    if nd is SCapability { name, path } {
+      grp = if len(path) > 0 { "{name}.{path.join(".")}" } else { name };
+      if grp != "" && !info.declared_groups.contains(grp) {
+        info.declared_groups += [grp];
+      }
+    } else if nd is SFn { name, params, cap } {
+      if cap != null {
+        tok = format_cap_link(p, cap!);
+        if tok != "" {
+          info.fn_caps += [SandboxDesig { selector: name, profile: tok }];
+        }
+      }
+      for pr_idx in params {
+        match p.nodes[pr_idx]! {
+          SParam { cap: pcap, init } => {
+            if pcap != null {
+              ptok = format_cap_link(p, pcap!);
+              if ptok.ends_with("#default") {
+                ci = eval_const_syn_int(p, init, info.const_ints);
+                ct = "";
+                has_ct = false;
+                cb = false;
+                has_cb = false;
+                if init != null {
+                  match p.nodes[init!]! {
+                    SText { s } => { ct = s; has_ct = true; }
+                    SBool { b: bv } => { cb = bv; has_cb = true; }
+                    _ => {}
+                  }
+                }
+                info.param_locks += [ParamCapLock {
+                  fn_name: name,
+                  param_idx: pr_idx#index,
+                  token: ptok,
+                  default_int: ci ?? 0,
+                  has_default_int: ci != null,
+                  default_text: ct,
+                  has_default_text: has_ct,
+                  default_bool: cb,
+                  has_default_bool: has_cb,
+                }];
+              }
+            }
+          }
+          _ => {}
+        }
+      }
+    } else if nd is SStruct { name, fields } {
+      sname = name;
+      for f_idx in fields {
+        match p.nodes[f_idx]! {
+          SFieldDecl { at: fat, name: fname, mods } => {
+            for mi in mods {
+              match p.nodes[mi]! {
+                SFieldType { tp, caps } => {
+                  is_col = syn_type_is_collection(p, tp);
+                  for cidx in caps {
+                    ctok = format_cap_link(p, cidx);
+                    if ctok.ends_with("#append") && !is_col {
+                      el::diag_error(e, fat, "`{ctok}` on `{fname}`: an append grows a collection — a scalar field takes `#update`");
+                    }
+                    info.field_links += [FieldCapLink {
+                      struct_name: sname,
+                      field_name: fname,
+                      token: ctok,
+                      is_collection: is_col,
+                      at: fat,
+                    }];
+                  }
+                }
+                _ => {}
+              }
+            }
+          }
+          _ => {}
+        }
+      }
+    }
+  }
+  info
+}
+
+fn display_def_name(nm: text) -> text {
+  if nm.starts_with("n_") {
+    return nm[2..nm.size()];
+  }
+  if nm.starts_with("t_") {
+    i = 2;
+    digits = "";
+    while i < nm.size() && nm.byte_at(i) >= 48 && nm.byte_at(i) <= 57 {
+      digits += "{nm[i..i + 1]}";
+      i += 1;
+    }
+    tlen = digits as integer ?? 0;
+    if tlen > 0 && i + tlen + 1 < nm.size() {
+      return nm[i + tlen + 1..nm.size()];
+    }
+  }
+  nm
+}
+
+fn def_lib_name(e: el::El, b: ir::Bundle, d_nr: integer) -> text {
+  def = b.data.definitions[d_nr]!;
+  if def.source == el::STD_SOURCE {
+    fp = def.position.file;
+    if fp.ends_with("02_files.loft") || fp.find("02_files") != null {
+      return "files";
+    }
+    if fp.ends_with("03_text.loft") || fp.find("03_text") != null {
+      return "text";
+    }
+    if fp.ends_with("01_code.loft") || fp.find("01_code") != null {
+      return "code";
+    }
+    return "std";
+  }
+  if def.source == el::MAIN_SOURCE {
+    return "main";
+  }
+  lbl = el::source_label(e, def.source);
+  if lbl != "" { lbl } else { "lib" }
+}
+
+fn cap_of_def(b: ir::Bundle, d_nr: integer, cap_info: SyntaxCapInfo) -> text {
+  def = b.data.definitions[d_nr]!;
+  if def.cap != "" {
+    return def.cap;
+  }
+  fnm = display_def_name(def.name);
+  for fc in cap_info.fn_caps {
+    if fc.selector == fnm {
+      return fc.profile;
+    }
+  }
+  ""
+}
+
+fn is_declared_group(grp: text, declared: vector<text>) -> boolean {
+  for d in declared {
+    if cap_prefix_match(d, grp) {
+      return true;
+    }
+  }
+  false
+}
+
+fn field_links_for(cap_info: SyntaxCapInfo, sname: text, fname: text, suffix: text) -> vector<text> {
+  out: vector<text> = [];
+  for fl in cap_info.field_links {
+    if (sname == "" || fl.struct_name == sname) && fl.field_name == fname && fl.token.ends_with(suffix) {
+      if !out.contains(fl.token) {
+        out += [fl.token];
+      }
+    }
+  }
+  out
+}
+
+fn struct_has_private_read_all(b: ir::Bundle, cap_info: SyntaxCapInfo, sname: text) -> vector<text> {
+  out: vector<text> = [];
+  if sname == "" {
+    return out;
+  }
+  all_snames: vector<text> = [sname];
+  for d in b.data.definitions {
+    if d.def_type == el::DT_STRUCT && d.name == sname {
+      for attr in d.attributes {
+        if len(attr.typedef) > 0 {
+          type_struct_names(b, attr.typedef[0]!, all_snames);
+        }
+      }
+      break;
+    }
+  }
+  for sn in all_snames {
+    for fl in cap_info.field_links {
+      if fl.struct_name == sn && fl.token.ends_with("#read") && !out.contains(fl.token) {
+        out += [fl.token];
+      }
+    }
+  }
+  out
+}
+
+fn collect_called_defs(n: ir::Node, out: &vector<integer>, has_par: &boolean) {
+  match n {
+    NdCall { def_nr, args } => {
+      if !out.contains(def_nr) {
+        out += [def_nr];
+      }
+      for a in args {
+        collect_called_defs(a, out, has_par);
+      }
+    }
+    NdInt { n: v } => {
+      // Function-ref constants carry `d_nr` on `TyFunction` assignments; direct `NdCall` covers calls.
+      _ = v;
+    }
+    _ => {
+      for c in el_ir::children(n) {
+        collect_called_defs(c, out, has_par);
+      }
+    }
+  }
+}
+
+fn type_struct_names(b: ir::Bundle, tp: ir::TypeT, out: &vector<text>) {
+  base_t = el_types::base(tp);
+  match base_t {
+    TyReference { n } => {
+      if n >= 0 && n < len(b.data.definitions) {
+        sn = b.data.definitions[n]!.name;
+        if !out.contains(sn) { out += [sn]; }
+        for attr in b.data.definitions[n]!.attributes {
+          if len(attr.typedef) > 0 {
+            type_struct_names(b, attr.typedef[0]!, out);
+          }
+        }
+      }
+    }
+    TyVector { inner } => type_struct_names(b, inner, out),
+    TyOptional { inner } => type_struct_names(b, inner, out),
+    _ => {}
+  }
+}
+
+// Check syntax body of a designated sandboxed function for capability-gated host writes, reads,
+// `par(...)` / `parallel { ... }`, fn-ref values, and locked parameter overrides.
+fn check_sandboxed_syn_body(
+  e: el::El,
+  b: ir::Bundle,
+  cfg: SandboxConfig,
+  cap_info: SyntaxCapInfo,
+  dfn: DesigFn,
+  fn_syn_idx: integer,
+  desig_names: vector<text>,
+  errors: &vector<text>
+) {
+  p = e.p;
+  pidx = find_profile(cfg, dfn.profile);
+  has_prof = pidx >= 0;
+  prof = if has_prof {
+    cfg.profiles[pidx]!
+  } else {
+    SandboxProfile { name: dfn.profile, allow_libs: [], allow: [], native_ffi: false, max_input_n: 0, max_depth: 0, max_string_len: 0, data_budget: 0 }
+  };
+  def = b.data.definitions[dfn.def_nr]!;
+  pos_str = "{def.position.file}:{def.position.line}:1";
+
+  // Track which variables are script-owned locals (constructed from a struct/vector literal) vs
+  // host parameters (`@FR-Cap-Own`: parameters are host data; fresh literals are script-owned).
+  param_names: vector<text> = [];
+  param_struct: vector<text> = [];
+  for attr in def.attributes {
+    if !attr.hidden {
+      param_names += [attr.name];
+      snames: vector<text> = [];
+      if len(attr.typedef) > 0 {
+        type_struct_names(b, attr.typedef[0]!, snames);
+      }
+      param_struct += [if len(snames) > 0 { snames[0]! } else { "" }];
+    }
+  }
+  owned_locals: vector<text> = [];
+  local_struct: vector<SandboxDesig> = [];
+  for vr in def.variables.variables {
+    if !vr.argument {
+      snames: vector<text> = [];
+      if len(vr.type_def) > 0 {
+        type_struct_names(b, vr.type_def[0]!, snames);
+      }
+      if len(snames) > 0 {
+        local_struct += [SandboxDesig { selector: vr.name, profile: snames[0]! }];
+      }
+    }
+  }
+
+  // First scan `SLet` and untyped `SAssign` bindings in the function's syntax subtree to mark
+  // script-owned locals (`@FR-Cap-Own`: any non-`&` local binding owns its freshly built or copied store).
+  body_idx: integer? = match p.nodes[fn_syn_idx]! { SFn { body } => body, _ => null };
+  if body_idx == null {
+    return;
+  }
+  work: vector<integer> = [body_idx!];
+  wi = 0;
+  while wi < len(work) {
+    cur_idx = work[wi]!;
+    wi += 1;
+    if cur_idx < 0 || cur_idx >= len(p.nodes) {
+      continue;
+    }
+    nd = p.nodes[cur_idx]!;
+    match nd {
+      SLet { name: lname, amp, e: rhs } => {
+        is_amp_r = rhs != null && (match p.nodes[rhs!]! { SUnary { op } => op == "&", _ => false });
+        if !amp && !is_amp_r && !param_names.contains(lname) && !owned_locals.contains(lname) {
+          owned_locals += [lname];
+        }
+      }
+      SAssign { op, target, e: rhs } => {
+        if op == "=" {
+          match p.nodes[target]! {
+            SName { name: lname, member: lmem } => {
+              if lmem == "" && !param_names.contains(lname) {
+                is_amp_r = rhs != null && (match p.nodes[rhs!]! { SUnary { op: uop } => uop == "&", _ => false });
+                if !is_amp_r && !owned_locals.contains(lname) {
+                  owned_locals += [lname];
+                }
+              }
+            }
+            _ => {}
+          }
+        }
+      }
+      _ => {}
+    }
+    // Enqueue child syntax indices:
+    for ch in syn_children(p, cur_idx) {
+      work += [ch];
+    }
+  }
+
+  // Also track `for x in vec` loop binder struct types so `for p in ps { p.hidden }` knows `p` is `P`:
+  for d_item in work {
+    match p.nodes[d_item]! {
+      SFor { binds: fbs, source } => {
+        if len(fbs) == 1 {
+          src_sn = expr_struct_name(p, source, param_names, param_struct, local_struct);
+          if src_sn != "" {
+            local_struct += [SandboxDesig { selector: fbs[0]!, profile: src_sn }];
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+
+  // Walk syntax nodes of the body for `par`/`parallel`, fn-refs, locked param overrides, reads & writes.
+  work2: vector<integer> = [body_idx!];
+  w2 = 0;
+  while w2 < len(work2) {
+    cur_idx = work2[w2]!;
+    w2 += 1;
+    if cur_idx < 0 || cur_idx >= len(p.nodes) {
+      continue;
+    }
+    nd = p.nodes[cur_idx]!;
+    match nd {
+      SFor { par, source } => {
+        if par != null && !(has_prof && profile_allows(prof, "thread#update")) {
+          errors += ["{pos_str}: sandboxed `{dfn.fn_name}` reaches `for … par(…)`, which needs capability `thread#update` — not granted."];
+        }
+        check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, source, param_names, param_struct, local_struct, errors);
+      }
+      SParallel => {
+        if !(has_prof && profile_allows(prof, "thread#update")) {
+          errors += ["{pos_str}: sandboxed `{dfn.fn_name}` reaches `parallel {{ … }}`, which needs capability `thread#update` — not granted."];
+        }
+      }
+      SName { name: rname, member: rmemb } => {
+        if rmemb == "" {
+          for cand in b.data.definitions {
+            if cand.def_type == 1 && cand.name == "n_{rname}" && !desig_names.contains(rname) {
+              check_reached_symbol(e, b, cfg, cap_info, dfn, cand#index, has_prof, prof, pos_str, errors);
+            }
+          }
+        }
+      }
+      SCall { f: callee_idx, args } => {
+        cname = if callee_idx == null { "" } else { match p.nodes[callee_idx!]! { SName { name: cn } => cn, _ => "" } };
+        if cname != "" {
+          for lk in cap_info.param_locks {
+            if lk.fn_name == cname && lk.param_idx < len(args) {
+              arg_nd = p.nodes[args[lk.param_idx]!]!;
+              arg_e: integer? = match arg_nd { SArg { e: ae } => ae, _ => args[lk.param_idx]! };
+              overridden = true;
+              if lk.has_default_int {
+                av = eval_const_syn_int(p, arg_e, cap_info.const_ints);
+                if av != null && av! == lk.default_int { overridden = false; }
+              } else if lk.has_default_text && arg_e != null {
+                match p.nodes[arg_e!]! {
+                  SText { s } => { if s == lk.default_text { overridden = false; } }
+                  _ => {}
+                }
+              } else if lk.has_default_bool && arg_e != null {
+                match p.nodes[arg_e!]! {
+                  SBool { b: bv } => { if bv == lk.default_bool { overridden = false; } }
+                  _ => {}
+                }
+              }
+              if overridden && !(has_prof && profile_allows(prof, lk.token)) {
+                errors += ["{pos_str}: sandboxed `{dfn.fn_name}` overrides a parameter the host pinned with `{lk.token}` — not granted."];
+              }
+            }
+          }
+          if cname == "json" && len(args) > 0 {
+            ae0: integer? = match p.nodes[args[0]!]! { SArg { e: ae } => ae, _ => args[0]! };
+            if ae0 != null {
+              check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, ae0!, param_names, param_struct, local_struct, errors);
+            }
+          }
+        }
+      }
+      SMember { e: recv, name: mname, call } => {
+        if !call && recv != null {
+          sname = expr_struct_name(p, recv!, param_names, param_struct, local_struct);
+          for tok in field_links_for(cap_info, sname, mname, "#read") {
+            if !(has_prof && profile_allows(prof, tok)) {
+              errors += ["{pos_str}: sandboxed `{dfn.fn_name}` reads a host field that needs capability `{tok}` — not granted."];
+            }
+          }
+        }
+      }
+      SHole { e: he } => {
+        if he != null {
+          check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, he!, param_names, param_struct, local_struct, errors);
+        }
+      }
+      SBin { op, l, r } => {
+        if op == "==" || op == "!=" {
+          check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, l, param_names, param_struct, local_struct, errors);
+          check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, r, param_names, param_struct, local_struct, errors);
+        }
+      }
+      SMatch { subject } => {
+        check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, subject, param_names, param_struct, local_struct, errors);
+      }
+      SStructLit { base } => {
+        if base != null {
+          check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, base!, param_names, param_struct, local_struct, errors);
+        }
+      }
+      SAssign { op, target } => {
+        match p.nodes[target]! {
+          SMember { e: recv, name: fname, call: mcall } => {
+            if !mcall {
+              root_var = root_ident_of(p, recv);
+              if root_var == "" || !owned_locals.contains(root_var) {
+                sname = if recv != null { expr_struct_name(p, recv!, param_names, param_struct, local_struct) } else { "" };
+                app_links = field_links_for(cap_info, sname, fname, "#append");
+                upd_links = field_links_for(cap_info, sname, fname, "#update");
+                if op == "+=" && len(app_links) > 0 {
+                  for tok in app_links {
+                    if !(has_prof && profile_allows(prof, tok)) {
+                      errors += ["{pos_str}: sandboxed `{dfn.fn_name}` appends to host field `{fname}`, which needs capability `{tok}` — not granted."];
+                    }
+                  }
+                } else if len(upd_links) > 0 {
+                  for tok in upd_links {
+                    if !(has_prof && profile_allows(prof, tok)) {
+                      errors += ["{pos_str}: sandboxed `{dfn.fn_name}` writes host field `{fname}`, which needs capability `{tok}` — not granted."];
+                    }
+                  }
+                } else {
+                  errors += ["{pos_str}: sandboxed `{dfn.fn_name}` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements."];
+                }
+              }
+            }
+          }
+          SIndex { e: recv } => {
+            root_var = root_ident_of(p, recv);
+            if root_var == "" || !owned_locals.contains(root_var) {
+              errors += ["{pos_str}: sandboxed `{dfn.fn_name}` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements."];
+            }
+          }
+          _ => {}
+        }
+      }
+      _ => {}
+    }
+    for ch in syn_children(p, cur_idx) {
+      work2 += [ch];
+    }
+  }
+}
+
+fn root_ident_of(p: syntax::Syntax, idx: integer?) -> text {
+  cur = idx;
+  while cur != null {
+    ci = cur!;
+    if ci < 0 || ci >= len(p.nodes) {
+      return "";
+    }
+    nd = p.nodes[ci]!;
+    if nd is SName { name } { return name; }
+    if nd is SMember { e } { cur = e; continue; }
+    if nd is SIndex { e } { cur = e; continue; }
+    if nd is SParen { e } { cur = e; continue; }
+    return "";
+  }
+  ""
+}
+
+fn expr_struct_name(p: syntax::Syntax, idx: integer, param_names: vector<text>, param_struct: vector<text>, local_struct: vector<SandboxDesig>) -> text {
+  nd = p.nodes[idx]!;
+  if nd is SStructLit { name } {
+    return name;
+  }
+  if nd is SVecLit { items } {
+    if len(items) > 0 {
+      s0 = expr_struct_name(p, items[0]!, param_names, param_struct, local_struct);
+      return s0;
+    }
+  }
+  rv = root_ident_of(p, idx);
+  if rv != "" {
+    for pn in param_names {
+      if pn == rv {
+        return param_struct[pn#index] ?? "";
+      }
+    }
+    for ls in local_struct {
+      if ls.selector == rv {
+        return ls.profile;
+      }
+    }
+  }
+  ""
+}
+
+fn check_expr_private_reads(
+  b: ir::Bundle,
+  cap_info: SyntaxCapInfo,
+  has_prof: boolean,
+  prof: SandboxProfile,
+  dfn: DesigFn,
+  pos_str: text,
+  p: syntax::Syntax,
+  expr_idx: integer,
+  param_names: vector<text>,
+  param_struct: vector<text>,
+  local_struct: vector<SandboxDesig>,
+  errors: &vector<text>
+) {
+  sname = expr_struct_name(p, expr_idx, param_names, param_struct, local_struct);
+  if sname == "" {
+    return;
+  }
+  for tok in struct_has_private_read_all(b, cap_info, sname) {
+    if !(has_prof && profile_allows(prof, tok)) {
+      msg = "{pos_str}: sandboxed `{dfn.fn_name}` reads a host field that needs capability `{tok}` — not granted.";
+      if !errors.contains(msg) {
+        errors += [msg];
+      }
+    }
+  }
+}
+
+fn syn_children(p: syntax::Syntax, idx: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  nd = p.nodes[idx]!;
+  if nd is SBlock { stmts } { return stmts; }
+  if nd is SStmt { e, orelse } {
+    if e != null { out += [e!]; }
+    if orelse != null { out += [orelse!]; }
+    return out;
+  }
+  if nd is SFor { source, filter, body } {
+    out += [source];
+    if filter != null { out += [filter!]; }
+    if body != null { out += [body!]; }
+    return out;
+  }
+  if nd is SWhile { cond, body } {
+    out += [cond];
+    if body != null { out += [body!]; }
+    return out;
+  }
+  if nd is SJump { e } { if e != null { out += [e!]; } return out; }
+  if nd is SYield { e } { if e != null { out += [e!]; } return out; }
+  if nd is SParallel { items } { return items; }
+  if nd is SLet { e } { if e != null { out += [e!]; } return out; }
+  if nd is SAssign { target, e } {
+    out += [target];
+    if e != null { out += [e!]; }
+    return out;
+  }
+  if nd is SIf { cond, then, other } {
+    out += [cond, then];
+    if other != null { out += [other!]; }
+    return out;
+  }
+  if nd is SBin { l, r } { return [l, r]; }
+  if nd is SUnary { e } { if e != null { out += [e!]; } return out; }
+  if nd is SMember { e, args } {
+    if e != null { out += [e!]; }
+    out += args;
+    return out;
+  }
+  if nd is SIndex { e, keys, hi } {
+    if e != null { out += [e!]; }
+    out += keys;
+    out += hi;
+    return out;
+  }
+  if nd is SCall { f, args } {
+    if f != null { out += [f!]; }
+    out += args;
+    return out;
+  }
+  if nd is SArg { e } { if e != null { out += [e!]; } return out; }
+  if nd is SParen { e } { if e != null { out += [e!]; } return out; }
+  if nd is STupleLit { elems } { return elems; }
+  if nd is SStructLit { fields, base } {
+    out += fields;
+    if base != null { out += [base!]; }
+    return out;
+  }
+  if nd is SFieldInit { e } { if e != null { out += [e!]; } return out; }
+  if nd is SVecLit { items } { return items; }
+  if nd is SComprehension { source, filter, body } {
+    out += [source];
+    if filter != null { out += [filter!]; }
+    if body != null { out += [body!]; }
+    return out;
+  }
+  if nd is SLambda { body } {
+    if body != null { out += [body!]; }
+    return out;
+  }
+  if nd is SString { parts } { return parts; }
+  if nd is SHole { e } { if e != null { out += [e!]; } return out; }
+  if nd is SMatch { subject, arms } {
+    out += [subject];
+    out += arms;
+    return out;
+  }
+  if nd is SArm { guard, body } {
+    if guard != null { out += [guard!]; }
+    if body != null { out += [body!]; }
+    return out;
+  }
+  out
+}
+
+fn check_reached_symbol(
+  e: el::El,
+  b: ir::Bundle,
+  cfg: SandboxConfig,
+  cap_info: SyntaxCapInfo,
+  dfn: DesigFn,
+  sym_nr: integer,
+  has_prof: boolean,
+  prof: SandboxProfile,
+  pos_str: text,
+  errors: &vector<text>
+) {
+  _ = cfg;
+  sym = b.data.definitions[sym_nr]!;
+  if sym.name.starts_with("Op") || sym.name.starts_with("n___") || sym.name.starts_with("n_parallel_") {
+    return;
+  }
+  sym_name = display_def_name(sym.name);
+  lib = def_lib_name(e, b, sym_nr);
+  from_lib = def_lib_name(e, b, dfn.def_nr);
+  if has_prof && profile_allows_lib(prof, lib) && lib != from_lib {
+    return;
+  }
+  cap = cap_of_def(b, sym_nr, cap_info);
+  if cap != "" {
+    if has_prof && profile_allows(prof, cap) {
+      return;
+    }
+    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, which needs capability `{cap}` — not granted.";
+    if !errors.contains(msg) {
+      errors += [msg];
+    }
+    return;
+  }
+  // Pure stdlib intrinsics (`len`, `abs`, `min`, `max`, `assert`, `assert_eq`, math/string helpers)
+  // carry no `#cap` gate and are admitted by `@FR-Cap-Safe`.
+  if sym.source == el::STD_SOURCE {
+    return;
+  }
+  if lib == from_lib {
+    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, a helper in its OWN library `{lib}`, which is not designated sandboxed.";
+    if !errors.contains(msg) {
+      errors += [msg];
+    }
+  } else {
+    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}` (library `{lib}`), which is neither an allowed library nor a granted capability.";
+    if !errors.contains(msg) {
+      errors += [msg];
+    }
+  }
+}
+
+// Run `[sandbox]` admission over `e` + `b` when a `[sandbox]` policy is active, returning formatted
+// `"Sandbox admission: ..."` lines ready for `round_errors`.
+pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig, cap_info: SyntaxCapInfo) -> SandboxCheckResult {
+  if !cfg.active {
+    return SandboxCheckResult { policy_seen: false, checked_file: false, errors: [] };
+  }
+  designated: vector<DesigFn> = [];
+  desig_nrs: vector<integer> = [];
+  desig_names: vector<text> = [];
+  for d in b.data.definitions {
+    if d.def_type != 1 || d.name.starts_with("Op") || d.name.starts_with("n___") {
+      continue;
+    }
+    fnm = display_def_name(d.name);
+    f_path = if d.position.file != "" { d.position.file } else { e.file };
+    prof_name = designation_for(cfg, fnm, f_path);
+    if prof_name != "" {
+      designated += [DesigFn { def_nr: d#index, fn_name: fnm, profile: prof_name }];
+      desig_nrs += [d#index];
+      desig_names += [fnm];
+    }
+  }
+  if len(designated) == 0 {
+    return SandboxCheckResult { policy_seen: true, checked_file: false, errors: [] };
+  }
+
+  raw_errs: vector<text> = [];
+  // 1. Check reachable call graph from each designated function (`@FR-Cap-Call`, `@FR-Cap-Trusted`).
+  for dfn in designated {
+    pidx = find_profile(cfg, dfn.profile);
+    has_prof = pidx >= 0;
+    prof = if has_prof {
+      cfg.profiles[pidx]!
+    } else {
+      SandboxProfile { name: dfn.profile, allow_libs: [], allow: [], native_ffi: false, max_input_n: 0, max_depth: 0, max_string_len: 0, data_budget: 0 }
+    };
+    def = b.data.definitions[dfn.def_nr]!;
+    pos_str = "{if def.position.file != "" { def.position.file } else { e.file }}:{def.position.line}:1";
+
+    visited: vector<integer> = [dfn.def_nr];
+    queue: vector<integer> = [dfn.def_nr];
+    qi = 0;
+    while qi < len(queue) {
+      cur_d = queue[qi]!;
+      qi += 1;
+      cur_def = b.data.definitions[cur_d]!;
+      called: vector<integer> = [];
+      has_par = false;
+      if len(cur_def.code) > 0 {
+        collect_called_defs(cur_def.code[0]!, called, has_par);
+      }
+      for sym_nr in called {
+        if desig_nrs.contains(sym_nr) {
+          if !visited.contains(sym_nr) {
+            visited += [sym_nr];
+            queue += [sym_nr];
+          }
+        } else {
+          check_reached_symbol(e, b, cfg, cap_info, dfn, sym_nr, has_prof, prof, pos_str, raw_errs);
+        }
+      }
+    }
+  }
+
+  // 2. Check syntax-level field reads/updates/appends, raw writes, `par`, fn-refs, and locked params.
+  if tree >= 0 && tree < len(e.p.nodes) {
+    items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
+    for item in items {
+      if e.p.nodes[item]! is SFn { name } {
+        for dfn in designated {
+          if dfn.fn_name == name {
+            check_sandboxed_syn_body(e, b, cfg, cap_info, dfn, item, desig_names, raw_errs);
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Check undeclared capability groups in `MAIN_SOURCE` (`@FR-Cap-Deny` F8).
+  undeclared: vector<text> = [];
+  all_tokens: vector<text> = [];
+  for fc in cap_info.fn_caps { all_tokens += [fc.profile]; }
+  for fl in cap_info.field_links { all_tokens += [fl.token]; }
+  for pl in cap_info.param_locks { all_tokens += [pl.token]; }
+  for tok in all_tokens {
+    h = tok.find("#") ?? -1;
+    if h > 0 {
+      grp = tok[0..h];
+      if !is_declared_group(grp, cap_info.declared_groups) && !undeclared.contains(grp) {
+        undeclared += [grp];
+      }
+    }
+  }
+  for g in undeclared {
+    raw_errs += ["undeclared capability `{g}` — a `group#right` link references it but no matching `capability` is declared."];
+  }
+
+  formatted: vector<text> = [for err in raw_errs { "Sandbox admission: {err}" }];
+  SandboxCheckResult { policy_seen: true, checked_file: true, errors: formatted }
+}

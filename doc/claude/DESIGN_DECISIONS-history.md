@@ -5400,3 +5400,21 @@ about 450 µs a load, the 12 MB load 2,830 µs against 2,380 µs with no walk, +
 owner's 20 %; the 8 KB load unchanged.  Falsified on the emitted C: with text fields left off
 the list, a record's text with a lying length and one that is not UTF-8 both loaded.
 
+
+## C195 — A vector walk follows its moves in the compiled code where the compiler can prove the form; the walk table serves the rest
+
+The question (@PLN241, opened 2026-12-06): `(I-Position)` was answered by a run-time table of
+the active walks that every element move adjusts, and the owner asked for run-time logic that
+covers for the compiler to go.  The census split the 116 registered walks of the sample by where
+their movers sit (P0).  The compiler took off the table, in turn, a move through another
+parameter whose type cannot hold the walked vector (P1, 119 → 41), two parameters every call
+shows apart (P1a, 41 → 19 with the call-result and block trials), a move followed only by a
+`return` (P1b step a), a holder that grows or moves (P1c), two fields of one record and a choice
+(P1d), and a move in the walk's own body, written beside the move (P1b step b; its first form
+used a run-time flag, replaced by a cursor kept beside the index).  The falsifiers F1–F7 were
+each tried: recursion, a generator, a cursor leaving its frame and a callee's move need a place
+per frame or per suspension, which is the table in another shape.  Ruled 2026-12-07 (owner):
+the plan is finished, not parked; the table stays where the compiler cannot prove another form,
+and no other structure is built in its place.  The crossing pass (P5) found loft#2840, a closure
+over the walked vector whose move no map saw.  The path and the measurements:
+[plans/241-walks-at-compile-time/finishing.md](plans/241-walks-at-compile-time/finishing.md).

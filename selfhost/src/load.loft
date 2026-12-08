@@ -15,6 +15,12 @@ pub fn load(path: text) -> ir::Bundle? {
   b
 }
 
+// Persist `b` as a `.store` + `.store.dschema` image pair (`store_persist_copy`), readable by
+// `load` and by `selfhost/front/cgen.loft`.
+pub fn save(b: ir::Bundle, path: text) -> boolean {
+  store_persist_copy(b, path)
+}
+
 // The RUN image at `path` (`loft --emit-run-image`): the bytecode as the Rust writer produced
 // it, read in place.  Null when it is missing or written under another layout.
 pub fn load_run(path: text) -> ir::RunImage? {

@@ -1,0 +1,437 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@PLN167` C3, `@F21` — store-kind `&text` parameter twinning (`src/parser/store_text.rs`).
+// When a call hands a store text place (`OpGetField`, `OpGetVector`, `OpVarRef` of a
+// `store_text_link`, or a `-> &text` call borrowing a store text place) to a `&text` parameter,
+// the callee is cloned into `<name>@st<mask>` under its original source, its masked parameters
+// (and local `&text` links bound from them) are marked `store_text_link`, and reads/writes are
+// rewritten to `OpGetText(OpVarRef(x), 0)` / `OpSetText(OpVarRef(x), 0, val)`.
+
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use opt_vr_fnref;
+
+fn stack_write_twin(name: text) -> text {
+  if name == "OpAppendStackText" { return "OpAppendText"; }
+  if name == "OpAppendStackCharacter" { return "OpAppendCharacter"; }
+  if name == "OpClearStackText" { return "OpClearText"; }
+  if name == "OpFormatStackText" { return "OpFormatText"; }
+  if name == "OpFormatStackInt" { return "OpFormatInt"; }
+  if name == "OpFormatStackLong" { return "OpFormatLong"; }
+  if name == "OpFormatStackFloat" { return "OpFormatFloat"; }
+  if name == "OpFormatStackSingle" { return "OpFormatSingle"; }
+  if name == "OpFormatStackDatabase" { return "OpFormatDatabase"; }
+  ""
+}
+
+pub fn is_text_link_type(tp: ir::TypeT) -> boolean {
+  match el_types::base(tp) {
+    TyRefVar { inner } => el_types::base(inner) is TyText,
+    _ => false
+  }
+}
+
+pub fn is_store_text_arg(e: el::El, arg: ir::Node) -> boolean {
+  match el_ir::unspan(arg) {
+    NdCall { def_nr: g, args } => {
+      if g < 0 || g >= len(e.b.data.definitions) {
+        return false;
+      }
+      def = el::def(e, g);
+      if def.returned_ref && is_text_link_type(def.returned[0] ?? ir::TyVoid) {
+        rdeps = el_types::deps(el_types::base(def.returned[0] ?? ir::TyVoid));
+        p = if len(rdeps) > 0 { rdeps[0]! } else { -1 };
+        if p < 0 {
+          for a in def.attributes {
+            if p < 0 && is_text_link_type(a.typedef[0] ?? ir::TyVoid) {
+              p = a#index;
+            }
+          }
+        }
+        if p >= 0 && p < len(def.attributes) && is_text_link_type(def.attributes[p]!.typedef[0] ?? ir::TyVoid) {
+          arg_v = -1;
+          ai = 0;
+          for v in def.variables.variables {
+            if v.argument {
+              if ai == p {
+                arg_v = v#index;
+              }
+              ai += 1;
+            }
+          }
+          if arg_v >= 0 && def.variables.variables[arg_v]!.store_text_link {
+            return true;
+          }
+          return p < len(args) && is_store_text_arg(e, args[p]!);
+        }
+        return true;
+      }
+      def.name != "OpCreateStack" && (el_types::base(def.returned[0] ?? ir::TyVoid) is TyReference)
+    },
+    _ => false
+  }
+}
+
+pub fn store_text_mask(e: el::El, params: vector<ir::TypeT>, args: vector<ir::Node>) -> integer {
+  mask = 0;
+  for p in params {
+    i = p#index;
+    if i >= 64 || i >= len(args) {
+      break;
+    }
+    if is_text_link_type(p) && is_store_text_arg(e, args[i]!) {
+      mask = mask | (1 << i);
+    }
+  }
+  mask
+}
+
+fn find_twin(e: el::El, d: integer, mask: integer) -> integer {
+  want = "{el::def(e, d).name}@st{mask}";
+  src = el::def(e, d).source;
+  for x in e.b.data.definitions {
+    if x.def_type == el::DT_FUNCTION && x.source == src && x.name == want {
+      return x#index;
+    }
+  }
+  -1
+}
+
+fn store_text_read(e: el::El, v: integer) -> ir::Node {
+  r = el_ir::cl(e, "OpVarRef", [ir::NdVar { n: v }]);
+  el_ir::cl(e, "OpGetText", [r, ir::NdInt { n: 0 }])
+}
+
+fn store_text_write(e: el::El, v: integer, val: ir::Node) -> ir::Node {
+  r = el_ir::cl(e, "OpVarRef", [ir::NdVar { n: v }]);
+  el_ir::cl(e, "OpSetText", [r, ir::NdInt { n: 0 }, val])
+}
+
+fn collect_derived_links(e: el::El, n: ir::Node, links: &vector<integer>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var: uv, inner: rhs } => {
+      if !links.contains(uv) {
+        match el_ir::unspan(rhs) {
+          NdCall { def_nr: g, args: a } => {
+            if g >= 0 && g < len(e.b.data.definitions) {
+              gd = el::def(e, g);
+              if gd.name == "OpVarRef" && len(a) == 1 {
+                match el_ir::unspan(a[0]!) {
+                  NdVar { n: x } => if links.contains(x) { links += [uv]; },
+                  _ => {}
+                }
+              } else if gd.returned_ref && is_text_link_type(gd.returned[0] ?? ir::TyVoid) {
+                rdeps = el_types::deps(el_types::base(gd.returned[0] ?? ir::TyVoid));
+                p = if len(rdeps) > 0 { rdeps[0]! } else { 0 };
+                if p >= 0 && p < len(a) {
+                  from_lk = match el_ir::unspan(a[p]!) {
+                    NdVar { n: x } => links.contains(x),
+                    NdCall { def_nr: vr, args: va } => vr >= 0 && vr < len(e.b.data.definitions) && el::def(e, vr).name == "OpVarRef" && len(va) == 1 && match el_ir::unspan(va[0]!) { NdVar { n: x } => links.contains(x), _ => false },
+                    _ => false
+                  };
+                  if from_lk {
+                    links += [uv];
+                  }
+                }
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect_derived_links(e, c, links);
+  }
+}
+
+fn rewrite_store_text(e: el::El, vars: el_vars::Vars, node: ir::Node, links: vector<integer>, work: integer) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_store_text(e, vars, inner, links, work) },
+    NdVar { n: x } => if links.contains(x) { store_text_read(e, x) } else { node },
+    NdSet { var: x, inner: rhs } => {
+      if links.contains(x) {
+        is_ret_text = match el_ir::unspan(rhs) {
+          NdCall { def_nr: g } => g >= 0 && g < len(e.b.data.definitions) && el::def(e, g).returned_ref && is_text_link_type(el::def(e, g).returned[0] ?? ir::TyVoid),
+          _ => false
+        };
+        if is_ret_text {
+          return ir::NdSet { var: x, inner: rewrite_store_text(e, vars, rhs, links, work) };
+        }
+        is_bind = match el_ir::unspan(rhs) {
+          NdCall { def_nr: g } => g >= 0 && g < len(e.b.data.definitions) && (el::def(e, g).name == "OpVarRef" || el::def(e, g).name == "OpCreateStack"),
+          _ => false
+        };
+        if is_bind {
+          return node;
+        }
+        return store_text_write(e, x, rewrite_store_text(e, vars, rhs, links, work));
+      }
+      ir::NdSet { var: x, inner: rewrite_store_text(e, vars, rhs, links, work) }
+    },
+    NdCall { def_nr: g, args } => {
+      if g >= 0 && g < len(e.b.data.definitions) {
+        gdef = el::def(e, g);
+        if gdef.name == "OpVarRef" {
+          return node;
+        }
+        twin = stack_write_twin(gdef.name);
+        if twin != "" && len(args) > 0 {
+          x0 = match el_ir::unspan(args[0]!) { NdVar { n: vx } => vx, _ => -1 };
+          if x0 >= 0 && links.contains(x0) {
+            rest: vector<ir::Node> = [for a in args[1..] { rewrite_store_text(e, vars, a, links, work) }];
+            if twin == "OpClearText" {
+              return store_text_write(e, x0, ir::NdText { s: "" });
+            }
+            read = store_text_read(e, x0);
+            op = el_ir::cl(e, twin, [ir::NdVar { n: work }] + rest);
+            back = store_text_write(e, x0, ir::NdVar { n: work });
+            return ir::NdInsert { items: [el_ir::v_set(work, read), op, back] };
+          }
+        }
+        is_fn = gdef.def_type == el::DT_FUNCTION;
+        na: vector<ir::Node> = [];
+        for a in args {
+          i = a#index;
+          tl = is_fn && i < len(gdef.attributes) && is_text_link_type(gdef.attributes[i]!.typedef[0] ?? ir::TyVoid);
+          ax = match el_ir::unspan(a) { NdVar { n: vx } => vx, _ => -1 };
+          if tl && ax >= 0 && links.contains(ax) {
+            na += [el_ir::cl(e, "OpVarRef", [ir::NdVar { n: ax }])];
+          } else {
+            na += [rewrite_store_text(e, vars, a, links, work)];
+          }
+        }
+        return ir::NdCall { def_nr: g, args: na };
+      }
+      ir::NdCall { def_nr: g, args: [for a in args { rewrite_store_text(e, vars, a, links, work) }] }
+    },
+    NdCallRef { var: fv, args } => {
+      pts: vector<ir::TypeT> = match el_types::base(el_vars::tp(vars, fv)) {
+        TyFunction { args: pa } => pa,
+        _ => []
+      };
+      na: vector<ir::Node> = [];
+      for a in args {
+        i = a#index;
+        tl = i < len(pts) && is_text_link_type(pts[i]!);
+        ax = match el_ir::unspan(a) { NdVar { n: vx } => vx, _ => -1 };
+        if tl && ax >= 0 && links.contains(ax) {
+          na += [el_ir::cl(e, "OpVarRef", [ir::NdVar { n: ax }])];
+        } else {
+          na += [rewrite_store_text(e, vars, a, links, work)];
+        }
+      }
+      ir::NdCallRef { var: fv, args: na }
+    },
+    NdBlock { block } => {
+      bl = block[0];
+      bl.operators = [for o in bl.operators { rewrite_store_text(e, vars, o, links, work) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0];
+      bl.operators = [for o in bl.operators { rewrite_store_text(e, vars, o, links, work) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { rewrite_store_text(e, vars, o, links, work) }] },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: rewrite_store_text(e, vars, cond, links, work),
+      t: rewrite_store_text(e, vars, t, links, work),
+      f: rewrite_store_text(e, vars, f, links, work)
+    },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite_store_text(e, vars, inner, links, work) },
+    NdDrop { inner } => ir::NdDrop { inner: rewrite_store_text(e, vars, inner, links, work) },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { rewrite_store_text(e, vars, o, links, work) }] },
+    NdTuplePut { var: tv, idx, inner } => ir::NdTuplePut { var: tv, idx: idx, inner: rewrite_store_text(e, vars, inner, links, work) },
+    NdYield { inner } => ir::NdYield { inner: rewrite_store_text(e, vars, inner, links, work) },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { rewrite_store_text(e, vars, o, links, work) }] },
+    NdIter { var: iv, create, next, init } => ir::NdIter {
+      var: iv,
+      create: rewrite_store_text(e, vars, create, links, work),
+      next: rewrite_store_text(e, vars, next, links, work),
+      init: rewrite_store_text(e, vars, init, links, work)
+    },
+    _ => node
+  }
+}
+
+fn mint_instance(e: el::El, d: integer, mask: integer) -> integer {
+  existing = find_twin(e, d, mask);
+  if existing >= 0 {
+    return existing;
+  }
+  orig = el::def(e, d);
+  if len(orig.code) == 0 || !(orig.code[0]! is NdBlock) {
+    el::refuse(e, "a `&text` parameter on a native or body-less function given a field or element");
+    return -1;
+  }
+  name = "{orig.name}@st{mask}";
+  saved_src = e.source;
+  e.source = orig.source;
+  nd = el::add_def(e, name, ir::Position { ..orig.position }, el::DT_FUNCTION);
+  e.source = saved_src;
+  cloned = ir::Definition { ..el::def(e, d) };
+  cloned.name = name;
+  e.b.data.definitions[nd] = cloned;
+  vars = el_vars::load(el::def(e, nd).variables);
+  links: vector<integer> = [];
+  for a in el::def(e, nd).attributes {
+    i = a#index;
+    if i < 64 && ((mask >> i) & 1) != 0 {
+      v = el_vars::var(vars, a.name);
+      if v >= 0 && !links.contains(v) {
+        links += [v];
+      }
+    }
+  }
+  code = el::def(e, nd).code[0]!;
+  more = true;
+  while more {
+    before = len(links);
+    collect_derived_links(e, code, links);
+    more = len(links) > before;
+  }
+  for lv in links {
+    vars.vars[lv].store_text_link = true;
+  }
+  // Sync work_text counter past any existing `__work_N` in the cloned frame.
+  max_w = vars.work_text;
+  for vr in vars.vars {
+    if vr.name.starts_with("__work_") {
+      wn = vr.name[7..] as integer ?? 0;
+      if wn > max_w {
+        max_w = wn;
+      }
+    }
+  }
+  vars.work_text = max_w;
+  work = el_vars::work_text(vars);
+  code = rewrite_store_text(e, vars, code, links, work);
+  code = match code {
+    NdBlock { block } => {
+      bl = block[0];
+      bl.operators = [el_ir::v_set(work, ir::NdText { s: "" })] + bl.operators;
+      ir::NdBlock { block: [bl] }
+    },
+    _ => code
+  };
+  e.b.data.definitions[nd].code = [code];
+  e.b.data.definitions[nd].variables = el_vars::stored(vars);
+  nd
+}
+
+fn retarget_in(e: el::El, from: integer, node: ir::Node, minted: &vector<integer>) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retarget_in(e, from, inner, minted) },
+    NdBlock { block } => {
+      bl = block[0];
+      bl.operators = [for o in bl.operators { retarget_in(e, from, o, minted) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0];
+      bl.operators = [for o in bl.operators { retarget_in(e, from, o, minted) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { retarget_in(e, from, o, minted) }] },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: retarget_in(e, from, cond, minted),
+      t: retarget_in(e, from, t, minted),
+      f: retarget_in(e, from, f, minted)
+    },
+    NdSet { var: sv, inner } => ir::NdSet { var: sv, inner: retarget_in(e, from, inner, minted) },
+    NdReturn { inner } => ir::NdReturn { inner: retarget_in(e, from, inner, minted) },
+    NdDrop { inner } => ir::NdDrop { inner: retarget_in(e, from, inner, minted) },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { retarget_in(e, from, o, minted) }] },
+    NdTuplePut { var: tv, idx, inner } => ir::NdTuplePut { var: tv, idx: idx, inner: retarget_in(e, from, inner, minted) },
+    NdYield { inner } => ir::NdYield { inner: retarget_in(e, from, inner, minted) },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { retarget_in(e, from, o, minted) }] },
+    NdIter { var: iv, create, next, init } => ir::NdIter {
+      var: iv,
+      create: retarget_in(e, from, create, minted),
+      next: retarget_in(e, from, next, minted),
+      init: retarget_in(e, from, init, minted)
+    },
+    NdCallRef { var: fv, args } => {
+      na = [for a in args { retarget_in(e, from, a, minted) }];
+      fvars = el::def(e, from).variables;
+      fn_tp = if fv >= 0 && fv < len(fvars.variables) { el_types::base(fvars.variables[fv]!.type_def[0] ?? ir::TyVoid) } else { ir::TyVoid };
+      params: vector<ir::TypeT> = match fn_tp { TyFunction { args: pa } => pa, _ => [] };
+      mask = store_text_mask(e, params, na);
+      if mask != 0 {
+        ok = false;
+        cands = opt_vr_fnref::dispatch_arms(e.b, fn_tp, len(na), ok);
+        for arm in cands {
+          ad = el::def(e, arm.d_nr);
+          if len(ad.code) > 0 && (ad.code[0]! is NdBlock) && find_twin(e, arm.d_nr, mask) < 0 {
+            inst = mint_instance(e, arm.d_nr, mask);
+            if inst >= 0 && !minted.contains(inst) {
+              minted += [inst];
+            }
+          }
+        }
+      }
+      ir::NdCallRef { var: fv, args: na }
+    },
+    NdCall { def_nr: callee, args } => {
+      na = [for a in args { retarget_in(e, from, a, minted) }];
+      if callee < 0 || callee >= len(e.b.data.definitions) {
+        return ir::NdCall { def_nr: callee, args: na };
+      }
+      cdef = el::def(e, callee);
+      if cdef.def_type != el::DT_FUNCTION || cdef.name.rfind("@st") != null {
+        return ir::NdCall { def_nr: callee, args: na };
+      }
+      mask = 0;
+      for a in cdef.attributes {
+        i = a#index;
+        if i < 64 && i < len(na) && is_text_link_type(a.typedef[0] ?? ir::TyVoid) && is_store_text_arg(e, na[i]!) {
+          mask = mask | (1 << i);
+        }
+      }
+      if mask == 0 {
+        return ir::NdCall { def_nr: callee, args: na };
+      }
+      inst = mint_instance(e, callee, mask);
+      if inst >= 0 {
+        if !minted.contains(inst) {
+          minted += [inst];
+        }
+        return ir::NdCall { def_nr: inst, args: na };
+      }
+      ir::NdCall { def_nr: callee, args: na }
+    },
+    _ => node
+  }
+}
+
+pub fn mint_store_text_instances(e: el::El) {
+  work: vector<integer> = [for d in e.b.data.definitions { d#index }];
+  wi = 0;
+  while wi < len(work) {
+    c = work[wi]!;
+    wi += 1;
+    if c < 0 || c >= len(e.b.data.definitions) {
+      continue;
+    }
+    cdef = el::def(e, c);
+    if len(cdef.code) == 0 || !(cdef.code[0]! is NdBlock) {
+      continue;
+    }
+    minted: vector<integer> = [];
+    nc = retarget_in(e, c, cdef.code[0]!, minted);
+    e.b.data.definitions[c].code = [nc];
+    for m in minted {
+      if !work.contains(m) {
+        work += [m];
+      }
+    }
+  }
+}

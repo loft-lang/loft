@@ -41,7 +41,8 @@ fn a_later_declared_call_gets_a_buffer_of_its_own() {
         .expect("f answers through a return buffer");
     let call = text
         .lines()
-        .find(|l| l.contains("= n_condition("))
+        // The call may name a variant of `condition` (`n_condition@…`, @PLN239 P4 S5).
+        .find(|l| l.contains("= n_condition(") || l.contains("= n_condition@"))
         .expect("the call to condition");
     assert!(
         !call.contains(&format!("{buf}(0))")),

@@ -413,7 +413,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   }
   // A struct enum's `E?` field answered at the tail leaves its slot as the pointer
   // (`read_through_enum_slot`, `@FR-L-Null-Which`): `if OpGetInt4(h, pos) == 0 nullref else …`.
-  if !e.first_pass && result is TyOptional && el_types::struct_enum_def(el_types::base(result)) >= 0 {
+  if !e.first_pass && result is TyOptional && el_types::struct_enum_def(el_types::base(result)) >= 0 && !el_ex_link::enum_slot_form(e, result, dd.returned_ref, dd.returned_const) {
     match b.code {
       NdBlock { block: sbk } => {
         sbl = sbk[0];
@@ -1430,7 +1430,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // through a `!` (copied into the buffer, `materialized_view_return`).  (A `match` answering a
   // parameter beside a variant it builds answers its arms as they stand — `param_join_return`,
   // the variant arm typed by its variant, the body borrowing the parameter.)
-  if !e.first_pass && heap_def(result) >= 0 {
+  if !e.first_pass && !el::def(e, e.context).returned_ref && heap_def(result) >= 0 {
     bt = el_ir::unspan(body_tail(code));
     if bt is NdCall && under_ncr(bt) {
       el::refuse(e, "a record tail that views its argument through a `!` read");
@@ -2824,14 +2824,19 @@ fn arm_hands_back(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   match n {
     NdSpan { inner } => arm_hands_back(e, vars, inner),
     NdIf { cond: _, t, f } => arm_hands_back(e, vars, t) || arm_hands_back(e, vars, f),
-    NdBlock { block } => len(block[0].operators) > 0 && arm_hands_back(e, vars, el_ir::unspan(el_ir::last(block[0].operators))),
+    NdBlock { block } => {
+      if block[0].name == "ncc" && len(block[0].operators) >= 2 {
+        return arm_hands_back(e, vars, el_ir::unspan(el_ir::last(block[0].operators)));
+      }
+      len(block[0].operators) > 0 && arm_hands_back(e, vars, el_ir::unspan(el_ir::last(block[0].operators)))
+    },
     // (A `??` or `!` holder viewing a parameter hands that parameter back — `["h"]`; a user
     // local viewing one is its own value, copied.)
-    NdVar { n: v } => (vars.vars[v].argument && !hidden_param(e, vars, v)) || ((starts_with(el_vars::name_of(vars, v), "__ncc_") || starts_with(el_vars::name_of(vars, v), "_ncr_")) && len([for hd in el_types::deps(el_vars::tp(vars, v)) if hd < len(vars.vars) && vars.vars[hd].argument { hd }]) > 0),
+    NdVar { n: v } => (vars.vars[v].argument && !hidden_param(e, vars, v)) || ((starts_with(el_vars::name_of(vars, v), "__ncc_") || starts_with(el_vars::name_of(vars, v), "_ncr_")) && len([for hd in el_types::deps(el_vars::tp(vars, v)) if hd < len(vars.vars) && vars.vars[hd].argument && !hidden_param(e, vars, hd) { hd }]) > 0),
     NdCall { def_nr, args: _ } => {
       nm = el::def(e, def_nr).name;
       if starts_with(nm, "n_") || starts_with(nm, "t_") {
-        return true;
+        return el_ex_base::returns_argument_view(el::def(e, def_nr));
       }
       pr = place_root(e, n);
       pr >= 0 && vars.vars[pr].argument && !hidden_param(e, vars, pr)

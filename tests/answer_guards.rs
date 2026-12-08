@@ -471,3 +471,155 @@ fn a_recursion_answering_its_own_results_asks_no_store_kind() {
         "simplify IR under LOFT_NO_HOST_RESULT_STATIC=1: the run-time form\n{simplify}"
     );
 }
+
+#[test]
+fn a_local_bound_from_a_call_moves_its_store_when_dead_after() {
+    let file = "239-a-local-bound-from-a-call-moves-its-store-when-dead-after.loft";
+    let shared = introspect(file, &[("LOFT_NO_BOUND_MOVE", "1")]);
+    let on = introspect(file, &[]);
+    for f in [
+        "n_test_moved_straight",
+        "n_test_moved_loop",
+        "n_test_moved_reused_name",
+        "n_test_moved_kept_result",
+        "n_test_moved_in_arm",
+    ] {
+        let (s, o) = (ir_section(&shared, f), ir_section(&on, f));
+        assert!(
+            !s.contains("@mv"),
+            "under the switch {f} calls the shared callee\n{s}"
+        );
+        assert!(
+            o.contains("n_canon@mv1(") && o.contains("{#bound move let-go"),
+            "{f} calls the moved variant and lets its argument go\n{o}"
+        );
+    }
+    // A name bound in an earlier loop too is refilled through a call buffer per pass: the
+    // let-go releases that buffer with the local, so the next pass mints afresh.
+    let m3 = ir_section(&on, "n_test_moved_reused_name");
+    let let_go: Vec<&str> = m3
+        .lines()
+        .skip_while(|l| !l.contains("{#bound move let-go"))
+        .skip(1)
+        .take_while(|l| !l.contains("}#bound move let-go"))
+        .collect();
+    assert!(
+        let_go.len() == 2
+            && let_go[0].trim_start().starts_with("ef(")
+            && let_go[1].trim_start().starts_with("__ref_"),
+        "m3's let-go releases the local and its call buffer\n{m3}"
+    );
+    for f in [
+        "n_test_kept_read_after",
+        "n_test_kept_answered_read_after",
+        "n_test_kept_read_after_loop",
+    ] {
+        let o = ir_section(&on, f);
+        assert!(
+            !o.contains("@mv"),
+            "{f} reads its argument after the call and keeps the shared callee\n{o}"
+        );
+    }
+}
+
+#[test]
+fn a_bound_join_copies_the_parameter_the_callee_answers() {
+    let file = "239-a-bound-join-copies-the-parameter-the-callee-answers.loft";
+    let joined = introspect(file, &[("LOFT_NO_COPY_VARIANT", "1")]);
+    let on = introspect(file, &[]);
+    for f in [
+        "n_test_copied_answer",
+        "n_test_fresh_answer",
+        "n_test_loop_then_read",
+        "n_via_param",
+        "n_test_temporary_argument",
+        "n_test_kept_answer",
+    ] {
+        let (j, o) = (ir_section(&joined, f), ir_section(&on, f));
+        assert!(
+            j.contains("n_canon(") && !j.contains("@cp"),
+            "under the switch {f} calls the shared callee\n{j}"
+        );
+        assert!(
+            o.contains("n_canon@cp1("),
+            "{f} calls the copy variant\n{o}"
+        );
+    }
+    // The variant's answering exit copies the parameter into the return buffer, minted only
+    // where the caller offered none.  The answer is dense, so `f` is never null: no null test,
+    // and every exit answers the buffer (`answers_live_buffer`).
+    let cp = ir_section(&on, "n_canon@cp1");
+    assert!(
+        !cp.contains("OpRefIsNull(f(0))")
+            && cp.contains("OpConvBoolFromRef(__retbuf(0)) null else OpDatabase(__retbuf(0)")
+            && cp.contains("OpCopyRecord(f(0), __retbuf(0)"),
+        "canon@cp1 copies f into its buffer on the exit that answers it\n{cp}"
+    );
+    // The six calls' run-time joins go; the one left is c6's `hold = r`, a local joined on
+    // another local.
+    let joins = |listing: &str| listing.matches("BindOrCopy(witness").count();
+    assert_eq!(
+        (joins(&joined), joins(&on)),
+        (7, 1),
+        "each call's run-time join goes with the variant"
+    );
+}
+
+/// The bytecode listing of one function: the bracket and the run-time joins live there, not in
+/// the IR (`bracketed_ref_args` is read where the bind is generated).
+fn bc_section<'a>(listing: &'a str, name: &str) -> &'a str {
+    let start = listing
+        .find(&format!(":{name}("))
+        .and_then(|i| listing[..i].rfind("byte-code for").map(|_| i))
+        .unwrap_or_else(|| panic!("{name}'s bytecode is not in the introspect listing"));
+    let rest = &listing[start..];
+    let end = rest.find("\nbyte-code for").unwrap_or(rest.len());
+    &rest[..end]
+}
+
+/// @PLN239 P4 S6b (`@FR-O-Move`, `@FR-B-Copy`): a bind whose copied answer kept the protect
+/// bracket — one of several parameters, or a field or checked element of one, else a record the
+/// callee made — calls the callee's copy variant and adopts its buffer: no bracket, no run-time
+/// join, no copy at the caller.  A self tail call answering either parameter stays shared.
+/// @falsified-at: none — the receipt is the switch the test runs itself:
+///   `LOFT_NO_COPY_BRACKET=1` brings back `several`'s bracket and copy and `inner`'s and
+///   `elem`'s run-time join.  CHANNEL: the bytecode listing.  HOLDS: the program's own asserts.
+#[test]
+fn a_bracketed_bind_takes_the_copy_variant() {
+    let file = "239-a-bracketed-bind-takes-the-copy-variant.loft";
+    let off = introspect(file, &[("LOFT_NO_COPY_BRACKET", "1")]);
+    let on = introspect(file, &[]);
+    let count = |bc: &str, op: &str| bc.matches(op).count();
+    let runtime = |bc: &str| {
+        count(bc, "StaticCall(n_protect_store_frees)")
+            + count(bc, "BindOrCopy(")
+            + count(bc, "CopyRefOrNull(")
+            + count(bc, "FreeRefIfDistinct(")
+    };
+    for (f, callee) in [
+        ("n_several", "fn=n_pick2@cp3"),
+        ("n_inner", "fn=n_inner_or_new@cp1"),
+        ("n_elem", "fn=n_elem_or_new@cp1"),
+    ] {
+        let (o, n) = (bc_section(&off, f), bc_section(&on, f));
+        assert!(
+            runtime(o) > 0 && !o.contains("@cp"),
+            "under the switch {f} brackets or joins its call at run time\n{o}"
+        );
+        assert!(
+            n.contains(callee) && runtime(n) == 0,
+            "{f} calls {callee} and decides nothing at run time\n{n}"
+        );
+    }
+    let t = bc_section(&on, "n_tail");
+    assert!(
+        !t.contains("@cp") && count(t, "StaticCall(n_protect_store_frees)") > 0,
+        "the self tail call stays shared and bracketed\n{t}"
+    );
+    // A dense answer is never null: the view is copied with no null test.
+    let cp = ir_section(&on, "n_inner_or_new@cp1");
+    assert!(
+        cp.contains("OpCopyRecord(OpGetField(b(0)") && !cp.contains("OpRefIsNull(OpGetField"),
+        "inner_or_new@cp1 copies b.r into its buffer with no null test\n{cp}"
+    );
+}

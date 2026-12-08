@@ -105,6 +105,11 @@ fn whole_write(
     f: &crate::variables::Function,
     memo: &mut Memo,
 ) -> Option<bool> {
+    // loft#2839 — a function value handed `p` may write it whole, before or after a write
+    // through it: which, its body decides, and the call cannot see that body.
+    if hands_to_value(op, p, data, f) {
+        return Some(false);
+    }
     let Value::Call(d, args) = op.unspan() else {
         return None;
     };
@@ -138,6 +143,55 @@ fn whole_write(
                 .enumerate()
                 .all(|(k, a)| k == j || (!mentions(a, p) && !impure(a, data, f)))
     })
+}
+
+/// Is `op` a call through a function value, of `f`'s frame, that hands it `p` as a `&` record
+/// link?
+fn hands_to_value(op: &Value, p: u16, data: &Data, f: &crate::variables::Function) -> bool {
+    let Value::CallRef(fv, args) = op.unspan() else {
+        return false;
+    };
+    let Type::Function(params, ..) = f.tp(*fv).base() else {
+        return false;
+    };
+    args.iter()
+        .zip(params)
+        .any(|(a, t)| handed_var(a, data) == Some(p) && record_link(t))
+}
+
+/// Does `callee` hand its parameter `i` to a function value, here or in a callee it hands it
+/// on to?  Names the refusal's cause (loft#2839).
+fn hands_on_to_value(data: &Data, callee: u32, i: usize, seen: &mut Vec<(u32, usize)>) -> bool {
+    if seen.contains(&(callee, i)) || callee as usize >= data.definitions.len() {
+        return false;
+    }
+    seen.push((callee, i));
+    let def = data.def(callee);
+    let Some(name) = def.attributes().get(i).map(|a| a.name.clone()) else {
+        return false;
+    };
+    let p = def.variables.var(&name);
+    if p == u16::MAX {
+        return false;
+    }
+    let mut on: Vec<(u32, usize)> = Vec::new();
+    let direct = def.code.any_node(&mut |n| {
+        if let Value::Call(d, args) = n
+            && !data.def(*d).is_operator()
+            && matches!(data.def(*d).def_type, DefType::Function)
+        {
+            for (j, a) in args.iter().enumerate() {
+                if handed_var(a, data) == Some(p) {
+                    on.push((*d, j));
+                }
+            }
+        }
+        hands_to_value(n, p, data, &def.variables)
+    });
+    direct
+        || on
+            .into_iter()
+            .any(|(d, j)| hands_on_to_value(data, d, j, seen))
 }
 
 /// Does `v` write through `p` other than whole: an operator that writes its first argument,
@@ -174,6 +228,10 @@ fn into_first(data: &Data, callee: u32, i: usize, memo: &mut Memo) -> Option<boo
     let p = f.var(&name);
     let writes_whole = p != u16::MAX
         && def.code.any_node(&mut |n| match n {
+            // loft#2839 — a function value the parameter is handed to may write it whole
+            // (`@C184` takes it to); read as no write, the forwarder made no copy and the
+            // write landed in its caller's record.
+            Value::CallRef(..) => hands_to_value(n, p, data, f),
             Value::Call(d, args) if data.def(*d).name() == "OpCopyRecord" => {
                 args.get(1).is_some_and(|a| is_var(a, p))
             }
@@ -519,6 +577,17 @@ fn plans(data: &Data, d_nr: u32, memo: &mut Memo) -> Vec<(u16, Result<usize, ()>
         .collect()
 }
 
+/// The argument index at which call `node` hands `p` on.
+fn i_of(node: &Value, p: u16, data: &Data) -> usize {
+    match node.unspan() {
+        Value::Call(_, args) => args
+            .iter()
+            .position(|a| handed_var(a, data) == Some(p))
+            .unwrap_or(usize::MAX),
+        _ => usize::MAX,
+    }
+}
+
 /// `@C188` — the hand-offs no copy answers as the rules do, refused at the call.
 pub(super) fn handoff_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
     let mut out = Vec::new();
@@ -556,6 +625,15 @@ pub(super) fn handoff_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
                      call on it is this function's own copy, and a later use of it on a path \
                      that skips the call would read or write that copy instead of the caller's \
                      record. Declare `{name}` `&`, or hand `{callee}` a copy \
+                     (`c = {name}; {callee}(c)`)"
+                )
+            } else if hands_on_to_value(data, *c, i_of(node, p, data), &mut Vec::new()) {
+                format!(
+                    "cannot hand `{name}` to `{callee}`, which hands it on to a function value \
+                     that may write it whole: `{name}` is not `&`, so a whole write stays in \
+                     this function while any other write through it reaches the caller, and \
+                     which of the two the function value makes is not known here. Declare \
+                     `{name}` `&` so the caller sees every write, or hand `{callee}` a copy \
                      (`c = {name}; {callee}(c)`)"
                 )
             } else {

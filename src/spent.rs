@@ -118,9 +118,37 @@ pub fn spent_reads(data: &Data, d_nr: u32) -> Vec<SpentRead> {
         pos: None,
         seen: HashSet::new(),
         found: Vec::new(),
+        candidate: None,
+        met: false,
     };
     flow.stmt(&def.code, Some(HashMap::new()));
     flow.found
+}
+
+/// `@PLN239` P4 S5 — would moving `t` at the statement `at` (a `Set` the author wrote, `u =
+/// f(t)`) be read after?  The same walk as [`spent_reads`], with that one move in place of the
+/// ones `(H-Move)` writes: `Some(true)` where a later read on some path reaches `t` before a
+/// refill, `Some(false)` where none does, and `None` where `at` is not a statement this walk
+/// reads as one, so no later read is known to be late.
+#[must_use]
+pub fn read_after_move(data: &Data, d_nr: u32, at: &Value, t: u16) -> Option<bool> {
+    let def = data.def(d_nr);
+    let mut flow = Flow {
+        data,
+        frame: Frame::new(data, def),
+        func: &def.variables,
+        copy_d: data.def_nr("OpCopyRecord"),
+        append_d: data.def_nr("OpAppendVector"),
+        loops: Vec::new(),
+        line: 0,
+        pos: None,
+        seen: HashSet::new(),
+        found: Vec::new(),
+        candidate: Some((std::ptr::from_ref(at) as usize, t)),
+        met: false,
+    };
+    flow.stmt(&def.code, Some(HashMap::new()));
+    flow.met.then_some(!flow.found.is_empty())
 }
 
 /// The names that may be spent at a point, with the line that moved each, or `None` where the
@@ -155,6 +183,16 @@ struct Flow<'a> {
     pos: Option<Position>,
     seen: HashSet<(u32, u32, u16)>,
     found: Vec<SpentRead>,
+    /// [`read_after_move`]'s one move, the `Set` node's address and the name, which then
+    /// replaces every move `(H-Move)` writes; `None` for [`spent_reads`].
+    candidate: Option<(usize, u16)>,
+    /// The candidate was met as a statement of a block this walk reads statement by statement.
+    met: bool,
+}
+
+/// Is `n` the node at `at` (its span, or the node the span wraps)?
+fn is_node(n: &Value, at: usize) -> bool {
+    std::ptr::from_ref(n) as usize == at || std::ptr::from_ref(n.unspan()) as usize == at
 }
 
 impl Flow<'_> {
@@ -188,6 +226,11 @@ impl Flow<'_> {
             ) || matches!(op.unspan(), Value::Block(b) if holds_statements(&b.operators));
             if starts_statement || control {
                 st = group.apply(st);
+            }
+            if let Some((at, _)) = self.candidate
+                && is_node(op, at)
+            {
+                self.met = true;
             }
             if control {
                 st = self.stmt(op, st);
@@ -355,6 +398,21 @@ impl Flow<'_> {
         let line = self.line;
         let mut moved: Vec<(u16, u32)> = Vec::new();
         let mut refilled: Vec<u16> = Vec::new();
+        if let Some((at, t)) = self.candidate {
+            node.walk(&mut |n| {
+                if is_node(n, at) {
+                    moved.push((t, line));
+                }
+                if let Value::Set(x, _) = n.unspan() {
+                    refilled.push(*x);
+                }
+            });
+            group
+                .events
+                .extend(moved.into_iter().map(|(v, l)| (v, Some(l))));
+            group.events.extend(refilled.into_iter().map(|v| (v, None)));
+            return;
+        }
         node.walk(&mut |n| match n.unspan() {
             Value::Call(d, args) if *d == self.copy_d && args.len() >= 3 => {
                 let placement = match args[1].unspan() {

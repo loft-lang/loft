@@ -330,6 +330,13 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       el::refuse(e, "a repeated vector item");
       return ex(ir::NdNull, ir::TyVoid);
     }
+    lwd = el_ex_into::link_word_elem_def(e, inner);
+    if lwd >= 0 {
+      lws = el_ex_into::link_word_push_item(e, vars, place, lwd, it);
+      if lws == null { return ex(ir::NdNull, ir::TyVoid); }
+      ls += lws!;
+      continue;
+    }
     // An item of a `vector<S?>` field (`parse_item`'s tagged arms, as `vector_build` has them).
     if is_nullable_wrapper(e, inner) {
       tsyn = el_types::struct_enum_def(inner);

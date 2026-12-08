@@ -223,7 +223,38 @@ pub static HOSTED_TABLE: crate::host_abi::HostedTable = crate::host_abi::HostedT
     handover: hosted_handover,
     cx_of: hosted_cx_of,
     component: hosted_component,
+    walk: hosted_walk,
+    walk_peer: hosted_walk_peer,
 };
+
+/// `HostedTable::walk` — a move of a vector unit `unit` made, told to this context's walks and
+/// every other unit's; for a reorder, 1 when one of them walks the vector (`@FR-C-Own`,
+/// loft#2843).
+unsafe extern "C" fn hosted_walk(
+    stores: *mut Stores,
+    unit: *mut std::ffi::c_void,
+    call: *const crate::walks::WalkCall,
+) -> i64 {
+    // SAFETY: the `Stores` the bridge call was handed, live for the call, and the unit's call.
+    let (stores, c) = unsafe { (&mut *stores, &*call) };
+    i64::from(crate::walks::moved(
+        &mut stores.allocations,
+        c,
+        unit as usize,
+    ))
+}
+
+/// `HostedTable::walk_peer` — unit `unit`'s walk table joins this context's peers.
+unsafe extern "C" fn hosted_walk_peer(
+    stores: *mut Stores,
+    unit: *mut std::ffi::c_void,
+    live: *const u32,
+    apply: crate::walks::PeerApply,
+) {
+    // SAFETY: the `Stores` the bridge call was handed, live for the call.
+    let stores = unsafe { &mut *stores };
+    crate::walks::add_peer(&mut stores.allocations, unit as usize, live as usize, apply);
+}
 
 /// `HostedTable::component` — where this loft finds the component library `file`.  Each answer
 /// is kept for the process, so the pointer handed out stays valid: a component does not move
@@ -543,14 +574,22 @@ pub(crate) unsafe extern "C" fn host_call_ref(
     let state = unsafe { stores.as_ref() }.map_or(std::ptr::null_mut(), |s| {
         s.host_state.cast::<crate::state::State>()
     });
-    let result = if state.is_null() {
-        // A compiled library's own `par` worker: no interpreter runs on this thread, so one
-        // is made over the worker's stores for the call.
-        crate::parallel::with_worker_state(unsafe { &mut *stores }, |st| {
-            st.call_back(d_nr, closure, args)
-        })
-    } else {
-        unsafe { (*state).call_back(d_nr, closure, args) }
+    // A halt the call makes (a reorder under a walk, `@FR-I-Position`) is a panic, which must
+    // not unwind into the unit's C frames: the hook has printed it, and the run ends with the
+    // status an uncaught panic gives, as the same program in one unit does.
+    let call = std::panic::AssertUnwindSafe(|| {
+        if state.is_null() {
+            // A compiled library's own `par` worker: no interpreter runs on this thread, so
+            // one is made over the worker's stores for the call.
+            crate::parallel::with_worker_state(unsafe { &mut *stores }, |st| {
+                st.call_back(d_nr, closure, args)
+            })
+        } else {
+            unsafe { (*state).call_back(d_nr, closure, args) }
+        }
+    });
+    let Ok(result) = std::panic::catch_unwind(call) else {
+        std::process::exit(101);
     };
     // The call made and freed stores: a hosted unit reads the table again from this view
     // (`loft_host_sync`), which only the interpreter keeps current.

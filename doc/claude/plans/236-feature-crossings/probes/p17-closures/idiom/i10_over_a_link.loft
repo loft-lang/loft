@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-CapHeap) with a link (binding.md B-Ref): a closure over `l = &r` writes `r`.
+// EXPECT: 2 2
+struct S { a: integer }
+fn main() { r = S { a: 1 }; l = &r; f = fn() -> integer { l.a += 1; l.a }; a = f(); println("{a} {r.a}"); }

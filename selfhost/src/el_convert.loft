@@ -748,6 +748,19 @@ fn implicit_checked_narrow(e: el::El, vars: el_vars::Vars, code: ir::Node, src: 
   if e.first_pass {
     return code;
   }
+  // `@FR-N-Reserve`: a constant outside the nullable narrow slot's usable range would store as null.
+  if e.source == el::MAIN_SOURCE {
+    ur = declared_range(should, true, aliases: true);
+    cv = const_int(e, code);
+    if ur.some && cv != null && (cv! < ur.lo || cv! > ur.hi) {
+      inm = int_alias_name(inner);
+      el::diag_error(
+        e,
+        e.at,
+        "{cv!} does not fit `{inm}?` — a nullable {inm} holds {ur.lo}..={ur.hi} (the remaining code is its null), so this constant would be stored as null.  Use a wider nullable type, or the non-null `{inm}`, which holds its whole range"
+      );
+    }
+  }
   // `convert` guards the value against the slot's declared range at its entry, before the
   // nullable arm casts it: the guard is the cast's operand.  The assignment seam reaches the cast
   // without that entry, so its operand is the value as it is.
@@ -828,11 +841,190 @@ pub fn convert_null_leaves(e: el::El, code: ir::Node, nl: ir::Node, should: ir::
   retype_null_leaves(code, nl, should)
 }
 
+fn int_alias_name(tp: ir::TypeT) -> text {
+  match el_types::base(tp) {
+    TyInteger { spec } => {
+      if spec.forced_size == 1 && spec.min == 0 && spec.max == 255 { return "u8"; }
+      if spec.forced_size == 1 && spec.min == -128 && spec.max == 127 { return "i8"; }
+      if spec.forced_size == 2 && spec.min == 0 && spec.max == 65535 { return "u16"; }
+      if spec.forced_size == 2 && spec.min == -32768 && spec.max == 32767 { return "i16"; }
+      if spec.forced_size == 4 && spec.min == 0 && spec.max == 4294967295 { return "u32"; }
+      if spec.forced_size == 4 && spec.min <= -2147483647 && spec.max == 2147483647 { return "i32"; }
+      if spec.forced_size == 0 && (spec.min > -2147483647 || spec.max < 2147483647) {
+        return "integer limit({spec.min}, {spec.max})";
+      }
+      if spec.forced_size == 8 { return "long"; }
+      "integer"
+    }
+    _ => "integer"
+  }
+}
+
+fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
+  match tp {
+    TyInteger { spec: _ } => int_alias_name(tp),
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyText { dep: _ } => "text",
+    TyVoid => "void",
+    TyNull => "null",
+    TyOptional { inner } => "{source_type_name(e, inner)}?",
+    TyRefVar { inner } => "&{source_type_name(e, inner)}",
+    TyVector { inner, dep: _ } => "vector<{source_type_name(e, inner)}>",
+    TyIterator { step } => "iterator<{source_type_name(e, step)}>",
+    TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "reference" },
+    TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "enum" },
+    TyHash { n, names } => {
+      nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
+      ks = [for nr in names { nr.name }];
+      "hash<{nm}[{ks.join(", ")}]>"
+    }
+    TySorted { n, keys } => {
+      nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
+      ks = [for k in keys { if k.asc { k.name } else { "-{k.name}" } }];
+      "sorted<{nm}[{ks.join(", ")}]>"
+    }
+    TyIndex { n, keys } => {
+      nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
+      ks = [for k in keys { if k.asc { k.name } else { "-{k.name}" } }];
+      "index<{nm}[{ks.join(", ")}]>"
+    }
+    TyTrie { n, key } => {
+      nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
+      "trie<{nm}[{key}]>"
+    }
+    _ => "value"
+  }
+}
+
+fn is_nullable_slot(e: el::El, tp: ir::TypeT) -> boolean {
+  face = match tp { TyRefVar { inner } => inner, _ => tp };
+  match face {
+    TyOptional { inner: _ } => true,
+    TyVoid => true,
+    TyNever => true,
+    TyNull => true,
+    TyEnum { n } => n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).name.starts_with("__nullable<"),
+    TyReference { n } => n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).name.starts_with("__nullable<"),
+    _ => false
+  }
+}
+
+fn nstore_place_what(e: el::El) -> text {
+  at = e.at;
+  if at < 0 || at >= len(e.p.src) {
+    return "the slot";
+  }
+  ln = e.p.line[at] ?? 0;
+  // Walk backwards on the same line from `at - 1` to identify call parameter, typed local, return, or assignment:
+  paren_depth = 0;
+  commas = 0;
+  i = at - 1;
+  while i >= 0 && (e.p.line[i] ?? -1) == ln {
+    tk = e.p.src[i]!;
+    if tk is RParen || tk is RBracket || tk is RBrace {
+      paren_depth += 1;
+    } else if tk is LParen {
+      if paren_depth > 0 {
+        paren_depth -= 1;
+      } else {
+        if i > 0 {
+          fn_nm = match e.p.src[i - 1]! { Ident { name } => name, _ => "" };
+          if fn_nm != "" {
+            return "parameter {commas + 1} of `{fn_nm}`";
+          }
+        }
+        break;
+      }
+    } else if tk is LBrace {
+      if paren_depth > 0 {
+        paren_depth -= 1;
+      } else {
+        return "the field";
+      }
+    } else if tk is LBracket {
+      if paren_depth > 0 {
+        paren_depth -= 1;
+      } else {
+        break;
+      }
+    } else if paren_depth == 0 && (tk is Comma) {
+      commas += 1;
+    } else if paren_depth == 0 && (tk is KwReturn) {
+      return "the return value";
+    } else if paren_depth == 0 && (tk is Colon) {
+      if i > 0 {
+        fnm = match e.p.src[i - 1]! { Ident { name } => name, _ => "" };
+        if fnm != "" {
+          return "the field";
+        }
+      }
+    } else if paren_depth == 0 && (tk is Assign) {
+      // Check if `Ident : Type =` precedes `=`:
+      j = i - 1;
+      has_colon = false;
+      loc_nm = "";
+      while j >= 0 && (e.p.line[j] ?? -1) == ln {
+        jt = e.p.src[j]!;
+        if jt is Semi || jt is LBrace { break; }
+        if jt is Colon {
+          has_colon = true;
+          if j > 0 {
+            loc_nm = match e.p.src[j - 1]! { Ident { name } => name, _ => "" };
+          }
+          break;
+        }
+        j -= 1;
+      }
+      if has_colon && loc_nm != "" {
+        return "the local `{loc_nm}`";
+      }
+      return "the assignment target";
+    }
+    i -= 1;
+  }
+  if e.context >= 0 && e.context < len(e.b.data.definitions) {
+    ret_tp = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+    if !(ret_tp is TyVoid) {
+      return "the return value";
+    }
+  }
+  "the slot"
+}
+
+fn report_narrowing_if_applicable(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT) {
+  if e.first_pass || e.source != el::MAIN_SOURCE {
+    return;
+  }
+  if !narrowing_store(el_types::base(src), el_types::base(should)) {
+    return;
+  }
+  src_nm = int_alias_name(src);
+  dst_nm = int_alias_name(should);
+  rng = int_range(e, vars, code);
+  decl_same = match el_types::base(src) {
+    TyInteger { spec } => rng != null && (spec.min > -2147483647 || spec.max < 2147483647) && rng!.lo == spec.min && rng!.hi == spec.max,
+    _ => false
+  };
+  src_desc = if rng != null && rng!.lo != rng!.hi && !decl_same {
+    "{src_nm} (here {rng!.lo}..={rng!.hi})"
+  } else {
+    src_nm
+  };
+  el::diag_error(
+    e,
+    e.at,
+    "cannot implicitly narrow {src_desc} to {dst_nm} — cast explicitly with `as {dst_nm}` or `{dst_nm}?`"
+  );
+}
+
 // `convert` at a store, with the nullable arms (`@FR-N-Intro`): a bare `null` into a nullable
 // slot is the base's null, a value into one converts to the base; a nullable value into a
 // non-null slot is the unwrap `@FR-N-Store` refuses (null).  Otherwise as `convert`, a text taken
 // as it is.
-pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT) -> ir::Node? {
+pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, quiet: boolean = false) -> ir::Node? {
   if !e.first_pass && src is TyNull && !(el_ir::unspan(code) is NdNull) {
     sb = el_types::base(should);
     lnl = if sb is TyVector || struct_enum(sb) { null_of(e, ir::TyReference { n: 0, dep: [] }) } else { null_of(e, el_types::without_deps(sb)) };
@@ -871,12 +1063,12 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         return if e.first_pass || null_source(e, code) { code } else { guard_range(e, code, should, guard_source(vars, code, src), true) };
       }
       match src {
-        TyOptional { inner: si } => return convert_store(e, vars, code, si, inner),
+        TyOptional { inner: si } => return convert_store(e, vars, code, si, inner, quiet: true),
         _ => {}
       }
       // (…and a value converted to the base is guarded against the NULLABLE slot's range, as
       // `convert` asks it: a `u8` into a `u8?` meets `0..=254`.)
-      cs = convert_store(e, vars, code, src, inner);
+      cs = convert_store(e, vars, code, src, inner, quiet: true);
       if cs == null || e.first_pass || null_source(e, code) {
         return cs;
       }
@@ -886,6 +1078,17 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   }
   if src is TyNull {
     narrow_int = match should { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || nsp.forced_size != 0, _ => false };
+    if !quiet && !e.first_pass && e.source == el::MAIN_SOURCE && !is_nullable_slot(e, should) && (env_variable("LOFT_NO_NULLFLOW") ?? "") == "" {
+      nm = source_type_name(e, should);
+      what = nstore_place_what(e);
+      if narrow_int {
+        el::diag_error(e, e.at, "`null` cannot be stored into {what} of the non-null scalar type `{nm}` — declare it `{nm}?` to allow null");
+      } else {
+        is_heap = el_types::is_collection(should) || (should is TyReference) || (should is TyEnum);
+        kind = if is_heap { "" } else { "scalar " };
+        el::diag_warn(e, "null-into-non-null", e.at, "`null` is stored into {what} of the non-null {kind}type `{nm}` — the slot holds null; declare it `{nm}?` to make that explicit");
+      }
+    }
     if !narrow_int && (sentinel_value(should) || plain_enum(should)) {
       return null_of(e, should);
     }
@@ -930,12 +1133,26 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   // `@FR-N-Store`: a nullable value into a non-null slot is reported (a warning, beside the
   // program) and stored as its base.
   match src {
-    TyOptional { inner } => return convert_store(e, vars, code, inner, should),
+    TyOptional { inner } => {
+      narrow_target = match should { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || (nsp.forced_size != 0 && nsp.forced_size < 8), _ => false };
+      if !quiet && !e.first_pass && e.source == el::MAIN_SOURCE && !is_nullable_slot(e, should) && (env_variable("LOFT_NO_NULLFLOW") ?? "") == "" {
+        nm = source_type_name(e, inner);
+        dst_nm = source_type_name(e, should);
+        what = nstore_place_what(e);
+        cure = "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare {what} `{dst_nm}?` (`?` takes the type's default — only when that default is the answer)";
+        if narrow_target {
+          el::diag_error(e, e.at, "a nullable `{nm}?` cannot be stored into {what} of the non-null type `{dst_nm}` — {cure}");
+          return null;
+        }
+        el::diag_warn(e, "nullable-into-non-null", e.at, "a nullable `{nm}?` is stored into {what} of the non-null type `{dst_nm}` — it becomes null there; {cure}");
+      }
+      return convert_store(e, vars, code, inner, should, quiet: true);
+    },
     // `@FR-B-Ref-Uniform`: a `&τ` value is read as its `τ` — reading a link reads its
     // referent (`convert`'s `RefVar` source arm).
     TyRefVar { inner } => {
       if !(should is TyRefVar) {
-        return convert_store(e, vars, code, inner, should);
+        return convert_store(e, vars, code, inner, should, quiet: quiet);
       }
     },
     _ => {}
@@ -946,7 +1163,11 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   if !plain_scalar(src) || !plain_scalar(should) {
     return if el_types::is_equal(e, src, should) { code } else { null };
   }
-  convert(e, vars, code, src, should, false)
+  res = convert(e, vars, code, src, should, false);
+  if res == null && !quiet {
+    report_narrowing_if_applicable(e, vars, code, src, should);
+  }
+  res
 }
 
 // `convert_admitting`, an operator's argument: as a store, and a nullable value read as its base
@@ -960,9 +1181,9 @@ pub fn convert_admitting(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir
       return convert_admitting(e, vars, code, inner, should);
     },
     TyNull => {
-      return if sentinel_value(should) { null_of(e, should) } else { convert_store(e, vars, code, src, should) };
+      return if sentinel_value(should) { null_of(e, should) } else { convert_store(e, vars, code, src, should, quiet: true) };
     },
     _ => {}
   }
-  convert_store(e, vars, code, src, should)
+  convert_store(e, vars, code, src, should, quiet: true)
 }

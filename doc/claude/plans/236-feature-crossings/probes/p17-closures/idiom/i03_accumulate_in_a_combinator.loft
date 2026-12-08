@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-CapWrite): a callback handed to `map` adds to an outer total.
+// EXPECT: 6 12
+fn main() { total = 0; xs = [1, 2, 3].map(|v| { total += v; v * 2 }); println("{total} {xs[0] + xs[1] + xs[2]}"); }

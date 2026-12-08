@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (E-Record), P4-D2's form inside a closure: a variant literal that reads the captured name it is assigned to.
+// EXPECT: 11 12
+enum E { A { a: integer }, B }
+fn ea(e: E) -> integer { match e { A { a } => a, B => -2 } }
+fn main() { x: E = A { a: 10 }; c = fn() -> integer { x = A { a: ea(x) + 1 }; ea(x) }; a = c(); b = c(); println("{a} {b}"); }

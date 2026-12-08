@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P5 × keyed collections: the walked vector is a field of a record held in a hash, and
+// the body removes through the same lookup.  Hand-computed: at 2 remove index 0 -> next 3.
+// @FR-I-Position.
+// @EXPECT: 1 2 3 4 | 2,3,4
+struct Bag { name: text, items: vector<integer> }
+struct Db { bags: hash<Bag[name]> }
+fn main() {
+  db = Db { bags: [Bag { name: "a", items: [1, 2, 3, 4] }] };
+  out = "";
+  for e in db.bags["a"]!.items { out += "{e} "; if e == 2 { db.bags["a"]!.items.remove(0); } }
+  it = db.bags["a"]!.items;
+  println("{out}| {it[0]},{it[1]},{it[2]}");
+}

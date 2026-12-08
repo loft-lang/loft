@@ -2335,6 +2335,15 @@ impl State {
         // clearing decides whether the source may be given up, not whether the destination
         // still needs a store or a reset.
         let exchange_site = raw_tp & crate::keys::COPY_FREE_SOURCE != 0;
+        // @PLN239 P4 S6a — an exchange whose answer the callee never made: the copy lands in
+        // the kept store and gives no source up.
+        let raw_tp = if raw_tp & crate::keys::COPY_EXCHANGE_KEEPS_SOURCE
+            == crate::keys::COPY_EXCHANGE_KEEPS_SOURCE
+        {
+            raw_tp & crate::keys::COPY_TP_MASK
+        } else {
+            raw_tp
+        };
         let raw_tp = match self.take_fnref_borrowed_return() {
             Some(b) if b.store_nr == src.store_nr && !crate::keys::no_fnref_borrowed_return() => {
                 raw_tp & !crate::keys::COPY_FREE_SOURCE

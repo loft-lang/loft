@@ -218,8 +218,9 @@ pub fn find_field_written_vars(b: ir::Bundle, n: ir::Node, written: vector<integ
       nm = b.data.definitions[def_nr]!.name;
       first = nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpAppendCopy"
         || nm == "OpAppendVector" || nm == "OpClearVector" || nm == "OpClearKeyed" || nm == "OpSetKeyed"
-        || nm == "OpHashRemove" || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector";
-      second = nm == "OpCopyRecord" || nm == "OpRemove";
+        || nm == "OpHashRemove" || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector"
+        || nm == "OpChildRecInPlace" || nm == "OpChildRec" || nm == "OpMoveChildRec" || nm == "OpDemoteRec" || nm == "OpMoveField";
+      second = nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpMoveField";
       for a in args {
         if a#index == 0 && first {
           collect_vars_in(a, written);

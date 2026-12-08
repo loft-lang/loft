@@ -1,0 +1,15 @@
+diff --git a/src/variants.rs b/src/variants.rs
+index 2e13f3a914..6bc6fed5cf 100644
+--- a/src/variants.rs
++++ b/src/variants.rs
+@@ -428,9 +428,7 @@ fn decide_bound(
+ /// may still own a live store.
+ fn holders(data: &Data, caller: u32, function: &Function, t: u16, at: &Value) -> Vec<u16> {
+     let mut out = vec![t];
+-    if let Some(Some(b)) = reaching_buffer(data, function, data.def(caller).code(), t, at, None) {
+-        out.push(b);
+-    }
++    let _ = reaching_buffer;
+     out
+ }
+ 

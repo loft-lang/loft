@@ -1,10 +1,10 @@
 diff --git a/src/parser/walk_holder.rs b/src/parser/walk_holder.rs
-index fdaaa70804..fd1d86a4c4 100644
+index 22465f0b52..4bc2ec1b3d 100644
 --- a/src/parser/walk_holder.rs
 +++ b/src/parser/walk_holder.rs
-@@ -73,7 +73,7 @@ impl Parser {
-             subs.push((v, e));
-         }
+@@ -57,7 +57,7 @@ impl Parser {
+             return false;
+         };
          for (v, e) in subs {
 -            replace_var(loop_node, v, &e);
 +            let _ = (&e, v);

@@ -8698,7 +8698,8 @@ in `src/c/loft_rt.h`.
 
 ```
   (R-WalkPlain)  a walk over a vector or vector slice whose body and filter contain no `yield`,
-                 no unresolved `CallRef`, no element-moving operation (`insert`, `remove`,
+                 no unresolved `CallRef` and no call of a function that makes one, no
+                 element-moving operation (`insert`, `remove`,
                  `clear`, `keep_range`, `prepend`, `rotate`, or a `Col-Group` sibling removal —
                  except the walk's own inline `x#remove` on a whole-vector walk without `x#last`,
                  which rewinds its own counter in place, and an insert or a removal the body
@@ -8739,9 +8740,18 @@ unwrapped (`x!`) indices (`LOFT_NO_WALK_HOLDER=1`; guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-only-a-holders-growth-reaches-re-reads-its-vector.loft`).
 A move the walk's own body makes on the walked vector, by a name the body neither re-binds nor
 hands on, is followed where it is made: beside an insert or a removal before the current
-element the index moves one, and the removal of that element itself makes the next forward
-step stay on the index (`(I-Position)`'s lowering table; `LOFT_NO_WALK_FIXUP=1`, guard
+element the index moves one.  A forward walk steps to a cursor kept beside its index, one past
+it, which each move shifts as it shifts the index; the removal of the current element leaves
+the cursor on the index, where the element after it now is, and an insert there is ahead of
+the walk (`(I-Position)`'s lowering table; `LOFT_NO_WALK_FIXUP=1`, guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-that-moves-its-own-vector-follows-each-move-without-the-table.loft`).
+A closure the body calls moves the caller's place each capture was built from, read off the
+walk's own snapshot (`LOFT_NO_WALK_CLOSURE_BUILDS=1` reads none).  A function that calls its
+function parameter runs what its caller hands it: the handed value's moves are mapped at the
+call, through the places the function hands on to it.  A function that reaches a call of a
+value no bind resolves and no parameter holds may move anything, so a walk that calls one stays
+on the table (`LOFT_NO_WALK_OPAQUE_CALLEE=1`; guard
+`loft-suite/rules/iteration/I-Position/2840-a-walk-follows-a-move-a-closure-over-the-walked-vector-makes.loft`).
 A walk whose holder grows as well re-reads its vector past the growth too.  A walk over
 `vv[k]` whose holder `vv` inserts or removes in the walk's body reads its vector at `vv[at]`,
 `at` moved beside each such move by the same fix-up; the removal of the walked vector ends the
@@ -8753,7 +8763,12 @@ a callee, a function value, another parameter shared at a call, a sibling or a c
 the walked vector — keeps the walk on the table, which follows any move.  A walk's source read
 through `x!`, a `??` default or a choice is where each value it can be is (guard
 `loft-suite/rules/iteration/I-Position/2833-a-walk-over-an-unwrap-a-default-or-a-choice-follows-the-moves-of-what-it-walks.loft`).
-Switch `LOFT_NO_WALK_PLAIN=1`
+The table is what the compiler falls back on where it cannot prove a form (`@C195`), and each class it
+keeps has a case: a move through another parameter some call may hand the same store, a move
+in a callee (two deep: `f6`), a function value that may hold any function, recursion under a
+walk (`f1`), a generator that walks what its caller moves (`f4`), a cursor that leaves its
+frame, and a reorder the compiler cannot see — the cases under
+`loft-suite/rules/iteration/I-Position/`.  Switch `LOFT_NO_WALK_PLAIN=1`
 registers every vector and slice walk (`both-backend` switch A/B); guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
 Sites: `Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`,

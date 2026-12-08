@@ -4485,3 +4485,84 @@ fn vector_shift_sites_notify_active_walks() {
         missing.join("\n")
     );
 }
+
+/// The loft-in-loft holdout list (`selfhost/bench/loft_in_loft.fails.tsv`) is a shrink-only
+/// ratchet (@PLN91, `doc/claude/plans/91-self-host/test-runner.md` Sub-arcs C–E): every new defined
+/// `.loft` test (including `@EXPECT_ERROR` and `@EXPECT_WARNING` diagnostic tests) must pass both
+/// self-hosted halves rather than growing the holdout list, rows stay sorted and machine-free, and
+/// silent-wrong verdicts (`differ` / `fail`) are never baselineable.
+///
+/// @falsified-at: none — the ratchet is new with its guard; checked by hand: appending a 767th row
+/// or a `differ` row to `selfhost/bench/loft_in_loft.fails.tsv` fails this test, and restoring the
+/// 766-row baseline passes.
+#[test]
+fn loft_in_loft_fails_tsv_only_shrinks() {
+    const MAX_LIL_FAILS: usize = 766;
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let tsv = root.join("selfhost/bench/loft_in_loft.fails.tsv");
+    let content =
+        fa::read_to_string(&tsv).unwrap_or_else(|e| panic!("cannot read {}: {e}", tsv.display()));
+
+    let mut count = 0usize;
+    let mut prev = String::new();
+    let mut errors = Vec::new();
+    for (idx, raw) in content.lines().enumerate() {
+        let ln = idx + 1;
+        let line = raw.trim_end_matches('\r');
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        count += 1;
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() != 3 || parts.iter().any(|c| c.trim().is_empty()) {
+            errors.push(format!(
+                "  line {ln}: expected 3 non-empty tab-separated columns"
+            ));
+            continue;
+        }
+        let (prog, fr, co) = (parts[0].trim(), parts[1].trim(), parts[2].trim());
+        if !fa::extension(prog).is_some_and(|ext| ext.eq_ignore_ascii_case("loft")) {
+            errors.push(format!("  line {ln}: `{prog}` is not a `.loft` path"));
+        }
+        if !prev.is_empty() && prog <= prev.as_str() {
+            errors.push(format!(
+                "  line {ln}: `{prog}` is out of order or duplicated after `{prev}`"
+            ));
+        }
+        prev.clear();
+        prev.push_str(prog);
+        for needle in ["/home/", "/Users/", "/tmp/", "/private/"] {
+            if line.contains(needle) {
+                errors.push(format!(
+                    "  line {ln}: `{prog}` leaks machine path `{needle}`"
+                ));
+            }
+        }
+        if fr == "agree" && co == "pass" {
+            errors.push(format!(
+                "  line {ln}: `{prog}` already passes both halves; prune with `lil_check.py --only-failing --write`"
+            ));
+        }
+        if fr.starts_with("differ") || co.starts_with("fail") {
+            errors.push(format!(
+                "  line {ln}: `{prog}` records a silent-wrong verdict (`{fr}` / `{co}`)"
+            ));
+        }
+        if !prog.starts_with("loft-suite/") && !fa::is_file(root.join(prog)) {
+            errors.push(format!(
+                "  line {ln}: listed holdout `{prog}` does not exist in the tree"
+            ));
+        }
+    }
+    if count > MAX_LIL_FAILS {
+        errors.push(format!(
+            "  holdout count grew from ceiling {MAX_LIL_FAILS} to {count}: new defined `.loft` tests must pass on loft-in-loft"
+        ));
+    }
+    assert!(
+        errors.is_empty(),
+        "`selfhost/bench/loft_in_loft.fails.tsv` violated its shrink-only ratchet:\n{}",
+        errors.join("\n")
+    );
+}
