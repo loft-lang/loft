@@ -8785,7 +8785,10 @@ use a separate collection or add after the loop"
                 _ => false,
             };
         if keyed_local_fill {
-            match (self.first_pass, self.keyed_field_kt(f_type)) {
+            // `(Col-Insert)` through a link as well: a `&hash<E[k]>` parameter is the caller's
+            // collection (`(B-Ref-Alias)`), so the id is the one `keyed_type_id` reads past the
+            // `&` — `h += w` files `w`'s records into it as it does into a local.
+            match (self.first_pass, self.keyed_type_id(f_type)) {
                 (false, Some(kt)) => {
                     #[cfg(not(feature = "wasm"))]
                     let tp_val = if self.call_gives_away_its_store(code) {
