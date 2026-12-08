@@ -142,6 +142,9 @@ def write_baseline(results, base):
 
 
 def main():
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__.split("\n\nWhy")[0])
+        return 0
     bless = "--bless" in sys.argv[1:]
     loft = os.path.abspath(os.environ.get("LOFT_BIN") or str(ROOT / "target" / "release" / "loft"))
     if not Path(loft).exists():
