@@ -138,8 +138,10 @@ impl Parser {
     /// nowhere.  As the walk's own `OpRemove` it was a move nothing followed, so the scope pass
     /// copied the loop variable at its bind and every write before the removal was lost.  The
     /// two removals are one removal: the walk's step after either reads the next element, on
-    /// the plain step and on the table.  Left alone where no loop variable is read after it:
-    /// there is nothing to keep, and the walk's own step already answers.
+    /// the plain step and on the table.  The same where `x#index` is read after it: `OpRemove`
+    /// steps the index back for the plain step, the removal by index leaves it on the place x
+    /// was removed at (`@FR-I-Index`).  Left alone where neither is read after it: there is
+    /// nothing to keep or to name, and the walk's own step already answers.
     /// `LOFT_NO_OWN_REMOVAL_BY_INDEX=1`.
     pub(super) fn own_removal_by_index(&self, loop_node: &mut Value, index: u16) {
         if crate::env_once!(std::env::var_os("LOFT_NO_OWN_REMOVAL_BY_INDEX").is_some()) {
@@ -168,18 +170,31 @@ impl Parser {
                 && matches!(args.first().map(Value::unspan), Some(Value::Var(i)) if *i == index)
                 && matches!(args.get(2).map(Value::unspan), Some(Value::Int(on)) if on.trailing_zeros() >= 6))
         };
-        let mut removed = false;
-        let mut read_after = false;
-        for s in &lp.operators[1..] {
-            s.walk(&mut |n| {
-                if own(n) {
-                    removed = true;
-                } else if removed && matches!(n, Value::Var(v) if views.contains(v)) {
-                    read_after = true;
-                }
-            });
+        // A read after the removal of a loop variable, or of `x#index` itself: the removal
+        // `OpRemove` makes steps the index back to the element before, for the plain step,
+        // while x#index must name the place x was removed at (`@FR-I-Index`), which the removal
+        // by index leaves.  The index the removal itself reads is not a read after it.
+        fn scan(
+            n: &Value,
+            own: &impl Fn(&Value) -> bool,
+            reads: &impl Fn(u16) -> bool,
+            seen: &mut (bool, bool),
+        ) {
+            if own(n) {
+                seen.0 = true;
+                return;
+            }
+            if seen.0 && matches!(n, Value::Var(v) if reads(*v)) {
+                seen.1 = true;
+            }
+            n.for_each_child(&mut |c| scan(c, own, reads, seen));
         }
-        if !read_after {
+        let reads = |v: u16| v == index || views.contains(&v);
+        let mut seen = (false, false);
+        for s in &lp.operators[1..] {
+            scan(s, &own, &reads, &mut seen);
+        }
+        if !seen.1 {
             return;
         }
         fn respell(n: &mut Value, own: &impl Fn(&Value) -> bool, by_index: u32) {

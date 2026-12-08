@@ -10,6 +10,16 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### `x#index` after `x#remove` is where x was removed (loft#2844)
+
+- `x#remove` on a forward walk over a whole vector is `OpRemove`, which steps the index back
+  for the plain `i + 1` step, so `x#index` read after it named the element before.
+  `own_removal_by_index` now respells it as the removal by index (`v.remove(x#index)`) where
+  `x#index` is read after it, as it did where a loop variable is: the removal by index leaves
+  the index on the place (`@FR-I-Index`), and the walk follows it as any removal.  The index
+  the removal itself reads does not count.  Guard:
+  `rules/iteration/I-Index/x-index-after-the-own-removal-is-where-x-was-removed.loft`.
+
 ### An insert into the gap a walk's removed element left is behind the walk (@PLN241)
 
 - `(I-Position)` decides the case it left open (owner): where the element a walk gave last

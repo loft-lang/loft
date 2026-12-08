@@ -245,6 +245,11 @@ the interpreter, `lib::tag(v, fn(x: integer) -> integer { x + 1 })` or `lib::tag
 where `tag` comes from a library and returns `text`, crashed, stopped with an internal error, or
 gave an empty text.  It now runs as it does compiled (loft#2842).
 
+**`x#index` after `x#remove` names where `x` was.**  In a loop over a vector, `x#index` read
+after `x#remove` gave the position before the removed element, so `v[x#index]` read the one
+before it instead of the one that followed.  It now gives the position `x` was removed at, as
+`v.remove(x#index)` always did (loft#2844).
+
 **A loop and a library change the same vector and see each other.**  Run with the interpreter,
 a loop over a vector whose body calls a library function that removes from it skipped the next
 element, and so did a loop inside a library function whose function argument removed from it.
