@@ -400,6 +400,43 @@ fn run() -> text {
     .result(Value::str("ent 0 5 d!|ice 1 6!|ent 2 5 d!|ice 3 6!|"));
 }
 
+// `@FR-I-Cursor` (loft#2850) — a `for` over a type with `operator next` types its loop
+// variable from `next`'s declared item, whose deps are `next`'s ATTRIBUTE indices (a heap item
+// names its hidden buffer).  Kept, they named whichever local of the loop's frame held that
+// number — here the first loop's `b#index` — which the vector loop then wrote.  The item's
+// deps are the bind's to give, never the declaration's.
+// @falsified-at: dc17c73ce8 (main) under debug assertions — `@PLN120 A` in codegen: no store
+//   span for `b#index`.
+#[test]
+fn issue_2850_a_cursor_item_takes_no_deps_from_the_declaration() {
+    code!(
+        "struct Flip { n: integer, max: integer }
+pub operator next(self: Flip) -> boolean? {
+    if self.n >= self.max { return null; }
+    self.n += 1;
+    self.n % 2 == 1
+}
+struct Pairs { n: integer, max: integer }
+pub operator next(self: Pairs) -> vector<integer>? {
+    if self.n >= self.max { return null; }
+    self.n += 1;
+    [self.n, self.n * 10]
+}
+fn run() -> text {
+    st = \"\";
+    for b in Flip { n: 0, max: 4 } { st += \"{b},\"; }
+    co = [for b in Flip { n: 0, max: 2 } { b }];
+    fm = \"{for b in Flip { n: 0, max: 2 } { b }}\";
+    pv = [for p in Pairs { n: 0, max: 3 } { len(p) + p[1] }];
+    \"{st}{co}{fm}{pv}\"
+}"
+    )
+    .expr("run()")
+    .result(Value::str(
+        "true,false,true,false,[true,false][true,false][12,22,32]",
+    ));
+}
+
 // Within-frame closures keep working: the record's frame-exit free cascades
 // the captured store, so nothing leaks and the capture stays live for the
 // whole frame.
