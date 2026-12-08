@@ -1448,9 +1448,32 @@ impl Parser {
             if let VecWalkKind::Whole { iter_var, .. } = &kind {
                 self.own_removal_by_index(&mut ops[i], *iter_var);
             }
-            let decline_reason =
-                self.decline_or_plain_form(ops, &mut i, &kind, &src_places, env, fn_scope);
+            // `@FR-I-Replace` — a walk whose view a marked replace rebinds to its own copy
+            // (`walk switch`, `isolate_at_the_replace`): the replace is not a move of the vector
+            // the walk follows, so its statements are parked while the walk's moves are read.
+            // Any other move puts the walk on the table, whose slot the switch then moves onto
+            // the copy: a plain fix-up beside a later move by name would shift the walk over
+            // the copy.
+            let view = match kind.parts().0.unspan() {
+                Value::Var(v) => Some(*v),
+                _ => None,
+            };
+            let mut parked = Vec::new();
+            if let Some(v) = view {
+                park_switched_writes(&mut ops[i], v, &mut parked);
+            }
+            let decline_reason = if parked.is_empty() {
+                self.decline_or_plain_form(ops, &mut i, &kind, &src_places, env, fn_scope)
+            } else {
+                if let Value::Loop(lp) = ops[i].unspan_mut() {
+                    super::walk_follow::spell_vector_clears(&mut lp.operators[1..], &self.data);
+                }
+                let mut grown = Vec::new();
+                self.walk_decline_reason(&ops[i], &kind, &src_places, env, &mut grown)
+            };
+            let mut unpark = parked.into_iter();
             let Some(why) = decline_reason else {
+                unpark_switched_writes(&mut ops[i], &mut unpark);
                 if !env.is_default_file {
                     let _in_body =
                         crate::rewrite_census::InBody::enter("parse", env.def_name.as_str());
@@ -1488,6 +1511,15 @@ impl Parser {
                 &src_places,
                 env,
             );
+            unpark_switched_writes(&mut ops[i], &mut unpark);
+            if let Some(v) = view
+                && let Some(flag) = switch_flag(&ops[i], v)
+            {
+                let onto = self.data.def_nr("OpWalkOnto");
+                switch_onto_the_copy(&mut ops[i], v, walk_var, env.op_ids.vec, onto);
+                let eq = self.data.def_nr("OpEqInt");
+                guard_index_fixups(&mut ops[i], iter_var, flag, eq);
+            }
             let end_stmt = Value::Call(env.op_ids.end, vec![Value::Var(walk_var)]);
 
             ops.insert(i, begin_stmt);
@@ -3382,6 +3414,162 @@ impl Parser {
     }
 }
 
+/// The `walk switch` that rebinds `view` to the walk's own copy, somewhere in `node`.
+fn switches_view(node: &Value, view: u16) -> bool {
+    node.any_node(&mut |n| {
+        matches!(n, Value::Block(b) if b.name == "walk switch"
+            && b.operators.iter().any(|o| matches!(o.unspan(), Value::Set(v, _) if *v == view)))
+    })
+}
+
+/// Park each statement marked as a replace (`walk replace` … `walk replace end`) whose switch
+/// rebinds `view`: its parts move to `parked`, in source order, and an empty `walk replace
+/// held` block stands in their place until [`unpark_switched_writes`].  A keyed insert keeps
+/// its statement in sight and parks only the guard before each record it finishes: an insert
+/// at another key still moves the records around the walked one, which the walk follows.
+fn park_switched_writes(node: &mut Value, view: u16, parked: &mut Vec<Vec<Value>>) {
+    let stmts = match node.unspan_mut() {
+        Value::Block(b) | Value::Loop(b) => Some(&mut b.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    };
+    let Some(stmts) = stmts else {
+        node.unspan_mut()
+            .for_each_child_mut(&mut |c| park_switched_writes(c, view, parked));
+        return;
+    };
+    let mut i = 0;
+    while i < stmts.len() {
+        let start = matches!(stmts[i].unspan(), Value::Block(b) if b.name == "walk replace");
+        if start
+            && let Some(rel) = stmts[i + 1..]
+                .iter()
+                .position(|s| matches!(s.unspan(), Value::Block(b) if b.name == "walk replace end"))
+            && switches_view(&stmts[i], view)
+        {
+            let part: Vec<Value> = stmts.drain(i..=i + 1 + rel).collect();
+            parked.push(part);
+            stmts.insert(i, v_block(Vec::new(), Type::Void, "walk replace held"));
+        } else if matches!(stmts[i].unspan(), Value::If(_, then, _)
+            if matches!(then.unspan(), Value::Block(b) if b.name == "walk switch")
+                && switches_view(then, view))
+        {
+            let guard = std::mem::replace(
+                &mut stmts[i],
+                v_block(Vec::new(), Type::Void, "walk replace held"),
+            );
+            parked.push(vec![guard]);
+        } else {
+            park_switched_writes(&mut stmts[i], view, parked);
+        }
+        i += 1;
+    }
+}
+
+/// Put the parked parts back, in the order [`park_switched_writes`] took them.
+fn unpark_switched_writes(node: &mut Value, parts: &mut std::vec::IntoIter<Vec<Value>>) {
+    let stmts = match node.unspan_mut() {
+        Value::Block(b) | Value::Loop(b) => Some(&mut b.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    };
+    let Some(stmts) = stmts else {
+        node.unspan_mut()
+            .for_each_child_mut(&mut |c| unpark_switched_writes(c, parts));
+        return;
+    };
+    let mut i = 0;
+    while i < stmts.len() {
+        if matches!(stmts[i].unspan(), Value::Block(b) if b.name == "walk replace held") {
+            let part = parts.next().unwrap_or_default();
+            let n = part.len();
+            stmts.splice(i..=i, part);
+            i += n;
+        } else {
+            unpark_switched_writes(&mut stmts[i], parts);
+            i += 1;
+        }
+    }
+}
+
+/// The flag a `walk switch` of `view` sets once it switched (`__walk_rep_N`).
+fn switch_flag(node: &Value, view: u16) -> Option<u16> {
+    let mut flag = None;
+    node.any_node(&mut |n| {
+        if let Value::Block(b) = n
+            && b.name == "walk switch"
+            && b.operators
+                .iter()
+                .any(|o| matches!(o.unspan(), Value::Set(v, _) if *v == view))
+        {
+            flag = b.operators.iter().find_map(|o| match o.unspan() {
+                Value::Set(f, one) if *f != view && matches!(one.unspan(), Value::Int(1)) => {
+                    Some(*f)
+                }
+                _ => None,
+            });
+            return flag.is_some();
+        }
+        false
+    });
+    flag
+}
+
+/// The index fix-ups beside the moves the body makes by a name of the walked vector apply
+/// while the walk reads that vector: after the switch the name holds the replacement and the
+/// walk its copy, which nothing else moves.
+fn guard_index_fixups(node: &mut Value, iter_var: u16, flag: u16, op_eq: u32) {
+    if let Value::Block(b) = node.unspan_mut()
+        && b.name.starts_with("walk follow")
+    {
+        for o in &mut b.operators {
+            if matches!(o.unspan(), Value::Set(v, _) if *v == iter_var) {
+                let set = std::mem::replace(o, Value::Null);
+                *o = v_if(
+                    Value::Call(op_eq, vec![Value::Var(flag), Value::Int(0)]),
+                    set,
+                    Value::Null,
+                );
+            }
+        }
+    }
+    node.unspan_mut()
+        .for_each_child_mut(&mut |c| guard_index_fixups(c, iter_var, flag, op_eq));
+}
+
+/// A walk on the table goes on over its copy from where its slot stands: the switch copies
+/// what the slot holds (`OpWalkVec`) and moves the slot onto the copy (`OpWalkOnto`).
+fn switch_onto_the_copy(
+    node: &mut Value,
+    view: u16,
+    walk_var: u16,
+    op_walk_vec: u32,
+    op_onto: u32,
+) {
+    if let Value::Block(b) = node.unspan_mut()
+        && b.name == "walk switch"
+        && b.operators
+            .iter()
+            .any(|o| matches!(o.unspan(), Value::Set(v, _) if *v == view))
+    {
+        for o in &mut b.operators {
+            if let Value::Call(_, args) = o.unspan_mut()
+                && args.len() == 3
+                && matches!(args[1].unspan(), Value::Var(v) if *v == view)
+            {
+                args[1] = Value::Call(op_walk_vec, vec![Value::Var(view), Value::Var(walk_var)]);
+            }
+        }
+        b.operators.push(Value::Call(
+            op_onto,
+            vec![Value::Var(view), Value::Var(walk_var)],
+        ));
+        return;
+    }
+    node.unspan_mut()
+        .for_each_child_mut(&mut |c| switch_onto_the_copy(c, view, walk_var, op_walk_vec, op_onto));
+}
+
 /// `LOFT_WALK_LOUD` — names every walk the compiler leaves on the walk table, at the moment it
 /// decides so (@PLN241: which programs still need the table, and why).  `1` prints the line on
 /// standard error; any other value is a file the line is appended to, so a test run whose many
@@ -3521,6 +3709,7 @@ fn collect_local_source_aliases(
         if let Value::Set(lhs, rhs) = n
             && !vars.is_argument(*lhs)
             && !matches!(rhs.unspan(), Value::Null)
+            && !super::walk_replace::is_walk_copy(rhs, vars)
         {
             let target = parser.replace_place_of(rhs).filter(|p| p.root != *lhs);
             out.entry(*lhs)

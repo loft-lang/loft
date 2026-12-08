@@ -73,8 +73,8 @@ its own vector.  The path and its measurements: [finishing.md](finishing.md).
 ## Left open, outside the plan
 
 - **loft#2853** — a same-key re-insert (`c += [r]`) into the keyed collection holding a walked
-  vector: `hash` ends the walk, `sorted` mixes vectors, `index` crashes.  `(I-Replace)` gives the
-  answer; where the same-key fact is decided is a design call.
+  vector.  Fixed after the close: a replaced walk copies its collection at the replace
+  (INTERNALS § Vector walks).
 - Five selfhost programs (`selfhost/front/loft.loft`, `front/elab.loft`, `front/create.loft`,
   `bench/run_front.loft`, `compare/passed.loft`), `crawler` and the game's `main.loft` do not
   compile, so no census reads their walks; the walk census records the five as skipped.

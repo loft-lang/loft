@@ -119,9 +119,13 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
   (I-Replace)  a REPLACED c                the walk goes on over the collection it started with,
                                         as (I-For) evaluates the source once: it gives what that
                                         collection holds, and the replacement is not seen.  The
-                                        collection it started with lives until the walk ends.  A
-                                        cursor made over c (I-Cursor) is that walk: rebinding the
-                                        place that held c leaves the cursor on c.
+                                        collection it started with lives until the walk ends, as
+                                        it stood at the replace: the writes INTO c before it are
+                                        followed as the kind's rule says (I-Position, I-Resume).
+                                        A same-key insert into a keyed collection replaces the
+                                        element it lands on, and so every place inside that
+                                        element.  A cursor made over c (I-Cursor) is that walk:
+                                        rebinding the place that held c leaves the cursor on c.
   (I-Position) for x in v, v a vector or a slice v[a..b] (and rev of each) — the walk's
                                         place is the ELEMENT it gave last, and it follows that
                                         element while v changes, whoever changes it (I-Write: the

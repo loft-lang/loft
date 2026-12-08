@@ -597,6 +597,11 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
   if name == "OpWalkEndFrame" && len(args) == 0 {
     return E { code: "loft_walk_end_frame(cx, cx->walk_depth)", kind: K_VOID };
   }
+  if name == "OpWalkOnto" && len(args) == 2 {
+    v = cgen_fn::expr(x, w, args[0]!, ind);
+    wk = cgen_fn::expr(x, w, args[1]!, ind);
+    return E { code: "loft_walk_onto(cx, {as_ref(w, v)}, {as_int(w, wk)})", kind: K_VOID };
+  }
   if name == "OpWalkReordered" && len(args) == 1 {
     v = cgen_fn::expr(x, w, args[0]!, ind);
     return E { code: "loft_walk_reordered(cx, {as_ref(w, v)})", kind: K_VOID };

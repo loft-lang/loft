@@ -265,15 +265,23 @@ impl Parser {
 /// Every non-null value `code` assigns to `v`, each statement once: a statement inside a loop
 /// counts once, as the view it defines is taken again before each use.
 pub(super) fn definitions(code: &Value, v: u16) -> Vec<Value> {
-    let mut out = Vec::new();
-    code.walk(&mut |n| {
-        if let Value::Set(x, rhs) = n
+    // A `walk switch` rebinds a walk's view to the walk's own copy at a replace
+    // (`@FR-I-Replace`): the view still names the vector it was bound to, which the walk
+    // follows up to there, so the switch is no definition of it.
+    fn go(n: &Value, v: u16, out: &mut Vec<Value>) {
+        if matches!(n.unspan(), Value::Block(b) if b.name == "walk switch") {
+            return;
+        }
+        if let Value::Set(x, rhs) = n.unspan()
             && *x == v
             && !matches!(rhs.unspan(), Value::Null)
         {
             out.push(rhs.unspan().clone());
         }
-    });
+        n.unspan().for_each_child(&mut |c| go(c, v, out));
+    }
+    let mut out = Vec::new();
+    go(code, v, &mut out);
     out
 }
 

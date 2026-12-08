@@ -5680,7 +5680,7 @@ use a separate collection or add after the loop"
         }
         self.check_iter_safety(to, f_type, op);
         self.check_loop_source_write(to, op, f_type);
-        self.record_replace_write(to, op);
+        self.record_replace_write(to, op, f_type);
         // `@FR-H-RefHome`, `@FR-H-Removed` — a local vector a stored reference names into is
         // emptied IN PLACE when reassigned, as a field's `v = …` is: its records are removed,
         // so the reference reads null, where a fresh store would free them under it.

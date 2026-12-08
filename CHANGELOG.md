@@ -225,6 +225,13 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A loop keeps the collection it walks when the body replaces it, with the changes made before.**
+`for e in db.bags["m"]!.items { … db.bags += [Bag { name: "m", … }]; … }` replaces the record
+the loop walks inside.  The loop stopped early over a `hash`, mixed the old items with the new
+over a `sorted`, and crashed over an `index`.  It now goes on over the items it walked.  A loop
+whose body replaces what it walks (`v = …`) lost the removals and inserts it made before that
+line, even when the line was never reached; it now follows them up to the replace (loft#2853).
+
 **A closure built inside a loop over a loop variable keeps the loop's vector intact.**  `for e
 in v { if e.n == 2 { f = fn() -> text { e.t } } }` emptied `v` after the first element, crashed a
 compiled program, and read garbage when the closure was over a field bound in the loop

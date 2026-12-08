@@ -407,6 +407,21 @@ rule is `(R-WalkPlain)` in `formal/rewrites.md`):
   a slice walk and a keyed lookup whose key the body assigns.  A reorder under a registered
   walk halts.  The walk census (`make walk-census`) holds the count of table walks on every PR.
 
+**A replace** (`(I-Replace)`) leaves a walk on what it walked as it stood at the replace.  The
+parser brackets each statement that may replace an active walk's source (`walk replace` …
+`walk replace end`, `record_replace_write`); a `+=` into the keyed collection whose element
+holds the walked vector is one, since a same-key insert replaces that element.  At such a
+statement, once, the walk's vector is copied into a store of its own and its view rebound to
+the copy (`walk switch`, `isolate_at_the_replace` in `src/parser/walk_replace.rs`); a keyed
+insert switches only before finishing a record whose key is the walked element's, read once
+before the walk.  A walk over a `sorted`, `index` or `ordered` resumes by key and reads its
+collection again each step, so it reads the copy after the switch, from the key it gave
+last.  The three forms above follow the moves before the switch; on the table the switch
+moves the walk's slot onto the copy (`OpWalkOnto`), and the fix-ups apply only before it.  A
+replace through a call or a link, a hash's snapshot walk and a cursor copy at the walk's
+start instead (`LOFT_NO_WALK_LATE_COPY` does that everywhere; `LOFT_WALK_LOUD` names each,
+with its reason).
+
 `LOFT_WALK_LOUD` names each walk the table keeps and why (PROFILING.md); every switch of the
 three forms is in [BOTH_BACKEND_WALK_SWITCHES.md](BOTH_BACKEND_WALK_SWITCHES.md).
 

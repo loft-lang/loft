@@ -21,6 +21,13 @@ skips copying a walked or cursor-cast collection whose source place is replaced 
 the walk (`Parser::isolate_replaced_walk_sources`), reproducing the freed-store read and
 switched-collection faults caught by `rules/iteration/I-Replace/`.
 
+**`LOFT_NO_WALK_LATE_COPY=1`** (`@FR-I-Replace`, `@FR-I-Position`, default-ON, post-pass-2, BOTH
+backends) copies a replaced walk's collection at the walk's start instead of at the replace
+(`isolate_at_the_replace`), so the walk loses the moves made before the replace and a
+same-key re-insert into a keyed holder reads a replaced element.  The bisect step when a walk
+whose source a marked statement replaces answers wrong; `LOFT_WALK_LOUD=1` names each walk
+copied at its start, with its reason.
+
 **`LOFT_NO_WALK_PLAIN=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2, BOTH
 backends) registers every vector and slice walk in the runtime active-walk table (`OpWalkBegin` /
 `OpWalkStep` / `OpWalkEnd`), even when no element move, `CallRef`, or `yield` can reach the

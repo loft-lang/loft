@@ -10,6 +10,24 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A replaced walk copies its collection at the replace, not at its start (loft#2853)
+
+- A same-key insert (`c += [r]`) into the keyed collection holding a walked vector replaces the
+  record the vector lives in, and no check saw it as a replace: the walk ended on a `hash`,
+  mixed two vectors on a `sorted` and read a corrupt reference on an `index`.  It is now a
+  replace (I-Write), and the walk goes on over the vector it walked (I-Replace).
+- A walk whose collection the body replaces copied the collection when the walk started, so
+  it lost the removals and inserts the body made before the replace, also when the replace was
+  never taken.  The parser now marks each statement that may replace an active walk's source,
+  and the walk copies its collection there, once, into a store of its own the compiler frees
+  (`walk switch`; a keyed insert only before a record at the walked key).  A vector walk
+  rebinds its view to the copy; a `sorted`, `index` or `ordered` walk reads the copy from the
+  key it gave last; a walk on the table moves its slot onto the copy (`OpWalkOnto`).  A
+  replace through a call or a link still copies at the start (`LOFT_WALK_LOUD=1` names each).
+- Switch: `LOFT_NO_WALK_LATE_COPY=1` copies at the start again.
+- Guards: `rules/iteration/I-Replace/2853-a-same-key-insert-replaces-the-walked-element-and-the-walk-goes-on-over-the-one-it-started-with.loft`,
+  `rules/iteration/I-Replace/a-walk-follows-its-own-moves-up-to-a-replace.loft`.
+
 ### A walk inside a `sorted` record follows it past an insert before it (loft#2854)
 
 - A `sorted` keeps its records inline.  An insert shifts the records after the insert point,
@@ -18,8 +36,6 @@ All notable changes to the loft language and interpreter.
   `sorted_finish` now reports the insert and `sorted_new` the growth, as a vector's insert
   and growth do, in the Rust runtime and the C runtime alike.
 - Guard: `rules/iteration/I-Position/2854-a-walk-over-a-vector-inside-a-sorted-record-follows-it-past-an-insert-before-it.loft`.
-- Open beside it: a same-key re-insert into the keyed collection holding such a walk's record
-  (loft#2853, a design call).
 
 ### A second `x#remove` in one pass removes nothing (loft#2846)
 
