@@ -520,6 +520,40 @@ The sub-steps, each gated alone:
   the local is owned, so the scope pass's flatten binds it by copy.  Both want the variant
   decided before the parser places a literal.  Also owed: dropping an original body no call
   reaches.  `LOFT_NO_COPY_BRACKET=1` switches parts 2 and 3 off.
+  *Two holes closed on the way (part 4's first cut).*  A struct-enum answer (`-> Shape`) is
+  a record: `copy_variant` now copies a view of a parameter into the buffer for it too —
+  before, `ret` read only `Type::Reference`, so `return c.shape` stayed a view of the argument
+  while the variant's return no longer named it (`OpFreeRefIfDistinct` met a view, a
+  non-root ref, so nothing showed).  And the parser's `return_source` exit (a call's answer
+  bound, the buffer re-made, the answer copied in, `copy_source_may_be_buffer` read from the
+  shared callee) is no place for a variant: a callee with such an exit gets none, and a call
+  bound inside one stays shared.  Copying the struct-enum view exposed it: a variant fills
+  the caller's live buffer in place, the re-make dropped that store, and a self tail call
+  (`shape_tail(c.next, k)`) answered null at depth 2 with the caller's buffer freed
+  (`N-Road/a-record-copied-from-a-calls-answer-is-absent-where-the-answer-is` read `-1`).
+  *Part 4, measured and not taken.*  The 332 protect lines left (corpus + suite) were
+  attributed to the variant pass's decline reasons (`LOFT_MOVED_VARIANT=report` joined to
+  the bracketed calls of the bytecode).  The largest group is a call no `Set` binds: an
+  argument of a function answering a scalar (`weight(via_call(…))`), lifted later by the
+  scope pass.  Then a parameter answered in a `match` arm, a struct-enum parameter, and a
+  call stored back (`ft = join(ft, b)`), which the move declines and nothing then tries to
+  copy.  Admitting all four (`24ef7a2699`, the switches `LOFT_TMP_X=A|S|E|I`) takes the
+  protect lines from 146 to 34 over the 63 programs that change, and moves the cost into
+  M3: `DistinctStore` 450 → 595, `CopyRecord` 316 → 430, the buffer guard's
+  `Database`/`Clear` +120, against `BindOrCopy` 366 → 219 and `CopyRefOrNull` 177 → 121.
+  45 of the 63 lose no bracket and only trade the run-time join for the guard.  Narrowing
+  the wider shapes to a store-back, a temporary or a bracketed non-join keeps 80 of the 112
+  and still adds 66 guards; the oracle's bracket question (`bracketed_ref_args`) does not
+  predict the lowering — a join's first bind lowers to `BindOrCopy`, which no bracket
+  guards, and which bind lowers to the bracketed copy is settled only in the scope pass.
+  The guard stays because an exit answers another store than the caller's buffer: a null
+  (`Sc?`), or a record an arm builds in the parser's work buffer (`LOFT_LIVE_BUFFER_MISSES`:
+  "an exit answers another store"); and a discharge (`s = f(…) ?? return`) binds through a
+  block the guard pass does not read into.  So part 4 waits on its prerequisite: every exit
+  of a copy variant answers the buffer or null (the arm's record built into `__retbuf`), and
+  `buffer_guards` drops the answer's guard `(v, b)` for an answer that is the buffer or null,
+  read through the discharge block.  Then the copy variant removes the join and the bracket
+  with no guard left, and part 4's four shapes are taken as measured.
 - **S6c — the three swaps write into the place.**  A whole write through `&keyed` replaces the
   place's contents as the vector write does; `&S?` written null ends the record the place held,
   and a sibling argument naming that record is refused (`(B-Ref-Reshape)`); a function value
