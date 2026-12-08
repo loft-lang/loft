@@ -724,7 +724,9 @@ pub(crate) fn rhs_reads_a_view_of(
 }
 
 /// Is `value` a call to a moved variant handed `v` at a moved parameter (`variants`)?  Only a
-/// local that owns its store is moved in, which `owned_ref` states.
+/// local that owns its store is moved in, which `owned_ref` states — or a fn-ref local, whose
+/// displaced closure record the IR releases itself (`scopes::closure_keep`'s `__fkeep_N`) and
+/// never this lowering, so `owned_ref` is false for it and the move changes nothing here.
 fn moves_in(
     data: &Data,
     d_nr: u32,
@@ -741,8 +743,9 @@ fn moves_in(
         && args.iter().enumerate().any(|(i, a)| {
             i < 64 && mask & (1u64 << i) != 0 && matches!(a.unspan(), Value::Var(x) if *x == v)
         });
+    let fn_ref = matches!(function.tp(v).base(), Type::Function(..));
     debug_assert!(
-        !moved || owned_ref,
+        !moved || owned_ref || fn_ref,
         "{}: a moved call rebinds `{}`, which does not own its store",
         data.def(d_nr).name(),
         function.name(v)
