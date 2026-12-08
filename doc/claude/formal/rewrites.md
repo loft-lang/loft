@@ -8704,7 +8704,9 @@ in `src/c/loft_rt.h`.
                  except the walk's own inline `x#remove` on a whole-vector walk without `x#last`
                  that runs once in a pass, which rewinds its own counter in place, and an
                  insert, a removal or a `clear` the body of a vector or slice walk makes by a
-                 name of the walked vector, which it follows beside the move), and no
+                 name of the walked vector — a keyed lookup at a key the body keeps is one —
+                 and a record leaving a linked group through any member on a whole-vector
+                 walk, which it follows beside the move), and no
                  outer-holder growth on an enclosing vector of holders
                  that the walk cannot re-read, keeps its plain counter step without
                  registering in the active-walk table (`OpWalkBegin` / `OpWalkStep` /
@@ -8758,6 +8760,18 @@ an own removal then removes nothing (`(I-Remove)`), so an own removal that can r
 pass, written twice or inside a loop of the body, takes this form (guards
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-over-a-slice-or-one-that-clears-follows-its-moves-without-the-table.loft`,
 `loft-suite/rules/iteration/I-Remove/2846-a-second-own-removal-in-one-pass-removes-nothing.loft`).
+A keyed lookup at a constant key, or at a variable the body does not assign, names one record
+for the whole walk: a key field cannot be written, and a removal, replacement or clear of the
+keyed collection is a move of the walk's holder.  So a move through `db.bags["a"]!.items` is
+one by the walked vector's name, and two lookups at two constant keys are apart (guard
+`loft-suite/rules/iteration/I-Index/2852-a-walk-over-a-keyed-lookup-follows-a-move-through-the-same-lookup.loft`).
+A record leaving a linked group through any member (`g.by_id[k] = null`, `(Col-Group)`) leaves
+the walked vector at a place only the store knows.  The walk reads where the record lay from
+its own element: the element itself, the one before it (its element then stands one lower),
+or after it.  It follows the move as a removal there.  Over a slice, whose bound needs the true
+place, the table keeps it; a walk on the table still has its `x#index` moved so (`(I-Index)`).
+A keyed member's own unlink moves no vector (guard
+`loft-suite/rules/iteration/I-Index/2851-a-walk-follows-a-record-leaving-its-linked-group-through-a-keyed-member.loft`).
 A `&` bind at the walked vector (`bv = &buf`) is a name of it, and a move through either name
 is followed (`(B-Ref-Alias)`).
 A closure the body calls moves the caller's place each capture was built from, read off the
@@ -8778,7 +8792,8 @@ constant index (`vv[0]` beside a walk over `vv[1]`) reaches no walk the form fol
 form follows no move of the holder itself (guard
 `loft-suite/rules/iteration/I-Position/2834-a-move-of-a-sibling-or-a-copy-leaves-the-walks-index.loft`).  Every other move — through
 a callee, a function value, another parameter shared at a call, a sibling or a copy that may be
-the walked vector, a vector read under a keyed lookup — keeps the walk on the table, which
+the walked vector, a vector read under a keyed lookup whose key the body assigns — keeps the
+walk on the table, which
 follows any move.  A walk's source read
 through `x!`, a `??` default or a choice is where each value it can be is (guard
 `loft-suite/rules/iteration/I-Position/2833-a-walk-over-an-unwrap-a-default-or-a-choice-follows-the-moves-of-what-it-walks.loft`).

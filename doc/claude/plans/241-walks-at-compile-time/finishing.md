@@ -231,10 +231,12 @@ class the README started from, and no program measured has it.
    right on main.  The same form takes a walk over a slice (F5's slice whose end moves: the
    bound its step reads moves too), a `clear`, a body that reads `x#last`, a move through a `&`
    bind at the walked vector, a sibling at another constant index and a walk over `vv[k]!`.  A
-   second own removal in one pass removes nothing (loft#2846).  In one function, what stays on
-   the table is a move under a keyed lookup (`db.bags["a"]!.items`: the fix-up would read the
-   lookup again at each use) and a linked group's removal through its hash, whose position in
-   the vector only the store knows.
+   second own removal in one pass removes nothing (loft#2846).  A move through a keyed lookup
+   at a key the body keeps (`db.bags["a"]!.items`) and a linked group's removal through a
+   keyed member (`g.by_id[k] = null`) are followed too; both left `x#index` stale on the table
+   on main (loft#2852, loft#2851, fixed).  In one function the table keeps only what needs a
+   place the compiler cannot know: a group's removal under a slice walk (the bound needs the
+   record's true place) and a lookup whose key the body assigns.
 4. **What the table is for — DONE**: `c10-full-iterator.md` § S2v names each class that stays
    with its case, `(R-WalkPlain)` and `INTERNALS.md` § Vector walks say the same, and the
    decision is `@C195`.  The cases are suite cells under `I-Position`: F1

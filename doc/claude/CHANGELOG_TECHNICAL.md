@@ -37,9 +37,17 @@ All notable changes to the loft language and interpreter.
   - A move of a sibling at another constant index (`vv[0]` beside a walk over `vv[1]`) no
     longer reaches the walk.
   - A walk over `vv[k]!` follows its holder's moves as one over `vv[1]` does.
-- What stays on the table in one function: a move under a keyed lookup, and a linked group's
-  removal through its hash.
-- Guard: `rules/rewrites/R-WalkPlain/a-walk-over-a-slice-or-one-that-clears-follows-its-moves-without-the-table.loft`.
+  - A move through a keyed lookup at a key the body keeps (`db.bags["a"]!.items`) is followed
+    as one by the walked vector's name; two lookups at two constant keys are apart.  On the
+    table such a walk read `x#index` stale after the move (loft#2852).
+  - A record leaving a linked group through a keyed member (`g.by_id[k] = null`) is followed
+    as a removal where the record lay against the walk's own element.  On the table, `x#index`
+    read stale after it (loft#2851); a walk on the table now moves its index there too.
+- What stays on the table in one function: a group's removal under a slice walk, and a lookup
+  whose key the body assigns.
+- Guards: `rules/rewrites/R-WalkPlain/a-walk-over-a-slice-or-one-that-clears-follows-its-moves-without-the-table.loft`,
+  `rules/iteration/I-Index/2851-a-walk-follows-a-record-leaving-its-linked-group-through-a-keyed-member.loft`,
+  `rules/iteration/I-Index/2852-a-walk-over-a-keyed-lookup-follows-a-move-through-the-same-lookup.loft`.
 
 ### The walk census holds the loops that step plainly (@PLN241)
 
