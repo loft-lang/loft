@@ -188,8 +188,12 @@ impl WalkReplaceFn {
                 }
             }
         };
-        for (src, writes) in &mut self.active_walks {
-            src.iter_mut().chain(writes.iter_mut()).for_each(&mut fix);
+        for a in &mut self.active_walks {
+            a.src
+                .iter_mut()
+                .chain(a.writes.iter_mut())
+                .chain(a.inserts.iter_mut())
+                .for_each(&mut fix);
         }
         self.writes.iter_mut().for_each(|w| fix(&mut w.place));
         for w in &mut self.walks {
