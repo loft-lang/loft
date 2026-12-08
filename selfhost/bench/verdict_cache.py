@@ -630,6 +630,30 @@ def set_cgen_unit_exec(root, loft, env, path, got_c_sha, nrc, nout, nerr):
     })
 
 
+def get_lil_defined_verdict(root, loft, env, path, libs=()):
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    all_v = read_verdicts(root, cl["oracle"], pk)
+    frec = all_v.get("lil_def_front")
+    crec = all_v.get("lil_def_comp")
+    fr = frec.get("v") if frec and frec.get("d") == cl["front"] else None
+    co_dig = f"{cl['front']}:{cl['cgen']}"
+    co = crec.get("v") if crec and crec.get("d") == co_dig else None
+    return fr, co
+
+
+def set_lil_defined_verdict(root, loft, env, path, libs, fr, co):
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    updates = {}
+    if fr is not None:
+        updates["lil_def_front"] = {"d": cl["front"], "v": fr}
+    if co is not None:
+        updates["lil_def_comp"] = {"d": f"{cl['front']}:{cl['cgen']}", "v": co}
+    if updates:
+        update_verdicts(root, cl["oracle"], pk, updates)
+
+
 def _dir_stats(top):
     files, total = 0, 0
     if not os.path.isdir(top):

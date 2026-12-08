@@ -1,31 +1,34 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""The loft-in-loft gate: plain corpus programs held through both self-hosted halves.
+"""The loft-in-loft gate: non-diagnostic defined test programs held through both self-hosted halves.
 
-Every plain corpus program not listed in `loft_in_loft.fails.tsv` beside this file must pass
-both halves of the loft-written toolchain (@PLN91, doc/claude/plans/91-self-host/scope-pass-port.md):
+Every non-diagnostic defined `.loft` test program across the pinned language suite (`loft-suite/rules`),
+`tests/scripts`, `tests/docs`, `tests/reference`, `tests/comparisons`, and `lib/*/tests` not listed in
+`loft_in_loft.fails.tsv` beside this file must pass both halves of the loft-written toolchain
+(@PLN91, doc/claude/plans/91-self-host/test-runner.md Sub-arc C):
 
-  interpreter  the whole loft path — the elaborator, the scope pass, the IR passes, the
-               bytecode writer and the runner, all loft (`run_front.loft`, the `front` layer of
-               `run_image_survey.py`) — prints what `loft --interpret` prints and leaves no
-               store the interpreter does not;
-  compiler     the C generator in loft (`selfhost/front/cgen.loft`) writes the unit the Rust
-               writer writes, byte for byte, and that unit builds and runs as the interpreter
-               does (`cgen_survey.py --run`).
+  interpreter  the whole loft path — script desugar, elaborator (`--lib`, `loft.toml`), scope pass,
+               IR passes, bytecode writer and multi-function test runner (`run_front --tests` /
+               `--pure`) — agrees with `loft --tests` / `--interpret` under `LOFT_LEAK_CHECK=1`,
+               `@ARMED`, `@STORE_LIMIT`, `@EXPECT_FAIL`, `@IGNORE`, and `@ARGS`;
+  compiler     the loft front end writes the closed `ir::Bundle` (`run_front --emit-image`) and the
+               C generator in loft (`selfhost/front/cgen.loft`) emits the C program or `--tests`
+               unit, which compiles and passes every native-eligible test function.
 
-`loft_in_loft.fails.tsv` records only the holdouts that do not pass both halves yet, with each
-half's verdict (`<program>\\t<interpreter>\\t<compiler>`):
+`loft_in_loft.fails.tsv` is a shrink-only ratchet (`tests/doc_hygiene.rs`) recording only pre-existing
+holdouts (`<program>\\t<interpreter>\\t<compiler>`):
 
-  lil_check.py [--jobs N] [--shard K/N]         check the plain corpus (or shard K of N): exit 1
+  lil_check.py [--jobs N] [--shard K/N]         check the defined corpus (or shard K of N): exit 1
                                                 on any unlisted failure or wrong-answer regression;
                                                 a listed holdout that now passes prints FIXED
   lil_check.py --only-failing [--write]         re-check only the listed holdouts; --write prunes
                                                 newly passing ones and refreshes changed reasons
   lil_check.py [FILE…] [--candidates FILE…] [--write] [--jobs N]
-                                                check specific programs; --write updates their
-                                                entries in loft_in_loft.fails.tsv
-  lil_check.py --write [--jobs N]               sweep the whole plain corpus and re-pin
+                                                check specific `.loft` test files (including newly
+                                                added files outside the baseline); --write updates
+                                                corpus entries in loft_in_loft.fails.tsv
+  lil_check.py --write [--jobs N]               sweep the defined corpus and re-pin
                                                 loft_in_loft.fails.tsv to what still fails
   lil_check.py --build-tool {runner,cgen} [--out DIR]
                                                 build one self-host tool into DIR and exit
@@ -33,20 +36,40 @@ half's verdict (`<program>\\t<interpreter>\\t<compiler>`):
 Tools are cached by content digest under `target/selfhost-tools/` (`LOFT_NO_TOOL_CACHE=1`
 rebuilds); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
 """
-import argparse, concurrent.futures as cf, os, re, shutil, sys
+import argparse, concurrent.futures as cf, glob, os, re, shutil, subprocess, sys, tempfile
 import scratch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "selfhost", "cover"))
+sys.path.insert(0, os.path.join(ROOT, "selfhost", "front"))
 import baseline  # noqa: E402
 import census  # noqa: E402
 import cgen_survey  # noqa: E402
+import elab_gate  # noqa: E402
 import run_image_survey  # noqa: E402
 import verdict_cache  # noqa: E402
 
 FAILS = os.path.join(HERE, "loft_in_loft.fails.tsv")
+RUNTIME_DIR = os.path.join(ROOT, "src", "c")
+DIAGNOSTIC_ANN = re.compile(r"^\s*//\s*(?:@EXPECT_ERROR:|@EXPECT_WARNING:|#warn\s)", re.M)
+SCRIPT_ANN = re.compile(r"^\s*//\s*@SCRIPT\b", re.M)
+IGNORE_HEADER_RE = re.compile(r"^\s*//\s*@IGNORE\b")
+EXPECT_FAIL_RE = re.compile(r"^\s*//\s*@EXPECT_FAIL:\s*(.+)$")
+FN_HEAD_RE = re.compile(r"^\s*(?:pub\s+)?fn\s+([A-Za-z0-9_]+)")
+TYPE_HEAD_RE = re.compile(r"^\s*(?:pub\s+)?(?:value\s+)?(?:struct|enum)\s+")
+STORE_LIMIT_RE = re.compile(r"^\s*//\s*@STORE_LIMIT:\s*(\d+)", re.M)
+COMPILE_LIMITS = (
+    (re.compile(r"^\s*//\s*@LIMIT:\s*(\d+)", re.M), "LOFT_LIMIT"),
+    (re.compile(r"^\s*//\s*@FRAME_LIMIT:\s*(\d+)", re.M), "LOFT_FRAME_LIMIT"),
+)
+ARMED_LINE_RE = re.compile(r"^\s*//\s*@ARMED:(.*)$", re.M)
+ARMED_SWITCH_RE = re.compile(r"\b(LOFT_[A-Z0-9_]+)=([^\s`.,;)]+)")
+DOUBLE_FREE_RE = re.compile(r"\[double-free\] ([1-9][0-9]*) re-free|\[double-free\] store #[0-9]+ freed again")
+CWD_DIRECTIVE_RE = re.compile(r"^\s*#cwd\b", re.M)
+STORE_REPORT_RE = re.compile(r"^\s*store #\d+:.*\n?", re.M)
+OK_SUMMARY_RE = re.compile(r"^\s*ok\s+\S+\s+\((\d+)\s+fns?(?:,\s*\d+\s+ignored)?(?::\s*([^)]*))?\)\s*$")
 
 
 def build_runner(loft, out, env):
@@ -69,13 +92,47 @@ def path_of(name, suite):
     return os.path.join(ROOT, name)
 
 
-def plain_corpus(suite):
-    """Sorted machine-free names of every plain program in the corpus."""
+def is_diagnostic_file(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return DIAGNOSTIC_ANN.search(fh.read()) is not None
+    except OSError:
+        return False
+
+
+def defined_corpus(suite):
+    """Sorted machine-free names of every non-diagnostic defined `.loft` test across all 6 corpora."""
+    files = []
+    if suite and os.path.isdir(os.path.join(suite, "rules")):
+        for dp, _, fns in os.walk(os.path.join(suite, "rules")):
+            for fn in fns:
+                if fn.endswith(".loft"):
+                    files.append(os.path.join(dp, fn))
+    for rel_dir in (("tests", "scripts"), ("tests", "docs"), ("tests", "reference"), ("tests", "comparisons")):
+        top = os.path.join(ROOT, *rel_dir)
+        if os.path.isdir(top):
+            for fn in os.listdir(top):
+                if fn.endswith(".loft"):
+                    files.append(os.path.join(top, fn))
+    lib_top = os.path.join(ROOT, "lib")
+    if os.path.isdir(lib_top):
+        for pkg in os.listdir(lib_top):
+            tdir = os.path.join(lib_top, pkg, "tests")
+            if os.path.isdir(tdir):
+                for dp, _, fns in os.walk(tdir):
+                    for fn in fns:
+                        if fn.endswith(".loft"):
+                            files.append(os.path.join(dp, fn))
     return sorted({
         baseline.name_of(os.path.abspath(f), ROOT, suite)
-        for f in census.corpus(ROOT, suite if os.path.isdir(suite) else None, [], False)
-        if os.path.isfile(f) and census.plain(f)
+        for f in files
+        if os.path.isfile(f) and not is_diagnostic_file(f)
     })
+
+
+def plain_corpus(suite):
+    """Alias kept for callers importing `lil_check.plain_corpus`."""
+    return defined_corpus(suite)
 
 
 def read_fails():
@@ -104,10 +161,10 @@ def _clean_cell(s):
 def write_fails(rows):
     """Write `rows` (`{program: (interpreter_verdict, compiler_verdict)}`) sorted by program."""
     with open(FAILS, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("# Plain corpus programs that do not yet pass both halves of loft-in-loft:\n"
+        fh.write("# Non-diagnostic defined test programs that do not yet pass both halves of loft-in-loft:\n"
                  "#   <program> <TAB> <interpreter> <TAB> <compiler>\n"
-                 "# Every plain corpus program not listed here must pass both halves (`agree` and `pass`).\n"
-                 "# Checked by `selfhost/bench/lil_check.py`; updated by `lil_check.py --write`.\n")
+                 "# Every non-diagnostic defined test not listed here must pass both halves (`agree` and `pass`).\n"
+                 "# Shrink-only ratchet checked by `selfhost/bench/lil_check.py` and `tests/doc_hygiene.rs`.\n")
         for n in sorted(rows):
             fr, co = rows[n]
             fh.write(f"{n}\t{_clean_cell(fr)}\t{_clean_cell(co)}\n")
@@ -122,21 +179,343 @@ def _is_wrong_answer(fr, co):
     return fr.startswith("differ") or co.startswith("fail")
 
 
-def check(f, loft, runner, cgen, std, tmp, env, timeout, *, cacheable_cgen=True, skip_cgen_on_hold=False):
+def _proc(cmd, env, timeout, cwd=None):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", env=env, timeout=timeout, cwd=cwd)
+        return p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired:
+        return -9, "", "timeout"
+
+
+def _parse_test_meta(src):
+    """Extract `(ignore_file, ignore_fns, fail_file, fail_fns, user_args, src_fns)` matching `lil_test_ann`."""
+    in_header = True
+    ignore_file = False
+    ignore_fns = set()
+    fail_file = []
+    fail_fns = set()
+    src_fns = []
+    p_ignore = False
+    p_fail = []
+    user_args = []
+    for raw in src.splitlines():
+        tr = raw.strip()
+        m_fn = FN_HEAD_RE.match(tr)
+        if m_fn:
+            in_header = False
+            nm = m_fn.group(1)
+            if not raw[:len(raw) - len(raw.lstrip())]:
+                src_fns.append(nm)
+            if p_ignore:
+                ignore_fns.add(nm)
+            if p_fail:
+                fail_fns.add(nm)
+            p_ignore, p_fail = False, []
+            continue
+        if TYPE_HEAD_RE.match(tr):
+            in_header = False
+            if p_fail:
+                fail_file.extend(p_fail)
+            p_ignore, p_fail = False, []
+            continue
+        if not tr.startswith("//"):
+            if tr:
+                if p_fail:
+                    fail_file.extend(p_fail)
+                p_ignore, p_fail = False, []
+            continue
+        c = tr[2:].strip()
+        if c.startswith("@IGNORE"):
+            if in_header:
+                ignore_file = True
+            else:
+                p_ignore = True
+        elif c.startswith("@EXPECT_FAIL:"):
+            sub = c[len("@EXPECT_FAIL:"):].strip()
+            if sub:
+                if in_header:
+                    fail_file.append(sub)
+                else:
+                    p_fail.append(sub)
+        elif c.startswith("@ARGS:"):
+            toks = c[len("@ARGS:"):].split()
+            i = 0
+            while i < len(toks):
+                t = toks[i]
+                i += 1
+                if t in ("--lib", "--project", "--log-conf", "--width"):
+                    i += 1
+                elif t == "--production":
+                    pass
+                elif t.startswith("-"):
+                    if i < len(toks) and not toks[i].startswith("-"):
+                        i += 1
+                else:
+                    user_args.append(t)
+                    user_args.extend(toks[i:])
+                    break
+    if p_fail:
+        fail_file.extend(p_fail)
+    if p_ignore:
+        ignore_file = True
+    test_fns = [fn for fn in src_fns if fn.startswith("test_")] or (["main"] if "main" in src_fns else [])
+    return ignore_file, ignore_fns, bool(fail_file), fail_fns, user_args, test_fns
+
+
+def _cell_env_for(src, base_env):
+    cenv = {**base_env, "LOFT_LEAK_CHECK": "1", "LOFT_NATIVE_LEAK_CHECK": "1",
+            "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
+    m = STORE_LIMIT_RE.search(src)
+    if m:
+        cenv["LOFT_STORE_LIMIT"] = m.group(1)
+    for pat, var in COMPILE_LIMITS:
+        lm = pat.search(src)
+        if lm:
+            cenv[var] = lm.group(1)
+    for line in ARMED_LINE_RE.findall(src):
+        cenv.update(ARMED_SWITCH_RE.findall(line))
+    return cenv
+
+
+def _classify_runner_stop(rc2, out2, err2):
+    if rc2 == 0:
+        return ""
+    text = (err2.strip() or out2.strip())
+    first = _clean_cell((text.splitlines() or [""])[-1])
+    m_ref = re.search(r"^\s*refused:\s*([^\n]+)", text, re.M)
+    if rc2 == 4 or m_ref:
+        return f"refused {_clean_cell(m_ref.group(1) if m_ref else first)[:100]}".strip()
+    m_uns = re.search(r"^\s*unscoped:\s*([^\n]+)", text, re.M)
+    if rc2 == 5 or m_uns:
+        reason = _clean_cell((m_uns.group(1) if m_uns else first).split(": ", 1)[-1])[:100]
+        return f"unscoped {reason}".strip()
+    m_unp = re.search(r"^\s*unpassed:\s*([^\n]+)", text, re.M)
+    if rc2 == 6 or m_unp:
+        reason = _clean_cell((m_unp.group(1) if m_unp else first).split(": ", 1)[-1])[:100]
+        return f"unpassed {reason}".strip()
+    if "not carried by the bytecode writer in loft" in text:
+        return "unwritten"
+    m = re.search(r"^\s*(?:stopped:\s*)?not carried:\s*([^\n]+)", text, re.M)
+    if m:
+        return f"stopped {_clean_cell(m.group(1))[:100]}".strip()
+    if rc2 == -9:
+        return "fault timeout"
+    return ""
+
+
+def _fmt_runner_fault(out_g, err_g, rc_g):
+    for raw in (out_g + "\n" + err_g).splitlines():
+        tr = raw.strip()
+        if tr.startswith("FAIL ") and "::" in tr:
+            cleaned = _clean_cell(re.sub(r"^FAIL\s+\S+::", "FAIL ", tr))
+            return f"fault {cleaned[:90]}".strip()
+    return f"fault exit {rc_g}"
+
+
+def _is_legacy_plain(f, suite):
+    in_legacy_home = (
+        f.startswith(os.path.join(ROOT, "tests", "scripts") + os.sep)
+        or (suite and f.startswith(os.path.abspath(suite) + os.sep))
+    )
+    return in_legacy_home and census.plain(f)
+
+
+def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suite, *,
+                             cacheable=True, skip_cgen_on_hold=False):
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        src = fh.read()
+    libs = tuple(elab_gate.lib_dirs(src, f))
+    if cacheable and verdict_cache.enabled():
+        cfr, cco = verdict_cache.get_lil_defined_verdict(ROOT, loft, env, f, libs)
+        if cfr is not None and (cco is not None or (skip_cgen_on_hold and cfr != "agree")):
+            return cfr, (cco if cco is not None else "skipped (front held)")
+    ignore_file, ignore_fns, fail_file, fail_fns, user_args, src_test_fns = _parse_test_meta(src)
+    if ignore_file:
+        if cacheable and verdict_cache.enabled():
+            verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, "agree", "pass")
+        return "agree", "pass"
+
+    is_script = SCRIPT_ANN.search(src) is not None
+    has_cwd = CWD_DIRECTIVE_RE.search(src) is not None
+    suite_abs = os.path.abspath(suite) if suite else ""
+    run_cwd = suite_abs if (suite_abs and f.startswith(suite_abs + os.sep)) else ROOT
+    job_tmp = tempfile.mkdtemp(prefix="def-", dir=tmp)
+    try:
+        cenv = {**_cell_env_for(src, env), "TMPDIR": job_tmp}
+        check_df = bool(cenv.get("LOFT_DOUBLE_FREE"))
+
+        # ── Half 1: Self-hosted front end + bytecode runner ──
+        discovered_fns = None
+        if is_script:
+            rc_w, out_w, err_w = _proc([loft, "--interpret", f], cenv, timeout, cwd=run_cwd)
+            rc_g, out_g, err_g = _proc([runner, "--tests", std, f], cenv, timeout, cwd=run_cwd)
+            stop = _classify_runner_stop(rc_g, out_g, err_g)
+            if stop:
+                front = stop
+            elif check_df and DOUBLE_FREE_RE.search(out_g + err_g):
+                front = "fault double-free"
+            elif rc_w == 0 and rc_g == 0:
+                g_lines = out_g.splitlines()
+                if g_lines and OK_SUMMARY_RE.match(g_lines[-1]):
+                    m_ok = OK_SUMMARY_RE.match(g_lines[-1])
+                    discovered_fns = [x.strip() for x in (m_ok.group(2) or "").split(",") if x.strip()]
+                    body_g = "\n".join(g_lines[:-1]) + ("\n" if len(g_lines) > 1 else "")
+                else:
+                    body_g = out_g
+                if STORE_REPORT_RE.sub("", body_g) == STORE_REPORT_RE.sub("", out_w):
+                    front = "agree"
+                else:
+                    front = "differ stdout mismatch"
+            elif rc_w != 0:
+                front = f"differ silent-pass (oracle exit {rc_w})" if rc_g == 0 else f"oracle-fail exit {rc_w}"
+            else:
+                front = _fmt_runner_fault(out_g, err_g, rc_g)
+        else:
+            rc_w, out_w, err_w = _proc([loft, "--tests", f], cenv, timeout, cwd=run_cwd)
+            rc_g, out_g, err_g = _proc([runner, "--tests", std, f], cenv, timeout, cwd=run_cwd)
+            stop = _classify_runner_stop(rc_g, out_g, err_g)
+            if stop:
+                front = stop
+            elif check_df and DOUBLE_FREE_RE.search(out_g + err_g):
+                front = "fault double-free"
+            elif rc_w == 0 and rc_g == 0:
+                g_lines = out_g.splitlines()
+                if g_lines and OK_SUMMARY_RE.match(g_lines[-1]):
+                    m_ok = OK_SUMMARY_RE.match(g_lines[-1])
+                    discovered_fns = [x.strip() for x in (m_ok.group(2) or "").split(",") if x.strip()]
+                front = "agree"
+            elif rc_w != 0:
+                front = f"differ silent-pass (oracle exit {rc_w})" if rc_g == 0 else f"oracle-fail exit {rc_w}"
+            else:
+                front = _fmt_runner_fault(out_g, err_g, rc_g)
+
+        if skip_cgen_on_hold and front != "agree":
+            if cacheable and verdict_cache.enabled():
+                verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, None)
+            return front, "skipped (front held)"
+
+        # ── Half 2: Pure Loft front end (`--emit-image`) -> Loft `cgen` -> `cc` -> execute ──
+        st_path = os.path.join(job_tmp, "prog.store")
+        got_c = os.path.join(job_tmp, "prog.c")
+        exe = os.path.join(job_tmp, "prog.exe")
+        rc_e, out_e, err_e = _proc([runner, "--emit-image", st_path, f, std], cenv, timeout, cwd=run_cwd)
+        if rc_e != 0 or not os.path.exists(st_path):
+            stop_e = _classify_runner_stop(rc_e, out_e, err_e) or f"exit {rc_e}"
+            comp = f"refused ({stop_e})"
+            if cacheable and verdict_cache.enabled():
+                verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, comp)
+            return front, comp
+
+        exec_cwd = run_cwd if has_cwd else os.path.dirname(f)
+        exec_env = {**cenv, "LOFT_SOURCE_DIR": os.path.dirname(f)}
+
+        if is_script:
+            if discovered_fns is not None and len(discovered_fns) == 0:
+                comp = "pass"
+            else:
+                rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR], cenv, timeout, cwd=run_cwd)
+                if rc_c != 0 or not os.path.exists(got_c):
+                    cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
+                    comp = f"refused {cwhat}".strip()
+                else:
+                    rc_cc, _, err_cc = _proc(["cc", "-O1", "-std=c11", f"-I{RUNTIME_DIR}", got_c, "-lm", "-lpthread", "-ldl", "-o", exe],
+                                             cenv, timeout, cwd=run_cwd)
+                    if rc_cc != 0:
+                        err_ln = _clean_cell(next((l for l in err_cc.splitlines() if "error:" in l), "cc error"))[:110]
+                        comp = f"nobuild {err_ln}"
+                    else:
+                        rc_x, out_x, err_x = _proc([exe, *user_args], exec_env, timeout, cwd=exec_cwd)
+                        if check_df and DOUBLE_FREE_RE.search(out_x + err_x):
+                            comp = "fault double-free"
+                        elif rc_x == 0:
+                            if STORE_REPORT_RE.sub("", out_x) == STORE_REPORT_RE.sub("", out_w):
+                                comp = "pass"
+                            else:
+                                comp = "fail stdout mismatch"
+                        else:
+                            tail = _clean_cell((err_x.strip().splitlines() or [""])[-1])[:80]
+                            comp = f"fault exit {rc_x} {tail}".strip()
+        else:
+            # Native test mode skips @IGNORE and @EXPECT_FAIL functions (`src/test_runner.rs:1869-1895`).
+            if fail_file:
+                comp = "pass"
+            else:
+                cand_fns = discovered_fns if discovered_fns is not None else src_test_fns
+                native_fns = [fn for fn in cand_fns if fn not in ignore_fns and fn not in fail_fns]
+                if not native_fns:
+                    comp = "pass"
+                elif user_args and native_fns == ["main"]:
+                    rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR], cenv, timeout, cwd=run_cwd)
+                    if rc_c != 0 or not os.path.exists(got_c):
+                        cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
+                        comp = f"refused {cwhat}".strip()
+                    else:
+                        rc_cc, _, err_cc = _proc(["cc", "-O1", "-std=c11", f"-I{RUNTIME_DIR}", got_c, "-lm", "-lpthread", "-ldl", "-o", exe],
+                                                 cenv, timeout, cwd=run_cwd)
+                        if rc_cc != 0:
+                            err_ln = _clean_cell(next((l for l in err_cc.splitlines() if "error:" in l), "cc error"))[:110]
+                            comp = f"nobuild {err_ln}"
+                        else:
+                            rc_x, out_x, err_x = _proc([exe, *user_args], exec_env, timeout, cwd=exec_cwd)
+                            if check_df and DOUBLE_FREE_RE.search(out_x + err_x):
+                                comp = "fault double-free"
+                            elif rc_x == 0:
+                                comp = "pass"
+                            else:
+                                tail = _clean_cell((err_x.strip().splitlines() or [""])[-1])[:80]
+                                comp = f"fault exit {rc_x} {tail}".strip()
+                else:
+                    fn_flags = [arg for fn in native_fns for arg in ("--fn", fn)]
+                    rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR, "--tests", *fn_flags], cenv, timeout, cwd=run_cwd)
+                    if rc_c != 0 or not os.path.exists(got_c):
+                        cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
+                        if "no test functions" in cwhat:
+                            comp = "pass"
+                        else:
+                            comp = f"refused {cwhat}".strip()
+                    else:
+                        rc_cc, _, err_cc = _proc(["cc", "-O1", "-std=c11", f"-I{RUNTIME_DIR}", got_c, "-lm", "-lpthread", "-ldl", "-o", exe],
+                                                 cenv, timeout, cwd=run_cwd)
+                        if rc_cc != 0:
+                            err_ln = _clean_cell(next((l for l in err_cc.splitlines() if "error:" in l), "cc error"))[:110]
+                            comp = f"nobuild {err_ln}"
+                        else:
+                            failed_fn = ""
+                            for fn in native_fns:
+                                rc_x, out_x, err_x = _proc([exe, fn], exec_env, timeout, cwd=exec_cwd)
+                                if rc_x != 0 or (check_df and DOUBLE_FREE_RE.search(out_x + err_x)):
+                                    tail = _clean_cell((err_x.strip().splitlines() or out_x.strip().splitlines() or [f"exit {rc_x}"])[-1])[:80]
+                                    failed_fn = f"{fn}: {tail}"
+                                    break
+                            comp = f"fault {failed_fn}" if failed_fn else "pass"
+
+        if cacheable and verdict_cache.enabled():
+            verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, comp)
+        return front, comp
+    finally:
+        shutil.rmtree(job_tmp, ignore_errors=True)
+
+
+def check(f, loft, runner, cgen, std, tmp, env, timeout, *, suite=None, cacheable_cgen=True, skip_cgen_on_hold=False):
     """(interpreter verdict, compiler verdict): `agree`/`pass` when the half holds, else what it read."""
     if not os.path.isfile(f):
         return "missing: not in the suite this tree pins", "missing"
-    front_env = {**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
-    _, fv, what = run_image_survey.one(f, loft, runner, tmp, front_env, timeout, front_std=std)
-    front = "agree" if fv == "agree" else f"{fv} {what[0] if what else ''}".strip()
-    if skip_cgen_on_hold and front != "agree":
-        if cacheable_cgen and verdict_cache.enabled():
-            ccv, ccwhat = verdict_cache.get_cgen_run_verdict(ROOT, loft, env, f)
-            if ccv is not None:
-                return front, _fmt_comp(ccv, ccwhat)
-        return front, "skipped (front held)"
-    _, cv, cwhat = cgen_survey.run_one(f, loft, cgen, tmp, env, timeout, cacheable_gen=cacheable_cgen)
-    return front, _fmt_comp(cv, cwhat)
+    if _is_legacy_plain(f, suite):
+        front_env = {**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
+        _, fv, what = run_image_survey.one(f, loft, runner, tmp, front_env, timeout, front_std=std)
+        front = "agree" if fv == "agree" else f"{fv} {what[0] if what else ''}".strip()
+        if skip_cgen_on_hold and front != "agree":
+            if cacheable_cgen and verdict_cache.enabled():
+                ccv, ccwhat = verdict_cache.get_cgen_run_verdict(ROOT, loft, env, f)
+                if ccv is not None:
+                    return front, _fmt_comp(ccv, ccwhat)
+            return front, "skipped (front held)"
+        _, cv, cwhat = cgen_survey.run_one(f, loft, cgen, tmp, env, timeout, cacheable_gen=cacheable_cgen)
+        return front, _fmt_comp(cv, cwhat)
+    return _check_defined_non_plain(
+        f, loft, runner, cgen, std, tmp, env, timeout, suite,
+        cacheable=cacheable_cgen, skip_cgen_on_hold=skip_cgen_on_hold,
+    )
 
 
 def parse_shard(spec):
@@ -152,26 +531,32 @@ def parse_shard(spec):
     return k, n
 
 
-def resolve_candidates(raw_items, suite, corpus_set, known_fails):
-    """Resolve CLI paths or corpus names to `(eligible_names, skipped_rows)`."""
-    names, skipped, seen = [], [], set()
+def resolve_candidates(raw_items, suite):
+    """Resolve CLI paths or corpus names to `(entries, skipped_rows)` where each entry is `(name, abs_path)`."""
+    entries, skipped, seen = [], [], set()
     for raw in raw_items:
         if raw.startswith("loft-suite/") and os.path.isfile(path_of(raw, suite)):
+            abs_p = os.path.abspath(path_of(raw, suite))
             name = raw
-        elif os.path.isfile(os.path.join(ROOT, raw)):
-            name = baseline.name_of(os.path.realpath(os.path.join(ROOT, raw)), ROOT, suite)
+        elif not os.path.isabs(raw) and os.path.isfile(os.path.join(ROOT, raw)):
+            abs_p = os.path.realpath(os.path.join(ROOT, raw))
+            name = baseline.name_of(abs_p, ROOT, suite)
         elif os.path.isfile(raw):
-            name = baseline.name_of(os.path.realpath(raw), ROOT, suite)
+            abs_p = os.path.realpath(raw)
+            name = baseline.name_of(abs_p, ROOT, suite) if (
+                abs_p.startswith(os.path.realpath(ROOT) + os.sep)
+                or (suite and abs_p.startswith(os.path.realpath(suite) + os.sep))
+            ) else raw
         else:
             sys.exit(f"candidate not found: {raw}")
         if name in seen:
             continue
         seen.add(name)
-        if name not in corpus_set and name not in known_fails:
-            skipped.append(name)
+        if is_diagnostic_file(abs_p):
+            skipped.append((name, "diagnostic (@EXPECT_ERROR/@EXPECT_WARNING) test — gated in Sub-arc D"))
             continue
-        names.append(name)
-    return names, skipped
+        entries.append((name, abs_p))
+    return entries, skipped
 
 
 def main():
@@ -182,14 +567,14 @@ def main():
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 6))
     ap.add_argument("--timeout", type=int, default=300)
-    ap.add_argument("--shard", default=None, help="K/N: check every N-th plain corpus program from offset K")
+    ap.add_argument("--shard", default=None, help="K/N: check every N-th defined corpus program from offset K")
     ap.add_argument("--only-failing", action="store_true",
                     help="re-check only the holdouts currently listed in loft_in_loft.fails.tsv")
     ap.add_argument("--build-tool", choices=("runner", "cgen"), default=None,
                     help="build only one self-host tool into --out and exit")
     ap.add_argument("--out", default=None, help="output directory for --build-tool")
     ap.add_argument("--discover", action="store_true",
-                    help="check the whole plain corpus (default when no files or --shard are given)")
+                    help="check the whole non-diagnostic defined corpus (default when no files or --shard are given)")
     ap.add_argument("--both-halves", action="store_true",
                     help="kept for CLI compatibility (both halves now run on holdouts too)")
     ap.add_argument("--skip-cgen-on-hold", action="store_true",
@@ -217,23 +602,26 @@ def main():
         else:
             print(build_cgen(o.loft, out, env))
         return 0
-    corpus = plain_corpus(suite)
+    corpus = defined_corpus(suite)
     corpus_set = set(corpus)
     known_fails = read_fails()
     skipped = []
+    explicit_paths = {}
     if cand_args:
-        names, skipped = resolve_candidates(cand_args, suite, corpus_set, known_fails)
-        for s in skipped:
-            print(f"skip\t{s}\tnot a plain corpus program")
-        if not names:
-            print("0 eligible plain corpus candidates to check")
+        entries, skipped = resolve_candidates(cand_args, suite)
+        for s, why in skipped:
+            print(f"skip\t{s}\t{why}")
+        if not entries:
+            print("0 eligible non-diagnostic defined test candidates to check")
             return 0
+        names = [n for n, _ in entries]
+        explicit_paths = dict(entries)
     elif o.only_failing:
         names = [n for n in sorted(known_fails) if n in corpus_set]
         if not names:
             if o.write and known_fails:
                 write_fails({})
-            print("0 listed failing programs remain in the plain corpus")
+            print("0 listed failing programs remain in the defined corpus")
             return 0
     else:
         names = [n for i, n in enumerate(corpus) if i % shard[1] == shard[0]] if shard else corpus
@@ -254,9 +642,9 @@ def main():
         with cf.ThreadPoolExecutor(o.jobs) as ex:
             futs = {
                 ex.submit(
-                    check, os.path.abspath(path_of(n, suite)), o.loft, runner, cgen, std, tmp, env,
-                    o.timeout, cacheable_cgen=not pre_cgen,
-                    skip_cgen_on_hold=o.skip_cgen_on_hold,
+                    check, explicit_paths.get(n) or os.path.abspath(path_of(n, suite)),
+                    o.loft, runner, cgen, std, tmp, env, o.timeout, suite=suite,
+                    cacheable_cgen=not pre_cgen, skip_cgen_on_hold=o.skip_cgen_on_hold,
                 ): n
                 for n in names
             }
