@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// a closure made inside a par worker reads the worker's record parameter.
+// EXPECT: 101;102;103;104;
+struct R { v: integer }
+fn work(a: integer, r: R) -> integer { g = fn() -> integer { r.v + a }; g() }
+fn main() {
+  vs = [1, 2, 3, 4]; r = R { v: 100 }; s = "";
+  for a in vs par(b = work(a, r), 2) { s += "{b};"; }
+  println("{s}");
+}

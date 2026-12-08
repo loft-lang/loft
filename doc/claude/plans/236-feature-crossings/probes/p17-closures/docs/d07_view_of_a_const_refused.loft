@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// § Capture rules: …and so is a capture of a view of one.
+// EXPECT: error: Cannot modify 'i' from a closure
+struct S { a: integer }
+struct W { s: S }
+fn f(w: const W) -> integer { i = w.s; c = fn() -> integer { i.a = 2; i.a }; c() }
+fn main() { w = W { s: S { a: 1 } }; println("{f(w)} {w.s.a}"); }

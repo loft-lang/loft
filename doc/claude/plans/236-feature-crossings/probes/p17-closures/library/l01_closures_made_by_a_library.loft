@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// two counters from a library's factory count apart, and the library calls one back three times.
+// EXPECT: 11 12 21 15
+use clolib::*;
+fn main() { c = counter(10); d = counter(20); println("{c()} {c()} {d()} {call_n(c, 3)}"); }

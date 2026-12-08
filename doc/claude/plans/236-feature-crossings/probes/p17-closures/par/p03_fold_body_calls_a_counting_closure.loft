@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// the fold body of a par loop runs in the parent: a counting closure called there adds 2, 4, 6, 8.
+// EXPECT: 2;6;12;20; 20
+fn dbl(x: integer) -> integer { x * 2 }
+fn main() {
+  vs = [1, 2, 3, 4]; total = 0;
+  add = fn(v: integer) -> integer { total += v; total };
+  s = "";
+  for a in vs par(b = dbl(a), 2) { s += "{add(b)};"; }
+  println("{s} {total}");
+}

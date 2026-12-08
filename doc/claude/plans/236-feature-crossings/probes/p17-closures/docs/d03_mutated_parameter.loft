@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// § Capture rules: a mutated parameter — the closure's writes are seen for the rest of the function, the caller's value is untouched.
+// EXPECT: 30 1
+fn f(n: integer) -> integer { c = fn() -> integer { n += 1; n }; c(); c(); n * 10 }
+fn main() { x = 1; r = f(x); println("{r} {x}"); }

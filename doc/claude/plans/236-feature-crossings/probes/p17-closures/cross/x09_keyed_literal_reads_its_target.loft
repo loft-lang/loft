@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (E-Asgn) the right side is evaluated before the write: a collection literal that reads the name it is assigned to, for a hash, a sorted, an index and a vector — no closure in it.
+// EXPECT: 11 11 11 11
+struct K { k: integer, a: integer }
+fn main() {
+  h: hash<K[k]> = [K { k: 1, a: 10 }];
+  h = [K { k: 1, a: (h[1].a ?? -1) + 1 }];
+  s: sorted<K[k]> = [K { k: 1, a: 10 }];
+  s = [K { k: 1, a: (s[1].a ?? -1) + 1 }];
+  i: index<K[k]> = [K { k: 1, a: 10 }];
+  i = [K { k: 1, a: (i[1].a ?? -1) + 1 }];
+  v = [10];
+  v = [v[0] + 1];
+  println("{h[1].a ?? -1} {s[1].a ?? -1} {i[1].a ?? -1} {v[0]}");
+}

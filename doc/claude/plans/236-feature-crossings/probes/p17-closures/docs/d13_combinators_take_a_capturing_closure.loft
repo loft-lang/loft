@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// LOFT_DATA.md: `reduce`, `map` and `filter` take a capturing lambda, a fn-ref variable and the short form, over a vector, a keyed collection and a generator.
+// EXPECT: 60 3 36 [20,30] [2,3,4] [10,20,30]
+struct Row { k: integer, v: integer }
+fn gen(n: integer) -> iterator<integer> { for i in 0..n { yield i; } }
+fn main() {
+  k = 10; seen = 0;
+  v = [1, 2, 3];
+  r = reduce(v, 0, fn(acc: integer, x: integer) -> integer { seen += 1; acc + x * k });
+  add = fn(acc: integer, x: integer) -> integer { acc + x + k };
+  r2 = v.reduce(0, add);
+  s: sorted<Row[k]> = [Row { k: 2, v: 20 }, Row { k: 1, v: 10 }];
+  m = s.map(fn(e: Row) -> integer { e.v + k });
+  f = gen(5).filter(fn(i: integer) -> boolean { i * k >= 20 });
+  short = v.map(|x| { x * k });
+  println("{r} {seen} {r2} {m} {f} {short}");
+}

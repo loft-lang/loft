@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// § Capture rules: a mutated text capture from a parameter, inside a function that answers a text.
+// EXPECT: abc a
+fn build(s: text) -> text { add = fn(t: text) -> integer { s += t; len(s) }; add("b"); add("c"); s }
+fn main() { t = "a"; r = build(t); println("{r} {t}"); }

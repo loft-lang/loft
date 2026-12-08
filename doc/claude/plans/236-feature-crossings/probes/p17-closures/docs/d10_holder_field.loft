@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// § Limitations: a struct field on its own holds a capturing closure.
+// EXPECT: 6
+struct Holder { f: fn(integer) -> integer }
+fn main() { a = 5; h = Holder { f: fn(x: integer) -> integer { x + a } }; println("{h.f(1)}"); }

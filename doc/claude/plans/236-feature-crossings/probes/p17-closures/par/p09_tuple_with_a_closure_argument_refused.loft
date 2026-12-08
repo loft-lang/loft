@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// the same refusal reaches a closure that is a member of a tuple argument.
+// EXPECT: error: par worker 'work': function argument for 't' must be a named function or non-capturing fn(...)
+fn work(a: integer, t: (integer, fn() -> integer)) -> integer { t.1() + a * 100 + t.0 }
+fn main() {
+  vs = [1, 2, 3, 4]; n = 0;
+  t = (0, fn() -> integer { n += 1; n });
+  s = 0;
+  for a in vs par(b = work(a, t), 2) { s += b; }
+  println("{s} n={n}");
+}
