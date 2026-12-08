@@ -3,11 +3,14 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN91 — multi-function self-hosted test runner (`doc/claude/plans/91-self-host/test-runner.md`
-// Sub-arc A): compiles a `.loft` test file once through the loft front end (`el` -> `scope_check`
-// -> `ir_passes` -> `bgen_image`), discovers its callable test entry points (`test_*` narrowing
-// and `::name` / `::{a,b}` selectors), and executes each on a fresh `State` with store-mark
-// isolation, void-return store-leak verification (`LOFT_LEAK_CHECK`), `@EXPECT_FAIL` substring
-// matching, `@IGNORE`, `@STORE_LIMIT`, and `@ARGS` positional arguments.
+// Sub-arcs A & B): compiles `.loft` test files purely in loft from a single standard-library image
+// (`std.store`, zero per-test host `loft` calls), desugaring beginner/comparison scripts
+// (`script.loft`), resolving `@ARGS` (`--lib`, `--project`, `--production`, `--log-conf`,
+// `--width 32`, positional `argv`), sharing `TestBase` library parses across sibling files with
+// identical leading `#directive` + `use` regions (`loft#925`), anchoring execution at `source_dir`
+// unless `#cwd` (`loft#2234`), and executing every discovered test function on a fresh `State`
+// with store-watermark isolation, void-return leak checks, `@EXPECT_FAIL`, `@IGNORE`, and
+// `@STORE_LIMIT` — or saving the closed `ir::Bundle` (`emit_closed_image`) for `cgen`.
 
 use lex;
 use syntax;
@@ -33,6 +36,7 @@ use bgen_image;
 use state;
 use fill_run;
 use crt;
+use script;
 use lil_test_ann;
 
 pub struct TestOutcome {
@@ -50,6 +54,14 @@ pub struct FileReport {
   pub ignored: integer,
   pub stop_code: integer,
   pub stop_reason: text,
+  pub is_script: boolean,
+}
+
+pub struct TestBaseSlot {
+  pub key: text,
+  pub seen: integer,
+  pub ok: boolean,
+  pub el: el::El,
 }
 
 fn empty_report(path: text) -> FileReport {
@@ -61,11 +73,243 @@ fn empty_report(path: text) -> FileReport {
     ignored: 0,
     stop_code: 0,
     stop_reason: "",
+    is_script: false,
   }
 }
 
+fn parent_dir(f: text) -> text {
+  last = -1;
+  for i in 0..f.size() {
+    if f.byte_at(i) == 47 {
+      last = i;
+    }
+  }
+  if last < 0 { "" } else if last == 0 { "/" } else { f[0..last] }
+}
+
+fn base_name(f: text) -> text {
+  d = parent_dir(f);
+  if d == "" { f } else if d == "/" { f[1..f.size()] } else { f[d.size() + 1..f.size()] }
+}
+
+// Resolve a `--lib` or `--project` directory from `@ARGS` / CLI against the invocation directory,
+// falling back to the language-suite root when `f` lies inside `<suite>/rules/...` (`elab_gate.py`).
+fn resolve_dir_for(f: text, raw: text) -> text {
+  if raw == "" || raw.starts_with("/") || exists(raw) {
+    return raw;
+  }
+  rules_at = f.find("/rules/") ?? -1;
+  if rules_at > 0 {
+    suite_cand = "{f[0..rules_at]}/{raw}";
+    if exists(suite_cand) {
+      return suite_cand;
+    }
+  }
+  fdir = parent_dir(f);
+  if fdir != "" {
+    rel_cand = "{fdir}/{raw}";
+    if exists(rel_cand) {
+      return rel_cand;
+    }
+  }
+  raw
+}
+
+struct ResolvedLibs {
+  lib_dirs: vector<text>,
+  flag_lib_dirs: vector<text>,
+}
+
+fn resolve_libs(f: text, cli_libs: vector<text>, cli_project: text, ann: lil_test_ann::Annotations) -> ResolvedLibs {
+  lib_dirs: vector<text> = [];
+  flag_dirs: vector<text> = [];
+  if ann.project != "" {
+    p = resolve_dir_for(f, ann.project);
+    lib_dirs += ["{p}/lib"];
+  }
+  if cli_project != "" {
+    p = resolve_dir_for(f, cli_project);
+    pl = "{p}/lib";
+    if !lib_dirs.contains(pl) {
+      lib_dirs += [pl];
+    }
+  }
+  for cl in cli_libs {
+    r = resolve_dir_for(f, cl);
+    if r != "" {
+      if !flag_dirs.contains(r) {
+        flag_dirs += [r];
+      }
+      if !lib_dirs.contains(r) {
+        lib_dirs += [r];
+      }
+    }
+  }
+  for ex in ann.extra_lib_dirs {
+    r = resolve_dir_for(f, ex);
+    if r != "" {
+      if !flag_dirs.contains(r) {
+        flag_dirs += [r];
+      }
+      if !lib_dirs.contains(r) {
+        lib_dirs += [r];
+      }
+    }
+  }
+  ResolvedLibs { lib_dirs: lib_dirs, flag_lib_dirs: flag_dirs }
+}
+
+// `src/test_runner.rs::leading_use_region` (`loft#925`): verbatim optional top-of-file `#directive`
+// plus complete `;`-terminated `use` statements, or `""` when the file must parse on its own.
+pub fn leading_use_region(source: text) -> text {
+  region = "";
+  pending = "";
+  saw_use = false;
+  for raw in source.split('\n') {
+    line = raw.trim();
+    if pending != "" {
+      pending += " {line}";
+    } else if line == "" || line.starts_with("//") {
+      continue;
+    } else if line.starts_with("#") {
+      if saw_use || region != "" {
+        return "";
+      }
+      region += "{line}\n";
+      continue;
+    } else if !(line == "use" || line.starts_with("use ") || line.starts_with("use\t")) {
+      break;
+    } else {
+      pending = line;
+    }
+    semi = pending.find(";") ?? -1;
+    if semi < 0 {
+      continue;
+    }
+    tail = pending[semi + 1..pending.size()].trim();
+    if tail != "" && !tail.starts_with("//") {
+      return "";
+    }
+    region += "{pending[0..semi + 1]}\n";
+    pending = "";
+    saw_use = true;
+  }
+  if pending != "" || !saw_use {
+    return "";
+  }
+  region
+}
+
+fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
+  e.source = el::MAIN_SOURCE;
+  e.first_pass = true;
+  e.line = 0;
+  el::reset_uses(e);
+  el_definitions::elab_file(e, tree);
+  el_definitions::resolve_adopted_stubs(e);
+  el_definitions::reserve_late_return_buffers(e);
+  e.first_pass = false;
+  e.line = 0;
+  el::reset_uses(e);
+  el_definitions::elab_file(e, tree);
+  el_definitions::finish_deferred_imports(e);
+  el_ex_call::rebuild_stale(e);
+  el_tret::promote_text_returns(e);
+  el_buffers::promote_work_buffers(e);
+  el_store_text::mint_store_text_instances(e);
+  el_refhome::check_stored_reference_homes(e);
+  el_refhome::check_later_fresh_binds(e);
+  el_drop::synth_copy_cascades(e);
+  el_upgrade::synth_upgrade_drain(e);
+  el_drop::synth_drop_cascades(e);
+  el_definitions::mark_width32(e, upto);
+}
+
+fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs) -> el::El? {
+  p = syntax::prepare(lex::lex(region));
+  tree = syntax::parse_file(p);
+  if tree == null {
+    return null;
+  }
+  e = el::new_el(p, base_file, false);
+  e.lib_dirs = libs.lib_dirs;
+  e.flag_lib_dirs = libs.flag_lib_dirs;
+  for ln in region.split('\n') {
+    e.lines += [ln];
+  }
+  el::load_base(e, base, upto, types_upto);
+  finish_elab_passes(e, tree ?? 0, upto);
+  if len(e.refused) > 0 {
+    return null;
+  }
+  el::freeze_uses(e);
+  e
+}
+
+fn env_flag_on(name: text) -> boolean {
+  v = env_variable(name) ?? "";
+  v == "1" || v == "true"
+}
+
+fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f: text, active_src: text, libs: ResolvedLibs, bases: &vector<TestBaseSlot>) -> el::El? {
+  if env_flag_on("LOFT_NO_TEST_BASE") {
+    return null;
+  }
+  region = leading_use_region(active_src);
+  if region == "" {
+    return null;
+  }
+  dir = parent_dir(f);
+  key = "{dir}\t{libs.lib_dirs.join(":")}\t{libs.flag_lib_dirs.join(":")}\t{region}";
+  idx = -1;
+  for s in bases {
+    if s.key == key {
+      idx = s#index;
+    }
+  }
+  if idx < 0 {
+    dummy = el::new_el(syntax::prepare(lex::lex("")), "", false);
+    bases += [TestBaseSlot { key: key, seen: 1, ok: false, el: dummy }];
+    return null;
+  }
+  if bases[idx]!.seen == 1 {
+    base_file = if dir == "" { "__loft_test_base.loft" } else { "{dir}/__loft_test_base.loft" };
+    built = build_test_base_el(base, upto, types_upto, base_file, region, libs);
+    if env_flag_on("LOFT_TEST_BASE_REPORT") {
+      one_line = region.replace("\n", " ").trim();
+      if built != null {
+        eprintln("loft: test base shared — {one_line}");
+      } else {
+        eprintln("loft: test base refused — {one_line}");
+      }
+    }
+    bases[idx].seen = 2;
+    if built != null {
+      bases[idx].ok = true;
+      bases[idx].el = built!;
+    }
+  }
+  if !bases[idx]!.ok {
+    return null;
+  }
+  bases[idx]!.el
+}
+
 // `src/test_runner.rs:1758-1812`: callable `MAIN_SOURCE` functions, narrowed to `test_*` when any
-// `test_*` exists unless a `::selector` overrides the set.
+// `test_*` exists unless a `::selector` overrides the set — or narrowed to `n_main` when `is_script`.
+pub fn discover_tests_mode(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::Selector, is_script: boolean) -> vector<integer> {
+  if is_script && !sel.has_filter {
+    main_nr = -1;
+    for d in b.data.definitions {
+      if d.def_type == 1 && d.source == el::MAIN_SOURCE && d.name == "n_main" {
+        main_nr = d#index;
+      }
+    }
+    return if main_nr >= 0 { [main_nr] } else { [] };
+  }
+  discover_tests(b, has_user_args, sel)
+}
+
 pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::Selector) -> vector<integer> {
   raw: vector<integer> = [];
   has_test_prefix = false;
@@ -123,47 +367,39 @@ fn env_store_limit() -> integer {
   if ev == "" { 0 } else { ev.trim() as integer ?? 0 }
 }
 
-// Compile `f` through the loft front end and install its bytecode + debug tables onto `img`.
-fn compile_into(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, f: text, src: text, ann: lil_test_ann::Annotations, rep: FileReport) -> ir::Bundle? {
+// Compile `f` through the loft front end (`script` -> `el` -> `scope_check` -> `ir_passes` ->
+// `store_records`), returning the closed `ir::Bundle`.
+pub fn compile_bundle(base: ir::Bundle, std: ir::Bundle, f: text, raw_src: text, ann: lil_test_ann::Annotations, cli_libs: vector<text>, cli_project: text, bases: &vector<TestBaseSlot>, rep: FileReport) -> ir::Bundle? {
   upto = el::std_count(std);
   types_upto = el::type_count(std);
-  p = syntax::prepare(lex::lex(src));
+  des = script::script_desugar_mapped(raw_src);
+  active_src = if des.ok { des.source } else { raw_src };
+  rep.is_script = des.ok || ann.script;
+  libs = resolve_libs(f, cli_libs, cli_project, ann);
+  seeded = maybe_seed_from_base(base, upto, types_upto, f, active_src, libs, bases);
+  p = syntax::prepare(lex::lex(active_src));
   tree = syntax::parse_file(p);
   if tree == null {
     rep.stop_code = 2;
     rep.stop_reason = "stopped: {f} does not parse";
     return null;
   }
-  e = el::new_el(p, f, false);
-  for ln in src.split('\n') {
+  e = if seeded != null {
+    el::clone_base(seeded!, p, f)
+  } else {
+    ne = el::new_el(p, f, false);
+    ne.lib_dirs = libs.lib_dirs;
+    ne.flag_lib_dirs = libs.flag_lib_dirs;
+    el::load_base(ne, base, upto, types_upto);
+    ne
+  };
+  for ln in active_src.split('\n') {
     e.lines += [ln];
   }
   if ann.width == 32 && !e.width32_files.contains(f) {
     e.width32_files += [f];
   }
-  el::load_base(e, base, upto, types_upto);
-  e.source = el::MAIN_SOURCE;
-  e.first_pass = true;
-  e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree ?? 0);
-  el_definitions::resolve_adopted_stubs(e);
-  el_definitions::reserve_late_return_buffers(e);
-  e.first_pass = false;
-  e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree ?? 0);
-  el_definitions::finish_deferred_imports(e);
-  el_ex_call::rebuild_stale(e);
-  el_tret::promote_text_returns(e);
-  el_buffers::promote_work_buffers(e);
-  el_store_text::mint_store_text_instances(e);
-  el_refhome::check_stored_reference_homes(e);
-  el_refhome::check_later_fresh_binds(e);
-  el_drop::synth_copy_cascades(e);
-  el_upgrade::synth_upgrade_drain(e);
-  el_drop::synth_drop_cascades(e);
-  el_definitions::mark_width32(e, upto);
+  finish_elab_passes(e, tree ?? 0, upto);
   if len(e.refused) > 0 {
     rep.stop_code = 4;
     rep.stop_reason = "refused: {e.refused[0] ?? ""}";
@@ -184,6 +420,16 @@ fn compile_into(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, f: text, s
     return null;
   }
   store_records::observe(b, upto);
+  b
+}
+
+// Compile `f` and install its bytecode + pure-Loft tables onto `img`.
+fn compile_into(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, f: text, src: text, ann: lil_test_ann::Annotations, cli_libs: vector<text>, cli_project: text, bases: &vector<TestBaseSlot>, rep: FileReport) -> ir::Bundle? {
+  compiled = compile_bundle(base, std, f, src, ann, cli_libs, cli_project, bases, rep);
+  if compiled == null {
+    return null;
+  }
+  b = compiled!;
   nats = native_table::of(b);
   st = bgen_image::stream(b, nats);
   if st.why != "" {
@@ -195,42 +441,24 @@ fn compile_into(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, f: text, s
   b
 }
 
-pub fn run_loaded_file(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, spec: text, leak_check: boolean) -> FileReport {
-  sel = lil_test_ann::parse_selector(spec);
-  f = sel.path;
-  rep = empty_report(f);
-  raw_src = file(f).content();
-  if raw_src == null {
-    rep.stop_code = 2;
-    rep.stop_reason = "stopped: cannot read {f}";
-    return rep;
-  }
-  src = raw_src ?? "";
-  ann = lil_test_ann::parse_annotations(src);
-  if ann.ignore_file {
-    rep.ignored = 1;
-    rep.outcomes += [TestOutcome { fn_name: "<file>", passed: true, ignored: true, message: "ignored" }];
-    return rep;
-  }
-  compiled = compile_into(img, base, std, f, src, ann, rep);
-  if compiled == null {
-    return rep;
-  }
-  b = compiled!;
-  test_defs = discover_tests(b, len(ann.user_args) > 0, sel);
+fn execute_loaded(img: ir::RunImage, b: ir::Bundle, f: text, sel: lil_test_ann::Selector, ann: lil_test_ann::Annotations, leak_check: boolean, rep: FileReport) -> FileReport {
+  test_defs = discover_tests_mode(b, len(ann.user_args) > 0, sel, rep.is_script);
   if sel.has_filter && len(test_defs) == 0 {
     rep.stop_code = 1;
     rep.stop_reason = "loft: no test function matching '{sel.names.join(", ")}' in '{f}'";
     rep.failed = 1;
     return rep;
   }
+  src_dir = parent_dir(f);
+  anchor_dir = if src_dir == "" { "." } else { src_dir };
+  img.source = anchor_dir;
   crt::clear_args();
   for ua in ann.user_args {
     crt::add_arg(ua);
   }
   slim = if ann.store_limit > 0 { ann.store_limit } else { env_store_limit() };
   crt::set_store_limit(slim);
-  crt::fs_anchor(false);
+  crt::enter_source_dir(anchor_dir, !b.cwd);
   crt::test_arm(true);
   for d in test_defs {
     def = b.data.definitions[d]!;
@@ -289,7 +517,215 @@ pub fn run_loaded_file(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, spe
   }
   crt::test_arm(false);
   crt::set_store_limit(0);
+  crt::leave_source_dir();
   rep
+}
+
+pub fn run_loaded_file_with(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, spec: text, cli_libs: vector<text>, cli_project: text, leak_check: boolean, bases: &vector<TestBaseSlot>) -> FileReport {
+  sel = lil_test_ann::parse_selector(spec);
+  f = sel.path;
+  rep = empty_report(f);
+  raw_src = file(f).content();
+  if raw_src == null {
+    rep.stop_code = 2;
+    rep.stop_reason = "stopped: cannot read {f}";
+    return rep;
+  }
+  src = raw_src ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  if ann.ignore_file {
+    rep.ignored = 1;
+    rep.outcomes += [TestOutcome { fn_name: "<file>", passed: true, ignored: true, message: "ignored" }];
+    return rep;
+  }
+  compiled = compile_into(img, base, std, f, src, ann, cli_libs, cli_project, bases, rep);
+  if compiled == null {
+    return rep;
+  }
+  execute_loaded(img, compiled!, f, sel, ann, leak_check, rep)
+}
+
+pub fn run_loaded_file(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, spec: text, leak_check: boolean) -> FileReport {
+  bases: vector<TestBaseSlot> = [];
+  run_loaded_file_with(img, base, std, spec, [], "", leak_check, bases)
+}
+
+pub fn run_pure_file(std: ir::Bundle, spec: text, cli_libs: vector<text>, cli_project: text, leak_check: boolean, bases: &vector<TestBaseSlot>) -> FileReport {
+  img = ir::empty_run_image();
+  run_loaded_file_with(img, std, std, spec, cli_libs, cli_project, leak_check, bases)
+}
+
+// Run a standalone program or `@SCRIPT` file (`n_main`) purely from `std_path` + `prog_path`,
+// preserving its stdout/stderr verbatim and returning the runner exit code (0/1/2/3/4/5/6).
+pub fn run_pure_program(std_path: text, prog_path: text, cli_libs: vector<text>, cli_project: text, user_args: vector<text>) -> integer {
+  std = load::load(std_path);
+  if std == null {
+    eprintln("stopped: cannot load std image {std_path}");
+    return 2;
+  }
+  raw_src = file(prog_path).content();
+  if raw_src == null {
+    eprintln("stopped: cannot read {prog_path}");
+    return 2;
+  }
+  src = raw_src ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  rep = empty_report(prog_path);
+  img = ir::empty_run_image();
+  bases: vector<TestBaseSlot> = [];
+  compiled = compile_into(img, std!, std!, prog_path, src, ann, cli_libs, cli_project, bases, rep);
+  if compiled == null {
+    eprintln(rep.stop_reason);
+    return if rep.stop_code != 0 { rep.stop_code } else { 2 };
+  }
+  b = compiled!;
+  src_dir = parent_dir(prog_path);
+  anchor_dir = if src_dir == "" { "." } else { src_dir };
+  img.source = anchor_dir;
+  crt::clear_args();
+  eff_args = if len(user_args) > 0 { user_args } else { ann.user_args };
+  for ua in eff_args {
+    crt::add_arg(ua);
+  }
+  slim = if ann.store_limit > 0 { ann.store_limit } else { env_store_limit() };
+  crt::set_store_limit(slim);
+  crt::enter_source_dir(anchor_dir, !b.cwd);
+  s = state::new_state(img, 1 << 16);
+  ok = fill_run::run_main(img, s);
+  fault = s.fault;
+  s.free_state();
+  crt::set_store_limit(0);
+  crt::leave_source_dir();
+  if !ok {
+    eprintln("stopped: {fault}");
+    return if fault.starts_with("not carried") { 3 } else { 1 };
+  }
+  0
+}
+
+pub fn emit_closed_image(std_path: text, spec: text, out_store: text, cli_libs: vector<text>, cli_project: text) -> FileReport {
+  sel = lil_test_ann::parse_selector(spec);
+  f = sel.path;
+  rep = empty_report(f);
+  std = load::load(std_path);
+  if std == null {
+    rep.stop_code = 2;
+    rep.stop_reason = "stopped: cannot load std image {std_path}";
+    return rep;
+  }
+  raw_src = file(f).content();
+  if raw_src == null {
+    rep.stop_code = 2;
+    rep.stop_reason = "stopped: cannot read {f}";
+    return rep;
+  }
+  src = raw_src ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  bases: vector<TestBaseSlot> = [];
+  compiled = compile_bundle(std!, std!, f, src, ann, cli_libs, cli_project, bases, rep);
+  if compiled == null {
+    return rep;
+  }
+  b = compiled!;
+  if !load::save(b, out_store) {
+    rep.stop_code = 2;
+    rep.stop_reason = "stopped: cannot write image {out_store}";
+  }
+  rep
+}
+
+fn collect_dir_loft(dir: text, out: &vector<text>) {
+  entries: vector<text> = [];
+  for ent in file(dir).files() {
+    p = ent.path;
+    nm = base_name(p);
+    if nm.starts_with(".") {
+      continue;
+    }
+    entries += [p];
+  }
+  entries.sort();
+  for p in entries {
+    if p.ends_with(".loft") {
+      out += [p];
+    } else if is_dir(p) {
+      nm = base_name(p);
+      if nm != "target" && nm != "node_modules" {
+        collect_dir_loft(p, out);
+      }
+    }
+  }
+}
+
+pub fn collect_test_specs(inputs: vector<text>) -> vector<text> {
+  out: vector<text> = [];
+  for inp in inputs {
+    if inp.find("::") != null || inp.ends_with(".loft") {
+      out += [inp];
+    } else if exists("{inp}/tests") && is_dir("{inp}/tests") && exists("{inp}/loft.toml") {
+      collect_dir_loft("{inp}/tests", out);
+    } else if exists(inp) && is_dir(inp) {
+      collect_dir_loft(inp, out);
+    } else {
+      out += [inp];
+    }
+  }
+  out
+}
+
+pub fn run_pure_batch(std_path: text, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean) -> integer {
+  std = load::load(std_path);
+  if std == null {
+    eprintln("stopped: no std image at {std_path}");
+    return 2;
+  }
+  specs = collect_test_specs(inputs);
+  if len(specs) == 0 {
+    eprintln("loft: no test files found");
+    return 1;
+  }
+  bases: vector<TestBaseSlot> = [];
+  cur_dir = "";
+  total_pass = 0;
+  total_fail = 0;
+  total_ign = 0;
+  files_failed = 0;
+  first_stop = 0;
+  for sp in specs {
+    sel = lil_test_ann::parse_selector(sp);
+    d = parent_dir(sel.path);
+    if d != cur_dir {
+      bases = [];
+      cur_dir = d;
+    }
+    rep = run_pure_file(std!, sp, cli_libs, cli_project, leak_check, bases);
+    if rep.ignored > 0 && rep.passed == 0 && rep.failed == 0 && len(specs) > 1 {
+      total_ign += rep.ignored;
+      continue;
+    }
+    print(format_file_report(rep));
+    total_pass += rep.passed;
+    total_fail += rep.failed;
+    total_ign += rep.ignored;
+    if rep.failed > 0 || rep.stop_code != 0 {
+      files_failed += 1;
+      if rep.stop_code >= 2 && first_stop == 0 {
+        first_stop = rep.stop_code;
+      }
+      if len(specs) == 1 && rep.stop_reason != "" {
+        eprintln(rep.stop_reason);
+      }
+    }
+  }
+  if len(specs) > 1 {
+    ign_note = if total_ign > 0 { ", {total_ign} ignored" } else { "" };
+    status_word = if files_failed == 0 { "ok" } else { "FAILED" };
+    println("\ntest result: {status_word}. {total_pass} passed; {total_fail} failed{ign_note} ({len(specs)} files)");
+  }
+  if len(specs) == 1 && first_stop >= 2 {
+    return first_stop;
+  }
+  if files_failed > 0 { 1 } else { 0 }
 }
 
 pub fn run_file_from_paths(run_path: text, spec: text, image_path: text, std_image_path: text, leak_check: boolean) -> FileReport {
@@ -319,7 +755,8 @@ pub fn format_file_report(rep: FileReport) -> text {
     }
     plural = if rep.passed == 1 { "" } else { "s" };
     ign = if rep.ignored > 0 { ", {rep.ignored} ignored" } else { "" };
-    return "  ok    {rep.path}  ({rep.passed} fn{plural}{ign}: {names.join(", ")})\n";
+    list = if len(names) > 0 { ": {names.join(", ")}" } else { "" };
+    return "  ok    {rep.path}  ({rep.passed} fn{plural}{ign}{list})\n";
   }
   out = "";
   for o in rep.outcomes {

@@ -167,8 +167,9 @@ static int loft_rx_relayout(loft_cx *cx, loft_store_t *s, uint32_t t) {
 }
 
 /* Stores::type_has_tree: can a value of `tp` hold a spatial or a trie at all? */
-static int loft_type_has_tree(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, uint16_t tp, int depth) {
-    if (tp >= ntypes || depth > 64) return 0;
+static int loft_type_has_tree_seen(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, uint16_t tp, uint8_t *seen) {
+    if (tp >= ntypes || seen[tp]) return 0;
+    seen[tp] = 1;
     const loft_tdesc *d = &T[tp];
     switch (d->kind) {
     case LOFT_T_RADIX:
@@ -176,21 +177,31 @@ static int loft_type_has_tree(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes,
         return 1;
     case LOFT_T_STRUCT:
         for (uint16_t i = 0; i < d->n; i++)
-            if (loft_type_has_tree(cx, T, ntypes, d->fields[i].type, depth + 1)) return 1;
+            if (loft_type_has_tree_seen(cx, T, ntypes, d->fields[i].type, seen)) return 1;
         return 0;
     case LOFT_T_ENUM:
         for (uint16_t i = 0; i < d->n; i++)
-            if (d->variants[i] != 0xFFFF && loft_type_has_tree(cx, T, ntypes, d->variants[i], depth + 1)) return 1;
+            if (d->variants[i] != 0xFFFF && loft_type_has_tree_seen(cx, T, ntypes, d->variants[i], seen)) return 1;
         return 0;
     case LOFT_T_VECTOR:
     case LOFT_T_CHILD:
     case LOFT_T_HASH:
     case LOFT_T_INDEX:
     case LOFT_T_ORDERED:
-        return loft_type_has_tree(cx, T, ntypes, d->elem, depth + 1);
+        return loft_type_has_tree_seen(cx, T, ntypes, d->elem, seen);
     default:
         return 0;
     }
+}
+
+static int loft_type_has_tree(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, uint16_t tp, int depth) {
+    (void) depth;
+    if (tp >= ntypes || ntypes == 0) return 0;
+    uint8_t *seen = (uint8_t *) calloc(ntypes, 1);
+    if (!seen) return 0;
+    int ans = loft_type_has_tree_seen(cx, T, ntypes, tp, seen);
+    free(seen);
+    return ans;
 }
 
 /* Stores::type_is_compactable's `Parts::DbRef` arm: can a value of `tp` hold a stored reference?
@@ -198,19 +209,20 @@ static int loft_type_has_tree(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes,
  * reference would still name the LIVE store and no reader could load the image.  The Rust
  * writer carries a same-store reference through the converter at the program's own layout
  * (`upgrade_store`, @PLN203 C3), which this runtime does not have yet. */
-static int loft_type_has_dbref(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, uint16_t tp, int depth) {
-    if (tp >= ntypes || depth > 64) return 0;
+static int loft_type_has_dbref_seen(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, uint16_t tp, uint8_t *seen) {
+    if (tp >= ntypes || seen[tp]) return 0;
+    seen[tp] = 1;
     const loft_tdesc *d = &T[tp];
     switch (d->kind) {
     case LOFT_T_DBREF:
         return 1;
     case LOFT_T_STRUCT:
         for (uint16_t i = 0; i < d->n; i++)
-            if (loft_type_has_dbref(cx, T, ntypes, d->fields[i].type, depth + 1)) return 1;
+            if (loft_type_has_dbref_seen(cx, T, ntypes, d->fields[i].type, seen)) return 1;
         return 0;
     case LOFT_T_ENUM:
         for (uint16_t i = 0; i < d->n; i++)
-            if (d->variants[i] != 0xFFFF && loft_type_has_dbref(cx, T, ntypes, d->variants[i], depth + 1)) return 1;
+            if (d->variants[i] != 0xFFFF && loft_type_has_dbref_seen(cx, T, ntypes, d->variants[i], seen)) return 1;
         return 0;
     case LOFT_T_VECTOR:
     case LOFT_T_CHILD:
@@ -219,10 +231,20 @@ static int loft_type_has_dbref(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes
     case LOFT_T_ORDERED:
     case LOFT_T_RADIX:
     case LOFT_T_TRIE:
-        return loft_type_has_dbref(cx, T, ntypes, d->elem, depth + 1);
+        return loft_type_has_dbref_seen(cx, T, ntypes, d->elem, seen);
     default:
         return 0;
     }
+}
+
+static int loft_type_has_dbref(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, uint16_t tp, int depth) {
+    (void) depth;
+    if (tp >= ntypes || ntypes == 0) return 0;
+    uint8_t *seen = (uint8_t *) calloc(ntypes, 1);
+    if (!seen) return 0;
+    int ans = loft_type_has_dbref_seen(cx, T, ntypes, tp, seen);
+    free(seen);
+    return ans;
 }
 
 /* Stores::relayout_trees' walk (`tree_roots`): every spatial or trie field the value at `r`

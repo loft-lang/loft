@@ -39,21 +39,46 @@ fn main() {
     print_ann(a[1] ?? "");
     return;
   }
-  if len(a) < 4 {
-    eprintln("usage: run_tests <run image> <program.loft[::selector]> <program image> <std image>");
+  leak_check = (env_variable("LOFT_LEAK_CHECK") ?? "") != "" || (env_variable("LOFT_NATIVE_LEAK_CHECK") ?? "") != "";
+  if len(a) == 4 && (a[0] ?? "").ends_with(".run") {
+    rep = lil_test_run::run_file_from_paths(a[0] ?? "", a[1] ?? "", a[2] ?? "", a[3] ?? "", leak_check);
+    print(lil_test_run::format_file_report(rep));
+    if rep.stop_code >= 2 {
+      eprintln(rep.stop_reason);
+      exit(rep.stop_code);
+    }
+    if rep.failed > 0 || rep.stop_code != 0 {
+      if rep.stop_reason != "" && len(rep.outcomes) == 0 {
+        eprintln(rep.stop_reason);
+      }
+      exit(1);
+    }
+    return;
+  }
+  cli_libs: vector<text> = [];
+  cli_project = "";
+  pos_args: vector<text> = [];
+  i = 0;
+  while i < len(a) {
+    tok = a[i] ?? "";
+    if tok == "--lib" && i + 1 < len(a) {
+      cli_libs += [a[i + 1] ?? ""];
+      i += 2;
+    } else if tok == "--project" && i + 1 < len(a) {
+      cli_project = a[i + 1] ?? "";
+      i += 2;
+    } else {
+      pos_args += [tok];
+      i += 1;
+    }
+  }
+  if len(pos_args) < 2 {
+    eprintln("usage: run_tests [--lib <dir>]... [--project <dir>] <std.store> <file_or_dir[::selector]>...");
     exit(2);
   }
-  leak_check = (env_variable("LOFT_LEAK_CHECK") ?? "") != "";
-  rep = lil_test_run::run_file_from_paths(a[0] ?? "", a[1] ?? "", a[2] ?? "", a[3] ?? "", leak_check);
-  print(lil_test_run::format_file_report(rep));
-  if rep.stop_code >= 2 {
-    eprintln(rep.stop_reason);
-    exit(rep.stop_code);
-  }
-  if rep.failed > 0 || rep.stop_code != 0 {
-    if rep.stop_reason != "" && len(rep.outcomes) == 0 {
-      eprintln(rep.stop_reason);
-    }
-    exit(1);
+  inputs: vector<text> = [for j in 1..len(pos_args) { pos_args[j]! }];
+  rc = lil_test_run::run_pure_batch(pos_args[0] ?? "", inputs, cli_libs, cli_project, leak_check);
+  if rc != 0 {
+    exit(rc);
   }
 }

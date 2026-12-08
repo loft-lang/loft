@@ -2956,6 +2956,45 @@ void loft_crt_fs_anchor(int64_t program_relative) {
     loft_set_anchor(cx, (int) program_relative);
 }
 
+static char loft_crt_saved_cwd[4096];
+static int loft_crt_has_saved_cwd = 0;
+static char loft_crt_anchor_buf[4096];
+
+void loft_crt_enter_source_dir(const char *dir, int64_t dir_len, int64_t program_relative) {
+#if defined(LOFT_POSIX)
+    if (getcwd(loft_crt_saved_cwd, sizeof loft_crt_saved_cwd)) loft_crt_has_saved_cwd = 1;
+    else loft_crt_has_saved_cwd = 0;
+#elif defined(_WIN32)
+    if (_getcwd(loft_crt_saved_cwd, (int) sizeof loft_crt_saved_cwd)) loft_crt_has_saved_cwd = 1;
+    else loft_crt_has_saved_cwd = 0;
+#endif
+    size_t n = dir && dir_len > 0 ? (size_t) dir_len : 0;
+    if (n >= sizeof loft_crt_anchor_buf) n = sizeof loft_crt_anchor_buf - 1;
+    if (n > 0) memcpy(loft_crt_anchor_buf, dir, n);
+    while (n > 1 && (loft_crt_anchor_buf[n - 1] == '/' || loft_crt_anchor_buf[n - 1] == '\\')) n--;
+    loft_crt_anchor_buf[n] = 0;
+    loft_anchor = loft_crt_anchor_buf;
+    loft_program_relative = (int) program_relative;
+    const char *env = getenv("LOFT_PATHS");
+    if (env) loft_program_relative = (env[0] == 'p' || env[0] == 'P');
+#if defined(LOFT_POSIX)
+    if (loft_program_relative && *loft_anchor && chdir(loft_anchor) != 0) {}
+#elif defined(_WIN32)
+    if (loft_program_relative && *loft_anchor && _chdir(loft_anchor) != 0) {}
+#endif
+}
+
+void loft_crt_leave_source_dir(void) {
+#if defined(LOFT_POSIX)
+    if (loft_crt_has_saved_cwd && chdir(loft_crt_saved_cwd) != 0) {}
+#elif defined(_WIN32)
+    if (loft_crt_has_saved_cwd && _chdir(loft_crt_saved_cwd) != 0) {}
+#endif
+    loft_crt_has_saved_cwd = 0;
+    loft_program_relative = 0;
+    loft_anchor = "";
+}
+
 /* OpGetFile: what the File's path names. */
 int64_t loft_crt_get_file(int64_t store, int64_t rec, int64_t pos) {
     loft_cx *cx = &loft_main_cx;

@@ -2274,6 +2274,12 @@ pub fn trace_mark() {
 fn c_fs_anchor(program_relative: boolean);
 #c "loft_crt_fs_anchor" "void(int64_t)"
 
+fn c_enter_source_dir(dir: text, dir_len: integer, program_relative: boolean);
+#c "loft_crt_enter_source_dir" "void(const char*, int64_t, int64_t)"
+
+fn c_leave_source_dir();
+#c "loft_crt_leave_source_dir" "void(void)"
+
 fn c_get_file(store: integer, rec: integer, pos: integer) -> integer;
 #c "loft_crt_get_file" "int64_t(int64_t, int64_t, int64_t)"
 
@@ -2320,6 +2326,16 @@ fn c_de_int(off: integer, w: integer, sgn: boolean, le: boolean) -> integer;
 // directory for a program that declared `#cwd` (`program_relative` false).
 pub fn fs_anchor(program_relative: boolean) {
   c_fs_anchor(program_relative);
+}
+
+// Anchor a single test file's execution at `dir` (`program_relative` false for `#cwd`), saving the
+// invocation cwd so `leave_source_dir` restores it before the next file compiles (`loft#2234`).
+pub fn enter_source_dir(dir: text, program_relative: boolean) {
+  c_enter_source_dir(dir, dir.size(), program_relative);
+}
+
+pub fn leave_source_dir() {
+  c_leave_source_dir();
 }
 
 // `OpGetFile`: what the File's path names.
