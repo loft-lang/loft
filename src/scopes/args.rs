@@ -98,6 +98,19 @@ pub(crate) fn writes_var(v: &Value, x: u16, data: &Data) -> bool {
     })
 }
 
+/// Is `o` the place of text variable `x` as a `&` argument: its link (`OpCreateStack(x)`), or
+/// `x` itself where `x` is a `&text` handed on?
+fn names_place_of(operand: &Value, var: u16, data: &Data) -> bool {
+    match operand.unspan() {
+        Value::Var(named) => *named == var,
+        Value::Call(op, args) => {
+            data.def(*op).name() == "OpCreateStack"
+                && matches!(args.first().map(Value::unspan), Some(Value::Var(named)) if *named == var)
+        }
+        _ => false,
+    }
+}
+
 /// Can evaluating `v` change the CONTENTS of vector variable `x` (`@FR-E-Left`, loft#2503)?
 /// A rebind of `x`; a closure call (it may hold `x`); an operator that mutates the vector in
 /// its first argument, or a field / element write (`OpSet*`) whose target is reached from `x`;
@@ -1151,7 +1164,11 @@ impl Scopes<'_> {
     /// value (a `&text`, an operator's stack position) — would change what the earlier operand
     /// reads.  Such an operand takes its value into a temp first: `t[overwrite(t)]` reads the
     /// text `t` held before `overwrite` ran.  A later operand that only reads `t`
-    /// (`t[len(t) - 1]`) leaves it in place.  `LOFT_NO_COPY_WRITTEN_TEXT=1` leaves every one.
+    /// (`t[len(t) - 1]`) leaves it in place.  `@FR-F-ParamText`: an operand that hands the
+    /// same variable to a `&` parameter (`reset(s, s)`, `reset(x, x)` with `x` a `&text`) lets
+    /// the CALLEE write it, wherever that operand stands, so the value is taken first too —
+    /// read by reference, the parameter saw the rewritten bytes under the old length, or freed
+    /// memory.  `LOFT_NO_COPY_WRITTEN_TEXT=1` leaves every one.
     fn copy_written_text_operands(
         &mut self,
         callee: u32,
@@ -1167,7 +1184,12 @@ impl Scopes<'_> {
             return;
         }
         let def = data.def(callee);
-        for j in 0..ls.len() - 1 {
+        let link_param = |k: usize| {
+            def.attributes
+                .get(k)
+                .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_)))
+        };
+        for j in 0..ls.len() {
             let Value::Var(x) = ls[j].unspan() else {
                 continue;
             };
@@ -1176,9 +1198,20 @@ impl Scopes<'_> {
                 .attributes
                 .get(j)
                 .is_some_and(|a| matches!(a.typedef.base(), Type::Text(_)));
+            let text_var = match function.tp(x).base() {
+                Type::Text(_) => true,
+                Type::RefVar(inner) => matches!(inner.base(), Type::Text(_)),
+                _ => false,
+            };
+            // An earlier operand that is `x`'s place handed to a `&`: it writes nothing as it
+            // is evaluated, the callee does, after every operand.
+            let linked_before = ls[..j]
+                .iter()
+                .enumerate()
+                .any(|(k, o)| link_param(k) && names_place_of(o, x, data));
             if !by_value
-                || !matches!(function.tp(x).base(), Type::Text(_))
-                || !ls[j + 1..].iter().any(|later| writes_var(later, x, data))
+                || !text_var
+                || !(linked_before || ls[j + 1..].iter().any(|later| writes_var(later, x, data)))
             {
                 continue;
             }
