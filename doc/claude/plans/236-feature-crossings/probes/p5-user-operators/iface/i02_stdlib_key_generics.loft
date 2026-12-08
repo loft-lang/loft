@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// the stdlib generics whose KEY is bounded: `min_by`, `max_by`, `sum_by`, `sort_by` with a program's type as the key.
+// EXPECT: a b 60 acb | 104 true false
+struct Money { c: integer }
+operator plus(self: Money, o: Money) -> Money { Money { c: self.c + o.c } }
+operator compare(self: Money, o: Money) -> Ordering { self.c <=> o.c }
+struct Item { name: text, price: Money }
+fn price_of(i: Item) -> Money { i.price }
+fn main() {
+  v = [Item { name: "b", price: Money { c: 30 } }, Item { name: "a", price: Money { c: 10 } }, Item { name: "c", price: Money { c: 20 } }];
+  lo = v.min_by(price_of)!; hi = v.max_by(price_of)!; tot = v.sum_by(price_of);
+  v.sort_by(price_of); s = ""; for i in v { s += i.name; }
+  w = [Money { c: 3 }, Money { c: 1 }];
+  println("{lo.name} {hi.name} {tot.c} {s} | {sum(w, Money { c: 100 }).c} {w.contains(Money { c: 1 })} {w.contains(Money { c: 2 })}");
+}

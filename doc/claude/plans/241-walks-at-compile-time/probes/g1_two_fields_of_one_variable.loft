@@ -1,0 +1,34 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 F2 finer-proof pair 1 — both arguments rooted at one variable (finishing.md § F2).
+// `apart` walks `t.a.items` while it removes from `t.b`: the places part at the
+// fields `a` and `b`, so the two are different vectors in one store and the walk could keep
+// its plain step.  `shared` gets `t.a.items` and `t.a`: the second holds the first, so the walk
+// stays on the table.  Guards @FR-R-WalkPlain and @FR-I-Position: either way the walk gives
+// every element once.
+// Census today: `move_param` for both.  With the finer proof: no line for `apart`,
+// `move_param` for `shared`.
+// Hand-computed: A walks 1 2 3 4 and removes t.b's first (7); B walks 1 2 3 4 and removes
+// t.a's first (1), which stands before the place, so 3 is not skipped.
+// EXPECT: A 1 2 3 4 | [8,9]
+// EXPECT: B 1 2 3 4 | [2,3,4]
+struct Bag { items: vector<integer> }
+struct Two { a: Bag, b: Bag }
+fn apart(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { c.items.remove(0); } out += "{n} "; }
+  out
+}
+fn shared(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { c.items.remove(0); } out += "{n} "; }
+  out
+}
+fn main() {
+  t = Two { a: Bag { items: [1, 2, 3, 4] }, b: Bag { items: [7, 8, 9] } };
+  ra = apart(t.a.items, t.b);
+  println("A {ra}| {t.b.items}");
+  u = Two { a: Bag { items: [1, 2, 3, 4] }, b: Bag { items: [7, 8, 9] } };
+  rb = shared(u.a.items, u.a);
+  println("B {rb}| {u.a.items}");
+}

@@ -1,0 +1,465 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+
+//! `@PLN239` P4 S4 — one compiled body per use of a call: the MOVED variant.
+//!
+//! A call site names one body, chosen at compile time from the source definition and one mode
+//! per parameter; two sites with the same definition and modes name the same body, and nothing
+//! is passed or tested at run time to tell the bodies apart
+//! (`doc/claude/plans/239-runtime-lifetime-removal/p4-variant-registry.md`).  The bodies are
+//! IR twins (`@FR-Fact-Twin`, [`crate::twins`]); the key is the source definition and the mask
+//! of moved parameters, spelled into the name as `<key>@mv<mask>` so every image of the program
+//! carries it ([`crate::data::Definition::moved_params`]).
+//!
+//! The first use is a local stored back, `t = f(t)`.  The shared body (`@FR-F-ParamHeap`: a
+//! parameter's store is the caller's) leaves the caller a test after the call: free the store
+//! `t` held unless the answer names it.  The moved body owns that store instead: its parameter
+//! is bound at entry, as itself (`OpRefAlias`, no copy), to an owned local, which the scope pass
+//! frees on every exit that does not answer it and hands up on the exits that do.  The caller
+//! then displaces nothing (`bind_lowering::re_bind`).  The move is `(F-ParamHeap)` implemented,
+//! not a rule beside it: it is taken only where no program can tell — no other argument of the
+//! call reaches the store (`probes/p4/q3-sibling-store-back.loft`), and every exit of the callee
+//! answers the parameter itself or a value that does not borrow it.
+//!
+//! A fn-ref local stored back, `f = keep(f)`, moves the same way (`@FR-L-CapOwn`): the
+//! parameter is bound to an owned fn-ref local, freed with its closure on the exits that do not
+//! answer it.  It moves even where no exit answers it, since its shared bind asks at run time
+//! whether the answer is the closure it displaced.
+//!
+//! `@FR-R-Rebind` has the first claim on the same site: where the local's own record can be
+//! the call's buffer, the callee writes it in place and no store is freed or minted, so a dense
+//! local handed to a callee with an unpromoted `__retbuf` is left to it.
+//! `LOFT_NO_MOVED_VARIANT=1` keeps the shared body; `LOFT_MOVED_VARIANT=report` names each
+//! site and why it was or was not moved.
+
+use crate::data::{Data, DefType, Type, Value};
+use crate::fxhash::FxHashMap as HashMap;
+use crate::use_analysis::Own;
+use crate::variables::Function;
+
+/// Retarget every `t = f(t)` in `fresh` (and in the variants this builds, closed under their
+/// own calls) to `f`'s moved variant where the move cannot be observed.  Answers the variants
+/// built, which the caller adds to the functions its pass checks.
+pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
+    if crate::keys::moved_variant_off() {
+        return Vec::new();
+    }
+    let mut made: Vec<u32> = Vec::new();
+    let mut built: HashMap<(u32, u64), u32> = HashMap::default();
+    let mut queue: Vec<u32> = fresh.to_vec();
+    let mut at = 0;
+    while at < queue.len() {
+        let caller = queue[at];
+        at += 1;
+        let mut decisions: Vec<Option<(u32, u64)>> = Vec::new();
+        {
+            let function = &data.def(caller).variables;
+            sites(
+                data,
+                caller,
+                function,
+                data.def(caller).code(),
+                &mut decisions,
+            );
+        }
+        if decisions.iter().all(Option::is_none) {
+            continue;
+        }
+        let mut targets: Vec<Option<u32>> = Vec::with_capacity(decisions.len());
+        for d in decisions {
+            targets.push(d.map(|(f, mask)| {
+                *built.entry((f, mask)).or_insert_with(|| {
+                    let v = variant(data, f, mask);
+                    queue.push(v);
+                    made.push(v);
+                    v
+                })
+            }));
+        }
+        let mut code = std::mem::replace(&mut data.definitions[caller as usize].code, Value::Null);
+        let mut k = 0;
+        let mut owners: Vec<u16> = Vec::new();
+        retarget(&mut code, &targets, &mut k, &mut owners);
+        // The local's dep on itself was the shared callee's borrowed answer; the moved one
+        // answers a store the local owns, as the shared bind's join leaves it once placed.
+        let vars = &mut data.definitions[caller as usize].variables;
+        for v in owners {
+            let tp = vars.tp(v).without_deps();
+            vars.set_type(v, tp);
+        }
+        debug_assert_eq!(
+            k,
+            targets.len(),
+            "the two walks met another number of binds"
+        );
+        data.definitions[caller as usize].code = code;
+    }
+    made
+}
+
+/// One decision per `Set` node, in the order [`retarget`] meets them: the callee and the mask
+/// of the parameter moved, or none.
+fn sites(
+    data: &Data,
+    caller: u32,
+    function: &Function,
+    node: &Value,
+    out: &mut Vec<Option<(u32, u64)>>,
+) {
+    if let Value::Set(v, val) = node {
+        let d = decide(data, caller, function, *v, val);
+        if report()
+            && let Value::Call(f, _) = val.unspan()
+        {
+            let why = match &d {
+                Ok(_) => "moved",
+                Err(why) => *why,
+            };
+            if why != "not a call" && why != "not a user function" {
+                eprintln!(
+                    "moved-variant\t{}\t{}\t{}\t{why}",
+                    data.def(caller).name,
+                    function.name(*v),
+                    data.def(*f).name
+                );
+            }
+        }
+        out.push(d.ok());
+    }
+    node.for_each_child(&mut |c| sites(data, caller, function, c, out));
+}
+
+fn retarget(node: &mut Value, targets: &[Option<u32>], k: &mut usize, owners: &mut Vec<u16>) {
+    if let Value::Set(v, val) = node {
+        if let Some(Some(t)) = targets.get(*k) {
+            owners.push(*v);
+            let mut call = &mut **val;
+            while let Value::Span(b) = call {
+                call = &mut b.1;
+            }
+            if let Value::Call(f, _) = call {
+                *f = *t;
+            }
+        }
+        *k += 1;
+    }
+    node.for_each_child_mut(&mut |c| retarget(c, targets, k, owners));
+}
+
+/// `LOFT_MOVED_VARIANT=report`: one line per bind of a user call, moved or why not.
+fn report() -> bool {
+    crate::env_once!(std::env::var("LOFT_MOVED_VARIANT").is_ok_and(|v| v == "report"))
+}
+
+fn is_null(data: &Data, val: &Value) -> bool {
+    match val.unspan() {
+        Value::Null => true,
+        Value::Call(d, a) => a.is_empty() && data.def(*d).name() == "OpNullRefSentinel",
+        _ => false,
+    }
+}
+
+/// A by-value record parameter or local: a store the frame can own.
+fn is_record(tp: &Type) -> bool {
+    matches!(tp.base(), Type::Reference(_, _))
+}
+
+/// A fn-ref parameter or local: the closure record it holds is a store the frame can own
+/// (`@FR-L-CapOwn`).
+fn is_fn_ref(tp: &Type) -> bool {
+    matches!(tp.base(), Type::Function(..))
+}
+
+/// `v = val` takes the moved variant: `val` is a call to a user function handed `v` once, at a
+/// visible by-value record parameter; `v` is a local owning its store; no other argument reads
+/// `v` or a view of it; and the callee answers that parameter only as itself
+/// ([`answers_param_whole`]).  Everything else stays shared, which is right whatever the call.
+fn decide(
+    data: &Data,
+    caller: u32,
+    function: &Function,
+    v: u16,
+    val: &Value,
+) -> Result<(u32, u64), &'static str> {
+    let Value::Call(f, args) = val.unspan() else {
+        return Err("not a call");
+    };
+    if !movable_callee(data, *f) {
+        return Err("not a user function");
+    }
+    let fn_ref = is_fn_ref(function.tp(v));
+    if function.is_argument(v) || !(is_record(function.tp(v)) || fn_ref) {
+        return Err("not a record local");
+    }
+    // A fn-ref another local of the frame may share (`g = f`, a closure record the frame
+    // built) is P5's (`(L-CapKeep)`): the move is taken only where `v` is the closure's one name.
+    if fn_ref && fnref_shared(function, v) {
+        return Err("another name of the frame may hold the closure");
+    }
+    // An owner, read as the emitted bind will read it (`Function::owns_its_binding`): its deps
+    // name no other variable.  A dep on `v` itself is the shared callee's return borrowing
+    // its own argument, which the scope pass drops; it names no store but `v`'s.
+    // A fn-ref's callee-frame note (`Deps::callee_frame_seen`, the `0x8000` bit) says the
+    // closure was minted in the callee: an owner's note, naming no variable of this frame.
+    if !function
+        .tp(v)
+        .depend()
+        .iter()
+        .all(|&d| d == v || (fn_ref && d & 0x8000 != 0))
+        || function.is_skip_free(v)
+        || function.is_captured(v)
+        || function.rebind_keeps_displaced(v)
+    {
+        return Err("the local does not own its store");
+    }
+    let attrs = data.def(*f).attributes();
+    // `@FR-R-Rebind` takes a dense local handed to a callee that fills an unpromoted
+    // `__retbuf`: the local's own record is the buffer, written in place, which costs no store
+    // where the move frees one and mints another.  Its other conditions are read only on the
+    // settled IR, so every such site is left to it, and a variant is made only where that
+    // rewrite cannot take the call (a nullable local, a callee with no such buffer) — so no
+    // variant is left that nothing calls.
+    if !function.tp(v).peel_optional().1
+        && data
+            .def(*f)
+            .hidden_return_buffer_attr()
+            .is_some_and(|b| attrs[b].name == "__retbuf")
+    {
+        return Err("@FR-R-Rebind's site: the local's record can be the buffer");
+    }
+    let mut at = None;
+    for (i, a) in args.iter().enumerate() {
+        if matches!(a.unspan(), Value::Var(x) if *x == v) {
+            let Some(attr) = attrs.get(i) else {
+                return Err("an argument past the parameters");
+            };
+            let kind = if fn_ref {
+                is_fn_ref(&attr.typedef)
+            } else {
+                is_record(&attr.typedef)
+            };
+            if at.is_some() || attr.hidden || !kind || i >= 64 {
+                return Err("handed twice, or not at a by-value record parameter");
+            }
+            at = Some(i);
+        }
+    }
+    let Some(i) = at else {
+        return Err("the call is not handed the local");
+    };
+    let others = Value::Insert(
+        args.iter()
+            .enumerate()
+            .filter(|&(j, _)| j != i)
+            .map(|(_, a)| a.clone())
+            .collect(),
+    );
+    if others.reads_var(v)
+        || crate::bind_lowering::rhs_reads_a_view_of(data, caller, function, &others, v)
+    {
+        return Err("another argument reaches the store");
+    }
+    // The moved answer is the parameter or a store minted into the buffer, and the caller
+    // adopts it, so the buffer must reach the callee empty: a caller that makes it live (a
+    // pooled mint) would keep a store no exit answered.
+    for (j, a) in args.iter().enumerate() {
+        if let Value::Var(b) = a.unspan()
+            && attrs.get(j).is_some_and(|at| at.hidden)
+            && data.def(caller).code().any_node(&mut |n| {
+                !matches!(n, Value::Set(x, val) if x == b && is_null(data, val))
+                    && crate::use_analysis::writes_slot_here(n, *b, data, false)
+            })
+        {
+            return Err("the call's buffer is made live");
+        }
+    }
+    answers_param_whole(data, *f, i, fn_ref)?;
+    Ok((*f, 1u64 << i))
+}
+
+/// A function of this compilation with a body of its own that a variant can copy: not native,
+/// not an operator, not a template, a closure body, a place-returning function or a variant.
+fn movable_callee(data: &Data, f: u32) -> bool {
+    let def = data.def(f);
+    matches!(def.def_type, DefType::Function)
+        && !def.variables.done
+        && !matches!(def.code, Value::Null)
+        && def.rust.is_empty()
+        && def.native.is_empty()
+        && !def.is_operator()
+        && def.type_params.is_empty()
+        && def.closure_record == u32::MAX
+        && !def.returned_ref
+        && !def.name.contains('@')
+        && !def.code.any_node(&mut |n| matches!(n, Value::Yield(_)))
+}
+
+/// Does every exit of `f` answer parameter `i` as itself, or a value that does not borrow it?
+/// Then the moved body hands the store up whole or frees it whole, and never frees a store its
+/// answer views.  The return's deps may name `i` and hidden buffers, never another visible
+/// parameter: a variant answering the caller's other argument would change what the caller
+/// binds.  A leaf the ownership oracle cannot place answers no.
+fn answers_param_whole(data: &Data, f: u32, i: usize, fn_ref: bool) -> Result<(), &'static str> {
+    let def = data.def(f);
+    let attrs = def.attributes();
+    let p = def.variables.var(&attrs[i].name);
+    if def.returned().depend().iter().any(|&d| {
+        d != u16::MAX && usize::from(d) != i && !attrs.get(usize::from(d)).is_some_and(|a| a.hidden)
+    }) {
+        return Err("the return may answer another parameter");
+    }
+    // `(F-ParamRebind)`: the parser lowers a rebind of a parameter so that its entry store is
+    // never freed (an entry witness guards the release), which in a body owning that store
+    // keeps it forever.  A callee that writes the parameter's slot stays shared.
+    // A call through a fn-ref counts as a write of every slot (a closure may write what it
+    // captured, `(L-CapWrite)`); a parameter no closure of the callee captured is not reached
+    // that way.  Asked for a fn-ref parameter only, so a record's decision is unchanged.
+    let uncaptured = fn_ref && !def.variables.is_captured(p);
+    if def.code.any_node(&mut |n| {
+        !(uncaptured && matches!(n, Value::CallRef(..)))
+            && crate::use_analysis::writes_slot_here(n, p, data, false)
+    }) {
+        return Err("the callee writes the parameter's slot");
+    }
+    let mut ok = true;
+    let mut answered = false;
+    let is_p = |x: &Value| matches!(last_value(x), Value::Var(y) if *y == p);
+    def.code.walk(&mut |n| {
+        if let Value::Return(x) = n {
+            ok = ok && leaf_answers(data, f, &def.variables, p, x, true);
+            answered = answered || is_p(x);
+        }
+    });
+    let tail = match def.code.unspan() {
+        Value::Block(bl) => {
+            let valued = bl.result != Type::Void;
+            !valued
+                || bl.operators.last().is_none_or(|l| {
+                    answered = answered || is_p(l);
+                    leaf_answers(data, f, &def.variables, p, l, true)
+                })
+        }
+        _ => true,
+    };
+    if !(ok && tail) {
+        return Err("an exit answers a view of the parameter, or the parameter in an arm");
+    }
+    // A callee that never answers a RECORD parameter gains nothing from the move: the shared
+    // bind frees the store after the call, or reuses it in place as the call's buffer
+    // (`nrvo_collapse_tail_set`), where the moved body would guard its own release.  A fn-ref's
+    // shared bind asks at run time whether the answer is the closure it displaced, so the move
+    // takes it whether or not an exit answers it: the callee knows which exit does.
+    if answered || fn_ref {
+        Ok(())
+    } else {
+        Err("no exit answers the parameter")
+    }
+}
+
+/// The value a block yields: its last operator, through nested blocks.
+fn last_value(v: &Value) -> &Value {
+    match v.unspan() {
+        Value::Block(bl) => bl.operators.last().map_or(v, last_value),
+        other => other,
+    }
+}
+
+/// `whole`: `val` is an exit's value as it is, not an arm of a value `if`.  The scope pass
+/// delivers a value `if` through a join temporary whose bind COPIES an owned local, so the
+/// parameter answered in an arm would leave the moved store unowned: it is answered only as a
+/// whole exit.
+fn leaf_answers(data: &Data, f: u32, vars: &Function, p: u16, val: &Value, whole: bool) -> bool {
+    let leaf = |l: &Value, whole: bool| leaf_answers(data, f, vars, p, l, whole);
+    match val.unspan() {
+        Value::Var(x) if *x == p => whole,
+        Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
+        Value::If(_, t, e) => leaf(t, false) && leaf(e, false),
+        Value::Block(bl) => bl.operators.last().is_none_or(|l| leaf(l, whole)),
+        Value::Insert(ops) => ops.last().is_none_or(|l| leaf(l, whole)),
+        _ => match crate::use_analysis::ownership_of(data, f, val) {
+            Own::Owned => true,
+            Own::Borrowed { base } | Own::Join { base } => {
+                base != u16::MAX && base != p && !vars.tp(base).depend().contains(&p)
+            }
+            Own::Unknown => false,
+        },
+    }
+}
+
+/// Build `f`'s variant with the parameters in `mask` moved in: a copy whose body binds each to
+/// an owned local at entry (`_mv_N = OpRefAlias(param)`) and reads the local everywhere it read
+/// the parameter, and whose return names none of the moved parameters — the answer is a
+/// store the caller owns.
+fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
+    let name = format!("{}@mv{mask}", data.def(f).name);
+    let v = data.add_ir_twin(
+        f,
+        crate::twins::Assumption::Moved(mask),
+        &name,
+        "a moved parameter (@PLN239 P4 S4)",
+    );
+    let alias = data.def_nr("OpRefAlias");
+    let def = &mut data.definitions[v as usize];
+    let returned = def.returned.clone();
+    let kept: Vec<u16> = returned
+        .depend()
+        .into_iter()
+        .filter(|&d| d == u16::MAX || d >= 64 || mask & (1u64 << d) == 0)
+        .collect();
+    let new_returned = returned.with_deps(&crate::data::Deps::attrs(kept));
+    let mut code = std::mem::replace(&mut def.code, Value::Null);
+    // The body's result type is the return type, its deps ATTRIBUTE indices that the frame
+    // renumber below would read as variables: set it from the new return, not renumbered.
+    let (scope, result_is_return) = match &code {
+        Value::Block(bl) => (bl.scope, bl.result == returned),
+        _ => (0, false),
+    };
+    let mut entry = Vec::new();
+    for i in 0..64usize {
+        if mask & (1u64 << i) == 0 || i >= def.attributes.len() {
+            continue;
+        }
+        let p = def.variables.var(&def.attributes[i].name);
+        let tp = def.variables.tp(p).clone();
+        let own = def.variables.add_unique("mv", &tp, scope);
+        // The local is read wherever the parameter was, so it carries the parameter's count:
+        // a fresh local's single use reads as a last use, and the bytecode writer's last-use
+        // move (`gen_set_first_ref_var_copy`) would take its store at a bind that copies.
+        let mentions = def.variables.save_mentions(p);
+        def.variables.restore_mentions(own, mentions);
+        code.renumber_frame_var(p, own);
+        def.variables.renumber_frame_in_types(p, own);
+        // A record is bound as itself (`OpRefAlias`, no copy); a fn-ref is a plain value whose
+        // closure the local now owns.
+        let bind = if is_fn_ref(&tp) {
+            Value::Var(p)
+        } else {
+            Value::Call(alias, vec![Value::Var(p)])
+        };
+        entry.push(Value::Set(own, Box::new(bind)));
+        if usize::from(def.returned_ref_param) == i {
+            def.returned_ref_param = u16::MAX;
+        }
+    }
+    if let Value::Block(bl) = &mut code {
+        if result_is_return {
+            bl.result = new_returned.clone();
+        }
+        bl.operators.splice(0..0, entry);
+    }
+    def.code = code;
+    def.returned = new_returned;
+    v
+}
+
+/// Can a name other than `v` hold the closure `v` holds?  Another fn-ref local whose deps name
+/// `v` (`g = f`), or a closure record the frame builds (its fn-ref locals are then P5's to
+/// release by store identity).
+fn fnref_shared(function: &Function, v: u16) -> bool {
+    (0..function.count()).any(|u| {
+        u != v
+            && (function.name(u).starts_with("___clos_")
+                || (is_fn_ref(function.tp(u)) && function.tp(u).depend().contains(&v)))
+    })
+}

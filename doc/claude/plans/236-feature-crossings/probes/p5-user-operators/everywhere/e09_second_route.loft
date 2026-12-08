@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — a value struct is a value everywhere (P5-R1, p5-user-operators.md): a write through a new name leaves the source.
+// the argument's place written by another route during the call: the parameter keeps the value it was given.
+// EXPECT: 1 9
+value struct V { x: integer }
+struct Hold { h: V }
+fn rd(p: V, v: vector<V>) -> integer { v[0].x = 9; p.x }
+fn main() { v = [V { x: 1 }]; r = rd(v[0], v); println("{r} {v[0].x}"); }

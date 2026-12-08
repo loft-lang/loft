@@ -1,0 +1,21 @@
+diff --git a/src/scopes/view_walk.rs b/src/scopes/view_walk.rs
+index 0b1cf8e6d0..abc66ef0c1 100644
+--- a/src/scopes/view_walk.rs
++++ b/src/scopes/view_walk.rs
+@@ -2248,7 +2248,7 @@ impl ViewWalk<'_> {
+             self.shaken.remove(v);
+             self.maybe_own.remove(v);
+             self.written.remove(v);
+-            self.note_stepped(*v);
++            self.stepped = None;
+             for (i, frame) in self.open.iter_mut().enumerate() {
+                 let held = frame.len();
+                 frame.retain(|(view, _, _)| view != v);
+@@ -2640,7 +2640,6 @@ impl ViewWalk<'_> {
+             // depth: a write into one of its fields (`lk.left = leaf(k)`) ends what is below the
+             // field, never the link.  Without a depth it read as the deepest view, and the first
+             // field write through a link to a parameter ended the link.
+-            self.view_depth.insert(v, 0);
+         }
+         for (container, field) in copied {
+             if !self.open[idx].contains(&(v, container, field)) {

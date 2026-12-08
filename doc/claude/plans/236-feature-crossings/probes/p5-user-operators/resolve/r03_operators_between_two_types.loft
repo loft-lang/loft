@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// operators that answer another type, chained: a point less a point is a distance, a point plus a distance a point.
+// b + (a - b) + (a - b) = 4 + 6 + 6 = 16;  a - b + (a - b) = 6 + 6 = 12;  a recursive list joined: 2 + 1 + 2 nodes
+// EXPECT: 16 12 | 5 2 1 | -4 5 -5
+struct P { x: integer }
+struct D { dx: integer }
+operator minus(self: P, o: P) -> D { D { dx: self.x - o.x } }
+operator plus(self: P, d: D) -> P { P { x: self.x + d.dx } }
+operator plus(self: D, d: D) -> D { D { dx: self.dx + d.dx } }
+operator negate(self: D) -> D { D { dx: 0 - self.dx } }
+operator minus(self: D, o: D) -> D { D { dx: self.dx - o.dx } }
+struct L { v: integer, next: L? }
+operator plus(self: L, o: L) -> L { if self.next == null { L { v: self.v, next: o } } else { L { v: self.v, next: self.next! + o } } }
+fn count(l: L) -> integer { if l.next == null { 1 } else { 1 + count(l.next!) } }
+fn main() {
+  a = P { x: 10 }; b = P { x: 4 }; c = b + (a - b) + (a - b); d = a - b + (a - b);
+  la = L { v: 1, next: L { v: 2 } }; lb = L { v: 3 }; lc = la + lb + la;
+  n = -D { dx: 4 }; m = D { dx: 1 } - -D { dx: 4 }; k = n - D { dx: 1 };
+  println("{c.x} {d.dx} | {count(lc)} {count(la)} {count(lb)} | {n.dx} {m.dx} {k.dx}");
+}

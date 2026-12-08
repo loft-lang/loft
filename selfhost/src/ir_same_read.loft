@@ -1384,7 +1384,10 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     if p.found < 2 && !p.guard && p.reads < 2 {
       continue;
     }
-    f = b.data.definitions[d#index]!.variables;
+    f = &b.data.definitions[d#index].variables;
+    if f == null {
+      continue;
+    }
     c = Count { n: 0 };
     code = rewrite_in(b, f, d.code[0]!, c);
     if c.n > 0 {

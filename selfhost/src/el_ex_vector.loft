@@ -1592,14 +1592,16 @@ pub fn text_place(e: el::El, n: ir::Node) -> ir::Node? {
         return null;
       }
       inner = el_ir::unspan(args[0]);
+      if place_root(e, inner) < 0 {
+        return null;
+      }
       match inner {
         NdCall { def_nr: id } => {
           if el::def(e, id).name == "OpGetVector" && args[1] == ir::NdInt { n: 0 } {
             return inner;
           }
         },
-        NdVar { n: _ } => {},
-        _ => { return null; }
+        _ => {}
       }
       el_ir::cl(e, "OpGetField", [args[0], args[1]])
     },
@@ -1806,8 +1808,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     // variable an `&` link for the scope pass's reshape refusals (`set_amp_link`), which the
     // image does not carry.
     rb = el_types::base(a.tp);
-    place_call = match el_ir::unspan(a.code) { NdCall { def_nr } => def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref, _ => false };
-    if !(a.code is NdVar) && (!(a.tp is TyOptional) || place_call) && (struct_ref(e, rb) >= 0 || el_convert::struct_enum(rb)) && place_root(e, a.code) >= 0 {
+    if !(a.code is NdVar) && (struct_ref(e, rb) >= 0 || el_convert::struct_enum(rb)) && place_root(e, a.code) >= 0 {
       return a;
     }
     // A link to an out-of-line child (`l = &t.next`) is the child's view the same way, absent
@@ -1815,11 +1816,11 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     if calls(e, el_ir::unspan(a.code), "OpRefFromChildRec") && place_root(e, a.code) >= 0 {
       return a;
     }
-    // A link to a vector is the vector's view itself — a local or a field of one, typed as
-    // borrowing it — where a bare bind would copy (`@FR-B-Copy`).
-    // (A nullable vector local links as its dense twin, the view as nullable as it: loft#1372.)
+    // A link to a vector is the vector's view itself — a local or a field or element of one,
+    // typed as borrowing it — where a bare bind would copy (`@FR-B-Copy`).
+    // (A nullable vector local or element links as its dense twin, the view as nullable as it: loft#1372.)
     cap_vec_p1 = e.first_pass && match a.code { NdVar { n: cvp } => len([for cc in e.captures if cc.name == el_vars::name_of(vars, cvp) { 1 }]) > 0, _ => false };
-    if el_types::base(a.tp) is TyVector && (a.tp is TyVector || (a.tp is TyOptional && a.code is NdVar)) && (a.code is NdVar || calls(e, a.code, "OpGetField") || reads_a_capture_whole(e, a.code)) && (len(el_types::deps(a.tp)) > 0 || cap_vec_p1) {
+    if el_types::base(a.tp) is TyVector && (a.tp is TyVector || a.tp is TyOptional) && (a.code is NdVar || place_root(e, a.code) >= 0 || reads_a_capture_whole(e, a.code)) && (len(el_types::deps(a.tp)) > 0 || cap_vec_p1) {
       if lv >= 0 && !vars.amp_vectors.contains(lv) {
         vars.amp_vectors += [lv];
       }

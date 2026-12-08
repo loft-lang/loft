@@ -917,5 +917,5 @@ fn block_of(n: ir::Node) -> ir::Block {
 
 // `WriteSet::reaches_record`.
 fn reaches_record(s: opt_wset::WSet, tp: integer) -> boolean {
-  s.whole.contains(tp) || s.off_tp.contains(tp)
+  s.whole.contains(tp) || s.off_tp.contains(tp) || len(s.through) > 0
 }

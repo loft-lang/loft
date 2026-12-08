@@ -1778,7 +1778,7 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
       return;
     }
   }
-  unwitnessed = binds::has_no_deps(tp) && binds::owner_witness(f, v) == null;
+  unwitnessed = binds::has_no_deps(tp) && (binds::owner_witness(f, v) == null || binds::copies_captured_projection(f, v));
   if hd != null && unwitnessed && binds::projection_container_var(g.b, value) != null {
     elem_copy(g, v, value, hd!, binds::value_can_exit(value));
     return;

@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 holder case — the walked vector is vv[1], and an insert at 0 of the holder moves it to
+// vv[2] while the walk runs.  Guards @FR-I-Position: the walk follows its vector, not the
+// index it was named by.  Registered as `move_body`: the holder form must carry the fix-up of
+// that index, so it is item 1's form applied to the holder.
+// Hand-computed: the walk gives 1 2 3; vv holds three vectors and [1,2,3] is now vv[2].
+// EXPECT: 1 2 3 | 3 [1,2,3]
+fn main() {
+  vv = [[0], [1, 2, 3]];
+  out = "";
+  for n in vv[1] { if n == 2 { vv.insert(0, [7, 7]); } out += "{n} "; }
+  println("{out}| {len(vv)} {vv[2]}");
+}

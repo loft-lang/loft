@@ -673,7 +673,13 @@ fn reads_var_unless_exiting(value: &Value, v: u16) -> bool {
 /// subject, and `b = ex(… [bl] …)` released `b` before copying out of it (loft#2627).  So a local
 /// is also a view of `v` where ANY bind of it sets it to a projection rooted in a view of `v`
 /// (`use_analysis::projection_container_var`, the one root derivation).
-fn rhs_reads_a_view_of(data: &Data, d_nr: u32, function: &Function, value: &Value, v: u16) -> bool {
+pub(crate) fn rhs_reads_a_view_of(
+    data: &Data,
+    d_nr: u32,
+    function: &Function,
+    value: &Value,
+    v: u16,
+) -> bool {
     if crate::keys::transitive_view_read_off() {
         return (0..function.count())
             .any(|w| w != v && function.tp(w).depend().contains(&v) && value.reads_var(w));
@@ -715,6 +721,36 @@ fn rhs_reads_a_view_of(data: &Data, d_nr: u32, function: &Function, value: &Valu
         }
     }
     (0..n).any(|w| w != v && views[usize::from(w)] && value.reads_var(w))
+}
+
+/// Is `value` a call to a moved variant handed `v` at a moved parameter (`variants`)?  Only a
+/// local that owns its store is moved in, which `owned_ref` states — or a fn-ref local, whose
+/// displaced closure record the IR releases itself (`scopes::closure_keep`'s `__fkeep_N`) and
+/// never this lowering, so `owned_ref` is false for it and the move changes nothing here.
+fn moves_in(
+    data: &Data,
+    d_nr: u32,
+    function: &Function,
+    value: &Value,
+    v: u16,
+    owned_ref: bool,
+) -> bool {
+    let Value::Call(f, args) = value.unspan() else {
+        return false;
+    };
+    let mask = data.def(*f).moved_params();
+    let moved = mask != 0
+        && args.iter().enumerate().any(|(i, a)| {
+            i < 64 && mask & (1u64 << i) != 0 && matches!(a.unspan(), Value::Var(x) if *x == v)
+        });
+    let fn_ref = matches!(function.tp(v).base(), Type::Function(..));
+    debug_assert!(
+        !moved || owned_ref || fn_ref,
+        "{}: a moved call rebinds `{}`, which does not own its store",
+        data.def(d_nr).name(),
+        function.name(v)
+    );
+    moved
 }
 
 /// The facts a reassignment `v = value` in function `d_nr` is lowered on, and the lowering;
@@ -1031,7 +1067,10 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     // exchange below serves it as it serves the dense twin (@PLN160, one road).
     let stash_for_null_only =
         owned_ref && nullable_local && !rhs_reads_v && !rhs_is_new_record && !reads_view;
-    let free = if null_reset_of_temp {
+    // @PLN239 P4 S4 — the call MOVES `v` in (`variants`): the callee owns the store `v` held
+    // and frees it on every exit that does not answer it, so this assignment displaces nothing.
+    let moved_in = moves_in(data, d_nr, function, value, v, owned_ref);
+    let free = if null_reset_of_temp || moved_in {
         DisplacedFree::None
     } else if owned_ref && (rhs_reads_v || rhs_is_new_record || nullable_local || reads_view) {
         DisplacedFree::Stash

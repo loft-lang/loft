@@ -32,6 +32,13 @@ what to write instead: declare the value `const` (a parameter `p: const T`, a lo
 happened — instead of stopping the program when it runs.  To change a copy, bind one
 (`w = x`).
 
+**On a linked list, a removal through a link is `slot#remove`.**  Through a `&` link to a node
+of a list, `slot = slot.next` (remove the node) and `slot = &slot.next` (step to the next one)
+differed by one `&`, and a forgotten `&` emptied the list without a word.  `slot = slot.next`
+there no longer builds; the message names both ways to write it.  A tree keeps
+`slot = slot.left`, which says which child takes the node's place, and a plain variable walking
+a list (`cur = cur.next` with no `&`) is unchanged.
+
 **A value you `expose` to a browser page must not be written until you `release` it.**  A
 compiled program no longer checks this: such a write goes through, and a push, insert, clear or
 text append may move the data the page is reading.  `--interpret` still stops at the write and
@@ -112,6 +119,19 @@ its value and appends to it now names the append, not a new value.
 `for e in v { … while k > e#index { … v.remove(k) … } e.n += 100 }` the write through `e` now
 lands in `v`: the compiler sees that every removal lies after `e`, so `e` is not copied.  A
 removal it cannot place still copies `e`, as before.
+
+**A loop variable keeps naming its element across an insert or a removal before it.**  In
+`for e in v { if … { v.remove(0); } e.n += 10 }` the write now lands in `v`, where it was lost
+on a copy.  When the loop removes `e`'s own element, `e` keeps the removed value: it can be
+read and changed, and the change lands nowhere unless `e` is added again.  A body that calls a
+function which may change `v`, or that makes another move after a removal in one step, still
+copies `e`, as before.
+
+**A link to an element survives a removal before it.**  `p = &v[2]; v.remove(0); p.n = 30`
+used to be refused; it now sets the element `p` named, now at position 1.  When the removal
+takes `p`'s own element, `p` keeps the removed value: it can be read and changed, and the
+change lands nowhere.  The removal must be a statement of its own in the block that made the
+link; one inside an `if` or a loop below it, or made by a called function, is still refused.
 
 **A `par` worker can no longer crash by writing through a link into its input.**
 `cur = &a.next; cur.v = 99` inside a worker is refused at compile time, as handing `a.next` to
@@ -196,6 +216,28 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A closure built inside a loop over a loop variable keeps the loop's vector intact.**  `for e
+in v { if e.n == 2 { f = fn() -> text { e.t } } }` emptied `v` after the first element, crashed a
+compiled program, and read garbage when the closure was over a field bound in the loop
+(`x = b.inner`).  The vector and the struct now stay as they are, the closure reads the element
+it was built over, and a closure over the loop variable's own copy no longer leaks the copies of
+the passes after it (loft#2835).
+
+**A loop over a vector no longer skips an element, or runs forever, when a function it calls changes
+that vector through another parameter.**  `for n in walked { helper(c) }` with `walked` being
+`c.items`: when `helper` removed from `c.items`, the loop skipped the element after the removal, and
+when it inserted, the loop never ended.  It happened only in a program with no other loop over a
+field as deep as the one changed, so adding an unrelated function could make it go away (loft#2779).
+
+**A loop over `vv[k]!`, `vv[k]?`, `a ?? b` or an `if` that picks a vector follows the changes to
+it.**  When the loop's body inserted into or removed from `vv`, or removed from the vector itself,
+the loop stopped one element short; when `vv` grew, the program could crash.  Such a loop now
+gives every element once, as a loop over `vv[1]` did (loft#2833).
+
+**A change to another vector no longer moves a loop's `x#index`.**  Removing from `vv[0]` while
+looping over `vv[1]`, or from a copy `x = vv[1]`, made `x#index` one off for the rest of that
+step (loft#2834).
 
 **A record written through a link to a local is a copy, wherever it was read from.**  After
 `p = &l`, `p = v[0]` (or a hash element, an element of a `sorted` or an `index`, an optional

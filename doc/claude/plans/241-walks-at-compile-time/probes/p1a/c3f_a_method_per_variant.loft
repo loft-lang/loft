@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a cell — a call the pass must still see: the function is one variant's method, reached through the enum's dispatch (p1a-apart-at-the-calls.md § The claims, C3).  The two arguments share a store.
+// The measure must report `t_6Circle_scan`'s pair not shown apart (`R-WalkPlain/apart-at-calls`: the caller's own parameters are not shown apart); a rule that cleared the walk would skip the element after the removal.  Guards @FR-I-Position and @FR-F-ParamHeap.
+// EXPECT: c3d 1234| [2,3,4]
+// REPORTED: t_6Circle_scan
+struct Ctx { items: vector<integer>, tag: integer }
+fn drop_one(c: Ctx) { c.items.remove(0); }
+enum Shape { Circle { r: integer }, Rect { w: integer } }
+fn scan(self: Circle, walked: vector<integer>, c: Ctx) -> integer {
+  out = 0;
+  for n in walked { if n == 2 { drop_one(c); } out = out * 10 + n; }
+  out
+}
+fn scan(self: Rect, walked: vector<integer>, c: Ctx) -> integer {
+  out = 100;
+  for n in walked { if n == 3 { drop_one(c); } out = out * 10 + n; }
+  out
+}
+fn pick(k: integer) -> Shape { if k == 1 { return Rect { w: 2 }; } Circle { r: 1 } }
+fn main() {
+  c = Ctx { items: [1, 2, 3, 4], tag: 0 };
+  v = &c.items;
+  s = pick(c.tag);
+  r = s.scan(v, c);
+  println("c3d {r}| {c.items}");
+}

@@ -177,7 +177,7 @@ pub fn owned_local(d: ir::Definition, r: integer) -> boolean {
     return false;
   }
   for dep in own::tp_depend(d.variables, r) {
-    if !d.variables.variables[dep]!.name.starts_with("__vdb") {
+    if dep < 0 || dep >= len(d.variables.variables) || !d.variables.variables[dep]!.name.starts_with("__vdb") {
       return false;
     }
   }

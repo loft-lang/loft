@@ -77,6 +77,9 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C189](DESIGN_DECISIONS_OWNERSHIP.md#c189--a-growth-moves-its-containers-elements-not-what-they-hold) — A growth moves its container's elements, not what they hold
 - [C190](DESIGN_DECISIONS_OWNERSHIP.md#c190--a-removal-proved-after-the-walks-current-element-leaves-its-loop-variable-a-view) — A removal proved after the walk's current element leaves its loop variable a view
 - [C191](DESIGN_DECISIONS_OWNERSHIP.md#c191--a-link-to-an-element-follows-it-across-an-append-in-its-frame) — A link to an element follows it across an append in its frame
+- [C192](DESIGN_DECISIONS_OWNERSHIP.md#c192--on-a-list-a-removal-through-a-link-is-the-word-remove) — On a list, a removal through a link is the word `#remove`
+- [C193](DESIGN_DECISIONS_OWNERSHIP.md#c193--an-element-handed-with-its-container-follows-it-across-the-callees-growth) — An element handed with its container follows it across the callee's growth
+- [C194](DESIGN_DECISIONS_OWNERSHIP.md#c194--a-whole-write-to-a-plain-name-rebinds-it-only--writes-its-place) — A whole write to a plain name rebinds it; only `&` writes its place
 
 ## Syntax, names and calls — [DESIGN_DECISIONS_SYNTAX.md](DESIGN_DECISIONS_SYNTAX.md)
 - [C132](DESIGN_DECISIONS_SYNTAX.md#c132--operators-are-defined-by-the-stdlib-only-a-user-fn-op-is-an-ordinary-function) — operators are defined by the stdlib only; a user `fn Op…` is an ordinary function

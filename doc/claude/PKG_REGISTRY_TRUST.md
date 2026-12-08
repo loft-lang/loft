@@ -204,6 +204,13 @@ this", which no one without the key can move.
   moment the block starts.  From 7 days it is red, and a PR cannot merge.  On the daily
   schedule and on `main`, from 6 days it opens or updates an issue labelled
   `registry-heartbeat`, and the first run that finds the registry re-signed closes it.
+- **The client** ages a copy these keys signed by its signed `updated`, not by when it was
+  read (`registry_cache::current_age`): `loft install` warns past 7 days and refuses past 30
+  unless `--allow-stale` or `--offline`, so a mirror or network that keeps serving an old
+  signed feed is noticed however often it is read.  A copy no key of ours signed (a registry
+  of one's own, `--allow-unsigned`) promises no re-signing and is aged by its read.  Guard:
+  `a_replayed_signed_feed_is_as_old_as_its_signature` (`tests/registry_e2e.rs`), on a feed
+  the registry signed (`tests/fixtures/registry_replayed_feed`).
 
 ### Two-stage bootstrap — interim `K_tmp` → permanent `K_real`
 

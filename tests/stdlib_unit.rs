@@ -46,6 +46,9 @@ fn run(dir: &std::path::Path, cache: &std::path::Path, envs: &[(&str, &str)]) ->
     cmd.arg("--interpret")
         .arg(&file)
         .env("XDG_CACHE_HOME", cache)
+        // This test reads the unit's own directory in the cache, not the one the harness
+        // shares between tests.
+        .env_remove("LOFT_STDLIB_UNIT_DIR")
         .env("LOFT_NO_CACHE", "1")
         .env("LOFT_TIMING", "1");
     for (k, v) in envs {

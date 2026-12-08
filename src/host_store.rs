@@ -39,6 +39,7 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) {
         store_buf: data.def_nr("OpStoreBuf"),
         get_field: data.def_nr("OpGetField"),
         from_child: data.def_nr("OpRefFromChildRec"),
+        is_null: data.def_nr("OpRefIsNull"),
     };
     if [ids.adopt, ids.store_buf].contains(&u32::MAX) {
         return;
@@ -104,6 +105,7 @@ struct Ids {
     store_buf: u32,
     get_field: u32,
     from_child: u32,
+    is_null: u32,
 }
 
 fn same(a: &Value, b: &Value) -> bool {
@@ -144,7 +146,13 @@ fn rewrite(n: &mut Value, data: &Data, ids: &Ids, me: &Me, count: &mut usize) {
         && bl.operators.len() >= 2
         && let Some(plan) = admit(&bl.operators, data, ids, me)
     {
-        let (host, buf_at) = plan;
+        let Plan {
+            host,
+            buf_at,
+            callee,
+            arg_at,
+        } = plan;
+        let answer_in_host = answer_in_host(data, ids, me, host, callee, arg_at);
         if let Value::Set(_, call) = bl.operators[0].unspan_mut()
             && let Value::Call(_, args) = call.unspan_mut()
         {
@@ -152,6 +160,17 @@ fn rewrite(n: &mut Value, data: &Data, ids: &Ids, me: &Me, count: &mut usize) {
         }
         if let Value::Call(op, _) = bl.operators[1].unspan_mut() {
             *op = ids.adopt;
+        }
+        // The release of an answer in a store of its own goes where no answer can be one.  The
+        // `if` is known by its branch: `write_back_call` guards that `OpFreeRefIfDistinct` and
+        // nothing else.
+        if answer_in_host
+            && bl.operators.len() == 3
+            && matches!(bl.operators[2].unspan(), Value::If(_, then, _)
+                if matches!(then.unspan(), Value::Call(d, _) if *d == ids.free_distinct))
+        {
+            bl.operators.pop();
+            crate::rewrite_census::fired("R-HostStore/static", 1);
         }
         *count += 1;
     }
@@ -356,8 +375,88 @@ fn admit_why(ops: &[Value], data: &Data, ids: &Ids, me: &Me) -> &'static str {
     }
 }
 
-/// The host variable and the buffer's argument position of an admitted write-back.
-fn admit(ops: &[Value], data: &Data, ids: &Ids, me: &Me) -> Option<(u16, usize)> {
+/// An admitted write-back: the host variable, the buffer's argument position, the callee and
+/// the position of the argument that is the field's child.
+struct Plan {
+    host: u16,
+    buf_at: usize,
+    callee: u32,
+    arg_at: usize,
+}
+
+/// Is every answer of an admitted write-back in the host's own store, so that the parser's
+/// `if OpDistinctStore(r, host) OpFreeRefIfDistinct(r, …)` after the adopt can never free?
+/// The callee answers its argument, its buffer or null (`answers_only`).  The argument is the
+/// field's child, a record in the host's store, unless the callee rebinds it; the buffer is
+/// `OpStoreBuf(host)`, a store buffer naming the host's store, unless the host is null at the
+/// call — a write to a field of null does nothing, and the callee then mints a store of its
+/// own, which the test releases.  So: the host is not null at the call, by its type or by a
+/// leading `if host == null { return … }` after which nothing rebinds it, and the callee never
+/// writes the slot of the parameter the child arrives in.  `LOFT_NO_HOST_STORE_STATIC=1` keeps
+/// the test.
+fn answer_in_host(data: &Data, ids: &Ids, me: &Me, host: u16, callee: u32, arg_at: usize) -> bool {
+    if std::env::var("LOFT_NO_HOST_STORE_STATIC").is_ok_and(|v| v != "0") {
+        return false;
+    }
+    let Ok(arg) = u16::try_from(arg_at) else {
+        return false;
+    };
+    let vars = data.def(me.d_nr).variables();
+    let tp = vars.tp(host);
+    if !matches!(tp.base(), crate::data::Type::Reference(_, _)) {
+        return false;
+    }
+    let non_null = !tp.peel_optional().1 || guarded_after(me.code, ids, host, data);
+    let trace = std::env::var("LOFT_TRACE_HOST_STORE").is_ok();
+    if !non_null {
+        if trace {
+            eprintln!("[host-store]   the release stays: the host may be null at the call");
+        }
+        return false;
+    }
+    if code_of(data, me, callee)
+        .any_node(&mut |n| crate::use_analysis::writes_slot_here(n, arg, data, false))
+    {
+        if trace {
+            eprintln!("[host-store]   the release stays: the callee rebinds its argument");
+        }
+        return false;
+    }
+    true
+}
+
+/// Does `code` open — past null inits, binds of `host` and line markers — with `if
+/// OpRefIsNull(host) {…}` whose branch never falls through (a `never` block: it returns), with
+/// no statement after it writing `host`'s slot?  Then every later statement runs with `host`
+/// not null: a parameter tested on entry, or a moved variant's owned local (`_mv_N =
+/// OpRefAlias(p)`, `variants`) tested where the parameter was.
+fn guarded_after(code: &Value, ids: &Ids, host: u16, data: &Data) -> bool {
+    let Value::Block(bl) = code.unspan() else {
+        return false;
+    };
+    for (i, stmt) in bl.operators.iter().enumerate() {
+        match stmt.unspan() {
+            Value::Line(_) | Value::Null => {}
+            Value::Set(x, v) if *x == host || matches!(v.unspan(), Value::Null) => {}
+            Value::If(test, then, _) => {
+                return matches!(test.unspan(), Value::Call(d, a)
+                    if *d == ids.is_null
+                        && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == host))
+                    && matches!(then.unspan(), Value::Block(b) if b.result == crate::data::Type::Never)
+                    && !bl.operators[i + 1..].iter().any(|op| {
+                        op.any_node(&mut |n| {
+                            crate::use_analysis::writes_slot_here(n, host, data, false)
+                        })
+                    });
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// The plan of an admitted write-back.
+fn admit(ops: &[Value], data: &Data, ids: &Ids, me: &Me) -> Option<Plan> {
     let Value::Set(r, call) = ops[0].unspan() else {
         return None;
     };
@@ -389,7 +488,12 @@ fn admit(ops: &[Value], data: &Data, ids: &Ids, me: &Me) -> Option<(u16, usize)>
     let (Ok(buf), Ok(arg)) = (u16::try_from(buf_at), u16::try_from(arg_at)) else {
         return None;
     };
-    answers_only(code_of(data, me, *f), arg, buf, data).then_some((*host, buf_at))
+    answers_only(code_of(data, me, *f), arg, buf, data).then_some(Plan {
+        host: *host,
+        buf_at,
+        callee: *f,
+        arg_at,
+    })
 }
 
 /// Does every answer of the callee name its argument `arg` or its buffer `buf`, and does the

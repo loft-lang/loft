@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the claims of the docs (p5-user-operators.md § The claims check).
+// LOFT_DATA.md: with no matching conversion, `as T` is a compile error.
+// EXPECT: error: Unknown cast from M to O
+struct M { c: integer }
+struct O { c: integer }
+fn main() { a = M { c: 1 }; b = a as O; println("{b.c}"); }

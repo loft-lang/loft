@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// an update inside a GENERIC function, of a value of its type parameter's struct.
+// EXPECT: 8 1 3 w
+struct Pair<T> { a: T, b: T, n: integer }
+fn with_n<T>(p: Pair<T>, n: integer) -> Pair<T> { Pair { n: n, ..p } }
+fn main() {
+  p = Pair { a: 1, b: 2, n: 3 };
+  q = with_n(p, 8);
+  r = with_n(Pair { a: "w", b: "v", n: 0 }, 5);
+  println("{q.n} {q.a} {p.n} {r.a}");
+}

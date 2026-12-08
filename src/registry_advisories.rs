@@ -728,6 +728,7 @@ pub fn verify_feed(content: &[u8], sig: &[u8], opts: LoadOptions) -> Result<(), 
 mod tests {
     use super::*;
 
+    // Guards the finding written up in doc/security/2026-11-registry-index-signature.md.
     /// The registry's index is signed by the feed's keys and has the feed's
     /// `schema_version`: served in the feed's place it must not read as a feed of no
     /// advisories.  A feed that lists none says so, and still parses.

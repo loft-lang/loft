@@ -1,0 +1,13 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 206fab8649..78fa4a3554 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -4725,7 +4725,7 @@ use a separate collection or add after the loop"
+         if self.first_pass || var == u16::MAX || !self.vars.exists(var) {
+             return;
+         }
+-        if !self.vars.is_argument(var) && !matches!(self.vars.tp(var).base(), Type::RefVar(_)) {
++        if !self.vars.is_argument(var) {
+             return;
+         }
+         let Some(d) = self.data.slot_link_def(self.vars.tp(var)) else {

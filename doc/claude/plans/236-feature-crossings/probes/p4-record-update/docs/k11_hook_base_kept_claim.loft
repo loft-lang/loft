@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// LOFT_DATA § Structs says `u` keeps its value; for a type with a scope-end hook a fresh update of a base that is READ afterwards (P4-L1).
+// EXPECT: error[read-after-move]
+struct Res { id: integer, uses: integer }
+fn OpDrop(self: Res) { print(" | drop {self.id}"); }
+fn work() { r = Res { id: 1, uses: 0 }; d = Res { id: 2, ..r }; print("{r.id} {d.id}"); }
+fn main() { work(); println(""); }

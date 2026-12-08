@@ -1,0 +1,12 @@
+diff --git a/src/scopes/view_walk.rs b/src/scopes/view_walk.rs
+index a41f1ac9a9..7d8bcaa140 100644
+--- a/src/scopes/view_walk.rs
++++ b/src/scopes/view_walk.rs
+@@ -2014,6 +2014,7 @@ impl ViewWalk<'_> {
+                     let db = self.database?;
+                     super::link_reaim::keyed_follow(r, stmt, *e, bind, self.data, db)
+                         .map(|after| (*e, after))
++                        .filter(|_| false)
+                 } else {
+                     appends.then_some((*e, std::ptr::from_ref(stmt)))
+                 }

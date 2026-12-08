@@ -8,11 +8,20 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 **Status: adopted (owner, 2026-12-06) as P4 S4's shape.**  S4 step 1 below is the next build.
 
 P4 S4 compiles a callee "once per use kind that occurs, named apart, emitted by both
-writers" ([p2-p4-design.md § Steps](p2-p4-design.md#steps-2)).  @PLN236 C13 asks for the
+writers" ([p4-design.md § Steps](p4-design.md#steps)).  @PLN236 C13 asks for the
 same thing for another reason: a callee handed an element of a container it grows or
 removes from is compiled in a second form that takes the container and an index
 ([236 § C13](../236-feature-crossings/README.md#c13--a-link-follows-its-element-the-owners-direction)).
 This page fixes the part the two share, so that S4 builds it once and C13 adds a mode to it.
+
+**The registry exists.**  `src/twins.rs` (`@FR-Fact-Twin`, @PLN211) holds one key `(of,
+assume)` and one `Twins` registry for every specialised copy of a function, with eleven
+assumptions today (`Place(p)`, `Inputs`, `AppendBuf`, `Destination`, …), its naming, and the
+map from each copy back to the author's function.  S4's modes and C13's are new `Assumption`s
+in it, not a second registry; what this page adds is the mode per PARAMETER and the rule that
+a call's modes are chosen together.  To check before S4 builds: whether a key of one
+assumption can carry a mode for each of several parameters, and whether a twin's own calls
+are keyed again (closure under calls).
 
 ## The invariant
 
@@ -67,8 +76,10 @@ variant written by hand.  Hand-computed in its header; measured on both backends
   `(B-Ref-Reshape)`'s own measure.  Deciding the move after the index rewrite would compare
   the tree's place with an integer and take the move in B.  Then the body is built: the
   by-index rewrite first, the scope pass's placement over the rewritten body second.
-- **The source form is refused today** in both cells (`cannot pass both … and a reference
-  into it`), which is C13 step 2's open work; the hand form's answers are what it owes.
+- **The source form answers as the hand form** in both cells on both backends (C13 step 2,
+  @C193).  The two modes are made at different stages and compose as successive twins: the
+  by-index form before the scope pass, the moved variant during it, so a call names
+  `f@ix<j>_<n>@mv<mask>`.  The key needed no change for that.
 
 ## Found by the probe
 
@@ -105,11 +116,16 @@ Two faults of the hand-written move, on the branch tip, both backends; not measu
    and retargets the call of `t = f(t)`; (c) the variant's protocol follows from the mode
    and the shared body's: a moved variant whose shared return names only moved parameters
    hands the caller a store it owns, so `settle_returns` has nothing to settle for it.
-   Next: the registry with that skeleton, then the first rewrite (`t = f(t)`, the one with
-   no parse-time lowering to replace).
+   Built for the local store-back (`t = f(t)`, mode *moved*):
+   [p4-design.md § S4](p4-design.md#steps) records it.  A variant is made after
+   pass 2, at the start of the scope pass, from the final body; the twins registry holds it and
+   its name carries the mode mask.  Next: the field store-back, which first needs the
+   sentinel named there.
 2. **With S5:** the mode *copied at the answering exit*.
-3. **With C13 step 2:** the mode *by index* and its body builder.  Guard:
-   `v1-variant-crossing-src.loft` answering A `410 7 614` and B `7410 7 7614`.
+3. **With C13 step 2 — built (@C193):** the mode *by index* and its body builder
+   (`scopes::by_index`, twin tag `Assumption::ByIndex`).  Guard:
+   `v1-variant-crossing-src.loft` answering A `410 7 614` and B `7410 7 7614`, also the
+   suite cell `an-element-handed-with-its-container-follows-it-across-the-callees-growth`.
 4. **With C13 steps 4 and 5:** *by index, followed* — the index by `&`, the keep place, the
    fix-up at the callee's removals
    ([236 § A removal followed at compile time](../236-feature-crossings/p3-element-links.md#a-removal-followed-at-compile-time-2026-12-06)).

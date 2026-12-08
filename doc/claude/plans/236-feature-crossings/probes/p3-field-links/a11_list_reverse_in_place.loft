@@ -6,5 +6,5 @@ struct L { v: integer, next: L? }
 struct List { head: L?, n: integer }
 fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
 fn mk(xs: vector<integer>) -> L? { r: L? = null; i = len(xs) - 1; while i >= 0 { r = L { v: xs[i]!, next: r }; i -= 1; } r }
-fn reverse(slot: &L?) { out: L? = null; while slot != null { out = L { v: slot.v, next: out }; slot = slot.next; } slot = out; }
+fn reverse(slot: &L?) { out: L? = null; while slot != null { out = L { v: slot.v, next: out }; slot#remove; } slot = out; }
 fn main() { lst = List { head: mk([1, 2, 3, 4, 5]), n: 0 }; reverse(lst.head); println(show(lst.head)); }

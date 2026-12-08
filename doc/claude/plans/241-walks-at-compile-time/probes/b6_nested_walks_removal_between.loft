@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 item 1 case — two walks of one vector, and a removal between their places: ahead
+// of the outer walk, behind the inner one.  Guards @FR-I-Position: each place is adjusted on
+// its own, one by nothing and one by -1 (f5 removes before both).
+// Hand-computed: the outer walk stands on 1 (index 0), the inner on 3 (index 2) when index 1
+// (the 2) is removed.  The inner place becomes 1 and gives 4; the outer place stays 0 and
+// goes on with index 1, now 3, then 4.
+// EXPECT: 11 12 13 14 | 31 33 34 | 41 43 44 | [1,3,4]
+fn main() {
+  v = [1, 2, 3, 4];
+  out = "";
+  for a in v {
+    for b in v {
+      if a == 1 && b == 3 { v.remove(1); }
+      out += "{a}{b} ";
+    }
+    out += "| ";
+  }
+  println("{out}{v}");
+}

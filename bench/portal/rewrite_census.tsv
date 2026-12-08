@@ -836,7 +836,7 @@
 21_tree	-	c	R-BoundedNest/kernel	1
 21_tree	-	c	R-CompleteWrite	7
 21_tree	-	c	R-CopyView/walk	4
-21_tree	-	c	R-Counter	94
+21_tree	-	c	R-Counter	103
 21_tree	-	c	R-Demote	4
 21_tree	-	c	R-Demote/place	1
 21_tree	-	c	R-DischargeInto	1
@@ -849,7 +849,8 @@
 21_tree	-	c	R-GuardedChain	7
 21_tree	-	c	R-GuardedChain/operators	28
 21_tree	-	c	R-Header	1
-21_tree	-	c	R-HostStore	2
+21_tree	-	c	R-HostStore	4
+21_tree	-	c	R-HostStore/static	4
 21_tree	-	c	R-InPlaceLiteral/child	1
 21_tree	-	c	R-Inline	4
 21_tree	-	c	R-InlineLeaf	16
@@ -862,7 +863,7 @@
 21_tree	-	c	R-Range	91
 21_tree	-	c	R-RangedCall	17
 21_tree	-	c	R-RecPtr	2
-21_tree	-	c	R-RefParam	30
+21_tree	-	c	R-RefParam	34
 21_tree	-	c	R-RetAdopt	3
 21_tree	-	c	R-Rotate	34
 21_tree	-	c	R-SingleUse	2
@@ -890,7 +891,7 @@
 22_expr	-	c	R-GuardFree	14
 22_expr	-	c	R-Header	1
 22_expr	-	c	R-HostStore	5
-22_expr	-	c	R-Inline	7
+22_expr	-	c	R-Inline	8
 22_expr	-	c	R-InlineLeaf	9
 22_expr	-	c	R-LoopSlot	5
 22_expr	-	c	R-NoThreads	1
@@ -898,7 +899,7 @@
 22_expr	-	c	R-NonSentinelParam/twin	4
 22_expr	-	c	R-Range	26
 22_expr	-	c	R-RangedCall	5
-22_expr	-	c	R-RefParam	26
+22_expr	-	c	R-RefParam	30
 22_expr	-	c	R-RetAdopt	3
 22_expr	-	c	R-Rotate	13
 22_expr	-	c	R-SingleUse	2

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — C13 step 5, a link follows a removal in its block (`@FR-B-Ref-Reshape`, @C191).
+// EXPECT: error: cannot remove from `v` while `c` references a place inside it
+// a droppable element keeps the refusal
+struct H { id: integer }
+fn OpDrop(self: H) { print("D{self.id} "); }
+fn main() { v = [H { id: 1 }]; c = &v[0]; v.remove(0); println("{c.id}"); }

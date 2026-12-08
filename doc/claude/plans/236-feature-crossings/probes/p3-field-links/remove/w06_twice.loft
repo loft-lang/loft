@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C16 ruling probe — on a list, the unlink is the word `#remove`; `slot = slot.next` through a link is refused.
+// WORD: two removals in a row remove two nodes.
+// EXPECT: 0,30,40,.
+struct L { v: integer, next: L? }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn mk() -> L { L { v: 0, next: L { v: 10, next: L { v: 20, next: L { v: 30, next: L { v: 40 } } } } } }
+fn pop2(slot: &L?) { slot#remove; slot#remove; }
+fn main() { l = mk(); pop2(l.next); println(show(l)); }

@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a use case (p5-user-operators.md).
+// an operand that may be absent is warned about as the same argument of a call is (Op-Result).
+// EXPECT: warning: a nullable `M?` is stored into parameter 1 of `plus`
+struct M { c: integer }
+operator plus(self: M, o: M) -> M { M { c: self.c + o.c } }
+fn find(k: integer) -> M? { if k > 0 { M { c: k } } else { null } }
+fn main() { a = find(0); b = M { c: 10 }; s = a + b; println("{s.c}"); }

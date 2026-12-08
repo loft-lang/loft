@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// LOFT_DATA § Structs: each field reads the BASE, never the half-written copy (`Unit { y: u.hp, hp: u.y, ..u }` swaps).
+// EXPECT: 2 1 3 2 1 3
+struct P { x: integer, y: integer, z: integer }
+fn main() {
+  p = P { x: 1, y: 2, z: 3 };
+  q = P { y: p.x, x: p.y, ..p };
+  p = P { y: p.x, x: p.y, ..p };
+  println("{q.x} {q.y} {q.z} {p.x} {p.y} {p.z}");
+}

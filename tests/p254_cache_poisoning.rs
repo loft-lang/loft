@@ -10,6 +10,8 @@
 use loft::file_access as fa;
 use std::path::PathBuf;
 
+// Every run here removes `LOFT_NATIVE_CACHE_DIR`, which the harness sets: these tests read the
+// cache beside the program (`.loft/cache/`), its permissions and what it serves.
 fn loft_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_loft"))
 }
@@ -63,6 +65,7 @@ fn first_run_creates_cache_with_safe_permissions() {
     let script = write_marker_script(&dir, marker);
 
     let out = loft::platform::process::harness_command(loft_bin())
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
         .arg("--native")
         .arg(&script)
         .output()
@@ -112,6 +115,7 @@ fn second_run_reuses_safe_cache() {
 
     // Prime the cache.
     let out = loft::platform::process::harness_command(loft_bin())
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
         .arg("--native")
         .arg(&script)
         .output()
@@ -130,6 +134,7 @@ fn second_run_reuses_safe_cache() {
     // keeps its most recently used binaries), so the mtime is no longer the witness; the
     // run's own verdict is.
     let out = loft::platform::process::harness_command(loft_bin())
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
         .arg("--native")
         .arg(&script)
         .env("LOFT_TIMING", "1")
@@ -168,6 +173,7 @@ fn a_symbolised_build_is_not_served_the_stripped_one() {
     let script = write_marker_script(&dir, marker);
     let run = |keep: bool| {
         let mut cmd = loft::platform::process::harness_command(loft_bin());
+        cmd.env_remove("LOFT_NATIVE_CACHE_DIR");
         cmd.arg("--native").arg(&script).env("LOFT_TIMING", "1");
         if keep {
             cmd.env("LOFT_NATIVE_KEEP_SYMBOLS", "1");
@@ -212,6 +218,7 @@ fn group_writable_cache_is_recompiled() {
 
     // Prime the cache.
     let out = loft::platform::process::harness_command(loft_bin())
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
         .arg("--native")
         .arg(&script)
         .output()
@@ -240,6 +247,7 @@ fn group_writable_cache_is_recompiled() {
     std::thread::sleep(std::time::Duration::from_millis(50));
 
     let out = loft::platform::process::harness_command(loft_bin())
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
         .arg("--native")
         .arg(&script)
         .output()
@@ -291,6 +299,7 @@ fn poisoned_cache_binary_is_not_executed() {
 
     // Prime the cache so we know the cache filename loft will look for.
     let out = loft::platform::process::harness_command(loft_bin())
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
         .arg("--native")
         .arg(&script)
         .output()
@@ -320,6 +329,7 @@ fn poisoned_cache_binary_is_not_executed() {
         .expect("loosen poison mode");
 
     let out = loft::platform::process::harness_command(loft_bin())
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
         .arg("--native")
         .arg(&script)
         .output()
@@ -353,6 +363,7 @@ fn no_cache_env_var_skips_cache() {
     let script = write_marker_script(&dir, marker);
 
     let out = loft::platform::process::harness_command(loft_bin())
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
         .arg("--native")
         .arg(&script)
         .env("LOFT_NATIVE_NO_CACHE", "1")
@@ -482,6 +493,7 @@ mod private_temp_placement {
         );
     }
 
+    // Guards the finding written up in doc/security/2026-11-shared-temp-scratch-paths.md.
     /// A native build stages its C source and binary in the user's private temp directory, and
     /// never in a `loft-<uid>` it did not make private itself.  `LOFT_KEEP_NATIVE_C` keeps the
     /// source and names where it was written.
@@ -496,6 +508,7 @@ mod private_temp_placement {
         for plant in [Plant::Nothing, Plant::OpenDir, Plant::Link] {
             let (tmp, _, _) = shared_temp(&dir, plant);
             let out = loft::platform::process::harness_command(loft_bin())
+                .env_remove("LOFT_NATIVE_CACHE_DIR")
                 .arg("--native")
                 .arg(&script)
                 .env("TMPDIR", &tmp)
@@ -520,6 +533,7 @@ mod private_temp_placement {
         let _ = fa::remove_dir_all(&dir);
     }
 
+    // Guards the finding written up in doc/security/2026-11-homeless-cache-shared-temp.md.
     /// With neither `HOME` nor `XDG_CACHE_HOME` set, the cache — `cache_dir()` on both backends,
     /// and the stdlib image and binaries the run stores there — falls back to the user's private temp directory, never to
     /// the temp directory itself or a `loft-<uid>` it did not make private.
@@ -546,6 +560,7 @@ mod private_temp_placement {
         ] {
             let (tmp, _, _) = shared_temp(&dir.join(&backend[2..]), plant);
             let out = loft::platform::process::harness_command(loft_bin())
+                .env_remove("LOFT_NATIVE_CACHE_DIR")
                 .arg(backend)
                 .arg(&script)
                 .current_dir(&dir)

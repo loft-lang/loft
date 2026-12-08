@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a cell — the two arguments of `f` DO share a store: a field of a loop variable, with the looped vector's owner (p1a-apart-at-the-calls.md § The claims).
+// The measure must report `f`'s pair not shown apart (`R-WalkPlain/apart-at-calls`: both arguments rooted at one variable); a rule that cleared the walk would skip the element after the removal.  Guards @FR-I-Position and @FR-F-ParamHeap.
+// EXPECT: k11 1 2 3 4 | [2,3,4]
+struct Row { kids: vector<integer> }
+struct All { rows: vector<Row> }
+fn drop_one(a: All) { a.rows[0].kids.remove(0); }
+fn f(walked: vector<integer>, a: All) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_one(a); } out += "{n} "; }
+  out
+}
+fn main() {
+  a = All { rows: [Row { kids: [1, 2, 3, 4] }] };
+  res = "";
+  for r in a.rows { res += f(r.kids, a); }
+  println("k11 {res}| {a.rows[0].kids}");
+}

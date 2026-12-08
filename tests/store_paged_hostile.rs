@@ -260,6 +260,7 @@ fn a_working_set_loader_stays_inside_a_file_whose_numbers_are_wrong() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+// Guards the finding written up in doc/security/2026-11-paged-store-page-table-wrap.md.
 /// A paged read trusts its server (REMOTE_STORES.md § Trust), so the first plain-`http://` read
 /// of another machine in a run says so on stderr — once, on both backends — and a read of this
 /// machine or over `https://` says nothing.  The hosts do not exist; every load answers `false`.

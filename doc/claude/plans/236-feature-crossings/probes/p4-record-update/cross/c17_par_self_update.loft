@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// under `par`: a worker updates its OWN local from itself in a loop.
+// EXPECT: 10 11 7 8
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn work(u: Unit, n: integer) -> integer { w = u; for _i in 0..n { w = Unit { hp: w.hp + 1, ..w }; } w.hp }
+fn main() {
+  v = [Unit { hp: 7, name: "elf", items: [1] }, Unit { hp: 8, name: "orc", items: [1, 2] }];
+  out = "";
+  for a in v par(b = work(a, 3), 2) {
+    if out != "" { out += " "; }
+    out += "{b}";
+  }
+  println("{out} {v[0].hp} {v[1].hp}");
+}

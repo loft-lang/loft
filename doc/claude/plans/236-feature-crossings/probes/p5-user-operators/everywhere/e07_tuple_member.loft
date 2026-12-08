@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — a value struct is a value everywhere (P5-R1, p5-user-operators.md): a write through a new name leaves the source.
+// a member taken out of a tuple, and a tuple handed to a function.
+// EXPECT: 1 2 | 9 9
+value struct V { x: integer }
+struct Hold { h: V }
+fn wt(t: (V, integer)) -> integer { t.0.x = 9; t.0.x }
+fn main() { a = (V { x: 1 }, 0); b = (V { x: 2 }, 0); (p, _n) = a; p.x = 9; r = wt(b); println("{a.0.x} {b.0.x} | {p.x} {r}"); }

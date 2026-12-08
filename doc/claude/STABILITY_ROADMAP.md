@@ -93,7 +93,9 @@ still limited.
 **1.0 carries no pressure and no date.**  It is not driven toward; it is observed.  The passes
 run at the pace the work allows, families lock as they are understood, and when the locked
 families cover what the owner holds to be the base language, that is 1.0, named then
-([COMPATIBILITY.md § The road to contract 1](COMPATIBILITY.md)).  The language comes first and
+([COMPATIBILITY.md § The road to contract 1](COMPATIBILITY.md)).  It is not named before
+@PLN236's analysis is finished, and it ends no fixing
+([the outlook](plans/236-feature-crossings/outlook.md)).  The language comes first and
 the libraries after it: they are the goals' real end, and the pass the freeze owes them is
 still owed.
 

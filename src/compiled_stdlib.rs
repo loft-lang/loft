@@ -21,7 +21,8 @@
 //!    and every later run adopts it.  Without a C compiler the standard library interprets:
 //!    slower, never wrong, and nothing is said — there is nothing the user must do.
 //!
-//! `LOFT_NO_COMPILED_STDLIB=1` interprets the standard library's loft bodies (the A/B).
+//! `LOFT_NO_COMPILED_STDLIB=1` interprets the standard library's loft bodies (the A/B), and
+//! `LOFT_STDLIB_UNIT_DIR` moves the units out of the user cache ([`units_dir`]).
 
 use crate::data::Data;
 use crate::database::Stores;
@@ -41,6 +42,19 @@ static UNIT: OnceLock<Option<Unit>> = OnceLock::new();
 /// Is the compiled standard library switched off (`LOFT_NO_COMPILED_STDLIB=1`)?
 fn disabled() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_COMPILED_STDLIB").is_some())
+}
+
+/// The directory the units live in: `LOFT_STDLIB_UNIT_DIR` when it is set, else `stdlib-units/`
+/// in the user cache.  A unit's key names everything it was built from, so one directory can
+/// serve every cache that runs the same loft build: a test harness that gives each program a
+/// fresh cache shares one directory, and the unit is built once per build, not once per cache.
+fn units_dir() -> std::path::PathBuf {
+    std::env::var_os("LOFT_STDLIB_UNIT_DIR")
+        .filter(|d| !d.is_empty())
+        .map_or_else(
+            || crate::cache::cache_base_dir().join("stdlib-units"),
+            std::path::PathBuf::from,
+        )
 }
 
 /// The key of the standard library's unit: this loft build, the standard library's source as
@@ -92,7 +106,7 @@ fn unit(default_dir: &str) -> Option<Unit> {
         return None;
     }
     let fp = unit_key(default_dir)?;
-    let out_dir = crate::cache::cache_base_dir().join("stdlib-units");
+    let out_dir = units_dir();
     let stem = format!("loft_stdlib_{fp:016x}");
     let so = out_dir.join(crate::opt::native_key::platform_cdylib_name(&stem));
     let names_file = out_dir.join(format!("{stem}.names"));

@@ -87,6 +87,28 @@ fn run_scoped(a: vector<text>) {
   store_records::observe(b!, upto);
 }
 
+fn run_passed(a: vector<text>) {
+  b = load::load(a[0] ?? "");
+  std = load::load(a[1] ?? "");
+  if b == null || std == null {
+    eprintln("usage: passed <scoped image> <std image>");
+    exit(2);
+  }
+  post = if len(a) > 2 { load::load(a[2] ?? "") } else { null };
+  if post != null {
+    ir_passes::carry_native(b!, post!);
+  }
+  for r in ir_passes::close_program(b!) {
+    println("unscoped: {r}");
+  }
+  if post != null {
+    for r in ir_passes::fact_rows(b!, post!, el::std_count(std!)) {
+      println("fact: {r}");
+    }
+  }
+  print(report::defs_report(b!, el::std_count(std!)));
+}
+
 fn run_elab_stdlib(files: vector<text>) {
   e = el::new_el(syntax::prepare(lex::lex("")), "", true);
   for f in files {
@@ -248,6 +270,10 @@ fn main() {
     run_scoped([for i in 1..len(a) { a[i]! }]);
     return;
   }
+  if len(a) > 0 && a[0] == "--passed" {
+    run_passed([for i in 1..len(a) { a[i]! }]);
+    return;
+  }
   if len(a) > 0 && a[0] == "--elab" {
     run_elab([for i in 1..len(a) { a[i]! }]);
     return;
@@ -345,22 +371,23 @@ fn main() {
     }
     exit(0);
   }
-  img!.natives = native_table::of(b);
-  st = bgen_image::stream(b, img!.natives);
+  ri = img!;
+  ri.natives = native_table::of(b);
+  st = bgen_image::stream(b, ri.natives);
   if st.why != "" {
     eprintln("stopped: not carried by the bytecode writer in loft: {st.why}");
     exit(3);
   }
-  bgen_image::tables(b, img!);
-  bgen_image::set_const_texts(img!, st.const_texts);
-  img!.gens = bgen_image::gens(b);
-  img!.fnrefs = bgen_image::fnrefs(b);
-  img!.code = st.code;
-  img!.starts = st.starts;
+  bgen_image::tables(b, ri);
+  bgen_image::set_const_texts(ri, st.const_texts);
+  ri.gens = bgen_image::gens(b);
+  ri.fnrefs = bgen_image::fnrefs(b);
+  ri.code = st.code;
+  ri.starts = st.starts;
   // Relative paths resolve against the working directory: run from the program's directory.
   crt::fs_anchor(false);
-  s = state::new_state(img!, 1 << 16);
-  ok = fill_run::run_main(img!, s);
+  s = state::new_state(ri, 1 << 16);
+  ok = fill_run::run_main(ri, s);
   if !ok {
     eprintln("stopped: {s.fault}");
     exit(if s.fault.starts_with("not carried") { 3 } else { 1 });

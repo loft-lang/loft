@@ -7449,6 +7449,9 @@ fn main() {
     let mut native_c = c_driver::c_backend_selected();
     // The C asked for by name (`--native-c`, `LOFT_NATIVE_BACKEND=c`), not only by default.
     let mut native_c_named = c_driver::c_backend_named();
+    // `--native-c` itself on the command line, as a refusal names it (the variable above is
+    // also set by `LOFT_NATIVE_BACKEND=c`, which a user did not type).
+    let mut native_c_typed = false;
     // @PLN203 C9 — `--native-rust`: the Rust writer and rustc for this run, whatever
     // `LOFT_NATIVE_BACKEND` selects.  Kept one release past the flip; until then it is how a
     // test of the Rust writer itself (its emission, its rewrites, the `[native] crate` layer)
@@ -7683,11 +7686,27 @@ fn main() {
             sandbox_check_mode = true;
             native_mode = false;
         } else if a == "--emit-c" {
-            emit_c = argv.get(i).cloned();
+            let Some(out) = argv.get(i).cloned() else {
+                eprintln!("loft: --emit-c needs the path to write the C unit to");
+                std::process::exit(2);
+            };
+            if fa::has_extension(out.as_str(), "loft") {
+                eprintln!("loft: --emit-c needs an output `.c` path before `{out}`");
+                std::process::exit(2);
+            }
+            emit_c = Some(out);
             i += 1;
             native_mode = false;
         } else if a == "--emit-c-bodies" {
-            emit_c_bodies = argv.get(i).cloned();
+            let Some(out) = argv.get(i).cloned() else {
+                eprintln!("loft: --emit-c-bodies needs the path to write the C bodies to");
+                std::process::exit(2);
+            };
+            if fa::has_extension(out.as_str(), "loft") {
+                eprintln!("loft: --emit-c-bodies needs an output `.c` path before `{out}`");
+                std::process::exit(2);
+            }
+            emit_c_bodies = Some(out);
             i += 1;
             native_mode = false;
         } else if a == "--emit-image" {
@@ -7695,6 +7714,10 @@ fn main() {
                 eprintln!("loft: --emit-image needs the path to write the image to");
                 std::process::exit(2);
             };
+            if fa::has_extension(out.as_str(), "loft") {
+                eprintln!("loft: --emit-image needs an output image path before `{out}`");
+                std::process::exit(2);
+            }
             emit_image = Some(out);
             i += 1;
             native_mode = false;
@@ -7703,6 +7726,10 @@ fn main() {
                 eprintln!("loft: --emit-run-image needs the path to write the image to");
                 std::process::exit(2);
             };
+            if fa::has_extension(out.as_str(), "loft") {
+                eprintln!("loft: --emit-run-image needs an output image path before `{out}`");
+                std::process::exit(2);
+            }
             emit_run_image = Some(out);
             i += 1;
             native_mode = false;
@@ -7779,6 +7806,7 @@ fn main() {
             native_requested = true;
             native_c = true;
             native_c_named = true;
+            native_c_typed = true;
             native_rust = false;
         } else if a == "--native-rust" {
             native_rust = true;
@@ -9376,7 +9404,43 @@ fn main() {
         std::process::exit(final_code);
     }
 
+    if emit_image.is_some() && emit_run_image.is_some() {
+        eprintln!(
+            "loft: `--emit-image` and `--emit-run-image` write different compiler stages; \
+             run them one at a time"
+        );
+        std::process::exit(2);
+    }
+
     if file_name.is_empty() {
+        for (flag, set) in [
+            ("--emit-image", emit_image.is_some()),
+            ("--emit-run-image", emit_run_image.is_some()),
+            ("--emit-c", emit_c.is_some()),
+            ("--emit-c-bodies", emit_c_bodies.is_some()),
+            ("--check", check_only),
+            ("--dump", dump_only),
+            ("--introspect", introspect_mode),
+            ("sandbox-check", sandbox_check_mode),
+            ("--native-debug", native_debug),
+            ("--native-c", native_c_typed),
+            ("--native", native_requested),
+            ("--native-emit", native_emit.is_some()),
+            ("--native-wasm", native_wasm.is_some()),
+            ("--native-esp", native_esp.is_some()),
+            ("--native-android", native_android.is_some()),
+            ("--html", html_out.is_some()),
+            ("--out", dist_dir.is_some()),
+            ("--ship", ship_build),
+            ("--script", script_mode),
+        ] {
+            if set {
+                eprintln!(
+                    "loft: `{flag}` needs a `.loft` source file (`loft {flag} … <file.loft>`)"
+                );
+                std::process::exit(2);
+            }
+        }
         // No file and no subcommand: drop into the interactive REPL (like `python`
         // or `node`).  Works for a terminal and for piped input; the banner
         // advertises `:help`.
@@ -9586,6 +9650,7 @@ fn main() {
             }
             report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());
             native_utils::touch_cached_binary(&hit.binary);
+            c_driver::note_cache_use(&hit.binary);
             exec_native_binary(
                 &hit.binary,
                 &hit.binary,
@@ -11622,10 +11687,10 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             built.cached,
             Some(t_compile.elapsed().as_secs_f64()),
         );
-        let durable = built
-            .binary
-            .parent()
-            .is_some_and(|d| d == cache_dir.as_path());
+        // A cache entry, the program's own or the shared one, and not a scratch binary.
+        let durable = built.binary.parent().is_some_and(|d| {
+            d == cache_dir.as_path() || c_driver::shared_cache().is_some_and(|s| d == s)
+        });
         // The next run of this program under the same inputs execs the binary without
         // parsing, as a rustc build's does (@PLN166 B3).
         if durable

@@ -1790,7 +1790,7 @@ fn borrow_base_guarded(b: ir::Bundle, ops: Ops, node: ir::Node, func: ir::Functi
   match node {
     NdSpan { pos: _, inner } => borrow_base_guarded(b, ops, inner, func, defs, visited),
     NdCall { def_nr, args } => {
-      if !has(ops.projections, def_nr) || len(args) == 0 {
+      if (!has(ops.projections, def_nr) && !(len(args) == 1 && def_name(b, def_nr) == "OpRefFromChildRec")) || len(args) == 0 {
         return null;
       }
       first = args[0]!;
@@ -1798,6 +1798,7 @@ fn borrow_base_guarded(b: ir::Bundle, ops: Ops, node: ir::Node, func: ir::Functi
       r = var_of(first) ?? if_variant_subject(b, first) ?? discharged_variable(first) ?? borrow_base_guarded(b, ops, first, func, defs, visited);
       r
     }
+    NdTupleGet { var, idx: _ } => var,
     NdVar { n: v } => {
       if has(visited, v) {
         return null;

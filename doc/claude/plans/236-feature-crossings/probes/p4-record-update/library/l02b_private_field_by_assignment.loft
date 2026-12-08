@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// the update's own expansion (`d = c; d.rank = 9`) from outside, on the struct with a PRIVATE field: admitted (P4-V1).
+// EXPECT: 9 42 3
+use updlib::*;
+fn main() {
+  c = mk(3);
+  d = c;
+  d.rank = 9;
+  println("{d.rank} {peek(d)} {c.rank}");
+}

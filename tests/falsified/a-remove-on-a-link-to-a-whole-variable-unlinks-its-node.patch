@@ -1,0 +1,15 @@
+diff --git a/src/parser/list_unlink.rs b/src/parser/list_unlink.rs
+index 80508b75c6..b558937448 100644
+--- a/src/parser/list_unlink.rs
++++ b/src/parser/list_unlink.rs
+@@ -178,9 +178,7 @@ impl Parser {
+             // not lowered yet, and a link to a parameter that also steps into a field is a
+             // view on pass 2: their `&` binds gave both link facts.
+             self.vars.is_amp_link(v)
+-                || self.slot_links.get(self.context, name).is_some()
+-                // A link to a whole variable that keeps its frame slot is typed `&τ`.
+-                || matches!(self.vars.tp(v).base(), Type::RefVar(_))
++                || (self.first_pass && self.slot_links.get(self.context, name).is_some())
+         };
+         if !link {
+             return None;

@@ -8,7 +8,7 @@
 
 use super::Scopes;
 use super::arm_lift::is_discharge_hoist;
-use super::backings::{vector_call_buffers, vector_literal_backings};
+use super::backings::{producer_owned_vectors, vector_call_buffers, vector_literal_backings};
 use super::buffers::{body_block_mut, lazy_buffer_mints, reuse_record_buffers};
 use super::capture_builds::capture_build_backings;
 use super::closure_keep::closure_keep_set;
@@ -194,6 +194,7 @@ pub(super) fn run_scan_phase(
         loop_refills: vec![],
         vector_backings: vector_literal_backings(orig_code, orig_vars, data),
         vector_call_buffers: vector_call_buffers(orig_code, orig_vars),
+        producer_owned: HashMap::default(),
         promoted_filled: HashSet::default(),
         scan_depth: 0,
         lift_counter: 0,
@@ -355,6 +356,21 @@ pub(super) fn run_scan_phase(
     for v in mixed_ownership_locals(orig_code, &function, data, d_nr) {
         function.mark_borrow_arm(v);
     }
+    // `@FR-O-Owner` — the droppable vector locals whose producers own their values: their
+    // buffers release through themselves from here on, the scan's rebinds and the exit sweep
+    // alike.
+    scopes.producer_owned = producer_owned_vectors(
+        orig_code,
+        orig_vars,
+        data,
+        &scopes.vector_call_buffers,
+        &scopes.vector_backings,
+    );
+    for bufs in scopes.producer_owned.values() {
+        for &b in bufs {
+            function.mark_self_dropping_buffer(b);
+        }
+    }
     // loft#1336 / @FR-O-Witness — the OWNER WITNESS of a local whose assignments MIX
     // ownership.  Minted before the scan for the same reason the two flags above are: the
     // first assignment that has to maintain it already needs somewhere to write.  The local
@@ -449,12 +465,14 @@ pub(super) fn run_scan_phase(
     // &slot.left` names the field through a compiler-made cell, `Parser::repoint_slot_param`)
     // is read through the parameter for the rest of the call, where its own name is not
     // mentioned, so it lives for the whole function: a cell scoped to a loop body would give its
-    // bytes to the next temporary while the parameter still points at them.
+    // bytes to the next temporary while the parameter still points at them.  A LOCAL `&S` link
+    // to a whole variable re-points through a cell the same way (`cur = &l; cur = &cur.next`,
+    // `@FR-B-OutOfLine`), and is read through it after the loop that re-pointed it.
     let create_stack = data.def_nr("OpCreateStack");
     let mut slot_cells: Vec<u16> = Vec::new();
     orig_code.walk(&mut |nd| {
         if let Value::Set(p, val) = nd
-            && function.is_argument(*p)
+            && (function.is_argument(*p) || data.slot_link_def(function.tp(*p)).is_some())
             && let Value::Call(op, args) = val.unspan()
             && *op == create_stack
             && let [Value::Var(c)] = args.as_slice()

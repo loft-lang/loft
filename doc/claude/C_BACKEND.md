@@ -73,6 +73,20 @@ LOFT_C_WHERE=1 loft --emit-c out.c prog.loft   # a refusal also prints the state
 python3 bench/stats.py --lanes rust,c,cship    # every bench program as C, against its Rust twin
 ```
 
+**The build cache.**  A built program is kept as `.loft/cache/native-c-<key>` beside it, the key
+naming the C, the compiler and its identity, the flags and the linked inputs; that directory
+keeps the 512 most recently used.  `LOFT_NATIVE_CACHE_DIR=<dir>` puts every local build's
+binary and unit objects in `<dir>` instead, bounded by use rather than count: each build appends
+the entry it took or made to `<dir>/used-keys`, nothing removes an entry during a run, and
+`scripts/native_cache_prune.py <dir>` removes what the list does not name.  The test harness
+sets it to `target/<profile>/native-cache` (`harness_command`), and `find_problems.sh` prunes
+after a run that selected every test and finished.  So a rerun compiles only the programs whose
+C changed, and a test directory of more programs than 512 is served whole.  The C names the
+program's FILE (a stack trace prints it), not its directory: a test that writes its program
+under a stable name in a per-process directory is served from the cache, one that puts the
+process id in the file name never is.  A test that reads the cache beside the program removes
+the variable (`tests/p254_cache_poisoning.rs`).
+
 The C binary reads the run bounds itself: `LOFT_MEMORY_LIMIT` caps the bytes the stores' buffers
 hold (`loft_heap_moved`, called before every resize of one; a growth past it stops the run with
 101 and the report naming the type and the growth), and `LOFT_TIMEOUT` stops the run with 124

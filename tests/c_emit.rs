@@ -3628,6 +3628,8 @@ fn the_c_debug_build_names_loft_lines_in_its_line_table() {
         .arg(&file)
         .current_dir(&dir)
         .env("LOFT_NATIVE_BACKEND", "c")
+        // This test reads the cache beside the program, not the harness's shared one.
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
         .env("LOFT_KEEP_NATIVE_C", "1")
         .output()
         .expect("run loft --native-debug");
@@ -6210,6 +6212,8 @@ fn native_c_builds_caches_and_runs_the_program_under_the_run_bounds() {
             .arg("--native-c")
             .arg(&file)
             .args(["x", "y"])
+            // This test reads the cache beside the program, not the harness's shared one.
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
             .env_remove("LOFT_NATIVE_NO_CACHE")
             .output()
             .expect("run loft --native-c")
@@ -6610,6 +6614,7 @@ fn native_c_html_page_runs_its_program() {
     );
 }
 
+// Guards the finding written up in doc/security/2026-11-html-ship-url-switches.md.
 /// A page takes `LOFT_*` switches from its query string so a developer can arm one in the
 /// browser; a page built to ship does not — its URL is whoever made the link's to write.  The
 /// same program exported both ways: the development page reads `location.search`, the shipped
@@ -6946,15 +6951,27 @@ fn in_binary_natives_run_on_the_c_as_on_the_interpreter() {
 /// A port free for TCP AND UDP at once: the engine host binds both on one number, and a port
 /// free for TCP alone was taken for UDP by a test running beside it on a busy Windows leg — the
 /// host then served without UDP (no `X-Loft-UDP` offer), as it should.
+/// The tries alternate which protocol picks the number: Windows reserves blocks of ports for
+/// one protocol only (`netsh int ipv4 show excludedportrange protocol=udp`), and the TCP
+/// numbers it hands out one after another all fell inside a reserved UDP block on a CI leg.
 fn free_tcp_and_udp_port() -> u16 {
-    for _ in 0..64 {
-        let tcp = std::net::TcpListener::bind("127.0.0.1:0").expect("a free TCP port");
-        let port = tcp.local_addr().expect("its address").port();
-        if std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok() {
-            return port;
+    let mut last = None;
+    for attempt in 0..64 {
+        let tried = if attempt % 2 == 0 {
+            let tcp = std::net::TcpListener::bind("127.0.0.1:0").expect("a free TCP port");
+            let port = tcp.local_addr().expect("its address").port();
+            std::net::UdpSocket::bind(("127.0.0.1", port)).map(|_| port)
+        } else {
+            let udp = std::net::UdpSocket::bind("127.0.0.1:0").expect("a free UDP port");
+            let port = udp.local_addr().expect("its address").port();
+            std::net::TcpListener::bind(("127.0.0.1", port)).map(|_| port)
+        };
+        match tried {
+            Ok(port) => return port,
+            Err(e) => last = Some(e),
         }
     }
-    panic!("no port free for both TCP and UDP in 64 tries")
+    panic!("no port free for both TCP and UDP in 64 tries; the last refusal: {last:?}")
 }
 
 #[test]
@@ -7206,6 +7223,7 @@ fn an_engine_host_seat_talks_to_its_listener_on_the_c_and_the_interpreter() {
     }
 }
 
+// Guards the finding written up in doc/security/2026-11-engine-host-udp-datagram-auth.md.
 /// The sealed state-sync datagram is one format on both runtimes: a seat and a listener on
 /// DIFFERENT backends (the C listener with an interpreted seat, and the other way round) talk
 /// over UDP.  The seat sends `7:udp` only once its path is acked, so the sample can only arrive
@@ -9106,6 +9124,8 @@ fn a_split_build_compiles_only_the_units_a_change_reaches() {
         let out = loft::platform::process::harness_command(loft)
             .current_dir(&dir)
             .env("LOFT_C_UNITS", "1")
+            // This test reads the cache beside the program, not the harness's shared one.
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
             .env_remove("LOFT_NO_CACHE")
             .env_remove("LOFT_C_LINT")
             .arg("--native-c")

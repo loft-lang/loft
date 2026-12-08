@@ -77,10 +77,41 @@ pub fn elab_file(e: el::El, file: integer) {
   // The end of `parse_file`: the definitions this pass declared take their store types, then
   // the variant dispatch (`enum_fn`).  The standard library's image already holds what its own
   // parse made there.
+  record_deferred_lambda_fields(e);
   el_schema::fill_all(e, start_def);
   if !e.default {
     el_dispatch::enum_fn(e);
   }
+}
+
+pub fn record_deferred_lambda_fields(e: el::El) {
+  if len(e.deferred_lambda_fields) == 0 {
+    return;
+  }
+  kept: vector<el::DeferredLambdaField> = [];
+  for df in e.deferred_lambda_fields {
+    if df.stub < 0 || df.stub >= len(e.b.data.definitions) {
+      continue;
+    }
+    if el::def(e, df.stub).def_type == el::DT_UNKNOWN {
+      kept += [df];
+      continue;
+    }
+    if el::def(e, df.stub).def_type != el::DT_STRUCT {
+      continue;
+    }
+    fa = el_ex_base::attr_nr(el::def(e, df.stub), df.field);
+    if fa < 0 || !(el_types::base(el::def(e, df.stub).attributes[fa]!.typedef[0] ?? ir::TyVoid) is TyFunction) {
+      continue;
+    }
+    prev = el::def(e, df.stub).attributes[fa]!.assigned_lambda_d_nr;
+    if prev < 0 || prev == el::NONE {
+      e.b.data.definitions[df.stub].attributes[fa].assigned_lambda_d_nr = df.lambda;
+    } else if prev != df.lambda {
+      el_ex_object::unite_closure_records(e, prev, df.lambda);
+    }
+  }
+  e.deferred_lambda_fields = kept;
 }
 
 fn top_item(e: el::El, it: integer) {
@@ -174,6 +205,7 @@ pub fn resolve_adopted_stubs(e: el::El) {
     }
   }
   e.adopted = [];
+  record_deferred_lambda_fields(e);
   dn = len(e.b.data.definitions);
   di = 0;
   while di < dn {

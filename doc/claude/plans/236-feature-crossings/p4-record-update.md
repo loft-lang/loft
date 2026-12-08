@@ -9,14 +9,20 @@ copy, and the idioms it was added for end their base at the update.  Nothing in 
 changed.  Measured on `tuxedo-loft2` at `a441a9105`, the defect also on `main` at
 `0526fcd0e`; probes in [probes/p4-record-update/cost/](probes/p4-record-update/cost/), run
 with `probes/p3-field-links/run_probes.sh` on the interpreter with the store checks on,
-`--native` and `--native --ship`.  The crossing batch itself (the update against the other
-families and the configurations) is not run, and **is held until P2 is built** (owner,
-2026-12-03).
+`--native` and `--native --ship`.  The crossing batch (the update against the other
+families and the configurations) was held until P2 was built (owner, 2026-12-03) and was
+run on 2026-12-07 on `main` at `405faba78`: [§ The crossing batch](#the-crossing-batch).
+It put one question to the owner — what a whole write to a view means, ruled the same
+day (P4-R1) — and adds two conditions to C17's rule.
 
 - [The reading](#the-reading)
 - [The use cases](#the-use-cases)
 - [What exists](#what-exists)
 - [The alternatives, validated](#the-alternatives-validated) — ruled: in place where the answers are the same
+- [The crossing batch](#the-crossing-batch) — 81 cells, 78 right on every configuration
+- [The whole write to a view](#the-whole-write-to-a-view--ruled-p4-r1) — **ruled: a plain name rebinds, only `&` writes its place**
+- [The literal that reads its target](#the-literal-that-reads-its-target-p4-d2) — a silent wrong answer on `main`
+- [What of the in-place form is built](#what-of-the-in-place-form-is-built)
 - [Found on the way](#found-on-the-way)
 - [Not crossed](#not-crossed)
 
@@ -109,13 +115,31 @@ form has today.
 
 **Measured:** the answers of the twelve use cases and the five hand forms on three
 configurations; the four timings on the ship tier and the interpreter; the census.
-**Assumed, not measured:** that U4's second form can be derived for every function it
-admits (two shapes by hand: a field computed from the base, and a child replaced by the
-recursion's result); that a named field which is a CHILD read from the base
-(`t = Tree { left: t.right, right: t.left, ..t }`, right today in `p2-recursive/a07`) has
-an in-place form — by hand a temporary bound to a child is a view, not a value, so no
-hand form was written; why the self-update pays two copies (not read from the emitted
-code).
+**The three items this page first listed as assumed, measured with the batch:**
+
+- *U4's second form of a callee* is written by hand for seven shapes and answers as the
+  update form does on every configuration: two exits that each update the parameter, an
+  exit that returns the parameter itself, an exit that returns a fresh value, a
+  composition of two such functions, a method, an exchange of two fields, and a function
+  of two parameters, which is not admitted and keeps the copy (`inplace/s01`–`s07`); the
+  parameter read after the call, written after it, aliased by a second parameter, and
+  the result not stored back, each keep the copy and their answer (`inplace/i06`–`i10`).
+  Still assumed: that the compiler can derive what the hand did, for every function the
+  rule admits.
+- *A named field that reads a CHILD of the base* has an in-place form, and it is not a
+  temporary: a child read once whose own slot the update also names is MOVED between the
+  slots — an exchange or a rotation permutes them and copies nothing.  No spelling in
+  loft does that today: the update and the three-line exchange through a temporary both
+  copy the children, 209 and 139 ms for 20 exchanges at the root of a 64,000-node tree
+  and a quarter of that at 16,000 (`inplace/t01`, ship tier).  The form C17's builder
+  must NOT take is the one the full literal already has, [§ The literal that reads its
+  target](#the-literal-that-reads-its-target-p4-d2).
+- *Why the self-update pays two copies*, read from `loft introspect`: the update is built
+  in a temporary (`OpCopyRecord` of the base, then the field writes) and the temporary
+  is then assigned to the target, a second whole copy; the temporary is held to the
+  function's end.  That is the form for a target that is an element or a field, and for a
+  local whose named fields read it: [§ What of the in-place form is
+  built](#what-of-the-in-place-form-is-built).
 
 **Ruled (owner, 2026-12-03): U3 and U4** — where the alternatives give the same answers,
 the code is the fast one.  The cells that could have told a copy from an in-place write,
@@ -128,6 +152,160 @@ one.  That case keeps the copy; the compiler has the fact (which callee writes w
 parameter).  The rule and its two conditions:
 [README.md § C17](README.md#c17--a-record-update-whose-base-ends-there-the-fast-code-no-decision).  Not built.
 
+## The crossing batch
+
+Run on 2026-12-07 on `main` at `405faba78`, where `@C181` (a bind copies) is built.
+Nothing in loft was changed.  `probes/p3-field-links/run_probes.sh
+probes/p4-record-update/<group>` runs a group on the interpreter with the store checks
+on, `--native`, `--native --ship` and the static store checker; `--width 32` and the
+browser were run beside it.
+
+| Group | Cells | What it crosses | Result |
+|---|---|---|---|
+| `pair/` | 12 | a bind's copy (`@C181`) beside an update of its source: an element, a local, a field, the reducer, owned fields, a link and a bind together, a loop's previous value, a child, a chain of updates, a vector, a bind inside the callee | 12 right |
+| `cross/` | 34 | a variant base (a local, a cast, through a call; a base typed as the enum is refused); a generic struct and a generic function; a `const` field; a keyed base, a keyed target and a link to a keyed element; a place return as base; a closure; `par`; `#width 32`; declaration order; a nested update; shorthand; a tuple member; `(E-Record)`'s order and once; a method; a comprehension; a loop variable; a `&` parameter's field; a match arm; a generator | 32 right; `c06` is P4-G2, and `c26` (a loop variable as target) answers against P4-R1: P4-D5 |
+| `library/` | 7 | a library's records updated inside and outside it: public fields, a private field, a sealed type | 6 right; `l02` is P4-V1 |
+| `inplace/` | 17, and a timing | what C17 still owed a cell: a field that reads a child of the base, a closure holding the base, the callee's second form by hand | 17 right |
+| `docs/` | 11 | each sentence about the update in LOFT_DATA.md § Structs, the loft-write skill and OCAML_BAR H1 | 11 as the build answers; two sentences are stale (P4-L1, P4-L2) |
+
+81 cells: 78 right, the same two refused and the same one wrong on the interpreter with
+the store checks, under `--native`, `--native --ship` and `--width 32`; the static store
+checker is silent on all 81; 20 of the 23 run as a browser page are right, the others
+being `c26` and two literal cells of [§ The literal that reads its target](#the-literal-that-reads-its-target-p4-d2).
+
+**The pairs are the guard C17's builder runs first.**  Two rules leave out a copy nobody
+can see: `@C181` leaves out a bind's copy where the source is not seen changing, and C17
+writes an update into its base where the base ends.  Each is right alone.  Together one
+can break the other: an update written in place into a record that an elided bind still
+names changes the bind.  The 12 `pair/` cells are that crossing; they are right today,
+with the part of the in-place form that is built.
+
+## The whole write to a view — ruled (P4-R1)
+
+The commonest target of an update is its own base, and the base is often a name that is
+a VIEW of a record living elsewhere: a loop variable, a pattern capture, a parameter.
+What a whole write to such a name does is what C17's *"it changes no answer"* rests on,
+and today it has four answers.
+
+`view/view_matrix.py run [--native]` — 84 cells.  The name is a loop variable (over a
+vector, over a hash), a capture, a parameter, a link or a `&` parameter; the write is a
+literal, a literal that reads the name, an update with constant fields, an update that
+reads the name, another variable, a call, a call that reads the name; the record with
+and without a text field.  A cell prints what the name reads after the write and what
+the place holds.  The two backends agree on every cell.
+
+| The name | literal (also reading the name) | update, constant fields | update reading the name | variable, call |
+|---|---|---|---|---|
+| a link, a `&` parameter | writes the place | writes (`&` parameter: refused, P4-G1) | writes (the same) | writes |
+| a parameter | rebinds, as `(F-ParamRebind)` says | **reads null afterwards** (P4-D3) | rebinds | rebinds |
+| a capture | rebinds | **writes the place** | rebinds | rebinds |
+| a loop variable | rebinds | **writes the place** | rebinds | **a store freed twice**, the run stops (P4-D4) |
+
+A `&` name writes its place and a plain name rebinds — in every form but one.  The
+update whose named fields do not read the base is written in place today
+([§ What of the in-place form is built](#what-of-the-in-place-form-is-built)), and in
+place means: into the record the name views.  So the copy form and the in-place form
+give DIFFERENT answers when the target is a view.  C17's premise holds for a target that
+owns its record and for a `&` name; for a view it does not, and the build shows it.
+
+The rules state the meaning for one of the three views: `(F-ParamRebind)`, a whole write
+to a parameter rebinds it locally.  For a loop variable and a capture no rule says:
+`(I-Item)` calls the loop variable a view and speaks of "a write".
+
+| | Rule | Validated | What it costs |
+|---|---|---|---|
+| W1 | **a plain name rebinds; only a `&` name writes its place** — `(F-ParamRebind)`, said of every view and every type | 36 of the 56 cells on a plain name answer so today, and a scalar loop variable does too (`for x in v { x = x * 2 }` leaves `v`); it is the object model of Java, Python and JavaScript — a field write reaches the element, an assignment does not | `for e in v { e = Unit { hp: 0, ..e } }` changes nothing in `v`; `never-read` says so only when `e` is not read afterwards.  6 cells change answer; the in-place update gains a condition |
+| W2 | a whole write to a loop variable or a capture writes the place; a parameter rebinds | the update with constant fields does it today (6 cells) | a third kind of name beside the plain one and `&`; a scalar loop variable either follows — and a loop that uses its variable as a working value then writes the collection without a word — or is an exception; 24 cells change answer |
+| W3 | a whole write to a loop variable or a capture is refused, the message naming `e.f = …` and `v[e#index] = …` — C# and Swift | not built; it can answer nothing wrong | refuses the working-value loops, which exist |
+
+What exists (`view/loopvar_census.py` over 6,106 `.loft` files — this repository, the
+suite, the libraries, the consumers): seven whole writes to a loop variable, each a
+scalar or a text used as a working value (`x = x + 100`, `p = p + "!"`), five of them
+tests of a rule.  No record loop variable is written whole anywhere.
+
+**Ruled (owner, 2026-12-07): W1** — *"A plain name rebinds, only & writes its place."*
+It was the recommendation: one rule for every type and every kind of name, the rule the
+parameter already has in writing, the one most forms already follow, and it keeps `&`
+the only spelling of "write the place" (P2-R1).  It was put to the owner because W1 and
+W2 give different answers for one program a programmer will write:
+`for e in v { e = Unit { hp: 0, ..e } }` leaves `v` as it was.
+
+What follows from it, each with its cell:
+
+- **The matrix is the guard**: `view_matrix.py` holds the ruling as its expectation —
+  84 cells, **60 as ruled, 24 not**: the 6 that write a place through a plain name
+  (P4-D5), the 2 that read null (P4-D3), the 12 that free a store twice (P4-D4) and the 4
+  refused on a `&` parameter (P4-G1).  `cross/c26` expects `7 8 elf orc` and is not right
+  today.
+- **After the rebind the name is its own record**: a field write then reaches that
+  record and not the element or the matched subject (`view/r01`, `r02`, right today); the
+  element is written through a link (`view/r04`).
+- **C17's first condition** reads: *the target is the base, and the target owns its
+  record or is a `&` name* — a local that is not a view, an element, a field, a link.  A
+  loop variable, a capture and a parameter keep the copy; a parameter is reached by U4,
+  whose proof is the caller's.
+- **A rebind nothing reads is told** (P4-L3): `for e in v { e = Unit { hp: e.hp + 1, ..e } }`
+  now changes nothing by rule, and says nothing — `never-read` fires for the literal
+  form and not when the new value reads the name (`view/r03`).  Under this ruling it is
+  the mistake a programmer makes first, so the warning is part of the rule's build.
+- **Owed with the build**: the rule in the chapters — `(I-Item)` and the capture's rule
+  say of a whole write what `(F-ParamRebind)` says — its `@C` id, and these cells as
+  suite cells under it.
+
+## The literal that reads its target (P4-D2)
+
+A full literal assigned to the record it reads — the exchange, the rotation and the
+rebuild a programmer writes without `..` — answers wrong, silently, on `main`, the same
+on the interpreter, under `--native` and `--width 32`, and for the two run there in the
+browser; the store checker is
+silent.  `literal/`, 26 cells, 8 wrong:
+
+| The program | Expected | Answers |
+|---|---|---|
+| `a = Tree { key: a.key, left: a.right, right: a.left }` — a local, a field, an element (`a01`, `a07`, `a08`) | the children exchanged | the right child in BOTH slots; the left one is lost |
+| `a = Tree { key: a.key, left: a.right, right: a.left.left }` (`a06`) | the grandchild `1` on the right | `5`, read through the slot written just before |
+| `o = O { a: o.b, b: o.a }`, the fields structs stored in the record, with or without a vector in them (`b01`, `b06`) | exchanged | every field zero and every vector empty |
+| `o = O { a: o.a, b: o.b }` — each field into its OWN slot, a rebuild that changes nothing (`b08`) | unchanged | every field zero |
+| `o = O { a: o.b, b: In { … } }` (`b09`) | `a` is the old `b` | `a` is zero |
+
+Right, and the boundary: the same literal assigned to a NEW name (`a12`, `b07`); through
+a link or a `&` parameter (`a09`, `a10`); built in a callee and stored back (`a14`); the
+children bound first (`a11`); the update form (`a13`, `b10`); a slot emptied before or
+after it is read (`a03`, `a05`); one child into both slots (`a04`); a rotation whose
+slots read only deeper records (`a15`); scalar, text and vector fields (`b02`–`b04`); a
+vector of children rebuilt in another order (`b05`); a variant's children exchanged
+through the names its pattern bound (`c01`).
+
+The cause, read from `loft introspect`: for a target that owns its record the literal is
+BUILT IN PLACE.  The field expressions are hoisted first, which is `(E-Record)` — reduce
+the fields, then build — but a child field is hoisted as a VIEW of the target's own slot
+(`OpRefFromChildRec`), not as a value, and a struct field stored in the record is not
+hoisted at all; the target is then initialised again and the slots are filled from views
+of what was just overwritten.  `(E-Record)` is the rule broken: every field is reduced
+before the record is built, so every read of the target sees the old record.
+
+This is the hazard C17's second sentence names — *the named fields are computed, then
+written* — met in a lowering that already exists.  For C17 it fixes what "computed"
+means: a named field that reads a child or a struct field of the base is taken OUT of
+the base as a value before any slot is written — moved, where its own slot is named
+too, and copied otherwise — never held as a view of a slot the update writes.  The
+`literal/` cells are the guard for both lowerings.
+
+## What of the in-place form is built
+
+C17 was recorded as not built.  Part of U3 is: `u = Unit { hp: 0, ..u }` is one field
+write today.  The count of `OpCopyRecord` the compiler emits for a self-update, by
+target and by what the named field holds (fifteen programs, each answering right):
+
+| The named field holds | target a local | target an element or a field |
+|---|---|---|
+| a constant, another variable, a call that does not mention the base | **no copy** — the field write | two copies: the element to a temporary, the temporary back |
+| a read of the base (`u.hp + 1`), a call handed the base | one copy to a temporary, then the whole assignment back | two copies |
+
+So C17 has left to build: an element and a field as target; a local whose fields read
+it; and U4.  What is built already is also what writes through a view, against P4-R1
+([§ The whole write to a view](#the-whole-write-to-a-view--ruled-p4-r1)).
+
 ## Found on the way
 
 | ID | Kind | What | Evidence | Who decides |
@@ -136,6 +314,18 @@ parameter).  The rule and its two conditions:
 | P4-L1 | Docs | LOFT_DATA.md § Structs says the base keeps its value; for a type with a hook the update moves it and a read of the base is refused | `cost/d04`, `d05` | the sentence, with the hook rule it follows from |
 | P4-G1 | Gap | a `&` parameter is refused as the base of an update (*"the base after `..` must be a `Unit` … got &Unit"*), so a function that changes its caller's record cannot use the form; under the ruling it is the in-place case itself | `cost/g01` | the compiler; `(E-Record)` names no such exception |
 | P4-N1 | Cost | the self-update pays two copies of the record, a fresh update one | `cost/t01`: 82 ms against 38 ms | the builder; it goes with U3 |
+| P4-D2 | Defect (`silent-wrong`; `main` at `405faba78`, both backends, the browser) — **fixed (L2)**: a field read of a part of the target is copied into a temp of its own before the build; a read of the place whole still moves | a full literal assigned to the record it reads loses or zeroes what it read: an exchange of children, a rebuild from the record's own struct fields | `literal/a01`, `a06`–`a08`, `b01`, `b06`, `b08`, `b09`; [§](#the-literal-that-reads-its-target-p4-d2); guard `loft-suite/rules/operational/E-Record/a-literal-assigned-to-the-record-it-reads-reads-the-old-record` | the compiler: `(E-Record)`, the fields are reduced before the record is built |
+| P4-D3 | Defect (`silent-wrong`, both backends) — **fixed (@C194)**: the update is built apart and the parameter bound to it | a parameter updated from itself with constant fields reads null afterwards (`fn f(e: R) -> integer { e = R { x: 90, ..e }; e.x }` answers null); the caller's record is untouched, as it should be | `view_matrix.py`, `parameter upd` | the compiler: `(F-ParamRebind)` |
+| P4-D4 | Defect (the run stops, both backends) | a loop variable assigned another variable or a call's result — `for e in v { e = w; }`, `e = mk(1)` — frees a store twice: *"a store was freed twice … a defect in the loft compiler"* | `view_matrix.py`, `loop-vector` and `loop-hash`, `var`, `call`, `call-self` | the compiler |
+| P4-R1 | **Ruling (owner, 2026-12-07)** | **A plain name rebinds, only `&` writes its place** — a whole write to a loop variable, a capture or a parameter gives the name a record of its own and leaves the place | [§](#the-whole-write-to-a-view--ruled-p4-r1); `view_matrix.py`, `view/r01`–`r04` | the rule's text, its `@C` id and guard: with the build |
+| P4-D5 | Defect (`silent-wrong` under P4-R1, both backends) — **fixed (@C194)**: the update is built apart and the name bound to it; `view_matrix.py` reads 68 of 84 as ruled, the rest P4-D4 and P4-G1 | an update with constant fields whose target is a loop variable or a capture is written in place and so writes the element or the matched subject | `view_matrix.py`, `upd` on `loop-vector`, `loop-hash`, `capture` (6 cells); `cross/c26` | the compiler: the in-place update is for a target that owns its record or is a `&` name |
+| P4-L3 | Lint — **built (@C194)**: `dead-assignment` at a loop variable's unread last write in its iteration; a write in a branch is not told | a whole write to a loop variable that nothing reads afterwards is told only when the new value does not read the name | `view/r03` | `never-read`, part of P4-R1's build |
+| P4-G2 | Gap | an update inside a generic function, over a struct of the function's own type parameter, is a syntax error at the `..` (*"Expect token }"*): `fn with_n<T>(p: Pair<T>, n: integer) -> Pair<T> { Pair { n: n, ..p } }`.  The same function with every field named, and with the update's own expansion `q = p; q.n = n`, is admitted (`c06b`); so is the update over `Pair<integer>` | `cross/c06`, `c06b` | the compiler; `(E-Record)` has no such exception |
+| P4-V1 | Gap, against the form's own definition | from outside its library, an update of a `pub` struct that has a private field is refused as a BUILD (*"`Card` cannot be built outside `updlib`"*), though it names only `pub` fields and the copy carries the private one; its expansion `d = c; d.rank = 9` is admitted and answers the same | `library/l02`, `l02b` | one rule: an update is admitted where its expansion is |
+| P4-K1 | Refusal, consistent; its message is not | a key field cannot be named in an update (*"Cannot write to key field E.key create a record instead"*), as an assignment to it cannot and as a `const` field cannot (`c07b`): an update writes fields, and what an assignment may not write an update may not either.  The message sends the author to the construct being refused; a record under another key is the literal with every field named (`c09b`).  A WHOLE literal naming another key, written through a link, keeps the key it sits under and says nothing (`c11b`, `(Col-Assign)`) | `cross/c09`, `c11`, `c09b`, `c11b` | the message |
+| P4-L2 | Docs | LOFT_DATA.md § Structs says a plain `saved = st.expect` is "a view of the place" that does not survive a change of the place; under `@C181` the bind is a copy and survives | `docs/k07` | the sentence |
+| P4-N3 | Cost | an exchange of two children copies them in every spelling loft has; the in-place form is a move between slots | `inplace/t01` | the builder; it goes with C17 |
+| P4-W1 | Noted (links, not the update) | a link to a local of a recursive record type (`t = &a`, `a: Tree`) is typed `Tree?`, so `k = t.key` is a nullable store: a warning at 64 bits and an error under `--width 32` | `struct Tree { key: integer, left: Tree?, right: Tree? }` `fn main() { a = Tree { key: 4 }; t = &a; k = t.key; println("{k}"); }` | the link's type; then one tier for both widths |
 | P4-N2 | The bar | OCAML_BAR E1 and E2 read "not measured": measured here — the kept old list and the kept old tree are copied whole; the by-index form shares | `cost/t09`, `t12`, `e12` | the tier's verdict is C17's |
 
 Noted, not examined: under `LOFT_STRICT_STORES=1` alone the reducer over an 80 KB state
@@ -145,9 +335,8 @@ fit the mode.
 
 ## Not crossed
 
-The update against the other families and the configurations — the batch P4 owes: a
-variant base (`..(n as Bin)`), a generic struct, a `const` field, a keyed element as the
-target (where the update may write the key, P3-D11's neighbour), a base that is a place
-return, an update inside a closure and under `par`, `#width 32`, the browser and a
-library; the declaration-order pair of each.  Of the in-place forms: a named field that
-reads a child of the base, and a base captured by a closure in the same statement.
+Left out of the batch, by choice: a spatial and a trie as the keyed kind (a hash stands
+for them); an update under a `par` worker of a type with a scope-end hook (P4-D1 is open
+on the plain form); the browser for more than 23 cells; `--native --ship` for the
+`literal/` and `view/` cells, which the interpreter and `--native` answer alike.  The
+declaration-order pair exists for one cell (`cross/c19`), not for each.

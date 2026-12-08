@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a value struct at a call (p5-user-operators.md).
+// control: a tuple parameter and a text parameter are values at a call — the callee's write stays in the callee.
+// EXPECT: 1 9 old new
+fn wt(t: (integer, integer)) -> integer { t.0 = 9; t.0 }
+fn wx(t: text) -> text { t = "new"; t }
+fn main() { a = (1, 2); r = wt(a); s = "old"; n = wx(s); println("{a.0} {r} {s} {n}"); }

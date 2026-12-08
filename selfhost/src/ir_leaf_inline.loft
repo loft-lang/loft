@@ -1142,7 +1142,10 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     if blocked(code) || !calls_a_leaf(code, caller, leaf_of) {
       continue;
     }
-    f = d.variables;
+    f = &b.data.definitions[caller].variables;
+    if f == null {
+      continue;
+    }
     fresh: vector<integer> = [];
     c = Inl { n: 0 };
     top = match code { NdBlock { block } => block[0]!.scope, _ => 0 };

@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// a field-by-field order, and a match on the `Ordering` it answers.
+// EXPECT: older newer same newer true true
+struct Ver { major: integer, minor: integer }
+operator compare(self: Ver, o: Ver) -> Ordering { (self.major <=> o.major).then(self.minor <=> o.minor) }
+fn rel(a: Ver, b: Ver) -> text { match a <=> b { Less => "older", Equal => "same", Greater => "newer" } }
+fn main() {
+  a = Ver { major: 1, minor: 2 }; b = Ver { major: 1, minor: 10 }; c = Ver { major: 2, minor: 0 };
+  println("{rel(a, b)} {rel(b, a)} {rel(a, a)} {rel(c, b)} {a < b and b < c} {a == Ver { major: 1, minor: 2 }}");
+}

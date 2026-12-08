@@ -944,6 +944,10 @@ pub(super) struct Disturbance {
     /// what decides which views end; this only picks the SENTENCE — "`e` is reassigned" named
     /// an act the line does not perform, and the overwrite's names the part that is.
     pub(super) rebuilt_part: bool,
+    /// `@C193` — a removal that is a callee's hand-over of the container to a function value
+    /// it cannot see into: the cause stays `Reshaped`, which decides what ends; this only picks
+    /// the SENTENCE, since the callee itself removes nothing.
+    pub(super) opaque: bool,
     /// Non-zero when recorded by a LOOP's whole-body shake: the nesting level of that loop
     /// (1 = outermost).  The shake runs at the loop's head, before the body is walked, so it
     /// stands for a disturbance somewhere INSIDE the body and carries the loop's line.  The
@@ -994,9 +998,23 @@ pub struct ParamDisturbance {
     /// covers: the views it ends sit at any slot inside them, not only at the place's offset.
     /// `None` for every other event, and for a write whose type the walk could not size.
     pub span: Option<u32>,
+    /// `@C187`, `@FR-B-Ref-Reshape` — the event is a call through a function value the
+    /// compiler cannot see into (a parameter, a local given two functions): it may grow or
+    /// remove, and is counted as the removal.  The refusal names the hand-over, not an event.
+    pub opaque: bool,
 }
 
 impl ParamDisturbance {
+    /// An event the callee's own body makes: a growth, a removal, a write.
+    fn event(cause: ViewCause, at: ContainerAt, span: Option<u32>) -> Self {
+        ParamDisturbance {
+            cause,
+            at,
+            span,
+            opaque: false,
+        }
+    }
+
     /// Fold a second disturbance of the same place in, answering whether anything changed: the
     /// shallower container (it ends more), the literal index only where both agree, and the
     /// reshape over the growth ([`record_cause`]).  Each moves one way only, which is what
@@ -1011,6 +1029,7 @@ impl ParamDisturbance {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         };
+        self.opaque |= other.opaque;
         *self != before
     }
 }
@@ -1079,6 +1098,7 @@ fn disturbed_param_places(
                     cause: ViewCause::Reshaped,
                     at: ContainerAt::at(depth, index),
                     span: None,
+                    opaque: false,
                 },
             );
         }
@@ -1111,6 +1131,7 @@ fn disturbed_param_places(
                     cause,
                     at,
                     span: None,
+                    opaque: false,
                 },
             );
         }
@@ -1127,6 +1148,7 @@ fn disturbed_param_places(
                     cause,
                     at,
                     span: None,
+                    opaque: false,
                 },
             );
         }
@@ -1140,11 +1162,7 @@ fn disturbed_param_places(
     // as the same write inline does (`(B-Disturb)`'s fifth event, loft#2391).
     for w in overwritten_records(&def.code, data, database) {
         if visible(w.place.0) {
-            let d = ParamDisturbance {
-                cause: ViewCause::Overwritten,
-                at: w.at,
-                span: w.size,
-            };
+            let d = ParamDisturbance::event(ViewCause::Overwritten, w.at, w.size);
             record_param(&mut out, w.place, d);
         }
     }
@@ -1158,11 +1176,7 @@ fn disturbed_param_places(
             && visible(w.place.0)
             && w.place.1 != ANY_FIELD
         {
-            let d = ParamDisturbance {
-                cause: ViewCause::Released,
-                at: w.at,
-                span: None,
-            };
+            let d = ParamDisturbance::event(ViewCause::Released, w.at, None);
             record_param(&mut out, (w.place.0, w.place.1 + pos), d);
         }
     }
@@ -1246,11 +1260,7 @@ fn closure_capture_places(
             record_param(
                 &mut out,
                 (slot, place.1),
-                ParamDisturbance {
-                    cause: ViewCause::Grown,
-                    at,
-                    span: None,
-                },
+                ParamDisturbance::event(ViewCause::Grown, at, None),
             );
         }
     }
@@ -1259,11 +1269,7 @@ fn closure_capture_places(
             record_param(
                 &mut out,
                 (slot, place.1),
-                ParamDisturbance {
-                    cause: ViewCause::Reshaped,
-                    at,
-                    span: None,
-                },
+                ParamDisturbance::event(ViewCause::Reshaped, at, None),
             );
         }
     }
@@ -1282,6 +1288,7 @@ fn closure_capture_places(
                     cause: ViewCause::Reshaped,
                     at: ContainerAt::at(depth, index),
                     span: None,
+                    opaque: false,
                 },
             );
         }
@@ -1291,11 +1298,7 @@ fn closure_capture_places(
             record_param(
                 &mut out,
                 (slot, w.place.1),
-                ParamDisturbance {
-                    cause: ViewCause::Overwritten,
-                    at: w.at,
-                    span: w.size,
-                },
+                ParamDisturbance::event(ViewCause::Overwritten, w.at, w.size),
             );
         }
     }
@@ -1334,6 +1337,106 @@ fn closure_capture_places(
 /// A callee reached only through a runtime fn-ref has no static call edge and keeps today's
 /// behaviour — the lower bound, in the direction that costs a materialise rather than a
 /// program's meaning.
+/// `@C193`, `@C187`, `@FR-B-Ref-Reshape` — the calls through a FUNCTION VALUE in `d_nr`'s body,
+/// as [`disturbed_params_map`] reads a call by name: a value that holds one definition (`g =
+/// grow`, a lambda bound once) forwards that definition's facts to the parameters it is handed
+/// and to the parameters a closure captured (`forwards`); a value that may hold any (a
+/// parameter, a local given two functions) may grow or remove from every heap value it is
+/// handed, so each place rooted at `d_nr`'s own parameter is answered — the frame's rule
+/// (`reshape_refusals`, `ViewWalk`'s `CallRef` arm) applied to the callee.
+fn through_fn_values(
+    data: &Data,
+    d_nr: u32,
+    forwards: &mut HashMap<(u32, u16), Vec<(u32, ParamPlace, ContainerAt)>>,
+    param_targets: &mut super::fn_param_targets::FnParamTargets<'_>,
+) -> Vec<(ParamPlace, ParamDisturbance)> {
+    let def = data.def(d_nr);
+    let function = &def.variables;
+    let mut opaque = Vec::new();
+    if !(0..function.count()).any(|v| matches!(function.tp(v).base(), Type::Function(..))) {
+        return opaque;
+    }
+    let targets = super::phase::collect_fnref_targets(&def.code, function);
+    let captures = super::phase::collect_fnref_captures(&def.code, function, data);
+    def.code.walk(&mut |v| {
+        let Value::CallRef(fv, args) = v.unspan() else {
+            return;
+        };
+        let target = targets
+            .get(fv)
+            .copied()
+            .filter(|&t| t != u32::MAX && data.def(t).is_loft_defined());
+        // A function-value PARAMETER holds what the program's calls hand it: where each is a
+        // named function (`fn_param_targets`), the call answers with their facts, as a local
+        // holding one function does.  `LOFT_NO_FN_PARAM_TARGETS=1` reads it as one that may
+        // hold any.
+        let handed: Vec<u32> = if target.is_none()
+            && function.is_argument(*fv)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_FN_PARAM_TARGETS").is_some())
+        {
+            param_targets.targets(d_nr, *fv).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if target.is_none() && !handed.is_empty() {
+            for &t in &handed {
+                for (i, arg) in args.iter().enumerate() {
+                    let Ok(i) = u16::try_from(i) else { continue };
+                    if let Some((place, at)) = call_arg_at(arg, data)
+                        && function.is_argument(place.0)
+                    {
+                        forwards.entry((t, i)).or_default().push((d_nr, place, at));
+                    }
+                }
+            }
+            return;
+        }
+        if let Some(t) = target {
+            for (i, arg) in args.iter().enumerate() {
+                let Ok(i) = u16::try_from(i) else { continue };
+                if let Some((place, at)) = call_arg_at(arg, data)
+                    && function.is_argument(place.0)
+                {
+                    forwards.entry((t, i)).or_default().push((d_nr, place, at));
+                }
+            }
+            for &(off, cvar) in captures.get(fv).into_iter().flatten() {
+                if function.is_argument(cvar)
+                    && let Ok(slot) = u16::try_from(off / 4)
+                {
+                    forwards
+                        .entry((t, CAPTURE_SLOT_BIT | slot))
+                        .or_default()
+                        .push((d_nr, (cvar, ANY_FIELD), ContainerAt::at(0, None)));
+                }
+            }
+            return;
+        }
+        let Type::Function(params, ..) = function.tp(*fv).peel_link().base() else {
+            return;
+        };
+        for (i, arg) in args.iter().enumerate() {
+            let Some(pt) = params.get(i) else { continue };
+            if !super::reshape_refusals::may_be_disturbed(data, pt, &mut HashSet::default()) {
+                continue;
+            }
+            if let Some((place, at)) = call_arg_at(arg, data)
+                && function.is_argument(place.0)
+            {
+                let (place, at) = compose_param_at(place, at, ANY_FIELD, ContainerAt::at(0, None));
+                let d = ParamDisturbance {
+                    cause: ViewCause::Reshaped,
+                    at,
+                    span: None,
+                    opaque: true,
+                };
+                opaque.push((place, d));
+            }
+        }
+    });
+    opaque
+}
+
 pub fn disturbed_params_map(
     data: &Data,
     database: Option<&crate::database::Stores>,
@@ -1365,6 +1468,7 @@ pub fn disturbed_params_map(
     // feeds it.
     type Forward = (u32, ParamPlace, ContainerAt);
     let mut forwards: HashMap<(u32, u16), Vec<Forward>> = HashMap::default();
+    let mut param_targets = super::fn_param_targets::FnParamTargets::new(data);
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
         if !def.is_loft_defined() {
@@ -1374,7 +1478,8 @@ pub fn disturbed_params_map(
         // allocation-less table's `Option<(ptr, Layout, _)>` memcheck reports as a
         // conditional jump on uninitialised bytes, on every run.
         let places = disturbed_param_places(data, d_nr, database);
-        for (&place, &d) in &places {
+        let handed = through_fn_values(data, d_nr, &mut forwards, &mut param_targets);
+        for (&place, &d) in places.iter().chain(handed.iter().map(|(p, d)| (p, d))) {
             if trace {
                 say(d_nr, place, d, None);
             }
@@ -1429,6 +1534,7 @@ pub fn disturbed_params_map(
                 cause: d.cause,
                 at,
                 span: d.span,
+                opaque: d.opaque,
             };
             if record_param(out.entry(caller).or_default(), place, up) {
                 if trace {

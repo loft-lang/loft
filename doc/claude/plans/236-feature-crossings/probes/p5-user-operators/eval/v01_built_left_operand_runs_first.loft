@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// (E-Left), (F-Args): the left operand runs before the right, whatever its form — a literal, an `if`, a `match`, a block,
+// a `??`, an update — when the right operand is a call that answers a record.  An operator and a function of two parameters.
+// EXPECT: LR LR LR LR LR LR | LR LR | 16
+struct T { x: integer, y: integer }
+struct Ctr { log: text = "" }
+operator plus(self: T, o: T) -> T { T { x: self.x + o.x, y: self.y + o.y } }
+fn add(p: T, q: T) -> T { T { x: p.x + q.x, y: p.y + q.y } }
+fn mk(c: Ctr, s: text) -> T { c.log += s; T { x: 1, y: 2 } }
+fn at(c: Ctr, s: text, i: integer) -> integer { c.log += s; i }
+fn yes(c: Ctr, s: text) -> boolean { c.log += s; true }
+fn run(c: Ctr) -> text { r = c.log; c.log = ""; r }
+fn main() {
+  c = Ctr {}; a = T { x: 1, y: 2 }; v = [a]; n = 0;
+  r = T { x: at(c, "L", 1), y: 2 } + mk(c, "R"); o1 = run(c); n += r.x;
+  r = (if yes(c, "L") { a } else { a }) + mk(c, "R"); o2 = run(c); n += r.x;
+  r = (match at(c, "L", 2) { 2 => a, _ => a }) + mk(c, "R"); o3 = run(c); n += r.x;
+  r = { c.log += "L"; a } + mk(c, "R"); o4 = run(c); n += r.x;
+  r = (v[at(c, "L", 9)] ?? a) + mk(c, "R"); o5 = run(c); n += r.x;
+  r = T { y: at(c, "L", 2), ..a } + mk(c, "R"); o6 = run(c); n += r.x;
+  r = add(T { x: at(c, "L", 1), y: 2 }, mk(c, "R")); o7 = run(c); n += r.x;
+  r = add(if yes(c, "L") { a } else { a }, mk(c, "R")); o8 = run(c); n += r.x;
+  println("{o1} {o2} {o3} {o4} {o5} {o6} | {o7} {o8} | {n}");
+}

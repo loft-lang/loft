@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// an operator whose RIGHT operand is a bounded generic: one definition serves every type that meets the bound.
+// EXPECT: 30 21 | 8 3
+struct B { x: integer }
+struct K { k: integer }
+struct J { j: integer }
+fn scale(self: K, factor: integer) -> integer { self.k * factor }
+fn scale(self: J, factor: integer) -> integer { self.j + factor }
+operator times<T: Scalable>(self: B, o: T) -> B { B { x: self.x * o.scale(2) } }
+operator plus<T: Addable>(self: B, o: T) -> T { o + o }
+fn main() { a = B { x: 3 }; println("{(a * K { k: 5 }).x} {(a * J { j: 5 }).x} | {a + 4} {a + 1.5}"); }

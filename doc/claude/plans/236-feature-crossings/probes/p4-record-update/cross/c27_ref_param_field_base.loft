@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// a `&` parameter's FIELD as the base, the field updated from itself in the callee.
+// EXPECT: 0 orc 4
+struct Unit { hp: integer, name: text, items: vector<integer> }
+struct W { boss: Unit, n: integer }
+fn zero(w: &W) { w.boss = Unit { hp: 0, ..w.boss }; }
+fn main() {
+  w = W { boss: Unit { hp: 9, name: "orc", items: [1] }, n: 4 };
+  zero(w);
+  println("{w.boss.hp} {w.boss.name} {w.n}");
+}

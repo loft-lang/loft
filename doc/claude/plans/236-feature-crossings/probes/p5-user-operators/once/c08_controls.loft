@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// (E-Once): the forms that are right today: a null test, `!`, a text joined, a hole with the built-in rendering, a `match`.
+// EXPECT: present present ax Circle {r:1} 1 / 5
+enum E { Circle { r: integer }, Sphere { r: integer }, Box { w: integer } }
+struct W { e: E?, items: vector<integer> }
+struct O { e: E? }
+struct Ctr { calls: integer = 0 }
+// the index answers 0, 1, 2 … on successive calls: a second evaluation reads another element
+fn step(c: Ctr) -> integer { c.calls += 1; c.calls - 1 }
+fn main() {
+  c = Ctr {};
+  es = [Circle { r: 1 }, Circle { r: 1 }, Circle { r: 1 }, Circle { r: 1 }, Circle { r: 1 }, Box { w: 2 }]; ts = ["x", "x", "x", "y"];
+  a = if es[step(c)] == null { "absent" } else { "present" };
+  b = if !es[step(c)] { "absent" } else { "present" };
+  d = "a" + ts[step(c)];
+  e = "{es[step(c)]}";
+  r = match es[step(c)] { Circle { r } => r, _ => 0 };
+  println("{a} {b} {d} {e} {r} / {c.calls}");
+}

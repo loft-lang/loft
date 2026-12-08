@@ -1,0 +1,11 @@
+--- a/src/scopes/view_walk.rs
++++ b/src/scopes/view_walk.rs
+@@ -2009,7 +2009,7 @@
+         let Some(r) = self.reaim.as_ref() else {
+             return Vec::new();
+         };
+-        if self.loop_edge != 0 || !r.placeable.contains(&std::ptr::from_ref(stmt)) {
++        if true || self.loop_edge != 0 || !r.placeable.contains(&std::ptr::from_ref(stmt)) {
+             return Vec::new();
+         }
+         let Some(container) = super::link_reaim::removal_container(stmt, self.data) else {

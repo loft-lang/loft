@@ -5150,28 +5150,30 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  simplify(r)`, then `b`, `a`, a node over both or a fresh literal — and whose
                  results are only read by a function answering a plain value, adopted by an
                  answered literal's field, answered or freed, each bound at most once on any
-                 path and never in a loop, never handed to a call to itself: every call to
-                 itself and every literal is placed in the store of the first result bound
-                 before it on its path (`OpStoreBuf`), or with none in the caller's buffer
-                 where that names a store and no record (`OpStoreBufOnly` — a record a caller
-                 offers is never written); a call inside an answered literal is placed in the
-                 literal's own store (`OpStoreBuf(node)`, as the literal clause places it), so
-                 `Add { l: dbl(l), r: dbl(r) }` with no result bound before it never hands a
-                 child a buffer that names no store (`LOFT_NO_HOST_NODE_STORE=1`; guard
+                 path and never in a loop, never handed to a call to itself: the function
+                 gets two bodies (`LOFT_NO_HOST_RESULT_STATIC=1` keeps one that asks the
+                 buffer's kind at run time).  The ENTRY body makes a store of its own,
+                 calls the STORE body (`f@hs`) with a buffer naming it; the store goes with the
+                 answer, which is never null.  The store body is only ever handed a live store
+                 buffer: every call to itself is handed that buffer and every literal is
+                 claimed in its store, so each result and literal of the recursion is a record
+                 of that one store, never its root and never another result's record (a
+                 record a caller offers is never written).  A function a caller hands a store
+                 buffer of its own is declined.  `Add { l: dbl(l), r: dbl(r) }` with no result
+                 bound before it never hands a child a buffer that names no store (guard
                  `…/R-HostStore/a-call-inside-an-answered-literal-is-built-in-the-literals-store.loft`);
                  a field adopts a result by number and the local
                  lets go of it (null), so each record has ONE owner — a field, the caller or
-                 one local; a result a path drops is released by record
-                 (`OpReleaseRecIfDistinct`: null, a store buffer and the answer release
-                 nothing, a record of another store goes with its store, a record of the
-                 answer's store is released with what it owns while the store lives on); a
+                 one local; a result a path drops is released as a record of the store, with
+                 what it owns (`OpFreeRecordIn`, null-guarded); a
                  result is answered as it is — where the parser renamed the answered local
                  onto the buffer, the local is split off and the copy into the buffer
                  (`materialized_view_return`) becomes the answer of the local.  Each result's
                  one bind adopts the callee's record (`deferred_first_bind`).  Decided on the
                  function's own settled IR, its frame laid out again
                  (`host_result::rewrite_program`).  22_expr `expr_simplify` 11.7× → 1.04× Rust;
-                 `LOFT_NO_HOST_RESULT=1`; guard `…/R-HostStore/a-result-built-in-its-hosts-store-is-adopted-and-released-once.loft`.
+                 `LOFT_NO_HOST_RESULT=1`; guards `…/R-HostStore/a-result-built-in-its-hosts-store-is-adopted-and-released-once.loft`,
+                 `tests/scripts/239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft`.
 
   (R-MoveChild)  a whole write into an out-of-line field whose value is a chain of child reads
                  rooted at the field's OWN child — `h.f = h.f.g`, `cur = cur.left` through a
@@ -8699,9 +8701,12 @@ in `src/c/loft_rt.h`.
                  no unresolved `CallRef`, no element-moving operation (`insert`, `remove`,
                  `clear`, `keep_range`, `prepend`, `rotate`, or a `Col-Group` sibling removal —
                  except the walk's own inline `x#remove` on a whole-vector walk without `x#last`,
-                 which rewinds its own counter in place), and no outer-holder growth on an
-                 enclosing vector of holders, keeps its plain counter step without registering in
-                 the active-walk table (`OpWalkBegin` / `OpWalkStep` / `OpWalkEnd`).
+                 which rewinds its own counter in place, and an insert or a removal the body
+                 of a whole-vector walk makes by a name of the walked vector, which it follows
+                 beside the move), and no outer-holder growth on an enclosing vector of holders
+                 that the walk cannot re-read, keeps its plain counter step without
+                 registering in the active-walk table (`OpWalkBegin` / `OpWalkStep` /
+                 `OpWalkEnd`).
 ```
 
 **In words.**  `(I-Position)` requires a vector or slice walk to follow element shifts and halt
@@ -8710,7 +8715,45 @@ suspend (`yield`), call an opaque function value (`CallRef`), move elements of t
 (inline or through any direct/monomorphised/forward-declared callee, `@FR-F-Order`), or grow an
 enclosing vector of holders (`holders[0].items`).  When none of those is reachable after pass 2,
 the plain counter step answers identically with zero frame-slot or runtime overhead, leaving
-`(R-Header)`, `(R-ForwardWalk)` and `(R-Base)` untouched.  Switch `LOFT_NO_WALK_PLAIN=1`
+`(R-Header)`, `(R-ForwardWalk)` and `(R-Base)` untouched.  A move rooted at ANOTHER parameter
+is a move of the walked vector only where the two may be one store (`(F-ParamHeap)`): not where
+the moved place's declared type is apart from the walked vector's (`LOFT_NO_WALK_APART=1`), and
+not where every call that can reach the function hands the two parameters stores that are
+apart (`LOFT_NO_WALK_APART_CALLS=1`; a function taken as a value, one no call names, and one
+a unit built without its callers exports — a library's `pub` function, the standard library —
+are never shown so).  Two arguments read under one variable are apart where they read
+different fields of one struct record, each its own storage, and a choice is apart where every
+arm is (`LOFT_NO_WALK_APART_PARTS=1`, `LOFT_NO_WALK_APART_CHOICE=1`; guard
+`loft-suite/rules/rewrites/R-WalkPlain/two-fields-of-one-record-are-apart-and-a-choice-is-apart-when-each-arm-is.loft`).
+An argument that is new at the call is apart from the others: a call's
+result delivered into the buffer its caller hands (`LOFT_NO_WALK_APART_RESULT=1`); a block is
+where the place it ends in is, when each base of that place is a store the block opens or a
+variable from outside it (`LOFT_NO_WALK_APART_BUILT=1`).  A `-> &` result, a block ending in a
+temporary of its own and a value holding a stored reference are shown apart from nothing.  Nor does a move reach a step when every path after its statement reaches
+a `return` before any `break` or `continue`: the walk takes no step after it
+(`LOFT_NO_WALK_EXIT=1` reads the whole body).  A holder's growth moves the storage a view
+taken before the loop names, but not a root above the holder: a walk that only growth reaches
+re-reads its vector at each use through the expression that defined the view, down to such a
+root, when that expression is field and element reads with constant, once-assigned or
+unwrapped (`x!`) indices (`LOFT_NO_WALK_HOLDER=1`; guard
+`loft-suite/rules/rewrites/R-WalkPlain/a-walk-only-a-holders-growth-reaches-re-reads-its-vector.loft`).
+A move the walk's own body makes on the walked vector, by a name the body neither re-binds nor
+hands on, is followed where it is made: beside an insert or a removal before the current
+element the index moves one, and the removal of that element itself makes the next forward
+step stay on the index (`(I-Position)`'s lowering table; `LOFT_NO_WALK_FIXUP=1`, guard
+`loft-suite/rules/rewrites/R-WalkPlain/a-walk-that-moves-its-own-vector-follows-each-move-without-the-table.loft`).
+A walk whose holder grows as well re-reads its vector past the growth too.  A walk over
+`vv[k]` whose holder `vv` inserts or removes in the walk's body reads its vector at `vv[at]`,
+`at` moved beside each such move by the same fix-up; the removal of the walked vector ends the
+walk (`LOFT_NO_WALK_HOLDER_MOVES=1`).  A move is followed only where its expression is the
+walk's own: the place match erases an element's index and reads a bind, a copy, as its source,
+so it says which vector a move may be, not which it is (guard
+`loft-suite/rules/iteration/I-Position/2834-a-move-of-a-sibling-or-a-copy-leaves-the-walks-index.loft`).  Every other move — through
+a callee, a function value, another parameter shared at a call, a sibling or a copy that may be
+the walked vector — keeps the walk on the table, which follows any move.  A walk's source read
+through `x!`, a `??` default or a choice is where each value it can be is (guard
+`loft-suite/rules/iteration/I-Position/2833-a-walk-over-an-unwrap-a-default-or-a-choice-follows-the-moves-of-what-it-walks.loft`).
+Switch `LOFT_NO_WALK_PLAIN=1`
 registers every vector and slice walk (`both-backend` switch A/B); guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
 Sites: `Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`,

@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// the base is a PLACE RETURN: a fresh update of it, then the place updated from itself.
+// EXPECT: 0 a 5 z b
+struct Enemy { hp: integer, name: text }
+struct St { enemies: vector<Enemy>, n: integer }
+fn first(s: St) -> &Enemy { s.enemies[0] }
+fn main() {
+  s = St { enemies: [Enemy { hp: 5, name: "a" }, Enemy { hp: 6, name: "b" }], n: 1 };
+  d = Enemy { hp: 0, ..first(s) };
+  first(s) = Enemy { name: "z", ..first(s) };
+  println("{d.hp} {d.name} {s.enemies[0].hp} {s.enemies[0].name} {s.enemies[1].name}");
+}

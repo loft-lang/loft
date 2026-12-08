@@ -481,49 +481,18 @@ impl FnWriter<'_> {
             .collect()
     }
 
-    /// The heap locals a generator stopped before its end still owns, which its body frees only
-    /// at its tail: `State::owned_store_locals_in_bytes`'s set — every local of a heap type, or
-    /// a generator handle, that owns its store and that no closure adopted, and every generator
-    /// handle it was handed (`(G-Hold)`); any other argument is the caller's.
-    fn abandoned_stores(&self) -> Vec<String> {
-        (0..self.shapes.len())
-            .filter(|&v| {
-                let var = v as u16;
-                let tp = self.vars.tp(var);
-                let generator = matches!(tp.base(), crate::data::Type::Iterator(..));
-                !self.links[v]
-                    && self.shapes[v] == CType::Ref
-                    && (!self.params[v] || generator)
-                    && (crate::data::is_dbref(tp) || generator)
-                    && self.vars.owns_store(var)
-                    && !self.vars.is_captured(var)
-            })
-            .map(|v| super::var_name(self.vars.name(v as u16), v as u16))
+    /// What this generator's frame, stopped before its end, releases
+    /// (`gen_facts::stopped_frame_release`, the one answer the store records read too), as C
+    /// field names: each `(local, witness)` frees the local only where it names another store
+    /// than the witness.  A local this writer lowered to no reference (a link, a value tuple)
+    /// holds no store here.
+    fn stopped_release(&self) -> Vec<(String, Option<String>)> {
+        let name = |v: u16| super::var_name(self.vars.name(v), v);
+        crate::gen_facts::stopped_frame_release(self.cx.data, self.d)
+            .into_iter()
+            .filter(|&(v, _)| !self.links[v as usize] && self.shapes[v as usize] == CType::Ref)
+            .map(|(v, w)| (name(v), w.map(name)))
             .collect()
-    }
-
-    /// The `OpFreeRefIfDistinct(a, w)` pairs of two local variables in this generator's body, as
-    /// C field names: `a` is freed only where it does not name `w`'s store.
-    fn distinct_free_pairs(&self) -> Vec<(String, String)> {
-        let data = self.cx.data;
-        let if_distinct = data.def_nr("OpFreeRefIfDistinct");
-        let mut out: Vec<(String, String)> = Vec::new();
-        data.def(self.d).code().walk(&mut |n| {
-            if let Value::Call(op, args) = n
-                && *op == if_distinct
-                && let [a, w] = args.as_slice()
-                && let (Value::Var(a), Value::Var(w)) = (a.unspan(), w.unspan())
-            {
-                let pair = (
-                    super::var_name(self.vars.name(*a), *a),
-                    super::var_name(self.vars.name(*w), *w),
-                );
-                if !out.contains(&pair) {
-                    out.push(pair);
-                }
-            }
-        });
-        out
     }
 
     fn write_release(&self, bodies: &mut String, fields: &[(String, String, CType, bool)]) {
@@ -547,33 +516,21 @@ impl FnWriter<'_> {
             }
         }
         // `@FR-H-FreeTwice` — a local the body frees only where it is DISTINCT from a witness
-        // (`OpFreeRefIfDistinct(p, __ref_1)`: `p` adopted the call's buffer) is released the
-        // same way here, and before the witness, whose own release nulls its slot.  Freed
-        // plainly, an abandoned frame released the one store both name twice (1586's
-        // `built1586` left after one value).  `LOFT_C_PLAIN_ABANDON_FREE=1` frees each plainly.
-        let pairs = if crate::env_once!(std::env::var_os("LOFT_C_PLAIN_ABANDON_FREE").is_some()) {
-            Vec::new()
-        } else {
-            self.distinct_free_pairs()
-        };
-        let stores = self.abandoned_stores();
-        for (n, w) in &pairs {
-            if stores.contains(n) {
-                let _ = writeln!(
+        // (`p` adopted the call's buffer `__ref_1`) is released the same way here, and before
+        // the witness, whose own release nulls its slot.  Freed plainly, a stopped frame
+        // released the one store both name twice (1586's `built1586` left after one value).
+        for (n, w) in self.stopped_release() {
+            let _ = match w {
+                Some(w) => writeln!(
                     bodies,
                     "        if (fr->{n}.rec != 0 && fr->{n}.store_nr != fr->{w}.store_nr) \
                      {{ loft_free_ref(cx, fr->{n}); }} fr->{n} = loft_ref_null(cx);"
-                );
-            }
-        }
-        for n in &stores {
-            if pairs.iter().any(|(a, _)| a == n) {
-                continue;
-            }
-            let _ = writeln!(
-                bodies,
-                "        if (fr->{n}.rec != 0) {{ loft_free_ref(cx, fr->{n}); fr->{n} = loft_ref_null(cx); }}"
-            );
+                ),
+                None => writeln!(
+                    bodies,
+                    "        if (fr->{n}.rec != 0) {{ loft_free_ref(cx, fr->{n}); fr->{n} = loft_ref_null(cx); }}"
+                ),
+            };
         }
         bodies.push_str("    }\n");
         for (_, n, c, param) in fields {

@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// an operand that may be absent: narrowed, defaulted, and discharged.
+// EXPECT: 11 11 10 15
+struct M { c: integer }
+operator plus(self: M, o: M) -> M { M { c: self.c + o.c } }
+fn find(k: integer) -> M? { if k > 0 { return M { c: k }; } null }
+fn main() {
+  a = find(1); b = M { c: 10 }; z = M { c: 0 };
+  s = 0;
+  if a != null { t = a + b; s = t.c; }
+  u = (a ?? z) + b;
+  n = find(0); w = (n ?? z) + b;
+  x = find(5)! + b;
+  println("{s} {u.c} {w.c} {x.c}");
+}

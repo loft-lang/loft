@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// two trees joined by an operator that holds both operands whole: operands and results are apart.
+// EXPECT: 1 2 50 4 3 5
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn size(t: Tree?) -> integer { if t == null { return 0; } 1 + size(t.left) + size(t.right) }
+operator plus(self: Tree, o: Tree) -> Tree { Tree { key: self.key + o.key, left: self, right: o } }
+fn main() {
+  a = Tree { key: 1, left: null, right: null }; b = Tree { key: 2, left: null, right: null };
+  c = a + b; d = c + a; c.key = 50;
+  println("{a.key} {b.key} {c.key} {d.key} {d.left.key ?? -1} {size(d)}");
+}

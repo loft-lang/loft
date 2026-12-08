@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the claims of the docs (p5-user-operators.md § The claims check).
+// LOFT_DATA.md: among two definitions of one name, the right operand's exact type is preferred over a conversion, in either order of declaration.
+// EXPECT: f i i f
+struct A { t: text }
+operator times(self: A, _k: float) -> A { A { t: "f" } }
+operator times(self: A, _k: integer) -> A { A { t: "i" } }
+struct B { t: text }
+operator times(self: B, _k: integer) -> B { B { t: "i" } }
+operator times(self: B, _k: float) -> B { B { t: "f" } }
+fn main() { a = A { t: "" }; b = B { t: "" }; println("{(a * 2.0).t} {(a * 2).t} {(b * 2).t} {(b * 2.0).t}"); }

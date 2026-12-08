@@ -418,7 +418,10 @@ fn call_args(b: ir::Bundle, r: Rw, d: integer, a: vector<ir::Node>) -> vector<ir
 // port: value_record.rs fn rewrite_function — the body of `f` by `plan`.
 pub fn rewrite_function(b: ir::Bundle, w: ir_vr_plan::World, twins: vector<integer>, f: integer, plan: ir_vr_plan::Plan) {
   def = b.data.definitions[f]!;
-  vars = b.data.definitions[f]!.variables;
+  vars = &b.data.definitions[f].variables;
+  if vars == null {
+    return;
+  }
   code = def.code[0] ?? ir::NdNull;
   sc = body_scope(code);
   scope = if sc < 0 { 0 } else { sc };
@@ -810,7 +813,10 @@ pub fn rewrite_callee(b: ir::Bundle, w: ir_vr_plan::World, twins: vector<integer
   l = ir_vr_plan::layout(w, c.record);
   tuple = ir_vr_shape::tuple_type(l);
   def = b.data.definitions[d]!;
-  vars = b.data.definitions[d]!.variables;
+  vars = &b.data.definitions[d].variables;
+  if vars == null {
+    return;
+  }
   old = def.returned[0] ?? ir::TyVoid;
   code = def.code[0] ?? ir::NdNull;
   code = literals_to_tuples(b, code, c.buf, l, w.ops, d, c.leaves, Counter { n: 0 });

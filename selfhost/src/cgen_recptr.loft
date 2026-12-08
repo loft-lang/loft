@@ -125,7 +125,12 @@ fn held_element_bind(x: Cx, w: W, op: ir::Node) -> HeldElem {
     return no_elem();
   }
   value = match loop_shape::unspan(op) {
-    NdSet { var: _, inner } => inner,
+    NdSet { var: bound, inner } => {
+      if x.b.data.definitions[w.index]!.variables.variables[bound]!.materialised {
+        return no_elem();
+      }
+      inner
+    },
     _ => return no_elem(),
   };
   direct = element_read(x, w, value);

@@ -1,0 +1,91 @@
+diff --git b/src/parser/control.rs a/src/parser/control.rs
+index ccfdf4f3be..1d54523080 100644
+--- b/src/parser/control.rs
++++ a/src/parser/control.rs
+@@ -10544,10 +10544,11 @@ impl Parser {
+     }
+ 
+     /// The source of [`Self::unless_source_is_buffer`]'s guard, where there is one.
+-    fn copy_source_may_be_buffer(&self, orig: &Value, w: u16) -> Option<u16> {
++    fn copy_source_may_be_buffer(&self, orig: &Value) -> Option<u16> {
+         match orig.unspan() {
+             Value::Var(src)
+-                if (*src == w || (self.ret_copy_may_alias && !self.ret_buffer_tested_absent))
++                if self.ret_copy_may_alias
++                    && !self.ret_buffer_tested_absent
+                     && crate::keys::self_copy_guard() =>
+             {
+                 Some(*src)
+@@ -10556,41 +10557,14 @@ impl Parser {
+         }
+     }
+ 
+-    /// `@FR-F-Ret` — does `v` already deliver its record in `w` on every non-null path (a bare
+-    /// `Var(w)`, a `Block`/`Insert` whose tail delivers `w`, or a branch whose arms each deliver
+-    /// `w` or a null sentinel)?  Any other shape — a call, a projection, or a literal/local in
+-    /// another variable — produces its value outside `w`, so answering `false` conservatively
+-    /// copies it into `w`.
+-    fn tail_delivers_var(&self, v: &Value, w: u16) -> bool {
+-        match v.unspan() {
+-            Value::Var(x) => *x == w,
+-            Value::Block(bl) => bl
+-                .operators
+-                .last()
+-                .is_some_and(|last| self.tail_delivers_var(last, w)),
+-            Value::Insert(ops) => ops
+-                .last()
+-                .is_some_and(|last| self.tail_delivers_var(last, w)),
+-            Value::If(_, t, f) => {
+-                let t_null = self.is_null_value(t);
+-                let f_null = self.is_null_value(f);
+-                (!t_null || !f_null)
+-                    && (t_null || self.tail_delivers_var(t, w))
+-                    && (f_null || self.tail_delivers_var(f, w))
+-            }
+-            _ => false,
+-        }
+-    }
+-
+     fn materialize_return_into(&mut self, td: u32, tail: &mut Value, w: u16) {
+         let td = self.return_copy_type(td);
+         if let Value::Return(inner) = tail {
+             return self.materialize_return_into(td, inner, w);
+         }
+-        // `@FR-F-Ret`, loft#2673 — a tail that already delivers `w` (a bare `Var(w)` or an
+-        // already-materialised block/branch into `w`) is where the copy would put it; copied
+-        // again, `OpDatabase(w)` cleared the record before `OpCopyRecord` read it back.
+-        if self.tail_delivers_var(tail, w) {
++        // `@FR-F-Ret`, loft#2673 — a leaf that IS the buffer is already where the copy would put
++        // it; copied, `OpDatabase(w)` cleared the record and the copy read the cleared record.
++        if matches!(tail.unspan(), Value::Var(v) if *v == w) {
+             return;
+         }
+         // A branch that can yield null is copied ARM BY ARM, and a null arm is left as it
+@@ -10703,7 +10677,7 @@ impl Parser {
+             }
+             _ => None,
+         };
+-        let self_source = self.copy_source_may_be_buffer(&orig, w);
++        let self_source = self.copy_source_may_be_buffer(&orig);
+         let copy = crate::data::v_block(
+             vec![
+                 crate::data::v_set(w, Value::Null),
+@@ -14264,9 +14238,7 @@ impl Parser {
+                             // one-store-per-call leak that leaves on a `return <call>`
+                             // forward); a conditional delivery is what would close it.
+                             match ret.clone() {
+-                                Type::Reference(td, _) | Type::Enum(td, true, _)
+-                                    if !tail_copied =>
+-                                {
++                                Type::Reference(td, _) | Type::Enum(td, true, _) => {
+                                     let outer =
+                                         std::mem::replace(&mut self.ret_copy_may_alias, assigned);
+                                     self.materialize_return_into(td, tail, buf_var);
+@@ -14408,7 +14380,6 @@ impl Parser {
+                                     } else if let Type::Reference(td, _) | Type::Enum(td, true, _) =
+                                         inner.base()
+                                         && inner.takes_ret_buffer()
+-                                        && !tail_copied
+                                     {
+                                         // loft#1934 — a nullable RECORD takes the buffer as its
+                                         // dense twin does, so it is delivered as the twin is:

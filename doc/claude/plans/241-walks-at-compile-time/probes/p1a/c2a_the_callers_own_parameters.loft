@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a cell — the two arguments of `f` DO share a store: two parameters of `mid` handed on, which `top` hands one place (p1a-apart-at-the-calls.md § The claims).
+// The measure must report `f`'s pair not shown apart (`R-WalkPlain/apart-at-calls`: the caller's own parameters are not shown apart); a rule that cleared the walk would skip the element after the removal.  Guards @FR-I-Position and @FR-F-ParamHeap.
+// EXPECT: k6 1 2 3 4 | items=3
+struct Ctx { items: vector<integer>, tag: integer }
+fn drop_one(c: Ctx) { c.items.remove(0); }
+fn f(walked: vector<integer>, c: Ctx) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_one(c); } out += "{n} "; }
+  out
+}
+fn mid(v: vector<integer>, c: Ctx) -> text { f(v, c) }
+fn top(c: Ctx) -> text { w = &c.items; mid(w, c) }
+fn main() {
+  c = Ctx { items: [1, 2, 3, 4], tag: 0 };
+  r = top(c);
+  println("k6 {r}| items={len(c.items)}");
+}

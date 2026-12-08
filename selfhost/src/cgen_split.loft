@@ -1168,7 +1168,7 @@ pub fn split_body(storage: text, ret: text, name: text, params: text, body: text
       if member_set[w] == null {
         continue;
       }
-      u0 = used[w];
+      u0 = &used[w];
       if u0 == null {
         used += [Use { k: w, first: ip, many: false }];
       } else if u0.first != ip {

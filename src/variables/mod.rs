@@ -909,6 +909,9 @@ pub struct Function {
     /// Locals whose store may still be named by the work-ref that CONSTRUCTED it
     /// (loft#1522) — see [`Self::mark_buffer_witnessed`].
     buffer_witnessed_vars: BTreeSet<u16>,
+    /// Call buffers that release the collection they hold through THEMSELVES — see
+    /// [`Self::mark_self_dropping_buffer`].  Set and read by the scope pass only.
+    self_dropping_buffers: BTreeSet<u16>,
     // The names store only the last known instance of this variable in the function.
     names: HashMap<String, u16>,
     // Scope numbers that correspond to loop bodies (Value::Loop), i.e. scopes whose
@@ -1089,6 +1092,7 @@ impl Function {
             borrow_arm_vars: BTreeSet::new(),
             caller_record_vars: BTreeSet::new(),
             buffer_witnessed_vars: BTreeSet::new(),
+            self_dropping_buffers: BTreeSet::new(),
             names: HashMap::new(),
             loop_scopes: HashSet::new(),
             loop_seq_ranges: HashMap::new(),
@@ -1501,6 +1505,7 @@ impl Function {
             borrow_arm_vars: other.borrow_arm_vars.clone(),
             caller_record_vars: other.caller_record_vars.clone(),
             buffer_witnessed_vars: other.buffer_witnessed_vars.clone(),
+            self_dropping_buffers: other.self_dropping_buffers.clone(),
             names: other.names.clone(),
             loop_scopes: other.loop_scopes.clone(),
             loop_seq_ranges: other.loop_seq_ranges.clone(),
@@ -5556,6 +5561,56 @@ impl Function {
             && !var.observed
     }
 
+    /// @C194 (`@FR-I-Item`) — a loop variable's last write in its iteration that
+    /// nothing read since: the next item rebinds the name, so the write reaches no one, as a
+    /// parameter's last write reaches no one (`unread_last_write`).  Asked when the body ends,
+    /// before the loop restores the write state; a write in a branch was restored already, so
+    /// only one made at the body's own level is pending.  Reported once, on the final pass.
+    pub fn report_unread_loop_write(&self, lexer: &mut Lexer, v: u16) {
+        if v == u16::MAX || (v as usize) >= self.variables.len() {
+            return;
+        }
+        let var = &self.variables[v as usize];
+        // A name never read at all is `never-read`'s, which `test_used` reports.
+        if var.write_source == (0, 0)
+            || var.reads() == 0
+            || var.reads() != var.uses_at_write
+            || var.captured
+            || var.observed
+        {
+            return;
+        }
+        let here = lexer.at();
+        let spelled = self.written_name(v);
+        lexer.to(var.write_source);
+        diagnostic!(
+            lexer,
+            Level::Warning,
+            code = "dead-assignment",
+            "Dead assignment — '{}' is never read after this, and the next item rebinds it: a \
+             whole write to a loop variable gives the name a value of its own and leaves the \
+             collection as it was",
+            spelled,
+        );
+        lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: format!("write the fields, `{spelled}.f = …`, to change the item"),
+            condition: Some("the collection is meant to change".to_string()),
+            edit: None,
+            concept: "loop variable",
+            concept_ref: "@F21",
+        });
+        lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: "delete the assignment".to_string(),
+            condition: Some("nothing needs the new value".to_string()),
+            edit: None,
+            concept: "dead-code lint",
+            concept_ref: "@F100",
+        });
+        lexer.to(here);
+    }
+
     fn report_unread_last_write(lexer: &mut Lexer, var: &Variable, spelled: &str) {
         lexer.to(var.write_source);
         diagnostic!(
@@ -6262,6 +6317,21 @@ impl Function {
     /// refining its condition.
     pub fn mark_buffer_witnessed(&mut self, v: u16) {
         self.buffer_witnessed_vars.insert(v);
+    }
+
+    /// `@FR-O-Owner` — call buffer `b` holds, at any moment, either the whole value of the one
+    /// local its calls deliver to or the sentinel, and it is repointed at that local after each
+    /// call (`Scopes::producer_owned_rebind`).  So its own record IS the value, and its hook
+    /// runs over `b` rather than over the local, which may name another producer's store by
+    /// then (a literal backing, after a loop that ran no pass).
+    pub fn mark_self_dropping_buffer(&mut self, b: u16) {
+        self.self_dropping_buffers.insert(b);
+    }
+
+    /// Does buffer `b` release through itself — see [`Self::mark_self_dropping_buffer`]?
+    #[must_use]
+    pub fn is_self_dropping_buffer(&self, b: u16) -> bool {
+        self.self_dropping_buffers.contains(&b)
     }
 
     /// Does `v` adopt a construction work-ref's store — see
@@ -7014,6 +7084,16 @@ impl Function {
                 }
             })
             .or_insert(l);
+    }
+
+    /// An instance's copy of the variable table names the instance's lambda where the template
+    /// named `from` (`instantiate_template_lambda`): the fact follows the node it describes.
+    pub fn remap_fn_lambda(&mut self, from: u32, to: u32) {
+        for l in self.fn_lambda_map.values_mut() {
+            if *l == from {
+                *l = to;
+            }
+        }
     }
 
     /// The one capturing lambda fn-ref local `fn_ref` is ever assigned, if that is all it holds.

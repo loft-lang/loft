@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// a record update whose named fields are operator expressions reading the base, to a new name and to the base itself.
+// EXPECT: 11 22 5 21 42 4 a
+struct V2 { x: integer, y: integer }
+operator plus(self: V2, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } }
+operator negate(self: V2) -> V2 { V2 { x: 0 - self.x, y: 0 - self.y } }
+struct Unit { name: text, pos: V2, hp: integer }
+fn main() {
+  u = Unit { name: "a", pos: V2 { x: 1, y: 2 }, hp: 5 }; d = V2 { x: 10, y: 20 };
+  w = Unit { pos: u.pos + d, ..u };
+  u = Unit { pos: u.pos + d + d, hp: u.hp - 1, ..u };
+  println("{w.pos.x} {w.pos.y} {w.hp} {u.pos.x} {u.pos.y} {u.hp} {u.name}");
+}

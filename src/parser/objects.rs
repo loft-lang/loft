@@ -3495,6 +3495,7 @@ impl Parser {
             // `Never`; single-pass #284/#302 got this for free by skipping
             // pass 2, but two-pass deferral needs the explicit poison.)
             if self.first_pass {
+                self.last_forward_value = Some(name.to_string());
                 return Type::Unknown(0);
             }
             return Type::Never;
@@ -6252,6 +6253,26 @@ impl Parser {
         hits_destination || occurrences > disjoint
     }
 
+    /// Is `value` the place `(root, off)` itself — `root.f` read whole, through its
+    /// `OpRefFromChildRec` — rather than something read through it?  The whole variable
+    /// (`ANY_FIELD`) is never read by a projection, which reads a part of it.
+    fn is_the_place(&self, value: &Value, root: u16, off: u32) -> bool {
+        if off == crate::use_analysis::ANY_FIELD {
+            return false;
+        }
+        let mut at = value.unspan();
+        if let Value::Call(d, a) = at
+            && self.data.def(*d).name() == "OpRefFromChildRec"
+            && let Some(inner) = a.first()
+        {
+            at = inner.unspan();
+        }
+        matches!(at, Value::Call(d, a) if self.data.def(*d).name() == "OpGetField"
+            && matches!(a.first().map(Value::unspan), Some(Value::Var(b)) if *b == root)
+            && matches!(a.get(1).map(Value::unspan),
+                Some(Value::Int(o)) if u32::try_from(*o).is_ok_and(|o| o == off)))
+    }
+
     /// `@FR-R-InPlaceLiteral`'s staging clause under `@FR-B-Copy` (loft#2117) — what a field
     /// initialiser stages for a literal written into a PROJECTION place must be the VALUE the
     /// copy road would have read.  Bound to a temp, an embedded record's read is a VIEW
@@ -6393,6 +6414,18 @@ impl Parser {
                 .last()
                 .is_some_and(|a| matches!(a.unspan(), Value::Int(_) | Value::Var(_)));
         base_ok && index_ok
+    }
+
+    /// The reset of the embedded enum place a variant literal is written into
+    /// (`crate::enum_place`): `h.e = Add { … }` over a `Num`.  None for an enum field of a
+    /// literal under construction, primed fresh (`Parser::fresh_enum_field`).
+    fn variant_place_reset(&mut self, td_nr: u32, code: &Value) -> Vec<Value> {
+        let parent = self.data.def(td_nr).parent;
+        if parent == u32::MAX || self.data.def_type(parent) != DefType::Enum {
+            return Vec::new();
+        }
+        let kt = self.data.def(parent).known_type();
+        crate::enum_place::reset(&self.data, &self.database, code, kt)
     }
 
     /// @PLN164 C6 (`@FR-R-InPlaceLiteral`) — the place a nested record literal is written
@@ -6873,7 +6906,11 @@ impl Parser {
                 };
                 let outer_watch = watch.map(|xv| self.arm_rebuild_watch(xv));
                 let value_pos = *self.lexer.peek_pos();
+                // An enum field primed above was zeroed: the variant literal built in it
+                // needs no reset (`variant_place_reset`).
+                self.fresh_enum_field = primed && matches!(td_base, Type::Enum(_, true, _));
                 let mut t = self.parse_operators(&td, &mut value, &mut parent_tp, 0);
+                self.fresh_enum_field = false;
                 if let Some((w, hit)) = outer_watch {
                     if self.rebuild_watch_hit {
                         sinks.build_apart = true;
@@ -7081,8 +7118,27 @@ impl Parser {
                 if staged_view {
                     self.vars.set_skip_free(tmp);
                 }
+                let whole_place =
+                    self_read_root.is_some_and(|(xv, xoff)| self.is_the_place(&value, xv, xoff));
                 let prev = std::mem::replace(&mut value, Value::Var(tmp));
                 sinks.hoists.push(v_set(tmp, prev));
+                // `@FR-E-Record`, `@FR-B-Copy` (P4-D2) — every field is reduced before the record
+                // is built, and the build re-initialises the place this view names: the view
+                // is read into a temp of its own, a copy the frame owns (`BindOrCopy`), as a
+                // field value bound first (`l = a.left; a = T { left: l }`) is.  Read later,
+                // the view saw the re-initialised record: a child freed, a struct field zero.
+                // A read of the destination place ITSELF is not copied: the old record moves
+                // into the new one's field (`@FR-R-Demote`'s place clause), and nothing else
+                // reads it.
+                if staged_view
+                    && !whole_place
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_PART_READ_COPY").is_some())
+                {
+                    let own = self.vars.work_refs(&exp_tp, &mut self.lexer);
+                    self.change_var_type(own, &exp_tp.without_deps());
+                    let view = std::mem::replace(&mut value, Value::Var(own));
+                    sinks.hoists.push(v_set(own, view));
+                }
             }
             if let Some(bulk) = self.handle_field(
                 td_nr,
@@ -7677,6 +7733,7 @@ impl Parser {
         // (DIAGNOSTICS.md § Adding a code, step 4).
         let literal_pos = *self.lexer.pos();
         let declined_place = std::mem::take(&mut self.inplace_place_declined);
+        let fresh_enum_field = std::mem::take(&mut self.fresh_enum_field);
         let mut place_hint: Option<Value> = None;
         let mut list = Vec::new();
         let mut new_object = false;
@@ -7698,6 +7755,9 @@ impl Parser {
         // hoist and must not reach the retry.
         let mut self_read_root: Option<(u16, u32)> = None;
         let mut sinks = FieldSinks::default();
+        // The reset of an embedded enum place a variant literal is written into (see
+        // `variant_place_reset`), spliced after the hoisted reads and before the first write.
+        let mut variant_reset: Vec<Value> = Vec::new();
         let work = self.vars.work_ref();
         // Both sequences: the construction arms below mint from the pass-2-only
         // `__ref_p2_N` one (loft#848), and an abandoned construction must clean
@@ -7999,6 +8059,9 @@ impl Parser {
             // A field, a captured collection or an admitted element: the literal is written
             // into the place it is assigned to (`@FR-R-InPlaceLiteral`).
             crate::rewrite_census::fired("R-InPlaceLiteral", 1);
+            if self.data.def_type(td_nr) == DefType::EnumValue && !fresh_enum_field {
+                variant_reset = self.variant_place_reset(td_nr, code);
+            }
         }
         // @PLN93 (#511): a captured-collection append target (`h += K{…}` inside a closure,
         // where `code` is the `OpGetDbRef` of the closure-record field) is a DbRef lvalue like
@@ -8196,6 +8259,8 @@ impl Parser {
         // headers lead it — same position, same reason, and a member of a group is
         // primed only here.
         group_headers.append(&mut sinks.vector_headers);
+        variant_reset.append(&mut group_headers);
+        let group_headers = variant_reset;
         for (i, header) in group_headers.into_iter().enumerate() {
             list.insert(prelude_len + i, header);
         }
@@ -8339,6 +8404,20 @@ impl Parser {
             || (self.lexer.has_identifier().is_some() && self.lexer.peek_token(":"));
         self.lexer.revert(link);
         copy
+    }
+
+    /// @C194 — is `v` a plain name that VIEWS a record living elsewhere, which a whole write
+    /// rebinds: the variable of a `for` being parsed, a pattern capture, a by-value parameter.
+    /// A `&` parameter writes its place, and a compiler-promoted return buffer is written in
+    /// place by contract (`Parser::is_hidden_param`).
+    fn rebinds_its_view(&self, v: u16) -> bool {
+        if v == u16::MAX || !self.vars.exists(v) {
+            return false;
+        }
+        if self.vars.is_argument(v) {
+            return !matches!(self.vars.tp(v).base(), Type::RefVar(_)) && !self.is_hidden_param(v);
+        }
+        self.vars.is_active_loop_var(v) || self.vars.pattern_captures.contains(&v)
     }
 
     /// `@FR-B-Copy` — `S { f₁: e₁, …, ..base }`, the record UPDATE (loft-lang/plans#202 P2):
@@ -8616,6 +8695,16 @@ impl Parser {
             || self.lexer.peek_token("}")
             || self.lexer.peek_token(",")
             || self.lexer.peek_token(")");
+        // @C194 (`@FR-F-ParamRebind`, `@FR-I-Item`, `@FR-P-Cap-View`) — a plain name REBINDS,
+        // only a `&` name writes its place.  A loop variable, a pattern capture and a by-value
+        // parameter view a record that lives elsewhere; written over in place, the update
+        // wrote the element or the matched subject, and a parameter read null after it.  So
+        // the copy is built apart and the name bound to it, as a literal or a call is.
+        if !fresh && self.rebinds_its_view(dest) {
+            self.lexer.revert(link);
+            self.abandon_work_refs(work, work_p2);
+            return self.parse_object_update(td_nr, code, None, literal_pos);
+        }
         if !fresh && (!ends_here || reads_dest) {
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);

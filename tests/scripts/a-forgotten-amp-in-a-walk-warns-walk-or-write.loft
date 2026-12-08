@@ -10,7 +10,8 @@
 //   fg_c  a lookup walk that forgot one `&`                          warns
 //   ul_c  remove_key's unlink after its walk (no loop)               silent
 //   tm_s  take_min's write after its loop                            silent
-//   ls_c  a list run removed: a list node has no other child         silent
+//   ls_c  a list run removed with `ls_c#remove` (`@C192`: on a list    silent
+//         the whole write `ls_c = ls_c.next` is refused, not warned)
 //   tr_c  a trim that drops left subtrees, uncleared                 warns
 //   tc_c  the same trim with `tc_c.left = null;` first               silent
 //   os_c  a forgotten `&` on one step outside a loop                 missed: indistinguishable
@@ -55,7 +56,7 @@ fn take_min(tm_s: &Tree?) -> integer {
 }
 fn drop_negative(h: Node) {
   ls_c = &h.next;
-  while ls_c != null && ls_c.v < 0 { ls_c = ls_c.next; }
+  while ls_c != null && ls_c.v < 0 { ls_c#remove; }
 }
 fn trim(t: Tree) {
   tr_c = &t.right;

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a use case (p5-user-operators.md).
+// `as` through `operator to_money`, answering null for a text that is not a number.
+// EXPECT: 12 true
+struct Money { cents: integer }
+operator to_money(self: text) -> Money? { c = self as integer ?? -1; if c < 0 { null } else { Money { cents: c } } }
+fn main() { m = "12" as Money; n = "x" as Money; println("{m.cents ?? -1} {n == null}"); }

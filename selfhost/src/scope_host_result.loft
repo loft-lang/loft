@@ -11,12 +11,17 @@ use ir;
 use scope_fn;
 use scope_args;
 use binds;
+use ir_pass_tree;
 
 struct Ops {
   database: integer,
   free_distinct: integer,
   set_child: integer,
+  adopt: integer,
   null_sentinel: integer,
+  store_buf: integer,
+  store_buf_only: integer,
+  release: integer,
   get_field: integer,
   copy_record: integer,
   distinct_store: integer,
@@ -24,32 +29,110 @@ struct Ops {
   get_enum: integer
 }
 
-// port: host_result.rs fn rewrite_program's gate and `admit` — is `d_nr` admitted?
-pub fn admits(b: ir::Bundle, d_nr: integer) -> boolean {
-  if (env_variable("LOFT_NO_HOST_RESULT") ?? "0") != "0" || env_variable("LOFT_NO_ADOPT_FIRST_BIND") != null {
-    return false;
-  }
-  for nm in ["OpAdoptChildRec", "OpStoreBuf", "OpStoreBufOnly", "OpReleaseRecIfDistinct"] {
-    if scope_fn::def_nr(b, nm) < 0 {
-      return false;
-    }
-  }
-  d = b.data.definitions[d_nr]!;
-  if d.def_type != 1 || !binds::is_loft_defined(d) || len(d.code) == 0 {
-    return false;
-  }
-  ops = Ops {
+struct Shape {
+  buf: integer,
+  buf_at: integer,
+  results: vector<integer>,
+  minted: vector<integer>,
+  entry: integer,
+  tp: integer
+}
+
+fn make_ops(b: ir::Bundle) -> Ops {
+  Ops {
     database: scope_fn::def_nr(b, "OpDatabase"),
     free_distinct: scope_fn::def_nr(b, "OpFreeRefIfDistinct"),
     set_child: scope_fn::def_nr(b, "OpSetChildRec"),
+    adopt: scope_fn::def_nr(b, "OpAdoptChildRec"),
     null_sentinel: scope_fn::def_nr(b, "OpNullRefSentinel"),
+    store_buf: scope_fn::def_nr(b, "OpStoreBuf"),
+    store_buf_only: scope_fn::def_nr(b, "OpStoreBufOnly"),
+    release: scope_fn::def_nr(b, "OpReleaseRecIfDistinct"),
     get_field: scope_fn::def_nr(b, "OpGetField"),
     copy_record: scope_fn::def_nr(b, "OpCopyRecord"),
     distinct_store: scope_fn::def_nr(b, "OpDistinctStore"),
     ref_alias: scope_fn::def_nr(b, "OpRefAlias"),
     get_enum: scope_fn::def_nr(b, "OpGetEnum")
-  };
-  admit(b, d_nr, ops)
+  }
+}
+
+// port: host_result.rs fn rewrite_program's gate and `admit` — is `d_nr` admitted?
+pub fn admits(b: ir::Bundle, d_nr: integer) -> boolean {
+  if (env_variable("LOFT_NO_HOST_RESULT") ?? "0") != "0" || env_variable("LOFT_NO_ADOPT_FIRST_BIND") != null {
+    return false;
+  }
+  ops = make_ops(b);
+  if ops.adopt < 0 || ops.store_buf < 0 || ops.store_buf_only < 0 || ops.release < 0 {
+    return false;
+  }
+  d = b.data.definitions[d_nr]!;
+  if d.def_type != 1 || !binds::is_loft_defined(d) || len(d.code) == 0 {
+    return false;
+  }
+  admit_shape(b, d_nr, ops) != null
+}
+
+pub fn rewrite_one(b: ir::Bundle, d_nr: integer) -> boolean {
+  if (env_variable("LOFT_NO_HOST_RESULT") ?? "0") != "0" || env_variable("LOFT_NO_ADOPT_FIRST_BIND") != null {
+    return false;
+  }
+  ops = make_ops(b);
+  if ops.adopt < 0 || ops.store_buf < 0 || ops.store_buf_only < 0 || ops.release < 0 {
+    return false;
+  }
+  d = b.data.definitions[d_nr]!;
+  if d.def_type != 1 || !binds::is_loft_defined(d) || len(d.code) == 0 {
+    return false;
+  }
+  sh = admit_shape(b, d_nr, ops);
+  if sh == null {
+    return false;
+  }
+  shape = sh!;
+  code = d.code[0]!;
+  tp = shape.tp;
+  f = &b.data.definitions[d_nr].variables;
+  if f == null {
+    return false;
+  }
+  at_buf = -1;
+  for r in shape.results {
+    if r == shape.buf {
+      at_buf = r#index;
+    }
+  }
+  if at_buf >= 0 {
+    sc = match scope_fn::unspan(code) { NdBlock { block } => block[0]!.scope, _ => 65535 };
+    local_tp = scope_fn::tp(f, shape.buf);
+    local = ir_pass_tree::add_unique(f, "result", local_tp, sc);
+    code = undo_view_returns(code, shape, ops, local, tp);
+    code = split_buffer(code, shape, ops, local, tp);
+    match code {
+      NdSpan { pos, inner } => match inner {
+        NdBlock { block } => {
+          bl = block[0]!;
+          ops_in = [ir::NdSet { var: local, inner: ir::NdNull }] + [for o in bl.operators { o }];
+          code = ir::NdSpan { pos: pos, inner: ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops_in, result: bl.result, scope: bl.scope, var_size: bl.var_size }] } };
+        },
+        _ => {}
+      },
+      NdBlock { block } => {
+        bl = block[0]!;
+        ops_in = [ir::NdSet { var: local, inner: ir::NdNull }] + [for o in bl.operators { o }];
+        code = ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops_in, result: bl.result, scope: bl.scope, var_size: bl.var_size }] };
+      },
+      _ => {}
+    }
+    nres = [for r in shape.results { if r#index == at_buf { local } else { r } }];
+    shape = Shape { buf: shape.buf, buf_at: shape.buf_at, results: nres, minted: shape.minted, entry: shape.entry, tp: shape.tp };
+  }
+  for r in shape.results {
+    f.variables[r].deferred_first_bind = true;
+  }
+  code = place_node(code, shape, ops, []);
+  code = adopt_and_release(code, shape, ops, tp);
+  b.data.definitions[d_nr].code = [code];
+  true
 }
 
 fn var_of(v: ir::Node) -> integer {
@@ -323,19 +406,23 @@ fn stray_mint(n: ir::Node, ops: Ops, minted: vector<integer>, buf: integer) -> b
 }
 
 // port: host_result.rs fn admit
-fn admit(b: ir::Bundle, d_nr: integer, ops: Ops) -> boolean {
+fn admit_shape(b: ir::Bundle, d_nr: integer, ops: Ops) -> Shape? {
   d = b.data.definitions[d_nr]!;
   ba = binds::hidden_return_buffer_attr(d);
   if ba == null {
-    return false;
+    return null;
   }
-  rec = match d.returned[0] ?? ir::TyVoid {
-    TyEnum { is_ref } => is_ref,
-    TyReference => true,
-    _ => false
+  td = match d.returned[0] ?? ir::TyVoid {
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    TyReference { n } => n,
+    _ => -1
   };
-  if !rec {
-    return false;
+  if td < 0 {
+    return null;
+  }
+  kt = b.data.definitions[td]!.known_type;
+  if kt < 0 || kt == 65535 {
+    return null;
   }
   code = d.code[0]!;
   f = d.variables;
@@ -343,13 +430,13 @@ fn admit(b: ir::Bundle, d_nr: integer, ops: Ops) -> boolean {
   st = Scan { d_nr: d_nr, buf: buf, buf_at: ba!, results: [], answers: [] };
   count_walk(code, f, st);
   if st.calls == 0 || buf < 0 || !scope_fn::is_argument(f, buf) || st.bad_bind || st.binds != st.calls {
-    return false;
+    return null;
   }
   tracked = [for r in st.results { r }];
   tracked += [buf];
   arg_walk(code, tracked, st);
   if st.arg_reads || !once_per_path(code, d_nr, []) {
-    return false;
+    return null;
   }
   entry = scope_fn::var(f, "__rbw_{scope_fn::name(f, buf)}");
   expanded: vector<ir::Node> = [];
@@ -357,7 +444,7 @@ fn admit(b: ir::Bundle, d_nr: integer, ops: Ops) -> boolean {
     r = var_of(a);
     if r >= 0 && !scope_fn::has(tracked, r) {
       if !scope_fn::name(f, r).starts_with("__ret_") {
-        return false;
+        return null;
       }
       ret_binds(code, r, expanded);
     } else {
@@ -380,7 +467,7 @@ fn admit(b: ir::Bundle, d_nr: integer, ops: Ops) -> boolean {
     w = literal_ref(u, ops);
     if w >= 0 {
       if !scope_fn::name(f, w).starts_with("__ref_") {
-        return false;
+        return null;
       }
       if !scope_fn::has(minted, w) {
         minted += [w];
@@ -390,18 +477,226 @@ fn admit(b: ir::Bundle, d_nr: integer, ops: Ops) -> boolean {
     l = view_return_local(u, buf, ops);
     if l >= 0 {
       if !scope_fn::has(st.results, l) || l == buf {
-        return false;
+        return null;
       }
       continue;
     }
     // A `Var` that is not a result, and every other answer: declined.
-    return false;
+    return null;
   }
   if stray_mint(code, ops, minted, buf) {
-    return false;
+    return null;
   }
   cx = Check { b: b, d_nr: d_nr, ops: ops, tracked: tracked, minted: minted, buf: buf, entry: entry };
-  valid(cx, code)
+  if !valid(cx, code) {
+    return null;
+  }
+  Shape { buf: buf, buf_at: ba!, results: st.results, minted: minted, entry: entry, tp: kt }
+}
+
+fn undo_view_returns(v: ir::Node, shape: Shape, ops: Ops, local: integer, tp: integer) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: undo_view_returns(inner, shape, ops, local, tp) },
+    _ => {}
+  }
+  l = view_return_local(v, shape.buf, ops);
+  if l >= 0 {
+    match v {
+      NdBlock { block } => {
+        bl = block[0]!;
+        out: vector<ir::Node> = [];
+        for op in bl.operators {
+          uop = scope_fn::unspan(op);
+          match uop {
+            NdLine => { out += [op]; },
+            NdCall { def_nr, args } => if def_nr == ops.free_distinct && len(args) >= 2 {
+              freed = var_of(args[0]!);
+              witness = var_of(args[1]!);
+              if !(freed == l && witness == shape.buf) {
+                w2 = if witness == shape.buf { l } else { witness };
+                if freed >= 0 && w2 >= 0 {
+                  out += [ir::NdCall { def_nr: ops.free_distinct, args: [ir::NdVar { n: freed }, ir::NdVar { n: w2 }] }];
+                }
+              }
+            },
+            _ => {}
+          }
+        }
+        out += [
+          ir::NdCall { def_nr: ops.release, args: [ir::NdVar { n: local }, ir::NdVar { n: l }, ir::NdInt { n: tp }] },
+          ir::NdReturn { inner: ir::NdVar { n: l } }
+        ];
+        return ir::NdBlock { block: [ir::Block { name: "result_return", operators: out, result: bl.result, scope: bl.scope, var_size: bl.var_size }] };
+      },
+      _ => {}
+    }
+  }
+  kids = [for c in scope_fn::children(v) { undo_view_returns(c, shape, ops, local, tp) }];
+  ir_pass_tree::with_children(v, kids)
+}
+
+fn split_buffer(v: ir::Node, shape: Shape, ops: Ops, local: integer, tp: integer) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: split_buffer(inner, shape, ops, local, tp) },
+    NdVar { n: x } => if x == shape.buf { return ir::NdVar { n: local }; } else { return v; },
+    NdSet { var: target, inner: rhs } => {
+      if shape.entry >= 0 && target == shape.entry {
+        return v;
+      }
+      nt = if target == shape.buf { local } else { target };
+      return ir::NdSet { var: nt, inner: split_buffer(rhs, shape, ops, local, tp) };
+    },
+    NdIf { cond, t, f } => {
+      is_ds = match scope_fn::unspan(cond) {
+        NdCall { def_nr, args } => def_nr == ops.distinct_store && len(args) > 0 && var_of(args[0]!) == shape.buf,
+        _ => false
+      };
+      if is_ds {
+        witness = match scope_fn::unspan(t) {
+          NdCall { args } => args[1] ?? ir::NdNull,
+          _ => ir::NdNull
+        };
+        return ir::NdCall { def_nr: ops.release, args: [ir::NdVar { n: local }, witness, ir::NdInt { n: tp }] };
+      }
+      return ir::NdIf { cond: split_buffer(cond, shape, ops, local, tp), t: split_buffer(t, shape, ops, local, tp), f: split_buffer(f, shape, ops, local, tp) };
+    },
+    _ => {}
+  }
+  kids = [for c in scope_fn::children(v) { split_buffer(c, shape, ops, local, tp) }];
+  ir_pass_tree::with_children(v, kids)
+}
+
+fn target_store(shape: Shape, ops: Ops, dom: vector<integer>) -> ir::Node {
+  if len(dom) > 0 {
+    ir::NdCall { def_nr: ops.store_buf, args: [ir::NdVar { n: dom[0]! }] }
+  } else {
+    ir::NdCall { def_nr: ops.store_buf_only, args: [ir::NdVar { n: shape.buf }] }
+  }
+}
+
+fn place_node(v: ir::Node, shape: Shape, ops: Ops, dom0: vector<integer>) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: place_node(inner, shape, ops, dom0) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      dom = [for x in dom0 { x }];
+      literal = bl.name == "Object";
+      out: vector<ir::Node> = [];
+      for o in bl.operators {
+        uo = scope_fn::unspan(o);
+        w_mint = -1;
+        if literal {
+          match uo {
+            NdCall { def_nr, args } => if def_nr == ops.database && len(args) > 0 {
+              wv = var_of(args[0]!);
+              if wv >= 0 && scope_fn::has(shape.minted, wv) {
+                w_mint = wv;
+              }
+            },
+            _ => {}
+          }
+        }
+        if w_mint >= 0 {
+          at = target_store(shape, ops, dom);
+          out += [ir::NdSet { var: w_mint, inner: at }, o];
+          if len(dom) == 0 && (env_variable("LOFT_NO_HOST_NODE_STORE") ?? "0") == "0" {
+            dom += [w_mint];
+          }
+          continue;
+        }
+        po = place_node(o, shape, ops, dom);
+        out += [po];
+        match scope_fn::unspan(po) {
+          NdSet { var: l, inner: rhs } => if scope_fn::has(shape.results, l) && (scope_fn::unspan(rhs) is NdCall) && !scope_fn::has(dom, l) {
+            dom += [l];
+          },
+          _ => {}
+        }
+      }
+      return ir::NdBlock { block: [ir::Block { name: bl.name, operators: out, result: bl.result, scope: bl.scope, var_size: bl.var_size }] };
+    },
+    NdSet { var: l, inner: rhs } => if scope_fn::has(shape.results, l) {
+      match scope_fn::unspan(rhs) {
+        NdCall { def_nr, args } => {
+          w = var_of(args[shape.buf_at] ?? ir::NdNull);
+          if w >= 0 && w != shape.buf {
+            na = [for a in args { a }];
+            na[shape.buf_at] = target_store(shape, ops, dom0);
+            ncall = match rhs {
+              NdSpan { pos: cpos } => ir::NdSpan { pos: cpos, inner: ir::NdCall { def_nr: def_nr, args: na } },
+              _ => ir::NdCall { def_nr: def_nr, args: na }
+            };
+            return ir::NdSet { var: l, inner: ncall };
+          }
+        },
+        _ => {}
+      }
+      return v;
+    },
+    _ => {}
+  }
+  kids = [for c in scope_fn::children(v) { place_node(c, shape, ops, dom0) }];
+  ir_pass_tree::with_children(v, kids)
+}
+
+fn adopt_call_node(v: ir::Node, shape: Shape, ops: Ops) -> integer {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr, args } => if def_nr == ops.set_child && len(args) >= 2 {
+      l = var_of(args[1]!);
+      if l >= 0 && scope_fn::has(shape.results, l) {
+        return l;
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
+fn rewrite_set_child_to_adopt(v: ir::Node, ops: Ops) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_set_child_to_adopt(inner, ops) },
+    NdCall { args } => {
+      na = [for a in args { a }];
+      if len(na) > 2 {
+        match na[2]! {
+          NdInt { n: t } => { na[2] = ir::NdInt { n: t & 16383 }; },
+          _ => {}
+        }
+      }
+      ir::NdCall { def_nr: ops.adopt, args: na }
+    },
+    _ => v
+  }
+}
+
+fn adopt_and_release(v: ir::Node, shape: Shape, ops: Ops, tp: integer) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: adopt_and_release(inner, shape, ops, tp) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      out: vector<ir::Node> = [];
+      for o in bl.operators {
+        adopted = adopt_call_node(o, shape, ops);
+        if adopted >= 0 {
+          ro = rewrite_set_child_to_adopt(o, ops);
+          detach = if (env_variable("LOFT_HOST_LETGO_FREES") ?? "0") != "0" { ir::NdNull } else { ir::NdCall { def_nr: ops.null_sentinel, args: [] } };
+          out += [adopt_and_release(ro, shape, ops, tp), ir::NdSet { var: adopted, inner: detach }];
+        } else {
+          out += [adopt_and_release(o, shape, ops, tp)];
+        }
+      }
+      return ir::NdBlock { block: [ir::Block { name: bl.name, operators: out, result: bl.result, scope: bl.scope, var_size: bl.var_size }] };
+    },
+    NdCall { def_nr, args } => if def_nr == ops.free_distinct && len(args) > 0 {
+      x = var_of(args[0]!);
+      if x >= 0 && scope_fn::has(shape.results, x) {
+        return ir::NdCall { def_nr: ops.release, args: args + [ir::NdInt { n: tp }] };
+      }
+    },
+    _ => {}
+  }
+  kids = [for c in scope_fn::children(v) { adopt_and_release(c, shape, ops, tp) }];
+  ir_pass_tree::with_children(v, kids)
 }
 
 struct Check {

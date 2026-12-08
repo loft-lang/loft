@@ -1,0 +1,23 @@
+diff --git a/src/scopes/closure_keep.rs b/src/scopes/closure_keep.rs
+index 9915681130..86e3d79106 100644
+--- a/src/scopes/closure_keep.rs
++++ b/src/scopes/closure_keep.rs
+@@ -782,15 +782,15 @@ impl Scopes<'_> {
+             return false;
+         };
+         let mask = data.def(*f).moved_params();
+-        mask != 0
++        mask == u64::MAX
+             && args.iter().enumerate().any(|(i, a)| {
+                 i < 64 && mask & (1u64 << i) != 0 && matches!(a.unspan(), Value::Var(x) if *x == v)
+             })
+     }
+ 
+     fn rhs_is_another_closure(rhs: &Value, v: u16, function: &Function, data: &Data) -> bool {
+-        if crate::env_once!(std::env::var_os("LOFT_NO_FRESH_FNREF_REBIND").is_some()) {
+-            return false;
++        if crate::env_once!(std::env::var_os("LOFT_NO_FRESH_FNREF_REBIND").is_none()) {
++            return true;
+         }
+         match rhs.unspan() {
+             Value::Null | Value::Int(_) => true,

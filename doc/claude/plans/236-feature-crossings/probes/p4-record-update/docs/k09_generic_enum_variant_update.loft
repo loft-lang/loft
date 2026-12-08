@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// LOFT_DATA § Structs: a generic enum's variant has no type of its own — `match` on the base and build the variant from its fields.
+// EXPECT: Y5,2
+enum Opt<T> { No, Yes { v: T, n: integer } }
+fn show(o: Opt<integer>) -> text { match o { No => "N", Yes { v, n } => "Y{v},{n}" } }
+fn main() {
+  o: Opt<integer> = Yes { v: 5, n: 1 };
+  p: Opt<integer> = match o { Yes { v, n } => Yes { v: v, n: n + 1 }, No => No };
+  println("{show(p)}");
+}

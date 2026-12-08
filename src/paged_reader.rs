@@ -1937,12 +1937,7 @@ mod tests {
         (0..n).map(|i| (i % 251) as u8).collect()
     }
 
-    /// loft#729 — a read covering a run of absent pages costs ONE provider call,
-    /// and carries exactly the same bytes.
-    ///
-    /// The bytes are asserted alongside the call count on purpose: a coalescer
-    /// that mis-slices the returned buffer into the page table would still show
-    /// the improved count, so counting alone would report the bug as a success.
+    // Guards the finding written up in doc/security/2026-11-paged-store-page-table-wrap.md.
     /// The hosts the plain-http line names: another machine over `http://`, never `https://`,
     /// never this machine, whatever spelling the URL uses.
     #[test]
@@ -1976,6 +1971,12 @@ mod tests {
         assert_eq!(plain_http_remote_host("block.store"), None);
     }
 
+    /// loft#729 — a read covering a run of absent pages costs ONE provider call,
+    /// and carries exactly the same bytes.
+    ///
+    /// The bytes are asserted alongside the call count on purpose: a coalescer
+    /// that mis-slices the returned buffer into the page table would still show
+    /// the improved count, so counting alone would report the bug as a success.
     #[test]
     fn a_run_of_absent_pages_is_one_request_carrying_the_same_bytes() {
         let img = ramp(1600);

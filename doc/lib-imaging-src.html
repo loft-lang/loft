@@ -23,23 +23,23 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>imaging source</h1>
 <article>
-<p><a href="lib-imaging.html">← imaging</a> · <a href="lib-imaging-api.html">API reference</a> · version 0.5.7</p>
-<p class="lib-legend">4 file(s), 668 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<p><a href="lib-imaging.html">← imaging</a> · <a href="lib-imaging-api.html">API reference</a> · version 0.6.0</p>
+<p class="lib-legend">4 file(s), 670 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
 <table class="lib-table">
 <tr><th>Item</th><th>Defined</th><th>Worked example</th><th>Call sites</th></tr>
-<tr><td><code>Pixel</code> <span class="search-kind">struct</span></td><td><a href="#src-imaging-loft-L21">21</a></td><td><a href="#tests-worked-examples-loft-L157">IMG-004</a></td><td><a href="#src-imaging-loft-L33">33</a> <a href="#src-imaging-loft-L40">40</a> <a href="#src-imaging-loft-L51">51</a> <a href="#src-imaging-loft-L64">64</a> <a href="#src-imaging-loft-L107">107</a> <a href="#tests-14-image-loft-L57">57</a> … (47 total)</td></tr>
+<tr><td><code>Pixel</code> <span class="search-kind">struct</span></td><td><a href="#src-imaging-loft-L21">21</a></td><td><a href="#tests-worked-examples-loft-L159">IMG-004</a></td><td><a href="#src-imaging-loft-L33">33</a> <a href="#src-imaging-loft-L40">40</a> <a href="#src-imaging-loft-L51">51</a> <a href="#src-imaging-loft-L64">64</a> <a href="#src-imaging-loft-L107">107</a> <a href="#tests-14-image-loft-L57">57</a> … (47 total)</td></tr>
 <tr><td><code>r</code> <span class="search-kind">const</span></td><td><a href="#src-imaging-loft-L22">22</a></td><td>—</td><td><a href="#src-imaging-loft-L34">34</a> <a href="#src-imaging-loft-L42">42</a> <a href="#src-imaging-loft-L107">107</a> <a href="#src-imaging-loft-L122">122</a> <a href="#tests-14-image-loft-L52">52</a> <a href="#tests-14-image-loft-L57">57</a> … (75 total)</td></tr>
 <tr><td><code>g</code> <span class="search-kind">const</span></td><td><a href="#src-imaging-loft-L23">23</a></td><td>—</td><td><a href="#src-imaging-loft-L34">34</a> <a href="#src-imaging-loft-L42">42</a> <a href="#src-imaging-loft-L107">107</a> <a href="#src-imaging-loft-L122">122</a> <a href="#tests-14-image-loft-L53">53</a> <a href="#tests-14-image-loft-L57">57</a> … (68 total)</td></tr>
 <tr><td><code>b</code> <span class="search-kind">const</span></td><td><a href="#src-imaging-loft-L24">24</a></td><td>—</td><td><a href="#src-imaging-loft-L34">34</a> <a href="#src-imaging-loft-L42">42</a> <a href="#src-imaging-loft-L108">108</a> <a href="#src-imaging-loft-L122">122</a> <a href="#tests-14-image-loft-L54">54</a> <a href="#tests-14-image-loft-L57">57</a> … (67 total)</td></tr>
 <tr><td><code>a</code> <span class="search-kind">const</span></td><td><a href="#src-imaging-loft-L25">25</a></td><td>—</td><td><a href="#src-imaging-loft-L42">42</a> <a href="#src-imaging-loft-L52">52</a> <a href="#src-imaging-loft-L108">108</a> <a href="#src-imaging-loft-L122">122</a> <a href="#src-imaging-loft-L123">123</a> <a href="#tests-15-regression-loft-L171">171</a> … (30 total)</td></tr>
 <tr><td><code>value</code> <span class="search-kind">fn</span></td><td><a href="#src-imaging-loft-L33">33</a></td><td>—</td><td><a href="#tests-15-regression-loft-L34">34</a> <a href="#tests-15-regression-loft-L36">36</a> <a href="#tests-15-regression-loft-L38">38</a> <a href="#tests-15-regression-loft-L40">40</a> <a href="#tests-15-regression-loft-L42">42</a> <a href="#tests-15-regression-loft-L44">44</a> … (15 total)</td></tr>
-<tr><td><code>rgba</code> <span class="search-kind">fn</span></td><td><a href="#src-imaging-loft-L40">40</a></td><td>—</td><td><a href="#src-imaging-loft-L72">72</a> <a href="#src-imaging-loft-L102">102</a> <a href="#src-imaging-loft-L107">107</a> <a href="#src-imaging-loft-L108">108</a> <a href="#src-imaging-loft-L119">119</a> <a href="#src-imaging-loft-L122">122</a> … (19 total)</td></tr>
+<tr><td><code>rgba</code> <span class="search-kind">fn</span></td><td><a href="#src-imaging-loft-L40">40</a></td><td>—</td><td><a href="#src-imaging-loft-L72">72</a> <a href="#src-imaging-loft-L102">102</a> <a href="#src-imaging-loft-L107">107</a> <a href="#src-imaging-loft-L108">108</a> <a href="#src-imaging-loft-L119">119</a> <a href="#src-imaging-loft-L122">122</a> … (20 total)</td></tr>
 <tr><td><code>opaque</code> <span class="search-kind">fn</span></td><td><a href="#src-imaging-loft-L51">51</a></td><td>—</td><td><a href="#tests-15-regression-loft-L180">180</a> <a href="#tests-15-regression-loft-L182">182</a> <a href="#tests-15-regression-loft-L186">186</a> <a href="#tests-15-regression-loft-L202">202</a> <a href="#tests-15-regression-loft-L203">203</a> <a href="#tests-worked-examples-loft-L76">76</a> … (13 total)</td></tr>
 <tr><td><code>Image</code> <span class="search-kind">struct</span></td><td><a href="#src-imaging-loft-L60">60</a></td><td><a href="#tests-worked-examples-loft-L17">IMG-001</a></td><td><a href="#src-imaging-loft-L95">95</a> <a href="#src-imaging-loft-L116">116</a> <a href="#src-imaging-loft-L131">131</a> <a href="#src-imaging-loft-L148">148</a> <a href="#src-imaging-loft-L155">155</a> <a href="#tests-14-image-loft-L40">40</a> … (28 total)</td></tr>
 <tr><td><code>save_png</code> <span class="search-kind">fn</span></td><td><a href="#src-imaging-loft-L131">131</a></td><td>—</td><td><a href="#tests-15-regression-loft-L56">56</a> <a href="#tests-15-regression-loft-L57">57</a> <a href="#tests-15-regression-loft-L73">73</a> <a href="#tests-15-regression-loft-L88">88</a> <a href="#tests-15-regression-loft-L108">108</a> <a href="#tests-15-regression-loft-L128">128</a> … (12 total)</td></tr>
-<tr><td><code>png</code> <span class="search-kind">fn</span></td><td><a href="#src-imaging-loft-L148">148</a></td><td><a href="#tests-worked-examples-loft-L191">IMG-006</a></td><td><a href="#src-imaging-loft-L70">70</a> <a href="#tests-14-image-loft-L40">40</a> <a href="#tests-14-image-loft-L43">43</a> <a href="#tests-14-image-loft-L88">88</a> <a href="#tests-14-image-loft-L89">89</a> <a href="#tests-15-regression-loft-L49">49</a> … (53 total)</td></tr>
+<tr><td><code>png</code> <span class="search-kind">fn</span></td><td><a href="#src-imaging-loft-L148">148</a></td><td><a href="#tests-worked-examples-loft-L193">IMG-006</a></td><td><a href="#src-imaging-loft-L70">70</a> <a href="#tests-14-image-loft-L40">40</a> <a href="#tests-14-image-loft-L43">43</a> <a href="#tests-14-image-loft-L88">88</a> <a href="#tests-14-image-loft-L89">89</a> <a href="#tests-15-regression-loft-L49">49</a> … (53 total)</td></tr>
 </table>
 <h2 id="src-imaging-loft">src/imaging.loft</h2>
 <pre class="src"><code><span id="src-imaging-loft-L1"><span class="cm">// Copyright (c) 2024 Jurjen Stellingwerff</span></span>
@@ -69,21 +69,21 @@
 <span id="src-imaging-loft-L25">  <span class="kw">pub</span> const a: <span class="ty"><a href="stdlib-types.html">integer</a></span> <span class="kw">limit</span>(<span class="nm">0</span>, <span class="nm">255</span>) = <span class="nm">255</span></span>
 <span id="src-imaging-loft-L26">}</span>
 <span id="src-imaging-loft-L27"></span>
-<span id="src-imaging-loft-L28"><span class="cm">// Returns the pixel colour as a packed 24-bit integer (0xRRGGBB).</span></span>
+<span id="src-imaging-loft-L28"><span class="cm">// Returns the pixel colour packed as 0xRRGGBB in a `u32`, the type of every colour.</span></span>
 <span id="src-imaging-loft-L29"><span class="cm">// Use for fast colour comparison or storage.  Alpha is NOT in it — this is the</span></span>
 <span id="src-imaging-loft-L30"><span class="cm">// pre-alpha contract and stays 24-bit, so a comparison written against it keeps</span></span>
 <span id="src-imaging-loft-L31"><span class="cm">// answering what it answered.  For opacity read `p.a`, or `rgba()` for the packed</span></span>
 <span id="src-imaging-loft-L32"><span class="cm">// 32-bit form.</span></span>
-<span id="src-imaging-loft-L33"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">value</span>(self: <span class="en">Pixel</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-imaging-loft-L34">  self.r * <span class="nm">0x10000</span> + self.g * <span class="nm">0x100</span> + self.b</span>
+<span id="src-imaging-loft-L33"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">value</span>(self: <span class="en">Pixel</span>) -&gt; <span class="ty"><a href="stdlib-types.html">u32</a></span> {</span>
+<span id="src-imaging-loft-L34">  ((self.r <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>) &lt;&lt; <span class="nm">16</span>) | ((self.g <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>) &lt;&lt; <span class="nm">8</span>) | (self.b <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>)</span>
 <span id="src-imaging-loft-L35">}</span>
 <span id="src-imaging-loft-L36"></span>
-<span id="src-imaging-loft-L37"><span class="cm">// Returns the pixel as a packed 32-bit integer (0xAARRGGBB) — the byte order</span></span>
+<span id="src-imaging-loft-L37"><span class="cm">// Returns the pixel packed as 0xAARRGGBB in a `u32` — the byte order</span></span>
 <span id="src-imaging-loft-L38"><span class="cm">// `graphics::Canvas` uses, so a decoded image can be handed to a canvas without a</span></span>
 <span id="src-imaging-loft-L39"><span class="cm">// per-channel loop at the call site.</span></span>
-<span id="src-imaging-loft-L40"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">rgba</span>(self: <span class="en">Pixel</span>) -&gt; <span class="ty"><a href="stdlib-types.html">i64</a></span> {</span>
-<span id="src-imaging-loft-L41">  <span class="cm">// the alpha byte is placed as an `i64`: 32 signed bits have no room for an alpha of 128 or more</span></span>
-<span id="src-imaging-loft-L42">  (self.a <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i64</a></span>) * <span class="nm">0x1000000</span> + self.r * <span class="nm">0x10000</span> + self.g * <span class="nm">0x100</span> + self.b</span>
+<span id="src-imaging-loft-L40"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">rgba</span>(self: <span class="en">Pixel</span>) -&gt; <span class="ty"><a href="stdlib-types.html">u32</a></span> {</span>
+<span id="src-imaging-loft-L41">  <span class="cm">// the alpha byte is shifted as a `u32`: 32 signed bits have no room for an alpha of 128 or more</span></span>
+<span id="src-imaging-loft-L42">  ((self.a <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>) &lt;&lt; <span class="nm">24</span>) | ((self.r <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>) &lt;&lt; <span class="nm">16</span>) | ((self.g <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>) &lt;&lt; <span class="nm">8</span>) | (self.b <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>)</span>
 <span id="src-imaging-loft-L43">}</span>
 <span id="src-imaging-loft-L44"></span>
 <span id="src-imaging-loft-L45"><span class="cm">// Is this texel opaque enough to count as covered?</span></span>
@@ -594,128 +594,130 @@
 <span id="tests-worked-examples-loft-L82">  <span class="cm">// takes a THRESHOLD because antialiased art has a partly-transparent fringe.</span></span>
 <span id="tests-worked-examples-loft-L83">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rgba0.<span class="fn-call">opaque</span>() &amp;&amp; rgba1.<span class="fn-call">opaque</span>() &amp;&amp; !rgba2.<span class="fn-call">opaque</span>(), <span class="st">"default cutoff 128"</span>);</span>
 <span id="tests-worked-examples-loft-L84">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!rgba1.<span class="fn-call">opaque</span>(<span class="nm">129</span>), <span class="st">"the cutoff is a parameter, not a constant"</span>);</span>
-<span id="tests-worked-examples-loft-L85">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rgba0.<span class="fn-call">rgba</span>() == <span class="nm">0xFF0A141El</span>, <span class="st">"packed 0xAARRGGBB, the Canvas byte order"</span>);</span>
-<span id="tests-worked-examples-loft-L86"></span>
-<span id="tests-worked-examples-loft-L87">  <span class="cm">// Greyscale — one sample becomes r == g == b, and NO alpha channel means opaque.</span></span>
-<span id="tests-worked-examples-loft-L88">  grey = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-gray.png"</span>).<span class="fn-call">png</span>() ?? <span class="en">Image</span> { };</span>
-<span id="tests-worked-examples-loft-L89">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(grey.data) == <span class="nm">4</span>, <span class="st">"four pixels, not one"</span>);</span>
-<span id="tests-worked-examples-loft-L90">  grey1 = grey.data[<span class="nm">1</span>]?;</span>
-<span id="tests-worked-examples-loft-L91">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(grey1.r == <span class="nm">85</span> &amp;&amp; grey1.g == <span class="nm">85</span> &amp;&amp; grey1.b == <span class="nm">85</span>, <span class="st">"luminance replicated"</span>);</span>
-<span id="tests-worked-examples-loft-L92">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(grey1.a == <span class="nm">255</span>, <span class="st">"a source with no alpha channel is OPAQUE, not invisible"</span>);</span>
-<span id="tests-worked-examples-loft-L93"></span>
-<span id="tests-worked-examples-loft-L94">  <span class="cm">// Grey + alpha carries both.</span></span>
-<span id="tests-worked-examples-loft-L95">  greya = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-gray-alpha.png"</span>).<span class="fn-call">png</span>();</span>
-<span id="tests-worked-examples-loft-L96">  greya2 = greya.data[<span class="nm">2</span>]?;</span>
-<span id="tests-worked-examples-loft-L97">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(greya2.r == <span class="nm">170</span> &amp;&amp; greya2.g == <span class="nm">170</span> &amp;&amp; greya2.b == <span class="nm">170</span>, <span class="st">"luminance"</span>);</span>
-<span id="tests-worked-examples-loft-L98">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(greya2.a == <span class="nm">0</span>, <span class="st">"and its alpha, which used to be dropped here"</span>);</span>
-<span id="tests-worked-examples-loft-L99"></span>
-<span id="tests-worked-examples-loft-L100">  <span class="cm">// A palette is resolved to its entries, never handed over as indices.</span></span>
-<span id="tests-worked-examples-loft-L101">  pal = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-palette.png"</span>).<span class="fn-call">png</span>();</span>
-<span id="tests-worked-examples-loft-L102">  pal2 = pal.data[<span class="nm">2</span>]?;</span>
-<span id="tests-worked-examples-loft-L103">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pal2.<span class="fn-call">value</span>() == <span class="nm">0x0000FF</span>, <span class="st">"palette index 2 resolved to blue, not left as 2"</span>);</span>
-<span id="tests-worked-examples-loft-L104">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pal2.<span class="fn-call">value</span>() == <span class="nm">0x0000FF</span> &amp;&amp; pal2.a == <span class="nm">255</span>, <span class="st">"`value()` stays 24-bit RGB"</span>);</span>
-<span id="tests-worked-examples-loft-L105"></span>
-<span id="tests-worked-examples-loft-L106">  <span class="cm">// 16-bit samples drop to their high byte: 0x0000 0x5500 0xAA00 0xFFFF.</span></span>
-<span id="tests-worked-examples-loft-L107">  wide = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-gray16.png"</span>).<span class="fn-call">png</span>() ?? <span class="en">Image</span> { };</span>
-<span id="tests-worked-examples-loft-L108">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(wide.data) == <span class="nm">4</span>, <span class="st">"four pixels, not eight bytes' worth"</span>);</span>
-<span id="tests-worked-examples-loft-L109">  wide3 = wide.data[<span class="nm">3</span>]?;</span>
-<span id="tests-worked-examples-loft-L110">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(wide3.r == <span class="nm">255</span>, <span class="st">"0xFFFF becomes 0xFF"</span>);</span>
-<span id="tests-worked-examples-loft-L111">}</span>
-<span id="tests-worked-examples-loft-L112"></span>
-<span id="tests-worked-examples-loft-L113"><span class="cm">// @IMG-005 — a `Pixel` written without an alpha is OPAQUE.</span></span>
-<span id="tests-worked-examples-loft-L114"><span class="cm">//</span></span>
-<span id="tests-worked-examples-loft-L115"><span class="cm">// `a` carries a declared default of 255, and that default is the whole reason</span></span>
-<span id="tests-worked-examples-loft-L116"><span class="cm">// adding a channel did not break every consumer at once: an omitted field takes</span></span>
-<span id="tests-worked-examples-loft-L117"><span class="cm">// its type's ZERO, and zero alpha is invisible.  Without the default, every</span></span>
-<span id="tests-worked-examples-loft-L118"><span class="cm">// `Pixel{r, g, b}` literal written before alpha existed would have started</span></span>
-<span id="tests-worked-examples-loft-L119"><span class="cm">// producing nothing on screen, silently, with the colour still right in the</span></span>
-<span id="tests-worked-examples-loft-L120"><span class="cm">// struct — loft#914's `omitted-field-zero` in its purest form.</span></span>
-<span id="tests-worked-examples-loft-L121"><span class="kw">fn</span> <span class="fn-call">test_a_pixel_written_without_an_alpha_is_opaque</span>() {</span>
-<span id="tests-worked-examples-loft-L122">  p = <span class="en">Pixel</span>{r: <span class="nm">1</span>, g: <span class="nm">2</span>, b: <span class="nm">3</span>};</span>
-<span id="tests-worked-examples-loft-L123">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(p.a == <span class="nm">255</span>, <span class="st">"the omitted channel defaults to opaque, not to zero"</span>);</span>
-<span id="tests-worked-examples-loft-L124">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(p.<span class="fn-call">opaque</span>(), <span class="st">"so a literal from before alpha existed still draws"</span>);</span>
-<span id="tests-worked-examples-loft-L125">  clear = <span class="en">Pixel</span>{r: <span class="nm">1</span>, g: <span class="nm">2</span>, b: <span class="nm">3</span>, a: <span class="nm">0</span>};</span>
-<span id="tests-worked-examples-loft-L126">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!clear.<span class="fn-call">opaque</span>(), <span class="st">"and naming it zero still means transparent"</span>);</span>
-<span id="tests-worked-examples-loft-L127">}</span>
-<span id="tests-worked-examples-loft-L128"></span>
-<span id="tests-worked-examples-loft-L129"><span class="cm">// @IMG-003 — a pixel is REPLACED, never edited.  `Pixel`'s channels are `const`, so</span></span>
-<span id="tests-worked-examples-loft-L130"><span class="cm">// `img.data[i].r = 5` does not compile ("cannot reassign const field 'r' of struct</span></span>
-<span id="tests-worked-examples-loft-L131"><span class="cm">// 'Pixel' — const fields are write-once-at-construction"); the edit door is a</span></span>
-<span id="tests-worked-examples-loft-L132"><span class="cm">// whole-element assignment, `img.data[i] = Pixel{...}`.  A local that should FOLLOW</span></span>
-<span id="tests-worked-examples-loft-L133"><span class="cm">// the slot is a link, `p = &amp;img.data[i]`: after the slot is overwritten it reads the</span></span>
-<span id="tests-worked-examples-loft-L134"><span class="cm">// new colour.  To remember the previous colour, take the CHANNELS out (they are</span></span>
-<span id="tests-worked-examples-loft-L135"><span class="cm">// scalars, so they copy) before the write.</span></span>
-<span id="tests-worked-examples-loft-L136"><span class="kw">fn</span> <span class="fn-call">test_a_pixel_is_replaced_not_edited</span>() {</span>
-<span id="tests-worked-examples-loft-L137">  img = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-palette.png"</span>).<span class="fn-call">png</span>();</span>
-<span id="tests-worked-examples-loft-L138">  first = &amp;img.data[<span class="nm">0</span>];</span>
-<span id="tests-worked-examples-loft-L139">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first != <span class="kw">null</span> &amp;&amp; first.<span class="fn-call">value</span>() == <span class="nm">0xFF0000</span>, <span class="st">"(0,0) starts out red"</span>);</span>
-<span id="tests-worked-examples-loft-L140"></span>
-<span id="tests-worked-examples-loft-L141">  <span class="cm">// Take the channels out BEFORE the write — these are real copies.</span></span>
-<span id="tests-worked-examples-loft-L142">  kept_r = first.r;</span>
-<span id="tests-worked-examples-loft-L143">  kept_g = first.g;</span>
-<span id="tests-worked-examples-loft-L144">  kept_b = first.b;</span>
-<span id="tests-worked-examples-loft-L145"></span>
-<span id="tests-worked-examples-loft-L146">  img.data[<span class="nm">0</span>] = <span class="en">Pixel</span>{r: <span class="nm">1</span>, g: <span class="nm">2</span>, b: <span class="nm">3</span>};</span>
-<span id="tests-worked-examples-loft-L147">  after = img.data[<span class="nm">0</span>] ?? <span class="en">Pixel</span>{r: <span class="nm">0</span>, g: <span class="nm">0</span>, b: <span class="nm">0</span>};</span>
-<span id="tests-worked-examples-loft-L148">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(after.r == <span class="nm">1</span> &amp;&amp; after.g == <span class="nm">2</span> &amp;&amp; after.b == <span class="nm">3</span>, <span class="st">"the whole-element assignment landed"</span>);</span>
-<span id="tests-worked-examples-loft-L149"></span>
-<span id="tests-worked-examples-loft-L150">  <span class="cm">// `first` was linked before the write and moved with the slot.</span></span>
-<span id="tests-worked-examples-loft-L151">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first.r == <span class="nm">1</span> &amp;&amp; first.g == <span class="nm">2</span> &amp;&amp; first.b == <span class="nm">3</span>,</span>
-<span id="tests-worked-examples-loft-L152">         <span class="st">"the earlier link follows the slot"</span>);</span>
-<span id="tests-worked-examples-loft-L153">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(kept_r == <span class="nm">255</span> &amp;&amp; kept_g == <span class="nm">0</span> &amp;&amp; kept_b == <span class="nm">0</span>,</span>
-<span id="tests-worked-examples-loft-L154">         <span class="st">"the copied channels are what actually remember the old colour"</span>);</span>
-<span id="tests-worked-examples-loft-L155">}</span>
-<span id="tests-worked-examples-loft-L156"></span>
-<span id="tests-worked-examples-loft-L157"><span class="cm">// @IMG-004 — a channel is `integer limit(0, 255)`, and that is a RANGE, not a clamp.</span></span>
-<span id="tests-worked-examples-loft-L158"><span class="cm">// Scaling the brightness is the most ordinary pixel edit there is, and a channel that</span></span>
-<span id="tests-worked-examples-loft-L159"><span class="cm">// leaves the range is refused at the construction site: you say what an out-of-range</span></span>
-<span id="tests-worked-examples-loft-L160"><span class="cm">// channel becomes, and the two ways to say it give opposite pictures.</span></span>
-<span id="tests-worked-examples-loft-L161"><span class="cm">//</span></span>
-<span id="tests-worked-examples-loft-L162"><span class="cm">//   `(c * 2)?`              takes the type's DEFAULT, which is 0 — black.  So the</span></span>
-<span id="tests-worked-examples-loft-L163"><span class="cm">//                           brighter a pixel was, the more likely this turns it black,</span></span>
-<span id="tests-worked-examples-loft-L164"><span class="cm">//                           and a photograph comes back with holes in its highlights.</span></span>
-<span id="tests-worked-examples-loft-L165"><span class="cm">//   `min(c * 2, 255)?`      clamps, and the highlights saturate to white.</span></span>
-<span id="tests-worked-examples-loft-L166"><span class="cm">//</span></span>
-<span id="tests-worked-examples-loft-L167"><span class="cm">// Both compile and neither warns, because both are answers to the same question.  The</span></span>
-<span id="tests-worked-examples-loft-L168"><span class="cm">// second is almost always the one a picture wants; the first is here so the difference</span></span>
-<span id="tests-worked-examples-loft-L169"><span class="cm">// is visible side by side.</span></span>
-<span id="tests-worked-examples-loft-L170"><span class="kw">fn</span> <span class="fn-call">test_channels_do_not_clamp</span>() {</span>
-<span id="tests-worked-examples-loft-L171">  img = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-gray.png"</span>).<span class="fn-call">png</span>();</span>
-<span id="tests-worked-examples-loft-L172">  mid = img.data[<span class="nm">1</span>] ?? <span class="en">Pixel</span>{r: <span class="nm">0</span>, g: <span class="nm">0</span>, b: <span class="nm">0</span>};</span>
-<span id="tests-worked-examples-loft-L173">  hi = img.data[<span class="nm">2</span>] ?? <span class="en">Pixel</span>{r: <span class="nm">0</span>, g: <span class="nm">0</span>, b: <span class="nm">0</span>};</span>
-<span id="tests-worked-examples-loft-L174">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mid.r == <span class="nm">85</span> &amp;&amp; hi.r == <span class="nm">170</span>, <span class="st">"the two greys this example doubles"</span>);</span>
-<span id="tests-worked-examples-loft-L175"></span>
-<span id="tests-worked-examples-loft-L176">  naive_mid = <span class="en">Pixel</span>{r: (mid.r * <span class="nm">2</span>)?, g: (mid.g * <span class="nm">2</span>)?, b: (mid.b * <span class="nm">2</span>)?};</span>
-<span id="tests-worked-examples-loft-L177">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(naive_mid.r == <span class="nm">170</span>, <span class="st">"85 doubled is still in range, so it stores as itself"</span>);</span>
-<span id="tests-worked-examples-loft-L178">  naive_hi = <span class="en">Pixel</span>{r: (hi.r * <span class="nm">2</span>)?, g: (hi.g * <span class="nm">2</span>)?, b: (hi.b * <span class="nm">2</span>)?};</span>
-<span id="tests-worked-examples-loft-L179">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(naive_hi.r == <span class="nm">0</span>, <span class="st">"340 leaves the range, so `?` gives the type default 0 — NOT 255"</span>);</span>
-<span id="tests-worked-examples-loft-L180">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(naive_hi.<span class="fn-call">value</span>() == <span class="nm">0</span>, <span class="st">"so brightening the brighter pixel produced black"</span>);</span>
-<span id="tests-worked-examples-loft-L181"></span>
-<span id="tests-worked-examples-loft-L182">  clamped = <span class="en">Pixel</span>{r: <span class="bi"><a href="stdlib-min-max-clamp.html">min</a></span>(hi.r * <span class="nm">2</span>, <span class="nm">255</span>)?, g: <span class="bi"><a href="stdlib-min-max-clamp.html">min</a></span>(hi.g * <span class="nm">2</span>, <span class="nm">255</span>)?, b: <span class="bi"><a href="stdlib-min-max-clamp.html">min</a></span>(hi.b * <span class="nm">2</span>, <span class="nm">255</span>)?};</span>
-<span id="tests-worked-examples-loft-L183">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(clamped.<span class="fn-call">value</span>() == <span class="nm">0xFFFFFF</span>, <span class="st">"clamped at the call site, it saturates to white"</span>);</span>
-<span id="tests-worked-examples-loft-L184"></span>
-<span id="tests-worked-examples-loft-L185">  <span class="cm">// The other end of the range behaves the same way.</span></span>
-<span id="tests-worked-examples-loft-L186">  under = <span class="en">Pixel</span>{r: (<span class="nm">0</span> - <span class="nm">1</span>)?, g: <span class="nm">128</span>, b: <span class="nm">128</span>};</span>
-<span id="tests-worked-examples-loft-L187">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(under.r == <span class="nm">0</span>, <span class="st">"a channel below the range takes the same default"</span>);</span>
-<span id="tests-worked-examples-loft-L188">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(under.g == <span class="nm">128</span>, <span class="st">"and only the offending channel is affected"</span>);</span>
-<span id="tests-worked-examples-loft-L189">}</span>
-<span id="tests-worked-examples-loft-L190"></span>
-<span id="tests-worked-examples-loft-L191"><span class="cm">// @IMG-006 — a PNG states its own width and height, and a file of a few kilobytes can state</span></span>
-<span id="tests-worked-examples-loft-L192"><span class="cm">// billions of pixels: `fixture-declares-8193x8192.png` is 8 KB and would decode to 256 MiB.</span></span>
-<span id="tests-worked-examples-loft-L193"><span class="cm">// `png()` therefore reads the stated size first and answers null above a budget of pixels,</span></span>
-<span id="tests-worked-examples-loft-L194"><span class="cm">// before any memory is taken for them.  The default is 67,108,864 — an 8192 x 8192 image —</span></span>
-<span id="tests-worked-examples-loft-L195"><span class="cm">// and `png(max_pixels)` sets another: lower for a program that only expects icons, higher</span></span>
-<span id="tests-worked-examples-loft-L196"><span class="cm">// for one that really loads larger images.</span></span>
-<span id="tests-worked-examples-loft-L197"><span class="kw">fn</span> <span class="fn-call">test_a_decode_has_a_pixel_budget</span>() {</span>
-<span id="tests-worked-examples-loft-L198">  huge = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-declares-8193x8192.png"</span>).<span class="fn-call">png</span>();</span>
-<span id="tests-worked-examples-loft-L199">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(huge == <span class="kw">null</span>, <span class="st">"one pixel column past the default budget is null"</span>);</span>
-<span id="tests-worked-examples-loft-L200">  icon = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-rgba.png"</span>).<span class="fn-call">png</span>();</span>
-<span id="tests-worked-examples-loft-L201">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(icon != <span class="kw">null</span>, <span class="st">"an ordinary image is inside it"</span>);</span>
-<span id="tests-worked-examples-loft-L202">  pixels = icon!.width * icon!.height;</span>
-<span id="tests-worked-examples-loft-L203">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-rgba.png"</span>).<span class="fn-call">png</span>(pixels) != <span class="kw">null</span>, <span class="st">"a budget of exactly its size admits it"</span>);</span>
-<span id="tests-worked-examples-loft-L204">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-rgba.png"</span>).<span class="fn-call">png</span>(pixels - <span class="nm">1</span>) == <span class="kw">null</span>, <span class="st">"one pixel less refuses it"</span>);</span>
-<span id="tests-worked-examples-loft-L205">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-rgba.png"</span>).<span class="fn-call">png</span>(<span class="nm">0</span>) == <span class="kw">null</span>, <span class="st">"and a budget of nothing admits nothing"</span>);</span>
-<span id="tests-worked-examples-loft-L206">}</span>
+<span id="tests-worked-examples-loft-L85">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rgba0.<span class="fn-call">rgba</span>() == <span class="nm">0xFF0A141E</span>, <span class="st">"packed 0xAARRGGBB, the Canvas byte order"</span>);</span>
+<span id="tests-worked-examples-loft-L86">  <span class="cm">// alpha 128 sets the top bit: a `u32` holds it, where a signed 32-bit integer would go negative</span></span>
+<span id="tests-worked-examples-loft-L87">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rgba1.<span class="fn-call">rgba</span>() == <span class="nm">0x8028323C</span>, <span class="st">"half: {rgba1.rgba():x}"</span>);</span>
+<span id="tests-worked-examples-loft-L88"></span>
+<span id="tests-worked-examples-loft-L89">  <span class="cm">// Greyscale — one sample becomes r == g == b, and NO alpha channel means opaque.</span></span>
+<span id="tests-worked-examples-loft-L90">  grey = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-gray.png"</span>).<span class="fn-call">png</span>() ?? <span class="en">Image</span> { };</span>
+<span id="tests-worked-examples-loft-L91">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(grey.data) == <span class="nm">4</span>, <span class="st">"four pixels, not one"</span>);</span>
+<span id="tests-worked-examples-loft-L92">  grey1 = grey.data[<span class="nm">1</span>]?;</span>
+<span id="tests-worked-examples-loft-L93">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(grey1.r == <span class="nm">85</span> &amp;&amp; grey1.g == <span class="nm">85</span> &amp;&amp; grey1.b == <span class="nm">85</span>, <span class="st">"luminance replicated"</span>);</span>
+<span id="tests-worked-examples-loft-L94">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(grey1.a == <span class="nm">255</span>, <span class="st">"a source with no alpha channel is OPAQUE, not invisible"</span>);</span>
+<span id="tests-worked-examples-loft-L95"></span>
+<span id="tests-worked-examples-loft-L96">  <span class="cm">// Grey + alpha carries both.</span></span>
+<span id="tests-worked-examples-loft-L97">  greya = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-gray-alpha.png"</span>).<span class="fn-call">png</span>();</span>
+<span id="tests-worked-examples-loft-L98">  greya2 = greya.data[<span class="nm">2</span>]?;</span>
+<span id="tests-worked-examples-loft-L99">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(greya2.r == <span class="nm">170</span> &amp;&amp; greya2.g == <span class="nm">170</span> &amp;&amp; greya2.b == <span class="nm">170</span>, <span class="st">"luminance"</span>);</span>
+<span id="tests-worked-examples-loft-L100">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(greya2.a == <span class="nm">0</span>, <span class="st">"and its alpha, which used to be dropped here"</span>);</span>
+<span id="tests-worked-examples-loft-L101"></span>
+<span id="tests-worked-examples-loft-L102">  <span class="cm">// A palette is resolved to its entries, never handed over as indices.</span></span>
+<span id="tests-worked-examples-loft-L103">  pal = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-palette.png"</span>).<span class="fn-call">png</span>();</span>
+<span id="tests-worked-examples-loft-L104">  pal2 = pal.data[<span class="nm">2</span>]?;</span>
+<span id="tests-worked-examples-loft-L105">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pal2.<span class="fn-call">value</span>() == <span class="nm">0x0000FF</span>, <span class="st">"palette index 2 resolved to blue, not left as 2"</span>);</span>
+<span id="tests-worked-examples-loft-L106">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pal2.<span class="fn-call">value</span>() == <span class="nm">0x0000FF</span> &amp;&amp; pal2.a == <span class="nm">255</span>, <span class="st">"`value()` stays 24-bit RGB"</span>);</span>
+<span id="tests-worked-examples-loft-L107"></span>
+<span id="tests-worked-examples-loft-L108">  <span class="cm">// 16-bit samples drop to their high byte: 0x0000 0x5500 0xAA00 0xFFFF.</span></span>
+<span id="tests-worked-examples-loft-L109">  wide = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-gray16.png"</span>).<span class="fn-call">png</span>() ?? <span class="en">Image</span> { };</span>
+<span id="tests-worked-examples-loft-L110">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(wide.data) == <span class="nm">4</span>, <span class="st">"four pixels, not eight bytes' worth"</span>);</span>
+<span id="tests-worked-examples-loft-L111">  wide3 = wide.data[<span class="nm">3</span>]?;</span>
+<span id="tests-worked-examples-loft-L112">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(wide3.r == <span class="nm">255</span>, <span class="st">"0xFFFF becomes 0xFF"</span>);</span>
+<span id="tests-worked-examples-loft-L113">}</span>
+<span id="tests-worked-examples-loft-L114"></span>
+<span id="tests-worked-examples-loft-L115"><span class="cm">// @IMG-005 — a `Pixel` written without an alpha is OPAQUE.</span></span>
+<span id="tests-worked-examples-loft-L116"><span class="cm">//</span></span>
+<span id="tests-worked-examples-loft-L117"><span class="cm">// `a` carries a declared default of 255, and that default is the whole reason</span></span>
+<span id="tests-worked-examples-loft-L118"><span class="cm">// adding a channel did not break every consumer at once: an omitted field takes</span></span>
+<span id="tests-worked-examples-loft-L119"><span class="cm">// its type's ZERO, and zero alpha is invisible.  Without the default, every</span></span>
+<span id="tests-worked-examples-loft-L120"><span class="cm">// `Pixel{r, g, b}` literal written before alpha existed would have started</span></span>
+<span id="tests-worked-examples-loft-L121"><span class="cm">// producing nothing on screen, silently, with the colour still right in the</span></span>
+<span id="tests-worked-examples-loft-L122"><span class="cm">// struct — loft#914's `omitted-field-zero` in its purest form.</span></span>
+<span id="tests-worked-examples-loft-L123"><span class="kw">fn</span> <span class="fn-call">test_a_pixel_written_without_an_alpha_is_opaque</span>() {</span>
+<span id="tests-worked-examples-loft-L124">  p = <span class="en">Pixel</span>{r: <span class="nm">1</span>, g: <span class="nm">2</span>, b: <span class="nm">3</span>};</span>
+<span id="tests-worked-examples-loft-L125">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(p.a == <span class="nm">255</span>, <span class="st">"the omitted channel defaults to opaque, not to zero"</span>);</span>
+<span id="tests-worked-examples-loft-L126">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(p.<span class="fn-call">opaque</span>(), <span class="st">"so a literal from before alpha existed still draws"</span>);</span>
+<span id="tests-worked-examples-loft-L127">  clear = <span class="en">Pixel</span>{r: <span class="nm">1</span>, g: <span class="nm">2</span>, b: <span class="nm">3</span>, a: <span class="nm">0</span>};</span>
+<span id="tests-worked-examples-loft-L128">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!clear.<span class="fn-call">opaque</span>(), <span class="st">"and naming it zero still means transparent"</span>);</span>
+<span id="tests-worked-examples-loft-L129">}</span>
+<span id="tests-worked-examples-loft-L130"></span>
+<span id="tests-worked-examples-loft-L131"><span class="cm">// @IMG-003 — a pixel is REPLACED, never edited.  `Pixel`'s channels are `const`, so</span></span>
+<span id="tests-worked-examples-loft-L132"><span class="cm">// `img.data[i].r = 5` does not compile ("cannot reassign const field 'r' of struct</span></span>
+<span id="tests-worked-examples-loft-L133"><span class="cm">// 'Pixel' — const fields are write-once-at-construction"); the edit door is a</span></span>
+<span id="tests-worked-examples-loft-L134"><span class="cm">// whole-element assignment, `img.data[i] = Pixel{...}`.  A local that should FOLLOW</span></span>
+<span id="tests-worked-examples-loft-L135"><span class="cm">// the slot is a link, `p = &amp;img.data[i]`: after the slot is overwritten it reads the</span></span>
+<span id="tests-worked-examples-loft-L136"><span class="cm">// new colour.  To remember the previous colour, take the CHANNELS out (they are</span></span>
+<span id="tests-worked-examples-loft-L137"><span class="cm">// scalars, so they copy) before the write.</span></span>
+<span id="tests-worked-examples-loft-L138"><span class="kw">fn</span> <span class="fn-call">test_a_pixel_is_replaced_not_edited</span>() {</span>
+<span id="tests-worked-examples-loft-L139">  img = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-palette.png"</span>).<span class="fn-call">png</span>();</span>
+<span id="tests-worked-examples-loft-L140">  first = &amp;img.data[<span class="nm">0</span>];</span>
+<span id="tests-worked-examples-loft-L141">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first != <span class="kw">null</span> &amp;&amp; first.<span class="fn-call">value</span>() == <span class="nm">0xFF0000</span>, <span class="st">"(0,0) starts out red"</span>);</span>
+<span id="tests-worked-examples-loft-L142"></span>
+<span id="tests-worked-examples-loft-L143">  <span class="cm">// Take the channels out BEFORE the write — these are real copies.</span></span>
+<span id="tests-worked-examples-loft-L144">  kept_r = first.r;</span>
+<span id="tests-worked-examples-loft-L145">  kept_g = first.g;</span>
+<span id="tests-worked-examples-loft-L146">  kept_b = first.b;</span>
+<span id="tests-worked-examples-loft-L147"></span>
+<span id="tests-worked-examples-loft-L148">  img.data[<span class="nm">0</span>] = <span class="en">Pixel</span>{r: <span class="nm">1</span>, g: <span class="nm">2</span>, b: <span class="nm">3</span>};</span>
+<span id="tests-worked-examples-loft-L149">  after = img.data[<span class="nm">0</span>] ?? <span class="en">Pixel</span>{r: <span class="nm">0</span>, g: <span class="nm">0</span>, b: <span class="nm">0</span>};</span>
+<span id="tests-worked-examples-loft-L150">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(after.r == <span class="nm">1</span> &amp;&amp; after.g == <span class="nm">2</span> &amp;&amp; after.b == <span class="nm">3</span>, <span class="st">"the whole-element assignment landed"</span>);</span>
+<span id="tests-worked-examples-loft-L151"></span>
+<span id="tests-worked-examples-loft-L152">  <span class="cm">// `first` was linked before the write and moved with the slot.</span></span>
+<span id="tests-worked-examples-loft-L153">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first.r == <span class="nm">1</span> &amp;&amp; first.g == <span class="nm">2</span> &amp;&amp; first.b == <span class="nm">3</span>,</span>
+<span id="tests-worked-examples-loft-L154">         <span class="st">"the earlier link follows the slot"</span>);</span>
+<span id="tests-worked-examples-loft-L155">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(kept_r == <span class="nm">255</span> &amp;&amp; kept_g == <span class="nm">0</span> &amp;&amp; kept_b == <span class="nm">0</span>,</span>
+<span id="tests-worked-examples-loft-L156">         <span class="st">"the copied channels are what actually remember the old colour"</span>);</span>
+<span id="tests-worked-examples-loft-L157">}</span>
+<span id="tests-worked-examples-loft-L158"></span>
+<span id="tests-worked-examples-loft-L159"><span class="cm">// @IMG-004 — a channel is `integer limit(0, 255)`, and that is a RANGE, not a clamp.</span></span>
+<span id="tests-worked-examples-loft-L160"><span class="cm">// Scaling the brightness is the most ordinary pixel edit there is, and a channel that</span></span>
+<span id="tests-worked-examples-loft-L161"><span class="cm">// leaves the range is refused at the construction site: you say what an out-of-range</span></span>
+<span id="tests-worked-examples-loft-L162"><span class="cm">// channel becomes, and the two ways to say it give opposite pictures.</span></span>
+<span id="tests-worked-examples-loft-L163"><span class="cm">//</span></span>
+<span id="tests-worked-examples-loft-L164"><span class="cm">//   `(c * 2)?`              takes the type's DEFAULT, which is 0 — black.  So the</span></span>
+<span id="tests-worked-examples-loft-L165"><span class="cm">//                           brighter a pixel was, the more likely this turns it black,</span></span>
+<span id="tests-worked-examples-loft-L166"><span class="cm">//                           and a photograph comes back with holes in its highlights.</span></span>
+<span id="tests-worked-examples-loft-L167"><span class="cm">//   `min(c * 2, 255)?`      clamps, and the highlights saturate to white.</span></span>
+<span id="tests-worked-examples-loft-L168"><span class="cm">//</span></span>
+<span id="tests-worked-examples-loft-L169"><span class="cm">// Both compile and neither warns, because both are answers to the same question.  The</span></span>
+<span id="tests-worked-examples-loft-L170"><span class="cm">// second is almost always the one a picture wants; the first is here so the difference</span></span>
+<span id="tests-worked-examples-loft-L171"><span class="cm">// is visible side by side.</span></span>
+<span id="tests-worked-examples-loft-L172"><span class="kw">fn</span> <span class="fn-call">test_channels_do_not_clamp</span>() {</span>
+<span id="tests-worked-examples-loft-L173">  img = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-gray.png"</span>).<span class="fn-call">png</span>();</span>
+<span id="tests-worked-examples-loft-L174">  mid = img.data[<span class="nm">1</span>] ?? <span class="en">Pixel</span>{r: <span class="nm">0</span>, g: <span class="nm">0</span>, b: <span class="nm">0</span>};</span>
+<span id="tests-worked-examples-loft-L175">  hi = img.data[<span class="nm">2</span>] ?? <span class="en">Pixel</span>{r: <span class="nm">0</span>, g: <span class="nm">0</span>, b: <span class="nm">0</span>};</span>
+<span id="tests-worked-examples-loft-L176">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mid.r == <span class="nm">85</span> &amp;&amp; hi.r == <span class="nm">170</span>, <span class="st">"the two greys this example doubles"</span>);</span>
+<span id="tests-worked-examples-loft-L177"></span>
+<span id="tests-worked-examples-loft-L178">  naive_mid = <span class="en">Pixel</span>{r: (mid.r * <span class="nm">2</span>)?, g: (mid.g * <span class="nm">2</span>)?, b: (mid.b * <span class="nm">2</span>)?};</span>
+<span id="tests-worked-examples-loft-L179">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(naive_mid.r == <span class="nm">170</span>, <span class="st">"85 doubled is still in range, so it stores as itself"</span>);</span>
+<span id="tests-worked-examples-loft-L180">  naive_hi = <span class="en">Pixel</span>{r: (hi.r * <span class="nm">2</span>)?, g: (hi.g * <span class="nm">2</span>)?, b: (hi.b * <span class="nm">2</span>)?};</span>
+<span id="tests-worked-examples-loft-L181">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(naive_hi.r == <span class="nm">0</span>, <span class="st">"340 leaves the range, so `?` gives the type default 0 — NOT 255"</span>);</span>
+<span id="tests-worked-examples-loft-L182">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(naive_hi.<span class="fn-call">value</span>() == <span class="nm">0</span>, <span class="st">"so brightening the brighter pixel produced black"</span>);</span>
+<span id="tests-worked-examples-loft-L183"></span>
+<span id="tests-worked-examples-loft-L184">  clamped = <span class="en">Pixel</span>{r: <span class="bi"><a href="stdlib-min-max-clamp.html">min</a></span>(hi.r * <span class="nm">2</span>, <span class="nm">255</span>)?, g: <span class="bi"><a href="stdlib-min-max-clamp.html">min</a></span>(hi.g * <span class="nm">2</span>, <span class="nm">255</span>)?, b: <span class="bi"><a href="stdlib-min-max-clamp.html">min</a></span>(hi.b * <span class="nm">2</span>, <span class="nm">255</span>)?};</span>
+<span id="tests-worked-examples-loft-L185">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(clamped.<span class="fn-call">value</span>() == <span class="nm">0xFFFFFF</span>, <span class="st">"clamped at the call site, it saturates to white"</span>);</span>
+<span id="tests-worked-examples-loft-L186"></span>
+<span id="tests-worked-examples-loft-L187">  <span class="cm">// The other end of the range behaves the same way.</span></span>
+<span id="tests-worked-examples-loft-L188">  under = <span class="en">Pixel</span>{r: (<span class="nm">0</span> - <span class="nm">1</span>)?, g: <span class="nm">128</span>, b: <span class="nm">128</span>};</span>
+<span id="tests-worked-examples-loft-L189">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(under.r == <span class="nm">0</span>, <span class="st">"a channel below the range takes the same default"</span>);</span>
+<span id="tests-worked-examples-loft-L190">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(under.g == <span class="nm">128</span>, <span class="st">"and only the offending channel is affected"</span>);</span>
+<span id="tests-worked-examples-loft-L191">}</span>
+<span id="tests-worked-examples-loft-L192"></span>
+<span id="tests-worked-examples-loft-L193"><span class="cm">// @IMG-006 — a PNG states its own width and height, and a file of a few kilobytes can state</span></span>
+<span id="tests-worked-examples-loft-L194"><span class="cm">// billions of pixels: `fixture-declares-8193x8192.png` is 8 KB and would decode to 256 MiB.</span></span>
+<span id="tests-worked-examples-loft-L195"><span class="cm">// `png()` therefore reads the stated size first and answers null above a budget of pixels,</span></span>
+<span id="tests-worked-examples-loft-L196"><span class="cm">// before any memory is taken for them.  The default is 67,108,864 — an 8192 x 8192 image —</span></span>
+<span id="tests-worked-examples-loft-L197"><span class="cm">// and `png(max_pixels)` sets another: lower for a program that only expects icons, higher</span></span>
+<span id="tests-worked-examples-loft-L198"><span class="cm">// for one that really loads larger images.</span></span>
+<span id="tests-worked-examples-loft-L199"><span class="kw">fn</span> <span class="fn-call">test_a_decode_has_a_pixel_budget</span>() {</span>
+<span id="tests-worked-examples-loft-L200">  huge = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-declares-8193x8192.png"</span>).<span class="fn-call">png</span>();</span>
+<span id="tests-worked-examples-loft-L201">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(huge == <span class="kw">null</span>, <span class="st">"one pixel column past the default budget is null"</span>);</span>
+<span id="tests-worked-examples-loft-L202">  icon = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-rgba.png"</span>).<span class="fn-call">png</span>();</span>
+<span id="tests-worked-examples-loft-L203">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(icon != <span class="kw">null</span>, <span class="st">"an ordinary image is inside it"</span>);</span>
+<span id="tests-worked-examples-loft-L204">  pixels = icon!.width * icon!.height;</span>
+<span id="tests-worked-examples-loft-L205">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-rgba.png"</span>).<span class="fn-call">png</span>(pixels) != <span class="kw">null</span>, <span class="st">"a budget of exactly its size admits it"</span>);</span>
+<span id="tests-worked-examples-loft-L206">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-rgba.png"</span>).<span class="fn-call">png</span>(pixels - <span class="nm">1</span>) == <span class="kw">null</span>, <span class="st">"one pixel less refuses it"</span>);</span>
+<span id="tests-worked-examples-loft-L207">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"fixture-rgba.png"</span>).<span class="fn-call">png</span>(<span class="nm">0</span>) == <span class="kw">null</span>, <span class="st">"and a budget of nothing admits nothing"</span>);</span>
+<span id="tests-worked-examples-loft-L208">}</span>
 </code></pre>
 
   </article>

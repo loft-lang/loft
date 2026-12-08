@@ -64,12 +64,27 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   release frees its closure record, never those stores, and the graphs do not veto a finding
   about them.  The caller's take-over (`capture_takeover`) reads as the owner's store handed on.
   `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` and `LOFT_RECORDS_NO_TAKEOVER=1` read them as the ops.
+  A captured FN-REF parameter's argument is the closure record the caller's fn-ref owns, so
+  one store can be one fn-ref's own record and another's borrow: which fn-refs borrow it is
+  kept per holder (`fn_borrowed`, set where a fn-ref is bound to a factory's answer), and a
+  borrowing fn-ref's release ends none of it, holds none of it for a drop, and is never the
+  record an identity test (`OpDistinctStore`, `OpFnRefDetachShared`) compares — two records,
+  one borrowing the other's store, are distinct.
+- **Bind, a fn-ref known to hold one lambda** — the variable table's `fn_lambda_of(f) = L` says
+  every value bound to `f` is `L`'s closure; `f`'s release then runs `L`'s record cascade and a
+  call through `f` calls `L` directly.  A bind of any other value to such an `f` (null aside) is
+  a `wrong-end`: the release would end that store as a record of the wrong type.
   The static escape move (a "capture escape move" block: the closure's owner slot takes the
   capture's store, then the owner lets go) reads the same way, and only where the block does
   that hand-over; from then on the owner's re-mint ends no alias of its store and its free —
   plain or guarded — reads as the store handed on: on the path the move ran the owner is null
   and the closure holds the store, on the others the owner is its only name.
 - **Copy** — a deep copy into a new store.
+- **Moved in** — a moved variant's moved parameter (`f@mv<mask>`, `variants`): the caller handed
+  its store over, so in the variant it is a store of the frame's own, made at entry, ended on
+  every exit that does not answer it, and an answer that is fresh to the caller.  At the call
+  the argument's stores end for the caller under every name that held it; the heap graphs read
+  the same, and a stashed free of such a store is a re-free.
 - **Foreign** — a parameter's store, a constant or a global: held here, never ended here.
   A free of a foreign store is a fault.
 
@@ -83,6 +98,18 @@ the scope pass has placed the frees, so it describes exactly what both backends 
 - **Guarded free**: a free that is a no-op when this path's store is already ended, as in
   the free each arm of a value branch emits.  It is a separate kind, so a deliberate guarded
   re-free is never counted as a double free, and an unguarded one always is.
+- **Stop at a yield**: a generator's consumer may stop it at any yield, and its frame then
+  releases what its locals hold (`gen_facts::stopped_frame_release`, the one answer the C
+  release reads too): each owned local, freed only where it does not name its witness's store
+  when a guard or a bind (`v = f(…, w)`, `v = {…; w}`) says it may.  The records run that
+  release at each yield over a copy of the state, through the same frees the body's own run
+  through, so a store it ends twice is a finding at the yield, and the heap graphs, which
+  follow no such stop, do not veto it.  A yield of a number, a boolean or a character hands the
+  consumer a copy and leaves the frame's stores as they were, so it keeps the function
+  precise; any other yield still does not (`LOFT_RECORDS_NO_SCALAR_YIELD=1`,
+  `LOFT_RECORDS_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
+  handed is held by it (`(G-Hold)`): its free there is the release of that hold, never a
+  wrong end of the caller's store, and the stop leaves it to that cascade.
 
 **Return summary.**  A function's records answer what its result is to a caller: a fresh
 store, a view of parameter *i*, or a join of the two.  The summaries are the least fixpoint
@@ -218,6 +245,10 @@ back holds the closure record its caller built, though a function type names no 
 whose summary answers a view of its arguments (`fn pass(f) -> fn(…) { f }`) is read through
 that summary, so the holder and the record's own local are two names for one store
 (`LOFT_RECORDS_NO_FN_RETURN=1` reads such an answer as holding nothing).
+A closure a callee builds and answers (`fn mkf(…) -> fn(…) { …; fn(…) { … } }`, summary
+`Fresh`) is a store of its own, as a fn-ref copied out of a field is: the fn-ref bound to it
+releases it or hands it on (`LOFT_RECORDS_NO_FN_FRESH=1` reads it as holding nothing, and
+leaves every factory-shared store unowned by any fn-ref).
 A finding names the source line it was first seen at, and a re-free or a use after the end names
 the free that ended the store (`(ended at line L by OpFreeRefIfDistinct(x))`).  Which statement
 of a block is its value is one reading shared with the C writer
@@ -526,6 +557,8 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_FDISP_KEEP_TEMP` — a displaced fn-ref snapshot reads as a value use after the scope pass.
 - `LOFT_NO_LOOP_BUFFER_CAPTURE_BORROWS` — a staying record owns a capture rebound from a call buffer.
 - `LOFT_NO_VIEW_TEMP_TRANSITION_GUARD` — a rebind's displaced free releases a frame temporary's store.
+- `LOFT_NO_CAPTURED_VIEW_BORROWS` — a record adopts a view the loop binds again; the frame frees a view.
+- `LOFT_NO_PASS_CAPTURE_RECORD` — a record an earlier pass built keeps a pass's own capture from release (a leak).
 - `LOFT_NO_FKEEP_REBUILD_DETACH` — a rebuild's release leaves the `__fkeep_N` snapshot naming the record.  Two closure records
 built over a loop-reassigned capture between the same two assignments group by the store
 they adopt, so one owns it (`capture_adoption`, `@FR-L-CapOne`);
@@ -593,7 +626,9 @@ or a wrong free — is fixed in three places, in the same change:
    new origin, use or end kind, or the shape the record builder did not follow).
 3. **The checker**: with the cure switched off (its `LOFT_NO_*` switch, or the build `make
    falsify` uses), the checker reports the defect.  `scripts/own_sweep.py --cell <cell>`
-   with that switch reads CAUGHT, not MISS.
+   with that switch reads CAUGHT, not MISS.  A defect only the C pipeline makes (a call's
+   buffer minted before the call, then its guard removed) is read with `--native`, which runs
+   the cell's `main` as a C program.
 
 A **scope defect** follows the same rule: a pass that leaves a use of a variable outside its
 scope (`@FR-B-Scope`) is cured in the compiler, and with the cure switched off the check reports
@@ -815,6 +850,15 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     **MISS** (wrong-free): the records run in the scope pass, before `compile`'s value-record
     pass makes the tuple.  Owed: a record of the value-record lowering (the local holds no
     store), or the records' run moved after the passes that change what a local holds.
+  - *A droppable vector's identity rebind* (`tests/scripts/239-a-droppable-vector-rebind-…`,
+    cure switch `LOFT_NO_PRODUCER_OWNED=1`).  Two defects:
+    - `z0`, one value dropped twice.  Read only under `LOFT_RECORDS_HOOK_TWICE=1`, which is
+      opt-in: `dropped_must` means "hooked on every path where live", and a loop join leaves a
+      store only maybe live, so 92 correct programs read as two drops.  Owed: a path-sensitive
+      hook state.
+    - `c1`, a leak.  Read as CLEAN.  On pass two the null buffer makes a new store; the records
+      file it under the call site's role, joined with pass one's freed store, and the identity
+      test that skips it reads as may.  Owed: an answer tied to the buffer's null state.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
     — the cure follows the self-host porter's report; no program here fails without it.  Owed:
     the porter's failing shape as a suite cell, then its checker reading.

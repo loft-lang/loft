@@ -1,0 +1,14 @@
+diff --git a/src/parser/walk_position.rs b/src/parser/walk_position.rs
+index 7deebb4f1c..fa645ff1c0 100644
+--- a/src/parser/walk_position.rs
++++ b/src/parser/walk_position.rs
+@@ -370,6 +370,9 @@ impl Parser {
+     /// absent is shown apart at every call that can reach the function.  The decline census
+     /// lists them under `R-WalkPlain/apart-at-calls`.
+     fn param_pairs_shared_at_calls(&self) -> HashMap<(u32, u16, u16), &'static str> {
++        if !self.data.definitions.is_empty() {
++            return HashMap::default();
++        }
+         let mut shared: HashMap<(u32, u16, u16), &'static str> = HashMap::default();
+         // (callee, i, j) holds when (caller, p, q) does.
+         let mut needs: Vec<((u32, u16, u16), (u32, u16, u16))> = Vec::new();

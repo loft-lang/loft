@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link from a struct-enum local, the `is` proof of presence (p3-field-links.md § the enum root).
+// x = null inside the guard: x reads absent
+// EXPECT: absent
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+fn shape(x: Expr) -> text { match x { Num { v } => "{v}", Add { l, r } => "({shape(l)}+{shape(r)})", Neg { e } => "-{shape(e)}" } }
+fn main() { x: Expr? = Neg { e: Num { v: 5 } }; if x is Neg { x = null; if x == null { println("absent"); } else { println("present"); } } }

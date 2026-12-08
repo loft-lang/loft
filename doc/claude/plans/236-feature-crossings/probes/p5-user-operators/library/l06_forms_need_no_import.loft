@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators across a library (p5-user-operators.md § The crossing batch).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// a library reached by its qualified name only: the forms on its type need no import.
+// EXPECT: 2 true
+use oplib;
+fn main() { a = oplib::Money { cents: 1 }; b = a + a; println("{b.cents} {a < b}"); }

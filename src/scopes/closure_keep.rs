@@ -727,7 +727,15 @@ impl Scopes<'_> {
         {
             return None;
         }
-        let mut holders = self.closure_keep_live(&[]);
+        let Value::Set(_, rhs) = stmt.unspan() else {
+            return None;
+        };
+        if Self::rhs_moves(rhs, v, data) {
+            return None;
+        }
+        let fresh = Self::rhs_is_another_closure(rhs, v, function, data);
+        let except: &[u16] = if fresh { &[v] } else { &[] };
+        let mut holders = self.closure_keep_live(except);
         let records = self.closure_keep.records.clone();
         let (link_pre, links, link_post) = self.closure_keep_links(function);
         holders.extend(links);
@@ -759,6 +767,46 @@ impl Scopes<'_> {
         Some((pre, post))
     }
 
+    /// `@FR-L-CapOwn`, `@FR-F-Ret` — is the value `rhs` gives fn-ref `v` a closure the displaced
+    /// value cannot be?  A function constant or null holds no closure, and a call's answer is
+    /// a value of its own (`(F-Ret)`) unless the callee is handed something that holds a closure:
+    /// `v` itself, or an argument whose type can carry a fn-ref (a field, an element, a tuple
+    /// member).  Then the displaced value is released without asking whether the answer is
+    /// it.  Any other right-hand side may be the displaced closure (a build rebuilding its
+    /// record in place, a field read, a callee handed `v`) and answers no.
+    /// Is `rhs` a call to a MOVED variant handed `v` at a moved parameter (`variants`)?  The
+    /// callee then owns the closure `v` held: it frees it on the exits that do not answer it and
+    /// hands it up on the exits that do, so the rebind displaces nothing.
+    fn rhs_moves(rhs: &Value, v: u16, data: &Data) -> bool {
+        let Value::Call(f, args) = rhs.unspan() else {
+            return false;
+        };
+        let mask = data.def(*f).moved_params();
+        mask != 0
+            && args.iter().enumerate().any(|(i, a)| {
+                i < 64 && mask & (1u64 << i) != 0 && matches!(a.unspan(), Value::Var(x) if *x == v)
+            })
+    }
+
+    fn rhs_is_another_closure(rhs: &Value, v: u16, function: &Function, data: &Data) -> bool {
+        if crate::env_once!(std::env::var_os("LOFT_NO_FRESH_FNREF_REBIND").is_some()) {
+            return false;
+        }
+        match rhs.unspan() {
+            Value::Null | Value::Int(_) => true,
+            Value::Call(f, args) => {
+                let def = data.def(*f);
+                matches!(def.def_type, crate::data::DefType::Function)
+                    && !def.is_operator()
+                    && !Value::Insert(args.clone()).reads_var(v)
+                    && !args
+                        .iter()
+                        .any(|a| value_may_carry_fnref(a, function, data))
+            }
+            _ => false,
+        }
+    }
+
     /// `@FR-L-CapOwn` at a REBIND of a fn-ref local that holds a CALL's closure: `(before,
     /// after)` the statement, or `None` where it is not such a rebind (loft#1609).
     ///
@@ -783,10 +831,13 @@ impl Scopes<'_> {
         function: &mut Function,
         data: &Data,
     ) -> Option<(Vec<Value>, Vec<Value>)> {
-        let Value::Set(ov, _) = stmt.unspan() else {
+        let Value::Set(ov, rhs) = stmt.unspan() else {
             return None;
         };
         let v = *self.var_mapping.get(ov).unwrap_or(ov);
+        if Self::rhs_moves(rhs, *ov, data) || Self::rhs_moves(rhs, v, data) {
+            return None;
+        }
         if !matches!(function.tp(v).base(), Type::Function(..))
             || !self.fnref_bound.iter().any(|b| b.contains(&v))
             || !self.var_scope.contains_key(&v)
@@ -827,10 +878,17 @@ impl Scopes<'_> {
         let tmp = function.add_temp_var(&format!("__fdisp_{}", self.lift_counter), &tp);
         self.var_scope.insert(tmp, self.scope);
         let pre = vec![v_set(tmp, Value::Var(v))];
-        let mut post = vec![Value::Call(
-            data.def_nr("OpFnRefDetachShared"),
-            vec![Value::Var(tmp), Value::Var(v)],
-        )];
+        let Value::Set(_, rhs) = stmt.unspan() else {
+            return None;
+        };
+        let mut post = if Self::rhs_is_another_closure(rhs, v, function, data) {
+            Vec::new()
+        } else {
+            vec![Value::Call(
+                data.def_nr("OpFnRefDetachShared"),
+                vec![Value::Var(tmp), Value::Var(v)],
+            )]
+        };
         let mut release = Vec::new();
         if data.any_closure_drop() {
             release.push(call("OpDropFnRef", tmp, data));
@@ -1878,4 +1936,61 @@ fn only_called_in(
     };
     let def = data.def(callee);
     def.variables.is_argument(p) && !escapes_in(&def.code, p, data, release, loft_fns, asked)
+}
+
+/// Can `val` hold a fn-ref somewhere inside it?  Read from its TYPE, and from the variables it
+/// reads: a value of a type that cannot carry a fn-ref may still be read out of one that can,
+/// which this does not care about — only the argument value itself reaches the callee.
+fn value_may_carry_fnref(val: &Value, function: &Function, data: &Data) -> bool {
+    let mut may = false;
+    val.walk(&mut |n| match n {
+        Value::Var(x) if *x < function.count() => {
+            may = may || type_may_carry_fnref(function.tp(*x), data, &mut HashSet::default());
+        }
+        Value::Call(f, _) => {
+            may =
+                may || type_may_carry_fnref(&data.def(*f).returned, data, &mut HashSet::default());
+        }
+        _ => {}
+    });
+    may
+}
+
+/// Can a value of type `tp` hold a fn-ref (and so a closure record)?  Scalars and text
+/// cannot; a function can; a record, an enum or a collection can where a member or element
+/// type can.  A type this does not know answers yes: the caller then keeps its run-time test.
+fn type_may_carry_fnref(tp: &Type, data: &Data, seen: &mut HashSet<u32>) -> bool {
+    let def_attrs = |d: u32, seen: &mut HashSet<u32>| {
+        if d == u32::MAX || d as usize >= data.definitions.len() {
+            return true;
+        }
+        if !seen.insert(d) {
+            return false;
+        }
+        data.def(d)
+            .attributes()
+            .iter()
+            .any(|a| type_may_carry_fnref(&a.typedef, data, seen))
+    };
+    match tp.base() {
+        Type::Null
+        | Type::Void
+        | Type::Never
+        | Type::Integer(_)
+        | Type::Boolean
+        | Type::Float
+        | Type::Single
+        | Type::Character
+        | Type::Text(_)
+        | Type::Keys => false,
+        Type::Vector(e, _) => type_may_carry_fnref(e, data, seen),
+        Type::Reference(d, _)
+        | Type::Enum(d, _, _)
+        | Type::Sorted(d, _, _)
+        | Type::Index(d, _, _)
+        | Type::Radix(d, _, _)
+        | Type::Trie(d, _, _)
+        | Type::Hash(d, _, _) => def_attrs(*d, seen),
+        _ => true,
+    }
 }

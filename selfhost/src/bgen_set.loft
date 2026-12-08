@@ -116,6 +116,15 @@ fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: 
       return rb;
     }
   }
+  if binds::copies_captured_projection(f, v) && binds::has_no_deps(tp) && !own::is_skip_free(f, v)
+      && !owned_ref && !buffer_kept && !s1 && !reads_v && !new_record {
+    hd0 = own::heap_def_nr(tp);
+    if hd0 != null && binds::projection_container_var(b, value) != null {
+      rb.arm = "R2d";
+      rb.rec = hd0!;
+      return rb;
+    }
+  }
   if !((owned_ref || witnessed || buffer_kept) && !s1) {
     return rb;
   }

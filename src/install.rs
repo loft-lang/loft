@@ -238,7 +238,12 @@ fn refuse_by_advisories(graph: &[ResolvedPackage], opts: &InstallOptions) -> Res
         return Ok(());
     };
     let (feed_path, _) = crate::registry_advisories::advisories_paths();
-    report_age("advisory feed", &feed_path, opts)?;
+    report_age(
+        "advisory feed",
+        &feed_path,
+        crate::registry_signing::Purpose::Advisories,
+        opts,
+    )?;
     let mut refused = Vec::new();
     for r in graph {
         let verdict = crate::registry_advisories::assess(&r.name, &r.version.semver, &feed);
@@ -256,15 +261,20 @@ fn refuse_by_advisories(graph: &[ResolvedPackage], opts: &InstallOptions) -> Res
 
 /// The age of the cached `what` at `path` an install relies on: silent when recent, a line past
 /// a week, and past a month a refusal unless `--offline` or `--allow-stale` waives it
-/// ([`registry_cache::age_verdict`](crate::registry_cache::age_verdict)).  A copy read from the
-/// registry in this run is recent.
-fn report_age(what: &str, path: &Path, opts: &InstallOptions) -> Result<(), String> {
-    use crate::registry_cache::{Age, age_secs, age_verdict};
-    match age_verdict(
-        what,
-        age_secs(path).unwrap_or(0),
-        opts.offline || opts.allow_stale,
-    ) {
+/// ([`registry_cache::age_verdict`](crate::registry_cache::age_verdict)).  It is measured from
+/// the document's signed `updated` ([`registry_cache::current_age`](crate::registry_cache::current_age)),
+/// so a copy read in this run is as old as the registry's signature on it: an old signed copy
+/// served again does not pass for current.  A copy no key of ours signed is as old as when it
+/// was last read.
+fn report_age(
+    what: &str,
+    path: &Path,
+    purpose: crate::registry_signing::Purpose,
+    opts: &InstallOptions,
+) -> Result<(), String> {
+    use crate::registry_cache::{Age, Since, age_verdict, current_age};
+    let (age, since) = current_age(path, purpose).unwrap_or((0, Since::Read));
+    match age_verdict(what, age, since, opts.offline || opts.allow_stale) {
         Age::Fresh => Ok(()),
         Age::Old(line) => {
             eprintln!("{line}");
@@ -284,7 +294,12 @@ fn install_resolved(
     root_line: Option<&str>,
 ) -> Result<InstallReport, String> {
     let index = load_index(opts)?;
-    report_age("registry index", &registry_index::index_paths().0, opts)?;
+    report_age(
+        "registry index",
+        &registry_index::index_paths().0,
+        crate::registry_signing::Purpose::Index,
+        opts,
+    )?;
     let graph = resolve_named(
         &index,
         package_name,
@@ -424,6 +439,26 @@ fn install_resolved(
 struct ResolvedPackage {
     name: String,
     version: Version,
+}
+
+/// The version this resolution keeps for `dep`, where it keeps one: the one already in
+/// `graph`, else the drop-in its held version reaches.  `None` for a dependency neither
+/// chosen nor held, which a fresh resolution takes at its newest and so constrains nothing
+/// (loft#2836).
+fn kept_version(
+    index: &RegistryIndex,
+    graph: &[ResolvedPackage],
+    held: &std::collections::BTreeMap<String, String>,
+    dep: &str,
+    allow_prerelease: bool,
+) -> Option<String> {
+    if let Some(r) = graph.iter().find(|r| r.name == dep) {
+        return Some(r.version.semver.clone());
+    }
+    let pkg = index.packages.get(dep)?;
+    registry_index::find_compatible_version(pkg, "*", allow_prerelease, Some(held.get(dep)?))
+        .best
+        .map(|v| v.semver.clone())
 }
 
 /// The parsed index plus the one signal a read-only discovery command needs:
@@ -1135,12 +1170,14 @@ fn resolve_declared(
                 Some(l),
             ),
             withheld: Vec::new(),
+            dragging: Vec::new(),
         },
-        None => registry_index::find_compatible_version(
+        None => registry_index::find_compatible_version_kept(
             pkg,
             constraint_str,
             opts.allow_prerelease,
             held.get(name).map(String::as_str),
+            &|dep| kept_version(index, graph, held, dep, opts.allow_prerelease),
         ),
     };
     for held_back in &resolved.withheld {
@@ -1150,6 +1187,13 @@ fn resolve_declared(
             held_back.semver,
             held.get(name).map_or("?", String::as_str),
             held_back.api_compatible_with.as_deref().unwrap_or("?"),
+        );
+    }
+    for (held_back, dep, range) in &resolved.dragging {
+        eprintln!(
+            "note: `{name}` {} is available but needs `{dep} {range}`, past the `{dep}` this \
+             project keeps; staying compatible.  Ask for both by version to take them.",
+            held_back.semver,
         );
     }
     let version = resolved

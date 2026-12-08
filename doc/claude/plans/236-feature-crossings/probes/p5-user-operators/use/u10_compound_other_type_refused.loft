@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a use case (p5-user-operators.md).
+// a compound form whose operator answers another type than the place holds is refused.
+// EXPECT: error: `-=` on D with D computes Span, which the D place cannot hold
+struct D { ms: integer }
+struct Span { ms: integer }
+operator minus(self: D, o: D) -> Span { Span { ms: self.ms - o.ms } }
+fn main() { a = D { ms: 9 }; b = D { ms: 4 }; a -= b; println("{a.ms}"); }

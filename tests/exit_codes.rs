@@ -2010,3 +2010,74 @@ fn ship_builds_the_program_and_is_refused_where_nothing_is_built() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+#[test]
+fn batch_flags_without_source_file_exit_two_instead_of_repl() {
+    let dir = std::env::temp_dir().join(format!("loft_batch_no_file_{}", std::process::id()));
+    fa::create_dir_all(&dir).expect("temp dir");
+    let img = dir.join("out.store");
+    let run_img = dir.join("out.run");
+    let c_out = dir.join("out.c");
+    let src = dir.join("p.loft");
+    fa::write(&src, "fn main() {}\n").expect("write p.loft");
+    let img_s = img.to_string_lossy();
+    let run_s = run_img.to_string_lossy();
+    let c_s = c_out.to_string_lossy();
+    let src_s = src.to_string_lossy();
+
+    for (args, expected) in [
+        (
+            vec!["--emit-image", img_s.as_ref()],
+            "`--emit-image` needs a `.loft` source file",
+        ),
+        (
+            vec!["--emit-run-image", run_s.as_ref()],
+            "`--emit-run-image` needs a `.loft` source file",
+        ),
+        (
+            vec!["--emit-c", c_s.as_ref()],
+            "`--emit-c` needs a `.loft` source file",
+        ),
+        (vec!["--emit-c"], "--emit-c needs the path"),
+        (vec!["--check"], "`--check` needs a `.loft` source file"),
+        (vec!["--dump"], "`--dump` needs a `.loft` source file"),
+        (
+            vec!["--introspect"],
+            "`--introspect` needs a `.loft` source file",
+        ),
+        (vec!["--native"], "`--native` needs a `.loft` source file"),
+        (
+            vec!["--native-c"],
+            "`--native-c` needs a `.loft` source file",
+        ),
+        (vec!["--ship"], "`--ship` needs a `.loft` source file"),
+        (
+            vec!["--emit-image", src_s.as_ref()],
+            "--emit-image needs an output image path before",
+        ),
+        (
+            vec![
+                "--emit-image",
+                img_s.as_ref(),
+                "--emit-run-image",
+                run_s.as_ref(),
+                src_s.as_ref(),
+            ],
+            "write different compiler stages",
+        ),
+    ] {
+        let out = loft::platform::process::harness_command(loft_bin())
+            .args(&args)
+            .stdin(Stdio::null())
+            .current_dir(workspace_root())
+            .output()
+            .expect("invoke loft");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains(expected),
+            "{args:?} missing {expected:?} in {stderr:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

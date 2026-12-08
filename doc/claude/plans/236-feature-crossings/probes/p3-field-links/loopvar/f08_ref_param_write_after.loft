@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — C13 step 4, the loop variable follows a move in its walk (`@FR-I-Item`).
+// a removal after, then the loop variable handed to a writer
+// EXPECT: one:11 three:13 four:14
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }, Rec { n: 4, t: "four" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn bump(r: Rec) { r.n += 10; }
+fn main() { v = mk(); for e in v { if e.n == 1 { v.remove(1); } bump(e); } println(names(v)); }

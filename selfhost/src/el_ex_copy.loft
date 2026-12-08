@@ -111,13 +111,57 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
   src = n;
   binds: vector<ir::Node> = [];
   if user && el::def(e, e.context).def_type != el::DT_GENERIC {
+    bare_opt_call = match x {
+      NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op") && (el::def(e, def_nr).returned[0] ?? ir::TyVoid) is TyOptional,
+      _ => false
+    };
     block_deps = match x { NdBlock { block: xb } => el_types::deps(xb[0].result[0] ?? ir::TyVoid), _ => [] };
     // (Only where the arm's value IS a read: an arm answering a call's own result owns that
     // store, and the deps on its block are the join's — `@FR-O-Complete`.)
-    if x is NdBlock && len(block_deps) > 0 && !source_is_literal(x) && record_read(e, el_ir::unspan(arm_tail(x))) {
-      hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: block_deps } });
+    if bare_opt_call {
+      hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: [] } });
+      el_vars::set_defined(vars, hv);
       binds = [el_ir::v_set(hv, x)];
       src = ir::NdVar { n: hv };
+    } else if x is NdBlock && !source_is_literal(x) && !record_read(e, x) {
+      at_leaf = el_ir::unspan(arm_tail(x));
+      match at_leaf {
+        NdCall { def_nr: bcd } => {
+          if !starts_with(el::def(e, bcd).name, "Op") && (el::def(e, bcd).returned[0] ?? ir::TyVoid) is TyOptional {
+            hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: [] } });
+            el_vars::set_defined(vars, hv);
+            binds = [el_ir::v_set(hv, x)];
+            src = ir::NdVar { n: hv };
+          }
+        },
+        NdIf => {
+          hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: block_deps } });
+          el_vars::set_defined(vars, hv);
+          el_vars::set_skip_free(vars, hv, "bind_call_block_source");
+          binds = [el_ir::v_set(hv, x)];
+          src = ir::NdVar { n: hv };
+        },
+        NdVar { n: btv } => {
+          if record_read(e, at_leaf) && len(block_deps) > 0 {
+            hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: block_deps } });
+            binds = [el_ir::v_set(hv, x)];
+            src = ir::NdVar { n: hv };
+          } else {
+            stripped = strip_tail_var_block(x);
+            if stripped != null {
+              binds = [stripped!];
+              src = ir::NdVar { n: btv };
+            }
+          }
+        },
+        _ => {
+          if len(block_deps) > 0 && record_read(e, at_leaf) {
+            hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: block_deps } });
+            binds = [el_ir::v_set(hv, x)];
+            src = ir::NdVar { n: hv };
+          }
+        }
+      }
     } else if record_read(e, x) {
       root = el_expressions::read_root(e, x);
       root_deps = match root { NdBlock { block: rb2 } => el_types::deps(rb2[0].result[0] ?? ir::TyVoid), _ => [] };
@@ -180,6 +224,38 @@ fn arm_tail(n: ir::Node) -> ir::Node {
     NdBlock { block } => if len(block[0].operators) > 0 { arm_tail(el_ir::last(block[0].operators)) } else { n },
     NdInsert { items } => if len(items) > 0 { arm_tail(items[-1]!) } else { n },
     _ => n
+  }
+}
+
+fn strip_tail_var_block(n: ir::Node) -> ir::Node? {
+  match n {
+    NdSpan { pos, inner } => {
+      r = strip_tail_var_block(inner);
+      if r == null { null } else { ir::NdSpan { pos: pos, inner: r! } }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      k = len(bl.operators);
+      if k == 0 {
+        return null;
+      }
+      last = el_ir::unspan(bl.operators[k - 1]!);
+      if last is NdVar {
+        ops = [for i in 0..k - 1 { bl.operators[i]! }];
+        return ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] };
+      }
+      if last is NdBlock {
+        sub = strip_tail_var_block(bl.operators[k - 1]!);
+        if sub == null {
+          return null;
+        }
+        ops = [for o in bl.operators { o }];
+        ops[k - 1] = sub!;
+        return ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] };
+      }
+      null
+    },
+    _ => null
   }
 }
 

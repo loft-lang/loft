@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// a keyed element updated from itself through a LINK (an `E?`, discharged with `!`), the key not named.
+// EXPECT: x7 y2
+struct E { key: text, value: integer }
+struct T { data: hash<E[key]>, n: integer }
+fn keys(t: T) -> text { r = ""; for row in t.data { if r != "" { r += " "; } r += "{row.key}{row.value}"; } r }
+fn none() -> E { E { key: "-", value: 0 } }
+fn main() {
+  t = T { data: [], n: 1 };
+  t.data += [E { key: "x", value: 1 }, E { key: "y", value: 2 }];
+  l = &t.data["x"];
+  l = E { value: 7, ..l! };
+  println("{keys(t)}");
+}

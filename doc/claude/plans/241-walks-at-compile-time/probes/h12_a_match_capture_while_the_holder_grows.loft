@@ -1,0 +1,30 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 case for the reason `holder`, in the self-hosted elaborator's shape: a `match` on an
+// element of a node list captures the element's vector field and walks it, while a callee
+// appends nodes to that list (`match e.p.nodes[pat] { PAlt { alts } => for a in alts { … } }`).
+// Guards @FR-I-Position: the walk goes on over the same elements, wherever the list's storage
+// now is.
+// Hand-computed: the walk over the captured kids stands on 2 when twenty nodes are appended;
+// the kids keep 1 2 3, so the walk gives 1 2 3, and the list holds 21 nodes.
+// EXPECT: 1 2 3 | 21
+enum Node {
+  Leaf { v: integer },
+  Group { kids: vector<integer> }
+}
+struct Tree { nodes: vector<Node> }
+fn add(t: Tree, v: integer) { t.nodes += [Leaf { v: v }]; }
+fn main() {
+  t = Tree { nodes: [Group { kids: [1, 2, 3] }] };
+  out = "";
+  match t.nodes[0] {
+    Group { kids } => {
+      for k in kids {
+        if k == 2 { for i in 0..20 { add(t, i); } }
+        out += "{k} ";
+      }
+    },
+    _ => {}
+  }
+  println("{out}| {len(t.nodes)}");
+}

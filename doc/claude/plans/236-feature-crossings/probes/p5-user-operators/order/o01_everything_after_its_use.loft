@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators and the declaration order (p5-user-operators.md § The crossing batch).
+// the uses first, then a generic, the operators, and the type last.
+// EXPECT: 12 true 5 7
+fn main() { a = 5 as Money; b = Money { cents: 7 }; c = a + b; v = [b, a]; v.sort(); println("{c.cents} {a < b} {v[0].cents} {top(a, b).cents}"); }
+fn top<T: Ordered>(a: T, b: T) -> T { if a > b { a } else { b } }
+operator to_money(self: integer) -> Money { Money { cents: self } }
+operator compare(self: Money, o: Money) -> Ordering { self.cents <=> o.cents }
+operator plus(self: Money, o: Money) -> Money { Money { cents: self.cents + o.cents } }
+struct Money { cents: integer }

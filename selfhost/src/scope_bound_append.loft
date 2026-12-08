@@ -114,7 +114,10 @@ fn call_of(v: ir::Node) -> ir::Node {
 // port: bound_append.rs fn rewrite_block — one rewrite in `ops`, if one is admitted; `snap` is
 // the function's body before the pass (`whole`).
 fn rewrite_block(b: ir::Bundle, ops: vector<ir::Node>, d_nr: integer, snap: ir::Node) -> boolean {
-  f = b.data.definitions[d_nr].variables;
+  f = &b.data.definitions[d_nr].variables;
+  if f == null {
+    return false;
+  }
   for i in 0..len(ops) {
     k = -1;
     call = ir::NdNull;

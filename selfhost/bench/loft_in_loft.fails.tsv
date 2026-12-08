@@ -2,30 +2,43 @@
 #   <program> <TAB> <interpreter> <TAB> <compiler>
 # Every plain corpus program not listed here must pass both halves (`agree` and `pass`).
 # Checked by `selfhost/bench/lil_check.py`; updated by `lil_check.py --write`.
-loft-suite/rules/binding/B-RefType-Return/2709-out-of-line-slot-place-return.loft	fault exit 1	pass
-loft-suite/rules/binding/B-RefType-Return/2709-recursive-slot-place-return.loft	fault exit 1	pass
+loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-nullable-slot-fills-and-empties-it.loft	refused a local that changes type: `r` is I?, the value __nullable<I>	pass
+loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-struct-enum-slot-reads-and-empties-it.loft	refused a `&` argument that is not a local	pass
+loft-suite/rules/binding/B-Ref-Uniform/a-list-cursor-from-a-place-return-or-a-tuple-member-walks-like-one-from-a-child.loft	refused a `&` return that does not name a place in one parameter	pass
+loft-suite/rules/binding/B-RefType-Return/2709-out-of-line-slot-place-return.loft	refused an assignment to a place that is not a plain local	pass
+loft-suite/rules/binding/B-RefType-Return/2709-recursive-slot-place-return.loft	refused an assignment to a place that is not a plain local	pass
 loft-suite/rules/binding/B-RefType-Return/2710-enum-and-dynamic-dispatcher-place-return.loft	refused a `&` scalar, text or tuple return	pass
-loft-suite/rules/binding/B-RefType-Return/place-return-records.loft	fault exit 1	pass
-loft-suite/rules/binding/B-RefType-Return/place-return-scalars-and-text.loft	fault exit 1	pass
+loft-suite/rules/binding/B-RefType-Return/a-place-return-through-a-function-value-names-the-child.loft	refused an assignment to a place that is not a plain local	pass
+loft-suite/rules/binding/B-RefType-Return/a-tuple-place-return-names-the-record-whatever-its-members.loft	refused a `&` scalar, text or tuple return	pass
+loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-fills-and-empties-its-slot.loft	refused an assignment to a place that is not a plain local	pass
+loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-of-a-struct-enum-slot-fills-and-empties-it.loft	refused an assignment to a place that is not a plain local	pass
+loft-suite/rules/binding/B-RefType-Return/place-return-records.loft	refused a `&` scalar, text or tuple return	pass
+loft-suite/rules/binding/B-RefType-Return/place-return-scalars-and-text.loft	refused a `&` scalar, text or tuple return	pass
+loft-suite/rules/binding/B-View/a-bind-of-a-child-is-copied-where-a-callee-writes-that-child.loft	fault exit 1	pass
+loft-suite/rules/closures/L-CapOwn/2747-a-closure-over-an-element-takes-the-store-and-the-siblings-release-at-the-owners-end.loft	refused a vector literal item of a type with a drop hook	pass
+loft-suite/rules/closures/L-CapOwn/2747-a-closure-that-outlives-the-owner-of-a-field-or-element-it-captured-takes-that-store-over.loft	refused a vector literal item of a type with a drop hook	pass
+loft-suite/rules/closures/L-CapOwn/2747-a-taken-owner-that-holds-more-than-the-captured-member-releases-the-rest-at-its-end.loft	refused a vector literal item of a type with a drop hook	pass
 loft-suite/rules/concurrency/C-Arms/2568-parallel-arms-run-at-once.loft	fault exit 1	pass
-loft-suite/rules/concurrency/C-Det/par-workers-cross-const-views-keyed-stores-tuples-fns-and-narrow-rows.loft	fault exit 1	pass
-loft-suite/rules/heap/H-RefHome/a-generic-recursive-enum-links-its-nodes-through-locals.loft	fault exit -11	pass
-loft-suite/rules/interfaces/G-Companion/2711-non-struct-companion-and-place-return.loft	fault exit 1	pass
-loft-suite/rules/interfaces/G-Companion/companion-types-in-generic-parameters-and-hints.loft	fault exit 1	pass
-loft-suite/rules/interfaces/G-Iface/an-interface-extends-superinterfaces.loft	fault exit 1	pass
-loft-suite/rules/interfaces/G-Iface/superinterfaces-companions-and-reflection-cross-par-combinators-and-width32.loft	fault exit 1	pass
-loft-suite/rules/interfaces/G-Mono/1841-a-generic-called-at-a-variable-is-no-code-of-its-own.loft	fault exit 1	pass
-loft-suite/rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft	fault exit 1	pass
+loft-suite/rules/concurrency/C-Det/par-workers-cross-const-views-keyed-stores-tuples-fns-and-narrow-rows.loft	refused a `&` scalar, text or tuple return	pass
+loft-suite/rules/heap/H-FreeTwice/a-tuple-member-written-null-then-refilled-is-freed-once.loft	fault exit 1	pass
+loft-suite/rules/heap/H-Removed/a-null-written-into-a-nullable-slot-ends-the-record-a-reference-names.loft	refused an assignment to a place that is not a plain local	pass
+loft-suite/rules/interfaces/G-Companion/2711-non-struct-companion-and-place-return.loft	refused a `&` scalar, text or tuple return	pass
+loft-suite/rules/interfaces/G-Iface/superinterfaces-companions-and-reflection-cross-par-combinators-and-width32.loft	refused an assignment to a place that is not a plain local: t_6T#8#g1_edit_item	pass
+loft-suite/rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft	refused a vector of tuples with a member of this kind	pass
 loft-suite/rules/interfaces/G-Mono/generic-reflection-companions-shorthand-and-is-not-under-width32.loft	fault exit 1	pass
 loft-suite/rules/interfaces/G-Mono/reflection-and-field-iteration-specialise-per-monomorph.loft	fault exit 1	pass
-loft-suite/rules/interfaces/G-Sat-Print/printable-formats-structs-enums-vectors-and-json-in-generics.loft	fault exit 1	pass
-loft-suite/rules/interfaces/G-Type/a-compound-on-a-generic-structs-field-writes-that-field-once.loft	fault exit 1	pass
-loft-suite/rules/operational/E-Record/field-init-shorthand-desugars-in-structs-variants-and-updates.loft	fault exit 1	pass
-loft-suite/rules/tuples/T-Cons/1698-a-tuple-held-as-a-vector-element-is-a-place.loft	fault exit 1	pass
-loft-suite/rules/tuples/T-Cons/2253-a-compound-member-copies-the-local-it-answers.loft	fault exit 1	pass
-loft-suite/rules/types/N-Guard/a-null-guard-narrows-a-type-variable.loft	fault exit 1	pass
-tests/scripts/2703-generic-type-inference-binds-through-amp-param.loft	fault exit 1	pass
-tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	fault exit 1	pass
-tests/scripts/2707-collection-place-return-assign-and-append.loft	fault exit 1	pass
-tests/scripts/2708-place-return-chain-and-link-reshape.loft	fault exit 1	pass
+loft-suite/rules/interfaces/G-Sat-Print/a-keyed-collection-is-printable.loft	refused a generic body holding a `OpFormatDatabase` over the variable	pass
+loft-suite/rules/interfaces/G-Type/a-compound-on-a-generic-structs-field-writes-that-field-once.loft	unwritten	pass
+loft-suite/rules/interfaces/G-Type/a-generic-enums-variant-literal-names-its-type-argument.loft	refused a struct field of this type: TyReference (`v` of `Yes`)	pass
+loft-suite/rules/layout/L-OutOfLine/a-holders-field-of-a-recursive-type-is-a-child-wherever-it-sits.loft	refused an assignment to a place that is not a plain local	pass
+loft-suite/rules/ownership/O-Buffer/a-nullable-vector-answered-by-an-early-return-is-delivered-into-the-buffer.loft	fault exit 1	pass
+loft-suite/rules/tuples/T-Cons/1698-a-tuple-held-as-a-vector-element-is-a-place.loft	refused a tuple member of this subject: TyTuple	pass
+loft-suite/rules/tuples/T-Cons/2253-a-compound-member-copies-the-local-it-answers.loft	refused a vector `if` an arm of which answers a variable	pass
+loft-suite/rules/types/N-Guard/a-null-guard-narrows-a-type-variable.loft	refused a `return` with a value of this type: TyVector	pass
+loft-suite/rules/types/N-Road/a-record-copied-from-a-calls-answer-is-absent-where-the-answer-is.loft	refused a function returning a record from something other than a literal: block ncc	pass
+tests/scripts/2703-generic-type-inference-binds-through-amp-param.loft	unwritten	pass
+tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	refused a comprehension of this element type: TyTuple	pass
+tests/scripts/2707-collection-place-return-assign-and-append.loft	refused an assignment to a place that is not a plain local	pass
+tests/scripts/2708-place-return-chain-and-link-reshape.loft	refused a `&` reference to something other than a scalar or a vector place: TyRefVar	pass
+tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft	refused a vector of this element type: TyOptional	pass
 tests/scripts/store_iter_scratch.loft	stores	pass

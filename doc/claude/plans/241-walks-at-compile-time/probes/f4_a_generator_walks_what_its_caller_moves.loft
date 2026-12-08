@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 F4 case — a generator that walks a vector its caller changes between two steps
+// (README.md § Where the design can fail).  The generator's frame is suspended at `yield`
+// while the caller's removal runs.  Guards @FR-I-Position across a suspension.
+// Hand-computed: the generator stands on 2 (index 1).  Line A removes index 0, before the
+// place: the generator goes on with 3.  Line B removes index 2 (the 3), ahead of the place:
+// the generator goes on with 4.  A generator that walked a copy would answer `1 2 3 4` on B.
+// EXPECT: A 1 2 3 4 | [2,3,4]
+// EXPECT: B 1 2 4 | [1,2,4]
+fn each(v: vector<integer>) -> iterator<integer> {
+  for n in v { yield n; }
+}
+fn main() {
+  a = [1, 2, 3, 4];
+  out = "";
+  for x in each(a) { if x == 2 { a.remove(0); } out += "{x} "; }
+  println("A {out}| {a}");
+  b = [1, 2, 3, 4];
+  out = "";
+  for x in each(b) { if x == 2 { b.remove(2); } out += "{x} "; }
+  println("B {out}| {b}");
+}

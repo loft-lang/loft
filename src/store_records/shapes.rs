@@ -581,6 +581,20 @@ impl Shapes {
         Shapes::Set([g].into())
     }
 
+    /// A moved variant's parameter `p` (`Run::own_moved_params`): its node is a store this
+    /// frame owns, made at `site`, not the caller's.
+    pub(super) fn own_param(&mut self, p: u16, site: u32) {
+        if let Shapes::Set(gs) = self {
+            *self = Self::from_graphs(std::mem::take(gs).into_iter().map(|mut g| {
+                if let Tgt::Node(n) = g.get(p) {
+                    g.nodes[n as usize].param = u16::MAX;
+                    g.nodes[n as usize].site = site;
+                }
+                g
+            }));
+        }
+    }
+
     pub(super) fn active(&self) -> bool {
         !matches!(self, Shapes::Off)
     }
@@ -783,13 +797,51 @@ impl Run<'_> {
         let Shapes::Set(gs) = std::mem::take(&mut st.shapes) else {
             return;
         };
+        // Each node a record's slot held before the statement, by the output graph: `f` keeps
+        // the node numbers of the graph it reads, only adding nodes.
         let mut out = Vec::new();
+        let mut held: Vec<BTreeSet<u16>> = Vec::new();
         for g in gs {
-            out.extend(f(self, g));
+            let in_slot: BTreeSet<u16> = g
+                .nodes
+                .iter()
+                .flat_map(|n| n.slots.values())
+                .filter_map(|t| match t {
+                    Tgt::Node(m) => Some(*m),
+                    _ => None,
+                })
+                .collect();
+            let next = f(self, g);
+            held.extend(std::iter::repeat_n(in_slot, next.len()));
+            out.extend(next);
         }
-        for g in &out {
+        // loft#2835 — the records read a store a closure record captured on some path as the
+        // record's wherever it lives on, so a later loop pass's store of the same site (an
+        // older generation a record captured beside it), let go where no record took it, is no
+        // records leak.  A graph that lets such a store go live
+        // with no slot reaching it, and that no record's slot held before the statement (a
+        // record rebuilt in place lets its old capture go by a free the graphs do not model),
+        // shows the path: a leak (`LOFT_RECORDS_NO_CAPTURED_LOST=1`
+        // leaves it to the records).
+        let captured_lost =
+            !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CAPTURED_LOST").is_some())
+                && !self.shape.in_shadow;
+        let mut leaks: Vec<String> = Vec::new();
+        for (g, held) in out.iter().zip(&held) {
             let reached = g.reach(g.names.values().chain(g.args.values()).copied());
             for n in Self::own_live(g) {
+                let node = &g.nodes[n as usize];
+                if captured_lost
+                    && !reached.contains(&n)
+                    && node.freed == LIVE
+                    && !held.contains(&n)
+                    && st
+                        .stores
+                        .iter()
+                        .any(|(k, i)| k.site == node.site && k.older && !i.captured_by.is_empty())
+                {
+                    leaks.push(self.label(g, Tgt::Node(n)));
+                }
                 if !reached.contains(&n)
                     && self.shape.lost.insert(g.nodes[n as usize].site)
                     && self.shape.explain
@@ -808,6 +860,15 @@ impl Run<'_> {
                     );
                 }
             }
+        }
+        for what in leaks {
+            self.shape_find(
+                "leak",
+                format!(
+                    "{what} is let go live on a path where no closure record holds it, though \
+                     a record captured a store of its site on another"
+                ),
+            );
         }
         st.shapes = Shapes::from_graphs(out);
         self.shapes_note(st);
@@ -1269,6 +1330,18 @@ impl Run<'_> {
                 _ if summary.is_some() => {}
                 _ => return vec![Tgt::Unknown],
             }
+            // A moved variant is handed the store of each argument its mask names
+            // (`Run::own_moved_params`): the callee releases it or answers it as a store of its
+            // own, so for this frame it is gone, as the records read it (`call.rs`).
+            let moved = run.data.def(d).moved_params();
+            for i in 0..args.len().min(64) {
+                if moved & (1 << i) != 0
+                    && let Tgt::Node(n) = arg(run, g, i as u16)
+                    && g.nodes[n as usize].param == u16::MAX
+                {
+                    g.nodes[n as usize].freed = FREED;
+                }
+            }
             let mut alts = match summary {
                 Some(super::Summary::Fresh) => vec![run.mint(g, site)],
                 Some(super::Summary::Arg(i)) => vec![arg(run, g, i)],
@@ -1351,6 +1424,15 @@ impl Run<'_> {
                 ) =>
             {
                 self.operand(g, v)
+            }
+            // `OpPlaceRecord(host, tp)` builds the record inside the host's store, so it names
+            // that store (`State::placed`); a null host makes a fresh root, which the call's own
+            // mint (`bind_target`'s `call_fresh`) answers, and an unknown one stays unknown.
+            Value::Call(op, args) if self.op_name(*op) == "OpPlaceRecord" => {
+                match args.first().map(|host| self.operand(g, host)) {
+                    Some(placed @ Tgt::Node(_)) => placed,
+                    _ => Tgt::Unknown,
+                }
             }
             _ => Tgt::Unknown,
         }

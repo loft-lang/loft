@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link from a struct-enum local, the `is` proof of presence (p3-field-links.md § the enum root).
+// is not ... return narrows the rest
+// EXPECT: -7
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+fn shape(x: Expr) -> text { match x { Num { v } => "{v}", Add { l, r } => "({shape(l)}+{shape(r)})", Neg { e } => "-{shape(e)}" } }
+fn f(c: &Expr?) -> integer { if !(c is Neg) { return 0; } c = &c.e; if c is Num { c.v = 7; } 1 }
+struct Hd { f: Expr? }
+fn main() { h = Hd { f: Neg { e: Num { v: 5 } } }; f(h.f); println("{shape(h.f!)}"); }

@@ -11,9 +11,16 @@
 //! `<doc>.verified_at`, in Unix seconds — written when a fetch verified it; a seed or a bundle
 //! brings its own.  The age of the copy in use is measured from that stamp.  It is not the
 //! file's modification time, which every copy resets: a seed placed today from a bundle built
-//! months ago would read as fresh, and the registry would not be asked for a day.  Nor is it
-//! the document's own `updated` stamp, which says when the registry last CHANGED it: a feed
-//! with no new advisory for a month is current all that month.
+//! months ago would read as fresh, and the registry would not be asked for a day.  That stamp
+//! decides when the registry is asked again.
+//!
+//! Whether the copy in use may be trusted to be current is a second question, and a stamp this
+//! machine writes cannot answer it: a mirror or a network that keeps serving an old signed feed
+//! is "verified" again on every read.  The registry re-signs both documents at least weekly
+//! with `updated` set to the moment of signing (PKG_REGISTRY_TRUST.md § The heartbeat), so a
+//! signed `updated` means "current no earlier than this", and no one without the key can move
+//! it.  The age an install judges ([`current_age`]) is measured from that stamp, for a copy
+//! this loft's registry keys signed.
 
 #![cfg(feature = "registry")]
 
@@ -80,6 +87,53 @@ pub fn age_secs(doc: &Path) -> Option<u64> {
     verified_at(doc).map(|at| now_secs().saturating_sub(at))
 }
 
+/// Which clock the age of a copy in use was measured on ([`current_age`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since {
+    /// The document's signed `updated`: it is that old however recently it was read.
+    Signed,
+    /// When this machine last read it from the registry.
+    Read,
+}
+
+/// The moment the copy at `doc` (a registry document for `purpose`, its signatures beside it
+/// as `<doc>.sig`) is known to have been current, and on which clock.
+///
+/// Its signed `updated` when the copy verifies under this loft's registry keys: the registry
+/// that holds them re-signs weekly, so its `updated` is the latest moment it is known current,
+/// and reading an old copy again does not make it newer.  A copy no key of ours signed (a
+/// registry of one's own, read with `--allow-unsigned`) promises no re-signing, and its
+/// `updated` is anyone's to write: it is as old as when it was last read ([`verified_at`]).
+/// So is a signed copy whose `updated` lies after that read, which only a clock set wrong
+/// produces.  `None` when there is no copy.
+#[must_use]
+pub fn current_since(
+    doc: &Path,
+    purpose: crate::registry_signing::Purpose,
+) -> Option<(u64, Since)> {
+    use crate::registry_signing::{VerifyResult, verify_document};
+    let read = verified_at(doc)?;
+    let signed = file_access::read(doc).ok().and_then(|content| {
+        let mut sig = doc.as_os_str().to_owned();
+        sig.push(".sig");
+        let sig = registry_index::read_signatures(Path::new(&sig));
+        (verify_document(purpose, &content, &sig) == VerifyResult::Valid)
+            .then(|| updated_secs(&content))
+            .flatten()
+    });
+    Some(match signed {
+        Some(at) if at <= read => (at, Since::Signed),
+        _ => (read, Since::Read),
+    })
+}
+
+/// The age, in seconds, of the copy at `doc` an install relies on, and the clock it was
+/// measured on ([`current_since`]); `None` when there is no copy.
+#[must_use]
+pub fn current_age(doc: &Path, purpose: crate::registry_signing::Purpose) -> Option<(u64, Since)> {
+    current_since(doc, purpose).map(|(at, since)| (now_secs().saturating_sub(at), since))
+}
+
 /// Whether the copy at `doc` is more than `ttl` seconds old, or absent.
 #[must_use]
 pub fn older_than(doc: &Path, ttl: u64) -> bool {
@@ -134,21 +188,34 @@ pub enum Age {
 }
 
 /// The verdict on a `what` (the registry index, the advisory feed) whose copy in use is
-/// `age_secs` old.  `waived` is the caller's `--offline` or `--allow-stale`: a machine with no
-/// network, or a person who has said the old copy will do, keeps going with a warning.
+/// `age_secs` old on the clock `since`.  `waived` is the caller's `--offline` or
+/// `--allow-stale`: a machine with no network, or a person who has said the old copy will do,
+/// keeps going with a warning.  The line says which: a copy signed long ago is one a newer
+/// copy is not reaching (the registry re-signs weekly), a copy read long ago is one the
+/// registry could not be asked for again.
 #[must_use]
-pub fn age_verdict(what: &str, age_secs: u64, waived: bool) -> Age {
+pub fn age_verdict(what: &str, age_secs: u64, since: Since, waived: bool) -> Age {
     let days = age_secs / 86_400;
+    let (when, why, cure) = match since {
+        Since::Signed => (
+            format!("was signed by the registry {days} days ago"),
+            "the registry signs it again at least weekly, so a newer one is not reaching \
+             this machine",
+            "run the command again from another network",
+        ),
+        Since::Read => (
+            format!("was last read from the registry {days} days ago"),
+            "the registry could not be reached to read it again",
+            "run the command again with a network connection",
+        ),
+    };
     if age_secs > REFUSE_AGE_SECS && !waived {
         Age::TooOld(format!(
-            "the {what} in use was last read from the registry {days} days ago, and the \
-             registry could not be reached to read it again; run the command again with a \
-             network connection, or pass --allow-stale to install with the copy you have"
+            "the {what} in use {when}, and {why}; {cure}, or pass --allow-stale to install \
+             with the copy you have"
         ))
     } else if age_secs > WARN_AGE_SECS {
-        Age::Old(format!(
-            "warning: the {what} in use was last read from the registry {days} days ago"
-        ))
+        Age::Old(format!("warning: the {what} in use {when}"))
     } else {
         Age::Fresh
     }
@@ -331,22 +398,31 @@ mod tests {
     #[test]
     fn the_age_of_the_copy_in_use_warns_then_refuses() {
         let day = 86_400;
-        assert_eq!(age_verdict("advisory feed", 7 * day, false), Age::Fresh);
+        for since in [Since::Read, Since::Signed] {
+            assert_eq!(
+                age_verdict("advisory feed", 7 * day, since, false),
+                Age::Fresh
+            );
+            assert!(matches!(
+                age_verdict("advisory feed", 8 * day, since, false),
+                Age::Old(w) if w.contains("8 days ago")
+            ));
+            assert!(matches!(
+                age_verdict("advisory feed", 30 * day, since, false),
+                Age::Old(_)
+            ));
+            assert!(matches!(
+                age_verdict("advisory feed", 31 * day, since, false),
+                Age::TooOld(w) if w.contains("--allow-stale") && w.contains("31 days ago")
+            ));
+            assert!(matches!(
+                age_verdict("advisory feed", 31 * day, since, true),
+                Age::Old(_)
+            ));
+        }
         assert!(matches!(
-            age_verdict("advisory feed", 8 * day, false),
-            Age::Old(w) if w.contains("8 days ago")
-        ));
-        assert!(matches!(
-            age_verdict("advisory feed", 30 * day, false),
-            Age::Old(_)
-        ));
-        assert!(matches!(
-            age_verdict("advisory feed", 31 * day, false),
-            Age::TooOld(w) if w.contains("--allow-stale") && w.contains("31 days ago")
-        ));
-        assert!(matches!(
-            age_verdict("advisory feed", 31 * day, true),
-            Age::Old(_)
+            age_verdict("advisory feed", 31 * day, Since::Signed, false),
+            Age::TooOld(w) if w.contains("signed by the registry") && w.contains("not reaching")
         ));
     }
 }

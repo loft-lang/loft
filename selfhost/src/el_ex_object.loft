@@ -306,6 +306,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
         if fnl != null {
           x = ex(if e.first_pass { x.code } else { fnl! }, in_ad);
         }
+      } else if in_ad is TyOptional && el_types::struct_enum_def(el_types::base(in_ad)) >= 0 && (x.tp is TyNull || match el_types::base(x.tp) { TyReference { n: vn } => el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == el_types::struct_enum_def(el_types::base(in_ad)), _ => false }) {
       } else if (el_convert::plain_scalar(in_ad) || el_types::base(in_ad) is TyText) && el_types::is_equal(e, el_types::without_deps(el_types::base(in_ad)), el_types::without_deps(el_types::base(x.tp))) {
         x = ex(x.code, in_ad);
       } else {
@@ -409,26 +410,31 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       }
       out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))] + fill!;
       out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
-    } else if el_types::struct_enum_def(inner) >= 0 && match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "EnumUnitLit", _ => false } {
+    } else if el_types::struct_enum_def(el_types::base(inner)) >= 0 && match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "EnumUnitLit", _ => false } {
       // A unit variant of a struct-enum element is copied into the element made for it.
-      sd = el_types::struct_enum_def(inner);
+      sd = el_types::struct_enum_def(el_types::base(inner));
       el_vars::set_var_type(vars, elm, ir::TyReference { n: sd, dep: el_types::deps(el_vars::tp(vars, elm)) });
       at = ir::NdVar { n: elm };
       out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))];
       out += [el_ir::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: el::def(e, sd).known_type + 16384 }])];
       out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
-    } else if el_types::struct_enum_def(inner) >= 0 {
-      // Any other struct-enum item (a local, a call) is copied into the element made for it, at
-      // the ENUM's type, as an append copies one (`record_item_copy`).
-      sen = el_types::struct_enum_def(inner);
+    } else if el_types::struct_enum_def(el_types::base(inner)) >= 0 {
+      // Any other struct-enum item (a local, a call, or `null` in `vector<Sh?>`) is copied into
+      // the element made for it, at the ENUM's type, as an append copies one (`record_item_copy`).
+      sen = el_types::struct_enum_def(el_types::base(inner));
       el_vars::set_var_type(vars, elm, ir::TyReference { n: sen, dep: el_types::deps(el_vars::tp(vars, elm)) });
       at = ir::NdVar { n: elm };
-      fill = el_ex_link::record_item_copy(e, vars, elm, sen, x);
-      if fill == null {
-        return null;
+      if x.tp is TyNull || el_ir::unspan(x.code) is NdNull {
+        out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))];
+        out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
+      } else {
+        fill = el_ex_link::record_item_copy(e, vars, elm, sen, x);
+        if fill == null {
+          return null;
+        }
+        out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))] + fill!;
+        out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
       }
-      out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))] + fill!;
-      out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
     } else if el_types::base(inner) is TyFunction && match el_ir::unspan(x.code) { NdVar { n: fpv } => el_types::base(el_vars::tp(vars, fpv)) is TyFunction, _ => false } {
       // A function-value local is pushed as its own projection (`OpPushInt4`, `FnRefDnr`).
       fpn = match el_ir::unspan(x.code) { NdVar { n: fpv2 } => fpv2, _ => -1 };
@@ -510,7 +516,7 @@ pub fn hands_to_call(e: el::El, n: ir::Node, v: integer) -> boolean {
 // What a struct literal builds: a struct, or an enum's struct variant (a record whose `enum`
 // field, left out of every literal, is written its ordinal as an omitted field's default).
 pub fn literal_def(e: el::El, d: integer) -> boolean {
-  d >= 0 && (el::def(e, d).def_type == el::DT_STRUCT || el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0)
+  d >= 0 && (el::def(e, d).def_type == el::DT_STRUCT || (el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0 && (el::def(e, d).parent < 0 || el::def(e, el::def(e, d).parent).def_type != el::DT_TYPE_TEMPLATE)))
 }
 
 // `Parser::parse_object`'s fresh-record arm, a literal that is a value rather than a bind: on the
@@ -1057,7 +1063,7 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
 // name).  The first union gets a record of its own, `__closure_u_<a's record>`, so neither
 // lambda's own record changes shape.  A name the two type differently wants a slot per lambda
 // (`capture_alias`) — not carried: refused by name.
-fn unite_closure_records(e: el::El, a: integer, b: integer) {
+pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
   ra = el::def(e, a).closure_record;
   rb = el::def(e, b).closure_record;
   if ra < 0 || rb < 0 || ra == el::NONE || rb == el::NONE || ra == rb {
@@ -1568,7 +1574,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     }
   }
   if e.first_pass {
-    return ex(ir::NdNull, t);
+    return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
   }
   raw_place = place;
   place = el_ex_into::enum_slot_read(e, place, x.tp, vars);
@@ -4456,8 +4462,10 @@ pub fn scalar_stored_size(e: el::El, t: ir::TypeT) -> integer {
 pub fn stubs_resolve(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> boolean {
   match n {
     NdCall { def_nr } => {
-      is_to_text = stub_call(e, def_nr, h) && el::def(e, def_nr).operator_form && key_rest(el::def(e, def_nr).name) == "#to_text" && visible_count(el::def(e, def_nr)) == 1;
-      if stub_call(e, def_nr, h) && !is_to_text && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_null::operator_member(e, "compare", bound, bound) >= 0) {
+      kr_stub = key_rest(el::def(e, def_nr).name);
+      is_to_text = stub_call(e, def_nr, h) && el::def(e, def_nr).operator_form && kr_stub == "#to_text" && (visible_count(el::def(e, def_nr)) == 1 || visible_count(el::def(e, def_nr)) == 2);
+      is_content_eq = stub_call(e, def_nr, h) && (kr_stub == "OpEq" || kr_stub == "#eq") && (el_types::base(bound) is TyTuple || (type_def_nr(e, el_types::base(bound)) >= 0 && el_dispatch::content_comparable(e, type_def_nr(e, el_types::base(bound)))));
+      if stub_call(e, def_nr, h) && !is_to_text && !is_content_eq && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_null::operator_member(e, "compare", bound, bound) >= 0) {
         return false;
       }
     },
@@ -4491,7 +4499,9 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
     },
     _ => {}
   }
-  tv = el_types::type_var(e, el_types::base(p));
+  tv0 = el_types::type_var(e, el_types::base(p));
+  tvp = if tv0 >= 0 { el::def(e, tv0).parent } else { -1 };
+  tv = if tvp >= 0 && tvp < len(e.b.data.definitions) && el::def(e, tvp).def_type == el::DT_INTERFACE { -1 } else { tv0 };
   if tv >= 0 {
     // `resolve_type_var`: `null`, an untyped `[]`, a call answering nothing and a value poisoned
     // by its own report name no type — they bind nothing (`firstd(g, null)` against `d: T?`,
@@ -4503,7 +4513,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
     // `resolve_type_var`: the argument's borrows are the caller's, not part of the shape —
     // every bound type strips deps via `without_deps` (and unboxes `__tuple<…>` to `TyTuple`).
     at = match picked {
-      TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") {
+      TyReference { n: btd } => if btd >= 0 && btd < len(e.b.data.definitions) && starts_with(el::def(e, btd).name, "__tuple<") {
         ir::TyTuple { elems: [for bta in el::def(e, btd).attributes { el_types::without_deps(bta.typedef[0] ?? ir::TyVoid) }] }
       } else {
         el_types::without_deps(picked)
@@ -4546,7 +4556,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
     TyTuple { elems: pe } => {
       ae: vector<ir::TypeT> = match a {
         TyTuple { elems: te } => te,
-        TyReference { n: tr } => if starts_with(el::def(e, tr).name, "__tuple<") { [for ta in el::def(e, tr).attributes { ta.typedef[0] ?? ir::TyVoid }] } else { [] },
+        TyReference { n: tr } => if tr >= 0 && tr < len(e.b.data.definitions) && starts_with(el::def(e, tr).name, "__tuple<") { [for ta in el::def(e, tr).attributes { ta.typedef[0] ?? ir::TyVoid }] } else { [] },
         _ => []
       };
       if len(ae) != len(pe) {
@@ -4708,9 +4718,12 @@ pub fn predict_template_return(e: el::El, d: integer, types: vector<ir::TypeT>, 
   r0 = el::def(e, d).returned[0] ?? ir::TyVoid;
   from_tv = len([for tv in fb_vars if match el_types::base(r0) { TyReference { n: rn } => rn == tv, _ => false } { 1 }]) > 0;
   r = r0;
+  ptbinds: vector<el_types::TypeBinding> = [];
   for t in fb_types {
     r = substitute(r, fb_vars[t#index] ?? -1, t);
+    ptbinds += [el_types::TypeBinding { holder: fb_vars[t#index] ?? -1, bound: t }];
   }
+  r = el_types::close_open(e, r, ptbinds);
   if el::def(e, d).returned_ref {
     return r;
   }

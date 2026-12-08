@@ -177,6 +177,12 @@ is undeclared, never on what an advisory says) runs at every way in.
 | a submitted library | `vet-lib.sh` step V7 | the package at the submitted ref |
 | any version signed into the index | `registry-sign.sh`, every route | the downloaded tarball, the bytes being signed |
 
+A shim that includes a dependency's header (`"<dependency>/<header>.h"`) is built against the
+copy beside it, else the one published in the same signing run (`registry-sign.sh` hands its
+batch to the gate as `THIRDPARTY_BATCH`), else the newest copy `loft install` extracted.  So a
+dependency that changes a header ships together with the dependents written for it.  Guard:
+`tests/thirdparty_batch_deps.rs`.
+
 What the registers know is asked nightly, in the passes that already run: loft's own in
 `miri.yml` (the `audit` job), each published library's in its `revalidate-libs` leg (also run
 by `scripts/revalidate_libs_local.sh`, offline, beside its compile verdict).  A new advisory

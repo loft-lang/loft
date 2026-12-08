@@ -1,0 +1,31 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 item 1 case — two moves in one step of the walk, both in its own body.  Guards
+// @FR-I-Position: each move adjusts the place in turn.
+// Hand-computed A: on 3 (index 2) index 0 is removed twice; the place goes 2 -> 1 -> 0, so
+// the walk gives 4, 5.  B: on 3 (index 2) index 0 is removed (place 1), then 9 is inserted
+// at index 0 (place 2); the walk gives 4, 5.
+// EXPECT: A 1 2 3 4 5 | [3,4,5]
+// EXPECT: B 1 2 3 4 5 | [9,2,3,4,5]
+fn main() {
+  a = [1, 2, 3, 4, 5];
+  out = "";
+  for n in a {
+    if n == 3 {
+      a.remove(0);
+      a.remove(0);
+    }
+    out += "{n} ";
+  }
+  println("A {out}| {a}");
+  b = [1, 2, 3, 4, 5];
+  out = "";
+  for n in b {
+    if n == 3 {
+      b.remove(0);
+      b.insert(0, 9);
+    }
+    out += "{n} ";
+  }
+  println("B {out}| {b}");
+}
