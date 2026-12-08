@@ -1720,6 +1720,40 @@ fn a_refused_program_stops_where_native_was_asked_for() {
     let _ = fa::remove_dir_all(&tmp);
 }
 
+/// A default run of a program the C backend refuses (`LOFT_C_REFUSE=main`) interprets it, and
+/// in a source checkout — this binary's — says why, as the no-compiler fallback does (NATIVE.md
+/// § Native→interpreter fallback): the program's own answer on stdout, the reason on stderr.
+#[test]
+fn a_refused_program_run_in_a_checkout_says_why_it_interprets() {
+    let tmp = std::env::temp_dir().join(format!("loft_refused_default_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&tmp);
+    fa::create_dir_all(&tmp).expect("temp dir");
+    let prog = tmp.join("p.loft");
+    fa::write(&prog, "fn main() { println(\"answer {6 * 7}\"); }\n").expect("program");
+    let out = loft::platform::process::harness_command(loft_bin())
+        .arg(&prog)
+        .current_dir(&tmp)
+        .env("LOFT_C_REFUSE", "main")
+        .env("LOFT_NO_CACHE", "1")
+        .env("LOFT_TIMEOUT", "120")
+        .output()
+        .expect("run loft");
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert!(
+        out.status.success() && stdout.contains("answer 42"),
+        "the program still answers\n{stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("refused on request (LOFT_C_REFUSE)")
+            && stderr.contains("running interpreted instead"),
+        "a checkout run names the refusal it fell back from\n{stderr}"
+    );
+    let _ = fa::remove_dir_all(&tmp);
+}
+
 /// @C102 — the moments that belong to a developer name a missing C compiler, while a program
 /// run stays silent (the test above): `loft --version` says which toolchain native would use,
 /// and the `loft test` summary names what would let it exercise native (not `loft test

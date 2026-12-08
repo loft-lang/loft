@@ -11629,6 +11629,12 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
                     eprintln!("loft: {reason}");
                     std::process::exit(2);
                 }
+                // Any other run interprets, saying why in a source checkout — whoever runs
+                // there can act on the reason — and silently from a release, as the
+                // no-compiler fallback below does (NATIVE.md § Native→interpreter fallback).
+                if native_utils::loft_source_tree().is_some() {
+                    eprintln!("loft: {reason}; running interpreted instead.");
+                }
                 native_fallback_reason = Some(reason);
                 break 'native;
             }
