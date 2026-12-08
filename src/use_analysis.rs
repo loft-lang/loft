@@ -4674,7 +4674,9 @@ pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
     };
     let def = data.def(fn_nr);
     let attrs = def.attributes();
-    if usize::from(base) >= attrs.len() || attrs[usize::from(base)].hidden {
+    // `u16::MAX`: one of several parameters, each exit its own (a value `if` over two is a join
+    // the return copies, which the oracle reads as owned).
+    if base != u16::MAX && (usize::from(base) >= attrs.len() || attrs[usize::from(base)].hidden) {
         return false;
     }
     // The oracle reads a returned local as what it was bound from, while the bind may have
@@ -4698,6 +4700,15 @@ pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
 /// null — through the arms of an `if` and the tail of a block?  The exit shape [`never_mints`]
 /// trusts: a parameter whose slot the body writes (`p = S { … }; p`) names a store it made.
 fn answers_a_parameter(data: &Data, def: &crate::data::Definition, x: &Value) -> bool {
+    answers_a_parameter_at(data, def, x, 0)
+}
+
+fn answers_a_parameter_at(
+    data: &Data,
+    def: &crate::data::Definition,
+    x: &Value,
+    depth: u8,
+) -> bool {
     let func = &def.variables;
     let untouched = |v: u16| {
         func.is_argument(v)
@@ -4706,10 +4717,32 @@ fn answers_a_parameter(data: &Data, def: &crate::data::Definition, x: &Value) ->
                 .code
                 .any_node(&mut |n| writes_slot_here(n, v, data, false))
     };
+    let answers_a_parameter = |data: &Data, def: &crate::data::Definition, x: &Value| {
+        answers_a_parameter_at(data, def, x, depth + 1)
+    };
     match x.unspan() {
+        _ if depth > 8 => false,
         Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
         Value::Call(d, a) if a.is_empty() && data.def(*d).name() == "OpNullRefSentinel" => true,
-        Value::Var(v) => untouched(*v),
+        Value::Var(v) if func.is_argument(*v) => untouched(*v),
+        // A local typed as a view of parameters (`_ncr_1 = h.ds[i]` under `h.ds[i]!`): no bind
+        // copies into a local with deps, so it answers what each of its binds answers.
+        Value::Var(v) => {
+            let deps = func.tp(*v).depend();
+            !deps.is_empty() && deps.iter().all(|&d| d != u16::MAX && untouched(d)) && {
+                let mut all = true;
+                let mut any = false;
+                def.code.walk(&mut |n| {
+                    if let Value::Set(w, val) = n
+                        && w == v
+                    {
+                        any = true;
+                        all = all && answers_a_parameter(data, def, val);
+                    }
+                });
+                any && all
+            }
+        }
         Value::If(_, t, e) => {
             answers_a_parameter(data, def, t) && answers_a_parameter(data, def, e)
         }
@@ -4718,7 +4751,8 @@ fn answers_a_parameter(data: &Data, def: &crate::data::Definition, x: &Value) ->
             .last()
             .is_none_or(|l| answers_a_parameter(data, def, l)),
         Value::Insert(ops) => ops.last().is_none_or(|l| answers_a_parameter(data, def, l)),
-        _ => projection_container_var(data, x).is_some_and(untouched),
+        // The place the value reads out of, the nullable element reads (`h.ds[i]`) included.
+        _ => view_source_place(data, x).is_some_and(|(v, _)| untouched(v)),
     }
 }
 
