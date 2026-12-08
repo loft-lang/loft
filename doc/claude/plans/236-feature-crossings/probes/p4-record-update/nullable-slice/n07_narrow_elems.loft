@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a slice written to a vector<T>? field, and a reversed-range slice as a value (p4-record-update.md § Found on the way, P4-D11, P4-D13; `@FR-Slice-Value`).
+// EXPECT: [2,3,4] 3 | [20,30] 2 | [2.5] 1
+struct B { d: vector<u8>, h: vector<i16>, f: vector<single> }
+fn main() {
+  b = B { d: [1, 2, 3, 4], h: [10, 20, 30], f: [1.5f, 2.5f] };
+  b.d = b.d[1..];
+  b.h = b.h[1..];
+  b.f = b.f[1..];
+  println("{b.d} {len(b.d)} | {b.h} {len(b.h)} | {b.f} {len(b.f)}");
+}

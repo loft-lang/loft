@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a slice written to a vector<T>? field, and a reversed-range slice as a value (p4-record-update.md § Found on the way, P4-D11, P4-D13; `@FR-Slice-Value`).
+// EXPECT: [3] | [8,9] false
+struct Opt<T> { items: vector<T>?, n: integer }
+fn drop1<T>(b: &Opt<T>) { b.items = b.items[1..]; }
+fn fill<T>(b: Opt<T>, v: vector<T>) -> Opt<T> { q = b; q.items = v[1..]; q }
+fn main() {
+  b = Opt { items: [1, 2, 3], n: 0 };
+  drop1(b); drop1(b);
+  o: Opt<integer> = Opt { items: null, n: 0 };
+  c = fill(o, [7, 8, 9]);
+  println("{b.items} | {c.items} {c.items == null}");
+}

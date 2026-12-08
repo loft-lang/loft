@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a slice written to a vector<T>? field, and a reversed-range slice as a value (p4-record-update.md § Found on the way, P4-D11, P4-D13; `@FR-Slice-Value`).
+// EXPECT: [1] ["b"] 2:b [1,2]
+struct P { x: integer, s: text }
+struct Opt { a: vector<integer>?, t: vector<text>?, p: vector<P>? }
+fn main() {
+  o = Opt { a: [0, 1], t: ["a", "b"], p: [P { x: 1, s: "a" }, P { x: 2, s: "b" }] };
+  o.a = o.a[1..];
+  o.t = o.t[1..];
+  o.p = o.p[1..];
+  w = [1, 2, 3];
+  q = Opt { a: null, t: null, p: null };
+  q.a = w[..2];
+  println("{o.a} {o.t} {o.p[0].x}:{o.p[0].s} {q.a}");
+}
