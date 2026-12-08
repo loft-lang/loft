@@ -9650,7 +9650,7 @@ use a separate collection or add after the loop"
             } else if let Some(w) = join_witnesses {
                 w
             } else {
-                crate::use_analysis::protectable_ref_args(&self.data, self.context, code).0
+                crate::use_analysis::bracketed_ref_args(&self.data, self.context, code)
             };
             // This bracket is set BEFORE the value runs, so it names only stores that exist
             // then: a block argument's root is its tail, BOUND to a value inside the value itself

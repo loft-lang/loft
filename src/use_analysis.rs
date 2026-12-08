@@ -4653,7 +4653,93 @@ pub fn call_return_frees_source(data: &Data, d_nr: u32, call: &Value) -> bool {
     if callref_captures(data, d_nr, call) && capture_can_be_returned(data, d_nr, call) {
         return false;
     }
+    // `@FR-O-Move`, @PLN239 P4 S6a — a callee that never mints answers a store a caller
+    // holds on every path (`Own::Borrowed` of a visible parameter): the copy has nothing of
+    // its own to free, so the bit is off and no bracket has a free to refuse.
+    if never_mints(data, fn_nr) {
+        return false;
+    }
     !may_return_a_borrow(data, fn_nr) || protectable_ref_args(data, d_nr, call).1
+}
+
+/// Does `fn_nr` answer, on every path, a store its caller holds — never one it made
+/// (`Own::Borrowed` of a visible parameter)?  `LOFT_NO_STATIC_SOURCE_FREE=1` answers no.
+#[must_use]
+pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
+    if crate::keys::static_source_free_off() {
+        return false;
+    }
+    let Own::Borrowed { base } = return_ownership(data, fn_nr) else {
+        return false;
+    };
+    let def = data.def(fn_nr);
+    let attrs = def.attributes();
+    if usize::from(base) >= attrs.len() || attrs[usize::from(base)].hidden {
+        return false;
+    }
+    // The oracle reads a returned local as what it was bound from, while the bind may have
+    // copied into a store of the local's own (`@FR-B-Copy`: `__ret_tail_1 = pick(x)`, an
+    // element materialised into a reassigned `result`).  So the exits are read as they are
+    // written: each answers a visible parameter, a projection of one, or null, with no local
+    // between — a native's canonical fact stands as it is.
+    if !def.is_loft_defined() || matches!(def.code, Value::Null) {
+        return true;
+    }
+    let mut direct = true;
+    def.code.walk(&mut |n| {
+        if let Value::Return(x) = n {
+            direct = direct && answers_a_parameter(data, def, x);
+        }
+    });
+    direct && answers_a_parameter(data, def, &def.code)
+}
+
+/// Is `x`, an exit's value, a visible parameter the body never writes, a projection of one, or
+/// null — through the arms of an `if` and the tail of a block?  The exit shape [`never_mints`]
+/// trusts: a parameter whose slot the body writes (`p = S { … }; p`) names a store it made.
+fn answers_a_parameter(data: &Data, def: &crate::data::Definition, x: &Value) -> bool {
+    let func = &def.variables;
+    let untouched = |v: u16| {
+        func.is_argument(v)
+            && !func.is_compiler_generated(v)
+            && !def
+                .code
+                .any_node(&mut |n| writes_slot_here(n, v, data, false))
+    };
+    match x.unspan() {
+        Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
+        Value::Call(d, a) if a.is_empty() && data.def(*d).name() == "OpNullRefSentinel" => true,
+        Value::Var(v) => untouched(*v),
+        Value::If(_, t, e) => {
+            answers_a_parameter(data, def, t) && answers_a_parameter(data, def, e)
+        }
+        Value::Block(bl) => bl
+            .operators
+            .last()
+            .is_none_or(|l| answers_a_parameter(data, def, l)),
+        Value::Insert(ops) => ops.last().is_none_or(|l| answers_a_parameter(data, def, l)),
+        _ => projection_container_var(data, x).is_some_and(untouched),
+    }
+}
+
+/// @PLN239 P4 S6a — the arguments a copied call answer's source-free must be kept from: the
+/// protect bracket's list (M8).  Empty where the copy frees nothing
+/// ([`call_return_frees_source`]) and where the callee never answers a store its caller holds
+/// ([`may_return_a_borrow`]): there what the copy frees is always the callee's own.  The rest —
+/// a callee that mints on some paths and answers an argument on others — keep the run-time
+/// bracket until their copy variant answers a fresh store on every path (S6b).  One list for
+/// every emitter and the store records.
+#[must_use]
+pub fn bracketed_ref_args(data: &Data, d_nr: u32, call: &Value) -> Vec<u16> {
+    if !crate::keys::static_source_free_off() {
+        if !call_return_frees_source(data, d_nr, call) {
+            return Vec::new();
+        }
+        if callee_of(data, d_nr, call).is_some_and(|f| !may_return_a_borrow(data, f)) {
+            return Vec::new();
+        }
+    }
+    protectable_ref_args(data, d_nr, call).0
 }
 
 /// Does `v = src` COPY `src` into a store `v` owns?  The one predicate the emitters copy a

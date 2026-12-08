@@ -3111,6 +3111,8 @@ impl State {
                         value,
                     ) {
                         i32::from(tp_nr) | 0x8000
+                    } else if rb.exchange {
+                        i32::from(tp_nr | crate::keys::COPY_EXCHANGE_KEEPS_SOURCE)
                     } else {
                         i32::from(tp_nr)
                     };
@@ -3162,8 +3164,7 @@ impl State {
                     // protection is lifted through a copy of the old reference stashed on the
                     // stack, since `v` names the new store by then.
                     let mut ref_args: Vec<u16> =
-                        crate::use_analysis::protectable_ref_args(stack.data, stack.def_nr, value)
-                            .0;
+                        crate::use_analysis::bracketed_ref_args(stack.data, stack.def_nr, value);
                     // …and on the fresh path wherever the value READS `v` (`class = pick(class,
                     // c)` answering `class`): left out of the bracket, the copy's source-free
                     // released `v`'s old store and the stashed free released it again
@@ -4293,7 +4294,7 @@ impl State {
         // derivation, shared with the source-free gate below (which asks whether these
         // cover every ref argument) and with the native backend.
         let ref_args: Vec<u16> =
-            crate::use_analysis::protectable_ref_args(stack.data, stack.def_nr, value).0;
+            crate::use_analysis::bracketed_ref_args(stack.data, stack.def_nr, value);
         // @PLAN51 Cluster II Step 2 — collect caller-hidden-buf work-ref
         // args for the post-wrap sentinel reset (see the reassignment
         // path's matching comment for rationale).
