@@ -142,10 +142,10 @@ fn sites(
                 .or_else(|moved| {
                     // `@FR-R-Rebind` keeps its claim: the local's record as the buffer costs
                     // no store, where the copy would make one.
-                    if moved == REBIND_SITE || crate::keys::copy_bracket_off() {
+                    if moved == REBIND_SITE || crate::keys::copy_bracket_off() || tx("S") {
                         return Err(moved);
                     }
-                    decide_copy(data, caller, function, Some(*v), val).map_err(|copied| {
+                    decide_copy(data, caller, function, Some(*v), val, true).map_err(|copied| {
                         if copied == "not a join" || copied == "not a call" {
                             moved
                         } else {
@@ -155,7 +155,7 @@ fn sites(
                 })
         } else {
             decide_bound(data, caller, function, *v, val, node).or_else(|moved| {
-                decide_copy(data, caller, function, Some(*v), val).map_err(|copied| {
+                decide_copy(data, caller, function, Some(*v), val, false).map_err(|copied| {
                     if copied == "not a join" {
                         moved
                     } else {
@@ -186,10 +186,11 @@ fn sites(
     if let Value::Call(p, args) = node
         && answers_no_store(data, *p)
         && !crate::keys::copy_bracket_off()
+        && !tx("A")
     {
         for a in args {
             if let Value::Call(f, _) = a.unspan() {
-                let d = decide_copy(data, caller, function, None, a.unspan());
+                let d = decide_copy(data, caller, function, None, a.unspan(), false);
                 if report() && movable_callee(data, *f) {
                     let why = d.as_ref().map_or_else(|w| *w, |_| "copied");
                     eprintln!(
@@ -246,6 +247,7 @@ fn retarget(
     if let Value::Call(p, args) = node
         && answers_no_store(data, *p)
         && !crate::keys::copy_bracket_off()
+        && !tx("A")
     {
         for a in args.iter_mut() {
             if let Value::Call(f, _) = a.unspan_mut() {
@@ -288,6 +290,10 @@ fn retarget(
 }
 
 /// `LOFT_MOVED_VARIANT=report`: one line per bind of a user call, moved or why not.
+fn tx(k: &str) -> bool {
+    std::env::var("LOFT_TMP_X").is_ok_and(|v| v.contains(k))
+}
+
 fn report() -> bool {
     crate::env_once!(std::env::var("LOFT_MOVED_VARIANT").is_ok_and(|v| v == "report"))
 }
@@ -310,7 +316,7 @@ fn is_record(tp: &Type) -> bool {
 fn copied_record(tp: &Type) -> Option<u32> {
     match tp.base() {
         Type::Reference(td, _) => Some(*td),
-        Type::Enum(td, true, _) if !crate::keys::copy_bracket_off() => Some(*td),
+        Type::Enum(td, true, _) if !crate::keys::copy_bracket_off() && !tx("E") => Some(*td),
         _ => None,
     }
 }
@@ -608,6 +614,7 @@ fn decide_copy(
     function: &Function,
     v: Option<u16>,
     val: &Value,
+    stored_back: bool,
 ) -> Result<Moved, &'static str> {
     let Value::Call(f, _) = val.unspan() else {
         return Err("not a call");
@@ -634,10 +641,26 @@ fn decide_copy(
         Own::Join { .. }
     );
     let bracketed = !crate::keys::copy_bracket_off()
-        && !crate::use_analysis::bracketed_ref_args(data, caller, val).is_empty();
+        && !crate::use_analysis::bracketed_ref_args(data, caller, val).is_empty()
+;
+    if std::env::var("LOFT_TMP_SITEFACTS").is_ok() {
+        eprintln!(
+            "sitefacts\t{}\t{}\t{}\tjoined={joined}\tbracketed={bracketed}\tlocal={}",
+            data.def(caller).name,
+            data.def(*f).name,
+            v.map_or("(arg)".to_string(), |v| function.name(v).to_string()),
+            v.is_some_and(|v| !function.name(v).starts_with('_'))
+        );
+    }
     if !joined && !bracketed {
         return Err("not a join");
     }
+    // The wider shapes — a struct-enum answer, a parameter answered in an arm — are taken
+    // where the bind copies with a bracket: a rebind storing back, a temporary, a bracketed
+    // bind that is no join.  A first bind of a join lowers to the run-time join, which no
+    // bracket guards; there the copy only moves the join into the callee and leaves the
+    // caller a test over its buffer.
+    let relax = bracketed && (stored_back || v.is_none() || !joined || std::env::var("LOFT_TMP_RELAXALL").is_ok());
     if crate::keys::copy_variant_off() {
         return Err("LOFT_NO_COPY_VARIANT");
     }
@@ -658,7 +681,10 @@ fn decide_copy(
     }
     let mut mask = 0u64;
     for &i in &named {
-        if i >= 64 || copied_record(&attrs[i].typedef).is_none() {
+        if i >= 64
+            || copied_record(&attrs[i].typedef).is_none()
+            || (!relax && matches!(attrs[i].typedef.base(), Type::Enum(..)))
+        {
             return Err("the answered parameter is not a record");
         }
         mask |= 1u64 << i;
@@ -669,7 +695,7 @@ fn decide_copy(
     // it removes a bracket.
     for &i in &named {
         answers_params_whole(data, *f, i, mask, false).or_else(|e| {
-            if bracketed {
+            if relax && !tx("I") {
                 answers_params_whole(data, *f, i, mask, true)
             } else {
                 Err(e)
