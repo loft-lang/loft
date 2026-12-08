@@ -41,10 +41,11 @@ Counted from the passes' own tables ([README § P2](README.md#p2--the-validation
 | P3 links to a field and an element | 5 — P3-R1, C13, C14, C15, C18 | 35 | 2 marked so |
 | P4 record update | 1 — P4-R1 | 5 | 3 |
 | P5 user operators | 2 — P5-R1, P5-R2 | 10 | 5 |
+| P17 closures, first batch | 1 — P17-R1 | 5 | 4 |
 
-Before the passes, the catalogue pass settled seven more (C4, C6–C11).  Open as a
-recommendation, not ruled: C16 (removal from a list gets its own word) and C20 (an
-operator's operands are `const`).
+Before the passes, the catalogue pass settled seven more (C4, C6–C11).  C16
+(removal from a list is its own word) was ruled and built on 2026-12-07.  Open as a
+recommendation, not ruled: C20 (an operator's operands are `const`).
 
 ## The definition converges
 
@@ -54,8 +55,9 @@ four passes is a defect where the formal text already gave the answer — `(E-Le
 `(E-Once)`, `(Op-Eq)`, `(Op-Left)` — or a message, a gap or a cost.  The rules are close
 to complete where the passes looked; what is behind is the compiler.
 
-**The definition is ahead of the compiler, and that is the limit on its pace.**  Seven of
-these rulings are not built: C13, C14, C15, C18, P4-R1, P5-R1, P5-R2.  A ruling that is
+**The definition is ahead of the compiler, and that is the limit on its pace.**  On
+2026-12-08, with P4-R1 built, seven of these rulings are not: C13, C14, C15, C18, P5-R1,
+P5-R2, P17-R1.  A ruling that is
 not built hides the cases behind it — the reason for the pacing rule
 ([README § In-plan policy](README.md#in-plan-policy)) — so the definition cannot be
 finished by asking faster.

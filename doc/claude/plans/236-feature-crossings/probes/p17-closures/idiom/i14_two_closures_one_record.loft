@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-CapHeap): two closures write one captured record.
+// EXPECT: 3
+struct S { a: integer }
+fn main() { s = S { a: 0 }; inc = fn() -> integer { s.a += 1; s.a }; dbl = fn() -> integer { s.a *= 2; s.a }; inc(); dbl(); inc(); println("{s.a}"); }

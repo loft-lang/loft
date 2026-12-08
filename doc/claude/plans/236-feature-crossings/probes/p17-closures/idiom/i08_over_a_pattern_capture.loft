@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-CapScalar): a closure over a field an `is` pattern bound.
+// EXPECT: 14
+enum Shape { Circle { r: integer }, Dot }
+fn main() { s: Shape = Circle { r: 7 }; if s is Circle { r } { f = fn() -> integer { r * 2 }; println("{f()}"); } }

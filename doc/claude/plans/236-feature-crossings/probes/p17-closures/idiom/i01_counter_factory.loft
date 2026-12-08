@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-Escape), (L-CapWrite): two counters made by one factory count apart.
+// EXPECT: 1 2 1
+fn make() -> fn() -> integer { n = 0; fn() -> integer { n += 1; n } }
+fn main() { c1 = make(); c2 = make(); a = c1(); b = c1(); c = c2(); println("{a} {b} {c}"); }
