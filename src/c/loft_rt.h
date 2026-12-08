@@ -2687,6 +2687,20 @@ static loft_int loft_walk_item_at(loft_cx *cx, loft_int h) {
     return s ? (loft_int) s->item_at : -1;
 }
 
+/* `@FR-I-Replace` — the walk goes on over `v`, the copy of the vector its replaced source held,
+ * from the place it stands (`walks::onto`). */
+static void loft_walk_onto(loft_cx *cx, loft_ref v, loft_int h) {
+    if (!cx->nlive_walks) return;
+    loft_walk_slot *s = loft_walk_lookup(cx, h, 0);
+    if (!s) return;
+    uint32_t v_rec = 0;
+    loft_word len = 0;
+    loft_walk_vec_rec_len(cx, v, &v_rec, &len);
+    s->store_nr = v.store_nr;
+    s->vec_rec = v_rec;
+    s->holder = v;
+}
+
 static void loft_walk_end(loft_cx *cx, loft_int h) {
     if (!cx->nlive_walks) return;
     uint32_t idx = 0;

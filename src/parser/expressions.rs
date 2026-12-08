@@ -3489,7 +3489,7 @@ use a separate collection or add after the loop"
             if !is_view {
                 continue;
             }
-            let field = Self::field_at(to, *off);
+            let field = Self::field_at(to, *off, *coll_tp);
             let tp = i32::from(coll_tp | crate::database::CLEAR_KEYED_VIEW);
             ops.push(self.cl("OpClearKeyed", &[field, Value::Int(tp)]));
         }
@@ -3507,7 +3507,7 @@ use a separate collection or add after the loop"
     /// be the `vector` of the documented `vector<T>` + `hash<T[k]>` pairing as a
     /// keyed collection — and the clear may be reached from either member's assign.
     fn clear_group_primary(&mut self, to: &Value, off: u16, coll_tp: u16) -> Value {
-        let field = Self::field_at(to, off);
+        let field = Self::field_at(to, off, coll_tp);
         let is_plain_vector = matches!(
             self.database.types[coll_tp as usize].parts,
             Parts::Vector(_) | Parts::Array(_)
@@ -3554,7 +3554,7 @@ use a separate collection or add after the loop"
             if !is_view || off == byte_off {
                 continue;
             }
-            let field = Self::field_at(to, off);
+            let field = Self::field_at(to, off, coll_tp);
             let tp = i32::from(coll_tp | crate::database::CLEAR_KEYED_VIEW);
             ops.push(self.cl("OpClearKeyed", &[field, Value::Int(tp)]));
         }
@@ -3609,7 +3609,7 @@ use a separate collection or add after the loop"
             if off == byte_off {
                 continue;
             }
-            let field = Self::field_at(to, off);
+            let field = Self::field_at(to, off, coll_tp);
             // The struct and the primary's field, so the op can settle a repeated key across
             // every keyed member (loft#1576); `u16::MAX` when no field sits at the offset,
             // which indexes the view and settles nothing, as before.
@@ -4473,12 +4473,18 @@ use a separate collection or add after the loop"
         Some(Value::Insert(ops))
     }
 
-    fn field_at(to: &Value, off: u16) -> Value {
+    /// `to`, a read of one member of a linked group (`OpGetField(base, off, tp)`), turned into
+    /// the read of the member at `off`, whose type is `tp`.
+    pub(super) fn field_at(to: &Value, off: u16, tp: u16) -> Value {
         let mut out = to.unspan().clone();
         if let Value::Call(_, args) = &mut out
             && let Some(slot) = args.get_mut(1)
         {
             *slot = Value::Int(i32::from(off));
+            // The field's own type, as a read of it names it (the sibling's was copied in).
+            if let Some(t) = args.get_mut(2) {
+                *t = Value::Int(i32::from(tp & !crate::database::CLEAR_KEYED_VIEW));
+            }
         }
         out
     }
@@ -5967,7 +5973,7 @@ use a separate collection or add after the loop"
         }
         self.check_iter_safety(to, f_type, op);
         self.check_loop_source_write(to, op, f_type);
-        self.record_replace_write(to, op);
+        self.record_replace_write(to, op, f_type);
         // `@FR-H-RefHome`, `@FR-H-Removed` — a local vector a stored reference names into is
         // emptied IN PLACE when reassigned, as a field's `v = …` is: its records are removed,
         // so the reference reads null, where a fresh store would free them under it.

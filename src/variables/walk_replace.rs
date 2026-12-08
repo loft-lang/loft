@@ -115,7 +115,30 @@ pub(crate) enum WalkRewrite {
 pub(crate) struct WalkSite {
     pub src_places: Vec<ReplacePlace>,
     pub direct_writes: Vec<ReplacePlace>,
+    /// The keyed collections the body inserts into whose element holds the walked vector: a
+    /// same-key insert replaces that element (`@FR-I-Write`).
+    pub inserts: Vec<ReplacePlace>,
     pub rewrite: WalkRewrite,
+}
+
+/// A walk whose body or filter is being parsed: its source places, and the writes so far that
+/// may replace one of them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ActiveWalk {
+    pub src: Vec<ReplacePlace>,
+    pub writes: Vec<ReplacePlace>,
+    pub inserts: Vec<ReplacePlace>,
+}
+
+/// A statement that may replace the source of a walk it sits in, in source order: the parser
+/// wraps it in a `walk replace` block (`Parser::walk_write_mark`), and the isolation pairs the
+/// n-th such block with the n-th entry here (`@FR-I-Replace`).
+#[derive(Clone, Debug)]
+pub(crate) struct MarkedWrite {
+    /// The place written: replaced by `=`, or the keyed collection a `+=` inserts into.
+    pub place: ReplacePlace,
+    /// For a keyed insert: the struct that holds the key fields, and their names.
+    pub keyed: Option<(u32, Vec<String>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -140,8 +163,9 @@ pub(crate) struct WriteEvent {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WalkReplaceFn {
     pub next_seq: u32,
-    pub active_walks: Vec<(Vec<ReplacePlace>, Vec<ReplacePlace>)>,
+    pub active_walks: Vec<ActiveWalk>,
     pub writes: Vec<WriteEvent>,
+    pub marks: Vec<MarkedWrite>,
     pub walks: Vec<WalkSite>,
     pub cursors: Vec<CursorSite>,
 }

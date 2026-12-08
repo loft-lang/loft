@@ -240,6 +240,23 @@ impl Parser {
                 }
                 Some(Value::Call(*d, out))
             }
+            // `vv[k]!`, the view an unwrap took: its null check passed when the view was
+            // taken, and the moves keep the index on that vector, so the re-read is the chain
+            // the check read (`@FR-I-Position`).  The walked vector's own removal makes the
+            // index null, and that re-read the empty vector, as for a view taken plainly.
+            Value::Block(bl)
+                if bl.name == "ncr"
+                    && matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(_))) =>
+            {
+                let Some(Value::Var(t)) = bl.operators.last().map(Value::unspan) else {
+                    return None;
+                };
+                let defs = definitions(e, *t);
+                let [def] = defs.as_slice() else {
+                    return None;
+                };
+                self.stable_view(def, loop_node, scope, depth + 1)
+            }
             _ => None,
         }
     }
@@ -248,15 +265,23 @@ impl Parser {
 /// Every non-null value `code` assigns to `v`, each statement once: a statement inside a loop
 /// counts once, as the view it defines is taken again before each use.
 pub(super) fn definitions(code: &Value, v: u16) -> Vec<Value> {
-    let mut out = Vec::new();
-    code.walk(&mut |n| {
-        if let Value::Set(x, rhs) = n
+    // A `walk switch` rebinds a walk's view to the walk's own copy at a replace
+    // (`@FR-I-Replace`): the view still names the vector it was bound to, which the walk
+    // follows up to there, so the switch is no definition of it.
+    fn go(n: &Value, v: u16, out: &mut Vec<Value>) {
+        if matches!(n.unspan(), Value::Block(b) if b.name == "walk switch") {
+            return;
+        }
+        if let Value::Set(x, rhs) = n.unspan()
             && *x == v
             && !matches!(rhs.unspan(), Value::Null)
         {
             out.push(rhs.unspan().clone());
         }
-    });
+        n.unspan().for_each_child(&mut |c| go(c, v, out));
+    }
+    let mut out = Vec::new();
+    go(code, v, &mut out);
     out
 }
 

@@ -21,6 +21,13 @@ skips copying a walked or cursor-cast collection whose source place is replaced 
 the walk (`Parser::isolate_replaced_walk_sources`), reproducing the freed-store read and
 switched-collection faults caught by `rules/iteration/I-Replace/`.
 
+**`LOFT_NO_WALK_LATE_COPY=1`** (`@FR-I-Replace`, `@FR-I-Position`, default-ON, post-pass-2, BOTH
+backends) copies a replaced walk's collection at the walk's start instead of at the replace
+(`isolate_at_the_replace`), so the walk loses the moves made before the replace and a
+same-key re-insert into a keyed holder reads a replaced element.  The bisect step when a walk
+whose source a marked statement replaces answers wrong; `LOFT_WALK_LOUD=1` names each walk
+copied at its start, with its reason.
+
 **`LOFT_NO_WALK_PLAIN=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2, BOTH
 backends) registers every vector and slice walk in the runtime active-walk table (`OpWalkBegin` /
 `OpWalkStep` / `OpWalkEnd`), even when no element move, `CallRef`, or `yield` can reach the
@@ -91,6 +98,15 @@ beside each move: a move before the element shifts the index, and a forward walk
 cursor kept beside the index that each move shifts too (`follow_moves_in_a_plain_walk`,
 `walk_follow.rs`).
 The bisect step when such a walk skips or repeats an element after a removal or an insert.
+The same form follows a `clear` (a forward walk then stands before the first place) and has
+`x#last` read the cursor.
+
+**`LOFT_NO_WALK_FIXUP_SLICE=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2,
+BOTH backends) registers a walk over a slice whose every move its own body makes, where the
+rule follows them as above and moves the bound the step reads, the end forward and the start
+walking `rev`, beside each move before it (`follow_moves_in_a_plain_walk`, `walk_follow.rs`).
+The bisect step when a slice walk gives an element past its end, or stops short of it, after
+a move.
 
 **`LOFT_NO_WALK_HOLDER_MOVES=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2,
 BOTH backends) registers a walk over `vv[k]` whose every move is an insert or a removal its body

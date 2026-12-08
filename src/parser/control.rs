@@ -1363,7 +1363,9 @@ impl Parser {
             let saved_stmt_if = self.stmt_if_pending;
             self.stmt_if_pending = self.lexer.peek_token("if") || self.lexer.peek_token("match");
             let pending_before = self.pending_arm_mismatch.take();
+            let outer_walk_mark = std::mem::replace(&mut self.walk_write_mark, false);
             t = self.expression(&mut n);
+            let walk_marked = std::mem::replace(&mut self.walk_write_mark, outer_walk_mark);
             if self.lexer.has_token("..") {
                 self.lexer.has_token("=");
                 if !self.lexer.peek_token(";") && !self.lexer.peek_token("}") {
@@ -1607,6 +1609,15 @@ impl Parser {
                     self.prove_variant(subj, discs);
                 }
             }
+            // `@FR-I-Replace` — a statement that may replace an enclosing walk's source is
+            // bracketed by two empty `walk replace` blocks, where the isolation puts the walk's
+            // copy; its own statements stay where they are, in this block's scope.
+            let bracket_walk_write = walk_marked
+                && !matches!(n.unspan(), Value::Null)
+                && !matches!(n.unspan(), Value::Insert(ls) if ls.is_empty());
+            if bracket_walk_write {
+                l.push(v_block(Vec::new(), Type::Void, "walk replace"));
+            }
             if let Value::Insert(ls) = n {
                 let spliced = !ls.is_empty();
                 Self::move_insert_elements(&mut l, ls);
@@ -1688,6 +1699,9 @@ impl Parser {
                 }
             } else {
                 l.push(n);
+            }
+            if bracket_walk_write {
+                l.push(v_block(Vec::new(), Type::Void, "walk replace end"));
             }
             // @PLN152 step 5 — offer this statement's narrow store to the next one, but only
             // once the pushed node really carries the `OpRangeDefault` guard the fused form
