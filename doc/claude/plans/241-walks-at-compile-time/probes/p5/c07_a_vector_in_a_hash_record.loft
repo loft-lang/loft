@@ -9,7 +9,7 @@ struct Db { bags: hash<Bag[name]> }
 fn main() {
   db = Db { bags: [Bag { name: "a", items: [1, 2, 3, 4] }] };
   out = "";
-  for e in db.bags["a"].items { out += "{e} "; if e == 2 { db.bags["a"].items.remove(0); } }
-  it = db.bags["a"].items;
+  for e in db.bags["a"]!.items { out += "{e} "; if e == 2 { db.bags["a"]!.items.remove(0); } }
+  it = db.bags["a"]!.items;
   println("{out}| {it[0]},{it[1]},{it[2]}");
 }

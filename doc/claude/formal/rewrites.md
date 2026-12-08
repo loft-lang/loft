@@ -8698,7 +8698,8 @@ in `src/c/loft_rt.h`.
 
 ```
   (R-WalkPlain)  a walk over a vector or vector slice whose body and filter contain no `yield`,
-                 no unresolved `CallRef`, no element-moving operation (`insert`, `remove`,
+                 no unresolved `CallRef` and no call of a function that makes one, no
+                 element-moving operation (`insert`, `remove`,
                  `clear`, `keep_range`, `prepend`, `rotate`, or a `Col-Group` sibling removal —
                  except the walk's own inline `x#remove` on a whole-vector walk without `x#last`,
                  which rewinds its own counter in place, and an insert or a removal the body
@@ -8744,6 +8745,11 @@ it, which each move shifts as it shifts the index; the removal of the current el
 the cursor on the index, where the element after it now is, and an insert there is ahead of
 the walk (`(I-Position)`'s lowering table; `LOFT_NO_WALK_FIXUP=1`, guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-that-moves-its-own-vector-follows-each-move-without-the-table.loft`).
+A closure the body calls moves the caller's place each capture was built from, read off the
+walk's own snapshot (`LOFT_NO_WALK_CLOSURE_BUILDS=1` reads none), and a function that calls a
+function value nothing resolves may move anything that value captured, so a walk that calls one
+stays on the table (`LOFT_NO_WALK_OPAQUE_CALLEE=1`; guard
+`loft-suite/rules/iteration/I-Position/2840-a-walk-follows-a-move-a-closure-over-the-walked-vector-makes.loft`).
 A walk whose holder grows as well re-reads its vector past the growth too.  A walk over
 `vv[k]` whose holder `vv` inserts or removes in the walk's body reads its vector at `vv[at]`,
 `at` moved beside each such move by the same fix-up; the removal of the walked vector ends the

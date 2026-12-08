@@ -87,8 +87,9 @@ step when a write through the loop variable before its own removal is lost on a 
 **`LOFT_NO_WALK_FIXUP=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2, BOTH
 backends) registers a walk whose every move is an insert or a removal its own body makes by a
 name of the walked vector, where the rule keeps its plain step and writes the index's fix-up
-beside each move: a move before the element shifts the index, the element's own removal sets
-a flag the next forward step reads to stay (`follow_moves_in_a_plain_walk`, `walk_follow.rs`).
+beside each move: a move before the element shifts the index, and a forward walk steps to a
+cursor kept beside the index that each move shifts too (`follow_moves_in_a_plain_walk`,
+`walk_follow.rs`).
 The bisect step when such a walk skips or repeats an element after a removal or an insert.
 
 **`LOFT_NO_WALK_HOLDER_MOVES=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2,
@@ -98,3 +99,16 @@ moves `at` beside each such move; the removal of the walked vector itself ends t
 (`follow_holder_moves`, `walk_holder.rs`; `follow_holder_index`, `walk_follow.rs`).  The bisect
 step when a walk over an element of a vector skips, repeats or outlives that element after the
 holder inserted or removed before it.
+
+**`LOFT_NO_WALK_CLOSURE_BUILDS=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2,
+BOTH backends) reads the closure records a walk's function builds off its emptied definition,
+as none: a closure over the walked vector, called in the body, then moves or reorders nothing
+the walk can see (`FnWalkEnv::clos_builds`, `walk_position.rs`).  The bisect step when a walk
+skips an element, or never ends, after a closure it calls moved the walked vector, or a
+closure's reorder is not refused.
+
+**`LOFT_NO_WALK_OPAQUE_CALLEE=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON,
+post-pass-2, BOTH backends) reads no function as calling a function value nothing resolves, so
+a walk whose body calls such a function (`run(f: fn()) { f() }`, a closure calling another)
+keeps its plain step (`Parser::opaque_callers`, `walk_position.rs`).  The bisect step when a
+walk skips an element, or a reorder does not halt, after a call that runs a function value.

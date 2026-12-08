@@ -98,10 +98,16 @@ struct FnWalkEnv<'a> {
     links: HashMap<u16, ReplacePlace>,
     aliases: HashMap<u16, ReplacePlace>,
     fnref_targets: HashMap<u16, Vec<(u32, u16)>>,
+    /// The closure records the walk's function builds, per record local the captured places by
+    /// field offset, read off the same snapshot: a closure that moves a vector it captured moves
+    /// the caller's place it was built from.
+    clos_builds: HashMap<u16, HashMap<u16, ReplacePlace>>,
     reorder_map: &'a EffectMap,
     move_map: &'a EffectMap,
     grow_map: &'a EffectMap,
     shared_at_calls: &'a HashMap<(u32, u16, u16), &'static str>,
+    /// The functions whose run may call a function value no bind resolves (`opaque_callers`).
+    opaque_callers: &'a std::collections::HashSet<u32>,
     op_ids: WalkOpIds,
     walk_tp: Type,
     /// The function's code before the rewrite: where the holder form finds each view's
@@ -146,6 +152,7 @@ impl Parser {
         self.inject_stdlib_sort_reorder_guards();
         let (reorder_map, move_map, grow_map) = self.build_vector_effect_maps(op_ids);
         let shared_at_calls = self.param_pairs_shared_at_calls();
+        let opaque_callers = self.opaque_callers();
         let walk_tp = self.data.def(op_ids.begin).returned.clone();
 
         let def_count = self.data.definitions();
@@ -172,6 +179,13 @@ impl Parser {
             let aliases =
                 collect_local_source_aliases(&code_snapshot, &self.data.def(d_nr).variables, self);
             let fnref_targets = collect_fnref_targets(&code_snapshot);
+            // `LOFT_NO_WALK_CLOSURE_BUILDS=1` reads them off the emptied definition, as none.
+            let clos_builds =
+                if crate::env_once!(std::env::var_os("LOFT_NO_WALK_CLOSURE_BUILDS").is_some()) {
+                    HashMap::default()
+                } else {
+                    collect_closure_builds(&code_snapshot, &self.data, self)
+                };
             let def = self.data.def(d_nr);
             let is_coroutine = matches!(def.returned.base(), Type::Iterator(..));
             let file_str = def.position.file.as_str();
@@ -193,10 +207,12 @@ impl Parser {
                 links,
                 aliases,
                 fnref_targets,
+                clos_builds,
                 reorder_map: &reorder_map,
                 move_map: &move_map,
                 grow_map: &grow_map,
                 shared_at_calls: &shared_at_calls,
+                opaque_callers: &opaque_callers,
                 op_ids,
                 walk_tp: walk_tp.clone(),
                 code: code_snapshot,
@@ -672,6 +688,55 @@ impl Parser {
         clippy::too_many_lines,
         reason = "single fixpoint build over reorder, move, and grow maps"
     )]
+    /// `@FR-I-Position` — the functions whose run may call a function value that no bind in
+    /// them resolves: one whose body makes such a call, or one that calls such a function,
+    /// directly or through a function value it resolves.  Such a value may be a closure over
+    /// any vector, so the move maps cannot say what the call moves: a walk whose body calls one
+    /// keeps the table, as a walk whose own body calls an unresolved value does
+    /// (`callref_can_reach_source`).  `LOFT_NO_WALK_OPAQUE_CALLEE=1` reads none.
+    fn opaque_callers(&self) -> std::collections::HashSet<u32> {
+        let mut out = std::collections::HashSet::new();
+        if crate::env_once!(std::env::var_os("LOFT_NO_WALK_OPAQUE_CALLEE").is_some()) {
+            return out;
+        }
+        let mut calls: Vec<(u32, Vec<u32>)> = Vec::new();
+        for d_nr in 0..self.data.definitions() {
+            let def = self.data.def(d_nr);
+            if !matches!(def.def_type, DefType::Function)
+                || matches!(def.code.unspan(), Value::Null)
+            {
+                continue;
+            }
+            let targets = collect_fnref_targets(&def.code);
+            let mut callees = Vec::new();
+            let mut opaque = false;
+            def.code.walk(&mut |n| match n {
+                Value::Call(d, _) => callees.push(*d),
+                Value::CallRef(fv, _) => match targets.get(fv) {
+                    Some(t) if !t.is_empty() => callees.extend(t.iter().map(|(d, _)| *d)),
+                    _ => opaque = true,
+                },
+                _ => {}
+            });
+            if opaque {
+                out.insert(d_nr);
+            } else {
+                calls.push((d_nr, callees));
+            }
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (d_nr, callees) in &calls {
+                if !out.contains(d_nr) && callees.iter().any(|c| out.contains(c)) {
+                    out.insert(*d_nr);
+                    changed = true;
+                }
+            }
+        }
+        out
+    }
+
     fn build_vector_effect_maps(&self, op_ids: WalkOpIds) -> (EffectMap, EffectMap, EffectMap) {
         let mut reorder_map: EffectMap = HashMap::default();
         let mut move_map: EffectMap = HashMap::default();
@@ -936,20 +1001,21 @@ impl Parser {
         grow_map: &EffectMap,
         links: Option<&HashMap<u16, ReplacePlace>>,
         aliases: Option<&HashMap<u16, ReplacePlace>>,
-        fnrefs: Option<&HashMap<u16, Vec<(u32, u16)>>>,
+        snapshot: Option<&FnWalkEnv<'_>>,
     ) -> (Vec<ReplacePlace>, Vec<ReplacePlace>, Vec<ReplacePlace>) {
         let def = self.data.def(d_nr);
         // A walk's own function is rewritten with its body taken out of the definition, so
-        // the binds of its function values come from the walk's snapshot (`FnWalkEnv`); read
-        // off the empty body, `g = flip; g(v)` reordered nothing a walk over `v` could see.
-        let own;
-        let fnref_targets = if let Some(t) = fnrefs {
-            t
+        // the binds of its function values and the closure records it builds come from the
+        // walk's snapshot (`FnWalkEnv`); read off the empty body, `g = flip; g(v)` reordered
+        // nothing a walk over `v` could see, and a closure over `v` moved nothing of it.
+        let (own_refs, own_builds);
+        let (fnref_targets, clos_builds) = if let Some(env) = snapshot {
+            (&env.fnref_targets, &env.clos_builds)
         } else {
-            own = collect_fnref_targets(&def.code);
-            &own
+            own_refs = collect_fnref_targets(&def.code);
+            own_builds = collect_closure_builds(&def.code, &self.data, self);
+            (&own_refs, &own_builds)
         };
-        let clos_builds = collect_closure_builds(&def.code, &self.data, self);
         let empty = HashMap::default();
         let links_map = links.unwrap_or(&empty);
         let aliases_map = aliases.unwrap_or(&empty);
@@ -963,7 +1029,7 @@ impl Parser {
                     *callee,
                     args,
                     u16::MAX,
-                    &clos_builds,
+                    clos_builds,
                     links_map,
                     aliases_map,
                     reorder_map,
@@ -973,7 +1039,7 @@ impl Parser {
                     *callee,
                     args,
                     u16::MAX,
-                    &clos_builds,
+                    clos_builds,
                     links_map,
                     aliases_map,
                     move_map,
@@ -983,7 +1049,7 @@ impl Parser {
                     *callee,
                     args,
                     u16::MAX,
-                    &clos_builds,
+                    clos_builds,
                     links_map,
                     aliases_map,
                     grow_map,
@@ -999,7 +1065,7 @@ impl Parser {
                             target_d,
                             args,
                             clos_var,
-                            &clos_builds,
+                            clos_builds,
                             links_map,
                             aliases_map,
                             reorder_map,
@@ -1009,7 +1075,7 @@ impl Parser {
                             target_d,
                             args,
                             clos_var,
-                            &clos_builds,
+                            clos_builds,
                             links_map,
                             aliases_map,
                             move_map,
@@ -1019,7 +1085,7 @@ impl Parser {
                             target_d,
                             args,
                             clos_var,
-                            &clos_builds,
+                            clos_builds,
                             links_map,
                             aliases_map,
                             grow_map,
@@ -1607,7 +1673,7 @@ impl Parser {
             env.grow_map,
             Some(&env.links),
             Some(&env.aliases),
-            Some(&env.fnref_targets),
+            Some(env),
         );
         for p in cr {
             push_unique(&mut reorders, p);
@@ -2077,9 +2143,16 @@ impl Parser {
             s.walk(&mut |n| match n {
                 Value::Yield(_) => has_yield = true,
                 Value::Call(d, _) if *d == env.op_ids.cursor_rem => has_cursor_remove = true,
+                // A callee that may call a function value nothing resolves moves what that
+                // value moves, which no map says (`opaque_callers`).
+                Value::Call(d, _) if env.opaque_callers.contains(d) => has_opaque_callref = true,
                 Value::CallRef(fn_var, args) => {
-                    let resolved = env.fnref_targets.get(fn_var).is_some_and(|t| !t.is_empty());
+                    let targets = env.fnref_targets.get(fn_var);
+                    let resolved = targets.is_some_and(|t| !t.is_empty());
                     if !resolved && Self::callref_can_reach_source(*fn_var, args, src_places, env) {
+                        has_opaque_callref = true;
+                    }
+                    if targets.is_some_and(|t| t.iter().any(|(d, _)| env.opaque_callers.contains(d))) {
                         has_opaque_callref = true;
                     }
                 }
@@ -2138,7 +2211,7 @@ impl Parser {
                 env.grow_map,
                 Some(&env.links),
                 Some(&env.aliases),
-                Some(&env.fnref_targets),
+                Some(env),
             );
             for p in cm {
                 push_unique(&mut call_moves, p);
