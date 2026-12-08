@@ -10777,16 +10777,20 @@ fn copied_place_callee(data: &Data, func: &Function, arg: &Value) -> Option<u32>
         return None;
     }
     // Deps are variable numbers in the CALLEE's frame, and its parameters come first, so a
-    // dep below the argument count names the argument the caller supplied for it.
-    def.returned()
+    // dep below the argument count names the argument the caller supplied for it.  A copy
+    // variant's return names none of the parameters it answers a copy of: its mask does.
+    let copied = data.twins.copied_params(*fn_nr);
+    let author_arg = |j: usize| {
+        inner_args
+            .get(j)
+            .is_some_and(|a| matches!(a.unspan(), Value::Var(v) if !func.name(*v).starts_with('_')))
+    };
+    (def.returned()
         .depend()
         .iter()
-        .any(|&j| {
-            inner_args.get(j as usize).is_some_and(
-                |a| matches!(a.unspan(), Value::Var(v) if !func.name(*v).starts_with('_')),
-            )
-        })
-        .then_some(*fn_nr)
+        .any(|&j| author_arg(j as usize))
+        || (0..64).any(|j| copied & (1u64 << j) != 0 && author_arg(j)))
+    .then_some(*fn_nr)
 }
 
 /// The call each `__lift_N` temporary (and each `__place_N` a compound assignment binds) holds,

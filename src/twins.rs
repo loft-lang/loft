@@ -256,6 +256,24 @@ impl Twins {
         self.ir_origin.get(&def_nr).copied().unwrap_or(def_nr)
     }
 
+    /// `@PLN239` P4 S5 — the parameters copy variant `def_nr` (`f@cp<mask>`) answers as a COPY
+    /// of themselves, where its origin answered them as themselves; `0` for any other
+    /// definition.  The variant's return names none of them, so a question about what a call
+    /// may answer a copy of asks this beside the return's deps.
+    #[must_use]
+    pub fn copied_params(&self, def_nr: u32) -> u64 {
+        self.entries
+            .iter()
+            .find_map(|(key, body)| match body {
+                TwinBody::Ir(d) if *d == def_nr => key.assume.0.iter().find_map(|a| match a {
+                    Assumption::Copied(mask) => Some(*mask),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .unwrap_or(0)
+    }
+
     /// Every `(variant_def_nr, origin_def_nr)` pair recorded for IR twins.
     pub fn ir_origins(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         self.ir_origin.iter().map(|(&v, &o)| (v, o))
