@@ -209,8 +209,8 @@ this", which no one without the key can move.
   unless `--allow-stale` or `--offline`, so a mirror or network that keeps serving an old
   signed feed is noticed however often it is read.  A copy no key of ours signed (a registry
   of one's own, `--allow-unsigned`) promises no re-signing and is aged by its read.  Guard:
-  `a_replayed_signed_feed_is_as_old_as_its_signature` (`tests/registry_e2e.rs`), on the
-  registry's own feed of 2026-11-20.
+  `a_replayed_signed_feed_is_as_old_as_its_signature` (`tests/registry_e2e.rs`), on a feed
+  the registry signed (`tests/fixtures/registry_replayed_feed`).
 
 ### Two-stage bootstrap — interim `K_tmp` → permanent `K_real`
 
