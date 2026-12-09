@@ -75,6 +75,7 @@ and `--native`.  Each file's header says what holds.
 |---|---|
 | `pass_is_a_value.loft` | A pass holding its window ends where its value ends, in a block and in a helper |
 | `pass_misuse_is_seen.loft` | An early `return` ends a pass; `present` inside a pass and a nested pass are detectable |
+| `pass_ends_by_drop.loft`, `pass_ends_by_call.loft`, `pass_ends_by_closure.loft` | **A pass ends by its drop hook** (owner, 2026-12-09).  An explicit `end()` leaves the pass open where it is forgotten or an early `return` skips it; a closure ends it as surely but makes every caller draw inside a lambda.  The drop's one hazard, a pass bound at function level outliving a later `present`, is refused and recorded, never silent |
 | `materials_share_textures.loft` | Materials share a shader and textures; each texture released once |
 | `const_is_deep.loft` | A draw's receiver cannot be `const`: the receiver is what a draw changes |
 | `reference_field_drops_once.loft` | loft#2597, the fix the materials stand on |
