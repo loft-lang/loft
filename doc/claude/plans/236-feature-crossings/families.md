@@ -234,7 +234,7 @@ Main @ `3a1ff6f65`, both backends, cells in
   non-null type: `s01`, `s03`, `s07`, both backends, no diagnostic.  The cost is a silent
   wrong answer: `"{env_variable("MISSING")}/cfg"` is `null/cfg` (`s08`).  Declaring `text?`
   does not by itself stop that line: a `text?` in a format hole renders `null` by
-  `(F-Render)`, with no word (`s10`): § A nullable value in a format hole.
+  `(F-Render)`, with no word (`s10`): § A nullable value in a format hole — ruled W.
 - **Programs already treat them as nullable.**  The consumers write
   `env_variable("PWD") ?? "."`; the `??` on a non-null `text` is accepted without advice.
   Uses outside tests: `as_text` 55, `as_number` 18, `as_long` 5, `env_variable` 62 in the
@@ -297,7 +297,7 @@ Measured: `s07`, `s09` on both backends, the call-site counts, the seven languag
 Assumed: the JSON libraries as documented; the counts are a regex over source, so a site is
 classified by the token after the call.
 
-### A nullable value in a format hole
+### A nullable value in a format hole — ruled W
 
 N types `env_variable` `text?`, and the warning it buys lands where the result is stored.  A
 format hole is not a store: `"{env_variable("MISSING")}/cfg"` still reads `null/cfg` (`s10`).
@@ -338,16 +338,57 @@ The question is whether a hole is one of `(N-Store)`'s slots.
 | **E** render nothing | change `(F-Render)`'s null rows to `""` | `"{t}/cfg"` becomes `/cfg`, the root directory, without a word; a null field still renders `null` (`(F-Render-Fields)`), so a value and its field disagree |
 | **R** refuse | an error, as Rust does | stricter than every other slot (`(N-Store)` errors only on narrow widths); the consumers' 3 report lines stop compiling |
 
-**Recommended: W.**  It is the rule loft already has, applied to the one slot that skips it:
-the warning, its text and its cures are `(N-Store)`'s, and the census puts 102 of its 106 hits
-where a broken invariant today writes the word `null` into data or code.  It closes the gap N
-left: with `env_variable` typed `text?`, W is what makes `"{env_variable("MISSING")}/cfg"`
-speak.  S keeps the gap, E moves it, P contradicts `s11`, R is stricter than the rule.
+**Ruled — a nullable value in a format hole (owner, 2026-12-09): W.**  It is the rule loft
+already has, applied to the one slot that skips it: the warning, its text and its cures are
+`(N-Store)`'s, and the census puts 102 of its 106 hits where a broken invariant today writes
+the word `null` into data or code.  It closes the gap N left: with `env_variable` typed
+`text?`, W is what makes `"{env_variable("MISSING")}/cfg"` speak.  S keeps the gap, E moves
+it, P contradicts `s11`, R is stricter than the rule.  `s03`, `s08`, `s10` and `s12` expect
+the warning, today's answer kept as their `TODAY` line; the rule's text is `(N-Store)`'s slot
+list with the hole added.
 
 Measured: `s10`–`s13` on both backends, the census above, the six languages run.  Assumed:
 the 20 consumer files that did not compile (library version skew, a missing native shim,
 programs main now refuses) hold no more nullable holes than the 289 that did; the compiler census covers what
 its two entry points load.
+
+### Under W: printing a null on purpose
+
+W warns on `"n={n}"`.  A report that means to print the missing value needs a spelling for it,
+and W's warning has to name it.  Is a new one wanted?
+
+- **The spellings that exist already cover it** (both backends):
+  - `n as text` is the DISPLAY conversion (`(F-Mode)`): a null `integer?` or `float?` becomes
+    the four characters `null`, a present `text` (`s14`: length 4, not null).  The hole then
+    holds a `text`, and W has nothing to say.
+  - A `text?` takes a word with `??`, whose default has its own type: `{t ?? "-"}` (`s15`).
+  - A word of one's own for a number: a guard, `{if n == null { "-" } else { "{n}" }}`; the
+    `else` arm sees `n` as present, an argument there does not warn (`s18`).
+  - The rest are `(N-Store)`'s cures: `n!`, `n ?? 0`, `n?`.
+- **What the census asks for.**  Of the 106 nullable holes, one prints a null on purpose: the
+  self-hosted front end's `println("{o.value}")`, the result of the program it ran.  The
+  consumers' 3 have nulls that cannot happen (`!`); the other 102 build data.
+- **Two candidate spellings collide with something.**  `{n ?? "-"}`, the form JavaScript,
+  Ruby and Python use (run: [`langs/fallback_run.sh`](probes/services/langs/fallback_run.sh)),
+  is refused: `??`'s default must have the value's type (`s16`).  `{n:?}` is taken: `?` after
+  the colon is a fill character, `{n:?>5}` is `????3` (`s17`).  Java's
+  `Objects.toString(n, "-")` and Rust's `map_or` are functions, Rust's `{:?}` prints `None`.
+
+| | Printing a missing value on purpose | What it costs |
+|---|---|---|
+| **G** the spellings that exist | `as text` for a number (`null`), `?? "word"` for a text, a guard for a number with a word of one's own | nothing new; W's warning lists them; a number with its own word takes a guard (one site in ~9,200 holes wants a null printed at all) |
+| **T** `??` with a text default, in a hole only | `{n ?? "-"}` | one expression types two ways by position: refused on a line of its own, accepted in a hole; `??`'s rule gains its first exception |
+| **T′** `??` with a text default everywhere | `n ?? "-"` types `text` (the value rendered, or the default) | `??` stops being a discharge of `τ?` to `τ`: `x = n ?? "0"` silently makes `x` a `text`, which `(N-Store)` and every `??` reader assume it is not |
+| **J** `:j` on a nullable scalar, exempt from W | `{n:j}` gives `3` or `null` | `:j` is refused on numbers and text today; it duplicates `as text` for a number, and on a text it quotes (`"ab"`), so it is not the same text with `null` added |
+| **D** a new spec `{n:?}` | | collides with the fill character (`s17`) |
+
+**Recommended: G.**  W needs no new syntax: every case has a spelling today, each a conversion
+or a discharge the reader can see, and that is W's invariant — a null reaches text only through
+a spelling that names it.  T and T′ change what `??` means, J duplicates `as text`, D collides.
+The one site the census found becomes `{o.value as text}`.
+
+Measured: `s14`–`s18` on both backends, five languages run.  Assumed: the census's single
+on-purpose site is representative; more code that prints nulls on purpose would weigh for T.
 
 ## Capabilities — ruled R2
 

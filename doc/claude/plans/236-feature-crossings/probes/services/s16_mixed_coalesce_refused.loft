@@ -1,0 +1,8 @@
+// The spelling dynamic languages use for a missing number (`${n ?? "-"}`) is refused: `??`'s
+// default must have the value's type, in a hole as anywhere.
+fn count(k: text) -> integer? { if k == "a" { 3 } else { null } }
+fn main() {
+  n = count("b");
+  println("n={n ?? "-"}");
+}
+// EXPECT: error[coalesce-default-type-mismatch]

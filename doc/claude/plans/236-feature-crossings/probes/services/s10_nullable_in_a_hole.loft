@@ -1,8 +1,9 @@
-// The premise of the services' N: a `text?` in a format hole.  (F-Render): "an absent value
-// renders `null`".  If a hole takes a `text?` without a word, N does not stop s08's "null/cfg".
+// A `text?` in a format hole.  Ruled W: the hole is an (@FR-N-Store) slot, so it warns as
+// `println(t)` does (s11); (F-Render) renders `null` without a word until it is built.
 fn lookup(k: text) -> text? { if k == "HOME" { "/h" } else { null } }
 fn main() {
   t = lookup("MISSING");
   println("{t}/cfg");
 }
-// EXPECT: null/cfg
+// EXPECT: warning: a nullable `text?`
+// TODAY, before W is built: null/cfg

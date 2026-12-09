@@ -1,10 +1,9 @@
-// The use the (N-Domain) break costs: a missing variable typed `text` is formatted into a path.
-// Under (N-Domain) `env_variable` types `text?` and this line is refused unless discharged
-// (@FR-N-Store), or it answers the empty text (D-Text) and the path is "/cfg".  The EXPECT
-// takes the second; either is right, "null/cfg" is not.
+// The use the (N-Domain) break costs: a missing variable formatted into a path.  Ruled N
+// (`env_variable` is `text?`) and W (a format hole is an (@FR-N-Store) slot): the line warns,
+// and its cure is a discharge — `?? "."`, a guard, or `!`.
 fn main() {
   home = env_variable("LOFT_SURELY_NOT_SET_7731");
   println("{home}/cfg");
 }
-// EXPECT: /cfg
-// TODAY, before (N-Domain) holds here: null/cfg
+// EXPECT: warning: a nullable `text?`
+// TODAY, before N and W are built: null/cfg
