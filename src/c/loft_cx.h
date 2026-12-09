@@ -6,7 +6,10 @@
  * function as its first argument `cx`, as the rustc writer hands its `Stores` cell.  The main
  * thread's is `loft_main_cx`; a `par` worker's is made by the thread that starts it
  * (`loft_par_job_init`), and a worker reaches the stores it shares with that thread only through
- * its own table.  Nothing here is a thread-local: `@FR-C-Own`, `@FR-C-Shared`.
+ * its own table.  Nothing here is a thread-local (`@FR-C-Own`, `@FR-C-Shared`): a thread-local
+ * taxes every store retrieval across sequential code on `par`'s behalf, and building the worker's
+ * context on the starter keeps worker-creation cost measurable on the initiator rather than buried
+ * inside the workers' own algorithms.
  *
  * It comes right after `loft_cc.h` in every unit (and after `loft_width.h`, whose `loft_word` it
  * names), and holds by value only the types defined here; a field that points to a runtime type
