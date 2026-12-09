@@ -168,6 +168,20 @@ anyway, 6 of them on `peek` for its unguarded mint.  That refusal is wider than 
 generator frame holds, which gets a fresh one (`@FR-G-Arg-Rebind`).  Dropping the refusal
 decides 12 more guards (6 lifts) in 6 programs; `peek`'s other 6 also need the walk's fixes.
 
+*S1c, the unguarded mint, built (2026-12-09).*  The summary refused a callee that mints its
+buffer's record without the null guard (an element copied into the buffer,
+`fn peek(self) -> Tok { t = self.toks[self.pos] ?? End; t }`), reading the mint as a fresh
+store.  It is not: `OpDatabase` over a live store makes that store again in place on both
+backends (`alloc_record_at`, `loft_database`).  The exception is a store a live generator frame
+holds, which mints fresh (`@FR-G-Arg-Rebind`); a frame holds the stores of the arguments it is
+handed, so `remint_keeps_store` asks that neither the buffer nor any heap local assigned from it
+(the entry witness, the answer local) is handed to a call — but the buffer as a chain call's
+own buffer — a function value or an iterator.  No program found reaches that exception: the
+buffer is not nameable in source.  Reach: 12 guards (6 lifts) in 6 programs, the parser
+example's `peek` among them (`LOFT_NO_REMINT_BUFFER_GUARDS=1`).  Cell:
+`rules/ownership/O-Buffer/a-call-that-copies-into-its-live-buffer-…`, falsified on the
+interpreter by a mint that makes a fresh store while the caller keeps the old one.
+
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
 slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
