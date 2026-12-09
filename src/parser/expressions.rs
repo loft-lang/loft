@@ -5266,7 +5266,9 @@ use a separate collection or add after the loop"
         // `p = w.pass(c)` would delete the pass the hook ends.
         if !self.first_pass
             && self.vars.exists(target)
-            && !self.data.type_owns_droppable_anywhere(&self.vars.tp(target).clone())
+            && !self
+                .data
+                .type_owns_droppable_anywhere(&self.vars.tp(target).clone())
         {
             self.vars.track_write(target, &mut self.lexer);
         }
