@@ -1368,11 +1368,16 @@ impl Parser {
             let walk_marked = std::mem::replace(&mut self.walk_write_mark, outer_walk_mark);
             if self.lexer.has_token("..") {
                 self.lexer.has_token("=");
+                // `@FR-I-Cursor` — `r = a..b as iterator<T>` meant the parenthesised cast.
+                let end_cast = self.range_end_casts_to_cursor();
+                if end_cast {
+                    self.refuse_range_end_cast();
+                }
                 if !self.lexer.peek_token(";") && !self.lexer.peek_token("}") {
                     let mut discard_till = Value::Null;
                     self.expression(&mut discard_till);
                 }
-                if !self.first_pass {
+                if !self.first_pass && !end_cast {
                     diagnostic!(
                         self.lexer,
                         Level::Error,

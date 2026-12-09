@@ -267,7 +267,12 @@ author wrote, so it is the one place a loop's own operand runs once a step
 
 ```
   (I-Range)    for x in a..b { body }   iterates the integers a, a+1, …, b-1 (empty if a ≥ b);
-                                        x is the value, not an index.
+                                        x is the value, not an index.  A range starts at an
+                                        integer, a character or a variant of an enum without
+                                        fields (I-Enum); any other start — a float, a text, a
+                                        boolean, a record, a collection, a variant that carries
+                                        fields — is refused at compile time, in a loop and as
+                                        a cursor alike.
   (I-RangeIncl) for x in a..=b { body } iterates a, a+1, …, b — b INCLUDED (empty if a > b).
                                         The stop is decided on the value just YIELDED, so the
                                         sequence is exact when b is the type's MAXIMUM and the
@@ -305,7 +310,9 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         `d = c; for x in d`.
                                         `x as iterator<T>` makes a cursor of any source a `for`
                                         walks — a vector (a slice, a literal, `rev`), a range
-                                        (`(a..b)`, `(a..=b)`, `(a..)`, `rev(a..b)`, `rev(a..=b)`),
+                                        (`(a..b)`, `(a..=b)`, `(a..)`, `rev(a..b)`, `rev(a..=b)`;
+                                        the parentheses are needed, as `as` binds tighter than
+                                        `..`, and `a..b as iterator<T>` is refused),
                                         a plain enum or variant range (`E`, `rev(E)`, `(A..B)`),
                                         a text or text slice (`T` is `character`), a type with
                                         `operator next` (stepped in place) — stepping the same

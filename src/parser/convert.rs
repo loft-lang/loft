@@ -963,12 +963,14 @@ impl Parser {
             want.clone()
         } else {
             if !self.first_pass {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "Cannot form a range cursor over `{}`",
-                    spec.from_tp.source_name(&self.data)
-                );
+                // `@FR-I-Range`, `@FR-I-Enum` — the loop's answer for the same start.
+                let why = self.range_start_refusal(&spec.from_tp).unwrap_or_else(|| {
+                    format!(
+                        "Cannot form a range cursor over `{}`",
+                        spec.from_tp.source_name(&self.data)
+                    )
+                });
+                diagnostic!(self.lexer, Level::Error, "{why}");
             }
             *code = Value::Null;
             return Some(false);

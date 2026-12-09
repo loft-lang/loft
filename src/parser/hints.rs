@@ -463,6 +463,55 @@ impl Parser {
         it
     }
 
+    /// `@FR-I-Cursor` — does the range END about to be parsed carry `as iterator<…>` at its own
+    /// level (`a.. as iterator<T>`, `a..b as iterator<T>`)?  `as` binds tighter than `..`, so
+    /// that cast is applied to the end bound alone, never to the range: the writer meant
+    /// `(a..b) as iterator<T>`, and the end it leaves behind is a cursor, which only produced
+    /// errors naming an operator.  Looked at, not consumed: the scan stops at the end's own
+    /// closing token at depth 0 (`{` `}` `)` `]` `;` `,`), and after a bounded number of
+    /// tokens.
+    pub(crate) fn range_end_casts_to_cursor(&mut self) -> bool {
+        let link = self.lexer.link();
+        let mut depth = 0u32;
+        let mut found = false;
+        for _ in 0..64 {
+            if depth == 0 && self.as_iterator_follows() {
+                found = true;
+                break;
+            }
+            if matches!(self.lexer.peek().has, crate::lexer::LexItem::None) {
+                break;
+            }
+            if ["(", "["].iter().any(|t| self.lexer.peek_token(t)) {
+                depth += 1;
+            } else if [")", "]"].iter().any(|t| self.lexer.peek_token(t)) {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            } else if depth == 0
+                && ["{", "}", ";", ","]
+                    .iter()
+                    .any(|t| self.lexer.peek_token(t))
+            {
+                break;
+            }
+            self.lexer.cont();
+        }
+        self.lexer.revert(link);
+        found
+    }
+
+    /// `@FR-I-Cursor` — the refusal [`Self::range_end_casts_to_cursor`] answers yes to.
+    pub(crate) fn refuse_range_end_cast(&mut self) {
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "`as` binds tighter than `..`, so this casts the range's end alone — put the range in \
+             parentheses to make it a cursor: `(a..b) as iterator<T>`, `(a..) as iterator<T>`"
+        );
+    }
+
     /// `@FR-I-Cursor` — whether `as iterator` follows after any enclosing `)`.
     pub(crate) fn paren_as_iterator_follows(&mut self) -> bool {
         let link = self.lexer.link();

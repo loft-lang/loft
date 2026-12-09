@@ -5313,8 +5313,33 @@ impl Parser {
             in_type.clone()
         } else {
             till_at = Some(*self.lexer.peek_pos());
-            self.expression(&mut till)
+            if self.range_end_casts_to_cursor() {
+                // `@FR-I-Cursor` — refused once; the end is read and then stood in for by the
+                // start, so the cursor it became is not compared with the counter.
+                self.refuse_range_end_cast();
+                self.expression(&mut till);
+                till = expr.clone();
+                in_type.clone()
+            } else {
+                self.expression(&mut till)
+            }
         };
+        // `@FR-I-Range`, `@FR-I-Enum` — a range walks integers, characters or a plain enum's
+        // variants.  Any other start is refused here, once, before the lowering below builds the
+        // counter's `+ 1` and its compare with the end, whose operator errors were all a reader
+        // got for `Ci { r: 1 }..`, `"a".."c"` or `true..false`; a `float` start ran on the
+        // interpreter and was refused by the C backend.  The start then stands in at `0`, so
+        // nothing cascades from it.
+        let mut in_type = in_type;
+        if *data == Value::Null
+            && let Some(why) = self.range_start_refusal(&in_type)
+        {
+            diagnostic!(self.lexer, Level::Error, "{why}");
+            *expr = Value::Int(0);
+            till = Value::Int(0);
+            in_type = crate::data::I64.clone();
+            till_tp = crate::data::I64.clone();
+        }
         // `@FR-I-Enum` — a range of a plain enum's variants (`Red..=Blue`, `Green..`) walks
         // them in declaration order: the range runs over their ordinals `1..=n`, and only the
         // value the loop binds is the variant again (below).  An open end is the last variant.
@@ -5963,6 +5988,13 @@ impl Parser {
             let mut till = Value::Null;
             let till_tp = if open_end {
                 Type::Null
+            } else if self.range_end_casts_to_cursor() {
+                // `@FR-I-Cursor` — `rev(a..b as iterator<T>)`: refused once, the end stood in
+                // for by the start.
+                self.refuse_range_end_cast();
+                self.expression(&mut till);
+                till = val.clone();
+                tp.clone()
             } else {
                 self.expression(&mut till)
             };
@@ -6002,6 +6034,58 @@ impl Parser {
             self.rev_cursor_pending = true;
         }
         tp
+    }
+
+    /// `@FR-I-Range`, `@FR-I-RangeFrom`, `@FR-I-Enum` — why a range cannot start at a value of
+    /// `tp`, or `None` when it can.  A range walks integers, characters and the variants of an
+    /// enum without fields; a fielded enum or one of its variants gets `(I-Enum)`'s refusal.
+    /// Only the value kinds no range rule names are refused: an unresolved type (`Unknown`, the
+    /// first pass), the poison `Never`, a `null` start (`(I-RangeNull)` refuses it in its own
+    /// words) and any kind not listed here are left to the lowering.
+    pub(crate) fn range_start_refusal(&self, tp: &Type) -> Option<String> {
+        let mut tp = tp;
+        while let Type::Optional(inner) | Type::RefVar(inner) | Type::Rewritten(inner) = tp {
+            tp = inner;
+        }
+        let fielded = match tp {
+            Type::Enum(e, true, _) => Some(*e),
+            Type::Reference(..) => match self.variant_parent_enum(tp) {
+                Some(Type::Enum(e, _, _)) => Some(e),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(e) = fielded {
+            return Some(format!(
+                "`for` walks the variants of an enum without fields, and `{}`'s variants carry \
+                 fields — `type_of(x).variants` lists their names",
+                self.data.def(e).name
+            ));
+        }
+        matches!(
+            tp,
+            Type::Boolean
+                | Type::Float
+                | Type::Single
+                | Type::Text(_)
+                | Type::Reference(..)
+                | Type::Vector(..)
+                | Type::Iterator(..)
+                | Type::Sorted(..)
+                | Type::Index(..)
+                | Type::Radix(..)
+                | Type::Trie(..)
+                | Type::Hash(..)
+                | Type::Function(..)
+                | Type::Tuple(_)
+        )
+        .then(|| {
+            format!(
+                "a range walks integers, characters or the variants of an enum without fields, \
+                 and this one starts at a `{}`",
+                tp.source_name(&self.data)
+            )
+        })
     }
 
     pub(crate) fn parse_in_range(
