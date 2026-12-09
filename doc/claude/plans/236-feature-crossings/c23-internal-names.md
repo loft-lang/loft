@@ -1,10 +1,11 @@
 # C23 — What the language keeps for itself in a program's namespaces
 
-**Status: evaluated 2026-12-09, recommendation not ruled.**  Measured on `main` at
+**Status: evaluated 2026-12-09; C23-R3 and C23-R4 ruled, the mechanisms recommended and
+not ruled.**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The companion of
 [c23-named-hooks.md](c23-named-hooks.md), which holds the definitions the compiler calls by
 their name; the cells are in [probes/c23-named-hooks/](probes/c23-named-hooks/) (`inside/`,
-`helpers/`, `names/`, `reach/`).
+`helpers/`, `names/`, `reach/`, `private/`).
 
 ## The question, and the goal it serves
 
@@ -66,37 +67,113 @@ program answers wrong today; the names are in daily use all the same — 55 bind
 variables in the consumers, 212 loop variables and 31 parameters in the libraries.  The user
 docs searched state no meaning for a leading underscore.
 
-## What can be pushed out — recommended, not ruled
+## Ruled — C23-R4 (owner, 2026-12-09)
 
-**Everything in the inventory, with three rules and no new mechanism.**
+*"1. is off the table... __ is nothing special.. we keep everything we define OUT of the
+namespace"*, *"and Op is also nothing special, we keep the stdlib definitions private there
+so they can be defined freely outside of stdlib and influence nothing"*, and *"as I said..
+we create a clean namespace.. create simple mechanisms to get it there."*
 
-1. **`__` belongs to the language.**  An identifier that starts with `__` is refused where a
-   program's source is read.  No program on this machine writes one, so it costs nothing,
-   and it closes at one place: the 9 helpers already named so, `__word` and `__fword`, the
-   183 variable families, `__lambda_…`, and every one of the 95 tests that take `__` to mean
-   "the compiler made this".
-2. **What only the compiler uses carries that prefix.**  In `default/`: the 20 `parallel_…`
-   and the 22 other helpers, the 5 `pub` lowering targets, `enumerate` and `keys_definition`
-   — 49 renames — and `yield_frame` becomes `pub`.  In the compiler: the 63 variable
-   families that start with one `_`, and the 34 tests of a leading `_` that mean "the
-   compiler made this".  A program's `_e` is then an ordinary name, and `inside/v02`–`v04`
-   answer as `v01` does.
-3. **`Op…` belongs to the stdlib.**  A function name or a call that starts with `Op` and a
-   capital is refused in a program; the hooks leave by C23-R1.
+**No spelling is the language's.**  A program may write any identifier — `__x`, `_e`,
+`OpAddInt`, `parallel_for` — and it is the program's own name: it defines nothing of the
+language's, reaches nothing of the language's and changes no answer.  What the language
+defines for itself is not in a namespace a program writes in.
 
-A program's namespaces then hold the stdlib's documented `pub` names, the keywords and
-`main`.  Two guards keep it so, both a reading of source and neither a run-time check:
-"every free function and type of `default/` is `pub` or starts with `__`", and "no test of a
-variable's name in `src/` reads a prefix a program can write".
+The ruling withdraws two rules this page recommended before it — a `__` prefix kept for the
+language, and `Op…` kept for the stdlib — and the rename of 49 helpers that went with them.
 
-What the rename frees: a program may define `parallel_for`, `vector_sum_int`,
-`struct_to_json` and 44 more names it is refused today.
+## The mechanisms — recommended, not ruled
 
-Measured: every row of both tables on both backends; the counts.  Assumed, not built: that
-none of the 34 underscore tests is the lint's "deliberately unused" reading, which a program
-is meant to reach — those stay, and they are the ones that change no code; and that the
-self-hosted compiler, which is the language and not a program, is admitted to `__` names
-the way `default/` is.
+Two.  Each is in the build today for another purpose, and each has one place to be applied.
+
+### 1. The standard library is a library: a program sees its `pub` items
+
+A library already keeps its private definitions out of the program that uses it, on both
+backends: a program defines its own `helper` beside a library's private `helper` and each
+caller gets its own (`private/q01`); it cannot call the library's (`q02`); it declares its
+own `Hidden` beside the library's private type of that name (`q03`).
+
+The stdlib is the one library this does not hold for, at one place.  A name that is not the
+program's own is looked up in the stdlib's table next, and that lookup answers with any
+definition there, `pub` or not (`lookup_or_std` in `src/data.rs`).  Every stdlib definition
+is in every program's namespace through that one line.  Answering with `pub` definitions
+only puts the stdlib under the rule its users' libraries obey, and no name changes.
+
+| what leaves a program's namespace | how many | already not `pub` |
+|---|---|---|
+| operator functions `Op…` | 390 | all 390 |
+| compiler-only functions | 52 | all 52 |
+| internal types `__word`, `__fword`, `enumerate`, `keys_definition` | 4 | all 4 |
+| the lowering targets (`struct_to_json`, `reflect_field`, …) | 5 | none: they drop `pub` |
+
+What it asks of the stdlib and the compiler, counted:
+
+- **9 type names gain `pub`.**  `vector`, `hash`, `sorted`, `index`, `reference`,
+  `iterator`, `radix`, `spatial` and `trie` are declared without it and are written in
+  every program; `yield_frame` gains it too.
+- **The compiler asks the stdlib's own table.**  It looks 33 of the private functions up by
+  a literal name at 51 places.  The call that asks one source by number exists
+  (`source_nr(0, …)`, 26 uses).
+- **A prefix test also asks whose definition it is.**  The five places that take a function
+  for a parallel builtin by `starts_with("n_parallel_")` ask in addition whether the
+  definition is the stdlib's (`is_stdlib_source`, 46 uses).  A program's `parallel_mine` is
+  then not one, and `names/n06` answers `909` with no rename.
+- **Three gates that make `Op` special go.**  The "reserved" refusal reads `pub` names only
+  (`private/q05`, `q06`, `helpers/p02`, `p05` then compile).  A written call no longer
+  reaches the operator table by a group name (`reach/r01`).  The naming rule stops exempting
+  `Op…`: a program's `fn OpMine` is refused as `fn FooBar` is, for its capitals, and the
+  stdlib's `fn OpAddInt` is admitted for where it is written, not for how it is spelled.
+
+Among the `Op` names only functions leak.  A program's `struct OpAddInt`, `struct OpAdd` and a variant
+named `OpDrop` are accepted today and `+` keeps its meaning; so is its `fn OpAdd`, a group
+name (`private/q04`).
+
+Open inside this mechanism: the self-hosted compiler calls `os_temp_dir`, `os_cache_dir` and
+`get_store_lock` and names `enumerate` and `keys_definition`; one test reads
+`get_store_lock`.  Each of the five becomes `pub`, or the self-hosted compiler is loaded on
+the stdlib's side of the line.
+
+### 2. A name the compiler makes is one no program can write
+
+`#` is not a character of an identifier.  The build already uses that: a loop's `x#index`
+and `x#count`, the operator keys such as `#plus` (@C176), the fields the compiler adds
+to a record.  18 places ask a name for it, and the C backend already spells such names.
+
+The compiler's variables do not use it.  They are named from the identifier alphabet
+(`__ref_1`, `_elm_1`), and about 400 lines in 116 files decide what a variable is by
+reading that spelling — 34 of them read one leading `_`, which is why a program's `_e`
+binds as a view (`inside/v02`).  The names are made in few places: one constructor
+(`Variables::unique`, 223 callers) for the numbered variables, and 148 `format!` sites in
+83 families for the rest — more variables, and the functions and types the compiler makes
+(`__lambda_…`, `__tuple…`, `__nullable…`).
+
+The mechanism: those places put `#` in the name, and "the compiler made this" is one
+predicate that reads it.  No program name can then equal a compiler name, and no test of a
+spelling can take a program's name for the compiler's.  `inside/v02`–`v04` answer as `v01`
+does; `names/n01`–`n04` and `inside/v05`–`v07` become ordinary programs.
+
+The hooks are the third group and are ruled already: an `operator` definition, keyed behind
+`#` (C23-R1).
+
+### What keeps it so
+
+Two guards, each a reading of source and neither a run-time check.  A generated program
+defines every stdlib name that is not `pub`, as a function, and compiles and answers as it
+does without them: the stdlib's next helper cannot land in a program's namespace.  And no
+line of `src/` decides what a name is by a prefix a program can write.  A message that
+prints a name carrying `#` is the same reading turned on the diagnostics; 10 of the 601
+messages the probe programs drew show a compiler-made name today.
+
+A program's namespaces then hold what it defines, the stdlib's documented `pub` names and
+`main`.
+
+Measured: `private/q01`–`q06` and every row of both tables above on both backends; the
+counts; that the type namespace is already free.  Assumed, not built: that every private
+stdlib function the compiler needs is reached at one of the 51 literal lookups or the 5
+prefix tests (a lookup built from a computed name was not searched for); that none of the 34
+tests of a leading `_` is a lint's "deliberately unused" reading, which a program is meant to
+reach and which would stay; and that nothing outside this machine calls one of the 57
+functions that leave.
 
 ## Not probed
 

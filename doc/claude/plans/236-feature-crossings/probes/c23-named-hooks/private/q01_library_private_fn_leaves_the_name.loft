@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what a library keeps private is out of the program's namespace (c23-internal-names.md).
+// A program defines its own `helper` beside the library's private one: each caller gets its own.
+// Run: loft --lib libs q01_library_private_fn_leaves_the_name.loft
+// EXPECT: 15 5
+use nslib::*;
+fn helper() -> integer { 5 }
+fn main() { println("{api()} {helper()}"); }

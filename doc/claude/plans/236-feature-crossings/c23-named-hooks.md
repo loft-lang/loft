@@ -218,8 +218,8 @@ meaning.**  Held against the build, what else carries one today:
 | `next`, beside `operator next` | a call of it steps the cursor | answers | the step leaves the call; a `#` word (above) |
 | `parallel_…` | taken for a parallel builtin at five places in the compiler and the C backend | **a wrong answer** — below | the builtins leave the namespace ([§ helpers](#the-stdlibs-compiler-only-helpers--why-parallel_-is-special)) |
 | `len` as a method, `len` / `size` | taken for a collection's length (the trusted-index rule, a lint, the `#width 32` check) | no wrong answer found in three cells | the same |
-| `__lambda_…` | taken for a lambda the compiler made | parse errors (`names/n04`) | `__` names are the stdlib's |
-| `Op…` | an operator group of the stdlib's table | answers (`reach/r01`) | `Op…` names are the stdlib's |
+| `__lambda_…` | taken for a lambda the compiler made | parse errors (`names/n04`) | the compiler's own names carry `#` (C23-R4) |
+| `Op…` | an operator group of the stdlib's table | answers (`reach/r01`) | private to the stdlib, as every `Op…` function is (C23-R4) |
 | `test_…` | `loft test` runs it | answers | **not settled by the sentence** — it is a second name with a meaning, given by a tool and not by the compiler |
 | `main` | where the run starts | answers | the leftover |
 
@@ -268,24 +268,17 @@ a cursor constructor (`__cursor_text`, `p06`).  Nine of the 52 already carry the
 compiler uses for its own names (`__cursor_…`, `__ledger`, `__log_on`); the prefix does not
 close them today.
 
-**Pushing them out.**  The convention is there and nine helpers follow it: a stdlib function
-a program is not meant to name starts with `__`.  With the second recommendation below — a
-`__` name is the stdlib's, refused where a program's identifier is read — three things
-follow at that one place:
+**Pushing them out — by C23-R4, without a rename.**  The owner ruled out a prefix kept for
+the language: *"__ is nothing special.. we keep everything we define OUT of the namespace."*
+All 52 are already declared without `pub`.  What puts them in a program's namespace is that
+the stdlib is the one library whose private definitions a program can reach, and
+[c23-internal-names.md § The mechanisms](c23-internal-names.md#the-mechanisms--recommended-not-ruled)
+holds the mechanism that ends it: a program sees the stdlib's `pub` items, and the compiler
+asks the stdlib's own table for what it lowers to.  A program's `parallel_for`,
+`vector_sum_int` and `get_store_lock` are then its own names, and `names/n06` answers right
+because the function it names is not the stdlib's.
 
-- the 20 `parallel_…` helpers become `__parallel_…`, and the prefix the compiler finds them
-  by is one no program function can carry, so `names/n06` cannot be written;
-- the other 23 take the prefix the same way, which frees 43 names (`parallel_for`,
-  `vector_sum_int`, `get_store_lock`, …) for a program and closes 52 calls;
-- "every free function of the stdlib is `pub` or starts with `__`" is a check a guard can
-  make on `default/`, so the next helper cannot land in the program's namespace.
-
-What a program then meets in its function namespace is the stdlib's 179 `pub` names and its
-own.  Not built and not measured: the rename itself (the 191 Rust lines, the C backend's
-symbols, the stdlib's generated surface files), and whether any of the 23 is named by a
-library's native part.
-
-## Recommendation — item 1 ruled by C23-R1, items 2 and 3 not ruled
+## Recommendation — item 1 ruled by C23-R1, item 2 replaced by C23-R4, item 3 not ruled
 
 **1. What the compiler calls on its own is written `operator`, never `fn`.**
 `operator drop(self: T)`, `operator copy(self: T)`, `operator lit(self: T, s: text)` and
@@ -312,11 +305,11 @@ the two names the language also gives a meaning are names a consumer picked.  No
 would turn into a refusal cell.  It is a change of a documented surface, so it is recorded as
 one, and the old spelling needs a window in which it is told and still works.
 
-**2. The compiler's own names are refused in a program at one place.**  An identifier
-starting with `__`, and a function name or call starting with `Op` and a capital, are the
-standard library's (`is_stdlib_source` is the existing test for "this file is the stdlib").
-Checked where an identifier is read, this closes every row of the second table at once and
-costs no existing program anything.
+**2. Withdrawn — ruled out by C23-R4.**  It read: an identifier starting with `__`, and a
+function name or call starting with `Op` and a capital, are the standard library's.  The
+owner: no spelling is special; what the language defines stays out of the namespace, so a
+program defines any name freely.  What takes its place is in
+[c23-internal-names.md](c23-internal-names.md#the-mechanisms--recommended-not-ruled).
 
 **3. One census keeps the class at zero.**  The compiler finds the three hooks by a string
 (`ends_with("_OpDrop")`, `ends_with("_OpCopy")`, `"lit"`, `"hole_"`), and the builtins by a

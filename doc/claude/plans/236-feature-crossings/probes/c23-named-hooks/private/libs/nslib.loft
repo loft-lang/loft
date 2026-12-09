@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a library with one private function, one private type and one `pub` function.
+fn helper() -> integer { 1 }
+struct Hidden { a: integer }
+fn mk() -> Hidden { Hidden { a: 4 } }
+pub fn api() -> integer { helper() + 10 + mk().a }
