@@ -346,8 +346,13 @@ Three stages, in order:
    the matching `selfhost/src/` modules and reads CI's `loft-in-loft-<sha>-*` shard artefacts
    rather than debugging affected corpus programs one by one
    ([scope-pass-port.md § The loft-in-loft gate](scope-pass-port.md#the-loft-in-loft-gate)).
-2. **At parity** — every loft change is also tested on loft-in-loft: its legs become a required
-   check and a release-gate leg, and a new difference is a red the change itself fixes.
+   The porter ports against a base; a difference a language change brings in while the port
+   is under way is that change's, not the porter's.  The PR that joins the change records each
+   such program in the holdout list, naming the change, and raises `MAX_LIL_FAILS` by exactly
+   those rows, so the list stays complete and attributed.
+2. **At parity** — the porter stops.  Every loft change is also tested on loft-in-loft: its legs
+   become a required check and a release-gate leg, and a change is complete only when it is
+   ported; a new difference is a red the change itself fixes.
 3. **Once the tooling is ported too** — about a month after parity, because the Rust compiler
    carries much more than the compiler: the checkers, censuses, the test runner and the rest
    of loft-main's tooling are ported to loft-in-loft in that month.  Then a change is made in
