@@ -1,7 +1,8 @@
 # C23 — What the language keeps for itself in a program's namespaces
 
-**Status: evaluated 2026-12-09; C23-R3, C23-R4 and C23-R5 ruled, the two mechanisms
-recommended and not ruled.**  Measured on `main` at
+**Status: evaluated 2026-12-09; C23-R3 to C23-R6 ruled: mechanism 1 taken with its filter
+where a written name is resolved (C23-R6); mechanism 2 recommended, not ruled: the kind of a name in its type (K), after its first
+form (not entered) was found not to hold.**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The companion of
 [c23-named-hooks.md](c23-named-hooks.md), which holds the definitions the compiler calls by
 their name; the cells are in [probes/c23-named-hooks/](probes/c23-named-hooks/) (`inside/`,
@@ -82,11 +83,18 @@ defines for itself is not in a namespace a program writes in.
 The ruling withdraws two rules this page recommended before it — a `__` prefix kept for the
 language, and `Op…` kept for the stdlib — and the rename of 49 helpers that went with them.
 
-## The mechanisms — recommended, not ruled
+## The mechanisms — the first ruled (C23-R6), the second recommended
 
 Two.  Each is in the build today for another purpose, and each has one place to be applied.
 
 ### 1. The standard library is a library: a program sees its `pub` items
+
+**Ruled — C23-R6 (owner, 2026-12-09): taken, the filter where a written name is resolved
+(A2).**  *"take A2"*.  For the builder: the parser's resolution of an identifier a program
+wrote skips a stdlib definition that is not `pub`; `def_nr` and the compiler's 1,330
+lookups stay as they are; the 9 types and `yield_frame` gain `pub`; the three `Op` gates
+go; `private/guard_private_names.py` prints `97461` on both backends when it is built.
+Still open inside it: the self-hosted compiler's five names, below.
 
 A library already keeps its private definitions out of the program that uses it, on both
 backends: a program defines its own `helper` beside a library's private `helper` and each
@@ -143,7 +151,7 @@ the owner's rule, and the counts below are what makes one of them simple.
 | sites | 1,108 literal + up to 222 computed lookups switch tables | at most 158 parser lookups by a computed name; which of them resolve a written name is not identified | 503 distinct `Op…` names spelled on 6,712 lines of `src/` and 9,588 times in `selfhost/`; the C backend derives its names from them |
 | a site missed | 226 of those sites test for "not found" and take another path: wrong without a word | a private name stays reachable: the guard below reports it | an unknown name: loud |
 
-**Recommended: A2.**  It touches the fewest sites, and a site it misses is caught by a guard,
+**Recommended, and ruled (C23-R6): A2.**  It touches the fewest sites, and a site it misses is caught by a guard,
 not by a user.  A1 makes a missed site silent at 226 places; C costs a rename of the
 operator table for the answer A gives.
 
@@ -164,7 +172,7 @@ Open inside this mechanism: the self-hosted compiler calls `os_temp_dir`, `os_ca
 `get_store_lock`.  Each of the five becomes `pub`, or the self-hosted compiler is loaded on
 the stdlib's side of the line.
 
-### 2. What the compiler makes is not entered in the table a program's names are found in
+### 2. What the compiler makes is not found by a name a program writes
 
 The first form of this recommendation was a character: a compiler-made name carries `#`.
 The owner (2026-12-09): *"is # the good namespace barrier? Because that barrier is already
@@ -183,26 +191,51 @@ compiler name behind `#` is one entry on that list away from a program.
 
 **The barrier is the table, not a spelling.**  A function's variables are found by name in
 one table (`names` in `src/variables/mod.rs`), and a program's identifier is resolved
-against it.  A compiler-made variable is entered there by one line of `new_var`, which is
-the whole reason `__work_1` written by a program is the compiler's variable
-(`names/n01`).  The compiler itself hardly needs the entry: it holds its variables by
-number, and 15 places in `src/` look one up by a name (`__retbuf`, `__hoff_…`, `__ref_…`,
-`__closure`, `__rbw_…`, `__own_…`).  Not entering it leaves nothing for any spelling to
-reach or to collide with, `#` or not.
+against it, which is why `__work_1` written by a program is the compiler's text buffer
+(`names/n01`: `xxy` for `xay`, both backends).
 
-Three things follow, each counted:
+**What this section said first, and why it does not hold.**  It said a compiler variable is
+entered by one line of `new_var`, that the compiler holds its variables by number, and that
+not entering them was the whole change.  Read again (2026-12-09):
 
-- **The name stays as a label** for a dump and a message.  Two variables may then carry one
-  label; the bytecode holds numbers and the C backend spells a local by its number first
-  (`var_name`), so neither needs the label to be unique.
-- **"The compiler made this" is recorded where the variable is made** — the constructor
-  (`Variables::unique`, 223 callers) and the 148 `format!` sites in 83 families — and read
-  from the variable.  The about 400 lines that read a prefix today, 34 of them one leading
-  `_`, read that instead, so a program's `_e` is an ordinary name and `inside/v02`–`v04`
-  answer as `v01` does.  No such record exists on a variable today.
+- **The name is a compiler variable's identity across the parser's two passes.**
+  `add_variable` and `add_temp_var` hand back the variable already bound to a name ("due to
+  2 passes through the code, we will add the same variable a second time"), and
+  `add_variable` lets pass 2's type win for a name spelled `__`.  A variable not in a table
+  is minted again on pass 2.
+- **The table is written at 10 places**, not one: `new_var`, `add_temp_var`,
+  `loop_variable`, `body_local_binding`, `start_loop`, `set_name` (23 callers, the
+  restore of a shadowed name), `swap_variables`.
+- **The constructors do not separate the two kinds.**  Of 245 calls of the ten
+  constructors, about half pass a literal or formatted name and half a name held in a
+  variable; `add_variable` (62) and `create_var` (39) make both a program's variables and
+  the compiler's.  (`Variables::unique` has 15 callers, not 223.)
+
+So the compiler's names need a table too.  The alternatives, all giving a program the same
+namespace:
+
+| | N — not entered (as first written) | S — one table, compiler labels in a spelling the lexer never produces | K — the kind of a name in its type: two tables |
+|---|---|---|---|
+| the change | drop the entry | every producer of a compiler label spells it with a character no identifier holds; the 144 lines that test `__` or `_` test that character | a name is a program's or the compiler's in its Rust type; the program's identifiers resolve in one table, the compiler's lookups and the pass-2 identity in the other; labels stay as they are |
+| sites | — | the producers (95 literal or formatted constructor calls and the 148 `format!` sites behind the rest) and the 144 readers | the 245 constructor calls, 23 `set_name`, about 145 lookups by name, the 144 readers asking the kind |
+| a site missed | — | a family keeps a writable spelling: `n01`'s class again, and the readers then take it for the program's — silent | a Rust compile error |
+| holds | **no**: pass 2 mints the variable again | yes | yes |
+
+**Recommended: K.**  It is the only one whose missed site cannot ship, which is
+`design-protocol`'s cure for a rule re-stated at many sites: make omission loud.  Its sites
+are of the same order as S's; the type does the finding.  A label may then be shared by a
+program's variable and the compiler's, which the bytecode (numbers) and the C backend (a
+local spelled by its number first, `var_name`) already allow.  Not measured: how many of
+the 245 calls bind an identifier the program wrote; the type makes each one say.
+
+What follows from K, each counted:
+
+- **"The compiler made this" is the kind, read from the variable.**  The 144 lines that
+  test a leading `__` or `_` read the kind instead, so a program's `_e` is an ordinary name
+  and `inside/v02`–`v04` answer as `v01` does.
 - **The same for what the compiler defines beside variables.**  A lambda's function
-  (`__lambda_main_0`, `names/n04`) and the types it makes (`__tuple…`, `__nullable…`) are
-  held by their definition number and not entered in the program's table of definitions.
+  (`__lambda_main_0`, `names/n04`) and the types it makes (`__tuple…`, `__nullable…`) carry
+  the compiler's kind and are not found by a name the program writes.
 
 The loop words stay what they are, a surface the language chose: a fixed list a program
 reads.  Whether a program may assign one is a question of its own, below.
@@ -228,8 +261,8 @@ stdlib function a program reaches today is reached through a parser lookup by a 
 name (the 158 counted, which A2 filters); that none of the 34
 tests of a leading `_` is a lint's "deliberately unused" reading, which a program is meant to
 reach and which would stay; that nothing outside this machine calls one of the 57
-functions that leave; and that the 15 lookups by name are all of them — a name built in two
-steps was not searched for.
+functions that leave; and, for mechanism 2, which of the 245 constructor calls bind an
+identifier the program wrote (K makes each one say).
 
 ## Ruled — C23-R5 (owner, 2026-12-09): a loop word is read, never written
 
