@@ -219,8 +219,6 @@ loft-suite/rules/dispatch/Disp-Return/a-runtime-decided-call-whose-members-retur
 loft-suite/rules/formatting/F-FaultSafe/a-hole-whose-value-faults-or-is-null-renders-plain-null.loft	fault FAIL test_a_null_field_and_element_render_null  —  assertion failed: a vector with a null	pass
 loft-suite/rules/formatting/F-Interp/a-hole-with-a-spec-reports-an-unknown-name.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/formatting/F-Interp/an-empty-hole-is-refused-at-its-brace.loft	fault exit 1	refused (exit 1)
-# joined: loft-suite@19845a6 F-Mode: a type's own text, bound to a local of a text function, renders it
-loft-suite/rules/formatting/F-Mode/a-types-own-text-bound-to-a-local-of-a-text-function-renders-it.loft	fault exit -11	pass
 loft-suite/rules/formatting/F-Mode/an-enums-own-to-text-renders-it-at-every-depth.loft	refused a field write of this type: TyReference	refused (refused a field write of this type: TyReference)
 loft-suite/rules/formatting/F-Mode/display-uses-a-types-own-text-at-every-depth-data-never.loft	fault FAIL test_display_at_every_depth  —  assertion failed: display: M1 M1 [{a:1},{a:2}] {m:{a:	fault test_data_never_and_reads_back: FAIL test_data_never_and_reads_back
 loft-suite/rules/formatting/F-Render-Ref/2268-a-reference-renders-as-a-pointer-to-its-target-and-reads-back.loft	refused a method call: to_json	refused (refused a method call: to_json)

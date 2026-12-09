@@ -3992,7 +3992,9 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
           }
           match ta.typedef[0] ?? ir::TyVoid {
             TyRefVar { inner: _ } => {
-              twv = el_vars::work_text(vars);
+              // (`caller_text_buf`: a `__work_c<n>` of its own — the function's `&text` work
+              // text is the buffer its tail format writes into.)
+              twv = el_vars::caller_text_buf(vars);
               targs += [el_ir::v_block([el_ir::v_set(twv, ir::NdText { s: "" }), el::cl(e, "OpCreateStack", [ir::NdVar { n: twv }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [twv] }, "p242_to_text_work")];
             },
             TyText { dep: _ } => {
