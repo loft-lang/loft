@@ -259,6 +259,54 @@ the type's default (`""`, `0`) where a missing value means empty.
 Measured: cells `s01`–`s08` on both backends, the use counts, the declarations in
 `default/*.loft`.  Assumed: these four are all; the guard E asks for is what would show it.
 
+## Capabilities — which ring
+
+The rings put family 20 outside, on the ground that *"the capability chapter calls itself
+aspirational"*.  The chapter's own header now says *"Was aspirational, now BUILT"* (the call
+gate, the field rights, the parameter lock, the owned-versus-host write classification;
+deviations at 0); only its title still says aspirational.  What sets it apart is the other
+half of that header: it is **conditional** — it binds only code a `[sandbox]` policy
+designates, and trusted code satisfies it vacuously (`(Cap-Trusted)`).
+
+### What was measured
+
+Main @ `3a1ff6f65`, both backends.
+
+- **Nothing in ring 1 rests on it.**  No other formal chapter cites a `Cap-` rule, and a
+  trusted program meets a gate only as a mark: its own `fn probe() -> integer fs#read` and the
+  stdlib's gated `exists` answer as ungated ones
+  ([`probes/families-rings/r02_trusted_gate.loft`](probes/families-rings/r02_trusted_gate.loft)).
+- **It rests on ring 1, and the gate follows ring 1's routes.**  The suite crosses a gated
+  call made directly, inside a lambda and through a function value.  Five more routes were
+  probed, each refused at load on both backends: a helper, an operator on the mod's own type,
+  a generator, and a format hole that calls `operator to_text` —
+  [`probes/capabilities-routes/routes.loft`](probes/capabilities-routes/routes.loft) (the
+  functions designated one by one) and
+  [`whole/mod.loft`](probes/capabilities-routes/whole/mod.loft) (the mod's file designated,
+  the gated function in a host file).
+- **No project uses it.**  No consumer or published library declares a `[sandbox]` policy;
+  the only users are the suite's 19 cells under the 8 rules.
+- **Found on the way, for the builder:** a refusal through an operator names the compiler's
+  name for it — *"sandboxed `via_operator` reaches `t_1V_#plus`"*, and its fix line says to
+  add `"fn:t_1V_#plus"` to the policy, a name the program never wrote (C23-R7: what the compiler makes is not found by a name a program writes).
+
+### The alternatives
+
+| | Where 20 goes | Measured |
+|---|---|---|
+| **O** outside, as proposed | never locked; no crossing pass owed | the stated ground is stale; outside, a route that slipped the gate would never be looked for |
+| **R2** ring 2 | locked after the base, with `par` and stored data; crossed with ring 1 and ring 2 (19 neighbours: 17 and 2) | meets G's test exactly: it rests on ring 1 and generators, nothing in ring 1 rests on it, and no project writes it |
+| **R1** ring 1 | locked with the base | fails G's test: no ring-1 rule is defined through it (`r02`) |
+| **T** its own track | crossed only with the families that can reach a host function (calls, closures, generics, operators, records' fields, formatting, generators, `par`) | about 8 neighbours instead of 19, but an exception to the crossing set ruled with G |
+
+**Recommended: R2.**  G's test places it there without an exception: built, layered on the
+base, used by no program yet.  Its crossing pass then asks every route a mod can take — the
+five probed here are the start of it, and all five already hold.
+
+Measured: the chapter header, cells `r02`, `routes`, `whole/mod` on both backends, the
+`[sandbox]` census.  Assumed: the eight families in T's row are all the routes to a host
+function; R2's crossing set does not depend on that list.
+
 ## See also
 
 [README.md](README.md) · [p1-inventory.md](p1-inventory.md) · [p0-premise.md](p0-premise.md) ·
