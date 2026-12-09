@@ -474,6 +474,10 @@ pub struct Parser {
     /// `@FR-B-Copy` — the next `parse_object_update` stages its named fields: each
     /// value is bound to a temporary before any field is written (`Parser::parse_object_update`).
     pub(crate) update_staged_next: bool,
+    /// `@FR-B-Copy` — the PLACE (`v[i]`, `h.u`) the next `parse_object_update` is assigned to,
+    /// when the update is that assignment's whole value: an update whose base is the same
+    /// place is written into it (`Parser::parse_object_update`).  Taken at the update's entry.
+    pub(crate) update_place: Option<Value>,
     /// The variable whose `x: const T = …` declaration is being parsed: its own initialising
     /// bind sets the value and is not a write `const` forbids (`@FR-Const-ConstructExempt`).
     /// `u16::MAX` outside one.
@@ -2455,6 +2459,7 @@ impl Parser {
             in_tuple_lhs: false,
             preset_rhs: None,
             update_staged_next: false,
+            update_place: None,
             declaring_const: u16::MAX,
             in_const_decl: false,
             sandbox: crate::sandbox::SandboxConfig::default(),

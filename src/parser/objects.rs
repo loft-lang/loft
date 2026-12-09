@@ -7995,6 +7995,16 @@ impl Parser {
             }
             _ => None,
         };
+        // `@FR-B-Copy` — the PLACE an update is assigned to (`v[i] = U { …, ..v[i] }`), when
+        // the literal is the assignment's whole value: an update whose base is that place is
+        // written into it (`Parser::parse_object_update`).  Pass 2, as the literal's own
+        // in-place road below.
+        let update_place = (!self.first_pass
+            && hint_is_the_whole_value
+            && matches!(code.unspan(), Value::Call(..))
+            && crate::use_analysis::projection_root_field_place(&self.data, code)
+                .is_some_and(|place| !self.vars.is_compiler_generated(place.0)))
+        .then(|| code.clone());
         // `@FR-B-Copy` — `E { ..base }` on a struct-enum is the whole-value copy, the update
         // road with no named fields (loft#2728).
         if self.data.def_type(td_nr) == DefType::Enum {
@@ -8010,6 +8020,7 @@ impl Parser {
                 .contains(&(self.context, literal_pos.line, literal_pos.pos))
         {
             self.lexer.revert(link);
+            self.update_place = update_place;
             return self.parse_object_update(td_nr, code, update_dest, &literal_pos);
         }
         // A literal written into a PROJECTION place (`o.f = S { … }`) builds THERE — the field
@@ -8339,6 +8350,7 @@ impl Parser {
                     .insert((self.context, literal_pos.line, literal_pos.pos));
                 self.lexer.revert(link);
                 self.abandon_work_refs(work, work_p2);
+                self.update_place = update_place;
                 return self.parse_object_update(td_nr, code, update_dest, &literal_pos);
             }
             if !self.parse_object_field(
@@ -8863,7 +8875,8 @@ impl Parser {
     }
 
     /// `@FR-B-Copy` — must a staged update keep the copy after all?  Yes where evaluating a value
-    /// may WRITE `dest` or a variable viewing its store: the copy reads the base before any
+    /// may WRITE one of `roots` (the destination, or every variable a place names) or a
+    /// variable viewing its store: the copy reads the base before any
     /// value runs.  A value read from the base needs nothing here — its temporary is an
     /// author's bind (`Function::author_binds`), so where a field write would change what it
     /// views (an exchange of two children) the copy rule copies it, as it copies `s = u.j`.
@@ -8872,16 +8885,18 @@ impl Parser {
     /// follows a call into its callee's writes of the parameter it is handed; a function value,
     /// called or handed on, counts as a write, since what it captured is out of that walk's
     /// sight: a copy is never wrong, only slower.
-    fn stages_need_the_copy(&self, stages: &[Value], temps: &[u16], dest: u16) -> bool {
+    fn stages_need_the_copy(&self, stages: &[Value], temps: &[u16], roots: &[u16]) -> bool {
         // A temporary bound to a read of the base views its store, so it is one of the base's
         // viewers; its own bind is no write of the base.
-        let mut watched: Vec<u16> = self
-            .vars
-            .store_viewers(dest)
-            .into_iter()
-            .filter(|v| !temps.contains(v))
-            .collect();
-        watched.push(dest);
+        let mut watched: Vec<u16> = roots.to_vec();
+        for root in roots {
+            watched.extend(
+                self.vars
+                    .store_viewers(*root)
+                    .into_iter()
+                    .filter(|v| !temps.contains(v)),
+            );
+        }
         let mut written = crate::fxhash::FxHashSet::default();
         let mut cache = crate::fxhash::FxHashMap::default();
         for stage in stages {
@@ -8932,6 +8947,14 @@ impl Parser {
         // This parse stages its named fields (`update_staged_next`, set by the retry
         // below); taken at once, so an update nested in a field value parses as its own.
         let staged = std::mem::take(&mut self.update_staged_next);
+        // The place this update is assigned to, if any (`update_place`): staged, its named
+        // fields are written into it.
+        let place = std::mem::take(&mut self.update_place);
+        let place_root = place
+            .as_ref()
+            .and_then(|p| crate::use_analysis::projection_root_field_place(&self.data, p))
+            .map(|p| p.0);
+        let place_mode = staged && place_root.is_some();
         let link = self.lexer.link();
         let work = self.vars.work_ref();
         let work_p2 = self.vars.work_ref_p2();
@@ -8967,13 +8990,20 @@ impl Parser {
             self.data.def(td_nr).returned().clone()
         };
         self.data.set_referenced(td_nr, self.context, Value::Null);
-        let (dest, fresh) = match dest {
-            Some(v) => (v, false),
-            None => (self.vars.work_refs_p2(&ret, &mut self.lexer), true),
+        // In place mode the destination is the place's root variable, and the fields are
+        // written through the place itself (`receiver`).
+        let (dest, fresh) = match (dest, place_root) {
+            (Some(v), _) => (v, false),
+            (None, Some(root)) if place_mode => (root, false),
+            (None, _) => (self.vars.work_refs_p2(&ret, &mut self.lexer), true),
+        };
+        let receiver = match &place {
+            Some(p) if place_mode => p.clone(),
+            _ => Value::Var(dest),
         };
         // A whole-enum copy types its destination as the enum in both passes: a pass-1 bind
         // from a variant base would type it as the variant.
-        if (!self.first_pass || whole_enum) && self.vars.tp(dest).is_unknown() {
+        if !place_mode && (!self.first_pass || whole_enum) && self.vars.tp(dest).is_unknown() {
             self.change_var_type(dest, &ret);
         }
         let parent_tp = Type::Reference(td_nr, crate::data::Deps::none()).depending(dest);
@@ -9063,7 +9093,7 @@ impl Parser {
                 // The write `d.f = e` the update stands for (`@FR-F-Visible`).
                 self.check_visibility("field", td_nr, nr);
                 let f_type = self.data.attr_type(td_nr, nr);
-                let to = self.get_field(td_nr, nr, Value::Var(dest));
+                let to = self.get_field(td_nr, nr, receiver.clone());
                 let mut target = to.clone();
                 // A value that names the destination reads what it HELD (the field values are
                 // computed before the update stores, `(E-Asgn)`), but in place the bind and
@@ -9181,6 +9211,50 @@ impl Parser {
         // parameter view a record that lives elsewhere; written over in place, the update
         // wrote the element or the matched subject, and a parameter read null after it.  So
         // the copy is built apart and the name bound to it, as a literal or a call is.
+        // `@FR-B-Copy`, `(E-Asgn)` — an update assigned to a place whose base is that same
+        // place (`v[i] = U { hp: v[i].hp + 1, ..v[i] }`, `h.u = U { …, ..h.u }`) is written into
+        // it, each value bound first, as a local's self-update is: the fields not named are the
+        // place's already.  Built apart, it copied the place out and the result back.  The
+        // place must be spelled with reads only (`fit::same_place`: locals, constants,
+        // `OpGet…`), so writing through it again names the same record.
+        if fresh
+            && !staged
+            && ends_here
+            && let Some(p) = place.as_ref()
+            && place_root.is_some()
+            && crate::parser::fit::same_place(&self.data, &base, p)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_STAGE").is_some())
+        {
+            self.lexer.revert(link);
+            self.abandon_work_refs(work, work_p2);
+            self.update_staged_next = true;
+            self.update_place = place;
+            return self.parse_object_update(td_nr, code, None, literal_pos);
+        }
+        if place_mode {
+            // Every variable the place names — the container, an index — must stay as it is
+            // while the values run, or the writes would land elsewhere.
+            let mut roots = Vec::new();
+            if let Some(p) = place.as_ref() {
+                p.walk(&mut |n| {
+                    if let Value::Var(v) = n
+                        && !roots.contains(v)
+                    {
+                        roots.push(*v);
+                    }
+                });
+            }
+            if !crate::parser::fit::same_place(&self.data, &base, &receiver)
+                || self.stages_need_the_copy(&staged_values, &stage_temps, &roots)
+            {
+                self.lexer.revert(link);
+                self.abandon_work_refs(work, work_p2);
+                return self.parse_object_update(td_nr, code, None, literal_pos);
+            }
+            staged_values.append(&mut writes);
+            *code = Value::Insert(staged_values);
+            return Type::Rewritten(Box::new(Type::Reference(td_nr, crate::data::Deps::none())));
+        }
         if !fresh && self.rebinds_its_view(dest) {
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
@@ -9221,7 +9295,7 @@ impl Parser {
         }
         if staged
             && !self.first_pass
-            && self.stages_need_the_copy(&staged_values, &stage_temps, dest)
+            && self.stages_need_the_copy(&staged_values, &stage_temps, &[dest])
         {
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
