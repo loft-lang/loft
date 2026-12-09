@@ -37,6 +37,7 @@ use el_ex_match;
 use el_ex_tuple;
 use el_ex_link;
 use el_ex_walk;
+use el_ex_iter_attr;
 
 // `Parser::parse_for` for one binding over a vector or an integer range.  The loop's variable
 // takes `loop_binding`'s name; the iterated value and the loop parts are built as `parse_for`
@@ -308,6 +309,8 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   }
   vars.active_loops += [lv];
   vars.active_values += [x.code];
+  vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: vec }];
+  el_ex_iter_attr::push_last_expr(vars, lv, filter != null, if vec >= 0 { el_ex_iter_attr::vector_last_expr(e, ir::NdVar { n: vec }, idx, rev) } else { ir::NdNull });
   if rev {
     vars.reversed += [lv];
   }
@@ -474,6 +477,7 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   lv = loop_var(vars, h.src_id, h.id, step);
   vars.active_loops += [lv];
   vars.active_values += [x.code];
+  el_ex_iter_attr::push_last_err(vars, lv, h.filter != null, if held >= 0 { el_ex_iter_attr::CURSOR_NO_LAST_ERR } else { el_ex_iter_attr::GEN_LAST_ERR });
   bound = destructure_members(e, vars, h.binds, members, lv: lv);
   if len(bound) < len(members) {
     return ex(ir::NdNull, ir::TyVoid);
@@ -553,6 +557,7 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
   }
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
+  el_ex_iter_attr::push_last_err(vars, lv, h.filter != null, el_ex_iter_attr::SNAPSHOT_LAST_ERR);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
@@ -1553,6 +1558,16 @@ pub fn key_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, kr: KeyRange) -
   } else {
     el_ex_walk::ResumedRange { start: ir::NdNull, next: ir::NdNull, keep: [] }
   };
+  kr_last = if !e.first_pass { el_ex_iter_attr::step_key_last_expr(e, rr.next) } else { null };
+  if h.filter != null {
+    el_ex_iter_attr::push_last_err(vars, lv, true, "");
+  } else if e.first_pass {
+    el_ex_iter_attr::push_last_expr(vars, lv, false, ir::NdBoolean { b: false });
+  } else if kr_last != null {
+    el_ex_iter_attr::push_last_expr(vars, lv, false, kr_last!);
+  } else {
+    el_ex_iter_attr::push_last_err(vars, lv, false, el_ex_iter_attr::SNAPSHOT_LAST_ERR);
+  }
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
@@ -2343,6 +2358,8 @@ pub fn text_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   till_v = if sliced { el_vars::create_unique(vars, "slice_till", ir::TyInteger { spec: i32_spec() }) } else { -1 };
   end_v = if sliced { el_vars::create_unique(vars, "slice_end", int_t) } else { -1 };
   res = el_vars::create_unique(vars, "for_result", ir::TyCharacter);
+  t_lim_last = if sliced { ir::NdVar { n: end_v } } else { el::cl(e, "OpSizeText", [ir::NdVar { n: tv }]) };
+  el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el::cl(e, "OpLeInt", [t_lim_last, ir::NdVar { n: pos }]));
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
@@ -2488,7 +2505,8 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
     el_vars::set_defined(vars, state);
   }
   vars.active_loops += [lv];
-  vars.active_values += [if ct is TySorted || ct is TyIndex { x.code } else { ir::NdNull }];
+  vars.active_values += [x.code];
+  vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: held_src, scratch_var: scratch, db_tp: if !e.first_pass { el_schema::keyed_type(e, ct) } else { -1 } }];
   if rev {
     vars.reversed += [lv];
   }
@@ -2516,6 +2534,16 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   } else {
     el_ex_walk::ResumedStep { step: ir::NdNull, setup: [], keep: [] }
   };
+  rs_last = if !e.first_pass && (ct is TySorted || ct is TyIndex) { el_ex_iter_attr::step_key_last_expr(e, rs.step) } else { null };
+  if h.filter != null {
+    el_ex_iter_attr::push_last_err(vars, lv, true, "");
+  } else if e.first_pass && (ct is TySorted || ct is TyIndex) {
+    el_ex_iter_attr::push_last_expr(vars, lv, false, ir::NdBoolean { b: false });
+  } else if rs_last != null {
+    el_ex_iter_attr::push_last_expr(vars, lv, false, rs_last!);
+  } else {
+    el_ex_iter_attr::push_last_err(vars, lv, false, el_ex_iter_attr::SNAPSHOT_LAST_ERR);
+  }
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
@@ -2669,7 +2697,7 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
   out_d = el_ex_base::type_def_nr(e, el_types::base(out));
   // (`unique_elm_var` over a vector element: the slot is that vector, borrowing the result, an
   // inline ref.)
-  slot = el_vars::create_unique(vars, "elm", if vec_out { el_types::with_deps(el_types::without_deps(el_types::base(out)), [res]) } else { ir::TyReference { n: if (text_out || rec_out || enum_out || opt_narrow_out) && out_d >= 0 { out_d } else { 0 }, dep: [res] } });
+  slot = el_vars::create_unique(vars, "elm", if vec_out { el_types::with_deps(el_types::without_deps(el_types::base(out)), [res]) } else { ir::TyReference { n: if out_d >= 0 { out_d } else { 0 }, dep: [res] } });
   if vec_out || opt_narrow_out {
     el_vars::mark_inline(vars, slot, "unique_elm_var");
   }
@@ -2830,7 +2858,7 @@ pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   res = el_vars::create_unique(vars, "filter_result", ir::TyVector { inner: plain, dep: [] });
   el_vars::set_defined(vars, res);
   in_d = el_ex_base::type_def_nr(e, el_types::base(in_elem));
-  slot = el_vars::create_unique(vars, "elm", if in_vec { el_types::with_deps(plain, [res]) } else { ir::TyReference { n: if (in_text || in_rec || opt_narrow_in) && in_d >= 0 { in_d } else { 0 }, dep: [res] } });
+  slot = el_vars::create_unique(vars, "elm", if in_vec { el_types::with_deps(plain, [res]) } else { ir::TyReference { n: if in_d >= 0 { in_d } else { 0 }, dep: [res] } });
   if in_vec || opt_narrow_in {
     el_vars::mark_inline(vars, slot, "unique_elm_var");
   }

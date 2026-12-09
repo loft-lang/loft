@@ -33,6 +33,7 @@ use el_ex_copy;
 use el_ex_deliver;
 use el_ex_name;
 use el_ex_into;
+use el_ex_iter_attr;
 use el_ex_proof;
 use el_ex_link;
 
@@ -752,76 +753,13 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
       return ex(if attr == "break" { ir::NdBreak { n: out } } else { ir::NdContinue { n: out } }, ir::TyNever);
     }
   }
-  // `x#remove` in a forward walk of a vector local: `OpRemove(x#index, v, on, row)` — `on` the
-  // walk's flags (0: forward), `row` the element's (`vector_element_type`, `append_row`).  Any
-  // other walk (a reversed one, a slice, a keyed snapshot, a generator) is refused by name.
+  if attr == "last" && arg == null && tp == null {
+    lv = el_vars::var(vars, var);
+    return el_ex_iter_attr::eval_last(e, vars, var, lv);
+  }
   if attr == "remove" && arg == null && tp == null {
     lv = el_vars::var(vars, var);
-    k = len(vars.active_loops) - 1;
-    while k >= 0 && vars.active_loops[k] != lv {
-      k -= 1;
-    }
-    coll = if k >= 0 { vars.active_values[k] ?? ir::NdNull } else { ir::NdNull };
-    idx = if lv >= 0 { el_vars::var(vars, "{el_vars::name_of(vars, lv)}#index") } else { -1 };
-    elem = if lv >= 0 { el_vars::tp(vars, lv) } else { ir::TyVoid };
-    row = el_ex_vector::append_row(e, elem);
-    if el_ir::unspan(coll) is NdVar && !vars.reversed.contains(lv) && el_types::base(el_vars::tp(vars, match el_ir::unspan(coll) { NdVar { n } => n, _ => 0 })) is TyVector && idx >= 0 && row >= 0 && !(el_types::base(elem) is TyIterator) {
-      el_vars::in_use(vars, idx, true);
-      return ex(el::cl(e, "OpRemove", [ir::NdVar { n: idx }, el_ir::unspan(coll), ir::NdInt { n: 0 }, ir::NdInt { n: row }]), ir::TyVoid);
-    }
-    // (`1272`: `#remove` inside a keyed range walk — cursor, collection, flags and store type
-    // come from `KeyLoop` recorded at `key_range_for`.)
-    kl_at = len(vars.key_loops) - 1;
-    while kl_at >= 0 && vars.key_loops[kl_at]!.lv != lv {
-      kl_at -= 1;
-    }
-    if kl_at >= 0 {
-      if e.first_pass {
-        return ex(ir::NdNull, ir::TyVoid);
-      }
-      kl = vars.key_loops[kl_at]!;
-      el_vars::in_use(vars, kl.iter, true);
-      kl_node = if kl.cv >= 0 { ir::NdVar { n: kl.cv } } else if kl.fie >= 0 { el_ex_assign::expression(e, vars, kl.fie).code } else { ir::NdNull };
-      if at >= 0 && (kl.fie >= 0 || el_types::holds_generator(e, elem, [])) {
-        _ = el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, at + 3));
-      }
-      return ex(el::cl(e, "OpRemove", [ir::NdVar { n: kl.iter }, kl_node, ir::NdInt { n: kl.on }, ir::NdInt { n: kl.rm_tp }]), ir::TyVoid);
-    }
-    // (A walk of an ORDERED keyed collection — `sorted`, `index` — removes through the walk's state:
-    // `OpRemove(x#iter_state, c, <on>, <record>)`, `on` the walk's flags as `OpIterate` took
-    // them.  A hash walks a scratch copy: not carried.)
-    kcu = el_ir::unspan(coll);
-    kct = if !(kcu is NdNull) { el_types::base(el_ex_place::place_type(e, vars, kcu)) } else { ir::TyVoid };
-    if !(kcu is NdNull) && !vars.reversed.contains(lv) && (kct is TySorted || kct is TyIndex) {
-      if e.first_pass {
-        return ex(ir::NdNull, ir::TyVoid);
-      }
-      kst = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#iter_state");
-      krd = el_types::keyed_elem(kct);
-      if kst >= 0 && krd >= 0 {
-        kkn = el_schema::keyed_type(e, kct);
-        kon = 128 + (if kct is TyIndex { 1 } else if (e.b.types[kkn]!.parts[0] ?? ir::PtBase) is PtOrdered { 3 } else { 2 });
-        el_vars::in_use(vars, kst, true);
-        // (An index names its own store type, a sorted one its record's.)
-        karg = if (kct is TyIndex) { kkn } else { el::def(e, krd).known_type };
-        krem = el::cl(e, "OpRemove", [ir::NdVar { n: kst }, el_ir::unspan(coll), ir::NdInt { n: kon }, ir::NdInt { n: karg }]);
-        kfield = match kcu { NdCall { def_nr: kfd } => el::def(e, kfd).name == "OpGetField", _ => false };
-        step_rm = if at >= 0 && (kfield || el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, [])) {
-          el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, at + 3))
-        } else {
-          lv
-        };
-        if el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, []) {
-          kfrel = el_ex_base::element_frame_release(e, vars, ir::TyReference { n: krd, dep: [] }, ir::NdVar { n: step_rm });
-          if kfrel != null {
-            return ex(ir::NdInsert { items: [kfrel!, krem] }, ir::TyVoid);
-          }
-        }
-        return ex(krem, ir::TyVoid);
-      }
-    }
-    el::refuse(e, "a `#remove` in a walk that is not a forward walk of a vector local");
-    return ex(ir::NdNull, ir::TyVoid);
+    return el_ex_iter_attr::eval_remove(e, vars, var, lv, at);
   }
   if (attr == "count" || attr == "first") && arg == null && tp == null {
     lv = el_vars::var(vars, var);

@@ -33,6 +33,7 @@ use el_ex_into;
 use el_ex_link;
 use el_ex_name;
 use el_ex_proof;
+use el_ex_iter_attr;
 
 // `Parser::write_to_file` (`f += value`): the value bound to a fresh `_wf_N` that borrows what it
 // borrows, then `OpWriteFile(f, OpCreateStack(_wf_N), row)` with the value's store row
@@ -551,6 +552,7 @@ pub fn slice_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   lv = loop_var(vars, h.src_id, h.id, st.elem);
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
+  el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::slice_last_expr(e, vars, st, rev));
   fc = el_ex_pattern::loop_filter(e, vars, h.filter);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   cnt = el_vars::pop_loop(vars);

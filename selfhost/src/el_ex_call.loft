@@ -2314,7 +2314,7 @@ pub fn def_kind(d: ir::Definition) -> text {
 // every parameter of its own (`add_defaults` fills a default call's hidden slots, loft#699).
 pub fn default_in_place(e: el::El, dv: ir::Node, n: integer, given: vector<ir::Node> = []) -> boolean {
   for k in 0..n {
-    if el_ir::reads_var(dv, k) && !(k < len(given) && repeatable_default_arg(given[k]!)) {
+    if el_ir::reads_var(dv, k) && k >= len(given) {
       return false;
     }
   }
@@ -2324,27 +2324,29 @@ pub fn default_in_place(e: el::El, dv: ir::Node, n: integer, given: vector<ir::N
   }
 }
 
-fn repeatable_default_arg(n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdInt { n: _ } => true,
-    NdLong { n: _ } => true,
-    NdFloat { f: _ } => true,
-    NdSingle { f: _ } => true,
-    NdBoolean { b: _ } => true,
-    NdText { s: _ } => true,
-    NdEnum { ord: _ } => true,
-    NdVar { n: _ } => true,
-    _ => false
-  }
-}
-
 fn subst_default_params(n: ir::Node, given: vector<ir::Node>) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: subst_default_params(inner, given) },
     NdVar { n: k } => if k >= 0 && k < len(given) { given[k]! } else { n },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: subst_default_params(inner, given) },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { subst_default_params(a, given) }] },
     NdTuple { items } => ir::NdTuple { items: [for it in items { subst_default_params(it, given) }] },
+    NdInsert { items } => ir::NdInsert { items: [for it in items { subst_default_params(it, given) }] },
     NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { subst_default_params(a, given) }] },
     NdIf { cond, t, f } => ir::NdIf { cond: subst_default_params(cond, given), t: subst_default_params(t, given), f: subst_default_params(f, given) },
+    NdBlock { block } => {
+      b = block[0];
+      b.operators = [for op in b.operators { subst_default_params(op, given) }];
+      ir::NdBlock { block: [b] }
+    },
+    NdLoop { block } => {
+      b = block[0];
+      b.operators = [for op in b.operators { subst_default_params(op, given) }];
+      ir::NdLoop { block: [b] }
+    },
+    NdReturn { inner } => ir::NdReturn { inner: subst_default_params(inner, given) },
+    NdDrop { inner } => ir::NdDrop { inner: subst_default_params(inner, given) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: subst_default_params(inner, given) },
     _ => n
   }
 }
@@ -2641,7 +2643,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           hok = true;
           for ha_node in hda2 {
             hi = match el_ir::unspan(ha_node) { NdVar { n: hvn } => hvn, _ => -1 };
-            if hi < 0 || hi >= len(g2) || !repeatable_default_arg(g2[hi]!) {
+            if hi < 0 || hi >= len(g2) {
               hok = false;
             } else {
               hgiven += [g2[hi]!];

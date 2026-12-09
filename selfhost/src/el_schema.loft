@@ -124,7 +124,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       match a.typedef[0] {
         TyVector { inner } => {
           nm = el_types::elem_name(e, inner);
-          if nm != "" && wants_vector_def(e, nm) {
+          if nm != "" && el::def_nr(e, "main_vector<{nm}>") < 0 {
             make_vector_def(e, inner, nm, eof, false, store: false);
           }
           // A tuple element (`vector_wrapper_name` of a tuple, `vector_def` with

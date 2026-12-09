@@ -119,6 +119,19 @@ pub struct KeyLoop {
   pub rm_tp: integer
 }
 
+pub struct LoopLast {
+  pub lv: integer,
+  pub expr: ir::Node,
+  pub err: text = ""
+}
+
+pub struct LoopColl {
+  pub lv: integer,
+  pub coll_var: integer = -1,
+  pub scratch_var: integer = -1,
+  pub db_tp: integer = -1
+}
+
 pub struct Vars {
   pub name: text,
   pub file: text,
@@ -238,6 +251,9 @@ pub struct Vars {
   // null for any other loop
   pub active_values: vector<ir::Node>,
   pub key_loops: vector<KeyLoop> = [],
+  pub loop_lasts: vector<LoopLast> = [],
+  pub loop_colls: vector<LoopColl> = [],
+  pub unlink_word: boolean = false,
   // The locals this pass assigned a vector's length (`n = len(v)`), with that vector
   pub len_locals: vector<LenLocal>,
   // Set when an index read was trusted through a length local (`Parser::length_local_read`)
@@ -1148,6 +1164,9 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.reversed = [];
   v.active_values = [];
   v.key_loops = [];
+  v.loop_lasts = [];
+  v.loop_colls = [];
+  v.unlink_word = false;
   v.len_locals = [];
   v.loop_binds = [];
   v.nonzero = [];
@@ -1662,6 +1681,8 @@ pub fn pop_loop(v: Vars) -> integer {
   if v.reversed.contains(lv) {
     v.reversed = [for r in v.reversed if r != lv { r }];
   }
+  v.loop_lasts = [for ll in v.loop_lasts if ll.lv != lv { ll }];
+  v.loop_colls = [for lc in v.loop_colls if lc.lv != lv { lc }];
   for c in v.loop_counts {
     if c.lv == lv {
       v.loop_counts = [for k in v.loop_counts if k.lv != lv { k }];
