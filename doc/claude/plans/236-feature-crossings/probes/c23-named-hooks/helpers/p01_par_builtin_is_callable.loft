@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// a function `par(...)` is compiled into is callable from a program, where the stdlib says it is not.
+// TODAY: null
+fn main() { x = parallel_buf_get(0); println("{x}"); }

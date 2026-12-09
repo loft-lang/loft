@@ -215,7 +215,7 @@ meaning.**  Held against the build, what else carries one today:
 |---|---|---|---|
 | `OpDrop`, `OpCopy`, `lit`, `hole_<kind>` | a hook the compiler calls | answers | an `operator` definition (C23-R1) |
 | `next`, beside `operator next` | a call of it steps the cursor | answers | the step leaves the call; a `#` word (above) |
-| `parallel_…` | taken for a parallel builtin at three places in the compiler | **a wrong answer** — below | the compiler asks which definition it is, not what it is called |
+| `parallel_…` | taken for a parallel builtin at five places in the compiler and the C backend | **a wrong answer** — below | the builtins leave the namespace ([§ helpers](#the-stdlibs-compiler-only-helpers--why-parallel_-is-special)) |
 | `len` as a method, `len` / `size` | taken for a collection's length (the trusted-index rule, a lint, the `#width 32` check) | no wrong answer found in three cells | the same |
 | `__lambda_…` | taken for a lambda the compiler made | parse errors (`names/n04`) | `__` names are the stdlib's |
 | `Op…` | an operator group of the stdlib's table | answers (`reach/r01`) | `Op…` names are the stdlib's |
@@ -234,6 +234,55 @@ such a function: `parallel_mine(909)` answers `915` on both backends, and the sa
 with the function named `pick_mine` answers `909` (`names/n06`, `n07`).  Nothing is said.
 The value is the worker's definition number on this build, so the cell's `909` moves when
 the stdlib gains a definition; a sweep of 0 to 5,999 found exactly that one value.
+
+## The stdlib's compiler-only helpers — why `parallel_…` is special
+
+The owner (2026-12-09): *"why is the parallel_ fn something special today? Where is it in
+use? Can we push those uses out of the namespace too?"*
+
+**Why.**  `par(...)` is not executed as written: the compiler rewrites it into calls of 20
+functions the stdlib declares for that purpose (`parallel_for`, `parallel_fold`,
+`parallel_discard`, and a `parallel_queue…` / `parallel_buf_get…` / `parallel_buf_drop…`
+set per kind of result).  Five places in the compiler and the C backend then find those
+calls again by the prefix of their name, and a program's function can carry that prefix
+(`names/n06`).  The self-hosted compiler is such a program: it declares
+`parallel_worker_arg`, `parallel_expr` and `parallel_block` of its own.
+
+**Where.**  No program calls them: none in a library, a consumer application, `tests/` or the
+self-hosted compiler, and one suite cell names `parallel_for` to show the name is reserved.
+The compiler names them on 191 lines of 27 Rust files.  The stdlib's comment says "not
+callable from user code"; the build disagrees, in both directions:
+
+| cell | a program writes | today, both backends |
+|---|---|---|
+| `helpers/p01` | `x = parallel_buf_get(0)` | compiles; `x` is null |
+| `helpers/p02` | `fn parallel_for(a: integer)` | refused: "a standard-library function, and its name is reserved" |
+
+**They are 20 of 52.**  The stdlib declares 52 free functions that are not `pub`, each
+described where it stands as the compiler's ("Compiler-generated; loft source never names
+it", "not written directly from loft source").  All 52 names are reserved against a
+program's definition, and the ones probed are callable: a store guard
+(`protect_store_frees`, `helpers/p03`), a rewrite's helper (`vector_sum_int`, `p04`, `p05`),
+a cursor constructor (`__cursor_text`, `p06`).  Nine of the 52 already carry the prefix the
+compiler uses for its own names (`__cursor_…`, `__ledger`, `__log_on`); the prefix does not
+close them today.
+
+**Pushing them out.**  The convention is there and nine helpers follow it: a stdlib function
+a program is not meant to name starts with `__`.  With the second recommendation below — a
+`__` name is the stdlib's, refused where a program's identifier is read — three things
+follow at that one place:
+
+- the 20 `parallel_…` helpers become `__parallel_…`, and the prefix the compiler finds them
+  by is one no program function can carry, so `names/n06` cannot be written;
+- the other 23 take the prefix the same way, which frees 43 names (`parallel_for`,
+  `vector_sum_int`, `get_store_lock`, …) for a program and closes 52 calls;
+- "every free function of the stdlib is `pub` or starts with `__`" is a check a guard can
+  make on `default/`, so the next helper cannot land in the program's namespace.
+
+What a program then meets in its function namespace is the stdlib's 179 `pub` names and its
+own.  Not built and not measured: the rename itself (the 191 Rust lines, the C backend's
+symbols, the stdlib's generated surface files), and whether any of the 23 is named by a
+library's native part.
 
 ## Recommendation — item 1 ruled by C23-R1, items 2 and 3 not ruled
 
