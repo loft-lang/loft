@@ -10,4 +10,4 @@ fn main() {
   println("{s.trim()}");
 }
 // EXPECT: 11:0 22:1
-// TODAY, before a File stops sharing `#index` with the loop: 11:0 22:0
+// TODAY, before C23-R11 (a File's word is `#offset`): 11:0 22:0

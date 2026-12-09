@@ -266,7 +266,7 @@ everywhere.  The position word becomes `#after`, which pairs with `#index`
 `File`, naming `#after`, so the one silent case (a text cursor's offset in a format string)
 is refused instead; the release after gives `c#next` the step.  B′ is withdrawn.
 
-## `#index` on a `File` — the one word a File and a loop still share
+## `#index` on a `File` — ruled C23-R11, `#offset`
 
 C23-R9 moves a File's position from `#next` to `#after`.  A File has more `#` words —
 `#format` (read and written), `#read(n) as T`, `#index`, `#size`, `#exists` — and one of them
@@ -299,7 +299,8 @@ Measured on `main` at `3a1ff6f65`, both backends
 | **R** a File gets a word no loop has, as `#next` became `#after` | the loop's position | the File's offset, under its own word | `(I-Index)` holds unamended; 34 test and doc uses move; no working code |
 | **M** a File's offsets as methods; `#` keeps only the language's words and the capability tokens | the loop's position | `f.last_read_at()`, beside `position()` | as R for `#index`; consistent only if `#format`, `#read`, `#size` follow — 313 + 187 + 80 uses in tests and the suite, 38 in consumers |
 
-**Recommended: R.**  It is C23-R9's rule applied to the last shared word: the loop words are
+**Ruled — C23-R11 (owner, 2026-12-09): R, the File's word is `#offset`** (`f#offset`, where the
+last read started; no `#` word of that name existed).  It is C23-R9's rule applied to the last shared word: the loop words are
 the language's, and a stdlib type's words are ones no loop defines, so a `#` word has one
 meaning on every value.  M is the larger question — whether a File's I/O belongs under `#` at
 all — and nothing measured needs it answered: `#read`, `#format` and `#size` collide with no
