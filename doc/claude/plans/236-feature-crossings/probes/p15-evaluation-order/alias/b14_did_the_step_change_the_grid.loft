@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md), question C24.
-// The use case: compare a vector with what a step that writes it answers. A: true [2,2]; B: as today; C: refused.
-// TODAY: false [2,2]
+// The use case: compare a vector with what a step that writes it answers. C24-R1 ruled A.
+// EXPECT: true [2,2]
+// TODAY, before C24-R1 is built: false [2,2]
 struct P { a: integer, t: text }
 operator plus(self: P, other: P) -> P { P { a: self.a + other.a, t: self.t + other.t } }
 fn wvo(v: &vector<integer>) -> vector<integer> { v[0] = 900; [1, 2, 3] }

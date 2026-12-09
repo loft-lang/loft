@@ -1,7 +1,8 @@
 # P15 — expressions and evaluation order
 
-**Status: analysis finished 2026-12-09 on `main` at `3a1ff6f65`; one question for the owner,
-six defects and three gaps for the builder stream.  Nothing here is built.**  The pass is
+**Status: analysis finished 2026-12-09 on `main` at `3a1ff6f65`; its question ruled (C24-R1:
+an operator's operand is a value); six defects and three gaps for the builder stream.  Nothing
+here is built.**  The pass is
 defined in [p14-older-families.md](p14-older-families.md#p15--expressions-and-evaluation-order);
 the cells and both generators are in
 [probes/p15-evaluation-order/](probes/p15-evaluation-order/).
@@ -62,6 +63,13 @@ store, so a call's argument and a method's receiver of those kinds see a later w
 
 ## The question — is a struct or vector operand its contents, or its store?
 
+**Ruled — C24-R1 (owner, 2026-12-09): A, an operator's operand is a value.**  *"A is good
+here."*  For the builder: an operand of an operator call is copied first when a later operand
+of the same call writes it (`writes_vector`), as `copy_written_text_operands` does for text
+and `copy_written_vector_operands` does for the four index operators; a struct operand gets a
+record copy beside the vector copy; a call keeps `(F-ParamHeap)`.  `alias/b05` and `b14`
+expect the ruled answers and say today's.
+
 `(E-Left)` says: *"An operand's value is its CONTENTS."*  `(F-ParamHeap)` says a parameter
 shares the caller's store.  An operator on a struct or a vector is a function underneath,
 and today the second rule wins there.  The same two operands, `v` and then an operand that
@@ -104,7 +112,7 @@ The premises each alternative rests on, and how each was checked:
 - **C has a precedent.**  `(B-Ref-Reshape)` already refuses one aliasing call shape at the
   call site (`f(v[i], v)`).
 
-**Recommended: A.**  The language already presents an operator as something other than a
+**Recommended, and ruled: A.**  The language already presents an operator as something other than a
 call (`b15`), and A gives a struct and a vector what a scalar and a text already get
 (`b12`).  C holds the rule as well, but it refuses a program whose meaning is not in doubt:
 the program `b13` writes by hand.  B keeps a silent wrong answer in the use case (`b14`).
