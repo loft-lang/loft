@@ -471,6 +471,18 @@ impl Parser {
     /// closing token at depth 0 (`{` `}` `)` `]` `;` `,`), and after a bounded number of
     /// tokens.
     pub(crate) fn range_end_casts_to_cursor(&mut self) -> bool {
+        // The cast is spelled `as iterator<…>`.  Where the rest of the line holds no
+        // `iterator` and a mark that ends the range (`{ ; , ) ] }`), nothing ahead can be
+        // that cast, and the scan's link — which records every token it reads — is not taken.
+        // A range whose end runs past its line is scanned.
+        let at = self.lexer.peek().position;
+        if let Some(line) = self.lexer.source_line(&at) {
+            let col = (at.pos as usize).saturating_sub(1);
+            let rest = line.char_indices().nth(col).map_or("", |(b, _)| &line[b..]);
+            if !rest.contains("iterator") && rest.contains(['{', ';', ',', ')', ']', '}']) {
+                return false;
+            }
+        }
         let link = self.lexer.link();
         let mut depth = 0u32;
         let mut found = false;

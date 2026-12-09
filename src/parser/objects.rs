@@ -8903,7 +8903,9 @@ impl Parser {
     /// Keyed as `parse_object_inner` keys it, by the position after the brace; looked at, not
     /// consumed.  Pass 1 answers no: it has not met the `..` yet.
     fn literal_is_update(&mut self) -> bool {
-        if self.first_pass {
+        // Answered without a link where it can be: a link records a token, and most literals
+        // are no update.
+        if self.first_pass || self.update_literals.is_empty() || !self.lexer.peek_token("{") {
             return false;
         }
         let link = self.lexer.link();
