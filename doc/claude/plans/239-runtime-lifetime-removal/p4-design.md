@@ -656,6 +656,17 @@ The sub-steps, each gated alone:
   is read as writing into the place (`swaps_ref_param`'s `CallRef` arm goes).  With no swap
   left, D and E emit nothing and go.  Meaning change: e1's `k_opt`, `k_hash` (`freeze:broken`,
   a CHANGELOG line).
+  *Part 1 built — the keyed write.*  `Parser::keyed_place` routes a `&` keyed parameter's
+  whole write through the in-place branch a `&` collection link takes (`OpReplaceKeyed` into
+  the place, `= []` included), and `assign_refvar_keyed`'s fresh store installed in the place
+  is gone.  Two defects came up on the way.  The install freed a FIELD place's holding
+  record (loft#2857, fixed by this part).  And @C188's forwarder copy covered records only,
+  so the in-place write would have reached the caller through a plain keyed forwarder; @C188
+  now takes a keyed whole write too (`OpReplaceKeyed` into the parameter), copying with the
+  callee's type id, and refuses the some-paths hand-off as it does a record's (a program that
+  compiled before: `freeze:broken`, CHANGELOG).  The vector twin of that forwarder defect is
+  on main (loft#2858): a `&vector` whole write has no op of its own (`h = []` and `h.clear()`
+  lower alike), so it needs a marker first.  e1: `k_hash` reads `1`; its protect is gone.
 - **S6d — text (q14, q16): settled by `(F-ParamText)`, built.**  A `text` parameter is the
   argument's value at the call, so q14 answers `old+fresh` and q16 `[old]` — the (V) column.
   The q5 analysis's sentence "a `const text` that may share a `&text` place reads through the
