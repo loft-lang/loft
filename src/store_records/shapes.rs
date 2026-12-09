@@ -1782,7 +1782,10 @@ impl Run<'_> {
 
     /// A call that may write back through a `&` argument (`f(OpCreateStack(w))`, @FR-F-ParamRef)
     /// rebinds `w` in a way the graphs do not follow: the store `w` named is one they cannot
-    /// vouch for, so no leak of its site is vetoed (`ShapeRun::lost`).
+    /// vouch for, so no leak of its site is vetoed (`ShapeRun::lost`), and neither is a records
+    /// finding about `w` at this call — the callee's release of `w`'s old store (a `&R?` written
+    /// null, @FR-F-ParamRebind) happens where the graphs do not look, so their silence at this
+    /// line is no evidence (`LOFT_RECORDS_NO_WRITE_BACK_EVENT=1` vetoes it, as before).
     fn shapes_write_backs(&mut self, st: &mut State, d: u32, args: &[Value]) {
         let callee = self.data.def(d).name();
         let callee = callee.strip_prefix("n_").unwrap_or(callee).to_string();
@@ -1805,6 +1808,11 @@ impl Run<'_> {
                 continue;
             };
             let w = *w;
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_WRITE_BACK_EVENT").is_some()) {
+                self.shape
+                    .events
+                    .insert((self.line, self.var_name(w)), false);
+            }
             let cause = format!("`{callee}` replaced `{}`", self.var_name(w));
             self.shapes_map(st, |run, mut g| {
                 if let Tgt::Node(n) = g.get(w) {
