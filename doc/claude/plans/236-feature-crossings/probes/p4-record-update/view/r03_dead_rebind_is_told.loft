@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P4 probe — a whole write to a plain name rebinds it (P4-R1; p4-record-update.md § The whole write to a view).
-// a rebind nothing reads afterwards changes nothing: the author is told, as for the literal form (`never-read`).  Silent today when the new value reads the name (P4-L3).
-// EXPECT: warning[never-read]
+// a rebind nothing reads afterwards changes nothing: the author is told (`dead-assignment`, built with @C194; P4-L3).
+// EXPECT: warning[dead-assignment]
 struct Unit { hp: integer, name: text }
 fn main() {
   v = [Unit { hp: 7, name: "elf" }, Unit { hp: 8, name: "orc" }];

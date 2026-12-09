@@ -1,0 +1,13 @@
+diff --git a/src/scopes/nested_ref_args.rs b/src/scopes/nested_ref_args.rs
+index e4ca524d14..b5f8f1b521 100644
+--- a/src/scopes/nested_ref_args.rs
++++ b/src/scopes/nested_ref_args.rs
+@@ -629,7 +629,7 @@ fn dead_at_swap(data: &Data, callee: u32, k: usize, j: usize) -> bool {
+         })
+     };
+     let reads_j = |op: &Value| op.any_node(&mut |n| matches!(n, Value::Var(x) if *x == pj));
+-    !bl.operators[..at].iter().any(touches_k) && !bl.operators[at + 1..].iter().any(reads_j)
++    false && !bl.operators[..at].iter().any(touches_k) && !bl.operators[at + 1..].iter().any(reads_j)
+ }
+ 
+ /// The words a refusal at a `&` argument names its parameter with: (the parameter, the callee,

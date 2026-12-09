@@ -2286,6 +2286,35 @@ impl Parser {
             fn_attr: None,
             rhs_link: false,
         };
+        // `(E-Asgn)` — a whole write of a vector field empties it and refills it from the value,
+        // which the template built apart.
+        if op == "=" && matches!(f_type.base(), Type::Vector(_, _)) {
+            let mut code = value.clone();
+            if self.assign_vector_field(&mut code, &to, &f_type, &src_tp, &parent_tp, 0) {
+                return code;
+            }
+        }
+        // `+=` (deferred as `+`) on a keyed field files the records the template built apart into the field, as
+        // the twin's literal files each into it: through `record_finish`, by the field's number
+        // (`OpFillKeyed` from a keyed source).  The template's buffer is released by its scope.
+        if matches!(op.as_str(), "+" | "+=")
+            && let Some(kt) = self.keyed_type_id(&f_type)
+        {
+            let (parent, parent_tp_id, field_nr) = self.fill_keyed_site(&to, &parent_tp, kt);
+            if field_nr != u16::MAX {
+                let flagged = i32::from(parent_tp_id | crate::database::FILL_KEYED_SOURCE);
+                return self.cl(
+                    "OpFillKeyed",
+                    &[
+                        parent,
+                        value,
+                        Value::Int(i32::from(kt) & 0x7FFF),
+                        Value::Int(flagged),
+                        Value::Int(i32::from(field_nr)),
+                    ],
+                );
+            }
+        }
         self.towards_set(&to, &value, &f_type, &src_tp, &op, &lhs)
     }
 
@@ -2347,6 +2376,7 @@ impl Parser {
             ),
         };
         let mut given: Vec<(String, Value, Type)> = Vec::new();
+        let mut base: Option<(Value, Type)> = None;
         for op in &bl.operators[3..] {
             if let Value::Block(f) = op.unspan()
                 && f.name == Self::TV_OBJECT_FIELD
@@ -2355,6 +2385,12 @@ impl Parser {
             {
                 let value = self.rewrite_generic_type_defaults(value.clone());
                 given.push((name.clone(), value, f.result.clone()));
+            } else if let Value::Block(f) = op.unspan()
+                && f.name == Self::TV_OBJECT_BASE
+                && let [value] = &f.operators[..]
+            {
+                let value = self.rewrite_generic_type_defaults(value.clone());
+                base = Some((value, f.result.clone()));
             }
         }
         let tp = self.literal_type(d);
@@ -2368,7 +2404,13 @@ impl Parser {
                     Self::TV_OBJECT_FIELD,
                 ));
             }
+            if let Some((value, t)) = base {
+                out.push(v_block(vec![value], t, Self::TV_OBJECT_BASE));
+            }
             return v_block(out, tp, Self::TV_OBJECT);
+        }
+        if let Some((value, _)) = base {
+            return self.lower_open_update(d, &value, given);
         }
         self.data.set_referenced(d, self.context, Value::Null);
         // Minted on pass 2 only (a monomorph is filled there), so from the pass-2 sequence,
@@ -2431,6 +2473,84 @@ impl Parser {
         list.push(Value::Var(w));
         // The type `parse_object` gives a fresh record: it names the work-ref it is built in,
         // which the return delivery re-points at the caller's buffer.
+        v_block(
+            list,
+            Type::Reference(d, crate::data::Deps::frame1(w)),
+            "Object",
+        )
+    }
+
+    /// Lower a [`Parser::TV_OBJECT`] UPDATE of the instance `d` (`@FR-B-Copy`, @PLN236 P4-G2):
+    /// the update of a concrete type built as a temporary — a fresh record, the base copied
+    /// into it, each named field then assigned over the copy as `r.f = e` is
+    /// (`towards_set`, the write [`Parser::lower_open_field_set`] makes).  The base is read
+    /// first and once; a field value never sees the copy, which no name reaches.
+    fn lower_open_update(
+        &mut self,
+        d: u32,
+        base: &Value,
+        given: Vec<(String, Value, Type)>,
+    ) -> Value {
+        self.data.set_referenced(d, self.context, Value::Null);
+        let rec = Type::Reference(d, crate::data::Deps::none());
+        let w = if crate::keys::p2_object_workref_enabled() {
+            self.vars.work_refs_p2(&rec, &mut self.lexer)
+        } else {
+            self.vars.work_refs(&rec, &mut self.lexer)
+        };
+        self.set_call_refs.push(w);
+        let known = self.data.def(d).known_type();
+        let mut list = vec![
+            v_set(w, Value::Null),
+            self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(known))]),
+        ];
+        list.push(self.copy_ref(&Value::Var(w), base, &rec));
+        crate::copy_manifest::record(
+            &self.data,
+            self.context,
+            w,
+            known,
+            crate::copy_manifest::Origin::ParserMaterialise,
+        );
+        let parent_tp = rec.clone();
+        for (name, value, value_tp) in given {
+            let f_nr = self.data.attr(d, &name);
+            if f_nr == usize::MAX {
+                continue;
+            }
+            let to = self.get_field(d, f_nr, Value::Var(w));
+            let f_type = self.data.attr_type(d, f_nr);
+            // A vector field REPLACES what the copy holds, as `r.f = [e]` does.  `towards_set`
+            // leaves that write to the assignment it serves (`parse_assign_op`), which this
+            // lowering is not: the value arrives built in a store of its own, so it is copied
+            // in by the replace a tuple member's write makes (loft#1689) — nothing when it is
+            // the field's own vector, the clear alone for `[]`, which reaches here as `null`.
+            if let Type::Vector(content, _) = f_type.base() {
+                let empty = match value.unspan() {
+                    Value::Null => true,
+                    Value::Insert(ops) => ops.iter().all(|o| matches!(o.unspan(), Value::Null)),
+                    _ => false,
+                };
+                if empty {
+                    list.push(self.cl("OpClearVector", &[to]));
+                } else {
+                    let vec_tp = self.vector_of(content);
+                    let elem_db_tp = self.database.content(vec_tp);
+                    list.push(self.cl(
+                        "OpReplaceVector",
+                        &[to, value, Value::Int(i32::from(elem_db_tp))],
+                    ));
+                }
+                continue;
+            }
+            let lhs = crate::parser::collections::AssignPlace {
+                parent_tp: &parent_tp,
+                fn_attr: None,
+                rhs_link: false,
+            };
+            list.push(self.towards_set(&to, &value, &f_type, &value_tp, "=", &lhs));
+        }
+        list.push(Value::Var(w));
         v_block(
             list,
             Type::Reference(d, crate::data::Deps::frame1(w)),

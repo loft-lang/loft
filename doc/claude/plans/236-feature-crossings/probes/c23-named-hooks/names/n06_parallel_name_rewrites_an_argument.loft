@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// a program's function named `parallel_…`: inside a generic with a par loop its integer argument is rewritten.
+// 909 is the worker's definition number on main at 3a1ff6f65; it moves when the stdlib gains a definition.
+// EXPECT: 120909
+fn twice<T>(a: integer, x: T) -> integer { a * 2 }
+fn parallel_mine(w: integer) -> integer { w }
+fn run<T>(x: T, vs: vector<integer>) -> integer {
+  t = 0;
+  for a in vs par(b = twice(a, x), 2) { t += b; }
+  t * 10000 + parallel_mine(909)
+}
+fn main() { println("{run(1, [1, 2, 3])}"); }

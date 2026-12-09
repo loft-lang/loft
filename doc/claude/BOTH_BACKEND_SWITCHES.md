@@ -487,6 +487,28 @@ the subject's place (`@FR-P-Cap-View`), so a whole write of the subject from it 
 **`LOFT_NO_NESTED_CAPTURE_VIEW=1`** leaves such a capture naming no place, and `b.e = inner` <!-- doc-lint: ok -->
 copies the record the write has just released (`null`).  Guards
 `loft-suite/rules/binding/P-Cap-View/a-capture-nested-in-a-capture-is-a-view-of-the-subjects-place.loft`.
+A whole write of a record to a loop variable — a call's result, another variable, an element of
+another collection — is copied into a work reference the function owns, and the variable keeps
+the view of its element (`@FR-I-Item`, `@FR-B-Copy`, @C194); **`LOFT_NO_LOOP_REBIND_APART=1`** <!-- doc-lint: ok -->
+binds the value to the variable directly, which makes it an owner: the loop's free of it releases
+the walked store (a store freed twice), and `e = u[0]` writes `u`'s record.  Guards
+`loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own.loft`.
+A value that may be absent rebound to such a variable is copied only when present, and an absent
+one binds the variable null; a variable walking a `vector<S?>` takes a tagged `__nullable<S>`
+record of its own, present or absent (`@FR-L-Null-Tag`); **`LOFT_NO_LOOP_REBIND_ABSENT=1`** binds <!-- doc-lint: ok -->
+both directly: an `S` variable rebound to a call answering `S?` leaks each record, a variable
+walking a `vector<S?>` so rebound frees a store twice, and a dense `S` written to it is refused as
+a type change.  Guards
+`loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-value-that-may-be-absent-gets-a-record-of-its-own-or-null.loft`
+and `a-loop-variable-over-a-vector-of-optional-records-takes-a-dense-record.loft` beside it.
+A record update reads a `&` name as the record it links and writes through it
+(`@FR-C-Ref`, `@FR-B-Ref-Write`, @C194): `u = Unit { hp: u.hp + 1, ..u }` with `u: &Unit` updates
+the caller's record, and an update bound to a `&` parameter is built apart and copied into the
+caller's record; **`LOFT_NO_UPDATE_THROUGH_LINK=1`** judges the base as declared (a `&Unit` base <!-- doc-lint: ok -->
+is refused) and binds a `&` destination as the literal's own type, which re-points the parameter
+at the base: the named fields land in the base and its store is freed twice.  Guards
+`loft-suite/rules/binding/B-Copy/an-update-whose-base-is-a-link-*` and
+`…/an-update-bound-to-a-link-parameter-copies-into-its-callers-record.loft`.
 
 **A growth's reach (`@FR-B-Disturb`, @C189, default-ON, both backends, scope pass):** a growth
 ends the places one element read below its container and none deeper, in the walk (its
@@ -679,6 +701,25 @@ at its end unwritten when an earlier arm ran.  **`LOFT_NO_COND_HOIST_ENTRY_INIT=
 right of `&&` / `||`, where the other path skips it.  The records report both as
 `store-unwritten-free`; guards `loft-suite/rules/heap/H-Drop/2759-…`, `H-Free/2761-…`.
 
+**`LOFT_NO_SELF_UPDATE_REFILL=1`** (`@FR-H-Drop`, `(H-Spent)`, default-ON, the scope pass, BOTH
+backends) treats a self-update (`r = Res { uses: r.uses + 1, ..r }`, built apart because it reads
+`r`) as moving `r` away for good: the update's own snapshot runs the hook on the record still in
+use, and `r`'s scope end frees it without one, so in a loop the hook never runs.  The cure is
+`scopes::handoff::value_moves_its_target`: a statement whose value moves its own target refills
+it, so the target keeps its release.  The records report it as `store-copied-lease` ("released
+by OpFreeRef without its drop hook"); guard
+`loft-suite/rules/heap/H-Drop/a-self-update-runs-its-hook-once-on-the-record-it-ends-with.loft`.
+
+**`LOFT_NO_VIEW_RETURN_COPY=1`** (`@FR-F-Ret`, `@FR-B-Copy`, default-ON, generic instantiation,
+BOTH backends) reads a whole record bind in a generic instance (`q = g`) as a view when the
+instance returns a collection, and hands a returned projection up uncopied: `q.a` is answered as
+a view of the record the instance frees, and `g.a` beside a minted path as an owned answer the
+caller frees again.  The cure is `ViewWalk::binds_record` and
+`Parser::owned_return_views`: a record bind copies, and an owned collection return copies every
+leaf that projects a store into its one `__ret_copy`.  The records report it as use after end
+and a second free; guard
+`loft-suite/rules/calls/F-Ret/a-generic-returning-a-field-of-its-own-record-hands-up-a-copy.loft`.
+
 **A rebound by-value parameter's store is released after its new value (`@FR-O-Detach`,
 `@FR-F-ParamRebind`, BOTH backends, parse time):** `cur = cur.next` on a heap parameter that
 already holds a store of its own hoists the value, keeps the old store in a keep, detaches,
@@ -753,6 +794,10 @@ release that appeared with that pass.  The falsifiers are `LOFT_STRICT_STORES=1`
 | `LOFT_NO_BUFFER_AT_CALL=1` | `opt::buffer_guards` | the live-buffer guard where the call sits inside a statement (a format string, an `if` condition, an inline container) or `b` is made live in an enclosing list (the mint-if-absent `else null` form too): it goes; off, only the call bound as its own statement, `b` made live in the same list | `LOFT_LIVE_BUFFER_MISSES=1` names a buffer still null at the call apart (`null at the call`) |
 | `LOFT_NO_PARAM_REBIND_OWNER=1` | `opt::param_rebind` | a heap parameter rebound to stores of the callee's own (a mint, a call answering a fresh buffer, a vector's new backing, `null`, a copy of another variable, a variant literal), read nowhere after its release: its entry witness owns the rebound store, and every `OpFreeRefIfDistinct(c, w)` is `OpFreeRef(w)` | `LOFT_PARAM_REBIND=report` lists the parameters, `=misses` the kept ones and why |
 | `LOFT_NO_MOVED_VARIANT=1` | `variants` | a local stored back, `t = f(t)` (a record, or a fn-ref and the closure it holds), names `f`'s moved variant `f@mv<mask>`, which owns the store `t` held and frees it on every exit that does not answer it, and the caller's bind displaces nothing; a non-null local handed to a callee that fills an unpromoted `__retbuf` is left to `@FR-R-Rebind`, which writes it in place | `LOFT_MOVED_VARIANT=report` names each site and why it was or was not moved |
+| `LOFT_NO_BOUND_MOVE=1` | `variants::decide_bound` | a record local handed to a call whose result binds ANOTHER local, `u = f(t)`, and read nowhere after it, names `f`'s moved variant; after the statement the caller lets `t` go (and the call buffer `t` was bound from), so no run-time join decides whether `u` borrows `t` | `LOFT_MOVED_VARIANT=report`: the site's reason reads `LOFT_NO_BOUND_MOVE` |
+| `LOFT_NO_COPY_VARIANT=1` | `variants::decide_copy` | a bound use whose result the caller would JOIN at run time (`OpBindOrCopy`), of a callee with a hidden return buffer that answers one record parameter whole, names `f`'s copy variant `f@cp<mask>`: each exit answering that parameter copies it into the buffer (`OpCopyRecord`), so the return names no parameter and the caller adopts plainly | `loft introspect`: `@cp` absent, the caller's `OpBindOrCopy` back; `LOFT_MOVED_VARIANT=report`: the reason reads `LOFT_NO_COPY_VARIANT` |
+| `LOFT_NO_STATIC_SOURCE_FREE=1` | `use_analysis::bracketed_ref_args` | a copied call answer frees its source only where the callee may make the store: a callee whose every exit answers a visible parameter, a projection of one, null, or a view local over parameters (`never_mints`) keeps its source, and the call brackets no argument; off, every protectable argument keeps the run-time protect bracket (`n_protect_store_frees` … `n_unprotect_store_frees`) | `loft introspect`: the bracket calls back around the call |
+| `LOFT_NO_COPY_BRACKET=1` | `variants::decide_copy` | a bound use whose copied answer would keep the protect bracket names the callee's copy variant: several answered parameters in one mask, and an exit answering a projection of one or a local typed as its view, copied into the buffer through the literal's guarded mint; a dense answer copies without a null test, so the caller's guard over the buffer it made live goes (`answers_live_buffer`) | `LOFT_MOVED_VARIANT=report`: the site reads `copied`; `loft introspect`: the bracket back around the call |
 | `LOFT_NO_HOST_STORE_STATIC=1` | `host_store` | `h.f = g(h.f)` keeps no `if OpDistinctStore(r, h) OpFreeRefIfDistinct(r, buf)` after the adopt where `h` is not null at the call (by its type, or by a leading `if h == null { return … }` with no later write of `h`) and `g` never writes the argument's slot: the answer lives in `h`'s store | `LOFT_TRACE_HOST_STORE=1` names each site and why its release stays |
 | `LOFT_NO_PRODUCER_OWNED=1` | `scopes::backings` | a vector local whose elements have a drop hook, bound from its own call buffers and literal backings, releases what a rebind displaces by name: the site's buffer is taken aside before the call and pointed at the new value after it, every other producer released through its own cascade; off, the rebind asks `OpDistinctStore` of every buffer | `loft introspect` shows `__vdisp_N` with `OpDistinctStore` tests where the switch is on or the local does not qualify |
 | `LOFT_NO_FRESH_FNREF_REBIND=1` | `scopes::closure_keep` | a fn-ref rebind whose right-hand side is a function constant, null, or a call handed nothing that can hold a closure releases the displaced closure without comparing it with the new value; off, it keeps the `OpDistinctStore` / `OpFnRefDetachShared` test | `loft introspect`: the `__fkeep_N` / `__fdisp_N` release guarded by a test against the rebound local |

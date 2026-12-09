@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// the contrast (@C176): an `operator` definition is refused when called by name.
+// EXPECT: error: `to_text` is an `operator` definition and is not called by name
+struct H { id: integer }
+operator to_text(self: H) -> text { "H{self.id}" }
+fn main() { h = H { id: 7 }; t = h.to_text(); println(t); }

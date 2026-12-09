@@ -556,6 +556,12 @@ struct Scopes<'s> {
     /// loft#849 / @PLN139 — vars that no longer OWN what they hold, so their scope end must
     /// not drop it.  See [`collect_drop_transferred`].
     drop_transferred: HashSet<u16>,
+    /// The binding whose statement's value moved the binding's OWN record — a self-update
+    /// built apart, `r = T { f: r.f + 1, ..r }` (`value_moves_its_target`).  Recorded at the top
+    /// of `scan_set`, before a rewrite rescans the value as statements of its own, and taken by
+    /// that statement's displaced-release decision: the record is in the value, so nothing is
+    /// displaced (`(H-Spent)`, `@FR-H-Drop`).
+    refilled_by_value: HashSet<u16>,
     /// loft#1511 / `formal/heap.md (H-Drop)` — a TUPLE local's elements minted by the
     /// element's own initializing CALL: tuple var → (element index → the call's hidden
     /// buffer var, or `None` for a bufferless mint such as a nullable return).  A tuple has

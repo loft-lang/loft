@@ -119,9 +119,13 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
   (I-Replace)  a REPLACED c                the walk goes on over the collection it started with,
                                         as (I-For) evaluates the source once: it gives what that
                                         collection holds, and the replacement is not seen.  The
-                                        collection it started with lives until the walk ends.  A
-                                        cursor made over c (I-Cursor) is that walk: rebinding the
-                                        place that held c leaves the cursor on c.
+                                        collection it started with lives until the walk ends, as
+                                        it stood at the replace: the writes INTO c before it are
+                                        followed as the kind's rule says (I-Position, I-Resume).
+                                        A same-key insert into a keyed collection replaces the
+                                        element it lands on, and so every place inside that
+                                        element.  A cursor made over c (I-Cursor) is that walk:
+                                        rebinding the place that held c leaves the cursor on c.
   (I-Position) for x in v, v a vector or a slice v[a..b] (and rev of each) — the walk's
                                         place is the ELEMENT it gave last, and it follows that
                                         element while v changes, whoever changes it (I-Write: the
@@ -135,7 +139,13 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         is not given again; one inserted or appended ahead of the
                                         walk (`i > place` forward; `i <= place` walking `rev`) is
                                         given in its turn, so a forward walk whose every step
-                                        appends does not end.  After `clear` nothing is ahead, and
+                                        appends does not end.  Where the element given last was
+                                        removed, the walk stands in the gap it left until its
+                                        next step: an element inserted into that gap is behind
+                                        the walk, as if inserted before the removed element.  So
+                                        a removal and an insert at its index — a replacement, in
+                                        either order — give the replacement no turn, as
+                                        `v[i] = x` gives it none.  After `clear` nothing is ahead, and
                                         an element appended later is given by a forward walk.
                                         A slice's end follows the element it ends before: an insert
                                         or a removal ahead of it moves it.
@@ -266,8 +276,13 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         (`break`, `return`).  It stops after yielding the type's
                                         MAXIMUM, as `a..=MAX` does, so the counter never
                                         overflows.  The `{` after `..` is the body, never a bound.
+                                        Reversed, it has no last value to start from: `rev(a..)`
+                                        over integers or characters is refused, in a loop and as
+                                        a cursor alike.  An enum's `A..` ends at its last variant
+                                        (I-Enum) and a slice's `v[a..]` at the subject's length,
+                                        so both reverse.
   (I-RangeNull) a range bound that is `null` makes the range EMPTY in every form above (`a..b`,
-                                        `a..=b`, `a..`, and each reversed): the body runs zero
+                                        `a..=b`, `a..`, `rev(a..b)`, `rev(a..=b)`): the body runs zero
                                         times.  A bound WRITTEN as `null` is refused at compile
                                         time — that loop can never run; a bound only known at
                                         run time is tested once, before the first round.

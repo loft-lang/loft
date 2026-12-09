@@ -1,0 +1,3 @@
+enum C { Ra, Gr, Bl }
+struct B { e: vector<C> }
+fn main() { w = [Ra, Gr, Bl, Ra]; w = w[1..3]; println("{w}"); }

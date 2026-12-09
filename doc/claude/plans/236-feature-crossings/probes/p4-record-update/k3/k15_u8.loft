@@ -1,0 +1,1 @@
+fn main() { a: u8 = 3; n = 0; for i in rev(a..) { n += 1; if n == 2 { break; } } println("{n}"); }

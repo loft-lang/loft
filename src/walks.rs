@@ -64,6 +64,9 @@ struct Slot {
     site: u16,
     generation: u32,
     live: bool,
+    /// The element given last was removed since the step (`@FR-I-Position`): the walk stands
+    /// in the gap it left, and an insert there is behind it.
+    gone: bool,
 }
 
 #[derive(Default)]
@@ -74,22 +77,78 @@ struct Table {
 
 /// The active walks of ONE context ([`Allocations`], `@FR-C-Own`): changed through `&mut`, so
 /// no lock and no atomic — a worker's context has its own, and nothing else reaches it.
+///
+/// A hosted C unit working on this context keeps its own walks in its own table (`loft_cx`,
+/// stepped inline); it is a PEER here, told of every move this context makes, and it tells this
+/// table of every move it makes (`HostedTable::walk`, loft#2843).  `live` and `npeers` lead, so
+/// a unit reads both in place (`LOFT_WALKS_LIVE_AT`) to skip a move nobody else walks.
 #[derive(Default)]
+#[repr(C)]
 pub struct WalkTable {
     live: u32,
+    npeers: u32,
     inner: Table,
+    peers: Vec<Peer>,
 }
+
+/// A hosted unit's walk table: its context, the address of its live count, and its entry that
+/// applies a move or answers a reorder (`loft_walk_peer_apply`).  Addresses as numbers, so the
+/// table stays `Send` with the context that owns it.
+#[derive(Clone, Copy)]
+struct Peer {
+    unit: usize,
+    live: usize,
+    apply: PeerApply,
+}
+
+/// A unit's `loft_walk_peer_apply`: the move `call` on the unit's own table, or for
+/// [`WALK_REORDERED`] whether a walk of the unit's runs over the vector.
+pub type PeerApply =
+    unsafe extern "C" fn(unit: *mut std::ffi::c_void, call: *const WalkCall) -> i64;
+
+/// One move of a vector, as it crosses between a context and its hosted units (`loft_rt.h`'s
+/// `loft_walk_call`, field for field).  The vector is `(store_nr, rec, pos)`, its backing record
+/// `target` (0 when it has none yet).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WalkCall {
+    pub op: u32,
+    /// The element size of an insert or a removal, or a clear's `reset_rec`.
+    pub flag: u32,
+    pub store_nr: u32,
+    pub rec: u32,
+    pub pos: u32,
+    pub target: u32,
+    pub a: i64,
+    pub b: i64,
+}
+
+pub const WALK_ALLOCATED: u32 = 0;
+pub const WALK_REKEY: u32 = 1;
+pub const WALK_INSERTED: u32 = 2;
+pub const WALK_REMOVED: u32 = 3;
+pub const WALK_CLEARED: u32 = 4;
+pub const WALK_KEEP_RANGE: u32 = 5;
+pub const WALK_ROTATED: u32 = 6;
+pub const WALK_REORDERED: u32 = 7;
 
 impl WalkTable {
     #[must_use]
     pub const fn new() -> Self {
         Self {
             live: 0,
+            npeers: 0,
             inner: Table {
                 slots: Vec::new(),
                 free: Vec::new(),
             },
+            peers: Vec::new(),
         }
+    }
+
+    /// Whether a move must be worked out: a walk of this context's runs, or a unit's may.
+    fn watched(&self) -> bool {
+        self.live != 0 || self.npeers != 0
     }
 
     pub fn clear(&mut self) {
@@ -100,6 +159,21 @@ impl WalkTable {
         self.inner.free.clear();
         self.live = 0;
     }
+}
+
+/// Where the live count sits in a [`WalkTable`], the peer count right after it: a hosted unit
+/// reads both in place (`LOFT_WALKS_LIVE_AT`) to skip telling a move nobody else walks.
+pub const LIVE_AT: usize = std::mem::offset_of!(WalkTable, live);
+const _: () = assert!(std::mem::offset_of!(WalkTable, npeers) == LIVE_AT + 4);
+
+/// Register hosted unit `unit` as a peer of this context's walks (`HostedTable::walk_peer`), once.
+pub fn add_peer(alloc: &mut Allocations, unit: usize, live: usize, apply: PeerApply) {
+    let wt = alloc.parts().0;
+    if wt.peers.iter().any(|p| p.unit == unit) {
+        return;
+    }
+    wt.peers.push(Peer { unit, live, apply });
+    wt.npeers += 1;
 }
 
 #[inline]
@@ -190,6 +264,7 @@ pub fn begin(
             site: 0,
             generation: 0,
             live: false,
+            gone: false,
         });
         t.slots.len() - 1
     };
@@ -208,6 +283,7 @@ pub fn begin(
         site,
         generation,
         live: true,
+        gone: false,
     };
     wt.live += 1;
     handle(idx as u32, generation)
@@ -278,6 +354,7 @@ pub fn step(h: i64, db: &DbRef, alloc: &mut Allocations) -> i64 {
     }
     t.slots[idx].place = next;
     t.slots[idx].item_at = next;
+    t.slots[idx].gone = false;
     next
 }
 
@@ -324,6 +401,29 @@ pub fn item_at(h: i64, alloc: &Allocations) -> i64 {
         .get(idx)
         .filter(|s| s.live && s.generation == generation)
         .map_or(-1, |s| s.item_at)
+}
+
+/// Move a walk onto `db` from the place it stands (`OpWalkOnto`, `@FR-I-Replace`): its source
+/// was replaced, and `db` is the copy of the vector it walked, taken just before.  The place,
+/// the element given last and the bounds stay; the moves that reach the walk from here on are
+/// the copy's, which only the walk holds.
+pub fn onto(h: i64, db: &DbRef, alloc: &mut Allocations) {
+    let (wt, stores) = alloc.parts();
+    if wt.live == 0 {
+        return;
+    }
+    let (idx, generation) = split(h);
+    let (vec_rec, _) = vec_rec_and_len(db, stores);
+    if let Some(s) = wt
+        .inner
+        .slots
+        .get_mut(idx)
+        .filter(|s| s.live && s.generation == generation)
+    {
+        s.store_nr = db.store_nr;
+        s.vec_rec = vec_rec;
+        s.holder = *db;
+    }
 }
 
 /// End a single walk (`OpWalkEnd`).
@@ -377,6 +477,7 @@ pub fn end_coroutine(coro_uid: u64, alloc: &mut Allocations) {
 /// Register a single-item tracking slot at index `at` in `db` for `OpCursorStageVecRemove`
 /// (`@FR-I-Remove`), so intermediate shifts before `it#remove` keep `item_at` and `holder` exact.
 pub fn begin_item(db: &DbRef, at: i64, coro_uid: u64, alloc: &mut Allocations) -> i64 {
+    let owner = Owner::CursorItem(coro_uid);
     if at < 0 {
         return EXHAUSTED;
     }
@@ -395,10 +496,11 @@ pub fn begin_item(db: &DbRef, at: i64, coro_uid: u64, alloc: &mut Allocations) -
             lo: 0,
             hi: OPEN_HI,
             rev: false,
-            owner: Owner::CursorItem(coro_uid),
+            owner,
             site: 0,
             generation: 0,
             live: false,
+            gone: false,
         });
         t.slots.len() - 1
     };
@@ -413,10 +515,11 @@ pub fn begin_item(db: &DbRef, at: i64, coro_uid: u64, alloc: &mut Allocations) -
         lo: 0,
         hi: OPEN_HI,
         rev: false,
-        owner: Owner::CursorItem(coro_uid),
+        owner,
         site: 0,
         generation,
         live: true,
+        gone: false,
     };
     wt.live += 1;
     handle(idx as u32, generation)
@@ -436,28 +539,216 @@ pub fn end_cursor_items(coro_uid: u64, alloc: &mut Allocations) {
     }
 }
 
+fn call_of(op: u32, db: &DbRef, target: u32) -> WalkCall {
+    WalkCall {
+        op,
+        store_nr: u32::from(db.store_nr),
+        rec: db.rec,
+        pos: db.pos,
+        target,
+        ..WalkCall::default()
+    }
+}
+
+/// Work `c` out on this context's walks and on every peer but `except` (the unit that made the
+/// move, which has applied it to its own): the one place a move reaches every walk of the
+/// context, wherever it runs (`@FR-C-Own`, loft#2843).  For [`WALK_REORDERED`], whether any of
+/// them walks the vector.
+pub fn moved(alloc: &mut Allocations, c: &WalkCall, except: usize) -> bool {
+    let wt = alloc.parts().0;
+    let mut walked = wt.live != 0 && apply_own(wt, c);
+    for p in &wt.peers {
+        // SAFETY: the unit's live count and entry, registered by the unit for this context,
+        // which it outlives (`HostedContexts` ends a unit's context when the `Stores` drops).
+        if p.unit != except && unsafe { *(p.live as *const u32) } != 0 {
+            walked |= unsafe { (p.apply)(p.unit as *mut std::ffi::c_void, c) } != 0;
+        }
+    }
+    walked
+}
+
+/// The move `c` on this context's own walks.
+fn apply_own(wt: &mut WalkTable, c: &WalkCall) -> bool {
+    let store_nr = c.store_nr as u16;
+    let target = c.target;
+    let t = &mut wt.inner;
+    match c.op {
+        WALK_ALLOCATED => {
+            let new_rec = c.a as u32;
+            for s in &mut t.slots {
+                if s.live
+                    && s.vec_rec == 0
+                    && s.store_nr == store_nr
+                    && s.holder.rec == c.rec
+                    && s.holder.pos == c.pos
+                {
+                    s.vec_rec = new_rec;
+                }
+            }
+        }
+        WALK_REKEY => {
+            let (old_rec, new_rec) = (c.a as u32, c.b as u32);
+            for s in t
+                .slots
+                .iter_mut()
+                .filter(|s| s.live && s.store_nr == store_nr)
+            {
+                if s.vec_rec == old_rec {
+                    s.vec_rec = new_rec;
+                }
+                if s.holder.store_nr == store_nr && s.holder.rec == old_rec {
+                    s.holder.rec = new_rec;
+                }
+            }
+        }
+        WALK_INSERTED => inserted_on(t, c),
+        WALK_REMOVED => removed_on(t, c),
+        WALK_CLEARED => {
+            for s in &mut t.slots {
+                if !s.live || s.store_nr != store_nr {
+                    continue;
+                }
+                let matches_vec = (target != 0 && s.vec_rec == target)
+                    || (s.holder.rec == c.rec && s.holder.pos == c.pos);
+                if matches_vec {
+                    clear_slot(s, c.flag != 0);
+                }
+            }
+        }
+        WALK_KEEP_RANGE => {
+            let lo = c.a.max(0);
+            let kept = c.b.max(0);
+            for s in &mut t.slots {
+                if s.live && s.store_nr == store_nr && s.vec_rec == target && s.place != EXHAUSTED {
+                    keep_range_slot(s, lo, kept);
+                }
+            }
+        }
+        WALK_ROTATED => {
+            let k = c.a;
+            for s in &mut t.slots {
+                if s.live && s.store_nr == store_nr && s.vec_rec == target {
+                    // A rotation moves the walk's element, it does not remove it.
+                    let gone = s.gone;
+                    apply_removed_slot(s, 0);
+                    apply_inserted_slot(s, k - 1, 1);
+                    s.gone = gone;
+                }
+            }
+        }
+        WALK_REORDERED => return walks_vector(t, c),
+        _ => {}
+    }
+    false
+}
+
+/// An insert of `c.b` elements at `c.a` on the walks over the vector, and on walks whose
+/// holder sits in it behind the insert.
+fn inserted_on(t: &mut Table, c: &WalkCall) {
+    let (store_nr, target) = (c.store_nr as u16, c.target);
+    let (at, count, elem_size) = (c.a, c.b, c.flag);
+    for s in &mut t.slots {
+        if !s.live || s.store_nr != store_nr {
+            continue;
+        }
+        let matches_vec = (target != 0 && s.vec_rec == target)
+            || (s.vec_rec == 0 && s.holder.rec == c.rec && s.holder.pos == c.pos);
+        if matches_vec {
+            apply_inserted_slot(s, at, count);
+        } else if target != 0
+            && elem_size > 0
+            && s.holder.rec == target
+            && i64::from(s.holder.pos) >= 8 + at * i64::from(elem_size)
+        {
+            let delta = u32::try_from(count * i64::from(elem_size)).unwrap_or(0);
+            s.holder.pos = s.holder.pos.saturating_add(delta);
+        }
+    }
+}
+
+/// A removal at `c.a` on the walks over the vector, and on walks whose holder sits in it
+/// behind the removed element.
+fn removed_on(t: &mut Table, c: &WalkCall) {
+    let (store_nr, target) = (c.store_nr as u16, c.target);
+    let (at, elem_size) = (c.a, c.flag);
+    for s in &mut t.slots {
+        if !s.live || s.store_nr != store_nr {
+            continue;
+        }
+        if s.vec_rec == target {
+            apply_removed_slot(s, at);
+        } else if elem_size > 0
+            && s.holder.rec == target
+            && i64::from(s.holder.pos) > 8 + at * i64::from(elem_size)
+        {
+            s.holder.pos = s.holder.pos.saturating_sub(elem_size);
+        }
+    }
+}
+
+/// Whether a walk runs over the vector `c` names, a reorder of which it would not survive.
+fn walks_vector(t: &Table, c: &WalkCall) -> bool {
+    let (store_nr, target) = (c.store_nr as u16, c.target);
+    t.slots.iter().any(|s| {
+        s.live
+            && s.store_nr == store_nr
+            && ((target != 0 && s.vec_rec == target)
+                || (target == 0
+                    && s.vec_rec == 0
+                    && s.holder.rec == c.rec
+                    && s.holder.pos == c.pos))
+    })
+}
+
+/// A walk over a vector that was cleared: it ends, and with `reset_rec` the vector's record went.
+fn clear_slot(s: &mut Slot, reset_rec: bool) {
+    s.place = -1;
+    s.item_at = -1;
+    s.gone = false;
+    s.lo = 0;
+    if s.hi != OPEN_HI {
+        s.hi = 0;
+    }
+    if reset_rec {
+        s.vec_rec = 0;
+    }
+}
+
+/// A walk over a vector cut down to its elements `lo..lo + kept`, which now start at 0.
+fn keep_range_slot(s: &mut Slot, lo: i64, kept: i64) {
+    if s.item_at >= 0 {
+        if s.item_at < lo || s.item_at >= lo + kept {
+            s.item_at = -1;
+        } else {
+            s.item_at -= lo;
+        }
+    }
+    if s.rev {
+        s.place = (s.place - lo).clamp(0, kept);
+    } else {
+        s.place = (s.place - lo).clamp(-1, kept - 1);
+    }
+    s.lo = (s.lo - lo).clamp(0, kept);
+    if s.hi != OPEN_HI {
+        s.hi = (s.hi - lo).clamp(s.lo, kept);
+    }
+}
+
+/// The backing record of the vector at `db`, worked out only when some walk may care.
+fn target_of(db: &DbRef, alloc: &Allocations) -> u32 {
+    vec_rec_and_len(db, alloc.view().1).0
+}
+
 /// Record that an initially empty vector slot `db` (`vec_rec == 0`) claimed its backing record
 /// `new_rec`.
 #[inline]
 pub fn allocated(db: &DbRef, new_rec: u32, alloc: &mut Allocations) {
-    if new_rec == 0 || db.is_null() {
+    if new_rec == 0 || db.is_null() || !alloc.view().0.watched() {
         return;
     }
-    let wt = alloc.parts().0;
-    if wt.live == 0 {
-        return;
-    }
-    let t = &mut wt.inner;
-    for s in &mut t.slots {
-        if s.live
-            && s.vec_rec == 0
-            && s.store_nr == db.store_nr
-            && s.holder.rec == db.rec
-            && s.holder.pos == db.pos
-        {
-            s.vec_rec = new_rec;
-        }
-    }
+    let mut c = call_of(WALK_ALLOCATED, db, 0);
+    c.a = i64::from(new_rec);
+    moved(alloc, &c, 0);
 }
 
 /// Re-key walks when a vector's backing record `old_rec` in `store_nr` resizes to `new_rec`,
@@ -465,32 +756,32 @@ pub fn allocated(db: &DbRef, new_rec: u32, alloc: &mut Allocations) {
 /// `old_rec`.
 #[inline]
 pub fn rekey(store_nr: u16, old_rec: u32, new_rec: u32, alloc: &mut Allocations) {
-    if old_rec == 0 || new_rec == 0 || old_rec == new_rec {
+    if old_rec == 0 || new_rec == 0 || old_rec == new_rec || !alloc.view().0.watched() {
         return;
     }
-    let wt = alloc.parts().0;
-    if wt.live == 0 {
-        return;
-    }
-    let t = &mut wt.inner;
-    for s in &mut t.slots {
-        if !s.live || s.store_nr != store_nr {
-            continue;
-        }
-        if s.vec_rec == old_rec {
-            s.vec_rec = new_rec;
-        }
-        if s.holder.store_nr == store_nr && s.holder.rec == old_rec {
-            s.holder.rec = new_rec;
-        }
-    }
+    let c = WalkCall {
+        op: WALK_REKEY,
+        store_nr: u32::from(store_nr),
+        a: i64::from(old_rec),
+        b: i64::from(new_rec),
+        ..WalkCall::default()
+    };
+    moved(alloc, &c, 0);
 }
 
 fn apply_inserted_slot(s: &mut Slot, at: i64, count: i64) {
     if count <= 0 || s.place == EXHAUSTED {
         return;
     }
-    if at <= s.place {
+    // An insert behind the walk moves its place.  Where the walk's element was removed since
+    // the step, the walk stands in the gap it left, and an insert into that gap is behind it:
+    // as if inserted before the element (`@FR-I-Position`).
+    let behind = if s.rev {
+        at < s.place || (at == s.place && !s.gone)
+    } else {
+        at <= s.place || (s.gone && at == s.place + 1)
+    };
+    if behind {
         s.place += count;
     }
     if s.item_at >= 0 && at <= s.item_at {
@@ -511,6 +802,7 @@ fn apply_removed_slot(s: &mut Slot, at: i64) {
     if s.item_at >= 0 {
         if at == s.item_at {
             s.item_at = -1;
+            s.gone = true;
         } else if at < s.item_at {
             s.item_at -= 1;
         }
@@ -532,94 +824,41 @@ fn apply_removed_slot(s: &mut Slot, at: i64) {
 
 /// `count` elements were inserted before index `at` in `db`.
 pub fn inserted(db: &DbRef, at: i64, count: i64, elem_size: u32, alloc: &mut Allocations) {
-    if count <= 0 || db.is_null() {
+    if count <= 0 || db.is_null() || !alloc.view().0.watched() {
         return;
     }
-    let (wt, stores) = alloc.parts();
-    if wt.live == 0 {
-        return;
-    }
-    let (target, _) = vec_rec_and_len(db, stores);
-    let t = &mut wt.inner;
-    for s in &mut t.slots {
-        if !s.live || s.store_nr != db.store_nr {
-            continue;
-        }
-        let matches_vec = (target != 0 && s.vec_rec == target)
-            || (s.vec_rec == 0 && s.holder.rec == db.rec && s.holder.pos == db.pos);
-        if matches_vec {
-            apply_inserted_slot(s, at, count);
-        } else if target != 0
-            && elem_size > 0
-            && s.holder.rec == target
-            && i64::from(s.holder.pos) >= 8 + at * i64::from(elem_size)
-        {
-            let delta = u32::try_from(count * i64::from(elem_size)).unwrap_or(0);
-            s.holder.pos = s.holder.pos.saturating_add(delta);
-        }
-    }
+    let mut c = call_of(WALK_INSERTED, db, target_of(db, alloc));
+    c.a = at;
+    c.b = count;
+    c.flag = elem_size;
+    moved(alloc, &c, 0);
 }
 
 /// Called after the element at index `at` in `db` is removed: the walks over `db` step back.
 pub fn removed(db: &DbRef, at: i64, elem_size: u32, alloc: &mut Allocations) {
-    if at < 0 || db.is_null() {
+    if at < 0 || db.is_null() || !alloc.view().0.watched() {
         return;
     }
-    let (wt, stores) = alloc.parts();
-    if wt.live == 0 {
-        return;
-    }
-    let (target, _) = vec_rec_and_len(db, stores);
+    let target = target_of(db, alloc);
     if target == 0 {
         return;
     }
-    let t = &mut wt.inner;
-    for s in &mut t.slots {
-        if !s.live || s.store_nr != db.store_nr {
-            continue;
-        }
-        if s.vec_rec == target {
-            apply_removed_slot(s, at);
-        } else if elem_size > 0
-            && s.holder.rec == target
-            && i64::from(s.holder.pos) > 8 + at * i64::from(elem_size)
-        {
-            s.holder.pos = s.holder.pos.saturating_sub(elem_size);
-        }
-    }
+    let mut c = call_of(WALK_REMOVED, db, target);
+    c.a = at;
+    c.flag = elem_size;
+    moved(alloc, &c, 0);
 }
 
 /// Called after every element of `db` is removed (`clear`).  When `reset_rec` is true (`clear_vector_release`'s
 /// 1-field root store reset), `vec_rec` is also zeroed so the subsequent `pre_alloc_vector` or
 /// first push re-binds it via [`allocated`].
 pub fn cleared_mode(db: &DbRef, alloc: &mut Allocations, reset_rec: bool) {
-    if db.is_null() {
+    if db.is_null() || !alloc.view().0.watched() {
         return;
     }
-    let (wt, stores) = alloc.parts();
-    if wt.live == 0 {
-        return;
-    }
-    let (target, _) = vec_rec_and_len(db, stores);
-    let t = &mut wt.inner;
-    for s in &mut t.slots {
-        if !s.live || s.store_nr != db.store_nr {
-            continue;
-        }
-        let matches_vec = (target != 0 && s.vec_rec == target)
-            || (s.holder.rec == db.rec && s.holder.pos == db.pos);
-        if matches_vec {
-            s.place = -1;
-            s.item_at = -1;
-            s.lo = 0;
-            if s.hi != OPEN_HI {
-                s.hi = 0;
-            }
-            if reset_rec {
-                s.vec_rec = 0;
-            }
-        }
-    }
+    let mut c = call_of(WALK_CLEARED, db, target_of(db, alloc));
+    c.flag = u32::from(reset_rec);
+    moved(alloc, &c, 0);
 }
 
 #[inline]
@@ -630,96 +869,56 @@ pub fn cleared(db: &DbRef, alloc: &mut Allocations) {
 /// Only elements `[lo, lo + kept)` of `db` were kept in place (`keep_vector_range` /
 /// `vector_keep_range`).
 pub fn keep_range(db: &DbRef, lo: i64, kept: i64, alloc: &mut Allocations) {
-    if db.is_null() {
+    if db.is_null() || !alloc.view().0.watched() {
         return;
     }
-    let (wt, stores) = alloc.parts();
-    if wt.live == 0 {
-        return;
-    }
-    let (target, _) = vec_rec_and_len(db, stores);
+    let target = target_of(db, alloc);
     if target == 0 {
         return;
     }
-    let lo = lo.max(0);
-    let kept = kept.max(0);
-    let t = &mut wt.inner;
-    for s in &mut t.slots {
-        if !s.live || s.store_nr != db.store_nr || s.vec_rec != target || s.place == EXHAUSTED {
-            continue;
-        }
-        if s.item_at >= 0 {
-            if s.item_at < lo || s.item_at >= lo + kept {
-                s.item_at = -1;
-            } else {
-                s.item_at -= lo;
-            }
-        }
-        if s.rev {
-            s.place = (s.place - lo).clamp(0, kept);
-        } else {
-            s.place = (s.place - lo).clamp(-1, kept - 1);
-        }
-        s.lo = (s.lo - lo).clamp(0, kept);
-        if s.hi != OPEN_HI {
-            s.hi = (s.hi - lo).clamp(s.lo, kept);
-        }
-    }
+    let mut c = call_of(WALK_KEEP_RANGE, db, target);
+    c.a = lo;
+    c.b = kept;
+    moved(alloc, &c, 0);
 }
 
 /// `@FR-R-Rotate` (`rotate_into` / `rotate_from_parts`): called after element 0 is removed and a
 /// replacement appended at `k - 1`.
 pub fn rotated_left_one(db: &DbRef, k: i64, alloc: &mut Allocations) {
-    if k < 1 || db.is_null() {
+    if k < 1 || db.is_null() || !alloc.view().0.watched() {
         return;
     }
-    let (wt, stores) = alloc.parts();
-    if wt.live == 0 {
-        return;
-    }
-    let (target, _) = vec_rec_and_len(db, stores);
+    let target = target_of(db, alloc);
     if target == 0 {
         return;
     }
-    let t = &mut wt.inner;
-    for s in &mut t.slots {
-        if s.live && s.store_nr == db.store_nr && s.vec_rec == target {
-            apply_removed_slot(s, 0);
-            apply_inserted_slot(s, k - 1, 1);
-        }
-    }
+    let mut c = call_of(WALK_ROTATED, db, target);
+    c.a = k;
+    moved(alloc, &c, 0);
 }
 
-/// Halt when `db` is reordered (`sort`, `sort_by`, `reverse`) while a walk over it is live.
+/// Halt when `db` is reordered (`sort`, `sort_by`, `reverse`) while a walk over it is live,
+/// this context's or a hosted unit's.
 ///
 /// # Panics
 /// Panics if any live walk is registered on `db`.
-pub fn reordered(db: &DbRef, alloc: &Allocations) {
-    if db.is_null() || db.rec == 0 || db.pos == 0 {
-        return;
-    }
-    let (wt, stores) = alloc.view();
-    if wt.live == 0 {
-        return;
-    }
-    let (target, _) = vec_rec_and_len(db, stores);
-    let walked = {
-        let t = &wt.inner;
-        t.slots.iter().any(|s| {
-            s.live
-                && s.store_nr == db.store_nr
-                && ((target != 0 && s.vec_rec == target)
-                    || (target == 0
-                        && s.vec_rec == 0
-                        && s.holder.rec == db.rec
-                        && s.holder.pos == db.pos))
-        })
-    };
+pub fn reordered(db: &DbRef, alloc: &mut Allocations) {
     assert!(
-        !walked,
+        !is_walked(db, alloc, 0),
         "cannot reorder a vector (sort, sort_by or reverse) while a walk over it was running \
          — reorder it after the walk"
     );
+}
+
+/// Whether a live walk runs over `db`: this context's, or a hosted unit's other than `except`.
+/// A unit asks it of a reorder it makes, and halts in its own way (a panic must not cross into
+/// its frames).
+pub fn is_walked(db: &DbRef, alloc: &mut Allocations, except: usize) -> bool {
+    if db.is_null() || db.rec == 0 || db.pos == 0 || !alloc.view().0.watched() {
+        return false;
+    }
+    let c = call_of(WALK_REORDERED, db, target_of(db, alloc));
+    moved(alloc, &c, except)
 }
 
 #[cfg(test)]

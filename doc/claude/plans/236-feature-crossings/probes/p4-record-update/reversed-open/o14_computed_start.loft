@@ -1,0 +1,2 @@
+fn s() -> integer { 2 }
+fn main() { w = [11, 22, 33, 44]; a = w[rev(s()..)]; println("{a}"); }

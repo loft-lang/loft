@@ -79,7 +79,9 @@ decides so: `reason<TAB>file:line<TAB>function<TAB>loop variable`, with the reas
 `(R-WalkPlain)`'s census.  `1` prints each line on standard error; a path appends each line to
 that file, which collects the walks of every process of a test run.  A program served from a
 cache is not compiled and names nothing; the switch is in every cache key, so a first run with
-it compiles.
+it compiles.  With `1` it also names each walk whose replaced collection is copied at the
+walk's start rather than at the replace (`(I-Replace)`): `loft: walk copied at its start:
+reason<TAB>function`.
 
 **`LOFT_OP_NGRAMS=<file>`** (with `LOFT_OP_CENSUS`) counts the runs of two to four operators
 that execute one after the other within a function, keeping only runs whose control operators

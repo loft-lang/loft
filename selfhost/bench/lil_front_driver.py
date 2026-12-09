@@ -31,6 +31,9 @@ def _default_std():
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] in (["--help"], ["-h"]):
+        print(__doc__)
+        return 0
     elab = os.environ.get("LOFT_LIL_ELAB", "")
     middle = os.environ.get("LOFT_LIL_MIDDLE", "")
     vm = os.environ.get("LOFT_LIL_VM", "")

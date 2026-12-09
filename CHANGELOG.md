@@ -32,6 +32,14 @@ what to write instead: declare the value `const` (a parameter `p: const T`, a lo
 happened — instead of stopping the program when it runs.  To change a copy, bind one
 (`w = x`).
 
+**An element inserted where a loop's current element was removed is not visited.**  When a
+`for` loop over a vector removes the element it is on and inserts at that index — a
+replacement — the inserted element used to be visited next, so replacing every element this
+way never ended.  It is now behind the loop, as if inserted before the removed element, in
+either order of the two calls: `for x in v { v.remove(i); v.insert(i, x * 10); i += 1; }`
+visits each element once, as `v[i] = x * 10` does.  A loop that relied on visiting the
+inserted element can insert one index further on.
+
 **On a linked list, a removal through a link is `slot#remove`.**  Through a `&` link to a node
 of a list, `slot = slot.next` (remove the node) and `slot = &slot.next` (step to the next one)
 differed by one `&`, and a forgotten `&` emptied the list without a word.  `slot = slot.next`
@@ -157,6 +165,25 @@ re-point to a field or a vector element already was.  It used to put the element
 collection handed to a `&` parameter the function writes whole, which would store the new
 record under the wrong key.  Write the record through the link instead.
 
+**A record handed twice to a call that may write one copy null is refused.**  `k(t, t)`, with
+`fn k(r: &S?, c: const S?) -> integer { r = null; c.n }`, used to read `c` as the record was
+when the call began; the null write releases that record, so the call no longer compiles where
+`c` is still read after the write.  The message says what to write: bind a copy before the
+call (`d = t; k(t, d)`).  A call whose function reads `c` only before the write, or in the
+write itself (`r = c`), is unchanged.  And a plain `S?` parameter handed on to a function that
+writes it null on only some paths is refused as a struct's is: declare the parameter `&`, or
+hand the function a copy.
+
+**A whole write through a `&` collection parameter fills the place it was handed.**
+`fn set(h: &hash<E[k]>) { h = [...] }` now replaces the contents of the collection it names,
+as a `&vector` already did, so another parameter handed the same collection
+(`check(h, h)`, the second one `const`) reads the new contents after the write, where it kept
+the old ones.  A plain collection parameter handed on to such a `&` parameter is copied first,
+as a struct already is, so the caller two frames up keeps its value.  Where the `&` callee
+writes the collection whole on only some paths, that hand-off is now refused with a message
+that says what to write: declare the parameter `&`, or hand the callee a copy
+(`c = h; set(c)`).
+
 ### New
 
 **The self-hosted compiler and runner execute `loft test` suites.**  The loft-written front end,
@@ -223,12 +250,57 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A vector handed on to a function that replaces it stays the caller's.**  With
+`fn set(h: &vector<E>) { h = [...] }`, a function `fwd(h: vector<E>) { set(h); … }` changed
+the vector of whoever called `fwd`, where the replacement belongs to `fwd` alone.  `fwd` now
+reads the new vector and its caller keeps its own; a `h.clear()` or `h += [...]` handed on the
+same way still reaches the caller, as it does through `h` itself.  Where `set` replaces the
+vector on only some paths, the call is refused with a message that says what to write
+(loft#2858).
+
+**A whole write through a `&` collection parameter handed a field keeps the record.**
+`set(w.h)`, with `set(h: &hash<E[k]>) { h = [...] }`, read the field's old contents afterwards
+and then stopped the program with "a store was freed twice": the write released the record
+the field lives in.  The field now holds what was written, and the record is untouched
+(loft#2857).
+
+**A loop keeps the collection it walks when the body replaces it, with the changes made before.**
+`for e in db.bags["m"]!.items { … db.bags += [Bag { name: "m", … }]; … }` replaces the record
+the loop walks inside.  The loop stopped early over a `hash`, mixed the old items with the new
+over a `sorted`, and crashed over an `index`.  It now goes on over the items it walked.  A loop
+whose body replaces what it walks (`v = …`) lost the removals and inserts it made before that
+line, even when the line was never reached; it now follows them up to the replace (loft#2853).
+
 **A closure built inside a loop over a loop variable keeps the loop's vector intact.**  `for e
 in v { if e.n == 2 { f = fn() -> text { e.t } } }` emptied `v` after the first element, crashed a
 compiled program, and read garbage when the closure was over a field bound in the loop
 (`x = b.inner`).  The vector and the struct now stay as they are, the closure reads the element
 it was built over, and a closure over the loop variable's own copy no longer leaks the copies of
 the passes after it (loft#2835).
+
+**A loop follows a change made by a closure it calls.**  `drop = fn() { v.remove(0); }` and then
+`for n in v { if n == 2 { drop(); } … }` skipped or repeated an element, because the loop did not
+see that `drop` changes `v`.  The same held for a closure handed to a function that calls it,
+and for a closure that changes the vector it is given (`apply(v, fn(w) { w.remove(0); })`).  Such
+a loop now goes on from the element it stood on.  A closure that sorts the vector, called inside
+the loop, is now refused when the program is built, as a sort written there directly already
+was (loft#2840).
+
+**A library function that returns text takes a function literal or a function name.**  Run with
+the interpreter, `lib::tag(v, fn(x: integer) -> integer { x + 1 })` or `lib::tag(v, lib::ten)`,
+where `tag` comes from a library and returns `text`, crashed, stopped with an internal error, or
+gave an empty text.  It now runs as it does compiled (loft#2842).
+
+**`x#index` after `x#remove` names where `x` was.**  In a loop over a vector, `x#index` read
+after `x#remove` gave the position before the removed element, so `v[x#index]` read the one
+before it instead of the one that followed.  It now gives the position `x` was removed at, as
+`v.remove(x#index)` always did (loft#2844).
+
+**A loop and a library change the same vector and see each other.**  Run with the interpreter,
+a loop over a vector whose body calls a library function that removes from it skipped the next
+element, and so did a loop inside a library function whose function argument removed from it.
+Sorting the vector there went unnoticed.  Both now answer as they do compiled, and the sort
+stops the program with its message (loft#2843).
 
 **A loop over a vector no longer skips an element, or runs forever, when a function it calls changes
 that vector through another parameter.**  `for n in walked { helper(c) }` with `walked` being

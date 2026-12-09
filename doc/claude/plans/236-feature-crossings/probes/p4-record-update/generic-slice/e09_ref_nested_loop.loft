@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a slice written whole to a generic struct's field (p4-record-update.md § Found on the way, P4-D9, P4-D11; `@FR-Slice-Value`).
+// EXPECT: [3] | [2,3] [1,2,3] | [9]
+struct Bag<T> { items: vector<T>, n: integer }
+struct Box<T> { bag: Bag<T>, k: integer }
+fn drop1<T>(b: &Bag<T>) { b.items = b.items[1..]; }
+fn deep<T>(b: Box<T>) -> Box<T> { q = b; q.bag.items = q.bag.items[1..]; q }
+fn shrink<T>(b: Bag<T>, n: integer) -> Bag<T> { q = b; for _ in 0..n { q.items = q.items[1..]; } q }
+fn main() {
+  b = Bag { items: [1, 2, 3], n: 0 };
+  drop1(b); drop1(b);
+  x = Box { bag: Bag { items: [1, 2, 3], n: 0 }, k: 0 };
+  s = Bag { items: [7, 8, 9], n: 0 };
+  println("{b.items} | {deep(x).bag.items} {x.bag.items} | {shrink(s, 2).items}");
+}

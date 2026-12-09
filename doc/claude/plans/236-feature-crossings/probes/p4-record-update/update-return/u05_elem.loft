@@ -1,0 +1,5 @@
+// EXPECT: 1 6 1 5
+struct Pair { n: integer, m: integer }
+struct Hold { p: Pair, k: integer }
+fn f(v: vector<Pair>) -> Pair { Pair { n: 1, ..v[0] } }
+fn main() { v = [Pair { n: 5, m: 6 }]; r = f(v); println("{r.n} {r.m} {len(v)} {v[0].n}"); }

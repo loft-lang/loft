@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN241 P1a — two parameters proved apart at the calls
 
-What P1 leaves is one shape ([README § What P1 leaves, and why](README.md#what-p1-leaves-and-why)):
+What P1 leaves is one shape:
 a function walks a vector it was handed and calls on with a context record whose fields a
 callee changes, and the declared types allow the handed vector to be one of those fields.
 Whether it IS one is a fact of each call, not of the function.

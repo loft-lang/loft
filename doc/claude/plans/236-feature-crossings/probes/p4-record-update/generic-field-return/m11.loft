@@ -1,0 +1,2 @@
+fn gen<T>(v: vector<T>) -> vector<T> { s = v; s }
+fn main() { w = [11, 22, 33]; r = gen(w); x = [99, 98, 97]; println("{r} | {w}"); }

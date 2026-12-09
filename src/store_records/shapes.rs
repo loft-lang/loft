@@ -1782,7 +1782,10 @@ impl Run<'_> {
 
     /// A call that may write back through a `&` argument (`f(OpCreateStack(w))`, @FR-F-ParamRef)
     /// rebinds `w` in a way the graphs do not follow: the store `w` named is one they cannot
-    /// vouch for, so no leak of its site is vetoed (`ShapeRun::lost`).
+    /// vouch for, so no leak of its site is vetoed (`ShapeRun::lost`), and neither is a records
+    /// finding about `w` at this call — the callee's release of `w`'s old store (a `&R?` written
+    /// null, @FR-F-ParamRebind) happens where the graphs do not look, so their silence at this
+    /// line is no evidence (`LOFT_RECORDS_NO_WRITE_BACK_EVENT=1` vetoes it, as before).
     fn shapes_write_backs(&mut self, st: &mut State, d: u32, args: &[Value]) {
         let callee = self.data.def(d).name();
         let callee = callee.strip_prefix("n_").unwrap_or(callee).to_string();
@@ -1805,6 +1808,11 @@ impl Run<'_> {
                 continue;
             };
             let w = *w;
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_WRITE_BACK_EVENT").is_some()) {
+                self.shape
+                    .events
+                    .insert((self.line, self.var_name(w)), false);
+            }
             let cause = format!("`{callee}` replaced `{}`", self.var_name(w));
             self.shapes_map(st, |run, mut g| {
                 if let Tgt::Node(n) = g.get(w) {
@@ -1941,6 +1949,25 @@ impl Run<'_> {
         });
     }
 
+    /// `@FR-I-Replace` — a keyed walk switched onto its copy (`walk switch`,
+    /// `OpReplaceKeyed(src, copy)`): each step reads `copy` from here, so a walk stepping `src`
+    /// by name now steps `copy`, and a later replace of `src` is not its collection's.
+    pub(super) fn shapes_walk_onto(&mut self, st: &mut State, src: u16, copy: u16) {
+        if !st.shapes.active() {
+            return;
+        }
+        self.shapes_map(st, |run, mut g| {
+            let now = run.walk_node(&g, copy);
+            let vars = &run.data.def(run.d_nr).variables;
+            for (k, h) in &mut g.holds {
+                if h.0 == src && !vars.is_walk_hold(*k) {
+                    *h = (copy, now, false);
+                }
+            }
+            vec![g]
+        });
+    }
+
     /// A read through a walk's hold or iteration state (an argument `k` of the call being
     /// evaluated): where the collection was replaced since the walk began, or freed, the walk
     /// reads what it did not start with — a use after end (`@FR-I-Replace`, @PLN237 H4).
@@ -2015,7 +2042,48 @@ impl Run<'_> {
                     .find(|k| !k.older)
                     .map_or(u32::MAX, |k| k.site);
                 let rn = self.var_name(r);
+                // A keyed re-mint clears the whole store its name holds
+                // (`Run::keyed_remint_container`): the record holding the field it views ends.
+                // Which record that is, the records say (`Run::keyed_ended`, filled by their
+                // twin `Run::remint_ends_placed`) — the graphs may not follow the view: a `&`
+                // parameter's field has no node, and a keyed `= null` binds null here where the
+                // lowering clears in place.
+                let caller = Self::pts(st, r).iter().find_map(|p| match *p {
+                    super::Pt::Param(q) if self.keyed_remint_container(r, q) => Some(q),
+                    _ => None,
+                });
+                let containers = std::mem::take(&mut self.keyed_ended);
                 self.shapes_map(st, |run, mut g| {
+                    let how = format!("the re-mint OpDatabase({rn})");
+                    if let Some(q) = caller {
+                        let p = run.var_name(q);
+                        run.shape_find(
+                            "wrong-end",
+                            format!("{how} clears the caller's store `{p}`"),
+                        );
+                        run.note(&mut g, true, |_, _| {
+                            format!("{how} clears the caller's store `{p}`")
+                        });
+                        run.witness("wrong-end", &g);
+                    }
+                    let mut ended = Vec::new();
+                    for &y in &containers {
+                        if let Tgt::Node(n) = g.get(y)
+                            && g.nodes[n as usize].param == u16::MAX
+                            && !ended.contains(&n)
+                        {
+                            run.shape_free(&mut g, Tgt::Node(n), &how, &how);
+                            ended.push(n);
+                        }
+                    }
+                    if matches!(g.get(r), Tgt::Node(n) if ended.contains(&n)) {
+                        let old = g.get(r);
+                        let t = run.mint(&mut g, site);
+                        g.names.insert(r, t);
+                        g.meta.kind.insert(r, Hold::Owns);
+                        run.facts_bind(&mut g, r, t, old);
+                        return vec![g];
+                    }
                     // A store the local still names is re-initialised in place.
                     if let Tgt::Node(n) = g.get(r) {
                         run.replace_walked(&mut g, Tgt::Node(n), &format!("`{rn}` was made again"));
@@ -2043,7 +2111,7 @@ impl Run<'_> {
             }
             // A keyed collection's contents replaced in place (`c = [...]`): a walk over it
             // reads what replaced it (@PLN237 H4).
-            "OpReplaceKeyed" => {
+            "OpReplaceKeyed" if self.in_walk_switch == 0 => {
                 let Some(c) = Self::root_var(args.get(1), self.ops.get_field) else {
                     return;
                 };
@@ -2392,11 +2460,41 @@ impl Run<'_> {
     /// answer and the parameters do not reach is a leak there (`ShapeRun::exit_live`), unless
     /// an unknown target among them could be it (`exit_unsure`).  The parameters' own names
     /// count: a store bound to a buffer parameter goes back to the caller.
+    ///
+    /// `@FR-B-Ref-Write` — and a `&` parameter's name is its CALLER's binding, so the store it
+    /// names at an exit is read by the caller after it: freed here, that is a use after the
+    /// end, as the records judge every parameter at an exit (`Run::exit`'s holders).  A
+    /// plain bind re-pointing the parameter at a local of this frame (`u = w`, lowered as a
+    /// `Set` and not as the copy into the caller's record) hands the caller a store the
+    /// frame then frees; without this the graphs followed that free with nothing to say, and
+    /// vetoed the records' finding.  `LOFT_RECORDS_NO_REF_PARAM_EXIT=1` judges no parameter.
     pub(super) fn shapes_exit(&mut self, st: &mut State) {
         if !st.shapes.active() {
             return;
         }
         let params: Vec<u16> = self.params.clone();
+        if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_REF_PARAM_EXIT").is_some()) {
+            let attrs = self.data.def(self.d_nr).attributes();
+            let links: Vec<(u16, String)> = params
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| {
+                    attrs.get(*i).is_some_and(|a| {
+                        !a.hidden && matches!(a.typedef.base(), crate::data::Type::RefVar(_))
+                    })
+                })
+                .map(|(_, p)| (*p, self.var_name(*p)))
+                .collect();
+            if !links.is_empty() {
+                self.shapes_map(st, |run, g| {
+                    for (p, name) in &links {
+                        let what = format!("the caller, through the `&` parameter `{name}`,");
+                        run.shape_use(&g, g.get(*p), &what);
+                    }
+                    vec![g]
+                });
+            }
+        }
         self.shapes_map(st, |run, g| {
             let roots: Vec<Tgt> = std::iter::once(g.get(RESULT))
                 .chain(g.args.values().copied())

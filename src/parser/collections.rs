@@ -1373,7 +1373,7 @@ impl Parser {
             if *off == byte_off {
                 continue;
             }
-            let field = Self::keyed_field_at(coll, *off);
+            let field = Self::field_at(coll, *off, *coll_tp);
             let tp = i32::from(coll_tp | crate::database::CLEAR_KEYED_VIEW);
             ops.push(self.cl("OpHashRemove", &[field, rec.clone(), Value::Int(tp)]));
         }
@@ -1607,19 +1607,6 @@ impl Parser {
         }
     }
 
-    /// `coll` — an `OpGetField(base, off)` read — re-aimed at the sibling field at
-    /// byte offset `off`. Rebuilt by swapping the offset in the SAME call so the base
-    /// expression and its variable stay whatever the original site resolved them to.
-    fn keyed_field_at(coll: &Value, off: u16) -> Value {
-        let mut out = coll.unspan().clone();
-        if let Value::Call(_, args) = &mut out
-            && let Some(slot) = args.get_mut(1)
-        {
-            *slot = Value::Int(i32::from(off));
-        }
-        out
-    }
-
     /// `a ⊕= b` writes what `a ⊕ b` answers, so a composed value that may be null (`s /= n`,
     /// `@FR-N-Div`) is stored as `s = s / n` stores it: an inferred local widens to `τ?`
     /// (`@FR-N-Join`), and any other slot — a declared local, a parameter, a field, an element
@@ -1685,6 +1672,13 @@ impl Parser {
     /// ([`Self::install_into_empty_param`]): it displaces nothing, so the swap questions
     /// (`scopes::nested_ref_args`) do not count it.
     pub(crate) const PARAM_INSTALL: &'static str = "param_install";
+
+    /// The name of the block a whole write `p = …` of a `&vector` PARAMETER is held in.  The
+    /// write lowers to a clear and appends, as `p.clear(); p += …` does; but a whole write
+    /// through a plain parameter's hand-off stays in the forwarder (`@FR-F-ParamRebind`)
+    /// while a mutation reaches its caller (`@FR-F-ParamGrow`), so @C188 has to tell the two
+    /// apart (`scopes::param_handoff`).
+    pub(crate) const VECTOR_REPLACE: &'static str = "amp_vector_replace";
 
     /// @C186, `@FR-Col-Assign`, `@FR-B-Ref-Uniform` — the whole write `e = val` through a link to an
     /// element of a keyed collection.  `c[k] = v` reads back as `c[k]` whatever `v`'s own key
@@ -2676,10 +2670,8 @@ impl Parser {
         // loft#1303 — and `Sorted` had to leave the list for the fact to be named ONCE rather
         // than twice.  `assign_refvar_vector` is the only lowering that fills the target in
         // place, and it fires for `Vector` alone, so a `Vector` target is what "the right-hand
-        // side has already written the target" means.  A keyed target's block is
-        // `assign_refvar_keyed`'s materialisation, which fills a fresh WORK-REF that the `Set`
-        // still has to install; matching it here dropped the write and re-raised the refusal
-        // the line above describes.
+        // side has already written the target" means.  A keyed target's whole write is an
+        // `OpReplaceKeyed` into the place, which is no block this matches.
         if let Type::RefVar(tp) = f_type
             && matches!(**tp, Type::Vector(_, _))
             && matches!(val.unspan(), Value::Insert(_) | Value::Block(_))
@@ -3959,7 +3951,11 @@ use #count instead"
                     args.push(Value::str(spec));
                 }
                 Type::RefVar(_) => {
-                    let wv = self.vars.work_text(&mut self.lexer);
+                    // The hook's hidden `&text` result buffer is the caller's, so it comes from
+                    // the caller-buffer pool, as an ordinary call's does: a `__work_N` minted
+                    // here shifts the function's own work numbering between passes, and pass 2
+                    // then hands this scratch the name pass 1 gave the function's return buffer.
+                    let wv = self.vars.caller_text_buf(&mut self.lexer);
                     args.push(v_block(
                         vec![
                             v_set(wv, Value::Text(String::new())),

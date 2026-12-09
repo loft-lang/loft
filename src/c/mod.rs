@@ -4105,6 +4105,15 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     let _defs_memo = crate::use_analysis::defs_memo_scope(data, d);
     let places = key.assume.place_mask();
     let def = data.def(d);
+    // `LOFT_C_REFUSE=<fn>`: the writer refuses the function of that name, so the native→
+    // interpreter fallback's guards hold a refusal that a growing backend cannot take away
+    // (NATIVE.md § Native→interpreter fallback).
+    if crate::env_once!(@value Option<String>, std::env::var("LOFT_C_REFUSE").ok())
+        .as_deref()
+        .is_some_and(|f| f == def.original_name())
+    {
+        return Err("refused on request (LOFT_C_REFUSE)".into());
+    }
     // A `#c` binding (@PLN24): the C function itself, called by its declared signature — a
     // `#c_twin` too, whose body the C backend's definitions do not hold.
     if def.is_c_binding() {

@@ -402,6 +402,20 @@ Point 1's amendment, built.  Silent-wrong on main, and a read of a freed store f
 - **Cost, measured before choosing:** the bench rows that walk a vector with a calling body,
   before and after.  The keyed resume cost +41% on the interpreter until read-only loops were
   exempted.
+- **Which walks the table still serves** (@PLN241): the compiler follows a move it can prove
+  in place (`(R-WalkPlain)`: a move in the walk's own body, a holder that grows or moves, two
+  parameters every call shows apart), and the table serves every walk it cannot.  Each class
+  that stays, with its case under `rules/iteration/I-Position/`:
+
+  | class | why only the table follows it | case |
+  |---|---|---|
+  | two parameters some call may hand one store | the fact is the call's, and a `pub` function or a function value has calls the compiler does not see | `R-WalkPlain/two-arguments-that-share-a-store-keep-the-walk-followed.loft` |
+  | a move in a callee, one or two calls deep | the callee moves a vector it cannot know a caller walks | `a-record-walk-follows-its-elements-when-a-call-moves-them.loft` |
+  | a function value that may hold any function | what it moves is unknown | `a-walk-follows-a-removal-through-a-function-value-that-may-hold-any-function.loft` |
+  | recursion under a walk | as many walks run as the recursion is deep, a run-time number | `a-callee-that-walks-the-same-vector-leaves-the-callers-walk-running.loft` |
+  | a generator that walks what its caller moves | the walk's frame is suspended while the mover runs | `a-generator-that-walks-a-vector-follows-the-moves-its-caller-makes.loft` |
+  | a cursor that leaves its frame | a mover elsewhere cannot know the cursor exists | `a-vector-walk-follows-its-elements.loft`, `test_cursors_consumers_last_and_reorder_before_exit` (a cursor in a struct field), @PLN236 `full/r01`–`r08` |
+  | a reorder the compiler cannot see | it halts, naming the walk | `a-reorder-under-a-running-walk-halts.loft` |
 
 ### S3 — a text slice is walked in its text (D2)
 

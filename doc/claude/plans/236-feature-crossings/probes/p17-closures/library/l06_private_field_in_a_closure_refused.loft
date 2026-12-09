@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// a closure written outside a library does not reach the library's private field.
+// EXPECT: error: field `hidden` of `Acc` is not `pub` in `clolib`
+use clolib::*;
+fn main() { a = new_acc(); bad = fn() -> integer { a.hidden }; println("{bad()}"); }

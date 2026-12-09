@@ -1,0 +1,5 @@
+fn main() {
+  w = [1, 2, 3];
+  s = "abc";
+  println("{s[rev(1..3)]}");
+}

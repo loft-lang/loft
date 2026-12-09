@@ -1111,6 +1111,14 @@ struct Run<'a> {
     /// The ended generations a re-mint made of a store records were placed in
     /// (`remint_ends_placed`): a reference to one written into a field is a use after its end.
     reminted: BTreeSet<SKey>,
+    /// The records a keyed `OpDatabase` just ended — the containers whose field its name
+    /// views ([`Run::keyed_remint_container`]) — for the graphs' twin of that re-mint, which
+    /// runs after the records have moved them to the ended generation.
+    keyed_ended: Vec<u16>,
+    /// Per local, the records whose INLINE field it is bound to somewhere in the body
+    /// (`x = OpGetField(r, …)`): the containers a keyed re-mint of `x` clears
+    /// ([`Run::keyed_remint_container`]).
+    field_views: BTreeMap<u16, BTreeSet<u16>>,
     /// The owners an escape move took on some path (`capture_takeover::ESCAPE_MOVE`): a re-mint
     /// of one ends no alias of its store — the names holding it are the closure that took it.
     escape_moved: BTreeSet<u16>,
@@ -1124,6 +1132,10 @@ struct Run<'a> {
     /// `LOFT_STORE_TRACE` names this function: print the state after each statement.
     traced: bool,
     /// Inside a `fn_ref_field_reset` or `fn_ref_field_set` block: a fn field is being written.
+    /// Inside a `walk switch` block: filling a walk's copy (`OpReplaceKeyed(src, copy)`)
+    /// replaces no collection a walk is on — the walk is still on its source until the
+    /// switch ends (`@FR-I-Replace`).
+    in_walk_switch: u32,
     in_field_reset: u32,
     steps: usize,
     /// Per enclosing loop: the state that leaves it (`break`) and that starts its next pass
@@ -1190,10 +1202,6 @@ struct Run<'a> {
     /// The variables inside an IR `n_protect_store_frees` bracket: a source-free
     /// in it declines the stores they name.
     protected: Vec<u16>,
-    /// The call a code generator brackets around the call itself (`LOFT_NO_PROTECT_AFTER_CALL`),
-    /// by node, with the stores its reference arguments held before it: a release inside the
-    /// callee declines them.
-    call_bracket: Option<(usize, BTreeSet<SKey>)>,
     /// The compiler temporaries the function frees with a plain `OpFreeRef` (a lift, a literal's
     /// work-ref): each still owns the record it holds, wherever a reference to it is written.
     freed_temps: BTreeSet<u16>,
@@ -1613,11 +1621,14 @@ fn run_fn<'a>(
         line: 0,
         end_lines: BTreeMap::new(),
         reminted: BTreeSet::new(),
+        keyed_ended: Vec::new(),
+        field_views: BTreeMap::new(),
         escape_moved: BTreeSet::new(),
         distinct_guards: Vec::new(),
         answer: Summary::Bottom,
         imprecise: false,
         in_field_reset: 0,
+        in_walk_switch: 0,
         traced: traced(def.name()),
         steps: 0,
         loops: Vec::new(),
@@ -1639,7 +1650,6 @@ fn run_fn<'a>(
         fn_fresh_calls: BTreeSet::new(),
         leaving: BTreeSet::new(),
         protected: Vec::new(),
-        call_bracket: None,
         freed_temps: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
@@ -1682,6 +1692,14 @@ fn run_fn<'a>(
         match n {
             Value::Set(x, val) => {
                 mark_retain_leaves(val, ops.coro_retain, &mut run.retain_binds);
+                // `x = OpGetField(r, …)`: `x` views an INLINE field of `r`, in `r`'s store (a
+                // stored reference, `OpGetDbRef`, names another store).
+                if let Value::Call(op, a) = val.unspan()
+                    && *op == ops.get_field
+                    && let Some(Value::Var(r)) = a.first().map(Value::unspan)
+                {
+                    run.field_views.entry(*x).or_default().insert(*r);
+                }
                 if seen.insert(*x) {
                     run.first_sets.insert(at);
                 } else {
@@ -1924,12 +1942,6 @@ fn components(data: &Data, fns: &[u32]) -> Vec<Vec<u32>> {
 /// use of its store again.
 fn set_dbref_value_use() -> bool {
     crate::env_once!(std::env::var_os("LOFT_RECORDS_SET_DBREF_VALUE_USE").is_some())
-}
-
-/// `LOFT_RECORDS_BRACKET_EVERY_BIND=1` — the records read a call bracket at every first bind and
-/// rebind of a call, not only at the copy arms the interpreter brackets.
-fn bracket_every_bind() -> bool {
-    crate::env_once!(std::env::var_os("LOFT_RECORDS_BRACKET_EVERY_BIND").is_some())
 }
 
 /// ` (line N)` after a finding seen at a source line; nothing before the first marker.
@@ -2405,6 +2417,89 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("wrong-end") && l.contains("may be the caller's store")),
             "a plain free of `x`, the caller's store on one path, must read as a wrong end; the \
+             records said:\n{}",
+            found.join("\n")
+        );
+    }
+
+    /// A keyed work ref viewing a field of a local record is made again in place: the re-mint
+    /// clears the whole store (a keyed type has no place mint), so the record holding the field
+    /// ends, and a read of it after is a use after its end (`@FR-O-Detach`, P4-D19: the generic keyed
+    /// field write seeded its buffer from the field).  Falsified by
+    /// `LOFT_RECORDS_NO_KEYED_REMINT_ENDS` (the re-mint ends nothing but the view).
+    #[test]
+    fn a_keyed_remint_through_a_field_view_ends_the_record_holding_it() {
+        let src = "struct Itm { k: text }\n\
+                   struct Bag { m: hash<Itm[k]>, n: integer }\n\
+                   fn look(b: Bag) -> integer { b.n }\n\
+                   fn remint_q() { q = Bag { n: 1 }; h: hash<Itm[k]> = q.m; }\n\
+                   fn main() { remint_q(); look(Bag { n: 2 }); }\n";
+        let found = findings(src, "n_remint_q", |data, d| {
+            let vars = &data.def(d).variables;
+            let var = |name: &str| Value::Var(vars.var(name));
+            let bag = Value::Int(i32::from(data.def(data.def_nr("Bag")).known_type()));
+            v_block(
+                vec![
+                    call(data, "OpDatabase", vec![var("q"), bag.clone()]),
+                    crate::data::v_set(
+                        vars.var("h"),
+                        call(
+                            data,
+                            "OpGetField",
+                            vec![var("q"), Value::Int(8), bag.clone()],
+                        ),
+                    ),
+                    call(data, "OpDatabase", vec![var("h"), bag.clone()]),
+                    call(data, "n_look", vec![var("q")]),
+                ],
+                Type::Void,
+                "records-test",
+            )
+        });
+        assert!(
+            found
+                .iter()
+                .any(|l| l.contains("use-after-end") && l.contains("`q`")),
+            "the read of `q`, whose store the keyed re-mint of `h` cleared, must read as a \
+             use after its end; the records said:\n{}",
+            found.join("\n")
+        );
+    }
+
+    /// The same re-mint through a view of a `&` parameter's keyed field clears the CALLER's
+    /// store: a wrong end (`@FR-O-Detach`, P4-D19).  Falsified by
+    /// `LOFT_RECORDS_NO_KEYED_REMINT_ENDS`.
+    #[test]
+    fn a_keyed_remint_through_a_parameter_field_view_is_a_wrong_end() {
+        let src = "struct Itm { k: text }\n\
+                   struct Bag { m: hash<Itm[k]>, n: integer }\n\
+                   fn remint_b(b: &Bag) { h: hash<Itm[k]> = b.m; b.n = 2; }\n\
+                   fn main() { b = Bag { m: [], n: 1 }; remint_b(b); }\n";
+        let found = findings(src, "n_remint_b", |data, d| {
+            let vars = &data.def(d).variables;
+            let var = |name: &str| Value::Var(vars.var(name));
+            let bag = Value::Int(i32::from(data.def(data.def_nr("Bag")).known_type()));
+            v_block(
+                vec![
+                    crate::data::v_set(
+                        vars.var("h"),
+                        call(
+                            data,
+                            "OpGetField",
+                            vec![var("b"), Value::Int(8), bag.clone()],
+                        ),
+                    ),
+                    call(data, "OpDatabase", vec![var("h"), bag]),
+                ],
+                Type::Void,
+                "records-test",
+            )
+        });
+        assert!(
+            found
+                .iter()
+                .any(|l| l.contains("wrong-end") && l.contains("clears the caller's store `b`")),
+            "the keyed re-mint of `h`, a view of `b`'s field, must read as a wrong end; the \
              records said:\n{}",
             found.join("\n")
         );

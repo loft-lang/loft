@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a generic struct's field (p4-record-update.md § Found on the way, P4-D7; `@FR-E-Asgn`).
+// EXPECT: 1 9 | 2 1
+struct E { k: integer, v: integer }
+struct KB<T> { m: hash<E[k]>, t: T }
+fn redo<T>(b: KB<T>) -> KB<T> { q = b; q.m = [E { k: 1, v: 9 }]; q }
+fn main() {
+  b = KB { m: [E { k: 1, v: 1 }, E { k: 2, v: 2 }], t: "x" };
+  c = redo(b);
+  println("{len(c.m)} {c.m[1].v ?? -1} | {len(b.m)} {b.m[1].v ?? -1}");
+}

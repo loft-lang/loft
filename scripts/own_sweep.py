@@ -91,13 +91,13 @@ def red_identity(line):
 # Which checker kinds answer a runtime fault kind: a CAUGHT whose findings answer none of the
 # run's faults is a coincidence, and `matched` says so.
 ANSWERS = {"uaf": {"use-after-end", "wrong-end", "re-free", "double-end"},
-           "wrong": {"out-of-scope", "use-after-end", "copied-lease"},
+           "wrong": {"out-of-scope", "use-after-end", "copied-lease", "reset-read"},
            "re-free": {"re-free", "double-end", "wrong-end", "unwritten-free"},
-           "leak": {"leak"},
+           "leak": {"leak", "reset-read"},
            # A refusal the switch lifted: any store finding answers it (a refusal cell's
            # switched run is compiled only, so no run names the fault's kind).
            "unrefused": {"use-after-end", "wrong-end", "re-free", "double-end", "leak",
-                         "unwritten-free", "out-of-scope", "copied-lease"},
+                         "unwritten-free", "out-of-scope", "copied-lease", "reset-read"},
            # A release of a slot nothing wrote frees the frame's leftover: the stack store
            # (refused) or a stale reference's store (a re-free) — loft#2759.
            "wrong-free": {"wrong-end", "unwritten-free"}}

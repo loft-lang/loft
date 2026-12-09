@@ -499,6 +499,9 @@ pub struct ReBind {
     /// its answer up lands in the store `v` holds, exchanged into it without a reset, as the C
     /// binds it — so that store is not freed before the call, and no other is made after it.
     pub exchange: bool,
+    /// The call MOVES `v` in (`variants`, `@FR-F-ParamHeap`): the store `v` held is the
+    /// callee's from the call on, freed on every exit that does not answer it.
+    pub moved_in: bool,
 }
 
 impl ReBind {
@@ -566,8 +569,24 @@ impl ReBind {
     #[must_use]
     pub fn copies_into_fresh(&self) -> bool {
         (self.witnessed && self.rhs_reads_v)
+            // A store moved into the callee is not `v`'s to copy into: an in-place re-init
+            // would clear the record the callee answered, or one it already freed.
+            || (self.moved_in && crate::keys::moved_fresh_enabled())
             || (self.free == DisplacedFree::Stash
                 && (self.rhs_may_alias_v || (!self.rhs_reads_v && crate::keys::stash_fresh())))
+    }
+
+    /// Does the copy arm reset `v`'s slot only after the call has run?  A call that READS `v`
+    /// must see the store `v` holds, so the reset waits for it wherever the call can read it:
+    /// a stashed displaced store, a witnessed local's, and a store the call moves into the
+    /// callee (`moved_in`).  Reset before, the call was handed the null sentinel: `e =
+    /// early(e, 1)` answered null and leaked the store `e` held (`@FR-O-Detach`).  The code
+    /// generator emits the reset by this answer, and the store records read it.
+    #[must_use]
+    pub fn resets_after_call(&self) -> bool {
+        self.free == DisplacedFree::Stash
+            || (self.witnessed && self.rhs_reads_v)
+            || (self.moved_in && crate::keys::moved_fresh_enabled())
     }
 
     /// Is `v`'s OLD store protected across the copy (`n_protect_store_frees` through a stashed
@@ -579,6 +598,9 @@ impl ReBind {
     pub fn protects_old(&self, v_is_ref_arg: bool) -> bool {
         self.rhs_reads_v
             && v_is_ref_arg
+            // A moved store is the callee's: answered back, the copy's source-free is its one
+            // release, and protected it would leak.
+            && !(self.moved_in && crate::keys::moved_fresh_enabled())
             && (self.witnessed
                 || (self.copies_into_fresh() && !crate::keys::fresh_protects_old_off()))
     }
@@ -757,6 +779,10 @@ fn moves_in(
 /// the reason for each fact is beside it.  `state::codegen::generate_set_inner` emits the
 /// answer.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fact per statement, each with its reason beside it; the facts feed one struct"
+)]
 pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Value) -> ReBind {
     // Free the old store before reassigning an owned Reference.
     // Only safe when the variable truly owns its store (dep empty).
@@ -1070,7 +1096,13 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     // @PLN239 P4 S4 — the call MOVES `v` in (`variants`): the callee owns the store `v` held
     // and frees it on every exit that does not answer it, so this assignment displaces nothing.
     let moved_in = moves_in(data, d_nr, function, value, v, owned_ref);
-    let free = if null_reset_of_temp || moved_in {
+    // An argument with no entry witness frees nothing it displaces (`frees_displaced`), and a
+    // stash taken only for the null it may hold would free nothing else: the rebound by-value
+    // parameter was detached to the sentinel just before.  The C writer's `displacing_rebind`
+    // frees none either, and both read this one answer.  A value that reads the parameter keeps
+    // its stash, which the copy arms' fresh-store choice reads (#360).
+    let null_stash_of_argument = stash_for_null_only && !frees_displaced;
+    let free = if null_reset_of_temp || moved_in || null_stash_of_argument {
         DisplacedFree::None
     } else if owned_ref && (rhs_reads_v || rhs_is_new_record || nullable_local || reads_view) {
         DisplacedFree::Stash
@@ -1095,6 +1127,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
         buffer_kept,
         buffer_witness,
         exchange: false,
+        moved_in,
     };
     rb.arm = re_arm(data, d_nr, function, v, value, &rb);
     let first = match rb.free {
@@ -1120,7 +1153,11 @@ fn exchange_if_free(data: &Data, d_nr: u32, value: &Value, rb: &mut ReBind, firs
         && rb.owned_ref
         && !rb.witnessed
         && crate::keys::swap_rebind_enabled()
-        && crate::use_analysis::call_return_frees_source(data, d_nr, value)
+        && (crate::use_analysis::call_return_frees_source(data, d_nr, value)
+            // @PLN239 P4 S6a — an answer the callee never made is copied into the kept store
+            // (`keys::COPY_EXCHANGE_KEEPS_SOURCE`), as the refused exchange copied it.
+            || crate::use_analysis::callee_of(data, d_nr, value)
+                .is_some_and(|f| crate::use_analysis::never_mints(data, f)))
     {
         rb.free = DisplacedFree::None;
         rb.exchange = true;

@@ -41,7 +41,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 /// A program's fault-site spans: the first pc of a construct → its position and its end pc.
 pub type Spans = BTreeMap<u32, (crate::lexer::Position, u32)>;
@@ -399,6 +399,44 @@ pub fn quiet_panics() {
 }
 
 /// Used by the installer to ensure we only install once per process.
+/// The input the process is working on, for a runner that walks many in one process (the
+/// seed-corpus replay): a crash in any phase, the parser's included, names it as `input:`.
+/// Bytes and length are atomics the signal handler reads without a lock; a set still in
+/// progress reads as no subject.
+const SUBJECT_CAP: usize = 256;
+static SUBJECT: [AtomicU8; SUBJECT_CAP] = [const { AtomicU8::new(0) }; SUBJECT_CAP];
+static SUBJECT_LEN: AtomicUsize = AtomicUsize::new(0);
+
+/// Name the input a crash report should name from now on (its first 256 bytes).
+pub fn set_subject(subject: &str) {
+    SUBJECT_LEN.store(0, Ordering::Release);
+    let bytes = &subject.as_bytes()[..subject.len().min(SUBJECT_CAP)];
+    for (slot, b) in SUBJECT.iter().zip(bytes) {
+        slot.store(*b, Ordering::Relaxed);
+    }
+    SUBJECT_LEN.store(bytes.len(), Ordering::Release);
+}
+
+/// The report's `input:` line, when a subject is set.
+fn report_subject(w: &mut Writer) {
+    let n = SUBJECT_LEN.load(Ordering::Acquire);
+    if n == 0 {
+        return;
+    }
+    let mut copy = [0u8; SUBJECT_CAP];
+    for (c, slot) in copy.iter_mut().zip(&SUBJECT[..n]) {
+        *c = slot.load(Ordering::Relaxed);
+    }
+    // Cut at 256 bytes, a name may end inside a character: print what is whole.
+    let text = match std::str::from_utf8(&copy[..n]) {
+        Ok(t) => t,
+        Err(e) => std::str::from_utf8(&copy[..e.valid_up_to()]).unwrap_or(""),
+    };
+    let _ = w.str("  input:    ");
+    let _ = w.str(text);
+    let _ = w.str("\n");
+}
+
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static PANIC_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
 
@@ -630,6 +668,7 @@ fn report_fatal(sig_name: &'static str) {
     let _ = w.str(") ");
     let _ = w.str(sig_name);
     let _ = w.str(" caught ===\n");
+    report_subject(&mut w);
     let mut told = 0;
     for slot in &RUNNING {
         let cx = slot.load(Ordering::Acquire);

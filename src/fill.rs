@@ -412,6 +412,7 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     cursor_set_pos::<false>,
     cursor_index::<false>,
     cursor_next_pos::<false>,
+    walk_onto::<false>,
 ];
 
 /// [`OPERATORS`] with the direct stack path compiled in (`@FR-R-FastTable`): valid
@@ -806,6 +807,7 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     cursor_set_pos::<true>,
     cursor_index::<true>,
     cursor_next_pos::<true>,
+    walk_onto::<true>,
 ];
 
 /// [`OPERATORS_FAST`] with the bytecode position and the stack top passed in and
@@ -1200,6 +1202,7 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     cursor_set_pos_r,
     cursor_index_r,
     cursor_next_pos_r,
+    walk_onto_r,
 ];
 
 // The slot names and class sizes these tables are laid out by: `op_layout`.
@@ -7372,7 +7375,7 @@ fn walk_end_frame_r(s: &mut State, r: Regs) -> Regs {
 #[inline(always)]
 fn walk_reordered<const F: bool>(s: &mut State) {
     let v_vec = s.get_stack_m::<F, DbRef>();
-    crate::walks::reordered(&v_vec, &s.database.allocations);
+    crate::walks::reordered(&v_vec, &mut s.database.allocations);
 }
 
 fn walk_reordered_r(s: &mut State, r: Regs) -> Regs {
@@ -7489,6 +7492,19 @@ fn cursor_next_pos<const F: bool>(s: &mut State) {
 fn cursor_next_pos_r(s: &mut State, r: Regs) -> Regs {
     s.regs_in(r);
     cursor_next_pos::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_onto<const F: bool>(s: &mut State) {
+    let v_walk = s.get_stack_m::<F, i64>();
+    let v_vec = s.get_stack_m::<F, DbRef>();
+    crate::walks::onto(v_walk, &v_vec, &mut s.database.allocations);
+}
+
+fn walk_onto_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_onto::<true>(s);
     s.regs_out()
 }
 

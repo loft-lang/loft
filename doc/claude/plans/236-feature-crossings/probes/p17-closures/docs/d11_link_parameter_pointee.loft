@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// § Limitations: a captured `&integer` / `&text` is copied at creation.
+// EXPECT: 10 5 old new
+fn f(p: &integer) -> integer { g = fn() -> integer { p }; p = 5; g() }
+fn t(p: &text) -> text { g = fn() -> text { p }; p = "new"; g() }
+fn main() { x = 10; r = f(x); s = "old"; q = t(s); println("{r} {x} {q} {s}"); }

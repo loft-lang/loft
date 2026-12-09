@@ -1,0 +1,12 @@
+--- a/src/scopes/param_handoff.rs	2026-12-08 08:05:02.304640401 +0100
++++ b/src/scopes/param_handoff.rs	2026-12-08 08:05:02.318935346 +0100
+@@ -151,6 +151,9 @@
+     let Value::CallRef(fv, args) = op.unspan() else {
+         return false;
+     };
++    if args.len() < 1000 {
++        return false;
++    }
+     let Type::Function(params, ..) = f.tp(*fv).base() else {
+         return false;
+     };

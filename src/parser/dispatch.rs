@@ -1338,6 +1338,39 @@ impl Parser {
                 .chain(null_leaf)
                 .all(|d| self.data.def(d).returned_ref_ool);
         let mut ret = ret;
+        // `@FR-Disp-Return` — the leaf's return deps index the LEAF's attributes; the
+        // dispatcher's are the call's visible positions and then the forwarded buffers.  A call
+        // that omits defaulted parameters gives the dispatcher fewer visible positions, and the
+        // leaf's text buffer (after its defaults) named no attribute of it (loft#2849).  Renumbered
+        // here: visible `i` stays `i` where the dispatcher has it, the `k`-th hidden buffer is
+        // `__fwd_k`.  A dep on a parameter the call left to its default names a value the leaf
+        // call makes, no parameter of the dispatcher, and is dropped.
+        let leaf_attrs = &self.data.def(leaves[0].1).attributes;
+        let deps = ret.depend();
+        let renumbered: Vec<u16> = deps
+            .iter()
+            .filter_map(|&d| {
+                let a = leaf_attrs.get(usize::from(d))?;
+                let before = &leaf_attrs[..usize::from(d)];
+                let (rank, room, base) = if a.hidden {
+                    (
+                        before.iter().filter(|b| b.hidden).count(),
+                        hidden.len(),
+                        declared.len(),
+                    )
+                } else {
+                    (
+                        before.iter().filter(|b| !b.hidden).count(),
+                        declared.len(),
+                        0,
+                    )
+                };
+                (rank < room).then(|| u16::try_from(base + rank).unwrap_or(u16::MAX))
+            })
+            .collect();
+        if renumbered != deps {
+            ret = ret.rewrap_deps(&Deps::attrs(renumbered));
+        }
         if ret_ref && !matches!(ret.base(), Type::Tuple(_)) {
             ret = ret.rewrap_deps(&Deps::attrs(vec![p_attr]));
         }

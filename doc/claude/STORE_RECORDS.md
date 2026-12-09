@@ -132,6 +132,7 @@ One walk over the control-flow graph `src/ownership_cfg.rs` already builds:
 | **wrong end** | a free of a foreign store, or of a view |
 | **out of scope** | a use of a variable lies outside the variable's scope (`@FR-B-Scope`) |
 | **unwritten free** | a release some path from the function's entry reaches before any write of the variable (`@FR-H-Free`) |
+| **reset read** | a reassignment resets its local before the call that reads it, so the call is handed null and the store the local held has no owner (`@FR-O-Detach`) |
 
 The last kind is not read off a record.  `src/scope_check.rs` walks the closed program's block
 nesting against the variable table's scopes, under `LOFT_OWN_ORACLE=check-records` and in the
@@ -254,8 +255,9 @@ the free that ended the store (`(ended at line L by OpFreeRefIfDistinct(x))`).  
 of a block is its value is one reading shared with the C writer
 (`op_sets::is_release_statement`): a release after the value, a witness's with its reset
 included, yields none.
-A call the interpreter brackets only on its copy arm (F9c, F7-copy, R2b) is read bracketed there
-alone (`LOFT_RECORDS_BRACKET_EVERY_BIND=1` reads every bind of a call bracketed).  A callee that
+A copy arm's source-free (F9c, F7-copy, R2b) and the keyed replace's (`OpReplaceKeyed`'s
+trailing operands) release the answer's stores except those a reference argument holds after
+the call, as both writers compare.  A callee that
 writes a fresh value through a `&` argument ends the caller's old store and binds the argument to
 a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain
 parameter argument with no `n_protect_store_frees` witness reports `wrong-end`
@@ -303,7 +305,14 @@ every later read of that field finds the wiped record
 (`LOFT_RECORDS_NO_REMINT_ENDS_PLACED=1` leaves such a record live).  The same re-mint ends the
 record for every other name that may hold the store `h` alone holds (`@FR-O-Detach`): a binding
 left naming a construction temporary's record, read after the temporary's next `OpDatabase`, reads
-the cleared record (`LOFT_RECORDS_NO_REMINT_ENDS_ALIASES=1` leaves such a name live).  A store key
+the cleared record (`LOFT_RECORDS_NO_REMINT_ENDS_ALIASES=1` leaves such a name live).  A KEYED
+local's re-mint clears the whole store it names, since a keyed type has no place mint
+(`Stores::mint_at_place` takes a vector wrapper only).  So a keyed name bound to an INLINE field
+of another record (`x = OpGetField(r, …)`) ends that record: a local's is ended and read after
+its end, and a `&` or by-value parameter's is a `wrong-end` of the caller's store.  A field read
+through a stored reference (a closure's capture, `OpGetDbRef`) names the collection's own store,
+and its re-mint is the replacement the write asks for.  The graph set follows the same re-mint from the names the
+records ended (`LOFT_RECORDS_NO_KEYED_REMINT_ENDS=1` ends only the view).  A store key
 that joins a live generation of its site with an ended one is correlated with the names its live
 part holds, so an alias of one of those reads the live record and an alias of any other name reads
 the end.
@@ -371,7 +380,11 @@ written out per arm as a reassignment is (`scan_set`'s `writes_out`);
 reassignment copied into a fresh store keeps the local's old store protected across the copy
 when the value reads the local (`ReBind::protects_old`, one answer for the code generator and
 the records, beside `ReBind::copies_into_fresh`); `LOFT_NO_FRESH_PROTECTS_OLD=1` leaves it out,
-and the copy's source-free and the stashed free both release it.  A literal buffer adopted by
+and the copy's source-free and the stashed free both release it.  A reassignment copied from a
+call that moves the local in (`t = f@mv(t)`) resets the local only after the call and copies
+into a fresh store, unprotected, since the moved store is the callee's
+(`ReBind::resets_after_call`); `LOFT_NO_MOVED_FRESH=1` resets it before the call, and the
+records report `reset-read`.  A literal buffer adopted by
 an owning local that is assigned again takes no scope-exit free (the local releases its store
 on every path) — a local renamed onto the return buffer included, which releases at exit
 through its entry witness, and a local the exit returns, which the return releases;
@@ -503,10 +516,16 @@ else { P { … } }`) keeps the value form at a first bind of a local assigned ag
 `??` to its owner slot; `LOFT_NO_WRITE_OUT_NCC_ARM=1` writes the bind out per arm, and the frame
 frees the `??`'s stores under the escaping closure: the records report a closure record handed
 back whose capture slot names a store the frame already released (`leaving_captures`).
-A collection walk or `as iterator<T>` cursor whose source place is replaced with `=` during the
-walk (inline, through a `&` or holder callee, or through `CallRef`) copies the source at walk
-start (`Parser::isolate_replaced_walk_sources`, `@FR-I-Replace`); `LOFT_NO_WALK_REPLACE_COPY=1`
-skips the copy, and the records follow a snapshot scratch (`n_hash_sorted`, `n_radix_sorted`,
+A collection walk or `as iterator<T>` cursor whose source place is replaced during the walk
+(with `=` inline, through a `&` or holder callee, or through `CallRef`, or by a same-key insert
+into the keyed collection holding it) copies the source into a store of the walk's own
+(`Parser::isolate_replaced_walk_sources`, `@FR-I-Replace`): at the first statement that replaces
+it where the body replaces it in sight (`isolate_at_the_replace`; a vector's store is made empty
+before the walk and filled there, a keyed collection's made there), else at walk start.  The frame frees it at the walk's end, as a
+local of the walk's block.  The records read the switch (`walk switch`, guarded by the walk's
+`__walk_rep_N` flag) as the walk moving onto its copy on every path past the guard, since the
+guard skips it only where an earlier pass made it; the copy's fill inside the switch replaces
+no collection a walk is on.  `LOFT_NO_WALK_REPLACE_COPY=1` skips the copy, and the records follow a snapshot scratch (`n_hash_sorted`, `n_radix_sorted`,
 `n_spatial_range`, `n_trie_prefix`) as placed in its collection's store so `OpReplaceKeyed`
 (inline or through a `&` callee) ends the scratch's generation (`use-after-end`).
 An inline generator or cursor handle argument (`step(gen())`, `step(held().v as iterator<T>)`, or
@@ -703,12 +722,11 @@ never the store the caller handed (loft#2686); `LOFT_NO_C_JOIN_ENTRY_GUARD=1` fr
 again, which the lowering census names `join-arg-bare`, an arm the interpreter never takes.  A nullable local, whose
 displaced free waits until after the bind, joins too when
 the value is a call that does not read it, with its slot reset first so the copy arm mints a
-store of its own; `LOFT_NO_STASHED_JOIN=1` copies it.  A copied call result's bracket
-protects the stores the reference arguments hold AFTER the call (`@FR-O-Move`), as the C
-writer compares against them: a callee that re-points a `&` argument and answers its old
+store of its own; `LOFT_NO_STASHED_JOIN=1` copies it.  A copied call result's source-free
+spares the stores the reference arguments hold AFTER the call (`@FR-O-Move`), a store-number
+compare in both writers: a callee that re-points a `&` argument and answers its old
 store hands that store to the copy, and one that answers the new store hands over a store the
-argument still holds.  `LOFT_NO_PROTECT_AFTER_CALL=1` brackets the call itself again, which
-leaks the first and frees the second while the argument holds it.  `re_bind` itself frees nothing a
+argument still holds.  `re_bind` itself frees nothing a
 keyed local displaces when its null init minted nothing and every value it is bound to is a null
 or a borrow (`__kvb_N = b.0`): it never holds a store (`LOFT_KEYED_VIEW_DISPLACED_FREE=1`).  A writer row's `lowering=` asks
 `bind_lowering` over the IR the writer reads; the bytecode writer changes some variables' deps

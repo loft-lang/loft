@@ -1,0 +1,2 @@
+enum S { A { n: integer }, Z }
+fn main() { v = [A { n: 1 }, Z, A { n: 3 }]; a = v[1..]; println("{len(a)}"); for s in a { match s { A { n } => print("A{n} "), Z => print("Z ") } } println(""); }

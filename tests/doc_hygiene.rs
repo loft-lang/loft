@@ -216,7 +216,7 @@ fn the_falsify_scorer_reads_its_channels_on_this_platform() {
 /// out, as `falsify.sh` and `receipts_ci.py` leave it out.  `tests/falsified_patches.baseline` lists the ones already stale when
 /// this landed, and only shrinks.
 #[test]
-#[ignore = "PR-time: .github/workflows/receipts.yml refreshes and scores stale receipts on a runner, then runs this with `--ignored`; a join does not stop on a receipt the code moved under"]
+#[ignore = "nightly: .github/workflows/receipts.yml refreshes and scores stale receipts on a runner, then runs this with `--ignored`; a join does not stop on a receipt the code moved under"]
 fn every_patch_receipt_still_applies() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut patches: Vec<std::path::PathBuf> = fa::read_dir(root.join("tests/falsified"))
@@ -4497,7 +4497,7 @@ fn vector_shift_sites_notify_active_walks() {
 /// 766-row baseline passes.
 #[test]
 fn loft_in_loft_fails_tsv_only_shrinks() {
-    const MAX_LIL_FAILS: usize = 644;
+    const MAX_LIL_FAILS: usize = 642;
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let tsv = root.join("selfhost/bench/loft_in_loft.fails.tsv");
@@ -4522,10 +4522,7 @@ fn loft_in_loft_fails_tsv_only_shrinks() {
             continue;
         }
         let (prog, fr, co) = (parts[0].trim(), parts[1].trim(), parts[2].trim());
-        if !std::path::Path::new(prog)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("loft"))
-        {
+        if !fa::extension(prog).is_some_and(|ext| ext.eq_ignore_ascii_case("loft")) {
             errors.push(format!("  line {ln}: `{prog}` is not a `.loft` path"));
         }
         if !prev.is_empty() && prog <= prev.as_str() {
@@ -4552,7 +4549,7 @@ fn loft_in_loft_fails_tsv_only_shrinks() {
                 "  line {ln}: `{prog}` records a silent-wrong verdict (`{fr}` / `{co}`)"
             ));
         }
-        if !prog.starts_with("loft-suite/") && !root.join(prog).is_file() {
+        if !prog.starts_with("loft-suite/") && !fa::is_file(root.join(prog)) {
             errors.push(format!(
                 "  line {ln}: listed holdout `{prog}` does not exist in the tree"
             ));

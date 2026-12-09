@@ -13,7 +13,7 @@ use super::capture_builds::adopted_work_refs;
 use super::disturbance::{disturbance_site, disturbance_via, report_materialised_view};
 use super::drops::drop_hook;
 use super::handles::{handle_rhs_kinds, tag_handle_leaves};
-use super::handoff::{copy_moves_drop_from, per_path_stops, var_copy_owns};
+use super::handoff::{copy_moves_drop_from, per_path_stops, value_moves_its_target, var_copy_owns};
 use super::join_rewrite::branch_tail_vars;
 use super::places::keyed_payload_view;
 use super::returns::projection_root;
@@ -440,6 +440,13 @@ impl Scopes<'_> {
         if v != ov {
             self.split_binds.entry(v).or_insert((ov, 0)).1 += 1;
         }
+        // Read before any rewrite below rescans the value as statements of its own: after that
+        // the value is the buffer alone, and the copy that moved `v` is a statement before it.
+        if *value != Value::Null
+            && value_moves_its_target(value, function, data, &self.per_path_pairs, &[v, ov])
+        {
+            self.refilled_by_value.insert(v);
+        }
         // A handle view given a member's handle on one arm and one of its own on another
         // (loft#1585) records which in the arm itself: after the `Set` nothing tells them apart.
         // A view the walk will copy, read through the silent element peer: respelled so the
@@ -616,7 +623,10 @@ impl Scopes<'_> {
         // The record this reassignment DISPLACES is released through its hook before the
         // new value lands — read here, while `owned_refs` still describes the previous
         // assignment.
-        let displaced = if was_in_scope && *value != Value::Null {
+        // A value that moved `v`'s own record (a self-update built apart) displaces nothing:
+        // that record is in the value (`refilled_by_value`, taken here).
+        let refilled = self.refilled_by_value.remove(&v);
+        let displaced = if was_in_scope && *value != Value::Null && !refilled {
             let rhs_owned = matches!(self.ref_rhs_ownership(value, data), RefRhs::Owned)
                 || self.copy_flagged_on_target(function, data, v, value)
                 || var_bind_copies(function, data, v, value);

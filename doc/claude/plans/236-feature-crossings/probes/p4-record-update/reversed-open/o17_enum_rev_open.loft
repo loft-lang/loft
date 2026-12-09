@@ -1,0 +1,4 @@
+// @PLN236 P4-D26 probe — `rev(A..)` over a plain enum runs from its last variant down to A (`@FR-I-Enum`).
+// EXPECT: Bl Gr
+enum C { Ra, Gr, Bl }
+fn main() { s = ""; for c in rev(Gr..) { s += "{c} "; } println(s); }

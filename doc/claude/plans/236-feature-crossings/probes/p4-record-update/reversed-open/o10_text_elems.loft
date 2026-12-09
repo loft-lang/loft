@@ -1,0 +1,1 @@
+fn main() { w = ["aa", "bb", "cc"]; a = w[rev(1..)]; println("{a}"); }

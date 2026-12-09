@@ -1,0 +1,5 @@
+// EXPECT: s1end 1 | drop 3 uses 1 | drop 1 uses 1
+struct Res { id: integer, uses: integer }
+fn OpDrop(self: Res) { print(" | drop {self.id} uses {self.uses}"); }
+fn work(c: boolean) { r = Res { id: 1, uses: 0 }; r = Res { uses: r.uses + 1, ..r }; s = Res { uses: 0, id: 3 }; s = Res { uses: s.uses + 1, ..s }; print("s{s.uses}"); print("end {r.uses}"); }
+fn main() { work(true); println(""); }

@@ -2778,7 +2778,6 @@ impl State {
             }
             let ReBind {
                 s1_substituted,
-                rhs_reads_v,
                 entry_w,
                 owned_ref,
                 witnessed,
@@ -3068,19 +3067,19 @@ impl State {
                         self.code_add(bump);
                         stack.grow(bump);
                     }
-                    // #360: when the RHS call READS `v` (stash_old_for_post_free),
-                    // the slot re-init is emitted AFTER the call evaluates —
-                    // see the copy emission below — so the call's arguments
-                    // still see v's old store.  For every other shape the
-                    // re-init stays here, before the copy sequence.
-                    // A witnessed local whose value READS it keeps its slot until the
-                    // call has run (@FR-O-Detach) and takes the fresh store afterwards.
+                    // #360, @FR-O-Detach: where the RHS call can READ `v` the slot re-init is
+                    // emitted AFTER the call evaluates — see the copy emission below — so the
+                    // call's arguments still see v's old store: a stashed displaced store, a
+                    // witnessed local's, and a store the call moves into the callee
+                    // (`ReBind::resets_after_call`).  For every other shape the re-init stays
+                    // here, before the copy sequence.
                     //
                     // The slot is reset here, before the call, so `v` names no store a callee
                     // could be handed again; the store itself is made once, after the call, by
                     // the `OpDatabase` the copy lands in — as the C backend makes it.  Made here
                     // too, it was claimed, reset and claimed again (STORE_MODEL D43).
-                    let alloc_after = stash_old_for_post_free || (witnessed && rhs_reads_v);
+                    let alloc_after = rb.resets_after_call();
+                    debug_assert!(!stash_old_for_post_free || alloc_after);
                     // An exchange keeps `v`'s store: the slot keeps naming it, and the copy
                     // below exchanges the answer into it (`ReBind::exchange`, STORE_MODEL D43).
                     if !alloc_after && !rb.exchange {
@@ -3100,10 +3099,10 @@ impl State {
                     // minted (a `??` whose arms split, or a `return o` the return hoist
                     // materialises into a fresh `__ret_N`), and clearing the bit for
                     // both leaked the minted one — once per call, unbounded in a loop.
-                    // When this site brackets EVERY ref argument with
-                    // `protect_store_frees` (below), the bit is safe to set: the
-                    // bracket refuses the free on a protected argument's store and
-                    // allows it on a callee-minted one, so the split is decided per
+                    // The bit is safe to set because the copy compares the answer's
+                    // store with every reference argument's after the call
+                    // (`copy_answer_freeing_unless_held`): it keeps an argument's store
+                    // and gives up a callee-minted one, so the split is decided per
                     // execution instead of by a static bit that cannot express it.
                     let tp_val = if crate::use_analysis::call_return_frees_source(
                         stack.data,
@@ -3111,6 +3110,8 @@ impl State {
                         value,
                     ) {
                         i32::from(tp_nr) | 0x8000
+                    } else if rb.exchange {
+                        i32::from(tp_nr | crate::keys::COPY_EXCHANGE_KEEPS_SOURCE)
                     } else {
                         i32::from(tp_nr)
                     };
@@ -3124,25 +3125,18 @@ impl State {
                     // prologue ran BEFORE the source evaluated, so a
                     // self-referencing call (`s = grow(s)`) read the freshly
                     // wiped store and every assignment yielded null.
-                    // bracket the call + deep-copy with n_set_store_lock
-                    // on every Ref/Vector/Enum arg (like gen_set_first_ref_call_copy
-                    // already does for first-assignments).  Without this, when the
-                    // callee returns a DbRef aliased with a caller arg, OpCopyRecord's
-                    // 0x8000 free-source flag frees the caller's arg store — later
-                    // uses of that arg SIGSEGV in OpGetVector.  The first-assignment
-                    // path brackets the call with locks on ref-typed args;
-                    // the reassignment path needs the same treatment.
+                    // The answer is compared with every reference argument before its
+                    // store is given up, as at a first bind (`gen_set_first_ref_call_copy`):
+                    // a callee answering a store an argument holds has it copied, never
+                    // freed under the argument.
                     // loft#981/#982 — ONE derivation, shared with the source-free gate
                     // above (which asks whether these cover every ref argument) and with
                     // the native backend.  Two lists of the same arguments drift.
                     //
                     // The FRESH-store path below (the value may alias `v`) leaves `v` out of
-                    // the bracket: `v` names a different store once the copy has landed, so
-                    // an unprotect read through it releases the wrong one and `v`'s old store
-                    // stays protected — which the stashed free then declines, one store per
-                    // call (loft#1550's `cv = either(cv, h, c)`).  The old store is the one
-                    // being displaced, so the copy's source-free may release it; the stashed
-                    // free after it is then a no-op.
+                    // the compare: its old store is the one being displaced, so the copy's
+                    // source-free may release it, and the stashed free after it is then a
+                    // no-op (loft#1550's `cv = either(cv, h, c)`).
                     //
                     // `@FR-H-FreeTwice` — and wherever the old store waits for the stashed free,
                     // the copy may not land in it: the stashed free releases it after the copy,
@@ -3150,22 +3144,21 @@ impl State {
                     // (`OpCopyRefOrNull` releasing the destination it was handed) frees the
                     // old store twice.  `a = mko(1); a = mko(0)` over an adopted call buffer did
                     // both on the interpreter; C binds and never copies here.  Only where the
-                    // value does not read `v`: one that does keeps `v` in the protection bracket
-                    // below, which the fresh path leaves it out of (`s = simplify(s)`).
+                    // value does not read `v`: one that does keeps `v` in the compare below, which
+                    // the fresh path leaves it out of (`s = simplify(s)`).
                     let fresh_path = rb.copies_into_fresh();
                     debug_assert_eq!(stash_old_for_post_free, rb.free == DisplacedFree::Stash);
                     // `@FR-O-Witness` — a WITNESSED `v` is the exception: its witness alone
                     // releases the store it displaces, and that store may be a VIEW (`t =
                     // with_deps(t, …)` over `t = df.attrs[0].tp`, where the callee answers `t`
-                    // itself).  Left out of the bracket, the copy's source-free released the
-                    // viewed store.  So its old store is protected like any argument's, and the
-                    // protection is lifted through a copy of the old reference stashed on the
-                    // stack, since `v` names the new store by then.
+                    // itself).  Left out of the compare, the copy's source-free released the
+                    // viewed store.  So its old store is compared like any argument's, through
+                    // a copy of the old reference stashed on the stack, since `v` names the new
+                    // store by then.
                     let mut ref_args: Vec<u16> =
-                        crate::use_analysis::protectable_ref_args(stack.data, stack.def_nr, value)
-                            .0;
+                        crate::use_analysis::bracketed_ref_args(stack.data, stack.def_nr, value);
                     // …and on the fresh path wherever the value READS `v` (`class = pick(class,
-                    // c)` answering `class`): left out of the bracket, the copy's source-free
+                    // c)` answering `class`): left out of the compare, the copy's source-free
                     // released `v`'s old store and the stashed free released it again
                     // (`@FR-H-FreeTwice`).  `ReBind::protects_old` is the one answer, which the
                     // store records read too.
@@ -3204,23 +3197,13 @@ impl State {
                     // writes / claims (which would crash a callee that
                     // iterates a passed-in hash field — the original
                     // P290 panic).
-                    let protect_fn = stack.data.def_nr("n_protect_store_frees");
-                    let unprotect_fn = stack.data.def_nr("n_unprotect_store_frees");
-                    if protects_old {
+                    // `v`'s old store is held for the copy as a reference stashed on the
+                    // stack, since `v` names the new store by the time the copy runs.
+                    let stash = protects_old.then(|| {
+                        let at = stack.position;
                         self.push_var_ref(stack, v);
-                        let prot = Value::Call(protect_fn, vec![Value::Var(v)]);
-                        self.generate(&prot, stack, false);
-                    }
-                    // `@FR-O-Move` — the arguments' stores after the call
-                    // (`keys::protect_after_call`); `v`'s own old store stays protected
-                    // through the stash above.
-                    let after_call = crate::keys::protect_after_call();
-                    if !after_call {
-                        for av in &ref_args {
-                            let prot = Value::Call(protect_fn, vec![Value::Var(*av)]);
-                            self.generate(&prot, stack, false);
-                        }
-                    }
+                        at
+                    });
                     // #360: evaluate the source call FIRST (reads v's OLD store, so
                     // a self-ref `s = grow(s)` works), THEN OpDatabase re-inits v's
                     // record in place, THEN OpCopyRefOrNull binds the result — a
@@ -3230,12 +3213,6 @@ impl State {
                     // on the eval stack (its slot offset is taken there);
                     // OpCopyRefOrNull's slot offset is taken after it pops src.
                     self.generate(value, stack, false);
-                    if after_call {
-                        for av in &ref_args {
-                            let prot = Value::Call(protect_fn, vec![Value::Var(*av)]);
-                            self.generate(&prot, stack, false);
-                        }
-                    }
                     if fresh_path {
                         // The call is done with the old store; take a FRESH one.  Two reasons,
                         // each from its own rule, which is why this is not `witnessed` alone: a
@@ -3277,15 +3254,23 @@ impl State {
                         self.code_add(tp_nr);
                     }
                     self.note_bind("R2b");
-                    stack.add_op("OpCopyRefOrNull", self);
-                    self.code_add(stack.var_pos(v));
-                    self.code_add(tp_val as u16);
-                    for av in &ref_args {
-                        let unprot = Value::Call(unprotect_fn, vec![Value::Var(*av)]);
-                        self.generate(&unprot, stack, false);
-                    }
-                    if protects_old {
-                        self.unprotect_stashed(stack);
+                    // The stores the arguments hold once the call returns (`@FR-O-Move`).
+                    let mut held: Vec<Held> = ref_args.iter().map(|&a| Held::Var(a)).collect();
+                    held.extend(stash.map(Held::Stacked));
+                    let frees = tp_val & 0x8000 != 0;
+                    self.copy_answer_freeing_unless_held(
+                        stack,
+                        v,
+                        (tp_val & !0x8000) as u16,
+                        frees,
+                        &held,
+                    );
+                    if stash.is_some() {
+                        let step = stack.step(super::size_ref() as u16);
+                        stack.add_op("OpFreeStack", self);
+                        self.code_add(0u16);
+                        self.code_add(step);
+                        stack.position -= step;
                     }
                     // @PLAN51 Cluster II Step 2 — post-wrap sentinel reset.
                     // OpInitRefSentinel writes DbRef{store_nr: u16::MAX, ...}
@@ -3299,9 +3284,8 @@ impl State {
                     // OpFreeRef is idempotent — `free_named` handles both
                     // the sentinel (u16::MAX) and already-freed (`store.free`)
                     // inputs as no-ops.  This makes the sequence safe whether
-                    // OpCopyRecord 0x8000 already freed the source or @P290
-                    // `protect_store_frees` blocked the free (placeholder
-                    // store still live).  Resetting the slot to sentinel
+                    // the copy already gave up the source or the compare kept it
+                    // (placeholder store still live).  Resetting the slot to sentinel
                     // afterward stops the next iter's OpDatabase from
                     // reclaiming a recycled store_nr that the allocator
                     // may have handed to a different var (probe 02-style
@@ -3568,17 +3552,107 @@ impl State {
         self.code_add(pos);
     }
 
-    /// Lift the free protection of the store whose reference is stashed on top of the stack
-    /// (`n_unprotect_store_frees` with its argument already pushed), consuming the stash.
-    fn unprotect_stashed(&mut self, stack: &mut Stack) {
-        let lib = self
-            .library_names
-            .get("n_unprotect_store_frees")
-            .copied()
-            .expect("n_unprotect_store_frees is a native");
-        stack.add_op("OpStaticCall", self);
-        self.code_add(lib);
-        stack.position -= stack.step(super::size_ref() as u16);
+    /// Push a copy of the reference held on the eval stack at the absolute position `at`.
+    fn push_stacked_ref(&mut self, stack: &mut Stack, at: u16) {
+        let pos = stack.position - at;
+        stack.add_op("OpVarRef", self);
+        self.code_add(pos);
+    }
+
+    /// `@FR-H-Free` — bind the call answer on top of the eval stack into `v` (`OpCopyRefOrNull`), giving up the answer's store only where it is none of `held`'s:
+    /// each `held` reference (an argument of the call, or one stashed on the stack at an
+    /// absolute position) is compared by store with the answer, and a match takes the copy
+    /// that keeps its source.  The C writer's `keep` (`c::body`'s call copy) is the same
+    /// compare.  With `free` off the answer is never given up and no compare is made.
+    fn copy_answer_freeing_unless_held(
+        &mut self,
+        stack: &mut Stack,
+        v: u16,
+        tp: u16,
+        free: bool,
+        held: &[Held],
+    ) {
+        if !free {
+            stack.add_op("OpCopyRefOrNull", self);
+            self.code_add(stack.var_pos(v));
+            self.code_add(tp);
+            return;
+        }
+        // A reference on the eval stack fills a stepped span and sits at its low end
+        // (`emit_push_sentinel`).
+        let answer_at = stack.position - stack.step(size_of::<crate::keys::DbRef>() as u16);
+        let mut keeps = Vec::with_capacity(held.len());
+        for h in held {
+            self.push_stacked_ref(stack, answer_at);
+            match *h {
+                Held::Var(v) => self.push_var_ref(stack, v),
+                Held::Stacked(at) => self.push_stacked_ref(stack, at),
+            }
+            stack.add_op("OpDistinctStore", self);
+            stack.add_op("OpGotoFalseWord", self);
+            keeps.push(self.code_pos);
+            self.code_add(0i32);
+        }
+        let level = stack.position;
+        stack.add_op("OpCopyRefOrNull", self);
+        self.code_add(stack.var_pos(v));
+        self.code_add(tp | 0x8000);
+        if keeps.is_empty() {
+            return;
+        }
+        stack.add_op("OpGotoWord", self);
+        let end = self.code_pos;
+        self.code_add(0i32);
+        for k in keeps {
+            self.code_put(k, (self.code_pos - k - 4) as i32);
+        }
+        // Kept: still an exchange site where the destination may need a store, but the
+        // answer is neither given up nor exchanged — what the copy did when the protect count
+        // declined the free.
+        stack.position = level;
+        stack.add_op("OpCopyRefOrNull", self);
+        self.code_add(stack.var_pos(v));
+        self.code_add(tp | crate::keys::COPY_EXCHANGE_KEEPS_SOURCE);
+        self.code_put(end, (self.code_pos - end - 4) as i32);
+    }
+
+    /// `OpReplaceKeyed(src, dest, tp, held…)` whose source-free spares a store one of `held`
+    /// holds after the call (`@FR-O-Move`): the answer's store is compared against each, and
+    /// the replace frees the answer only where all differ — the store-number compare
+    /// [`Self::copy_answer_freeing_unless_held`] makes for a copy bind, and the C writer's.
+    fn replace_keyed_unless_held(&mut self, stack: &mut Stack, ops: [&Value; 3], held: &[Value]) {
+        let [src, dest, tp] = ops;
+        let Value::Int(raw) = tp.unspan() else {
+            panic!("OpReplaceKeyed's type is no literal")
+        };
+        let raw = u16::try_from(*raw).expect("OpReplaceKeyed's type fits a u16");
+        self.generate(src, stack, false);
+        self.generate(dest, stack, false);
+        // Two references on the eval stack, the answer below the destination.
+        let answer_at = stack.position - 2 * stack.step(size_of::<crate::keys::DbRef>() as u16);
+        let mut keeps = Vec::with_capacity(held.len());
+        for h in held {
+            self.push_stacked_ref(stack, answer_at);
+            self.generate(h, stack, false);
+            stack.add_op("OpDistinctStore", self);
+            stack.add_op("OpGotoFalseWord", self);
+            keeps.push(self.code_pos);
+            self.code_add(0i32);
+        }
+        let level = stack.position;
+        stack.add_op("OpReplaceKeyed", self);
+        self.code_add(raw);
+        stack.add_op("OpGotoWord", self);
+        let end = self.code_pos;
+        self.code_add(0i32);
+        for k in keeps {
+            self.code_put(k, (self.code_pos - k - 4) as i32);
+        }
+        // Kept: the answer is an argument's store, so it is neither freed nor exchanged.
+        stack.position = level;
+        stack.add_op("OpReplaceKeyed", self);
+        self.code_add(raw & !0x8000);
+        self.code_put(end, (self.code_pos - end - 4) as i32);
     }
 
     /// Free the store `v` held before its assignment, stashed on the stack, unless `v` now
@@ -4255,24 +4329,13 @@ impl State {
 
     /// First-assignment reference from a function call — deep copy to prevent aliasing.
     ///
-    /// Sets the `0x8000` "free source" bit on `OpCopyRecord` so the
-    /// callee store is released, but FIRST locks every ref-typed
-    /// argument of the call, then unlocks them after the copy.  The
-    /// `OpCopyRecord` code at `src/state/io.rs:1001` skips the
-    /// source-free when the source store is `locked`, so an
-    /// early-return that aliases one of the args (e.g.
-    /// `return arg.field[i]` inside `for ... in arg.collection { ... }`)
-    /// does not free part of the caller's argument.  Args that were
-    /// already locked at function entry (const params) get a no-op lock
-    /// + a redundant-but-harmless unlock — `n_set_store_lock` doesn't
-    ///   touch program-lifetime locked stores (rc >= u32::MAX/2).
+    /// The copy gives up the callee's store, except where that store is one a reference
+    /// argument of the call holds (`copy_answer_freeing_unless_held`): an early return that
+    /// aliases an argument (`return arg.field[i]` inside `for … in arg.collection`) is copied
+    /// and the argument keeps its store.
     fn gen_set_first_ref_call_copy(&mut self, stack: &mut Stack, v: u16, value: &Value, d_nr: u32) {
         let tp_nr = stack.data.def(d_nr).known_type();
-        // Plan-04 Phase B.3.e: slot-aware init + allocate.  The
-        // subsequent `n_set_store_lock(…)` calls between the
-        // allocator and the `OpCopyRecord` are void
-        // and leave `stack.position` unchanged, so `slot_offset`
-        // computed here stays valid across them.
+        // Plan-04 Phase B.3.e: slot-aware init + allocate.
         let ref_size = size_of::<crate::keys::DbRef>() as u16;
         let slot_end = stack.function.stack(v).saturating_add(ref_size);
         if stack.position < slot_end {
@@ -4288,12 +4351,11 @@ impl State {
         self.code_add(slot_offset);
         self.code_add(tp_nr);
 
-        // Collect ref-typed args of the call to bracket with lock/unlock
-        // so OpCopyRecord's `0x8000` source-free skips them.  loft#981/#982 — ONE
+        // The reference arguments whose stores the copy keeps.  loft#981/#982 — ONE
         // derivation, shared with the source-free gate below (which asks whether these
         // cover every ref argument) and with the native backend.
         let ref_args: Vec<u16> =
-            crate::use_analysis::protectable_ref_args(stack.data, stack.def_nr, value).0;
+            crate::use_analysis::bracketed_ref_args(stack.data, stack.def_nr, value);
         // @PLAN51 Cluster II Step 2 — collect caller-hidden-buf work-ref
         // args for the post-wrap sentinel reset (see the reassignment
         // path's matching comment for rationale).
@@ -4313,37 +4375,17 @@ impl State {
         } else {
             Vec::new()
         };
-        // @P290 — soft free-protect over the deep-copy; writes / claims
-        // from the callee remain legal.  Switched from `n_set_store_lock`
-        // (the hard user-facing `d#lock` tripwire) to dedicated
-        // `n_protect_store_frees` so the two semantics no longer collide.
-        let protect_fn = stack.data.def_nr("n_protect_store_frees");
-        let unprotect_fn = stack.data.def_nr("n_unprotect_store_frees");
-        // `@FR-O-Move` — the stores the arguments hold once the call returns (a `&` argument
-        // the callee re-points holds another store than the one it answers): `keys::protect_after_call`.
-        let after_call = crate::keys::protect_after_call();
-        if !after_call {
-            for av in &ref_args {
-                let prot = Value::Call(protect_fn, vec![Value::Var(*av)]);
-                self.generate(&prot, stack, false);
-            }
-        }
         // Cluster-A A.4: ONE return-ownership query, shared with the native
         // backend (`c/body.rs`).  Hidden-only deps are either
         // canonical (same-store no-op gate handles) or fresh S1 (0x8000 safely
         // frees, paired with caller_hidden_args reset below).
-        // loft#981/#982 — a borrowed-view return is not always a borrow; the bracket
-        // above decides per execution.  Same fact, same emitters (the sibling
+        // loft#981/#982 — a borrowed-view return is not always a borrow; the compare
+        // decides per execution.  Same fact, same emitters (the sibling
         // reassignment path here, and native `c/body.rs`).
         #[cfg(not(feature = "wasm"))]
-        let tp_with_free =
-            if crate::use_analysis::call_return_frees_source(stack.data, stack.def_nr, value) {
-                i32::from(tp_nr) | 0x8000
-            } else {
-                i32::from(tp_nr)
-            };
+        let frees = crate::use_analysis::call_return_frees_source(stack.data, stack.def_nr, value);
         #[cfg(feature = "wasm")]
-        let tp_with_free = i32::from(tp_nr);
+        let frees = false;
         // Push the call result, then OpCopyRefOrNull binds it into v's slot: a
         // null return (sentinel) frees the pre-allocated record and sets the slot
         // null (so `v == null` holds); otherwise it deep-copies into that record
@@ -4351,20 +4393,11 @@ impl State {
         // `slot_offset` is v's slot (same one OpInitRef/OpDatabase used above);
         // generate(value) pushes src and the opcode pops it, so the stack returns
         // to that level and the slot offset stays valid.
+        // The stores the arguments hold once the call returns (`@FR-O-Move`: a `&` argument
+        // the callee re-points holds another store than the one it had).
         self.generate(value, stack, false);
-        if after_call {
-            for av in &ref_args {
-                let prot = Value::Call(protect_fn, vec![Value::Var(*av)]);
-                self.generate(&prot, stack, false);
-            }
-        }
-        stack.add_op("OpCopyRefOrNull", self);
-        self.code_add(slot_offset);
-        self.code_add(tp_with_free as u16);
-        for av in &ref_args {
-            let unprot = Value::Call(unprotect_fn, vec![Value::Var(*av)]);
-            self.generate(&unprot, stack, false);
-        }
+        let held: Vec<Held> = ref_args.iter().map(|&a| Held::Var(a)).collect();
+        self.copy_answer_freeing_unless_held(stack, v, tp_nr, frees, &held);
         // @PLAN51 Cluster II Step 2 — post-wrap free + sentinel reset
         // (see the reassignment-path comment for rationale).
         for av in &caller_hidden_args {
@@ -4499,6 +4532,13 @@ impl State {
              (@FR-G-Mono)",
             stack.data.def(op).name()
         );
+        if let [src, dest, tp, held @ ..] = parameters
+            && !held.is_empty()
+            && stack.data.def(op).name() == "OpReplaceKeyed"
+        {
+            self.replace_keyed_unless_held(stack, [src, dest, tp], held);
+            return Type::Void;
+        }
         if let Some(f) = fusable_int(stack, op, parameters) {
             self.emit_fused_int(stack, &f, None);
             return stack.data.def(op).returned().clone();
@@ -6856,6 +6896,17 @@ impl State {
     fn gen_dest_call_args(&mut self, stack: &mut Stack, args: &[Value], attr_types: &[Type]) {
         for (a_nr, arg_val) in args.iter().enumerate() {
             let stack_before = stack.position;
+            // A `fn(…)` parameter takes the whole pair (d_nr and closure), and a literal that
+            // captures nothing or a function name pushes only the d_nr: topped up as the
+            // ordinary call path does it (loft#1285), or the call pops into the frame
+            // beneath (loft#2842).
+            if attr_types
+                .get(a_nr)
+                .is_some_and(|t| matches!(t.base(), Type::Function(..)))
+            {
+                self.gen_fn_ref_value(arg_val, stack);
+                continue;
+            }
             self.generate(arg_val, stack, false);
             if matches!(arg_val.unspan(), Value::Null)
                 && stack.position == stack_before
@@ -7733,4 +7784,13 @@ fn reads_var_unless_exiting(value: &Value, v: u16) -> bool {
             }
         }
     }
+}
+
+/// A reference the call answer is compared with before its store is given up
+/// ([`Output::copy_answer_freeing_unless_held`]): a variable, or one stashed on the eval stack
+/// at an absolute position.
+#[derive(Clone, Copy)]
+enum Held {
+    Var(u16),
+    Stacked(u16),
 }

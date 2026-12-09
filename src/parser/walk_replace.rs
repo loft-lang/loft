@@ -13,11 +13,14 @@
 //! forward-declared and recursive callees are analysed from their real bodies without pass-1 /
 //! pass-2 variable-counter drift.
 
-use super::{Data, DefType, Deps, Function, Level, Parser, Type, Value, diagnostic_format, v_set};
+use super::{
+    Data, DefType, Deps, Function, Level, Parser, Type, Value, diagnostic_format, v_block, v_if,
+    v_set,
+};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 pub(crate) use crate::variables::walk_replace::{
-    CAPTURE_SLOT_BIT, CursorSite, PlaceStep, ReplacePlace, WalkReplaceFn, WalkRewrite, WalkSite,
-    WriteEvent,
+    ActiveWalk, CAPTURE_SLOT_BIT, CursorSite, MarkedWrite, PlaceStep, ReplacePlace, WalkReplaceFn,
+    WalkRewrite, WalkSite, WriteEvent,
 };
 
 /// Parameter / capture slot and inner steps replaced by `=` inside a callee.
@@ -49,6 +52,20 @@ impl Parser {
             return self.replace_place_of(rhs);
         }
         match inner {
+            // A field of an OPEN instance, deferred to each monomorph (`Parser::TV_FIELD`): the
+            // other spelling of `OpGetField`, so a generic body's walk over `q.items` and its
+            // write to `q.items` are one place (`@FR-I-Snapshot`).
+            Value::Block(bl) if bl.name == Self::TV_FIELD => {
+                let [Value::Int(open), Value::Int(f_nr), receiver] = bl.operators.as_slice() else {
+                    return None;
+                };
+                let mut p = self.replace_place_of(receiver)?;
+                p.steps.push(PlaceStep::OpenField {
+                    open: u32::try_from(*open).ok()?,
+                    f_nr: u16::try_from(*f_nr).ok()?,
+                });
+                Some(p)
+            }
             Value::Var(v) => Some(ReplacePlace {
                 root: *v,
                 steps: Vec::new(),
@@ -109,9 +126,20 @@ impl Parser {
     }
 
     /// `@FR-I-Replace` — record a pass-2 `=` assignment target on the current function and on
-    /// every enclosing walk.
-    pub(crate) fn record_replace_write(&mut self, to: &Value, op: &str) {
-        if self.first_pass || self.default || op != "=" {
+    /// every enclosing walk.  A write that replaces an enclosing walk's source by name marks its
+    /// statement ([`Parser::walk_write_mark`]): the walk's copy is made there, so the walk
+    /// follows its own moves until the replace (`@FR-I-Position`).  A `+=` into a keyed
+    /// collection whose element holds a walk's vector is recorded as a possible same-key
+    /// replace (`@FR-I-Write`, [`Parser::record_keyed_insert`]).
+    pub(crate) fn record_replace_write(&mut self, to: &Value, op: &str, to_tp: &Type) {
+        if self.first_pass || self.default {
+            return;
+        }
+        if op == "+=" {
+            self.record_keyed_insert(to, to_tp);
+            return;
+        }
+        if op != "=" {
             return;
         }
         let Some(place) = self.replace_place_of(to) else {
@@ -131,15 +159,76 @@ impl Parser {
         }
         let loop_nr = self.vars.current_loop;
         let seq = self.next_walk_replace_seq();
+        let marks = self.vars.walk_replace.as_ref().is_some_and(|wr| {
+            wr.active_walks
+                .iter()
+                .any(|a| a.src.iter().any(|sp| place.replaces(sp, &self.database)))
+        });
         let wr = self.walk_replace_mut();
-        for (_, writes) in &mut wr.active_walks {
-            writes.push(place.clone());
+        for a in &mut wr.active_walks {
+            a.writes.push(place.clone());
+        }
+        if marks {
+            wr.marks.push(MarkedWrite {
+                place: place.clone(),
+                keyed: None,
+            });
         }
         wr.writes.push(WriteEvent {
             seq,
             loop_nr,
             place,
         });
+        if marks {
+            self.walk_write_mark = true;
+        }
+    }
+
+    /// `@FR-I-Write` — `c += [r]` into a `hash`, `index` or `sorted` whose element holds the
+    /// vector an enclosing walk reads (`for x in c[k]!.items`): when `r`'s key is the walked
+    /// element's, the insert replaces that element, and the walk goes on over the vector it
+    /// started with (`@FR-I-Replace`).  Which it is, only the key at run time says, so the
+    /// statement is marked and the isolation compares the keys there.  A `+=` that cannot
+    /// reach a walked element records nothing.
+    fn record_keyed_insert(&mut self, to: &Value, to_tp: &Type) {
+        let (el, keys) = match to_tp.peel_link().base() {
+            Type::Hash(el, keys, _) => (*el, keys.clone()),
+            Type::Sorted(el, keys, _) | Type::Index(el, keys, _) => {
+                (*el, keys.iter().map(|(k, _)| k.clone()).collect())
+            }
+            _ => return,
+        };
+        let Some(place) = self.replace_place_of(to) else {
+            return;
+        };
+        let element = place.with_suffix(&[PlaceStep::Element]);
+        let Some(wr) = self.vars.walk_replace.as_ref() else {
+            return;
+        };
+        let hits: Vec<bool> = wr
+            .active_walks
+            .iter()
+            .map(|a| {
+                a.src.iter().any(|sp| {
+                    sp.steps.len() > element.steps.len() && element.replaces(sp, &self.database)
+                })
+            })
+            .collect();
+        if !hits.contains(&true) {
+            return;
+        }
+        let key_def = crate::typedef::key_bearing_def(&self.data, el);
+        let wr = self.walk_replace_mut();
+        for (a, hit) in wr.active_walks.iter_mut().zip(hits) {
+            if hit {
+                a.inserts.push(place.clone());
+            }
+        }
+        wr.marks.push(MarkedWrite {
+            place,
+            keyed: Some((key_def, keys)),
+        });
+        self.walk_write_mark = true;
     }
 
     /// Resolve the underlying collection expression, collection `Type`, and optional keyed-range
@@ -200,9 +289,10 @@ impl Parser {
         if self.vars.is_compiler_generated(place.root) {
             return false;
         }
-        self.walk_replace_mut()
-            .active_walks
-            .push((vec![place], Vec::new()));
+        self.walk_replace_mut().active_walks.push(ActiveWalk {
+            src: vec![place],
+            ..ActiveWalk::default()
+        });
         true
     }
 
@@ -214,13 +304,14 @@ impl Parser {
         let Some(wr) = self.vars.walk_replace.as_mut() else {
             return;
         };
-        let Some((src_places, direct_writes)) = wr.active_walks.pop() else {
+        let Some(active) = wr.active_walks.pop() else {
             return;
         };
         if let Some(rewrite) = rewrite {
             wr.walks.push(WalkSite {
-                src_places,
-                direct_writes,
+                src_places: active.src,
+                direct_writes: active.writes,
+                inserts: active.inserts,
                 rewrite,
             });
         }
@@ -318,6 +409,7 @@ impl Parser {
         self.walk_replace_mut().walks.push(WalkSite {
             src_places: vec![place],
             direct_writes: Vec::new(),
+            inserts: Vec::new(),
             rewrite,
         });
     }
@@ -699,76 +791,60 @@ impl Parser {
         let links = collect_local_links(&code, &self.data.def(d_nr).variables, self);
         let view_aliases = collect_local_view_aliases(&code, &self.data.def(d_nr).variables, self);
 
+        // The `walk replace` blocks, numbered in source order: the n-th is `wr.marks[n]`.  A
+        // count that disagrees leaves every walk its copy at the start.
+        let mut marked = 0usize;
+        number_walk_marks(&mut code, &mut marked);
+        let marks_paired = marked == wr.marks.len();
+
         // 1. Check and rewrite walks whose source place is replaced in their body/filter.
-        let mut walks_to_apply: Vec<(usize, WalkRewrite)> = Vec::new();
+        let mut walks_to_apply: Vec<(usize, WalkRewrite, Vec<ReplacePlace>)> = Vec::new();
         for (idx, walk) in wr.walks.iter().enumerate() {
-            let mut src_places: Vec<ReplacePlace> = walk
-                .src_places
-                .iter()
-                .map(|p| resolve_place_links(p, &links))
-                .collect();
-            for sp in walk.src_places.clone() {
-                if sp.steps.is_empty()
-                    && let Some(alias_base) = view_aliases.get(&sp.root)
-                {
-                    push_unique(&mut src_places, resolve_place_links(alias_base, &links));
-                }
-            }
+            let src_places = resolved_src_places(&walk.src_places, &links, &view_aliases);
             let direct_hit = walk.direct_writes.iter().any(|w| {
                 let rw = resolve_place_links(w, &links);
                 src_places.iter().any(|sp| rw.replaces(sp, &self.database))
             });
-            let call_hit = if direct_hit {
-                true
-            } else if let Some(loop_ir) = find_walk_loop(&code, &walk.rewrite) {
+            let by_call = find_walk_loop(&code, &walk.rewrite).is_some_and(|loop_ir| {
                 self.collect_call_replaced_places(d_nr, loop_ir, replaced, Some(&links))
                     .iter()
                     .any(|cw| src_places.iter().any(|sp| cw.replaces(sp, &self.database)))
-            } else {
-                false
-            };
-            if call_hit {
-                walks_to_apply.push((idx, walk.rewrite.clone()));
+            });
+            if direct_hit || by_call || !walk.inserts.is_empty() {
+                // `@FR-I-Replace`, `@FR-I-Position` — a vector walk replaced only by marked
+                // statements takes its copy at the replace (`isolate_at_the_replace`); any
+                // other route keeps the copy at the walk's start.
+                let marked_only = marks_paired
+                    && !by_call
+                    && walk.direct_writes.iter().all(|w| {
+                        let rw = resolve_place_links(w, &links);
+                        !src_places.iter().any(|sp| rw.replaces(sp, &self.database))
+                            || walk
+                                .src_places
+                                .iter()
+                                .any(|sp| w.replaces(sp, &self.database))
+                    });
+                let late = if marked_only { src_places } else { Vec::new() };
+                if direct_hit || by_call || marked_only {
+                    walks_to_apply.push((idx, walk.rewrite.clone(), late));
+                }
             }
         }
 
         // 2. Check and rewrite cursors whose source place is replaced in the function.
-        let mut cursors_to_apply: Vec<CursorSite> = Vec::new();
-        if !wr.cursors.is_empty() {
-            let all_call_replaces =
-                self.collect_lined_call_replaces(d_nr, &code, replaced, &links, refused_calls);
-            for cur in &wr.cursors {
-                let mut src_places: Vec<ReplacePlace> = cur
-                    .src_places
-                    .iter()
-                    .map(|p| resolve_place_links(p, &links))
-                    .collect();
-                for sp in &cur.src_places {
-                    if sp.steps.is_empty()
-                        && let Some(alias_base) = view_aliases.get(&sp.root)
-                    {
-                        push_unique(&mut src_places, resolve_place_links(alias_base, &links));
-                    }
-                }
-                let in_loop = cur.loop_nr != u16::MAX;
-                let direct_hit = wr.writes.iter().any(|ev| {
-                    (in_loop || ev.loop_nr != u16::MAX || ev.seq > cur.seq) && {
-                        let rw = resolve_place_links(&ev.place, &links);
-                        src_places.iter().any(|sp| rw.replaces(sp, &self.database))
-                    }
-                });
-                let call_hit = direct_hit
-                    || all_call_replaces.iter().any(|(line, cw)| {
-                        (in_loop || *line >= cur.line)
-                            && src_places.iter().any(|sp| cw.replaces(sp, &self.database))
-                    });
-                if call_hit {
-                    cursors_to_apply.push(cur.clone());
-                }
-            }
-        }
+        let cursors_to_apply = self.cursors_replaced(
+            d_nr,
+            &code,
+            wr,
+            &links,
+            &view_aliases,
+            replaced,
+            refused_calls,
+        );
 
         if walks_to_apply.is_empty() && cursors_to_apply.is_empty() {
+            clear_walk_marks(&mut code);
+            self.data.definitions[d_nr as usize].code = code;
             return;
         }
 
@@ -785,9 +861,24 @@ impl Parser {
         );
 
         let mut mint_seq: u16 = 0;
-        for (_, rw) in walks_to_apply {
-            self.apply_walk_isolation(&mut code, rw, &mut mint_seq);
+        for (_, rw, late) in walks_to_apply {
+            let why = if late.is_empty() {
+                Err(if marks_paired {
+                    "replaced through a call or a link"
+                } else {
+                    "marks unpaired"
+                })
+            } else if crate::env_once!(std::env::var_os("LOFT_NO_WALK_LATE_COPY").is_some()) {
+                Err("LOFT_NO_WALK_LATE_COPY")
+            } else {
+                self.isolate_at_the_replace(&mut code, &rw, &late, &wr.marks, &links, &mut mint_seq)
+            };
+            if let Err(why) = why {
+                report_copied_at_start(self.data.def(d_nr).name(), why);
+                self.apply_walk_isolation(&mut code, rw, &mut mint_seq);
+            }
         }
+        clear_walk_marks(&mut code);
         for cur in cursors_to_apply {
             self.apply_cursor_isolation(&mut code, &cur, &mut mint_seq);
         }
@@ -797,6 +888,48 @@ impl Parser {
         self.data.definitions[d_nr as usize].code = code;
         self.context = prev_context;
         self.first_pass = prev_first_pass;
+    }
+
+    /// The cursors of the function whose source a write or a call replaces after they were
+    /// made, or anywhere for one inside a loop: each takes a copy of its source.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the function's own maps, computed once"
+    )]
+    fn cursors_replaced(
+        &self,
+        d_nr: u32,
+        code: &Value,
+        wr: &WalkReplaceFn,
+        links: &HashMap<u16, ReplacePlace>,
+        view_aliases: &HashMap<u16, ReplacePlace>,
+        replaced: &ReplacedMap,
+        refused_calls: &HashSet<(u32, u32)>,
+    ) -> Vec<CursorSite> {
+        let mut cursors_to_apply: Vec<CursorSite> = Vec::new();
+        if !wr.cursors.is_empty() {
+            let all_call_replaces =
+                self.collect_lined_call_replaces(d_nr, code, replaced, links, refused_calls);
+            for cur in &wr.cursors {
+                let src_places = resolved_src_places(&cur.src_places, links, view_aliases);
+                let in_loop = cur.loop_nr != u16::MAX;
+                let direct_hit = wr.writes.iter().any(|ev| {
+                    (in_loop || ev.loop_nr != u16::MAX || ev.seq > cur.seq) && {
+                        let rw = resolve_place_links(&ev.place, links);
+                        src_places.iter().any(|sp| rw.replaces(sp, &self.database))
+                    }
+                });
+                let call_hit = direct_hit
+                    || all_call_replaces.iter().any(|(line, cw)| {
+                        (in_loop || *line >= cur.line)
+                            && src_places.iter().any(|sp| cw.replaces(sp, &self.database))
+                    });
+                if call_hit {
+                    cursors_to_apply.push(cur.clone());
+                }
+            }
+        }
+        cursors_to_apply
     }
 
     fn collect_lined_call_replaces(
@@ -891,44 +1024,9 @@ impl Parser {
         let base_tp = coll_tp.peel_link().without_deps();
         if let Type::Vector(elm, _) = base_tp.base() {
             let elm_tp = (**elm).clone();
-            let copy_var = self
-                .vars
-                .add_temp_var(&format!("__walk_cp_{tag}"), &base_tp);
-            if copy_var == u16::MAX {
-                return None;
-            }
-            self.vars.defined(copy_var);
-            let vec_def = self.data.vector_def(&mut self.lexer, &elm_tp);
-            let db_tp = Type::Reference(vec_def, Deps::none());
-            let db = self.vars.add_temp_var(&format!("__walk_vdb_{tag}"), &db_tp);
-            if db == u16::MAX {
-                return None;
-            }
-            self.vars.defined(db);
-            self.vars.depend(copy_var, db);
-            let vec_db_tp = self.get_type(&db_tp);
-            let vec_fld_tp = self.get_type(&base_tp);
+            let (copy_var, mut ops) = self.mint_walk_vector(tag, &base_tp, &elm_tp)?;
             let rec_tp = Value::Int(self.append_elem_tp(&elm_tp));
-            let ops = vec![
-                v_set(db, Value::Null),
-                self.cl(
-                    "OpDatabase",
-                    &[Value::Var(db), Value::Int(i32::from(vec_db_tp))],
-                ),
-                v_set(
-                    copy_var,
-                    self.cl(
-                        "OpGetField",
-                        &[
-                            Value::Var(db),
-                            Value::Int(0),
-                            Value::Int(i32::from(vec_fld_tp)),
-                        ],
-                    ),
-                ),
-                self.cl("OpSetInt4", &[Value::Var(db), Value::Int(0), Value::Int(0)]),
-                self.cl("OpAppendVector", &[Value::Var(copy_var), src_expr, rec_tp]),
-            ];
+            ops.push(self.cl("OpAppendVector", &[Value::Var(copy_var), src_expr, rec_tp]));
             Some((copy_var, ops))
         } else if crate::data::is_keyed(&base_tp) {
             let kt = self.keyed_known_type(&base_tp)?;
@@ -950,6 +1048,51 @@ impl Parser {
         } else {
             None
         }
+    }
+
+    /// A vector store of the walk's own, empty: `__walk_cp_N` the vector in a fresh store
+    /// `__walk_vdb_N`, which the copy depends on, and the statements that make them.
+    fn mint_walk_vector(
+        &mut self,
+        tag: u16,
+        base_tp: &Type,
+        elm_tp: &Type,
+    ) -> Option<(u16, Vec<Value>)> {
+        let copy_var = self.vars.add_temp_var(&format!("__walk_cp_{tag}"), base_tp);
+        if copy_var == u16::MAX {
+            return None;
+        }
+        self.vars.defined(copy_var);
+        let vec_def = self.data.vector_def(&mut self.lexer, elm_tp);
+        let db_tp = Type::Reference(vec_def, Deps::none());
+        let db = self.vars.add_temp_var(&format!("__walk_vdb_{tag}"), &db_tp);
+        if db == u16::MAX {
+            return None;
+        }
+        self.vars.defined(db);
+        self.vars.depend(copy_var, db);
+        let vec_db_tp = self.get_type(&db_tp);
+        let vec_fld_tp = self.get_type(base_tp);
+        let ops = vec![
+            v_set(db, Value::Null),
+            self.cl(
+                "OpDatabase",
+                &[Value::Var(db), Value::Int(i32::from(vec_db_tp))],
+            ),
+            v_set(
+                copy_var,
+                self.cl(
+                    "OpGetField",
+                    &[
+                        Value::Var(db),
+                        Value::Int(0),
+                        Value::Int(i32::from(vec_fld_tp)),
+                    ],
+                ),
+            ),
+            self.cl("OpSetInt4", &[Value::Var(db), Value::Int(0), Value::Int(0)]),
+        ];
+        Some((copy_var, ops))
     }
 
     fn retarget_item_deps(&mut self, for_var: u16, step_var: u16, copy_var: u16) {
@@ -1050,6 +1193,408 @@ impl Parser {
         }
     }
 
+    /// `@FR-I-Replace` with `@FR-I-Position` — a vector walk reads its own vector until a marked
+    /// statement replaces it.  There, once, the vector is copied into a store of the walk's own
+    /// and the walk's view (`_vector_N`) rebound to the copy, so the walk follows its own moves
+    /// up to the replace and goes on over the vector it started with after it.  A `+=` into
+    /// the keyed collection holding the walked element switches only where the inserted
+    /// record's key is the walked element's: the walk's lookup keys are read once, into
+    /// temporaries, before the walk, and compared field by field before each `OpFinishRecord`.
+    ///
+    /// Answers `false`, changing nothing, where the walk is not a vector walk over a view bound
+    /// before its loop, where no marked statement inside the loop reaches it, or where one does
+    /// and has no place for the switch (a keyed insert without `OpFinishRecord`, a lookup the
+    /// walk does not read through) — the caller then copies at the walk's start, as before.
+    fn isolate_at_the_replace(
+        &mut self,
+        code: &mut Value,
+        rw: &WalkRewrite,
+        src_places: &[ReplacePlace],
+        marks: &[MarkedWrite],
+        links: &HashMap<u16, ReplacePlace>,
+        mint_seq: &mut u16,
+    ) -> Result<(), &'static str> {
+        if let WalkRewrite::DirectIter { coll_tp, .. } = rw
+            && crate::data::is_keyed(&coll_tp.peel_link().without_deps())
+        {
+            return self.isolate_keyed_at_the_replace(code, rw, src_places, marks, links, mint_seq);
+        }
+        // The walk binds its vector once, into the view its loop reads (`_vector_N`).
+        let WalkRewrite::Held {
+            held_var: anchor_var,
+            coll_tp,
+        } = rw
+        else {
+            return Err("not a walk over a bound view");
+        };
+        let mut taken = None;
+        take_set_rhs(code, *anchor_var, &mut taken);
+        let Some(sub_expr) = taken else {
+            return Err("no anchor statement");
+        };
+        let sub_expr = &sub_expr;
+        let base_tp = coll_tp.peel_link().without_deps();
+        let Type::Vector(elm, _) = base_tp.base() else {
+            return Err("not a vector walk");
+        };
+        let elm_tp = (**elm).clone();
+        let op_finish = self.data.def_nr("OpFinishRecord");
+        let Some(loop_ir) = find_walk_loop(code, rw) else {
+            return Err("no walk loop");
+        };
+        let hits = self.marks_reaching(loop_ir, src_places, marks, links);
+        if hits.is_empty() {
+            return Err("no mark reaches it");
+        }
+        let lookups = self.keyed_lookups(code, rw, sub_expr, &hits, marks, links)?;
+
+        // The walk's own store, empty until a replace fills it, and the flag that says it did.
+        let tag = *mint_seq;
+        *mint_seq = mint_seq.saturating_add(1);
+        let Some((copy_var, mut setup)) = self.mint_walk_vector(tag, &base_tp, &elm_tp) else {
+            return Err("no temp slot");
+        };
+        let flag = self
+            .vars
+            .add_temp_var(&format!("__walk_rep_{tag}"), &crate::data::I32);
+        if flag == u16::MAX {
+            return Err("no temp slot");
+        }
+        self.vars.defined(flag);
+        let rec_tp = Value::Int(self.append_elem_tp(&elm_tp));
+        setup.push(v_set(flag, Value::Int(0)));
+        let key_vars = self.read_lookup_keys(tag, &lookups, &mut setup)?;
+
+        // The switch: fill the walk's store from its view, once, and read the copy from then on.
+        let switch = v_block(
+            vec![
+                self.cl(
+                    "OpAppendVector",
+                    &[Value::Var(copy_var), Value::Var(*anchor_var), rec_tp],
+                ),
+                v_set(flag, Value::Int(1)),
+                v_set(*anchor_var, Value::Var(copy_var)),
+            ],
+            Type::Void,
+            "walk switch",
+        );
+        let guards = self.switch_guards(
+            code, rw, &hits, marks, links, &lookups, &key_vars, flag, &switch,
+        )?;
+
+        // Rewrite: the setup before the walk's view, the guards at the marks.
+        if !insert_before_anchor(code, *anchor_var, &setup) {
+            return Err("no anchor statement");
+        }
+        for (k, per_elm, guard) in guards {
+            put_switch_at_mark(code, k, per_elm.as_ref(), &guard, op_finish);
+        }
+        // The view reads either store.
+        let cur = self.vars.tp(*anchor_var).clone();
+        let mut deps = cur.depend();
+        push_unique(&mut deps, copy_var);
+        self.vars
+            .set_type(*anchor_var, cur.with_deps(&Deps::frame(deps)));
+        Ok(())
+    }
+
+    /// For each keyed insert among `hits`: the collection's place, the walk's own lookup in it
+    /// (`OpGetRecord` in `sub_expr`), the key's record type and the key's field names.  A
+    /// lookup key the walk could read differently later (not a variable or a constant), or an
+    /// insert with no `OpFinishRecord` to guard, leaves the walk its copy at the start.
+    fn keyed_lookups(
+        &self,
+        code: &Value,
+        rw: &WalkRewrite,
+        sub_expr: &Value,
+        hits: &[usize],
+        marks: &[MarkedWrite],
+        links: &HashMap<u16, ReplacePlace>,
+    ) -> Result<Vec<KeyedLookup>, &'static str> {
+        let op_finish = self.data.def_nr("OpFinishRecord");
+        let op_get_record = self.data.def_nr("OpGetRecord");
+        let mut lookups: Vec<KeyedLookup> = Vec::new();
+        for &k in hits {
+            let m = &marks[k];
+            let Some((key_def, keys)) = &m.keyed else {
+                continue;
+            };
+            let place = resolve_place_links(&m.place, links);
+            if lookups.iter().any(|l| l.place == place) {
+                continue;
+            }
+            let mut found = None;
+            sub_expr.any_node(&mut |n| {
+                if let Value::Call(d, args) = n
+                    && *d == op_get_record
+                    && args.len() == 3 + keys.len()
+                    && self
+                        .replace_place_of(&args[0])
+                        .is_some_and(|p| resolve_place_links(&p, links) == place)
+                {
+                    found = Some(args[3..].to_vec());
+                    return true;
+                }
+                false
+            });
+            let Some(key_args) = found else {
+                return Err("keyed lookup missing");
+            };
+            if !key_args.iter().all(|a| {
+                matches!(
+                    a.unspan(),
+                    Value::Var(_)
+                        | Value::Int(_)
+                        | Value::Long(_)
+                        | Value::Text(_)
+                        | Value::Enum(..)
+                )
+            }) {
+                return Err("lookup key is not a variable or a constant");
+            }
+            let mut has_finish = false;
+            loop_ir_marked(code, rw, k, &mut |c| {
+                has_finish |= matches!(c, Value::Call(d, _) if *d == op_finish);
+            });
+            if !has_finish {
+                return Err("keyed insert without a finish");
+            }
+            lookups.push(KeyedLookup {
+                place,
+                key_args,
+                key_def: *key_def,
+                keys: keys.clone(),
+            });
+        }
+        Ok(lookups)
+    }
+
+    /// The lookup keys, read once before the walk into temporaries (`__walk_key_N_i`): the
+    /// walked element is the one they name, whatever the body later does to the variables
+    /// they were read from.  The walk's own lookup stays as written, so the body's moves
+    /// through the same lookup still name the walked vector.
+    fn read_lookup_keys(
+        &mut self,
+        tag: u16,
+        lookups: &[KeyedLookup],
+        setup: &mut Vec<Value>,
+    ) -> Result<Vec<Vec<(u16, usize, Type)>>, &'static str> {
+        let mut key_vars = Vec::new();
+        for l in lookups {
+            let mut vars = Vec::new();
+            for (i, name) in l.keys.iter().enumerate() {
+                let attr = self.data.attr(l.key_def, name);
+                if attr == usize::MAX {
+                    return Err("key field missing");
+                }
+                let ktp = self.data.attr_type(l.key_def, attr).without_deps();
+                let kv = self
+                    .vars
+                    .add_temp_var(&format!("__walk_key_{tag}_{i}"), &ktp);
+                if kv == u16::MAX {
+                    return Err("no temp slot");
+                }
+                self.vars.defined(kv);
+                setup.push(v_set(kv, l.key_args[i].clone()));
+                vars.push((kv, attr, ktp));
+            }
+            key_vars.push(vars);
+        }
+        Ok(key_vars)
+    }
+
+    /// One guard per marked statement in `hits`: `switch` once, while `flag` says it has not
+    /// run.  A keyed insert gets one guard per record it finishes, which switches only where
+    /// that record's key is the walked element's (`key_vars`, field by field).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the parts of one switch, built by the caller"
+    )]
+    fn switch_guards(
+        &mut self,
+        code: &Value,
+        rw: &WalkRewrite,
+        hits: &[usize],
+        marks: &[MarkedWrite],
+        links: &HashMap<u16, ReplacePlace>,
+        lookups: &[KeyedLookup],
+        key_vars: &[Vec<(u16, usize, Type)>],
+        flag: u16,
+        switch: &Value,
+    ) -> Result<Vec<SwitchGuard>, &'static str> {
+        let op_finish = self.data.def_nr("OpFinishRecord");
+        let not_yet = self.cl("OpEqInt", &[Value::Var(flag), Value::Int(0)]);
+        let mut guards = Vec::new();
+        for &k in hits {
+            let m = &marks[k];
+            if m.keyed.is_none() {
+                guards.push((k, None, v_if(not_yet.clone(), switch.clone(), Value::Null)));
+                continue;
+            }
+            let place = resolve_place_links(&m.place, links);
+            let Some(at) = lookups.iter().position(|l| l.place == place) else {
+                return Err("keyed lookup missing");
+            };
+            let key_def = lookups[at].key_def;
+            let mut elms = Vec::new();
+            loop_ir_marked(code, rw, k, &mut |n| {
+                if let Value::Call(d, args) = n.unspan()
+                    && *d == op_finish
+                    && let Some(Value::Var(e)) = args.get(1).map(Value::unspan)
+                {
+                    elms.push(*e);
+                }
+            });
+            let mut per_elm = HashMap::default();
+            for e in elms {
+                let mut cond = not_yet.clone();
+                for (kv, attr, ktp) in key_vars[at].iter().rev() {
+                    let read = self.get_field(key_def, *attr, Value::Var(e));
+                    let same = self.op("==", read, Value::Var(*kv), ktp.clone());
+                    cond = v_if(cond, same, Value::Boolean(false));
+                }
+                per_elm.insert(e, v_if(cond, switch.clone(), Value::Null));
+            }
+            guards.push((k, Some(per_elm), Value::Null));
+        }
+        Ok(guards)
+    }
+
+    /// The marked statements inside `loop_ir` that replace what the walk reads: a write whose
+    /// place replaces one of the walk's source places, or a keyed insert into the collection
+    /// whose element holds the walked vector.
+    fn marks_reaching(
+        &self,
+        loop_ir: &Value,
+        src_places: &[ReplacePlace],
+        marks: &[MarkedWrite],
+        links: &HashMap<u16, ReplacePlace>,
+    ) -> Vec<usize> {
+        let mut inside = Vec::new();
+        loop_ir.any_node(&mut |n| {
+            if let Value::Block(b) = n.unspan()
+                && b.name == "walk replace"
+                && b.var_size > 0
+            {
+                inside.push(usize::from(b.var_size - 1));
+            }
+            false
+        });
+        let reaches = |m: &MarkedWrite| -> bool {
+            let place = resolve_place_links(&m.place, links);
+            if m.keyed.is_some() {
+                let element = place.with_suffix(&[PlaceStep::Element]);
+                src_places.iter().any(|sp| {
+                    sp.steps.len() > element.steps.len() && element.replaces(sp, &self.database)
+                })
+            } else {
+                src_places
+                    .iter()
+                    .any(|sp| place.replaces(sp, &self.database))
+            }
+        };
+        inside
+            .into_iter()
+            .filter(|&k| marks.get(k).is_some_and(&reaches))
+            .collect()
+    }
+
+    /// `@FR-I-Replace` with `@FR-I-Position` for a walk over a keyed collection (`sorted`,
+    /// `index`, `ordered`): the walk resumes by key (`@FR-I-Resume`, `OpStepKey`) and reads its
+    /// collection again at every step, so it follows the inserts and removals made before a
+    /// marked replace.  At the first one the collection is copied into a store of the walk's
+    /// own (`OpReplaceKeyed`), and every later step reads the copy, from the key it gave last.
+    fn isolate_keyed_at_the_replace(
+        &mut self,
+        code: &mut Value,
+        rw: &WalkRewrite,
+        src_places: &[ReplacePlace],
+        marks: &[MarkedWrite],
+        links: &HashMap<u16, ReplacePlace>,
+        mint_seq: &mut u16,
+    ) -> Result<(), &'static str> {
+        let WalkRewrite::DirectIter {
+            anchor_var,
+            sub_expr,
+            coll_tp,
+            for_var,
+            step_var,
+        } = rw
+        else {
+            return Err("not a keyed walk");
+        };
+        let base_tp = coll_tp.peel_link().without_deps();
+        let Some(kt) = self.keyed_known_type(&base_tp) else {
+            return Err("no keyed type");
+        };
+        let Some(loop_ir) = find_walk_loop(code, rw) else {
+            return Err("no walk loop");
+        };
+        let hits = self.marks_reaching(loop_ir, src_places, marks, links);
+        if hits.is_empty() {
+            return Err("no mark reaches it");
+        }
+        if hits.iter().any(|&k| marks[k].keyed.is_some()) {
+            return Err("a keyed insert into a keyed walk");
+        }
+        let tag = *mint_seq;
+        *mint_seq = mint_seq.saturating_add(1);
+        let copy_var = self
+            .vars
+            .add_temp_var(&format!("__walk_cp_{tag}"), &base_tp);
+        let flag = self
+            .vars
+            .add_temp_var(&format!("__walk_rep_{tag}"), &crate::data::I32);
+        if copy_var == u16::MAX || flag == u16::MAX {
+            return Err("no temp slot");
+        }
+        self.vars.defined(copy_var);
+        self.vars.defined(flag);
+        let setup = [v_set(copy_var, Value::Null), v_set(flag, Value::Int(0))];
+        let switch = v_block(
+            vec![
+                self.cl(
+                    "OpReplaceKeyed",
+                    &[
+                        sub_expr.clone(),
+                        Value::Var(copy_var),
+                        Value::Int(i32::from(kt)),
+                    ],
+                ),
+                v_set(flag, Value::Int(1)),
+            ],
+            Type::Void,
+            "walk switch",
+        );
+        let not_yet = self.cl("OpEqInt", &[Value::Var(flag), Value::Int(0)]);
+        let guard = v_if(not_yet.clone(), switch, Value::Null);
+        // Every step reads the collection the walk is on: its source, or its copy once switched.
+        let read = v_if(not_yet, sub_expr.clone(), Value::Var(copy_var));
+        let op_step = self.data.def_nr("OpStep");
+        let op_step_key = self.data.def_nr("OpStepKey");
+        let op_last = self.data.def_nr("OpWalkLast");
+        if !insert_before_anchor(code, *anchor_var, &setup) {
+            return Err("no anchor statement");
+        }
+        retarget_keyed_steps(code, *anchor_var, &read, &[op_step, op_step_key, op_last]);
+        let op_finish = self.data.def_nr("OpFinishRecord");
+        for k in hits {
+            put_switch_at_mark(code, k, None, &guard, op_finish);
+        }
+        for v in [*for_var, *step_var] {
+            if v == u16::MAX || v >= self.vars.count() {
+                continue;
+            }
+            let cur = self.vars.tp(v).clone();
+            if cur.carries_deps() {
+                let mut deps = cur.depend();
+                push_unique(&mut deps, copy_var);
+                self.vars.set_type(v, cur.with_deps(&Deps::frame(deps)));
+            }
+        }
+        Ok(())
+    }
+
     fn apply_cursor_isolation(&mut self, code: &mut Value, cur: &CursorSite, mint_seq: &mut u16) {
         let Some((copy_var, ops)) =
             self.mint_isolated_collection_copy(mint_seq, cur.sub_expr.clone(), &cur.coll_tp)
@@ -1134,6 +1679,13 @@ pub(crate) fn collect_local_links(
         .collect()
 }
 
+/// `@FR-I-Replace` — the walk's own copy (`__walk_cp_N`), which a walk's view is rebound to at
+/// the replace (`walk switch`): not a place the view aliases, so an alias collector skips it,
+/// and the view keeps naming the vector it was bound to before.
+pub(crate) fn is_walk_copy(rhs: &Value, vars: &Function) -> bool {
+    matches!(rhs.unspan(), Value::Var(c) if vars.name(*c).starts_with("__walk_cp_"))
+}
+
 fn collect_local_view_aliases(
     code: &Value,
     vars: &Function,
@@ -1144,6 +1696,7 @@ fn collect_local_view_aliases(
         if let Value::Set(lhs, rhs) = n
             && !vars.is_argument(*lhs)
             && !matches!(rhs.unspan(), Value::Null)
+            && !is_walk_copy(rhs, vars)
             && !vars.tp(*lhs).depend().is_empty()
         {
             let target = parser.replace_place_of(rhs).filter(|p| p.root != *lhs);
@@ -1159,6 +1712,38 @@ fn collect_local_view_aliases(
     out.into_iter()
         .filter_map(|(k, v)| v.map(|p| (k, p)))
         .collect()
+}
+
+/// A keyed insert's collection, the walk's lookup in it and that lookup's key arguments.
+struct KeyedLookup {
+    place: ReplacePlace,
+    key_args: Vec<Value>,
+    key_def: u32,
+    keys: Vec<String>,
+}
+
+/// The mark a guard serves, a keyed insert's guard per finished record, or the one guard.
+type SwitchGuard = (usize, Option<HashMap<u16, Value>>, Value);
+
+/// A walk's or a cursor's source places with links resolved, and a bare view also read as
+/// the place its binding aliases.
+fn resolved_src_places(
+    places: &[ReplacePlace],
+    links: &HashMap<u16, ReplacePlace>,
+    view_aliases: &HashMap<u16, ReplacePlace>,
+) -> Vec<ReplacePlace> {
+    let mut out: Vec<ReplacePlace> = places
+        .iter()
+        .map(|p| resolve_place_links(p, links))
+        .collect();
+    for sp in places {
+        if sp.steps.is_empty()
+            && let Some(alias_base) = view_aliases.get(&sp.root)
+        {
+            push_unique(&mut out, resolve_place_links(alias_base, links));
+        }
+    }
+    out
 }
 
 pub(crate) fn resolve_place_links(
@@ -1484,6 +2069,218 @@ fn stmt_sets_var(stmt: &Value, target: u16) -> bool {
         Value::Set(v, _) => *v == target,
         Value::Insert(ops) => ops.iter().any(|o| stmt_sets_var(o, target)),
         _ => false,
+    }
+}
+
+/// `LOFT_WALK_LOUD=1` — a walk whose source a replace reaches and that copies it at its start
+/// rather than at the replace, and why (`@FR-I-Replace`).
+/// `LOFT_WALK_LOUD=1` — a walk whose replaced collection is copied at its start, which loses
+/// the moves made before the replace, and why the copy could not wait for the replace.  Only
+/// on standard error: a census file holds the table's walks alone.
+fn report_copied_at_start(def_name: &str, why: &str) {
+    if crate::env_once!(std::env::var("LOFT_WALK_LOUD").is_ok_and(|v| v == "1")) {
+        eprintln!("loft: walk copied at its start: {why}\t{def_name}");
+    }
+}
+
+/// Number the `walk replace` blocks in source order, `var_size = n + 1` for the n-th (the slot
+/// pass sets `var_size` later and [`clear_walk_marks`] resets it before that).
+fn number_walk_marks(node: &mut Value, n: &mut usize) {
+    if let Value::Block(b) = node.unspan_mut()
+        && b.name == "walk replace"
+    {
+        *n += 1;
+        b.var_size = u16::try_from(*n).unwrap_or(0);
+    }
+    node.unspan_mut()
+        .for_each_child_mut(&mut |c| number_walk_marks(c, n));
+}
+
+fn clear_walk_marks(node: &mut Value) {
+    if let Value::Block(b) = node.unspan_mut()
+        && b.name == "walk replace"
+    {
+        b.var_size = 0;
+    }
+    node.unspan_mut().for_each_child_mut(&mut clear_walk_marks);
+}
+
+fn is_mark(v: &Value, want: u16) -> bool {
+    matches!(v.unspan(), Value::Block(b) if b.name == "walk replace" && b.var_size == want)
+}
+
+fn is_mark_end(v: &Value) -> bool {
+    matches!(v.unspan(), Value::Block(b) if b.name == "walk replace end")
+}
+
+/// The statement list holding the `walk replace` block numbered `k`, and the range of the
+/// marked statement's own parts: from the block to its `walk replace end`.
+fn marked_range(stmts: &[Value], want: u16) -> Option<(usize, usize)> {
+    let at = stmts.iter().position(|s| is_mark(s, want))?;
+    let end = stmts[at + 1..].iter().position(is_mark_end)? + at + 1;
+    Some((at, end))
+}
+
+/// Visit every node of the statement marked `k` inside the walk's loop.
+fn loop_ir_marked(code: &Value, rw: &WalkRewrite, k: usize, f: &mut impl FnMut(&Value)) {
+    fn find(node: &Value, want: u16) -> Option<&[Value]> {
+        let stmts: Option<&[Value]> = match node.unspan() {
+            Value::Block(b) | Value::Loop(b) => Some(&b.operators),
+            Value::Insert(ops) => Some(ops),
+            _ => None,
+        };
+        if let Some(stmts) = stmts
+            && let Some((at, end)) = marked_range(stmts, want)
+        {
+            return Some(&stmts[at + 1..end]);
+        }
+        let mut found = None;
+        node.for_each_child(&mut |c| {
+            if found.is_none() {
+                found = find(c, want);
+            }
+        });
+        found
+    }
+    let Some(loop_ir) = find_walk_loop(code, rw) else {
+        return;
+    };
+    if let Some(parts) = find(loop_ir, u16::try_from(k + 1).unwrap_or(0)) {
+        for p in parts {
+            p.any_node(&mut |c| {
+                f(c);
+                false
+            });
+        }
+    }
+}
+
+/// `setup` right before the statement that sets `anchor`, which stays as written.
+fn insert_before_anchor(node: &mut Value, anchor: u16, setup: &[Value]) -> bool {
+    let stmts = match node.unspan_mut() {
+        Value::Block(b) | Value::Loop(b) => &mut b.operators,
+        Value::Insert(ops) => ops,
+        other => {
+            let mut done = false;
+            other.for_each_child_mut(&mut |c| {
+                if !done {
+                    done = insert_before_anchor(c, anchor, setup);
+                }
+            });
+            return done;
+        }
+    };
+    if let Some(pos) = stmts.iter().position(|s| stmt_sets_var(s, anchor)) {
+        stmts.splice(pos..pos, setup.iter().cloned());
+        return true;
+    }
+    stmts
+        .iter_mut()
+        .any(|s| insert_before_anchor(s, anchor, setup))
+}
+
+/// Each step of the keyed walk whose state is `state_var` (`OpStep`, `OpStepKey`, and
+/// `OpWalkLast`, which reads the step ahead) reads its collection as `read`.
+fn retarget_keyed_steps(node: &mut Value, state_var: u16, read: &Value, steps: &[u32]) {
+    if let Value::Call(d, args) = node.unspan_mut()
+        && steps.contains(d)
+        && args.len() >= 2
+        && matches!(args[0].unspan(), Value::Var(v) if *v == state_var)
+    {
+        args[1] = read.clone();
+        return;
+    }
+    node.unspan_mut()
+        .for_each_child_mut(&mut |c| retarget_keyed_steps(c, state_var, read, steps));
+}
+
+/// The switch at the statement marked `k`: `guard` in its `walk replace` block, right before
+/// the statement, or for a keyed insert the guard for each finished record right before its
+/// `OpFinishRecord`.
+fn put_switch_at_mark(
+    node: &mut Value,
+    k: usize,
+    per_elm: Option<&HashMap<u16, Value>>,
+    guard: &Value,
+    op_finish: u32,
+) -> bool {
+    let want = u16::try_from(k + 1).unwrap_or(0);
+    let stmts = match node.unspan_mut() {
+        Value::Block(b) | Value::Loop(b) => Some(&mut b.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    };
+    if let Some(stmts) = stmts {
+        if let Some((at, end)) = marked_range(stmts, want) {
+            match per_elm {
+                None => {
+                    if let Value::Block(b) = stmts[at].unspan_mut() {
+                        b.operators.push(guard.clone());
+                    }
+                }
+                Some(map) => {
+                    let mut part: Vec<Value> = stmts.drain(at + 1..end).collect();
+                    for op in &mut part {
+                        guard_finishes(op, map, op_finish);
+                    }
+                    guard_finish_list(&mut part, map, op_finish);
+                    let after = at + 1;
+                    stmts.splice(after..after, part);
+                }
+            }
+            return true;
+        }
+        return stmts
+            .iter_mut()
+            .any(|s| put_switch_at_mark(s, k, per_elm, guard, op_finish));
+    }
+    let mut done = false;
+    node.unspan_mut().for_each_child_mut(&mut |c| {
+        if !done {
+            done = put_switch_at_mark(c, k, per_elm, guard, op_finish);
+        }
+    });
+    done
+}
+
+fn finish_elm(stmt: &Value, op_finish: u32) -> Option<u16> {
+    if let Value::Call(d, args) = stmt.unspan()
+        && *d == op_finish
+        && let Some(Value::Var(e)) = args.get(1).map(Value::unspan)
+    {
+        return Some(*e);
+    }
+    None
+}
+
+fn guard_finish_list(ops: &mut Vec<Value>, map: &HashMap<u16, Value>, op_finish: u32) {
+    let mut i = 0;
+    while i < ops.len() {
+        if let Some(e) = finish_elm(&ops[i], op_finish)
+            && let Some(g) = map.get(&e)
+        {
+            ops.insert(i, g.clone());
+            i += 1;
+        }
+        i += 1;
+    }
+}
+
+fn guard_finishes(node: &mut Value, map: &HashMap<u16, Value>, op_finish: u32) {
+    match node.unspan_mut() {
+        Value::Block(b) | Value::Loop(b) => {
+            for op in &mut b.operators {
+                guard_finishes(op, map, op_finish);
+            }
+            guard_finish_list(&mut b.operators, map, op_finish);
+        }
+        Value::Insert(ops) => {
+            for op in ops.iter_mut() {
+                guard_finishes(op, map, op_finish);
+            }
+            guard_finish_list(ops, map, op_finish);
+        }
+        other => other.for_each_child_mut(&mut |c| guard_finishes(c, map, op_finish)),
     }
 }
 

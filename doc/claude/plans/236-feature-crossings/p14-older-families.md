@@ -132,9 +132,9 @@ Where the pass starts:
 `closures.md` and `T-Chk-Lam`.  Every rule has a cell; the chapter's own `OPEN:` line
 warns that it moved four times in one day.
 
-The pass starts with MEANING — what a capture is, for each kind of value — as a table
+**Probed 2026-12-08, ruled (P17-R1): [p17-closures.md](p17-closures.md).**  The pass started with MEANING — what a capture is, for each kind of value — as a table
 of candidate rules over the programs people write
-([DESIGN_PROTOCOL.md](../../DESIGN_PROTOCOL.md)).  Waiting on that table:
+([DESIGN_PROTOCOL.md](../../DESIGN_PROTOCOL.md)).  What waited on that table:
 
 - **A captured tuple against a captured scalar**, above.
 - **A lambda that writes a captured scalar reads the outer name's later write on its

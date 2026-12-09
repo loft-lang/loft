@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// a program's `fn OpMine` passes the lower_case rule; `fn Other` does not.
+// TODAY: error: Expect function names to be in lower case style (for `Other` only)
+fn OpMine(a: integer) -> integer { a + 1 }
+fn Other(a: integer) -> integer { a + 1 }
+fn main() { println("{OpMine(1)} {Other(1)}"); }

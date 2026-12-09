@@ -33,7 +33,8 @@ Owner, 2026-12-07:
 
 Counted from the passes' own tables ([README § P2](README.md#p2--the-validation-batches-what-they-found-and-what-was-ruled),
 [§ P3](README.md#p3--the-validation-batch-what-it-found),
-[p4-record-update.md](p4-record-update.md), [p5-user-operators.md](p5-user-operators.md)).
+[p4-record-update.md](p4-record-update.md), [p5-user-operators.md](p5-user-operators.md),
+[p17-closures.md](p17-closures.md)).
 
 | Pass | Questions of meaning the owner settled | Defects found | Of these, a wrong answer nothing reports |
 |---|---|---|---|
@@ -41,10 +42,11 @@ Counted from the passes' own tables ([README § P2](README.md#p2--the-validation
 | P3 links to a field and an element | 5 — P3-R1, C13, C14, C15, C18 | 35 | 2 marked so |
 | P4 record update | 1 — P4-R1 | 5 | 3 |
 | P5 user operators | 2 — P5-R1, P5-R2 | 10 | 5 |
+| P17 closures | 1 — P17-R1 | 10 | 7 |
 
-Before the passes, the catalogue pass settled seven more (C4, C6–C11).  Open as a
-recommendation, not ruled: C16 (removal from a list gets its own word) and C20 (an
-operator's operands are `const`).
+Before the passes, the catalogue pass settled seven more (C4, C6–C11).  C16
+(removal from a list is its own word) was ruled and built on 2026-12-07.  Open as a
+recommendation, not ruled: C20 (an operator's operands are `const`).
 
 ## The definition converges
 
@@ -54,8 +56,9 @@ four passes is a defect where the formal text already gave the answer — `(E-Le
 `(E-Once)`, `(Op-Eq)`, `(Op-Left)` — or a message, a gap or a cost.  The rules are close
 to complete where the passes looked; what is behind is the compiler.
 
-**The definition is ahead of the compiler, and that is the limit on its pace.**  Seven of
-these rulings are not built: C13, C14, C15, C18, P4-R1, P5-R1, P5-R2.  A ruling that is
+**The definition is ahead of the compiler, and that is the limit on its pace.**  On
+2026-12-08, with P4-R1 built, seven of these rulings are not: C13, C14, C15, C18, P5-R1,
+P5-R2, P17-R1.  A ruling that is
 not built hides the cases behind it — the reason for the pacing rule
 ([README § In-plan policy](README.md#in-plan-policy)) — so the definition cannot be
 finished by asking faster.
@@ -74,6 +77,10 @@ The sore spots that were known before are the same rule failing at one more site
   elements.
 - **Many cells, few causes.**  Of the operand matrix's 1,420 cells 180 are wrong, from
   four causes ([p5 § The second batch](p5-user-operators.md#the-second-batch)).
+- **What a function value does.**  Five checks each find out for themselves whether a
+  closure captures and whether it writes; a closure that writes its capture reaches a
+  parallel worker by five routes the worker's check does not follow, and the compiled
+  build loses updates ([p17 § One fact](p17-closures.md#one-fact-asked-in-five-places)).
 
 The pattern is in [DESIGN_PROTOCOL.md](../../DESIGN_PROTOCOL.md)'s terms: a rule that
 several sites must each restate, where leaving it out is silent.  A fix at the reported
@@ -111,9 +118,8 @@ additions of the last two cycles, so its end is not the end of the language:
   conversion, tuples, closures, expressions, generators and stored data.  The owner
   added them the same day as P14–P19
   ([p14-older-families.md](p14-older-families.md)), so the end of this plan's analysis
-  now includes them.  One question of meaning is already waiting in closures (P17): a
-  captured tuple written in a lambda stays the lambda's own, where a captured scalar's
-  write reaches the outer name ([p5 § Not crossed](p5-user-operators.md#not-crossed)).
+  now includes them.  The question of meaning that was waiting in closures — what a
+  captured name is — is ruled (P17-R1, [p17-closures.md](p17-closures.md)).
 - **Every pass so far crossed a feature, not a family**, so no family is locked.
 
 The list of families that make the base is still the owner's and is not written; with
@@ -125,5 +131,7 @@ P14–P19 no family of the proposed base is left without a pass done or queued.
   subjects, or a ruling reopens an earlier one.  Neither has happened in P2–P5.
 - **The causes are not few** if the builder, closing the four causes of the operand
   matrix at one place each, finds the remaining cells need a cause each.
-- **The estimate does not carry** to the six older families (P14–P19): they have had
-  the rule-led walk and no crossing, and nothing here measures them.
+- **The estimate does not carry** to the older families: they have had the rule-led walk
+  and no crossing.  P17 is the first of the six measured — one ruling, as the passes
+  before it, and two faults no earlier pass met (a worker, a generic) — and the other
+  five are not.

@@ -237,7 +237,20 @@ impl Parser {
         if d == u32::MAX || self.data.def_type(d) != DefType::Generic {
             return false;
         }
-        let tvs = Self::template_vars(&self.data, d);
+        // The variables are read off the return type itself, not off `d`'s parameters: a
+        // lambda written inside a template (`fn keep<T>(x: T) -> fn() -> T { fn() -> T { x } }`)
+        // is a template too, but `T` belongs to the enclosing one, and a lambda whose
+        // parameters do not mention it has none of its own (@FR-G-Mono).  Read that way, its
+        // `-> T` looked concrete, the lambda took a return buffer, and an integer instance
+        // kept a `__retbuf` no call through a function value hands it.  An interface's
+        // associated type is no variable here, as in [`Self::template_vars`].
+        let mut tvs = Vec::new();
+        self.data.placeholders_in(t, &mut tvs);
+        tvs.retain(|tv| {
+            let parent = self.data.def(*tv).parent;
+            !((parent as usize) < self.data.definitions.len()
+                && self.data.def_type(parent) == DefType::Interface)
+        });
         // `Type::contains_def` is the keystone-backed answer to "does this type mention
         // `d_nr`?" — `any_node` over `Type::for_each_child`, so it descends every
         // child-bearing variant and a new one extends ONE match.  The hand-rolled
@@ -1254,7 +1267,7 @@ impl Parser {
         if !self.check_satisfaction(g_nr, &var_bindings, &bindings[var_bindings.len()..]) {
             return d_nr;
         }
-        self.fill_monomorph_body(d_nr, new_code, &tmpl_vars, &bindings);
+        self.fill_monomorph_body(d_nr, g_nr, new_code, &tmpl_vars, &bindings);
         self.derive_monomorph_return_deps(d_nr, g_nr);
         // loft#1023 — a template declared BELOW its caller has not had its pass-2 body
         // parsed yet when the call instantiates, so the monomorph above was built from the
@@ -1453,7 +1466,7 @@ impl Parser {
                 &self.data,
             );
         }
-        self.fill_monomorph_body(inst, code, &tmpl_vars, &bindings);
+        self.fill_monomorph_body(inst, d, code, &tmpl_vars, &bindings);
         // The `__closure` parameter names the TEMPLATE's record in the copied table; the
         // instance reads its own.
         if rec != u32::MAX {
@@ -2061,6 +2074,7 @@ impl Parser {
     pub(super) fn fill_monomorph_body(
         &mut self,
         d_nr: u32,
+        g_nr: u32,
         code: Value,
         tmpl_vars: &Function,
         bindings: &[(u32, Type)],
@@ -2161,6 +2175,23 @@ impl Parser {
         let before_refs: std::collections::HashSet<u16> =
             self.vars.work_references().into_iter().collect();
         let mut code = self.rewrite_generic_type_defaults(code);
+        // `@FR-I-Snapshot` — the template's walk records name its deferred fields: each
+        // becomes the field this instance reads, and each source a rewrite splices back is
+        // lowered as the code was, so the copy is made of what the instance walks.
+        if let Some(mut wr) = self.vars.walk_replace.take() {
+            wr.resolve_open_fields(&mut |open, f_nr| {
+                let d = self.bound_instance(open);
+                if d == open {
+                    return None;
+                }
+                let name = self.data.attr_name(d, usize::from(f_nr));
+                Some(self.field_position(d, &name))
+            });
+            for sub in wr.sub_exprs_mut() {
+                *sub = self.rewrite_generic_type_defaults(std::mem::replace(sub, Value::Null));
+            }
+            self.vars.walk_replace = Some(wr);
+        }
         // P3-D8 — every work ref the rewrite mints is declared at the instance's top, as the
         // twin's parse declares its own: a nullable slot write lowered here (a field of an
         // open instance's literal, `Node { v: x, next: slot }`) stashes into work refs that,
@@ -2224,7 +2255,7 @@ impl Parser {
                         && matches!(b.base(), Type::Reference(c, _) if c == td)));
             self.promote_monomorph_record_return(d_nr, from_open);
             let holders: Vec<u32> = bindings.iter().map(|(h, _)| *h).collect();
-            self.promote_monomorph_vector_return(d_nr, tmpl_vars, &holders);
+            self.promote_monomorph_vector_return(d_nr, g_nr, tmpl_vars, &holders);
             self.bind_monomorph_join_return(d_nr);
         }
         // loft#845 — a `"{v}"` on a `vector<T>` was emitted against the row the TEMPLATE
@@ -2593,7 +2624,7 @@ impl Parser {
                         &self.data,
                     );
                 }
-                self.fill_monomorph_body(d_nr, code, &tmpl_vars, &bindings);
+                self.fill_monomorph_body(d_nr, g_nr, code, &tmpl_vars, &bindings);
                 self.pass2_bodies.insert(d_nr);
                 self.derive_monomorph_return_deps(d_nr, g_nr);
                 // The body is fresh, so every call it makes to ANOTHER generic has to be
@@ -2629,7 +2660,7 @@ impl Parser {
     ///   concrete `&(…)` twin uses (`@FR-T-Ref-Rep`), unboxing reads from an owned copy and
     ///   writing whole tuples through `ref_tuple_write`;
     /// * a template `materialized_amp_field` copy emitted while `T` was a record placeholder is
-    ///   kept for records, rewritten to `materialized_amp_keyed` for keyed collections, lowered
+    ///   kept for records, an `OpReplaceKeyed` into the place for keyed collections, lowered
     ///   to `OpClearVector` + `OpAppendVector` for vectors, and unwrapped for scalars and `text`.
     pub(super) fn settle_parametric_amp_links(
         &mut self,
@@ -2839,12 +2870,12 @@ impl Parser {
                 } else {
                     let elm = (**elm).clone();
                     let rec_tp = self.append_elem_tp(&elm);
-                    let dep_free_tp = Type::Vector(Box::new(elm), Deps::none());
+                    let dep_free_tp = Type::Vector(Box::new(elm.clone()), Deps::none());
                     let tmp = self.create_unique("_refvec_rhs", &dep_free_tp);
                     self.vars.defined(tmp);
                     let src = std::mem::replace(rhs.as_mut(), Value::Null);
                     let clear = self.cl("OpClearVector", &[Value::Var(lhs)]);
-                    *node = Value::Insert(vec![
+                    let write = Value::Insert(vec![
                         v_set(tmp, Value::Null),
                         self.cl(
                             "OpReplaceVector",
@@ -2856,6 +2887,14 @@ impl Parser {
                             &[Value::Var(lhs), Value::Var(tmp), Value::Int(rec_tp)],
                         ),
                     ]);
+                    // A parameter's whole write, told from a clear as its concrete twin's
+                    // is (`Parser::VECTOR_REPLACE`).
+                    *node = if self.vars.is_argument(lhs) {
+                        self.data.vector_def(&mut self.lexer, &elm);
+                        crate::data::v_block(vec![write], Type::Void, Self::VECTOR_REPLACE)
+                    } else {
+                        write
+                    };
                 }
             }
             other if crate::parser::vectors::is_keyed(other) => {
@@ -2863,20 +2902,13 @@ impl Parser {
                     if self.vars.is_argument(lhs)
                         && let Some(kt) = self.keyed_known_type(&inner.without_deps())
                     {
-                        let kt = i32::from(kt);
-                        let mut res_tp = inner.without_deps();
-                        if let Some(d) = res_tp.deps_mut() {
-                            *d = Deps::frame1(w);
-                        }
-                        **rhs = crate::data::v_block(
-                            vec![
-                                v_set(w, Value::Null),
-                                self.cl("OpDatabase", &[Value::Var(w), Value::Int(kt)]),
-                                self.cl("OpReplaceKeyed", &[view, Value::Var(w), Value::Int(kt)]),
-                                Value::Var(w),
-                            ],
-                            res_tp,
-                            "materialized_amp_keyed",
+                        // `@FR-F-ParamRef` — a whole write through a `&` keyed parameter fills
+                        // the place it names, as its concrete `&hash<…>` twin's does
+                        // (`Parser::keyed_place`).
+                        dropped.push(w);
+                        *node = self.cl(
+                            "OpReplaceKeyed",
+                            &[view, Value::Var(lhs), Value::Int(i32::from(kt))],
                         );
                     } else {
                         dropped.push(w);

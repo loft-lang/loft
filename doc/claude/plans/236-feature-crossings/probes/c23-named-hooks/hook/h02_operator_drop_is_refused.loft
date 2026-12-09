@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// the marked spelling does not exist: `operator drop` is refused.
+// TODAY: error: `drop` is not an operator
+struct H { id: integer }
+operator drop(self: H) { println("drop {self.id}"); }
+fn main() { h = H { id: 7 }; println("made {h.id}"); }

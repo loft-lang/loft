@@ -1,0 +1,335 @@
+# C23 — A definition the compiler calls by its name
+
+**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2); open: what the step of a cursor is written as, and `test_…`.**  Measured on `main` at
+`3a1ff6f65`, interpreter and `--native`.  The cells are in
+[probes/c23-named-hooks/](probes/c23-named-hooks/); a cell with `// EXPECT:` has one right
+answer and runs under `probes/p5-user-operators/one.sh`, a cell with `// TODAY:` records what
+the build answers where the right answer waits on the ruling below.
+
+## The question
+
+The owner (2026-12-09): *"we currently leak an internal detail in the fn OpDrop people can
+define on their class. Evaluate how many other similar cases we still have here and the best
+way to prevent this"* — and what the problem is: *"this defined function can look like an
+ordinary function to someone that hasn't read the stdlib (and they should not need to) but
+this is clearly not a normal function."*
+
+So the class is **a plain `fn` whose meaning comes from its name alone**: nothing at the
+definition says the compiler will call it.
+
+## The class, counted
+
+[INTERFACES.md § How first-grade a library type is](../../INTERFACES.md) lists every way a
+program's type gives the language something to call.  Eight families; five are written with
+`operator`, three with a plain `fn` and a fixed name.
+
+| what the type gives | written | called by name? |
+|---|---|---|
+| render in `"{x}"` | `operator to_text` | refused (@C176) |
+| order | `operator compare` | refused |
+| `+ - * / %`, unary `-` | `operator plus` … `negate` | refused |
+| `x as T` | `operator to_<t>` | refused |
+| `for x in v` | `operator next` | the step call is its form |
+| **run at the owner's death** | **`fn OpDrop(self: T)`** | **yes** |
+| **lease a copy** | **`fn OpCopy(self: T)`** | **yes** |
+| **receive the parts of `"{…}"`** | **`fn lit(self: T, s: text)`, `fn hole_<kind>(self: T, v: τ)`** | **yes** |
+
+**Three families remain: `OpDrop`, `OpCopy`, and `lit` with its `hole_<kind>` methods.**  The
+operator push (@C132, @C176) named the first two as left out: the parser's own comment reads
+"`OpDrop`, `OpCopy` and `OpIterate` stay hooks" (`OpIterate` is a stdlib operator; a program
+defines no such function).  The third was not named anywhere as an exception.
+
+`fn main` and `fn test_*` are picked by name too, but the name only picks where a run starts:
+the body is an ordinary function and nothing else in the program changes.  They are not
+counted.
+
+## What the plain spelling costs — measured
+
+**It reads as an ordinary method.**  `fn OpDrop(self: H) { … }` has the grammar of every other
+method.  `operator drop` is refused, and the refusal lists the operators without naming the
+hook (`hook/h02`); a plain `fn drop` is accepted as an ordinary method and nothing points at
+`OpDrop` (`hook/h03`).  A plain `fn to_text`, by contrast, is told to be written with
+`operator` (`hook/h07`).
+
+**It is callable by name, and the call releases a value twice.**  An `operator` definition is
+refused when called by name (`hook/h06`); the hook is not.
+
+| cell | program | today, both backends |
+|---|---|---|
+| `hook/h04` | `fn close(h: H) { h.OpDrop(); }` then the scope end | the run stops: "a value was released twice" |
+| `hook/h05` | `for e in v { OpDrop(e); }` over a `vector<H>` | every hook runs twice; nothing is said |
+
+`(H-DropOnce)` in `formal/heap.md` is the rule behind the first row, and its text states the
+second: the check is made at run time, only "for a value that is the root record of a store of
+its own type; one held inline or as an element is not", and not in a shipped build.  The rule
+names two causes — "a fault of the program (it called `OpDrop` itself) or of the compiler".
+The first cause exists only because the hook is a function a program can call.
+
+**A method named `lit` changes what a text literal is.**  A type with
+`fn lit(self: Lamp, s: text)` takes a format string wherever a `Lamp` is expected:
+`show("kitchen {1 + 1} x")` compiles and calls `lit` and `hole_int` (`hook/h08`).  The same
+type without `hole_int` is refused for the missing method, so the literal was already taken
+for the type (`hook/h09`); without `lit` the literal is a `text` and the program is refused as
+a type error (`hook/h10`).  `lit` is a name a program can choose for its own reasons, and the
+definition gives no sign of the difference.
+
+**The reason given for the spelling no longer holds.**  `Parser::check_drop_signature`
+(`src/parser/definitions.rs`) says why `OpDrop` is a reserved name and not a marked
+declaration: "for the same reason `to_text`, `OpAdd`, `next` and `OpIndex` are: every other
+first-grade surface keys behaviour to a TYPE by the method's name".  All four have since
+moved: three are `operator` definitions and `x[i]` on a program's type was removed (@C132).
+The hook is the last surface keyed that way, with `lit` beside it.
+
+## A second class: the compiler's own names, written by a program
+
+Probing the first class showed three name spaces the compiler uses for itself and does not
+keep to itself.
+
+| cell | a program writes | today, both backends |
+|---|---|---|
+| `reach/r04` | `fn OpMine(a: integer)` | accepted: an `Op` prefix passes the lower_case rule that refuses `fn Other` |
+| `reach/r01` | `OpAdd(1, 2)` | `3` — 18 of the 22 operator group names answer a call (`OpGe`, `OpGt`, `OpAppend` do not; `OpMin` reaches a message naming `OpMinSingleInt`) |
+| `reach/r02` | `x = OpCast(3)` | compiles; `x` prints as an empty line |
+| `reach/r03` | `OpAddInt(1, 2)` | refused, "Unknown function" — a single operator is hidden, its group name is not |
+| `names/n01` | `__work_1 = "a"; println("x{__work_1}y")` | prints `xxy`; nothing is said |
+| `names/n02` | `__work_1 = 5`, then two format strings | the run crashes |
+| `names/n03` | `__ref_1 = P { a: 1 }`, then a call that returns a `P` | prints `4 4 4` for `1 4 4`, then "a store was freed twice" |
+| `names/n04` | `fn __lambda_main_0()` beside a lambda in `main` | parse errors that name `f_7integer___lambda_main_0` |
+| `names/n05` | `x: __word = 3` | accepted: the stdlib's internal word type is nameable |
+
+`names/n01` and `names/n03` answer wrong without a word.  No program in this repository, the
+suite, the libraries or the consumer applications writes a name starting with `__` in code,
+so these were found by looking, not met.
+
+## What a program is shown
+
+The same question on the other side: does a diagnostic show a name only the compiler knows?
+Every probe program of this plan was run on the interpreter and its messages searched for
+compiler-made names (`__…`, `Op…`, `n_…`, `t_<N>…`), plan tags, "not yet" wording and Rust
+source paths.
+
+Of 1,799 programs, 601 were given a message and **10 of those show one**: 7 a compiler-made
+name (`__retbuf`, `__lambda_keep_…`, `OpFormatInt`), 8 a process word (the C backend's "does
+not carry this program yet", one plan tag), 5 a Rust source path from a crash — the three
+overlap, and six of the ten are closure cells of [p17-closures.md](p17-closures.md).
+
+The printed strings in `src/` were searched for the same words: two diagnostics carry a plan
+tag and "not yet supported" (`src/parser/closures.rs`, the `(P215-deferred)` pair that
+[p17-closures.md](p17-closures.md) G5 met), and one says "cannot yet" (`src/tail_frame.rs`).
+The class is small and it sits on refusals; the names a program can **write** are where the
+wrong answers are.
+
+## Ruled — C23-R1 (owner, 2026-12-09)
+
+*"I do not want any operator defined fn to be callable."*
+
+**No `operator` definition is called by name.**  It is the rule @C176 states, taken without
+exception, and it is what makes the first recommendation below worth having: a hook written
+`operator drop` is a hook no program can run a second time.  Held against the build, every
+operator name called both ways (`a.plus(b)`, `plus(a, b)`):
+
+| definition | called by name today | under the ruling |
+|---|---|---|
+| `operator plus`, `minus`, `times`, `divided_by`, `remainder`, `negate`, `compare`, `to_text`, `to_<type>` | refused, naming the form to write | as today |
+| the stdlib's operator group names (`OpAdd(1, 2)`, 18 of 22) | answers | refused in a program |
+| the three hooks, once they are `operator drop`, `copy`, `lit` / `hole_<kind>` | `fn OpDrop` answers (`hook/h04`, `h05`) | refused |
+| **`operator next`** | **answers: `c.next()` and `next(c)` both step the cursor (`hook/h11`, `h12`)** | **open — below** |
+
+**Why (owner, the same day):** *"they are deliberately cut from the default namespace so any
+fn can be defined by the user without interfering with normal operations. Both on the
+definition and the calling side."*  An `operator` definition lives outside the names a
+program calls.  Measured, both backends: a program's `fn plus` beside `operator plus` is its
+own function and `a + b` still reaches the operator (`step/s03`), and the same holds for
+`next` (`step/s01`, `s02`).
+
+**Open: `next` is the one operator a call reaches.**  C9 refused `next(c)`; C10 lifted that
+([c10-shared-cursor.md](c10-shared-cursor.md) L2), because a cursor of a program's own type
+had no step outside `for`, and a consumer generic over its cursor could not be written.
+@C176 as amended reads "`next`'s form is the step call itself".  On the calling side that is
+the interference the owner names: `c.next()` steps the cursor until the program gives the
+type a `fn next`, and from then on the same call reaches that function (`step/s01`).
+
+**The owner's question: move the step to `#next` only?**  A `#` word is the right kind of
+form: a cursor already has them, two of them act (`#remove`, `#break`), and none is a name a
+program can define, so no call reaches an operator any more.  **The word `#next` is taken, twice.**  On a text loop and a text cursor it is the byte offset
+after the item last taken (`step/s04`, `s05`), written beside `#index` to slice
+(`t[c#index..c#next]`).  On a `File` it is the byte position the next read or write lands at,
+and it is assignable: `f#next = pos` seeks ([STDLIB_FILES.md](../../STDLIB_FILES.md)).  On a
+struct cursor and a generator it is refused today for the first reason (`step/s06`, `s07`).
+A text cursor uses the step and the offset in one line (`a = it.next(); … t[0..it#next]`),
+so the one word cannot carry both.
+
+**The owner's second question: rename that one to `#after`?**  `#after` is unused — no
+source, stdlib, suite or doc line writes it, and `c#after` is an unknown word today.  Both
+meanings are "the position after what was last read", which is how STDLIB_FILES.md words the
+file's.  Every `#next` written in code on this machine, by what it is read on:
+
+| | file position | of those assigned (a seek) | text loop | text cursor | not classified | total |
+|---|---|---|---|---|---|---|
+| the stdlib (`default/`) | 0 | 0 | 4 | 0 | 0 | 4 |
+| the self-hosted compiler | 0 | 0 | 2 | 0 | 0 | 2 |
+| `tests/` | 89 | 24 | 3 | 0 | 6 | 98 |
+| the suite | 57 | 10 | 21 | 13 | 23 | 114 |
+| published libraries (`graphics` 6, `world` 4) | 10 | 8 | 0 | 0 | 0 | 10 |
+| consumer applications | 0 | 0 | 0 | 0 | 0 | 0 |
+
+228 uses, 156 of them the file position.  The step itself is called on 399 lines of the
+suite and 47 under `tests/`, and by no library, consumer, stdlib or self-hosted source.
+
+| | the step is written | the position word | what changes in existing code |
+|---|---|---|---|
+| A | `c#next` | `#after`, on a text and on a `File` | the 228 uses above, 10 of them in two published libraries, and the 446 step calls |
+| B | a new word (for example `c#take`) | `#next`, as today | the 446 step calls only |
+
+**Recommended: A, with `#after`.**  The form then carries the operator's own word
+(`operator next`, `c#next`), as every other operator's form names it, and the cost in
+published code is ten lines.  What keeps the rename from changing a meaning without a word:
+
+- On a `File` and on a text loop variable `#next` has no step to mean — a `File` declares no
+  `operator next`, a loop variable is the item — so there it is refused, naming `#after`.
+- On a text cursor the word changes from an integer to the item taken.  A slice bound, an
+  addition or an integer bind refuses the new type; only a format string (`"{it#next}"`)
+  would print an item for an offset, so the 13 suite uses are read one by one.
+- `f#next = pos` is an assignment to a step, refused the same way; `seek(pos)` and
+  `position()` stay as the named methods.
+
+Both libraries' uses are the file position, so it is the file's word, not the text's, that
+the rename records as a change of a published surface.  Either way the generator's step moves
+with the struct cursor's, or the two kinds of cursor step differently again, which C10
+removed; and `next` becomes a name with no meaning of the language's.
+
+Measured: every cell named here, on both backends; the counts (the classification reads
+how the name before `#next` is declared in its file, and left 29 uses unclassified).  Assumed, not built: that a
+`#` word can both step and answer the item (the acting words today answer nothing), and that
+it reads through a generic's bound as the call does today.
+
+## The goal — C23-R2 (owner, 2026-12-09)
+
+*"I want an as clean namespace as possible (main is the sole leftover) because the use
+influence on it is already complex enough."*
+
+**In the names a program gives its functions, `main` is the only one the language gives a
+meaning.**  Held against the build, what else carries one today:
+
+| a function named | the language's meaning | today | under the goal |
+|---|---|---|---|
+| `OpDrop`, `OpCopy`, `lit`, `hole_<kind>` | a hook the compiler calls | answers | an `operator` definition (C23-R1) |
+| `next`, beside `operator next` | a call of it steps the cursor | answers | the step leaves the call; a `#` word (above) |
+| `parallel_…` | taken for a parallel builtin at five places in the compiler and the C backend | **a wrong answer** — below | the builtins leave the namespace ([§ helpers](#the-stdlibs-compiler-only-helpers--why-parallel_-is-special)) |
+| `len` as a method, `len` / `size` | taken for a collection's length (the trusted-index rule, a lint, the `#width 32` check) | no wrong answer found in three cells | the same |
+| `__lambda_…` | taken for a lambda the compiler made | parse errors (`names/n04`) | `__` names are the stdlib's |
+| `Op…` | an operator group of the stdlib's table | answers (`reach/r01`) | `Op…` names are the stdlib's |
+| `test_…` | `loft test` runs it | answers | **not settled by the sentence** — it is a second name with a meaning, given by a tool and not by the compiler |
+| `main` | where the run starts | answers | the leftover |
+
+`assert`, `panic`, `sizeof` and `debug_assert` are keywords and never enter this namespace.
+The stdlib's own functions (`len`, `println`) are ordinary definitions of `std`; what a `use`
+does to them is the complexity the sentence names, and is not counted here.
+
+**A program's function named `parallel_…` has an argument rewritten.**  Inside a generic that
+holds a parallel loop, the compiler renumbers the loop's worker in every call of a function
+whose name starts with `parallel_` — the builtins' prefix — by replacing the integer argument
+equal to the worker's definition number.  A program's own `fn parallel_mine(w: integer)` is
+such a function: `parallel_mine(909)` answers `915` on both backends, and the same program
+with the function named `pick_mine` answers `909` (`names/n06`, `n07`).  Nothing is said.
+The value is the worker's definition number on this build, so the cell's `909` moves when
+the stdlib gains a definition; a sweep of 0 to 5,999 found exactly that one value.
+
+## The stdlib's compiler-only helpers — why `parallel_…` is special
+
+The owner (2026-12-09): *"why is the parallel_ fn something special today? Where is it in
+use? Can we push those uses out of the namespace too?"*
+
+**Why.**  `par(...)` is not executed as written: the compiler rewrites it into calls of 20
+functions the stdlib declares for that purpose (`parallel_for`, `parallel_fold`,
+`parallel_discard`, and a `parallel_queue…` / `parallel_buf_get…` / `parallel_buf_drop…`
+set per kind of result).  Five places in the compiler and the C backend then find those
+calls again by the prefix of their name, and a program's function can carry that prefix
+(`names/n06`).  The self-hosted compiler is such a program: it declares
+`parallel_worker_arg`, `parallel_expr` and `parallel_block` of its own.
+
+**Where.**  No program calls them: none in a library, a consumer application, `tests/` or the
+self-hosted compiler, and one suite cell names `parallel_for` to show the name is reserved.
+The compiler names them on 191 lines of 27 Rust files.  The stdlib's comment says "not
+callable from user code"; the build disagrees, in both directions:
+
+| cell | a program writes | today, both backends |
+|---|---|---|
+| `helpers/p01` | `x = parallel_buf_get(0)` | compiles; `x` is null |
+| `helpers/p02` | `fn parallel_for(a: integer)` | refused: "a standard-library function, and its name is reserved" |
+
+**They are 20 of 52.**  The stdlib declares 52 free functions that are not `pub`, each
+described where it stands as the compiler's ("Compiler-generated; loft source never names
+it", "not written directly from loft source").  All 52 names are reserved against a
+program's definition, and the ones probed are callable: a store guard
+(`protect_store_frees`, `helpers/p03`), a rewrite's helper (`vector_sum_int`, `p04`, `p05`),
+a cursor constructor (`__cursor_text`, `p06`).  Nine of the 52 already carry the prefix the
+compiler uses for its own names (`__cursor_…`, `__ledger`, `__log_on`); the prefix does not
+close them today.
+
+**Pushing them out.**  The convention is there and nine helpers follow it: a stdlib function
+a program is not meant to name starts with `__`.  With the second recommendation below — a
+`__` name is the stdlib's, refused where a program's identifier is read — three things
+follow at that one place:
+
+- the 20 `parallel_…` helpers become `__parallel_…`, and the prefix the compiler finds them
+  by is one no program function can carry, so `names/n06` cannot be written;
+- the other 23 take the prefix the same way, which frees 43 names (`parallel_for`,
+  `vector_sum_int`, `get_store_lock`, …) for a program and closes 52 calls;
+- "every free function of the stdlib is `pub` or starts with `__`" is a check a guard can
+  make on `default/`, so the next helper cannot land in the program's namespace.
+
+What a program then meets in its function namespace is the stdlib's 179 `pub` names and its
+own.  Not built and not measured: the rename itself (the 191 Rust lines, the C backend's
+symbols, the stdlib's generated surface files), and whether any of the 23 is named by a
+library's native part.
+
+## Recommendation — item 1 ruled by C23-R1, items 2 and 3 not ruled
+
+**1. What the compiler calls on its own is written `operator`, never `fn`.**
+`operator drop(self: T)`, `operator copy(self: T)`, `operator lit(self: T, s: text)` and
+`operator hole_<kind>(self: T, v: τ)`.  The keyword already means "the language reaches this
+through a form, not by its name" (@C176), and each of the three has a form: the owner's
+death, the copy, the chunk of a format string.  What follows from the rule that exists, with
+nothing new designed:
+
+- A reader who has not read the stdlib sees that the definition is not an ordinary method.
+- The definition is registered behind a `#` key and is refused when called by name.  Both
+  rows of the table above become compile-time refusals, the element shape included, and
+  `(H-DropOnce)` keeps only its second cause, a fault of the compiler.
+- `drop`, `copy` and `lit` stay free as ordinary method names beside the definition.
+- A plain `fn OpDrop` gets what a plain `fn to_text` gets today: a message naming what to
+  write.  The mechanism is the one `retired-operator-function` uses.
+
+What it changes for existing code, counted on this machine: `fn OpDrop` is in 1 published
+library (`loft-libs-graphics`), 135 suite cells and 15 files under `tests/`; `fn OpCopy` in 7
+suite cells; `fn lit` in 9 suite cells and one fixture.  No consumer application defines any
+of them.  No suite cell or fixture calls `lit` or a `hole_` method by name; one suite cell
+(`H-DropOnce/a-value-released-twice-ends-the-run`) calls `OpDrop` by name on purpose and
+would turn into a refusal cell.  It is a change of a documented surface, so it is recorded as
+one, and the old spelling needs a window in which it is told and still works.
+
+**2. The compiler's own names are refused in a program at one place.**  An identifier
+starting with `__`, and a function name or call starting with `Op` and a capital, are the
+standard library's (`is_stdlib_source` is the existing test for "this file is the stdlib").
+Checked where an identifier is read, this closes every row of the second table at once and
+costs no existing program anything.
+
+**3. One census keeps the class at zero.**  The compiler finds the three hooks by a string
+(`ends_with("_OpDrop")`, `ends_with("_OpCopy")`, `"lit"`, `"hole_"`), and the builtins by a
+prefix a program's function can carry (`starts_with("n_parallel_")`, `ends_with("_len")`).  A guard that lists
+every place the compiler looks a program's definition up by a fixed name, and only shrinks,
+makes the next such hook a visible decision.
+
+Measured: every row of both tables, on both backends; the counts of existing use; that an
+`operator` definition is refused by name and the hook is not.  Assumed, not built: that
+`operator` can carry a definition that answers nothing and takes `self` alone (every
+operator today answers a value), and that no library outside this machine calls a hook by
+name.
+
+## Not probed
+
+`OpCopy` called by name; the hooks inside a generic or a library seen from a caller; what
+`--ship` does with `hook/h04` (the rule's text says the check is absent there); the 18
+callable group names beyond one call each; `__` names as a parameter, a field or a type of a
+program's own (three cells answered right: a parameter, a field, a field named `__closure`).

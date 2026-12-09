@@ -71,7 +71,14 @@ pub(crate) fn copy_moves_drop_from(
     // (`(H-Copy-Refuse)`) or it takes a lease of its own (@FR-H-Copy-Lease), and either way each
     // structure drops for itself.  What moves is a value this function OWNS (`(H-Move)`): the
     // copy releases it and the source stops.
-    if function.is_argument(src) || function.holds_caller_record(src) {
+    // A local PROMOTED onto the return buffer is an argument by slot only: this frame minted
+    // what it holds (`promoted_ret_buffer`), so a copy out of it moves its release as a copy out
+    // of any local it owns does — the base of a self-update built apart, `r = T { f: r.f + 1,
+    // ..r }; return r`, whose statement then refills it (`value_moves_its_target`).
+    let caller_slot = function.is_argument(src)
+        && (self_update_refill_off()
+            || !promoted_ret_buffer(data, data.def_nr(&function.name), function, src));
+    if caller_slot || (function.holds_caller_record(src) && !function.is_argument(src)) {
         return None;
     }
     Some(src)
@@ -607,8 +614,67 @@ pub(super) fn collect_drop_transferred(
     let mut out: HashSet<u16> = HashSet::default();
     // No arm lift has been built yet at construction time, so nothing here is per path.
     let per_path = HashSet::default();
-    code.walk(&mut |n| drop_handoff_node(n, function, data, &mut out, &per_path, pairs));
+    subtree_handoffs(code, function, data, &mut out, &per_path, pairs);
     out
+}
+
+/// The hand-offs `node` and everything under it make, added to `out`: [`drop_handoff_node`]
+/// over the subtree, except inside a statement whose value moves its own target
+/// ([`value_moves_its_target`]).  There the target hands nothing over — the same statement
+/// refills it (`(H-Spent)`) — while every other hand-off its value makes still counts.  One
+/// walk for every arming, the statement's and a loop body's early one, so an enclosing
+/// statement cannot re-arm what the refill retired.
+pub(super) fn subtree_handoffs(
+    node: &Value,
+    function: &Function,
+    data: &Data,
+    out: &mut HashSet<u16>,
+    per_path: &HashSet<u16>,
+    pairs: &HashSet<(u16, u16)>,
+) {
+    if let Value::Set(t, value) = node
+        && value_moves_its_target(value, function, data, pairs, &[*t])
+    {
+        drop_handoff_node(node, function, data, out, per_path, pairs);
+        let mut inner = HashSet::default();
+        subtree_handoffs(value, function, data, &mut inner, per_path, pairs);
+        inner.remove(t);
+        out.extend(inner);
+        return;
+    }
+    drop_handoff_node(node, function, data, out, per_path, pairs);
+    node.for_each_child(&mut |c| subtree_handoffs(c, function, data, out, per_path, pairs));
+}
+
+/// `LOFT_NO_SELF_UPDATE_REFILL=1` gives a self-update's own hand-off back (@PLN236 P4-D1): its
+/// base copy spends the name and its rebind releases the record it moved
+/// (BOTH_BACKEND_SWITCHES.md).
+fn self_update_refill_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_SELF_UPDATE_REFILL").is_some())
+}
+
+/// Does `value`, assigned to one of `targets`, hand that target's OWN release over?  A
+/// self-update built apart (`r = T { f: r.f + 1, ..r }`) copies `r` into the buffer it then
+/// binds to `r`: `(H-Move)` moves the record into the new one and the same statement refills
+/// the name, which `(H-Spent)` spends only from the END of the moving statement — so it is
+/// never spent.  Such a statement displaces nothing (the record it would displace went into
+/// the value) and leaves the name its release (`@FR-H-Drop`: the hook runs once, at the
+/// scope end, on the record the name holds then).  A copy in a branch arm (`pairs`) answers
+/// per path on its flag instead (loft#1515), so it is not one.
+pub(super) fn value_moves_its_target(
+    value: &Value,
+    function: &Function,
+    data: &Data,
+    pairs: &HashSet<(u16, u16)>,
+    targets: &[u16],
+) -> bool {
+    if self_update_refill_off() {
+        return false;
+    }
+    let mut moved: HashSet<u16> = HashSet::default();
+    let per_path = HashSet::default();
+    value.walk(&mut |n| drop_handoff_node(n, function, data, &mut moved, &per_path, pairs));
+    targets.iter().any(|t| moved.contains(t))
 }
 
 /// The variable whose RELEASE a whole-value `OpCopyRecord(src, dest, tp)` hands over, or `None`

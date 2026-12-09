@@ -288,8 +288,8 @@ def plan(mode, paths, base, want_tests, pr=False, fresh=False):
         steps.append(Step("receipts review", "python3 scripts/falsify-review.py --check", receipts, "A"))
     code = first_match(paths, r"^src/|^default/")
     if code:
-        # A receipt whose patch the code moved under is refreshed on the PR's run, and one
-        # that no longer merges fails it; that merge is seconds here.
+        # A receipt whose patch the code moved under is refreshed by the nightly receipts run,
+        # and one that no longer merges fails it; that merge is seconds here.
         steps.append(Step("receipts reach", f"python3 scripts/receipts_ci.py --check --base {base}", code, "A"))
     if added:
         steps.append(Step("feature coverage", "scripts/feature_coverage.sh --check",
@@ -468,12 +468,9 @@ def main():
     for name, why in runner:
         print(f"  runner-owned   {name:18} stale ({why}) — regenerate with `scripts/derive-ci.sh`")
     branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
-    src_moved = any(p.startswith(("src/", "default/")) for p in paths)
     print("next:" if not failed else "next, once green:")
     if runner:
         print("  scripts/derive-ci.sh                      # the runner regenerates the stale artefacts")
-    if src_moved:
-        print("  scripts/derive-ci.sh --workflow receipts.yml   # the patch receipts the code moved under")
     print(f"  gh workflow run ci.yml --ref {branch} -f os=ubuntu-latest   # the gate, on the exact sha")
     if failed:
         return 1
@@ -490,7 +487,7 @@ def main():
         if local != remote or git("status", "--porcelain", "--untracked-files=no").strip():
             print("dispatch: the branch is not pushed as it stands here — commit and push first")
             return 1
-        for wf in (["derive.yml"] if runner else []) + (["receipts.yml"] if src_moved else []) + ["ci.yml"]:
+        for wf in (["derive.yml"] if runner else []) + ["ci.yml"]:
             extra = ["-f", "os=ubuntu-latest"] if wf == "ci.yml" else []
             r = subprocess.run(["gh", "workflow", "run", wf, "--ref", branch, *extra], cwd=ROOT)
             print(f"  dispatched {wf}" if r.returncode == 0 else f"  could not dispatch {wf}")

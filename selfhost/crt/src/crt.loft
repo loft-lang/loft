@@ -2743,6 +2743,9 @@ fn c_walk_end_frame(depth: integer);
 fn c_walk_reordered(store: integer, rec: integer, pos: integer);
 #c "loft_crt_walk_reordered" "void(int64_t, int64_t, int64_t)"
 
+fn c_walk_onto(store: integer, rec: integer, pos: integer, walk: integer);
+#c "loft_crt_walk_onto" "void(int64_t, int64_t, int64_t, int64_t)"
+
 fn c_text_slice_bound(s: text, bytes: integer, from: integer, till: integer, is_end: boolean) -> integer;
 #c "loft_crt_text_slice_bound" "int64_t(const char*, int64_t, int64_t, int64_t, int64_t)"
 
@@ -2789,6 +2792,10 @@ pub fn walk_end_frame(depth: integer) {
 
 pub fn walk_reordered(store: integer, rec: integer, pos: integer) {
   c_walk_reordered(store, rec, pos);
+}
+
+pub fn walk_onto(store: integer, rec: integer, pos: integer, walk: integer) {
+  c_walk_onto(store, rec, pos, walk);
 }
 
 pub fn text_slice_bound(s: text?, from: integer?, till: integer?, is_end: boolean) -> integer {

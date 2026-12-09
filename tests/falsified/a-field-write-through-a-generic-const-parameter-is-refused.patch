@@ -1,0 +1,13 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 3a45f0aff5..fb4edac3ac 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -236,7 +236,7 @@ pub(crate) fn lhs_base_var(v: &Value, data: &crate::parser::Data) -> u16 {
+         // other spelling of `OpGetField`: its receiver is the place it projects from, so a
+         // write through a `const` parameter is refused as the concrete field write is
+         // (`@FR-Const-Value`).
+-        Value::Block(bl) if bl.name == crate::parser::Parser::TV_FIELD => bl
++        Value::Block(bl) if bl.name == crate::parser::Parser::TV_FIELD && false => bl
+             .operators
+             .get(2)
+             .map_or(u16::MAX, |r| lhs_base_var(r, data)),

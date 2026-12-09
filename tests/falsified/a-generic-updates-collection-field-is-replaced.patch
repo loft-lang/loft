@@ -1,0 +1,15 @@
+diff --git a/src/parser/monomorph.rs b/src/parser/monomorph.rs
+index ff5b903ced..6eaad8322d 100644
+--- a/src/parser/monomorph.rs
++++ b/src/parser/monomorph.rs
+@@ -2496,7 +2496,9 @@ impl Parser {
+             // lowering is not: the value arrives built in a store of its own, so it is copied
+             // in by the replace a tuple member's write makes (loft#1689) — nothing when it is
+             // the field's own vector, the clear alone for `[]`, which reaches here as `null`.
+-            if let Type::Vector(content, _) = f_type.base() {
++            if let Type::Vector(content, _) = f_type.base()
++                && false
++            {
+                 let empty = match value.unspan() {
+                     Value::Null => true,
+                     Value::Insert(ops) => ops.iter().all(|o| matches!(o.unspan(), Value::Null)),

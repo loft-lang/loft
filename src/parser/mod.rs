@@ -726,6 +726,10 @@ pub struct Parser {
     /// Read once by `parse_if`, which clears it so a nested value-`if` inside a statement one
     /// does not inherit it.
     pub(crate) stmt_if_pending: bool,
+    /// `@FR-I-Replace` — the statement being parsed may replace the source of a walk it sits
+    /// in ([`Parser::record_replace_write`]): the block wraps it in a `walk replace` block, where
+    /// the isolation puts the walk's copy.
+    pub(crate) walk_write_mark: bool,
     /// @PLN152 step 5 — the narrow store the statement just parsed made, offered to an
     /// `if !place { … }` standing as the VERY NEXT statement.
     ///
@@ -2501,6 +2505,7 @@ impl Parser {
             demote_declined: HashSet::new(),
             binding_starts: Vec::new(),
             stmt_if_pending: false,
+            walk_write_mark: false,
             fit_candidate: None,
             fit_armed: None,
             fit_in_condition: false,
@@ -2924,7 +2929,7 @@ impl Parser {
     /// `[Int(open instance), Int(field), receiver]`, its `result` the field's type.  The
     /// field has no position until the instance is known, so each instance lowers it through
     /// `get_field` on the instance its bindings name.
-    pub(crate) const TV_FIELD: &'static str = "tvfield";
+    pub(crate) const TV_FIELD: &'static str = crate::data::TV_FIELD;
     /// @PLN236 P3-D8 — the ADDRESS of an out-of-line child field of an OPEN instance, the
     /// operand of the `OpSlotTag` a `&` parameter's re-point stores into its cell
     /// (`slot = &slot.next` with `slot: &Node<T>?`): `[tvfield]`.  Each instance lowers it to
@@ -2945,6 +2950,10 @@ impl Parser {
     /// One field of a [`Parser::TV_OBJECT`]: `[Text(field), value]`, its `result` the
     /// value's static type.
     pub(crate) const TV_OBJECT_FIELD: &'static str = "tvobjectfield";
+    /// The `..base` of a [`Parser::TV_OBJECT`] update (`@FR-B-Copy`): `[base]`, its `result`
+    /// the base's static type.  Each monomorph copies the base into the fresh record and
+    /// writes the named fields over it, as the update of a concrete type does.
+    pub(crate) const TV_OBJECT_BASE: &'static str = "tvobjectbase";
 
     /// The `tp` a bound `==` is marked with until its schema row is known (`(G-Sat-Eq)`).
     const CONTENT_EQ_PENDING: i32 = i32::MIN;
@@ -4009,6 +4018,13 @@ pub(crate) fn find_written_vars(
             }
         }
         Value::Block(block) | Value::Loop(block) => {
+            // A field write of an OPEN instance (`Parser::TV_FIELD_SET`) writes its receiver,
+            // as the instance's own field write does once it is lowered.
+            if block.name == Parser::TV_FIELD_SET
+                && let Some(receiver) = block.operators.get(3)
+            {
+                collect_write_roots(receiver, data, written);
+            }
             for item in &block.operators {
                 find_written_vars(item, data, vars, written, callee_cache);
             }

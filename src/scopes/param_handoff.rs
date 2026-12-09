@@ -23,7 +23,7 @@
 //! (`handoff_refusals`), as is a hand-off to a callee whose whole write is not first.
 //! `LOFT_NO_PARAM_HANDOFF_COPY=1` switches both halves off.
 
-use crate::data::{Data, DefType, Type, Value, v_set};
+use crate::data::{Data, DefType, Deps, Type, Value, v_set};
 use crate::fxhash::FxHashMap as HashMap;
 
 use super::reshape_refusals::{ReshapeRefusal, walk_lined};
@@ -64,8 +64,48 @@ fn handed_var(arg: &Value, data: &Data) -> Option<u16> {
     }
 }
 
+/// A `&` parameter a whole write fills in place: a record (`@C185`) or a keyed collection
+/// (`OpReplaceKeyed` into the place).
 fn record_link(tp: &Type) -> bool {
-    matches!(tp.base(), Type::RefVar(inner) if inner.heap_def_nr().is_some())
+    matches!(tp.base(), Type::RefVar(inner)
+        if inner.heap_def_nr().is_some()
+            || crate::parser::vectors::is_keyed(inner)
+            || matches!(inner.base(), Type::Vector(..)))
+}
+
+/// Is `op` a `&vector` parameter `p`'s whole write — the block the parser holds it in
+/// (`Parser::VECTOR_REPLACE`), never a bare clear, which is a mutation (`@FR-F-ParamGrow`)?
+fn vector_replace(op: &Value, p: u16, data: &Data) -> bool {
+    matches!(op.unspan(), Value::Block(bl)
+        if bl.name == crate::parser::Parser::VECTOR_REPLACE
+            && op.any_node(&mut |n| matches!(n, Value::Call(d, a)
+                if data.def(*d).name() == "OpClearVector" && a.first().is_some_and(|a| is_var(a, p)))))
+}
+
+/// The whole write of `p` that `op` is, by its op — `OpCopyRecord(src, p, tp)` for a record,
+/// `OpReplaceKeyed(src, p, tp, …)` for a keyed collection, and a swap of the link: `p = null`
+/// on a `&R?`, `p = p.left` on a recursive one, which ends the record in place — and its
+/// source.
+fn whole_write_op<'v>(op: &'v Value, p: u16, data: &Data) -> Option<&'v Value> {
+    if vector_replace(op, p, data) {
+        return Some(op);
+    }
+    if let Value::Set(x, rhs) = op.unspan()
+        && *x == p
+        && !super::nested_ref_args::is_repoint(rhs, data)
+    {
+        return Some(rhs);
+    }
+    let Value::Call(d, args) = op.unspan() else {
+        return None;
+    };
+    let name = data.def(*d).name();
+    let fits = match name {
+        "OpCopyRecord" => args.len() == 3,
+        "OpReplaceKeyed" => args.len() >= 3,
+        _ => false,
+    };
+    (fits && is_var(&args[1], p)).then(|| &args[0])
 }
 
 /// Is `x` a name a record outside this frame is reached through: a parameter or a link?
@@ -94,7 +134,7 @@ fn impure(v: &Value, data: &Data, f: &crate::variables::Function) -> bool {
     })
 }
 
-/// Is `op` the whole write of `p` — `OpCopyRecord(src, p, tp)`, or `p` handed to a callee
+/// Is `op` the whole write of `p` — [`whole_write_op`], or `p` handed to a callee
 /// whose own whole write of it is first — with `dirty` (a write that may reach the record by
 /// another way already happened)?  `Some(ok)` when it is the write, `None` when it is not.
 fn whole_write(
@@ -105,14 +145,22 @@ fn whole_write(
     f: &crate::variables::Function,
     memo: &mut Memo,
 ) -> Option<bool> {
+    // loft#2839 — a function value handed `p` may write it whole, before or after a write
+    // through it: which, its body decides, and the call cannot see that body.
+    if hands_to_value(op, p, data, f) {
+        return Some(false);
+    }
+    // A vector's whole write fills the place it clears: its source is not apart from it, so
+    // it is first only where nothing has written through `p` before.
+    if vector_replace(op, p, data) {
+        return Some(!dirty);
+    }
+    if let Some(src) = whole_write_op(op, p, data) {
+        return Some((!mentions(src, p) || !dirty) && !writes_through(src, p, data));
+    }
     let Value::Call(d, args) = op.unspan() else {
         return None;
     };
-    let name = data.def(*d).name();
-    if name == "OpCopyRecord" && args.len() == 3 && is_var(&args[1], p) {
-        let src = &args[0];
-        return Some((!mentions(src, p) || !dirty) && !writes_through(src, p, data));
-    }
     if data.def(*d).is_operator() || !matches!(data.def(*d).def_type, DefType::Function) {
         return None;
     }
@@ -138,6 +186,55 @@ fn whole_write(
                 .enumerate()
                 .all(|(k, a)| k == j || (!mentions(a, p) && !impure(a, data, f)))
     })
+}
+
+/// Is `op` a call through a function value, of `f`'s frame, that hands it `p` as a `&` record
+/// link?
+fn hands_to_value(op: &Value, p: u16, data: &Data, f: &crate::variables::Function) -> bool {
+    let Value::CallRef(fv, args) = op.unspan() else {
+        return false;
+    };
+    let Type::Function(params, ..) = f.tp(*fv).base() else {
+        return false;
+    };
+    args.iter()
+        .zip(params)
+        .any(|(a, t)| handed_var(a, data) == Some(p) && record_link(t))
+}
+
+/// Does `callee` hand its parameter `i` to a function value, here or in a callee it hands it
+/// on to?  Names the refusal's cause (loft#2839).
+fn hands_on_to_value(data: &Data, callee: u32, i: usize, seen: &mut Vec<(u32, usize)>) -> bool {
+    if seen.contains(&(callee, i)) || callee as usize >= data.definitions.len() {
+        return false;
+    }
+    seen.push((callee, i));
+    let def = data.def(callee);
+    let Some(name) = def.attributes().get(i).map(|a| a.name.clone()) else {
+        return false;
+    };
+    let p = def.variables.var(&name);
+    if p == u16::MAX {
+        return false;
+    }
+    let mut on: Vec<(u32, usize)> = Vec::new();
+    let direct = def.code.any_node(&mut |n| {
+        if let Value::Call(d, args) = n
+            && !data.def(*d).is_operator()
+            && matches!(data.def(*d).def_type, DefType::Function)
+        {
+            for (j, a) in args.iter().enumerate() {
+                if handed_var(a, data) == Some(p) {
+                    on.push((*d, j));
+                }
+            }
+        }
+        hands_to_value(n, p, data, &def.variables)
+    });
+    direct
+        || on
+            .into_iter()
+            .any(|(d, j)| hands_on_to_value(data, d, j, seen))
 }
 
 /// Does `v` write through `p` other than whole: an operator that writes its first argument,
@@ -174,9 +271,11 @@ fn into_first(data: &Data, callee: u32, i: usize, memo: &mut Memo) -> Option<boo
     let p = f.var(&name);
     let writes_whole = p != u16::MAX
         && def.code.any_node(&mut |n| match n {
-            Value::Call(d, args) if data.def(*d).name() == "OpCopyRecord" => {
-                args.get(1).is_some_and(|a| is_var(a, p))
-            }
+            // loft#2839 — a function value the parameter is handed to may write it whole
+            // (`@C184` takes it to); read as no write, the forwarder made no copy and the
+            // write landed in its caller's record.
+            Value::CallRef(..) => hands_to_value(n, p, data, f),
+            _ if whole_write_op(n, p, data).is_some() => true,
             Value::Call(d, args)
                 if !data.def(*d).is_operator()
                     && matches!(data.def(*d).def_type, DefType::Function) =>
@@ -226,15 +325,13 @@ fn into_first(data: &Data, callee: u32, i: usize, memo: &mut Memo) -> Option<boo
     answer
 }
 
-/// Does `callee` write its parameter `p` INTO its record anywhere — its own `OpCopyRecord`
+/// Does `callee` write its parameter `p` INTO its record anywhere — its own whole write
 /// into it, or a hand-on to a callee that does?
 fn writes_into_somewhere(data: &Data, callee: u32, p: u16, memo: &mut Memo) -> bool {
     let def = data.def(callee);
     let mut hand_ons: Vec<(u32, usize)> = Vec::new();
     let own = def.code.any_node(&mut |n| match n {
-        Value::Call(d, args) if data.def(*d).name() == "OpCopyRecord" => {
-            args.get(1).is_some_and(|a| is_var(a, p))
-        }
+        _ if whole_write_op(n, p, data).is_some() => true,
         Value::Call(d, args)
             if !data.def(*d).is_operator()
                 && matches!(data.def(*d).def_type, DefType::Function)
@@ -281,11 +378,12 @@ fn plain_heap_param(arg: &Value, data: &Data, d_nr: u32) -> Option<u16> {
         && !hidden
         && !f.is_compiler_generated(*p)
         && !matches!(f.tp(*p).base(), Type::RefVar(_))
-        && matches!(
+        && ((matches!(
             f.tp(*p).base(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
-        )
-        && f.tp(*p).heap_def_nr().is_some())
+        ) && f.tp(*p).heap_def_nr().is_some())
+            || crate::parser::vectors::is_keyed(f.tp(*p))
+            || matches!(f.tp(*p).base(), Type::Vector(..))))
     .then_some(*p)
 }
 
@@ -519,6 +617,17 @@ fn plans(data: &Data, d_nr: u32, memo: &mut Memo) -> Vec<(u16, Result<usize, ()>
         .collect()
 }
 
+/// The argument index at which call `node` hands `p` on.
+fn i_of(node: &Value, p: u16, data: &Data) -> usize {
+    match node.unspan() {
+        Value::Call(_, args) => args
+            .iter()
+            .position(|a| handed_var(a, data) == Some(p))
+            .unwrap_or(usize::MAX),
+        _ => usize::MAX,
+    }
+}
+
 /// `@C188` — the hand-offs no copy answers as the rules do, refused at the call.
 pub(super) fn handoff_refusals(data: &Data, d_nr: u32, memo: &mut Memo) -> Vec<ReshapeRefusal> {
     let mut out = Vec::new();
@@ -555,6 +664,15 @@ pub(super) fn handoff_refusals(data: &Data, d_nr: u32, memo: &mut Memo) -> Vec<R
                      call on it is this function's own copy, and a later use of it on a path \
                      that skips the call would read or write that copy instead of the caller's \
                      record. Declare `{name}` `&`, or hand `{callee}` a copy \
+                     (`c = {name}; {callee}(c)`)"
+                )
+            } else if hands_on_to_value(data, *c, i_of(node, p, data), &mut Vec::new()) {
+                format!(
+                    "cannot hand `{name}` to `{callee}`, which hands it on to a function value \
+                     that may write it whole: `{name}` is not `&`, so a whole write stays in \
+                     this function while any other write through it reaches the caller, and \
+                     which of the two the function value makes is not known here. Declare \
+                     `{name}` `&` so the caller sees every write, or hand `{callee}` a copy \
                      (`c = {name}; {callee}(c)`)"
                 )
             } else {
@@ -605,28 +723,171 @@ pub(crate) fn rewrite_program(data: &mut Data, fresh: &[u32]) {
 /// a path that leaves before it has nothing of it to release.
 fn copy_at(data: &mut Data, d_nr: u32, p: u16, at: usize) {
     let tp = data.def(d_nr).variables.tp(p).without_deps();
-    let kt = i32::from(data.def(data.type_def_nr(&tp)).known_type());
-    let (database, copy_record) = (data.def_nr("OpDatabase"), data.def_nr("OpCopyRecord"));
+    if let Type::Vector(elm, _) = tp.base() {
+        copy_vector_at(data, d_nr, p, at, &elm.clone());
+        return;
+    }
+    // A keyed collection's type id is the one the callee's whole write names; a record's is
+    // its definition's.
+    let (kt, copy) = if crate::parser::vectors::is_keyed(&tp) {
+        let Some(kt) = handed_keyed_tp(data, d_nr, p, at) else {
+            return;
+        };
+        (kt, data.def_nr("OpReplaceKeyed"))
+    } else {
+        (
+            i32::from(data.def(data.type_def_nr(&tp)).known_type()),
+            data.def_nr("OpCopyRecord"),
+        )
+    };
+    let (database, copy_record) = (data.def_nr("OpDatabase"), copy);
     let f = &mut data.definitions[d_nr as usize].variables;
     let name = format!("__hoc_{}", f.name(p));
     let h = f.add_temp_var(&name, &tp);
+    let mut copy = vec![
+        Value::Call(database, vec![Value::Var(h), Value::Int(kt)]),
+        Value::Call(
+            copy_record,
+            vec![Value::Var(p), Value::Var(h), Value::Int(kt)],
+        ),
+    ];
+    // A null `τ?` stays null: the callee may read it before, or instead of, writing it.
+    if matches!(tp, Type::Optional(_)) {
+        let present = Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(p)]);
+        copy = vec![crate::data::v_if(present, Value::Insert(copy), Value::Null)];
+    }
     let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
     if let Value::Block(bl) = code.unspan_mut() {
         for op in &mut bl.operators[at..] {
             op.renumber_frame_var(p, h);
         }
-        bl.operators.insert(
-            at,
-            Value::Call(
-                copy_record,
-                vec![Value::Var(p), Value::Var(h), Value::Int(kt)],
-            ),
-        );
-        bl.operators.insert(
-            at,
-            Value::Call(database, vec![Value::Var(h), Value::Int(kt)]),
-        );
+        for op in copy.into_iter().rev() {
+            bl.operators.insert(at, op);
+        }
         bl.operators.insert(at, v_set(h, Value::Null));
+    }
+    data.definitions[d_nr as usize].code = code;
+}
+
+/// The keyed type id of the whole write `p`'s first hand-off reaches: the hand-off in top-level
+/// statement `at` of `d_nr`, followed to the callee's own `OpReplaceKeyed` into the parameter.
+fn handed_keyed_tp(data: &Data, d_nr: u32, p: u16, at: usize) -> Option<i32> {
+    let Value::Block(bl) = data.def(d_nr).code.unspan() else {
+        return None;
+    };
+    let mut handed = None;
+    bl.operators.get(at)?.walk(&mut |n| {
+        if handed.is_none()
+            && let Value::Call(c, args) = n.unspan()
+            && let Some(j) = args.iter().position(|a| handed_var(a, data) == Some(p))
+            && data
+                .def(*c)
+                .attributes()
+                .get(j)
+                .is_some_and(|at| record_link(&at.typedef))
+        {
+            handed = Some((*c, j));
+        }
+    });
+    let (c, j) = handed?;
+    written_keyed_tp(data, c, j, &mut Vec::new())
+}
+
+/// The type id of `callee`'s whole write of its parameter `i`, directly or through a hand-on.
+fn written_keyed_tp(
+    data: &Data,
+    callee: u32,
+    i: usize,
+    seen: &mut Vec<(u32, usize)>,
+) -> Option<i32> {
+    if seen.contains(&(callee, i)) {
+        return None;
+    }
+    seen.push((callee, i));
+    let def = data.def(callee);
+    let p = def.variables.var(&def.attributes().get(i)?.name);
+    let mut found = None;
+    let mut hand_ons = Vec::new();
+    def.code.walk(&mut |n| {
+        if found.is_some() {
+            return;
+        }
+        if whole_write_op(n, p, data).is_some()
+            && let Value::Call(_, args) = n.unspan()
+            && let Some(Value::Int(tp)) = args.get(2).map(Value::unspan)
+        {
+            found = Some(tp & 0x7FFF);
+        } else if let Value::Call(c, args) = n.unspan()
+            && let Some(j) = args.iter().position(|a| handed_var(a, data) == Some(p))
+            && data
+                .def(*c)
+                .attributes()
+                .get(j)
+                .is_some_and(|at| record_link(&at.typedef))
+        {
+            hand_ons.push((*c, j));
+        }
+    });
+    found.or_else(|| {
+        hand_ons
+            .into_iter()
+            .find_map(|(c, j)| written_keyed_tp(data, c, j, seen))
+    })
+}
+
+/// [`copy_at`] for a vector: a backing of the frame's own (`main_vector<E>`, minted by the parser
+/// where it held the callee's whole write, `Parser::VECTOR_REPLACE`), the vector its field, and
+/// `p`'s elements appended — the copy `c = p` makes (`@FR-B-Copy`).  The scope pass releases the
+/// backing as any local's.
+fn copy_vector_at(data: &mut Data, d_nr: u32, p: u16, at: usize, elm: &Type) {
+    let wrapper = data.def_nr(&data.vector_wrapper_name(elm));
+    let field = data.def_nr(&Type::Vector(Box::new(elm.clone()), Deps::none()).name(data));
+    let content = data.type_def_nr(elm);
+    if [wrapper, field, content].contains(&u32::MAX) {
+        return;
+    }
+    let kt = |d: u32| i32::from(data.def(d).known_type());
+    let (wrapper_kt, field_kt, elem_kt) = (kt(wrapper), kt(field), kt(content));
+    let op = |name: &str| data.def_nr(name);
+    let (database, get_field, set_int4, append) = (
+        op("OpDatabase"),
+        op("OpGetField"),
+        op("OpSetInt4"),
+        op("OpAppendVector"),
+    );
+    let f = &mut data.definitions[d_nr as usize].variables;
+    let db = f.add_temp_var(
+        &format!("__hoc_vdb_{}", f.name(p)),
+        &Type::Reference(wrapper, Deps::none()),
+    );
+    let h = f.add_temp_var(
+        &format!("__hoc_{}", f.name(p)),
+        &Type::Vector(Box::new(elm.clone()), Deps::frame1(db)),
+    );
+    let copy = vec![
+        v_set(db, Value::Null),
+        Value::Call(database, vec![Value::Var(db), Value::Int(wrapper_kt)]),
+        v_set(
+            h,
+            Value::Call(
+                get_field,
+                vec![Value::Var(db), Value::Int(0), Value::Int(field_kt)],
+            ),
+        ),
+        Value::Call(set_int4, vec![Value::Var(db), Value::Int(0), Value::Int(0)]),
+        Value::Call(
+            append,
+            vec![Value::Var(h), Value::Var(p), Value::Int(elem_kt)],
+        ),
+    ];
+    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    if let Value::Block(bl) = code.unspan_mut() {
+        for op in &mut bl.operators[at..] {
+            op.renumber_frame_var(p, h);
+        }
+        for op in copy.into_iter().rev() {
+            bl.operators.insert(at, op);
+        }
     }
     data.definitions[d_nr as usize].code = code;
 }

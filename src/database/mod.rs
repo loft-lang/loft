@@ -412,6 +412,9 @@ impl Allocations {
         Self::default()
     }
 
+    /// Where the walk table sits in an `Allocations` (`walks::LIVE_AT`, `LOFT_WALKS_LIVE_AT`).
+    pub const WALKS_AT: usize = std::mem::offset_of!(Allocations, walks);
+
     /// The walks to change and the stores to read, borrowed apart.
     pub fn parts(&mut self) -> (&mut crate::walks::WalkTable, &[Store]) {
         (&mut self.walks, &self.stores)

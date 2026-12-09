@@ -1,0 +1,13 @@
+diff --git a/src/scopes/param_handoff.rs b/src/scopes/param_handoff.rs
+index 1e01bde8dc..15e393343b 100644
+--- a/src/scopes/param_handoff.rs
++++ b/src/scopes/param_handoff.rs
+@@ -355,7 +355,7 @@ fn plain_heap_param(arg: &Value, data: &Data, d_nr: u32) -> Option<u16> {
+             f.tp(*p).base(),
+             Type::Reference(_, _) | Type::Enum(_, true, _)
+         ) && f.tp(*p).heap_def_nr().is_some())
+-            || crate::parser::vectors::is_keyed(f.tp(*p))))
++))
+     .then_some(*p)
+ }
+ 

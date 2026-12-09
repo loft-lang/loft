@@ -4653,7 +4653,127 @@ pub fn call_return_frees_source(data: &Data, d_nr: u32, call: &Value) -> bool {
     if callref_captures(data, d_nr, call) && capture_can_be_returned(data, d_nr, call) {
         return false;
     }
+    // `@FR-O-Move`, @PLN239 P4 S6a — a callee that never mints answers a store a caller
+    // holds on every path (`Own::Borrowed` of a visible parameter): the copy has nothing of
+    // its own to free, so the bit is off and no bracket has a free to refuse.
+    if never_mints(data, fn_nr) {
+        return false;
+    }
     !may_return_a_borrow(data, fn_nr) || protectable_ref_args(data, d_nr, call).1
+}
+
+/// Does `fn_nr` answer, on every path, a store its caller holds — never one it made
+/// (`Own::Borrowed` of a visible parameter)?  `LOFT_NO_STATIC_SOURCE_FREE=1` answers no.
+#[must_use]
+pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
+    if crate::keys::static_source_free_off() {
+        return false;
+    }
+    let Own::Borrowed { base } = return_ownership(data, fn_nr) else {
+        return false;
+    };
+    let def = data.def(fn_nr);
+    let attrs = def.attributes();
+    // `u16::MAX`: one of several parameters, each exit its own (a value `if` over two is a join
+    // the return copies, which the oracle reads as owned).
+    if base != u16::MAX && (usize::from(base) >= attrs.len() || attrs[usize::from(base)].hidden) {
+        return false;
+    }
+    // The oracle reads a returned local as what it was bound from, while the bind may have
+    // copied into a store of the local's own (`@FR-B-Copy`: `__ret_tail_1 = pick(x)`, an
+    // element materialised into a reassigned `result`).  So the exits are read as they are
+    // written: each answers a visible parameter, a projection of one, or null, with no local
+    // between — a native's canonical fact stands as it is.
+    if !def.is_loft_defined() || matches!(def.code, Value::Null) {
+        return true;
+    }
+    let mut direct = true;
+    def.code.walk(&mut |n| {
+        if let Value::Return(x) = n {
+            direct = direct && answers_a_parameter(data, def, x);
+        }
+    });
+    direct && answers_a_parameter(data, def, &def.code)
+}
+
+/// Is `x`, an exit's value, a visible parameter the body never writes, a projection of one, or
+/// null — through the arms of an `if` and the tail of a block?  The exit shape [`never_mints`]
+/// trusts: a parameter whose slot the body writes (`p = S { … }; p`) names a store it made.
+fn answers_a_parameter(data: &Data, def: &crate::data::Definition, x: &Value) -> bool {
+    answers_a_parameter_at(data, def, x, 0)
+}
+
+fn answers_a_parameter_at(
+    data: &Data,
+    def: &crate::data::Definition,
+    x: &Value,
+    depth: u8,
+) -> bool {
+    let func = &def.variables;
+    let untouched = |v: u16| {
+        func.is_argument(v)
+            && !func.is_compiler_generated(v)
+            && !def
+                .code
+                .any_node(&mut |n| writes_slot_here(n, v, data, false))
+    };
+    let answers_a_parameter = |data: &Data, def: &crate::data::Definition, x: &Value| {
+        answers_a_parameter_at(data, def, x, depth + 1)
+    };
+    match x.unspan() {
+        _ if depth > 8 => false,
+        Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
+        Value::Call(d, a) if a.is_empty() && data.def(*d).name() == "OpNullRefSentinel" => true,
+        Value::Var(v) if func.is_argument(*v) => untouched(*v),
+        // A local typed as a view of parameters (`_ncr_1 = h.ds[i]` under `h.ds[i]!`): no bind
+        // copies into a local with deps, so it answers what each of its binds answers.
+        Value::Var(v) => {
+            let deps = func.tp(*v).depend();
+            !deps.is_empty() && deps.iter().all(|&d| d != u16::MAX && untouched(d)) && {
+                let mut all = true;
+                let mut any = false;
+                def.code.walk(&mut |n| {
+                    if let Value::Set(w, val) = n
+                        && w == v
+                    {
+                        any = true;
+                        all = all && answers_a_parameter(data, def, val);
+                    }
+                });
+                any && all
+            }
+        }
+        Value::If(_, t, e) => {
+            answers_a_parameter(data, def, t) && answers_a_parameter(data, def, e)
+        }
+        Value::Block(bl) => bl
+            .operators
+            .last()
+            .is_none_or(|l| answers_a_parameter(data, def, l)),
+        Value::Insert(ops) => ops.last().is_none_or(|l| answers_a_parameter(data, def, l)),
+        // The place the value reads out of, the nullable element reads (`h.ds[i]`) included.
+        _ => view_source_place(data, x).is_some_and(|(v, _)| untouched(v)),
+    }
+}
+
+/// @PLN239 P4 S6a — the arguments a copied call answer's source-free must be kept from: the
+/// protect bracket's list (M8).  Empty where the copy frees nothing
+/// ([`call_return_frees_source`]) and where the callee never answers a store its caller holds
+/// ([`may_return_a_borrow`]): there what the copy frees is always the callee's own.  The rest —
+/// a callee that mints on some paths and answers an argument on others — keep the run-time
+/// bracket until their copy variant answers a fresh store on every path (S6b).  One list for
+/// every emitter and the store records.
+#[must_use]
+pub fn bracketed_ref_args(data: &Data, d_nr: u32, call: &Value) -> Vec<u16> {
+    if !crate::keys::static_source_free_off() {
+        if !call_return_frees_source(data, d_nr, call) {
+            return Vec::new();
+        }
+        if callee_of(data, d_nr, call).is_some_and(|f| !may_return_a_borrow(data, f)) {
+            return Vec::new();
+        }
+    }
+    protectable_ref_args(data, d_nr, call).0
 }
 
 /// Does `v = src` COPY `src` into a store `v` owns?  The one predicate the emitters copy a
@@ -6569,6 +6689,10 @@ fn raise_generator_spent_reads(
 /// variable (`-` when the source names none), the destination, the `(H-Move)` verdict
 /// (`src/lease.rs`), and `frees-source` when the op frees its source — then the count, which is
 /// printed even when it is zero.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the IR printing a line per copy site; its columns are read in place"
+)]
 pub fn drop_copy_census(
     data: &Data,
     diags: &mut crate::diagnostics::Diagnostics,
@@ -8116,6 +8240,10 @@ fn with_view_groups(
     acc
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one lint pass whose cases share the liveness it builds; a split would hand that state through"
+)]
 pub fn warn_dead_stores(
     data: &Data,
     diags: &mut crate::diagnostics::Diagnostics,
@@ -8925,6 +9053,10 @@ impl PathLive<'_> {
     /// copy is named only as the argument of such a call: `g = balustrade_quads(q, a, b)` in a
     /// loop writes `q` and reads it only to write it.  Any other shape answers no, so a read
     /// stays a read.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match over the IR node kinds a write can take"
+    )]
     fn writes_only_the_copy(&mut self, node: &Value) -> bool {
         let data = self.data;
         let top = node.unspan();
@@ -10818,16 +10950,20 @@ fn copied_place_callee(data: &Data, func: &Function, arg: &Value) -> Option<u32>
         return None;
     }
     // Deps are variable numbers in the CALLEE's frame, and its parameters come first, so a
-    // dep below the argument count names the argument the caller supplied for it.
-    def.returned()
+    // dep below the argument count names the argument the caller supplied for it.  A copy
+    // variant's return names none of the parameters it answers a copy of: its mask does.
+    let copied = data.twins.copied_params(*fn_nr);
+    let author_arg = |j: usize| {
+        inner_args
+            .get(j)
+            .is_some_and(|a| matches!(a.unspan(), Value::Var(v) if !func.name(*v).starts_with('_')))
+    };
+    (def.returned()
         .depend()
         .iter()
-        .any(|&j| {
-            inner_args.get(j as usize).is_some_and(
-                |a| matches!(a.unspan(), Value::Var(v) if !func.name(*v).starts_with('_')),
-            )
-        })
-        .then_some(*fn_nr)
+        .any(|&j| author_arg(j as usize))
+        || (0..64).any(|j| copied & (1u64 << j) != 0 && author_arg(j)))
+    .then_some(*fn_nr)
 }
 
 /// The call each `__lift_N` temporary (and each `__place_N` a compound assignment binds) holds,

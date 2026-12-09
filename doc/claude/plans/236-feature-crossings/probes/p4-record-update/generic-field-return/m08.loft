@@ -1,0 +1,5 @@
+struct In { a: vector<integer> }
+struct G<T> { a: vector<T>, n: integer, h: hash<E[k]>, b: In }
+struct E { k: integer, v: integer }
+fn gen<T>(g: G<T>) -> vector<T> { q = g; if g.n > 0 { return q.a; } g.a }
+fn main() { g = G { a: [11, 22, 33, 44], n: 1, h: [E { k: 5, v: 55 }], b: In { a: [77, 88] } }; r = gen(g); x = [99, 98, 97, 96, 95]; y = [91, 92]; println("{r} | {g.a} {len(g.h)} {g.b.a}"); }

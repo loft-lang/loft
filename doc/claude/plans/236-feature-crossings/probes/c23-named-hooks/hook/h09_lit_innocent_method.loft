@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// the same type with no `hole_int`: the literal is taken for the type and refused for the hole.
+// TODAY: error: Lamp has no `fn hole_int(self: Lamp, v: integer)`
+struct Lamp { on: boolean, label: text }
+fn lit(self: Lamp, s: text) { self.on = true; self.label = s; }
+fn main() { l: Lamp = "kitchen {1 + 1}"; println("{l.on} {l.label}"); }

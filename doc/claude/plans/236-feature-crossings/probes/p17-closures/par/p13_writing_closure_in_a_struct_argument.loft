@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (@C93) a closure that WRITES its capture, carried into a worker in a struct field: every worker writes the parent's `n`.  The direct forms are refused (p08, p11); this one is a write to parent state all the same.
+// EXPECT: error: par
+struct H { f: fn() -> integer }
+fn work(a: integer, h: H) -> integer { h.f() + a * 100 }
+fn main() {
+  vs = [1, 2, 3, 4]; n = 0;
+  h = H { f: fn() -> integer { n += 1; n } };
+  s = 0;
+  for a in vs par(b = work(a, h), 2) { s += b; }
+  println("{s} n={n}");
+}

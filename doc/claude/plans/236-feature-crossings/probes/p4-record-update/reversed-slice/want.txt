@@ -1,0 +1,36 @@
+c01_bind|[3,2] 2
+c02_format|[3,2]
+c03_walk|32
+c04_field|[3,2]
+c05_return|[3,2]
+c06_argument|[3,2]
+c07_generic_field|[3,2]
+c08_generic_bind|[3,2]
+c09_len|2
+c10_concat|[3,2,7]
+c11_literal|[3,2]
+c12_inclusive|[2,1]
+c13_open|[2,1]
+c15_records|32
+c17_cure_comp|[3,2]
+c18_reversed_range|[] 0
+c19_index|3
+c20_iterator|32
+c22_walk_open|[21] [2,1]
+c27_float|[3.5,2.5]
+c28_textelems|["c","b"]
+c30_small_struct|32
+c31_bool|[false,true]
+c32_nested|[[3],[2]]
+c35_field_append|[9,3,2]
+c36_local_append|[9,3,2]
+c37_bytes|[3,2]
+c38_bytes_field|[3,2,2,1]
+c39_reassign|[3,2,1]
+c40_self|[3,2,1]
+c33_enum_forward|[Gr,Bl]
+c29_enum|[Bl,Gr]
+c14_negative|[3,2]
+c21_walk_negative|[32] [2,3]
+c23_format_negative|[3,2] [2,1]
+c34_negative_walks|23 32 [32]

@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P5 × par: each worker walks a vector of its own and removes before its place.
+// Hand-computed: worker x walks [x, x+1, x+2, x+3], removes index 0 at x+1, sums every element
+// given: 4x + 6 -> 10, 14, 18.  @FR-I-Position, @FR-C-Det.
+// @EXPECT: 10|14|18|
+fn worker(x: integer) -> integer {
+  v = [x, x + 1, x + 2, x + 3]; s = 0;
+  for e in v { s += e; if e == x + 1 { v.remove(0); } }
+  s
+}
+fn main() {
+  got = "";
+  for x in [1, 2, 3] par(r = worker(x), 2) { got += "{r}|"; }
+  println(got);
+}

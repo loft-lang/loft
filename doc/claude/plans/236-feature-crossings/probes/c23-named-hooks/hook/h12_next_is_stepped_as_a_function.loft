@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// the one `operator` definition a call reaches today: `next(c)` steps a type with `operator next` (C10).
+// TODAY: 1
+struct C { n: integer }
+operator next(self: C) -> integer? { if self.n >= 3 { return null; } self.n += 1; self.n }
+fn main() { c = C { n: 0 }; r = next(c); println("{r}"); }

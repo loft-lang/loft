@@ -3948,6 +3948,11 @@ void loft_crt_walk_end_frame(int64_t depth) {
     loft_walk_end_frame(&loft_main_cx, (uint32_t) depth);
 }
 
+void loft_crt_walk_onto(int64_t store, int64_t rec, int64_t pos, int64_t walk) {
+    loft_cx *cx = &loft_main_cx;
+    loft_walk_onto(cx, loft_crt_ref(cx, store, rec, pos), loft_int_of(walk));
+}
+
 void loft_crt_walk_reordered(int64_t store, int64_t rec, int64_t pos) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_VOID(cx);

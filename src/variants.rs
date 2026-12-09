@@ -41,18 +41,22 @@ use crate::variables::Function;
 /// Retarget every `t = f(t)` in `fresh` (and in the variants this builds, closed under their
 /// own calls) to `f`'s moved variant where the move cannot be observed.  Answers the variants
 /// built, which the caller adds to the functions its pass checks.
+///
+/// # Panics
+/// When the deciding and the retargeting walk meet another number of sites in a function: a
+/// decision would land on another call.
 pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
     if crate::keys::moved_variant_off() {
         return Vec::new();
     }
     let mut made: Vec<u32> = Vec::new();
-    let mut built: HashMap<(u32, u64), u32> = HashMap::default();
+    let mut built: HashMap<(u32, u64, bool), u32> = HashMap::default();
     let mut queue: Vec<u32> = fresh.to_vec();
     let mut at = 0;
     while at < queue.len() {
         let caller = queue[at];
         at += 1;
-        let mut decisions: Vec<Option<(u32, u64)>> = Vec::new();
+        let mut decisions: Vec<Option<Moved>> = Vec::new();
         {
             let function = &data.def(caller).variables;
             sites(
@@ -66,21 +70,26 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
         if decisions.iter().all(Option::is_none) {
             continue;
         }
-        let mut targets: Vec<Option<u32>> = Vec::with_capacity(decisions.len());
+        let mut targets: Vec<Option<(u32, Vec<u16>)>> = Vec::with_capacity(decisions.len());
         for d in decisions {
-            targets.push(d.map(|(f, mask)| {
-                *built.entry((f, mask)).or_insert_with(|| {
-                    let v = variant(data, f, mask);
+            targets.push(d.map(|m| {
+                let v = *built.entry((m.callee, m.mask, m.copy)).or_insert_with(|| {
+                    let v = if m.copy {
+                        copy_variant(data, m.callee, m.mask)
+                    } else {
+                        variant(data, m.callee, m.mask)
+                    };
                     queue.push(v);
                     made.push(v);
                     v
-                })
+                });
+                (v, m.let_go)
             }));
         }
         let mut code = std::mem::replace(&mut data.definitions[caller as usize].code, Value::Null);
         let mut k = 0;
         let mut owners: Vec<u16> = Vec::new();
-        retarget(&mut code, &targets, &mut k, &mut owners);
+        retarget(data, &mut code, &targets, &mut k, &mut owners);
         // The local's dep on itself was the shared callee's borrowed answer; the moved one
         // answers a store the local owns, as the shared bind's join leaves it once placed.
         let vars = &mut data.definitions[caller as usize].variables;
@@ -88,14 +97,32 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
             let tp = vars.tp(v).without_deps();
             vars.set_type(v, tp);
         }
-        debug_assert_eq!(
+        // Where the walks disagree, a decision lands on another call — of the same arity, a
+        // wrong callee nothing reports — so this holds in every build.
+        assert_eq!(
             k,
             targets.len(),
-            "the two walks met another number of binds"
+            "the variant pass's two walks met another number of sites in {}",
+            data.def(caller).name
         );
         data.definitions[caller as usize].code = code;
     }
     made
+}
+
+/// The block a bound move places after its statement: the local it handed the callee lets
+/// its store go with a null, which releases nothing.  The store records read it as the store
+/// handed on, as they read the escape move's (`capture_takeover::ESCAPE_MOVE`).
+pub(crate) const LET_GO: &str = "bound move let-go";
+
+/// A call that takes a moved variant: the callee, the mask of the parameters moved, and the
+/// slots the caller lets go after the statement — none where the local is the one stored back.
+struct Moved {
+    callee: u32,
+    mask: u64,
+    let_go: Vec<u16>,
+    /// The copy variant (`f@cp<mask>`, [`decide_copy`]) rather than the moved one.
+    copy: bool,
 }
 
 /// One decision per `Set` node, in the order [`retarget`] meets them: the callee and the mask
@@ -105,14 +132,63 @@ fn sites(
     caller: u32,
     function: &Function,
     node: &Value,
-    out: &mut Vec<Option<(u32, u64)>>,
+    out: &mut Vec<Option<Moved>>,
 ) {
+    // `@FR-O-Move` — the parser's `return_source` block binds a call's answer and copies it
+    // into the buffer it handed that call (re-minted first), having read from the shared
+    // callee that the answer is never that buffer (`copy_source_may_be_buffer`).  A variant
+    // answers the buffer itself, so the re-mint would drop what it filled: the call there
+    // stays shared, whose answer the block copies anyway.
+    if let Value::Block(b) = node.unspan()
+        && b.name == "return_source"
+    {
+        let mut n = 0;
+        node.walk(&mut |x| n += usize::from(matches!(x, Value::Set(..))));
+        out.extend(std::iter::repeat_with(|| None).take(n));
+        return;
+    }
     if let Value::Set(v, val) = node {
-        let d = decide(data, caller, function, *v, val);
+        // A call handed the bound local is a store-back; any other is a bound use.
+        let stored_back = matches!(val.unspan(), Value::Call(_, args)
+            if args.iter().any(|a| matches!(a.unspan(), Value::Var(x) if x == v)));
+        let d = if stored_back || !matches!(val.unspan(), Value::Call(..)) {
+            decide(data, caller, function, *v, val)
+                .map(|(callee, mask)| Moved {
+                    callee,
+                    mask,
+                    let_go: Vec::new(),
+                    copy: false,
+                })
+                .or_else(|moved| {
+                    // `@FR-R-Rebind` keeps its claim: the local's record as the buffer costs
+                    // no store, where the copy would make one.
+                    if moved == REBIND_SITE || crate::keys::copy_bracket_off() {
+                        return Err(moved);
+                    }
+                    decide_copy(data, caller, function, Some(*v), val, true).map_err(|copied| {
+                        if copied == "not a join" || copied == "not a call" {
+                            moved
+                        } else {
+                            copied
+                        }
+                    })
+                })
+        } else {
+            decide_bound(data, caller, function, *v, val, node).or_else(|moved| {
+                decide_copy(data, caller, function, Some(*v), val, false).map_err(|copied| {
+                    if copied == "not a join" {
+                        moved
+                    } else {
+                        copied
+                    }
+                })
+            })
+        };
         if report()
             && let Value::Call(f, _) = val.unspan()
         {
             let why = match &d {
+                Ok(m) if m.copy => "copied",
                 Ok(_) => "moved",
                 Err(why) => *why,
             };
@@ -127,12 +203,63 @@ fn sites(
         }
         out.push(d.ok());
     }
+    if let Value::Call(p, args) = node
+        && answers_no_store(data, *p)
+        && !crate::keys::copy_bracket_off()
+    {
+        for a in args {
+            if let Value::Call(f, _) = a.unspan() {
+                let d = decide_copy(data, caller, function, None, a.unspan(), false);
+                if report() && movable_callee(data, *f) {
+                    let why = d.as_ref().map_or_else(|w| *w, |_| "copied");
+                    eprintln!(
+                        "moved-variant\t{}\t(argument of {})\t{}\t{why}",
+                        data.def(caller).name,
+                        data.def(*p).name,
+                        data.def(*f).name
+                    );
+                }
+                out.push(d.ok());
+            }
+        }
+    }
     node.for_each_child(&mut |c| sites(data, caller, function, c, out));
 }
 
-fn retarget(node: &mut Value, targets: &[Option<u32>], k: &mut usize, owners: &mut Vec<u16>) {
+/// A call or operator whose answer holds no store: a scalar.  A call answer it reads is a
+/// temporary the statement frees (`__lift_N`), so no name can keep that answer, and its copy
+/// variant changes no caller's reading of what the answer borrows (S6b: the argument site).
+/// A record, collection or text answer may be a view of the argument, and the enclosing
+/// function's own declared return may name what a tail call answers: neither is such a site.
+fn answers_no_store(data: &Data, p: u32) -> bool {
+    matches!(
+        data.def(p).returned.base(),
+        Type::Integer(..)
+            | Type::Float
+            | Type::Single
+            | Type::Boolean
+            | Type::Character
+            | Type::Void
+    )
+}
+
+fn retarget(
+    data: &Data,
+    node: &mut Value,
+    targets: &[Option<(u32, Vec<u16>)>],
+    k: &mut usize,
+    owners: &mut Vec<u16>,
+) {
+    // `sites` gives a `return_source` block one undecided entry per `Set` and walks no
+    // further into it; the walks must meet the same sites in the same order.
+    if let Value::Block(b) = node.unspan()
+        && b.name == "return_source"
+    {
+        node.walk(&mut |x| *k += usize::from(matches!(x, Value::Set(..))));
+        return;
+    }
     if let Value::Set(v, val) = node {
-        if let Some(Some(t)) = targets.get(*k) {
+        if let Some(Some((t, _))) = targets.get(*k) {
             owners.push(*v);
             let mut call = &mut **val;
             while let Value::Span(b) = call {
@@ -144,7 +271,48 @@ fn retarget(node: &mut Value, targets: &[Option<u32>], k: &mut usize, owners: &m
         }
         *k += 1;
     }
-    node.for_each_child_mut(&mut |c| retarget(c, targets, k, owners));
+    if let Value::Call(p, args) = node
+        && answers_no_store(data, *p)
+        && !crate::keys::copy_bracket_off()
+    {
+        for a in args.iter_mut() {
+            if let Value::Call(f, _) = a.unspan_mut() {
+                if let Some(Some((t, _))) = targets.get(*k) {
+                    *f = *t;
+                }
+                *k += 1;
+            }
+        }
+    }
+    // A bound move lets its argument go after the statement that made it: a bare null, which
+    // releases nothing (`Function::owns_displaced_store`) — the store is the callee's now.
+    let list = match node {
+        Value::Block(b) | Value::Loop(b) => Some(&mut b.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    };
+    if let Some(list) = list {
+        let mut out = Vec::with_capacity(list.len());
+        for mut op in std::mem::take(list) {
+            let at = *k;
+            retarget(data, &mut op, targets, k, owners);
+            let let_go: &[u16] = match (op.unspan(), targets.get(at)) {
+                (Value::Set(..), Some(Some((_, g)))) => g,
+                _ => &[],
+            };
+            out.push(op);
+            if !let_go.is_empty() {
+                let sets = let_go
+                    .iter()
+                    .map(|&t| Value::Set(t, Box::new(Value::Null)))
+                    .collect();
+                out.push(crate::data::v_block(sets, Type::Void, LET_GO));
+            }
+        }
+        *list = out;
+        return;
+    }
+    node.for_each_child_mut(&mut |c| retarget(data, c, targets, k, owners));
 }
 
 /// `LOFT_MOVED_VARIANT=report`: one line per bind of a user call, moved or why not.
@@ -165,6 +333,15 @@ fn is_record(tp: &Type) -> bool {
     matches!(tp.base(), Type::Reference(_, _))
 }
 
+/// The record type a copy variant copies into its buffer: a by-value record, or a struct-enum,
+/// whose value is a record (before the scope pass it is typed as the enum, not its reference).
+fn copied_record(tp: &Type) -> Option<u32> {
+    match tp.base() {
+        Type::Reference(td, _) | Type::Enum(td, true, _) => Some(*td),
+        _ => None,
+    }
+}
+
 /// A fn-ref parameter or local: the closure record it holds is a store the frame can own
 /// (`@FR-L-CapOwn`).
 fn is_fn_ref(tp: &Type) -> bool {
@@ -175,6 +352,8 @@ fn is_fn_ref(tp: &Type) -> bool {
 /// visible by-value record parameter; `v` is a local owning its store; no other argument reads
 /// `v` or a view of it; and the callee answers that parameter only as itself
 /// ([`answers_param_whole`]).  Everything else stays shared, which is right whatever the call.
+const REBIND_SITE: &str = "@FR-R-Rebind's site: the local's record can be the buffer";
+
 fn decide(
     data: &Data,
     caller: u32,
@@ -189,6 +368,17 @@ fn decide(
         return Err("not a user function");
     }
     let fn_ref = is_fn_ref(function.tp(v));
+    // The frame's own return buffer promoted onto a named local (`d = step(d, k)` in a
+    // builder) is the one argument `@FR-R-Rebind` takes as the buffer
+    // (`rebind_place`'s `own_buffer`): its site is left to it, as a local's is below.
+    let own_buffer = function.is_argument(v)
+        && data
+            .def(caller)
+            .hidden_return_buffer_attr()
+            .is_some_and(|i| function.var(&data.def(caller).attributes()[i].name) == v);
+    if own_buffer && fills_plain_retbuf(data, function, v, *f) {
+        return Err(REBIND_SITE);
+    }
     if function.is_argument(v) || !(is_record(function.tp(v)) || fn_ref) {
         return Err("not a record local");
     }
@@ -197,37 +387,63 @@ fn decide(
     if fn_ref && fnref_shared(function, v) {
         return Err("another name of the frame may hold the closure");
     }
-    // An owner, read as the emitted bind will read it (`Function::owns_its_binding`): its deps
-    // name no other variable.  A dep on `v` itself is the shared callee's return borrowing
-    // its own argument, which the scope pass drops; it names no store but `v`'s.
-    // A fn-ref's callee-frame note (`Deps::callee_frame_seen`, the `0x8000` bit) says the
-    // closure was minted in the callee: an owner's note, naming no variable of this frame.
-    if !function
-        .tp(v)
-        .depend()
-        .iter()
-        .all(|&d| d == v || (fn_ref && d & 0x8000 != 0))
-        || function.is_skip_free(v)
-        || function.is_captured(v)
-        || function.rebind_keeps_displaced(v)
-    {
+    if !owns_store(function, v, fn_ref) {
         return Err("the local does not own its store");
     }
-    let attrs = data.def(*f).attributes();
     // `@FR-R-Rebind` takes a dense local handed to a callee that fills an unpromoted
     // `__retbuf`: the local's own record is the buffer, written in place, which costs no store
     // where the move frees one and mints another.  Its other conditions are read only on the
     // settled IR, so every such site is left to it, and a variant is made only where that
     // rewrite cannot take the call (a nullable local, a callee with no such buffer) — so no
     // variant is left that nothing calls.
-    if !function.tp(v).peel_optional().1
+    if fills_plain_retbuf(data, function, v, *f) {
+        return Err(REBIND_SITE);
+    }
+    let i = handed_at(data, caller, function, *f, v, args, fn_ref)?;
+    answers_param_whole(data, *f, i, fn_ref)?;
+    Ok((*f, 1u64 << i))
+}
+
+/// `@FR-R-Rebind`'s callee: a dense local `v` handed to `f`, which fills an unpromoted
+/// `__retbuf` — the shape whose remaining conditions the rebind reads on the settled IR.
+fn fills_plain_retbuf(data: &Data, function: &Function, v: u16, f: u32) -> bool {
+    let attrs = data.def(f).attributes();
+    !function.tp(v).peel_optional().1
         && data
-            .def(*f)
+            .def(f)
             .hidden_return_buffer_attr()
             .is_some_and(|b| attrs[b].name == "__retbuf")
-    {
-        return Err("@FR-R-Rebind's site: the local's record can be the buffer");
-    }
+}
+
+/// An owner, read as the emitted bind will read it (`Function::owns_its_binding`): its deps
+/// name no other variable.  A dep on `v` itself is the shared callee's return borrowing its own
+/// argument, which the scope pass drops; it names no store but `v`'s.  A fn-ref's
+/// callee-frame note (`Deps::callee_frame_seen`, the `0x8000` bit) says the closure was minted
+/// in the callee: an owner's note, naming no variable of this frame.
+fn owns_store(function: &Function, v: u16, fn_ref: bool) -> bool {
+    function
+        .tp(v)
+        .depend()
+        .iter()
+        .all(|&d| d == v || (fn_ref && d & 0x8000 != 0))
+        && !function.is_skip_free(v)
+        && !function.is_captured(v)
+        && !function.rebind_keeps_displaced(v)
+}
+
+/// The one parameter of the call `args` handed `v`, where moving `v`'s store into it cannot be
+/// observed: `v` is handed once, at a visible by-value parameter of its kind; no other argument
+/// reads `v` or a view of it; and the call's buffer reaches the callee empty.
+fn handed_at(
+    data: &Data,
+    caller: u32,
+    function: &Function,
+    f: u32,
+    v: u16,
+    args: &[Value],
+    fn_ref: bool,
+) -> Result<usize, &'static str> {
+    let attrs = data.def(f).attributes();
     let mut at = None;
     for (i, a) in args.iter().enumerate() {
         if matches!(a.unspan(), Value::Var(x) if *x == v) {
@@ -274,8 +490,517 @@ fn decide(
             return Err("the call's buffer is made live");
         }
     }
-    answers_param_whole(data, *f, i, fn_ref)?;
-    Ok((*f, 1u64 << i))
+    Ok(i)
+}
+
+/// `@PLN239` P4 S5 — `u = f(t)`, the author's statement binding a call to a local that is not
+/// its argument, takes the moved variant where nothing can tell: `t` owns its store, is handed
+/// once, and is not read after the statement on any path ([`crate::spent::read_after_move`]),
+/// so the callee may free it or hand it up as the answer; the caller then lets `t` go and binds
+/// the answer as a store it owns, with no run-time test of whether the answer is `t`'s
+/// (`OpBindOrCopy`).  Declined: a type that owns a droppable, whose hook the callee's exit
+/// would run before the caller's later statements (`(H-Drop)`: at `t`'s block end); a view of
+/// `t` held by another local; and the store-back's own refusals.
+fn decide_bound(
+    data: &Data,
+    caller: u32,
+    function: &Function,
+    u: u16,
+    val: &Value,
+    at: &Value,
+) -> Result<Moved, &'static str> {
+    if crate::keys::bound_move_off() {
+        return Err("LOFT_NO_BOUND_MOVE");
+    }
+    let Value::Call(f, args) = val.unspan() else {
+        return Err("not a call");
+    };
+    if function.is_argument(u) || function.is_compiler_generated(u) {
+        return Err("not an author's local");
+    }
+    let mut handed = args.iter().filter_map(|a| match a.unspan() {
+        Value::Var(t)
+            if *t != u
+                && !function.is_argument(*t)
+                && !function.is_compiler_generated(*t)
+                && is_record(function.tp(*t)) =>
+        {
+            Some(*t)
+        }
+        _ => None,
+    });
+    let (Some(t), None) = (handed.next(), handed.next()) else {
+        return Err("no one record local handed");
+    };
+    if !owns_store(function, t, false) {
+        return Err("the local does not own its store");
+    }
+    if data.type_owns_droppable_anywhere(function.tp(t).base()) {
+        return Err("the store owns a droppable: its hook runs at the local's end");
+    }
+    if (0..function.count()).any(|w| w != t && w != u && function.tp(w).depend().contains(&t)) {
+        return Err("another local views the store");
+    }
+    let i = handed_at(data, caller, function, *f, t, args, false)?;
+    answers_param_whole(data, *f, i, false)?;
+    match crate::spent::read_after_move(data, caller, at, t) {
+        Some(false) => Ok(Moved {
+            callee: *f,
+            mask: 1u64 << i,
+            let_go: holders(data, caller, function, t, at),
+            copy: false,
+        }),
+        Some(true) => Err("the local is read after the call"),
+        None => Err("not a statement of its own"),
+    }
+}
+
+/// Every slot of `caller` that holds the store `t` hands a moved variant at `at`: `t` itself,
+/// and the hidden return buffer of the call whose binding of `t` reaches `at` — the last
+/// `t = f(…, __ref_N)` before it in its statement list or an enclosing one.  In a loop that
+/// buffer keeps the store across the passes (`OpClear` on the next pass, one free after the
+/// loop); the store leaves with the move, so the buffer lets it go too, and the next pass
+/// mints afresh.  Out of a loop the local adopts the buffer's store and nothing reads the
+/// buffer again, so its null changes nothing.  Only the reaching binding's buffer: before the
+/// scope pass every binding of a reused name is one variable, and another binding's buffer
+/// may still own a live store.
+fn holders(data: &Data, caller: u32, function: &Function, t: u16, at: &Value) -> Vec<u16> {
+    let mut out = vec![t];
+    if let Reach::Met(Some(b)) =
+        reaching_buffer(data, function, data.def(caller).code(), t, at, None)
+    {
+        out.push(b);
+    }
+    out
+}
+
+/// What [`reaching_buffer`] found under one node.
+enum Reach {
+    /// The node does not hold `at`.
+    Outside,
+    /// `at` is in the node, reached by the binding with this call buffer (none: no binding of
+    /// `t` with one before it).
+    Met(Option<u16>),
+}
+
+/// The buffer of the binding of `t` that reaches `at` inside `node`, entered with `cur`.
+fn reaching_buffer(
+    data: &Data,
+    function: &Function,
+    node: &Value,
+    t: u16,
+    at: &Value,
+    cur: Option<u16>,
+) -> Reach {
+    let is_at = |n: &Value| std::ptr::eq(n, at) || std::ptr::eq(n.unspan(), at);
+    if is_at(node) {
+        return Reach::Met(cur);
+    }
+    let contains = |n: &Value| n.any_node(&mut |m| is_at(m));
+    let list = match node.unspan() {
+        Value::Block(bl) | Value::Loop(bl) => Some(&bl.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    };
+    if let Some(list) = list {
+        let mut cur = cur;
+        for op in list {
+            if contains(op) {
+                return reaching_buffer(data, function, op, t, at, cur);
+            }
+            if let Value::Set(w, rhs) = op.unspan()
+                && *w == t
+            {
+                cur = buffer_of(data, function, rhs);
+            }
+        }
+        return Reach::Outside;
+    }
+    let mut found = Reach::Outside;
+    node.for_each_child(&mut |c| {
+        if matches!(found, Reach::Outside) && contains(c) {
+            found = reaching_buffer(data, function, c, t, at, cur);
+        }
+    });
+    found
+}
+
+/// The compiler buffer a call is handed as its hidden return buffer.
+fn buffer_of(data: &Data, function: &Function, rhs: &Value) -> Option<u16> {
+    if let Value::Call(g, args) = rhs.unspan()
+        && (*g as usize) < data.definitions.len()
+        && let Some(i) = data.def(*g).hidden_return_buffer_attr()
+        && let Some(Value::Var(b)) = args.get(i).map(Value::unspan)
+        && function.is_compiler_generated(*b)
+    {
+        return Some(*b);
+    }
+    None
+}
+
+/// `u = f(…)` takes the copy variant (S5b): the call is a run-time JOIN — the callee answers
+/// one visible record parameter on some exits and a store of its own on the others
+/// (`Own::Join`, the shape `bind_lowering::join_base` lowers to `OpBindOrCopy`) — and it
+/// answers that parameter only as itself ([`answers_param_whole`]).  The copy the join made
+/// at run time on the exits answering the parameter is made by those exits instead, so the
+/// caller adopts plainly and nothing is copied that was not before.  A call that always
+/// answers the parameter is a plain borrow, which a copy would only cost; it stays shared.
+fn decide_copy(
+    data: &Data,
+    caller: u32,
+    function: &Function,
+    v: Option<u16>,
+    val: &Value,
+    stored_back: bool,
+) -> Result<Moved, &'static str> {
+    let Value::Call(f, _) = val.unspan() else {
+        return Err("not a call");
+    };
+    // `@FR-B-OutOfLine` — a borrow its bind never frees (the out-of-line write's
+    // `_written_back_N`, which S4's store body answers in the host's store) is bound as it is,
+    // never joined: a copy there would only cost.
+    if v.is_some_and(|v| function.is_skip_free(v)) {
+        return Err("a borrow the bind never frees");
+    }
+    if !movable_callee(data, *f) {
+        return Err("not a user function");
+    }
+    // A fn-ref answer is no parameter's copy, and its deps carry callee-frame notes (a
+    // closure's captures) that `returns_borrowed_view`, read by the ownership questions below,
+    // refuses: those deps live only on a `Type::Function` return.
+    if matches!(data.def(*f).returned.base(), Type::Function(..)) {
+        return Err("the answer is a fn-ref");
+    }
+    // A join (S5b), and any bind whose copy still keeps the arguments from its source-free
+    // (S6b): the callee answers an argument on some exits and a store of its own on others.
+    let own = crate::use_analysis::ownership_of(data, caller, val);
+    let joined = matches!(own, Own::Join { .. });
+    let bracketed = !crate::keys::copy_bracket_off()
+        && !crate::use_analysis::bracketed_ref_args(data, caller, val).is_empty();
+    if !joined && !bracketed {
+        return Err("not a join");
+    }
+    // The wider shapes — a struct-enum answer, a parameter answered in an arm — are taken
+    // where the bind would keep a protect bracket: the bracket is a count written through the
+    // heap that no C compiler can drop, where the caller's guard over the buffer is a compare
+    // it folds.  A first bind joining on ONE base lowers to the run-time join
+    // (`bind_lowering::first_arm`'s `CallJoin`), which carries no bracket: a variant there only
+    // adds a copy into a buffer minted per call.  A stored-back rebind, a temporary, or a join
+    // on several bases (`base == u16::MAX`, bound by a copy) keeps the bracket, so it is taken
+    // (p4-design.md § S6b, timed on `--ship`).
+    let join_on_one = matches!(own, Own::Join { base } if base != u16::MAX);
+    let relax = bracketed && (stored_back || v.is_none() || !join_on_one);
+    if crate::keys::copy_variant_off() {
+        return Err("LOFT_NO_COPY_VARIANT");
+    }
+    let def = data.def(*f);
+    if retbuf_var(data, *f).is_none() {
+        return Err("the callee has no return buffer");
+    }
+    let attrs = def.attributes();
+    let named: Vec<usize> = def
+        .returned()
+        .depend()
+        .into_iter()
+        .filter(|&d| d != u16::MAX && attrs.get(usize::from(d)).is_some_and(|a| !a.hidden))
+        .map(usize::from)
+        .collect();
+    if named.is_empty() || (named.len() > 1 && (!joined || crate::keys::copy_bracket_off())) {
+        return Err("the return names no one parameter");
+    }
+    let mut mask = 0u64;
+    for &i in &named {
+        if i >= 64
+            || copied_record(&attrs[i].typedef).is_none()
+            || (!relax && matches!(attrs[i].typedef.base(), Type::Enum(..)))
+        {
+            return Err("the answered parameter is not a record");
+        }
+        mask |= 1u64 << i;
+    }
+    // An exit answering a parameter in an arm of a value `if` copies it there.  Where no
+    // bracket goes with it, that copy only moves the join's into the callee and leaves the
+    // caller a test over its buffer (a null arm answers no buffer), so it is taken only where
+    // it removes a bracket.
+    for &i in &named {
+        answers_params_whole(data, *f, i, mask, false).or_else(|e| {
+            if relax {
+                answers_params_whole(data, *f, i, mask, true)
+            } else {
+                Err(e)
+            }
+        })?;
+    }
+    Ok(Moved {
+        callee: *f,
+        mask,
+        let_go: Vec::new(),
+        copy: true,
+    })
+}
+
+/// Build `f`'s copy variant for the parameters in `mask`: the same body, except that each exit
+/// answering one of them as itself answers a copy of it in the return buffer — the exit the
+/// parser writes for a returned view (`materialized_view_return`), under a test of the
+/// parameter (a dense parameter may hold null, `@FR-N-Store`, and the copy of nothing would be
+/// an empty record).  The return no longer names the parameters: every exit answers the buffer
+/// or a store the callee made.
+fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
+    let name = format!("{}@cp{mask}", data.def(f).name);
+    let v = data.add_ir_twin(
+        f,
+        crate::twins::Assumption::Copied(mask),
+        &name,
+        "a parameter answered by a copy (@PLN239 P4 S5)",
+    );
+    let w = retbuf_var(data, v).expect("decide_copy asked for a buffer");
+    let masked = masked_params(data, v, mask);
+    // `@FR-O-Move`: a struct-enum answer is a record too, so an exit answering a view of a
+    // copied parameter (`return c.shape`) is copied as a record answer's is; left as it was,
+    // that exit answered the parameter's store while the return no longer named it.
+    let ret = copied_record(&data.def(v).returned).map(|td| (td, data.def(td).known_type()));
+    let ops = CopyOps {
+        copy: data.def_nr("OpCopyRecord"),
+        db: data.def_nr("OpDatabase"),
+        is_null: data.def_nr("OpRefIsNull"),
+        sentinel: data.def_nr("OpNullRefSentinel"),
+        has_rec: data.def_nr("OpConvBoolFromRef"),
+        dense: !matches!(data.def(v).returned, Type::Optional(_)),
+        proj: [
+            "OpGetField",
+            "OpGetVector",
+            "OpGetVectorNullable",
+            "OpVectorRef",
+            "OpVectorRefNullable",
+        ]
+        .iter()
+        .map(|n| data.def_nr(n))
+        .collect(),
+        views: if crate::keys::copy_bracket_off() {
+            Vec::new()
+        } else {
+            view_locals(&data.def(v).variables, &data.def(v).code, &masked)
+        },
+        masked: if crate::keys::copy_bracket_off() {
+            Vec::new()
+        } else {
+            masked
+        },
+        ret,
+    };
+    let joins = if crate::keys::copy_bracket_off() {
+        Vec::new()
+    } else {
+        join_locals(&data.def(v).variables, &data.def(v).code, &ops.masked)
+    };
+    let mut params = Vec::new();
+    {
+        let def = data.def(v);
+        for i in 0..def.attributes.len().min(64) {
+            if mask & (1u64 << i) == 0 {
+                continue;
+            }
+            let p = def.variables.var(&def.attributes[i].name);
+            if let Some(td) = copied_record(def.variables.tp(p)) {
+                params.push((p, td, data.def(td).known_type()));
+            }
+        }
+    }
+    let def = &mut data.definitions[v as usize];
+    let returned = def.returned.clone();
+    let kept: Vec<u16> = returned
+        .depend()
+        .into_iter()
+        .filter(|&d| d == u16::MAX || d >= 64 || mask & (1u64 << d) == 0)
+        .collect();
+    let new_returned = returned.with_deps(&crate::data::Deps::attrs(kept));
+    let mut code = std::mem::replace(&mut def.code, Value::Null);
+    copy_returns(&mut code, &params, w, &ops);
+    for &j in &joins {
+        copy_joins(&mut code, j, &params, w, &ops);
+        let tp = def.variables.tp(j).with_deps(&crate::data::Deps::frame1(w));
+        def.variables.set_type(j, tp);
+    }
+    if let Value::Block(bl) = &mut code {
+        if bl.result == returned {
+            bl.result = new_returned.clone();
+        }
+        if let Some(last) = bl.operators.last_mut() {
+            copy_leaf(last, &params, w, &ops);
+        }
+    }
+    for &(p, _, _) in &params {
+        if def.returned_ref_param != u16::MAX
+            && def
+                .variables
+                .var(&def.attributes[usize::from(def.returned_ref_param)].name)
+                == p
+        {
+            def.returned_ref_param = u16::MAX;
+        }
+    }
+    def.code = code;
+    def.returned = new_returned;
+    v
+}
+
+/// The variable of `f`'s hidden return buffer, when it has one.
+fn retbuf_var(data: &Data, f: u32) -> Option<u16> {
+    let def = data.def(f);
+    let attr = def.hidden_return_buffer_attr()?;
+    let v = def.variables.var(&def.attributes[attr].name);
+    (v != u16::MAX).then_some(v)
+}
+
+/// The operators a copied exit is written with.
+struct CopyOps {
+    copy: u32,
+    db: u32,
+    is_null: u32,
+    sentinel: u32,
+    has_rec: u32,
+    /// The answer is not optional: no exit answers null, so a copied leaf is never null.
+    dense: bool,
+    /// The projection operators, read through to a leaf's root.
+    proj: Vec<u32>,
+    /// The locals typed as a view of a copied parameter.
+    views: Vec<u16>,
+    /// The copied parameters' variables (S6b: a projection of one is copied too).
+    masked: Vec<u16>,
+    /// The answer's record: its definition and known type.
+    ret: Option<(u32, u16)>,
+}
+
+impl CopyOps {
+    /// The statement that leaves the buffer `w` naming a live record.  S5b's form drops the
+    /// caller's buffer and mints one per call (`w = null; OpDatabase(w)`); with S6b's copy
+    /// on, the literal's guarded mint (`if present null else OpDatabase(w)`) reuses a buffer the
+    /// caller made live, so the caller's identity guard has one answer
+    /// (`opt::buffer_guards::answers_live_buffer`).  A live buffer arrives cleared
+    /// (`@FR-H-ClearRelease`), as a literal written into it expects.
+    fn mint(&self, w: u16, kt: &Value) -> Vec<Value> {
+        let db = Value::Call(self.db, vec![Value::Var(w), kt.clone()]);
+        if self.masked.is_empty() {
+            return vec![crate::data::v_set(w, Value::Null), db];
+        }
+        let present = crate::data::v_if(
+            Value::Call(self.is_null, vec![Value::Var(w)]),
+            Value::Boolean(false),
+            Value::Call(self.has_rec, vec![Value::Var(w)]),
+        );
+        vec![crate::data::v_if(present, Value::Null, db)]
+    }
+
+    /// The copy of `leaf` into the buffer, behind a null test unless the answer is dense (S6b:
+    /// then every exit answers the buffer, as `answers_live_buffer` asks).
+    fn guard_null(&self, leaf: Value, copy: Value) -> Value {
+        if self.dense && !self.masked.is_empty() {
+            return copy;
+        }
+        crate::data::v_if(
+            Value::Call(self.is_null, vec![leaf]),
+            Value::Call(self.sentinel, Vec::new()),
+            copy,
+        )
+    }
+
+    /// The root of a projection chain under `v`, or `v`'s own variable.
+    fn root(&self, v: &Value) -> Option<u16> {
+        match v.unspan() {
+            Value::Var(x) => Some(*x),
+            Value::Call(op, args) if self.proj.contains(op) => self.root(args.first()?),
+            _ => None,
+        }
+    }
+}
+
+/// Every `return x` of the body: its leaves that answer a copied parameter answer the copy.
+fn copy_returns(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps) {
+    if let Value::Return(x) = node {
+        copy_leaf(x, params, w, ops);
+    }
+    node.for_each_child_mut(&mut |c| copy_returns(c, params, w, ops));
+}
+
+/// The binds of join local `j` ([`join_locals`]): each arm's leaf is copied into `w`.
+fn copy_joins(node: &mut Value, j: u16, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps) {
+    if let Value::Set(x, val) = node
+        && *x == j
+    {
+        copy_leaf(val, params, w, ops);
+        return;
+    }
+    node.for_each_child_mut(&mut |c| copy_joins(c, j, params, w, ops));
+}
+
+/// The leaves of an answer, through the arms and blocks that pass a value up: a leaf that is a
+/// copied parameter becomes its copy in the buffer `w`.  A `return` inside is its own exit
+/// ([`copy_returns`]); any other leaf answers no parameter ([`answers_param_whole`] said so).
+fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps) {
+    match node {
+        Value::Span(b) => copy_leaf(&mut b.1, params, w, ops),
+        Value::If(_, t, f) => {
+            copy_leaf(t, params, w, ops);
+            copy_leaf(f, params, w, ops);
+        }
+        Value::Block(bl) => {
+            if let Some(last) = bl.operators.last_mut() {
+                copy_leaf(last, params, w, ops);
+            }
+            // `@FR-N-Shape`: a nullable answer (`S?`) names the parameter as its base does.
+            if let Type::Reference(_, d) = bl.result.base()
+                && params.iter().any(|&(p, _, _)| d.contains(&p))
+            {
+                bl.result = bl.result.with_deps(&crate::data::Deps::frame1(w));
+            }
+        }
+        Value::Insert(xs) => {
+            if let Some(last) = xs.last_mut() {
+                copy_leaf(last, params, w, ops);
+            }
+        }
+        Value::Var(p) if params.iter().any(|(q, _, _)| q == p) => {
+            let Some(&(p, td, kt)) = params.iter().find(|(q, _, _)| q == p) else {
+                return;
+            };
+            let kt = Value::Int(i32::from(kt));
+            let mut ls = ops.mint(w, &kt);
+            ls.push(Value::Call(
+                ops.copy,
+                vec![Value::Var(p), Value::Var(w), kt],
+            ));
+            ls.push(Value::Var(w));
+            let copy = crate::data::v_block(
+                ls,
+                Type::Reference(td, crate::data::Deps::frame1(w)),
+                "materialized_view_return",
+            );
+            *node = ops.guard_null(Value::Var(p), copy);
+        }
+        // S6b: a view of a copied parameter — a projection rooted in one, or a local typed
+        // as one — is copied into the buffer as the parameter is.  A projection is a pure
+        // read, so the null test and the copy read it twice.
+        _ if ops
+            .root(node)
+            .is_some_and(|r| ops.masked.contains(&r) || ops.views.contains(&r)) =>
+        {
+            let Some((td, kt)) = ops.ret else {
+                return;
+            };
+            let leaf = std::mem::replace(node, Value::Null);
+            let kt = Value::Int(i32::from(kt));
+            let mut ls = ops.mint(w, &kt);
+            ls.push(Value::Call(ops.copy, vec![leaf.clone(), Value::Var(w), kt]));
+            ls.push(Value::Var(w));
+            let copy = crate::data::v_block(
+                ls,
+                Type::Reference(td, crate::data::Deps::frame1(w)),
+                "materialized_view_return",
+            );
+            *node = ops.guard_null(leaf, copy);
+        }
+        _ => {}
+    }
 }
 
 /// A function of this compilation with a body of its own that a variant can copy: not native,
@@ -301,11 +1026,274 @@ fn movable_callee(data: &Data, f: u32) -> bool {
 /// parameter: a variant answering the caller's other argument would change what the caller
 /// binds.  A leaf the ownership oracle cannot place answers no.
 fn answers_param_whole(data: &Data, f: u32, i: usize, fn_ref: bool) -> Result<(), &'static str> {
+    answers_param_whole_in(data, f, i, 1u64 << i.min(63), fn_ref)
+}
+
+/// [`answers_param_whole`] for parameter `i` of a copy variant copying every parameter in
+/// `mask`: the return may also name the others in the mask, whose exits copy them too.
+fn answers_params_whole(
+    data: &Data,
+    f: u32,
+    i: usize,
+    mask: u64,
+    arms: bool,
+) -> Result<(), &'static str> {
+    // `@FR-O-Move` — the parser's `return_source` exit re-mints the buffer and copies a call's
+    // answer into it.  In a variant the buffer is the caller's, possibly live: the re-mint
+    // drops the store the caller made, so that exit answers another store.
+    if data
+        .def(f)
+        .code
+        .any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "return_source"))
+    {
+        return Err("an exit copies a call's answer into a re-made buffer");
+    }
+    if crate::keys::copy_bracket_off() {
+        return answers_param_whole_in(data, f, i, mask, false);
+    }
+    let def = data.def(f);
+    let attrs = def.attributes();
+    if def.returned().depend().iter().any(|&d| {
+        d != u16::MAX
+            && (d >= 64 || mask & (1u64 << d) == 0)
+            && !attrs.get(usize::from(d)).is_some_and(|a| a.hidden)
+    }) {
+        return Err("the return may answer another parameter");
+    }
+    let masked = masked_params(data, f, mask);
+    let p = def.variables.var(&attrs[i].name);
+    if def
+        .code
+        .any_node(&mut |n| crate::use_analysis::writes_slot_here(n, p, data, false))
+    {
+        return Err("the callee writes the parameter's slot");
+    }
+    let views = view_locals(&def.variables, &def.code, &masked);
+    let joins = join_locals(&def.variables, &def.code, &masked);
+    let leaves = Leaves {
+        masked: &masked,
+        views: &views,
+        joins: &joins,
+        arms,
+    };
+    let ok_leaf = |x: &Value| copy_leaf_answers(data, f, &leaves, x, true);
+    let mut ok = true;
+    def.code.walk(&mut |n| {
+        if let Value::Return(x) = n {
+            ok = ok && ok_leaf(x);
+        }
+    });
+    let tail = match def.code.unspan() {
+        Value::Block(bl) => bl.result == Type::Void || bl.operators.last().is_none_or(ok_leaf),
+        _ => true,
+    };
+    if ok && tail {
+        Ok(())
+    } else {
+        Err("an exit answers a value the copy cannot place")
+    }
+}
+
+/// The variables of `f`'s parameters in `mask`.
+fn masked_params(data: &Data, f: u32, mask: u64) -> Vec<u16> {
+    let def = data.def(f);
+    (0..def.attributes.len().min(64))
+        .filter(|&i| mask & (1u64 << i) != 0)
+        .map(|i| def.variables.var(&def.attributes[i].name))
+        .collect()
+}
+
+/// The locals typed as a view of a masked parameter (`_ncr_1` under `h.ds[i]!`): no bind copies
+/// into a local with deps, so its value is a projection of the parameter.  A local bound from a
+/// value `if` is not one: the scope pass delivers each arm through a join temporary that copies
+/// already (`___ret_join_1` over `__lift_1 = a`), so copied into the buffer it would be twice.
+fn view_locals(vars: &Function, code: &Value, masked: &[u16]) -> Vec<u16> {
+    (0..vars.count())
+        .filter(|&v| !masked.contains(&v) && !vars.is_argument(v))
+        .filter(|&v| {
+            let deps = vars.tp(v).depend();
+            !deps.is_empty() && deps.iter().all(|d| masked.contains(d))
+        })
+        .filter(|&v| {
+            !code.any_node(&mut |n| {
+                matches!(n, Value::Set(x, val) if *x == v
+                    && matches!(last_value(val), Value::If(..)))
+            })
+        })
+        .collect()
+}
+
+/// The compiler's join locals over masked parameters (`___ret_join_1 = if c { a } else { b }`,
+/// then answered): bound from a value `if` whose arms answer the parameters, and read only as
+/// an exit.  The copy variant copies each arm into the buffer ([`copy_joins`]) and the local
+/// answers the buffer, so the scope pass needs no join temporary that copies an arm.
+fn join_locals(vars: &Function, code: &Value, masked: &[u16]) -> Vec<u16> {
+    let is_j = |x: &Value, j: u16| matches!(last_value(x), Value::Var(y) if *y == j);
+    let exits = |j: u16| {
+        let mut n = 0usize;
+        code.any_node(&mut |node| {
+            if let Value::Return(x) = node
+                && is_j(x, j)
+            {
+                n += 1;
+            }
+            false
+        });
+        if let Value::Block(bl) = code.unspan()
+            && bl.operators.last().is_some_and(|l| is_j(l, j))
+        {
+            n += 1;
+        }
+        n
+    };
+    let reads = |j: u16| {
+        let mut n = 0usize;
+        code.any_node(&mut |node| {
+            if matches!(node, Value::Var(y) if *y == j) {
+                n += 1;
+            }
+            false
+        });
+        n
+    };
+    (0..vars.count())
+        .filter(|&v| !masked.contains(&v) && !vars.is_argument(v) && vars.is_compiler_generated(v))
+        .filter(|&v| {
+            let deps = vars.tp(v).depend();
+            !deps.is_empty() && deps.iter().all(|d| masked.contains(d))
+        })
+        .filter(|&v| {
+            code.any_node(&mut |n| {
+                matches!(n, Value::Set(x, val) if *x == v
+                    && matches!(last_value(val), Value::If(..)))
+            })
+        })
+        .filter(|&v| {
+            let e = exits(v);
+            e > 0 && e == reads(v)
+        })
+        .collect()
+}
+
+/// Does every value bound to join local `j` answer something the copy can place: each arm of
+/// its value `if` a whole leaf ([`copy_leaf_answers`]), the arms copied in place.
+fn join_answers(data: &Data, f: u32, masked: &[u16], views: &[u16], j: u16) -> bool {
+    fn arms(data: &Data, f: u32, masked: &[u16], views: &[u16], val: &Value) -> bool {
+        match last_value(val) {
+            Value::If(_, t, e) => {
+                arms(data, f, masked, views, t) && arms(data, f, masked, views, e)
+            }
+            leaf => {
+                let leaves = Leaves {
+                    masked,
+                    views,
+                    joins: &[],
+                    arms: false,
+                };
+                copy_leaf_answers(data, f, &leaves, leaf, true)
+            }
+        }
+    }
+    let mut ok = true;
+    data.def(f).code.walk(&mut |n| {
+        if let Value::Set(x, val) = n
+            && *x == j
+        {
+            ok = ok && arms(data, f, masked, views, val);
+        }
+    });
+    ok
+}
+
+/// The root variable of a projection chain (`p.f[i].g`), or of a plain variable.
+fn projection_root(data: &Data, v: &Value) -> Option<u16> {
+    match v.unspan() {
+        Value::Var(x) => Some(*x),
+        Value::Call(op, args) if is_projection(data, *op) => projection_root(data, args.first()?),
+        _ => None,
+    }
+}
+
+fn is_projection(data: &Data, op: u32) -> bool {
+    (op as usize) < data.definitions.len()
+        && matches!(
+            data.def(op).name(),
+            "OpGetField"
+                | "OpGetVector"
+                | "OpGetVectorNullable"
+                | "OpVectorRef"
+                | "OpVectorRefNullable"
+        )
+}
+
+/// The locals a copy variant's exit is read against: the masked parameters, the views of them,
+/// the join locals, and whether a parameter answered in an arm of a value `if` is copied there
+/// (`arms`).
+struct Leaves<'a> {
+    masked: &'a [u16],
+    views: &'a [u16],
+    joins: &'a [u16],
+    arms: bool,
+}
+
+/// A leaf of a copy variant's exit the copy can answer for: a masked parameter or a view of
+/// one (copied into the buffer, [`copy_leaf`]), null, or a store the callee makes — a call only
+/// where neither the return type nor the oracle lets its callee answer a borrow (a self call
+/// may answer an argument the oracle reads as owned).  `whole`, as [`leaf_answers`] has it.  A
+/// parameter answered in an arm of a value `if` is copied in that arm where `leaves.arms` says
+/// so; otherwise it is delivered through a join temporary that copies already, so the variant
+/// would copy twice, and such an exit stays shared.
+fn copy_leaf_answers(data: &Data, f: u32, leaves: &Leaves, val: &Value, whole: bool) -> bool {
+    let Leaves {
+        masked,
+        views,
+        joins,
+        arms,
+    } = *leaves;
+    let leaf = |l: &Value, whole: bool| copy_leaf_answers(data, f, leaves, l, whole);
+    match val.unspan() {
+        Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
+        Value::If(_, t, e) => leaf(t, whole && arms) && leaf(e, whole && arms),
+        Value::Block(bl) => bl.operators.last().is_none_or(|l| leaf(l, whole)),
+        Value::Insert(ops) => ops.last().is_none_or(|l| leaf(l, whole)),
+        Value::Var(j) if joins.contains(j) => whole && join_answers(data, f, masked, views, *j),
+        _ if projection_root(data, val)
+            .is_some_and(|r| masked.contains(&r) || views.contains(&r)) =>
+        {
+            whole
+        }
+        Value::Call(g, _) if !is_projection(data, *g) && data.def(*g).is_loft_defined() => {
+            *g != f && !crate::use_analysis::may_return_a_borrow(data, *g)
+        }
+        _ => match crate::use_analysis::ownership_of(data, f, val) {
+            Own::Owned => true,
+            Own::Borrowed { base } | Own::Join { base } => {
+                let vars = &data.def(f).variables;
+                base != u16::MAX
+                    && !masked.contains(&base)
+                    && !views.contains(&base)
+                    && !vars.tp(base).depend().iter().any(|d| masked.contains(d))
+            }
+            Own::Unknown => false,
+        },
+    }
+}
+
+fn answers_param_whole_in(
+    data: &Data,
+    f: u32,
+    i: usize,
+    mask: u64,
+    fn_ref: bool,
+) -> Result<(), &'static str> {
     let def = data.def(f);
     let attrs = def.attributes();
     let p = def.variables.var(&attrs[i].name);
     if def.returned().depend().iter().any(|&d| {
-        d != u16::MAX && usize::from(d) != i && !attrs.get(usize::from(d)).is_some_and(|a| a.hidden)
+        d != u16::MAX
+            && usize::from(d) != i
+            && (d >= 64 || mask & (1u64 << d) == 0)
+            && !attrs.get(usize::from(d)).is_some_and(|a| a.hidden)
     }) {
         return Err("the return may answer another parameter");
     }
@@ -374,7 +1362,7 @@ fn leaf_answers(data: &Data, f: u32, vars: &Function, p: u16, val: &Value, whole
     match val.unspan() {
         Value::Var(x) if *x == p => whole,
         Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
-        Value::If(_, t, e) => leaf(t, false) && leaf(e, false),
+        Value::If(_, t, e) => leaf(t, whole) && leaf(e, whole),
         Value::Block(bl) => bl.operators.last().is_none_or(|l| leaf(l, whole)),
         Value::Insert(ops) => ops.last().is_none_or(|l| leaf(l, whole)),
         _ => match crate::use_analysis::ownership_of(data, f, val) {

@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P5 × closures: the move is made by a closure that captured the walked vector, called
+// in the body: the walk stays on the table.  Hand-computed: at 2 the closure removes index 0
+// -> next 3.  @FR-I-Position.
+// @EXPECT: 1 2 3 4 | 2,3,4
+fn main() {
+  v = [1, 2, 3, 4]; out = "";
+  drop = fn() { v.remove(0); };
+  for e in v { out += "{e} "; if e == 2 { drop(); } }
+  println("{out}| {v[0]},{v[1]},{v[2]}");
+}

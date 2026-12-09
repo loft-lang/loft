@@ -704,7 +704,8 @@ is released as any local is — no witness, nothing told apart at run time.  Tha
 only where nothing can tell the copy from the caller's record, so the compiler refuses at the
 call:
 - a hand-off to a callee whose whole write is not first on every path through it (a write
-  through the parameter before it, or the write on some paths only);
+  through the parameter before it, or the write on some paths only), or that hands the
+  parameter on to a function value, whose body decides which write comes first (loft#2839);
 - after the copy point, on a path where no hand-off ran yet, a write through the parameter (an
   operator that writes it, or a callee that writes the parameter it lands in), or a read of it
   after a call that writes a record another name could share.
@@ -726,7 +727,8 @@ it; `copy_at`, the copy; `handoff_refusals`, the refusal, reached from
 switch `LOFT_NO_PARAM_HANDOFF_COPY=1`; guards: the `loft-suite` cells
 `calls/F-ParamRebind/a-plain-parameter-handed-to-a-callee-that-writes-it-whole-*` (the copy and
 its two callee-side refusals), `calls/F-ParamRebind/a-plain-parameter-used-on-a-path-that-skips-its-hand-off-*`
-(the two forwarder-side refusals), `tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
+(the two forwarder-side refusals), `calls/F-ParamRebind/2839-a-plain-parameter-handed-on-to-a-function-value-is-refused.loft`,
+`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
 and `records_flag_an_unreleased_handoff_copy` (`tests/ownership_oracle.rs`).
 **Catalogue:** narrows `(F-ParamRebind)` · C18 step 4 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
@@ -943,13 +945,19 @@ rebound.
 **Revisit when.** A loop variable written whole inside a branch is not told (the branch
 restores the write state, the reach the parameter's report has); a program that meets it is
 the case for widening the report.
-**Holds at:** `@C194` — `Parser::rebinds_its_view` in `parse_object_update`
-(`src/parser/objects.rs`), `Variables::report_unread_loop_write` (`src/variables/mod.rs`, called
-where a `for` body ends in `src/parser/collections.rs`); `(I-Item)` in
+**Holds at:** `@C194` — `Parser::rebinds_its_view` in `parse_object_update` and
+`Parser::rebind_loop_var_apart` (a loop variable's record copied into a work reference, switch
+`LOFT_NO_LOOP_REBIND_APART`; `src/parser/objects.rs`), the `&` base and destination of an
+update in `parse_object_update` (switch `LOFT_NO_UPDATE_THROUGH_LINK`),
+`Variables::report_unread_loop_write` (`src/variables/mod.rs`, called where a `for` body ends in
+`src/parser/collections.rs`); `(I-Item)` in
 [formal/iteration.md](formal/iteration.md), `(P-Cap-View)` in [formal/binding.md](formal/binding.md),
 `(F-ParamRebind)` in [formal/calls.md](formal/calls.md); guards: the `loft-suite` cells
 `iteration/I-Item/a-whole-write-to-a-plain-name-rebinds-it-and-leaves-the-place` and
-`…/a-whole-write-to-a-loop-variable-nothing-reads-is-told`; the @PLN236 probes
+`…/a-whole-write-to-a-loop-variable-nothing-reads-is-told`,
+`…/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own`,
+`binding/B-Copy/an-update-whose-base-is-a-link-reads-and-writes-the-record-it-links`,
+`…/an-update-bound-to-a-link-parameter-copies-into-its-callers-record`; the @PLN236 probes
 `p4-record-update/view/view_matrix.py`, `view/r01`–`r04`, `cross/c26`.
 **Catalogue:** extends `(F-ParamRebind)` to `(I-Item)` and `(P-Cap-View)` · P4-R1 of
 [plans/236-feature-crossings](plans/236-feature-crossings/p4-record-update.md) · @F21 (references)

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a generic body binds a local to a vector field of its instance (p4-record-update.md § Found on the way, P4-D15; `@FR-B-Copy`, `@FR-I-Snapshot`).
+// EXPECT: 99 1
+struct P { x: integer, t: text }
+struct Bag { items: vector<P>, n: integer }
+fn f(b: Bag) -> integer { v = b.items; v[0].x = 99; v[0].x }
+fn main() { b = Bag { items: [P { x: 1, t: "a" }, P { x: 2, t: "b" }], n: 0 }; println("{f(b)} {b.items[0].x}"); }

@@ -27,7 +27,7 @@ CHROME="$(command -v chromium || command -v chromium-browser || command -v googl
 [ -f "$ROOT/pkg-mt/loft.js" ] || { echo "SKIP: no threaded bundle — run 'make wasm-mt'"; exit 0; }
 python3 "$ROOT/coi-server.py" "$PORT" "$ROOT" "$REPORT" >/dev/null 2>&1 &
 SRV=$!; trap 'kill $SRV 2>/dev/null; rm -f "$REPORT"' EXIT; sleep 1
-runP() { : > "$REPORT"; timeout $(( 70 * ${WAIT_SCALE:-1} )) "$CHROME" --headless=new --no-sandbox --disable-gpu \
+runP() { : > "$REPORT"; timeout -k 5 $(( 70 * ${WAIT_SCALE:-1} )) "$CHROME" --headless=new --no-sandbox --disable-gpu \
   "http://127.0.0.1:$PORT/par-scaling-bench.html?threads=$1&work=$WORK&elems=$ELEMS&trials=2" >/dev/null 2>&1 & local ch=$!; await_report "$REPORT" "${2:-15}"; stop_browser $ch; head -1 "$REPORT"; }
 # Speedup as a percentage of the single-worker time; 0 when a time is missing or
 # zero, so a sub-millisecond measurement can't abort the gate on a divide.

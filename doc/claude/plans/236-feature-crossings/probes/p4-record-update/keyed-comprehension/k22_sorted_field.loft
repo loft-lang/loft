@@ -1,0 +1,4 @@
+// EXPECT: 2 3 ax
+struct E { k: text, v: integer }
+struct B { m: sorted<E[k]>, n: integer }
+fn main() { v = [E { k: "b", v: 2 }, E { k: "a", v: 1 }]; b = B { m: [], n: 0 }; b.m = [for e in v { E { k: "{e.k}x", v: e.v + 1 } }]; h = b.m; f = ""; for r in h { f = r.k; break; } println("{len(h)} {h[\"bx\"]!.v} {f}"); }

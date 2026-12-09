@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// an operator group name of the stdlib's table is callable from a program.
+// TODAY: 3
+fn main() { x = OpAdd(1, 2); println("{x}"); }

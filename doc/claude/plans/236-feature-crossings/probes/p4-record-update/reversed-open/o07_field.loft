@@ -1,0 +1,2 @@
+struct B { a: vector<integer> }
+fn main() { b = B { a: [11, 22, 33, 44] }; b.a = b.a[rev(1..)]; println("{b.a}"); }

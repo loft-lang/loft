@@ -1,0 +1,13 @@
+diff --git a/src/parser/objects.rs b/src/parser/objects.rs
+index 11cbcd8acd..6ca257a32e 100644
+--- a/src/parser/objects.rs
++++ b/src/parser/objects.rs
+@@ -7536,7 +7536,7 @@ impl Parser {
+             self.skip_object_body();
+             return None;
+         }
+-        let base_tp = self.judge_update_base(open, base_tp, &base_pos)?;
++        let _ = &base_pos;
+         Some(v_block(vec![base], base_tp, Self::TV_OBJECT_BASE))
+     }
+ 

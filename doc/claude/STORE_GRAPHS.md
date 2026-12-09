@@ -45,6 +45,11 @@ most of them — an unknown local draws no finding, so this too only drops findi
   gets the buffer's store back only through the answer (`@FR-O-Buffer`, loft#2727).  The <!-- doc-lint: ok -->
   joined records read every store a buffer holds as handed back (`exit`), so this one is
   judged per graph only (`LOFT_RECORDS_NO_BUFFER_LEFT=1` judges none);
+- an exit reads the store each `&` parameter names: the name is the caller's binding, so a
+  store this frame freed there is read by the caller after its end (`@FR-B-Ref-Write`).  A
+  plain `u = w` re-pointing a `&` parameter at a local, which the frame then frees, is the
+  fault it sees; the records report it as a `wrong-end` the graphs would otherwise veto
+  (`LOFT_RECORDS_NO_REF_PARAM_EXIT=1` judges none);
 - a statement that answers no value — a bind, a void call, a release, an inserted statement,
   a test whose arms are such statements — leaves the block's value as it was (the cleanup a
   coalesce block runs after its value, as the records' `seq` keeps it);
@@ -90,7 +95,12 @@ The graphs also VETO a records finding (`VETO <fn>:` in place of its `RED` line,
 first name in its text) at a line where the graphs followed the whole function (none gave
 up, none forgot a local), saw a free or read of that local with every graph knowing its
 target (a store or null, never unknown or maybe freed), and found nothing at that line
-(`ShapeRun::vetoes`; `LOFT_RECORDS_NO_VETO=1` vetoes none).  Guard:
+(`ShapeRun::vetoes`; `LOFT_RECORDS_NO_VETO=1` vetoes none).  A call that may write back
+through a `&` argument naming the local is no such evidence: the callee's release of the old
+store (a `&R?` written null) happens where the graphs do not look, so a finding about that
+local at that line is kept (`LOFT_RECORDS_NO_WRITE_BACK_EVENT=1` vetoes it; guard:
+`rules/calls/F-ParamRebind/a-plain-optional-parameter-handed-to-a-callee-that-writes-it-null-keeps-the-callers-record.loft`
+reads CAUGHT under `LOFT_NO_PARAM_HANDOFF_COPY`).  Guard:
 `rules/closures/L-CapKeep/2719-a-closure-stashed-on-every-pass-reads-the-local-a-pass-rebound.loft`
 reads clean only with the veto.  The graphs also veto a records LEAK of a store of site `s` (`ShapeRun::vetoes_leak`;
 `LOFT_RECORDS_NO_LEAK_VETO=1` vetoes none): where they made stores of `s`, never let one go

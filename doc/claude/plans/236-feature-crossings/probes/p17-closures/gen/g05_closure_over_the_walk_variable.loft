@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// a closure over the variable of a walk over a generator, kept past the loop.
+// EXPECT: 21
+fn gen(n: integer) -> iterator<integer> { for i in 0..n { yield i * 10; } }
+fn main() {
+  keep = fn() -> integer { -1 };
+  for v in gen(4) { if v == 20 { keep = fn() -> integer { v + 1 }; } }
+  println("{keep()}");
+}

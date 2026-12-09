@@ -600,7 +600,18 @@ pub(crate) fn whole_var_links(code: &Value, data: &Data, v: u16) -> Vec<u16> {
 /// Is `code` a whole write through one of `links` ([`whole_var_links`]) — a write, not the
 /// link's own bind or re-point?
 pub(crate) fn writes_whole_through(code: &Value, data: &Data, links: &[u16]) -> bool {
-    links.iter().any(|l| writes_whole(code, data, *l)) && var_link_bind(code, data).is_none()
+    // One match per node, then the links (loft#2777, as `collect_param_whole_writes`): asking
+    // `writes_whole` once per link let the optimiser hoist a call node's `Data::def` lookup
+    // above the variant test, and on a node that is no call those bytes are padding.
+    let writes = match code.unspan() {
+        Value::Set(x, _) => links.contains(x),
+        Value::Call(d, args) => {
+            data.def(*d).name() == "OpCopyRecord"
+                && matches!(args.get(1).map(Value::unspan), Some(Value::Var(x)) if links.contains(x))
+        }
+        _ => false,
+    };
+    writes && var_link_bind(code, data).is_none()
 }
 
 /// Is `code` a whole write of variable `v`: `v = …`, or a record copied into what `v` names
@@ -907,6 +918,7 @@ impl Parser {
                 &[base],
                 g_nr,
                 collection_return_views_whole_binds(&new_returned),
+                &self.data.def(d_nr).variables,
             ))
         {
             // Written directly: `set_returned` refuses a second write on purpose (a return
@@ -1010,6 +1022,7 @@ impl Parser {
             &params,
             g_nr,
             collection_return_views_whole_binds(def.returned()),
+            &def.variables,
         )
         .then_some(params)
     }
@@ -1143,7 +1156,7 @@ impl Parser {
 /// the store, and the concrete twin declares the borrow (`-> hash["x"]`); for a record it
 /// copies.  Undeclared, the caller lifted a collection answer as fresh and freed its own
 /// argument's store beside the argument.  `LOFT_NO_COLLECTION_LOCAL_VIEW=1` answers no.
-fn collection_return_views_whole_binds(ret: &Type) -> bool {
+pub(super) fn collection_return_views_whole_binds(ret: &Type) -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_COLLECTION_LOCAL_VIEW").is_some())
         && !matches!(ret.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
         && crate::data::has_lifetime_concern(ret)

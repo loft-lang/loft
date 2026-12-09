@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// the same word on a text loop variable.
+// EXPECT: 0-1 1-3 3-4 
+fn main() { t = "aé!"; s = ""; for c in t { s += "{c#index}-{c#next} "; } println(s); }

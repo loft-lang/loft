@@ -17,7 +17,7 @@ PR gate that refuses a NEW stamp, history or two-h1 finding or a doc crossing 10
 1. Describe the thing as it is now; its history goes to the commit, CHANGELOG_TECHNICAL.md or `<doc>-history.md`. — [DOC_QUALITY](DOC_QUALITY.md) rule 1 · report: `lint_comments.sh`, `doc_history_report.py`
 2. Document the contract, not the incident: a bug may be cited, never be the subject; convert the story into the rule. — DOC_QUALITY rule 9, § B2
 3. Every fact has one home; everywhere else points to it. — [USER_DOCS](USER_DOCS.md) (library text), [DEVELOPMENT](DEVELOPMENT.md) § How items are documented
-4. Plain language for code comments and user docs: common words, one idea per sentence, no idioms, a term explained on first use. — DOC_QUALITY § Write for every reader
+4. Plain language for code comments, commit messages, PR text and user docs: common words, one idea per sentence, no idioms, a term explained on first use; a commit or PR describes and explains what is in it, not how it was made. — DOC_QUALITY § Write for every reader, [DEVELOPMENT](DEVELOPMENT.md) § Commit message style
 5. A live pointer to a doc, issue or plan is kept; a dead plan-or-date stamp is not. — DOC_QUALITY § A
 6. A durable fact an agent keeps in memory also goes into a repo doc; machine-specific values stay out of shared docs. — [CLAUDE.md](../../CLAUDE.md) § Conventions
 7. A generated file is never hand-edited, and carries data, not rationale. — DOC_QUALITY § D · gate: the `*_is_up_to_date` guards in `tests/doc_hygiene.rs`

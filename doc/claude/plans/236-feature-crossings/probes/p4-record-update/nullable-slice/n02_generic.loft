@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a slice written to a vector<T>? field, and a reversed-range slice as a value (p4-record-update.md § Found on the way, P4-D11, P4-D13; `@FR-Slice-Value`).
+// EXPECT: [2,3] | [5] [1]
+struct Opt<T> { items: vector<T>?, n: T }
+struct Bag<T> { items: vector<T>, n: integer }
+fn tl<T>(b: Opt<T>) -> Opt<T> { q = b; q.items = q.items[1..]; q }
+fn take<T>(b: Bag<T>, o: Bag<T>) -> Bag<T> { q = b; q.items = o.items[0..1]; q }
+fn main() {
+  o = Opt { items: [1, 2, 3], n: 0 };
+  b = Bag { items: [1], n: 0 };
+  println("{tl(o).items} | {take(b, Bag { items: [5, 6], n: 0 }).items} {b.items}");
+}

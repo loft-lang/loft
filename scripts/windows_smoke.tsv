@@ -33,6 +33,9 @@ doc/claude/plans/223-drawing-api/probes/census.sh	doc/claude/plans/223-drawing-a
 doc/claude/plans/236-feature-crossings/probes/c10-shared-cursor/l1_forcopy_scan.py	--help
 doc/claude/plans/236-feature-crossings/probes/c4-declaration-order/gen.py	--help
 doc/claude/plans/236-feature-crossings/probes/f7-tuple-by-value/run.sh	--help
+doc/claude/plans/236-feature-crossings/probes/p17-closures/capture/capture_matrix.py	--help
+doc/claude/plans/236-feature-crossings/probes/p17-closures/generic/generic_matrix.py	--help
+doc/claude/plans/236-feature-crossings/probes/p17-closures/own/own_matrix.py	--help
 doc/claude/plans/236-feature-crossings/probes/p1c-loft4/run.py	--help
 doc/claude/plans/236-feature-crossings/probes/p2-recursive/place-matrix/place_matrix.py	--help
 doc/claude/plans/236-feature-crossings/probes/p2-recursive/run_probes.sh	--help
@@ -46,6 +49,8 @@ doc/claude/plans/236-feature-crossings/probes/p3-field-links/nested/pair_census.
 doc/claude/plans/236-feature-crossings/probes/p3-field-links/run_probes.sh	--help
 doc/claude/plans/236-feature-crossings/probes/p3-field-links/step/step_census.py	--help
 doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/update_census.py	--help
+doc/claude/plans/236-feature-crossings/probes/p4-record-update/enum-slice/run.sh	--help
+doc/claude/plans/236-feature-crossings/probes/p4-record-update/generic-field-return/run.sh	--help
 doc/claude/plans/236-feature-crossings/probes/p4-record-update/view/loopvar_census.py	--help
 doc/claude/plans/236-feature-crossings/probes/p4-record-update/view/view_matrix.py	--help
 doc/claude/plans/236-feature-crossings/probes/p5-user-operators/one.sh	--help
@@ -173,6 +178,7 @@ scripts/unzip_keep_modes.py	--help
 scripts/user_docs_check.py	--help
 scripts/validator-dryrun.py	--help
 scripts/wait_for.sh	--help
+scripts/walk_census.py	--help
 scripts/warm_diff.sh	--help
 scripts/wide_ledger.py	--help
 scripts/width64_census.py	--help
@@ -193,6 +199,8 @@ selfhost/bench/cgen_run.sh	--help
 selfhost/bench/cgen_survey.py	--help
 selfhost/bench/fill_speed.sh	--help
 selfhost/bench/lil_check.py	--help
+selfhost/bench/lil_front_driver.py	--help
+selfhost/bench/lil_loft.py	--help
 selfhost/bench/measure.py	--help
 selfhost/bench/passes_survey.py	--help
 selfhost/bench/run_image_bytecode.py	--help

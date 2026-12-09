@@ -1,0 +1,5 @@
+// EXPECT: end 2 | drop 1 uses 2
+struct Res { id: integer, uses: integer }
+fn OpDrop(self: Res) { print(" | drop {self.id} uses {self.uses}"); }
+fn work(c: boolean) { r = Res { id: 1, uses: 0 }; while true { r = Res { uses: r.uses + 1, ..r }; if r.uses >= 2 { break; } } print("end {r.uses}"); }
+fn main() { work(true); println(""); }

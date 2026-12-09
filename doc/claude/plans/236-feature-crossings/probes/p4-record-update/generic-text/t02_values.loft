@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a generic struct's text field (p4-record-update.md § Found on the way, P4-D10, P4-D12; `@FR-E-Asgn`).
+// EXPECT: k-1 hi c a
+struct Bag<T> { items: vector<T>, t: text }
+fn lab(n: integer) -> text { "k-{n}" }
+fn bycall<T>(b: Bag<T>) -> Bag<T> { q = b; q.t = lab(1); q }
+fn byvar<T>(b: Bag<T>, s: text) -> Bag<T> { q = b; q.t = s; q }
+fn byfield<T>(b: Bag<T>, o: Bag<T>) -> Bag<T> { q = b; q.t = o.t; q }
+fn main() {
+  b = Bag { items: [1], t: "a" };
+  o = Bag { items: [2], t: "c" };
+  println("{bycall(b).t} {byvar(b, "hi").t} {byfield(b, o).t} {b.t}");
+}

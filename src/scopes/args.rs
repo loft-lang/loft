@@ -98,6 +98,19 @@ pub(crate) fn writes_var(v: &Value, x: u16, data: &Data) -> bool {
     })
 }
 
+/// Is `o` the place of text variable `x` as a `&` argument: its link (`OpCreateStack(x)`), or
+/// `x` itself where `x` is a `&text` handed on?
+fn names_place_of(operand: &Value, var: u16, data: &Data) -> bool {
+    match operand.unspan() {
+        Value::Var(named) => *named == var,
+        Value::Call(op, args) => {
+            data.def(*op).name() == "OpCreateStack"
+                && matches!(args.first().map(Value::unspan), Some(Value::Var(named)) if *named == var)
+        }
+        _ => false,
+    }
+}
+
 /// Can evaluating `v` change the CONTENTS of vector variable `x` (`@FR-E-Left`, loft#2503)?
 /// A rebind of `x`; a closure call (it may hold `x`); an operator that mutates the vector in
 /// its first argument, or a field / element write (`OpSet*`) whose target is reached from `x`;
@@ -438,8 +451,6 @@ impl Scopes<'_> {
         let mut ls: Vec<Value> = Vec::new();
         // @PLN90 / loft#506 — POST-call store-backs for computed-lvalue `&`-write-back args.
         let mut postamble: Vec<Value> = Vec::new();
-        // loft#1287 — the rebind witnesses to mark protected-from-free for THIS call.
-        let mut amp_foreign: Vec<u16> = Vec::new();
         // `@FR-B-Ref-Write` — the record `&` links handed to a `&` parameter, with the snapshot of
         // the place each names: a whole-value write the callee makes is copied INTO that place.
         let mut amp_writeback: Vec<(u16, u16)> = Vec::new();
@@ -547,42 +558,20 @@ impl Scopes<'_> {
                 Value::Span(b) if matches!(b.1, Value::Insert(_)) => b.1,
                 other => other,
             };
-            // loft#1287 — a `&` argument whose binding this frame does NOT own.  The
-            // callee's write-back releases the store the binding stopped naming, and it
-            // cannot see whose that store is: for a plain heap PARAMETER it is the store the
-            // CALLER handed down (`formal/calls.md` F-ParamHeap), owned a frame further up.
-            // Freeing it there is a use-after-free plus a double free against the real
-            // owner's own release.  The rebind witness names that store — the parameter's
-            // ENTRY store, which is the only one this frame never owns, so a REPEATED call
-            // still lets the callee release the fresh store the previous one installed.
-            // `free_displaced` honours the mark; `(F-ParamRebind)`'s function-exit
-            // `OpFreeRefIfDistinct(param, witness)` releases what the binding ends up naming.
-            if outer_call != u32::MAX
-                && let Value::Call(cs, cargs) = scanned.unspan()
-                && *cs == create_stack_nr
-                && let Some(Value::Var(v)) = cargs.first().map(Value::unspan)
-                && let Some(orig) = function.rebind_orig(*v)
-                && Self::call_may_displace(data, outer_call, arg_idx)
-            {
-                amp_foreign.push(orig);
-            }
-            // loft#2145 — the same mark for a VIEW local: the store the write-back displaces is
-            // the one it views, owned elsewhere (`Scopes::view_rebind`).
+            // loft#2145 — a VIEW local handed to a `&` the callee may swap: the store the
+            // write-back displaces is the one it views, owned elsewhere (`Scopes::view_rebind`).
             if outer_call != u32::MAX
                 && let Value::Call(cs, cargs) = scanned.unspan()
                 && *cs == create_stack_nr
                 && let Some(Value::Var(v)) = cargs.first().map(Value::unspan)
                 && let Some(&w) = self.view_rebind.get(v)
                 && Self::call_may_displace(data, outer_call, arg_idx)
+                && function.is_amp_link(*v)
+                && matches!(function.tp(*v).base(), Type::Reference(..))
+                && !crate::keys::env_set("LOFT_NO_LINK_ARG_WRITE_BACK")
+                && !amp_writeback.iter().any(|(x, _)| x == v)
             {
-                amp_foreign.push(w);
-                if function.is_amp_link(*v)
-                    && matches!(function.tp(*v).base(), Type::Reference(..))
-                    && !crate::keys::env_set("LOFT_NO_LINK_ARG_WRITE_BACK")
-                    && !amp_writeback.iter().any(|(x, _)| x == v)
-                {
-                    amp_writeback.push((*v, w));
-                }
+                amp_writeback.push((*v, w));
             }
             if let Value::Insert(ops) = scanned {
                 // Existing A5.6 hoisting: lift Set(w, Null) for owned Reference.
@@ -893,16 +882,6 @@ impl Scopes<'_> {
                 );
             }
         }
-        if outer_call != u32::MAX && ls.len() == args.len() {
-            self.keep_viewed_displaced(
-                outer_call,
-                &ls,
-                &mut preamble,
-                &mut postamble,
-                function,
-                data,
-            );
-        }
         // loft#2319 — a lift whose store this call consumes (the `0x8000` move frees it inside
         // the op) names a freed store once the call returns.  Read back as null after the call,
         // so its next bind — the next turn of a loop — starts from nothing instead of
@@ -910,19 +889,6 @@ impl Scopes<'_> {
         // native rebind re-minted that store in place over the other local's record.
         for tmp in self.consumed_lifts.drain(consumed_from..) {
             postamble.push(v_set(tmp, Value::Null));
-        }
-        for (i, orig) in amp_foreign.iter().enumerate() {
-            preamble.insert(
-                i,
-                Value::Call(
-                    data.def_nr("n_protect_store_frees"),
-                    vec![Value::Var(*orig)],
-                ),
-            );
-            postamble.push(Value::Call(
-                data.def_nr("n_unprotect_store_frees"),
-                vec![Value::Var(*orig)],
-            ));
         }
         // `@FR-B-Ref-Write` — a `&` link handed to a `&` parameter names its SOURCE, so a
         // whole-value write through the parameter replaces the source's contents and does not
@@ -971,101 +937,6 @@ impl Scopes<'_> {
             && (crate::env_once!(std::env::var_os("LOFT_NO_PARAM_WRITE_INTO").is_some())
                 || u16::try_from(arg_idx)
                     .is_ok_and(|i| super::nested_ref_args::swaps_ref_param(data, outer_call, i)))
-    }
-
-    /// `@FR-B-Ref-Alias`, `@FR-B-View` — one owned local handed to a `&` parameter AND to a
-    /// plain (by-value) heap parameter of the same call: `mixed(q, q)`.  A rebind through the
-    /// `&` replaces the caller's record and releases the one it displaced (`@FR-B-Ref-Write`),
-    /// but the by-value parameter keeps the record the call began with, and reads it after the
-    /// rebind — a read of a freed store on both backends (loft#2195).
-    ///
-    /// The callee cannot tell; the call site can.  It snapshots the store the local names,
-    /// marks it protected for the call — `free_displaced` refuses it, exactly as for loft#1287's
-    /// foreign binding — and releases it after the call when the local names another store.  The
-    /// local is this frame's own (not a parameter, not a view), so that release is this frame's
-    /// to make; a call that did not rebind leaves the snapshot naming the local's store, and
-    /// nothing is freed.
-    fn keep_viewed_displaced(
-        &mut self,
-        outer_call: u32,
-        ls: &[Value],
-        preamble: &mut Vec<Value>,
-        postamble: &mut Vec<Value>,
-        function: &mut Function,
-        data: &Data,
-    ) {
-        let create_stack_nr = data.def_nr("OpCreateStack");
-        let get_field = data.def_nr("OpGetField");
-        let get_vector = data.def_nr("OpGetVector");
-        let attrs = data.def(outer_call).attributes();
-        let root = |mut v: &Value| loop {
-            match v.unspan() {
-                Value::Var(r) => return Some(*r),
-                Value::Call(d, a) if (*d == get_field || *d == get_vector) && !a.is_empty() => {
-                    v = &a[0];
-                }
-                _ => return None,
-            }
-        };
-        let mut kept: Vec<u16> = Vec::new();
-        for (i, arg) in ls.iter().enumerate() {
-            let Value::Call(cs, cargs) = arg.unspan() else {
-                continue;
-            };
-            let Some(Value::Var(v)) = cargs.first().map(Value::unspan) else {
-                continue;
-            };
-            if *cs != create_stack_nr
-                || kept.contains(v)
-                || !Self::call_may_displace(data, outer_call, i)
-                || function.is_argument(*v)
-                || function.rebind_orig(*v).is_some()
-                || self.view_rebind.contains_key(v)
-                // @FR-O-Proxy asks free — a free follows (the snapshot's release after the
-                // call), so the local must own its store: empty deps, and @FR-O-Override's
-                // never-free flag vetoes it.
-                || !function.tp(*v).depend().is_empty()
-                || function.is_skip_free(*v)
-            {
-                continue;
-            }
-            let viewed = ls.iter().enumerate().any(|(j, other)| {
-                j != i
-                    && root(other) == Some(*v)
-                    && attrs.get(j).is_some_and(|at| {
-                        !matches!(at.typedef.base(), Type::RefVar(_))
-                            && Type::RefVar(Box::new(at.typedef.clone())).is_amp_rebindable_heap()
-                    })
-            });
-            if viewed {
-                kept.push(*v);
-            }
-        }
-        for v in kept {
-            let tp = function.tp(v).clone();
-            let snap = self.new_lift_var(function, &tp);
-            function.set_skip_free(snap);
-            // A raw snapshot of the DbRef, as the entry witness takes one: a plain `Set` of a
-            // record is a copy on `--native` (`@FR-B-Copy`), which would protect the copy.
-            preamble.push(v_set(
-                snap,
-                Value::Call(data.def_nr("OpRefAlias"), vec![Value::Var(v)]),
-            ));
-            preamble.push(Value::Call(
-                data.def_nr("n_protect_store_frees"),
-                vec![Value::Var(snap)],
-            ));
-            postamble.push(Value::Call(
-                data.def_nr("n_unprotect_store_frees"),
-                vec![Value::Var(snap)],
-            ));
-            // The identity-guarded free: a plain `OpFreeRef` of a `skip_free` temp is dropped
-            // by the free placement, which is right for every other such temp and wrong here.
-            postamble.push(Value::Call(
-                data.def_nr("OpFreeRefIfDistinct"),
-                vec![Value::Var(snap), Value::Var(v)],
-            ));
-        }
     }
 
     /// `@FR-E-Left`, `@FR-F-Args` — operands are evaluated left to right, and a hoisted
@@ -1151,7 +1022,11 @@ impl Scopes<'_> {
     /// value (a `&text`, an operator's stack position) — would change what the earlier operand
     /// reads.  Such an operand takes its value into a temp first: `t[overwrite(t)]` reads the
     /// text `t` held before `overwrite` ran.  A later operand that only reads `t`
-    /// (`t[len(t) - 1]`) leaves it in place.  `LOFT_NO_COPY_WRITTEN_TEXT=1` leaves every one.
+    /// (`t[len(t) - 1]`) leaves it in place.  `@FR-F-ParamText`: an operand that hands the
+    /// same variable to a `&` parameter (`reset(s, s)`, `reset(x, x)` with `x` a `&text`) lets
+    /// the CALLEE write it, wherever that operand stands, so the value is taken first too —
+    /// read by reference, the parameter saw the rewritten bytes under the old length, or freed
+    /// memory.  `LOFT_NO_COPY_WRITTEN_TEXT=1` leaves every one.
     fn copy_written_text_operands(
         &mut self,
         callee: u32,
@@ -1167,7 +1042,12 @@ impl Scopes<'_> {
             return;
         }
         let def = data.def(callee);
-        for j in 0..ls.len() - 1 {
+        let link_param = |k: usize| {
+            def.attributes
+                .get(k)
+                .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_)))
+        };
+        for j in 0..ls.len() {
             let Value::Var(x) = ls[j].unspan() else {
                 continue;
             };
@@ -1176,9 +1056,20 @@ impl Scopes<'_> {
                 .attributes
                 .get(j)
                 .is_some_and(|a| matches!(a.typedef.base(), Type::Text(_)));
+            let text_var = match function.tp(x).base() {
+                Type::Text(_) => true,
+                Type::RefVar(inner) => matches!(inner.base(), Type::Text(_)),
+                _ => false,
+            };
+            // An earlier operand that is `x`'s place handed to a `&`: it writes nothing as it
+            // is evaluated, the callee does, after every operand.
+            let linked_before = ls[..j]
+                .iter()
+                .enumerate()
+                .any(|(k, o)| link_param(k) && names_place_of(o, x, data));
             if !by_value
-                || !matches!(function.tp(x).base(), Type::Text(_))
-                || !ls[j + 1..].iter().any(|later| writes_var(later, x, data))
+                || !text_var
+                || !(linked_before || ls[j + 1..].iter().any(|later| writes_var(later, x, data)))
             {
                 continue;
             }

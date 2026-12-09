@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a whole write to a generic struct's field (p4-record-update.md § Found on the way, P4-D7; `@FR-E-Asgn`).
+// EXPECT: [] [1,2,9] [1,2]
+struct Bag<T> { items: vector<T>, n: integer }
+fn none<T>(b: Bag<T>) -> Bag<T> { q = b; q.items = []; q }
+fn add<T>(b: Bag<T>, x: T) -> Bag<T> { q = b; q.items += [x]; q }
+fn main() {
+  b = Bag { items: [1, 2], n: 1 };
+  println("{none(b).items} {add(b, 9).items} {b.items}");
+}

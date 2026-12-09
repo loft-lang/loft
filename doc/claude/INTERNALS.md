@@ -13,6 +13,7 @@ This document covers source files that are part of the runtime and build infrast
 - [Radix Tree (`src/radix_tree.rs`)](#radix-tree-srcradix_treers)
 - [`Str` vs `String` in Native Functions](#str-vs-string-in-native-functions)
 - [Parallel Execution (`src/parallel.rs`)](#parallel-execution-srcparallelrs)
+- [Vector walks: the plain step, the fix-ups and the table](#vector-walks-the-plain-step-the-fix-ups-and-the-table)
 - [CLI Binary (`src/main.rs`)](#cli-binary-srcmainrs)
 - [Runtime Logging (`src/logger.rs`)](#runtime-logging-srcloggerrs)
 
@@ -373,6 +374,56 @@ struct Pairs { data: vector<Pair> }   // data is at pos=8 within the record
 - No nested parallelism: `parallel_ctx` is set to `None` in worker `Stores`, so calling `parallel_for_int` from within a worker will panic.
 - Workers must not write to the input stores. Writing is prevented at runtime by the `locked` flag on cloned stores.
 - `element_size` must be a compile-time constant matching the byte size of the struct pointed to by the worker's argument type.
+
+---
+
+## Vector walks: the plain step, the fix-ups and the table
+
+`(I-Position)` says a walk over a vector or a slice follows the element it gave last while the
+vector changes, whoever changes it.  The compiler answers that in one of three ways, chosen per
+walk after pass 2 (`Parser::register_moved_vector_walks`, `src/parser/walk_position.rs`; the
+rule is `(R-WalkPlain)` in `formal/rewrites.md`):
+
+- **The plain step.**  A walk no move can reach steps a counter, `i = i + 1`, and pays
+  nothing.  Moves through another parameter count only where the two may share a store: by
+  type, and then by every call of the function (`move_param_apart_*`).
+- **The fix-ups.**  A move the walk's own body makes by a name of the walked vector is
+  followed beside the move, in the IR (`follow_moves_in_a_plain_walk`,
+  `src/parser/walk_follow.rs`): a removal or an insert before the current element shifts the
+  index by one, and a forward walk steps to a cursor kept beside the index, one past it,
+  which each move shifts too; the removal of the current element leaves the cursor on the
+  index.  A slice's bound moves the same way, and a `clear` leaves a forward walk before the
+  first place.  A name is the vector's own expression, a `&` link to it, or a keyed lookup at
+  a key the body keeps.  A record leaving a linked group through any member is a removal where
+  it lay against the walk's own element, which the walk reads off that element.  A walk over
+  `vv[k]` re-reads its vector at `vv[at]` and moves `at` beside the holder's moves
+  (`src/parser/walk_holder.rs`).  The step reads a number, never a flag.
+- **The table.**  Every other walk registers in the active-walk table (`OpWalkBegin`,
+  `OpWalkStep`, `OpWalkEnd`; `src/walks.rs` and its C twin in `loft_rt.h`), whose entries
+  every element-moving operation adjusts.  It is the fallback for what the compiler cannot
+  prove: a move in a callee, through a function value or a function that runs one, recursion
+  under a walk, a generator that walks what its caller moves, a cursor that leaves its frame,
+  and two parameters some call may hand one store; in one function, a group's removal under
+  a slice walk and a keyed lookup whose key the body assigns.  A reorder under a registered
+  walk halts.  The walk census (`make walk-census`) holds the count of table walks on every PR.
+
+**A replace** (`(I-Replace)`) leaves a walk on what it walked as it stood at the replace.  The
+parser brackets each statement that may replace an active walk's source (`walk replace` …
+`walk replace end`, `record_replace_write`); a `+=` into the keyed collection whose element
+holds the walked vector is one, since a same-key insert replaces that element.  At such a
+statement, once, the walk's vector is copied into a store of its own and its view rebound to
+the copy (`walk switch`, `isolate_at_the_replace` in `src/parser/walk_replace.rs`); a keyed
+insert switches only before finishing a record whose key is the walked element's, read once
+before the walk.  A walk over a `sorted`, `index` or `ordered` resumes by key and reads its
+collection again each step, so it reads the copy after the switch, from the key it gave
+last.  The three forms above follow the moves before the switch; on the table the switch
+moves the walk's slot onto the copy (`OpWalkOnto`), and the fix-ups apply only before it.  A
+replace through a call or a link, a hash's snapshot walk and a cursor copy at the walk's
+start instead (`LOFT_NO_WALK_LATE_COPY` does that everywhere; `LOFT_WALK_LOUD` names each,
+with its reason).
+
+`LOFT_WALK_LOUD` names each walk the table keeps and why (PROFILING.md); every switch of the
+three forms is in [BOTH_BACKEND_WALK_SWITCHES.md](BOTH_BACKEND_WALK_SWITCHES.md).
 
 ---
 
