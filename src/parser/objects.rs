@@ -8954,6 +8954,24 @@ impl Parser {
                     let mut discard = Value::Null;
                     self.expression(&mut discard);
                 }
+            } else if !self.data.def(td_nr).attributes()[nr].mutable {
+                // `@FR-B-Copy` — an update is `d = base; d.f = e;`, so a key field named in it
+                // is a key write; its cure is not the bare write's "create a record" (the
+                // update IS one) but the literal that names every field.
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "an update keeps its base's key field {name}.{field} — to place a \
+                         record under another key, name every field: `{name} {{ {field}: …, … }}`"
+                    );
+                }
+                // The value is still read (a shorthand reads the local of the field's name).
+                if shorthand {
+                    self.lexer.revert(field_link);
+                }
+                let mut discard = Value::Null;
+                self.expression(&mut discard);
             } else {
                 if shorthand {
                     self.lexer.revert(field_link);
