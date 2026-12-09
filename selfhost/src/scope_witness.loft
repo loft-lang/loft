@@ -197,7 +197,8 @@ fn set_in_loops(node: ir::Node, in_loop: boolean, out: vector<integer>) {
 pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   minted: vector<integer> = [];
   viewed: vector<integer> = [];
-  ow_walk(s, b, code, f, minted, viewed);
+  viewed_uncopied: vector<integer> = [];
+  ow_walk(s, b, code, f, minted, viewed, viewed_uncopied);
   builds = scope_capture_builds::capture_build_backings(b, s.ops.set_dbref, f, code, s.views_to_materialise);
   any_capture = false;
   for v in 0..scope_fn::count(f) {
@@ -249,9 +250,30 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
       scope_scan::set_add(cap_witnesses, v);
     }
   }
-  out_w: vector<integer> = [for v in minted if scope_fn::has(viewed, v) && scope_scan::get(s.views_to_materialise, v) < 0 { v }];
+  // `@FR-B-Copy`: a materialised local bound from a value branch and later rebound needs an
+  // owner witness so exit frees each distinct store once (`branch_copies`).
+  branch_copies: vector<integer> = [];
+  if len(s.views_to_materialise) > 0 && env_variable("LOFT_NO_BRANCH_COPY_WITNESS") == null {
+    multi = scope_phase::multi_assigned_in(code);
+    bbl: vector<integer> = [];
+    branch_bound_locals(code, bbl);
+    for v in bbl {
+      if scope_scan::get(s.views_to_materialise, v) >= 0 && scope_fn::has(multi, v)
+        && !scope_fn::is_argument(f, v) && !scope_fn::name(f, v).starts_with("__") && !scope_fn::was_loop_var(f, v)
+        && (!scope_fn::is_captured(f, v) || scope_capture_builds::has_owner_slot(b, f, v))
+        && !(scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
+        && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null {
+        scope_scan::set_add(branch_copies, v);
+      }
+    }
+  }
+  uncopied = env_variable("LOFT_NO_UNCOPIED_BIND_WITNESS") == null;
+  out_w: vector<integer> = [for v in minted if scope_fn::has(viewed, v) && (scope_scan::get(s.views_to_materialise, v) < 0 || (uncopied && scope_fn::has(viewed_uncopied, v))) { v }];
   for cw in cap_witnesses {
     scope_scan::set_add(out_w, cw);
+  }
+  for bc in branch_copies {
+    scope_scan::set_add(out_w, bc);
   }
   scope_handles::sorted(out_w)
 }
@@ -319,7 +341,7 @@ fn loop_coalesce_walk(node: ir::Node, f: ir::Function, depth: integer, first: ve
   }
 }
 
-fn ow_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, minted: vector<integer>, viewed: vector<integer>) {
+fn ow_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, minted: vector<integer>, viewed: vector<integer>, viewed_uncopied: vector<integer>) {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var: t, inner } => if witness_candidate(f, t) && (!scope_fn::is_captured(f, t) || scope_capture_builds::has_owner_slot(b, f, t)) {
@@ -334,12 +356,39 @@ fn ow_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, m
         }
       } else if is_view_of_storage(s, b, inner, f) {
         scope_scan::set_add(viewed, t);
+        if scope_fn::unspan(inner) is NdCall && binds::projection_container_var(b, scope_fn::unspan(inner)) == null {
+          scope_scan::set_add(viewed_uncopied, t);
+        }
       }
     },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    ow_walk(s, b, c, f, minted, viewed);
+    ow_walk(s, b, c, f, minted, viewed, viewed_uncopied);
+  }
+}
+
+fn witness_value_branch(v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdIf { cond: _ } => true,
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      len(ops) > 0 && witness_value_branch(ops[len(ops) - 1]!)
+    },
+    _ => false
+  }
+}
+
+fn branch_bound_locals(n: ir::Node, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: x, inner: rhs } => if witness_value_branch(rhs) {
+      scope_scan::set_add(out, x);
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    branch_bound_locals(c, out);
   }
 }
 

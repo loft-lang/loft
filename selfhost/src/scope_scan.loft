@@ -136,6 +136,9 @@ pub struct Scopes {
   pub scope: integer,
   // The currently open scopes.
   pub stack: vector<integer>,
+  pub cond_in_scope: boolean,
+  pub cond_stack: vector<boolean>,
+  pub entry_inits: vector<integer>,
   // Per encountered variable the scope where it was created (-1: not yet).
   pub var_scope: vector<integer>,
   // Insertion order of variables into `var_scope` (excluding scope-0 arguments).
@@ -717,6 +720,8 @@ pub fn retain_same(m: vector<integer>, before: vector<integer>) {
 // port: scan.rs fn enter_scope
 pub fn enter_scope(s: Scopes) -> integer {
   s.stack += [s.scope];
+  s.cond_stack += [s.cond_in_scope];
+  s.cond_in_scope = false;
   s.scope = s.max_scope;
   s.max_scope += 1;
   s.scope
@@ -728,6 +733,8 @@ pub fn exit_scope(s: Scopes) {
   if k > 0 {
     s.scope = s.stack[k - 1]!;
     s.stack = s.stack[0..k - 1];
+    s.cond_in_scope = s.cond_stack[k - 1]!;
+    s.cond_stack = s.cond_stack[0..k - 1];
   }
 }
 
@@ -1326,6 +1333,9 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
           }
           set_scope_of(s, ret_v, s.scope);
           s.var_order += [ret_v];
+          if s.cond_in_scope && env_variable("LOFT_NO_COND_HOIST_ENTRY_INIT") == null {
+            s.entry_inits += [ret_v];
+          }
           hoisted_ref = ret_v;
         }
       },

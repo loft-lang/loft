@@ -105,7 +105,8 @@ fn run_close_single(in_raw: text, out_closed: text, std_path: text, legacy: bool
     }
     exit(5);
   }
-  pr = ir_passes::close_program(b!);
+  live_txt = "";
+  pr = ir_passes::close_program_live(b!, upto, live_txt);
   if len(pr) > 0 {
     if legacy {
       for r in pr {
@@ -127,6 +128,10 @@ fn run_close_single(in_raw: text, out_closed: text, std_path: text, legacy: bool
   if !load::save(b!, out_closed) {
     eprintln("stopped: cannot write image {out_closed}");
     exit(2);
+  }
+  if live_txt != "" {
+    lf = file("{out_closed}.live");
+    lf.write(live_txt);
   }
 }
 

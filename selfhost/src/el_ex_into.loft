@@ -1379,8 +1379,12 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
             continue;
           }
           pos = ir::NdInt { n: field_position(e, d, fname) };
-          list += [el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }])];
           place = el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: el::def(e, sed).known_type }]);
+          if el_ir::unspan(r) is NdVar {
+            list += [el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }])];
+          } else {
+            list += own::enum_place_reset(e.b, place, el::def(e, sed).known_type);
+          }
           // (`literal_into_place`: a variant literal in a struct-enum field is written into the
           // field, which Rust's trace reports where the outer literal's own destination is a
           // variable the program declared — a local, a place, a parameter it rebinds — and not

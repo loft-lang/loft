@@ -12,6 +12,7 @@
 // (`collect_multi_database`, `collect_move_dest`).
 
 use ir;
+use own;
 use scope_fn;
 use ir_pass_tree;
 use scope_use_analysis;
@@ -238,7 +239,10 @@ pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> 
       }
     }
     if len(ready) > 0 {
-      code = move_rewrite(code, ready, dest, mo);
+      reset_src: vector<integer> = [];
+      reset_kt: vector<integer> = [];
+      copy_types(code, ready, mo, reset_src, reset_kt);
+      code = move_rewrite(b, code, ready, dest, reset_src, reset_kt, mo);
       for s in ready {
         if !scope_fn::has(skip, s) {
           skip += [s];
@@ -512,15 +516,69 @@ pub fn base_var_of(e: ir::Node, mo: MoveOps) -> integer {
   }
 }
 
+// port: move_elide.rs fn copy_types (`@FR-R-InPlaceLiteral`, loft#2832)
+fn copy_types(n: ir::Node, ready: vector<integer>, mo: MoveOps, reset_src: vector<integer>, reset_kt: vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr: d, args } => if d == mo.op_copy_record && len(args) >= 3 {
+      s = first_var(args);
+      if s >= 0 && scope_fn::has(ready, s) {
+        match scope_fn::unspan(args[2]!) {
+          NdInt { n: tp } => if (tp & 16384) == 0 {
+            reset_src += [s];
+            reset_kt += [tp & 16383];
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    copy_types(c, ready, mo, reset_src, reset_kt);
+  }
+}
+
+fn reset_kt_of(reset_src: vector<integer>, reset_kt: vector<integer>, s: integer) -> integer {
+  for x in reset_src {
+    if x == s {
+      return reset_kt[x#index]!;
+    }
+  }
+  -1
+}
+
+// port: move_elide.rs fn drop_or_reset
+fn drop_or_reset(b: ir::Bundle, ops: vector<ir::Node>, ready: vector<integer>, dest: Dest, reset_src: vector<integer>, reset_kt: vector<integer>, mo: MoveOps) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for op in ops {
+    if !move_drop(op, ready, mo) {
+      out += [move_rewrite(b, op, ready, dest, reset_src, reset_kt, mo)];
+      continue;
+    }
+    match scope_fn::unspan(op) {
+      NdCall { def_nr: d, args } => if d == mo.op_database {
+        s = first_var(args);
+        kt = if s >= 0 { reset_kt_of(reset_src, reset_kt, s) } else { -1 };
+        dst = if kt >= 0 { dest_of(dest, s) } else { null };
+        if dst != null {
+          out += own::enum_place_reset(b, dst!, kt);
+        }
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
 // port: move_elide.rs fn move_rewrite
-fn move_rewrite(n: ir::Node, ready: vector<integer>, dest: Dest, mo: MoveOps) -> ir::Node {
+fn move_rewrite(b: ir::Bundle, n: ir::Node, ready: vector<integer>, dest: Dest, reset_src: vector<integer>, reset_kt: vector<integer>, mo: MoveOps) -> ir::Node {
   u = scope_fn::unspan(n);
   match u {
     NdBlock { block } => {
       bl = block[0]!;
-      return respan(n, ir::NdBlock { block: [ir_pass_tree::with_operators(bl, [for s in bl.operators if !move_drop(s, ready, mo) { move_rewrite(s, ready, dest, mo) }])] });
+      return respan(n, ir::NdBlock { block: [ir_pass_tree::with_operators(bl, drop_or_reset(b, bl.operators, ready, dest, reset_src, reset_kt, mo))] });
     },
-    NdInsert { items } => return respan(n, ir::NdInsert { items: [for s in items if !move_drop(s, ready, mo) { move_rewrite(s, ready, dest, mo) }] }),
+    NdInsert { items } => return respan(n, ir::NdInsert { items: drop_or_reset(b, items, ready, dest, reset_src, reset_kt, mo) }),
     _ => {}
   }
   m = n;
@@ -544,7 +602,7 @@ fn move_rewrite(n: ir::Node, ready: vector<integer>, dest: Dest, mo: MoveOps) ->
   if len(kids) == 0 {
     return m;
   }
-  ir_pass_tree::with_children(m, [for c in kids { move_rewrite(c, ready, dest, mo) }])
+  ir_pass_tree::with_children(m, [for c in kids { move_rewrite(b, c, ready, dest, reset_src, reset_kt, mo) }])
 }
 
 // `n`'s spans kept around `with`.

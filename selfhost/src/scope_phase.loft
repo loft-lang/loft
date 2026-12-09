@@ -53,6 +53,9 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     max_scope: 1,
     scope: 0,
     stack: [],
+    cond_in_scope: false,
+    cond_stack: [],
+    entry_inits: [],
     var_scope: [],
     var_order: [],
     binding_now: [],
@@ -440,14 +443,28 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   }
   pre += head;
   head = pre;
-  pre_t: vector<ir::Node> = [];
-  for v in s.lift_texts {
-    pre_t += [scope_fn::v_set(v, ir::NdText { s: "" })];
-  }
-  pre_t += head;
-  head = pre_t;
   if len(head) > 0 {
     code = prepend_body(code, head);
+  }
+  // `@FR-H-Free` (loft#2761): a hoisted value block's temp inside a conditional position of its
+  // scope also gets a `Set(v, Null)` at the head of that scope's block.
+  if len(s.entry_inits) > 0 {
+    inits: vector<integer> = [];
+    for v in s.entry_inits {
+      sc = scope_scan::get(s.var_scope, v);
+      if sc >= 0 {
+        key = sc * 65536 + v;
+        if !scope_fn::has(inits, key) {
+          inits += [key];
+        }
+      }
+    }
+    inits = scope_handles::sorted(inits);
+    code = prepend_scope_inits(code, inits);
+  }
+  if len(s.lift_texts) > 0 {
+    pre_t: vector<ir::Node> = [for v in s.lift_texts { scope_fn::v_set(v, ir::NdText { s: "" }) }];
+    code = prepend_body(code, pre_t);
   }
   code = scope_buffers::reuse_record_buffers(s, b, code, function);
   code = scope_buffers::lazy_buffer_mints(s, b, code, function);
@@ -578,6 +595,42 @@ fn prepend_body(code: ir::Node, ops: vector<ir::Node>) -> ir::Node {
       all += bl.operators;
       ir::NdBlock { block: [ir::Block { name: bl.name, operators: all, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
     },
+    _ => code
+  }
+}
+
+// port: phase.rs fn prepend_scope_inits (`@FR-H-Free`, loft#2761)
+fn prepend_scope_inits(code: ir::Node, inits: vector<integer>) -> ir::Node {
+  match code {
+    NdBlock { block } => {
+      bl = block[0]!;
+      ops: vector<ir::Node> = [for k in inits if k / 65536 == bl.scope { scope_fn::v_set(k % 65536, ir::NdNull) }];
+      for op in bl.operators {
+        ops += [prepend_scope_inits(op, inits)];
+      }
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      ops: vector<ir::Node> = [for k in inits if k / 65536 == bl.scope { scope_fn::v_set(k % 65536, ir::NdNull) }];
+      for op in bl.operators {
+        ops += [prepend_scope_inits(op, inits)];
+      }
+      ir::NdLoop { block: [ir::Block { name: bl.name, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: prepend_scope_inits(inner, inits) },
+    NdReturn { inner } => ir::NdReturn { inner: prepend_scope_inits(inner, inits) },
+    NdDrop { inner } => ir::NdDrop { inner: prepend_scope_inits(inner, inits) },
+    NdYield { inner } => ir::NdYield { inner: prepend_scope_inits(inner, inits) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: prepend_scope_inits(inner, inits) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { prepend_scope_inits(a, inits) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { prepend_scope_inits(a, inits) }] },
+    NdInsert { items } => ir::NdInsert { items: [for a in items { prepend_scope_inits(a, inits) }] },
+    NdTuple { items } => ir::NdTuple { items: [for a in items { prepend_scope_inits(a, inits) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for a in arms { prepend_scope_inits(a, inits) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: prepend_scope_inits(cond, inits), t: prepend_scope_inits(t, inits), f: prepend_scope_inits(f, inits) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: prepend_scope_inits(create, inits), next: prepend_scope_inits(next, inits), init: prepend_scope_inits(init, inits) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: prepend_scope_inits(inner, inits) },
     _ => code
   }
 }

@@ -243,6 +243,7 @@ fn type_def_known(b: ir::Bundle, tp: ir::TypeT) -> integer {
     TyRoutine { n } => b.data.definitions[n]?.known_type ?? 65535,
     TyEnum { n, is_ref: _, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
     TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
+    TyVector { inner: _, dep: _ } => 7,
     TyRefVar { inner } => {
       if record_like(base(inner)) { type_def_known(b, inner) } else { 65535 }
     }

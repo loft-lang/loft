@@ -37,6 +37,111 @@ use ir_complete_write;
 use ir_loop_record;
 use ir_lift_reuse;
 use sidecars;
+use scope;
+use ir_pass_tree;
+
+fn snap_codes(b: ir::Bundle, upto: integer) -> vector<text> {
+  out: vector<text> = [];
+  for d in b.data.definitions {
+    if d#index < upto || !ir_pass_tree::has_body(d) {
+      out += [""];
+    } else {
+      out += ["{len(d.variables.variables)}:{d.code[0]!}"];
+    }
+  }
+  out
+}
+
+fn snap_nodes(b: ir::Bundle, upto: integer) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for d in b.data.definitions {
+    if d#index < upto || !ir_pass_tree::has_body(d) {
+      out += [ir::NdNull];
+    } else {
+      out += [d.code[0]!];
+    }
+  }
+  out
+}
+
+fn refresh_live(b: ir::Bundle, upto: integer, sops: scope::Ops, before: vector<text>, pre_nodes: vector<ir::Node>, seeded: boolean, ivs: &vector<scope::Intervals>) {
+  for d in b.data.definitions {
+    i = d#index;
+    if i < upto || !ir_pass_tree::has_body(d) {
+      continue;
+    }
+    cur = "{len(d.variables.variables)}:{d.code[0]!}";
+    if i >= len(before) || cur != (before[i] ?? "") {
+      if seeded && i < len(pre_nodes) && !((pre_nodes[i] ?? ir::NdNull) is NdNull) {
+        piv = scope::intervals(pre_nodes[i]!, d.variables, sops);
+        ivs[i] = scope::intervals_seeded(d.code[0]!, d.variables, sops, piv.loop_scope, piv.loop_start, piv.loop_end);
+      } else {
+        ivs[i] = scope::intervals(d.code[0]!, d.variables, sops);
+      }
+    }
+  }
+}
+
+pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text) -> vector<text> {
+  sops = scope::ops_of(b);
+  empty_iv = scope::intervals(ir::NdNull, b.data.definitions[0]!.variables, sops);
+  ivs: vector<scope::Intervals> = [];
+  for d in b.data.definitions {
+    if d#index < upto || !ir_pass_tree::has_body(d) {
+      ivs += [empty_iv];
+    } else {
+      ivs += [scope::intervals(d.code[0]!, d.variables, sops)];
+    }
+  }
+  refused: vector<text> = [];
+  non_node: vector<ir::Node> = [];
+  ir_capture_ownership::rewrite_program(b);
+  ir_arg_copy::rewrite_program(b);
+  s0 = snap_codes(b, upto); refused += ir_value_record::rewrite_program(b); refresh_live(b, upto, sops, s0, non_node, false, ivs);
+  s1 = snap_codes(b, upto); ir_leaf_inline::rewrite_program(b); refresh_live(b, upto, sops, s1, non_node, false, ivs);
+  s2 = snap_codes(b, upto); refused += ir_tail_self::rewrite_program(b); refresh_live(b, upto, sops, s2, non_node, false, ivs);
+  ir_buffer_guards::rewrite_program(b);
+  ir_param_rebind::rewrite_program(b);
+  ir_prebuild_guards::rewrite_program(b);
+  ir_alias_guards::rewrite_program(b);
+  ir_zero_count::rewrite_program(b);
+  ir_exp_pow::rewrite_program(b);
+  s3 = snap_codes(b, upto); ir_ctor_literal::rewrite_program(b); refresh_live(b, upto, sops, s3, non_node, false, ivs);
+  s4 = snap_codes(b, upto); n4 = snap_nodes(b, upto); ir_stream::rewrite_program(b); refresh_live(b, upto, sops, s4, n4, true, ivs);
+  s5 = snap_codes(b, upto); ir_quiet_log::rewrite_program(b); refresh_live(b, upto, sops, s5, non_node, false, ivs);
+  s6 = snap_codes(b, upto); n6 = snap_nodes(b, upto); scope_loop_kernel::rewrite_program(b); refresh_live(b, upto, sops, s6, n6, true, ivs);
+  s7 = snap_codes(b, upto); ir_forward_walk::rewrite_program(b); refresh_live(b, upto, sops, s7, non_node, false, ivs);
+  s8 = snap_codes(b, upto); ir_same_read::rewrite_program(b); refresh_live(b, upto, sops, s8, non_node, false, ivs);
+  ir_self_replace::rewrite_program(b);
+  s9 = snap_codes(b, upto); ir_in_range::rewrite_program(b); refresh_live(b, upto, sops, s9, non_node, false, ivs);
+  s10 = snap_codes(b, upto); ir_single_use::rewrite_program(b); refresh_live(b, upto, sops, s10, non_node, false, ivs);
+  s11 = snap_codes(b, upto); ir_discharge_into::rewrite_program(b); refresh_live(b, upto, sops, s11, non_node, false, ivs);
+  ir_fill_loop::rewrite_program(b);
+  s12 = snap_codes(b, upto); ir_keyed_entry::rewrite_program(b); refresh_live(b, upto, sops, s12, non_node, false, ivs);
+  s13 = snap_codes(b, upto); refused += ir_elem_first::rewrite_program(b); refresh_live(b, upto, sops, s13, non_node, false, ivs);
+  s14 = snap_codes(b, upto); ir_text_len::rewrite_program(b); refresh_live(b, upto, sops, s14, non_node, false, ivs);
+  s15 = snap_codes(b, upto); ir_loop_buffer::rewrite_program(b); refresh_live(b, upto, sops, s15, non_node, false, ivs);
+  ir_complete_write::rewrite_program(b);
+  s16 = snap_codes(b, upto); ir_loop_record::rewrite_program(b); refresh_live(b, upto, sops, s16, non_node, false, ivs);
+  s17 = snap_codes(b, upto); ir_lift_reuse::rewrite_program(b); refresh_live(b, upto, sops, s17, non_node, false, ivs);
+  sidecars::populate(b);
+  rows = "";
+  for d in b.data.definitions {
+    i = d#index;
+    if i < upto || !ir_pass_tree::has_body(d) || i >= len(ivs) {
+      continue;
+    }
+    iv = ivs[i]!;
+    for v in d.variables.variables {
+      vi = v#index;
+      fd = iv.first_def[vi] ?? 4294967295;
+      lu = iv.last_use[vi] ?? 0;
+      rows += "{i}\t{vi}\t{fd}\t{lu}\n";
+    }
+  }
+  live_out = rows;
+  refused
+}
 
 // `close_program`'s passes over `b`, in order.  Answers the functions a pass refuses by name.
 pub fn close_program(b: ir::Bundle) -> vector<text> {

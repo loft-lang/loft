@@ -166,7 +166,13 @@ fn push_member(g: bgen::Gen, e: ir::TypeT, abs: integer, own: boolean, sl: narro
     bgen::stop(g, "a tuple member the writer cannot read");
     return;
   }
+  ref_tp = match bgen::base(e) {
+    TyReference { n } => g.b.data.definitions[n]?.known_type ?? 65535,
+    TyEnum { n, is_ref } => if is_ref { g.b.data.definitions[n]?.known_type ?? 65535 } else { 65535 },
+    _ => 65535,
+  };
   pos = g.position - abs;
+  bgen::note_type(g, ref_tp);
   bgen::add_op(g, op);
   if op == "OpVarFnRef" {
     g.position += 8;

@@ -149,6 +149,8 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
   views_before = scope_scan::copy_ints(s.view_backing);
   mints_before = scope_scan::tmap_copy(s.tuple_call_mint);
   now_before = scope_scan::tmap_copy(s.tuple_member_now);
+  cond_before = s.cond_in_scope;
+  s.cond_in_scope = true;
   scanned_true = scope_scan::scan(s, b, t_val, f);
   owned_after_true = scope_scan::copy_ints(s.owned_refs);
   backing_after_true = scope_scan::vlist_copy(s.construction_backing);
@@ -165,6 +167,7 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
   s.tuple_member_now.clear();
   s.tuple_member_now += now_before;
   scanned_false = scope_scan::scan(s, b, f_val, f);
+  s.cond_in_scope = cond_before;
   scope_scan::retain_same(s.owned_refs, owned_after_true);
   scope_scan::vlist_retain_same(s.construction_backing, backing_after_true);
   scope_scan::retain_same(s.bind_backing, binds_after_true);

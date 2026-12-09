@@ -578,8 +578,9 @@ fn main() {
       exit(3);
     }
     bgen_image::install(b!, img, nats, st);
+    live_sc = if exists("{closed_path}.live") { file("{closed_path}.live").content() ?? "" } else { "" };
     cfg = if debug_log::is_active() { debug_log::from_env() } else { debug_log::static_config() };
-    eprint(debug_log::show_code_str(b!, img, st, cfg));
+    eprint(debug_log::show_code_str(b!, img, st, cfg, live_sc));
     return;
   }
   if cmd == "introspect" || cmd == "--introspect" {
@@ -632,7 +633,8 @@ fn main() {
       exit(3);
     }
     bgen_image::install(b!, img, nats, st);
-    print(debug_log::introspect_report(b!, img, st, sections, fn_filter, all_fns, as_json));
+    live_sc = if exists("{closed_path}.live") { file("{closed_path}.live").content() ?? "" } else { "" };
+    print(debug_log::introspect_report(b!, img, st, sections, fn_filter, all_fns, as_json, live_sc));
     return;
   }
   if cmd == "--pure" {

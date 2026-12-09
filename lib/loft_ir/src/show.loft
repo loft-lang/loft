@@ -355,14 +355,14 @@ fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: int
       if crt::vec_absent(s, r, p) {
         o += "null";
       } else {
-        show_list(c, ts, content, at, fmt, ind, o);
+        show_list(c, ts, content, at, fmt, ind, false, o);
       }
     }
     PtArray { content } => {
       if crt::vec_absent(s, r, p) {
         o += "null";
       } else {
-        show_list(c, ts, content, at, fmt, ind, o);
+        show_list(c, ts, content, at, fmt, ind, true, o);
       }
     }
     PtHash { content, fields: _ } => {
@@ -690,7 +690,7 @@ fn is_struct(ts: vector<ir::DbType>, tp: integer) -> boolean {
   }
 }
 
-fn show_list(c: Ctx, ts: vector<ir::DbType>, elem: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
+fn show_list(c: Ctx, ts: vector<ir::DbType>, elem: integer, at: crt::Pos, fmt: integer, ind: integer, is_array: boolean, o: &text) {
   e = ts[elem]!;
   complex_elem = fmt & 1 != 0 && e.complex;
   struct_elem = is_struct(ts, elem);
@@ -698,7 +698,11 @@ fn show_list(c: Ctx, ts: vector<ir::DbType>, elem: integer, at: crt::Pos, fmt: i
   got = crt::null_ref();
   for i in 0..crt::vec_len(at.s, at.r, at.p) {
     open_element(i, fmt, complex_elem, struct_elem, ind, o);
-    crt::vec_get(got, at.s, at.r, at.p, e.size, i);
+    if is_array {
+      crt::array_get(got, at.s, at.r, at.p, i);
+    } else {
+      crt::vec_get(got, at.s, at.r, at.p, e.size, i);
+    }
     if c.on {
       c.path += ["{i}"];
     }
