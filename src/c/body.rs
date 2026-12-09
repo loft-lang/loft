@@ -7515,8 +7515,8 @@ impl FnWriter<'_> {
                 _ => String::new(),
             };
             if frees {
-                // The stores of the call's reference arguments are protected, as the bytecode
-                // writer protects them (`protectable_ref_args`): a result that is a view into
+                // The stores of the call's reference arguments are compared, as the bytecode
+                // writer compares them (`protectable_ref_args`): a result that is a view into
                 // one of them is not the callee's to give away.
                 // The store the destination held is compared only where the value reads it: an
                 // answer that does not reach the destination cannot be its store, and its number

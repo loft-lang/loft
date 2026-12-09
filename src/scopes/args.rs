@@ -337,8 +337,8 @@ impl Scopes<'_> {
             {
                 // A member BUILT INLINE (`first((r, 1))` copies `r` into a work-ref inside the
                 // literal) at a call whose return may borrow it: hoisted, as the bare argument is
-                // (loft#1029), so the free-protection bracket (`n_protect_store_frees`) can name
-                // the member's store before the call — the callee handing the member back is then
+                // (loft#1029), so the copy's store compare can name the member's store
+                // before the call — the callee handing the member back is then
                 // the caller's, and one it minted is still freed (`protectable_ref_args`' tuple
                 // arm).
                 let block = std::mem::replace(m, Value::Var(w));
@@ -814,10 +814,9 @@ impl Scopes<'_> {
                 // to it.
                 //
                 // Deliberately NOT done by widening `protectable_ref_args` to see through
-                // the block: `protect_store_frees` reads the DbRef VALUE at call time and
-                // the bracket is emitted BEFORE the arguments are evaluated, so a work-ref
-                // still holding its null would be "protected" while empty — the witness
-                // set would read complete while protecting nothing, and the source-free it
+                // the block: a witness names a variable that holds its store before the
+                // call, and a work-ref built inside the argument does not — the witness
+                // set would read complete while comparing nothing, and the source-free it
                 // then licenses would release a store the caller still reaches.  That
                 // trades this leak for a use-after-free.
                 self.hoist_built_block(scanned, absorb, &mut preamble);

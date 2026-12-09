@@ -1074,14 +1074,6 @@ impl Run<'_> {
                     }
                 }
             }
-            "n_protect_store_frees" => self.protected.extend(Self::first_var(args, 0)),
-            "n_unprotect_store_frees" => {
-                if let Some(v) = Self::first_var(args, 0)
-                    && let Some(i) = self.protected.iter().rposition(|p| *p == v)
-                {
-                    self.protected.remove(i);
-                }
-            }
             _ => {}
         }
         // @C180 — a fn-ref's own operations (its release, its cascade, its record read out)
@@ -1155,8 +1147,8 @@ impl Run<'_> {
         };
         // A copy that frees its source store (`COPY_FREE_SOURCE`, `OpSets::freed_source`):
         // the source's stores end here, except one the destination names, one a trailing
-        // operand holds (the keyed replace's guarded arguments, compared after the call), or
-        // one a bracket protects: the runtime declines each.  A source that is no variable (a
+        // or one a trailing operand holds (the keyed replace's guarded arguments, compared
+        // after the call): the runtime declines each.  A source that is no variable (a
         // join `if c { keep } else { mk() }`) frees what its value names.
         if let Some((src, dst)) = self.data.op_sets().freed_source(d, args) {
             let x = Self::first_var(args, src).or_else(|| args.get(src).and_then(Self::tail_var));
@@ -1167,20 +1159,18 @@ impl Run<'_> {
                 .map(|v| v.pts.clone())
                 .into_iter()
                 .chain(held())
-                .chain(self.protected.iter().map(|p| Self::pts(&s, *p)))
                 .flat_map(|pts| Self::stores_of(&pts))
                 .collect();
             let name = format!("{} (its source)", self.data.def(d).name());
             // A source that may be a PARAMETER's store — a call that answers its argument on
             // some path (`@FR-F-Ret`'s join) — is released on that path too: the source-free
-            // has no runtime guard but the bracket and the destination.  The caller still
+            // has no runtime guard but the destination and the trailing operands.  The caller still
             // owns that store.  `LOFT_RECORDS_NO_PARAM_SOURCE_FREE=1` leaves it unreported.
             let kept_params: BTreeSet<Pt> = vals
                 .get(dst)
                 .map(|v| v.pts.clone())
                 .into_iter()
                 .chain(held())
-                .chain(self.protected.iter().map(|p| Self::pts(&s, *p)))
                 .flat_map(|pts| {
                     pts.into_iter()
                         .filter(|p| matches!(p, Pt::Param(_) | Pt::Slot(..)))
@@ -2093,20 +2083,6 @@ impl Run<'_> {
         if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CALL_WRITE_BACK").is_some()) {
             return;
         }
-        let kept_stores: BTreeSet<SKey> = self
-            .protected
-            .iter()
-            .flat_map(|p| Self::stores_of(&Self::pts(s, *p)))
-            .collect();
-        let kept_params: BTreeSet<Pt> = self
-            .protected
-            .iter()
-            .flat_map(|p| {
-                Self::pts(s, *p)
-                    .into_iter()
-                    .filter(|pt| matches!(pt, Pt::Param(_) | Pt::Slot(..)))
-            })
-            .collect();
         for (i, a) in args.iter().enumerate() {
             let Value::Call(op, cargs) = a.unspan() else {
                 continue;
@@ -2134,9 +2110,7 @@ impl Run<'_> {
             // is the join of the written one and the one that kept the old store (`join_arms`).
             let kept = matches!(write, WriteBack::Maybe | WriteBack::NullMaybe).then(|| s.clone());
             let w_pts = Self::pts(s, *w);
-            if w_pts
-                .iter()
-                .any(|p| matches!(p, Pt::Param(_)) && !kept_params.contains(p))
+            if w_pts.iter().any(|p| matches!(p, Pt::Param(_)))
                 && !crate::env_once!(
                     std::env::var_os("LOFT_RECORDS_NO_PARAM_WRITE_BACK_END").is_some()
                 )
@@ -2151,10 +2125,7 @@ impl Run<'_> {
                     ),
                 );
             }
-            let gone: BTreeSet<SKey> = Self::stores_of(&w_pts)
-                .into_iter()
-                .filter(|k| !kept_stores.contains(k))
-                .collect();
+            let gone: BTreeSet<SKey> = Self::stores_of(&w_pts).into_iter().collect();
             if !gone.is_empty() {
                 self.end_only(
                     s,

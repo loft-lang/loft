@@ -260,7 +260,7 @@ trailing operands) release the answer's stores except those a reference argument
 the call, as both writers compare.  A callee that
 writes a fresh value through a `&` argument ends the caller's old store and binds the argument to
 a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain
-parameter argument with no `n_protect_store_frees` witness reports `wrong-end`
+parameter argument reports `wrong-end`
 (`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits that `wrong-end`, and `LOFT_NO_AMP_PARAM_WITNESS=1`
 leaves late-settled `&`-rebound parameters unwitnessed); a write inside a branch joins the written and the kept state
 (`LOFT_RECORDS_NO_CALL_WRITE_BACK=1`, `LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1`).  A read through a name

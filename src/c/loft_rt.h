@@ -1893,7 +1893,6 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
     s->live = 1;
     LOFT_SET_KNOWN(*s, 0xFFFF);
     s->pinned = 0;
-    s->protect = 0;
     s->frame_holds = 0;
     s->orphaned = 0;
     s->closure_shares = 0;
@@ -4307,24 +4306,8 @@ LOFT_HOT_INLINE loft_int loft_text_size(loft_cx *cx, loft_str s) {
 }
 
 /* Stores::free_displaced: free what a rebind displaced, unless it is the witness's store. */
-/* A free a call's argument protection declines (Store::is_free_protected): a displaced store,
- * a copy's or a keyed write's given-up source.  A plain scope-exit free is not one. */
-static int loft_free_protected(loft_cx *cx, loft_ref r) {
-    return r.store_nr < cx->nstores && cx->stores[r.store_nr].protect > 0;
-}
-
-/* protect_store_frees / unprotect_store_frees: the call bracket around a reference argument. */
-static void loft_protect(loft_cx *cx, loft_ref r) {
-    if (r.store_nr < cx->nstores) cx->stores[r.store_nr].protect++;
-}
-
-static void loft_unprotect(loft_cx *cx, loft_ref r) {
-    if (r.store_nr < cx->nstores && cx->stores[r.store_nr].protect > 0) cx->stores[r.store_nr].protect--;
-}
-
 static void loft_free_displaced(loft_cx *cx, loft_ref displaced, loft_ref witness) {
     if (displaced.store_nr == witness.store_nr || displaced.store_nr == 0xFFFF) return;
-    if (loft_free_protected(cx, displaced)) return;
     loft_free_ref(cx, displaced);
 }
 
@@ -4395,7 +4378,7 @@ static void loft_parks_drain(loft_cx *cx) {
  * witness (native's `OpFreeRefIfDistinctEmitter`). */
 LOFT_HOT_INLINE void loft_free_var_distinct(loft_cx *cx, loft_ref *v, loft_ref witness) {
     if (v->store_nr == witness.store_nr || v->store_nr == 0xFFFF) return;
-    if (!loft_free_protected(cx, *v)) loft_free_ref(cx, *v);
+    loft_free_ref(cx, *v);
     v->store_nr = 0xFFFF;
     v->rec = 0;
     v->pos = 0;
@@ -4947,9 +4930,8 @@ static int loft_swap_in(loft_cx *cx, uint16_t tp, loft_ref src, loft_ref dst, in
     loft_store_t *a = &cx->stores[src.store_nr], *b = &cx->stores[dst.store_nr];
     if (!a->live || !b->live || LOFT_KNOWN(*a) != tp || LOFT_KNOWN(*b) != tp || a->pinned || b->pinned) return 0;
     /* `Store::content_swappable`: neither store locked (a lock is the slot's, and would move
-     * with the content) nor serving foreign bytes nor bound to a file; only the RELEASED store's
-     * protection refuses (`free_protect_depth`), a protected destination takes the content. */
-    if (a->read_only || b->read_only || a->protect || a->nplaced || b->nplaced) return 0;
+     * with the content) nor serving foreign bytes nor bound to a file. */
+    if (a->read_only || b->read_only || a->nplaced || b->nplaced) return 0;
     if (a->mapped || b->mapped) return 0;
 #ifdef LOFT_FOREIGN
     if (loft_st_is_foreign(cx, a) || loft_st_is_foreign(cx, b)) return 0;
@@ -5120,7 +5102,7 @@ static void loft_copy_record(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft
         return;
     }
     if (dst.store_nr == 0xFFFF || dst.rec == 0) {
-        if (free_source && dst.store_nr != src.store_nr && !loft_free_protected(cx, src)) loft_free_ref(cx, src);
+        if (free_source && dst.store_nr != src.store_nr) loft_free_ref(cx, src);
         return;
     }
     if (src.rec == 0) return;
@@ -5144,7 +5126,7 @@ static void loft_copy_record(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft
 #ifdef LOFT_COPY_CHECK
     loft_report_copy_mismatches(cx, T, tp, src, dst, "OpCopyRecord");
 #endif
-    if (free_source && src.store_nr != dst.store_nr && !loft_free_protected(cx, src)) loft_free_ref(cx, src);
+    if (free_source && src.store_nr != dst.store_nr) loft_free_ref(cx, src);
 }
 
 /* A program's record copy (`OpCopyRecord`): into a null place it is dropped and reported, after

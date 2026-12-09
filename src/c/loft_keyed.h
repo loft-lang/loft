@@ -490,7 +490,7 @@ static void loft_replace_keyed(loft_cx *cx, const loft_tdesc *T, uint16_t tp, lo
 #ifdef LOFT_COPY_CHECK
     loft_report_copy_mismatches(cx, T, tp, src, dest, "OpReplaceKeyed");
 #endif
-    if (free_source && src.store_nr != dest.store_nr && !loft_free_protected(cx, src)) loft_free_ref(cx, src);
+    if (free_source && src.store_nr != dest.store_nr) loft_free_ref(cx, src);
 }
 
 /* keys::set_key: key part `k` of the element `e` takes the value `v`. */
@@ -639,7 +639,7 @@ static void loft_set_keyed(loft_cx *cx, const loft_tdesc *T, uint16_t etp, loft_
     else (void) loft_ordered_insert(cx, T, etp, c, e, keys, nk, 0);
     for (int i = 0; i < n; i++) loft_text_free(cx, &own[i]);
     if (tmp.store_nr != 0xFFFF) loft_free_ref(cx, tmp);
-    if (free_source && value.store_nr != c.store_nr && !loft_free_protected(cx, value)) loft_free_ref(cx, value);
+    if (free_source && value.store_nr != c.store_nr) loft_free_ref(cx, value);
 }
 
 /* The text key fields of a freshly claimed element `e`, emptied.  A claim is not zeroed
@@ -1027,7 +1027,7 @@ static void loft_fill_keyed(loft_cx *cx, const loft_tdesc *T, uint16_t etp, loft
         loft_ref *e = loft_keyed_refs(cx, src, kind == LOFT_KEYED_HASH ? 1 : kind == LOFT_KEYED_INDEX ? 2 : 3, keys, nk, &m);
         for (uint32_t i = 0; i < m; i++) loft_set_keyed(cx, T, etp, c, e[i], kind, keys, nk, 0, 0, 0, g);
         free(e);
-        if (free_source && src.store_nr != c.store_nr && !loft_free_protected(cx, src)) loft_free_ref(cx, src);
+        if (free_source && src.store_nr != c.store_nr) loft_free_ref(cx, src);
         return;
     }
     int64_t len = loft_vec_len(cx, src);
@@ -1049,7 +1049,7 @@ static void loft_fill_keyed(loft_cx *cx, const loft_tdesc *T, uint16_t etp, loft
     }
     for (int64_t i = 0; i < n; i++) loft_set_keyed(cx, T, etp, c, recs[i], kind, keys, nk, 0, 0, 0, g);
     free(recs);
-    if (free_source && src.store_nr != c.store_nr && !loft_free_protected(cx, src)) loft_free_ref(cx, src);
+    if (free_source && src.store_nr != c.store_nr) loft_free_ref(cx, src);
 }
 
 /* OpRemove (`e#remove`) in a walk over a sorted (`size` its element) or an index (`size` 0):
@@ -1181,7 +1181,7 @@ static loft_ref loft_copy_closure(loft_cx *cx, const loft_tdesc *T, uint16_t tp,
 static void loft_set_child_rec(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref f, loft_ref src, int free_source) {
     int present = src.store_nr != 0xFFFF && src.rec != 0;
     if (f.store_nr == 0xFFFF || f.rec == 0) {
-        if (free_source && present && src.store_nr != f.store_nr && !loft_free_protected(cx, src)) loft_free_ref(cx, src);
+        if (free_source && present && src.store_nr != f.store_nr) loft_free_ref(cx, src);
         return;
     }
     uint32_t old = loft_u32(cx, loft_store_of(cx, f), f.rec, f.pos);
@@ -1210,7 +1210,7 @@ static void loft_set_child_rec(loft_cx *cx, const loft_tdesc *T, uint16_t tp, lo
         loft_copy_bytes(cx, o, 0, nw, 0, size);
         loft_st_delete(cx, loft_store_of(cx, f), fresh);
     }
-    if (free_source && src.store_nr != f.store_nr && !loft_free_protected(cx, src)) loft_free_ref(cx, src);
+    if (free_source && src.store_nr != f.store_nr) loft_free_ref(cx, src);
 }
 
 /* OpDemoteRec (Stores::demote_rec, `@FR-R-Demote`): `r`'s record bytes move into a fresh child of
@@ -1327,7 +1327,7 @@ static void loft_set_tagged_child(loft_cx *cx, const loft_tdesc *T, uint16_t tp,
                                   loft_ref src, int free_source) {
     int present = src.store_nr != 0xFFFF && src.rec != 0;
     if (f.store_nr == 0xFFFF || f.rec == 0) {
-        if (free_source && present && src.store_nr != f.store_nr && !loft_free_protected(cx, src)) loft_free_ref(cx, src);
+        if (free_source && present && src.store_nr != f.store_nr) loft_free_ref(cx, src);
         return;
     }
     loft_store_t *s = loft_store_of(cx, f);
@@ -1365,7 +1365,7 @@ static void loft_set_tagged_child(loft_cx *cx, const loft_tdesc *T, uint16_t tp,
     loft_copy_bytes(cx, dst, 0, nw, 0, size);
     loft_st_delete(cx, s, fresh);
     *(uint8_t *) loft_at(cx, s, w, 8) = 2;
-    if (free_source && src.store_nr != f.store_nr && !loft_free_protected(cx, src)) loft_free_ref(cx, src);
+    if (free_source && src.store_nr != f.store_nr) loft_free_ref(cx, src);
 }
 
 /* Stores::slot_write (@PLN219): a whole write through a slot cell — the field write when the cell
