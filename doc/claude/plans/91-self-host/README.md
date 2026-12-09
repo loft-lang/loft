@@ -348,8 +348,9 @@ Three stages, in order:
    ([scope-pass-port.md § The loft-in-loft gate](scope-pass-port.md#the-loft-in-loft-gate)).
    The porter ports against a base; a difference a language change brings in while the port
    is under way is that change's, not the porter's.  The PR that joins the change records each
-   such program in the holdout list, naming the change, and raises `MAX_LIL_FAILS` by exactly
-   those rows, so the list stays complete and attributed.
+   such program in the holdout list and raises `MAX_LIL_FAILS` by exactly those rows, in a
+   commit that names the change (the list itself is rewritten by `lil_check.py --write`, so it
+   carries no comments), so the list stays complete and attributed.
 2. **At parity** — the porter stops.  Every loft change is also tested on loft-in-loft: its legs
    become a required check and a release-gate leg, and a change is complete only when it is
    ported; a new difference is a red the change itself fixes.
