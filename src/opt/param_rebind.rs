@@ -27,6 +27,16 @@
 //!
 //! `LOFT_NO_PARAM_REBIND_OWNER=1` keeps every guard; `LOFT_PARAM_REBIND=report` lists the
 //! parameters it rewrites, `LOFT_PARAM_REBIND=misses` the ones it keeps and why.
+//!
+//! **A parameter never rebound** ([`fold_kept_params`]).  The entry witness is taken for every
+//! heap parameter a release may name — a promoted return buffer handed on to a call
+//! (`fn chain(i) -> V { make(i) }`) among them — and each release asks
+//! `if OpDistinctStore(c, w) …`.  Where nothing in the body can make `c` name another store,
+//! `c` and `w` name the caller's store at every compare after the entry put: the compare is
+//! false, and the guarded release is the empty `else`.  "Can make `c` name another store" is
+//! [`rebinds_slot`] over the body with those releases taken out — a `Set`, a mint, a free, an
+//! `&` pass, a call through a function value — so a writer it does not know keeps the guard.
+//! `LOFT_NO_KEPT_PARAM_GUARDS=1` keeps them; `LOFT_PARAM_REBIND=report` lists them too.
 
 use super::buffer_guards::answers_live_buffer;
 use crate::data::{Data, DefType, Type, Value};
@@ -40,6 +50,8 @@ struct Ops {
     sentinel: u32,
     mint: u32,
     null_ref: u32,
+    alias: u32,
+    distinct: u32,
 }
 
 fn var_is(v: &Value, x: u16) -> bool {
@@ -520,6 +532,141 @@ fn apply(code: &mut Value, param: u16, wit: u16, cx_ops: &Ops, data: &Data, def_
     });
 }
 
+/// The entry witness `w` of a by-value heap parameter `c` in the top statement list, at the
+/// statement that takes it: `w = OpRefAlias(c)` or `OpPutRef(w, c)`.
+fn entry_puts(top: &[Value], data: &Data, d: u32, ops: &Ops) -> Vec<(u16, u16, usize)> {
+    let vars = data.def(d).variables();
+    let mut found = Vec::new();
+    for (at, op) in top.iter().enumerate() {
+        let pair = match op.unspan() {
+            Value::Set(w, val) => match val.unspan() {
+                Value::Call(g, a) if *g == ops.alias && a.len() == 1 => match a[0].unspan() {
+                    Value::Var(c) => Some((*c, *w)),
+                    _ => None,
+                },
+                _ => None,
+            },
+            Value::Call(g, a) if *g == ops.put && a.len() == 2 => {
+                match (a[0].unspan(), a[1].unspan()) {
+                    (Value::Var(w), Value::Var(c)) => Some((*c, *w)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some((c, w)) = pair
+            && c != w
+            && vars.is_argument(c)
+            && !vars.is_argument(w)
+            && !vars.is_captured(c)
+            && !vars.is_captured(w)
+            && !matches!(vars.tp(c).base(), Type::RefVar(_))
+        {
+            found.push((c, w, at));
+        }
+    }
+    found
+}
+
+/// Is `n` the compare `OpDistinctStore(c, w)`, either way round?
+fn is_compare(n: &Value, c: u16, w: u16, ops: &Ops) -> bool {
+    call_is(n, ops.distinct, &[c, w]) || call_is(n, ops.distinct, &[w, c])
+}
+
+/// `code` with every compare of `c` against `w` answered false: an `if` on it becomes its
+/// `else` (a statement that leaves only `null` goes), any other use the constant.
+fn fold_compares(code: &mut Value, c: u16, w: u16, ops: &Ops) {
+    code.map_nodes(&mut |n| {
+        if let Some(stmts) = list_mut(n) {
+            stmts.retain(|s| {
+                !matches!(s.unspan(), Value::If(cond, _, other)
+                    if is_compare(cond, c, w, ops) && matches!(other.unspan(), Value::Null))
+            });
+        }
+        if let Value::If(cond, _, other) = n
+            && is_compare(cond, c, w, ops)
+        {
+            *n = std::mem::replace(other.as_mut(), Value::Null);
+        } else if is_compare(n, c, w, ops) {
+            *n = Value::Boolean(false);
+        }
+    });
+}
+
+/// [`fold_kept_params`] for one function: the parameters whose compares it folded.
+fn fold_function(code: &mut Value, data: &Data, d: u32, ops: &Ops) -> Vec<u16> {
+    let Some(top) = list(code) else {
+        return Vec::new();
+    };
+    let candidates = entry_puts(top, data, d, ops);
+    let mut folded = Vec::new();
+    for (c, w, put_at) in candidates {
+        let Some(top) = list(code) else {
+            break;
+        };
+        // Every compare after the put, in a later top statement: before it `w` is null.
+        let mut compares_before = false;
+        for (at, op) in top.iter().enumerate() {
+            let here = op.any_node(&mut |n| is_compare(n, c, w, ops));
+            compares_before |= here && at <= put_at;
+        }
+        // `w` is written by the put and by null inits ahead of it, nothing else.
+        let null_init = |op: &Value| {
+            matches!(op.unspan(), Value::Set(x, v) if *x == w && matches!(v.unspan(), Value::Null))
+        };
+        let witness_moves = top.iter().enumerate().any(|(at, op)| {
+            at != put_at
+                && op.any_node(&mut |n| writes_slot_here(n, w, data, false))
+                && !(at < put_at && null_init(op))
+        });
+        if compares_before || witness_moves {
+            continue;
+        }
+        let mut trial = code.clone();
+        fold_compares(&mut trial, c, w, ops);
+        if trial == *code || trial.any_node(&mut |n| rebinds_slot(n, c, data)) {
+            continue;
+        }
+        *code = trial;
+        folded.push(c);
+    }
+    folded
+}
+
+/// A parameter never rebound: its compares against its entry witness are false (module doc).
+fn fold_kept_params(data: &mut Data, ops: &Ops, report: bool) -> usize {
+    if crate::keys::env_set("LOFT_NO_KEPT_PARAM_GUARDS") {
+        return 0;
+    }
+    let mut total = 0usize;
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if def.def_type != DefType::Function
+            || matches!(def.code(), Value::Null)
+            || def.is_operator()
+            || !def.rust().is_empty()
+            || !def.native().is_empty()
+            || matches!(def.returned.base(), Type::Iterator(..))
+        {
+            continue;
+        }
+        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let folded = fold_function(&mut code, data, d, ops);
+        data.definitions[d as usize].code = code;
+        if report {
+            for c in &folded {
+                eprintln!(
+                    "param-kept\t{}\t{}",
+                    data.def(d).name(),
+                    data.def(d).variables().name(*c)
+                );
+            }
+        }
+        total += folded.len();
+    }
+    total
+}
+
 /// The rewrite over every function: the number of parameters whose guards it decided.
 pub fn rewrite_program(data: &mut Data) -> usize {
     if crate::keys::env_set("LOFT_NO_PARAM_REBIND_OWNER") {
@@ -534,8 +681,10 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         sentinel: data.def_nr("OpInitRefSentinel"),
         mint: data.def_nr("OpDatabase"),
         null_ref: data.def_nr("OpNullRefSentinel"),
+        alias: data.def_nr("OpRefAlias"),
+        distinct: data.def_nr("OpDistinctStore"),
     };
-    let mut total = 0usize;
+    let mut total = fold_kept_params(data, &ops, mode == "report");
     for d in 0..data.definitions() {
         let def = data.def(d);
         if def.def_type != DefType::Function
