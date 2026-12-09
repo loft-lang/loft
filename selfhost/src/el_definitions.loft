@@ -3379,7 +3379,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       e.b.data.definitions[e.context].operator_form = true;
     }
   } else {
-    e.context = el::def_nr(e, key);
+    // (The definition pass 1 registered under this source's own key — `@FR-F-Std`: a program's
+    // function named like a private standard-library item is its own.)
+    e.context = el::written_nr(e, key);
   }
   if e.context < 0 {
     return "";

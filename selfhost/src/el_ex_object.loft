@@ -29,6 +29,7 @@ use el_ex_loop;
 use el_ex_pattern;
 use el_ex_name;
 use el_ex_into;
+use el_diag;
 
 pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
@@ -2760,7 +2761,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     if e.declined.contains(name) {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    el::refuse(e, "a call of an unknown function: {name}");
+    el_diag::unknown_function(e, at, name, el_vars::var(vars, name) >= 0);
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if hinted_literal(e, d, args, 0, built) {
