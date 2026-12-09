@@ -1,0 +1,9 @@
+// @PLN236 P4-D27 probe — a range start no rule walks, or a cast after a range end, is refused by the rule (`@FR-I-Range`, `@FR-I-Cursor`).
+fn main() {
+  s = ""; for c in 1.5..3.5 { s += "{c} "; }
+  t = ""; for c in 0.2..=2.9 { t += "{c} "; }
+  u = ""; for c in rev(1.5..3.5) { u += "{c} "; }
+  w = ""; for c in 1.5.. { w += "{c} "; if len(w) > 20 { break; } }
+  f: single = 1.5f; x = ""; for c in f..3.0f { x += "{c} "; }
+  println("[{s}] [{t}] [{u}] [{w}] [{x}]");
+}
