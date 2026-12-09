@@ -195,6 +195,15 @@ among them (`LOFT_NO_ANSWER_SLOT_GUARDS=1`); `n_flag_num` stays, correctly — `
 buffer.  Cell: `rules/ownership/O-Buffer/a-call-read-on-any-path-answering-only-its-buffer-…`
 (9 guards decided, a keeping twin), falsified on the interpreter by dropping the callee clause.
 
+*The pass's compile time (2026-12-09).*  `opt::buffer_guards` took 328 s of the self-host
+stage `lil_elab`'s 390 s `close_program`: each body-wide question was asked per guard — the
+always-null test per pair, the minted pair's slot writes per pair, `decide_list`'s search for
+the binding statement re-walking every earlier statement per guard, `answer_slots` walking the
+body twice per binding.  Each is now gathered in one walk per function and read per guard
+(`Writes`, `always_null_slots`, `SlotWrites`; the write rule has one home,
+`use_analysis::slots_written_here`).  5.7 s; the optimised IR of 2867 programs (the corpus and
+the suite) byte-identical.  `loop_record` (41 s) is now the stage's largest `close_program` part.
+
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
 slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
