@@ -255,12 +255,12 @@ the alternative that checks exactly that, and the rules it applies lock with rin
 chapters for behaviour no probe found wrong; L does not fit the services that exist.
 
 Under E the four take the rule's answer: `τ?`, or the type's default where a missing value
-means empty — a choice of meaning, § Under E: null, or the type's default.
+means empty — a choice of meaning, § Under E: null, or the type's default — ruled N.
 
 Measured: cells `s01`–`s08` on both backends, the use counts, the declarations in
 `default/*.loft`.  Assumed: these four are all; the guard E asks for is what would show it.
 
-### Under E: null, or the type's default
+### Under E: null, or the type's default — ruled N
 
 E left the choice to the builder; it is not one.  The two answers differ in meaning: with the
 default, an unset variable and one set to `""` read the same, and a JSON `0` reads as a
@@ -287,7 +287,7 @@ mismatch does.
 | **S** split: `env_variable` `text?`, the extractors their default | each where its callers are | the extractors' callers keep compiling; a mismatch is then a silent `0`, the one thing STDLIB.md says it is not |
 | **T** two functions, as Go: `env_variable -> text` with `""`, and a `text?` lookup | both questions spelled | the 313 `??` sites change silently, as under D, unless moved to the lookup |
 
-**Recommended: N.**  It is `(N-Domain)`'s answer, the run-time's present behaviour, what
+**Ruled — under E (owner, 2026-12-09): N.**  It is `(N-Domain)`'s answer, the run-time's present behaviour, what
 STDLIB.md says of the extractors and what `as_bool` already declares; every warning it adds
 sits where a missing value is today read without a check.  D and T change working code
 without a word, which is the one cost the soft freeze does not take.
