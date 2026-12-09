@@ -601,6 +601,17 @@ fn callee_safe(
     err.map_or(Ok(()), Err)
 }
 
+/// Does `v` leave through a `return` on every path: a `return`, a branch both of whose arms
+/// leave, or a block one of whose statements does (what follows never runs)?
+fn leaves(v: &Value) -> bool {
+    match v.unspan() {
+        Value::Return(_) => true,
+        Value::If(_, t, f) => leaves(t) && leaves(f),
+        Value::Block(bl) if bl.name != "Object" => bl.operators.iter().any(leaves),
+        _ => false,
+    }
+}
+
 struct Cx<'a> {
     data: &'a Data,
     vars: &'a Function,
@@ -652,12 +663,29 @@ impl Cx<'_> {
         }
     }
 
-    /// An exit answers the parameter, the buffer, or a literal that yields the buffer.
+    /// An exit answers the parameter, the buffer, or a literal that yields the buffer — or it
+    /// is a branch each arm of which does (`if c { s } else { S { …, ..s } }`, the parser's
+    /// `literal_exits_into_buffer` builds such an arm's literal into the buffer).  An arm
+    /// that leaves through a `return` of its own is judged at that `return`, which
+    /// `callee_safe` visits apart.
     fn exit_ok(&self, e: &Value) -> Result<(), &'static str> {
         match e.unspan() {
             Value::Var(v) if *v == self.p_var || *v == self.buf_var => Ok(()),
             Value::Return(inner) => self.exit_ok(inner),
             Value::Block(bl) if bl.name == "Object" && self.yields_buffer(bl) => Ok(()),
+            Value::If(_, t, f) => {
+                self.exit_ok(t)?;
+                self.exit_ok(f)
+            }
+            Value::Block(bl) if bl.name != "Object" => {
+                if bl.operators.iter().any(leaves) {
+                    return Ok(());
+                }
+                match bl.operators.last() {
+                    Some(last) => self.exit_ok(last),
+                    None => Err("an exit answers neither the parameter nor the buffer"),
+                }
+            }
             _ => Err("an exit answers neither the parameter nor the buffer"),
         }
     }

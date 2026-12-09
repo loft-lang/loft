@@ -5918,7 +5918,11 @@ answered here rather than decided in the code.
                  R-MoveLast delivers it — a relocation where the stores are one, the
                  deep copy where they are not — after the old field's owned heap is
                  released (H-ClearRelease); an exit `return d` answers the buffer
-                 itself and moves nothing.  The call site binds nothing and frees
+                 itself and moves nothing.  A branch exit is judged arm by arm, each arm
+                 one of these exits, however it is spelled: a tail `if c { d } else
+                 { Doc { …, ..d } }`, `return if …`, a `return` in each arm, or `if c
+                 { return d; }` before a tail literal (F-Ret: the literal arm builds
+                 into the buffer as a lone literal exit does).  The call site binds nothing and frees
                  nothing: x's store stays x's, freed at x's scope exit as before, and
                  the call's own hidden buffer is never minted (O-LazyBuffer);
                  O-Buffer's destination clause is what makes this buffer no store of

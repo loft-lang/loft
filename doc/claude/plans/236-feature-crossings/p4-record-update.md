@@ -311,24 +311,23 @@ the callee's buffer, and an exit that updates the parameter (`State { tick: s.ti
 ..s }`) copies that record onto itself, which leaves it as it is, then writes the named
 fields.  `cost/t04`: 8000 steps over 10000 integers take 1 ms (12 with
 `LOFT_NO_REBIND_PLACE`).  A fresh exit's empty vector field is cleared in the record,
-not zeroed, so a reset arm is admitted too.  Admitted: `inplace/s01`, `s03`, `s05`,
-`s06`; guards `loft-suite/rules/rewrites/R-Rebind/a-rebind-whose-callee-updates-its-parameter-writes-the-fields-in-place`,
-`…/a-rebind-whose-callee-resets-a-vector-field-empties-it`.  A text value, a child
+not zeroed, so a reset arm is admitted too.  An exit that answers the parameter on one
+arm and an update of it on the other is admitted however it is spelled: a tail `if`,
+`return if …`, a `return` in each arm, an early `return s`.  The literal arm builds into the
+buffer as a lone literal exit does (`literal_exits_into_buffer` reads the bare tail as an
+exit, arm by arm).  `cost/t13`: 4000 steps over 10000 integers take 0 ms in every spelling
+(5 to 6 with `LOFT_NO_REBIND_PLACE`), on both backends.  Admitted: `inplace/s01`, `s02`,
+`s03`, `s05`, `s06`; guards `loft-suite/rules/rewrites/R-Rebind/a-rebind-whose-callee-updates-its-parameter-writes-the-fields-in-place`,
+`…/a-rebind-whose-callee-resets-a-vector-field-empties-it`,
+`…/a-rebind-whose-callee-answers-its-parameter-or-an-update-of-it-writes-in-place`.  A text value, a child
 exchange, a vector built from the parameter and a value with an effect keep the copy, as
-do three shapes whose cause is outside the rebind:
+do two shapes whose cause is outside the rebind:
 
-- `s02`, a tail `if` with one arm answering the parameter and the other an update of it.
-  The join of a view and a literal is delivered through a work reference the scope pass
-  frees where the view arm ran (`__ret_N`, `OpFreeRefIfDistinct`), so the literal never
-  builds into `__retbuf`.  The same holds with a `return` in each arm.  Only
-  `if c { return s; } State { …, ..s }` builds into the buffer and is admitted.  To admit
-  the others, the promotion ladder (`classify_ret_promotion`) must give the literal arm of
-  such a join the buffer.
 - `s04`, a composition `tick(logit(s))`: the callee's buffer is promoted onto a local.
 - `t05`, the tree insert: the local is nullable, and the place is a nullable child field
   whose value is a recursive call.
 
-Each of the three keeps its one copy and answers right.  What is built already is also what writes through a view, against P4-R1
+Each of the two keeps its one copy and answers right.  What is built already is also what writes through a view, against P4-R1
 ([§ The whole write to a view](#the-whole-write-to-a-view--ruled-p4-r1)).
 
 ## Found on the way
