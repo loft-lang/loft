@@ -44,6 +44,10 @@ pub fn byte_code_with_store(
 /// program BEFORE taking the image (`main.rs`) and a warm load marks the decoded `Data`
 /// closed: closing it again from the degraded table laid frames out differently and freed a
 /// caller's store (loft#1858).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the program's closing passes in their one order"
+)]
 pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     if data.program_closed {
         return;

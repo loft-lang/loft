@@ -6689,6 +6689,10 @@ fn raise_generator_spent_reads(
 /// variable (`-` when the source names none), the destination, the `(H-Move)` verdict
 /// (`src/lease.rs`), and `frees-source` when the op frees its source — then the count, which is
 /// printed even when it is zero.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the IR printing a line per copy site; its columns are read in place"
+)]
 pub fn drop_copy_census(
     data: &Data,
     diags: &mut crate::diagnostics::Diagnostics,
@@ -8236,6 +8240,10 @@ fn with_view_groups(
     acc
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one lint pass whose cases share the liveness it builds; a split would hand that state through"
+)]
 pub fn warn_dead_stores(
     data: &Data,
     diags: &mut crate::diagnostics::Diagnostics,
@@ -8412,10 +8420,6 @@ pub fn warn_dead_stores(
 ///
 /// Order-insensitive, so an under-approximation: a field read anywhere in the body, before
 /// the write or in a later loop pass, keeps it quiet.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "shares call-graph confinement and answer-apart memos across warn_dead_stores"
-)]
 fn report_lost_field_writes(
     data: &Data,
     def: &crate::data::Definition,
@@ -9045,6 +9049,10 @@ impl PathLive<'_> {
     /// copy is named only as the argument of such a call: `g = balustrade_quads(q, a, b)` in a
     /// loop writes `q` and reads it only to write it.  Any other shape answers no, so a read
     /// stays a read.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match over the IR node kinds a write can take"
+    )]
     fn writes_only_the_copy(&mut self, node: &Value) -> bool {
         let data = self.data;
         let top = node.unspan();
