@@ -6121,7 +6121,11 @@ to bisect to.
   test already frees nothing when the result is its argument.  Admission reads the
   callee's IR (the parser lowered it first): every exit answers the parameter or a literal
   into `__retbuf` whose writes consult the parameter only through the staged temps or the
-  same-field self-view replace, and no vector field keeps a zeroing default.  DECLINES,
+  same-field self-view replace, and no vector field keeps a zeroing default; an update of
+  that parameter, `S { f: e, ..p }`, is such a literal, its base copy ahead of every write a
+  record copied onto itself at the site (left as it is on both backends), so a reducer
+  `s = step(s)` writes its fields into `s` (@PLN236 C17 U4, guard
+  `a-rebind-whose-callee-updates-its-parameter-writes-the-fields-in-place`).  DECLINES,
   measured on the cells: a text or reference field read off the parameter (not staged),
   a vector read at another of the parameter's fields (the two-vector swap), a vector
   field built from a literal list or omitted, a chain exit, a promoted buffer, the local

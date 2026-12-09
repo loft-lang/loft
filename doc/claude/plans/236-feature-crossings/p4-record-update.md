@@ -303,8 +303,19 @@ target and by what the named field holds (fifteen programs, each answering right
 | a constant, another variable, a call that does not mention the base | **no copy** — the field write | two copies: the element to a temporary, the temporary back |
 | a read of the base (`u.hp + 1`), a call handed the base | **no copy** of the base where no value may write it: each is bound to a temporary, then written, and a record or vector read from the base is copied as `s = u.j` is, where a field write would change it (P4-N1, P4-N3); a value that may write the base (a call, a block, a function value) keeps the copy | **no copy** where the place is spelled with reads only and its base is that place: staged as a local's, the fields written into the place; a value that may write a variable the place names (the container, an index) keeps the copy |
 
-So C17 has left to build: U4.  `cost/t02`: 20000 updates of an element holding 10000
-integers take 1 ms (80 with `LOFT_NO_UPDATE_STAGE`), of a field 0 (40).  What is built already is also what writes through a view, against P4-R1
+`cost/t02`: 20000 updates of an element holding 10000 integers take 1 ms (80 with
+`LOFT_NO_UPDATE_STAGE`), of a field 0 (40).
+
+U4 is `@FR-R-Rebind` one shape wider: at `s = step(s)` the caller hands `s`'s record in as
+the callee's buffer, and an exit that updates the parameter (`State { tick: s.tick + 1,
+..s }`) copies that record onto itself, which leaves it as it is, then writes the named
+fields.  `cost/t04`: 8000 steps over 10000 integers take 1 ms (12 with
+`LOFT_NO_REBIND_PLACE`).  Admitted: `inplace/s01`, `s05`, `s06`; guard
+`loft-suite/rules/rewrites/R-Rebind/a-rebind-whose-callee-updates-its-parameter-writes-the-fields-in-place`.
+A text value, a child exchange, a vector built from the parameter and a value with an
+effect keep the copy, as do `s02` (an exit answering the parameter inside an `if`), `s03`
+(a fresh value with a vector field), `s04` (a composition) and the tree insert `t05` (a
+nullable local).  What is built already is also what writes through a view, against P4-R1
 ([§ The whole write to a view](#the-whole-write-to-a-view--ruled-p4-r1)).
 
 ## Found on the way
