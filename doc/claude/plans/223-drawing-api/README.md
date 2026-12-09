@@ -11,8 +11,8 @@ state, the steps, and the probes the design rests on.
 
 ## Status
 
-**Design written, awaiting approval** (`status:need-approval`).  Steps A1 and A2 are done; B1
-waits on a loft release that carries loft#2596, loft#2597 and the escaping-holder fix.
+**Active.**  Steps A1 and A2 are done.  B1 waits on a loft release that carries the
+escaping-holder fix (loft#2859); loft#2596 and loft#2597 are in 2026.12.0.
 
 ## Goal
 
@@ -67,11 +67,11 @@ and `--native`.  Each file's header says what holds.
 | `const_is_deep.loft` | A draw's receiver cannot be `const`: the receiver is what a draw changes |
 | `reference_field_drops_once.loft` | loft#2597, the fix the materials stand on |
 | `window_moved_into_a_record.loft` | **Why a mesh does not remember its window**: a moved window leaves the mesh naming the old record |
-| `holder_outlives_its_window.loft` | A holder returned past its owner draws on a closed window (loft3 has it) |
+| `holder_outlives_its_window.loft` | A holder returned past its owner keeps its window open (loft#2859) |
 | `census.sh <src dir>…` | Call sites by kind in a user's source: what each frame pays in state and target switches |
 
-The two that fail today decide where references are allowed: a short-lived pass to its
-window, and a material to records that never change.
+`window_moved_into_a_record` still fails, and decides where references are allowed: a
+short-lived pass to its window, and a material to records that never change.
 
 ## Timing backlog
 
