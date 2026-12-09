@@ -113,6 +113,8 @@ fn number(v: &Value, pos: &mut usize, order: &mut Order) {
     if let Value::Var(x) = v {
         order.reads.push((here, *x));
     }
+    // A `Value::Span` is a node of its own here, numbered before the node it wraps, as
+    // `visit` meets it; so the statement lists are read off the node itself, not its unspan.
     let stmts = match v {
         Value::Block(b) | Value::Loop(b) => Some(&b.operators),
         Value::Insert(ops) => Some(ops),
