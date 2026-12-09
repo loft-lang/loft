@@ -2,5 +2,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 C23 probe — what a program reaches by a word after `#` (c23-internal-names.md).
 // A text loop is moved to a byte inside a character: `z` is never visited.
-// TODAY: aé|
+// EXPECT: error:
+// TODAY, before C23-R5 is built: aé|
 fn main() { s = ""; for c in "aéz" { s += "{c}"; if c#index == 0 { c#next = 2; } } println("{s}|"); }

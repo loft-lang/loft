@@ -1,7 +1,7 @@
 # C23 — What the language keeps for itself in a program's namespaces
 
-**Status: evaluated 2026-12-09; C23-R3 and C23-R4 ruled, the mechanisms recommended and
-not ruled.**  Measured on `main` at
+**Status: evaluated 2026-12-09; C23-R3, C23-R4 and C23-R5 ruled, the two mechanisms
+recommended and not ruled.**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The companion of
 [c23-named-hooks.md](c23-named-hooks.md), which holds the definitions the compiler calls by
 their name; the cells are in [probes/c23-named-hooks/](probes/c23-named-hooks/) (`inside/`,
@@ -200,7 +200,20 @@ reach and which would stay; that nothing outside this machine calls one of the 5
 functions that leave; and that the 15 lookups by name are all of them — a name built in two
 steps was not searched for.
 
-## Open with the owner — may a program assign a loop word?
+## Ruled — C23-R5 (owner, 2026-12-09): a loop word is read, never written
+
+*"do A they were never designed as a variable but as a view."*
+
+**`x#index`, `x#count`, `x#first`, `x#last` and a text's `c#next` are a look at the loop's
+state, and no place.**  A program reads one; it does not assign it, pass it to a `&`
+parameter or bind it with `&`.  Each of the three is refused at compile time.  A file's
+`f#next = pos` is not a loop word and is not covered.
+
+The cells that hold the ruling are `door/d02`–`d07`, `d10` and `d11`: each expects a
+refusal and answers a value until the rule is built.  `door/d08` is refused already, by a
+message that names `OpEqInt`; under the rule it gets the message the others get.
+
+What the ruling was decided on:
 
 Reading `x#index`, `x#count`, `x#first` and `x#last` is documented.  Assigning one is not,
 and is accepted.  What it does today, the same on both backends:
@@ -234,7 +247,7 @@ self-hosted compiler; every match is a comment that describes the compiler's own
 | existing programs that change | none | none | none |
 | what a jump is written as | `while` with the program's own index (`door/d09`, the same `10 40 50`) | `x#index = n` | `x#index = n` |
 
-**Recommended: A, stated as "a loop word is a value, not a place".**  The position of a loop
+**Recommended, and ruled: A, stated as "a loop word is a value, not a place".**  The position of a loop
 is the compiler's, which is C23-R3 applied to a variable.  The rule has to be about the
 place and not about the `=` sign, because a program reaches the same write three ways, each
 the same jump on both backends: the assignment (`door/d04`), a `&` parameter
