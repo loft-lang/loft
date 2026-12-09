@@ -1,0 +1,3 @@
+// @PLN236 P4-D28 probe — a range over a `&` bound walks its value (`@FR-I-Range`, `@FR-I-For`); want.txt holds the hand values.
+fn w(a: &integer) -> text { a += 0; it = (a..6) as iterator<integer>; s = ""; for x in it { s += "{x} "; } s }
+fn main() { k = 4; r = w(k); println("[{r}] k={k}"); }
