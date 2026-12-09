@@ -1,0 +1,33 @@
+diff --git a/src/parser/walk_follow.rs b/src/parser/walk_follow.rs
+--- a/src/parser/walk_follow.rs
++++ b/src/parser/walk_follow.rs
+@@ -520,11 +520,7 @@
+         // cursor until the element itself goes; then the cursor is the index, where the
+         // element after it now is.  So it reads the cursor (`@FR-I-Position`).  A slice reads
+         // its cursor already, and a reverse walk the index below, which the fix-ups keep.
+-        if let Own::Next(next) = own {
+-            for stmt in body.iter_mut() {
+-                last_reads_cursor(stmt, index, next, ids);
+-            }
+-        }
++        let _ = last_reads_cursor;
+         let w = Walked {
+             index,
+             vectors,
+@@ -533,7 +529,7 @@
+             views: views.as_ref(),
+             kept: std::cell::Cell::new(false),
+             own,
+-            bound: slice.map(|(lo, hi)| if rev { lo } else { hi }),
++            bound: None,
+         };
+         for stmt in body {
+             self.follow_in(stmt, &w);
+@@ -611,6 +607,7 @@
+         if let Value::Call(d, args) = node.unspan()
+             && *d == w.ids.clear
+             && names_walked(args.first(), w.vectors)
++            && false
+         {
+             let mut ops = vec![node.unspan().clone(), v_set(w.index, Value::Int(-1))];
+             match w.own {

@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// t05 with `T` a text.
+// EXPECT: seven
+fn keep<T>(x: T) -> fn() -> T { fn() -> T { x } }
+fn main() { a = keep("seven"); println("{a()}"); }

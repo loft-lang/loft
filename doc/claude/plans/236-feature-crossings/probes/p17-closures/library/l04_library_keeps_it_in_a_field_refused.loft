@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// decided (@C116): a capturing closure handed to a function that keeps it is refused at the argument — also when the function is a library's.
+// EXPECT: error: a capturing closure cannot be passed to 'hold' as 'f'
+use clolib::*;
+fn main() { n = 0; h = hold(fn() -> integer { n += 1; n }); println("{h.f()} {n}"); }

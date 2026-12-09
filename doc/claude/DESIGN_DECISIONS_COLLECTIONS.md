@@ -246,4 +246,4 @@ Decided 2026-12-07 (owner) — [record](DESIGN_DECISIONS-history.md#c195--a-vect
 `rewrites/R-WalkPlain/a-walk-that-moves-its-own-vector-follows-each-move-without-the-table`
 (the form) and `iteration/I-Position/a-generator-that-walks-a-vector-follows-the-moves-its-caller-makes`
 (a class the table keeps).
-**Catalogue:** `(I-Position)`, `(R-WalkPlain)` · [plans/241-walks-at-compile-time](plans/241-walks-at-compile-time/README.md).
+**Catalogue:** `(I-Position)`, `(R-WalkPlain)` · [INTERNALS.md § Vector walks](INTERNALS.md#vector-walks-the-plain-step-the-fix-ups-and-the-table).

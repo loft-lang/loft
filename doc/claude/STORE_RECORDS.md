@@ -254,8 +254,8 @@ the free that ended the store (`(ended at line L by OpFreeRefIfDistinct(x))`).  
 of a block is its value is one reading shared with the C writer
 (`op_sets::is_release_statement`): a release after the value, a witness's with its reset
 included, yields none.
-A call the interpreter brackets only on its copy arm (F9c, F7-copy, R2b) is read bracketed there
-alone (`LOFT_RECORDS_BRACKET_EVERY_BIND=1` reads every bind of a call bracketed).  A callee that
+A copy arm's source-free (F9c, F7-copy, R2b) releases the answer's stores except those a
+reference argument holds after the call, as both writers compare.  A callee that
 writes a fresh value through a `&` argument ends the caller's old store and binds the argument to
 a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain
 parameter argument with no `n_protect_store_frees` witness reports `wrong-end`
@@ -503,10 +503,16 @@ else { P { … } }`) keeps the value form at a first bind of a local assigned ag
 `??` to its owner slot; `LOFT_NO_WRITE_OUT_NCC_ARM=1` writes the bind out per arm, and the frame
 frees the `??`'s stores under the escaping closure: the records report a closure record handed
 back whose capture slot names a store the frame already released (`leaving_captures`).
-A collection walk or `as iterator<T>` cursor whose source place is replaced with `=` during the
-walk (inline, through a `&` or holder callee, or through `CallRef`) copies the source at walk
-start (`Parser::isolate_replaced_walk_sources`, `@FR-I-Replace`); `LOFT_NO_WALK_REPLACE_COPY=1`
-skips the copy, and the records follow a snapshot scratch (`n_hash_sorted`, `n_radix_sorted`,
+A collection walk or `as iterator<T>` cursor whose source place is replaced during the walk
+(with `=` inline, through a `&` or holder callee, or through `CallRef`, or by a same-key insert
+into the keyed collection holding it) copies the source into a store of the walk's own
+(`Parser::isolate_replaced_walk_sources`, `@FR-I-Replace`): at the first statement that replaces
+it where the body replaces it in sight (`isolate_at_the_replace`; a vector's store is made empty
+before the walk and filled there, a keyed collection's made there), else at walk start.  The frame frees it at the walk's end, as a
+local of the walk's block.  The records read the switch (`walk switch`, guarded by the walk's
+`__walk_rep_N` flag) as the walk moving onto its copy on every path past the guard, since the
+guard skips it only where an earlier pass made it; the copy's fill inside the switch replaces
+no collection a walk is on.  `LOFT_NO_WALK_REPLACE_COPY=1` skips the copy, and the records follow a snapshot scratch (`n_hash_sorted`, `n_radix_sorted`,
 `n_spatial_range`, `n_trie_prefix`) as placed in its collection's store so `OpReplaceKeyed`
 (inline or through a `&` callee) ends the scratch's generation (`use-after-end`).
 An inline generator or cursor handle argument (`step(gen())`, `step(held().v as iterator<T>)`, or
@@ -703,12 +709,11 @@ never the store the caller handed (loft#2686); `LOFT_NO_C_JOIN_ENTRY_GUARD=1` fr
 again, which the lowering census names `join-arg-bare`, an arm the interpreter never takes.  A nullable local, whose
 displaced free waits until after the bind, joins too when
 the value is a call that does not read it, with its slot reset first so the copy arm mints a
-store of its own; `LOFT_NO_STASHED_JOIN=1` copies it.  A copied call result's bracket
-protects the stores the reference arguments hold AFTER the call (`@FR-O-Move`), as the C
-writer compares against them: a callee that re-points a `&` argument and answers its old
+store of its own; `LOFT_NO_STASHED_JOIN=1` copies it.  A copied call result's source-free
+spares the stores the reference arguments hold AFTER the call (`@FR-O-Move`), a store-number
+compare in both writers: a callee that re-points a `&` argument and answers its old
 store hands that store to the copy, and one that answers the new store hands over a store the
-argument still holds.  `LOFT_NO_PROTECT_AFTER_CALL=1` brackets the call itself again, which
-leaks the first and frees the second while the argument holds it.  `re_bind` itself frees nothing a
+argument still holds.  `re_bind` itself frees nothing a
 keyed local displaces when its null init minted nothing and every value it is bound to is a null
 or a borrow (`__kvb_N = b.0`): it never holds a store (`LOFT_KEYED_VIEW_DISPLACED_FREE=1`).  A writer row's `lowering=` asks
 `bind_lowering` over the IR the writer reads; the bytecode writer changes some variables' deps

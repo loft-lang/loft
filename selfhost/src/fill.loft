@@ -2378,6 +2378,12 @@ pub fn op_cursor_next_pos(s: state::State) {
   s.put_stack_i64(new_value);
 }
 
+pub fn op_walk_onto(s: state::State) {
+  walk = s.get_stack_i64();
+  vec = s.get_stack_dbref();
+  crt::walk_onto(vec.store_nr, vec.rec, vec.pos, walk ?? 0);
+}
+
 // The operator in slot `op` run on `s`; false for an operator without a `#loft` template.
 pub fn execute(s: state::State, op: integer) -> boolean {
   match op {
@@ -2770,6 +2776,7 @@ pub fn execute(s: state::State, op: integer) -> boolean {
     386 => op_cursor_set_pos(s),
     387 => op_cursor_index(s),
     388 => op_cursor_next_pos(s),
+    389 => op_walk_onto(s),
     _ => return false,
   }
   true

@@ -345,6 +345,98 @@ fn run() -> integer {
     .result(Value::Int(8_000_900));
 }
 
+// `@FR-O-Witness` (loft#2848) — a local with an owner witness is never freed by name: the frame
+// releases its store through the witness.  The debug build's leak checker must read that leg as
+// the emitter does, or it calls the local a leak.  `x` is captured over `mk(1)`'s store and then
+// rebound to a copy of `base.inner` (`@FR-B-Copy`): 40 * 100 + 1, and `base` keeps 40.
+// @falsified-at: dc17c73ce8 (main) under debug assertions — `check_ref_leaks` panics on `x`.
+#[test]
+fn issue_2848_a_witnessed_captured_local_is_released_through_its_witness() {
+    code!(
+        "struct In { v: integer }
+struct Bx { inner: In }
+fn mk(n: integer) -> In { In { v: n } }
+fn early(base: Bx) -> integer {
+    x = mk(1);
+    f = fn() -> integer { x.v };
+    x = base.inner;
+    x.v = 9;
+    base.inner.v * 100 + f()
+}
+fn run() -> integer {
+    b = Bx { inner: In { v: 40 } };
+    early(b) * 100 + b.inner.v
+}"
+    )
+    .expr("run()")
+    .result(Value::Int(400_140));
+}
+
+// `@FR-Disp-Dynamic`, `@FR-Disp-Return` (loft#2849) — a dynamic call that omits a defaulted
+// parameter builds a dispatcher with fewer visible positions than its leaf; the leaf's text
+// return names its buffer, which the dispatcher forwards as `__fwd_0`, so the dispatcher's
+// return dep is renumbered into its own attributes.  The answers are each leaf's, with its own
+// defaults, and a write to the bound answer stays in it.
+// @falsified-at: dc17c73ce8 (main) under debug assertions — the dep-space assert in
+//   `returns_borrowed_view` on `n_ed__dyn_XEnt`.
+#[test]
+fn issue_2849_a_dispatcher_over_omitted_defaults_returns_its_own_buffer() {
+    code!(
+        "enum XEnt { XFire { n: integer }, XIce { n: integer } }
+fn ed(e: XEnt, k: integer = 5, t: text = \"d\") -> text { \"ent {e.n} {k} {t}\" }
+fn ed(e: XIce, k: integer = 6) -> text { \"ice {e.n} {k}\" }
+fn run() -> text {
+    s = \"\";
+    for i in 0..4 {
+        y: XEnt = if i % 2 == 0 { XFire { n: i } } else { XIce { n: i } };
+        r = ed(y);
+        r += \"!\";
+        s += \"{r}|\";
+    }
+    s
+}"
+    )
+    .expr("run()")
+    .result(Value::str("ent 0 5 d!|ice 1 6!|ent 2 5 d!|ice 3 6!|"));
+}
+
+// `@FR-I-Cursor` (loft#2850) — a `for` over a type with `operator next` types its loop
+// variable from `next`'s declared item, whose deps are `next`'s ATTRIBUTE indices (a heap item
+// names its hidden buffer).  Kept, they named whichever local of the loop's frame held that
+// number — here the first loop's `b#index` — which the vector loop then wrote.  The item's
+// deps are the bind's to give, never the declaration's.
+// @falsified-at: dc17c73ce8 (main) under debug assertions — `@PLN120 A` in codegen: no store
+//   span for `b#index`.
+#[test]
+fn issue_2850_a_cursor_item_takes_no_deps_from_the_declaration() {
+    code!(
+        "struct Flip { n: integer, max: integer }
+pub operator next(self: Flip) -> boolean? {
+    if self.n >= self.max { return null; }
+    self.n += 1;
+    self.n % 2 == 1
+}
+struct Pairs { n: integer, max: integer }
+pub operator next(self: Pairs) -> vector<integer>? {
+    if self.n >= self.max { return null; }
+    self.n += 1;
+    [self.n, self.n * 10]
+}
+fn run() -> text {
+    st = \"\";
+    for b in Flip { n: 0, max: 4 } { st += \"{b},\"; }
+    co = [for b in Flip { n: 0, max: 2 } { b }];
+    fm = \"{for b in Flip { n: 0, max: 2 } { b }}\";
+    pv = [for p in Pairs { n: 0, max: 3 } { len(p) + p[1] }];
+    \"{st}{co}{fm}{pv}\"
+}"
+    )
+    .expr("run()")
+    .result(Value::str(
+        "true,false,true,false,[true,false][true,false][12,22,32]",
+    ));
+}
+
 // Within-frame closures keep working: the record's frame-exit free cascades
 // the captured store, so nothing leaks and the capture stays live for the
 // whole frame.

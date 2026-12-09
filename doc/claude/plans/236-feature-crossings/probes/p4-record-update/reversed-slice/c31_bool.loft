@@ -1,0 +1,5 @@
+enum C { Ra, Gr, Bl }
+struct P { x: integer, y: integer }
+fn main() {
+  w = [true, false, false]; a = w[rev(0..2)]; println("{a}");
+}

@@ -143,6 +143,8 @@ static loft_ref loft_sorted_new(loft_cx *cx, loft_ref c, uint32_t size) {
         ? loft_st_resize(cx, s, r, loft_vec_cap_words(cx, loft_vec_grown(cx, len + 2, size), size)) : r;
     if (nr != r) {
         loft_set_u32(cx, s, c.rec, c.pos, nr);
+        /* A walk over a vector inside one of the records follows them (`@FR-I-Position`). */
+        loft_walk_rekey(cx, c.store_nr, r, nr);
         r = nr;
     }
     e.rec = r;
@@ -173,6 +175,9 @@ static void loft_sorted_finish(loft_cx *cx, loft_ref c, uint32_t size, const lof
     if (p < len) memmove(base + 8 + (p + 1) * size, base + 8 + p * size, (size_t) (len - p) * size);
     memmove(base + 8 + p * size, base + latest, size);
     loft_set_u32(cx, q.s, q.vrec, 4, len + 1);
+    /* The records from `p` on moved up one: a walk over a vector inside one of them follows
+     * its record (`@FR-I-Position`). */
+    loft_walk_inserted(cx, c, (loft_word) p, 1, size);
 }
 
 /* The element `e` leaves the sorted: its successors move down. */

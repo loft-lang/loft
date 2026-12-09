@@ -545,7 +545,7 @@ pub fn vector_buffer_reset(db: &DbRef, stores: &mut Allocations) {
     }
 }
 
-pub fn sorted_new(db: &DbRef, size: u32, stores: &mut [Store]) -> DbRef {
+pub fn sorted_new(db: &DbRef, size: u32, stores: &mut Allocations) -> DbRef {
     // Keep an extra record between the current and the new one.
     // This is needed to allow to create a new open space to move the new record to.
     let store = keys::mut_store(db, stores);
@@ -577,6 +577,9 @@ pub fn sorted_new(db: &DbRef, size: u32, stores: &mut [Store]) -> DbRef {
         };
         if new_sorted != sorted_rec {
             store.set_u32_raw(db.rec, db.pos, new_sorted);
+            // A walk over a vector inside one of the records follows them to the new record
+            // (`@FR-I-Position`), as a vector's growth tells it.
+            crate::walks::rekey(db.store_nr, sorted_rec, new_sorted, stores);
             sorted_rec = new_sorted;
         }
         // When an existing allocation has `length == 0` (after `coll[key] = null`
@@ -593,7 +596,7 @@ pub fn sorted_new(db: &DbRef, size: u32, stores: &mut [Store]) -> DbRef {
     }
 }
 
-pub fn sorted_finish(sorted: &DbRef, size: u32, keys: &[Key], stores: &mut [Store]) {
+pub fn sorted_finish(sorted: &DbRef, size: u32, keys: &[Key], stores: &mut Allocations) {
     let sorted_rec = keys::store(sorted, stores).get_u32_raw(sorted.rec, sorted.pos);
     let length = keys::store(sorted, stores).get_u32_raw(sorted_rec, 4);
     if length == 0 {
@@ -645,6 +648,9 @@ pub fn sorted_finish(sorted: &DbRef, size: u32, keys: &[Key], stores: &mut [Stor
         size as isize,
     );
     store.set_u32_raw(sorted_rec, 4, length + 1);
+    // The records from `pos` on moved up one: a walk over a vector inside one of them follows
+    // its record (`@FR-I-Position`), as an insert into a vector tells it.
+    crate::walks::inserted(sorted, i64::from(pos), 1, size, stores);
 }
 
 /// Place the record `rec` in the `ordered` collection at `sorted` by its key, and answer the
@@ -656,7 +662,7 @@ pub fn sorted_finish(sorted: &DbRef, size: u32, keys: &[Key], stores: &mut [Stor
 /// record is only UNLINKED here.  Whether it is also released is the caller's question,
 /// because a member of a linked group shares it with a sibling (`Stores::insert_record`).
 #[must_use]
-pub fn ordered_finish(sorted: &DbRef, rec: &DbRef, keys: &[Key], stores: &mut [Store]) -> u32 {
+pub fn ordered_finish(sorted: &DbRef, rec: &DbRef, keys: &[Key], stores: &mut Allocations) -> u32 {
     let rec_ref = sorted_new(sorted, 4, stores);
     let sorted_rec = keys::store(sorted, stores).get_u32_raw(sorted.rec, sorted.pos);
     let length = keys::store(sorted, stores).get_u32_raw(sorted_rec, 4);

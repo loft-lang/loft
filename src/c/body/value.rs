@@ -591,9 +591,10 @@ impl FnWriter<'_> {
     /// into it), each value evaluated in the order the program wrote it.  An `Object` that
     /// returns what it builds returns the struct after the releases its return owes.
     ///
-    /// A build whose fields are not all written by the block — a record update binds the
-    /// buffer to its base first — is no leaf here: `Ok(false)`, and the block is written as
-    /// it stands, over the buffer as the value local it is, as native writes it.
+    /// A record update (`(E-Record)`, `P { n: 1, ..base }`) is a leaf too: its base copied
+    /// whole into the buffer writes every field, and a later field write replaces one.  A build
+    /// whose fields are not all written by the block is no leaf here: `Ok(false)`, and the
+    /// block is written as it stands, over the buffer as the value local it is.
     fn vr_object(
         &mut self,
         bl: &Block,
@@ -609,12 +610,6 @@ impl FnWriter<'_> {
         let layout = self.vr_layout(key)?;
         let vr = self.cx.value_records();
         let n = layout.fields.len();
-        let (slots, fill) = self.vr_object_slots(bl, key, &layout)?;
-        if layout.fields.iter().zip(&slots).any(|((_, rt), slot)| {
-            slot.is_none() && !crate::opt::value_records::layout::is_view_part(rt)
-        }) {
-            return Ok(false);
-        }
         let buf =
             bl.result
                 .depend()
@@ -628,6 +623,20 @@ impl FnWriter<'_> {
                     },
                     _ => None,
                 });
+        let mut written = vec![false; n];
+        for op in &bl.operators {
+            for (i, _) in self.vr_slot_writes(op, key, &layout, buf)? {
+                written[i] = true;
+            }
+        }
+        if layout
+            .fields
+            .iter()
+            .zip(&written)
+            .any(|((_, rt), w)| !*w && !crate::opt::value_records::layout::is_view_part(rt))
+        {
+            return Ok(false);
+        }
         let data = self.cx.data;
         let split = buf
             .and_then(|p| {
@@ -636,27 +645,27 @@ impl FnWriter<'_> {
                     .rposition(|op| Self::vr_builds_at(data, op, p))
             })
             .map_or(0, |i| i + 1);
-        // The parser's staged reads: the statements the literal reads before its writes —
-        // never a post-free reset (`@FR-R-LoopRecord` places `x = null` after the return's
-        // free in `bl.operators[split..]`).
-        for op in &bl.operators[..split] {
-            if matches!(op.unspan(), Value::Set(..)) {
-                self.stmt(op, ind)?;
-            }
-        }
         let CType::Tuple(id) = c else {
             return Err("an Object leaf into a non-struct".into());
         };
         let shapes = self.cx.tuple_shapes(id);
         let mut parts: Vec<String> = vec![String::new(); n];
-        for &i in &fill {
-            let val = slots[i]
-                .clone()
-                .ok_or("a value record field left unwritten")?;
-            let e = self.expr(&val, ind)?;
-            let t = self.temp(shapes[i]);
-            self.line(ind, &format!("{t} = {};", as_shape(self.cx, e, shapes[i])?));
-            parts[i] = t;
+        // The build in the order the program wrote it: the parser's staged reads (never a
+        // post-free reset: `@FR-R-LoopRecord` places `x = null` after the return's free, in
+        // `bl.operators[split..]`) and each field's value, read where it was written.  A staged
+        // read may be reset before the block ends (a lifted call's tuple is), so a value read
+        // after all of them could read the reset one.  A field written twice keeps the last.
+        for op in &bl.operators[..split] {
+            if matches!(op.unspan(), Value::Set(..)) {
+                self.stmt(op, ind)?;
+                continue;
+            }
+            for (i, val) in self.vr_slot_writes(op, key, &layout, buf)? {
+                let e = self.expr(&val, ind)?;
+                let t = self.temp(shapes[i]);
+                self.line(ind, &format!("{t} = {};", as_shape(self.cx, e, shapes[i])?));
+                parts[i] = t;
+            }
         }
         // A view leaf's part is the place this exit's gate proved (`ViewPlan::leaves`).
         let addr = std::ptr::from_ref(bl) as usize;
@@ -693,28 +702,43 @@ impl FnWriter<'_> {
         Ok(true)
     }
 
-    /// The value each field of an `Object` leaf of layout `key` is written, and the order the
-    /// block writes them in: its `OpSet*` writes, and the getters of a sub-record copied in.
-    /// A view field's write is the collection slot's zero-init, which the leaf replaces.
-    fn vr_object_slots(
+    /// The fields statement `op` of an `Object` leaf of layout `key` writes, each with the
+    /// value it writes, in the order it writes them: an `OpSet*` field write, a sub-record
+    /// copied into a field (one getter per field of it), or the base of a record update
+    /// copied whole into the buffer `buf` (`(E-Record)`: one getter per field).  A view
+    /// field's write is the collection slot's zero-init, which the leaf replaces.  Any other
+    /// statement writes no field: a staged read, the buffer's mint.  A base the update would
+    /// read once per field and that calls a function writes none either, so the block is no
+    /// leaf (`vr_object` answers `Ok(false)`) rather than calling it once per field.
+    fn vr_slot_writes(
         &self,
-        bl: &Block,
+        op: &Value,
         key: u16,
         layout: &ValueTuple,
-    ) -> Result<(Vec<Option<Value>>, Vec<usize>), String> {
+        buf: Option<u16>,
+    ) -> Result<Vec<(usize, Value)>, String> {
         let data = self.cx.data;
         let vr = self.cx.value_records();
-        let n = layout.fields.len();
-        let mut slots: Vec<Option<Value>> = vec![None; n];
-        let mut fill: Vec<usize> = Vec::new();
-        for op in &bl.operators {
-            let Value::Call(d, args) = op.unspan() else {
-                continue;
-            };
-            let name = data.def(*d).name();
-            if name == "OpCopyRecord"
-                && let [src, dst, _] = args.as_slice()
-                && let Value::Call(g, gargs) = dst.unspan()
+        let Value::Call(d, args) = op.unspan() else {
+            return Ok(Vec::new());
+        };
+        let name = data.def(*d).name();
+        let mut writes = Vec::new();
+        if name == "OpCopyRecord"
+            && let [src, dst, _] = args.as_slice()
+        {
+            // `@FR-R-ValueRecord` over `(E-Record)`: the update's base copied into the buffer.
+            let range = if let Value::Var(v) = dst.unspan()
+                && Some(*v) == buf
+            {
+                let calls = src.any_node(&mut |n| {
+                    matches!(n, Value::Call(c, _) if !data.def(*c).name().starts_with("Op"))
+                });
+                if calls {
+                    return Ok(writes);
+                }
+                (0, i64::MAX)
+            } else if let Value::Call(g, gargs) = dst.unspan()
                 && data.def(*g).name() == "OpGetField"
                 && let [_, sub_off, sub_tp] = gargs.as_slice()
                 && let (Value::Int(sub_off), Value::Int(sub_tp)) =
@@ -723,47 +747,46 @@ impl FnWriter<'_> {
                 && self.cx.stores.is_struct(sub_tp)
             {
                 let base = i64::from(*sub_off);
-                let end = base + i64::from(self.cx.stores.size(sub_tp));
-                for (off, rt) in layout.fields.iter().filter(|(o, _)| *o >= base && *o < end) {
-                    let idx = *vr
-                        .index
-                        .get(&(key, *off))
-                        .ok_or("a sub-record field with no slot")?;
-                    if slots[idx].is_some() {
-                        return Err("a value record field written twice".into());
-                    }
-                    let getter = data.def_nr(crate::opt::hoist::value_getter(rt));
-                    let off =
-                        i32::try_from(*off - base).map_err(|_| "a field offset out of range")?;
-                    slots[idx] = Some(Value::Call(getter, vec![src.clone(), Value::Int(off)]));
-                    fill.push(idx);
-                }
-                continue;
-            }
-            if !name.starts_with("OpSet") {
-                continue;
-            }
-            let (Some(base), Some(fld)) = (args.first(), args.get(1)) else {
-                return Err("a field write without its place".into());
+                (base, base + i64::from(self.cx.stores.size(sub_tp)))
+            } else {
+                return Ok(writes);
             };
-            let (_, off) = crate::opt::body_writes::view_field(data, base, fld)
-                .ok_or("a field write the value record cannot place")?;
-            // A view field's write is the collection slot's own zero-init: the slot is
-            // derived from the place the gate proved, below.
-            if vr.view_offs.get(&key).is_some_and(|o| o.contains(&off)) {
-                continue;
+            let (base, end) = range;
+            for (off, rt) in layout.fields.iter().filter(|(o, _)| *o >= base && *o < end) {
+                if crate::opt::value_records::layout::is_view_part(rt) {
+                    continue;
+                }
+                let idx = *vr
+                    .index
+                    .get(&(key, *off))
+                    .ok_or("a sub-record field with no slot")?;
+                let getter = data.def_nr(crate::opt::hoist::value_getter(rt));
+                let off = i32::try_from(*off - base).map_err(|_| "a field offset out of range")?;
+                writes.push((idx, Value::Call(getter, vec![src.clone(), Value::Int(off)])));
             }
-            let idx = *vr
-                .index
-                .get(&(key, off))
-                .ok_or("a field write with no slot")?;
-            if slots[idx].is_some() {
-                return Err("a value record field written twice".into());
-            }
-            slots[idx] = args.get(2).cloned();
-            fill.push(idx);
+            return Ok(writes);
         }
-        Ok((slots, fill))
+        if !name.starts_with("OpSet") {
+            return Ok(writes);
+        }
+        let (Some(place), Some(fld)) = (args.first(), args.get(1)) else {
+            return Err("a field write without its place".into());
+        };
+        let (_, off) = crate::opt::body_writes::view_field(data, place, fld)
+            .ok_or("a field write the value record cannot place")?;
+        // A view field's write is the collection slot's own zero-init: the slot is
+        // derived from the place the gate proved (`vr_object`).
+        if vr.view_offs.get(&key).is_some_and(|o| o.contains(&off)) {
+            return Ok(writes);
+        }
+        let idx = *vr
+            .index
+            .get(&(key, off))
+            .ok_or("a field write with no slot")?;
+        if let Some(val) = args.get(2) {
+            writes.push((idx, val.clone()));
+        }
+        Ok(writes)
     }
 
     /// Does `op` build into `Object` buffer `p`: its mint, a field write, a sub-record copy

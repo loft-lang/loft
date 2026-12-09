@@ -1,0 +1,4 @@
+// EXPECT: 2 3
+struct E { k: text, v: integer }
+struct B { m: hash<E[k]>, n: integer }
+fn main() { b = B { m: [E { k: "a", v: 1 }, E { k: "b", v: 2 }], n: 0 }; b.m = [for e in b.m { E { k: "{e.k}x", v: e.v + 1 } }]; h = b.m; println("{len(h)} {h[\"bx\"]!.v}"); }

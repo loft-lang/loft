@@ -1,0 +1,116 @@
+# The walk census baseline (scripts/walk_census.py): per program, each walk it leaves on the
+# walk table — reason, file, function, loop variable — or `-` for none, or `skip` and why.
+# Written by `scripts/walk_census.py --bless`; a rise fails the census.
+selfhost/bench/bgen_check.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
+selfhost/bench/bgen_check.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
+selfhost/bench/bgen_check.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
+selfhost/bench/fill_census.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
+selfhost/bench/fill_census.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
+selfhost/bench/fill_census.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
+selfhost/bench/fill_census.loft	move_param_type_unknown	selfhost/src/state.loft	t_5State_push_hidden	hb#index
+selfhost/bench/run_fill.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
+selfhost/bench/run_fill.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
+selfhost/bench/run_fill.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
+selfhost/bench/run_fill.loft	move_param_type_unknown	selfhost/src/state.loft	t_5State_push_hidden	hb#index
+selfhost/bench/run_front.loft	skip	did not finish compiling in 300 s
+selfhost/bench/run_image_check.loft	-
+selfhost/bench/run_image_dis.loft	-
+selfhost/bench/run_image_load.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
+selfhost/bench/run_image_load.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
+selfhost/bench/run_image_load.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
+selfhost/bench/run_image_run.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
+selfhost/bench/run_image_run.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
+selfhost/bench/run_image_run.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
+selfhost/bench/run_image_run.loft	move_param_type_unknown	selfhost/src/state.loft	t_5State_push_hidden	hb#index
+selfhost/bench/run_kernel.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
+selfhost/bench/run_kernel.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
+selfhost/bench/run_kernel.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
+selfhost/bench/run_tests.loft	skip	did not finish compiling in 300 s
+selfhost/bench/run_timed.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
+selfhost/bench/run_timed.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
+selfhost/bench/run_timed.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
+selfhost/compare/defs.loft	-
+selfhost/compare/passed.loft	skip	did not finish compiling in 300 s
+selfhost/compare/reports.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
+selfhost/compare/reports.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
+selfhost/compare/reports.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/cgen_loop.loft	n_walk_all	op#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/opt_lease.loft	n_opt_walk	c#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#1#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#2#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#3#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#4#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#5#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#6#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/opt_ranged_call.loft	n_walk_each	n#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/opt_text_borrow.loft	n_any_escapes	n#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/opt_text_borrow.loft	n_text_escapes_with	a#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
+selfhost/compare/scoped.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
+selfhost/compare/scoped.loft	move_callee	selfhost/src/opt_non_sentinel.loft	n_proven_params	h#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/cgen_decode_structure.loft	n_twin_call	a#1#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/cgen_decode_structure.loft	n_twin_call	a#2#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/cgen_fn.loft	n_call	a#1#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/cgen_fn.loft	n_call	a#2#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/cgen_fn.loft	n_ops_stmt	o#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/cgen_fn.loft	n_stmt_kind	m#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/cgen_fn.loft	n_stmt_kind	o#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/cgen_fn.loft	n_stmts_upto	o#1#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/cgen_fn.loft	n_stmts_upto	o#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/cgen_loop.loft	n_char_walk_loop	op#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/cgen_loop.loft	n_range_guard	op#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/cgen_parallel.loft	n_parallel_block	a#1#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/cgen_transient.loft	n_call_args	a#1#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/el_types.loft	n_close_open	a#2#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/el_types.loft	n_close_open	m#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/el_types.loft	n_tuple_def	t#1#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/scope_scan_set.loft	n_note_lift_viewers	l#1#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/store_records_eval.loft	n_consume_val	sk#index
+selfhost/cover/run_program.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
+selfhost/cover/run_program.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
+selfhost/cover/run_program.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
+selfhost/front/cgen.loft	skip	did not finish compiling in 300 s
+selfhost/front/create.loft	skip	did not finish compiling in 300 s
+selfhost/front/elab.loft	skip	did not finish compiling in 300 s
+selfhost/front/loft.loft	skip	did not finish compiling in 300 s
+selfhost/front/parse.loft	-
+selfhost/front/tokens.loft	-
+selfhost/kernels/charcode.loft	-
+selfhost/kernels/collatz.loft	-
+selfhost/kernels/constants.loft	-
+selfhost/kernels/deep.loft	-
+selfhost/kernels/enums.loft	-
+selfhost/kernels/fib.loft	-
+selfhost/kernels/files.loft	-
+selfhost/kernels/fillkeyed.loft	-
+selfhost/kernels/fnref.loft	-
+selfhost/kernels/format.loft	-
+selfhost/kernels/frames.loft	-
+selfhost/kernels/gen.loft	-
+selfhost/kernels/hashes.loft	-
+selfhost/kernels/keyed.loft	-
+selfhost/kernels/keyedfind.loft	-
+selfhost/kernels/longtext.loft	-
+selfhost/kernels/mix.loft	-
+selfhost/kernels/nulltext.loft	-
+selfhost/kernels/parq.loft	-
+selfhost/kernels/pending.loft	-
+selfhost/kernels/places.loft	-
+selfhost/kernels/records.loft	-
+selfhost/kernels/refs.loft	-
+selfhost/kernels/render.loft	-
+selfhost/kernels/repeats.loft	-
+selfhost/kernels/reuse.loft	-
+selfhost/kernels/shown.loft	-
+selfhost/kernels/small_ops.loft	-
+selfhost/kernels/stdlib.loft	-
+selfhost/kernels/stores.loft	-
+selfhost/kernels/storetext.loft	-
+selfhost/kernels/structs.loft	-
+selfhost/kernels/tuples.loft	-
+selfhost/kernels/vectors.loft	-
+selfhost/kernels/walk.loft	-
+selfhost/lil/calls.loft	-
+selfhost/lil/locals.loft	-

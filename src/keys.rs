@@ -1743,19 +1743,6 @@ pub fn adopt_first_bind_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ADOPT_FIRST_BIND"))
 }
 
-/// `@FR-O-Move` — the call bracket around a copied call result protects the stores the
-/// reference arguments hold AFTER the call: the copy's source-free must not release a store an
-/// argument still holds, and nothing else.  A callee that re-points a `&` argument and answers
-/// its old store hands that store to the copy, which must free it; protected as it was before
-/// the call, it was held by nothing and leaked.  The C writer compares against the arguments'
-/// stores after the call, and the store records read the state after it.  **DEFAULT ON**, the
-/// interpreter and the Rust writer.  `LOFT_NO_PROTECT_AFTER_CALL=1` brackets the call itself
-/// again: the first bisect step for a leak or a double free at a copied call result.
-pub fn protect_after_call() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !env_set("LOFT_NO_PROTECT_AFTER_CALL"))
-}
-
 /// `LOFT_NO_LATE_OWNER_RESCAN=1` — an early `return` scanned before the bind that strips a
 /// local's view deps skips that local again, which the frame's exit frees: the store leaks on
 /// the early path (`Scopes::late_owners`, `scopes::phase::run_scan_phase`).

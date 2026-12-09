@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a generic loop that writes the field it walks, and its neighbours (p4-record-update.md § Found on the way, P4-D14, P4-D15, P4-D16; `@FR-I-Snapshot`).
+// EXPECT: 36 [1,2,3]
+struct Bag<T> { items: vector<T>, n: integer }
+fn f<T>(b: Bag<T>) -> integer { q = b; s = 0; for x in q.items { q.n += x; s += 1; } s * 10 + q.n }
+fn main() { b = Bag { items: [1, 2, 3], n: 0 }; println("{f(b)} {b.items}"); }

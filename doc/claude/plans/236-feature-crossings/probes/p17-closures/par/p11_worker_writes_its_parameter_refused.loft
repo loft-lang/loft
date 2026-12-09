@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// decided (@C93): a worker that writes a record handed to it is refused where the worker is named.
+// EXPECT: error: par() worker work writes captured `r`
+struct R { v: integer }
+fn work(a: integer, r: R) -> integer { r.v += a; r.v }
+fn main() {
+  vs = [1, 2, 3, 4]; r = R { v: 100 }; s = 0;
+  for a in vs par(b = work(a, r), 2) { s += b; }
+  println("{s} {r.v}");
+}

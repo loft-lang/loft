@@ -1941,6 +1941,25 @@ impl Run<'_> {
         });
     }
 
+    /// `@FR-I-Replace` — a keyed walk switched onto its copy (`walk switch`,
+    /// `OpReplaceKeyed(src, copy)`): each step reads `copy` from here, so a walk stepping `src`
+    /// by name now steps `copy`, and a later replace of `src` is not its collection's.
+    pub(super) fn shapes_walk_onto(&mut self, st: &mut State, src: u16, copy: u16) {
+        if !st.shapes.active() {
+            return;
+        }
+        self.shapes_map(st, |run, mut g| {
+            let now = run.walk_node(&g, copy);
+            let vars = &run.data.def(run.d_nr).variables;
+            for (k, h) in &mut g.holds {
+                if h.0 == src && !vars.is_walk_hold(*k) {
+                    *h = (copy, now, false);
+                }
+            }
+            vec![g]
+        });
+    }
+
     /// A read through a walk's hold or iteration state (an argument `k` of the call being
     /// evaluated): where the collection was replaced since the walk began, or freed, the walk
     /// reads what it did not start with — a use after end (`@FR-I-Replace`, @PLN237 H4).
@@ -2043,7 +2062,7 @@ impl Run<'_> {
             }
             // A keyed collection's contents replaced in place (`c = [...]`): a walk over it
             // reads what replaced it (@PLN237 H4).
-            "OpReplaceKeyed" => {
+            "OpReplaceKeyed" if self.in_walk_switch == 0 => {
                 let Some(c) = Self::root_var(args.get(1), self.ops.get_field) else {
                     return;
                 };

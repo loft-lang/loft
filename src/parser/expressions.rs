@@ -2538,7 +2538,20 @@ use a separate collection or add after the loop"
         let is_bare_var = matches!(code, Value::Var(_))
             || self.reads_a_capture_whole(code)
             || self.is_const_view(code);
-        let owned_field_read = if let Value::Call(d, args) = code.unspan() {
+        // A field of an OPEN instance (`Parser::TV_FIELD`, deferred to each monomorph) is the
+        // other spelling of the `OpGetField` read below, and its receiver is the base asked
+        // about: `v = b.items` in a generic body copies as its twin does (@PLN236 P4-D15).
+        let open_root = Self::open_field_place(code).map(|(_, _, receiver)| receiver);
+        let owned_field_read = if let Some(receiver) = &open_root {
+            if let Value::Var(bv) = receiver.unspan() {
+                // @FR-O-Proxy asks copy — a receiver that owns its record is no view, so the
+                // bind copies the field; it chooses copy-vs-alias and authorises no free.
+                matches!(self.vars.tp(*bv).base(), Type::Reference(_, _))
+                    && self.vars.tp(*bv).base().depend().is_empty()
+            } else {
+                false
+            }
+        } else if let Value::Call(d, args) = code.unspan() {
             let root_arg = if *d == self.data.def_nr("OpGetField") {
                 args.first()
             } else if (*d as usize) < self.data.definitions.len() && self.data.def(*d).returned_ref
@@ -2875,7 +2888,8 @@ use a separate collection or add after the loop"
         if !matches!(
             code.unspan(),
             Value::If(_, _, _) | Value::Block(_) | Value::Insert(_)
-        ) || self.vec_arm_copies(code, var_nr, f_type, s_type, &mut hoists) != Some(true)
+        ) || Self::open_field_place(code).is_some()
+            || self.vec_arm_copies(code, var_nr, f_type, s_type, &mut hoists) != Some(true)
         {
             return false;
         }
@@ -3010,7 +3024,9 @@ use a separate collection or add after the loop"
                 let else_copies = self.vec_arm_copies(f, var_nr, f_type, s_type, hoists)?;
                 Some(then_copies || else_copies)
             }
-            Value::Block(bl) => {
+            // A deferred field (`Parser::TV_FIELD`) is a block whose last operand is its
+            // RECEIVER, not its value: it is an arm's tail, judged as the field read it is.
+            Value::Block(bl) if bl.name != Self::TV_FIELD => {
                 if matches!(bl.result, Type::Void | Type::Null) {
                     return None;
                 }
@@ -3103,7 +3119,9 @@ use a separate collection or add after the loop"
                 let t = std::mem::replace(node, Value::Null);
                 *node = Value::Set(var_nr, Box::new(t));
             }
-            Value::Block(bl) => {
+            // A deferred field (`Parser::TV_FIELD`) is a tail, not a sequence: its last
+            // operand is the receiver.
+            Value::Block(bl) if bl.name != Self::TV_FIELD => {
                 if let Some((last, ahead)) = bl.operators.split_last_mut() {
                     self.note_hoists(ahead, hoists);
                     self.sink_vec_arms(last, to, var_nr, f_type, s_type, lhs_parent_tp, hoists);
@@ -3426,7 +3444,7 @@ use a separate collection or add after the loop"
     /// It carries the one list of the keyed kinds and the `?` peel, so the two cannot give
     /// different answers about the same collection — which is what they did while each
     /// spelled the five kinds itself.
-    fn keyed_type_id(&mut self, tp: &Type) -> Option<u16> {
+    pub(super) fn keyed_type_id(&mut self, tp: &Type) -> Option<u16> {
         self.keyed_known_type(tp)
     }
 
@@ -3471,7 +3489,7 @@ use a separate collection or add after the loop"
             if !is_view {
                 continue;
             }
-            let field = Self::field_at(to, *off);
+            let field = Self::field_at(to, *off, *coll_tp);
             let tp = i32::from(coll_tp | crate::database::CLEAR_KEYED_VIEW);
             ops.push(self.cl("OpClearKeyed", &[field, Value::Int(tp)]));
         }
@@ -3489,7 +3507,7 @@ use a separate collection or add after the loop"
     /// be the `vector` of the documented `vector<T>` + `hash<T[k]>` pairing as a
     /// keyed collection — and the clear may be reached from either member's assign.
     fn clear_group_primary(&mut self, to: &Value, off: u16, coll_tp: u16) -> Value {
-        let field = Self::field_at(to, off);
+        let field = Self::field_at(to, off, coll_tp);
         let is_plain_vector = matches!(
             self.database.types[coll_tp as usize].parts,
             Parts::Vector(_) | Parts::Array(_)
@@ -3536,7 +3554,7 @@ use a separate collection or add after the loop"
             if !is_view || off == byte_off {
                 continue;
             }
-            let field = Self::field_at(to, off);
+            let field = Self::field_at(to, off, coll_tp);
             let tp = i32::from(coll_tp | crate::database::CLEAR_KEYED_VIEW);
             ops.push(self.cl("OpClearKeyed", &[field, Value::Int(tp)]));
         }
@@ -3591,7 +3609,7 @@ use a separate collection or add after the loop"
             if off == byte_off {
                 continue;
             }
-            let field = Self::field_at(to, off);
+            let field = Self::field_at(to, off, coll_tp);
             // The struct and the primary's field, so the op can settle a repeated key across
             // every keyed member (loft#1576); `u16::MAX` when no field sits at the offset,
             // which indexes the view and settles nothing, as before.
@@ -4455,12 +4473,18 @@ use a separate collection or add after the loop"
         Some(Value::Insert(ops))
     }
 
-    fn field_at(to: &Value, off: u16) -> Value {
+    /// `to`, a read of one member of a linked group (`OpGetField(base, off, tp)`), turned into
+    /// the read of the member at `off`, whose type is `tp`.
+    pub(super) fn field_at(to: &Value, off: u16, tp: u16) -> Value {
         let mut out = to.unspan().clone();
         if let Value::Call(_, args) = &mut out
             && let Some(slot) = args.get_mut(1)
         {
             *slot = Value::Int(i32::from(off));
+            // The field's own type, as a read of it names it (the sibling's was copied in).
+            if let Some(t) = args.get_mut(2) {
+                *t = Value::Int(i32::from(tp & !crate::database::CLEAR_KEYED_VIEW));
+            }
         }
         out
     }
@@ -5949,7 +5973,7 @@ use a separate collection or add after the loop"
         }
         self.check_iter_safety(to, f_type, op);
         self.check_loop_source_write(to, op, f_type);
-        self.record_replace_write(to, op);
+        self.record_replace_write(to, op, f_type);
         // `@FR-H-RefHome`, `@FR-H-Removed` — a local vector a stored reference names into is
         // emptied IN PLACE when reassigned, as a field's `v = …` is: its records are removed,
         // so the reference reads null, where a fresh store would free them under it.
@@ -6196,10 +6220,53 @@ use a separate collection or add after the loop"
             && self.lexer.peek_token("[")
         {
             let elm_tp = f_type.peel_link().content();
+            let before = self.lexer.link();
             self.lexer.token("[");
             // Empty literal `+= []` — no-op append.
             if self.lexer.has_token("]") {
                 *code = Value::Insert(Vec::new());
+                return Type::Void;
+            }
+            // `(I-Comp)` — `h += [for …]` cannot know a record's key before its body runs: it
+            // is built as the `vector<E>` value it is and each record filed by its key, the
+            // route `h += <vector>` takes (loft#1237, @PLN236 P4-D18).
+            if self.lexer.peek_token("for") {
+                self.lexer.revert(before);
+                let vec_tp = Type::Vector(Box::new(elm_tp.clone()), Deps::none());
+                let mut src = Value::Null;
+                let mut src_parent = Type::Null;
+                self.parse_operators(&vec_tp, &mut src, &mut src_parent, 0);
+                if self.first_pass {
+                    *code = Value::Insert(Vec::new());
+                    return Type::Void;
+                }
+                // `keyed_type_id` peels a `&`: a `&hash<E[k]>` parameter is filled in place.
+                let Some(kt) = self.keyed_type_id(f_type) else {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a keyed collection whose type is not resolved here cannot be appended to"
+                    );
+                    *code = Value::Null;
+                    return Type::Void;
+                };
+                // A capture has no owning struct: it is the collection the fill names, as
+                // the literal's capture arm below has it.
+                let (parent, parent_tp_id, field_nr) = if captured_keyed {
+                    (to.clone(), kt, u16::MAX)
+                } else {
+                    self.fill_keyed_site(to, &lhs_parent_tp, kt)
+                };
+                *code = Value::Insert(vec![self.cl(
+                    "OpFillKeyed",
+                    &[
+                        parent,
+                        src,
+                        Value::Int(i32::from(kt)),
+                        Value::Int(i32::from(parent_tp_id)),
+                        Value::Int(i32::from(field_nr)),
+                    ],
+                )]);
                 return Type::Void;
             }
             // Every item is parsed into ONE element variable and the items are built by ONE
@@ -8724,7 +8791,10 @@ use a separate collection or add after the loop"
                 _ => false,
             };
         if keyed_local_fill {
-            match (self.first_pass, self.keyed_field_kt(f_type)) {
+            // `(Col-Insert)` through a link as well: a `&hash<E[k]>` parameter is the caller's
+            // collection (`(B-Ref-Alias)`), so the id is the one `keyed_type_id` reads past the
+            // `&` — `h += w` files `w`'s records into it as it does into a local.
+            match (self.first_pass, self.keyed_type_id(f_type)) {
                 (false, Some(kt)) => {
                     #[cfg(not(feature = "wasm"))]
                     let tp_val = if self.call_gives_away_its_store(code) {
@@ -9657,8 +9727,10 @@ use a separate collection or add after the loop"
                     None => v_set(var_nr, Value::Null),
                 }
             };
+            // After the literal's snapshot (`build_snapshot_len`): a build that reads the
+            // local it replaces reads what it held, as the vector routes' clear does.
             if let Value::Insert(ls) = code {
-                ls.insert(0, clear);
+                ls.insert(snapshot_len.min(ls.len()), clear);
             }
             return Type::Void;
         }
@@ -15352,11 +15424,24 @@ use a separate collection or add after the loop"
     /// each element in-place.
     /// @PLN174 F4a — the subject and the clamped-bound variables of a SLICE iterator, read
     /// off its prelude: the `slice_len` variable is bound from `OpLengthVector(subject)`,
-    /// and `slice_lo` / `slice_hi` are the clamps.  `None` for any other iterator.
+    /// and `slice_lo` / `slice_hi` are the clamps.  `None` for any other iterator, and for a
+    /// reversed slice, which the block copy would read forward.
     fn slice_plan(&self, init: &Value) -> Option<(Value, u16, u16)> {
         let Value::Insert(stmts) = init.unspan() else {
             return None;
         };
+        // `(Slice-Value)`: the block copy and the element walk are the same value only for a
+        // FORWARD slice.  A reversed one (`v[rev(a..b)]`, as its builder recorded it in
+        // `slice_cursors` under the walk's index, the prelude's last write) keeps the walk,
+        // which reads the elements in the order `rev` gives them.
+        if let Some(Value::Set(iv, _)) = stmts.last().map(Value::unspan)
+            && self
+                .slice_cursors
+                .get(&(self.context, *iv))
+                .is_some_and(|spec| spec.rev)
+        {
+            return None;
+        }
         let len_nr = self.data.def_nr("OpLengthVector");
         let mut subject = None;
         let mut lo = None;

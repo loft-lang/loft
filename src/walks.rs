@@ -403,6 +403,29 @@ pub fn item_at(h: i64, alloc: &Allocations) -> i64 {
         .map_or(-1, |s| s.item_at)
 }
 
+/// Move a walk onto `db` from the place it stands (`OpWalkOnto`, `@FR-I-Replace`): its source
+/// was replaced, and `db` is the copy of the vector it walked, taken just before.  The place,
+/// the element given last and the bounds stay; the moves that reach the walk from here on are
+/// the copy's, which only the walk holds.
+pub fn onto(h: i64, db: &DbRef, alloc: &mut Allocations) {
+    let (wt, stores) = alloc.parts();
+    if wt.live == 0 {
+        return;
+    }
+    let (idx, generation) = split(h);
+    let (vec_rec, _) = vec_rec_and_len(db, stores);
+    if let Some(s) = wt
+        .inner
+        .slots
+        .get_mut(idx)
+        .filter(|s| s.live && s.generation == generation)
+    {
+        s.store_nr = db.store_nr;
+        s.vec_rec = vec_rec;
+        s.holder = *db;
+    }
+}
+
 /// End a single walk (`OpWalkEnd`).
 pub fn end(h: i64, alloc: &mut Allocations) {
     let wt = alloc.parts().0;

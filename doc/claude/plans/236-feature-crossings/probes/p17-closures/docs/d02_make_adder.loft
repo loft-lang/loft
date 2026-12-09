@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// LOFT_LITERALS.md § Closures: a returned closure keeps its capture.
+// EXPECT: 15
+fn make_adder(n: integer) -> fn(integer) -> integer { fn(x: integer) -> integer { n + x } }
+fn main() { add5 = make_adder(5); println("{add5(10)}"); }

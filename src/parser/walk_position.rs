@@ -40,6 +40,26 @@ enum VecWalkKind {
     },
 }
 
+impl VecWalkKind {
+    /// The walked vector, the index, the direction, and a slice's bound variables.
+    fn parts(&self) -> (&Value, &u16, &bool, Option<(u16, u16)>) {
+        match self {
+            Self::Whole {
+                vec_expr,
+                iter_var,
+                rev,
+            } => (vec_expr, iter_var, rev, None),
+            Self::Slice {
+                vec_expr,
+                iter_var,
+                lo_var,
+                hi_var,
+                rev,
+            } => (vec_expr, iter_var, rev, Some((*lo_var, *hi_var))),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct WalkOpIds {
     begin: u32,
@@ -1428,9 +1448,32 @@ impl Parser {
             if let VecWalkKind::Whole { iter_var, .. } = &kind {
                 self.own_removal_by_index(&mut ops[i], *iter_var);
             }
-            let decline_reason =
-                self.decline_or_plain_form(ops, &mut i, &kind, &src_places, env, fn_scope);
+            // `@FR-I-Replace` — a walk whose view a marked replace rebinds to its own copy
+            // (`walk switch`, `isolate_at_the_replace`): the replace is not a move of the vector
+            // the walk follows, so its statements are parked while the walk's moves are read.
+            // Any other move puts the walk on the table, whose slot the switch then moves onto
+            // the copy: a plain fix-up beside a later move by name would shift the walk over
+            // the copy.
+            let view = match kind.parts().0.unspan() {
+                Value::Var(v) => Some(*v),
+                _ => None,
+            };
+            let mut parked = Vec::new();
+            if let Some(v) = view {
+                park_switched_writes(&mut ops[i], v, &mut parked);
+            }
+            let decline_reason = if parked.is_empty() {
+                self.decline_or_plain_form(ops, &mut i, &kind, &src_places, env, fn_scope)
+            } else {
+                if let Value::Loop(lp) = ops[i].unspan_mut() {
+                    super::walk_follow::spell_vector_clears(&mut lp.operators[1..], &self.data);
+                }
+                let mut grown = Vec::new();
+                self.walk_decline_reason(&ops[i], &kind, &src_places, env, &mut grown)
+            };
+            let mut unpark = parked.into_iter();
             let Some(why) = decline_reason else {
+                unpark_switched_writes(&mut ops[i], &mut unpark);
                 if !env.is_default_file {
                     let _in_body =
                         crate::rewrite_census::InBody::enter("parse", env.def_name.as_str());
@@ -1468,6 +1511,15 @@ impl Parser {
                 &src_places,
                 env,
             );
+            unpark_switched_writes(&mut ops[i], &mut unpark);
+            if let Some(v) = view
+                && let Some(flag) = switch_flag(&ops[i], v)
+            {
+                let onto = self.data.def_nr("OpWalkOnto");
+                switch_onto_the_copy(&mut ops[i], v, walk_var, env.op_ids.vec, onto);
+                let eq = self.data.def_nr("OpEqInt");
+                guard_index_fixups(&mut ops[i], iter_var, flag, eq);
+            }
             let end_stmt = Value::Call(env.op_ids.end, vec![Value::Var(walk_var)]);
 
             ops.insert(i, begin_stmt);
@@ -2101,6 +2153,9 @@ impl Parser {
         fn_scope: u16,
     ) -> Option<&'static str> {
         let mut grown = Vec::new();
+        if let Value::Loop(lp) = ops[*i].unspan_mut() {
+            super::walk_follow::spell_vector_clears(&mut lp.operators[1..], &self.data);
+        }
         let decline_reason = self.walk_decline_reason(&ops[*i], kind, src_places, env, &mut grown);
         // @PLN241 P1c — a walk that only a holder's growth reaches re-reads its vector
         // from a root the growth does not move, and keeps its plain step
@@ -2123,15 +2178,17 @@ impl Parser {
         // makes by a name of the walked vector follows them beside each move, without the
         // table (`walk_follow.rs`, `LOFT_NO_WALK_FIXUP=1` registers it as before).
         let mut body_form = false;
+        let (vec_expr, iter_var, rev, slice) = kind.parts();
         if !holder_form
             && decline_reason == Some("move_body")
-            && let VecWalkKind::Whole {
+            && let Some(names) = self.followable_body_moves(
+                &ops[*i],
+                *iter_var,
                 vec_expr,
-                iter_var,
-                rev,
-            } = kind
-            && let Some(names) =
-                self.followable_body_moves(&ops[*i], *iter_var, vec_expr, src_places, env)
+                slice.map(|s| (s, *rev)),
+                src_places,
+                env,
+            )
             && (grown.is_empty() || {
                 let scope = HolderScope {
                     code: &env.code,
@@ -2147,6 +2204,7 @@ impl Parser {
                 vec_expr,
                 &names,
                 *rev,
+                slice,
                 fn_scope,
             )
         {
@@ -2359,10 +2417,19 @@ impl Parser {
             VecWalkKind::Whole { iter_var, .. } | VecWalkKind::Slice { iter_var, .. } => *iter_var,
         };
         let is_slice = matches!(kind, VecWalkKind::Slice { .. });
+        // `@FR-I-Remove` — the plain step answers a walk's own removal by stepping the index
+        // back, which a second removal in one pass would read as the element before: one that
+        // can run twice is a move the plain walk follows (`walk_follow.rs`), which knows the
+        // element is gone and removes nothing then.
         let has_whole_last = !is_slice
-            && body_stmts
+            && (body_stmts
                 .iter()
-                .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)));
+                .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)))
+                || super::walk_follow::own_removal_may_repeat(
+                    body_stmts,
+                    iter_var,
+                    env.op_ids.op_remove,
+                ));
 
         // @PLN241 P1b — what a statement after which every path leaves the walk moves, the walk
         // never steps over: its effects are read off the body without those statements.
@@ -2758,43 +2825,32 @@ impl Parser {
     /// of a `Set`, as [`Parser::follow_moves_in_a_plain_walk`] rewrites it) or a removal by
     /// one of those names.  `None` keeps the table: a move of another kind (`clear`,
     /// `keep_range`, a keyed removal, another walk's `#remove`), a move of the holder or by a
-    /// name the body re-binds or hands on, and a body that reads `#last`, which the plain
-    /// step answers against the index, which an own removal leaves behind its cursor.
+    /// name the body re-binds or hands on.  A body that reads `#last` is followed too: the
+    /// form has it read the cursor.  A
+    /// walk over a slice (`slice`: its bounds and direction) is followed the same way; the
+    /// slice's own cursor is its step's.
     fn followable_body_moves(
         &self,
         loop_node: &Value,
         iter_var: u16,
         vec_expr: &Value,
+        slice: Option<((u16, u16), bool)>,
         src_places: &[ReplacePlace],
         env: &FnWalkEnv<'_>,
     ) -> Option<Vec<Value>> {
         if crate::env_once!(std::env::var("LOFT_NO_WALK_FIXUP").is_ok_and(|v| v != "0")) {
             return None;
         }
+        if slice.is_some()
+            && crate::env_once!(std::env::var("LOFT_NO_WALK_FIXUP_SLICE").is_ok_and(|v| v != "0"))
+        {
+            return None;
+        }
         let Value::Loop(lp) = loop_node.unspan() else {
             return None;
         };
         let body = &lp.operators[1..];
-        if body
-            .iter()
-            .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)))
-        {
-            return None;
-        }
-        // The step the form rewrites must be there before anything is rewritten: a walk
-        // that falls back to the table is left as the parser wrote it.
-        let rev = has_rev_init_for(iter_var, &[], env.op_ids.len_vec)
-            || lp.operators[0]
-                .any_node(&mut |n| matches!(n, Value::Block(rb) if rb.name == "rev step"));
-        if !rev
-            && !super::walk_follow::has_forward_step(
-                &lp.operators[0],
-                iter_var,
-                self.data.def_nr("OpAddInt"),
-            )
-        {
-            return None;
-        }
+        self.steps_plainly(&lp.operators[0], iter_var, slice, env)?;
         let movers = self.exprs_moving_the_walked_vector(body, src_places, vec_expr, env);
         let names = super::walk_follow::followable_names(body, movers, vec_expr, &self.data);
         let insert = self.data.def_nr("OpInsertVector");
@@ -2813,6 +2869,9 @@ impl Parser {
                         if let Value::Call(d, args) = rhs.unspan()
                             && *d == insert
                             && reaches(args.first())
+                            && !args
+                                .first()
+                                .is_some_and(|a| self.apart_by_index(a, vec_expr, body, env))
                         {
                             set_inserts += 1;
                         }
@@ -2824,8 +2883,12 @@ impl Parser {
                             if !own && reaches(args.get(1)) {
                                 ok = false;
                             }
-                        } else if *d == insert || *d == remove {
-                            if reaches(args.first()) {
+                        } else if *d == insert || *d == remove || name == "OpClearVector" {
+                            if reaches(args.first())
+                                && !args
+                                    .first()
+                                    .is_some_and(|a| self.apart_by_index(a, vec_expr, body, env))
+                            {
                                 if !super::walk_follow::names_walked(args.first(), &names) {
                                     ok = false;
                                 }
@@ -2833,14 +2896,20 @@ impl Parser {
                                     inserts += 1;
                                 }
                             }
+                        } else if name == "OpHashRemove" && reaches(args.first()) {
+                            ok &= self.group_unlink_followed(
+                                args,
+                                slice.is_some(),
+                                &names,
+                                src_places,
+                                env,
+                            );
                         } else if matches!(
                             name,
-                            "OpClearVector"
-                                | "OpClear"
+                            "OpClear"
                                 | "OpKeepRange"
                                 | "OpKeepVectorRange"
                                 | "OpPrependVector"
-                                | "OpHashRemove"
                                 | "OpClearKeyed"
                                 | "OpSetKeyed"
                                 | "OpSortVector"
@@ -2854,7 +2923,41 @@ impl Parser {
                 }
             });
         }
+        if self.clears_and_reads_index(body, &names, iter_var, slice.map(|s| s.0), env.op_ids) {
+            return None;
+        }
         (ok && inserts == set_inserts && !names.is_empty()).then_some(names)
+    }
+
+    /// A `clear` leaves the plain walk before the first place, `i = -1`, where the rule has
+    /// `x#index` the position x was removed at (`@FR-I-Index`): does `body` clear the walked
+    /// vector and read `x#index`?  `x#remove` and `x#last` read it right (a clear leaves no
+    /// element, and none ahead), and so do the walk's own end tests.
+    fn clears_and_reads_index(
+        &self,
+        body: &[Value],
+        names: &[Value],
+        iter_var: u16,
+        slice: Option<(u16, u16)>,
+        ids: WalkOpIds,
+    ) -> bool {
+        let clear = self.data.def_nr("OpClearVector");
+        let clears = body.iter().any(|s| {
+            s.any_node(&mut |n| {
+                matches!(n, Value::Call(d, a) if *d == clear
+                    && super::walk_follow::names_walked(a.first(), names))
+            })
+        });
+        // The walk's own end tests (`if len(v) <= i { break }`).
+        let ends_the_walk = |s: &Value| {
+            matches!(s.unspan(), Value::If(_, then_b, _)
+                if matches!(then_b.unspan(), Value::Block(b) if b.name == "break"))
+        };
+        clears
+            && body
+                .iter()
+                .filter(|s| !ends_the_walk(s))
+                .any(|s| reads_index_beyond_remove_and_last(s, iter_var, slice, ids))
     }
 
     /// The expressions an insert or a removal in `body` names the walked vector by (`v`,
@@ -2879,12 +2982,14 @@ impl Parser {
         let movers = [
             self.data.def_nr("OpRemoveVector"),
             self.data.def_nr("OpInsertVector"),
+            self.data.def_nr("OpClearVector"),
         ];
+        let hash_remove = self.data.def_nr("OpHashRemove");
         let mut out = Vec::new();
         for stmt in body {
             stmt.walk(&mut |n| {
                 if let Value::Call(d, args) = n
-                    && movers.contains(d)
+                    && (movers.contains(d) || *d == hash_remove && self.unlinks_from_a_vector(args))
                     && let Some(vector) = args.first().map(Value::unspan)
                     && !out.contains(vector)
                     && self
@@ -2897,6 +3002,65 @@ impl Parser {
             });
         }
         out
+    }
+
+    /// Is the step the plain form rewrites there, before anything is rewritten (a walk that
+    /// falls back to the table is left as the parser wrote it)?  `Some` with the direction.
+    /// A forward slice steps on its own cursor, which the form reads in place.
+    fn steps_plainly(
+        &self,
+        header: &Value,
+        iter_var: u16,
+        slice: Option<((u16, u16), bool)>,
+        env: &FnWalkEnv<'_>,
+    ) -> Option<bool> {
+        let rev = match slice {
+            Some((_, rev)) => rev,
+            None => {
+                has_rev_init_for(iter_var, &[], env.op_ids.len_vec)
+                    || header
+                        .any_node(&mut |n| matches!(n, Value::Block(rb) if rb.name == "rev step"))
+            }
+        };
+        (rev || slice.is_some()
+            || super::walk_follow::has_forward_step(header, iter_var, self.data.def_nr("OpAddInt")))
+        .then_some(rev)
+    }
+
+    /// `@FR-Col-Group` — may the plain walk follow `OpHashRemove(c, rec, tp)`?  A record leaves
+    /// a linked group through one unlink per member.  The vector member's is followed when it
+    /// names the walked vector, outside a slice (whose bound needs the true place); a keyed
+    /// sibling's, at the walked vector's own depth, moves no vector.  Anything else — a
+    /// removal from a keyed holder the walked vector lies in — keeps the table.
+    fn group_unlink_followed(
+        &self,
+        args: &[Value],
+        slice: bool,
+        names: &[Value],
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+    ) -> bool {
+        if self.unlinks_from_a_vector(args) {
+            return !slice && super::walk_follow::names_walked(args.first(), names);
+        }
+        args.first()
+            .and_then(|a| self.resolve_vec_place(a, &env.links, &env.aliases))
+            .is_some_and(|p| places_match_same_vec(&p, src_places, &self.database))
+    }
+
+    /// Does `OpHashRemove(c, rec, tp)` unlink from a vector — a linked group's vector member —
+    /// rather than from a keyed collection?  `tp` names the collection's kind.
+    fn unlinks_from_a_vector(&self, args: &[Value]) -> bool {
+        let Some(Value::Int(tp)) = args.get(2).map(Value::unspan) else {
+            return false;
+        };
+        let tp = (*tp as u16) & !crate::database::CLEAR_KEYED_VIEW;
+        self.database.types.get(usize::from(tp)).is_some_and(|t| {
+            matches!(
+                t.parts,
+                crate::database::Parts::Vector(_) | crate::database::Parts::Array(_)
+            )
+        })
     }
 
     /// Does `mover` name the vector `vec_expr` walks — the same chain of field and element
@@ -2920,19 +3084,57 @@ impl Parser {
         if a != b {
             return false;
         }
-        let mut stable = true;
-        a.walk(&mut |n| {
-            if let Value::Var(v) = n
-                && body.iter().any(|s| {
-                    s.any_node(
-                        &mut |m| matches!(m, Value::Set(x, _) | Value::TuplePut(x, _, _) if x == v),
-                    )
-                })
-            {
-                stable = false;
+        chain_is_stable(&a, body)
+    }
+
+    /// Does `mover` name another element of the holder `vec_expr` reads its vector from: the
+    /// same chain, but one element read at another constant index (`vv[0]` beside `vv[1]`),
+    /// or one keyed lookup at another constant key (`h["a"]` beside `h["b"]`)?
+    /// The place match erases an element's index, so such a move counts as one that may reach
+    /// the walk.  It cannot while the holder keeps its elements where they are, which the walk
+    /// forms ask of every move first: a move of the holder itself is not followed by them.
+    fn apart_by_index(
+        &self,
+        mover: &Value,
+        vec_expr: &Value,
+        body: &[Value],
+        env: &FnWalkEnv<'_>,
+    ) -> bool {
+        fn apart(a: &Value, b: &Value, element: &dyn Fn(u32) -> bool) -> bool {
+            let (Value::Call(da, aa), Value::Call(db, ab)) = (a.unspan(), b.unspan()) else {
+                return false;
+            };
+            if da != db || aa.len() != ab.len() || aa.is_empty() {
+                return false;
             }
-        });
-        stable
+            // Two constants of one kind: two elements, or two records under two keys (a
+            // keyed collection holds one record per key).
+            let differ = match (aa.last().map(Value::unspan), ab.last().map(Value::unspan)) {
+                (Some(Value::Int(x)), Some(Value::Int(y))) => x != y,
+                (Some(Value::Text(x)), Some(Value::Text(y))) => x != y,
+                _ => false,
+            };
+            if element(*da) && differ && aa[..aa.len() - 1] == ab[..ab.len() - 1] {
+                return true;
+            }
+            aa[1..] == ab[1..] && apart(&aa[0], &ab[0], element)
+        }
+        let (Some(a), Some(b)) = (
+            self.walked_chain(mover, env, 0),
+            self.walked_chain(vec_expr, env, 0),
+        ) else {
+            return false;
+        };
+        let element = |d: u32| {
+            matches!(
+                self.data.def(d).name(),
+                "OpGetVector" | "OpGetVectorNullable" | "OpGetRecord"
+            )
+        };
+        if !apart(&a, &b, &element) {
+            return false;
+        }
+        chain_is_stable(&a, body)
     }
 
     /// `e` as a chain of field and element reads, each view and link replaced by its one
@@ -2944,7 +3146,11 @@ impl Parser {
         match e.unspan() {
             Value::Int(_) => Some(e.unspan().clone()),
             Value::Var(v) => {
-                let view = self.vars.name(*v).starts_with("_vector_") || env.links.contains_key(v);
+                // A `&` bind at a collection (`bv = &buf`) is a live link to it, as a `&`
+                // local of a reference type is (`@FR-B-Ref-Alias`): the same vector.
+                let view = self.vars.name(*v).starts_with("_vector_")
+                    || env.links.contains_key(v)
+                    || self.vars.is_amp_container_link(*v);
                 if view
                     && !self.vars.is_argument(*v)
                     && let [def] = super::walk_holder::definitions(&env.code, *v).as_slice()
@@ -2965,6 +3171,9 @@ impl Parser {
                 if matches!(name, "OpCreateStack" | "OpVarRef") {
                     return self.walked_chain(&args[0], env, depth + 1);
                 }
+                // A keyed lookup (`db.bags["a"]`) names one record while the walk runs: a key
+                // field cannot be written, and a removal, replacement or clear of the keyed
+                // collection is a move of the walk's holder, which keeps the table.
                 if !matches!(
                     name,
                     "OpGetField"
@@ -2972,6 +3181,7 @@ impl Parser {
                         | "OpGetVectorNullable"
                         | "OpVectorRef"
                         | "OpVectorRefNullable"
+                        | "OpGetRecord"
                 ) {
                     return None;
                 }
@@ -2980,6 +3190,7 @@ impl Parser {
                 for a in &args[1..] {
                     match a.unspan() {
                         Value::Int(_) | Value::Var(_) => out.push(a.unspan().clone()),
+                        Value::Text(_) if name == "OpGetRecord" => out.push(a.unspan().clone()),
                         _ => return None,
                     }
                 }
@@ -3203,6 +3414,164 @@ impl Parser {
     }
 }
 
+/// The `walk switch` that rebinds `view` to the walk's own copy, somewhere in `node`.
+fn switches_view(node: &Value, view: u16) -> bool {
+    node.any_node(&mut |n| {
+        matches!(n, Value::Block(b) if b.name == "walk switch"
+            && b.operators.iter().any(|o| matches!(o.unspan(), Value::Set(v, _) if *v == view)))
+    })
+}
+
+/// Park each statement marked as a replace (`walk replace` … `walk replace end`) whose switch
+/// rebinds `view`: its parts move to `parked`, in source order, and an empty `walk replace
+/// held` block stands in their place until [`unpark_switched_writes`].  A keyed insert keeps
+/// its statement in sight and parks only the guard before each record it finishes: an insert
+/// at another key still moves the records around the walked one, which the walk follows.
+fn park_switched_writes(node: &mut Value, view: u16, parked: &mut Vec<Vec<Value>>) {
+    let stmts = match node.unspan_mut() {
+        Value::Block(b) | Value::Loop(b) => Some(&mut b.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    };
+    let Some(stmts) = stmts else {
+        node.unspan_mut()
+            .for_each_child_mut(&mut |c| park_switched_writes(c, view, parked));
+        return;
+    };
+    let mut i = 0;
+    while i < stmts.len() {
+        let start = matches!(stmts[i].unspan(), Value::Block(b) if b.name == "walk replace");
+        if start
+            && let Some(rel) = stmts[i + 1..]
+                .iter()
+                .position(|s| matches!(s.unspan(), Value::Block(b) if b.name == "walk replace end"))
+            && switches_view(&stmts[i], view)
+        {
+            let part: Vec<Value> = stmts.drain(i..=i + 1 + rel).collect();
+            parked.push(part);
+            stmts.insert(i, held_place());
+        } else if matches!(stmts[i].unspan(), Value::If(_, then, _)
+            if matches!(then.unspan(), Value::Block(b) if b.name == "walk switch")
+                && switches_view(then, view))
+        {
+            let guard = std::mem::replace(&mut stmts[i], held_place());
+            parked.push(vec![guard]);
+        } else {
+            park_switched_writes(&mut stmts[i], view, parked);
+        }
+        i += 1;
+    }
+}
+
+/// The empty block that holds a parked part's place until [`unpark_switched_writes`].
+fn held_place() -> Value {
+    v_block(Vec::new(), Type::Void, "walk replace held")
+}
+
+/// Put the parked parts back, in the order [`park_switched_writes`] took them.
+fn unpark_switched_writes(node: &mut Value, parts: &mut std::vec::IntoIter<Vec<Value>>) {
+    let stmts = match node.unspan_mut() {
+        Value::Block(b) | Value::Loop(b) => Some(&mut b.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    };
+    let Some(stmts) = stmts else {
+        node.unspan_mut()
+            .for_each_child_mut(&mut |c| unpark_switched_writes(c, parts));
+        return;
+    };
+    let mut i = 0;
+    while i < stmts.len() {
+        if matches!(stmts[i].unspan(), Value::Block(b) if b.name == "walk replace held") {
+            let part = parts.next().unwrap_or_default();
+            let n = part.len();
+            stmts.splice(i..=i, part);
+            i += n;
+        } else {
+            unpark_switched_writes(&mut stmts[i], parts);
+            i += 1;
+        }
+    }
+}
+
+/// The flag a `walk switch` of `view` sets once it switched (`__walk_rep_N`).
+fn switch_flag(node: &Value, view: u16) -> Option<u16> {
+    let mut flag = None;
+    node.any_node(&mut |n| {
+        if let Value::Block(b) = n
+            && b.name == "walk switch"
+            && b.operators
+                .iter()
+                .any(|o| matches!(o.unspan(), Value::Set(v, _) if *v == view))
+        {
+            flag = b.operators.iter().find_map(|o| match o.unspan() {
+                Value::Set(f, one) if *f != view && matches!(one.unspan(), Value::Int(1)) => {
+                    Some(*f)
+                }
+                _ => None,
+            });
+            return flag.is_some();
+        }
+        false
+    });
+    flag
+}
+
+/// The index fix-ups beside the moves the body makes by a name of the walked vector apply
+/// while the walk reads that vector: after the switch the name holds the replacement and the
+/// walk its copy, which nothing else moves.
+fn guard_index_fixups(node: &mut Value, iter_var: u16, flag: u16, op_eq: u32) {
+    if let Value::Block(b) = node.unspan_mut()
+        && b.name.starts_with("walk follow")
+    {
+        for o in &mut b.operators {
+            if matches!(o.unspan(), Value::Set(v, _) if *v == iter_var) {
+                let set = std::mem::replace(o, Value::Null);
+                *o = v_if(
+                    Value::Call(op_eq, vec![Value::Var(flag), Value::Int(0)]),
+                    set,
+                    Value::Null,
+                );
+            }
+        }
+    }
+    node.unspan_mut()
+        .for_each_child_mut(&mut |c| guard_index_fixups(c, iter_var, flag, op_eq));
+}
+
+/// A walk on the table goes on over its copy from where its slot stands: the switch copies
+/// what the slot holds (`OpWalkVec`) and moves the slot onto the copy (`OpWalkOnto`).
+fn switch_onto_the_copy(
+    node: &mut Value,
+    view: u16,
+    walk_var: u16,
+    op_walk_vec: u32,
+    op_onto: u32,
+) {
+    if let Value::Block(b) = node.unspan_mut()
+        && b.name == "walk switch"
+        && b.operators
+            .iter()
+            .any(|o| matches!(o.unspan(), Value::Set(v, _) if *v == view))
+    {
+        for o in &mut b.operators {
+            if let Value::Call(_, args) = o.unspan_mut()
+                && args.len() == 3
+                && matches!(args[1].unspan(), Value::Var(v) if *v == view)
+            {
+                args[1] = Value::Call(op_walk_vec, vec![Value::Var(view), Value::Var(walk_var)]);
+            }
+        }
+        b.operators.push(Value::Call(
+            op_onto,
+            vec![Value::Var(view), Value::Var(walk_var)],
+        ));
+        return;
+    }
+    node.unspan_mut()
+        .for_each_child_mut(&mut |c| switch_onto_the_copy(c, view, walk_var, op_walk_vec, op_onto));
+}
+
 /// `LOFT_WALK_LOUD` — names every walk the compiler leaves on the walk table, at the moment it
 /// decides so (@PLN241: which programs still need the table, and why).  `1` prints the line on
 /// standard error; any other value is a file the line is appended to, so a test run whose many
@@ -3342,6 +3711,7 @@ fn collect_local_source_aliases(
         if let Value::Set(lhs, rhs) = n
             && !vars.is_argument(*lhs)
             && !matches!(rhs.unspan(), Value::Null)
+            && !super::walk_replace::is_walk_copy(rhs, vars)
         {
             let target = parser.replace_place_of(rhs).filter(|p| p.root != *lhs);
             out.entry(*lhs)
@@ -3884,6 +4254,58 @@ fn rewrite_walk_last_in_body(
         }
         _ => {}
     }
+}
+
+/// Does `node` read the walk's index `i` other than as `x#remove`'s place or in `x#last`?
+fn reads_index_beyond_remove_and_last(
+    node: &Value,
+    iter_var: u16,
+    slice: Option<(u16, u16)>,
+    ids: WalkOpIds,
+) -> bool {
+    let last = match slice {
+        None => is_whole_walk_last_expr(node, iter_var, ids),
+        Some((lo, hi)) => is_slice_walk_last_expr(node, iter_var, lo, hi, ids),
+    };
+    if last {
+        return false;
+    }
+    match node {
+        Value::Var(v) => *v == iter_var,
+        Value::Call(d, args)
+            if *d == ids.op_remove
+                && matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == iter_var) =>
+        {
+            args[1..]
+                .iter()
+                .any(|a| reads_index_beyond_remove_and_last(a, iter_var, slice, ids))
+        }
+        _ => {
+            let mut found = false;
+            node.for_each_child(&mut |c| {
+                found = found || reads_index_beyond_remove_and_last(c, iter_var, slice, ids);
+            });
+            found
+        }
+    }
+}
+
+/// Does every variable `chain` reads hold the same value through `body`: none is assigned
+/// there?
+fn chain_is_stable(chain: &Value, body: &[Value]) -> bool {
+    let mut stable = true;
+    chain.walk(&mut |n| {
+        if let Value::Var(v) = n
+            && body.iter().any(|s| {
+                s.any_node(
+                    &mut |m| matches!(m, Value::Set(x, _) | Value::TuplePut(x, _, _) if x == v),
+                )
+            })
+        {
+            stable = false;
+        }
+    });
+    stable
 }
 
 fn is_whole_walk_last_expr(node: &Value, iter_var: u16, ids: WalkOpIds) -> bool {

@@ -1,0 +1,181 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 / @PLN239 P1c S4 — `src/opt/prebuild_guards.rs` transcribed: remove displaced-capture
+// release guards ahead of a closure record build that runs at most once per frame (single mint
+// outside every loop, written elsewhere only with null).
+
+use ir;
+use scope_fn;
+use lower;
+use binds;
+use ir_pass_tree;
+
+struct Ops {
+  op_db: integer,
+  op_db_np: integer,
+  op_null_ref: integer,
+  op_free_distinct: integer,
+  op_get_dbref: integer
+}
+
+struct BuiltState {
+  mints: integer,
+  bad: boolean
+}
+
+struct Count {
+  n: integer
+}
+
+fn walk_built(ops: Ops, n: ir::Node, w: integer, in_loop: boolean, st: BuiltState) {
+  now_loop = in_loop || (n is NdLoop);
+  match n {
+    NdCall { def_nr: d, args } => if (d == ops.op_db || d == ops.op_db_np) && len(args) > 0 {
+      if (ir_pass_tree::var_of(args[0]!) ?? -1) == w {
+        st.mints += 1;
+        if now_loop {
+          st.bad = true;
+        }
+      }
+    },
+    NdSet { var: x, inner: v } => if x == w {
+      vu = scope_fn::unspan(v);
+      is_null = vu is NdNull;
+      if !is_null {
+        match vu {
+          NdCall { def_nr: d, args } => if d == ops.op_null_ref && len(args) == 0 {
+            is_null = true;
+          },
+          _ => {}
+        }
+      }
+      if !is_null {
+        st.bad = true;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    walk_built(ops, c, w, now_loop, st);
+  }
+}
+
+fn built_once(ops: Ops, code: ir::Node, w: integer) -> boolean {
+  st = BuiltState { mints: 0, bad: false };
+  walk_built(ops, code, w, false, st);
+  !st.bad && st.mints == 1
+}
+
+fn prebuild_guard_of(ops: Ops, op: ir::Node) -> integer {
+  match scope_fn::unspan(op) {
+    NdIf { t, f } => {
+      if !(scope_fn::unspan(f) is NdNull) {
+        return -1;
+      }
+      match scope_fn::unspan(t) {
+        NdCall { def_nr: d, args } => {
+          if d != ops.op_free_distinct || len(args) == 0 {
+            return -1;
+          }
+          match scope_fn::unspan(args[0]!) {
+            NdCall { def_nr: g, args: gargs } => {
+              if g != ops.op_get_dbref || len(gargs) == 0 {
+                return -1;
+              }
+              return ir_pass_tree::var_of(gargs[0]!) ?? -1;
+            },
+            _ => return -1
+          }
+        },
+        _ => return -1
+      }
+    },
+    _ => return -1
+  }
+}
+
+fn is_mint(ops: Ops, op: ir::Node, w: integer) -> boolean {
+  match scope_fn::unspan(op) {
+    NdCall { def_nr: d, args } => (d == ops.op_db || d == ops.op_db_np) && len(args) > 0 && (ir_pass_tree::var_of(args[0]!) ?? -1) == w,
+    _ => false
+  }
+}
+
+fn patch_list(ops: Ops, list: vector<ir::Node>, once: vector<integer>, c: Count) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  i = 0;
+  total = len(list);
+  while i < total {
+    w = prebuild_guard_of(ops, list[i]!);
+    if w >= 0 && scope_fn::has(once, w) {
+      j = i;
+      while j < total && prebuild_guard_of(ops, list[j]!) == w {
+        j += 1;
+      }
+      if j < total && is_mint(ops, list[j]!, w) {
+        c.n += j - i;
+        i = j;
+        continue;
+      }
+    }
+    out += [list[i]!];
+    i += 1;
+  }
+  out
+}
+
+fn patch_node(ops: Ops, v: ir::Node, once: vector<integer>, c: Count) -> ir::Node {
+  kids = scope_fn::children(v);
+  at = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for k in kids { patch_node(ops, k, once, c) }]) };
+  match at {
+    NdBlock { block } => {
+      bl = block[0]!;
+      return ir::NdBlock { block: [ir_pass_tree::with_operators(bl, patch_list(ops, bl.operators, once, c))] };
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      return ir::NdLoop { block: [ir_pass_tree::with_operators(bl, patch_list(ops, bl.operators, once, c))] };
+    },
+    NdInsert { items } => {
+      return ir::NdInsert { items: patch_list(ops, items, once, c) };
+    },
+    _ => return at
+  }
+}
+
+pub fn rewrite_program(b: ir::Bundle) {
+  if (env_variable("LOFT_NO_PREBUILD_GUARDS") ?? "0") != "0" {
+    return;
+  }
+  ops = Ops {
+    op_db: lower::find(b, "OpDatabase") ?? -1,
+    op_db_np: lower::find(b, "OpDatabaseNP") ?? -1,
+    op_null_ref: lower::find(b, "OpNullRefSentinel") ?? -1,
+    op_free_distinct: lower::find(b, "OpFreeRefIfDistinct") ?? -1,
+    op_get_dbref: lower::find(b, "OpGetDbRef") ?? -1
+  };
+  if ops.op_free_distinct < 0 || ops.op_get_dbref < 0 {
+    return;
+  }
+  for d in b.data.definitions {
+    if d.def_type != 1 || !binds::is_loft_defined(d) || len(d.code) == 0 {
+      continue;
+    }
+    f = d.variables;
+    once: vector<integer> = [];
+    for w in 0..scope_fn::count(f) {
+      if scope_fn::name(f, w).starts_with("___clos_") && !scope_fn::is_argument(f, w) && built_once(ops, d.code[0]!, w) {
+        once += [w];
+      }
+    }
+    if len(once) == 0 {
+      continue;
+    }
+    c = Count { n: 0 };
+    code = patch_node(ops, d.code[0]!, once, c);
+    if c.n > 0 {
+      b.data.definitions[d#index].code = [code];
+    }
+  }
+}

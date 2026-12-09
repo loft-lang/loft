@@ -59,18 +59,17 @@ def _collect_dir_loft(d, out):
 
 
 def _collect_specs(inputs):
-    eff = inputs if inputs else [os.path.abspath(os.getcwd())]
+    eff = inputs if inputs else ["."]
     out = []
     for inp in eff:
         if "::" in inp:
-            p_part, s_part = inp.split("::", 1)
-            out.append(f"{os.path.abspath(p_part)}::{s_part}")
+            out.append(inp)
         elif inp.endswith(".loft"):
-            out.append(os.path.abspath(inp))
+            out.append(inp)
         elif os.path.isdir(os.path.join(inp, "tests")) and os.path.isfile(os.path.join(inp, "loft.toml")):
-            _collect_dir_loft(os.path.abspath(os.path.join(inp, "tests")), out)
+            _collect_dir_loft(os.path.join(inp, "tests"), out)
         elif os.path.isdir(inp):
-            _collect_dir_loft(os.path.abspath(inp), out)
+            _collect_dir_loft(inp, out)
         else:
             out.append(inp)
     return out
@@ -285,7 +284,6 @@ def _run_native_tests(runner, cgen, std, base_env, specs, cli_libs, cli_project,
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-    ign_note = f", {total_ign} ignored" if total_ign > 0 else ""
     skip_note = f", {total_skipped} skipped" if total_skipped > 0 else ""
     if sb_files > 0:
         adm_note = f"; admission checked on {sb_files} file{'' if sb_files == 1 else 's'}"
@@ -293,29 +291,140 @@ def _run_native_tests(runner, cgen, std, base_env, specs, cli_libs, cli_project,
         adm_note = "; a [sandbox] policy is present but designated nothing here — admission covered NO code (check the selectors)"
     else:
         adm_note = "; no [sandbox] policy — admission not exercised"
-    status_word = "ok" if files_failed == 0 else "FAILED"
     fword = "file" if len(specs) == 1 else "files"
-    print(f"\ntest result: {status_word}. {total_pass} passed; {total_fail} failed{ign_note} "
-          f"({len(specs)} {fword})  [ran on native only{skip_note} — the interpreter not exercised: loft test{adm_note}]")
+    scope = f"[ran on native only{skip_note} — the interpreter not exercised: loft test{adm_note}]"
+    if files_failed == 0 and total_fail == 0:
+        print(f"\ntest result: ok. {total_pass} passed; {len(specs)} {fword}  {scope}")
+    else:
+        tot = total_pass + total_fail
+        print(f"\ntest result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(specs)} {fword}  {scope}")
     return 1 if files_failed > 0 else 0
 
 
+def _strip_global_flags(args):
+    """Strip leading global CLI options (`--path <dir>`, `--errors[=...]`) before subcommand dispatch."""
+    install_dir = ""
+    cleaned = []
+    i = 0
+    while i < len(args):
+        t = args[i]
+        if t == "--path" and i + 1 < len(args):
+            install_dir = args[i + 1]
+            i += 2
+        elif t.startswith("--errors="):
+            i += 1
+        elif t == "--errors" and i + 1 < len(args):
+            i += 2
+        else:
+            cleaned.append(t)
+            i += 1
+    return cleaned, install_dir
+
+
 def main(argv=None):
-    args = list(sys.argv[1:] if argv is None else argv)
-    if args and args[0] in ("--version", "-V"):
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    if raw_args and raw_args[0] in ("--version", "-V"):
         print("loft (self-hosted)")
         return 0
-    if args and args[0] in ("--help", "-h"):
+    if raw_args and raw_args[0] in ("--help", "-h"):
         print(__doc__.strip())
         return 0
 
+    args, _ = _strip_global_flags(raw_args)
     _, runner, cgen, std, env = _find_tools()
+    env = dict(env, PWD=os.getcwd())
     timeout = int(os.environ.get("LOFT_TIMEOUT") or "300")
 
-    if args and args[0] in ("introspect", "--introspect"):
+    if args and (args[0] in ("introspect", "--introspect") or "--introspect" in args):
+        sub_args = [a for a in args if a not in ("introspect", "--introspect")]
+        canon_args = []
+        j = 0
+        while j < len(sub_args):
+            tok = sub_args[j]
+            if tok in ("--fn", "--lib", "--project", "--why", "--diff", "--bytecode-out", "--slots-out", "--types-out") and j + 1 < len(sub_args):
+                canon_args.extend([tok, sub_args[j + 1]])
+                j += 2
+            elif not tok.startswith("-") and os.path.exists(tok):
+                canon_args.append(os.path.realpath(tok))
+                j += 1
+            else:
+                canon_args.append(tok)
+                j += 1
         run_env = dict(env, LOFT_LIL_STD_STORE=std)
-        p = subprocess.run([runner, "introspect", *args[1:]], env=run_env, timeout=timeout)
+        p = subprocess.run([runner, "introspect", *canon_args], env=run_env, timeout=timeout)
         return p.returncode
+
+    if "--dump" in args:
+        cli_libs = []
+        cli_project = ""
+        targets = []
+        j = 0
+        while j < len(args):
+            tok = args[j]
+            if tok in ("--dump", "--interpret", "--bytecode", "--no-warnings", "--deny-warnings", "--production"):
+                j += 1
+            elif tok == "--lib" and j + 1 < len(args):
+                cli_libs.append(args[j + 1])
+                j += 2
+            elif tok == "--project" and j + 1 < len(args):
+                cli_project = args[j + 1]
+                j += 2
+            elif tok in ("--timeout", "--log-conf", "--width") and j + 1 < len(args):
+                j += 2
+            else:
+                targets.append(os.path.realpath(tok) if os.path.exists(tok) else tok)
+                j += 1
+        if not targets:
+            print("usage: loft [--interpret] --dump [--lib <dir>]... <file.loft>", file=sys.stderr)
+            return 2
+        fwd = ["--dump"]
+        for lb in cli_libs:
+            fwd.extend(["--lib", lb])
+        if cli_project:
+            fwd.extend(["--project", cli_project])
+        fwd.append(targets[0])
+        run_env = dict(env, LOFT_LIL_STD_STORE=std)
+        p = subprocess.run([runner, *fwd], env=run_env, timeout=timeout)
+        return p.returncode
+
+    if "--emit-c" in args or "--native-emit" in args:
+        out_c = ""
+        cli_libs = []
+        cli_project = ""
+        targets = []
+        j = 0
+        while j < len(args):
+            tok = args[j]
+            if tok in ("--emit-c", "--native-emit") and j + 1 < len(args):
+                out_c = args[j + 1]
+                j += 2
+            elif tok in ("--native", "--native-c", "--ship", "--interpret", "--no-warnings", "--deny-warnings", "--production"):
+                j += 1
+            elif tok == "--lib" and j + 1 < len(args):
+                cli_libs.append(args[j + 1])
+                j += 2
+            elif tok == "--project" and j + 1 < len(args):
+                cli_project = args[j + 1]
+                j += 2
+            elif tok in ("--timeout", "--log-conf", "--width") and j + 1 < len(args):
+                j += 2
+            else:
+                targets.append(os.path.realpath(tok) if os.path.exists(tok) else tok)
+                j += 1
+        if not out_c or not targets:
+            print("loft: --emit-c needs an output `.c` path and an input `.loft` file", file=sys.stderr)
+            return 2
+        lflags = [a for lb in cli_libs for a in ("--lib", lb)] + (["--project", cli_project] if cli_project else [])
+        tmp = scratch.run_dir("loft-lil-emit-c-")
+        try:
+            st_path = os.path.join(tmp, "prog.store")
+            p_e = subprocess.run([runner, "--emit-image", *lflags, st_path, targets[0], std], env=env, timeout=timeout)
+            if p_e.returncode != 0 or not os.path.exists(st_path):
+                return p_e.returncode or 1
+            p_c = subprocess.run([cgen, st_path, out_c, lil_check.RUNTIME_DIR], env=env, timeout=timeout)
+            return p_c.returncode
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     is_test_subcmd = bool(args and args[0] == "test")
     has_tests_flag = "--tests" in args

@@ -1,0 +1,4 @@
+// EXPECT: 5 9 7
+struct T3 { a: integer, b: integer, c: integer }
+fn f(t: T3) -> T3 { q = t; T3 { b: 9, ..q } }
+fn main() { r = f(T3 { a: 5, b: 6, c: 7 }); println("{r.a} {r.b} {r.c}"); }

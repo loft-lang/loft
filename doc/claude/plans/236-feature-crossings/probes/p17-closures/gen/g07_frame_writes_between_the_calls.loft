@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (P17-R1) a written capture is a link: the frame doubles `x` between the closure's calls and the closure counts on from it.  11; 22+1; 46+1; then 47*2.
+// EXPECT: 11;23;47;94;
+fn gen(n: integer) -> iterator<integer> {
+  x = 10;
+  c = fn() -> integer { x += 1; x };
+  for _i in 0..n { yield c(); x = x * 2; }
+  yield x;
+}
+fn main() { s = ""; for v in gen(3) { s += "{v};"; } println("{s}"); }

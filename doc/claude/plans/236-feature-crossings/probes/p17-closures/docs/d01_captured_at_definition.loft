@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// LOFT_LITERALS.md § Closures, the first example.
+// EXPECT: Hello, world!
+fn main() {
+  greeting = "Hello";
+  greet = fn(name: text) -> text { "{greeting}, {name}!" };
+  greeting = "Bye";
+  println("{greet("world")}");
+}

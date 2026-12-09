@@ -1,0 +1,5 @@
+// EXPECT: hi 6
+struct Tp { s: text, n: integer }
+struct Ht { p: Tp, k: integer }
+fn f(h: Ht) -> Tp { Tp { s: "hi", ..h.p } }
+fn main() { h = Ht { p: Tp { s: "yo", n: 6 }, k: 0 }; r = f(h); println("{r.s} {r.n}"); }

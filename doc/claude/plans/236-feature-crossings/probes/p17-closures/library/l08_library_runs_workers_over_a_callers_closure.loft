@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// (@C93) par/p13 with the par loop inside a library: the caller's writing closure reaches the library's workers in a struct the library declares.  Refused where the caller hands it over, as a capturing closure a callee keeps is (l04).
+// EXPECT: error:
+use parlib::*;
+fn main() {
+  n = 0;
+  j = Job { f: fn() -> integer { n += 1; n } };
+  s = run_all(j, [1, 2, 3, 4]);
+  println("{s} n={n}");
+}

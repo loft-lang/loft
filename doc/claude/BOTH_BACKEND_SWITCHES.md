@@ -493,6 +493,14 @@ the view of its element (`@FR-I-Item`, `@FR-B-Copy`, @C194); **`LOFT_NO_LOOP_REB
 binds the value to the variable directly, which makes it an owner: the loop's free of it releases
 the walked store (a store freed twice), and `e = u[0]` writes `u`'s record.  Guards
 `loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own.loft`.
+A value that may be absent rebound to such a variable is copied only when present, and an absent
+one binds the variable null; a variable walking a `vector<S?>` takes a tagged `__nullable<S>`
+record of its own, present or absent (`@FR-L-Null-Tag`); **`LOFT_NO_LOOP_REBIND_ABSENT=1`** binds <!-- doc-lint: ok -->
+both directly: an `S` variable rebound to a call answering `S?` leaks each record, a variable
+walking a `vector<S?>` so rebound frees a store twice, and a dense `S` written to it is refused as
+a type change.  Guards
+`loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-value-that-may-be-absent-gets-a-record-of-its-own-or-null.loft`
+and `a-loop-variable-over-a-vector-of-optional-records-takes-a-dense-record.loft` beside it.
 A record update reads a `&` name as the record it links and writes through it
 (`@FR-C-Ref`, `@FR-B-Ref-Write`, @C194): `u = Unit { hp: u.hp + 1, ..u }` with `u: &Unit` updates
 the caller's record, and an update bound to a `&` parameter is built apart and copied into the
@@ -692,6 +700,15 @@ at its end unwritten when an earlier arm ran.  **`LOFT_NO_COND_HOIST_ENTRY_INIT=
 (`@FR-H-Free`, the same pass) keeps a value block's hoisted temp's null-init in place on the
 right of `&&` / `||`, where the other path skips it.  The records report both as
 `store-unwritten-free`; guards `loft-suite/rules/heap/H-Drop/2759-…`, `H-Free/2761-…`.
+
+**`LOFT_NO_SELF_UPDATE_REFILL=1`** (`@FR-H-Drop`, `(H-Spent)`, default-ON, the scope pass, BOTH
+backends) treats a self-update (`r = Res { uses: r.uses + 1, ..r }`, built apart because it reads
+`r`) as moving `r` away for good: the update's own snapshot runs the hook on the record still in
+use, and `r`'s scope end frees it without one, so in a loop the hook never runs.  The cure is
+`scopes::handoff::value_moves_its_target`: a statement whose value moves its own target refills
+it, so the target keeps its release.  The records report it as `store-copied-lease` ("released
+by OpFreeRef without its drop hook"); guard
+`loft-suite/rules/heap/H-Drop/a-self-update-runs-its-hook-once-on-the-record-it-ends-with.loft`.
 
 **A rebound by-value parameter's store is released after its new value (`@FR-O-Detach`,
 `@FR-F-ParamRebind`, BOTH backends, parse time):** `cur = cur.next` on a heap parameter that

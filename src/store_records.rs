@@ -1124,6 +1124,10 @@ struct Run<'a> {
     /// `LOFT_STORE_TRACE` names this function: print the state after each statement.
     traced: bool,
     /// Inside a `fn_ref_field_reset` or `fn_ref_field_set` block: a fn field is being written.
+    /// Inside a `walk switch` block: filling a walk's copy (`OpReplaceKeyed(src, copy)`)
+    /// replaces no collection a walk is on — the walk is still on its source until the
+    /// switch ends (`@FR-I-Replace`).
+    in_walk_switch: u32,
     in_field_reset: u32,
     steps: usize,
     /// Per enclosing loop: the state that leaves it (`break`) and that starts its next pass
@@ -1190,10 +1194,6 @@ struct Run<'a> {
     /// The variables inside an IR `n_protect_store_frees` bracket: a source-free
     /// in it declines the stores they name.
     protected: Vec<u16>,
-    /// The call a code generator brackets around the call itself (`LOFT_NO_PROTECT_AFTER_CALL`),
-    /// by node, with the stores its reference arguments held before it: a release inside the
-    /// callee declines them.
-    call_bracket: Option<(usize, BTreeSet<SKey>)>,
     /// The compiler temporaries the function frees with a plain `OpFreeRef` (a lift, a literal's
     /// work-ref): each still owns the record it holds, wherever a reference to it is written.
     freed_temps: BTreeSet<u16>,
@@ -1618,6 +1618,7 @@ fn run_fn<'a>(
         answer: Summary::Bottom,
         imprecise: false,
         in_field_reset: 0,
+        in_walk_switch: 0,
         traced: traced(def.name()),
         steps: 0,
         loops: Vec::new(),
@@ -1639,7 +1640,6 @@ fn run_fn<'a>(
         fn_fresh_calls: BTreeSet::new(),
         leaving: BTreeSet::new(),
         protected: Vec::new(),
-        call_bracket: None,
         freed_temps: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
@@ -1924,12 +1924,6 @@ fn components(data: &Data, fns: &[u32]) -> Vec<Vec<u32>> {
 /// use of its store again.
 fn set_dbref_value_use() -> bool {
     crate::env_once!(std::env::var_os("LOFT_RECORDS_SET_DBREF_VALUE_USE").is_some())
-}
-
-/// `LOFT_RECORDS_BRACKET_EVERY_BIND=1` — the records read a call bracket at every first bind and
-/// rebind of a call, not only at the copy arms the interpreter brackets.
-fn bracket_every_bind() -> bool {
-    crate::env_once!(std::env::var_os("LOFT_RECORDS_BRACKET_EVERY_BIND").is_some())
 }
 
 /// ` (line N)` after a finding seen at a source line; nothing before the first marker.

@@ -108,7 +108,7 @@ impl Parser {
     /// literal wrapped as the slot's record and read back, `w = I { … }` through `w = &p.inner`).
     /// Typed as an owner, the stash was freed at the scope's end beside the root's own release
     /// (`@FR-H-FreeTwice`), and the store records read its bind as a copy left to leak.
-    fn stash_views(&mut self, src: u16, val: &Value) {
+    pub(super) fn stash_views(&mut self, src: u16, val: &Value) {
         if let Some(root) = crate::use_analysis::projection_root(val, &self.data)
             && root < self.vars.count()
         {
@@ -549,6 +549,18 @@ impl Parser {
             // repeat — harmless, but it is the same half-answer the `spellings` screen exists
             // to find, so both are here.
             Value::TupleGet(_, _) => true,
+            // The third: a field of an OPEN instance (`Parser::TV_FIELD`), which each monomorph
+            // lowers to the `OpGetField` above.  A `τ?` of a record may be read through its
+            // tag there (`lower_open_field`), which is no bare projection, so it stays named.
+            Value::Block(bl) if bl.name == Self::TV_FIELD => {
+                (!matches!(bl.result, Type::Optional(_))
+                    || matches!(bl.result.base(), Type::Vector(..))
+                    || crate::data::is_keyed(bl.result.base()))
+                    && bl
+                        .operators
+                        .get(2)
+                        .is_some_and(|r| Self::is_repeatable_place(data, r))
+            }
             Value::Call(d, args) => {
                 crate::use_analysis::is_projection_op(data, *d)
                     && args

@@ -11,6 +11,7 @@ use ir_arg_copy;
 use ir_value_record;
 use ir_leaf_inline;
 use ir_tail_self;
+use ir_prebuild_guards;
 use ir_capture_ownership;
 use ir_zero_count;
 use ir_exp_pow;
@@ -54,6 +55,8 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   ir_leaf_inline::rewrite_program(b);
   // `@FR-R-TailSelf` — a self-call in tail position of a function is a jump to its entry.
   refused += ir_tail_self::rewrite_program(b);
+  // @PLN239 P1c S4 — a closure build that runs once per frame displaces no capture.
+  ir_prebuild_guards::rewrite_program(b);
   // `@FR-R-ZeroCount` — a character count compared with zero reads the byte count.
   ir_zero_count::rewrite_program(b);
   // `@FR-R-ExpPow` — `pow(E, x)` is `exp(x)`.

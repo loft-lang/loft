@@ -345,6 +345,10 @@ pub static I64: Type = Type::Integer(IntegerSpec::wide());
 pub const STD_SOURCE: u16 = 0;
 /// See [`STD_SOURCE`] for the full source-numbering scheme.
 pub const MAIN_SOURCE: u16 = 1;
+/// The block name of a field read of an OPEN generic instance (`Parser::TV_FIELD`, @PLN165
+/// D5): `[Int(open instance), Int(field), receiver]`, lowered per instance.  Named here so a
+/// lower layer can recognise one without naming the parser.
+pub const TV_FIELD: &str = "tvfield";
 
 /// One source's name-visibility summary, for `--show-resolution`.
 pub struct SourceView {

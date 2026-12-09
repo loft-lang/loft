@@ -12,6 +12,10 @@ pub(crate) const CAPTURE_SLOT_BIT: u16 = 0x4000;
 pub(crate) enum PlaceStep {
     /// Field at `offset` inside struct database type `struct_tp` (`u16::MAX` when unknown).
     Field { struct_tp: u16, offset: u16 },
+    /// Field `f_nr` of the open instance `open`, as a generic body spells it
+    /// (`Parser::TV_FIELD`): it has no offset until a monomorph binds `open`, where
+    /// [`WalkReplaceFn::resolve_open_fields`] turns it into the `Field` the instance reads.
+    OpenField { open: u32, f_nr: u16 },
     /// Element or key lookup inside a collection (`v[i]`, `h[k]`).
     Element,
     /// Tuple member (`t.0`).
@@ -79,6 +83,7 @@ fn step_matches(w: &PlaceStep, r: &PlaceStep, database: &Stores) -> bool {
                     .iter()
                     .any(|(pos, _, _)| pos == ro)
         }
+        (PlaceStep::OpenField { .. }, PlaceStep::OpenField { .. }) => w == r,
         (PlaceStep::Element, PlaceStep::Element) => true,
         (PlaceStep::TupleMember(a), PlaceStep::TupleMember(b)) => a == b,
         _ => false,
@@ -110,7 +115,30 @@ pub(crate) enum WalkRewrite {
 pub(crate) struct WalkSite {
     pub src_places: Vec<ReplacePlace>,
     pub direct_writes: Vec<ReplacePlace>,
+    /// The keyed collections the body inserts into whose element holds the walked vector: a
+    /// same-key insert replaces that element (`@FR-I-Write`).
+    pub inserts: Vec<ReplacePlace>,
     pub rewrite: WalkRewrite,
+}
+
+/// A walk whose body or filter is being parsed: its source places, and the writes so far that
+/// may replace one of them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ActiveWalk {
+    pub src: Vec<ReplacePlace>,
+    pub writes: Vec<ReplacePlace>,
+    pub inserts: Vec<ReplacePlace>,
+}
+
+/// A statement that may replace the source of a walk it sits in, in source order: the parser
+/// wraps it in a `walk replace` block (`Parser::walk_write_mark`), and the isolation pairs the
+/// n-th such block with the n-th entry here (`@FR-I-Replace`).
+#[derive(Clone, Debug)]
+pub(crate) struct MarkedWrite {
+    /// The place written: replaced by `=`, or the keyed collection a `+=` inserts into.
+    pub place: ReplacePlace,
+    /// For a keyed insert: the struct that holds the key fields, and their names.
+    pub keyed: Option<(u32, Vec<String>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -135,13 +163,63 @@ pub(crate) struct WriteEvent {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WalkReplaceFn {
     pub next_seq: u32,
-    pub active_walks: Vec<(Vec<ReplacePlace>, Vec<ReplacePlace>)>,
+    pub active_walks: Vec<ActiveWalk>,
     pub writes: Vec<WriteEvent>,
+    pub marks: Vec<MarkedWrite>,
     pub walks: Vec<WalkSite>,
     pub cursors: Vec<CursorSite>,
 }
 
 impl WalkReplaceFn {
+    /// `@FR-G-Mono` — in a monomorph, every [`PlaceStep::OpenField`] the template recorded
+    /// becomes the `Field` its instance reads (`resolve` answers the offset, or `None` while
+    /// the instance is still open), so a template's walk and write meet the instance's own
+    /// places — a callee's replace among them — in one spelling.
+    pub fn resolve_open_fields(&mut self, resolve: &mut impl FnMut(u32, u16) -> Option<u16>) {
+        let mut fix = |p: &mut ReplacePlace| {
+            for st in &mut p.steps {
+                if let PlaceStep::OpenField { open, f_nr } = *st
+                    && let Some(offset) = resolve(open, f_nr)
+                {
+                    *st = PlaceStep::Field {
+                        struct_tp: u16::MAX,
+                        offset,
+                    };
+                }
+            }
+        };
+        for a in &mut self.active_walks {
+            a.src
+                .iter_mut()
+                .chain(a.writes.iter_mut())
+                .chain(a.inserts.iter_mut())
+                .for_each(&mut fix);
+        }
+        self.writes.iter_mut().for_each(|w| fix(&mut w.place));
+        self.marks.iter_mut().for_each(|m| fix(&mut m.place));
+        for w in &mut self.walks {
+            w.src_places
+                .iter_mut()
+                .chain(w.direct_writes.iter_mut())
+                .for_each(&mut fix);
+        }
+        for c in &mut self.cursors {
+            c.src_places.iter_mut().for_each(&mut fix);
+        }
+    }
+
+    /// Every source expression a rewrite splices back into the code: a monomorph lowers each
+    /// as it lowered its code, so the template's deferred spellings never reach it.
+    pub fn sub_exprs_mut(&mut self) -> impl Iterator<Item = &mut Value> {
+        self.walks
+            .iter_mut()
+            .filter_map(|w| match &mut w.rewrite {
+                WalkRewrite::DirectIter { sub_expr, .. } => Some(sub_expr),
+                WalkRewrite::Held { .. } | WalkRewrite::Snapshot { .. } => None,
+            })
+            .chain(self.cursors.iter_mut().map(|c| &mut c.sub_expr))
+    }
+
     pub fn substitute_types(&mut self, tv_nr: u32, concrete: &Type) {
         for w in &mut self.walks {
             match &mut w.rewrite {

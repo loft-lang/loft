@@ -574,10 +574,12 @@ impl Run<'_> {
             .copied()
             .filter(|k| info_of(st, *k).has(LIVE) && !info_of(st, *k).has(HANDED))
             .collect();
-        if live.is_empty()
-            || live
-                .iter()
-                .any(|k| st.dropped.contains(k) || st.dropped_unless.iter().any(|(d, _)| d == k))
+        // A store that reaches this free live and undropped leaks on the path that brought it,
+        // whatever the other stores the variable may name: a self-update in a loop leaves the
+        // variable naming its first record and the copy the last pass bound.
+        if live
+            .iter()
+            .all(|k| st.dropped.contains(k) || st.dropped_unless.iter().any(|(d, _)| d == k))
         {
             return;
         }
@@ -1611,7 +1613,7 @@ impl Run<'_> {
         };
         if !captured.is_empty() {
             if bodied {
-                self.call_write_backs(&mut s, node, d, args);
+                self.call_write_backs(&mut s, d, args);
             }
             let pts: Pts = captured
                 .iter()
@@ -1642,7 +1644,7 @@ impl Run<'_> {
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_FRESH").is_some());
         if def.returned().heap_dep().is_none() && !fn_answer && !fn_fresh {
             if bodied {
-                self.call_write_backs(&mut s, node, d, args);
+                self.call_write_backs(&mut s, d, args);
             }
             return Some((s, Val::null()));
         }
@@ -2025,33 +2027,25 @@ impl Run<'_> {
                 s.dropped_unless.retain(|(x, _)| *x != k);
             }
         }
-        self.call_write_backs(&mut s, node, d, args);
+        self.call_write_backs(&mut s, d, args);
         Some((s, val))
     }
 
     /// `@FR-F-ParamRef` at the call: a callee that writes a fresh value through its `&`
     /// parameter on every path ([`writes_back_fresh`]) hands that value to the variable the
     /// argument links (`f(OpCreateStack(w))`), and releases the store `w` held (the callee's
-    /// `OpFreeRefIfDistinct`).  A store the call bracket protects across the call itself
-    /// (`LOFT_NO_PROTECT_AFTER_CALL`) is not released: the runtime declines it, and nothing
-    /// holds it once `w` names the new store.  A callee that writes on some paths only, or
+    /// `OpFreeRefIfDistinct`).  A callee that writes on some paths only, or
     /// writes a borrowed value, is not followed: `w` keeps what it held, which can only keep a
     /// finding (`LOFT_RECORDS_NO_CALL_WRITE_BACK=1` leaves every write-back unfollowed).
-    pub(super) fn call_write_backs(&mut self, s: &mut State, node: &Value, d: u32, args: &[Value]) {
+    pub(super) fn call_write_backs(&mut self, s: &mut State, d: u32, args: &[Value]) {
         if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CALL_WRITE_BACK").is_some()) {
             return;
         }
-        let mut kept_stores: BTreeSet<SKey> = self
-            .call_bracket
-            .as_ref()
-            .filter(|(n, _)| *n == std::ptr::from_ref(node.unspan()) as usize)
-            .map(|(_, p)| p.clone())
-            .unwrap_or_default();
-        kept_stores.extend(
-            self.protected
-                .iter()
-                .flat_map(|p| Self::stores_of(&Self::pts(s, *p))),
-        );
+        let kept_stores: BTreeSet<SKey> = self
+            .protected
+            .iter()
+            .flat_map(|p| Self::stores_of(&Self::pts(s, *p)))
+            .collect();
         let kept_params: BTreeSet<Pt> = self
             .protected
             .iter()

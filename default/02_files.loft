@@ -1397,6 +1397,13 @@ fn OpCursorNextPos(cur: reference) -> integer;
 #cold
 #rust"s.cursor_next_pos(&@cur)"
 #loft"s.cursor_next_pos(cur)"
+// `@FR-I-Replace` — a registered walk goes on over `vec`, the copy its source was replaced
+// with, from the place it stands (`walk switch`, `src/walks.rs`).  Last in the list, so no
+// opcode renumbers.
+fn OpWalkOnto(vec: vector, walk: integer);
+#cold
+#rust"crate::walks::onto(@walk, &@vec, &mut s.database.allocations);"
+#loft"crt::walk_onto(vec.store_nr, vec.rec, vec.pos, walk ?? 0);"
 
 // --- Path helpers ---
 

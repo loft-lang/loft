@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// the cure r01–r04 name: the state in a struct, beside a function that captures nothing and is handed the struct.
+// EXPECT: 1 2 20 2 20
+struct Ctr { n: integer, step: fn(Ctr) -> integer }
+fn main() {
+  v = [Ctr { n: 0, step: fn(c: Ctr) -> integer { c.n += 1; c.n } }, Ctr { n: 10, step: fn(c: Ctr) -> integer { c.n += 10; c.n } }];
+  a = v[0].step(v[0]); b = v[0].step(v[0]); c = v[1].step(v[1]);
+  println("{a} {b} {c} {v[0].n} {v[1].n}");
+}

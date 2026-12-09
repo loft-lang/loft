@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-CapOne) two closures in arms that cannot both run: one of them is built on any run, so no scalar is shared between two.
+// EXPECT: 11 12 15
+fn mk(p: boolean) -> fn() -> integer { x = 10; if p { return fn() -> integer { x += 1; x }; } fn() -> integer { x + 5 } }
+fn main() { f = mk(true); g = mk(false); a = f(); b = f(); c = g(); println("{a} {b} {c}"); }

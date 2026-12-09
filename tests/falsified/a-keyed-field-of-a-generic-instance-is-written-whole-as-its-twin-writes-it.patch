@@ -1,0 +1,65 @@
+diff --git b/src/parser/expressions.rs a/src/parser/expressions.rs
+index 630e50e129..bcfc5f8405 100644
+--- b/src/parser/expressions.rs
++++ a/src/parser/expressions.rs
+@@ -3442,7 +3442,7 @@ use a separate collection or add after the loop"
+     /// It carries the one list of the keyed kinds and the `?` peel, so the two cannot give
+     /// different answers about the same collection — which is what they did while each
+     /// spelled the five kinds itself.
+-    pub(super) fn keyed_type_id(&mut self, tp: &Type) -> Option<u16> {
++    fn keyed_type_id(&mut self, tp: &Type) -> Option<u16> {
+         self.keyed_known_type(tp)
+     }
+ 
+diff --git b/src/parser/monomorph.rs a/src/parser/monomorph.rs
+index abef017223..056315f0f6 100644
+--- b/src/parser/monomorph.rs
++++ a/src/parser/monomorph.rs
+@@ -2294,27 +2294,6 @@ impl Parser {
+                 return code;
+             }
+         }
+-        // `+=` (deferred as `+`) on a keyed field files the records the template built apart into the field, as
+-        // the twin's literal files each into it: through `record_finish`, by the field's number
+-        // (`OpFillKeyed` from a keyed source).  The template's buffer is released by its scope.
+-        if matches!(op.as_str(), "+" | "+=")
+-            && let Some(kt) = self.keyed_type_id(&f_type)
+-        {
+-            let (parent, parent_tp_id, field_nr) = self.fill_keyed_site(&to, &parent_tp, kt);
+-            if field_nr != u16::MAX {
+-                let flagged = i32::from(parent_tp_id | crate::database::FILL_KEYED_SOURCE);
+-                return self.cl(
+-                    "OpFillKeyed",
+-                    &[
+-                        parent,
+-                        value,
+-                        Value::Int(i32::from(kt) & 0x7FFF),
+-                        Value::Int(flagged),
+-                        Value::Int(i32::from(field_nr)),
+-                    ],
+-                );
+-            }
+-        }
+         self.towards_set(&to, &value, &f_type, &src_tp, &op, &lhs)
+     }
+ 
+diff --git b/src/parser/vectors.rs a/src/parser/vectors.rs
+index 8f0e74d98a..3dc6acd77b 100644
+--- b/src/parser/vectors.rs
++++ a/src/parser/vectors.rs
+@@ -5262,15 +5262,6 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+         if self.lexer.peek_token("]") {
+             self.settle_vector_literal(&[]); // @PLN187 — `[]` fits a `vector<Handle>`
+         }
+-        // `(E-Asgn)` — a KEYED field of an OPEN instance (`Parser::TV_FIELD`, deferred to each
+-        // monomorph) is no place to build into: the literal builds apart, as a standalone one
+-        // does, and each instance writes it into the field (`lower_open_field_set`).  Read as
+-        // a destination, the literal seeded its work buffer from the field, and the buffer's
+-        // re-initialisation then cleared the record's own store (@PLN236 P4-D16).  A vector
+-        // field keeps the seed: its `+=` builds into the field through it.
+-        if is_keyed(var_tp) && Self::open_field_place(val).is_some() {
+-            *val = Value::Null;
+-        }
+         let mut assign_tp = var_tp.content();
+         // @PLN25 E2 — a KEYED collection's `content()` yields `Reference(__nullable<S>)`
+         // (Hash/Sorted/Index wrap the content def in a Reference), but literal-element

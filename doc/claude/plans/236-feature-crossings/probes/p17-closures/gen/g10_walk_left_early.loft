@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-CapOwn) a walk left with `break`: what a closure in the frame adopted is released once, as the frame's other locals are.
+// EXPECT: 1,
+fn gen(n: integer) -> iterator<integer> {
+  x = 0;
+  c = fn() -> integer { x += 1; x };
+  for _i in 0..n { yield c(); }
+}
+fn main() { s = ""; for v in gen(5) { if v == 2 { break; } s += "{v},"; } println("{s}"); }

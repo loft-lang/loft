@@ -1,0 +1,8 @@
+// EXPECT: got 1 | drop 1 uses 1
+struct Res { id: integer, uses: integer }
+struct Holder { r: Res, n: integer }
+struct Plain { id: integer, uses: integer }
+fn OpDrop(self: Res) { print(" | drop {self.id} uses {self.uses}"); }
+fn mk() -> Res { r = Res { id: 1, uses: 0 }; r = Res { uses: r.uses + 1, ..r }; r }
+fn work() { x = mk(); print("got {x.uses}"); }
+fn main() { work(); println(""); }
