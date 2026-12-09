@@ -81,7 +81,7 @@ pub enum Syn {
   SPostfix { pub at: integer, pub op: text, pub e: integer? },
   SParen { pub at: integer, pub e: integer? },
   STupleLit { pub at: integer, pub elems: vector<integer> },
-  SStructLit { pub at: integer, pub name: text, pub member: text, pub fields: vector<integer>, pub base: integer? },
+  SStructLit { pub at: integer, pub name: text, pub member: text, pub via: text, pub fields: vector<integer>, pub base: integer? },
   SFieldInit { pub at: integer, pub name: text, pub quoted: boolean, pub e: integer? },
   SVecLit { pub at: integer, pub items: vector<integer> },
   SRepeat { pub at: integer, pub e: integer?, pub n: integer },
@@ -90,7 +90,7 @@ pub enum Syn {
   SSizeof { pub at: integer, pub kind: text, pub tp: integer?, pub e: integer? },
   SIntrinsic { pub at: integer, pub kind: text, pub args: vector<integer> },
   SVectorParse { pub at: integer, pub elem: text, pub args: vector<integer> },
-  SName { pub at: integer, pub name: text, pub member: text },
+  SName { pub at: integer, pub name: text, pub member: text, pub via: text },
   SVarAttr { pub at: integer, pub var: text, pub attr: text, pub arg: integer?, pub tp: integer? },
   SMatch { pub at: integer, pub subject: integer, pub arms: vector<integer> },
   SArm { pub at: integer, pub pats: vector<integer>, pub guard: integer?, pub body: integer? },
@@ -208,10 +208,13 @@ fn ident(p: Syntax) -> integer? {
   }
 }
 
-// `Ident ('::' Ident)?`
+// `Ident ('::' Ident ('::' Ident)?)?` — the three-part form is a library's enum variant,
+// `lib::Enum::V`: `name` the library, `via` the enum, `member` the variant (`@FR-F-Surface`,
+// loft#2863).
 fn path(p: Syntax) -> integer? {
   at = p.pos;
   match p {
+    [Ident { name }, Scope, Ident { name: q }, Scope, Ident { name: m }] => add(p, SName { at: at, name: name, member: m, via: q }),
     [Ident { name }, Scope, Ident { name: m }] => add(p, SName { at: at, name: name, member: m }),
     [Ident { name }] => add(p, SName { at: at, name: name, member: "" }),
     _ => null
@@ -1609,6 +1612,10 @@ fn is_cap_next(p: Syntax) -> integer? {
 fn is_arm(p: Syntax) -> integer? {
   at = p.pos;
   match p {
+    [Ident { name: ln }, Scope, Ident { name: en }, Scope, Ident { name: vn }, LBrace, (cs: ident)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
+      add(p, SIsArm { at: at, enum_name: "{ln}::{en}", variant: vn, caps: texts(p, cs), has_caps: true }),
+    [Ident { name: ln }, Scope, Ident { name: en }, Scope, Ident { name: vn }] =>
+      add(p, SIsArm { at: at, enum_name: "{ln}::{en}", variant: vn, caps: [], has_caps: false }),
     [Ident { name: en }, Scope, Ident { name: vn }, LBrace, (cs: ident)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
       add(p, SIsArm { at: at, enum_name: en, variant: vn, caps: texts(p, cs), has_caps: true }),
     [Ident { name: en }, Scope, Ident { name: vn }] =>
@@ -2030,7 +2037,7 @@ fn struct_lit(p: Syntax) -> integer? {
 }
 
 fn lit_node(p: Syntax, at: integer, n: integer, fs: vector<integer>, base: integer?) -> integer {
-  add(p, SStructLit { at: at, name: name_of(p, n), member: member_of(p, n), fields: fs, base: base })
+  add(p, SStructLit { at: at, name: name_of(p, n), member: member_of(p, n), via: via_of(p, n), fields: fs, base: base })
 }
 
 // A `{` whose body is one bare field (`Name { x }`) is a struct literal only when the name is
@@ -2396,6 +2403,10 @@ fn name_pat(p: Syntax) -> integer? {
 
 fn member_of(p: Syntax, n: integer) -> text {
   if p.nodes[n] is SName { member } { member } else { "" }
+}
+
+fn via_of(p: Syntax, n: integer) -> text {
+  if p.nodes[n] is SName { via } { via } else { "" }
 }
 
 // PField <- Ident (':' Alt)?

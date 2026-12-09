@@ -439,7 +439,16 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   en_lib = el::source_label(e, el::def(e, en).source);
   for avn2 in arm_names {
     aq = arm_quals[avn2#index]!;
-    if aq != "" && aq != en_name && aq != en_base && aq != en_lib {
+    // `lib::Enum::V` (loft#2863): the library and the enum, both the subject's.
+    aq_lib = if aq.contains("::") { aq[0..aq.find("::") ?? 0] } else { "" };
+    aq_enum = if aq.contains("::") { aq[(aq.find("::") ?? 0) + 2..] } else { "" };
+    if aq_lib != "" && (aq_lib != en_lib || (aq_enum != en_name && aq_enum != en_base)) {
+      if !e.first_pass {
+        el::refuse(e, "an `is` qualifier naming another enum: {aq}::{avn2}");
+      }
+      return ex(ir::NdNull, ir::TyBoolean);
+    }
+    if aq_lib == "" && aq != "" && aq != en_name && aq != en_base && aq != en_lib {
       if !e.first_pass {
         el::refuse(e, "an `is` qualifier naming another enum: {aq}::{avn2}");
       }
@@ -743,8 +752,47 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
 }
 
+// The enum `lib::Enum::V` names (`@FR-F-Surface`, loft#2863): library `lib`'s enum `via`, which
+// must hold variant `member` — as Rust's `parse_var` reads the path; -1, with the error said,
+// when it does not.
+pub fn via_enum(e: el::El, lib: text, via: text, member: text) -> integer {
+  if !el::use_exists(e, lib) {
+    if !e.first_pass {
+      el::diag_error(e, e.at, "Unknown library '{lib}'");
+    }
+    return -1;
+  }
+  d = el::qualified_def(e, lib, via);
+  if d < 0 || (el::def(e, d).def_type != el::DT_ENUM && el::def(e, d).def_type != el::DT_TYPE_TEMPLATE) {
+    if !e.first_pass {
+      el::diag_error(e, e.at, "Expecting a variant of {via} after ::");
+    }
+    return -1;
+  }
+  if el::variant_of(e, d, member) < 0 {
+    if !e.first_pass {
+      el::diag_error(e, e.at, "unknown variant {via}::{member}");
+    }
+    return -1;
+  }
+  d
+}
+
 // A name as a value: the variable it names (`Parser::parse_var`, the local case).
-pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text, into: boolean, copy_into: integer = -1) -> Ex {
+pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text, into: boolean, copy_into: integer = -1, via: text = "") -> Ex {
+  // `lib::Enum::V` (`@FR-F-Surface`, loft#2863): the variant of the library's enum, read as
+  // `lib::V` with that enum preferred — as Rust's `qualifier_enum`.
+  if via != "" && member != "" {
+    ven = via_enum(e, name, via, member);
+    if ven < 0 {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    kept_vhint = vars.enum_hint;
+    vars.enum_hint = ven;
+    vx = global_name(e, vars, el::get_source(e, name), member);
+    vars.enum_hint = kept_vhint;
+    return vx;
+  }
   if member != "" {
     // An enum-qualified value (`Color::Red`, `Ch::Alpha`) is that enum's — as the lexer resolves
     // it for Rust: read as the plain name with the qualifier's enum preferred (`enum_hint`).

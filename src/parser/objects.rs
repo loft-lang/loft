@@ -797,7 +797,9 @@ impl Parser {
         // nothing, the recorded span covering `dem` instead).
         let mut call_pos = *name_pos;
         let qualified = self.lexer.has_token("::");
-        let nm = if qualified {
+        // `lib::Enum::Variant`: the enum a library qualifier names, when a second `::` follows.
+        let mut lib_enum = u32::MAX;
+        let mut nm = if qualified {
             source = self.data.get_source(name);
             // A package qualifying a call with its OWN name means "in this file".
             // `use_names` never holds the main file, so the lookup above misses and
@@ -826,11 +828,36 @@ impl Parser {
         } else {
             name.to_string()
         };
+        // `lib::Enum::Variant` reaches what `Enum::Variant` does after `use lib::*`
+        // (`@FR-F-Surface`: a library's surface by either spelling, loft#2863).  The enum's own
+        // reach was asked above; its variants are part of it.
+        if source != u16::MAX && self.lexer.peek_token("::") {
+            let e = self.data.source_nr(source, &nm);
+            let is_enum = e != u32::MAX
+                && (self.data.def_type(e) == DefType::Enum
+                    || self.data.def_type(e) == DefType::TypeTemplate);
+            if is_enum {
+                self.lexer.has_token("::");
+                if let Some((variant, variant_pos)) = self.lexer.has_identifier_pos() {
+                    call_pos = variant_pos;
+                    lib_enum = e;
+                    nm = variant;
+                } else {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "Expecting a variant of {nm} after ::"
+                    );
+                }
+            }
+        }
         // @PLN22 Phase 1 — for a qualified `Enum::Variant` (the qualifier is a
         // local enum, not a library), the variant is resolved WITHIN that enum
         // via the variant_of chokepoint inside parse_constant_value, so it keeps
         // working once variants are no longer globally keyed (step 4).
-        let qualifier_enum = if qualified && source == u16::MAX {
+        let qualifier_enum = if lib_enum != u32::MAX {
+            lib_enum
+        } else if qualified && source == u16::MAX {
             let q = self.data.def_nr(name);
             // A GENERIC enum's template qualifies its variants too (`Tree.Leaf`): the instance
             // the variant belongs to comes from the target, in `parse_constant_value`

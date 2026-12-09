@@ -1218,11 +1218,10 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
         c = el_ir::v_if(el::cl(e, "OpRefIsNull", [subj]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [subj, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
         r.cond = if r.cond == null { c } else { el_ir::v_if(r.cond!, ir::NdBoolean { b: true }, c) };
       },
-      PName { name, member, fields, braces } => {
-        if member != "" {
-          el::refuse(e, "a qualified variant pattern");
-          return null;
-        }
+      PName { name: pname, member, fields, braces } => {
+        // `Enum::V`, `lib::V` and `lib::Enum::V` name the variant by their last name, resolved
+        // in the matched enum — as Rust's `pattern_path_tail` (loft#2863).
+        name = if member != "" { member } else { pname };
         a = attr_nr(el::def(e, sd), name);
         if a < 0 {
           el::refuse(e, "a pattern that is not a variant of the enum: {name}");

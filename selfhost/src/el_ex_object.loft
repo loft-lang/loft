@@ -1322,6 +1322,23 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: qv.code }, qv.tp);
     }
   }
+  // `lib::Enum.Variant`: the variant of the library's enum, as `lib::Enum::Variant` reads it
+  // (`@FR-F-Surface`, loft#2863).
+  if !call {
+    lq = match e.p.nodes[re!] { SName { name: ln, member: lm, via: lv } => if lm != "" && lv == "" && el::use_exists(e, ln) { ln } else { "" }, _ => "" };
+    lm = match e.p.nodes[re!] { SName { member: lm2 } => lm2, _ => "" };
+    ld = if lq != "" { el::qualified_def(e, lq, lm) } else { -1 };
+    if ld >= 0 && el::def(e, ld).def_type == el::DT_ENUM && el::variant_of(e, ld, name) >= 0 {
+      kept_lhint = vars.enum_hint;
+      vars.enum_hint = ld;
+      lv = el_ex_name::global_name(e, vars, el::get_source(e, lq), name);
+      vars.enum_hint = kept_lhint;
+      if e.first_pass || lv.code is NdNull {
+        return lv;
+      }
+      return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: lv.code }, lv.tp);
+    }
+  }
   // `T.parse(text)` on a struct, a record variant or a struct enum (`parse_var`'s type arm).
   if call && name == "parse" {
     pd = parse_target(e, vars, re!);
