@@ -96,8 +96,10 @@ own `Hidden` beside the library's private type of that name (`q03`).
 The stdlib is the one library this does not hold for, at one place.  A name that is not the
 program's own is looked up in the stdlib's table next, and that lookup answers with any
 definition there, `pub` or not (`lookup_or_std` in `src/data.rs`).  Every stdlib definition
-is in every program's namespace through that one line.  Answering with `pub` definitions
-only puts the stdlib under the rule its users' libraries obey, and no name changes.
+is in every program's namespace through that one line.  The compiler's own lookups go
+through the same line, so the filter cannot go there without moving them: answering a
+program's written names with `pub` definitions only puts the stdlib under the rule its
+users' libraries obey, and no name changes.
 
 | what leaves a program's namespace | how many | already not `pub` |
 |---|---|---|
@@ -111,9 +113,11 @@ What it asks of the stdlib and the compiler, counted:
 - **9 type names gain `pub`.**  `vector`, `hash`, `sorted`, `index`, `reference`,
   `iterator`, `radix`, `spatial` and `trie` are declared without it and are written in
   every program; `yield_frame` gains it too.
-- **The compiler asks the stdlib's own table.**  It looks 33 of the private functions up by
-  a literal name at 51 places.  The call that asks one source by number exists
-  (`source_nr(0, …)`, 26 uses).
+- **The compiler keeps reaching what it needs.**  It asks 183 private stdlib functions by a
+  literal name at 1,108 places (1,042 of them an `Op…`), and builds a name at 222 more
+  (`OpSet{}`, `t_{}{name}_OpDropAll`, `n_{name}`).  Where the filter goes decides whether
+  those sites change: § Where the filter goes, below.  (An earlier count here, 33 names at
+  51 places, left the `Op…` functions out.)
 - **A prefix test also asks whose definition it is.**  The five places that take a function
   for a parallel builtin by `starts_with("n_parallel_")` ask in addition whether the
   definition is the stdlib's (`is_stdlib_source`, 46 uses).  A program's `parallel_mine` is
@@ -127,6 +131,33 @@ What it asks of the stdlib and the compiler, counted:
 Among the `Op` names only functions leak.  A program's `struct OpAddInt`, `struct OpAdd` and a variant
 named `OpDrop` are accepted today and `+` keeps its meaning; so is its `fn OpAdd`, a group
 name (`private/q04`).
+
+#### Where the filter goes — the alternatives, counted
+
+Every alternative gives a program the same namespace, so this is the builder's choice by
+the owner's rule, and the counts below are what makes one of them simple.
+
+| | A1 — in the fallback | A2 — where a written name is resolved | C — names a program cannot spell |
+|---|---|---|---|
+| the change | `lookup_or_std` answers a stdlib definition only when it is `pub`; the compiler asks the stdlib's own table (`source_nr(0, …)`) | the parser's resolution of an identifier the program wrote skips a stdlib definition that is not `pub`; `def_nr` is untouched | the 442 functions and 13 types renamed into a spelling the lexer never produces; lookups unchanged |
+| sites | 1,108 literal + up to 222 computed lookups switch tables | at most 158 parser lookups by a computed name; which of them resolve a written name is not identified | 503 distinct `Op…` names spelled on 6,712 lines of `src/` and 9,588 times in `selfhost/`; the C backend derives its names from them |
+| a site missed | 226 of those sites test for "not found" and take another path: wrong without a word | a private name stays reachable: the guard below reports it | an unknown name: loud |
+
+**Recommended: A2.**  It touches the fewest sites, and a site it misses is caught by a guard,
+not by a user.  A1 makes a missed site silent at 226 places; C costs a rename of the
+operator table for the answer A gives.
+
+**The guard, built.**  `private/guard_private_names.py` writes a program that defines every
+stdlib function not marked `pub` (442), each answering its index, and sums them: `97461`
+under C23-R4.  Today both backends refuse all 442 as "reserved", so the guard can fail.
+
+**What a library's `pub` names do, and so the stdlib's.**  The rule this mechanism borrows
+covers private names only.  A program that defines a `pub` name it imports with
+`use lib::*` is refused ("Cannot redefine"); with `use lib;` both live, the program's
+bare and the library's qualified.  The stdlib's `pub` names act as the starred import
+today: a program's `fn float_from_bits` is refused as "reserved", a program's `abs` on
+`integer` is refused, and its `abs` on its own type is admitted beside the stdlib's
+(measured, both backends).  Mechanism 1 leaves that as it is.
 
 Open inside this mechanism: the self-hosted compiler calls `os_temp_dir`, `os_cache_dir` and
 `get_store_lock` and names `enumerate` and `keys_definition`; one test reads
@@ -193,8 +224,8 @@ A program's namespaces then hold what it defines, the stdlib's documented `pub` 
 Measured: `private/q01`–`q06`, `door/d01`–`d03` and every row of the tables above on both
 backends; the counts; that the type namespace is already free; that the C backend spells a
 local by its number.  Assumed, not built: that every private
-stdlib function the compiler needs is reached at one of the 51 literal lookups or the 5
-prefix tests (a lookup built from a computed name was not searched for); that none of the 34
+stdlib function a program reaches today is reached through a parser lookup by a computed
+name (the 158 counted, which A2 filters); that none of the 34
 tests of a leading `_` is a lint's "deliberately unused" reading, which a program is meant to
 reach and which would stay; that nothing outside this machine calls one of the 57
 functions that leave; and that the 15 lookups by name are all of them — a name built in two
