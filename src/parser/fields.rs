@@ -2067,6 +2067,19 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             let index_t = if self.lexer.peek_token("..") {
                 p = Value::Int(0);
                 self.count_type()
+            } else if self.text_rev_subscript() {
+                // `@FR-Slice-Value` — a text is not reversed (`rev` takes a range, a vector, a
+                // sorted or an index, and no rule reverses a text): `s[rev(a..b)]` is
+                // refused by what it asks, where it failed inside a call's arguments with
+                // "Expect token )".  The range is read and the subscript stands in as `s[0]`.
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a text slice is not reversed — `rev` reverses a range, a vector, a sorted or \
+                     an index; collect the characters first: `rev([for c in s[a..b] {{ c }}])`"
+                );
+                p = Value::Int(0);
+                self.count_type()
             } else {
                 self.expression(&mut p)
             };

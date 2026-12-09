@@ -502,6 +502,38 @@ impl Parser {
         found
     }
 
+    /// `@FR-Slice-Value` — is a text's subscript `rev(a..b)` (no user `rev` in scope)?  Consumes
+    /// the `rev( … )` when it is, so the subscript's `]` follows; leaves the lexer untouched
+    /// otherwise.
+    pub(crate) fn text_rev_subscript(&mut self) -> bool {
+        if self.vars.name_exists("rev")
+            || !matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(t) if t == "rev")
+        {
+            return false;
+        }
+        let link = self.lexer.link();
+        self.lexer.has_identifier();
+        if !self.lexer.has_token("(") {
+            self.lexer.revert(link);
+            return false;
+        }
+        let mut from = Value::Null;
+        if !self.lexer.peek_token("..") {
+            self.expression(&mut from);
+        }
+        if !self.lexer.has_token("..") {
+            self.lexer.revert(link);
+            return false;
+        }
+        self.lexer.has_token("=");
+        if !self.lexer.peek_token(")") {
+            let mut till = Value::Null;
+            self.expression(&mut till);
+        }
+        self.lexer.token(")");
+        true
+    }
+
     /// `@FR-I-Cursor` — the refusal [`Self::range_end_casts_to_cursor`] answers yes to.
     pub(crate) fn refuse_range_end_cast(&mut self) {
         diagnostic!(
