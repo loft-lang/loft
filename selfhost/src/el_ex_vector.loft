@@ -468,9 +468,11 @@ pub fn slice_start(e: el::El, vars: el_vars::Vars, x: Ex, id: text) -> SliceStar
   walk = -1;
   match x.code { NdIter { var, create, init: ii } => { walk = var; subj = create; init = ii; }, _ => {} }
   idx = el_ex_pattern::loop_index(e, vars, id);
-  // A record element walked is a view of the vector's local.
+  // A record element walked is a view of the vector's local, and so is a vector element: freed
+  // as its own each step, a walk of two or more frees the subject's store twice.
   match elem {
     TyReference { n: _ } => { match el_ir::unspan(subj) { NdVar { n: sv } => { elem = el_types::with_deps(elem, [sv]); }, _ => {} } },
+    TyVector { inner: _ } => { match el_ir::unspan(subj) { NdVar { n: sv } => { elem = el_types::with_deps(elem, [sv]); }, _ => {} } },
     // (…as is a struct enum's and a local's text.)
     TyEnum { is_ref: er } => { if er { match el_ir::unspan(subj) { NdVar { n: sv } => { elem = el_types::with_deps(elem, [sv]); }, _ => {} } } },
     TyText { dep: _ } => { match el_ir::unspan(subj) { NdVar { n: sv } => { if !starts_with(el_vars::name_of(vars, sv), "__ref_") { elem = el_types::with_deps(elem, [sv]); } }, _ => {} } },
@@ -2166,6 +2168,15 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
 // to borrow its store), else into a `_vec_N` an "Append Vector" block answers.  A first operand
 // that is a literal (built into the destination), a call (adopted), the destination itself (an
 // in-place grow), an element type with no rows and mixed element types are refused by name.
+// A block that answers a vector in a store of its own: a slice's copy (`iter_vec`), a built
+// literal (`Vector`) or a comprehension's result — what Rust's `concat_may_adopt` adopts.
+fn fresh_vector_block(n: ir::Node) -> boolean {
+  match n {
+    NdBlock { block } => block[0].name == "iter_vec" || block[0].name == "Vector" || block[0].name == "Vector comprehension" || block[0].name == "Const fill comprehension",
+    _ => false
+  }
+}
+
 pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts: vector<Ex>, lit_first: boolean = false) -> Ex {
   vt = el_types::without_deps(el_types::base(a.tp));
   elm = match vt { TyVector { inner } => inner, _ => ir::TyVoid };
@@ -2178,16 +2189,10 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
   first = el_ir::unspan(a.code);
   // A fresh first operand (a slice's `iter_vec`, a built `Vector`) is ADOPTED by a bound
   // destination — `v = <block>`, no store of its own — and appended like any other in a value.
-  fresh = (dest < 0 || !el_ir::reads_var(first, dest)) && match first {
-    NdBlock { block } => block[0].name == "iter_vec" || block[0].name == "Vector",
-    _ => false
-  };
+  fresh = (dest < 0 || !el_ir::reads_var(first, dest)) && fresh_vector_block(first);
   built_in_dest = dest >= 0 && ((first is NdInsert) || (e.first_pass && lit_first));
   self_concat = dest >= 0 && match first { NdVar { n: fnr } => fnr == dest, _ => false };
-  slice_or_vec_block = match first {
-    NdBlock { block } => block[0].name == "iter_vec" || block[0].name == "Vector",
-    _ => false
-  };
+  slice_or_vec_block = fresh_vector_block(first);
   // (A place or a call — `h[0]`, `w.v`, `first(h)` — is appended as it stands, like a local:
   // the concatenation copies, never views.)
   ok_first = fresh || slice_or_vec_block || built_in_dest || self_concat || match first {

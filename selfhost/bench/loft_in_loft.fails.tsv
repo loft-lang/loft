@@ -186,8 +186,6 @@ loft-suite/rules/collections/Col-Store/1445b-an-amp-keyed-parameter-derefs-at-ev
 loft-suite/rules/collections/Col-Vec/a-vector-literal-compiles-whatever-it-reaches-is-declared-below.loft	refused a function of no parameters whose body ends in a repeat literal (its pass-1 constant twin)	refused (refused a function of no parameters whose body ends in a repeat literal (its pass-1 constant twin))
 loft-suite/rules/collections/Slice-KeyedIter/2035-a-spatial-slice-is-not-a-value.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/collections/Slice-KeyedIter/a-sorted-or-index-range-is-not-a-value.loft	refused an index that is a range, a key list or a limit	refused (refused an index that is a range, a key list or a limit)
-# joined: loft-suite@f81fa4a A Slice-Value cell: a reversed slice holds its elements in the order it walks them
-loft-suite/rules/collections/Slice-Value/a-reversed-slice-holds-its-elements-in-the-order-it-walks-them.loft	refused a vector concatenation of this shape: a first operand that is no other local, or elements that are n	refused (refused a vector concatenation of this shape: a first operand that is no other local, or elements that are n)
 # joined: loft-suite@7516654 Slice-Value: a slice of plain enum elements is a fresh vector on every backend
 loft-suite/rules/collections/Slice-Value/a-slice-of-plain-enum-elements-is-a-fresh-vector-on-every-backend.loft	refused a slice of a vector that is no local of plain scalars	refused (refused a slice of a vector that is no local of plain scalars)
 # joined: loft-suite@3372be1 Slice-Value: a slice written to a vector<T>? field; the reversed-range case leaves the generic cell
