@@ -3066,3 +3066,32 @@ Probed before the change on both backends under `LOFT_STRICT_STORES=1` — a rec
 type, rebound from a copying call: every answer equal to the copy path's
 (`LOFT_NO_STORE_SWAP=1`), the hand-computed ones exact.  Guard:
 `tests/store_swap.rs::a_record_holding_keyed_collections_or_children_moves_whole_on_both_backends`.
+
+## H-Free: the call-bracket marker (no compiler emits it since @PLN239 P4 S6c, 2026-12-09)
+
+Until S6c, H-Free's fourth discipline was "never a `free_protected` store (a caller's argument
+during a call)", enforced at run time by a per-store count (`Store::free_protect_depth`, C
+`loft_store_t.protect`) that the natives `protect_store_frees` / `unprotect_store_frees` raised
+around a call's reference arguments.  `Stores::free_displaced`, the copy's and the keyed
+writes' source-frees and the content swap declined a store whose count was non-zero.  The
+paragraph the working rules carried:
+
+> **The `free_protected` side condition is the one a CALLEE cannot decide for itself, and it is
+> enforced where the decision is made.** A free releases a store the *frame doing the freeing*
+> believes it owns, and one construct hands that belief across a frame boundary: a `&`
+> parameter's whole-value write-back installs a store the callee minted and displaces whatever
+> the caller's binding named. The callee sees a `DbRef` and nothing else — not whether the
+> caller OWNS that store. Where the caller's binding is a plain heap PARAMETER it does not
+> (`calls.md` F-ParamHeap: the parameter aliases *its* caller's argument), so the store belongs
+> to a frame two below and the free is an `H-FreeTwice` waiting for the real owner's own
+> release, with every read in between a use-after-free. The call site is the only place that
+> knows, so it MARKS the store for the duration of the call and `Stores::free_displaced`
+> refuses it — the marker is how a static ownership fact reaches a callee compiled once for
+> every caller (loft#1287, `scopes::scan_args`). Nothing widens: the mark names one store, the
+> parameter's ENTRY store, so a REPEATED call still releases the fresh store the previous one
+> installed, which the frame does own.
+
+S6a–S6c replaced each emitter with a static answer (the copy's store compare, @C188's forwarder
+copy and refusal, the sibling refusal); a census over 8716 programs found none reached.  The
+count and its readers stay while the self-host port's own call brackets raise it (S6e).
+
