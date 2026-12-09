@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C11 probe — a width on a type with its own to_text: (F-Spec), the field-shaping front pads, the rest reaches the operator (c11-one-rendering.md).
+// a to_text(self, spec): a 0-led width reaches the operator; j is the data form, and a width pads it.
+// EXPECT: [N2<05>] [{"a":2}] [  {"a":2}]
+struct N { a: integer }
+operator to_text(self: N, spec: text) -> text { "N{self.a}<{spec}>" }
+fn main() { n = N { a: 2 }; println("[{n:05}] [{n:j}] [{n:>9j}]"); }

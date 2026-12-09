@@ -1,6 +1,6 @@
 # C23 — A definition the compiler calls by its name
 
-**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2, and C23-R9: the step is `c#next`, the position `#after`, in two releases); open: `test_…` (alternatives run: M, a `#test` mark, recommended; C23-D1, the two backends run a program without `main` differently).**  Measured on `main` at
+**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2, and C23-R9: the step is `c#next`, the position `#after`, in two releases); C23-R10: a test is marked `#test`, its name means nothing; C23-D1 open for the builder: the two backends run a program without `main` differently.**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The cells are in
 [probes/c23-named-hooks/](probes/c23-named-hooks/); a cell with `// EXPECT:` has one right
 answer and runs under `probes/p5-user-operators/one.sh`, a cell with `// TODAY:` records what
@@ -298,7 +298,15 @@ with the function named `pick_mine` answers `909` (`names/n06`, `n07`).  Nothing
 The value is the worker's definition number on this build, so the cell's `909` moves when
 the stdlib gains a definition; a sweep of 0 to 5,999 found exactly that one value.
 
-## `test_…` — open, the alternatives run (2026-12-09, `main` at `3a1ff6f65`)
+## `test_…` — ruled C23-R10 (the alternatives run 2026-12-09, `main` at `3a1ff6f65`)
+
+**Ruled — C23-R10 (owner, 2026-12-09): M, a test is marked `#test` on its definition.**
+*"take M"*.  For the builder: a program may write `#test` on the line before a
+zero-parameter function; `loft --tests` and the C backend's run of a program without `main`
+pick the marked functions; a name starting `test_` means nothing.  One release in which an
+unmarked zero-parameter `test_*` is still run and says so; then the ~8,800 tests carry the
+mark (names, selectors and keys unchanged).  C23-D1 is fixed with it: both backends run the
+same functions.  `tests/t02` and `t04` then run their helpers as helpers.
 
 **What the name does today.**  Two places give `test_` a meaning: `loft --tests`
 (`src/test_runner.rs:1810`: once a file defines a `test_*`, only those run) and the C backend
@@ -346,7 +354,7 @@ class.
 | existing tests | unchanged | one line before each of the ~8,800; the names, selectors and keys stay | each rewritten; selectors and keys move from a name to a label |
 | C23-D1 | fixed either way | fixed either way | fixed either way |
 
-**Recommended: M, `#test`.**  The name stops meaning anything, which is what C23-R2 asks, and
+**Recommended, and ruled (C23-R10): M, `#test`.**  The name stops meaning anything, which is what C23-R2 asks, and
 a test keeps its name, so the selectors, the baselines and the reports stay.  It is the form
 Rust, Java, C# and Kotlin use.  The change to existing code is mechanical and can be given a
 release with a warning: a zero-parameter `test_*` without the mark is still run, and says so.
