@@ -807,7 +807,8 @@ pub fn original_name(key: text) -> text {
 // function of the name, else — from the first argument's type — the receiver's own method,
 // unless that receiver is shared by more than one member of the name's set.  -1 for none.
 pub fn free_call_hint(e: el::El, name: text, types: vector<ir::TypeT>) -> integer {
-  free = el::def_nr(e, "n_{name}");
+  // (`@FR-F-Std`: the name as the program wrote it.)
+  free = el::written_nr(e, "n_{name}");
   if free >= 0 {
     return free;
   }

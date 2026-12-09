@@ -1245,7 +1245,7 @@ fn OpConvEnumFromNull() -> enumerate;
 // A reference to a record, this can 'live' inside an array
 // Might this be a reference to a record field? As It might be a reference to a single value inside an array.
 // This allows a vector to be a reference to a field.
-type reference size(12);
+pub type reference size(12);
 fn OpDatabase(pos: const u16, db_tp: const u16);
 #cold
 // db_format: bit0 = pretty, bit1 = json
@@ -1540,8 +1540,8 @@ fn OpSetTextReplace(v1: reference, fld: const u16, val: text);
 /// Vectors are grown by appending with += and elements are accessed by index.
 /// A vector or struct passed to a function is passed by reference: the callee's appends and
 /// element writes reach the caller.  Binding one to a new local (`w = v`) copies it.
-type vector size(4);
-type sorted size(4);
+pub type vector size(4);
+pub type sorted size(4);
 // All vectors are referenced by the field that points towards them.
 fn OpVarVector(pos: const u16) -> vector;
 #rust"s.get_var::<DbRef>(@pos)"
@@ -1854,7 +1854,7 @@ fn OpCopyClosure(src: reference, tp: const u16) -> reference;
 // Get a record from a structure. This operator also reads a dynamic key from stack (not shown here)
 fn OpGetRecord(data: reference, db_tp: const u16, no_keys: const u8) -> reference[data];
 // These types should eventually become unnecessary because of the unified internal database API
-type hash size(4);
+pub type hash size(4);
 fn OpHashAdd(data: reference, rec: reference, tp: const u16);
 #impure(parent_write)
 fn OpHashRemove(data: reference, rec: reference, tp: const u16);
@@ -1923,7 +1923,7 @@ fn spatial_range(
   limit: integer
 ) -> reference;
 #impure(parent_write)
-type index size(4);
+pub type index size(4);
 
 // P192: hash<T[key]> bucket-array walk.  No const args needed —
 // the bucket array's size is read from the data record itself.
@@ -2251,16 +2251,16 @@ fn OpFillKeyed(parent: reference, src: reference, tp: const u16, parent_tp: cons
 // do, and the copy is placed under them with its key fields set to them, so `c[k] = v`
 // reads back as `c[k]` whatever key `value` carried.
 fn OpSetKeyed(coll: reference, value: reference, tp: const u16, no_keys: const u8);
-type iterator;
+pub type iterator;
 // Forward-declared builtin collection type-keywords: reserved names whose full
 // implementation lands with the crawler/moros/dryopea library work.  Declaring
 // them (rather than leaving them as bare parser keywords) makes them real
 // `DefType::Type` definitions, so `struct radix` / `enum spatial` are cleanly
 // rejected as a name conflict instead of being silently swallowed (struct) or
 // panicking in `complete_definition` (enum/type).
-type radix;
-type spatial;
-type trie;
+pub type radix;
+pub type spatial;
+pub type trie;
 // Number of elements in a spatial<T[x,y]> (radix / Morton tree).  Reads
 // the tree's cached length word (O(1)), mirroring `len` on a hash.  Declared
 // after `type spatial` so the parameter type resolves.
@@ -2411,22 +2411,17 @@ fn protect_store_frees(r: reference);
 #pure
 fn unprotect_store_frees(r: reference);
 #pure
-// Yield control back to the host frame loop.  Sets the interpreter's
-// `frame_yield` flag, which makes `state.execute_argv` return after
-// the current opcode.  The host then drives the next frame: in WASM
-// the browser's requestAnimationFrame, in native CLI the
-// `while frame_yield { state.resume() }` loop in `main.rs`, and in
-// tests the same loop in the wrap suite.  Use this from frame-driven
-// loft programs (animation, game loops) so they can be tested under
-// the interpreter without a graphics backend — the same flag that
-// `gl_swap_buffers` sets when running with real graphics.
-//
-// `#rust "()"` is the NATIVE meaning, and it is deliberate: a `--native` binary has no
-// interpreter state to resume and no host loop to return to, so a frame-driven program
-// simply runs straight through.  Explicitly spelled out because a void built-in with no
-// implementation is a hard error (loft#993).
-fn yield_frame();
+// Ends the current frame and hands control back to the host's frame loop: in the browser
+// the next animation frame, under the interpreter the loop that resumes the program.  A
+// frame-driven program — an animation, a game loop — calls it once per frame, so it runs
+// and is tested without a graphics backend; `gl_swap_buffers` ends a frame the same way.
+// A `--native` build has no host loop to return to: there the call returns at once and the
+// program runs straight through.
+pub fn yield_frame();
 #rust"()"
+// The empty `#rust` body is the native meaning, spelled out because a void built-in with no
+// implementation is a hard error (loft#993).
+
 // --- Parallel ---
 /// Internal: compiler-checked parallel map.
 /// The compiler rewrites `par(...)` clauses into calls to this function.

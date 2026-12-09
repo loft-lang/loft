@@ -2554,7 +2554,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
           }
         }
         hint_lambda(e, vars, hd, len(list), ae!, sofar: types);
-        if vars.lambda_node < 0 && source < 0 && len(list) >= 1 && el::def_nr(e, "n_{name}") < 0 {
+        if vars.lambda_node < 0 && source < 0 && len(list) >= 1 && el::written_nr(e, "n_{name}") < 0 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
         eh = argument_element_hint(e, hd, len(list), ae!);
@@ -2689,6 +2689,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     lits = [for t in types { t#index < len(args) && literal_argument(e, args[t#index]!) }];
   }
   d = if set >= 0 || has_dflt { el_dispatch::select(e, set, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), only: source, literals: lits) } else { find_fn(e, name, routed_receiver(first, types), source) };
+  // (`@FR-F-Std`: a name the program wrote reaches the standard library's `pub` items only.)
+  d = if source < 0 { el::written_or_own(e, d, "n_{name}") } else { d };
   // loft#2331 (`@FR-B-Scope`): pass 1 has not registered a function this file declares BELOW
   // the call, so the name reached another file's definition of it (a library's own
   // `type_named(a, b)` matched against the standard library's).  While the file still declares

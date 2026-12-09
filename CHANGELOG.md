@@ -34,6 +34,16 @@ Where a File's last read started, `f#index`, is now `f#offset`, so `f#index` on 
 loop walks is the loop's position, as on every other loop variable.  `f.position()` and
 `f.seek(pos)` answer the same on this release and earlier ones.
 
+**The standard library's private names are yours.**  A name the standard library keeps
+without `pub` — its operator functions (`OpAddInt`), the operator table's group names
+(`OpAdd`), and what the compiler lowers to (`struct_to_json`, `get_store_lock`,
+`parallel_for`) — is no longer in your program's namespace.  You may define a function under
+any of those names and your calls reach it; a `+`, a `:j` format, a write's `else` arm and a
+`par` loop keep using the standard library's.  A call such as `OpAdd(1, 2)` or
+`get_store_lock(x)` is now an unknown function: write `1 + 2`, or the write's `else` arm.
+A function of yours whose name starts with `parallel_` is no longer taken for a parallel
+builtin.
+
 **A hook is an `operator`.**  The three definitions the compiler calls on its own are written
 `operator drop(self: T)`, `operator copy(self: T)` and `operator lit(self: T, s: text)` /
 `operator hole_<kind>(self: T, v: τ)`.  None is called by name — `t.drop()`, `t.OpDrop()` and

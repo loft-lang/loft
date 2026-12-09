@@ -1163,7 +1163,8 @@ impl Parser {
             // parse_assign a function-ref where its target belongs.
             if !self.first_pass && self.vars.tp(index_var).is_unknown() && !self.at_binding_name() {
                 let prefixed = format!("n_{nm}");
-                let fn_d_nr = self.data.def_nr(&prefixed);
+                // `@FR-F-Std`: a function the program names, not a private stdlib item.
+                let fn_d_nr = self.written_def(&prefixed);
                 if fn_d_nr != u32::MAX && matches!(self.data.def_type(fn_d_nr), DefType::Function) {
                     // Suppress "never read" warning on the pass-1 placeholder.
                     self.var_usages(index_var, true);
@@ -1737,7 +1738,8 @@ impl Parser {
             // local variable that shadows the function name.
             let fn_d_nr = {
                 let prefixed = format!("n_{nm}");
-                let nr = self.data.def_nr(&prefixed);
+                // `@FR-F-Std`: a function the program names, not a private stdlib item.
+                let nr = self.written_def(&prefixed);
                 if nr == u32::MAX {
                     // @P335: the RAW fallback resolves names stored un-prefixed,
                     // but must NOT match a FUNCTION — otherwise a user identifier

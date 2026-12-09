@@ -8745,6 +8745,10 @@ pub operator compare(self: character, other: character) -> Ordering
 Where `self` stands against `other`, by code point, in the order `\<` uses.
 
 ```rust
+pub type reference size(12)
+```
+
+```rust
 pub fn split(self: text, separator: character) -> vector<text>
 ```
 
@@ -8815,7 +8819,15 @@ Returns a copy of self with every occurrence of value replaced by with.
 
 == Collections
 
+```rust
+pub type vector size(4)
+```
+
 Operations on vector\<T\> — the primary ordered collection type. Vectors are grown by appending with += and elements are accessed by index. A vector or struct passed to a function is passed by reference: the callee's appends and element writes reach the caller.  Binding one to a new local (`w = v`) copies it.
+
+```rust
+pub type sorted size(4)
+```
 
 ```rust
 pub fn len(self: const vector) -> integer
@@ -8834,6 +8846,14 @@ pub fn clear(self: vector)
 ```
 
 Remove all elements from the vector, setting its length to 0.
+
+```rust
+pub type hash size(4)
+```
+
+```rust
+pub type index size(4)
+```
 
 ```rust
 pub fn len(self: const hash) -> integer
@@ -8922,6 +8942,22 @@ pub fn eprintln(v1: text) io#append
 Writes v followed by a newline to standard ERROR.
 
 ```rust
+pub type iterator
+```
+
+```rust
+pub type radix
+```
+
+```rust
+pub type spatial
+```
+
+```rust
+pub type trie
+```
+
+```rust
 pub fn len(self: const spatial) -> integer
 ```
 
@@ -8944,6 +8980,10 @@ pub fn size(self: const trie) -> integer
 ```
 
 The byte footprint of a trie: its tree's node array, room included. Allocation-local, as `size` of a hash: the element records are not counted.  0 for an empty (unallocated) one.
+
+```rust
+pub fn yield_frame()
+```
 
 == Vector aggregates
 
@@ -10083,27 +10123,6 @@ pub fn json_object(fields: const vector<JsonField>) -> JsonValue
 
 Build a JsonValue set to the `JObject` variant carrying the supplied fields.  Each field's value deep-copies via the same `dbref\_to\_parsed` walker as `json\_array`, so a JObject can carry captured-subtree JArray / JObject values.  Empty input produces a real empty JObject.
 
-== JSON: the struct bridge
-
-```rust
-pub fn struct_from_jsonvalue(v: const JsonValue, struct_kt: integer) -> JsonValue
-```
-
-Internal walker — populate a struct of the given `struct\_kt` (known-type number) from a JsonValue.  Compile-time codegen for `Struct.parse(JsonValue)` emits exactly one call to this function regardless of struct shape; the runtime walker uses `stores.types\[struct\_kt\].parts` to dispatch on each field's declared type (primitive, nested struct, JsonValue passthrough, or vector). Path-qualified schema-side diagnostics on type mismatches go to `json\_errors()`.  Users should not call this directly — write `MyStruct.parse(value)` instead.
-Return type is declared as `JsonValue` here purely because it shares the same DbRef byte layout as the actual `reference\[T\]` the walker produces — the compile-time codegen at `parse\_type\_parse` overrides the type to `reference\[T\]` for the caller while the stack accounting remains correct.
-
-```rust
-pub fn struct_to_json(self_ref: const JsonValue, struct_kt: integer) -> text
-```
-
-Serialise any user struct to canonical JSON (RFC 8259) — what `instance.to\_json()` calls.  Text fields are escaped (`"` / `\\` / control bytes); nested structs and vectors recurse; a `JsonValue`-typed field renders its subtree as it is.
-
-```rust
-pub fn struct_to_json_pretty(self_ref: const JsonValue, struct_kt: integer) -> text
-```
-
-As `struct\_to\_json` but produces a pretty (2-space-indent, one element per line) form.  Same field-type matrix.
-
 == Type reflection
 
 ```rust
@@ -10279,28 +10298,6 @@ One field's VALUE, read out of a record at the position reflection reported.
 `kind` says which payload carries the answer, so a caller matches it once rather than asking a different question per type:
 | `kind` | read | |---|---| | `IntegerKind` · `LongKind` | `i` | | `BooleanKind` | `i` — 1 or 0 | | `CharacterKind` | `i` — the code point | | `FloatKind` · `SingleKind` | `f` | | `TextKind` | `t` | | `RecordKind` · `VectorKind` · `KeyedKind` · `RefKind` | nothing — no scalar reading | | `OtherKind` | nothing — see `field\_value` |
 A boolean and a character ride in `i` for the reason a bound SQL value does: one integer path is one thing to get right, and the `kind` beside it is what keeps them apart.
-
-```rust
-pub fn reflect_field(value: const TypeInfo, position: integer, kt: integer) -> ValueInfo
-```
-
-The value `value` holds at byte `position` — the VALUE half of reflection.
-`type\_of` says a record has a `text` at byte 16; this reads it. Together they are what a generic serialiser, an ORM write or a diff needs, and neither half is enough alone:
-```loft t = type\_of(row); for f in t.fields { v = field\_value(row, f.position); if v.is\_null { println("{f.name}=null") } else { println("{f.name}={v.t}") } } ```
-\*\*The position is CHECKED against the type's own descriptor, never trusted.\*\* A number that does not begin a field — a hand-made offset, a stale one, a position from a different type — answers `OtherKind`. A field whose type has no scalar reading (a nested record, a vector, a keyed collection, a stored reference) answers its own kind with no payload. So there is no offset a caller can pass that reads bytes belonging to something else, which is what makes this ordinary loft rather than a pointer.
-`kind` is the DESCRIPTOR's answer, not the caller's: passing the position of an `integer` field does not make the reading an integer, it makes it whatever that field is. That is why the kind is reported rather than requested.
-\*\*Inside a generic it reads the concrete type.\*\* Inside `fn f\<T\>(v: T, …)`, both `field\_value(v, pos)` and `field\_value(v, path)` read the layout of the type `T` is at each call; a call that makes `T` a type with no fields (`f(5)`) is a compile error naming it ("field\_value needs a record — integer has no fields to read").
-
-```rust
-pub fn reflect_field_path(value: const TypeInfo, path: const vector<integer>, kt: integer) -> ValueInfo
-```
-
-The value at the end of a PATH of positions — `field\_value(x, \[8, 0\])`.
-`type\_of` reports a nested record's fields at positions relative to THAT record, so one number cannot name `origin.x` — and reflection hands back no handle to a nested record to call `field\_value` on again. A path closes that: each element is a position in the record the previous element landed in.
-\*\*The offsets must not be added up by the caller.\*\* `field\_value(doc, 8 + 0)` asks for a field BEGINNING at byte 8 of `Doc`, which is `origin` itself — the check that makes this ordinary loft rather than a pointer is that a position must begin a field of the type it is read against. So the walk happens inside, one descriptor step per element, each checked the same way.
-```loft // Doc.origin \@8, Point.y \@8 v = field\_value(doc, \[8, 8\]);   // doc.origin.y ```
-Every step but the last must land on an INLINE record. A step onto a scalar, a vector, a keyed collection or a stored reference answers `OtherKind` and reads nothing: a stored reference names a record with its own identity, and following it would be a pointer chase rather than a field read. An empty path answers `OtherKind` for the same reason a bad position does — nothing names a field there.
-A one-element path is the single-position form, and answers identically.
 
 = Roadmap
 
