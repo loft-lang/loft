@@ -1,0 +1,13 @@
+// @PLN236 C27 — a width a type reads (c27-format-width.md).
+// The width is the language's: `{t:80}` hands the type "" and pads to 80; a zero-led `080`, a
+// variable `w`, a negative `-5` reach it as text.  (F-Spec) states a width as digits; that `{n:w}`
+// reads a variable for a number is stated in no rule, and for a type that owns its spec it does not.
+struct Table { n: integer }
+operator to_text(self: Table, spec: text) -> text { "<{spec}>" }
+fn main() {
+  t = Table { n: 3 };
+  w = 12;
+  n = 7;
+  println("[{t:8}] [{t:080}] [{t:20rows}] [{t:w}] [{t:-5}] [{n:w}]");
+}
+// EXPECT: [<>      ] [<080>] [<rows>              ] [<w>] [<-5>] [           7]

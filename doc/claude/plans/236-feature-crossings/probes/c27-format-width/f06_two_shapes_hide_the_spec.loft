@@ -1,0 +1,9 @@
+// @PLN236 C27 — a width a type reads (c27-format-width.md).
+// A type that defines both `to_text(self)` and `to_text(self, spec)`: the first wins and every
+// spec is refused.  No rule says which shape a hole picks (C27's rule 3: one per type).
+struct Row { k: text }
+struct Table { rows: vector<Row> }
+operator to_text(self: Table) -> text { "plain" }
+operator to_text(self: Table, spec: text) -> text { "spec<{spec}>" }
+fn main() { t = Table { rows: [] }; println("[{t}] [{t:x}]"); }
+// EXPECT: error: `x` has no effect on Table
