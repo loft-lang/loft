@@ -307,6 +307,61 @@ Measured: the chapter header, cells `r02`, `routes`, `whole/mod` on both backend
 `[sandbox]` census.  Assumed: the eight families in T's row are all the routes to a host
 function; R2's crossing set does not depend on that list.
 
+## The cost layer — how it is held
+
+The rings leave the cost layer outside: *"a rewrite is crossed with the family it acts on
+(P12) and promises speed, not meaning"*.  Its three chapters are of two kinds.
+`performance.md` (7 rules) binds the distribution — what "fast enough" means for a routine
+loft ships — and is a release gate, not a language family.  `rewrites.md` (141 rules) and
+`facts.md` (11, the fact source the rewrites read) state forms the compiler substitutes, each
+promising the program's observable behaviour unchanged.  The complexity a program may rely on
+is not here: `(Col-Hash)`'s O(1) lookup and `(Col-Len)` live in `collections.md`, family 14.
+
+### What was measured
+
+Main @ `3a1ff6f65`, the interpreter, every probe cell of this plan that expects output (1,260),
+run twice plainly and once with each of 12 switches spread evenly over the 166 both-backend
+ones (`BOTH_BACKEND_SWITCHES.md`); bytecode offsets and the five cells that crash on recorded
+defects (P17-D7, the C23 compiler-name cells) masked.  Script:
+[`probes/cost-layer/switch_sweep.sh`](probes/cost-layer/switch_sweep.sh).
+
+- **11 of the 12 move no answer.**
+- **`LOFT_NO_FORMAT_APPEND` moves three**, and the rewrite's answer is the wrong one.
+  `(R-FormatAppend)` appends each piece of `x += "…{e}…"` to `x` directly; its side
+  conditions miss a hole that leaves the statement.  Then the pieces before the hole are in
+  `x` though the `+=` never completed (`(E-Asgn)`).  The C10 cells `break/k03`, `k13`, `k19`
+  break a cursor from a callee inside a hole (`(I-Break)`: *"as if `c#break` were written
+  there"*) and had been written with the rewritten answer; they now expect the rule's.  The
+  smallest case, [`cost-layer/f01_hole_breaks_the_loop.loft`](probes/cost-layer/f01_hole_breaks_the_loop.loft):
+  `for i in 0..3 { s += "<{v[i] ?? break}>"; }` gives `<1><2><` on both backends — a silent
+  wrong answer, on by default — and `<1><2>` with the switch off.  `?? return s` is safe
+  (`f02`): a hole that reads `x` keeps the work text.
+- **The two backends agreeing told nothing**, as `(R-Switch)`'s both-backend clause says: a
+  rewrite the parser or the scope pass applies runs on both.  The crossing pass's
+  configurations (§ A family's crossing set) have no switch-off row, so every pass so far
+  would have called these cells right.
+- A GENERATOR rewrite (the C generator's, `NATIVE_SWITCHES.md`) needs no sweep: the
+  interpreter applies none and is its oracle in the pass's native row.
+
+### The alternatives
+
+| | How the cost layer is held | Measured |
+|---|---|---|
+| **O** outside, as now | P12 crosses the cycle's rewrites with their switches; older rewrites never meet a family's cells switched off | the FORMAT_APPEND defect is in an older rewrite, on cells of families 13 and 15, and no pass would see it |
+| **F** each rewrite with its family | each `R-` rule assigned to one family and locked with it | many rules act across families (`(R-Alias)`, `(R-Callee)`, `(R-View)`, `(R-FormatAppend)` itself: formatting, binding, iteration), so the assignment is a judgment, as the catalogue's is |
+| **C** a configuration of every pass | a row in the crossing set: every family cell run with each both-backend switch off, one at a time, the answer equal; the cost layer needs no ring and no lock of its own | finds the defect above on the cells it hit, whatever family they are in; about 75 s a switch for 1,260 cells on four cores (a debug build), so a family's few hundred cells cost minutes a switch, the 166 a few hours a pass |
+| **R3** a third ring | the cost layer locked last, with a pass of its own | a rewrite has no surface to cross; its answers are the cells of the families it acts on, which would by then be locked without it |
+
+**Recommended: C.**  A rewrite is right when every cell it touches answers as without it;
+the only instrument that can say so for a both-backend rewrite is the switch, and the place
+every cell already runs is the crossing pass.  `performance.md` stays outside as the release
+gate it is; complexity promises lock with their family.
+
+Measured: the sweep (12 switches, 1,260 cells), `f01` and `f02` on both backends with the
+switch on and off, the three C10 cells, the chapters' scope lines.  Assumed: the 12 sampled
+switches say how often a switch moves an answer — one in twelve here; a full sweep is the
+first run of C.
+
 ## See also
 
 [README.md](README.md) · [p1-inventory.md](p1-inventory.md) · [p0-premise.md](p0-premise.md) ·
