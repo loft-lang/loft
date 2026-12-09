@@ -529,7 +529,7 @@ fn typed_null(g: Gen, tp: ir::TypeT) {
 // `is_divergent`: does the node leave by a return, a break or a continue?  Asked of the node
 // as it stands: one under a source span is not seen as leaving, as in the Rust writer.
 fn divergent(n: ir::Node) -> boolean {
-  match n {
+  match unspan(n) {
     NdReturn { inner: _ } => true,
     NdBreak { n: _ } => true,
     NdContinue { n: _ } => true,

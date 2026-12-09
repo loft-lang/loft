@@ -1,0 +1,571 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Expression elaboration, part: loop and list-link variable attributes (`#last`, `#remove`, and
+// `@C192` list-unlink refusal — `src/parser/collections.rs` `loop_last_expr`, `iter_op` `#remove`,
+// and `src/parser/list_unlink.rs`).
+use el_ex_base::*;
+use ir;
+use own;
+use binds;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_schema;
+use el_ex_assign;
+use el_ex_into;
+use el_ex_place;
+use el_ex_vector;
+
+pub const FILTERED_LAST_ERR = "a filtered loop knows its last match only by testing the rest";
+pub const SNAPSHOT_LAST_ERR = "this walk learns its end only by taking the next element";
+pub const GEN_LAST_ERR = "a generator walked here cannot be looked into — bind it to a variable of type `iterator<…[#last]>` and walk that";
+pub const CURSOR_NO_LAST_ERR = "this cursor's type does not keep `#last` — declare it `iterator<…[#last]>`: reading it runs the source one item early";
+
+pub fn push_last_expr(vars: el_vars::Vars, lv: integer, filtered: boolean, expr: ir::Node) {
+  if filtered {
+    vars.loop_lasts += [el_vars::LoopLast { lv: lv, expr: ir::NdNull, err: FILTERED_LAST_ERR }];
+  } else {
+    vars.loop_lasts += [el_vars::LoopLast { lv: lv, expr: expr, err: "" }];
+  }
+}
+
+pub fn push_last_err(vars: el_vars::Vars, lv: integer, filtered: boolean, err: text) {
+  vars.loop_lasts += [el_vars::LoopLast { lv: lv, expr: ir::NdNull, err: if filtered { FILTERED_LAST_ERR } else { err } }];
+}
+
+// `@FR-I-Last` for a vector walk (`vec` hoisted or in-place, stepped by `idx`, `rev` direction).
+pub fn vector_last_expr(e: el::El, vec_node: ir::Node, idx: integer, rev: boolean) -> ir::Node {
+  step = el::cl(e, if rev { "OpMinInt" } else { "OpAddInt" }, [ir::NdVar { n: idx }, ir::NdInt { n: 1 }]);
+  below = el::cl(e, "OpLtInt", [step, ir::NdInt { n: 0 }]);
+  vlen = el::cl(e, "OpLengthVector", [vec_node]);
+  past = el::cl(e, "OpLeInt", [vlen, step]);
+  el_ir::v_if(below, ir::NdBoolean { b: true }, past)
+}
+
+// `@FR-I-Last` for an `Iter range` step list (`rw.steps` or a slice's `Iter range` ops).
+pub fn range_steps_last(e: el::El, ops: vector<ir::Node>) -> ir::Node {
+  if len(ops) == 0 {
+    return ir::NdBoolean { b: false };
+  }
+  counter = match el_ir::unspan(ops[-1]!) { NdVar { n: c } => c, _ => -1 };
+  if counter < 0 {
+    for op in ops {
+      match el_ir::unspan(op) {
+        NdSet { var: sc } => if counter < 0 { counter = sc; },
+        _ => {}
+      }
+    }
+  }
+  if counter < 0 {
+    return ir::NdBoolean { b: false };
+  }
+  step: ir::Node? = null;
+  pre_max: ir::Node? = null;
+  end_cond: ir::Node? = null;
+  seen_set = false;
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdSet { var: sv, inner: si } => {
+        if sv == counter && step == null {
+          step = si;
+          seen_set = true;
+        }
+      },
+      NdIf { cond, t } => {
+        if el_ir::unspan(t) is NdBreak {
+          if !seen_set && end_cond == null {
+            pre_max = cond;
+          } else {
+            end_cond = cond;
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  // When `If(..., Break)` stood before `Set(counter, ...)` (a `_next_N` range walk), `pre_max` is
+  // the one end test; when an inclusive `end_can_reach_max` guard ALSO stood before `Set`, both
+  // `pre_max` (at `counter == max`) and `end_cond` (at `counter + 1 > hi`) hold.
+  if step == null {
+    return ir::NdBoolean { b: false };
+  }
+  if end_cond == null && pre_max != null {
+    return el_ir::replace_subtree(pre_max!, ir::NdVar { n: counter }, step!);
+  }
+  if end_cond != null {
+    stepped = el_ir::replace_subtree(end_cond!, ir::NdVar { n: counter }, step!);
+    if pre_max != null {
+      return el_ir::v_if(pre_max!, ir::NdBoolean { b: true }, stepped);
+    }
+    return stepped;
+  }
+  ir::NdBoolean { b: false }
+}
+
+// `@FR-I-Last` for a slice walk (`for x in v[lo..hi]` or `rev(v[lo..hi])`).
+pub fn slice_last_expr(e: el::El, vars: el_vars::Vars, st: el_ex_vector::SliceStart, rev: boolean) -> ir::Node {
+  hiv = -1;
+  nxt = -1;
+  lov = -1;
+  match st.init {
+    NdInsert { items } => {
+      for x in items {
+        match x {
+          NdSet { var } => {
+            if starts_with(el_vars::name_of(vars, var), "_slice_hi") { hiv = var; }
+            if starts_with(el_vars::name_of(vars, var), "_next") { nxt = var; }
+            if starts_with(el_vars::name_of(vars, var), "_slice_lo") { lov = var; }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  i_v = ir::NdVar { n: st.idx };
+  if rev {
+    if lov < 0 {
+      return ir::NdBoolean { b: false };
+    }
+    step = el::cl(e, "OpMinInt", [i_v, ir::NdInt { n: 1 }]);
+    return el::cl(e, "OpLtInt", [step, ir::NdVar { n: lov }]);
+  }
+  if hiv < 0 || nxt < 0 {
+    return ir::NdBoolean { b: false };
+  }
+  el::cl(e, "OpLeInt", [ir::NdVar { n: hiv }, ir::NdVar { n: nxt }])
+}
+
+// `@FR-I-Last`, `@FR-I-Resume`: extract `OpStepKey(args)` from `next` and emit `OpWalkLast(args)`.
+pub fn step_key_last_expr(e: el::El, next: ir::Node) -> ir::Node? {
+  sk = el::def_nr(e, "OpStepKey");
+  if sk < 0 {
+    return null;
+  }
+  args = find_call_args(next, sk);
+  if args == null {
+    return null;
+  }
+  el::cl(e, "OpWalkLast", args!)
+}
+
+fn find_call_args(n: ir::Node, target_def: integer) -> vector<ir::Node>? {
+  u = el_ir::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      if def_nr == target_def {
+        return args;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    got = find_call_args(c, target_def);
+    if got != null {
+      return got;
+    }
+  }
+  null
+}
+
+// Evaluate `var#last` at a read site (`src/parser/collections.rs:3415-3444`).
+pub fn eval_last(e: el::El, vars: el_vars::Vars, var: text, lv: integer) -> Ex {
+  k = len(vars.loop_lasts) - 1;
+  while k >= 0 && vars.loop_lasts[k]!.lv != lv {
+    k -= 1;
+  }
+  if lv >= 0 && k >= 0 {
+    ll = vars.loop_lasts[k]!;
+    if ll.err == "" && !(ll.expr is NdNull) {
+      for vr in el_ir::vars_read(ll.expr, []) {
+        el_vars::in_use(vars, vr, true);
+      }
+      return ex(ll.expr, ir::TyBoolean);
+    }
+    if !e.first_pass {
+      why = if ll.err != "" { ll.err } else { "it is not the element of a loop" };
+      el::diag_error(e, -1, "`{var}#last` asks whether another element follows, and {why}");
+    }
+    return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
+  }
+  if !e.first_pass {
+    el::diag_error(e, -1, "`{var}#last` asks whether another element follows, and it is not the element of a loop");
+  }
+  ex(ir::NdBoolean { b: false }, ir::TyBoolean)
+}
+
+// `Parser::is_source_place` (`src/parser/objects.rs:5882`).
+pub fn is_source_place(e: el::El, v: ir::Node) -> boolean {
+  match el_ir::unspan(v) {
+    NdVar { n: _ } => true,
+    NdTupleGet { var: _ } => true,
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      (starts_with(nm, "OpGet") || nm == "OpVarRef") && len(args) > 0 && is_source_place(e, args[0]!)
+    },
+    _ => false
+  }
+}
+
+fn find_loop_coll(vars: el_vars::Vars, lv: integer) -> el_vars::LoopColl? {
+  k = len(vars.loop_colls) - 1;
+  while k >= 0 {
+    if vars.loop_colls[k]!.lv == lv {
+      return vars.loop_colls[k]!;
+    }
+    k -= 1;
+  }
+  null
+}
+
+// `Data::nullable_payload_struct` (`src/data.rs:11961`).
+pub fn nullable_payload_struct(e: el::El, syn: integer) -> integer {
+  if syn < 0 || !starts_with(el::def(e, syn).name, "__nullable<") {
+    return syn;
+  }
+  for d in e.b.data.definitions {
+    if d.def_type == el::DT_ENUM_VALUE && d.parent == syn && d.name == "Some" {
+      for a in d.attributes {
+        if a.name == "payload" {
+          match a.typedef[0] ?? ir::TyVoid {
+            TyReference { n: sd } => return sd,
+            _ => {}
+          }
+        }
+      }
+    }
+  }
+  syn
+}
+
+// `Data::out_of_line_def` peeling `&` and `?` (`src/data.rs:9286`), unwrapped to payload struct.
+pub fn out_of_line_struct(e: el::El, tp: ir::TypeT) -> integer {
+  p = el_types::base(el_types::peel_link(tp));
+  d0 = match p {
+    TyReference { n, dep } => if own::has(dep, own::MAX) { -1 } else { n },
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  };
+  if d0 < 0 {
+    return -1;
+  }
+  d = nullable_payload_struct(e, d0);
+  if binds::held_out_of_line(e.b, d) || (d != d0 && binds::held_out_of_line(e.b, d0)) {
+    d
+  } else {
+    -1
+  }
+}
+
+// `Data::list_link_field` (`src/data.rs:9260`): the sole self-typed out-of-line field of struct `d`, or -1.
+pub fn list_link_field(e: el::El, d: integer) -> integer {
+  if d < 0 || el::def(e, d).def_type != el::DT_STRUCT {
+    return -1;
+  }
+  found = -1;
+  for a in el::def(e, d).attributes {
+    if !el_schema::out_of_line(e, d, a#index) {
+      continue;
+    }
+    fd = out_of_line_struct(e, a.typedef[0] ?? ir::TyVoid);
+    if fd != d {
+      continue;
+    }
+    if found >= 0 {
+      return -1;
+    }
+    found = a#index;
+  }
+  found
+}
+
+fn is_link_var(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  if v < 0 || v >= len(vars.vars) {
+    return false;
+  }
+  if vars.vars[v].argument {
+    return el_types::base(el_vars::tp(vars, v)) is TyRefVar;
+  }
+  vars.amp_places.contains(v)
+    || vars.slot_of.contains(v)
+    || e.slot_links.contains(e.context * 65536 + v)
+    || (el_types::base(el_vars::tp(vars, v)) is TyRefVar)
+}
+
+// `@C192`, `@FR-I-Remove`: `name#remove` on a `&` link `v` (`src/parser/list_unlink.rs:169`).
+pub fn remove_through_link(e: el::El, vars: el_vars::Vars, name: text, v: integer, at: integer) -> Ex? {
+  if !is_link_var(e, vars, v) {
+    return null;
+  }
+  d = out_of_line_struct(e, el_vars::tp(vars, v));
+  fa = list_link_field(e, d);
+  if fa >= 0 {
+    fname = el::def(e, d).attributes[fa]!.name;
+    tok = if at >= 0 { at } else if e.at >= 0 { e.at } else { 0 };
+    e.p.nodes += [SName { at: tok, name: name, member: "" }];
+    lhs_n = len(e.p.nodes) - 1;
+    e.p.nodes += [SMember { at: tok, e: lhs_n, name: fname, args: [], call: false }];
+    rhs_n = len(e.p.nodes) - 1;
+    e.p.nodes += [SAssign { at: tok, fixed: false, op: "=", target: lhs_n, e: rhs_n }];
+    assign_n = len(e.p.nodes) - 1;
+    was = vars.unlink_word;
+    vars.unlink_word = true;
+    res = el_ex_assign::expression(e, vars, assign_n);
+    vars.unlink_word = was;
+    return ex(res.code, ir::TyVoid);
+  }
+  if e.first_pass {
+    if !vars.vars[v].argument {
+      lkey = e.context * 65536 + v;
+      if !e.slot_links.contains(lkey) {
+        e.slot_links += [lkey];
+      }
+    }
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  if d < 0 {
+    return null;
+  }
+  own_fields: vector<text> = [];
+  for a in el::def(e, d).attributes {
+    if el_schema::out_of_line(e, d, a#index) && out_of_line_struct(e, a.typedef[0] ?? ir::TyVoid) == d {
+      own_fields += [a.name];
+    }
+  }
+  tp_nm = el::def(e, d).name;
+  if len(own_fields) == 0 {
+    el::diag_error(e, at, "`{name}#remove` removes a node of a list, and `{tp_nm}` has no field of its own kind to take its place: write `{name} = null` to empty the place");
+  } else {
+    each = join([for f in own_fields { "`{name} = {name}.{f}`" }], " or ");
+    el::diag_error(e, at, "`{name}#remove` removes a node of a list, and `{tp_nm}` links to its own kind more than once, so which child takes its place is the program's to say: write {each}");
+  }
+  ex(ir::NdNull, ir::TyVoid)
+}
+
+// `@C192`: refuse `slot = slot.next` through a link `v` to a list node (`src/parser/list_unlink.rs:116`).
+pub fn refuse_list_unlink(e: el::El, vars: el_vars::Vars, op: text, v: integer, amp_rhs: boolean, rhs: integer?, at: integer) -> boolean {
+  if e.first_pass || op != "=" || amp_rhs || vars.unlink_word || rhs == null || v < 0 || v >= len(vars.vars) {
+    return false;
+  }
+  // A `&S` parameter is NOT refused by `slot_link_node || var_link_node` in Rust ONLY when... wait:
+  // `slot_link_node(v)` in Rust checks `self.vars.is_argument(v) && binds::slot_link_def(tp).is_some()`!
+  if !is_link_var(e, vars, v) {
+    return false;
+  }
+  d = out_of_line_struct(e, el_vars::tp(vars, v));
+  if list_link_field(e, d) < 0 {
+    return false;
+  }
+  rev_fields: vector<text> = [];
+  cur = rhs!;
+  root_ok = false;
+  for _step in 0..16 {
+    keep_going = false;
+    match e.p.nodes[cur] {
+      SParen { e: pe } => {
+        if pe != null {
+          cur = pe!;
+          keep_going = true;
+        }
+      },
+      SMember { e: me, name: fname, call } => {
+        if !call && me != null {
+          rev_fields += [fname];
+          cur = me!;
+          keep_going = true;
+        }
+      },
+      SName { name: nm, member: mb } => {
+        if mb != "" {
+          rev_fields += [mb];
+        }
+        if el_vars::var(vars, nm) == v {
+          root_ok = len(rev_fields) > 0;
+        }
+      },
+      _ => {}
+    }
+    if !keep_going {
+      break;
+    }
+  }
+  if !root_ok {
+    return false;
+  }
+  names: vector<text> = [];
+  node = d;
+  ri = len(rev_fields) - 1;
+  while ri >= 0 {
+    fnm = rev_fields[ri]!;
+    ai = attr_nr(el::def(e, node), fnm);
+    if ai < 0 {
+      return false;
+    }
+    next_d = out_of_line_struct(e, el::def(e, node).attributes[ai]!.typedef[0] ?? ir::TyVoid);
+    if next_d < 0 {
+      return false;
+    }
+    names += [fnm];
+    node = next_d;
+    ri -= 1;
+  }
+  link = el_vars::name_of(vars, v);
+  word = if len(names) == 1 { "{link}#remove" } else { join([for _p in names { "{link}#remove;" }], " ") };
+  gone = if len(names) == 1 { "the node `{link}` names" } else { "{len(names)} nodes from the one `{link}` names on" };
+  path = join(names, ".");
+  el::diag_error(e, at, "`{link} = {link}.{path}` through a link to a list removes {gone}, and differs from the step `{link} = &{link}.{path}` by one `&` only: to remove, write `{word}`; to step on, write `{link} = &{link}.{path}`");
+  true
+}
+
+// General `var#remove` (`src/parser/collections.rs:3456-3640`).
+pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: integer) -> Ex {
+  k = len(vars.active_loops) - 1;
+  while k >= 0 && vars.active_loops[k] != lv {
+    k -= 1;
+  }
+  // Outside an active loop for `lv`: check `@C192` list-link `slot#remove`, else emit error.
+  if lv < 0 || k < 0 {
+    unlink = remove_through_link(e, vars, var, lv, at);
+    if unlink != null {
+      return unlink!;
+    }
+    if !e.first_pass {
+      el::diag_error(e, at, "'{var}#remove' is only valid on a loop iteration variable (e.g. 'for {var} in collection {{ {var}#remove }}') or on a `&` link to a node of a list");
+    }
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  // Keyed range walk (`KeyLoop`).
+  kl_at = len(vars.key_loops) - 1;
+  while kl_at >= 0 && vars.key_loops[kl_at]!.lv != lv {
+    kl_at -= 1;
+  }
+  elem = el_vars::tp(vars, lv);
+  if kl_at >= 0 {
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    kl = vars.key_loops[kl_at]!;
+    el_vars::in_use(vars, kl.iter, true);
+    kl_node = if kl.cv >= 0 { ir::NdVar { n: kl.cv } } else if kl.fie >= 0 { el_ex_assign::expression(e, vars, kl.fie).code } else { ir::NdNull };
+    step_kl = if at >= 0 && (kl.fie >= 0 || el_types::holds_generator(e, elem, [])) {
+      el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, at + 3))
+    } else {
+      lv
+    };
+    krem0 = el::cl(e, "OpRemove", [ir::NdVar { n: kl.iter }, kl_node, ir::NdInt { n: kl.on }, ir::NdInt { n: kl.rm_tp }]);
+    if el_types::holds_generator(e, elem, []) {
+      rel0 = el_ex_base::element_frame_release(e, vars, elem, ir::NdVar { n: step_kl });
+      if rel0 != null {
+        return ex(ir::NdInsert { items: [rel0!, krem0] }, ir::TyVoid);
+      }
+    }
+    return ex(krem0, ir::TyVoid);
+  }
+  coll = vars.active_values[k] ?? ir::NdNull;
+  lc = find_loop_coll(vars, lv);
+  // Snapshot walk (`hash`, `spatial`, `trie` — `src/parser/collections.rs:3519-3568`).
+  if lc != null && lc!.scratch_var >= 0 {
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    scoll = el_ir::unspan(coll);
+    db_tp = lc!.db_tp;
+    if !is_source_place(e, scoll) && lc!.coll_var >= 0 {
+      ctp = el_types::base(el_types::peel_link(el_vars::tp(vars, lc!.coll_var)));
+      if ctp is TyHash || ctp is TyRadix || ctp is TyTrie {
+        scoll = ir::NdVar { n: lc!.coll_var };
+        db_tp = el_schema::keyed_type(e, ctp);
+      }
+    }
+    if db_tp >= 0 && is_source_place(e, scoll) {
+      rec = el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, if at >= 0 { at + 3 } else { 0 }));
+      hrem = el::cl(e, "OpHashRemove", [scoll, ir::NdVar { n: rec }, ir::NdInt { n: db_tp }]);
+      if el_types::holds_generator(e, elem, []) {
+        hrel = el_ex_base::element_frame_release(e, vars, elem, ir::NdVar { n: rec });
+        if hrel != null {
+          return ex(ir::NdInsert { items: [hrel!, hrem] }, ir::TyVoid);
+        }
+      }
+      return ex(hrem, ir::TyVoid);
+    }
+    el::diag_error(e, at, "'{var}#remove' has no collection to remove from: the loop walks a collection no variable or field holds; store it in one, and walk that");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  // Forward vector walk (including `&vector<T>` parameter, `s.items` field, call-backed `_vector_N`,
+  // and generator-holding vector elements — `src/parser/collections.rs:3593-3640`).
+  vcu = el_ir::unspan(coll);
+  if lc != null && lc!.coll_var >= 0 && el_ex_into::any_user_call(e, [vcu]) {
+    vcu = ir::NdVar { n: lc!.coll_var };
+  }
+  vct = if !(vcu is NdNull) { el_types::base(el_types::peel_link(el_ex_place::place_type(e, vars, vcu))) } else { ir::TyVoid };
+  idx = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#index");
+  row = el_ex_vector::append_row(e, elem);
+  if !(vcu is NdNull) && !vars.reversed.contains(lv) && (vct is TyVector) && idx >= 0 && row >= 0 {
+    el_vars::in_use(vars, idx, true);
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    vfield = match vcu { NdCall { def_nr: vfd } => el::def(e, vfd).name == "OpGetField", _ => false };
+    holds_gen = el_types::holds_generator(e, elem, []);
+    step_v = if at >= 0 && (vfield || (holds_gen && !(el_types::base(elem) is TyIterator))) {
+      el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, at + 3))
+    } else {
+      lv
+    };
+    vrem = el::cl(e, "OpRemove", [ir::NdVar { n: idx }, vcu, ir::NdInt { n: 0 }, ir::NdInt { n: row }]);
+    if holds_gen {
+      vrel: ir::Node? = null;
+      if el_types::base(elem) is TyIterator {
+        it_d = el::def_nr(e, "iterator");
+        it_kt = if it_d >= 0 { el::def(e, it_d).known_type } else { -1 };
+        it_sz = if it_kt >= 0 && it_kt < len(e.b.types) { e.b.types[it_kt]!.size } else { 12 };
+        slot = el::cl(e, "OpGetVector", [vcu, ir::NdInt { n: it_sz }, ir::NdVar { n: idx }]);
+        vrel = el_ex_base::element_frame_release(e, vars, elem, slot);
+      } else {
+        vrel = el_ex_base::element_frame_release(e, vars, elem, ir::NdVar { n: step_v });
+      }
+      if vrel != null {
+        return ex(ir::NdInsert { items: [vrel!, vrem] }, ir::TyVoid);
+      }
+    }
+    return ex(vrem, ir::TyVoid);
+  }
+  // Ordered keyed walk (`sorted`, `index`).
+  kcu = el_ir::unspan(coll);
+  if lc != null && lc!.coll_var >= 0 && el_ex_into::any_user_call(e, [kcu]) {
+    kcu = ir::NdVar { n: lc!.coll_var };
+  }
+  kct = if !(kcu is NdNull) { el_types::base(el_types::peel_link(el_ex_place::place_type(e, vars, kcu))) } else { ir::TyVoid };
+  if !(kcu is NdNull) && !vars.reversed.contains(lv) && (kct is TySorted || kct is TyIndex) {
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    kst = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#iter_state");
+    krd = el_types::keyed_elem(kct);
+    if kst >= 0 && krd >= 0 {
+      kkn = el_schema::keyed_type(e, kct);
+      kon = 128 + (if kct is TyIndex { 1 } else if (e.b.types[kkn]!.parts[0] ?? ir::PtBase) is PtOrdered { 3 } else { 2 });
+      el_vars::in_use(vars, kst, true);
+      karg = if (kct is TyIndex) { kkn } else { el::def(e, krd).known_type };
+      krem = el::cl(e, "OpRemove", [ir::NdVar { n: kst }, kcu, ir::NdInt { n: kon }, ir::NdInt { n: karg }]);
+      kfield = match kcu { NdCall { def_nr: kfd } => el::def(e, kfd).name == "OpGetField", _ => false };
+      step_rm = if at >= 0 && (kfield || el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, [])) {
+        el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, at + 3))
+      } else {
+        lv
+      };
+      if el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, []) {
+        kfrel = el_ex_base::element_frame_release(e, vars, ir::TyReference { n: krd, dep: [] }, ir::NdVar { n: step_rm });
+        if kfrel != null {
+          return ex(ir::NdInsert { items: [kfrel!, krem] }, ir::TyVoid);
+        }
+      }
+      return ex(krem, ir::TyVoid);
+    }
+  }
+  el::refuse(e, "a `#remove` in a walk that is not a forward walk of a vector local");
+  ex(ir::NdNull, ir::TyVoid)
+}

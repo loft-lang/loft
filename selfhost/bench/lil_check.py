@@ -37,7 +37,7 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
 Tools are cached by content digest under `target/selfhost-tools/` (`LOFT_NO_TOOL_CACHE=1`
 rebuilds); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
 """
-import argparse, concurrent.futures as cf, glob, os, re, shutil, subprocess, sys, tempfile
+import argparse, concurrent.futures as cf, glob, os, re, shutil, signal, subprocess, sys, tempfile
 import scratch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -217,11 +217,29 @@ def _is_wrong_answer(fr, co):
 
 
 def _proc(cmd, env, timeout, cwd=None):
-    try:
-        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", env=env, timeout=timeout, cwd=cwd)
-        return p.returncode, p.stdout, p.stderr
-    except subprocess.TimeoutExpired:
-        return -9, "", "timeout"
+    with subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        env=env,
+        cwd=cwd,
+        start_new_session=(os.name != "nt"),
+    ) as p:
+        try:
+            out, err = p.communicate(timeout=timeout)
+            return p.returncode, out, err
+        except subprocess.TimeoutExpired:
+            if os.name != "nt":
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                p.kill()
+            p.communicate()
+            return -9, "", "timeout"
 
 
 def _parse_test_meta(src):

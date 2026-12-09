@@ -341,7 +341,7 @@ fn value(b: ir::Bundle, v: ir::Node, pos: integer, epi: vector<ir::Node>, depth:
   match v {
     NdSpan { pos: p, inner } => {
       iv = value(b, inner, pos, epi, depth, cx);
-      return if is_jump(iv) { iv } else { ir::NdSpan { pos: p, inner: iv } };
+      return ir::NdSpan { pos: p, inner: iv };
     },
     NdCall { def_nr, args } => {
       if def_nr == cx.d {
@@ -368,7 +368,7 @@ fn statement(b: ir::Bundle, v: ir::Node, epi: vector<ir::Node>, depth: integer, 
   match v {
     NdSpan { pos, inner } => {
       iv = statement(b, inner, epi, depth, cx);
-      return if is_jump(iv) { iv } else { ir::NdSpan { pos: pos, inner: iv } };
+      return ir::NdSpan { pos: pos, inner: iv };
     },
     NdReturn { inner } => return value(b, inner, P_RETURN, [], depth, cx),
     NdBlock { block } => return ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, block(b, block[0]!.operators, -1, epi, depth, cx))] },

@@ -12,6 +12,7 @@
 // at run time by an enum's variant (`Disp-Dynamic`: a synthesized dispatcher).  Refused by name:
 // a generic member, a call inside a generic, a nullable or hidden-parameter run-time dispatch.
 use ir;
+use binds;
 use el;
 use el_ir;
 use el_vars;
@@ -202,6 +203,17 @@ pub fn own_set(e: el::El, name: text) -> integer {
 // spelling (`admit_overload_set`): the dispatcher is made, the incumbent moved to its own full key
 // and carried.  Either pass answers the member key `f_<LEN><spelling>_<name>` for a name that is
 // a set, and `key` itself for any other.  "" when the definition is refused.
+// The `self`/`both` methods named `name` that `source` declares (`Data::methods_named`, @PLN165 B4).
+fn methods_named(e: el::El, name: text, source: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  for d in e.b.data.definitions {
+    if d.source == source && (d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC) && len(d.attributes) > 0 && (d.attributes[0]!.name == "self" || d.attributes[0]!.name == "both") && d.name.starts_with("t_") && binds::split_key_kind(d.name) != binds::KEY_NONE && binds::split_key_rest(d.name) == name && el_types::type_var(e, d.attributes[0]!.typedef[0] ?? ir::TyVoid) < 0 {
+      out += [d#index];
+    }
+  }
+  out
+}
+
 pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>, pos: ir::Position) -> text {
   // The standard library never overloads a name: its keys are the native registry's.
   if e.default {
@@ -217,6 +229,29 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
   incumbent = el::source_nr(e, e.source, key);
   // `incumbent_joins`: a function or a template (`@FR-D-Rank`'s generic member).
   joins = incumbent >= 0 && (el::def(e, incumbent).def_type == el::DT_FUNCTION || el::def(e, incumbent).def_type == el::DT_GENERIC);
+  // `@PLN165 B4` (`@FR-G-Select`): a free generic beside a same-named `self`/`both` method of this
+  // source forms one overload set in either declaration order.
+  if set < 0 && !joins && len(e.type_vars) > 0 {
+    methods = methods_named(e, name, e.source);
+    if len(methods) > 0 {
+      full_m = full_spelling(e, types);
+      if full_m == "" {
+        el::refuse(e, "an overload set member with a parameter of a type no key spells here");
+        return "";
+      }
+      mkey = member_key(full_m, name);
+      if e.first_pass {
+        if el::source_nr(e, e.source, mkey) < 0 {
+          for m in methods {
+            admit_overload_set(e, name, m, pos);
+          }
+          return mkey;
+        }
+      } else {
+        return mkey;
+      }
+    }
+  }
   if set < 0 && (!joins || !e.first_pass) {
     return key;
   }
@@ -251,6 +286,12 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
 fn method_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>, pos: ir::Position) -> text {
   incumbent = el::source_nr(e, e.source, key);
   if incumbent < 0 || (el::def(e, incumbent).def_type != el::DT_FUNCTION && el::def(e, incumbent).def_type != el::DT_GENERIC) {
+    if e.first_pass {
+      free_t = el::source_nr(e, e.source, "n_{name}");
+      if free_t >= 0 && el::def(e, free_t).def_type == el::DT_GENERIC && el::def(e, free_t).source == e.source {
+        admit_overload_set(e, name, free_t, pos);
+      }
+    }
     return key;
   }
   full = full_spelling(e, types);
@@ -569,7 +610,12 @@ fn admit_overload_set(e: el::El, name: text, incumbent: integer, pos: ir::Positi
   }
   inc = el::def(e, incumbent);
   if !inc.name.starts_with("t_") {
-    el::refuse(e, "a free definition joined into an enum's overload set");
+    full = full_spelling(e, visible_params(e, incumbent));
+    if full == "" {
+      return;
+    }
+    el::rename_def(e, incumbent, member_key(full, name));
+    carry(e, set, full, incumbent);
     return;
   }
   recv = type_spelling(e, inc.attributes[0]!.typedef[0] ?? ir::TyVoid);
@@ -1759,6 +1805,80 @@ pub fn source_set(e: el::El, source: integer, name: text) -> integer {
   if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC { set } else { -1 }
 }
 
+fn type_var_spelling(nm: text) -> text {
+  cut = nm.find("#") ?? len(nm);
+  nm[0..cut]
+}
+
+fn source_type_name(e: el::El, t: ir::TypeT) -> text {
+  tv = el_types::type_var(e, t);
+  if tv >= 0 {
+    return type_var_spelling(el::def(e, tv).name);
+  }
+  match t {
+    TyOptional { inner } => "{source_type_name(e, inner)}?",
+    TyRefVar { inner } => "&{source_type_name(e, inner)}",
+    TyVector { inner } => "vector<{source_type_name(e, inner)}>",
+    TyTuple { elems } => "({join([for x in elems { source_type_name(e, x) }], ", ")})",
+    TyFunction { args, result } => "fn({join([for a in args { source_type_name(e, a) }], ", ")}) -> {source_type_name(e, result)}",
+    _ => el_ex_base::display_type_name(e, t)
+  }
+}
+
+pub fn overload_signature(e: el::El, fn_name: text, r: integer) -> text {
+  params = [for a in el::def(e, r).attributes if !a.hidden { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }];
+  vars: vector<text> = [];
+  if el::def(e, r).def_type == el::DT_GENERIC {
+    holders: vector<integer> = [];
+    for p in visible_params(e, r) {
+      collect_type_vars(e, p, holders);
+    }
+    for h in holders {
+      spelled = type_var_spelling(el::def(e, h).name);
+      bkey = el_definitions::placeholder_key(e, el::def(e, h));
+      label = if bkey == "" { spelled } else { "{spelled}: {join(bkey.split('+'), " + ")}" };
+      if !vars.contains(label) {
+        vars += [label];
+      }
+    }
+  }
+  if len(vars) == 0 {
+    "{fn_name}({join(params, ", ")})"
+  } else {
+    "{fn_name}<{join(vars, ", ")}>({join(params, ", ")})"
+  }
+}
+
+fn report_selection(e: el::El, set: integer, name: text, given: vector<ir::TypeT>, minimal: vector<integer>, only: integer) {
+  shown = join([for g in given { source_type_name(e, g) }], ", ");
+  if len(minimal) > 1 {
+    by = join([for r in minimal { overload_signature(e, name, r) }], " and ");
+    el::diag_error_coded(e, "ambiguous-call", -1, "`{name}({shown})` is ambiguous — it is taken by {by} and nothing ranks them; give the call the arguments that pick one, or drop one definition");
+    return;
+  }
+  if set < 0 {
+    return;
+  }
+  routines: vector<integer> = [];
+  for a in el::def(e, set).attributes {
+    match a.typedef[0] {
+      TyRoutine { n } => {
+        if (only < 0 || el::def(e, n).source == only) && !routines.contains(n) {
+          routines += [n];
+        }
+      },
+      _ => {}
+    }
+  }
+  for d in el_ex_base::visible_iface_defaults(e, only, name) {
+    if !routines.contains(d) {
+      routines += [d];
+    }
+  }
+  declared = join([for r in routines { overload_signature(e, name, r) }], ", ");
+  el::diag_error(e, -1, "no definition of `{name}` takes ({shown}) — declared: {declared}");
+}
+
 // `only`: a qualified call's library, whose own members alone it reaches (-1: every member).
 pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos: ir::Position, only: integer = -1, literals: vector<boolean> = []) -> integer {
   args = routed(types);
@@ -1775,7 +1895,8 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
     el::refuse(e, "a call of an overload set inside a generic");
     return -1;
   }
-  one = select_static(e, set, args, only, literals, name: name);
+  minimal = minimal_taking(e, set, args, only, literals, name: name);
+  one = if len(minimal) == 0 { -1 } else if len(minimal) > 1 { -2 } else { minimal[0]! };
   if !e.first_pass {
     // `dynamic_positions(…, nullable: fallback.is_some())`: a nullable position decides by
     // variant only where the static types select a member, its null leaf.
@@ -1789,13 +1910,18 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
     }
   }
   if one < 0 && !e.first_pass {
-    el::refuse(e, if one == -1 { "a call no member of an overload set takes" } else { "a call two members of an overload set take" });
+    report_selection(e, set, name, types, minimal, only);
   }
   if one < 0 { -1 } else { one }
 }
 
 // `select_overload_from`: the unique minimal member taking `args`; -1 for none, -2 for two.
 pub fn select_static(e: el::El, set: integer, args: vector<ir::TypeT>, only: integer = -1, literals: vector<boolean> = [], name: text = "") -> integer {
+  minimal = minimal_taking(e, set, args, only, literals, name: name);
+  if len(minimal) == 0 { -1 } else if len(minimal) > 1 { -2 } else { minimal[0]! }
+}
+
+fn minimal_taking(e: el::El, set: integer, args: vector<ir::TypeT>, only: integer = -1, literals: vector<boolean> = [], name: text = "") -> vector<integer> {
   taking: vector<Ranked> = [];
   candidates: vector<integer> = [];
   if set >= 0 {
@@ -1849,7 +1975,7 @@ pub fn select_static(e: el::El, set: integer, args: vector<ir::TypeT>, only: int
       minimal += [a.d];
     }
   }
-  if len(minimal) == 0 { -1 } else if len(minimal) > 1 { -2 } else { minimal[0]! }
+  minimal
 }
 
 // port: dispatch.rs dynamic_positions
@@ -1928,12 +2054,21 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     // The tuple's argument types: each decided position as its variant.  Built whole — an
     // element write into a copy of `args` was lost here (handoff 2026-11-08 c, not reduced).
     leaf_args = [for t in args { if positions.contains(t#index) { variant_arg(positions, chosen, t#index) } else { t } }];
-    m = select_static(e, set, leaf_args);
-    if m < 0 {
-      el::refuse(e, "a call an overload set decides by variant with a variant tuple no member, or two, takes");
+    leaf_min = minimal_taking(e, set, leaf_args);
+    if len(leaf_min) != 1 {
+      call_s = join([for rt in args { source_type_name(e, rt) }], ", ");
+      tup_s = join([for lt in leaf_args { source_type_name(e, lt) }], ", ");
+      what = if len(leaf_args) == 1 { "variant" } else if len(leaf_args) == 2 { "pair" } else { "combination" };
+      if len(leaf_min) > 1 {
+        by = join([for r in leaf_min { overload_signature(e, name, r) }], " and ");
+        el::diag_error(e, -1, "`{name}({call_s})` is ambiguous at ({tup_s}) — that {what} is taken by {by} and nothing ranks them; give the call the arguments that pick one, or drop one definition");
+      } else {
+        declared_s = join([for a in el::def(e, set).attributes if (a.typedef[0] ?? ir::TyVoid) is TyRoutine { overload_signature(e, name, match a.typedef[0]! { TyRoutine { n: rn } => rn, _ => 0 }) }], ", ");
+        el::diag_error(e, -1, "`{name}({call_s})` has no definition for the {what} ({tup_s}) — declared: {declared_s}; add one, or a definition at the enum");
+      }
       return -1;
     }
-    leaves += [m];
+    leaves += [leaf_min[0]!];
   }
   // `null_leaf`: where a decided position may hold null, the member the static types select
   // takes it, after every tag test.

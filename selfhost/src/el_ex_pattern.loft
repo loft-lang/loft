@@ -34,6 +34,7 @@ use el_ex_vector;
 use el_ex_deliver;
 use el_ex_into;
 use el_ex_proof;
+use el_ex_iter_attr;
 
 // `parse_multi_element_alternation` over a vector (no cursor): the branches of the group, a `?`
 // adding the empty one, each a sequence of variants with their captures.  Whole slice, a branch's
@@ -2000,6 +2001,7 @@ pub fn literal_walk(e: el::El, vars: el_vars::Vars, h: ForHead, lit: Built) -> E
   lv = loop_var(vars, h.src_id, h.id, lit.elem);
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
+  el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el::cl(e, "OpLeInt", [ir::NdInt { n: len(temps) }, el::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])]));
   fc = loop_filter(e, vars, h.filter);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   cnt = el_vars::pop_loop(vars);
@@ -2286,6 +2288,7 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   lv = loop_var(vars, h.src_id, h.id, int_t);
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
+  el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::range_steps_last(e, rw.steps));
   fc = loop_filter(e, vars, h.filter);
   facts = el_ex_proof::assume_range(vars, rw.lo, rw.end_var, lv);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
@@ -2496,6 +2499,7 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
   vars.reversed += [lv];
+  el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::range_steps_last(e, rw.steps));
   fc = loop_filter(e, vars, h.filter);
   facts = el_ex_proof::assume_range(vars, rw.lo, rw.end_var, lv);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);

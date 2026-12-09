@@ -42,6 +42,7 @@ use el_ex_name;
 use el_ex_bind;
 use el_ex_into;
 use el_ex_proof;
+use el_ex_iter_attr;
 
 // `Deps::callee_frame1`'s tag: a dep naming a slot of the callee's frame, not the caller's.
 pub CALLEE_FRAME = 32768;
@@ -2187,6 +2188,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   if ended_bind != v && amp_place_rhs && !vars.amp_places.contains(v) {
     vars.amp_places += [v];
     el_vars::set_amp_link(vars, v);
+  }
+  if ended_bind != v && el_ex_iter_attr::refuse_list_unlink(e, vars, op, v, amp_rhs, rhs, at) {
+    return ex(ir::NdNull, ir::TyVoid);
   }
   // `repoint_slot_param` (`@FR-B-Ref-Repoint`, `@FR-F-ParamRef`): `slot = &slot.f` on a `&S`
   // PARAMETER whose `S` is held out of line re-points the parameter to the FIELD — the field's
