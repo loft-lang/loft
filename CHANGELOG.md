@@ -26,6 +26,19 @@ variable, a `match` capture, a parameter and a closure's capture are unchanged: 
 the place they were given.  A program that read a write through a plain binding now reads the
 value at the bind; the `lost-write` warning names a copy that is written and then dropped.
 
+**The position after an item is `#after`; a File's offset is `#offset`.**  In a text loop and on a
+text cursor, `c#next` is now `c#after` — the byte offset past the character last taken
+(`t[c#index..c#after]`); on a `File`, `f#next` is `f#after`, and `f#after = pos` seeks.  `#next`
+is refused on all three with a message naming `#after`: the word is kept for a cursor's step.
+Where a File's last read started, `f#index`, is now `f#offset`, so `f#index` on a File that a
+loop walks is the loop's position, as on every other loop variable.  `f.position()` and
+`f.seek(pos)` answer the same on this release and earlier ones.
+
+**A loop word is read, never written.**  `x#index = 2`, `x#count += 1`, `x#first = false`, a
+loop word passed to a `&` parameter and `i = &x#index` no longer build: they are the loop's own
+state.  Copy the word into a local of your own (`i = x#index`); to jump through a vector, walk
+it with `while` and an index you keep.
+
 **`#lock` is removed.**  `x#lock = true` and reading `x#lock` no longer build; the message says
 what to write instead: declare the value `const` (a parameter `p: const T`, a local `const x =
 …`), and every write through it is refused when the program is built — wherever it would have

@@ -831,7 +831,7 @@ unchanged, since every type here is still an `Integer[a,b]`.
               refused as (I-Narrow) says, and so is an `i64` or `u32` source.
   (W-Count)   in a regime file a count — a collection's `len`, a text's `size` — has the i32
               type, and so has every counter the compiler makes for a loop there: `x#index`,
-              `x#count`, `x#next`, a walk's position and length, a comprehension's index.  No
+              `x#count`, `x#after`, a walk's position and length, a comprehension's index.  No
               collection under the regime holds more elements than an i32 counts.
 ```
 

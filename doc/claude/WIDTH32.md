@@ -92,7 +92,7 @@ a `#width 32` file's locals are 32-bit and everything that crosses a call stays 
 two meet through `loft_w64` / `loft_n32`, which keep null as null.
 
 **What a loop counts in.**  A counter the compiler makes for a loop — `x#index`, `x#count`,
-`x#next`, a walk's position and length — has the file's `integer`, so it is an `int32_t`
+`x#after`, a walk's position and length — has the file's `integer`, so it is an `int32_t`
 stepped by a 32-bit add under the regime (`Parser::count_type`, `(W-Count)`).
 
 **What the runtime takes.**  The C runtime is one source for both widths.  Its first header,

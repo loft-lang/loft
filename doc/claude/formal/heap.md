@@ -913,7 +913,7 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              is a residue (H-FreeAll).
   (H-Handle-Copy) a COPY of a structure that holds a `File` is LEGAL and takes a lease of its
              own (H-Handle): the copies share the one OS handle, and each keeps its OWN
-             position — an access starts at the record's `#next`, wherever another copy
+             position — an access starts at the record's `#after`, wherever another copy
              left the handle — so a copy reads the same before or after the source's
              first read, and the handle closes when the last copy returns its lease.
              (H-Copy-Refuse) does not reach it: a copy that keeps its own position and
@@ -975,7 +975,7 @@ and `a-file-dying-anywhere-releases-its-handle.loft` (each death releases — th
 its channel).  `(H-Copy-Refuse)` and `(H-Spent)` reach declared droppables and generator handles
 (`(G-Hold)`) only, and a `File` copy whose two structures both stay in use compiles by
 `(H-Handle-Copy)`.
-The two share one handle, each with its OWN position: an access starts at the record's `#next`
+The two share one handle, each with its OWN position: an access starts at the record's `#after`
 wherever the other left the handle (`LoftFile::place`, once per `(R-FileHold)` hold), so a copy
 means the same before or after the source's first read — `a-copied-file-reads-at-its-own-cursor.loft`.
 

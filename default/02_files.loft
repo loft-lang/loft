@@ -203,7 +203,7 @@ pub fn lines(self: const File) -> vector<text> fs#read {
     if ch == '\n' {
       e = ch#index;
       if prev_cr { result += [c[p..e - 1]]; } else { result += [c[p..e]]; }
-      p = ch#next;
+      p = ch#after;
     }
     prev_cr = ch == '\r';
   }
@@ -223,7 +223,7 @@ pub fn split(self: text, separator: character) -> vector<text> {
   for c in self {
     if c == separator {
       result += [self[p..c#index]];
-      p = c#next;
+      p = c#after;
     }
   }
   // Always append the trailing segment when the input is non-empty, including
@@ -906,7 +906,7 @@ pub fn set_file_size(self: File, size: integer) -> FileResult fs#update {
 /// Moves the read/write position to `pos` bytes from the start, for random access
 /// into a binary file: read an index, jump to the record it names, read that.
 ///
-/// Equivalent to `self#next = pos`, the operator form.
+/// Equivalent to `self#after = pos`, the operator form.
 ///
 /// Returns false — a no-op — when there is nothing to seek in: a directory, an
 /// absent file, or a negative `pos`.  A seek before the first read or write is
@@ -922,10 +922,10 @@ pub fn seek(self: File, pos: integer) -> boolean fs#update {
 }
 #impure(io)
 /// The current read/write position in bytes, i.e. where the next read or write
-/// will land.  The read side of [seek]; `self#next` is the operator form.
+/// will land.  The read side of [seek]; `self#after` is the operator form.
 ///
-/// Distinct from `self#index`, which is where the LAST read STARTED — after
-/// `x = f#read as i32` on a fresh file, `position` is 4 and `f#index` is 0.
+/// Distinct from `self#offset`, which is where the LAST read STARTED — after
+/// `x = f#read as i32` on a fresh file, `position` is 4 and `f#offset` is 0.
 ///
 /// A file this process has not read from or written to yet has no position, and
 /// reports null rather than 0 — 0 is a legitimate position, so returning it would

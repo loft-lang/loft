@@ -117,7 +117,7 @@ targets linked before @PLN225 is described in [WASM-history.md](WASM-history.md)
 A page draws AND stores.
 
 **What a page gets.**  The whole file surface — `file(p)` with `#size` /
-`#next` / `#read(n)` / `+=`, `read_bytes` / `write_bytes`, `delete` / `move` /
+`#after` / `#read(n)` / `+=`, `read_bytes` / `write_bytes`, `delete` / `move` /
 `mkdir` / `mkdir_all` / `list_dir` / `is_dir` / `is_file` / `exists`, and
 `set_file_size` — answering exactly what `--interpret` and `--native` answer for
 the same program.  Both page shells bind it, so a program that only stores still

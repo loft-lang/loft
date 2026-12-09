@@ -1283,7 +1283,7 @@ That counts BYTES, and the offset still snaps to a character boundary — so it 
 
 === Iterating over characters
 
-A 'for' loop over a text value visits one character at a time, even when characters span multiple bytes. Two loop helpers give you position information without any extra code: 'c\#index' is the byte offset where the current character starts. 'c\#next' is the byte offset immediately after the current character ends. This makes it easy to build a byte-offset map or to collect characters starting from a specific position.
+A 'for' loop over a text value visits one character at a time, even when characters span multiple bytes. Two loop helpers give you position information without any extra code: 'c\#index' is the byte offset where the current character starts. 'c\#after' is the byte offset immediately after the current character ends. This makes it easy to build a byte-offset map or to collect characters starting from a specific position.
 
 ```rust
   result = "";
@@ -1291,7 +1291,7 @@ A 'for' loop over a text value visits one character at a time, even when charact
   nexts = [];
   for c in "Hi 😊!" {
     positions += [c#index];
-    nexts += [c#next];
+    nexts += [c#after];
     if c#index >= 3 { result += c; }
   }
   assert(result == "😊!", "Character iteration was {result}");
@@ -3510,7 +3510,7 @@ Text is written as raw UTF-8 bytes with no length prefix.
 
 === Reading Back What You Wrote
 
-When you open an existing file the default format is TextFile. Set `f\#format` to match the format used when writing before you read any bytes. `f\#read(n) as T` reads exactly n bytes and interprets them as type T. `f\#index` is the byte offset where the last read started. `f\#next` is the current read position; assign to it to seek anywhere.
+When you open an existing file the default format is TextFile. Set `f\#format` to match the format used when writing before you read any bytes. `f\#read(n) as T` reads exactly n bytes and interprets them as type T. `f\#offset` is the byte offset where the last read started. `f\#after` is the current read position; assign to it to seek anywhere.
 
 ```rust
  {f = file("test2.bin");
@@ -3523,18 +3523,18 @@ The file was written as BigEndian, so reading the same 4 bytes as LittleEndian p
 ```rust
   v = f#read(4) as i32;
   assert(v == 0x3020100, "BigEndian bytes 0..3 read as LittleEndian i32.");
-  assert(f#index == 0, "Last read started at byte 0.");
-  assert(f#next == 4, "Next read starts at byte 4.");
+  assert(f#offset == 0, "Last read started at byte 0.");
+  assert(f#after == 4, "Next read starts at byte 4.");
 ```
 
 Seek to byte 20 to skip past the integers and read the text directly. (The u8+u8+u16+integer+integer header is 1+1+2+8+8 = 20 bytes, so the text starts there.)
 
 ```rust
-  f#next = 20;
+  f#after = 20;
   s = f#read(5) as text;
   assert(s == "Hello", "Partial text read from offset 20.");
-  assert(f#index == 20, "Last read started at byte 20.");
-  assert(f#next == 25, "Next position after 5-byte text read.");
+  assert(f#offset == 20, "Last read started at byte 20.");
+  assert(f#after == 25, "Next position after 5-byte text read.");
 ```
 
 Requesting more bytes than remain simply returns whatever is left.
@@ -3542,13 +3542,13 @@ Requesting more bytes than remain simply returns whatever is left.
 ```rust
   rest = f#read(100) as text;
   assert(rest == " world!", "Read continues to end of file.");
-  assert(f#next == f#size, "Position should be at end of file.");
+  assert(f#after == f#size, "Position should be at end of file.");
 ```
 
 You can seek back to any position and re-read.
 
 ```rust
-  f#next = 0;
+  f#after = 0;
   assert(f#read(4) as i32 == 0x3020100, "Seek-and-reread matches original.");
  }
   assert(delete("test2.bin").ok(), "Could not remove the test file.");
@@ -3577,7 +3577,7 @@ Growing works the same way, and the bytes you gain are zero.
 
 ```rust
   f#size = 24;
-  f#next = 16;
+  f#after = 16;
   assert(f#read(8) as integer == 0, "The extension reads as zero bytes.");
  }
   assert(delete("buffer.bin").ok(), "Could not remove buffer.bin after vector write test.");
@@ -4956,7 +4956,7 @@ Indexing and slicing take BYTE offsets, and an offset landing inside a multi-byt
   assert(mixed[1..2] == mixed[1..3], "two byte ranges, one character, one answer");
 ```
 
-Mitigation: Use `for c in text` to iterate by character. Use `c\#index` and `c\#next` to get the byte boundaries of each character.
+Mitigation: Use `for c in text` to iterate by character. Use `c\#index` and `c\#after` to get the byte boundaries of each character.
 
 === `\#index` means different things on text and vectors
 
@@ -9353,15 +9353,15 @@ pub fn seek(self: File, pos: integer) -> boolean fs#update
 ```
 
 Moves the read/write position to `pos` bytes from the start, for random access into a binary file: read an index, jump to the record it names, read that.
-Equivalent to `self\#next = pos`, the operator form.
+Equivalent to `self\#after = pos`, the operator form.
 Returns false — a no-op — when there is nothing to seek in: a directory, an absent file, or a negative `pos`.  A seek before the first read or write is remembered and applies to it.  Seeking PAST the end is allowed: the position is remembered and a following write extends the file, which is how a free-list or an update-in-place walk lands.
 
 ```rust
 pub fn position(self: const File) -> i64
 ```
 
-The current read/write position in bytes, i.e. where the next read or write will land.  The read side of \[seek\]; `self\#next` is the operator form.
-Distinct from `self\#index`, which is where the LAST read STARTED — after `x = f\#read as i32` on a fresh file, `position` is 4 and `f\#index` is 0.
+The current read/write position in bytes, i.e. where the next read or write will land.  The read side of \[seek\]; `self\#after` is the operator form.
+Distinct from `self\#offset`, which is where the LAST read STARTED — after `x = f\#read as i32` on a fresh file, `position` is 4 and `f\#offset` is 0.
 A file this process has not read from or written to yet has no position, and reports null rather than 0 — 0 is a legitimate position, so returning it would make "not opened" indistinguishable from "at the start".  Discharge with `?? 0` when the distinction does not matter.
 
 ```rust

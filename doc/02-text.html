@@ -58,13 +58,13 @@
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"ab😊"</span>[.. - <span class="nm">1</span>] == <span class="st">"ab😊"</span>, <span class="st">"a multi-byte suffix is not trimmed by -1"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"ab😊"</span>[.. - <span class="nm">2</span>] == <span class="st">"ab😊"</span>, <span class="st">"nor by -2"</span>);</code></pre>
 <h2 id="iterating-over-characters">Iterating over characters</h2>
-<p>A <code>for</code> loop over a text value visits one character at a time, even when characters span multiple bytes. Two loop helpers give you position information without any extra code: <code>c#index</code> is the byte offset where the current character starts. <code>c#next</code> is the byte offset immediately after the current character ends. This makes it easy to build a byte-offset map or to collect characters starting from a specific position.</p>
+<p>A <code>for</code> loop over a text value visits one character at a time, even when characters span multiple bytes. Two loop helpers give you position information without any extra code: <code>c#index</code> is the byte offset where the current character starts. <code>c#after</code> is the byte offset immediately after the current character ends. This makes it easy to build a byte-offset map or to collect characters starting from a specific position.</p>
 <pre><code>  result = <span class="st">""</span>;
   positions = [];
   nexts = [];
   <span class="kw">for</span> c <span class="kw">in</span> <span class="st">"Hi 😊!"</span> {
     positions += [c#<span class="ty">index</span>];
-    nexts += [c#next];
+    nexts += [c#after];
     <span class="kw">if</span> c#<span class="ty">index</span> &gt;= <span class="nm">3</span> { result += c; }
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(result == <span class="st">"😊!"</span>, <span class="st">"Character iteration was {result}"</span>);
@@ -180,7 +180,7 @@ fn main() {
   // even when characters span multiple bytes. Two loop helpers give you
   // position information without any extra code:
   // 'c#index' is the byte offset where the current character starts.
-  // 'c#next' is the byte offset immediately after the current character ends.
+  // 'c#after' is the byte offset immediately after the current character ends.
   // This makes it easy to build a byte-offset map or to collect characters
   // starting from a specific position.
   result = "";
@@ -188,7 +188,7 @@ fn main() {
   nexts = [];
   for c in "Hi 😊!" {
     positions += [c#index];
-    nexts += [c#next];
+    nexts += [c#after];
     if c#index &gt;= 3 { result += c; }
   }
   assert(result == "😊!", "Character iteration was {result}");

@@ -66,27 +66,27 @@
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call"><a href="stdlib-files-and-directories.html">exists</a></span>(<span class="st">"test.bin"</span>), <span class="st">"File should exist after writing."</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call"><a href="stdlib-files-and-directories.html">move</a></span>(<span class="st">"test.bin"</span>, <span class="st">"test2.bin"</span>).<span class="fn-call"><a href="stdlib-file-system.html">ok</a></span>(), <span class="st">"Could not move the file."</span>);</code></pre>
 <h2 id="reading-back-what-you-wrote">Reading Back What You Wrote</h2>
-<p>When you open an existing file the default format is TextFile. Set <code>f#format</code> to match the format used when writing before you read any bytes. <code>f#read(n) as T</code> reads exactly n bytes and interprets them as type T. <code>f#index</code> is the byte offset where the last read started. <code>f#next</code> is the current read position; assign to it to seek anywhere.</p>
+<p>When you open an existing file the default format is TextFile. Set <code>f#format</code> to match the format used when writing before you read any bytes. <code>f#read(n) as T</code> reads exactly n bytes and interprets them as type T. <code>f#offset</code> is the byte offset where the last read started. <code>f#after</code> is the current read position; assign to it to seek anywhere.</p>
 <pre><code> {f = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"test2.bin"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#format == <span class="en">TextFile</span>, <span class="st">"The default format is TextFile."</span>);
   f#format = <span class="en">LittleEndian</span>;</code></pre>
 <p>The file was written as BigEndian, so reading the same 4 bytes as LittleEndian produces a byte-swapped value — that is intentional here and confirms that the bytes were stored in the order you chose.</p>
 <pre><code>  v = f#<span class="fn-call">read</span>(<span class="nm">4</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v == <span class="nm">0x3020100</span>, <span class="st">"BigEndian bytes 0..3 read as LittleEndian i32."</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#<span class="ty">index</span> == <span class="nm">0</span>, <span class="st">"Last read started at byte 0."</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#next == <span class="nm">4</span>, <span class="st">"Next read starts at byte 4."</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#offset == <span class="nm">0</span>, <span class="st">"Last read started at byte 0."</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#after == <span class="nm">4</span>, <span class="st">"Next read starts at byte 4."</span>);</code></pre>
 <p>Seek to byte 20 to skip past the integers and read the text directly. (The u8+u8+u16+integer+integer header is 1+1+2+8+8 = 20 bytes, so the text starts there.)</p>
-<pre><code>  f#next = <span class="nm">20</span>;
+<pre><code>  f#after = <span class="nm">20</span>;
   s = f#<span class="fn-call">read</span>(<span class="nm">5</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">text</a></span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="st">"Hello"</span>, <span class="st">"Partial text read from offset 20."</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#<span class="ty">index</span> == <span class="nm">20</span>, <span class="st">"Last read started at byte 20."</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#next == <span class="nm">25</span>, <span class="st">"Next position after 5-byte text read."</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#offset == <span class="nm">20</span>, <span class="st">"Last read started at byte 20."</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#after == <span class="nm">25</span>, <span class="st">"Next position after 5-byte text read."</span>);</code></pre>
 <p>Requesting more bytes than remain simply returns whatever is left.</p>
 <pre><code>  rest = f#<span class="fn-call">read</span>(<span class="nm">100</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">text</a></span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rest == <span class="st">" world!"</span>, <span class="st">"Read continues to end of file."</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#next == f#size, <span class="st">"Position should be at end of file."</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#after == f#size, <span class="st">"Position should be at end of file."</span>);</code></pre>
 <p>You can seek back to any position and re-read.</p>
-<pre><code>  f#next = <span class="nm">0</span>;
+<pre><code>  f#after = <span class="nm">0</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#<span class="fn-call">read</span>(<span class="nm">4</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span> == <span class="nm">0x3020100</span>, <span class="st">"Seek-and-reread matches original."</span>);
  }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call"><a href="stdlib-files-and-directories.html">delete</a></span>(<span class="st">"test2.bin"</span>).<span class="fn-call"><a href="stdlib-file-system.html">ok</a></span>(), <span class="st">"Could not remove the test file."</span>);</code></pre>
@@ -102,7 +102,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#size == <span class="nm">16</span>, <span class="st">"Truncated to 16 bytes"</span>);</code></pre>
 <p>Growing works the same way, and the bytes you gain are zero.</p>
 <pre><code>  f#size = <span class="nm">24</span>;
-  f#next = <span class="nm">16</span>;
+  f#after = <span class="nm">16</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#<span class="fn-call">read</span>(<span class="nm">8</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="nm">0</span>, <span class="st">"The extension reads as zero bytes."</span>);
  }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call"><a href="stdlib-files-and-directories.html">delete</a></span>(<span class="st">"buffer.bin"</span>).<span class="fn-call"><a href="stdlib-file-system.html">ok</a></span>(), <span class="st">"Could not remove buffer.bin after vector write test."</span>);</code></pre>
@@ -252,8 +252,8 @@ fn main() {
   // When you open an existing file the default format is TextFile. Set
   // `f#format` to match the format used when writing before you read any
   // bytes. `f#read(n) as T` reads exactly n bytes and interprets them as
-  // type T. `f#index` is the byte offset where the last read started.
-  // `f#next` is the current read position; assign to it to seek anywhere.
+  // type T. `f#offset` is the byte offset where the last read started.
+  // `f#after` is the current read position; assign to it to seek anywhere.
  {f = file("test2.bin");
   assert(f#format == TextFile, "The default format is TextFile.");
   f#format = LittleEndian;
@@ -262,22 +262,22 @@ fn main() {
   // and confirms that the bytes were stored in the order you chose.
   v = f#read(4) as i32;
   assert(v == 0x3020100, "BigEndian bytes 0..3 read as LittleEndian i32.");
-  assert(f#index == 0, "Last read started at byte 0.");
-  assert(f#next == 4, "Next read starts at byte 4.");
+  assert(f#offset == 0, "Last read started at byte 0.");
+  assert(f#after == 4, "Next read starts at byte 4.");
   // Seek to byte 20 to skip past the integers and read the text directly.
   // (The u8+u8+u16+integer+integer header is 1+1+2+8+8 = 20 bytes, so the
   // text starts there.)
-  f#next = 20;
+  f#after = 20;
   s = f#read(5) as text;
   assert(s == "Hello", "Partial text read from offset 20.");
-  assert(f#index == 20, "Last read started at byte 20.");
-  assert(f#next == 25, "Next position after 5-byte text read.");
+  assert(f#offset == 20, "Last read started at byte 20.");
+  assert(f#after == 25, "Next position after 5-byte text read.");
   // Requesting more bytes than remain simply returns whatever is left.
   rest = f#read(100) as text;
   assert(rest == " world!", "Read continues to end of file.");
-  assert(f#next == f#size, "Position should be at end of file.");
+  assert(f#after == f#size, "Position should be at end of file.");
   // You can seek back to any position and re-read.
-  f#next = 0;
+  f#after = 0;
   assert(f#read(4) as i32 == 0x3020100, "Seek-and-reread matches original.");
  }
   assert(delete("test2.bin").ok(), "Could not remove the test file.");
@@ -296,7 +296,7 @@ fn main() {
   assert(f#size == 16, "Truncated to 16 bytes");
   // Growing works the same way, and the bytes you gain are zero.
   f#size = 24;
-  f#next = 16;
+  f#after = 16;
   assert(f#read(8) as integer == 0, "The extension reads as zero bytes.");
  }
   assert(delete("buffer.bin").ok(), "Could not remove buffer.bin after vector write test.");

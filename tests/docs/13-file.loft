@@ -80,8 +80,8 @@ fn main() {
   // When you open an existing file the default format is TextFile. Set
   // `f#format` to match the format used when writing before you read any
   // bytes. `f#read(n) as T` reads exactly n bytes and interprets them as
-  // type T. `f#index` is the byte offset where the last read started.
-  // `f#next` is the current read position; assign to it to seek anywhere.
+  // type T. `f#offset` is the byte offset where the last read started.
+  // `f#after` is the current read position; assign to it to seek anywhere.
  {f = file("test2.bin");
   assert(f#format == TextFile, "The default format is TextFile.");
   f#format = LittleEndian;
@@ -90,22 +90,22 @@ fn main() {
   // and confirms that the bytes were stored in the order you chose.
   v = f#read(4) as i32;
   assert(v == 0x3020100, "BigEndian bytes 0..3 read as LittleEndian i32.");
-  assert(f#index == 0, "Last read started at byte 0.");
-  assert(f#next == 4, "Next read starts at byte 4.");
+  assert(f#offset == 0, "Last read started at byte 0.");
+  assert(f#after == 4, "Next read starts at byte 4.");
   // Seek to byte 20 to skip past the integers and read the text directly.
   // (The u8+u8+u16+integer+integer header is 1+1+2+8+8 = 20 bytes, so the
   // text starts there.)
-  f#next = 20;
+  f#after = 20;
   s = f#read(5) as text;
   assert(s == "Hello", "Partial text read from offset 20.");
-  assert(f#index == 20, "Last read started at byte 20.");
-  assert(f#next == 25, "Next position after 5-byte text read.");
+  assert(f#offset == 20, "Last read started at byte 20.");
+  assert(f#after == 25, "Next position after 5-byte text read.");
   // Requesting more bytes than remain simply returns whatever is left.
   rest = f#read(100) as text;
   assert(rest == " world!", "Read continues to end of file.");
-  assert(f#next == f#size, "Position should be at end of file.");
+  assert(f#after == f#size, "Position should be at end of file.");
   // You can seek back to any position and re-read.
-  f#next = 0;
+  f#after = 0;
   assert(f#read(4) as i32 == 0x3020100, "Seek-and-reread matches original.");
  }
   assert(delete("test2.bin").ok(), "Could not remove the test file.");
@@ -124,7 +124,7 @@ fn main() {
   assert(f#size == 16, "Truncated to 16 bytes");
   // Growing works the same way, and the bytes you gain are zero.
   f#size = 24;
-  f#next = 16;
+  f#after = 16;
   assert(f#read(8) as integer == 0, "The extension reads as zero bytes.");
  }
   assert(delete("buffer.bin").ok(), "Could not remove buffer.bin after vector write test.");
