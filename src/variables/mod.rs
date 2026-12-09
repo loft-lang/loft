@@ -6184,6 +6184,15 @@ impl Function {
             self.variables[nr as usize].source = lexer.at();
             break nr;
         };
+        // The site claims the per-site flags here, as `work_refs` says for `__ref_N`: the
+        // two passes number this sequence in different orders too (an update's `..base`
+        // types late), so a `skip_free` pass 1 set for the site that held this name — the
+        // outer literal built into the return buffer — would leave a nested literal's own
+        // store unfreed.  The return buffer this sequence re-finds is an argument: its
+        // flags are the caller's and stay.
+        if !self.is_argument(v) {
+            self.variables[v as usize].skip_free = false;
+        }
         self.trace_work_ref(v, tp);
         self.work_refs.insert(v);
         v
