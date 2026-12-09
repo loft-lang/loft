@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what the language keeps in a program's namespaces (c23-internal-names.md).
+// the stdlib's `enumerate` type is nameable by a program.
+// TODAY: ok
+fn main() { e: enumerate = null; println("ok"); }

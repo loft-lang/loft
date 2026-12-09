@@ -171,10 +171,11 @@ file's.  Every `#next` written in code on this machine, by what it is read on:
 | `tests/` | 89 | 24 | 3 | 0 | 6 | 98 |
 | the suite | 57 | 10 | 21 | 13 | 23 | 114 |
 | published libraries (`graphics` 6, `world` 4) | 10 | 8 | 0 | 0 | 0 | 10 |
-| consumer applications | 0 | 0 | 0 | 0 | 0 | 0 |
+| consumer applications (4) | 0 | 0 | 0 | 0 | 0 | 0 |
 
 228 uses, 156 of them the file position.  The step itself is called on 399 lines of the
-suite and 47 under `tests/`, and by no library, consumer, stdlib or self-hosted source.
+suite and 47 under `tests/`, and by no library, consumer, stdlib or self-hosted source (the
+consumer's four `next(…)` calls reach its own function).
 
 | | the step is written | the position word | what changes in existing code |
 |---|---|---|---|
@@ -303,8 +304,10 @@ nothing new designed:
 
 What it changes for existing code, counted on this machine: `fn OpDrop` is in 1 published
 library (`loft-libs-graphics`), 135 suite cells and 15 files under `tests/`; `fn OpCopy` in 7
-suite cells; `fn lit` in 9 suite cells and one fixture.  No consumer application defines any
-of them.  No suite cell or fixture calls `lit` or a `hole_` method by name; one suite cell
+suite cells; `fn lit` in 9 suite cells and one fixture.  No consumer application defines a
+hook.  One (`tile-world-game`) has an ordinary `fn lit(sh: const Shades, …)` of its own for
+lighting and an ordinary `next` of its own (`marbles::next`), neither a hook nor a step:
+the two names the language also gives a meaning are names a consumer picked.  No suite cell or fixture calls `lit` or a `hole_` method by name; one suite cell
 (`H-DropOnce/a-value-released-twice-ends-the-run`) calls `OpDrop` by name on purpose and
 would turn into a refusal cell.  It is a change of a documented surface, so it is recorded as
 one, and the old spelling needs a window in which it is told and still works.

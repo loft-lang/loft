@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what the language keeps in a program's namespaces (c23-internal-names.md).
+// and a program cannot define a function named as one.
+// TODAY: error: `struct_to_json` is a standard-library function, and its name is reserved for it
+fn struct_to_json(a: integer) -> integer { a }
+fn main() { println("{struct_to_json(1)}"); }
