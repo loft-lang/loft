@@ -1,6 +1,6 @@
 # C23 — A definition the compiler calls by its name
 
-**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2); open: what the step of a cursor is written as (re-checked: B′ recommended, `operator take` stepped by `c#take`), and `test_…`.**  Measured on `main` at
+**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2); open: what the step of a cursor is written as (recommended after the comparison with other languages: A in two releases — the step `c#next`, the position `#after`), and `test_…`.**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The cells are in
 [probes/c23-named-hooks/](probes/c23-named-hooks/); a cell with `// EXPECT:` has one right
 answer and runs under `probes/p5-user-operators/one.sh`, a cell with `// TODAY:` records what
@@ -213,13 +213,48 @@ What each rests on, checked:
   on a text cursor A compiles it.  That class has the one suite line and the two refusal
   cells above, and no line in a library, a consumer, the stdlib or the self-hosted compiler.
 
-**Recommended: B′.**  The form still carries the operator's own word, which was A's reason,
+**Recommended then: B′** (withdrawn below, § Against other languages).  The form still carries the operator's own word, which was A's reason,
 and no existing use changes its meaning: `#next` keeps both of its meanings, so the 228
 uses and the 10 published lines stay.  What moves is the step (446 calls, which move under
 every alternative) and the name of an operator that no published library outside this repo
 defines.  A in two releases gives the same safety at the price of a release and of the
 position word's rename.  A as one change has the silent case.  Not measured: the word
 itself.  `take` reads as "take one item", C9's wording, and is the owner's to change.
+
+### Against other languages (owner: *"I think next is almost in all cases the active step"*)
+
+Run on this machine (`probes/c23-named-hooks/langs/run.sh`); the rows marked *read* are from
+each language's reference, not run.
+
+| language | what `next` is | the position after the last item | a type's own `next` beside the protocol's |
+|---|---|---|---|
+| Python | the step: `next(it)` takes and answers an item | `f.tell()` | separate: the protocol is `__next__`, and `next(c)` reaches it while `c.next()` reaches the type's own |
+| Rust | the step: `it.next()` | `Cursor::position()` | an inherent `fn next` takes `c.next()` over; `for` and `Iterator::next(&mut c)` still reach the trait — loft's `step/s01` today |
+| Java | the step: `it.next()` | `ListIterator.nextIndex()` — "the index of the element a subsequent `next()` would return", exactly loft's text `#next` | — |
+| JavaScript | the step: `it.next()` answers `{value, done}` | — | separate: the protocol lives on the object `[Symbol.iterator]()` answers |
+| Go | the step: the `next` function `iter.Pull` hands out | `Seek(0, io.SeekCurrent)` | — |
+| Ruby | the step: `e.next`, beside `e.peek` | `pos` | — |
+| PHP | the step, answering nothing: `next()` moves, `current()` reads | `ftell` | — |
+| C++ | **not a step**: `std::next(it)` answers a copy one further on and leaves `it`; the step is `++it` | `tellg` | — |
+| Perl | — (`each`, `<$fh>`) | `tell` | — |
+| Kotlin, Swift, Scala (*read*) | the step: `next()` | — | — |
+| C#, Dart (*read*) | the step is `MoveNext()` / `moveNext()`, the item `Current` | `Position` | — |
+| Lua (*read*) | **not a cursor step**: `next(t, k)` answers the key after `k` and changes nothing | — | — |
+
+**The owner's premise holds.**  In every language run here but C++, `next` is the active
+step (PHP's answers nothing, the rest answer the item), and C# and Dart name it in a compound.
+**No language uses a bare `next` for a position.**  The position is `tell`, `position` or
+`pos`; Java names the text cursor's meaning `nextIndex`.  So loft's `#next` as a position is
+the outlier, and B′ (`operator take`, `c#take`) would put loft against all of them on the step.
+Python is the model for the namespace: the definition (`__next__`) is not a name a program
+calls, and the form (`next(it)`) reaches it whatever the type's own methods are — what
+`operator next` and a `#` form do.
+
+**Recommendation revised: A, in two releases.**  The step is `c#next`, as `next` is
+everywhere.  The position word becomes `#after`, which pairs with `#index`
+(`t[c#index..c#after]`).  The first release adds `#after` and refuses `#next` on a text and a
+`File`, naming `#after`, so the one silent case (a text cursor's offset in a format string)
+is refused instead; the release after gives `c#next` the step.  B′ is withdrawn.
 
 ## The goal — C23-R2 (owner, 2026-12-09)
 
