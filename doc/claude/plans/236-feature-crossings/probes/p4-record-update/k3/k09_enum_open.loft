@@ -1,0 +1,2 @@
+enum C { Ra, Gr, Bl }
+fn main() { s = ""; for c in Gr.. { s += "{c} "; } println(s); }

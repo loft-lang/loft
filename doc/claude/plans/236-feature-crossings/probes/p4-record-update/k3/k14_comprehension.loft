@@ -1,0 +1,1 @@
+fn main() { v = [for i in rev(1..) { i }]; println("{len(v)}"); }

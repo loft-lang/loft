@@ -1,0 +1,1 @@
+fn main() { c = (1..) as iterator<integer>; println("{c.next()} {c.next()}"); }
