@@ -1,0 +1,18 @@
+// The crawler's workaround (region_io.loft): "Loft's parser treats `<expr>#<id>` inside a
+// loop body as a loop attribute … which collides with the binary file stream's `f#read(n)`."
+// The same reads as h01, inside a `while` and inside a `for`.
+fn main() {
+  w = file("h02.bin");
+  w#format = LittleEndian;
+  w += 513 as i16;
+  w += 7 as i16;
+  w += 300 as i16;
+  r = file("h02.bin");
+  r#format = LittleEndian;
+  s = "";
+  i = 0;
+  while i < 2 { s += " {r#read(2) as i16}"; i += 1; }
+  for k in 0..1 { s += " {r#read(2) as i16}"; }
+  println("{s.trim()}");
+}
+// EXPECT: 513 7 300

@@ -266,6 +266,49 @@ everywhere.  The position word becomes `#after`, which pairs with `#index`
 `File`, naming `#after`, so the one silent case (a text cursor's offset in a format string)
 is refused instead; the release after gives `c#next` the step.  B′ is withdrawn.
 
+## `#index` on a `File` — the one word a File and a loop still share
+
+C23-R9 moves a File's position from `#next` to `#after`.  A File has more `#` words —
+`#format` (read and written), `#read(n) as T`, `#index`, `#size`, `#exists` — and one of them
+is also a loop word: `#index`.  On a File it is where the last read started (STDLIB.md); in a
+loop body `x#index` is *"the position x was read at"* (`(I-Index)`).  No formal rule defines a
+File's words; under the services ruling E their edge is held by the base's rules, `(I-Index)`
+among them.
+
+Measured on `main` at `3a1ff6f65`, both backends
+([`probes/hash-words/`](probes/hash-words/)):
+
+- A File read inside a loop over something else answers the File's words (`h03`:
+  `513@0/2 7@2/4`).  The collision the crawler's `region_io.loft` works around — *"Loft's
+  parser treats `<expr>#<id>` inside a loop body as a loop attribute … which collides with
+  … `f#read(n)`"*, so each read sits in its own helper — no longer reproduces (`h02`); the
+  helpers can go, for that project's agent to decide.
+- **When the loop variable IS a File, `f#index` answers the File's offset** (`h04`: two files,
+  one read each, `11:0 22:0`).  `(I-Index)` gives the loop's position, `11:0 22:1`, and that
+  position cannot be reached at all.  Both answers are integers, so nothing says which was
+  meant.
+- Uses of a File's `#index`: none in working code (the self-hosted compiler, `lib/`, the
+  consumers, the published libraries); 31 in `tests/`, 2 in the suite, 1 in `default/`'s
+  docs.  The other words: `#read` 8 in the repo's sources and 38 in three consumer and
+  library files, `#format =` 3 and 5; the method twins `seek` and `position` 2 and 0.
+
+| | `f#index`, `f` a File loop variable | `f#index`, `f` a File elsewhere | Measured |
+|---|---|---|---|
+| **K** the type's word wins (today) | the File's offset; the loop's position unreachable | the File's offset | `h04`; `(I-Index)` takes an exception for one stdlib type |
+| **L** the loop word wins | the loop's position; the File's offset unreachable there | the File's offset | one spelling, two meanings by where it stands — what C23-R9 removed for `#next` |
+| **R** a File gets a word no loop has, as `#next` became `#after` | the loop's position | the File's offset, under its own word | `(I-Index)` holds unamended; 34 test and doc uses move; no working code |
+| **M** a File's offsets as methods; `#` keeps only the language's words and the capability tokens | the loop's position | `f.last_read_at()`, beside `position()` | as R for `#index`; consistent only if `#format`, `#read`, `#size` follow — 313 + 187 + 80 uses in tests and the suite, 38 in consumers |
+
+**Recommended: R.**  It is C23-R9's rule applied to the last shared word: the loop words are
+the language's, and a stdlib type's words are ones no loop defines, so a `#` word has one
+meaning on every value.  M is the larger question — whether a File's I/O belongs under `#` at
+all — and nothing measured needs it answered: `#read`, `#format` and `#size` collide with no
+loop word.
+
+Measured: `h01`–`h04` on both backends, the use counts.  Assumed: the count of a File's
+`#index` finds the variables bound by `file(…)` in a file that reads with `#read` or sets
+`#format`; one bound another way is missed.
+
 ## The goal — C23-R2 (owner, 2026-12-09)
 
 *"I want an as clean namespace as possible (main is the sole leftover) because the use
