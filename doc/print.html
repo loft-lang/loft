@@ -4626,6 +4626,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> <span class="ty"><a href="stdlib-text.html">reference</a></span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(<span class="nm">12</span>)</code></pre>
+<p>A reference to a stored record: <code>reference&lt;T&gt;</code> points at a <code>T</code> record, and assigning it re-points it.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">split</a></span>(self: <span class="ty"><a href="stdlib-types.html">text</a></span>, separator: <span class="ty"><a href="stdlib-types.html">character</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;</code></pre>
@@ -4681,6 +4682,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> <span class="ty"><a href="stdlib-collections.html">sorted</a></span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(<span class="nm">4</span>)</code></pre>
+<p>A vector kept sorted on key fields: <code>sorted&lt;T[field]&gt;</code>, where a <code>-</code> before a field sorts on it descending.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(self: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
@@ -4696,9 +4698,11 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> <span class="ty"><a href="stdlib-collections.html">hash</a></span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(<span class="nm">4</span>)</code></pre>
+<p>A collection of records found by key: <code>hash&lt;T[field1, field2]&gt;</code> looks a <code>T</code> up by the values of its key fields.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> <span class="ty"><a href="stdlib-collections.html">index</a></span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(<span class="nm">4</span>)</code></pre>
+<p>A B-tree index of records on key fields: <code>index&lt;T[field1, -field2]&gt;</code>, walked in key order, ascending, or descending on a field with a <code>-</code>.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(self: const <span class="ty"><a href="stdlib-collections.html">hash</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
@@ -4759,15 +4763,19 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> iterator</code></pre>
+<p>A sequence produced one value at a time: <code>iterator&lt;T&gt;</code> is what a function that <code>yield</code>s returns, and what a <code>for</code> loop walks.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> radix</code></pre>
+<p>A name kept for the standard library's keyed collections: a program cannot declare a type of this name.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> spatial</code></pre>
+<p>A collection of records keyed on one to three coordinate fields: <code>spatial&lt;T[x, y]&gt;</code> or <code>spatial&lt;T[x, y, z]&gt;</code>.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> trie</code></pre>
+<p>A collection keyed on one text field: <code>trie&lt;T[field]&gt;</code> finds a record by its exact key, or walks the records whose key starts with a prefix, in key order.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(self: const spatial) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
@@ -4787,6 +4795,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">yield_frame</a></span>()</code></pre>
+<p>Ends the current frame and hands control back to the host's frame loop: in the browser the next animation frame, under the interpreter the loop that resumes the program.  A frame-driven program — an animation, a game loop — calls it once per frame, so it runs and is tested without a graphics backend; <code>gl_swap_buffers</code> ends a frame the same way. A <code>--native</code> build has no host loop to return to: there the call returns at once and the program runs straight through.</p>
 </div>
 <h2 id="stdlib-vector-aggregates">Vector aggregates</h2>
 <div class="item">

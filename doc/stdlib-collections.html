@@ -29,6 +29,7 @@
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> <span class="ty"><a href="stdlib-collections.html">sorted</a></span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(<span class="nm">4</span>)</code></pre>
+<p>A vector kept sorted on key fields: <code>sorted&lt;T[field]&gt;</code>, where a <code>-</code> before a field sorts on it descending.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(self: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
@@ -44,9 +45,11 @@
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> <span class="ty"><a href="stdlib-collections.html">hash</a></span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(<span class="nm">4</span>)</code></pre>
+<p>A collection of records found by key: <code>hash&lt;T[field1, field2]&gt;</code> looks a <code>T</code> up by the values of its key fields.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> <span class="ty"><a href="stdlib-collections.html">index</a></span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(<span class="nm">4</span>)</code></pre>
+<p>A B-tree index of records on key fields: <code>index&lt;T[field1, -field2]&gt;</code>, walked in key order, ascending, or descending on a field with a <code>-</code>.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(self: const <span class="ty"><a href="stdlib-collections.html">hash</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
