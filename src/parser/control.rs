@@ -18405,32 +18405,42 @@ pub(crate) fn view_return_copy_off() -> bool {
 /// already holds?  A variable, a parameter or a member read (`x;`, `p;`, `w.d;`, `v[0];`) is
 /// not: bound, the first would MOVE and be spent, the second COPY and be refused, the rest
 /// stay views that release nothing — and none of them dies at this statement anyway, its owner
-/// does.  So a shape not named here answers no, and keeps the plain `drop` (loft#2861).
+/// does.  A variable the value's own blocks set from a fresh value is fresh (`a ?? b` binds its
+/// subject and its fallback that way).  So a shape not named here answers no, and keeps the
+/// plain `drop` (loft#2861).
 fn discards_a_fresh_value(v: &Value, data: &crate::data::Data) -> bool {
+    fresh_on_every_path(v, data, &mut Vec::new())
+}
+
+fn fresh_on_every_path(v: &Value, data: &crate::data::Data, set_fresh: &mut Vec<u16>) -> bool {
     match v.unspan() {
         Value::Call(d, _) => !crate::use_analysis::is_projection_op(data, *d),
+        Value::Var(x) => set_fresh.contains(x),
         Value::Block(bl) if bl.name == "Object" => true,
-        // `a ?? b`: the subject's bind heads the block, the fallback is the else of its tail.
-        Value::Block(bl) if bl.name == "ncc" => {
-            let subject = bl.operators.iter().find_map(|op| match op.unspan() {
-                Value::Set(_, x) => Some(x),
-                _ => None,
-            });
-            let fallback = match bl.operators.last().map(Value::unspan) {
-                Some(Value::If(_, _, other)) => Some(other),
-                _ => None,
+        Value::Block(_) | Value::Insert(_) => {
+            let ops = match v.unspan() {
+                Value::Block(bl) => &bl.operators,
+                Value::Insert(ops) => ops,
+                _ => unreachable!(),
             };
-            subject.is_some_and(|x| discards_a_fresh_value(x, data))
-                && fallback.is_some_and(|x| discards_a_fresh_value(x, data))
+            let Some((tail, head)) = ops.split_last() else {
+                return false;
+            };
+            for op in head {
+                if let Value::Set(x, val) = op.unspan() {
+                    if fresh_on_every_path(val, data, set_fresh) {
+                        set_fresh.push(*x);
+                    } else {
+                        set_fresh.retain(|y| y != x);
+                    }
+                }
+            }
+            fresh_on_every_path(tail, data, set_fresh)
         }
-        Value::Block(bl) => bl
-            .operators
-            .last()
-            .is_some_and(|tail| discards_a_fresh_value(tail, data)),
-        Value::Insert(ops) => ops.last().is_some_and(|tail| discards_a_fresh_value(tail, data)),
         Value::If(_, then, other) => {
-            discards_a_fresh_value(then, data)
-                && (matches!(other.unspan(), Value::Null) || discards_a_fresh_value(other, data))
+            fresh_on_every_path(then, data, set_fresh)
+                && (matches!(other.unspan(), Value::Null)
+                    || fresh_on_every_path(other, data, set_fresh))
         }
         _ => false,
     }
