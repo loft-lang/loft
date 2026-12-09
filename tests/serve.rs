@@ -748,7 +748,7 @@ fn serve_game_debug_control_end_to_end() {
     // On a cold cache the interpreter first builds the standard library's C unit, which takes
     // seconds; built here, through the same cache, the bound below measures the game's start.
     let warm = tmp_program("gamedbg_warm", "use engine_host;\nfn main() {}\n");
-    let _ = std::process::Command::new(&loft_bin)
+    let _ = loft::platform::process::harness_command(&loft_bin)
         .arg("--interpret")
         .arg(&warm)
         .arg("--lib")
