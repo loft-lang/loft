@@ -710,6 +710,16 @@ it, so the target keeps its release.  The records report it as `store-copied-lea
 by OpFreeRef without its drop hook"); guard
 `loft-suite/rules/heap/H-Drop/a-self-update-runs-its-hook-once-on-the-record-it-ends-with.loft`.
 
+**`LOFT_NO_VIEW_RETURN_COPY=1`** (`@FR-F-Ret`, `@FR-B-Copy`, default-ON, generic instantiation,
+BOTH backends) reads a whole record bind in a generic instance (`q = g`) as a view when the
+instance returns a collection, and hands a returned projection up uncopied: `q.a` is answered as
+a view of the record the instance frees, and `g.a` beside a minted path as an owned answer the
+caller frees again.  The cure is `ViewWalk::binds_record` and
+`Parser::owned_return_views`: a record bind copies, and an owned collection return copies every
+leaf that projects a store into its one `__ret_copy`.  The records report it as use after end
+and a second free; guard
+`loft-suite/rules/calls/F-Ret/a-generic-returning-a-field-of-its-own-record-hands-up-a-copy.loft`.
+
 **A rebound by-value parameter's store is released after its new value (`@FR-O-Detach`,
 `@FR-F-ParamRebind`, BOTH backends, parse time):** `cur = cur.next` on a heap parameter that
 already holds a store of its own hoists the value, keeps the old store in a keep, detaches,

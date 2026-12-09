@@ -1,0 +1,11 @@
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+index 721f705a9e..e94e756c67 100644
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -18291,5 +18291,5 @@ fn ncc_present_subject(tail: &Value, tests: &PresenceTests) -> Option<u16> {
+ /// record bind as a view and hands a projection leaf up uncopied, as before P4-D25: the first
+ /// bisect step for a generic return that reads freed or foreign data.
+ pub(crate) fn view_return_copy_off() -> bool {
+-    crate::env_once!(std::env::var_os("LOFT_NO_VIEW_RETURN_COPY").is_some())
++    true
+ }
