@@ -87,7 +87,9 @@ up with `./scripts/idx` (`make index` first if stale; `./scripts/idx help` for q
 **A DESIGN DECISION is `@C<n>`-tagged** (@PLN175): its sites — code, doc, and at least one guard
 under `tests/` — cite it; `./scripts/idx next-decision` names a new id and `make decisions` lists
 what each entry still owes ([DESIGN_DECISIONS.md](doc/claude/DESIGN_DECISIONS.md)).  A decision no site can keep is
-reopened, not documented.
+reopened, not documented.  **`C<n>` is reserved for those entries**: a plan's own questions and
+rulings are `Q<n>`/`R<n>`/`D<n>` (`P5-Q2`), never `C<n>` or `F<n>`
+([DESIGN_DECISIONS_RULES.md](doc/claude/DESIGN_DECISIONS_RULES.md)).
 
 **A FORMAL RULE is `@FR-`-tagged** (`@FR-B-Copy`, `@FR-L-Null`) and a code site that enforces one
 CITES it, so "which sites enforce this rule?" is a grep: `scripts/rule_tags.py` (`sites <tag>` ·

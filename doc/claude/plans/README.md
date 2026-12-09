@@ -634,6 +634,9 @@ item that's been deferred for two releases.
 - Existing `NN-slug/` dirs predate this (number = monotonic open-order, not
   priority) and are kept as-is.
 - Phase files begin with `Status: open | in-progress | done`.
+- A plan numbers its own questions, rulings and defects `Q<n>`, `R<n>`, `D<n>` (prefixed by
+  the pass where there is one), never `C<n>` or `F<n>`: those name a decision-register entry
+  (`@C<n>`) and a feature issue (`@F<n>`) — [DESIGN_DECISIONS_RULES.md](../DESIGN_DECISIONS_RULES.md).
 - Closing a plan: set the issue `status:finished` and close it; the local dir
   stays in place as a closure record (apply [`_LIFECYCLE.md`](_LIFECYCLE.md)).
 - Paused-with-trigger plans (**never started**): set the issue `status:future` (keep it

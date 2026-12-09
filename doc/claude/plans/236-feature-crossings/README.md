@@ -265,6 +265,10 @@ A claim the pass cannot settle — two docs disagree and no rule decides — is 
 ## Candidates
 
 Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` a feature candidate.
+These ids are this plan's own, minted before `C<n>` was reserved for the decision register and
+`F<n>` for the feature catalogue ([DESIGN_DECISIONS_RULES.md](../../DESIGN_DECISIONS_RULES.md)):
+`C27` here names no register entry, and outside this plan it is written `@PLN236 C27`.  They stay as they are,
+since commits and probes link them; a new candidate is `Q28`, `Q29`, … in the same table.
 
 | ID | Pass | Candidate | Evidence | Status |
 |---|---|---|---|---|
