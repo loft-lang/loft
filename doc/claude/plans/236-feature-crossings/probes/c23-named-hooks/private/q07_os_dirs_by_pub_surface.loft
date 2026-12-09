@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — the self-hosted compiler's private stdlib names, and the pub surface that answers the same (c23-internal-names.md).
+// os_temp_dir / os_cache_dir against temp_dir() ?? "" / cache_dir() ?? "": equal; under C23-R6 the private two are out of reach.
+// EXPECT: error:
+// TODAY, before C23-R6 is built: true true true
+fn main() { println("{(temp_dir() ?? "") == os_temp_dir()} {(cache_dir() ?? "") == os_cache_dir()} {len(temp_dir() ?? "") > 0}"); }

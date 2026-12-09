@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — the self-hosted compiler's private stdlib names, and the pub surface that answers the same (c23-internal-names.md).
+// the else arm alone: a fresh record is never read-only, 3 * 100 + 0.
+// EXPECT: 300
+struct Counter { val: integer }
+fn locked(n: integer) -> integer { e = Counter { val: n }; a = 0; e.val = n else { a = 1 }; e.val * 100 + a }
+fn main() { println("{locked(3)}"); }
