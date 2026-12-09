@@ -5235,7 +5235,7 @@ fn api_surface_of(
     // The package's own records and the ones its `pub` items name — not every record of
     // every dependency the parse reached (LIBRARY_DEPENDENCIES.md § What moves, 3).
     let own_dir = entry.parent().unwrap_or(std::path::Path::new("."));
-    let roots = loft::layout_schema::package_roots(&p.data, own_dir);
+    let roots = loft::layout_schema::package_roots(&p.data, own_dir, &abs_str);
     // @PLN102 arc-E F9 — `Data` is live here, so pin full-width nullability too
     // (`integer` vs `integer?` share a byte layout; the schema axis distinguishes them).
     let identity = loft::layout_schema::of_scoped(&p.database, &roots, &p.data);
@@ -5490,18 +5490,34 @@ fn run_compat_command(args: &[String]) -> i32 {
     }
     print_verdict(&api, &layout, json);
     // Advisory: report the two floors beside the two verdicts, so the author sees which claim
-    // each axis is measured against rather than having to remember.
+    // each axis is measured against rather than having to remember.  A floor the verdict above
+    // contradicts — a break against the very release it names — is said to be one, with the
+    // release it must name instead: read bare, it looked like a proposal to keep it (loft#2864).
     if !json {
-        println!(
-            "  api_compatible_with  = {}",
-            manifest.api_compatible_with.as_deref().unwrap_or("<unset>")
+        let own = manifest.version.as_deref().unwrap_or("this release");
+        let floor_line = |axis: &str, floor: Option<&str>, broke: bool| {
+            let shown = floor.unwrap_or("<unset>");
+            if broke && floor == Some(target.as_str()) {
+                println!(
+                    "  {axis} = {shown}   — declared, and broken above: name {own} (`loft compat \
+                     check` fails until it does)"
+                );
+            } else {
+                println!("  {axis} = {shown}   — declared");
+            }
+        };
+        floor_line(
+            "api_compatible_with ",
+            manifest.api_compatible_with.as_deref(),
+            matches!(api, loft::api_diff::Verdict::Break(_)),
         );
-        println!(
-            "  data_compatible_with = {}",
+        floor_line(
+            "data_compatible_with",
             manifest
                 .data_compatible_with
                 .as_deref()
-                .unwrap_or("<unset>")
+                .or(manifest.api_compatible_with.as_deref()),
+            layout_reshaped(&layout),
         );
     }
     0
