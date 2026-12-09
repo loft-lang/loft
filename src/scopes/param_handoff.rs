@@ -23,7 +23,7 @@
 //! (`handoff_refusals`), as is a hand-off to a callee whose whole write is not first.
 //! `LOFT_NO_PARAM_HANDOFF_COPY=1` switches both halves off.
 
-use crate::data::{Data, DefType, Type, Value, v_set};
+use crate::data::{Data, DefType, Deps, Type, Value, v_set};
 use crate::fxhash::FxHashMap as HashMap;
 
 use super::reshape_refusals::{ReshapeRefusal, walk_lined};
@@ -68,12 +68,34 @@ fn handed_var(arg: &Value, data: &Data) -> Option<u16> {
 /// (`OpReplaceKeyed` into the place).
 fn record_link(tp: &Type) -> bool {
     matches!(tp.base(), Type::RefVar(inner)
-        if inner.heap_def_nr().is_some() || crate::parser::vectors::is_keyed(inner))
+        if inner.heap_def_nr().is_some()
+            || crate::parser::vectors::is_keyed(inner)
+            || matches!(inner.base(), Type::Vector(..)))
+}
+
+/// Is `op` a `&vector` parameter `p`'s whole write — the block the parser holds it in
+/// (`Parser::VECTOR_REPLACE`), never a bare clear, which is a mutation (`@FR-F-ParamGrow`)?
+fn vector_replace(op: &Value, p: u16, data: &Data) -> bool {
+    matches!(op.unspan(), Value::Block(bl)
+        if bl.name == crate::parser::Parser::VECTOR_REPLACE
+            && op.any_node(&mut |n| matches!(n, Value::Call(d, a)
+                if data.def(*d).name() == "OpClearVector" && a.first().is_some_and(|a| is_var(a, p)))))
 }
 
 /// The whole write of `p` that `op` is, by its op — `OpCopyRecord(src, p, tp)` for a record,
-/// `OpReplaceKeyed(src, p, tp, …)` for a keyed collection — and its source.
+/// `OpReplaceKeyed(src, p, tp, …)` for a keyed collection, and a swap of the link: `p = null`
+/// on a `&R?`, `p = p.left` on a recursive one, which ends the record in place — and its
+/// source.
 fn whole_write_op<'v>(op: &'v Value, p: u16, data: &Data) -> Option<&'v Value> {
+    if vector_replace(op, p, data) {
+        return Some(op);
+    }
+    if let Value::Set(x, rhs) = op.unspan()
+        && *x == p
+        && !super::nested_ref_args::is_repoint(rhs, data)
+    {
+        return Some(rhs);
+    }
     let Value::Call(d, args) = op.unspan() else {
         return None;
     };
@@ -128,12 +150,17 @@ fn whole_write(
     if hands_to_value(op, p, data, f) {
         return Some(false);
     }
-    let Value::Call(d, args) = op.unspan() else {
-        return None;
-    };
+    // A vector's whole write fills the place it clears: its source is not apart from it, so
+    // it is first only where nothing has written through `p` before.
+    if vector_replace(op, p, data) {
+        return Some(!dirty);
+    }
     if let Some(src) = whole_write_op(op, p, data) {
         return Some((!mentions(src, p) || !dirty) && !writes_through(src, p, data));
     }
+    let Value::Call(d, args) = op.unspan() else {
+        return None;
+    };
     if data.def(*d).is_operator() || !matches!(data.def(*d).def_type, DefType::Function) {
         return None;
     }
@@ -248,7 +275,7 @@ fn into_first(data: &Data, callee: u32, i: usize, memo: &mut Memo) -> Option<boo
             // (`@C184` takes it to); read as no write, the forwarder made no copy and the
             // write landed in its caller's record.
             Value::CallRef(..) => hands_to_value(n, p, data, f),
-            Value::Call(..) if whole_write_op(n, p, data).is_some() => true,
+            _ if whole_write_op(n, p, data).is_some() => true,
             Value::Call(d, args)
                 if !data.def(*d).is_operator()
                     && matches!(data.def(*d).def_type, DefType::Function) =>
@@ -304,7 +331,7 @@ fn writes_into_somewhere(data: &Data, callee: u32, p: u16, memo: &mut Memo) -> b
     let def = data.def(callee);
     let mut hand_ons: Vec<(u32, usize)> = Vec::new();
     let own = def.code.any_node(&mut |n| match n {
-        Value::Call(..) if whole_write_op(n, p, data).is_some() => true,
+        _ if whole_write_op(n, p, data).is_some() => true,
         Value::Call(d, args)
             if !data.def(*d).is_operator()
                 && matches!(data.def(*d).def_type, DefType::Function)
@@ -355,7 +382,8 @@ fn plain_heap_param(arg: &Value, data: &Data, d_nr: u32) -> Option<u16> {
             f.tp(*p).base(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
         ) && f.tp(*p).heap_def_nr().is_some())
-            || crate::parser::vectors::is_keyed(f.tp(*p))))
+            || crate::parser::vectors::is_keyed(f.tp(*p))
+            || matches!(f.tp(*p).base(), Type::Vector(..))))
     .then_some(*p)
 }
 
@@ -696,6 +724,10 @@ pub(crate) fn rewrite_program(data: &mut Data, fresh: &[u32]) {
 /// a path that leaves before it has nothing of it to release.
 fn copy_at(data: &mut Data, d_nr: u32, p: u16, at: usize) {
     let tp = data.def(d_nr).variables.tp(p).without_deps();
+    if let Type::Vector(elm, _) = tp.base() {
+        copy_vector_at(data, d_nr, p, at, &elm.clone());
+        return;
+    }
     // A keyed collection's type id is the one the callee's whole write names; a record's is
     // its definition's.
     let (kt, copy) = if crate::parser::vectors::is_keyed(&tp) {
@@ -713,22 +745,26 @@ fn copy_at(data: &mut Data, d_nr: u32, p: u16, at: usize) {
     let f = &mut data.definitions[d_nr as usize].variables;
     let name = format!("__hoc_{}", f.name(p));
     let h = f.add_temp_var(&name, &tp);
+    let mut copy = vec![
+        Value::Call(database, vec![Value::Var(h), Value::Int(kt)]),
+        Value::Call(
+            copy_record,
+            vec![Value::Var(p), Value::Var(h), Value::Int(kt)],
+        ),
+    ];
+    // A null `τ?` stays null: the callee may read it before, or instead of, writing it.
+    if matches!(tp, Type::Optional(_)) {
+        let present = Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(p)]);
+        copy = vec![crate::data::v_if(present, Value::Insert(copy), Value::Null)];
+    }
     let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
     if let Value::Block(bl) = code.unspan_mut() {
         for op in &mut bl.operators[at..] {
             op.renumber_frame_var(p, h);
         }
-        bl.operators.insert(
-            at,
-            Value::Call(
-                copy_record,
-                vec![Value::Var(p), Value::Var(h), Value::Int(kt)],
-            ),
-        );
-        bl.operators.insert(
-            at,
-            Value::Call(database, vec![Value::Var(h), Value::Int(kt)]),
-        );
+        for op in copy.into_iter().rev() {
+            bl.operators.insert(at, op);
+        }
         bl.operators.insert(at, v_set(h, Value::Null));
     }
     data.definitions[d_nr as usize].code = code;
@@ -798,4 +834,61 @@ fn written_keyed_tp(
             .into_iter()
             .find_map(|(c, j)| written_keyed_tp(data, c, j, seen))
     })
+}
+
+/// [`copy_at`] for a vector: a backing of the frame's own (`main_vector<E>`, minted by the parser
+/// where it held the callee's whole write, `Parser::VECTOR_REPLACE`), the vector its field, and
+/// `p`'s elements appended — the copy `c = p` makes (`@FR-B-Copy`).  The scope pass releases the
+/// backing as any local's.
+fn copy_vector_at(data: &mut Data, d_nr: u32, p: u16, at: usize, elm: &Type) {
+    let wrapper = data.def_nr(&data.vector_wrapper_name(elm));
+    let field = data.def_nr(&Type::Vector(Box::new(elm.clone()), Deps::none()).name(data));
+    let content = data.type_def_nr(elm);
+    if [wrapper, field, content].contains(&u32::MAX) {
+        return;
+    }
+    let kt = |d: u32| i32::from(data.def(d).known_type());
+    let (wrapper_kt, field_kt, elem_kt) = (kt(wrapper), kt(field), kt(content));
+    let op = |name: &str| data.def_nr(name);
+    let (database, get_field, set_int4, append) = (
+        op("OpDatabase"),
+        op("OpGetField"),
+        op("OpSetInt4"),
+        op("OpAppendVector"),
+    );
+    let f = &mut data.definitions[d_nr as usize].variables;
+    let db = f.add_temp_var(
+        &format!("__hoc_vdb_{}", f.name(p)),
+        &Type::Reference(wrapper, Deps::none()),
+    );
+    let h = f.add_temp_var(
+        &format!("__hoc_{}", f.name(p)),
+        &Type::Vector(Box::new(elm.clone()), Deps::frame1(db)),
+    );
+    let copy = vec![
+        v_set(db, Value::Null),
+        Value::Call(database, vec![Value::Var(db), Value::Int(wrapper_kt)]),
+        v_set(
+            h,
+            Value::Call(
+                get_field,
+                vec![Value::Var(db), Value::Int(0), Value::Int(field_kt)],
+            ),
+        ),
+        Value::Call(set_int4, vec![Value::Var(db), Value::Int(0), Value::Int(0)]),
+        Value::Call(
+            append,
+            vec![Value::Var(h), Value::Var(p), Value::Int(elem_kt)],
+        ),
+    ];
+    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    if let Value::Block(bl) = code.unspan_mut() {
+        for op in &mut bl.operators[at..] {
+            op.renumber_frame_var(p, h);
+        }
+        for op in copy.into_iter().rev() {
+            bl.operators.insert(at, op);
+        }
+    }
+    data.definitions[d_nr as usize].code = code;
 }

@@ -1,0 +1,12 @@
+diff --git a/src/scopes/param_handoff.rs b/src/scopes/param_handoff.rs
+index 2622edf568..6d6b240bd1 100644
+--- a/src/scopes/param_handoff.rs
++++ b/src/scopes/param_handoff.rs
+@@ -77,6 +77,7 @@ fn record_link(tp: &Type) -> bool {
+ /// source.
+ fn whole_write_op<'v>(op: &'v Value, p: u16, data: &Data) -> Option<&'v Value> {
+     if let Value::Set(x, rhs) = op.unspan()
++        && false
+         && *x == p
+         && !super::nested_ref_args::is_repoint(rhs, data)
+     {

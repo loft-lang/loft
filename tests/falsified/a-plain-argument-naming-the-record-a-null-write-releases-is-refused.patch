@@ -1,0 +1,12 @@
+diff --git a/src/scopes/nested_ref_args.rs b/src/scopes/nested_ref_args.rs
+index e4ca524d14..f6a9b21335 100644
+--- a/src/scopes/nested_ref_args.rs
++++ b/src/scopes/nested_ref_args.rs
+@@ -718,6 +718,7 @@ pub(super) fn nested_ref_arg_refusals(
+         }
+         if let Some(message) =
+             released_sibling_refusal(data, callee, &params, args, &refs, function, written, &env)
++                .filter(|_| false)
+         {
+             out.push(ReshapeRefusal {
+                 file: file.clone(),

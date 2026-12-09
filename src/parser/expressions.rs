@@ -5372,11 +5372,52 @@ use a separate collection or add after the loop"
     }
 
     #[allow(clippy::too_many_arguments)] // the inner fn's parameter list, forwarded
+    pub(crate) fn parse_assign_op(
+        &mut self,
+        code: &mut Value,
+        op: &str,
+        f_type: &Type,
+        to: &Value,
+        parent_tp: Type,
+        var_nr: u16,
+        skip_validate: bool,
+    ) -> Type {
+        let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
+        self.mark_vector_replace(code, op, f_type, var_nr);
+        tp
+    }
+
+    /// `@C188` — a whole write of a `&vector` parameter is held in a block named
+    /// [`Self::VECTOR_REPLACE`], so a forwarder that hands a plain parameter on to it can tell
+    /// it from a clear.  The vector's backing type is minted here, where the parser can, for
+    /// the copy that forwarder makes (`scopes::param_handoff`).
+    fn mark_vector_replace(&mut self, code: &mut Value, op: &str, f_type: &Type, var_nr: u16) {
+        if self.first_pass
+            || op != "="
+            || var_nr == u16::MAX
+            || !self.vars.is_argument(var_nr)
+            || matches!(code, Value::Null)
+        {
+            return;
+        }
+        let Type::RefVar(inner) = f_type.base() else {
+            return;
+        };
+        let Type::Vector(elm, _) = inner.base() else {
+            return;
+        };
+        let elm = (**elm).clone();
+        self.data.vector_def(&mut self.lexer, &elm);
+        let write = std::mem::replace(code, Value::Null);
+        *code = crate::data::v_block(vec![write], Type::Void, Self::VECTOR_REPLACE);
+    }
+
+    #[allow(clippy::too_many_arguments)] // the inner fn's parameter list, forwarded
     #[expect(
         clippy::too_many_lines,
         reason = "the assignment's bracketing steps around its inner parse, one per concern"
     )]
-    pub(crate) fn parse_assign_op(
+    fn parse_assign_op_body(
         &mut self,
         code: &mut Value,
         op: &str,

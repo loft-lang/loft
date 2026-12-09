@@ -1,0 +1,13 @@
+diff --git a/src/scopes/param_handoff.rs b/src/scopes/param_handoff.rs
+index 42913837db..754b7ec2e4 100644
+--- a/src/scopes/param_handoff.rs
++++ b/src/scopes/param_handoff.rs
+@@ -77,7 +77,7 @@ fn record_link(tp: &Type) -> bool {
+ /// (`Parser::VECTOR_REPLACE`), never a bare clear, which is a mutation (`@FR-F-ParamGrow`)?
+ fn vector_replace(op: &Value, p: u16, data: &Data) -> bool {
+     matches!(op.unspan(), Value::Block(bl)
+-        if bl.name == crate::parser::Parser::VECTOR_REPLACE
++        if false && bl.name == crate::parser::Parser::VECTOR_REPLACE
+             && op.any_node(&mut |n| matches!(n, Value::Call(d, a)
+                 if data.def(*d).name() == "OpClearVector" && a.first().is_some_and(|a| is_var(a, p)))))
+ }

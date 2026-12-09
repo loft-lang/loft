@@ -165,6 +165,15 @@ re-point to a field or a vector element already was.  It used to put the element
 collection handed to a `&` parameter the function writes whole, which would store the new
 record under the wrong key.  Write the record through the link instead.
 
+**A record handed twice to a call that may write one copy null is refused.**  `k(t, t)`, with
+`fn k(r: &S?, c: const S?) -> integer { r = null; c.n }`, used to read `c` as the record was
+when the call began; the null write releases that record, so the call no longer compiles where
+`c` is still read after the write.  The message says what to write: bind a copy before the
+call (`d = t; k(t, d)`).  A call whose function reads `c` only before the write, or in the
+write itself (`r = c`), is unchanged.  And a plain `S?` parameter handed on to a function that
+writes it null on only some paths is refused as a struct's is: declare the parameter `&`, or
+hand the function a copy.
+
 **A whole write through a `&` collection parameter fills the place it was handed.**
 `fn set(h: &hash<E[k]>) { h = [...] }` now replaces the contents of the collection it names,
 as a `&vector` already did, so another parameter handed the same collection
@@ -240,6 +249,14 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A vector handed on to a function that replaces it stays the caller's.**  With
+`fn set(h: &vector<E>) { h = [...] }`, a function `fwd(h: vector<E>) { set(h); … }` changed
+the vector of whoever called `fwd`, where the replacement belongs to `fwd` alone.  `fwd` now
+reads the new vector and its caller keeps its own; a `h.clear()` or `h += [...]` handed on the
+same way still reaches the caller, as it does through `h` itself.  Where `set` replaces the
+vector on only some paths, the call is refused with a message that says what to write
+(loft#2858).
 
 **A whole write through a `&` collection parameter handed a field keeps the record.**
 `set(w.h)`, with `set(h: &hash<E[k]>) { h = [...] }`, read the field's old contents afterwards

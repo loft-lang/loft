@@ -2646,7 +2646,7 @@ impl Parser {
     ///   concrete `&(…)` twin uses (`@FR-T-Ref-Rep`), unboxing reads from an owned copy and
     ///   writing whole tuples through `ref_tuple_write`;
     /// * a template `materialized_amp_field` copy emitted while `T` was a record placeholder is
-    ///   kept for records, rewritten to `materialized_amp_keyed` for keyed collections, lowered
+    ///   kept for records, an `OpReplaceKeyed` into the place for keyed collections, lowered
     ///   to `OpClearVector` + `OpAppendVector` for vectors, and unwrapped for scalars and `text`.
     pub(super) fn settle_parametric_amp_links(
         &mut self,
@@ -2856,12 +2856,12 @@ impl Parser {
                 } else {
                     let elm = (**elm).clone();
                     let rec_tp = self.append_elem_tp(&elm);
-                    let dep_free_tp = Type::Vector(Box::new(elm), Deps::none());
+                    let dep_free_tp = Type::Vector(Box::new(elm.clone()), Deps::none());
                     let tmp = self.create_unique("_refvec_rhs", &dep_free_tp);
                     self.vars.defined(tmp);
                     let src = std::mem::replace(rhs.as_mut(), Value::Null);
                     let clear = self.cl("OpClearVector", &[Value::Var(lhs)]);
-                    *node = Value::Insert(vec![
+                    let write = Value::Insert(vec![
                         v_set(tmp, Value::Null),
                         self.cl(
                             "OpReplaceVector",
@@ -2873,6 +2873,14 @@ impl Parser {
                             &[Value::Var(lhs), Value::Var(tmp), Value::Int(rec_tp)],
                         ),
                     ]);
+                    // A parameter's whole write, told from a clear as its concrete twin's
+                    // is (`Parser::VECTOR_REPLACE`).
+                    *node = if self.vars.is_argument(lhs) {
+                        self.data.vector_def(&mut self.lexer, &elm);
+                        crate::data::v_block(vec![write], Type::Void, Self::VECTOR_REPLACE)
+                    } else {
+                        write
+                    };
                 }
             }
             other if crate::parser::vectors::is_keyed(other) => {
@@ -2880,20 +2888,13 @@ impl Parser {
                     if self.vars.is_argument(lhs)
                         && let Some(kt) = self.keyed_known_type(&inner.without_deps())
                     {
-                        let kt = i32::from(kt);
-                        let mut res_tp = inner.without_deps();
-                        if let Some(d) = res_tp.deps_mut() {
-                            *d = Deps::frame1(w);
-                        }
-                        **rhs = crate::data::v_block(
-                            vec![
-                                v_set(w, Value::Null),
-                                self.cl("OpDatabase", &[Value::Var(w), Value::Int(kt)]),
-                                self.cl("OpReplaceKeyed", &[view, Value::Var(w), Value::Int(kt)]),
-                                Value::Var(w),
-                            ],
-                            res_tp,
-                            "materialized_amp_keyed",
+                        // `@FR-F-ParamRef` — a whole write through a `&` keyed parameter fills
+                        // the place it names, as its concrete `&hash<…>` twin's does
+                        // (`Parser::keyed_place`).
+                        dropped.push(w);
+                        *node = self.cl(
+                            "OpReplaceKeyed",
+                            &[view, Value::Var(lhs), Value::Int(i32::from(kt))],
                         );
                     } else {
                         dropped.push(w);
