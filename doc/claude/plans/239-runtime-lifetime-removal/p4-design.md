@@ -202,7 +202,11 @@ the binding statement re-walking every earlier statement per guard, `answer_slot
 body twice per binding.  Each is now gathered in one walk per function and read per guard
 (`Writes`, `always_null_slots`, `SlotWrites`; the write rule has one home,
 `use_analysis::slots_written_here`).  5.7 s; the optimised IR of 2867 programs (the corpus and
-the suite) byte-identical.  `loop_record` (41 s) is now the stage's largest `close_program` part.
+the suite) byte-identical.  `opt::loop_record` took the next 41 s, all in `loop_records`: each
+candidate's walk lowered every `Set(dst, call)` again (`call_bind_owns_store` →
+`bind_lowering::first_arm`), an answer that reads the node, not the candidate.  Asked once per
+node now: 5.4 s, the same 2867 programs byte-identical; `close_program` 390 s → 31 s, its
+largest part `value_record` (12 s).  `LOFT_TIMING` splits `loop_record` by step.
 
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner

@@ -953,6 +953,9 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
         }
         false
     });
+    // `call_bind_owns_store` per `Set` node: it reads the node, not the candidate, so each
+    // candidate's walk below asks the cache instead of the bind lowering again.
+    let owns: std::cell::RefCell<HashMap<*const Value, bool>> = std::cell::RefCell::default();
     for (v, mut rec) in decls {
         let mut minted = false;
         let mut declined: Option<&'static str> = None;
@@ -989,12 +992,13 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
                 u32,
                 &crate::variables::Function,
                 &HashMap<u16, usize>,
+                &std::cell::RefCell<HashMap<*const Value, bool>>,
             ),
             minted: &mut bool,
             declined: &mut Option<&'static str>,
         ) {
             let (vec_offs, vec_nrs, rec_tp) = vec;
-            let (data, def_nr, vars, non_null_sets) = ctx;
+            let (data, def_nr, vars, non_null_sets, owns) = ctx;
             let n = n.unspan();
             // A MOVED parameter (`@PLN239` P4 S4/S5, `<key>@mv<mask>`) is the third way a
             // callee keeps a caller's record: it owns the store from the call on and frees it
@@ -1033,8 +1037,16 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
                     return;
                 }
                 Value::Set(dst, rhs)
-                    if *dst != v
-                        && call_bind_owns_store(data, def_nr, vars, non_null_sets, *dst, rhs) =>
+                    if *dst != v && {
+                        let key: *const Value = n;
+                        let known = owns.borrow().get(&key).copied();
+                        known.unwrap_or_else(|| {
+                            let o =
+                                call_bind_owns_store(data, def_nr, vars, non_null_sets, *dst, rhs);
+                            owns.borrow_mut().insert(key, o);
+                            o
+                        })
+                    } =>
                 {
                     if let Value::Call(_, args) = rhs.unspan() {
                         for a in args {
@@ -1134,7 +1146,7 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
             body,
             v,
             (&vec_offs, &vec_nrs, rec_tp),
-            (data, def_nr, vars, &non_null_sets),
+            (data, def_nr, vars, &non_null_sets, &owns),
             &mut minted,
             &mut declined,
         );
