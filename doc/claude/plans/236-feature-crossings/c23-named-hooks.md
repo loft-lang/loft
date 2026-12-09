@@ -1,6 +1,6 @@
 # C23 — A definition the compiler calls by its name
 
-**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2); open: what the step of a cursor is written as (recommended after the comparison with other languages: A in two releases — the step `c#next`, the position `#after`), and `test_…`.**  Measured on `main` at
+**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2, and C23-R9: the step is `c#next`, the position `#after`, in two releases); open: `test_…` (alternatives run: M, a `#test` mark, recommended; C23-D1, the two backends run a program without `main` differently).**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The cells are in
 [probes/c23-named-hooks/](probes/c23-named-hooks/); a cell with `// EXPECT:` has one right
 answer and runs under `probes/p5-user-operators/one.sh`, a cell with `// TODAY:` records what
@@ -221,6 +221,16 @@ defines.  A in two releases gives the same safety at the price of a release and 
 position word's rename.  A as one change has the silent case.  Not measured: the word
 itself.  `take` reads as "take one item", C9's wording, and is the owner's to change.
 
+### Ruled — C23-R9 (owner, 2026-12-09): A, in two releases
+
+*"take A"*.  **The step of a cursor is `c#next`; the position after the item last taken is
+`#after`, on a text and on a `File`.**  For the builder: the first release adds `#after` and
+refuses `#next` on a text loop variable, a text cursor and a `File` (assignment included),
+naming `#after`; the release after gives `c#next` the step, through a generic's bound as
+`x#fields` is resolved; `next(c)` and `c.next()` stop reaching `operator next` (C23-R1).  It
+changes a documented surface: the 10 lines in `loft-libs-graphics` and `loft-libs-world` move
+to `#after` in the first release.
+
 ### Against other languages (owner: *"I think next is almost in all cases the active step"*)
 
 Run on this machine (`probes/c23-named-hooks/langs/run.sh`); the rows marked *read* are from
@@ -250,7 +260,7 @@ Python is the model for the namespace: the definition (`__next__`) is not a name
 calls, and the form (`next(it)`) reaches it whatever the type's own methods are — what
 `operator next` and a `#` form do.
 
-**Recommendation revised: A, in two releases.**  The step is `c#next`, as `next` is
+**Recommendation revised, and ruled (C23-R9): A, in two releases.**  The step is `c#next`, as `next` is
 everywhere.  The position word becomes `#after`, which pairs with `#index`
 (`t[c#index..c#after]`).  The first release adds `#after` and refuses `#next` on a text and a
 `File`, naming `#after`, so the one silent case (a text cursor's offset in a format string)
@@ -287,6 +297,62 @@ such a function: `parallel_mine(909)` answers `915` on both backends, and the sa
 with the function named `pick_mine` answers `909` (`names/n06`, `n07`).  Nothing is said.
 The value is the worker's definition number on this build, so the cell's `909` moves when
 the stdlib gains a definition; a sweep of 0 to 5,999 found exactly that one value.
+
+## `test_…` — open, the alternatives run (2026-12-09, `main` at `3a1ff6f65`)
+
+**What the name does today.**  Two places give `test_` a meaning: `loft --tests`
+(`src/test_runner.rs:1810`: once a file defines a `test_*`, only those run) and the C backend
+(`src/c/mod.rs:6117`: a program without `main` is compiled to run its `test_*`).  Cells in
+`probes/c23-named-hooks/tests/`, interpreter and `--native`:
+
+| program | interpreter | `--native` | `--tests` |
+|---|---|---|---|
+| no `main`; `test_one` and a helper `setup` (`t01`) | both run | `test_one` only | `test_one` |
+| `main` and a helper `test_mode` (`t02`) | `main` | `main` | `test_mode`, run as a test |
+| no `main`, no `test_` (`t03`) | every zero-parameter function | the same | the same |
+| no `main`; a helper `test_data` that `check` calls (`t04`) | `test_data`, `test_data`, `check` | `test_data` only | `test_data` |
+
+**C23-D1, a defect whatever is ruled: a program without `main` runs different functions on
+the two backends** (`t01`, `t04`).  The C backend narrows to `test_*`; the interpreter's plain
+run does not.  @C170 asks one answer.
+
+**How much uses it**: about 8,800 `test_` functions — the suite 4,817, `tests/` 1,460, the
+self-hosted compiler 118, this repo's libraries 34, the published libraries 1,367
+(`core` 206, `game` 93, `graphics` 666, `world` 402), and two consumer applications 1,051.
+Test names are also keys: `file.loft::test_x` selectors, two self-hosted baselines, three Rust
+test files.
+
+**How other languages mark a test** (run here: Rust, Go, Python, Node):
+
+| | the mark | a helper whose name looks like a test |
+|---|---|---|
+| Rust | `#[test]` on the function | `fn test_helper` is not a test |
+| Go | the name `TestXxx` **and** a `*testing.T` parameter **and** a `_test.go` file | `TestHelperData()` is not run |
+| Python `unittest` | the prefix `test` on a method of a `TestCase` | a module function `test_helper` is not run |
+| Node | a call, `test("adds", fn)` | `testHelper` is not a test |
+| Java, C#, Kotlin (*read*) | an annotation (`@Test`, `[Test]`) | not a test |
+| Zig, D, Elixir (*read*) | a form: `test "name" { … }`, `unittest { … }`, `test "name" do` | — |
+
+No language here takes a bare name prefix alone: Go adds a signature and a file, Python a
+class.
+
+**The alternatives:**
+
+| | K — keep the prefix, for the test tool only | M — a mark on the definition: `#test` | F — a form: `test "label" { … }` |
+|---|---|---|---|
+| a function's name | `test_` keeps a meaning (against C23-R2) | ordinary | ordinary; a test has no name in the namespace |
+| a helper named `test_data` (`t02`, `t04`) | still run as a test | a helper | a helper |
+| new grammar | none | a definition mark in a program; today a file-scope `#word` in a program is a file directive (`#test` is refused as one), the stdlib's `#pure`/`#impure` are not open to programs | a declaration keyword, only at file scope before a string: `test` is an identifier 80 times, among them `assert(test: boolean, …)` |
+| existing tests | unchanged | one line before each of the ~8,800; the names, selectors and keys stay | each rewritten; selectors and keys move from a name to a label |
+| C23-D1 | fixed either way | fixed either way | fixed either way |
+
+**Recommended: M, `#test`.**  The name stops meaning anything, which is what C23-R2 asks, and
+a test keeps its name, so the selectors, the baselines and the reports stay.  It is the form
+Rust, Java, C# and Kotlin use.  The change to existing code is mechanical and can be given a
+release with a warning: a zero-parameter `test_*` without the mark is still run, and says so.
+F leaves no name at all, but it moves every test's identity.  K keeps a second name with a
+meaning, and the cases where a helper is run because of its spelling (`t02`, `t04`).
+Not measured: how the self-hosted front end parses a definition mark.
 
 ## The stdlib's compiler-only helpers — why `parallel_…` is special
 
