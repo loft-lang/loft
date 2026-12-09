@@ -152,6 +152,22 @@ argument in 14 (`fn id2(p: S) -> S["p"]`), which the per-use borrowing body (D2,
 and in 2 it cannot.  So the lifts are P4's, not P3 S5's: inventory.md's attribution by name
 counted them there.
 
+*Probe (2026-12-09) — why S3 keeps the read-only lifts.*  40 lift guards are only read and
+guarded against their own call buffer (the 77 of the probe above counted every lift not handed
+to a call, whatever its witness).  S3 reports a reason for 26: the callee answers another store
+(13), rebinds its buffer (6), mints into it without the null guard (4), frees it (3).  It never
+reaches 14, in three shapes of the walk, not of the callee: the lift bound in a loop's
+condition (`while self.peek() is Star`) — its break-arm guard has no earlier statement in its
+own list, and its body-end guard sees the break arm's guard as a second write of the lift
+(`binding_call` counts `OpFree*`); a guard in a `match` arm's exit block below the binding's
+list; the lift of `&&`'s or `||`'s second operand, bound in an arm (null on the path that skips
+the call, so its guard frees nothing there).  8 of the 14 sit on callees that fail the summary
+anyway, 6 of them on `peek` for its unguarded mint.  That refusal is wider than the runtime:
+`OpDatabase` over a live store remakes it in place on both backends (`alloc_record_at`,
+`loft_database`), so the callee still answers the caller's store — except a store a live
+generator frame holds, which gets a fresh one (`@FR-G-Arg-Rebind`).  Dropping the refusal
+decides 12 more guards (6 lifts) in 6 programs; `peek`'s other 6 also need the walk's fixes.
+
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
 slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
