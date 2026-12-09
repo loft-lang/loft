@@ -200,6 +200,22 @@ M3 −78 IR, −78 bytecode, −78 C, M2 −78 bytecode, nothing up; the emissio
 programs is only the guard turned plain free and the save moved (and an unused struct
 declaration in 1312's C).
 
+**S2c — a parameter never rebound (XS), built (2026-12-09).**  The scope pass takes an entry
+witness for every heap parameter a release may name, and guards each release
+`if OpDistinctStore(c, w) OpFreeRefIfDistinct(c, res) else null`.  A callee that only hands its
+return buffer on (`fn chain(i) -> V { make(i) }`) never rebinds it, so the compare is false at
+every release after the entry put — the store records already answered it "same"
+(`decide.rs`), the IR still asked.  `param_rebind::fold_kept_params` folds it where
+`rebinds_slot` sees no write of `c` once those releases are taken out (`@FR-O-Buffer`'s new
+sentence; `LOFT_NO_KEPT_PARAM_GUARDS=1` keeps them).  Measured over `tests/scripts`,
+`tests/docs` and `examples`: 102 of the 123 rebind-witness guards were of this kind, and the
+IR's M2 and M3 each fall by 51 (273 → 222, 570 → 519); bytecode M2 700 → 598, M3 1351 → 1300.
+The C writer then drops the witness itself.  The other 21 parameters are rebound (a mint into
+a promoted local, a building chain) and keep the compare.  Cell:
+`rules/ownership/O-Buffer/a-callee-that-never-rebinds-its-buffer-…`, falsified on both
+backends by the fold without its rebind check (`c3`'s minted store leaks); the
+`tests/scripts` programs 1990 and 2016 catch the same patch.
+
 **S3 — read use: the caller frees its buffer unconditionally (S).** Where the call's result is
 only read (no bind, no store, no return), every G1 leg that frees the buffer unless it is the
 result becomes a plain free after the read; the buffer halves of `codegen.rs:2844`/`:3600` and

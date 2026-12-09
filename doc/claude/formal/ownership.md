@@ -124,7 +124,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 release.  No static bit separates them, so the callee snapshots the store
                 it was handed at entry (its ENTRY WITNESS) and every free it emits of the
                 promoted local — the displaced store at a rebind, the store left behind
-                at an exit that answers another — declines on that store.
+                at an exit that answers another — declines on that store.  A callee that
+                never rebinds the buffer — it only hands it on, `fn f(i) -> V { g(i) }` —
+                holds the store it was handed at every such free, so each declines and
+                no run-time compare is needed.
                 A buffer that IS A DESTINATION PLACE is the exception, and the only one:
                 where (R-Place) hands a call the place its result is going — the place
                 EXISTS at the call and no argument reaches it — the buffer is not a

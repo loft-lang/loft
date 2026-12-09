@@ -532,40 +532,44 @@ fn apply(code: &mut Value, param: u16, wit: u16, cx_ops: &Ops, data: &Data, def_
     });
 }
 
-/// The entry witness `w` of a by-value heap parameter `c` in the top statement list, at the
-/// statement that takes it: `w = OpRefAlias(c)` or `OpPutRef(w, c)`.
-fn entry_puts(top: &[Value], data: &Data, d: u32, ops: &Ops) -> Vec<(u16, u16, usize)> {
-    let vars = data.def(d).variables();
-    let mut found = Vec::new();
-    for (at, op) in top.iter().enumerate() {
-        let pair = match op.unspan() {
-            Value::Set(w, val) => match val.unspan() {
-                Value::Call(g, a) if *g == ops.alias && a.len() == 1 => match a[0].unspan() {
-                    Value::Var(c) => Some((*c, *w)),
-                    _ => None,
-                },
-                _ => None,
-            },
-            Value::Call(g, a) if *g == ops.put && a.len() == 2 => {
-                match (a[0].unspan(), a[1].unspan()) {
-                    (Value::Var(w), Value::Var(c)) => Some((*c, *w)),
-                    _ => None,
-                }
+/// The `(parameter, witness)` an entry statement records: `w = OpRefAlias(c)` or
+/// `OpPutRef(w, c)`.
+fn entry_pair(op: &Value, ops: &Ops) -> Option<(u16, u16)> {
+    let var = |v: &Value| match v.unspan() {
+        Value::Var(x) => Some(*x),
+        _ => None,
+    };
+    match op.unspan() {
+        Value::Set(witness, val) => match val.unspan() {
+            Value::Call(alias, args) if *alias == ops.alias && args.len() == 1 => {
+                Some((var(&args[0])?, *witness))
             }
             _ => None,
-        };
-        if let Some((c, w)) = pair
-            && c != w
-            && vars.is_argument(c)
-            && !vars.is_argument(w)
-            && !vars.is_captured(c)
-            && !vars.is_captured(w)
-            && !matches!(vars.tp(c).base(), Type::RefVar(_))
-        {
-            found.push((c, w, at));
+        },
+        Value::Call(put, args) if *put == ops.put && args.len() == 2 => {
+            Some((var(&args[1])?, var(&args[0])?))
         }
+        _ => None,
     }
-    found
+}
+
+/// The entry witness of each by-value heap parameter in the top statement list, with the
+/// index of the statement that takes it ([`entry_pair`]).
+fn entry_puts(top: &[Value], data: &Data, d: u32, ops: &Ops) -> Vec<(u16, u16, usize)> {
+    let vars = data.def(d).variables();
+    top.iter()
+        .enumerate()
+        .filter_map(|(at, op)| {
+            let (param, witness) = entry_pair(op, ops)?;
+            (param != witness
+                && vars.is_argument(param)
+                && !vars.is_argument(witness)
+                && !vars.is_captured(param)
+                && !vars.is_captured(witness)
+                && !matches!(vars.tp(param).base(), Type::RefVar(_)))
+            .then_some((param, witness, at))
+        })
+        .collect()
 }
 
 /// Is `n` the compare `OpDistinctStore(c, w)`, either way round?
@@ -611,9 +615,7 @@ fn fold_function(code: &mut Value, data: &Data, d: u32, ops: &Ops) -> Vec<u16> {
             compares_before |= here && at <= put_at;
         }
         // `w` is written by the put and by null inits ahead of it, nothing else.
-        let null_init = |op: &Value| {
-            matches!(op.unspan(), Value::Set(x, v) if *x == w && matches!(v.unspan(), Value::Null))
-        };
+        let null_init = |op: &Value| matches!(op.unspan(), Value::Set(x, v) if *x == w && matches!(v.unspan(), Value::Null));
         let witness_moves = top.iter().enumerate().any(|(at, op)| {
             at != put_at
                 && op.any_node(&mut |n| writes_slot_here(n, w, data, false))
@@ -633,7 +635,8 @@ fn fold_function(code: &mut Value, data: &Data, d: u32, ops: &Ops) -> Vec<u16> {
     folded
 }
 
-/// A parameter never rebound: its compares against its entry witness are false (module doc).
+/// A parameter never rebound: its compares against its entry witness are false (module doc;
+/// `@FR-O-Buffer`, the callee that never rebinds its buffer).
 fn fold_kept_params(data: &mut Data, ops: &Ops, report: bool) -> usize {
     if crate::keys::env_set("LOFT_NO_KEPT_PARAM_GUARDS") {
         return 0;
