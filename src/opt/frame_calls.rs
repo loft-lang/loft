@@ -10,15 +10,6 @@ use std::collections::{HashMap, HashSet};
 
 use crate::data::{Data, Type, Value};
 
-/// The compiler's store BRACKETS — the natives it emits around a call's reference arguments
-/// (`protect_store_frees` / `unprotect_store_frees` for the fn-call free bracket).  Each sets or clears a flag on one store and calls no loft
-/// code, so it neither re-enters a function nor reaches `stack_trace()`: a call to one is no
-/// FRAME, which a bracket added around an argument would otherwise make of it.
-#[must_use]
-pub fn is_store_bracket(name: &str) -> bool {
-    matches!(name, "n_protect_store_frees" | "n_unprotect_store_frees")
-}
-
 /// `@FR-R-KeyedEntry`'s probe (`keyed_entry_ints` / `_text`), the IR's form of a keyed
 /// insert: a store call that finds or files one entry and calls no loft code — no FRAME, as
 /// the claim and file it replaces were none.
@@ -38,7 +29,7 @@ pub fn calls_a_frame(data: &Data, code: &Value) -> bool {
         Value::Call(d, _) => {
             let callee = data.def(*d);
             let name = callee.name();
-            if is_store_bracket(name) || is_store_entry(name) {
+            if is_store_entry(name) {
                 return false;
             }
             // A free overload member (`f_…`) is a free function in all but its key.

@@ -746,15 +746,14 @@ impl Stores {
     /// copy into a null place — an out-of-range element (`@FR-H-WriteOOB`), a null view, or
     /// a store-else's locked target (`@FR-H-Write-Else`) — writes nothing, and the source is
     /// still given up: skipping this on that path leaked it.  Declined for a source the copy
-    /// cannot own — the destination's own store, the eval-stack store, a freed, locked or
-    /// free-protected one — which is every case the copy's earlier guard declined.
+    /// cannot own — the destination's own store, the eval-stack store, a freed or locked
+    /// one — which is every case the copy's earlier guard declined.
     pub fn release_copy_source(&mut self, data: &DbRef, to: &DbRef) {
         if data.store_nr != to.store_nr
             && (data.store_nr as usize) < self.allocations.len()
             && !self.is_stack_store(data.store_nr)
             && self.allocations[data.store_nr as usize].live
             && !self.allocations[data.store_nr as usize].is_locked()
-            && !self.allocations[data.store_nr as usize].is_free_protected()
         {
             self.free(data);
         }
@@ -1189,8 +1188,8 @@ impl Stores {
         if self.is_stack_store(data.store_nr) || self.is_stack_store(to.store_nr) {
             return false;
         }
-        if !self.allocations[ds].content_swappable(true)
-            || !self.allocations[ts].content_swappable(false)
+        if !self.allocations[ds].content_swappable()
+            || !self.allocations[ts].content_swappable()
             || (reset_dest && !self.allocations[ts].holds_only_root())
             || self.is_frame_held(data.store_nr)
             || self.is_frame_held(to.store_nr)
@@ -1451,11 +1450,6 @@ impl Stores {
         // `free_named`'s `#306` check is: store 0 is only the eval stack once the interpreter
         // has claimed it, and a durable/embedded `Stores` numbers its first real store 0.
         if displaced.store_nr == 0 && self.stack_store_at_zero {
-            return;
-        }
-        if (displaced.store_nr as usize) < self.allocations.len()
-            && self.allocations[displaced.store_nr as usize].is_free_protected()
-        {
             return;
         }
         self.free_named(displaced, "");
@@ -2985,7 +2979,7 @@ impl Stores {
             self.free(scratch);
             return;
         }
-        if store.is_locked() || store.is_free_protected() {
+        if store.is_locked() {
             return;
         }
         // Offset 4 of the header — the rec-nr vector.  Read before the header
@@ -3035,8 +3029,7 @@ impl Stores {
     /// Lock the store that contains the record pointed to by `r` —
     /// user-facing `d#lock = true` semantics.  Sets the HARD `read_only`
     /// flag so subsequent writes / claims / deletes panic immediately;
-    /// reads remain legal.  Use `set_free_protected` directly when only
-    /// source-frees need blocking during a call bracket.
+    /// reads remain legal.
     pub fn lock_store(&mut self, r: &DbRef) {
         if r.rec != 0 && (r.store_nr as usize) < self.allocations.len() {
             debug_assert!(
@@ -3055,7 +3048,7 @@ impl Stores {
 
     /// Unlock the store that contains the record pointed to by `r` —
     /// counterpart of `lock_store`.  Clears the user-facing read_only
-    /// lock; leaves `free_protected` untouched.
+    /// lock.
     pub fn unlock_store(&mut self, r: &DbRef) {
         if r.rec != 0 && (r.store_nr as usize) < self.allocations.len() {
             self.allocations[r.store_nr as usize].unlock();

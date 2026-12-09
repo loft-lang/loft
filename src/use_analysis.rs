@@ -3357,24 +3357,22 @@ pub enum HeapDelivery {
     View,
 }
 
-/// loft#981 / loft#982 — the @P290 call-bracket's COVERAGE question, in one place so
-/// the emit that PROTECTS a call's arguments and the gate that decides whether the
-/// returned store may be source-freed cannot drift apart (they are two reads of one
-/// fact, at opposite ends of the same emitted sequence).
+/// loft#981 / loft#982 — the copy's COVERAGE question, in one place so the compare that
+/// spares a call's arguments and the gate that decides whether the returned store may be
+/// source-freed cannot drift apart (they are two reads of one fact).
 ///
-/// Answers, for one call site: which ref-typed arguments can be bracketed with
-/// `protect_store_frees`, and do they cover EVERY ref-typed argument?
+/// Answers, for one call site: which ref-typed arguments a copy's source-free compares the
+/// answer's store against, and do they cover EVERY ref-typed argument?
 ///
 /// Coverage is what makes a BORROWED-VIEW return's source-free safe. A callee whose
 /// return dep names a visible parameter may hand back either that parameter's store
 /// (the borrow arm — the caller must not free it) or a store it minted itself (the
-/// owned arm — the caller must free it, or it leaks one store per call). No static
-/// bit can carry that split, so the decision is made at RUNTIME by the bracket: a
-/// returned store belonging to a protected argument is refused the free by
-/// `do_copy_record` / `OpCopyRecord`, and a callee-minted one is not protected and
-/// so is freed.
+/// owned arm — the caller must free it, or it leaks one store per call). The copy
+/// compares the returned store with each witness's (`OpDistinctStore`, the trailing
+/// operands of `OpReplaceKeyed`): one an argument holds is not freed, and a callee-minted
+/// one is.
 ///
-/// The bracket needs a SLOT to name. A bare `Var` is one; so is any argument that
+/// The compare needs a SLOT to name. A bare `Var` is one; so is any argument that
 /// only DERIVES a view of one — `b.s`, `w[0]`, `vb.v`, `o ?? q` — because the store
 /// it names is the root variable's store and that variable already holds its `DbRef`
 /// before the call ([`view_root_slots`]). When an argument is neither, the witness
@@ -3569,11 +3567,11 @@ fn tuple_member_roots(data: &Data, arg: &Value, tp: &Type) -> Option<Vec<u16>> {
     Some(roots)
 }
 
-/// Can the @P290 bracket mark the store behind an argument of this type?
+/// Can the copy's store compare name the store behind an argument of this type?
 ///
 /// True for every type whose value IS a `DbRef` into a store the caller can still reach —
-/// a reference, a vector, a struct-enum, and each keyed collection.  `protect_store_frees`
-/// marks `allocations[r.store_nr]`, so all it needs is that `DbRef`.
+/// a reference, a vector, a struct-enum, and each keyed collection.  The compare reads the
+/// argument's `store_nr`, so all it needs is that `DbRef`.
 ///
 /// Keep this in step with the `heap_dep` question the caller asks first: a type that
 /// carries a store and is NOT here leaves the witness set incomplete and the caller keeps

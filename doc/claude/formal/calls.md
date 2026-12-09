@@ -243,7 +243,7 @@ That is also where the fresh store's owner is: `ownership.md` `(O-Latest)` puts 
 LATEST assignment to a binding, and the write-back IS one. Both halves were missing — the store
 the binding stopped naming was released by the callee, which cannot see that a plain heap
 parameter's store belongs to a frame below it, and the fresh one was owned by nobody (loft#1287,
-`heap.md` H-Free's `free_protected` side condition).
+`heap.md` H-Free's fourth discipline).
 
 **A PARAMETER is not a BIND, and reading one as the other is what put the opposite claim into two
 shipped documents.** `binding.md` `(B-Copy)` says a plain bind COPIES — `c = b; c += [4]` leaves

@@ -3067,9 +3067,9 @@ type, rebound from a copying call: every answer equal to the copy path's
 (`LOFT_NO_STORE_SWAP=1`), the hand-computed ones exact.  Guard:
 `tests/store_swap.rs::a_record_holding_keyed_collections_or_children_moves_whole_on_both_backends`.
 
-## H-Free: the call-bracket marker (no compiler emits it since @PLN239 P4 S6c, 2026-12-09)
+## H-Free: the call-bracket marker (removed by @PLN239 P4 S6e, 2026-12-09)
 
-Until S6c, H-Free's fourth discipline was "never a `free_protected` store (a caller's argument
+Until S6e, H-Free's fourth discipline was "never a `free_protected` store (a caller's argument
 during a call)", enforced at run time by a per-store count (`Store::free_protect_depth`, C
 `loft_store_t.protect`) that the natives `protect_store_frees` / `unprotect_store_frees` raised
 around a call's reference arguments.  `Stores::free_displaced`, the copy's and the keyed
@@ -3092,6 +3092,6 @@ paragraph the working rules carried:
 > installed, which the frame does own.
 
 S6a–S6c replaced each emitter with a static answer (the copy's store compare, @C188's forwarder
-copy and refusal, the sibling refusal); a census over 8716 programs found none reached.  The
-count and its readers stay while the self-host port's own call brackets raise it (S6e).
+copy and refusal, the sibling refusal); a census over 8716 programs found none reached before
+the readers went.
 

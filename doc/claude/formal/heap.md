@@ -38,8 +38,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 - **`nullref`** — `DbRef::NULL`, the reference null. It is the `E-Null` sentinel of the
   reference types (the same in-band discipline as `integer`'s `i64::MIN`).
 - **locks** — a `Store` may be `read_only` (immutable: writes and frees fault) — set by the
-  const store, the author's `#lock`, and worker borrows.  The call-bracket free count beside
-  it is raised only by the self-host port's own brackets, never by a loft program. Locks are part of the contract, not an implementation detail: a backend that
+  const store, the author's `#lock`, and worker borrows. Locks are part of the contract, not an implementation detail: a backend that
   ignores a lock steps differently.
 
 ## Notation
@@ -751,22 +750,22 @@ guard `tests/scripts/a-reused-buffer-keeps-its-room.loft`; pricing in [heap-hist
 you free stores in reverse allocation order, because a store's lifetime is nested inside the
 stores allocated before it; (2) never the **stack** store (a `#306` bug is exactly a
 stack-record ref mistaken for an owned heap store); (3) never **twice** (a double-free), and
-never a store still reachable from a live binding (a use-after-free); (4) never a
-`free_protected` store (a caller's argument during a call). `free(nullref)` is a harmless no-op.
+never a store still reachable from a live binding (a use-after-free); (4) never a store a
+frame below the freeing one owns. `free(nullref)` is a harmless no-op.
 Unlike a read/write, a bad free is a genuine **fault**, not a null-continue — it corrupts the
 heap, so the discipline is a hard invariant, not a degradable value.
 
-**A callee never frees a store a frame below it owns, and the compiler enforces that where
-the store is handed down.** One construct carries the belief "this
+**A callee never frees a store a frame below it owns, and nothing at run time enforces that:
+the compiler does, where the store is handed down.** One construct carries the belief "this
 store is mine to free" across a frame boundary: a `&` parameter's whole write, which displaces
 whatever the caller's binding named.  Where that binding is a plain heap PARAMETER of the
 caller, the displaced store belongs to a frame two below (`calls.md` F-ParamHeap).  So the
 forwarder copies the parameter before handing it on to a callee that writes it whole on every
 path (@C188, `scopes::param_handoff`), and refuses a hand-off to one that writes it whole on only
 some paths; a plain argument naming the record a `&R?` swap releases is refused while it is live
-(`B-Ref-Reshape`).  The callee's free then always names a store its caller owns.  No loft program sets
-the run-time marker that once carried this fact; its story is in
-[heap-history.md](heap-history.md) § H-Free: the call-bracket marker.
+(`B-Ref-Reshape`).  The callee's free then always names a store its caller owns.  The run-time
+marker that once carried this fact is in [heap-history.md](heap-history.md)
+§ H-Free: the call-bracket marker.
 
 > `(H-FreeLIFO)` is retired: a free needs no nesting order (`(H-FreeAny)`; completeness is `(H-FreeAll)`), and single
 > ownership is [ownership.md](ownership.md)'s — [heap-history.md](heap-history.md) § D-heap-LIFO.

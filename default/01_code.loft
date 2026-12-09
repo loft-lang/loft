@@ -2405,12 +2405,8 @@ fn OpClearStackText(pos: const u16);
 // (`place = v else { … }`).  Compiler-generated; loft source never names it.
 fn get_store_lock(r: reference) -> boolean;
 #pure
-// Soft "don't free" marker for the fn-call deep-copy bracket.
-// Only suppresses `OpCopyRecord`'s `0x8000` source-free (and explicit
-// `delete`), so writes / claims from the callee stay legal — unlike
-// `set_store_lock`, which is the hard user-facing `d#lock` tripwire.
-// Compiler-emitted around every fn-call's ref-typed args; not written
-// directly from loft source.
+// No-ops, emitted by no compiler: declared so the native numbering the self-host port reads
+// stays put, and removed with the port's own call brackets.
 fn protect_store_frees(r: reference);
 #pure
 fn unprotect_store_frees(r: reference);

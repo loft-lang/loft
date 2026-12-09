@@ -2127,7 +2127,6 @@ pub(crate) fn native_c(name: &str) -> Option<&'static str> {
         "n___ledger" => Some("loft_ledger"),
         "n___log_on" => Some("loft_log_on"),
         "n___ledger_div" => Some("loft_ledger_div"),
-        "n_protect_store_frees" => Some("loft_protect"),
         "t_4text_to_lowercase" | "t_4text_to_uppercase" => Some("loft_unicode"),
         "t_9character_is_lowercase"
         | "t_9character_is_uppercase"
@@ -2136,7 +2135,6 @@ pub(crate) fn native_c(name: &str) -> Option<&'static str> {
         | "t_9character_is_alphabetic"
         | "t_9character_is_whitespace"
         | "t_9character_is_control" => Some("loft_unicode"),
-        "n_unprotect_store_frees" => Some("loft_unprotect"),
         "n_ticks" => Some("loft_ticks"),
         "n_host_input" => Some("loft_host_input"),
         "n_host_output" => Some("loft_host_output"),
