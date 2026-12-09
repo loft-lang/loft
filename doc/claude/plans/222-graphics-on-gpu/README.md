@@ -16,9 +16,9 @@ browser) and the wipe's Metal source in loft-libs-graphics#142 (`graphics` 0.16.
 0.3.9).  Step 17 moved to [@PLN223](../223-drawing-api/README.md) B2, done there.  The timings
 T1 and T3, the two that could change the design, were measured on a Mac's real GPU and changed
 nothing ([probes/README.md § Timings](probes/README.md#timings-timings)).  Routed on closing, to
-loft-libs-graphics: the timings T2 and T4–T7 (#146), a draw rebinding what is bound (#144),
-stage's missing Metal source (#143), and whether `gpu` refuses a mesh missing a shader input on
-every backend (#145).
+loft-libs-graphics: the timings T2 and T4–T7 (loft-libs-graphics#146), a draw rebinding what is bound (loft-libs-graphics#144),
+stage's missing Metal source (loft-libs-graphics#143), and whether `gpu` refuses a mesh missing a shader input on
+every backend (loft-libs-graphics#145).
 
 ## Goal
 
