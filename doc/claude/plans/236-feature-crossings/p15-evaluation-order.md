@@ -74,21 +74,43 @@ writes `v`, answer by the form they stand in — measured, the same on four conf
 | a call's argument, a method's receiver | the contents as written afterwards — `(F-ParamHeap)`, stated | `alias/b07` |
 | `v == w(v)`, a struct `p == w(p)`, a program's `p + w(p)` | **as written afterwards**: `false`, `false`, `905oldret` | `alias/b05` |
 
-| | A — an operator's operand is a value | B — an operator is a call |
-|---|---|---|
-| `v == w(v)` with `w` giving back the old contents | `true` | `false` (today) |
-| `p + w(p)` by a program's `operator plus` | `12oldret` | `905oldret` (today) |
-| a call `f(v, w(v))` | shares, as `(F-ParamHeap)` rules | the same |
-| the rule text | `(E-Left)` as written | `(E-Left)`'s sentence narrowed to scalars, text and literals |
-| the cost | a copy of the operand, only in a statement whose later operand can write it, decided at compile time | none |
+### The alternatives, each run (interpreter and `--native` agree on every row)
 
-**Recommended: A.**  A reader does not know that `==` is a function, and the rule as written
-already says it.  The mechanism is in the build: it is what makes `v[w(v)]` right, it reads
-the later operand's body to decide, and a statement that does not write its own operand pays
-nothing.  It also agrees with C20 (an operator's operands are `const`), still a
-recommendation.  Measured: the four rows, and that the index form holds by a `&`
-replacement, an element write and an assignment in a block.  Assumed: that the same
-decision reaches an operator's left operand as cheaply as it reaches an indexed vector.
+| program | A — an operator's operand is a value | B — an operator is a call (today) | C — the statement is refused |
+|---|---|---|---|
+| `v == w(v)`, `p == w(p)`, `q + w(q)` (`b05`) | `true true 12oldret`, what a bind in front gives today (`b13`) | `false false 905oldret` | refused: bind a copy first |
+| the use case `changed = g != step(g)` (`b14`) | `true` | `false`, though `g` went from `[1,2]` to `[2,2]` | refused |
+| `x == w(x)`, `s == w(s)`, `s + w(s)` (`b12`) | `true true oldold`, unchanged | the same, today | unchanged |
+| a call `eqv(v, w(v))` (`b07`, `t5`) | shares, `false`: `(F-ParamHeap)` | the same | the same |
+| `(E-Left)` | as written | its sentence narrowed: a struct or vector operand of an operator is its store | as written, plus one refusal |
+
+The premises each alternative rests on, and how each was checked:
+
+- **An operator call is known at compile time.**  An operator definition is not callable by
+  name (`b15`: *"`plus` is an `operator` definition and is not called by name"*), so every call
+  of one is an operator use.  A and C both decide there.
+- **The write test exists and does not care about the type.**  `writes_vector`
+  (`src/scopes/args.rs:125`) answers for an assignment, an `OpSet*` write reached from the
+  operand, a `&` parameter, or a body that writes the parameter.  A field write of a struct
+  is an `OpSet*`.  Read, not run, for a struct.
+- **A is already the rule for text and for the index.**  `copy_written_text_operands` copies
+  a text operand of any callee, operators included: with `LOFT_NO_COPY_WRITTEN_TEXT=1`,
+  `s == w(s)` answers `false` on the interpreter.  `copy_written_vector_operands` copies the
+  vector of the four index operators only: with `LOFT_NO_COPY_WRITTEN_VECTOR=1`, `v[w(v)]`
+  answers `900` for `1` on both backends.  A widens the second from four callees to every
+  operator, and adds a struct copy beside the vector copy.
+- **A reader pays nothing.**  A later operand that only reads leaves the operand in place:
+  `v[rvi(v)]` makes no copy and answers `1` (`t7`).
+- **C has a precedent.**  `(B-Ref-Reshape)` already refuses one aliasing call shape at the
+  call site (`f(v[i], v)`).
+
+**Recommended: A.**  The language already presents an operator as something other than a
+call (`b15`), and A gives a struct and a vector what a scalar and a text already get
+(`b12`).  C holds the rule as well, but it refuses a program whose meaning is not in doubt:
+the program `b13` writes by hand.  B keeps a silent wrong answer in the use case (`b14`).
+Not measured: the cost of the struct copy, which no copy routine here builds yet; and
+whether any program in the suite or a consumer relies on today's answer (that census needs
+the test placed in the compiler).
 
 ## Defects — the rules already answer
 
