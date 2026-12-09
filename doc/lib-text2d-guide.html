@@ -26,7 +26,7 @@
 <p><a href="lib-text2d.html">← text2d</a> · <a href="lib-text2d-api.html">API reference</a> · <a href="lib-text2d-src.html">source</a></p>
 <p><code>text2d</code> draws text with a built-in 5×7 face carried as data, so text appears even where there is no GL context, no native rasteriser and no font file — under <code>loft test</code>, on a server rendering a PNG. It also turns the measurements of a REAL font into the answers a layout needs (does it fit, where does the line break, where does it start), and keeps a glyph sheet so a label that changes every frame costs no new texture.</p>
 <p>The face is a fallback: its job is that text is never invisible, not that it is beautiful.</p>
-<pre><code><span class="kw">use</span> graphics::*;
+<pre><code><span class="kw">use</span> canvas::*;
 <span class="kw">use</span> text2d::*;</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {
   cv = <span class="fn-call">canvas</span>(<span class="nm">64</span>, <span class="nm">16</span>, <span class="nm">0</span>);
@@ -103,7 +103,7 @@
 <h2 id="where-to-go-next">Where to go next</h2>
 <ul>
 <li><code>tests/worked-examples.loft</code> — <code>@TXD-001</code> … <code>@TXD-003</code>: what is measured is what is drawn, text is cut by characters, and a changing label costs no write.</li>
-<li><code>graphics</code> — the <code>Canvas</code> this draws on, and its <code>draw_text</code> for a real font under GL.</li>
+<li><code>canvas</code> — the <code>Canvas</code> this draws on, and its <code>draw_text</code> for a real font.</li>
 </ul>
 
   </article>
