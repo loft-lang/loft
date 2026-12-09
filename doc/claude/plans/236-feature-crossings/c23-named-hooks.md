@@ -218,7 +218,7 @@ meaning.**  Held against the build, what else carries one today:
 | `next`, beside `operator next` | a call of it steps the cursor | answers | the step leaves the call; a `#` word (above) |
 | `parallel_…` | taken for a parallel builtin at five places in the compiler and the C backend | **a wrong answer** — below | the builtins leave the namespace ([§ helpers](#the-stdlibs-compiler-only-helpers--why-parallel_-is-special)) |
 | `len` as a method, `len` / `size` | taken for a collection's length (the trusted-index rule, a lint, the `#width 32` check) | no wrong answer found in three cells | the same |
-| `__lambda_…` | taken for a lambda the compiler made | parse errors (`names/n04`) | the compiler's own names carry `#` (C23-R4) |
+| `__lambda_…` | taken for a lambda the compiler made | parse errors (`names/n04`) | what the compiler makes is not in the program's table (C23-R4) |
 | `Op…` | an operator group of the stdlib's table | answers (`reach/r01`) | private to the stdlib, as every `Op…` function is (C23-R4) |
 | `test_…` | `loft test` runs it | answers | **not settled by the sentence** — it is a second name with a meaning, given by a tool and not by the compiler |
 | `main` | where the run starts | answers | the leftover |

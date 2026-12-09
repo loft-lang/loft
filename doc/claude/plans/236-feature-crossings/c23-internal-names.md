@@ -5,7 +5,7 @@ not ruled.**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The companion of
 [c23-named-hooks.md](c23-named-hooks.md), which holds the definitions the compiler calls by
 their name; the cells are in [probes/c23-named-hooks/](probes/c23-named-hooks/) (`inside/`,
-`helpers/`, `names/`, `reach/`, `private/`).
+`helpers/`, `names/`, `reach/`, `private/`, `door/`).
 
 ## The question, and the goal it serves
 
@@ -133,27 +133,50 @@ Open inside this mechanism: the self-hosted compiler calls `os_temp_dir`, `os_ca
 `get_store_lock`.  Each of the five becomes `pub`, or the self-hosted compiler is loaded on
 the stdlib's side of the line.
 
-### 2. A name the compiler makes is one no program can write
+### 2. What the compiler makes is not entered in the table a program's names are found in
 
-`#` is not a character of an identifier.  The build already uses that: a loop's `x#index`
-and `x#count`, the operator keys such as `#plus` (@C176), the fields the compiler adds
-to a record.  18 places ask a name for it, and the C backend already spells such names.
+The first form of this recommendation was a character: a compiler-made name carries `#`.
+The owner (2026-12-09): *"is # the good namespace barrier? Because that barrier is already
+open for #count etc."*  It is not a barrier, and the probes say so.  `#` is the door the
+language gave a program into the compiler's loop state, and a list of words is its lock:
 
-The compiler's variables do not use it.  They are named from the identifier alphabet
-(`__ref_1`, `_elm_1`), and about 400 lines in 116 files decide what a variable is by
-reading that spelling — 34 of them read one leading `_`, which is why a program's `_e`
-binds as a view (`inside/v02`).  The names are made in few places: one constructor
-(`Variables::unique`, 223 callers) for the numbered variables, and 148 `format!` sites in
-83 families for the rest — more variables, and the functions and types the compiler makes
-(`__lambda_…`, `__tuple…`, `__nullable…`).
+| a program writes | today, both backends | cell |
+|---|---|---|
+| `x#iter_state`, a compiler variable not on the list | refused, "Unknown loop attribute" | `door/d01` |
+| `x#index = 2` inside the loop | accepted; the loop ends after one round, nothing is said | `door/d02` |
+| `x#count = 7` | accepted; the program reads its own `7` back | `door/d03` |
 
-The mechanism: those places put `#` in the name, and "the compiler made this" is one
-predicate that reads it.  No program name can then equal a compiler name, and no test of a
-spelling can take a program's name for the compiler's.  `inside/v02`–`v04` answer as `v01`
-does; `names/n01`–`n04` and `inside/v05`–`v07` become ordinary programs.
+The listed words are compiler variables a program reads **and assigns**; no doc gives the
+assignment a meaning, and a rewrite's rule records that no loft source assigns one.  A
+compiler name behind `#` is one entry on that list away from a program.
 
-The hooks are the third group and are ruled already: an `operator` definition, keyed behind
-`#` (C23-R1).
+**The barrier is the table, not a spelling.**  A function's variables are found by name in
+one table (`names` in `src/variables/mod.rs`), and a program's identifier is resolved
+against it.  A compiler-made variable is entered there by one line of `new_var`, which is
+the whole reason `__work_1` written by a program is the compiler's variable
+(`names/n01`).  The compiler itself hardly needs the entry: it holds its variables by
+number, and 15 places in `src/` look one up by a name (`__retbuf`, `__hoff_…`, `__ref_…`,
+`__closure`, `__rbw_…`, `__own_…`).  Not entering it leaves nothing for any spelling to
+reach or to collide with, `#` or not.
+
+Three things follow, each counted:
+
+- **The name stays as a label** for a dump and a message.  Two variables may then carry one
+  label; the bytecode holds numbers and the C backend spells a local by its number first
+  (`var_name`), so neither needs the label to be unique.
+- **"The compiler made this" is recorded where the variable is made** — the constructor
+  (`Variables::unique`, 223 callers) and the 148 `format!` sites in 83 families — and read
+  from the variable.  The about 400 lines that read a prefix today, 34 of them one leading
+  `_`, read that instead, so a program's `_e` is an ordinary name and `inside/v02`–`v04`
+  answer as `v01` does.  No such record exists on a variable today.
+- **The same for what the compiler defines beside variables.**  A lambda's function
+  (`__lambda_main_0`, `names/n04`) and the types it makes (`__tuple…`, `__nullable…`) are
+  held by their definition number and not entered in the program's table of definitions.
+
+The loop words stay what they are, a surface the language chose: a fixed list a program
+reads.  Whether a program may assign one is a question of its own, below.
+
+The hooks are the third group and are ruled already: an `operator` definition (C23-R1).
 
 ### What keeps it so
 
@@ -161,19 +184,30 @@ Two guards, each a reading of source and neither a run-time check.  A generated 
 defines every stdlib name that is not `pub`, as a function, and compiles and answers as it
 does without them: the stdlib's next helper cannot land in a program's namespace.  And no
 line of `src/` decides what a name is by a prefix a program can write.  A message that
-prints a name carrying `#` is the same reading turned on the diagnostics; 10 of the 601
+prints a compiler-made label is the same reading turned on the diagnostics; 10 of the 601
 messages the probe programs drew show a compiler-made name today.
 
 A program's namespaces then hold what it defines, the stdlib's documented `pub` names and
 `main`.
 
-Measured: `private/q01`–`q06` and every row of both tables above on both backends; the
-counts; that the type namespace is already free.  Assumed, not built: that every private
+Measured: `private/q01`–`q06`, `door/d01`–`d03` and every row of the tables above on both
+backends; the counts; that the type namespace is already free; that the C backend spells a
+local by its number.  Assumed, not built: that every private
 stdlib function the compiler needs is reached at one of the 51 literal lookups or the 5
 prefix tests (a lookup built from a computed name was not searched for); that none of the 34
 tests of a leading `_` is a lint's "deliberately unused" reading, which a program is meant to
-reach and which would stay; and that nothing outside this machine calls one of the 57
-functions that leave.
+reach and which would stay; that nothing outside this machine calls one of the 57
+functions that leave; and that the 15 lookups by name are all of them — a name built in two
+steps was not searched for.
+
+## Open with the owner
+
+**May a program assign a loop word?**  `x#index = 2` and `x#count = 7` are accepted on both
+backends (`door/d02`, `d03`).  Reading them is documented; assigning is not, and it writes
+the compiler's own loop state.  The simple rule is that a loop word is read-only and the
+assignment is refused; `f#next = pos` on a file, which is documented, is the one assignment
+through `#` that means something, and [c23-named-hooks.md](c23-named-hooks.md) already
+recommends it move to `seek`.
 
 ## Not probed
 
