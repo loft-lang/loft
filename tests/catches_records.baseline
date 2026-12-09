@@ -51,6 +51,8 @@ rules/heap/H-ShortRef/a-view-keeps-its-value-while-its-container-grows.loft	LOFT
 rules/heap/H-View-Drop/a-view-of-a-member-that-owns-a-droppable-is-never-materialised-refused.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
 rules/heap/H-View-Drop/a-view-of-a-member-without-a-droppable-materialises-where-one-with-is-refused.loft	LOFT_NO_CALLEE_DISTURB+LOFT_NO_COPY_RULE	MISS
 rules/iteration/I-Comp/2678-a-call-reads-the-field-a-literal-replaces-before-it-is-cleared.loft	LOFT_NO_APPEND_STAGING	MISS
+rules/iteration/I-Comp/a-build-that-reads-its-destination-reads-what-it-held.loft	LOFT_NO_APPEND_STAGING	MISS
+rules/iteration/I-Item/a-loop-variable-over-a-vector-of-optional-records-takes-a-dense-record.loft	LOFT_NO_LOOP_REBIND_ABSENT	MISS
 rules/iteration/I-Position/a-record-walk-follows-its-elements-when-a-call-moves-them.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/iteration/I-Position/a-walk-follows-a-removal-through-a-function-value-that-may-hold-any-function.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/iteration/I-Write/2733-a-removal-through-another-name-for-the-walked-vector-keeps-the-item.loft	LOFT_NO_CALLEE_DISTURB	MISS

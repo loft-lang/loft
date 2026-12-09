@@ -574,10 +574,12 @@ impl Run<'_> {
             .copied()
             .filter(|k| info_of(st, *k).has(LIVE) && !info_of(st, *k).has(HANDED))
             .collect();
-        if live.is_empty()
-            || live
-                .iter()
-                .any(|k| st.dropped.contains(k) || st.dropped_unless.iter().any(|(d, _)| d == k))
+        // A store that reaches this free live and undropped leaks on the path that brought it,
+        // whatever the other stores the variable may name: a self-update in a loop leaves the
+        // variable naming its first record and the copy the last pass bound.
+        if live
+            .iter()
+            .all(|k| st.dropped.contains(k) || st.dropped_unless.iter().any(|(d, _)| d == k))
         {
             return;
         }

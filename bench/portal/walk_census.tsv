@@ -8,6 +8,9 @@ selfhost/bench/fill_census.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
 selfhost/bench/fill_census.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
 selfhost/bench/fill_census.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
 selfhost/bench/fill_census.loft	move_param_type_unknown	selfhost/src/state.loft	t_5State_push_hidden	hb#index
+selfhost/bench/run_fill.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
+selfhost/bench/run_fill.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
+selfhost/bench/run_fill.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
 selfhost/bench/run_fill.loft	move_param_type_unknown	selfhost/src/state.loft	t_5State_push_hidden	hb#index
 selfhost/bench/run_front.loft	skip	did not finish compiling in 300 s
 selfhost/bench/run_image_check.loft	-
@@ -22,6 +25,7 @@ selfhost/bench/run_image_run.loft	move_param_type_unknown	selfhost/src/state.lof
 selfhost/bench/run_kernel.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
 selfhost/bench/run_kernel.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
 selfhost/bench/run_kernel.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
+selfhost/bench/run_tests.loft	skip	did not finish compiling in 300 s
 selfhost/bench/run_timed.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
 selfhost/bench/run_timed.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
 selfhost/bench/run_timed.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
