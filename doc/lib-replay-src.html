@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>replay source — Loft, a programming language for small browser games</title>
+  <meta name="description" content="The loft source of the replay library — every file it ships, highlighted, with each public item linked to its definition, its worked example and its call sites.">
+<link rel="canonical" href="https://loft-lang.org/loft/lib-replay-src.html">
+<meta property="og:title" content="replay source — Loft, a programming language for small browser games">
+<meta property="og:description" content="The loft source of the replay library — every file it ships, highlighted, with each public item linked to its definition, its worked example and its call sites.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://loft-lang.org/loft/lib-replay-src.html">
+<meta property="og:image" content="https://loft-lang.org/loft/images/hero-brick-buster.png">
+<meta property="og:site_name" content="Loft">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="replay source — Loft, a programming language for small browser games">
+<meta name="twitter:description" content="The loft source of the replay library — every file it ships, highlighted, with each public item linked to its definition, its worked example and its call sites.">
+<meta name="twitter:image" content="https://loft-lang.org/loft/images/hero-brick-buster.png">
+<link rel="stylesheet" href="style.css">
+<style>.playground-link{display:inline-block;margin:0.3em 0 0.8em;padding:4px 12px;background:#2563eb;color:#fff;border-radius:4px;text-decoration:none;font-size:0.85em}.playground-link:hover{filter:brightness(1.15)}@media print{.playground-link{display:none}}</style>
+</head>
+<body>
+<nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
+<h1>replay source</h1>
+<article>
+<p><a href="lib-replay.html">← replay</a> · <a href="lib-replay-api.html">API reference</a> · version 0.1.0</p>
+<p class="lib-legend">2 file(s), 545 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<h2 id="items">Public items</h2>
+<p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
+<table class="lib-table">
+<tr><th>Item</th><th>Defined</th><th>Worked example</th><th>Call sites</th></tr>
+<tr><td><code>TAPE_KEYS</code> <span class="search-kind">const</span></td><td><a href="#src-replay-loft-L35">35</a></td><td>—</td><td><a href="#src-replay-loft-L57">57</a> <a href="#src-replay-loft-L86">86</a> <a href="#src-replay-loft-L146">146</a> <a href="#src-replay-loft-L239">239</a> <a href="#tests-01-tape-loft-L27">27</a></td></tr>
+<tr><td><code>TAPE_VERSION</code> <span class="search-kind">const</span></td><td><a href="#src-replay-loft-L38">38</a></td><td>—</td><td><a href="#src-replay-loft-L88">88</a> <a href="#src-replay-loft-L99">99</a> <a href="#src-replay-loft-L273">273</a> <a href="#src-replay-loft-L277">277</a> <a href="#src-replay-loft-L278">278</a></td></tr>
+<tr><td><code>Frame</code> <span class="search-kind">struct</span></td><td><a href="#src-replay-loft-L44">44</a></td><td>—</td><td><a href="#src-replay-loft-L56">56</a> <a href="#src-replay-loft-L57">57</a> <a href="#src-replay-loft-L62">62</a> <a href="#src-replay-loft-L140">140</a> <a href="#src-replay-loft-L197">197</a> <a href="#src-replay-loft-L217">217</a> … (8 total)</td></tr>
+<tr><td><code>frame_new</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L56">56</a></td><td><a href="#tests-01-tape-loft-L31">RPL-001</a></td><td><a href="#src-replay-loft-L264">264</a> <a href="#src-replay-loft-L267">267</a> <a href="#tests-01-tape-loft-L16">16</a> <a href="#tests-01-tape-loft-L67">67</a> <a href="#tests-01-tape-loft-L117">117</a></td></tr>
+<tr><td><code>key_down</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L62">62</a></td><td><a href="#tests-01-tape-loft-L31">RPL-001</a></td><td><a href="#src-replay-loft-L147">147</a> <a href="#tests-01-tape-loft-L27">27</a></td></tr>
+<tr><td><code>Recorder</code> <span class="search-kind">struct</span></td><td><a href="#src-replay-loft-L69">69</a></td><td>—</td><td><a href="#src-replay-loft-L85">85</a> <a href="#src-replay-loft-L86">86</a> <a href="#src-replay-loft-L95">95</a> <a href="#src-replay-loft-L107">107</a> <a href="#src-replay-loft-L129">129</a> <a href="#src-replay-loft-L140">140</a> … (9 total)</td></tr>
+<tr><td><code>recorder_new</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L85">85</a></td><td><a href="#tests-01-tape-loft-L31">RPL-001</a></td><td><a href="#src-replay-loft-L96">96</a> <a href="#tests-01-tape-loft-L34">34</a> <a href="#tests-01-tape-loft-L61">61</a> <a href="#tests-01-tape-loft-L78">78</a> <a href="#tests-01-tape-loft-L116">116</a></td></tr>
+<tr><td><code>recorder_to</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L95">95</a></td><td><a href="#tests-01-tape-loft-L133">RPL-006</a></td><td><a href="#tests-01-tape-loft-L137">137</a></td></tr>
+<tr><td><code>note</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L129">129</a></td><td><a href="#tests-01-tape-loft-L59">RPL-002</a></td><td><a href="#src-replay-loft-L131">131</a> <a href="#src-replay-loft-L134">134</a> <a href="#src-replay-loft-L284">284</a> <a href="#src-replay-loft-L289">289</a> <a href="#src-replay-loft-L330">330</a> <a href="#tests-01-tape-loft-L62">62</a> … (16 total)</td></tr>
+<tr><td><code>record</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L140">140</a></td><td><a href="#tests-01-tape-loft-L31">RPL-001</a></td><td><a href="#tests-01-tape-loft-L43">43</a> <a href="#tests-01-tape-loft-L67">67</a> <a href="#tests-01-tape-loft-L80">80</a> <a href="#tests-01-tape-loft-L81">81</a> <a href="#tests-01-tape-loft-L86">86</a> <a href="#tests-01-tape-loft-L117">117</a> … (9 total)</td></tr>
+<tr><td><code>tape</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L171">171</a></td><td><a href="#tests-01-tape-loft-L75">RPL-003</a></td><td><a href="#src-replay-loft-L86">86</a> <a href="#src-replay-loft-L101">101</a> <a href="#src-replay-loft-L111">111</a> <a href="#src-replay-loft-L262">262</a> <a href="#src-replay-loft-L265">265</a> <a href="#src-replay-loft-L273">273</a> … (22 total)</td></tr>
+<tr><td><code>frames</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L179">179</a></td><td><a href="#tests-01-tape-loft-L31">RPL-001</a></td><td><a href="#src-replay-loft-L367">367</a> <a href="#tests-01-tape-loft-L46">46</a> <a href="#tests-01-tape-loft-L50">50</a> <a href="#tests-01-tape-loft-L113">113</a> <a href="#tests-01-tape-loft-L118">118</a> <a href="#tests-01-tape-loft-L147">147</a></td></tr>
+<tr><td><code>elapsed</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L183">183</a></td><td><a href="#tests-01-tape-loft-L31">RPL-001</a></td><td><a href="#src-replay-loft-L380">380</a> <a href="#tests-01-tape-loft-L47">47</a> <a href="#tests-01-tape-loft-L127">127</a> <a href="#tests-01-tape-loft-L129">129</a></td></tr>
+<tr><td><code>Player</code> <span class="search-kind">struct</span></td><td><a href="#src-replay-loft-L186">186</a></td><td>—</td><td><a href="#src-replay-loft-L262">262</a> <a href="#src-replay-loft-L263">263</a> <a href="#src-replay-loft-L318">318</a> <a href="#src-replay-loft-L326">326</a> <a href="#src-replay-loft-L339">339</a> <a href="#src-replay-loft-L354">354</a> … (12 total)</td></tr>
+<tr><td><code>player_of</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L262">262</a></td><td><a href="#tests-01-tape-loft-L31">RPL-001</a></td><td><a href="#src-replay-loft-L320">320</a> <a href="#tests-01-tape-loft-L48">48</a> <a href="#tests-01-tape-loft-L68">68</a> <a href="#tests-01-tape-loft-L90">90</a> <a href="#tests-01-tape-loft-L111">111</a> <a href="#tests-01-tape-loft-L119">119</a> … (7 total)</td></tr>
+<tr><td><code>player_load</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L318">318</a></td><td><a href="#tests-01-tape-loft-L133">RPL-006</a></td><td><a href="#tests-01-tape-loft-L146">146</a> <a href="#tests-01-tape-loft-L149">149</a></td></tr>
+<tr><td><code>next</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L339">339</a></td><td><a href="#tests-01-tape-loft-L31">RPL-001</a></td><td><a href="#tests-01-tape-loft-L52">52</a> <a href="#tests-01-tape-loft-L92">92</a> <a href="#tests-01-tape-loft-L93">93</a> <a href="#tests-01-tape-loft-L94">94</a> <a href="#tests-01-tape-loft-L113">113</a> <a href="#tests-01-tape-loft-L127">127</a> … (8 total)</td></tr>
+<tr><td><code>more</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L354">354</a></td><td><a href="#tests-01-tape-loft-L31">RPL-001</a></td><td><a href="#tests-01-tape-loft-L54">54</a> <a href="#tests-01-tape-loft-L130">130</a></td></tr>
+<tr><td><code>note_of</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L359">359</a></td><td><a href="#tests-01-tape-loft-L59">RPL-002</a></td><td><a href="#tests-01-tape-loft-L70">70</a> <a href="#tests-01-tape-loft-L71">71</a> <a href="#tests-01-tape-loft-L72">72</a> <a href="#tests-01-tape-loft-L113">113</a> <a href="#tests-01-tape-loft-L147">147</a></td></tr>
+<tr><td><code>frames</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L367">367</a></td><td><a href="#tests-01-tape-loft-L31">RPL-001</a></td><td><a href="#src-replay-loft-L179">179</a> <a href="#tests-01-tape-loft-L46">46</a> <a href="#tests-01-tape-loft-L50">50</a> <a href="#tests-01-tape-loft-L113">113</a> <a href="#tests-01-tape-loft-L118">118</a> <a href="#tests-01-tape-loft-L147">147</a></td></tr>
+<tr><td><code>played</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L371">371</a></td><td><a href="#tests-01-tape-loft-L31">RPL-001</a></td><td><a href="#tests-01-tape-loft-L53">53</a> <a href="#tests-01-tape-loft-L54">54</a> <a href="#tests-01-tape-loft-L113">113</a></td></tr>
+<tr><td><code>duration</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L375">375</a></td><td><a href="#tests-01-tape-loft-L31">RPL-001</a></td><td><a href="#tests-01-tape-loft-L50">50</a></td></tr>
+<tr><td><code>elapsed</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L380">380</a></td><td><a href="#tests-01-tape-loft-L122">RPL-005</a></td><td><a href="#src-replay-loft-L183">183</a> <a href="#tests-01-tape-loft-L47">47</a> <a href="#tests-01-tape-loft-L127">127</a> <a href="#tests-01-tape-loft-L129">129</a></td></tr>
+<tr><td><code>due_in</code> <span class="search-kind">fn</span></td><td><a href="#src-replay-loft-L388">388</a></td><td><a href="#tests-01-tape-loft-L122">RPL-005</a></td><td><a href="#tests-01-tape-loft-L125">125</a> <a href="#tests-01-tape-loft-L126">126</a> <a href="#tests-01-tape-loft-L128">128</a> <a href="#tests-01-tape-loft-L130">130</a></td></tr>
+</table>
+<h2 id="src-replay-loft">src/replay.loft</h2>
+<pre class="src"><code><span id="src-replay-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
+<span id="src-replay-loft-L2"><span class="cm">// SPDX-License-Identifier: LGPL-3.0-or-later</span></span>
+<span id="src-replay-loft-L3"><span class="cm">//</span></span>
+<span id="src-replay-loft-L4"><span class="cm">// replay — a play session's input on a tape, with its timing, played back frame for frame.</span></span>
+<span id="src-replay-loft-L5"><span class="cm">//</span></span>
+<span id="src-replay-loft-L6"><span class="cm">// A game reads its input once a frame: which keys are down, where the pointer is, which mouse</span></span>
+<span id="src-replay-loft-L7"><span class="cm">// buttons are held, how far the wheel turned, what was typed — and how long the frame took.  A</span></span>
+<span id="src-replay-loft-L8"><span class="cm">// `Recorder` writes each frame's input to a tape; a `Player` reads the tape back and answers the</span></span>
+<span id="src-replay-loft-L9"><span class="cm">// same frames in the same order.  A game that takes its frame time from the tape while it</span></span>
+<span id="src-replay-loft-L10"><span class="cm">// replays, as it took it from its clock while it recorded, plays the session again exactly: an</span></span>
+<span id="src-replay-loft-L11"><span class="cm">// action scene — a fight, a chase, a jump timed to the frame — comes out the same however fast</span></span>
+<span id="src-replay-loft-L12"><span class="cm">// the replaying machine is, because every step of the simulation sees the time and the input it</span></span>
+<span id="src-replay-loft-L13"><span class="cm">// saw the first time.</span></span>
+<span id="src-replay-loft-L14"><span class="cm">//</span></span>
+<span id="src-replay-loft-L15"><span class="cm">// The tape is text, one line a frame, so it can be read, compared, cut and written by hand:</span></span>
+<span id="src-replay-loft-L16"><span class="cm">//</span></span>
+<span id="src-replay-loft-L17"><span class="cm">//     replay 1</span></span>
+<span id="src-replay-loft-L18"><span class="cm">//     note place "orbury"</span></span>
+<span id="src-replay-loft-L19"><span class="cm">//     16667 +119 p 320 200</span></span>
+<span id="src-replay-loft-L20"><span class="cm">//     16702</span></span>
+<span id="src-replay-loft-L21"><span class="cm">//     16650 -119 +32 b 1 w -1 t "a b"</span></span>
+<span id="src-replay-loft-L22"><span class="cm">//</span></span>
+<span id="src-replay-loft-L23"><span class="cm">// A frame's line starts with how long the frame took, in microseconds; then what changed since</span></span>
+<span id="src-replay-loft-L24"><span class="cm">// the frame before it: `+K` key K went down, `-K` it went up, `p X Y` the pointer moved (-1 -1:</span></span>
+<span id="src-replay-loft-L25"><span class="cm">// off the window), `b N` the buttons held changed.  The wheel's turn (`w N`) and the text typed</span></span>
+<span id="src-replay-loft-L26"><span class="cm">// (`t "…"`, a JSON string, last on the line) are that frame's alone.  A `note` is the caller's:</span></span>
+<span id="src-replay-loft-L27"><span class="cm">// what the session started from (a place, a seed), read back by name.  A line starting with `#`</span></span>
+<span id="src-replay-loft-L28"><span class="cm">// is a comment.</span></span>
+<span id="src-replay-loft-L29"><span class="cm">//</span></span>
+<span id="src-replay-loft-L30"><span class="cm">// What a tape holds is what the game read: a key pressed and let go between two frames was never</span></span>
+<span id="src-replay-loft-L31"><span class="cm">// seen by the game, and is not on the tape.  The library reads no device and no clock — the</span></span>
+<span id="src-replay-loft-L32"><span class="cm">// caller hands each frame in and takes each frame out — so it runs wherever the game does.</span></span>
+<span id="src-replay-loft-L33"></span>
+<span id="src-replay-loft-L34"><span class="cm">/// The key codes a frame holds: 0 to 255, as `graphics`, `screen` and `input` number them.</span></span>
+<span id="src-replay-loft-L35"><span class="kw">pub</span> const <span class="en">TAPE_KEYS</span> = <span class="nm">256</span>;</span>
+<span id="src-replay-loft-L36"></span>
+<span id="src-replay-loft-L37"><span class="cm">/// The version of the tape this library writes, and the newest it reads.</span></span>
+<span id="src-replay-loft-L38"><span class="kw">pub</span> const <span class="en">TAPE_VERSION</span> = <span class="nm">1</span>;</span>
+<span id="src-replay-loft-L39"></span>
+<span id="src-replay-loft-L40"><span class="cm">/// One frame's input: how long the frame took (`fr_dt`, in microseconds), the keys down</span></span>
+<span id="src-replay-loft-L41"><span class="cm">/// (`fr_keys`, by key code; a code past its end is up), where the pointer is (`fr_px`, `fr_py`;</span></span>
+<span id="src-replay-loft-L42"><span class="cm">/// -1 off the window), the mouse buttons held (a bitmask), the wheel's turn in this frame and</span></span>
+<span id="src-replay-loft-L43"><span class="cm">/// the text typed in it.</span></span>
+<span id="src-replay-loft-L44"><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Frame</span> {</span>
+<span id="src-replay-loft-L45">  <span class="kw">pub</span> fr_dt: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
+<span id="src-replay-loft-L46">  <span class="kw">pub</span> fr_keys: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">boolean</a></span>&gt;,</span>
+<span id="src-replay-loft-L47">  <span class="kw">pub</span> fr_px: <span class="ty"><a href="stdlib-types.html">integer</a></span> = -<span class="nm">1</span>,</span>
+<span id="src-replay-loft-L48">  <span class="kw">pub</span> fr_py: <span class="ty"><a href="stdlib-types.html">integer</a></span> = -<span class="nm">1</span>,</span>
+<span id="src-replay-loft-L49">  <span class="kw">pub</span> fr_buttons: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">0</span>,</span>
+<span id="src-replay-loft-L50">  <span class="kw">pub</span> fr_wheel: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">0</span>,</span>
+<span id="src-replay-loft-L51">  <span class="kw">pub</span> fr_typed: <span class="ty"><a href="stdlib-types.html">text</a></span> = <span class="st">""</span></span>
+<span id="src-replay-loft-L52">}</span>
+<span id="src-replay-loft-L53"></span>
+<span id="src-replay-loft-L54"><span class="cm">/// A frame of `dt` microseconds with nothing pressed, the pointer off the window.</span></span>
+<span id="src-replay-loft-L55"><span class="cm">/// Example: @RPL-001</span></span>
+<span id="src-replay-loft-L56"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">frame_new</span>(dt: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">0</span>) -&gt; <span class="en">Frame</span> {</span>
+<span id="src-replay-loft-L57">  <span class="en">Frame</span> { fr_dt: dt, fr_keys: [<span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span><span class="en">TAPE_KEYS</span> { <span class="kw">false</span> }] }</span>
+<span id="src-replay-loft-L58">}</span>
+<span id="src-replay-loft-L59"></span>
+<span id="src-replay-loft-L60"><span class="cm">/// Whether key `code` is down in the frame.</span></span>
+<span id="src-replay-loft-L61"><span class="cm">/// Example: @RPL-001</span></span>
+<span id="src-replay-loft-L62"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">key_down</span>(self: const <span class="en">Frame</span>, code: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-replay-loft-L63">  <span class="kw">if</span> code &lt; <span class="nm">0</span> { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-replay-loft-L64">  self.fr_keys[code] ?? <span class="kw">false</span></span>
+<span id="src-replay-loft-L65">}</span>
+<span id="src-replay-loft-L66"></span>
+<span id="src-replay-loft-L67"><span class="cm">/// A recorder: the tape so far, kept whole and, where it was asked to (`recorder_to`), written</span></span>
+<span id="src-replay-loft-L68"><span class="cm">/// to a file line by line as each frame comes, so a session that ends badly keeps its tape.</span></span>
+<span id="src-replay-loft-L69"><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Recorder</span> {</span>
+<span id="src-replay-loft-L70">  rc_to_file: <span class="ty"><a href="stdlib-types.html">boolean</a></span>,</span>
+<span id="src-replay-loft-L71">  rc_out: <span class="en"><a href="stdlib-file-system.html">File</a></span>,</span>
+<span id="src-replay-loft-L72">  rc_lines: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;,</span>
+<span id="src-replay-loft-L73">  rc_keys: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">boolean</a></span>&gt;,</span>
+<span id="src-replay-loft-L74">  rc_px: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
+<span id="src-replay-loft-L75">  rc_py: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
+<span id="src-replay-loft-L76">  rc_buttons: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
+<span id="src-replay-loft-L77">  rc_frames: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
+<span id="src-replay-loft-L78">  rc_elapsed: <span class="ty"><a href="stdlib-types.html">i64</a></span>,</span>
+<span id="src-replay-loft-L79">  <span class="cm">/// Empty while everything went on the tape; else what did not.</span></span>
+<span id="src-replay-loft-L80">  <span class="kw">pub</span> rc_why: <span class="ty"><a href="stdlib-types.html">text</a></span></span>
+<span id="src-replay-loft-L81">}</span>
+<span id="src-replay-loft-L82"></span>
+<span id="src-replay-loft-L83"><span class="cm">/// A recorder that keeps its tape in memory (`tape`).</span></span>
+<span id="src-replay-loft-L84"><span class="cm">/// Example: @RPL-001</span></span>
+<span id="src-replay-loft-L85"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">recorder_new</span>() -&gt; <span class="en">Recorder</span> {</span>
+<span id="src-replay-loft-L86">  rc = <span class="en">Recorder</span> { rc_to_file: <span class="kw">false</span>, rc_out: <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"replay.tape"</span>), rc_lines: [], rc_keys: [<span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span><span class="en">TAPE_KEYS</span> { <span class="kw">false</span> }],</span>
+<span id="src-replay-loft-L87">                  rc_px: -<span class="nm">1</span>, rc_py: -<span class="nm">1</span>, rc_buttons: <span class="nm">0</span>, rc_frames: <span class="nm">0</span>, rc_elapsed: <span class="nm">0l</span>, rc_why: <span class="st">""</span> };</span>
+<span id="src-replay-loft-L88">  rc.rc_lines += [<span class="st">"replay {TAPE_VERSION}"</span>];</span>
+<span id="src-replay-loft-L89">  rc</span>
+<span id="src-replay-loft-L90">}</span>
+<span id="src-replay-loft-L91"></span>
+<span id="src-replay-loft-L92"><span class="cm">/// A recorder that also writes its tape to the file at `path` as it goes.  Where the file cannot</span></span>
+<span id="src-replay-loft-L93"><span class="cm">/// be written, `rc_why` says so and the tape is kept in memory alone.</span></span>
+<span id="src-replay-loft-L94"><span class="cm">/// Example: @RPL-006</span></span>
+<span id="src-replay-loft-L95"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">recorder_to</span>(path: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="en">Recorder</span> {</span>
+<span id="src-replay-loft-L96">  rc = <span class="fn-call">recorder_new</span>();</span>
+<span id="src-replay-loft-L97">  rc.rc_out = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(path);</span>
+<span id="src-replay-loft-L98">  rc.rc_to_file = <span class="kw">true</span>;</span>
+<span id="src-replay-loft-L99">  <span class="kw">if</span> !rc.rc_out.<span class="fn-call"><a href="stdlib-files-and-directories.html">write</a></span>(<span class="st">"replay {TAPE_VERSION}\n"</span>).<span class="fn-call"><a href="stdlib-file-system.html">ok</a></span>() {</span>
+<span id="src-replay-loft-L100">    rc.rc_to_file = <span class="kw">false</span>;</span>
+<span id="src-replay-loft-L101">    rc.rc_why = <span class="st">"the tape could not be written to {path}"</span>;</span>
+<span id="src-replay-loft-L102">  }</span>
+<span id="src-replay-loft-L103">  rc</span>
+<span id="src-replay-loft-L104">}</span>
+<span id="src-replay-loft-L105"></span>
+<span id="src-replay-loft-L106"><span class="cm">// A line onto the tape, and into its file where there is one.</span></span>
+<span id="src-replay-loft-L107"><span class="kw">fn</span> <span class="fn-call">put</span>(self: <span class="en">Recorder</span>, line: <span class="ty"><a href="stdlib-types.html">text</a></span>) {</span>
+<span id="src-replay-loft-L108">  self.rc_lines += [line];</span>
+<span id="src-replay-loft-L109">  <span class="kw">if</span> self.rc_to_file &amp;&amp; !self.rc_out.<span class="fn-call"><a href="stdlib-files-and-directories.html">write</a></span>(<span class="st">"{line}\n"</span>).<span class="fn-call"><a href="stdlib-file-system.html">ok</a></span>() {</span>
+<span id="src-replay-loft-L110">    self.rc_to_file = <span class="kw">false</span>;</span>
+<span id="src-replay-loft-L111">    self.rc_why = <span class="st">"the tape's file could not be written past line {len(self.rc_lines) - 1}"</span>;</span>
+<span id="src-replay-loft-L112">  }</span>
+<span id="src-replay-loft-L113">}</span>
+<span id="src-replay-loft-L114"></span>
+<span id="src-replay-loft-L115"><span class="cm">// Whether `key` names a note: a word of letters, digits, `_`, `-` and `.`.</span></span>
+<span id="src-replay-loft-L116"><span class="kw">fn</span> <span class="fn-call">note_name</span>(key: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-replay-loft-L117">  <span class="kw">if</span> key == <span class="st">""</span> { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-replay-loft-L118">  <span class="kw">for</span> c <span class="kw">in</span> key {</span>
+<span id="src-replay-loft-L119">    ok = (c &gt;= <span class="ch">'a'</span> &amp;&amp; c &lt;= <span class="ch">'z'</span>) || (c &gt;= <span class="ch">'A'</span> &amp;&amp; c &lt;= <span class="ch">'Z'</span>) || (c &gt;= <span class="ch">'0'</span> &amp;&amp; c &lt;= <span class="ch">'9'</span>) || c == <span class="ch">'_'</span> || c == <span class="ch">'-'</span> || c == <span class="ch">'.'</span>;</span>
+<span id="src-replay-loft-L120">    <span class="kw">if</span> !ok { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-replay-loft-L121">  }</span>
+<span id="src-replay-loft-L122">  <span class="kw">true</span></span>
+<span id="src-replay-loft-L123">}</span>
+<span id="src-replay-loft-L124"></span>
+<span id="src-replay-loft-L125"><span class="cm">/// A note on the tape: `value`, any text, under the name `key` (a word of letters, digits, `_`,</span></span>
+<span id="src-replay-loft-L126"><span class="cm">/// `-` and `.`) — what a replay needs to start where the recording did.  A name that is no word</span></span>
+<span id="src-replay-loft-L127"><span class="cm">/// is not written, and `rc_why` says so.</span></span>
+<span id="src-replay-loft-L128"><span class="cm">/// Example: @RPL-002</span></span>
+<span id="src-replay-loft-L129"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">note</span>(self: <span class="en">Recorder</span>, key: <span class="ty"><a href="stdlib-types.html">text</a></span>, value: <span class="ty"><a href="stdlib-types.html">text</a></span>) {</span>
+<span id="src-replay-loft-L130">  <span class="kw">if</span> !<span class="fn-call">note_name</span>(key) {</span>
+<span id="src-replay-loft-L131">    self.rc_why = <span class="st">"a note named '{key}': a note's name is one word"</span>;</span>
+<span id="src-replay-loft-L132">    <span class="kw">return</span>;</span>
+<span id="src-replay-loft-L133">  }</span>
+<span id="src-replay-loft-L134">  <span class="fn-call">put</span>(self, <span class="st">"note {key} {json_string(value).to_json()}"</span>);</span>
+<span id="src-replay-loft-L135">}</span>
+<span id="src-replay-loft-L136"></span>
+<span id="src-replay-loft-L137"><span class="cm">/// Frame `f` onto the tape: its time and what changed since the frame before.  A frame of</span></span>
+<span id="src-replay-loft-L138"><span class="cm">/// negative time is not written, and `rc_why` says so.</span></span>
+<span id="src-replay-loft-L139"><span class="cm">/// Example: @RPL-001</span></span>
+<span id="src-replay-loft-L140"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">record</span>(self: <span class="en">Recorder</span>, f: const <span class="en">Frame</span>) {</span>
+<span id="src-replay-loft-L141">  <span class="kw">if</span> f.fr_dt &lt; <span class="nm">0</span> {</span>
+<span id="src-replay-loft-L142">    self.rc_why = <span class="st">"frame {self.rc_frames + 1} took {f.fr_dt} µs: a frame's time is never negative"</span>;</span>
+<span id="src-replay-loft-L143">    <span class="kw">return</span>;</span>
+<span id="src-replay-loft-L144">  }</span>
+<span id="src-replay-loft-L145">  line = <span class="st">"{f.fr_dt}"</span>;</span>
+<span id="src-replay-loft-L146">  <span class="kw">for</span> k <span class="kw">in</span> <span class="nm">0..</span><span class="en">TAPE_KEYS</span> {</span>
+<span id="src-replay-loft-L147">    now = f.<span class="fn-call">key_down</span>(k);</span>
+<span id="src-replay-loft-L148">    <span class="kw">if</span> now != (self.rc_keys[k] ?? <span class="kw">false</span>) {</span>
+<span id="src-replay-loft-L149">      line += <span class="kw">if</span> now { <span class="st">" +{k}"</span> } <span class="kw">else</span> { <span class="st">" -{k}"</span> };</span>
+<span id="src-replay-loft-L150">      self.rc_keys[k] = now;</span>
+<span id="src-replay-loft-L151">    }</span>
+<span id="src-replay-loft-L152">  }</span>
+<span id="src-replay-loft-L153">  <span class="kw">if</span> f.fr_px != self.rc_px || f.fr_py != self.rc_py {</span>
+<span id="src-replay-loft-L154">    line += <span class="st">" p {f.fr_px} {f.fr_py}"</span>;</span>
+<span id="src-replay-loft-L155">    self.rc_px = f.fr_px;</span>
+<span id="src-replay-loft-L156">    self.rc_py = f.fr_py;</span>
+<span id="src-replay-loft-L157">  }</span>
+<span id="src-replay-loft-L158">  <span class="kw">if</span> f.fr_buttons != self.rc_buttons {</span>
+<span id="src-replay-loft-L159">    line += <span class="st">" b {f.fr_buttons}"</span>;</span>
+<span id="src-replay-loft-L160">    self.rc_buttons = f.fr_buttons;</span>
+<span id="src-replay-loft-L161">  }</span>
+<span id="src-replay-loft-L162">  <span class="kw">if</span> f.fr_wheel != <span class="nm">0</span> { line += <span class="st">" w {f.fr_wheel}"</span>; }</span>
+<span id="src-replay-loft-L163">  <span class="kw">if</span> f.fr_typed != <span class="st">""</span> { line += <span class="st">" t {json_string(f.fr_typed).to_json()}"</span>; }</span>
+<span id="src-replay-loft-L164">  <span class="fn-call">put</span>(self, line);</span>
+<span id="src-replay-loft-L165">  self.rc_frames += <span class="nm">1</span>;</span>
+<span id="src-replay-loft-L166">  self.rc_elapsed += f.fr_dt <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i64</a></span>;</span>
+<span id="src-replay-loft-L167">}</span>
+<span id="src-replay-loft-L168"></span>
+<span id="src-replay-loft-L169"><span class="cm">/// The tape so far, as text: what `player_of` reads, and what `recorder_to`'s file holds.</span></span>
+<span id="src-replay-loft-L170"><span class="cm">/// Example: @RPL-003</span></span>
+<span id="src-replay-loft-L171"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">tape</span>(self: const <span class="en">Recorder</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-replay-loft-L172">  out = <span class="st">""</span>;</span>
+<span id="src-replay-loft-L173">  <span class="kw">for</span> l <span class="kw">in</span> self.rc_lines { out += <span class="st">"{l}\n"</span>; }</span>
+<span id="src-replay-loft-L174">  out</span>
+<span id="src-replay-loft-L175">}</span>
+<span id="src-replay-loft-L176"></span>
+<span id="src-replay-loft-L177"><span class="cm">/// How many frames are on the tape.</span></span>
+<span id="src-replay-loft-L178"><span class="cm">/// Example: @RPL-001</span></span>
+<span id="src-replay-loft-L179"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">frames</span>(self: const <span class="en">Recorder</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { self.rc_frames }</span>
+<span id="src-replay-loft-L180"></span>
+<span id="src-replay-loft-L181"><span class="cm">/// How long the frames on the tape took together, in microseconds.</span></span>
+<span id="src-replay-loft-L182"><span class="cm">/// Example: @RPL-001</span></span>
+<span id="src-replay-loft-L183"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">elapsed</span>(self: const <span class="en">Recorder</span>) -&gt; <span class="ty"><a href="stdlib-types.html">i64</a></span> { self.rc_elapsed }</span>
+<span id="src-replay-loft-L184"></span>
+<span id="src-replay-loft-L185"><span class="cm">/// A player: a tape read back, a frame at a time (`next`), `pl_frame` the frame it is at.</span></span>
+<span id="src-replay-loft-L186"><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Player</span> {</span>
+<span id="src-replay-loft-L187">  pl_lines: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;,</span>
+<span id="src-replay-loft-L188">  pl_at: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
+<span id="src-replay-loft-L189">  pl_keys: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;,</span>
+<span id="src-replay-loft-L190">  pl_values: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;,</span>
+<span id="src-replay-loft-L191">  pl_frames: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
+<span id="src-replay-loft-L192">  pl_played: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
+<span id="src-replay-loft-L193">  pl_duration: <span class="ty"><a href="stdlib-types.html">i64</a></span>,</span>
+<span id="src-replay-loft-L194">  pl_elapsed: <span class="ty"><a href="stdlib-types.html">i64</a></span>,</span>
+<span id="src-replay-loft-L195">  <span class="cm">/// The frame played last: the keys down, the pointer and the buttons as the tape had them then,</span></span>
+<span id="src-replay-loft-L196">  <span class="cm">/// with that frame's own time, wheel and typed text.  All released before the first `next`.</span></span>
+<span id="src-replay-loft-L197">  <span class="kw">pub</span> pl_frame: <span class="en">Frame</span>,</span>
+<span id="src-replay-loft-L198">  <span class="cm">/// Empty when the tape read; else what is wrong with it and on which line, and nothing plays.</span></span>
+<span id="src-replay-loft-L199">  <span class="kw">pub</span> pl_why: <span class="ty"><a href="stdlib-types.html">text</a></span></span>
+<span id="src-replay-loft-L200">}</span>
+<span id="src-replay-loft-L201"></span>
+<span id="src-replay-loft-L202"><span class="cm">// Whether `t` is a whole number, a `-` before it allowed.</span></span>
+<span id="src-replay-loft-L203"><span class="kw">fn</span> <span class="fn-call">is_number</span>(t: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-replay-loft-L204">  <span class="kw">if</span> t == <span class="st">""</span> || t == <span class="st">"-"</span> { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-replay-loft-L205">  first = <span class="kw">true</span>;</span>
+<span id="src-replay-loft-L206">  <span class="kw">for</span> c <span class="kw">in</span> t {</span>
+<span id="src-replay-loft-L207">    <span class="kw">if</span> !(c &gt;= <span class="ch">'0'</span> &amp;&amp; c &lt;= <span class="ch">'9'</span>) &amp;&amp; !(first &amp;&amp; c == <span class="ch">'-'</span>) { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-replay-loft-L208">    first = <span class="kw">false</span>;</span>
+<span id="src-replay-loft-L209">  }</span>
+<span id="src-replay-loft-L210">  <span class="kw">true</span></span>
+<span id="src-replay-loft-L211">}</span>
+<span id="src-replay-loft-L212"></span>
+<span id="src-replay-loft-L213"><span class="kw">fn</span> <span class="fn-call">number</span>(t: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { t <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> ?? <span class="nm">0</span> }</span>
+<span id="src-replay-loft-L214"></span>
+<span id="src-replay-loft-L215"><span class="cm">// Line `line` of a tape played onto `f`: its time, and what changed.  Empty when it is a frame,</span></span>
+<span id="src-replay-loft-L216"><span class="cm">// else what is wrong with it.  The wheel and the typed text are this frame's alone.</span></span>
+<span id="src-replay-loft-L217"><span class="kw">fn</span> <span class="fn-call">apply</span>(f: <span class="en">Frame</span>, line: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-replay-loft-L218">  rest = line;</span>
+<span id="src-replay-loft-L219">  f.fr_wheel = <span class="nm">0</span>;</span>
+<span id="src-replay-loft-L220">  f.fr_typed = <span class="st">""</span>;</span>
+<span id="src-replay-loft-L221">  at = line.<span class="fn-call"><a href="stdlib-text.html">find</a></span>(<span class="st">" t \"</span><span class="st">");</span></span>
+<span id="src-replay-loft-L222">  <span class="kw">if</span> at {</span>
+<span id="src-replay-loft-L223">    typed = <span class="fn-call"><a href="stdlib-json.html">json_parse</a></span>(line[at! + <span class="nm">3..</span>]);</span>
+<span id="src-replay-loft-L224">    <span class="kw">if</span> <span class="fn-call"><a href="stdlib-json-reading-values.html">kind</a></span>(typed) != <span class="st">"JString"</span> { <span class="kw">return</span> <span class="st">"the typed text is no JSON string"</span>; }</span>
+<span id="src-replay-loft-L225">    f.fr_typed = typed.<span class="fn-call"><a href="stdlib-json-reading-values.html">as_text</a></span>() ?? <span class="st">""</span>;</span>
+<span id="src-replay-loft-L226">    rest = line[<span class="nm">0..</span>at!];</span>
+<span id="src-replay-loft-L227">  }</span>
+<span id="src-replay-loft-L228">  ts: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt; = [];</span>
+<span id="src-replay-loft-L229">  <span class="kw">for</span> t <span class="kw">in</span> rest.<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">' '</span>) { <span class="kw">if</span> t != <span class="st">""</span> { ts += [t]; } }</span>
+<span id="src-replay-loft-L230">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(ts) == <span class="nm">0</span> || !<span class="fn-call">is_number</span>(ts[<span class="nm">0</span>] ?? <span class="st">""</span>) { <span class="kw">return</span> <span class="st">"a frame starts with its time in microseconds"</span>; }</span>
+<span id="src-replay-loft-L231">  dt = <span class="fn-call">number</span>(ts[<span class="nm">0</span>] ?? <span class="st">""</span>);</span>
+<span id="src-replay-loft-L232">  <span class="kw">if</span> dt &lt; <span class="nm">0</span> { <span class="kw">return</span> <span class="st">"a frame of {dt} µs: a frame's time is never negative"</span>; }</span>
+<span id="src-replay-loft-L233">  f.fr_dt = dt;</span>
+<span id="src-replay-loft-L234">  i = <span class="nm">1</span>;</span>
+<span id="src-replay-loft-L235">  while i &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(ts) {</span>
+<span id="src-replay-loft-L236">    t = ts[i] ?? <span class="st">""</span>;</span>
+<span id="src-replay-loft-L237">    <span class="kw">if</span> (t.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"+"</span>) || t.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"-"</span>)) &amp;&amp; <span class="fn-call">is_number</span>(t[<span class="nm">1..</span>]) {</span>
+<span id="src-replay-loft-L238">      k = <span class="fn-call">number</span>(t[<span class="nm">1..</span>]);</span>
+<span id="src-replay-loft-L239">      <span class="kw">if</span> k &lt; <span class="nm">0</span> || k &gt;= <span class="en">TAPE_KEYS</span> { <span class="kw">return</span> <span class="st">"key {k}: a key code is 0 to {TAPE_KEYS - 1}"</span>; }</span>
+<span id="src-replay-loft-L240">      f.fr_keys[k] = t.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"+"</span>);</span>
+<span id="src-replay-loft-L241">      i += <span class="nm">1</span>;</span>
+<span id="src-replay-loft-L242">    } <span class="kw">else</span> <span class="kw">if</span> t == <span class="st">"p"</span> &amp;&amp; i + <span class="nm">2</span> &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(ts) &amp;&amp; <span class="fn-call">is_number</span>(ts[i + <span class="nm">1</span>] ?? <span class="st">""</span>) &amp;&amp; <span class="fn-call">is_number</span>(ts[i + <span class="nm">2</span>] ?? <span class="st">""</span>) {</span>
+<span id="src-replay-loft-L243">      f.fr_px = <span class="fn-call">number</span>(ts[i + <span class="nm">1</span>] ?? <span class="st">""</span>);</span>
+<span id="src-replay-loft-L244">      f.fr_py = <span class="fn-call">number</span>(ts[i + <span class="nm">2</span>] ?? <span class="st">""</span>);</span>
+<span id="src-replay-loft-L245">      i += <span class="nm">3</span>;</span>
+<span id="src-replay-loft-L246">    } <span class="kw">else</span> <span class="kw">if</span> (t == <span class="st">"b"</span> || t == <span class="st">"w"</span>) &amp;&amp; i + <span class="nm">1</span> &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(ts) &amp;&amp; <span class="fn-call">is_number</span>(ts[i + <span class="nm">1</span>] ?? <span class="st">""</span>) {</span>
+<span id="src-replay-loft-L247">      <span class="kw">if</span> t == <span class="st">"b"</span> { f.fr_buttons = <span class="fn-call">number</span>(ts[i + <span class="nm">1</span>] ?? <span class="st">""</span>); } <span class="kw">else</span> { f.fr_wheel = <span class="fn-call">number</span>(ts[i + <span class="nm">1</span>] ?? <span class="st">""</span>); }</span>
+<span id="src-replay-loft-L248">      i += <span class="nm">2</span>;</span>
+<span id="src-replay-loft-L249">    } <span class="kw">else</span> {</span>
+<span id="src-replay-loft-L250">      <span class="kw">return</span> <span class="st">"'{t}' is no part of a frame"</span>;</span>
+<span id="src-replay-loft-L251">    }</span>
+<span id="src-replay-loft-L252">  }</span>
+<span id="src-replay-loft-L253">  <span class="st">""</span></span>
+<span id="src-replay-loft-L254">}</span>
+<span id="src-replay-loft-L255"></span>
+<span id="src-replay-loft-L256"><span class="cm">// Whether line `l` is one a player passes over: empty, or a comment.</span></span>
+<span id="src-replay-loft-L257"><span class="kw">fn</span> <span class="fn-call">passed_over</span>(l: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> { l == <span class="st">""</span> || l.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"#"</span>) }</span>
+<span id="src-replay-loft-L258"></span>
+<span id="src-replay-loft-L259"><span class="cm">/// The tape `tape` (as `Recorder::tape` writes it) ready to play.  A tape that does not read</span></span>
+<span id="src-replay-loft-L260"><span class="cm">/// plays nothing, and `pl_why` names the line and what is wrong with it.</span></span>
+<span id="src-replay-loft-L261"><span class="cm">/// Example: @RPL-001</span></span>
+<span id="src-replay-loft-L262"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">player_of</span>(tape: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="en">Player</span> {</span>
+<span id="src-replay-loft-L263">  pl = <span class="en">Player</span> { pl_lines: [], pl_at: <span class="nm">0</span>, pl_keys: [], pl_values: [], pl_frames: <span class="nm">0</span>, pl_played: <span class="nm">0</span>, pl_duration: <span class="nm">0l</span>,</span>
+<span id="src-replay-loft-L264">                pl_elapsed: <span class="nm">0l</span>, pl_frame: <span class="fn-call">frame_new</span>(), pl_why: <span class="st">""</span> };</span>
+<span id="src-replay-loft-L265">  <span class="kw">for</span> l <span class="kw">in</span> tape.<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">'\n'</span>) { pl.pl_lines += [l.<span class="fn-call"><a href="stdlib-text.html">trim_end</a></span>()]; }</span>
+<span id="src-replay-loft-L266">  head = <span class="kw">false</span>;</span>
+<span id="src-replay-loft-L267">  check = <span class="fn-call">frame_new</span>();</span>
+<span id="src-replay-loft-L268">  <span class="kw">for</span> n <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(pl.pl_lines) {</span>
+<span id="src-replay-loft-L269">    l = pl.pl_lines[n] ?? <span class="st">""</span>;</span>
+<span id="src-replay-loft-L270">    <span class="kw">if</span> <span class="fn-call">passed_over</span>(l) { <span class="kw">continue</span>; }</span>
+<span id="src-replay-loft-L271">    <span class="kw">if</span> !head {</span>
+<span id="src-replay-loft-L272">      <span class="kw">if</span> !l.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"replay "</span>) || !<span class="fn-call">is_number</span>(l[<span class="nm">7..</span>]) {</span>
+<span id="src-replay-loft-L273">        pl.pl_why = <span class="st">"line {n + 1}: no tape — a tape starts with `replay {TAPE_VERSION}`"</span>;</span>
+<span id="src-replay-loft-L274">        <span class="kw">break</span>;</span>
+<span id="src-replay-loft-L275">      }</span>
+<span id="src-replay-loft-L276">      v = <span class="fn-call">number</span>(l[<span class="nm">7..</span>]);</span>
+<span id="src-replay-loft-L277">      <span class="kw">if</span> v &lt; <span class="nm">1</span> || v &gt; <span class="en">TAPE_VERSION</span> {</span>
+<span id="src-replay-loft-L278">        pl.pl_why = <span class="st">"line {n + 1}: a tape of version {v}; this library reads 1 to {TAPE_VERSION}"</span>;</span>
+<span id="src-replay-loft-L279">        <span class="kw">break</span>;</span>
+<span id="src-replay-loft-L280">      }</span>
+<span id="src-replay-loft-L281">      head = <span class="kw">true</span>;</span>
+<span id="src-replay-loft-L282">      <span class="kw">continue</span>;</span>
+<span id="src-replay-loft-L283">    }</span>
+<span id="src-replay-loft-L284">    <span class="kw">if</span> l.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"note "</span>) {</span>
+<span id="src-replay-loft-L285">      sp = l[<span class="nm">5..</span>].<span class="fn-call"><a href="stdlib-text.html">find</a></span>(<span class="st">" "</span>);</span>
+<span id="src-replay-loft-L286">      key = <span class="kw">if</span> sp { l[<span class="nm">5..5</span> + sp!] } <span class="kw">else</span> { <span class="st">""</span> };</span>
+<span id="src-replay-loft-L287">      value = <span class="kw">if</span> sp { <span class="fn-call"><a href="stdlib-json.html">json_parse</a></span>(l[<span class="nm">6</span> + sp!..]) } <span class="kw">else</span> { <span class="fn-call"><a href="stdlib-json-building-values.html">json_null</a></span>() };</span>
+<span id="src-replay-loft-L288">      <span class="kw">if</span> !<span class="fn-call">note_name</span>(key) || <span class="fn-call"><a href="stdlib-json-reading-values.html">kind</a></span>(value) != <span class="st">"JString"</span> {</span>
+<span id="src-replay-loft-L289">        pl.pl_why = <span class="st">"line {n + 1}: a note is `note &lt;name&gt; \"</span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;\<span class="st">"`"</span>;</span>
+<span id="src-replay-loft-L290">        <span class="kw">break</span>;</span>
+<span id="src-replay-loft-L291">      }</span>
+<span id="src-replay-loft-L292">      pl.pl_keys += [key];</span>
+<span id="src-replay-loft-L293">      pl.pl_values += [value.<span class="fn-call"><a href="stdlib-json-reading-values.html">as_text</a></span>() ?? <span class="st">""</span>];</span>
+<span id="src-replay-loft-L294">      <span class="kw">continue</span>;</span>
+<span id="src-replay-loft-L295">    }</span>
+<span id="src-replay-loft-L296">    why = <span class="fn-call">apply</span>(check, l);</span>
+<span id="src-replay-loft-L297">    <span class="kw">if</span> why != <span class="st">""</span> {</span>
+<span id="src-replay-loft-L298">      pl.pl_why = <span class="st">"line {n + 1}: {why}"</span>;</span>
+<span id="src-replay-loft-L299">      <span class="kw">break</span>;</span>
+<span id="src-replay-loft-L300">    }</span>
+<span id="src-replay-loft-L301">    pl.pl_frames += <span class="nm">1</span>;</span>
+<span id="src-replay-loft-L302">    pl.pl_duration += check.fr_dt <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i64</a></span>;</span>
+<span id="src-replay-loft-L303">  }</span>
+<span id="src-replay-loft-L304">  <span class="kw">if</span> pl.pl_why == <span class="st">""</span> &amp;&amp; !head { pl.pl_why = <span class="st">"no tape — it is empty"</span>; }</span>
+<span id="src-replay-loft-L305">  <span class="kw">if</span> pl.pl_why != <span class="st">""</span> {</span>
+<span id="src-replay-loft-L306">    pl.pl_frames = <span class="nm">0</span>;</span>
+<span id="src-replay-loft-L307">    pl.pl_duration = <span class="nm">0l</span>;</span>
+<span id="src-replay-loft-L308">    pl.pl_keys = [];</span>
+<span id="src-replay-loft-L309">    pl.pl_values = [];</span>
+<span id="src-replay-loft-L310">    pl.pl_at = <span class="bi"><a href="stdlib-text.html">len</a></span>(pl.pl_lines);</span>
+<span id="src-replay-loft-L311">  }</span>
+<span id="src-replay-loft-L312">  pl</span>
+<span id="src-replay-loft-L313">}</span>
+<span id="src-replay-loft-L314"></span>
+<span id="src-replay-loft-L315"><span class="cm">/// The tape in the file at `path`, ready to play: `player_of` its text; `pl_why` says so where</span></span>
+<span id="src-replay-loft-L316"><span class="cm">/// there is no such file.</span></span>
+<span id="src-replay-loft-L317"><span class="cm">/// Example: @RPL-006</span></span>
+<span id="src-replay-loft-L318"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">player_load</span>(path: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="en">Player</span> {</span>
+<span id="src-replay-loft-L319">  raw = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(path).<span class="fn-call"><a href="stdlib-file-system.html">content</a></span>() ?? <span class="st">""</span>;</span>
+<span id="src-replay-loft-L320">  pl = <span class="fn-call">player_of</span>(raw);</span>
+<span id="src-replay-loft-L321">  <span class="kw">if</span> raw == <span class="st">""</span> { pl.pl_why = <span class="st">"no tape at {path}"</span>; }</span>
+<span id="src-replay-loft-L322">  pl</span>
+<span id="src-replay-loft-L323">}</span>
+<span id="src-replay-loft-L324"></span>
+<span id="src-replay-loft-L325"><span class="cm">// The place in `pl_lines` of the next frame's line from `from` on; the number of lines at the end.</span></span>
+<span id="src-replay-loft-L326"><span class="kw">fn</span> <span class="fn-call">frame_line</span>(self: const <span class="en">Player</span>, from: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-replay-loft-L327">  n = from;</span>
+<span id="src-replay-loft-L328">  while n &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(self.pl_lines) {</span>
+<span id="src-replay-loft-L329">    l = self.pl_lines[n] ?? <span class="st">""</span>;</span>
+<span id="src-replay-loft-L330">    <span class="kw">if</span> !<span class="fn-call">passed_over</span>(l) &amp;&amp; !l.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"note "</span>) &amp;&amp; !l.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"replay "</span>) { <span class="kw">return</span> n; }</span>
+<span id="src-replay-loft-L331">    n += <span class="nm">1</span>;</span>
+<span id="src-replay-loft-L332">  }</span>
+<span id="src-replay-loft-L333">  n</span>
+<span id="src-replay-loft-L334">}</span>
+<span id="src-replay-loft-L335"></span>
+<span id="src-replay-loft-L336"><span class="cm">/// The next frame played: `pl_frame` becomes it.  False once the tape is played to its end,</span></span>
+<span id="src-replay-loft-L337"><span class="cm">/// `pl_frame` then staying the last frame.</span></span>
+<span id="src-replay-loft-L338"><span class="cm">/// Example: @RPL-001</span></span>
+<span id="src-replay-loft-L339"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">next</span>(self: <span class="en">Player</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-replay-loft-L340">  n = <span class="fn-call">frame_line</span>(self, self.pl_at);</span>
+<span id="src-replay-loft-L341">  <span class="kw">if</span> n &gt;= <span class="bi"><a href="stdlib-text.html">len</a></span>(self.pl_lines) {</span>
+<span id="src-replay-loft-L342">    self.pl_at = n;</span>
+<span id="src-replay-loft-L343">    <span class="kw">return</span> <span class="kw">false</span>;</span>
+<span id="src-replay-loft-L344">  }</span>
+<span id="src-replay-loft-L345">  _ = <span class="fn-call">apply</span>(self.pl_frame, self.pl_lines[n] ?? <span class="st">""</span>);</span>
+<span id="src-replay-loft-L346">  self.pl_at = n + <span class="nm">1</span>;</span>
+<span id="src-replay-loft-L347">  self.pl_played += <span class="nm">1</span>;</span>
+<span id="src-replay-loft-L348">  self.pl_elapsed += self.pl_frame.fr_dt <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i64</a></span>;</span>
+<span id="src-replay-loft-L349">  <span class="kw">true</span></span>
+<span id="src-replay-loft-L350">}</span>
+<span id="src-replay-loft-L351"></span>
+<span id="src-replay-loft-L352"><span class="cm">/// Whether frames are left to play.</span></span>
+<span id="src-replay-loft-L353"><span class="cm">/// Example: @RPL-001</span></span>
+<span id="src-replay-loft-L354"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">more</span>(self: const <span class="en">Player</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> { <span class="fn-call">frame_line</span>(self, self.pl_at) &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(self.pl_lines) }</span>
+<span id="src-replay-loft-L355"></span>
+<span id="src-replay-loft-L356"><span class="cm">/// The note named `key` on the tape (the last, where it was noted twice), `missing` where there</span></span>
+<span id="src-replay-loft-L357"><span class="cm">/// is none.</span></span>
+<span id="src-replay-loft-L358"><span class="cm">/// Example: @RPL-002</span></span>
+<span id="src-replay-loft-L359"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">note_of</span>(self: const <span class="en">Player</span>, key: <span class="ty"><a href="stdlib-types.html">text</a></span>, missing: <span class="ty"><a href="stdlib-types.html">text</a></span> = <span class="st">""</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-replay-loft-L360">  out = missing;</span>
+<span id="src-replay-loft-L361">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(self.pl_keys) { <span class="kw">if</span> (self.pl_keys[i] ?? <span class="st">""</span>) == key { out = self.pl_values[i] ?? missing; } }</span>
+<span id="src-replay-loft-L362">  out</span>
+<span id="src-replay-loft-L363">}</span>
+<span id="src-replay-loft-L364"></span>
+<span id="src-replay-loft-L365"><span class="cm">/// How many frames the tape holds.</span></span>
+<span id="src-replay-loft-L366"><span class="cm">/// Example: @RPL-001</span></span>
+<span id="src-replay-loft-L367"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">frames</span>(self: const <span class="en">Player</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { self.pl_frames }</span>
+<span id="src-replay-loft-L368"></span>
+<span id="src-replay-loft-L369"><span class="cm">/// How many frames are played.</span></span>
+<span id="src-replay-loft-L370"><span class="cm">/// Example: @RPL-001</span></span>
+<span id="src-replay-loft-L371"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">played</span>(self: const <span class="en">Player</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { self.pl_played }</span>
+<span id="src-replay-loft-L372"></span>
+<span id="src-replay-loft-L373"><span class="cm">/// How long the tape's frames took together, in microseconds.</span></span>
+<span id="src-replay-loft-L374"><span class="cm">/// Example: @RPL-001</span></span>
+<span id="src-replay-loft-L375"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">duration</span>(self: const <span class="en">Player</span>) -&gt; <span class="ty"><a href="stdlib-types.html">i64</a></span> { self.pl_duration }</span>
+<span id="src-replay-loft-L376"></span>
+<span id="src-replay-loft-L377"><span class="cm">/// How long the frames played so far took, in microseconds: the moment, counted from the tape's</span></span>
+<span id="src-replay-loft-L378"><span class="cm">/// start, at which the last frame played was read.</span></span>
+<span id="src-replay-loft-L379"><span class="cm">/// Example: @RPL-005</span></span>
+<span id="src-replay-loft-L380"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">elapsed</span>(self: const <span class="en">Player</span>) -&gt; <span class="ty"><a href="stdlib-types.html">i64</a></span> { self.pl_elapsed }</span>
+<span id="src-replay-loft-L381"></span>
+<span id="src-replay-loft-L382"><span class="cm">/// For a loop that replays at the pace the tape was recorded at: how many microseconds remain</span></span>
+<span id="src-replay-loft-L383"><span class="cm">/// before the next frame is due, `since` microseconds after the replay started — zero or less</span></span>
+<span id="src-replay-loft-L384"><span class="cm">/// when it is due now.  A loop that waits that long before each `next` plays the session at its</span></span>
+<span id="src-replay-loft-L385"><span class="cm">/// own speed; one that does not plays it as fast as it can, the same frames with the same times.</span></span>
+<span id="src-replay-loft-L386"><span class="cm">/// Zero once the tape is played to its end.</span></span>
+<span id="src-replay-loft-L387"><span class="cm">/// Example: @RPL-005</span></span>
+<span id="src-replay-loft-L388"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">due_in</span>(self: const <span class="en">Player</span>, since: <span class="ty"><a href="stdlib-types.html">i64</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">i64</a></span> {</span>
+<span id="src-replay-loft-L389">  n = <span class="fn-call">frame_line</span>(self, self.pl_at);</span>
+<span id="src-replay-loft-L390">  <span class="kw">if</span> n &gt;= <span class="bi"><a href="stdlib-text.html">len</a></span>(self.pl_lines) { <span class="kw">return</span> <span class="nm">0l</span>; }</span>
+<span id="src-replay-loft-L391">  ts = (self.pl_lines[n] ?? <span class="st">""</span>).<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">' '</span>);</span>
+<span id="src-replay-loft-L392">  dt = <span class="fn-call">number</span>(ts[<span class="nm">0</span>] ?? <span class="st">"0"</span>);</span>
+<span id="src-replay-loft-L393">  self.pl_elapsed + (dt <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i64</a></span>) - since</span>
+<span id="src-replay-loft-L394">}</span>
+</code></pre>
+<h2 id="tests-01-tape-loft">tests/01-tape.loft</h2>
+<pre class="src"><code><span id="tests-01-tape-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
+<span id="tests-01-tape-loft-L2"><span class="cm">// SPDX-License-Identifier: LGPL-3.0-or-later</span></span>
+<span id="tests-01-tape-loft-L3"><span class="cm">//</span></span>
+<span id="tests-01-tape-loft-L4"><span class="cm">// One test per use, each the worked example its functions point at (`// Example: @RPL-0NN`).</span></span>
+<span id="tests-01-tape-loft-L5"><span class="cm">// Every expected value below is written out by hand from the tape format in src/replay.loft,</span></span>
+<span id="tests-01-tape-loft-L6"><span class="cm">// not read back from what the library answered.</span></span>
+<span id="tests-01-tape-loft-L7"><span class="kw">use</span> replay::*;</span>
+<span id="tests-01-tape-loft-L8"></span>
+<span id="tests-01-tape-loft-L9"><span class="cm">// Key codes as `graphics` numbers them.</span></span>
+<span id="tests-01-tape-loft-L10">const <span class="en">K_W</span> = <span class="nm">119</span>;</span>
+<span id="tests-01-tape-loft-L11">const <span class="en">K_A</span> = <span class="nm">97</span>;</span>
+<span id="tests-01-tape-loft-L12">const <span class="en">K_SPACE</span> = <span class="nm">32</span>;</span>
+<span id="tests-01-tape-loft-L13"></span>
+<span id="tests-01-tape-loft-L14"><span class="cm">// A frame of `dt` µs with `keys` down and the pointer at (px, py).</span></span>
+<span id="tests-01-tape-loft-L15"><span class="kw">fn</span> <span class="fn-call">frame_of</span>(dt: <span class="ty"><a href="stdlib-types.html">integer</a></span>, keys: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, px: <span class="ty"><a href="stdlib-types.html">integer</a></span> = -<span class="nm">1</span>, py: <span class="ty"><a href="stdlib-types.html">integer</a></span> = -<span class="nm">1</span>) -&gt; <span class="en">Frame</span> {</span>
+<span id="tests-01-tape-loft-L16">  f = <span class="fn-call">frame_new</span>(dt);</span>
+<span id="tests-01-tape-loft-L17">  <span class="kw">for</span> k <span class="kw">in</span> keys { f.fr_keys[k] = <span class="kw">true</span>; }</span>
+<span id="tests-01-tape-loft-L18">  f.fr_px = px;</span>
+<span id="tests-01-tape-loft-L19">  f.fr_py = py;</span>
+<span id="tests-01-tape-loft-L20">  f</span>
+<span id="tests-01-tape-loft-L21">}</span>
+<span id="tests-01-tape-loft-L22"></span>
+<span id="tests-01-tape-loft-L23"><span class="cm">// What a frame holds, as one line to compare: its time, the keys down, the pointer, the buttons,</span></span>
+<span id="tests-01-tape-loft-L24"><span class="cm">// the wheel and the typed text.</span></span>
+<span id="tests-01-tape-loft-L25"><span class="kw">fn</span> <span class="fn-call">seen</span>(f: const <span class="en">Frame</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="tests-01-tape-loft-L26">  down = <span class="st">""</span>;</span>
+<span id="tests-01-tape-loft-L27">  <span class="kw">for</span> k <span class="kw">in</span> <span class="nm">0..</span><span class="en">TAPE_KEYS</span> { <span class="kw">if</span> f.<span class="fn-call">key_down</span>(k) { down += <span class="kw">if</span> down == <span class="st">""</span> { <span class="st">"{k}"</span> } <span class="kw">else</span> { <span class="st">"+{k}"</span> }; } }</span>
+<span id="tests-01-tape-loft-L28">  <span class="st">"{f.fr_dt} [{down}] ({f.fr_px},{f.fr_py}) b{f.fr_buttons} w{f.fr_wheel} t'{f.fr_typed}'"</span></span>
+<span id="tests-01-tape-loft-L29">}</span>
+<span id="tests-01-tape-loft-L30"></span>
+<span id="tests-01-tape-loft-L31"><span class="cm">// @RPL-001 — a session recorded frame by frame and played back gives the same frames, in order</span></span>
+<span id="tests-01-tape-loft-L32"><span class="cm">// and with their own times: an action scene's uneven frames come back as they were.</span></span>
+<span id="tests-01-tape-loft-L33"><span class="kw">fn</span> <span class="fn-call">test_frames_come_back_as_they_went_in</span>() {</span>
+<span id="tests-01-tape-loft-L34">  rec = <span class="fn-call">recorder_new</span>();</span>
+<span id="tests-01-tape-loft-L35">  went: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt; = [];</span>
+<span id="tests-01-tape-loft-L36">  f1 = <span class="fn-call">frame_of</span>(<span class="nm">16667</span>, [<span class="en">K_W</span>], <span class="nm">320</span>, <span class="nm">200</span>);</span>
+<span id="tests-01-tape-loft-L37">  f2 = <span class="fn-call">frame_of</span>(<span class="nm">33410</span>, [<span class="en">K_W</span>, <span class="en">K_SPACE</span>], <span class="nm">321</span>, <span class="nm">200</span>);</span>
+<span id="tests-01-tape-loft-L38">  f2.fr_buttons = <span class="nm">1</span>;</span>
+<span id="tests-01-tape-loft-L39">  f3 = <span class="fn-call">frame_of</span>(<span class="nm">8001</span>, [<span class="en">K_A</span>], <span class="nm">321</span>, <span class="nm">200</span>);</span>
+<span id="tests-01-tape-loft-L40">  f3.fr_wheel = -<span class="nm">2</span>;</span>
+<span id="tests-01-tape-loft-L41">  f4 = <span class="fn-call">frame_of</span>(<span class="nm">16650</span>, [], -<span class="nm">1</span>, -<span class="nm">1</span>);</span>
+<span id="tests-01-tape-loft-L42">  <span class="kw">for</span> f <span class="kw">in</span> [f1, f2, f3, f4] {</span>
+<span id="tests-01-tape-loft-L43">    rec.<span class="fn-call">record</span>(f);</span>
+<span id="tests-01-tape-loft-L44">    went += [<span class="fn-call">seen</span>(f)];</span>
+<span id="tests-01-tape-loft-L45">  }</span>
+<span id="tests-01-tape-loft-L46">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rec.<span class="fn-call">frames</span>() == <span class="nm">4</span>, <span class="st">"frames recorded: {rec.frames()}"</span>);</span>
+<span id="tests-01-tape-loft-L47">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rec.<span class="fn-call">elapsed</span>() == <span class="nm">74728l</span>, <span class="st">"recorded time: {rec.elapsed()}"</span>);</span>
+<span id="tests-01-tape-loft-L48">  pl = <span class="fn-call">player_of</span>(rec.<span class="fn-call">tape</span>());</span>
+<span id="tests-01-tape-loft-L49">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.pl_why == <span class="st">""</span>, <span class="st">"the tape read: {pl.pl_why}"</span>);</span>
+<span id="tests-01-tape-loft-L50">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">frames</span>() == <span class="nm">4</span> &amp;&amp; pl.<span class="fn-call">duration</span>() == <span class="nm">74728l</span>, <span class="st">"{pl.frames()} frames, {pl.duration()} µs"</span>);</span>
+<span id="tests-01-tape-loft-L51">  came: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt; = [];</span>
+<span id="tests-01-tape-loft-L52">  while pl.<span class="fn-call">next</span>() { came += [<span class="fn-call">seen</span>(pl.pl_frame)]; }</span>
+<span id="tests-01-tape-loft-L53">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(came == went, <span class="st">"played back {came}, recorded {went}"</span>);</span>
+<span id="tests-01-tape-loft-L54">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">played</span>() == <span class="nm">4</span> &amp;&amp; !pl.<span class="fn-call">more</span>(), <span class="st">"played {pl.played()}"</span>);</span>
+<span id="tests-01-tape-loft-L55">  <span class="cm">// the wheel turned in frame 3 alone, and the button let go: frame 4 has neither</span></span>
+<span id="tests-01-tape-loft-L56">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(came[<span class="nm">3</span>] == <span class="st">"16650 [] (-1,-1) b0 w0 t''"</span>, <span class="st">"frame 4: {came[3]}"</span>);</span>
+<span id="tests-01-tape-loft-L57">}</span>
+<span id="tests-01-tape-loft-L58"></span>
+<span id="tests-01-tape-loft-L59"><span class="cm">// @RPL-002 — notes say what the session started from, any text; a name that is no word is refused.</span></span>
+<span id="tests-01-tape-loft-L60"><span class="kw">fn</span> <span class="fn-call">test_notes_say_where_it_started</span>() {</span>
+<span id="tests-01-tape-loft-L61">  rec = <span class="fn-call">recorder_new</span>();</span>
+<span id="tests-01-tape-loft-L62">  rec.<span class="fn-call">note</span>(<span class="st">"place"</span>, <span class="st">"orbury"</span>);</span>
+<span id="tests-01-tape-loft-L63">  rec.<span class="fn-call">note</span>(<span class="st">"save"</span>, <span class="st">"{{\n  \"</span>clock\<span class="st">": 12\n}}\n"</span>);</span>
+<span id="tests-01-tape-loft-L64">  rec.<span class="fn-call">note</span>(<span class="st">"bad name"</span>, <span class="st">"x"</span>);</span>
+<span id="tests-01-tape-loft-L65">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rec.rc_why == <span class="st">"a note named 'bad name': a note's name is one word"</span>, <span class="st">"why: {rec.rc_why}"</span>);</span>
+<span id="tests-01-tape-loft-L66">  rec.<span class="fn-call">note</span>(<span class="st">"place"</span>, <span class="st">"the first climb"</span>);</span>
+<span id="tests-01-tape-loft-L67">  rec.<span class="fn-call">record</span>(<span class="fn-call">frame_new</span>(<span class="nm">1000</span>));</span>
+<span id="tests-01-tape-loft-L68">  pl = <span class="fn-call">player_of</span>(rec.<span class="fn-call">tape</span>());</span>
+<span id="tests-01-tape-loft-L69">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.pl_why == <span class="st">""</span>, <span class="st">"the tape read: {pl.pl_why}"</span>);</span>
+<span id="tests-01-tape-loft-L70">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">note_of</span>(<span class="st">"place"</span>) == <span class="st">"the first climb"</span>, <span class="st">"the last note named place: {pl.note_of("</span>place<span class="st">")}"</span>);</span>
+<span id="tests-01-tape-loft-L71">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">note_of</span>(<span class="st">"save"</span>) == <span class="st">"{{\n  \"</span>clock\<span class="st">": 12\n}}\n"</span>, <span class="st">"a note over lines: {pl.note_of("</span>save<span class="st">")}"</span>);</span>
+<span id="tests-01-tape-loft-L72">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">note_of</span>(<span class="st">"seed"</span>, <span class="st">"none"</span>) == <span class="st">"none"</span>, <span class="st">"a missing note: {pl.note_of("</span>seed<span class="st">", "</span>none<span class="st">")}"</span>);</span>
+<span id="tests-01-tape-loft-L73">}</span>
+<span id="tests-01-tape-loft-L74"></span>
+<span id="tests-01-tape-loft-L75"><span class="cm">// @RPL-003 — the tape is text a person can read and write: each line the frame's time and what</span></span>
+<span id="tests-01-tape-loft-L76"><span class="cm">// changed since the frame before.</span></span>
+<span id="tests-01-tape-loft-L77"><span class="kw">fn</span> <span class="fn-call">test_the_tape_is_readable_text</span>() {</span>
+<span id="tests-01-tape-loft-L78">  rec = <span class="fn-call">recorder_new</span>();</span>
+<span id="tests-01-tape-loft-L79">  rec.<span class="fn-call">note</span>(<span class="st">"seed"</span>, <span class="st">"7"</span>);</span>
+<span id="tests-01-tape-loft-L80">  rec.<span class="fn-call">record</span>(<span class="fn-call">frame_of</span>(<span class="nm">16667</span>, [<span class="en">K_W</span>], <span class="nm">320</span>, <span class="nm">200</span>));</span>
+<span id="tests-01-tape-loft-L81">  rec.<span class="fn-call">record</span>(<span class="fn-call">frame_of</span>(<span class="nm">16702</span>, [<span class="en">K_W</span>], <span class="nm">320</span>, <span class="nm">200</span>));</span>
+<span id="tests-01-tape-loft-L82">  f = <span class="fn-call">frame_of</span>(<span class="nm">16650</span>, [<span class="en">K_SPACE</span>], <span class="nm">320</span>, <span class="nm">200</span>);</span>
+<span id="tests-01-tape-loft-L83">  f.fr_buttons = <span class="nm">1</span>;</span>
+<span id="tests-01-tape-loft-L84">  f.fr_wheel = -<span class="nm">1</span>;</span>
+<span id="tests-01-tape-loft-L85">  f.fr_typed = <span class="st">"a \"</span>b\<span class="st">""</span>;</span>
+<span id="tests-01-tape-loft-L86">  rec.<span class="fn-call">record</span>(f);</span>
+<span id="tests-01-tape-loft-L87">  want = <span class="st">"replay 1\nnote seed \"</span><span class="nm">7</span>\<span class="st">"\n16667 +119 p 320 200\n16702\n16650 +32 -119 b 1 w -1 t \"</span>a \\\<span class="st">"b\\\"</span>\<span class="st">"\n"</span>;</span>
+<span id="tests-01-tape-loft-L88">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rec.<span class="fn-call">tape</span>() == want, <span class="st">"the tape:\n{rec.tape()}"</span>);</span>
+<span id="tests-01-tape-loft-L89">  <span class="cm">// and one written by hand plays as well</span></span>
+<span id="tests-01-tape-loft-L90">  pl = <span class="fn-call">player_of</span>(<span class="st">"replay 1\n# a jump\n20000 +32\n\n20000 -32 p 5 6 t \"</span>é ✓\<span class="st">"\n"</span>);</span>
+<span id="tests-01-tape-loft-L91">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.pl_why == <span class="st">""</span>, <span class="st">"a hand-written tape: {pl.pl_why}"</span>);</span>
+<span id="tests-01-tape-loft-L92">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">next</span>() &amp;&amp; <span class="fn-call">seen</span>(pl.pl_frame) == <span class="st">"20000 [32] (-1,-1) b0 w0 t''"</span>, <span class="st">"first: {seen(pl.pl_frame)}"</span>);</span>
+<span id="tests-01-tape-loft-L93">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">next</span>() &amp;&amp; <span class="fn-call">seen</span>(pl.pl_frame) == <span class="st">"20000 [] (5,6) b0 w0 t'é ✓'"</span>, <span class="st">"second: {seen(pl.pl_frame)}"</span>);</span>
+<span id="tests-01-tape-loft-L94">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!pl.<span class="fn-call">next</span>(), <span class="st">"a third frame"</span>);</span>
+<span id="tests-01-tape-loft-L95">}</span>
+<span id="tests-01-tape-loft-L96"></span>
+<span id="tests-01-tape-loft-L97"><span class="cm">// @RPL-004 — a tape that does not read plays nothing and says which line is wrong.</span></span>
+<span id="tests-01-tape-loft-L98"><span class="kw">fn</span> <span class="fn-call">test_a_bad_tape_says_its_line</span>() {</span>
+<span id="tests-01-tape-loft-L99">  cases = [</span>
+<span id="tests-01-tape-loft-L100">    (<span class="st">""</span>, <span class="st">"no tape — it is empty"</span>),</span>
+<span id="tests-01-tape-loft-L101">    (<span class="st">"16667 +119\n"</span>, <span class="st">"line 1: no tape — a tape starts with `replay 1`"</span>),</span>
+<span id="tests-01-tape-loft-L102">    (<span class="st">"replay 2\n10 +1\n"</span>, <span class="st">"line 1: a tape of version 2; this library reads 1 to 1"</span>),</span>
+<span id="tests-01-tape-loft-L103">    (<span class="st">"replay 1\n10 +1\n10 x 4\n"</span>, <span class="st">"line 3: 'x' is no part of a frame"</span>),</span>
+<span id="tests-01-tape-loft-L104">    (<span class="st">"replay 1\n-5 +1\n"</span>, <span class="st">"line 2: a frame of -5 µs: a frame's time is never negative"</span>),</span>
+<span id="tests-01-tape-loft-L105">    (<span class="st">"replay 1\n10 +300\n"</span>, <span class="st">"line 2: key 300: a key code is 0 to 255"</span>),</span>
+<span id="tests-01-tape-loft-L106">    (<span class="st">"replay 1\n10 p 4\n"</span>, <span class="st">"line 2: 'p' is no part of a frame"</span>),</span>
+<span id="tests-01-tape-loft-L107">    (<span class="st">"replay 1\n10 t \"</span>open\n<span class="st">", "</span>line <span class="nm">2</span>: the typed <span class="ty"><a href="stdlib-types.html">text</a></span> is no <span class="en">JSON</span> string<span class="st">"),</span></span>
+<span id="tests-01-tape-loft-L108">    (<span class="st">"replay 1\nnote seed 7\n"</span>, <span class="st">"line 2: a note is `note &lt;name&gt; \"</span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;\<span class="st">"`"</span>)</span>
+<span id="tests-01-tape-loft-L109">  ];</span>
+<span id="tests-01-tape-loft-L110">  <span class="kw">for</span> c <span class="kw">in</span> cases {</span>
+<span id="tests-01-tape-loft-L111">    pl = <span class="fn-call">player_of</span>(c.<span class="nm">0</span>);</span>
+<span id="tests-01-tape-loft-L112">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.pl_why == c.<span class="nm">1</span>, <span class="st">"{c.0}: said '{pl.pl_why}'"</span>);</span>
+<span id="tests-01-tape-loft-L113">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">frames</span>() == <span class="nm">0</span> &amp;&amp; !pl.<span class="fn-call">next</span>() &amp;&amp; pl.<span class="fn-call">note_of</span>(<span class="st">"seed"</span>) == <span class="st">""</span>, <span class="st">"{c.0}: played"</span>);</span>
+<span id="tests-01-tape-loft-L114">  }</span>
+<span id="tests-01-tape-loft-L115">  <span class="cm">// and the recorder refuses a frame of negative time instead of writing an unreadable tape</span></span>
+<span id="tests-01-tape-loft-L116">  rec = <span class="fn-call">recorder_new</span>();</span>
+<span id="tests-01-tape-loft-L117">  rec.<span class="fn-call">record</span>(<span class="fn-call">frame_new</span>(-<span class="nm">1</span>));</span>
+<span id="tests-01-tape-loft-L118">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rec.<span class="fn-call">frames</span>() == <span class="nm">0</span> &amp;&amp; rec.rc_why == <span class="st">"frame 1 took -1 µs: a frame's time is never negative"</span>, <span class="st">"why: {rec.rc_why}"</span>);</span>
+<span id="tests-01-tape-loft-L119">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">player_of</span>(rec.<span class="fn-call">tape</span>()).pl_why == <span class="st">""</span>, <span class="st">"the tape after the refusal"</span>);</span>
+<span id="tests-01-tape-loft-L120">}</span>
+<span id="tests-01-tape-loft-L121"></span>
+<span id="tests-01-tape-loft-L122"><span class="cm">// @RPL-005 — replayed at the pace it was recorded: the next frame is due once its time has passed.</span></span>
+<span id="tests-01-tape-loft-L123"><span class="kw">fn</span> <span class="fn-call">test_a_replay_keeps_the_recorded_pace</span>() {</span>
+<span id="tests-01-tape-loft-L124">  pl = <span class="fn-call">player_of</span>(<span class="st">"replay 1\n16000\n20000 +32\n9000\n"</span>);</span>
+<span id="tests-01-tape-loft-L125">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">due_in</span>(<span class="nm">0l</span>) == <span class="nm">16000l</span>, <span class="st">"the first frame is due after its own time: {pl.due_in(0l)}"</span>);</span>
+<span id="tests-01-tape-loft-L126">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">due_in</span>(<span class="nm">16500l</span>) == -<span class="nm">500l</span>, <span class="st">"late: {pl.due_in(16500l)}"</span>);</span>
+<span id="tests-01-tape-loft-L127">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">next</span>() &amp;&amp; pl.<span class="fn-call">elapsed</span>() == <span class="nm">16000l</span>, <span class="st">"after one: {pl.elapsed()}"</span>);</span>
+<span id="tests-01-tape-loft-L128">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">due_in</span>(<span class="nm">16500l</span>) == <span class="nm">19500l</span>, <span class="st">"the second, 36000 µs in: {pl.due_in(16500l)}"</span>);</span>
+<span id="tests-01-tape-loft-L129">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">next</span>() &amp;&amp; pl.<span class="fn-call">next</span>() &amp;&amp; pl.<span class="fn-call">elapsed</span>() == <span class="nm">45000l</span>, <span class="st">"after three: {pl.elapsed()}"</span>);</span>
+<span id="tests-01-tape-loft-L130">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.<span class="fn-call">due_in</span>(<span class="nm">50000l</span>) == <span class="nm">0l</span> &amp;&amp; !pl.<span class="fn-call">more</span>(), <span class="st">"past the end: {pl.due_in(50000l)}"</span>);</span>
+<span id="tests-01-tape-loft-L131">}</span>
+<span id="tests-01-tape-loft-L132"></span>
+<span id="tests-01-tape-loft-L133"><span class="cm">// @RPL-006 — a tape written to a file as the frames come: what was written is on disk before</span></span>
+<span id="tests-01-tape-loft-L134"><span class="cm">// the recording ends, and the file plays back as the tape in memory does.</span></span>
+<span id="tests-01-tape-loft-L135"><span class="kw">fn</span> <span class="fn-call">test_a_tape_on_disk_is_written_as_it_goes</span>() {</span>
+<span id="tests-01-tape-loft-L136">  path = <span class="st">"replay-test-06.tape"</span>;</span>
+<span id="tests-01-tape-loft-L137">  rec = <span class="fn-call">recorder_to</span>(path);</span>
+<span id="tests-01-tape-loft-L138">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rec.rc_why == <span class="st">""</span>, <span class="st">"opened: {rec.rc_why}"</span>);</span>
+<span id="tests-01-tape-loft-L139">  rec.<span class="fn-call">note</span>(<span class="st">"place"</span>, <span class="st">"the cellar"</span>);</span>
+<span id="tests-01-tape-loft-L140">  rec.<span class="fn-call">record</span>(<span class="fn-call">frame_of</span>(<span class="nm">16667</span>, [<span class="en">K_W</span>]));</span>
+<span id="tests-01-tape-loft-L141">  rec.<span class="fn-call">record</span>(<span class="fn-call">frame_of</span>(<span class="nm">16667</span>, []));</span>
+<span id="tests-01-tape-loft-L142">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(path).<span class="fn-call"><a href="stdlib-file-system.html">content</a></span>() ?? <span class="st">""</span>) == <span class="st">"replay 1\nnote place \"</span>the cellar\<span class="st">"\n16667 +119\n16667 -119\n"</span>,</span>
+<span id="tests-01-tape-loft-L143">         <span class="st">"on disk while recording: {file(path).content() ?? "</span><span class="st">"}"</span>);</span>
+<span id="tests-01-tape-loft-L144">  rec.<span class="fn-call">record</span>(<span class="fn-call">frame_of</span>(<span class="nm">5</span>, [<span class="en">K_A</span>]));</span>
+<span id="tests-01-tape-loft-L145">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(path).<span class="fn-call"><a href="stdlib-file-system.html">content</a></span>() ?? <span class="st">""</span>) == rec.<span class="fn-call">tape</span>(), <span class="st">"the file is the tape: {file(path).content() ?? "</span><span class="st">"}"</span>);</span>
+<span id="tests-01-tape-loft-L146">  pl = <span class="fn-call">player_load</span>(path);</span>
+<span id="tests-01-tape-loft-L147">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pl.pl_why == <span class="st">""</span> &amp;&amp; pl.<span class="fn-call">frames</span>() == <span class="nm">3</span> &amp;&amp; pl.<span class="fn-call">note_of</span>(<span class="st">"place"</span>) == <span class="st">"the cellar"</span>, <span class="st">"loaded: {pl.pl_why}"</span>);</span>
+<span id="tests-01-tape-loft-L148">  _ = <span class="fn-call"><a href="stdlib-files-and-directories.html">delete</a></span>(path);</span>
+<span id="tests-01-tape-loft-L149">  gone = <span class="fn-call">player_load</span>(path);</span>
+<span id="tests-01-tape-loft-L150">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(gone.pl_why == <span class="st">"no tape at {path}"</span> &amp;&amp; !gone.<span class="fn-call">next</span>(), <span class="st">"a missing file: {gone.pl_why}"</span>);</span>
+<span id="tests-01-tape-loft-L151">}</span>
+</code></pre>
+
+  </article>
+<script src="search-index.js"></script>
+<script src="search.js"></script>
+<script>
+(function(){
+var m={"Keywords":"keywords","Texts":"texts","Integers":"integers","Boolean":"boolean","Float":"float","Functions":"functions","Vector":"vector","Structs":"structs","Enums":"enums","Sorted":"sorted","Index":"index","Hash":"hash","File":"file","Lexer":"lexer","Parser":"parser","Libraries":"libraries","Store Locks":"store_locks","Parallel execution":"parallel_execution","Logging":"logging","Time":"time","Safety":"safety","JSON":"json","Generics":"generics","Closures":"closures","Coroutines":"coroutines","Tuples":"tuples","Match":"match","Formatting":"formatting"};
+var h=document.querySelector('h1');
+if(!h)return;
+var key=m[h.textContent];
+if(!key)return;
+var a=document.createElement('a');
+a.className='playground-link';
+a.href='playground.html?example='+key;
+a.textContent='\u25B6 Try in Playground';
+h.parentNode.insertBefore(a,h.nextSibling);
+})();
+</script>
+</body>
+</html>

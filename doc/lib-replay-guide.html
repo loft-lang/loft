@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>replay guide — Loft, a programming language for small browser games</title>
+  <meta name="description" content="Getting started with the loft library replay — a runnable guide that is itself a loft program, so every example in it compiles.">
+<link rel="canonical" href="https://loft-lang.org/loft/lib-replay-guide.html">
+<meta property="og:title" content="replay guide — Loft, a programming language for small browser games">
+<meta property="og:description" content="Getting started with the loft library replay — a runnable guide that is itself a loft program, so every example in it compiles.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://loft-lang.org/loft/lib-replay-guide.html">
+<meta property="og:image" content="https://loft-lang.org/loft/images/hero-brick-buster.png">
+<meta property="og:site_name" content="Loft">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="replay guide — Loft, a programming language for small browser games">
+<meta name="twitter:description" content="Getting started with the loft library replay — a runnable guide that is itself a loft program, so every example in it compiles.">
+<meta name="twitter:image" content="https://loft-lang.org/loft/images/hero-brick-buster.png">
+<link rel="stylesheet" href="style.css">
+<style>.playground-link{display:inline-block;margin:0.3em 0 0.8em;padding:4px 12px;background:#2563eb;color:#fff;border-radius:4px;text-decoration:none;font-size:0.85em}.playground-link:hover{filter:brightness(1.15)}@media print{.playground-link{display:none}}</style>
+</head>
+<body>
+<nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
+<h1>replay guide</h1>
+<article>
+<p><a href="lib-replay.html">← replay</a> · <a href="lib-replay-api.html">API reference</a> · <a href="lib-replay-src.html">source</a></p>
+<p><code>replay</code> keeps a play session's input on a tape: each frame's keys, pointer, buttons, wheel and typed text, and how long the frame took.  The game hands each frame in while it is played by hand, and takes each frame out again on replay.  It reads no device and no clock, so the game decides where its input comes from — and on replay, that is the tape.</p>
+<pre><code><span class="kw">use</span> replay::*;</code></pre>
+<p>The keys of this example, as <code>graphics</code> numbers them.</p>
+<pre><code>const <span class="en">K_RIGHT</span> = <span class="nm">100</span>;
+const <span class="en">K_JUMP</span> = <span class="nm">32</span>;</code></pre>
+<p>A tiny simulation: a runner that moves right while D is down and jumps on a press of Space, stepped by the frame's own time.  The same input with the same times gives the same run.</p>
+<pre><code><span class="kw">struct</span> <span class="en">Runner</span> { x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, vy: <span class="ty"><a href="stdlib-types.html">float</a></span>, jumps: <span class="ty"><a href="stdlib-types.html">integer</a></span>, was_jump: <span class="ty"><a href="stdlib-types.html">boolean</a></span> }</code></pre>
+<pre><code><span class="kw">fn</span> <span class="fn-call">step</span>(r: <span class="en">Runner</span>, f: const <span class="en">Frame</span>) {
+  dt = (f.fr_dt <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>) / <span class="nm">1000000.0</span>;
+  <span class="kw">if</span> f.<span class="fn-call">key_down</span>(<span class="en">K_RIGHT</span>) { r.x += <span class="nm">4.0</span> * dt; }
+  jump = f.<span class="fn-call">key_down</span>(<span class="en">K_JUMP</span>);
+  <span class="kw">if</span> jump &amp;&amp; !r.was_jump &amp;&amp; r.y == <span class="nm">0.0</span> {
+    r.vy = <span class="nm">5.0</span>;
+    r.jumps += <span class="nm">1</span>;
+  }
+  r.was_jump = jump;
+  r.y += r.vy * dt;
+  r.vy -= <span class="nm">9.8</span> * dt;
+  <span class="kw">if</span> r.y &lt; <span class="nm">0.0</span> {
+    r.y = <span class="nm">0.0</span>;
+    r.vy = <span class="nm">0.0</span>;
+  }
+}</code></pre>
+<pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
+<h2 id="recording">Recording</h2>
+<p>Each frame the game reads its input as it always does, puts it in a <code>Frame</code> with the time the frame took, steps the simulation with it — and hands the same frame to the recorder. A note says what the session started from.</p>
+<pre><code>  rec = <span class="fn-call">recorder_new</span>();
+  rec.<span class="fn-call">note</span>(<span class="st">"level"</span>, <span class="st">"the first climb"</span>);
+  live = <span class="en">Runner</span> { x: <span class="nm">0.0</span>, y: <span class="nm">0.0</span>, vy: <span class="nm">0.0</span>, jumps: <span class="nm">0</span>, was_jump: <span class="kw">false</span> };
+  times = [<span class="nm">16667</span>, <span class="nm">16702</span>, <span class="nm">33400</span>, <span class="nm">16650</span>, <span class="nm">8000</span>, <span class="nm">16667</span>, <span class="nm">25000</span>, <span class="nm">16667</span>];
+  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(times) {
+    f = <span class="fn-call">frame_new</span>(times[i] ?? <span class="nm">0</span>);
+    f.fr_keys[<span class="en">K_RIGHT</span>] = i &gt;= <span class="nm">1</span>;
+    f.fr_keys[<span class="en">K_JUMP</span>] = i == <span class="nm">2</span> || i == <span class="nm">3</span>;
+    <span class="fn-call">step</span>(live, f);
+    rec.<span class="fn-call">record</span>(f);
+  }
+  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"recorded {rec.frames()} frames, {rec.elapsed()} µs"</span>);</code></pre>
+<h2 id="replaying">Replaying</h2>
+<p>On replay the frames come from the tape: the same keys, and the same frame times however fast this machine runs, so the run ends where the recorded one did.</p>
+<pre><code>  pl = <span class="fn-call">player_of</span>(rec.<span class="fn-call">tape</span>());
+  again = <span class="en">Runner</span> { x: <span class="nm">0.0</span>, y: <span class="nm">0.0</span>, vy: <span class="nm">0.0</span>, jumps: <span class="nm">0</span>, was_jump: <span class="kw">false</span> };
+  while pl.<span class="fn-call">next</span>() { <span class="fn-call">step</span>(again, pl.pl_frame); }
+  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"replayed {pl.played()} frames of '{pl.note_of("</span>level<span class="st">")}': x {again.x:.4} y {again.y:.4}, {again.jumps} jump"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(again.x == live.x &amp;&amp; again.y == live.y &amp;&amp; again.jumps == <span class="nm">1</span>, <span class="st">"the replay ran as the session did"</span>);
+}</code></pre>
+<p>That prints:</p>
+<pre><code>  recorded 8 frames, 149753 µs
+  replayed 8 frames of 'the first climb': x 0.5323 y 0.5285, 1 jump
+</code></pre>
+<h2 id="the-tape">The tape</h2>
+<p><code>rec.tape()</code> is text: the frame's time, then what changed — <code>+100</code> D went down, <code>+32</code> Space, <code>-32</code> Space let go.  A tape can be saved (<code>recorder_to(path)</code> writes it as it goes) and read back with <code>player_load(path)</code>; a person can read it, compare two, or write one by hand.</p>
+
+  </article>
+<script src="search-index.js"></script>
+<script src="search.js"></script>
+<script>
+(function(){
+var m={"Keywords":"keywords","Texts":"texts","Integers":"integers","Boolean":"boolean","Float":"float","Functions":"functions","Vector":"vector","Structs":"structs","Enums":"enums","Sorted":"sorted","Index":"index","Hash":"hash","File":"file","Lexer":"lexer","Parser":"parser","Libraries":"libraries","Store Locks":"store_locks","Parallel execution":"parallel_execution","Logging":"logging","Time":"time","Safety":"safety","JSON":"json","Generics":"generics","Closures":"closures","Coroutines":"coroutines","Tuples":"tuples","Match":"match","Formatting":"formatting"};
+var h=document.querySelector('h1');
+if(!h)return;
+var key=m[h.textContent];
+if(!key)return;
+var a=document.createElement('a');
+a.className='playground-link';
+a.href='playground.html?example='+key;
+a.textContent='\u25B6 Try in Playground';
+h.parentNode.insertBefore(a,h.nextSibling);
+})();
+</script>
+</body>
+</html>
