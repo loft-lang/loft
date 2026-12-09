@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// The same literal in a function that answers nothing (and in `main`): the line is printed, then the store is freed twice.
+// EXPECT: 1/[9,9]
+struct HV { r: vector<integer>, w: integer }
+fn c0() { v = [1, 2, 3]; h = HV { w: { v = [9, 9]; 1 }, r: v }; println("{h.w}/{h.r}"); }
+fn main() { c0(); }

@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// Unlike C, `&`, `|` and `^` bind tighter than a comparison: `a & 1 == 1` is `(a & 1) == 1`.
+// EXPECT: true true true true
+fn main() { a = 3; println("{a & 1 == 1} {a ^ 1 < 5} {1 | 2 == 3} {6 & 3 != 0}"); }

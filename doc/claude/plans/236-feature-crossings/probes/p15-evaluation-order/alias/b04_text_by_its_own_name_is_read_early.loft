@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// The control of b03: the same calls on `s` itself.
+// EXPECT: old/1 old/1 true
+fn wt(s: &text) -> integer { s = "NEW"; 1 }
+fn wto(s: &text) -> text { s = "NEW"; "old" }
+fn see(r: text, w: integer) -> text { "{r}/{w}" }
+fn main() { s = "old"; a = see(s, wt(s)); s = "old"; b = see(s, { s = "NEW"; 1 }); s = "old"; c = s == wto(s); println("{a} {b} {c}"); }

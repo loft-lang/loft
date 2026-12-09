@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// (G-Assoc): a second comparison is refused.
+// EXPECT: error: comparison operators do not chain
+fn main() { println("{1 < 2 == true}"); }

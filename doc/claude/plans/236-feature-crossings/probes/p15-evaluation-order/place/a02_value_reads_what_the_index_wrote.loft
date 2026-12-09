@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// (E-Asgn): then the right side.
+// EXPECT: [0,0,3,0,0,0] 3
+struct P { a: integer, t: text }
+fn wi(x: &integer) -> integer { x += 1; 1 }
+fn nxt(x: &integer) -> integer { x += 1; x - 1 }
+fn main() { arr = [0, 0, 0, 0, 0, 0]; x = 2; arr[nxt(x)] = x; println("{arr} {x}"); }

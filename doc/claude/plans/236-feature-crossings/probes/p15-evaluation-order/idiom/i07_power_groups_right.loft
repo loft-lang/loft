@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// (G-Assoc): `2 ** 3 ** 2` is 512; a negative integer exponent has no integer answer.
+// EXPECT: 512 64 null 1 -8
+fn main() { println("{2 ** 3 ** 2} {(2 ** 3) ** 2} {2 ** -1} {0 ** 0} {(-2) ** 3}"); }

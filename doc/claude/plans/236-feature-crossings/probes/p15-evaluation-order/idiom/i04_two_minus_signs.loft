@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// `a--b` is `a - (-b)`: there is no decrement.
+// EXPECT: 8 2 8 5
+fn main() { a = 5; b = 3; println("{a--b} {a+-b} {a - - b} {- -a}"); }
