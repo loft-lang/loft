@@ -1,0 +1,54 @@
+diff --git b/src/parser/objects.rs a/src/parser/objects.rs
+index d76543096e..aaa33bf0ac 100644
+--- b/src/parser/objects.rs
++++ a/src/parser/objects.rs
+@@ -7898,13 +7898,8 @@ impl Parser {
+         } else {
+             "literal"
+         };
+-        // `@FR-F-Visible` — an update is the copy and the field writes it stands for
+-        // (`@FR-B-Copy`), so it is admitted where they are: it builds nothing the base did not
+-        // hold, and each named field is checked as the write it is (`parse_object_update`).
+-        if !self.literal_is_update() {
+-            self.check_visibility(built, td_nr, usize::MAX);
+-            self.refuse_building_a_name_only_type(td_nr);
+-        }
++        self.check_visibility(built, td_nr, usize::MAX);
++        self.refuse_building_a_name_only_type(td_nr);
+         // @PLN25 single-payload: a `__nullable<S>::Some` variant's body uses S's field names,
+         // which live in the inline `payload` field — not `Some`'s direct fields {enum, payload}.
+         // Allocate the `Some` record, set the discriminant present, and parse the body as a
+@@ -8848,23 +8843,6 @@ impl Parser {
+         clippy::too_many_lines,
+         reason = "one road: the destination, the named fields as assignments, the base and its four refusals, the bind"
+     )]
+-    /// Is the literal at the lexer's `{` one pass 1 recorded as an update (`S { …, ..base }`)?
+-    /// Keyed as `parse_object_inner` keys it, by the position after the brace; looked at, not
+-    /// consumed.  Pass 1 answers no: it has not met the `..` yet.
+-    fn literal_is_update(&mut self) -> bool {
+-        if self.first_pass {
+-            return false;
+-        }
+-        let link = self.lexer.link();
+-        let is_update = self.lexer.has_token("{") && {
+-            let pos = *self.lexer.pos();
+-            self.update_literals
+-                .contains(&(self.context, pos.line, pos.pos))
+-        };
+-        self.lexer.revert(link);
+-        is_update
+-    }
+-
+     fn parse_object_update(
+         &mut self,
+         td_nr: u32,
+@@ -8998,8 +8976,7 @@ impl Parser {
+                 if shorthand {
+                     self.lexer.revert(field_link);
+                 }
+-                // The write `d.f = e` the update stands for (`@FR-F-Visible`).
+-                self.check_visibility("field", td_nr, nr);
++                self.check_visibility("literal-field", td_nr, nr);
+                 let f_type = self.data.attr_type(td_nr, nr);
+                 let to = self.get_field(td_nr, nr, Value::Var(dest));
+                 let mut target = to.clone();
