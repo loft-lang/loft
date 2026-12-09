@@ -1020,6 +1020,24 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       el::refuse(e, "an expression form: {syn_kind(e, n)}");
       ex(ir::NdNull, ir::TyUnknown { n: 0 })
     },
+    SIterWrap { at: wat, kind: wk, e: wi } => {
+      if el_ex_pattern::rev_text_slice(e, vars, n) {
+        return ex(ir::NdNull, ir::TyNever);
+      }
+      // port: expressions.rs `slice_plan` (`@FR-Slice-Value`) — a reversed vector slice
+      // (`v[rev(a..b)]`) as a value is the fresh vector of its elements in the order `rev` walks
+      // them: read element by element, never the forward block copy.  Elaborated as the
+      // comprehension `[for __rs in v[rev(a..b)] { __rs }]`, whose walk is that order.
+      if wk == "rev" && wi != null && match e.p.nodes[wi ?? 0] { SIndex { range } => range, _ => false } {
+        e.p.nodes += [SName { at: wat, name: "__rs", member: "" }];
+        e.p.nodes += [SStmt { at: wat, e: len(e.p.nodes) - 1, semi: false, orelse: null }];
+        e.p.nodes += [SBlock { at: wat, stmts: [len(e.p.nodes) - 1], end: wat }];
+        e.p.nodes += [SComprehension { at: wat, binds: ["__rs"], source: n, filter: null, body: len(e.p.nodes) - 1 }];
+        return el_ex_loop::comprehension_value(e, vars, len(e.p.nodes) - 1);
+      }
+      el::refuse(e, "an expression form: {syn_kind(e, n)}");
+      ex(ir::NdNull, ir::TyUnknown { n: 0 })
+    },
     _ => {
       el::refuse(e, "an expression form: {syn_kind(e, n)}");
       ex(ir::NdNull, ir::TyUnknown { n: 0 })
