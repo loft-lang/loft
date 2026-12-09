@@ -276,8 +276,13 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         (`break`, `return`).  It stops after yielding the type's
                                         MAXIMUM, as `a..=MAX` does, so the counter never
                                         overflows.  The `{` after `..` is the body, never a bound.
+                                        Reversed, it has no last value to start from: `rev(a..)`
+                                        over integers or characters is refused, in a loop and as
+                                        a cursor alike.  An enum's `A..` ends at its last variant
+                                        (I-Enum) and a slice's `v[a..]` at the subject's length,
+                                        so both reverse.
   (I-RangeNull) a range bound that is `null` makes the range EMPTY in every form above (`a..b`,
-                                        `a..=b`, `a..`, and each reversed): the body runs zero
+                                        `a..=b`, `a..`, `rev(a..b)`, `rev(a..=b)`): the body runs zero
                                         times.  A bound WRITTEN as `null` is refused at compile
                                         time — that loop can never run; a bound only known at
                                         run time is tested once, before the first round.
