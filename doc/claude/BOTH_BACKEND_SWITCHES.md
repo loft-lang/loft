@@ -509,12 +509,12 @@ is refused) and binds a `&` destination as the literal's own type, which re-poin
 at the base: the named fields land in the base and its store is freed twice.  Guards
 `loft-suite/rules/binding/B-Copy/an-update-whose-base-is-a-link-*` and
 `…/an-update-bound-to-a-link-parameter-copies-into-its-callers-record.loft`.
-An update of a local from itself whose named fields read it (`u = Unit { hp: u.hp + 1, ..u }`,
+An update of a local from itself whose named fields read it (`u = Unit { hp: u.hp + 1, ..u }`), or of a place from itself (`v[i] = Unit { …, ..v[i] }`,
 `@FR-B-Copy`, @PLN236 P4-N1) binds each value to a temporary, then writes the fields in place; the copy
 rule covers each temporary as an author's bind (`Function::author_binds`), and a value that may write
 the base, a function value's call included, keeps the copy (`Parser::stages_need_the_copy`).
 **`LOFT_NO_UPDATE_STAGE=1`** builds every such update apart again: the same answers, a copy in and <!-- doc-lint: ok -->
-a copy back.  Guard `loft-suite/rules/binding/B-Copy/a-self-update-whose-fields-read-it-*`.
+a copy back.  Guards `loft-suite/rules/binding/B-Copy/a-self-update-whose-fields-read-it-*`, `…/an-update-into-a-place-*`.
 
 **A growth's reach (`@FR-B-Disturb`, @C189, default-ON, both backends, scope pass):** a growth
 ends the places one element read below its container and none deeper, in the walk (its

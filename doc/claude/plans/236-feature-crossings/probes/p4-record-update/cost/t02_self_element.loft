@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Timing: a field changed on a record that holds 10,000 integers, held as an element and as a field, 20,000 times each: the update into its place against the field write.  The line before the last is the four times in ms.
+// EXPECT: 20000 20000 20000 20000 10000
+struct Unit { hp: integer, name: text, items: vector<integer> }
+struct Hold { u: Unit, n: integer }
+fn big() -> Unit { u = Unit { hp: 0, name: "orc", items: [] }; for i in 0..10000 { u.items += [i]; } u }
+fn main() {
+  v = [big(), big()]; w = [big(), big()]; h = Hold { u: big(), n: 0 }; g = Hold { u: big(), n: 0 };
+  t0 = ticks();
+  for _k in 0..20000 { v[1] = Unit { hp: v[1].hp + 1, ..v[1] }; }
+  t1 = ticks();
+  for _k in 0..20000 { w[1].hp += 1; }
+  t2 = ticks();
+  for _k in 0..20000 { h.u = Unit { hp: h.u.hp + 1, ..h.u }; }
+  t3 = ticks();
+  for _k in 0..20000 { g.u.hp += 1; }
+  t4 = ticks();
+  println("element update {(t1 - t0) / 1000}  element write {(t2 - t1) / 1000}  field update {(t3 - t2) / 1000}  field write {(t4 - t3) / 1000}");
+  println("{v[1].hp} {w[1].hp} {h.u.hp} {g.u.hp} {len(h.u.items)}");
+}
