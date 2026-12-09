@@ -195,14 +195,44 @@ def _clean_cell(s):
     return re.sub(r"/(?:home|tmp|var|private|Users)/[^\s:]+/([^/\s:]+)", r"\1", text)
 
 
+FAILS_HEADER = (
+    "# Defined test programs that do not yet pass both halves of loft-in-loft:\n"
+    "#   <program> <TAB> <interpreter> <TAB> <compiler>\n"
+    "# Every defined test not listed here must pass both halves (`agree` and `pass`).\n"
+    "# Shrink-only ratchet checked by `selfhost/bench/lil_check.py` and `tests/doc_hygiene.rs`.\n"
+)
+FAILS_HEADER_LINES = set(FAILS_HEADER.strip().splitlines())
+
+
+def read_fail_notes():
+    """Return `{program: [comment_line, ...]}` for per-row `#` attribution comments in `FAILS`."""
+    notes, pending = {}, []
+    if not os.path.exists(FAILS):
+        return notes
+    with open(FAILS, encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.rstrip("\r\n")
+            if not line.strip():
+                continue
+            if line.startswith("#"):
+                if line not in FAILS_HEADER_LINES:
+                    pending.append(line)
+                continue
+            prog = line.split("\t", 1)[0].strip()
+            if pending:
+                notes[prog] = pending
+                pending = []
+    return notes
+
+
 def write_fails(rows):
     """Write `rows` (`{program: (interpreter_verdict, compiler_verdict)}`) sorted by program."""
+    notes = read_fail_notes()
     with open(FAILS, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("# Defined test programs that do not yet pass both halves of loft-in-loft:\n"
-                 "#   <program> <TAB> <interpreter> <TAB> <compiler>\n"
-                 "# Every defined test not listed here must pass both halves (`agree` and `pass`).\n"
-                 "# Shrink-only ratchet checked by `selfhost/bench/lil_check.py` and `tests/doc_hygiene.rs`.\n")
+        fh.write(FAILS_HEADER)
         for n in sorted(rows):
+            for c in notes.get(n, ()):
+                fh.write(f"{c}\n")
             fr, co = rows[n]
             fh.write(f"{n}\t{_clean_cell(fr)}\t{_clean_cell(co)}\n")
 

@@ -798,7 +798,13 @@ fn fill_database(e: el::El, d: integer) {
             TyEnum { n: oen, is_ref: oer } => { if !oer && el_types::type_var(e, ovi) < 0 { vtd = oen; } },
             _ => {}
           },
-          TyReference { n: vrn, dep: vrd } => { if len(vrd) == 0 && el_types::type_var(e, vti) < 0 { vtd = vrn; } },
+          TyInteger { spec: _ } => { vtd = el::source_nr(e, 0, "integer"); },
+          TyFloat => { vtd = el::source_nr(e, 0, "float"); },
+          TySingle => { vtd = el::source_nr(e, 0, "single"); },
+          TyBoolean => { vtd = el::source_nr(e, 0, "boolean"); },
+          TyCharacter => { vtd = el::source_nr(e, 0, "character"); },
+          TyText { dep: _ } => { vtd = el::source_nr(e, 0, "text"); },
+          TyReference { n: vrn, dep: vrd } => { if !vrd.contains(el_types::MARKER) && el_types::type_var(e, vti) < 0 { vtd = vrn; } },
           TyEnum { n: ven } => { if el_types::type_var(e, vti) < 0 { vtd = ven; } },
           TyVector { inner: _ } => {
             vtk = el_types::type_key_name(e, vti);

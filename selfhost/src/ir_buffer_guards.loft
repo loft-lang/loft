@@ -6,6 +6,7 @@
 // live-buffer summary, always-null caller hidden buffer, and minted-pair slots).
 
 use ir;
+use binds;
 use scope_fn;
 use lower;
 use ir_pass_tree;
@@ -224,15 +225,12 @@ fn has_assign_key(list: vector<VarAssign>, v: integer) -> boolean {
 }
 
 fn hidden_retbuf_var(d: ir::Definition) -> integer {
-  for a in d.attributes {
-    if a.hidden && (a.name == "__retbuf" || a.name.starts_with("__ret") || a.name.starts_with("__buf")) {
-      t = scope_fn::base(a.typedef[0] ?? ir::TyVoid);
-      if !(t is TyText) && !(t is TyRefVar) && scope_fn::is_dbref(t) {
-        return scope_fn::var(d.variables, a.name);
-      }
-    }
+  at = binds::hidden_return_buffer_attr(d);
+  if at == null || at! < 0 || at! >= len(d.attributes) {
+    return -1;
   }
-  -1
+  v = scope_fn::var(d.variables, d.attributes[at!]!.name);
+  if v < 0 || v == scope_fn::NONE { -1 } else { v }
 }
 
 fn buffer_mint_if_absent(n: ir::Node, buf: integer, mint: integer) -> boolean {

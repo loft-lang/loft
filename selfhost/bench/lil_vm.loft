@@ -569,18 +569,19 @@ fn main() {
       eprintln("stopped: cannot load closed image {closed_path}");
       exit(2);
     }
-    mark_compiled_stdlib(b!);
+    bn = b!;
+    mark_compiled_stdlib(bn);
     img = ir::empty_run_image();
-    nats = native_table::of(b!);
-    st = bgen_image::stream_debug(b!, nats, true);
+    nats = native_table::of(bn);
+    st = bgen_image::stream_debug(bn, nats, true);
     if st.why != "" {
       eprintln("stopped: not carried by the bytecode writer in loft: {st.why}");
       exit(3);
     }
-    bgen_image::install(b!, img, nats, st);
+    bgen_image::install(bn, img, nats, st);
     live_sc = if exists("{closed_path}.live") { file("{closed_path}.live").content() ?? "" } else { "" };
     cfg = if debug_log::is_active() { debug_log::from_env() } else { debug_log::static_config() };
-    eprint(debug_log::show_code_str(b!, img, st, cfg, live_sc));
+    eprint(debug_log::show_code_str(bn, img, st, cfg, live_sc));
     return;
   }
   if cmd == "introspect" || cmd == "--introspect" {
@@ -624,17 +625,18 @@ fn main() {
       eprintln("stopped: cannot load closed image {closed_path}");
       exit(2);
     }
-    mark_compiled_stdlib(b!);
+    bn = b!;
+    mark_compiled_stdlib(bn);
     img = ir::empty_run_image();
-    nats = native_table::of(b!);
-    st = bgen_image::stream_debug(b!, nats, true);
+    nats = native_table::of(bn);
+    st = bgen_image::stream_debug(bn, nats, true);
     if st.why != "" {
       eprintln("stopped: not carried by the bytecode writer in loft: {st.why}");
       exit(3);
     }
-    bgen_image::install(b!, img, nats, st);
+    bgen_image::install(bn, img, nats, st);
     live_sc = if exists("{closed_path}.live") { file("{closed_path}.live").content() ?? "" } else { "" };
-    print(debug_log::introspect_report(b!, img, st, sections, fn_filter, all_fns, as_json, live_sc));
+    print(debug_log::introspect_report(bn, img, st, sections, fn_filter, all_fns, as_json, live_sc));
     return;
   }
   if cmd == "--pure" {

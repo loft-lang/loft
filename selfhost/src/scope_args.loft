@@ -1595,7 +1595,6 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     _ => false
   };
   hoisted_from: vector<integer> = [];
-  amp_foreign: vector<integer> = [];
   consumed_from = len(s.consumed_lifts);
   is_place = s.place_operand;
   s.place_operand = false;
@@ -1633,25 +1632,6 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
       scanned = scope_fn::unspan(scanned);
     }
     match scanned {
-      NdCall { def_nr: cs, args: cargs } => {
-        // loft#1287 / loft#2145 — a `&` argument of a rebound parameter or a view local.
-        if cs == s.ops.create_stack && outer_call >= 0 && callee != null && arg_idx < len(callee!.attributes)
-          && amp_rebindable_heap(callee!.attributes[arg_idx]!.typedef[0] ?? ir::TyVoid) {
-          match scope_fn::unspan(cargs[0] ?? ir::NdNull) {
-            NdVar { n: v } => {
-              orig = scope_fn::rebind_orig(f, v);
-              if orig >= 0 {
-                amp_foreign += [orig];
-              }
-              vw = scope_scan::get(s.view_rebind, v);
-              if vw >= 0 {
-                amp_foreign += [vw];
-              }
-            },
-            _ => {}
-          }
-        }
-      },
       _ => {}
     }
     match scanned {
@@ -1767,7 +1747,6 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
         _ => {}
       }
     }
-    keep_viewed_displaced(s, b, outer_call, ls, preamble, postamble, f);
   }
   // loft#2319 — a lift whose store this call consumes is read back as null after it.
   if len(s.consumed_lifts) > consumed_from {
@@ -1777,14 +1756,6 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     rest: vector<integer> = [for x in s.consumed_lifts[0..consumed_from] { x }];
     s.consumed_lifts.clear();
     s.consumed_lifts += rest;
-  }
-  if len(amp_foreign) > 0 {
-    protect_nr = scope_fn::def_nr(b, "n_protect_store_frees");
-    unprotect_nr = scope_fn::def_nr(b, "n_unprotect_store_frees");
-    for orig in amp_foreign {
-      scope_scan::insert_node(preamble, orig#index, ir::NdCall { def_nr: protect_nr, args: [ir::NdVar { n: orig }] });
-      postamble += [ir::NdCall { def_nr: unprotect_nr, args: [ir::NdVar { n: orig }] }];
-    }
   }
 }
 
@@ -1886,28 +1857,50 @@ fn returns_borrowed_view(d: ir::Definition) -> boolean {
   false
 }
 
-// port: args.rs fn copy_written_text_operands — a by-value text operand a later operand writes
-// is copied into a `__lift_N` text first.
+// port: args.rs fn copy_written_text_operands — a by-value text operand a later operand writes,
+// or an earlier operand hands to a `&` parameter (`@FR-F-ParamText`), is copied into a `__lift_N`
+// text first.
+fn names_place_of_text(b: ir::Bundle, n: ir::Node, x: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => v == x,
+    NdCall { def_nr, args } => {
+      nm = def_name(b, def_nr);
+      (nm == "OpCreateStack" || nm == "OpVarRef") && len(args) > 0 && names_place_of_text(b, args[0]!, x)
+    },
+    _ => false
+  }
+}
+
 fn copy_written_text_operands(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
   k = len(ls);
   d = b.data.definitions[callee];
   if k < 2 || d == null || (env_variable("LOFT_NO_COPY_WRITTEN_TEXT") ?? "0") != "0" {
     return;
   }
-  for j in 0..k - 1 {
+  for j in 0..k {
     x = match scope_fn::unspan(ls[j]!) { NdVar { n } => n, _ => -1 };
     if x < 0 {
       continue;
     }
     at = d!.attributes[j];
     by_value = at != null && scope_fn::is_text(at!.typedef[0] ?? ir::TyVoid);
-    if !by_value || !scope_fn::is_text(scope_fn::tp(f, x)) {
+    xtp = scope_fn::base(scope_fn::tp(f, x));
+    text_var = scope_fn::is_text(xtp) || match xtp { TyRefVar { inner } => scope_fn::is_text(inner), _ => false };
+    if !by_value || !text_var {
       continue;
     }
     written = false;
-    for later in ls[j + 1..] {
-      if writes_var(b, later, x) {
+    for prev_idx in 0..j {
+      pat = d!.attributes[prev_idx];
+      if pat != null && (scope_fn::base(pat!.typedef[0] ?? ir::TyVoid) is TyRefVar) && names_place_of_text(b, ls[prev_idx]!, x) {
         written = true;
+      }
+    }
+    if !written && j + 1 < k {
+      for later in ls[j + 1..] {
+        if writes_var(b, later, x) {
+          written = true;
+        }
       }
     }
     if !written {
@@ -1949,62 +1942,6 @@ fn writes_var(b: ir::Bundle, v: ir::Node, x: integer) -> boolean {
     }
   }
   false
-}
-
-// port: args.rs fn keep_viewed_displaced — one owned local handed to a `&` heap parameter and to
-// a by-value heap parameter of the same call takes a protected snapshot released if rebound.
-fn keep_viewed_displaced(s: scope_scan::Scopes, b: ir::Bundle, outer_call: integer, ls: vector<ir::Node>, preamble: vector<ir::Node>, postamble: vector<ir::Node>, f: ir::Function) {
-  d = b.data.definitions[outer_call];
-  if d == null {
-    return;
-  }
-  kept: vector<integer> = [];
-  for arg in ls {
-    match scope_fn::unspan(arg) {
-      NdCall { def_nr: cs, args: cargs } => if cs == s.ops.create_stack {
-        match scope_fn::unspan(cargs[0] ?? ir::NdNull) {
-          NdVar { n: v } => {
-            at = d!.attributes[arg#index];
-            if at != null && !scope_fn::has(kept, v) && amp_rebindable_heap(at!.typedef[0] ?? ir::TyVoid)
-              && !scope_fn::is_argument(f, v) && scope_fn::rebind_orig(f, v) < 0 && scope_scan::get(s.view_rebind, v) < 0
-              && len(scope_fn::deps(f, v)) == 0 && !scope_fn::is_skip_free(f, v) {
-              viewed = false;
-              for other in ls {
-                if other#index != arg#index && root_var(b, other) == v {
-                  oat = d!.attributes[other#index];
-                  if oat != null {
-                    otp = oat!.typedef[0] ?? ir::TyVoid;
-                    if !(scope_fn::base(otp) is TyRefVar) && amp_rebindable_heap(ir::TyRefVar { inner: otp }) {
-                      viewed = true;
-                    }
-                  }
-                }
-              }
-              if viewed {
-                kept += [v];
-              }
-            }
-          },
-          _ => {}
-        }
-      },
-      _ => {}
-    }
-  }
-  protect_nr = scope_fn::def_nr(b, "n_protect_store_frees");
-  unprotect_nr = scope_fn::def_nr(b, "n_unprotect_store_frees");
-  for v in kept {
-    snap = scope_scan::new_lift_var(s, f, scope_fn::tp(f, v));
-    f.variables[snap].skip_free = true;
-    preamble += [
-      scope_fn::v_set(snap, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: v }] }),
-      ir::NdCall { def_nr: protect_nr, args: [ir::NdVar { n: snap }] }
-    ];
-    postamble += [
-      ir::NdCall { def_nr: unprotect_nr, args: [ir::NdVar { n: snap }] },
-      ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: snap }, ir::NdVar { n: v }] }
-    ];
-  }
 }
 
 // `is_amp_rebindable_heap`: a `&` over a heap value.

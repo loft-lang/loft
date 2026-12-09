@@ -51,6 +51,13 @@ fn is_borrowed(o: Own) -> boolean {
   }
 }
 
+pub fn borrowed_base(o: Own) -> integer? {
+  match o {
+    Borrowed { base } => base,
+    _ => null,
+  }
+}
+
 fn is_join(o: Own) -> boolean {
   match o {
     Join { base: _ } => true,

@@ -170,6 +170,10 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   match to {
     TyOptional { inner } => {
       src = el_types::base(x.tp);
+      if inner is TyText && !(x.tp is TyNull) && !(src is TyText) && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) {
+        fx = format_as_text(e, vars, x);
+        return ex(fx.code, ir::TyOptional { inner: fx.tp });
+      }
       if el_convert::plain_scalar(inner) && x.tp is TyNull {
         n = el_convert::null_of(e, inner);
         if n != null {
@@ -215,17 +219,9 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     },
     TyText { dep: _ } => {
-      fb = el_types::base(x.tp);
-      if !(fb is TyText) && !(x.tp is TyNever) && !(x.tp is TyNull) && !el_types::is_unknown(x.tp) && el_types::type_var(e, fb) < 0 && (el_convert::plain_scalar(fb) || el_convert::plain_enum(fb) || el_types::is_collection(fb) || el_ex_base::struct_ref(e, fb) >= 0 || el_types::struct_enum_def(fb) >= 0 || fb is TyTuple) {
-        w = el_vars::work_text(vars);
-        wt = ir::TyText { dep: [w] };
-        if e.first_pass {
-          return ex(ir::NdNull, wt);
-        }
-        ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdText { s: "" })];
-        el_ex_call::append_data(e, vars, ops, w, x.code, x.tp);
-        ops += [ir::NdVar { n: w }];
-        return ex(el_ir::v_block(ops, wt, "Formatted string"), wt);
+      fb = el_types::base(el_types::peel_link(x.tp));
+      if !(fb is TyText) && !(x.tp is TyNever) && !(x.tp is TyNull) && !el_types::is_unknown(x.tp) && (el_types::type_var(e, fb) >= 0 || el_convert::plain_scalar(fb) || el_convert::plain_enum(fb) || el_types::is_collection(fb) || el_ex_base::struct_ref(e, fb) >= 0 || el_types::struct_enum_def(fb) >= 0 || fb is TyTuple || fb is TyIterator || fb is TyFunction) {
+        return format_as_text(e, vars, x);
       }
     },
     _ => {}
@@ -405,7 +401,29 @@ pub fn dn4_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex {
   ex(el_convert::dn4_cast(e, vars, x.code, x.tp, to), ir::TyOptional { inner: to })
 }
 
+// `@FR-Op-Conv` — `x as text` IS `"{x}"` (@PLN236 C6, `src/parser/objects.rs:4160-4171`).
+pub fn format_as_text(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+  ux = el_ex_call::un_ref(e, vars, x);
+  utp = el_types::peel_link(ux.tp);
+  w = el_vars::work_text(vars);
+  wt = ir::TyText { dep: [w] };
+  if e.first_pass {
+    return ex(ir::NdNull, wt);
+  }
+  ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdText { s: "" })];
+  el_ex_call::append_data(e, vars, ops, w, ux.code, utp);
+  ops += [ir::NdVar { n: w }];
+  ex(el_ir::v_block(ops, wt, "Formatted string"), wt)
+}
+
 pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex {
+  if el_types::base(to) is TyText {
+    fb = el_types::base(el_types::peel_link(x.tp));
+    if !(fb is TyText) && !(x.tp is TyNever) && !(x.tp is TyNull) && !el_types::is_unknown(x.tp) {
+      fx = format_as_text(e, vars, x);
+      return if to is TyOptional { ex(fx.code, ir::TyOptional { inner: fx.tp }) } else { fx };
+    }
+  }
   if el_types::is_unknown(x.tp) {
     if !e.first_pass {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });

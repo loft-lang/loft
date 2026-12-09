@@ -473,7 +473,7 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
       return ex(ir::NdNull, ir::TyVoid);
     }
   }
-  _ = el_ex_pattern::loop_index(e, vars, if h.src_id == "_" { "_" } else { h.id });
+  _ = el_ex_pattern::loop_index(e, vars, if h.src_id == "_" { "_" } else { h.id }, named: true);
   lv = loop_var(vars, h.src_id, h.id, step);
   vars.active_loops += [lv];
   vars.active_values += [x.code];
@@ -534,7 +534,7 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
   step = match nrt { TyOptional { inner } => inner, _ => nrt };
   // (`parse_for_iter_setup` mints `x#index` on both passes; when the source is an unelaborated
   // pass-1 placeholder or an inline `Object` literal, `step` is unknown on pass 1.)
-  _ = el_ex_pattern::loop_index(e, vars, h.id);
+  _ = el_ex_pattern::loop_index(e, vars, h.id, named: true);
   if e.first_pass && ((el_ir::unspan(x.code) is NdNull) || match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "Object", _ => false }) {
     step = ir::TyUnknown { n: 0 };
   }
@@ -1541,12 +1541,8 @@ pub fn key_range_step(e: el::El, kr: KeyRange) -> ir::Node {
 
 // `for x in s[lo..hi]`: the key range's iterator started, then each record until the sentinel.
 pub fn key_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, kr: KeyRange) -> Ex {
-  // (The first pass reads a partial-key match as any iterator, whose walk counts: `x#index`
-  // stands before the loop variable.)
-  if e.first_pass && kr.partial {
-    pidx = el_vars::add_variable(vars, "{h.id}#index", count_type(e));
-    el_vars::set_defined(vars, pidx);
-  }
+  // (`parse_for_iter_setup` mints `{id}#index` before the loop variable on both passes.)
+  _ = el_ex_pattern::loop_index(e, vars, h.id, named: true);
   lv = loop_var(vars, h.src_id, h.id, kr.elem);
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
@@ -1804,7 +1800,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
   }
   // A vector walk's counter is `id#index` for a `_` binding too (`_#index`).
-  idx = if ranged { rw!.idx } else if sliced { ss!.idx } else if (keyed && !kr!.whole) || gen { -1 } else { el_ex_pattern::loop_index(e, vars, if src_id == "_" { "_" } else { id }) };
+  idx = if ranged { rw!.idx } else if sliced { ss!.idx } else if gen { -1 } else { el_ex_pattern::loop_index(e, vars, if src_id == "_" { "_" } else { id }) };
   // (A held call source's `x#iter_state` is a second-pass mint, as a keyed `for`'s is.)
   if keyed && kr!.whole && (!e.first_pass || len(kr!.pre) == 0) {
     wst = el_vars::add_variable(vars, "{if src_id == "_" { el_vars::name_of(vars, idx) } else { id }}#iter_state", count_type(e));
@@ -2477,7 +2473,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
       elem = el_types::with_deps(elem, [scratch]);
     }
   }
-  idx = el_ex_pattern::loop_index(e, vars, h.id);
+  idx = el_ex_pattern::loop_index(e, vars, h.id, named: true);
   base = if h.id == "_" { el_vars::name_of(vars, idx) } else { h.id };
   lv = loop_var(vars, h.src_id, h.id, elem);
   // (A source held on this pass is what the loop's variable borrows, `ref(P)["_vector_N"]`,

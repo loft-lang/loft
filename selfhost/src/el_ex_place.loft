@@ -3088,6 +3088,10 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
     vars.annotated += [v];
   }
   x = el_ex_vector::unary(e, vars, "&", rhs);
+  if !(e.p.nodes[rhs] is SName) && !vars.amp_places.contains(v) {
+    vars.amp_places += [v];
+    el_vars::set_amp_link(vars, v);
+  }
   // `@FR-B-Ref-Lvalue` — a link to a heap PLACE is the place's record view (`b: &P = v[1]` IS
   // `b = &v[1]`), and a link to a record local borrows that local: the local takes the link's
   // own type, not the annotation's bare `RefVar`.

@@ -260,6 +260,7 @@ pub struct Undecided {
 
 pub fn mark_borrowed_captures(b: ir::Bundle, ops: scope_scan::Ops, settled: vector<boolean>) -> Undecided {
   borrowed: vector<integer> = [];
+  owned_by_takeover: vector<integer> = [];
   unknown: vector<integer> = [];
   for d in b.data.definitions {
     if d.def_type != 1 || len(d.code) == 0 {
@@ -282,7 +283,7 @@ pub fn mark_borrowed_captures(b: ir::Bundle, ops: scope_scan::Ops, settled: vect
       }
       continue;
     }
-    frame_verdicts(b, ops, d#index, borrowed);
+    frame_verdicts(b, ops, d#index, borrowed, owned_by_takeover);
   }
   for p in borrowed {
     record = p / 65536;
@@ -292,7 +293,8 @@ pub fn mark_borrowed_captures(b: ir::Bundle, ops: scope_scan::Ops, settled: vect
       TyReference { n } => b.data.definitions[record].attributes[a].typedef = [ir::TyReference { n: n, dep: [scope_fn::NONE, scope_fn::NONE] }],
       _ => {}
     }
-    strip_borrowed_capture_walk(b, ops, record, a);
+    own_nm = if scope_fn::has(owned_by_takeover, p) { "{at.name}__own" } else { "" };
+    strip_borrowed_capture_walk(b, ops, record, a, own_nm);
   }
   refuse: vector<integer> = [];
   if env_variable("LOFT_NO_BORROWED_DISPLACED_STRIP") == null && len(borrowed) > 0 {
@@ -313,7 +315,7 @@ pub fn mark_borrowed_captures(b: ir::Bundle, ops: scope_scan::Ops, settled: vect
 }
 
 // The verdicts of one settled frame, appended to `borrowed`.
-fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: vector<integer>) {
+fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: vector<integer>, owned_by_takeover: vector<integer>) {
   d = b.data.definitions[d_nr]!;
   f = d.variables;
   code = d.code[0]!;
@@ -322,6 +324,11 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
   s = scope_phase::new_scopes(b, ops, d_nr, code, f, [], [], [], [], code);
   s.capture_build_backing = builds;
   sets = capture_store_adopters(b, f, builds);
+  for np in sets.never {
+    if vector_param_with_owner_slot(b, f, np / 65536, np % 65536) {
+      scope_scan::set_add(owned_by_takeover, np);
+    }
+  }
   borrowed += sets.never;
   groups = sets.groups;
   // `@FR-L-CapOwn`, `@FR-H-FreeTwice` — a JOIN-bound capture reassigned after its build whose
@@ -428,17 +435,82 @@ fn assigned_from_call_buffer(code: ir::Node, f: ir::Function, c: integer) -> boo
 }
 
 // port: capture_adoption.rs fn strip_borrowed_capture_walk — every walk the record's cascade
-// guards on the borrowed slot's `OpGetDbRef(self, offset)` is removed.
-fn strip_borrowed_capture_walk(b: ir::Bundle, ops: scope_scan::Ops, record: integer, a: integer) {
-  off = scope_handles::position(b, b.data.definitions[record]!.known_type, b.data.definitions[record]!.attributes[a]!.name);
+// guards on the borrowed slot's `OpGetDbRef(self, offset)` is removed, or (`@C180`, when `own`
+// names the capture's owner slot) placed under `OpConvBoolFromRef(OpGetDbRef(self, own_off))`.
+fn strip_borrowed_capture_walk(b: ir::Bundle, ops: scope_scan::Ops, record: integer, a: integer, own: text) {
+  kt = b.data.definitions[record]!.known_type;
+  off = scope_handles::position(b, kt, b.data.definitions[record]!.attributes[a]!.name);
   if off == 65535 {
     return;
   }
+  own_off = if own != "" { scope_handles::position(b, kt, own) } else { 65535 };
+  conv_bool = scope_fn::def_nr(b, "OpConvBoolFromRef");
   cascade = opt_names::drop_cascade_nr(b, record);
+  if own_off != 65535 && conv_bool != opt_names::NONE {
+    if cascade != opt_names::NONE && len(b.data.definitions[cascade]!.code) > 0 {
+      nc = guard_on_owner(b.data.definitions[cascade]!.code[0]!, ops.get_dbref, conv_bool, off, own_off);
+      b.data.definitions[cascade].code = [nc];
+    }
+    return;
+  }
   if cascade != opt_names::NONE && len(b.data.definitions[cascade]!.code) > 0 {
     nc = scrub_slot(b.data.definitions[cascade]!.code[0]!, ops.get_dbref, off);
     b.data.definitions[cascade].code = [nc];
   }
+}
+
+fn vector_param_with_owner_slot(b: ir::Bundle, f: ir::Function, record: integer, a: integer) -> boolean {
+  nm = b.data.definitions[record]!.attributes[a]!.name;
+  own_nm = "{nm}__own";
+  has_own = false;
+  for ra in b.data.definitions[record]!.attributes {
+    if ra.name == own_nm {
+      has_own = true;
+    }
+  }
+  if !has_own {
+    return false;
+  }
+  v = scope_fn::var(f, nm);
+  v >= 0 && scope_fn::is_argument(f, v) && (scope_fn::base(opt_names::peel_link(scope_fn::tp(f, v))) is TyVector)
+}
+
+fn slot_base(n: ir::Node, get_dbref: integer, off: integer) -> ir::Node? {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => if d == get_dbref && len(args) > 1 {
+      o = ir_pass_tree::int_of(args[1]!);
+      if o != null && o! == off {
+        return args[0]!;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    found = slot_base(c, get_dbref, off);
+    if found != null {
+      return found;
+    }
+  }
+  null
+}
+
+fn guard_on_owner(n: ir::Node, get_dbref: integer, conv_bool: integer, off: integer, own_off: integer) -> ir::Node {
+  match scope_fn::unspan(n) {
+    NdIf { cond, t } => {
+      base = slot_base(cond, get_dbref, off);
+      if base != null {
+        is_rel = match scope_fn::unspan(t) { NdBlock { block } => block[0]!.name == "release", _ => false };
+        if is_rel {
+          return ir::NdNull;
+        }
+        owned = ir::NdCall { def_nr: conv_bool, args: [ir::NdCall { def_nr: get_dbref, args: [base!, ir::NdInt { n: own_off }] }] };
+        return ir::NdIf { cond: owned, t: n, f: ir::NdNull };
+      }
+    },
+    _ => {}
+  }
+  ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { guard_on_owner(c, get_dbref, conv_bool, off, own_off) }])
 }
 
 fn scrub_slot(n: ir::Node, get_dbref: integer, off: integer) -> ir::Node {

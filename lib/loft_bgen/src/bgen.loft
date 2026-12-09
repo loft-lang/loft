@@ -229,6 +229,32 @@ fn known_type_of(b: ir::Bundle, tp: ir::TypeT) -> integer {
   }
 }
 
+// `codegen.rs:5749-5764`: `OpVarVector` over a keyed collection notes `Stores::vector(u16::MAX)`
+// (`"vector"`), minting that `PtVector` row in `b.types` if no earlier vector created it.
+fn var_debug_type(b: ir::Bundle, tp: ir::TypeT) -> integer {
+  bt = base(tp);
+  if bt is TySorted || bt is TyHash || bt is TyIndex || bt is TyRadix || bt is TyTrie {
+    for ti in 0..len(b.types) {
+      if b.types[ti]!.name == "vector" {
+        return ti;
+      }
+    }
+    num = len(b.types);
+    b.types += [ir::DbType {
+      name: "vector",
+      parts: [ir::PtVector { content: 65535 }],
+      keys: [],
+      complex: true,
+      linked: false,
+      size: 4,
+      align: 4,
+      field_groups: [],
+    }];
+    return num;
+  }
+  known_type_of(b, tp)
+}
+
 // `data.def(data.type_def_nr(tp)).known_type` (`src/data.rs:15922`).
 fn type_def_known(b: ir::Bundle, tp: ir::TypeT) -> integer {
   match tp {
@@ -1137,6 +1163,36 @@ fn push_create_stack(g: Gen, dep_offset: integer) {
 fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
   name = def_of(g, op).name;
   first = if len(args) > 0 { plain_var(args[0]!) } else { -1 };
+  if name == "OpReplaceKeyed" && len(args) > 3 {
+    raw = int_of(args[2]!);
+    generate(g, args[0]!, false);
+    generate(g, args[1]!, false);
+    ref_step = pushed(ir::TyReference { n: 0, dep: [] });
+    answer_at = g.position - 2 * ref_step;
+    keeps: vector<integer> = [];
+    for hi in 3..len(args) {
+      push_stacked_ref(g, answer_at);
+      generate(g, args[hi]!, false);
+      add_op(g, "OpDistinctStore");
+      add_op(g, "OpGotoFalseWord");
+      keeps += [len(g.o.code)];
+      put_i32(g.o, 0);
+    }
+    level = g.position;
+    add_op(g, "OpReplaceKeyed");
+    put_u16(g.o, raw);
+    add_op(g, "OpGotoWord");
+    end = len(g.o.code);
+    put_i32(g.o, 0);
+    for k in keeps {
+      patch_i32(g.o, k, len(g.o.code) - k - 4);
+    }
+    g.position = level;
+    add_op(g, "OpReplaceKeyed");
+    put_u16(g.o, raw & 32767);
+    patch_i32(g.o, end, len(g.o.code) - end - 4);
+    return true;
+  }
   if name == "OpPreAllocVector" && len(args) == 3 && first >= 0 {
     // A first claim of exactly what the first append would claim is left to that append
     // (`@FR-R-FirstClaim`, `vector::grown_elems(1, size)`).
@@ -1829,14 +1885,60 @@ fn def_named(g: Gen, name: text) -> integer {
   -1
 }
 
-// A call of `n_protect_store_frees` or its lifting on a local's store.
-fn protect(g: Gen, v: integer, on: boolean) {
-  f = def_named(g, if on { "n_protect_store_frees" } else { "n_unprotect_store_frees" });
-  if f < 0 {
-    stop(g, "the image holds no store-free protection");
+// Push a copy of the reference held on the evaluation stack at absolute position `at`.
+fn push_stacked_ref(g: Gen, at: integer) {
+  pos = g.position - at;
+  add_op(g, "OpVarRef");
+  put_u16(g.o, pos);
+}
+
+// `@FR-H-Free`, @PLN239 P4 S6b' — `State::copy_answer_freeing_unless_held`: bind the call answer
+// on top of the evaluation stack into `v` (`OpCopyRefOrNull`), giving up the answer's store only
+// where it is none of `held_vars` (nor `held_stacked`, if `>= 0`).
+fn copy_answer_freeing_unless_held(g: Gen, v: integer, tp: integer, free: boolean, held_vars: vector<integer>, held_stacked: integer) {
+  if !free {
+    add_op(g, "OpCopyRefOrNull");
+    put_u16(g.o, var_pos(g, v));
+    put_u16(g.o, tp);
     return;
   }
-  generate(g, ir::NdCall { def_nr: f, args: [ir::NdVar { n: v }] }, false);
+  ref_step = pushed(ir::TyReference { n: 0, dep: [] });
+  answer_at = g.position - ref_step;
+  keeps: vector<integer> = [];
+  for hv in held_vars {
+    push_stacked_ref(g, answer_at);
+    init_slot(g, hv, "OpVarRef");
+    add_op(g, "OpDistinctStore");
+    add_op(g, "OpGotoFalseWord");
+    keeps += [len(g.o.code)];
+    put_i32(g.o, 0);
+  }
+  if held_stacked >= 0 {
+    push_stacked_ref(g, answer_at);
+    push_stacked_ref(g, held_stacked);
+    add_op(g, "OpDistinctStore");
+    add_op(g, "OpGotoFalseWord");
+    keeps += [len(g.o.code)];
+    put_i32(g.o, 0);
+  }
+  level = g.position;
+  add_op(g, "OpCopyRefOrNull");
+  put_u16(g.o, var_pos(g, v));
+  put_u16(g.o, tp | 32768);
+  if len(keeps) == 0 {
+    return;
+  }
+  add_op(g, "OpGotoWord");
+  end = len(g.o.code);
+  put_i32(g.o, 0);
+  for k in keeps {
+    patch_i32(g.o, k, len(g.o.code) - k - 4);
+  }
+  g.position = level;
+  add_op(g, "OpCopyRefOrNull");
+  put_u16(g.o, var_pos(g, v));
+  put_u16(g.o, tp | 49152);
+  patch_i32(g.o, end, len(g.o.code) - end - 4);
 }
 
 // The call's arguments that are the caller's own hidden buffers, `v` itself left out.
@@ -1879,7 +1981,7 @@ fn release_hidden(g: Gen, av: integer) {
 }
 
 // `gen_set_first_ref_call_copy`: a call's record copied into `v`'s own (`OpCopyRefOrNull`),
-// the stores its reference arguments name protected from the copy's frees meanwhile.
+// comparing the answer's store against every reference argument before giving it up.
 fn call_copy(g: Gen, v: integer, value: ir::Node, rec: integer) {
   known = def_of(g, rec).known_type;
   reserve_ref_slot(g, v);
@@ -1889,19 +1991,11 @@ fn call_copy(g: Gen, v: integer, value: ir::Node, rec: integer) {
   add_op(g, "OpDatabase");
   put_u16(g.o, at);
   put_u16(g.o, known);
-  ref_args = binds::protectable_ref_args(g.b, g.defs, value).slots;
+  ref_args = binds::bracketed_ref_args(g.b, g.ops, g.d, g.defs, value);
   hidden = caller_hidden_args(g, v, value);
-  raw = if binds::call_return_frees_source(g.b, g.ops, g.d, g.defs, value) { known | 32768 } else { known };
+  frees = binds::call_return_frees_source(g.b, g.ops, g.d, g.defs, value);
   generate(g, value, false);
-  for av in ref_args {
-    protect(g, av, true);
-  }
-  add_op(g, "OpCopyRefOrNull");
-  put_u16(g.o, at);
-  put_u16(g.o, raw);
-  for av in ref_args {
-    protect(g, av, false);
-  }
+  copy_answer_freeing_unless_held(g, v, known, frees, ref_args, -1);
   for av in hidden {
     release_hidden(g, av);
   }
@@ -2596,7 +2690,7 @@ fn variable(g: Gen, v: integer) -> ir::TypeT {
     return tp;
   }
   if g.dbg_on && (name == "OpVarRef" || name == "OpVarEnum" || name == "OpVarVector") {
-    note_type(g, known_type_of(g.b, tp));
+    note_type(g, var_debug_type(g.b, tp));
   }
   add_op(g, name);
   put_u16(g.o, at);

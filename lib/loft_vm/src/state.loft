@@ -1734,6 +1734,10 @@ pub fn copy_ref_or_null(self: State) {
     return;
   }
   exchange = raw & 32768 != 0;
+  // @PLN239 P4 S6a — `COPY_EXCHANGE_KEEPS_SOURCE` (`0xC000`): copy into the kept store, free nothing.
+  if raw & 49152 == 49152 {
+    raw = raw & 16383;
+  }
   if len(self.fn_borrowed) > 0 && (self.fn_borrowed[0] ?? -1) == src.store_nr {
     raw = raw & 32767;
   }

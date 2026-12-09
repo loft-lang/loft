@@ -1299,21 +1299,13 @@ void loft_crt_free_ref(int64_t store, int64_t rec, int64_t pos) {
 }
 
 /* OpFreeRefIfDistinct of two values (`Stores::free_displaced`): the displaced store released
- * unless it is the witness's, absent, or protected by a call in flight. */
+ * unless it is the witness's or absent. */
 void loft_crt_free_displaced(int64_t d_store, int64_t d_rec, int64_t d_pos, int64_t w_store,
                              int64_t w_rec, int64_t w_pos) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_VOID(cx);
     loft_free_displaced(cx, loft_crt_ref(cx, d_store, d_rec, d_pos), loft_crt_ref(cx, w_store, w_rec, w_pos));
     LOFT_CRT_END(cx);
-}
-
-/* n_protect_store_frees / n_unprotect_store_frees: the call bracket around a reference
- * argument. */
-void loft_crt_protect(int64_t store, int64_t rec, int64_t pos, int64_t on) {
-    loft_cx *cx = &loft_main_cx;
-    if (on) loft_protect(cx, loft_crt_ref(cx, store, rec, pos));
-    else loft_unprotect(cx, loft_crt_ref(cx, store, rec, pos));
 }
 
 int64_t loft_crt_get_int(int64_t store, int64_t rec, int64_t pos, int64_t fld) {
@@ -3204,16 +3196,14 @@ int64_t loft_crt_file_map(int64_t *out, int64_t no, const char *path, int64_t by
     return 0;
 }
 
-/* The store natives by `which`: 0 `protect_store_frees`, 1 `unprotect_store_frees`, 2
- * `get_store_lock`, 3 `set_store_lock` (`arg` the lock), 4 `store_reclaim` — the runtime's own. */
+/* The store natives by `which`: 2 `get_store_lock`, 3 `set_store_lock` (`arg` the lock),
+ * 4 `store_reclaim` — the runtime's own. */
 int64_t loft_crt_store_native(int64_t which, int64_t store, int64_t rec, int64_t pos, int64_t arg) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_RET(cx, 0);
     loft_ref r = loft_crt_ref(cx, store, rec, pos);
     int64_t ans = 0;
     switch (which) {
-    case 0: loft_protect(cx, r); break;
-    case 1: loft_unprotect(cx, r); break;
     case 2: ans = loft_get_store_lock(cx, r); break;
     case 3: loft_set_store_lock(cx, r, (uint8_t) arg); break;
     case 4: ans = loft_store_reclaim(cx, r); break;

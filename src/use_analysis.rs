@@ -8420,6 +8420,10 @@ pub fn warn_dead_stores(
 ///
 /// Order-insensitive, so an under-approximation: a field read anywhere in the body, before
 /// the write or in a later loop pass, keeps it quiet.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shares call-graph confinement and answer-apart memos across warn_dead_stores"
+)]
 fn report_lost_field_writes(
     data: &Data,
     def: &crate::data::Definition,

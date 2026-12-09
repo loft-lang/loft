@@ -307,7 +307,10 @@ pub struct El {
   pub lib_dirs: vector<text> = [],
   pub flag_lib_dirs: vector<text> = [],
   pub preloaded_uses: vector<PreloadedUse> = [],
-  pub nstore_what: text = ""
+  pub nstore_what: text = "",
+  pub cursor_snippet: vector<ir::TypeT> = [],
+  pub cursor_lambda_sites: vector<integer> = [],
+  pub base_def_count: integer = 0
 }
 
 pub struct DeferredPar {
@@ -667,6 +670,7 @@ pub fn freeze_uses(el: El) {
     }
   }
   el.preloaded_uses = frozen;
+  el.base_def_count = len(el.b.data.definitions);
 }
 
 // `Parser::seed_from` (`loft#925`): build a fresh `El` in its own store seeded from a frozen
@@ -699,6 +703,7 @@ pub fn clone_base(base: El, p: syntax::Syntax, file: text) -> El {
   }
   e.name_only = [for x in base.name_only { x }];
   e.pass1_ended = [for x in base.pass1_ended { x }];
+  e.base_def_count = len(base.b.data.definitions);
   e
 }
 
@@ -1215,6 +1220,7 @@ pub fn load_base(el: El, base: ir::Bundle, upto: integer, types_upto: integer) {
       el.names += [DefName { key: k, nr: d#index }];
     }
   }
+  el.base_def_count = len(el.b.data.definitions);
 }
 
 // `Data::get_possible`: the operator definitions named `prefix…`, in definition order.

@@ -1164,7 +1164,7 @@ fn structurally_printable(e: el::El, concrete: integer) -> boolean {
   if dt == el::DT_STRUCT {
     return !nm.starts_with("__tuple<");
   }
-  dt == el::DT_ENUM || dt == el::DT_ENUM_VALUE || nm == "vector" || nm == "iterator"
+  dt == el::DT_ENUM || dt == el::DT_ENUM_VALUE || nm == "vector" || nm == "iterator" || nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
 }
 
 fn is_operator_alias(e: el::El, iface: integer, child_nr: integer, method: text) -> boolean {
