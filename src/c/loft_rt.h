@@ -3336,7 +3336,10 @@ static void loft_gen_free(loft_cx *cx, loft_ref g) {
     loft_gen_clear_rem(cx, &s->taken_rem);
     loft_walk_end_coro_items(cx, s->uid);
     loft_walk_end_coro(cx, s->uid);
-    s->release(cx, s->frame);
+    /* A slot made without a `release` keeps the walk state of a coroutine whose frame lives
+     * elsewhere — the self-hosted interpreter's (`loft_crt_coro_op`), whose state releases it
+     * — so a reset ends the slot and leaves that frame to its owner. */
+    if (s->release) s->release(cx, s->frame);
     s->frame = 0;
 }
 
