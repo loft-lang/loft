@@ -10,6 +10,7 @@
 
 use ir;
 use scope_fn;
+use scope;
 use lower;
 use ir_pass_tree;
 use ir_tail_frame;
@@ -1180,8 +1181,10 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     count_all(d.code[0]!, counts);
     code = rewrite(b, ops, d.variables, d.code[0]!, [], d.name, c, counts, 0);
     if c.n > 0 {
+      prev_iv = scope::intervals(d.code[0]!, d.variables, scope::ops_of(b));
+      lr = ir_pass_tree::LoopRanges { rows: [ir_pass_tree::saved_loops(d_nr, prev_iv)] };
       b.data.definitions[d_nr].code = [code];
-      ir_pass_tree::relayout(b, d_nr);
+      ir_pass_tree::relayout_with(b, d_nr, lr);
       total += c.n;
     }
   }

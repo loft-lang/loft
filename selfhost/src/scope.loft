@@ -290,19 +290,23 @@ pub struct Intervals {
   pub first_def: vector<integer>,
   pub last_use: vector<integer>,
   seq: integer,
-  loop_scope: vector<integer>,
-  loop_start: vector<integer>,
-  loop_end: vector<integer>
+  pub loop_scope: vector<integer>,
+  pub loop_start: vector<integer>,
+  pub loop_end: vector<integer>
 }
 
 pub fn intervals(code: ir::Node, f: ir::Function, ops: Ops) -> Intervals {
+  intervals_seeded(code, f, ops, [], [], [])
+}
+
+pub fn intervals_seeded(code: ir::Node, f: ir::Function, ops: Ops, prev_scope: vector<integer>, prev_start: vector<integer>, prev_end: vector<integer>) -> Intervals {
   iv = Intervals {
     first_def: [for _ in f.variables { NO_DEF }],
     last_use: [for _ in f.variables { 0 }],
     seq: 0,
-    loop_scope: [],
-    loop_start: [],
-    loop_end: []
+    loop_scope: [for x in prev_scope { x }],
+    loop_start: [for x in prev_start { x }],
+    loop_end: [for x in prev_end { x }]
   };
   walk(code, f, ops, iv);
   extend_links_to_their_targets(code, f, ops, iv);
@@ -907,7 +911,26 @@ fn align(t: ir::TypeT) -> integer {
     TyFloat => 8,
     TyFunction => 8,
     TyText => 8,
-    _ => 4
+    TyRefVar => 4,
+    TyReference => 4,
+    TyVector => 4,
+    TyIndex => 4,
+    TyHash => 4,
+    TySorted => 4,
+    TyRadix => 4,
+    TyTrie => 4,
+    TyIterator => 4,
+    TyTuple { elems } => {
+      mx = 1;
+      for el in elems {
+        a = align(el);
+        if a > mx {
+          mx = a;
+        }
+      }
+      mx
+    },
+    _ => 1
   }
 }
 

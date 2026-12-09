@@ -596,7 +596,12 @@ fn call_jv(w: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector
     crt::slot_ref(dest, stk, sp - 16);
     crt::slot_ref(io, stk, sp - 32);
     sp -= 32;
-    crt::ref_text_append(dest[0] ?? NULL_STORE, dest[1] ?? 0, dest[2] ?? 0, crt::jv_text(w, io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0));
+    jtxt = crt::jv_text(w, io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0);
+    if jtxt == null {
+      crt::ref_text_append_null(dest[0] ?? NULL_STORE, dest[1] ?? 0, dest[2] ?? 0);
+    } else {
+      crt::ref_text_append(dest[0] ?? NULL_STORE, dest[1] ?? 0, dest[2] ?? 0, jtxt!);
+    }
     return sp;
   }
   if w == 30 {

@@ -304,7 +304,8 @@ pub struct El {
   pub stored_ref_targets: vector<integer> = [],
   pub lib_dirs: vector<text> = [],
   pub flag_lib_dirs: vector<text> = [],
-  pub preloaded_uses: vector<PreloadedUse> = []
+  pub preloaded_uses: vector<PreloadedUse> = [],
+  pub nstore_what: text = ""
 }
 
 pub struct DeferredPar {

@@ -215,14 +215,8 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     },
     TyText { dep: _ } => {
-      if el_convert::plain_scalar(x.tp) {
-        c = el_convert::cast(e, x.code, x.tp, to);
-        if c != null {
-          return ex(if e.first_pass { ir::NdNull } else { c! }, to);
-        }
-      }
       fb = el_types::base(x.tp);
-      if !(x.tp is TyNever) && !(x.tp is TyNull) && !el_types::is_unknown(x.tp) && el_types::type_var(e, fb) < 0 && (el_types::is_collection(fb) || el_ex_base::struct_ref(e, fb) >= 0 || el_types::struct_enum_def(fb) >= 0 || fb is TyTuple) {
+      if !(fb is TyText) && !(x.tp is TyNever) && !(x.tp is TyNull) && !el_types::is_unknown(x.tp) && el_types::type_var(e, fb) < 0 && (el_convert::plain_scalar(fb) || el_convert::plain_enum(fb) || el_types::is_collection(fb) || el_ex_base::struct_ref(e, fb) >= 0 || el_types::struct_enum_def(fb) >= 0 || fb is TyTuple) {
         w = el_vars::work_text(vars);
         wt = ir::TyText { dep: [w] };
         if e.first_pass {
@@ -244,8 +238,19 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   }
   if el_convert::plain_enum(to) && (el_types::base(x.tp) is TyInteger || (coalesced && el_types::base(x.tp) is TyText)) {
     en = match to { TyEnum { n } => n, _ => -1 };
-    op = if el_types::base(x.tp) is TyText { "OpCastEnumFromText" } else { "OpCastEnumFromInt" };
-    return ex(if e.first_pass { ir::NdNull } else { el::cl(e, op, [x.code, ir::NdInt { n: el::def(e, en).known_type }]) }, to);
+    if el_types::base(x.tp) is TyText {
+      return ex(if e.first_pass { ir::NdNull } else { el::cl(e, "OpCastEnumFromText", [x.code, ir::NdInt { n: el::def(e, en).known_type }]) }, to);
+    }
+    if e.first_pass {
+      return ex(ir::NdNull, to);
+    }
+    variants = len([for cd in e.b.data.definitions if cd.def_type == el::DT_ENUM_VALUE && cd.parent == en { 1 }]);
+    tmp = el_vars::create_unique(vars, "_enum_of", el_types::without_deps(el_types::base(x.tp)));
+    null_i = el::cl(e, "OpConvIntFromNull", []);
+    below = el::cl(e, "OpLtInt", [ir::NdVar { n: tmp }, ir::NdInt { n: 1 }]);
+    above = el::cl(e, "OpLtInt", [ir::NdInt { n: variants }, ir::NdVar { n: tmp }]);
+    named = el_ir::v_if(below, null_i, el_ir::v_if(above, null_i, ir::NdVar { n: tmp }));
+    return ex(el_ir::v_block([el_ir::v_set(tmp, x.code), el::cl(e, "OpCastEnumFromInt", [named])], to, "enum of an integer"), to);
   }
   // A text parse directly left of `??` (`s as integer ?? -1`): the parse, typed as the target,
   // whose null the `??` tests — a bare one is Rust's `text-parse-may-fail` error.

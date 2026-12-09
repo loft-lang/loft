@@ -44,32 +44,51 @@ pub fn empty_row(spec: text, path: text) -> StageRow {
 
 pub fn escape_item(s: text) -> text {
   out = "";
-  for i in 0..s.size() {
+  from = 0;
+  n = s.size();
+  for i in 0..n {
     b = s.byte_at(i);
-    if b == 92 {
-      out += "\\\\";
+    esc = if b == 92 {
+      "\\\\"
     } else if b == 9 {
-      out += "\\t";
+      "\\t"
     } else if b == 10 {
-      out += "\\n";
+      "\\n"
     } else if b == 13 {
-      out += "\\r";
+      "\\r"
     } else if b == 124 {
-      out += "\\p";
+      "\\p"
     } else {
-      out += s[i..i + 1];
+      ""
+    };
+    if esc != "" {
+      if i > from {
+        out += s[from..i];
+      }
+      out += esc;
+      from = i + 1;
     }
+  }
+  if from == 0 {
+    return s;
+  }
+  if from < n {
+    out += s[from..n];
   }
   out
 }
 
 pub fn unescape_item(s: text) -> text {
   out = "";
+  from = 0;
   i = 0;
   n = s.size();
   while i < n {
     b = s.byte_at(i);
     if b == 92 && i + 1 < n {
+      if i > from {
+        out += s[from..i];
+      }
       nb = s.byte_at(i + 1);
       if nb == 92 {
         out += "\\";
@@ -85,10 +104,16 @@ pub fn unescape_item(s: text) -> text {
         out += s[i + 1..i + 2];
       }
       i += 2;
+      from = i;
     } else {
-      out += s[i..i + 1];
       i += 1;
     }
+  }
+  if from == 0 {
+    return s;
+  }
+  if from < n {
+    out += s[from..n];
   }
   out
 }

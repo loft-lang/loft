@@ -1672,6 +1672,7 @@ fn finish(e: el::El) {
   // `vector` field of it laid out by id (`array<T>`, its records pushed out, the element marked
   // linked).  A `sorted` field of one (`ordered<T[…]>`) is refused by name.
   linked: vector<integer> = [];
+  record_backed: vector<integer> = [];
   for t in e.b.types {
     if !is_record(t) {
       continue;
@@ -1684,7 +1685,7 @@ fn finish(e: el::El) {
         PtTrie { content } => content,
         _ => NO_TYPE
       };
-      if keyed != NO_TYPE {
+      if keyed != NO_TYPE && !linked.contains(keyed) {
         linked += [keyed];
       }
       if len(f.other_indexes) > 0 {
@@ -1696,17 +1697,25 @@ fn finish(e: el::El) {
           _ => NO_TYPE
         };
         if grouped != NO_TYPE {
-          linked += [grouped];
+          if !linked.contains(grouped) {
+            linked += [grouped];
+          }
+          if !record_backed.contains(grouped) {
+            record_backed += [grouped];
+          }
         }
       }
       if !starts_with(t.name, "__closure_") && f.target != NO_TYPE && (e.b.types[f.content]!.parts[0] ?? ir::PtBase) is PtDbRef && record_target(e.b.types[f.target]!) && !starts_with(e.b.types[f.target]!.name, "__") {
         if !linked.contains(f.target) {
           linked += [f.target];
         }
+        if !record_backed.contains(f.target) {
+          record_backed += [f.target];
+        }
       }
     }
   }
-  for lt in linked {
+  for lt in record_backed {
     e.b.types[lt].linked = true;
   }
   link_inline_holders(e, linked);

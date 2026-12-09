@@ -1129,10 +1129,18 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       NdCall { args } => len(args) > 0 && !(el_ir::unspan(args[0]) is NdCall && calls(e, el_ir::unspan(args[0]), "OpGetVector")) && !calls(e, rd_place, "OpGetVector"),
       _ => false
     };
+    elem_nullable = !field_place && match rd_place { NdCall { args } => place_type(e, vars, args[0] ?? ir::NdNull) is TyOptional, _ => false };
     // A nullable scalar value into a `τ?` field or element is written as it is: its null is the
     // slot's sentinel (`@FR-N-Store` holds — the slot can hold null), guarded by the slot's range.
+    // A dense vector element (`!field_place && !elem_nullable`, e.g. `arr[j] = arr[j - 1]`) is NOT
+    // a nullable slot even when its read `pt` is `τ?` from an unproven index (`@PLN25`).
     if op == "=" && el_convert::plain_scalar(pb) && x.tp is TyOptional && el_convert::plain_scalar(el_types::base(x.tp)) {
-      nv0 = stored(e, vars, ex(x.code, el_types::base(x.tp)), pb);
+      prev_w = e.nstore_what;
+      if !field_place && !elem_nullable {
+        e.nstore_what = "the assignment target";
+      }
+      nv0 = stored(e, vars, if field_place || elem_nullable { ex(x.code, el_types::base(x.tp)) } else { x }, pb);
+      e.nstore_what = prev_w;
       if nv0 != null {
         w0n = place_write(e, rd_place, el_convert::guard_range(e, nv0!, pt, x.tp, true));
         if w0n != null {
@@ -1145,7 +1153,6 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       if x.tp is TyNull {
         // The assignment's range guard is asked of a `null` too (`guard_declared_range`).
         // An element declared `τ?` (`vector<integer?>`) takes its null as a `τ?` field does.
-        elem_nullable = !field_place && match rd_place { NdCall { args } => place_type(e, vars, args[0] ?? ir::NdNull) is TyOptional, _ => false };
         nl = if field_place || elem_nullable { el_convert::null_of(e, pb) } else { null };
         nv = if nl == null { null } else { el_convert::guard_range(e, nl!, pt, x.tp, true) };
       } else {
@@ -3470,7 +3477,14 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // inside is not converted again, so its subject takes one checked cast.
   pre = if e.first_pass { null } else { el_convert::guard_discharge(e, vars, x.code, declared!) };
   vars.assign_seam = true;
+  prev_at = e.at;
+  prev_what = e.nstore_what;
+  rhs_first = el_ex_null::node_start(e, rhs!);
+  e.at = if rhs_first > 0 { rhs_first } else { e.p.nodes[rhs!].at };
+  e.nstore_what = "the local `{name}`";
   c = if pre != null { pre } else { stored(e, vars, x, declared!) };
+  e.nstore_what = prev_what;
+  e.at = prev_at;
   vars.assign_seam = false;
   // A tuple into a local declared a tuple of other member types converts member by member.
   if c == null && x.tp is TyTuple {

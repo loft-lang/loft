@@ -157,12 +157,16 @@ static loft_str loft_crt_str(loft_cx *cx, const char *val, int64_t bytes) {
 }
 
 static int64_t loft_crt_out(loft_cx *cx, loft_text *t, char *out, int64_t cap) {
+    if (loft_text_is_null(cx, t)) {
+        loft_text_free(cx, t);
+        return -1;
+    }
     loft_str v = loft_view(cx, t);
     int64_t n = (int64_t) v.len;
     if (n <= cap && n > 0) {
         memcpy(out, v.p, (size_t) n);
     }
-    free(t->p);
+    loft_text_free(cx, t);
     return n;
 }
 

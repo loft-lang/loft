@@ -320,7 +320,7 @@ fn type_debug(t: ir::TypeT) -> text {
     TyRefVar { inner } => "RefVar({type_debug(inner)})",
     TyVector { inner, dep } => "Vector({type_debug(inner)}, {deps_debug(dep)})",
     TyRoutine { n } => "Routine({n})",
-    TyIterator { step, inner } => "Iterator({type_debug(step)}, {type_debug(inner)})",
+    TyIterator { step, inner, keeps } => "Iterator({type_debug(step)}, {type_debug(inner)}, CursorKeeps({keeps}))",
     TySorted { n, keys, dep } => "Sorted({n}, {sort_keys_debug(keys)}, {deps_debug(dep)})",
     TyIndex { n, keys, dep } => "Index({n}, {sort_keys_debug(keys)}, {deps_debug(dep)})",
     TyRadix { n, names, dep } => "Radix({n}, {name_refs_debug(names)}, {deps_debug(dep)})",

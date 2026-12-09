@@ -697,9 +697,20 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         c = if name == "trie" { ir::TyTrie { n: sub, key: keys[0], dep: [] } } else { ir::TyRadix { n: sub, names: names, dep: [] } };
         return if nullable { ir::TyOptional { inner: c } } else { c };
       }
-      // `sub_type`'s iterator arm: a generator's `iterator<T>`, carried for a plain scalar, a text
-      // or a record `T`.
-      if name == "iterator" && member == "" && len(args) == 1 && !elem_null && len(keys) == 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" && !nullable {
+      // `sub_type`'s iterator arm: a generator's or cursor's `iterator<T>` / `iterator<T[#count, ...]>`.
+      if name == "iterator" && member == "" && len(args) == 1 && !elem_null && len(dl) == 0 && limit == null && !not_null && assoc == "" && !nullable {
+        keeps = 0;
+        for k in keys {
+          bit = if k == "#count" { 1 } else if k == "#last" { 2 } else if k == "#break" { 4 } else if k == "#remove" { 8 } else if k == "#index" { 16 } else { 0 };
+          if bit == 0 {
+            if !e.first_pass {
+              written = if k != "" { "`{k}` " } else { "" };
+              el::diag_error(e, at, "{written}is not an attribute a cursor keeps — write `#count`, `#index`, `#last`, `#remove` or `#break` between the brackets");
+            }
+          } else {
+            keeps = keeps | bit;
+          }
+        }
         step = parse_type(e, args[0]);
         if step == null {
           return null;
@@ -715,7 +726,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
             return null;
           }
         }
-        return ir::TyIterator { step: step!, inner: ir::TyNull };
+        return ir::TyIterator { step: step!, inner: ir::TyNull, keeps: keeps };
       }
       // `sub_type`'s `reference` arm: a record `T` — in a struct field the POINTER (#328), the
       // marker dep selecting its 12-byte `DbRef` layout; anywhere else the record itself.
