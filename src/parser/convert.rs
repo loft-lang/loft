@@ -1964,7 +1964,7 @@ impl Parser {
                 if let Some(linked) = self.slot_cell_argument(should, &orig) {
                     *code = linked;
                 } else if let Value::Var(v) = orig {
-                    self.note_linked_local(v);
+                    self.note_handed_local(v);
                     // @PLN167 decision 1 — handed to a `&` parameter, a narrow local holds its
                     // field encoding from here on (`Variable::linked_narrow`).
                     self.vars.set_linked_narrow(v);

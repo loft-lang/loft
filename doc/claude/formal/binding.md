@@ -445,13 +445,15 @@ through the body writes or disturbs its place after binding it.  `a = w.inner` i
               from the step `cur = &cur.next` by one `&` and drops nothing a reader could see,
               so the removal is spelled `cur#remove` (iteration.md I-Remove, @C192).  On a
               tree the write stays, since it names which child takes the place.  A LOCAL of such a type
-              that a link names or a `&` parameter is handed is a field too: it lives as the
-              field of a head record of its own (@C183), so `cur = &head; cur = &cur.next`
-              re-points from field to field and writes nothing, and `head` reads every write
-              made through `cur`.  A struct-enum on a size cycle holds its own type out of
-              line as a struct does, and its local lives in a head record where a link that
-              names it is also re-pointed into a variant's child (`c = &x; while c is Neg
-              { c = &c.e }`); one that never steps keeps its frame slot.  A local that keeps
+              that a link names and re-points into a field, or that a `&` parameter is handed,
+              is a field too: it lives as the field of a head record of its own (@C183), so
+              `cur = &head; cur = &cur.next` re-points from field to field and writes nothing,
+              and `head` reads every write made through `cur`.  A struct-enum on a size cycle
+              holds its own type out of line as a struct does, and its local lives in a head
+              record where a link that names it is also re-pointed into a variant's child
+              (`c = &x; while c is Neg { c = &c.e }`).  A link that never steps keeps the
+              local's frame slot and reads the local's own type (B-Ref-Intro): `t = &a` of an
+              `a: τ` reads `τ`, as for any other type.  A local that keeps
               its frame slot (a parameter, a local copied whole or captured), and a holder's
               dense field stored in line, with a link bound to it at one `&` bind and to a
               field at another have no one kind of place: a whole write through such a link

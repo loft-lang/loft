@@ -1201,6 +1201,10 @@ pub struct Parser {
     /// `&` bind of the local, or the local handed to a `&` parameter.  `mint_head_cells` gives
     /// each one of a type on a size cycle its head-node record before pass 1's layout.
     head_marks: Vec<(u32, u16)>,
+    /// `@C183` — the marks of `head_marks` that hand the local to a `&` parameter: a callee
+    /// may re-point and write it, so such a local takes its head node whether or not a link
+    /// of its own steps.
+    head_handed: Vec<(u32, u16)>,
     /// C18 step 3 — the last head-node local `parse_var` read, with the field read it gave: the
     /// annotation of a declaration (`head: L? = …`) recognises its name through it.
     head_cell_last: Option<(u16, Value)>,
@@ -2562,6 +2566,7 @@ impl Parser {
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
             head_marks: Vec::new(),
+            head_handed: Vec::new(),
             head_cell_last: None,
             head_cell_narrowed: Vec::new(),
             head_links: Vec::new(),
