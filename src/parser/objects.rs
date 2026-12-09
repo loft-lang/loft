@@ -4397,7 +4397,7 @@ impl Parser {
         if text.is_empty() {
             return;
         }
-        let d_nr = self.type_method(target, "lit");
+        let d_nr = self.type_method(target, crate::data::Data::LIT_KEY);
         if d_nr == u32::MAX {
             return;
         }
@@ -4413,8 +4413,8 @@ impl Parser {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "{nm}'s `fn lit` takes {} parameters — a format target's is \
-                     `fn lit(self: {nm}, s: text)`, and every literal run reaches it",
+                    "{nm}'s `operator lit` takes {} parameters — a format target's is \
+                     `operator lit(self: {nm}, s: text)`, and every literal run reaches it",
                     self.data.attributes(d_nr)
                 );
             }
@@ -4506,7 +4506,7 @@ impl Parser {
             );
         }
         let nm = self.data.def(target).name().to_string();
-        let d_nr = self.type_method(target, &format!("hole_{kind}"));
+        let d_nr = self.type_method(target, &crate::data::Data::hole_key(&kind));
         if d_nr == u32::MAX || self.data.attributes(d_nr) != 2 {
             if !self.first_pass {
                 diagnostic!(

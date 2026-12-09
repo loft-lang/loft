@@ -685,14 +685,14 @@ pub fn select_by_key(self: TableDef, d: Dialect, key_int: integer, key_text: tex
     q.refused = true;
     return q;
   }
-  q.lit("SELECT ");
+  q.add_sql("SELECT ");
   for c in self.columns {
-    if c#count > 0 { q.lit(", ") }
+    if c#count > 0 { q.add_sql(", ") }
     quoted = d.quote_ident(c.nm);
-    if c.kind == ColFloat { q.lit(d.float_read(quoted)) } else { q.lit(quoted) }
+    if c.kind == ColFloat { q.add_sql(d.float_read(quoted)) } else { q.add_sql(quoted) }
   }
-  q.lit(" FROM {d.quote_ident(self.nm)} WHERE {d.quote_ident(cols[0] ?? "")} = ");
-  if key_is_text { q.hole_text(key_text) } else { q.hole_int(key_int) }
+  q.add_sql(" FROM {d.quote_ident(self.nm)} WHERE {d.quote_ident(cols[0] ?? "")} = ");
+  if key_is_text { q.bind_text(key_text) } else { q.bind_int(key_int) }
   return q;
 }
 
@@ -1033,14 +1033,14 @@ fn catalog_columns(dial: Dialect, table: text) -> SqlText {
   if dial.nm == "sqlite" {
     // `pragma_table_info` is a table-valued function precisely so its argument
     // can be a VALUE.
-    q.lit("SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info(");
-    q.hole_text(table);
-    q.lit(")");
+    q.add_sql("SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info(");
+    q.bind_text(table);
+    q.add_sql(")");
     return q;
   }
-  q.lit("SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_name = ");
-  q.hole_text(table);
-  q.lit(" AND table_schema = {dial.catalog_schema} ORDER BY ordinal_position");
+  q.add_sql("SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_name = ");
+  q.bind_text(table);
+  q.add_sql(" AND table_schema = {dial.catalog_schema} ORDER BY ordinal_position");
   return q;
 }
 
@@ -1057,28 +1057,28 @@ fn catalog_indexes(dial: Dialect, table: text) -> SqlText {
     // the ordinal AND the option index — measured, because using `ord-1` for
     // one of them reads every direction as NULL. `indnkeyatts` drops an
     // INCLUDE column, which is stored but is not part of the key.
-    q.lit(`SELECT i.relname, a.attname, (ix.indoption[k.ord] & 1)
+    q.add_sql(`SELECT i.relname, a.attname, (ix.indoption[k.ord] & 1)
              FROM pg_class t
              JOIN pg_index ix ON ix.indrelid = t.oid
              JOIN pg_class i ON i.oid = ix.indexrelid
              JOIN LATERAL generate_subscripts(ix.indkey, 1) AS k(ord) ON k.ord < ix.indnkeyatts
              JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ix.indkey[k.ord]
             WHERE t.relname = `);
-    q.hole_text(table);
-    q.lit(" ORDER BY i.relname, k.ord");
+    q.bind_text(table);
+    q.add_sql(" ORDER BY i.relname, k.ord");
     return q;
   }
   if dial.nm == "maria" {
     // `COLLATION` is `A`, `D` or NULL (an unordered index); `D` is descending.
-    q.lit("SELECT INDEX_NAME, COLUMN_NAME, CASE COLLATION WHEN 'D' THEN 1 ELSE 0 END FROM information_schema.statistics WHERE TABLE_NAME = ");
-    q.hole_text(table);
-    q.lit(" AND TABLE_SCHEMA = {dial.catalog_schema} ORDER BY INDEX_NAME, SEQ_IN_INDEX");
+    q.add_sql("SELECT INDEX_NAME, COLUMN_NAME, CASE COLLATION WHEN 'D' THEN 1 ELSE 0 END FROM information_schema.statistics WHERE TABLE_NAME = ");
+    q.bind_text(table);
+    q.add_sql(" AND TABLE_SCHEMA = {dial.catalog_schema} ORDER BY INDEX_NAME, SEQ_IN_INDEX");
     return q;
   }
   if dial.nm == "duckdb" {
-    q.lit("SELECT index_name, sql FROM duckdb_indexes() WHERE table_name = ");
-    q.hole_text(table);
-    q.lit(" ORDER BY index_name");
+    q.add_sql("SELECT index_name, sql FROM duckdb_indexes() WHERE table_name = ");
+    q.bind_text(table);
+    q.add_sql(" ORDER BY index_name");
     return q;
   }
   return q;
@@ -1336,21 +1336,21 @@ pub fn insert_row(self: TableDef, d: Dialect, values: vector<Bound>) -> SqlText 
   q: SqlText = SqlText { };
   if self.refusal != "" { q.refused = true; return q }
   if len(values) != len(self.columns) { q.refused = true; return q }
-  q.lit("INSERT INTO {d.quote_ident(self.nm)} (");
+  q.add_sql("INSERT INTO {d.quote_ident(self.nm)} (");
   for c in self.columns {
-    if c#count > 0 { q.lit(", ") }
-    q.lit(d.quote_ident(c.nm));
+    if c#count > 0 { q.add_sql(", ") }
+    q.add_sql(d.quote_ident(c.nm));
   }
-  q.lit(") VALUES (");
+  q.add_sql(") VALUES (");
   for b in values {
-    if b#count > 0 { q.lit(", ") }
-    if b.kind == SQL_INT { q.hole_int(b.i) }
-    else if b.kind == SQL_FLOAT { q.hole_float(b.f) }
-    else if b.kind == SQL_BOOLEAN { q.hole_boolean(b.i != 0) }
-    else if b.kind == SQL_NULL { q.hole_text(null) }
-    else { q.hole_text(b.t) }
+    if b#count > 0 { q.add_sql(", ") }
+    if b.kind == SQL_INT { q.bind_int(b.i) }
+    else if b.kind == SQL_FLOAT { q.bind_float(b.f) }
+    else if b.kind == SQL_BOOLEAN { q.bind_boolean(b.i != 0) }
+    else if b.kind == SQL_NULL { q.bind_text(null) }
+    else { q.bind_text(b.t) }
   }
-  q.lit(")");
+  q.add_sql(")");
   return q;
 }
 
@@ -1973,17 +1973,17 @@ pub fn select_rows(self: TableDef, d: Dialect) -> SqlText {
   if self.refusal != "" { q.refused = true; return q }
   ix = self.indexes[0] ?? IndexDef { nm: "" };
   if len(ix.columns) == 0 { q.refused = true; return q }
-  q.lit("SELECT ");
+  q.add_sql("SELECT ");
   for c in self.columns {
-    if c#count > 0 { q.lit(", ") }
+    if c#count > 0 { q.add_sql(", ") }
     quoted = d.quote_ident(c.nm);
-    if c.kind == ColFloat { q.lit(d.float_read(quoted)) } else { q.lit(quoted) }
+    if c.kind == ColFloat { q.add_sql(d.float_read(quoted)) } else { q.add_sql(quoted) }
   }
-  q.lit(" FROM {d.quote_ident(self.nm)} ORDER BY ");
+  q.add_sql(" FROM {d.quote_ident(self.nm)} ORDER BY ");
   for ic in ix.columns {
-    if ic#count > 0 { q.lit(", ") }
+    if ic#count > 0 { q.add_sql(", ") }
     dir = if ic.ascending { "ASC" } else { "DESC" };
-    q.lit("{d.quote_ident(ic.nm)} {dir}");
+    q.add_sql("{d.quote_ident(ic.nm)} {dir}");
   }
   return q;
 }

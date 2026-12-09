@@ -523,7 +523,7 @@ these methods `pub` to use them across a `use` boundary.  The full rules:
   to declare), and so does a type with no such operator (`dt + 5` stays a compile error —
   distinct-type safety is free).  A function named `OpLt` / `OpAdd` / … is an ordinary
   function (@C132).
-- **Scope end** — define `fn OpDrop(self: T)` and it runs when the value's OWNER dies: the
+- **Scope end** — define `operator drop(self: T)` and it runs when the value's OWNER dies: the
   binding's own scope exit, the early-`return`/`break` paths, reverse-declaration order within a
   scope (@PLN125 arc B), and a REASSIGNMENT of the binding, which releases the record it
   displaces once the new value is computed.  Copying a droppable into a struct field, an enum payload or a
@@ -531,13 +531,13 @@ these methods `pub` to use them across a `use` boundary.  The full rules:
   what it holds, its own hook first and then its members (@PLN139).  A plain whole-value copy
   (`t = s`, the variable an `if` arm yields, `t = s; return t`) moves it the same way: the
   copy releases, the source does not; a copy off a PARAMETER leaves the caller as the owner
-  ([INTERFACES.md § `OpDrop`](INTERFACES.md)).  Taking a value back OUT
+  ([INTERFACES.md § `operator drop`](INTERFACES.md)).  Taking a value back OUT
   (`v.remove(i)`, `v[i] = other`) does not release it.  A drop **cannot fail** (@C80 — no caller
   is left to tell), so it may not return and anything whose failure matters stays an explicit
   call (`tx.commit()` answers, the closing brace does not).  It receives only `self`, whose data
   is COPIED at construction, so its effect reaches the world (I/O, a `#c` handle it owns) rather
   than a caller's collection.  Full contract, including what it deliberately does NOT do:
-  [INTERFACES.md § `OpDrop`](INTERFACES.md).
+  [INTERFACES.md § `operator drop`](INTERFACES.md).
 - **Element reads** — `[…]` belongs to the built-in collections; a matrix, a bitset, a row or a
   ring buffer reads through a named method, `x.at(i)`, whose index type is whatever it declares
   (a row addressed by column NAME takes a `text`).  `x[i]` on a program's type is refused naming

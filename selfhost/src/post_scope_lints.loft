@@ -197,8 +197,8 @@ pub fn type_refuses_copy(b: ir::Bundle, tp: ir::TypeT) -> boolean {
         return false;
       }
       tlen = len(tnm);
-      has_drop = def_exists_named(b, "t_{tlen}{tnm}_OpDrop") || def_exists_named(b, "t_{tlen}{tnm}_OpDropAll");
-      has_copy = def_exists_named(b, "t_{tlen}{tnm}_OpCopy") || def_exists_named(b, "t_{tlen}{tnm}_OpCopyAll");
+      has_drop = def_exists_named(b, "t_{tlen}{tnm}_#drop") || def_exists_named(b, "t_{tlen}{tnm}_OpDropAll");
+      has_copy = def_exists_named(b, "t_{tlen}{tnm}_#copy") || def_exists_named(b, "t_{tlen}{tnm}_OpCopyAll");
       if has_copy {
         return false;
       }
@@ -218,8 +218,8 @@ pub fn type_refuses_copy(b: ir::Bundle, tp: ir::TypeT) -> boolean {
       }
       tnm = b.data.definitions[n]!.name;
       tlen = len(tnm);
-      has_drop = def_exists_named(b, "t_{tlen}{tnm}_OpDrop") || def_exists_named(b, "t_{tlen}{tnm}_OpDropAll");
-      has_copy = def_exists_named(b, "t_{tlen}{tnm}_OpCopy") || def_exists_named(b, "t_{tlen}{tnm}_OpCopyAll");
+      has_drop = def_exists_named(b, "t_{tlen}{tnm}_#drop") || def_exists_named(b, "t_{tlen}{tnm}_OpDropAll");
+      has_copy = def_exists_named(b, "t_{tlen}{tnm}_#copy") || def_exists_named(b, "t_{tlen}{tnm}_OpCopyAll");
       return has_drop && !has_copy;
     }
     _ => { return false; }

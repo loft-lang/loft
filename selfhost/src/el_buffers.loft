@@ -131,7 +131,7 @@ fn def_decline(e: el::El, d: integer, taken: vector<integer>) -> boolean {
     return true;
   }
   nm = def.name;
-  if nm == "n_main" || corpus_entry(def) || ends_with(nm, "_OpDrop") || ends_with(nm, "_OpDropAll") || ends_with(nm, "_OpDropAllExcept") || ends_with(nm, "_OpCopy") || starts_with(nm, "n___lambda_") || taken.contains(d) {
+  if nm == "n_main" || corpus_entry(def) || ends_with(nm, "_#drop") || ends_with(nm, "_OpDropAll") || ends_with(nm, "_OpDropAllExcept") || ends_with(nm, "_#copy") || starts_with(nm, "n___lambda_") || taken.contains(d) {
     return true;
   }
   if !(el_ir::unspan(def.code[0] ?? ir::NdNull) is NdBlock) {

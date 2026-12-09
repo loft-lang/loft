@@ -3271,10 +3271,10 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   const values: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;,
 }</code></pre>
 <p><code>lit</code> gets the bytes you wrote in the source file.</p>
-<pre><code><span class="kw">fn</span> <span class="fn-call">lit</span>(self: <span class="en">Query</span>, s: <span class="ty"><a href="stdlib-types.html">text</a></span>) { self.parts += [s]; }</code></pre>
+<pre><code><span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">lit</span>(self: <span class="en">Query</span>, s: <span class="ty"><a href="stdlib-types.html">text</a></span>) { self.parts += [s]; }</code></pre>
 <p><code>hole_text</code> gets an interpolated value. It is never added to <code>parts</code>.</p>
-<pre><code><span class="kw">fn</span> <span class="fn-call">hole_text</span>(self: <span class="en">Query</span>, v: <span class="ty"><a href="stdlib-types.html">text</a></span>?) { self.values += [v ?? <span class="st">""</span>]; }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">hole_int</span>(self: <span class="en">Query</span>, v: <span class="ty"><a href="stdlib-types.html">integer</a></span>) { self.values += [<span class="st">"{v}"</span>]; }</code></pre>
+<pre><code><span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">hole_text</span>(self: <span class="en">Query</span>, v: <span class="ty"><a href="stdlib-types.html">text</a></span>?) { self.values += [v ?? <span class="st">""</span>]; }</code></pre>
+<pre><code><span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">hole_int</span>(self: <span class="en">Query</span>, v: <span class="ty"><a href="stdlib-types.html">integer</a></span>) { self.values += [<span class="st">"{v}"</span>]; }</code></pre>
 <p>Show the two lists separately, so you can see what went where.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">shape</span>(self: <span class="en">Query</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
   out = <span class="st">""</span>;
@@ -3586,7 +3586,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <li><strong>@F111</strong> — <code>for f in s#fields</code> — a compile-time loop over a struct's scalar fields</li>
 <li><strong>@F113</strong> — Associated types — an interface names a companion type</li>
 <li><strong>@F114</strong> — A library type reads an element through a named method — <code>[…]</code> is the built-in collections'</li>
-<li><strong>@F115</strong> — <code>OpDrop</code> — a type runs code when its scope lets it die</li>
+<li><strong>@F115</strong> — <code>operator drop</code> — a type runs code when its scope lets it die</li>
 <li><strong>@F118</strong> — Time (now / ticks)</li>
 <li><strong>@F120</strong> — Lexer in loft (lib/lexer.loft) — part of the loft-in-loft front end, not a user library yet</li>
 <li><strong>@F121</strong> — Parser in loft (lib/parser.loft) — part of the loft-in-loft front end, not a user library yet</li>

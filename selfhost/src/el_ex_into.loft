@@ -2973,7 +2973,7 @@ pub fn refuses_hooked_items(e: el::El, items: vector<integer>) -> boolean {
   }
   for it in items {
     sd = struct_literal_def(e, it);
-    if sd >= 0 && el_types::hook_of(e, sd, "OpDrop") >= 0 {
+    if sd >= 0 && el_types::hook_of(e, sd, "#drop") >= 0 {
       el::refuse(e, "a vector literal item of a type with a drop hook");
       return true;
     }

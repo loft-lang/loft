@@ -102,7 +102,7 @@
 // - **@F111** — `for f in s#fields` — a compile-time loop over a struct's scalar fields
 // - **@F113** — Associated types — an interface names a companion type
 // - **@F114** — A library type reads an element through a named method — `[…]` is the built-in collections'
-// - **@F115** — `OpDrop` — a type runs code when its scope lets it die
+// - **@F115** — `operator drop` — a type runs code when its scope lets it die
 // - **@F118** — Time (now / ticks)
 // - **@F120** — Lexer in loft (lib/lexer.loft) — part of the loft-in-loft front end, not a user library yet
 // - **@F121** — Parser in loft (lib/parser.loft) — part of the loft-in-loft front end, not a user library yet

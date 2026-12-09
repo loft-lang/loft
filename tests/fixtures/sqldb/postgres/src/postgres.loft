@@ -72,7 +72,7 @@ pub fn close(self: PgRows) {
 
 // The scope end releases a result a caller stopped reading. Private: nothing
 // calls it by name.
-fn OpDrop(self: PgRows) { self.close(); }
+operator drop(self: PgRows) { self.close(); }
 
 // The handle has been carried into a container; do not release it here.
 //

@@ -34,6 +34,15 @@ Where a File's last read started, `f#index`, is now `f#offset`, so `f#index` on 
 loop walks is the loop's position, as on every other loop variable.  `f.position()` and
 `f.seek(pos)` answer the same on this release and earlier ones.
 
+**A hook is an `operator`.**  The three definitions the compiler calls on its own are written
+`operator drop(self: T)`, `operator copy(self: T)` and `operator lit(self: T, s: text)` /
+`operator hole_<kind>(self: T, v: τ)`.  None is called by name — `t.drop()`, `t.OpDrop()` and
+`q.lit("x")` are refused, saying what the hook is — and `drop`, `copy` and `lit` stay free as
+names of your own.  `fn OpDrop`, `fn OpCopy` and a method `fn lit` / `fn hole_<kind>` still
+work in this release, with advice naming the `operator` to write; they stop being hooks in the
+next.  A statement built piece by piece calls an ordinary method of its own that the operator
+calls too.
+
 **A loop word is read, never written.**  `x#index = 2`, `x#count += 1`, `x#first = false`, a
 loop word passed to a `&` parameter and `i = &x#index` no longer build: they are the loop's own
 state.  Copy the word into a local of your own (`i = x#index`); to jump through a vector, walk

@@ -1,10 +1,10 @@
-# Interfaces — running at scope end (`OpDrop`)
+# Interfaces — running at scope end (`operator drop`)
 
 How a library type runs a user-written cleanup at scope end.  Part of [INTERFACES.md](INTERFACES.md), which holds the syntax, semantics and standard interfaces.
 
-## Running at scope end — `OpDrop`
+## Running at scope end — `operator drop`
 
-A type that defines `OpDrop` runs it when a scope that OWNS one lets it die —
+A type that defines `operator drop` runs it when a scope that OWNS one lets it die —
 the shape RAII gives a transaction, a file handle or a C resource:
 
 ```loft
@@ -12,7 +12,7 @@ struct Tx { tag: text, done: boolean }
 
 fn commit(self: Tx) -> boolean { …; self.done = true; return true; }
 
-fn OpDrop(self: Tx) {
+operator drop(self: Tx) {
   if !self.done { rollback(self.tag); }
 }
 
@@ -45,7 +45,7 @@ longer drops, and the container's death releases what it holds.
 
 ```loft
 struct Handle { id: integer }
-fn OpDrop(self: Handle) { close(self.id); }
+operator drop(self: Handle) { close(self.id); }
 
 struct Session { h: Handle }
 
@@ -85,33 +85,33 @@ the type says how a copy gets its own lease, below. Passing a value as an argume
 a `&` link and a view (`x = s.h`) make no second structure and are always legal.
 The rules are `formal/heap.md` `(H-Move)`, `(H-Spent)` and `(H-Copy-Refuse)`.
 
-### Copying one — `OpCopy`
+### Copying one — `operator copy`
 
 A type that CAN have two live copies — a reference-counted buffer, a read-only handle
-that can be reopened — declares `fn OpCopy(self: T)`. A copy then copies the bytes
-and runs `OpCopy` on the NEW structure, which takes its own lease there; each copy is
+that can be reopened — declares `operator copy(self: T)`. A copy then copies the bytes
+and runs `operator copy` on the NEW structure, which takes its own lease there; each copy is
 released once, at its own death.
 
 ```loft
 struct Buf { id: integer }
-fn OpDrop(self: Buf) { release(self.id); }
-fn OpCopy(self: Buf) { retain(self.id); }   // the copy holds a reference of its own
+operator drop(self: Buf) { release(self.id); }
+operator copy(self: Buf) { retain(self.id); }   // the copy holds a reference of its own
 
 fn keep(b: Buf) {
-  mine = b;          // a copy: `OpCopy` runs on `mine`
+  mine = b;          // a copy: `operator copy` runs on `mine`
 }                    // <- `release` runs for `mine`; the caller's `b` releases later
 ```
 
-Like `OpDrop`, it takes only `self` and answers nothing. A struct whose members
-declare `OpCopy` gets a synthesized cascade: its own `OpCopy` first, then its
-members'. A copy is refused if ANY droppable inside the type lacks `OpCopy`. A move,
+Like `operator drop`, it takes only `self` and answers nothing. A struct whose members
+declare `operator copy` gets a synthesized cascade: its own `operator copy` first, then its
+members'. A copy is refused if ANY droppable inside the type lacks `operator copy`. A move,
 a vector's growth, a view and an argument run no hook — and neither does a copy the
 compiler skips altogether together with its release, which it may: never rely on the
 hook running for a particular copy, only on each copy that exists holding a lease.
 
 A container releases in this order:
 
-1. its own `OpDrop`, if it has one — a wrapper may still need what it wraps, the
+1. its own `operator drop`, if it has one — a wrapper may still need what it wraps, the
    way a connection says goodbye over the socket it is about to close;
 2. then its fields, in reverse declaration order, each through its own type;
 3. a collection field element by element, in element order.
@@ -123,7 +123,7 @@ What follows from all of this, and is worth knowing before you reach for it:
 
 - **A drop cannot fail.** loft has no runtime errors (@C80) and a rollback at
   scope end can fail for real — the connection dropped, the server went away —
-  with no caller left to tell. So `OpDrop` may not return, and the compiler
+  with no caller left to tell. So `operator drop` may not return, and the compiler
   refuses one that tries. **Anything whose failure matters stays an explicit
   call**: `tx.commit()` answers, the closing brace does not. That asymmetry is
   the design.
@@ -138,13 +138,13 @@ What follows from all of this, and is worth knowing before you reach for it:
   `if` arm, a plain `{ … }` and a `for` body alike, so a droppable made per
   iteration drops per iteration (`@FR-B-Scope`, as in Rust).  Until 2026-09 a
   binding inside an `if` lived to the end of the function and dropped there;
-  code whose `OpDrop` releases something another line still expects — a
+  code whose `operator drop` releases something another line still expects — a
   transaction, a lock — should declare the binding where it wants the release.
 - **A value that was never created never drops.** The free is null-tolerant and
   a drop is not, so the call is guarded by the same liveness test the free
   performs internally.
 - **In a library, the hook may be private** — and usually should be. Nothing
-  calls `OpDrop` by name, so `pub` only widens the surface. The hook is looked up
+  calls `operator drop` by name, so `pub` only widens the surface. The hook is looked up
   through the source that declares the TYPE, which is what makes a private one
   reachable: a library's symbols are module-scoped (@PLN102 @C97), and both askers
   run after parsing, when the current source is the main program.
@@ -167,7 +167,7 @@ omission:
   `vector`, or release them explicitly.
 - **A value moves once.** `a = C { h: h }; b = C { h: h }` moves `h` into `a`, and
   the second line reads a spent name: `error[read-after-move]`. Build the second
-  container from its own value, or give it a copy the type can lease (`OpCopy`).
+  container from its own value, or give it a copy the type can lease (`operator copy`).
 
 **When to reach for it.** A drop pays for itself when the value owns something
 the program cannot see — a `#c` handle, a lock, a file — and the release is

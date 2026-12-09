@@ -3089,6 +3089,33 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
   lit >= 0 && el_ex_deliver::constant_literal(e, lit)
 }
 
+// `Parser::legacy_hook_form` (`@FR-Op-Hook`, C23-R1): the form an old-spelling hook stands
+// for, "" for any other function.  Any shape but the hook's is an ordinary method.
+fn legacy_hook_form(name: text, arguments: vector<Argument>) -> text {
+  visible: vector<Argument> = [];
+  for a in arguments {
+    if !a.name.starts_with("__") {
+      visible += [a];
+    }
+  }
+  if len(visible) == 0 || visible[0].name != "self" {
+    return "";
+  }
+  if name == "OpDrop" {
+    return "drop";
+  }
+  if name == "OpCopy" {
+    return "copy";
+  }
+  if name == "lit" && len(visible) == 2 && el_types::base(visible[1].typedef) is TyText {
+    return "lit";
+  }
+  if name.starts_with("hole_") && len(visible) == 2 {
+    return name;
+  }
+  ""
+}
+
 // `fn name(params) (-> type)? (; / block)`                    Parser::parse_function
 // The plain path: no type variables, no operator form, no annotation, no `both`.
 // A first `self` parameter makes it a method, keyed by its receiver (`Data::fn_key`).  Answers
@@ -3272,6 +3299,18 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   }
   // A standard-library operator (`OpAddInt`) is registered under its own name (`Data::add_op`),
   // not keyed as a function: the operator table (`possible`) finds it by that name.
+  // `@FR-Op-Hook` (C23-R1), `Parser::legacy_hook_form`: a hook in its old spelling (`fn OpDrop`,
+  // `fn OpCopy`, `fn lit(self: T, s: text)`, `fn hole_<kind>(self: T, v: τ)`) is keyed as its
+  // operator and told what to write.
+  legacy = if !is_op && !e.default { legacy_hook_form(name, arguments) } else { "" };
+  if legacy != "" {
+    name = el::op_key(legacy);
+    vars.name = name;
+    if !e.first_pass {
+      old = if legacy == "drop" { "OpDrop" } else if legacy == "copy" { "OpCopy" } else { legacy };
+      el::diag_advice(e, "hook-written-as-fn", at, "`fn {old}` is a hook the compiler calls on its own: write `operator {legacy}`, which no program calls by name — `fn {old}` stops being a hook in the next release");
+    }
+  }
   std_op = e.default && op_name(name);
   key = if std_op { name } else { fn_key(e, name, arguments) };
   if key == "" {
@@ -3336,7 +3375,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     if len(e.type_vars) > 0 && e.context >= 0 {
       e.b.data.definitions[e.context].def_type = el::DT_GENERIC;
     }
-    if is_op && e.context >= 0 {
+    if (is_op || legacy != "") && e.context >= 0 {
       e.b.data.definitions[e.context].operator_form = true;
     }
   } else {

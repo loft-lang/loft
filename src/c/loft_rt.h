@@ -2320,8 +2320,8 @@ static void loft_drop_enter(loft_cx *cx, loft_ref r, uint16_t tp) {
         return;
     char m[240];
     snprintf(m, sizeof m,
-             "a value was released twice: its OpDrop ran again on record %u of store #%u — by a "
-             "call of `OpDrop` in the program, or by a defect in the loft compiler (please report it)",
+             "a value was released twice: its `operator drop` ran again on record %u of store "
+             "#%u — a defect in the loft compiler (please report it)",
              (unsigned) r.rec, (unsigned) r.store_nr);
     fflush(stdout);
     fprintf(stderr, "error: %s\n", m);

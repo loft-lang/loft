@@ -3,7 +3,7 @@
 
 //! @PLN163 P3 (`@FR-H-Copy-Refuse`) — A WRITTEN COPY OF A DROPPABLE IS A COMPILE-TIME ERROR.
 //!
-//! `(H-Copy-Refuse)` makes a copy of a type that owns a droppable without `OpCopy` an error on
+//! `(H-Copy-Refuse)` makes a copy of a type that owns a droppable without `operator copy` an error on
 //! the line that writes it: two structures on one resource release it twice, and the verdict is
 //! read off that line and the declared types alone, so no later line can change it.  The census
 //! (`LOFT_DROP_COPY_CENSUS`) has produced exactly these verdicts as a REPORT since P2r; this
@@ -65,7 +65,7 @@ fn check(tag: &str, source: &str, mode: &str, env: &[(&str, &str)]) -> (String, 
 const ON: &[(&str, &str)] = &[];
 
 const PRELUDE: &str = "struct H { id: integer }\n\
-                       fn OpDrop(self: H) { print(\"D{self.id}\"); }\n\
+                       operator drop(self: H) { print(\"D{self.id}\"); }\n\
                        fn mk(id: integer) -> H { return H { id: id }; }\n\
                        struct S { h: H }\n\
                        fn take(x: H) { print(\"T{x.id}\"); }\n\

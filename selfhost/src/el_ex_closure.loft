@@ -758,7 +758,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   // released by its snapshot's cascade instead (`@FR-L-CapOwn`, `displaced_drop`): each held
   // slot — a record, a shared vector, a cell — lets go of the store it is filled with again, so
   // the cascade skips it (`snapshot_keeps_refill`).
-  snap = el_types::type_owns_hook(e, ir::TyReference { n: rd, dep: [] }, "OpDrop", []);
+  snap = el_types::type_owns_hook(e, ir::TyReference { n: rd, dep: [] }, "#drop", []);
   ordered_caps: vector<el::Capture> = [];
   for ra in el::def(e, rd).attributes {
     for rc in caps {

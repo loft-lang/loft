@@ -1304,7 +1304,7 @@ pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
       nm = b.data.definitions[d]!.name;
       nm.starts_with("OpFree")
         || nm == "OpDropFnRef"
-        || (nm.starts_with("t_") && (nm.ends_with("_OpDrop") || nm.ends_with("_OpDropAll")))
+        || (nm.starts_with("t_") && (nm.ends_with("_#drop") || nm.ends_with("_OpDropAll")))
         || nm == "n_set_store_lock"
     }
     NdIf { cond: _, t, f } => (bare(f) is NdNull) && is_release_statement(b, t),

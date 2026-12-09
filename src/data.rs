@@ -8648,8 +8648,38 @@ impl Data {
     pub fn is_operator_form_name(name: &str) -> bool {
         matches!(
             name,
-            "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder" | "negate" | "next"
+            "compare"
+                | "plus"
+                | "minus"
+                | "times"
+                | "divided_by"
+                | "remainder"
+                | "negate"
+                | "next"
+                | "drop"
+                | "copy"
+                | "lit"
         ) || name.starts_with("to_")
+            || name.starts_with("hole_")
+    }
+
+    /// `@FR-Op-Hook` (C23-R1) — the three hooks the compiler calls on its own, `operator drop`,
+    /// `operator copy` and `operator lit` / `hole_<kind>`, keyed by their form as every
+    /// operator is ([`Self::op_key`]): `t_<n><Type>_#drop`, never a name a program calls.
+    pub const DROP_KEY: &'static str = "#drop";
+    /// The method-name suffix of a type's `operator drop`.
+    pub const DROP_SUFFIX: &'static str = "_#drop";
+    /// `operator copy`'s key, see [`Self::DROP_KEY`].
+    pub const COPY_KEY: &'static str = "#copy";
+    /// The method-name suffix of a type's `operator copy`.
+    pub const COPY_SUFFIX: &'static str = "_#copy";
+    /// `operator lit`'s key, see [`Self::DROP_KEY`].
+    pub const LIT_KEY: &'static str = "#lit";
+
+    /// The key of a format target's `operator hole_<kind>`.
+    #[must_use]
+    pub fn hole_key(kind: &str) -> String {
+        format!("#hole_{kind}")
     }
 
     #[must_use]
@@ -13676,7 +13706,7 @@ impl Data {
             return u32::MAX;
         }
         let def = self.def(type_def);
-        let key = Self::mangle_method(&def.name, "OpDrop");
+        let key = Self::mangle_method(&def.name, Self::DROP_KEY);
         let nr = self.source_nr(def.source, &key);
         if nr != u32::MAX {
             return nr;
@@ -13695,7 +13725,7 @@ impl Data {
         }
         let def = self.def(d_nr);
         def.def_type == DefType::Function
-            && ["_OpDrop", "_OpDropAll", "_OpDropAllExcept"]
+            && [Self::DROP_SUFFIX, "_OpDropAll", "_OpDropAllExcept"]
                 .iter()
                 .any(|m| def.name.ends_with(m))
     }
@@ -13710,7 +13740,7 @@ impl Data {
     pub fn any_drop_hook(&self) -> bool {
         self.definitions
             .iter()
-            .any(|d| d.def_type == DefType::Function && d.name.ends_with("_OpDrop"))
+            .any(|d| d.def_type == DefType::Function && d.name.ends_with(Self::DROP_SUFFIX))
     }
 
     /// @PLN139 — the function that releases everything a value of this type owns: the
