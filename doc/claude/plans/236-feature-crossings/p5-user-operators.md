@@ -26,7 +26,7 @@ first left out and leans on no unbuilt ruling: [§ The second batch](#the-second
 - [A value struct at a call](#a-value-struct-at-a-call--ruled-p5-r1) — **ruled (P5-R1): a value struct is a value everywhere**
 - [An operator's operands (P5-Q2)](#an-operators-operands-p5-q2) — ruled A (P5-R3): `const`, after C17's second form
 - [A plain enum's order](#a-plain-enums-order--ruled-p5-r2) — **ruled (P5-R2): the declaration is the order**
-- [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — a feature candidate; B recommended (a built-in `self` where the other operand is a type of this source, as C#, Rust, C++ allow)
+- [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — ruled C25-B (a built-in `self` where the other operand is a type of this source, as C#, Rust, C++ allow)
 - [The accumulator: C17's second form, widened](#the-accumulator-c17s-second-form-widened)
 - [The crossing batch](#the-crossing-batch) — 98 cells in all, 78 right on the interpreter, every miss a finding or a cell awaiting a ruling's build
 - [The claims check](#the-claims-check)
@@ -394,7 +394,7 @@ no definition it could collide with, since the stdlib names no type of the progr
 | **C** commute: `k * v` runs `v * k` | `2.0 * v` only; `10.0 - v` still has none | `(Op-Left)`'s "no form is commuted" goes | wrong for any product that does not commute (a matrix), and no language measured does it |
 | **D** ask the right operand when the left has no member | as B, through a second name or a fallback order | `(Op-Left)`'s "the right operand's type is never asked" goes | Python, Ruby and Lua do this, each with a run-time protocol (`NotImplemented`, `coerce`); loft would decide it at compile time anyway, so it is B with one more name |
 
-**Recommended: B.**  It is the exception the rules already make for a conversion, for the same
+**Ruled — C25 (owner, 2026-12-09): B.**  It is the exception the rules already make for a conversion, for the same
 reason (no two packages can claim one definition: only the source that owns the right
 operand's type may write it, and the stdlib names no program type), and it keeps
 `(Op-Left)` whole.  Nothing that runs today changes meaning: every form B admits is refused
