@@ -61,7 +61,7 @@ fn fn_has_file_or_cursor_var(p: syntax::Syntax, root_idx: integer, out: &vector<
     nd = p.nodes[cur]!;
     match nd {
       SVarAttr { var, attr } => {
-        if (attr == "read" || attr == "next" || attr == "size" || attr == "format") && !out.contains(var) {
+        if (attr == "read" || attr == "after" || attr == "offset" || attr == "size" || attr == "format") && !out.contains(var) {
           out += [var];
         }
       }
@@ -455,6 +455,69 @@ fn expr_reads_var_at(p: syntax::Syntax, idx: integer, target_nm: text, known_glo
   -1
 }
 
+// Is local `var` of `def` a File (or a `&File`)?
+fn syn_var_is_file(b: ir::Bundle, def: ir::Definition?, var: text) -> boolean {
+  if def == null {
+    return false;
+  }
+  for v in def!.variables.variables {
+    if v.name == var && len(v.type_def) > 0 {
+      bt = el_types::base(el_types::peel_link(v.type_def[0]!));
+      if bt is TyReference { n } {
+        if n >= 0 && n < len(b.data.definitions) && b.data.definitions[n]!.name == "File" {
+          return true;
+        }
+      }
+    }
+  }
+  false
+}
+
+// `@FR-I-LoopWord` — the loop word node `idx` reads, as written (`x#index`), or `""`: `#index`,
+// `#count`, `#first` and `#last` of a loop variable, and a text loop's `#after` (a File's
+// `#after` is its seek position, a place).
+fn loop_word_of(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, idx: integer, st: SynDiagState) -> text {
+  if idx < 0 || idx >= len(p.nodes) {
+    return "";
+  }
+  match p.nodes[idx]! {
+    SVarAttr { var, attr, arg, tp } => {
+      if arg != null || tp != null || !st.loop_vars.contains(var) {
+        return "";
+      }
+      if attr == "index" || attr == "count" || attr == "first" || attr == "last" || (attr == "after" && !syn_var_is_file(b, def, var)) {
+        return "{var}#{attr}";
+      }
+      ""
+    }
+    SArg { e: ae } => if ae == null { "" } else { loop_word_of(p, b, def, ae!, st) },
+    _ => ""
+  }
+}
+
+fn emit_loop_word_err(cx: el::El, at: integer, word: text) {
+  el::diag_error(cx, at, "`{word}` is the loop's own state, read and never written: it takes no `=`, no `&` argument and no `&` link — copy it into a local of your own (`i = {word}`); to jump through a vector, walk it with `while` and an index you keep");
+}
+
+// A loop word handed to a `&` parameter of a function the program calls by name.
+fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, at: integer, cf: integer, args: vector<integer>, st: SynDiagState) {
+  fnm = match cx.p.nodes[cf]! { SName { name: n, member: m } => if m == "" { n } else { "" }, _ => "" };
+  if fnm == "" {
+    return;
+  }
+  for d in b.data.definitions {
+    if d.name == "n_{fnm}" {
+      for k in 0..len(args) {
+        w = loop_word_of(cx.p, b, def, args[k], st);
+        if w != "" && k < len(d.attributes) && len(d.attributes[k].typedef) > 0 && d.attributes[k].typedef[0]! is TyRefVar {
+          el::diag_error(cx, at, "Cannot pass `{w}` (the loop's own state) to the `&` parameter {k + 1} of `{fnm}`, which may modify it; its value is read-only — pass a local copy, or make the parameter `const` if `{fnm}` only reads it");
+        }
+      }
+      return;
+    }
+  }
+}
+
 fn check_amp_operand(cx: el::El, at: integer, inner: integer?, st: SynDiagState) {
   _ = st;
   if inner != null && !is_addressable_syn(cx.p, inner) {
@@ -638,6 +701,12 @@ fn walk_fn_syn_diags(
         match cx.p.nodes[rhs!]! {
           SUnary { at: uat, e: inner_u } => {
             check_amp_operand(cx, uat, inner_u, st);
+            if inner_u != null {
+              lwa = loop_word_of(cx.p, b, def, inner_u!, st);
+              if lwa != "" {
+                emit_loop_word_err(cx, uat, lwa);
+              }
+            }
             prev_skip = st.skip_scope_name;
             if !st.live_vars.contains(lname) { st.skip_scope_name = lname; }
             if inner_u != null { walk_fn_syn_diags(cx, b, def, inner_u!, is_gen, false, st); }
@@ -689,6 +758,11 @@ fn walk_fn_syn_diags(
       }
       if is_coal_bin(cx.p, target) {
         el::diag_error(cx, at, "the left side of this assignment is a `??` coalesce");
+      }
+      // `@FR-I-LoopWord` (C23-R5): a loop word is read, never written.
+      lw = loop_word_of(cx.p, b, def, target, st);
+      if lw != "" {
+        emit_loop_word_err(cx, at, lw);
       }
       // Check const modification on `x = ...`, `x += ...`, `x.f = ...`, `x[i] = ...`:
       // Note: repointing a `&` link variable (`x = &other` when `x` is in `amp_vars`) reaims `x` and does not mutate a `const` target,
@@ -742,6 +816,12 @@ fn walk_fn_syn_diags(
         match cx.p.nodes[rhs!]! {
           SUnary { at: uat, e: inner_u } => {
             check_amp_operand(cx, uat, inner_u, st);
+            if inner_u != null {
+              lwa = loop_word_of(cx.p, b, def, inner_u!, st);
+              if lwa != "" {
+                emit_loop_word_err(cx, uat, lwa);
+              }
+            }
             prev_skip = st.skip_scope_name;
             if plain_lhs != "" && !st.live_vars.contains(plain_lhs) { st.skip_scope_name = plain_lhs; }
             if inner_u != null { walk_fn_syn_diags(cx, b, def, inner_u!, is_gen, false, st); }
@@ -768,9 +848,10 @@ fn walk_fn_syn_diags(
         walk_fn_syn_diags(cx, b, def, ue!, is_gen, false, st);
       }
     }
-    SCall { f: cf, args } => {
+    SCall { at: cat, f: cf, args } => {
       if cf != null {
         walk_fn_syn_diags(cx, b, def, cf!, is_gen, false, st);
+        check_loop_word_args(cx, b, def, cat, cf!, args, st);
       }
       for a in args {
         walk_call_arg_diag(cx, b, def, a, is_gen, st);
@@ -817,15 +898,25 @@ fn walk_fn_syn_diags(
             bt = el_types::base(v.type_def[0]!);
             if bt is TyIterator {
               is_file_or_cur = true;
-            } else if bt is TyReference { n } {
-              if n >= 0 && n < len(b.data.definitions) && b.data.definitions[n]!.name == "File" {
-                is_file_or_cur = true;
-              }
             }
           }
         }
       }
-      if attr == "index" && !st.loop_vars.contains(var) && !is_file_or_cur {
+      is_file = syn_var_is_file(b, def, var);
+      if is_file {
+        is_file_or_cur = true;
+      }
+      // `@FR-I-After`, `@FR-I-Index` (C23-R9, C23-R11): `#next` is no position, and a File's
+      // offset is `#offset` — `#index` is the loop's.
+      if attr == "next" {
+        if is_file {
+          el::diag_error(cx, at, "`{var}#next` is a loop's word; the position the next read or write lands at in a File is `{var}#after`");
+        } else {
+          el::diag_error(cx, at, "`{var}#next` is no longer a position: the byte offset after the item last taken is `{var}#after` (`t[{var}#index..{var}#after]`); `#next` is kept for the step of a cursor");
+        }
+      } else if attr == "index" && is_file && !st.loop_vars.contains(var) {
+        el::diag_error(cx, at, "`{var}#index` is a loop's word; where the last read started in a File is `{var}#offset`");
+      } else if attr == "index" && !st.loop_vars.contains(var) && !is_file_or_cur {
         el::diag_error(cx, at, "`{var}#index` is only available on an active `for` loop variable");
       } else if (attr == "count" || attr == "first") && !st.loop_vars.contains(var) {
         el::diag_error(cx, at, "`{var}#{attr}` is only available on an active `for` loop variable");

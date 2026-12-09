@@ -134,7 +134,7 @@ fn sequential_file_blocks_read_conflict() {
    f += 0x08090a0b0c0d0e0f as integer; f += \"Hello world!\"; }
   {f = file(\"slots_test_a.bin\"); f#format = LittleEndian;
    assert(f#read(4) as i32 == 0x03020100, \"mixed-4\");
-   f#next = 16;
+   f#after = 16;
    assert(f#read(5) as text == \"Hello\", \"mixed-seek\");
    rest = f#read(100) as text; assert(rest == \" world!\", \"mixed-tail\"); }
   delete(\"slots_test_a.bin\");

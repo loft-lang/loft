@@ -228,13 +228,13 @@
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"ab😊"</span>[.. - <span class="nm">1</span>] == <span class="st">"ab😊"</span>, <span class="st">"a multi-byte suffix is not trimmed by -1"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"ab😊"</span>[.. - <span class="nm">2</span>] == <span class="st">"ab😊"</span>, <span class="st">"nor by -2"</span>);</code></pre>
 <h2 id="iterating-over-characters">Iterating over characters</h2>
-<p>A <code>for</code> loop over a text value visits one character at a time, even when characters span multiple bytes. Two loop helpers give you position information without any extra code: <code>c#index</code> is the byte offset where the current character starts. <code>c#next</code> is the byte offset immediately after the current character ends. This makes it easy to build a byte-offset map or to collect characters starting from a specific position.</p>
+<p>A <code>for</code> loop over a text value visits one character at a time, even when characters span multiple bytes. Two loop helpers give you position information without any extra code: <code>c#index</code> is the byte offset where the current character starts. <code>c#after</code> is the byte offset immediately after the current character ends. This makes it easy to build a byte-offset map or to collect characters starting from a specific position.</p>
 <pre><code>  result = <span class="st">""</span>;
   positions = [];
   nexts = [];
   <span class="kw">for</span> c <span class="kw">in</span> <span class="st">"Hi 😊!"</span> {
     positions += [c#<span class="ty">index</span>];
-    nexts += [c#next];
+    nexts += [c#after];
     <span class="kw">if</span> c#<span class="ty">index</span> &gt;= <span class="nm">3</span> { result += c; }
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(result == <span class="st">"😊!"</span>, <span class="st">"Character iteration was {result}"</span>);
@@ -1394,27 +1394,27 @@
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call"><a href="stdlib-files-and-directories.html">exists</a></span>(<span class="st">"test.bin"</span>), <span class="st">"File should exist after writing."</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call"><a href="stdlib-files-and-directories.html">move</a></span>(<span class="st">"test.bin"</span>, <span class="st">"test2.bin"</span>).<span class="fn-call"><a href="stdlib-file-system.html">ok</a></span>(), <span class="st">"Could not move the file."</span>);</code></pre>
 <h2 id="reading-back-what-you-wrote">Reading Back What You Wrote</h2>
-<p>When you open an existing file the default format is TextFile. Set <code>f#format</code> to match the format used when writing before you read any bytes. <code>f#read(n) as T</code> reads exactly n bytes and interprets them as type T. <code>f#index</code> is the byte offset where the last read started. <code>f#next</code> is the current read position; assign to it to seek anywhere.</p>
+<p>When you open an existing file the default format is TextFile. Set <code>f#format</code> to match the format used when writing before you read any bytes. <code>f#read(n) as T</code> reads exactly n bytes and interprets them as type T. <code>f#offset</code> is the byte offset where the last read started. <code>f#after</code> is the current read position; assign to it to seek anywhere.</p>
 <pre><code> {f = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"test2.bin"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#format == <span class="en">TextFile</span>, <span class="st">"The default format is TextFile."</span>);
   f#format = <span class="en">LittleEndian</span>;</code></pre>
 <p>The file was written as BigEndian, so reading the same 4 bytes as LittleEndian produces a byte-swapped value — that is intentional here and confirms that the bytes were stored in the order you chose.</p>
 <pre><code>  v = f#<span class="fn-call">read</span>(<span class="nm">4</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v == <span class="nm">0x3020100</span>, <span class="st">"BigEndian bytes 0..3 read as LittleEndian i32."</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#<span class="ty">index</span> == <span class="nm">0</span>, <span class="st">"Last read started at byte 0."</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#next == <span class="nm">4</span>, <span class="st">"Next read starts at byte 4."</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#offset == <span class="nm">0</span>, <span class="st">"Last read started at byte 0."</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#after == <span class="nm">4</span>, <span class="st">"Next read starts at byte 4."</span>);</code></pre>
 <p>Seek to byte 20 to skip past the integers and read the text directly. (The u8+u8+u16+integer+integer header is 1+1+2+8+8 = 20 bytes, so the text starts there.)</p>
-<pre><code>  f#next = <span class="nm">20</span>;
+<pre><code>  f#after = <span class="nm">20</span>;
   s = f#<span class="fn-call">read</span>(<span class="nm">5</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">text</a></span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="st">"Hello"</span>, <span class="st">"Partial text read from offset 20."</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#<span class="ty">index</span> == <span class="nm">20</span>, <span class="st">"Last read started at byte 20."</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#next == <span class="nm">25</span>, <span class="st">"Next position after 5-byte text read."</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#offset == <span class="nm">20</span>, <span class="st">"Last read started at byte 20."</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#after == <span class="nm">25</span>, <span class="st">"Next position after 5-byte text read."</span>);</code></pre>
 <p>Requesting more bytes than remain simply returns whatever is left.</p>
 <pre><code>  rest = f#<span class="fn-call">read</span>(<span class="nm">100</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">text</a></span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rest == <span class="st">" world!"</span>, <span class="st">"Read continues to end of file."</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#next == f#size, <span class="st">"Position should be at end of file."</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#after == f#size, <span class="st">"Position should be at end of file."</span>);</code></pre>
 <p>You can seek back to any position and re-read.</p>
-<pre><code>  f#next = <span class="nm">0</span>;
+<pre><code>  f#after = <span class="nm">0</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#<span class="fn-call">read</span>(<span class="nm">4</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span> == <span class="nm">0x3020100</span>, <span class="st">"Seek-and-reread matches original."</span>);
  }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call"><a href="stdlib-files-and-directories.html">delete</a></span>(<span class="st">"test2.bin"</span>).<span class="fn-call"><a href="stdlib-file-system.html">ok</a></span>(), <span class="st">"Could not remove the test file."</span>);</code></pre>
@@ -1430,7 +1430,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#size == <span class="nm">16</span>, <span class="st">"Truncated to 16 bytes"</span>);</code></pre>
 <p>Growing works the same way, and the bytes you gain are zero.</p>
 <pre><code>  f#size = <span class="nm">24</span>;
-  f#next = <span class="nm">16</span>;
+  f#after = <span class="nm">16</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(f#<span class="fn-call">read</span>(<span class="nm">8</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="nm">0</span>, <span class="st">"The extension reads as zero bytes."</span>);
  }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call"><a href="stdlib-files-and-directories.html">delete</a></span>(<span class="st">"buffer.bin"</span>).<span class="fn-call"><a href="stdlib-file-system.html">ok</a></span>(), <span class="st">"Could not remove buffer.bin after vector write test."</span>);</code></pre>
@@ -2172,7 +2172,7 @@ elapsed_ms  = elapsed_us / 1000
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mixed[<span class="nm">2</span>] == <span class="ch">'é'</span>, <span class="st">"byte 2 is the second half of 'é', and reads as 'é'"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mixed[<span class="nm">0..2</span>] == <span class="st">"aé"</span>, <span class="st">"the end rounds forward: three bytes come back, not two"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mixed[<span class="nm">1..2</span>] == mixed[<span class="nm">1..3</span>], <span class="st">"two byte ranges, one character, one answer"</span>);</code></pre>
-<p>Mitigation: Use <code>for c in text</code> to iterate by character. Use <code>c#index</code> and <code>c#next</code> to get the byte boundaries of each character.</p>
+<p>Mitigation: Use <code>for c in text</code> to iterate by character. Use <code>c#index</code> and <code>c#after</code> to get the byte boundaries of each character.</p>
 <h2 id="index-means-different-things-on-text-and-vectors"><code>#index</code> means different things on text and vectors</h2>
 <p>On a text loop, <code>c#index</code> is the byte offset of the current character. On a vector loop, <code>v#index</code> is the 0-based element position. Both are called <code>#index</code> but represent different units.</p>
 <pre><code>  v = [<span class="nm">10</span>, <span class="nm">20</span>, <span class="nm">30</span>];
@@ -5048,13 +5048,13 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-binary-file-i-o.html">seek</a></span>(self: <span class="en"><a href="stdlib-file-system.html">File</a></span>, pos: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#update</code></pre>
 <p>Moves the read/write position to <code>pos</code> bytes from the start, for random access into a binary file: read an index, jump to the record it names, read that.</p>
-<p>Equivalent to <code>self#next = pos</code>, the operator form.</p>
+<p>Equivalent to <code>self#after = pos</code>, the operator form.</p>
 <p>Returns false — a no-op — when there is nothing to seek in: a directory, an absent file, or a negative <code>pos</code>.  A seek before the first read or write is remembered and applies to it.  Seeking PAST the end is allowed: the position is remembered and a following write extends the file, which is how a free-list or an update-in-place walk lands.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-binary-file-i-o.html">position</a></span>(self: const <span class="en"><a href="stdlib-file-system.html">File</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">i64</a></span></code></pre>
-<p>The current read/write position in bytes, i.e. where the next read or write will land.  The read side of [seek]; <code>self#next</code> is the operator form.</p>
-<p>Distinct from <code>self#index</code>, which is where the LAST read STARTED — after <code>x = f#read as i32</code> on a fresh file, <code>position</code> is 4 and <code>f#index</code> is 0.</p>
+<p>The current read/write position in bytes, i.e. where the next read or write will land.  The read side of [seek]; <code>self#after</code> is the operator form.</p>
+<p>Distinct from <code>self#offset</code>, which is where the LAST read STARTED — after <code>x = f#read as i32</code> on a fresh file, <code>position</code> is 4 and <code>f#offset</code> is 0.</p>
 <p>A file this process has not read from or written to yet has no position, and reports null rather than 0 — 0 is a legitimate position, so returning it would make &quot;not opened&quot; indistinguishable from &quot;at the start&quot;.  Discharge with <code>?? 0</code> when the distinction does not matter.</p>
 </div>
 <div class="item">

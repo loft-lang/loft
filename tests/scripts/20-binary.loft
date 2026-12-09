@@ -122,7 +122,7 @@ fn main() {
     f = file("test_loft_a.bin");
     f#format = LittleEndian;
     assert(f#read(5) as text == "Hello", "text binary read");
-    f#next = 0;
+    f#after = 0;
     assert(f#read(100) as text == "Hello", "text read past eof full");
   }
   assert(delete("test_loft_a.bin").ok(), "delete after text binary test");
@@ -158,16 +158,16 @@ fn main() {
     f#format = LittleEndian;
     // First 4 bytes as LE: [0x00,0x01,0x02,0x03] → 0x03020100
     assert(f#read(4) as i32 == 0x03020100, "mixed LE read first 4");
-    assert(f#index == 0, "#index at start");
-    assert(f#next == 4, "#next after first read");
+    assert(f#offset == 0, "#index at start");
+    assert(f#after == 4, "#after after first read");
     // Seek to text part
-    f#next = 16;
+    f#after = 16;
     assert(f#read(5) as text == "Hello", "mixed seek+read text");
-    assert(f#index == 16, "#index after seek");
-    assert(f#next == 21, "#next after text read");
+    assert(f#offset == 16, "#index after seek");
+    assert(f#after == 21, "#after after text read");
     rest = f#read(100) as text;
     assert(rest == " world!", "mixed read to eof");
-    assert(f#next == f#size, "#next at end == #size");
+    assert(f#after == f#size, "#after at end == #size");
   }
   assert(delete("test_loft_a.bin").ok(), "delete after mixed test");
   // === vector<float> binary I/O ===

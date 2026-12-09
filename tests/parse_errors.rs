@@ -6065,7 +6065,7 @@ fn a_refused_cast_names_the_whole_target_type() {
 #[test]
 fn an_unknown_loop_attribute_is_named_as_written() {
     code!("fn test() { s = \"\"; for x in [1, 2] { l = x#size; s += \"{l}\"; } }")
-        .error("Unknown loop attribute 'x#size'; use #index, #count, #first, #last, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
+        .error("Unknown loop attribute 'x#size'; use #index, #count, #first, #last, #after, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
 }
 
 /// `@FR-Op-Name`, @C176 — an `operator` definition is reached only through its form: a call of

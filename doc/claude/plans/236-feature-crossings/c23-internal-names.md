@@ -2,7 +2,7 @@
 
 **Status: evaluated 2026-12-09; C23-R3 to C23-R8 ruled: mechanism 1 taken with its filter
 where a written name is resolved (C23-R6); mechanism 2 taken as the kind of a name in its
-type (C23-R7), after its first form (not entered) was found not to hold.**  Measured on `main` at
+type (C23-R7), after its first form (not entered) was found not to hold.  Built: C23-R5, `(I-LoopWord)` in [formal/iteration.md](../../formal/iteration.md) — an assignment, a `&` argument and a `&` link of a loop word are refused on both front ends.**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The companion of
 [c23-named-hooks.md](c23-named-hooks.md), which holds the definitions the compiler calls by
 their name; the cells are in [probes/c23-named-hooks/](probes/c23-named-hooks/) (`inside/`,

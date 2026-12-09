@@ -40,7 +40,7 @@ fn extract_title(line: text) -> text {
 fn basename_noext(path: text) -> text {
   result = path;
   for c in path {
-    if c == '/' { result = path[c#next..]; }
+    if c == '/' { result = path[c#after..]; }
   }
   if result.ends_with(".loft") { result = result[..result.len() - 5]; }
   result

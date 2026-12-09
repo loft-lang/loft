@@ -2177,14 +2177,43 @@ impl Parser {
         } else if self.lexer.has_keyword("size") {
             *code = self.cl("OpSizeFile", &[Value::Var(var_nr)]);
             *t = crate::data::I64.clone();
-        } else if self.lexer.has_keyword("index") {
-            // Read the current field at offset 8 (pre-2c layout restored now that i32 is 4B)
+        } else if self.lexer.has_keyword("offset") {
+            // `f#offset` (C23-R11): where the last read started, the `current` field at offset 8.
             *code = self.cl("OpGetInt", &[Value::Var(var_nr), Value::Int(8)]);
             *t = crate::data::I64.clone();
-        } else if self.lexer.has_keyword("next") {
-            // Read the next field at offset 16 (pre-2c layout restored)
+        } else if self.lexer.has_keyword("after") {
+            // `f#after` (C23-R9): where the next read or write lands, the `next` field at offset
+            // 16; `f#after = pos` seeks (`call_to_set_op`).
             *code = self.cl("OpGetInt", &[Value::Var(var_nr), Value::Int(16)]);
             *t = crate::data::I64.clone();
+        } else if self.lexer.peek_token("next")
+            || matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "next" || s == "index")
+        {
+            // `#next` and `#index` were a File's two positions; a loop has both words, so a File
+            // reads them as `#after` and `#offset`, one meaning per word.
+            let word = self.lexer.has_identifier().unwrap_or_default();
+            let now = if word == "next" { "after" } else { "offset" };
+            let what = if word == "next" {
+                "the position the next read or write lands at"
+            } else {
+                "where the last read started"
+            };
+            let name = self.vars.written_name(var_nr).to_string();
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{name}#{word}` is a loop's word; {what} in a File is `{name}#{now}`"
+                );
+            }
+            *code = Value::Int(0);
+            *t = crate::data::I64.clone();
+            if self.lexer.peek_token("=") {
+                self.lexer.has_token("=");
+                let mut dropped = Value::Null;
+                let _ = self.expression(&mut dropped);
+                *t = Type::Void;
+            }
         } else if self.lexer.has_keyword("read") {
             // Size argument is optional: `f#read(n) as T` reads n bytes,
             // `f#read as T` derives n from T's fixed byte width.  Bare

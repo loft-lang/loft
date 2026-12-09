@@ -328,7 +328,7 @@ cross_mode!(
        { f = file("biom_a2.bin"); f#format = LittleEndian; f.set_file_size(0);
          f += (11 as i32); f += (22 as i32); f.sync(); }
        { f = file("biom_a2.bin"); f#format = LittleEndian;
-         f#next = 0; f += (99 as i32); f.sync(); }
+         f#after = 0; f += (99 as i32); f.sync(); }
        { f = file("biom_a2.bin"); f#format = LittleEndian;
          a = f#read as i32; b = f#read as i32;
          assert(a == 99, "a2 overwritten slot 0"); assert(b == 22, "a2 slot 1 intact");

@@ -1676,6 +1676,23 @@ pub fn bracketed_ref_args(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::D
   protectable_ref_args(b, defs, call).slots
 }
 
+// src/use_analysis.rs:4767 fn bracketed_ref_args — the arguments a copied call answer's
+// source-free must be kept from: none where the copy frees nothing and where the callee never
+// answers a store its caller holds (what the copy frees is then always the callee's own); the
+// protectable arguments otherwise.  `LOFT_NO_STATIC_SOURCE_FREE` keeps every bracket.
+pub fn bracketed_ref_args(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::Defs, call: ir::Node) -> vector<integer> {
+  if env_variable("LOFT_NO_STATIC_SOURCE_FREE") == null {
+    if !call_return_frees_source(b, ops, d, defs, call) {
+      return [];
+    }
+    fn_nr = callee_of(b, defs, call);
+    if fn_nr != null && !may_return_a_borrow(b, ops, fn_nr!) {
+      return [];
+    }
+  }
+  protectable_ref_args(b, defs, call).slots
+}
+
 // ── the first bind's adopt (src/use_analysis.rs) ──
 
 // src/use_analysis.rs:4367 fn adopts_minted_at_bind — does `v = value` ADOPT the record the

@@ -378,10 +378,10 @@ fn s4() {
 // place and claims nothing, and a record is never an element of such a vector.  f1 takes the
 // window on a build that inlines its one-line reader (`(R-InlineLeaf)`'s reader clause, the
 // release tier); elsewhere the reader is a call handed `bf` and the header stays.  f4 spells
-// the read in the loop and takes the window on every build.  f2 also reads `bf#next` beside
+// the read in the loop and takes the window on every build.  f2 also reads `bf#after` beside
 // the read, a mention that is not a read, and keeps the header.  f3 pushes RECORDS, which the
 // clause does not reach.  The file holds N = 64 values `3 * i - 50` as little-endian i16:
-// sum 2848, [0] = -50, [63] = 139; `#next` after read i is 2 * (i + 1), summing to
+// sum 2848, [0] = -50, [63] = 139; `#after` after read i is 2 * (i + 1), summing to
 // 2 * 2080 = 4160 over the 64 reads.
 fn f_path(tag: text) -> text { "{temp_dir() ?? "/tmp"}/loft_158_push_window_{tag}.bin" }
 fn f_write(p: text) {
@@ -412,7 +412,7 @@ fn f1() {
 fn f2_mk(bf: File, n: integer) -> vector<integer> {
   out: vector<integer> = [];
   i = 0;
-  while i < n { x = f_read(bf); out += [x * 1000 + bf#next]; i = i + 1; }
+  while i < n { x = f_read(bf); out += [x * 1000 + bf#after]; i = i + 1; }
   out
 }
 fn f2() {
