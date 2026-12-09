@@ -237,7 +237,20 @@ impl Parser {
         if d == u32::MAX || self.data.def_type(d) != DefType::Generic {
             return false;
         }
-        let tvs = Self::template_vars(&self.data, d);
+        // The variables are read off the return type itself, not off `d`'s parameters: a
+        // lambda written inside a template (`fn keep<T>(x: T) -> fn() -> T { fn() -> T { x } }`)
+        // is a template too, but `T` belongs to the enclosing one, and a lambda whose
+        // parameters do not mention it has none of its own (@FR-G-Mono).  Read that way, its
+        // `-> T` looked concrete, the lambda took a return buffer, and an integer instance
+        // kept a `__retbuf` no call through a function value hands it.  An interface's
+        // associated type is no variable here, as in [`Self::template_vars`].
+        let mut tvs = Vec::new();
+        self.data.placeholders_in(t, &mut tvs);
+        tvs.retain(|tv| {
+            let parent = self.data.def(*tv).parent;
+            !((parent as usize) < self.data.definitions.len()
+                && self.data.def_type(parent) == DefType::Interface)
+        });
         // `Type::contains_def` is the keystone-backed answer to "does this type mention
         // `d_nr`?" — `any_node` over `Type::for_each_child`, so it descends every
         // child-bearing variant and a new one extends ONE match.  The hand-rolled
