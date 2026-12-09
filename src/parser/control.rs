@@ -1684,7 +1684,14 @@ impl Parser {
                     && discards_a_fresh_value(&n, &self.data)
                     && !crate::env_once!(std::env::var_os("LOFT_NO_DISCARD_SCOPE").is_some())
                 {
-                    let held = self.create_unique("discard", &t);
+                    // A construction's deps name only its own work ref, which the bind takes
+                    // over (`construction_work_ref`): no store the hidden local views.
+                    let held_tp = if matches!(n.unspan(), Value::Block(bl) if bl.name == "Object") {
+                        t.without_deps()
+                    } else {
+                        t.clone()
+                    };
+                    let held = self.create_unique("discard", &held_tp);
                     self.vars.mark_user_named(held);
                     l.push(v_block(vec![v_set(held, n)], Type::Void, "discard"));
                 } else {

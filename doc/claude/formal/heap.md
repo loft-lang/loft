@@ -781,7 +781,14 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
                  place, a call result, a rebind to null — after the new value has been
                  computed and before anything after the statement runs (loft#1362);
                - a CONTAINER's death for what it holds, its own hook first and then its
-                 members, through the synthesized cascade (@C111).
+                 members, through the synthesized cascade (@C111);
+               - the end of the STATEMENT that discarded it, for a fresh value (H-Move's
+                 first position) that no structure holds — `make(1);`, `D { n: 3 };`,
+                 `w.pass_into(t, c);`, an `if`, `match` or `??` choosing between fresh
+                 values — before anything after the statement runs (loft#2861).  The
+                 statement is that value's scope, as `{ _q = make(1); }` is: the compiler
+                 binds it in a block of its own.  A discarded variable or member read (`x;`,
+                 `w.d;`) is no death: its owner still holds it.
              ⚠ **A DROP HAS NO SAFE DIRECTION, and a cure discussion that assumes one is
              already wrong.**  For a FREE there is one: never free what might still be held,
              because a leak costs memory and a double free corrupts.  A drop's two failures

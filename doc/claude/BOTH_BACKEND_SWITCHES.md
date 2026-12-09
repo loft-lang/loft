@@ -493,6 +493,12 @@ the view of its element (`@FR-I-Item`, `@FR-B-Copy`, @C194); **`LOFT_NO_LOOP_REB
 binds the value to the variable directly, which makes it an owner: the loop's free of it releases
 the walked store (a store freed twice), and `e = u[0]` writes `u`'s record.  Guards
 `loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own.loft`.
+A statement that discards a fresh value whose type owns a droppable — `make(1);`, `D { n: 3 };`,
+an `if`, `match` or `??` choosing between fresh values — binds it to a hidden local in a block of
+its own, so its hook runs at the end of that statement (`@FR-H-Drop`, loft#2861);
+**`LOFT_NO_DISCARD_SCOPE=1`** keeps the plain `drop`: the value then lives to the end of the <!-- doc-lint: ok -->
+enclosing block, or to the function's end for a literal's work reference.  Guards
+`loft-suite/rules/heap/H-Drop/2861-a-discarded-value-runs-its-hook-at-the-end-of-its-statement.loft`.
 A value that may be absent rebound to such a variable is copied only when present, and an absent
 one binds the variable null; a variable walking a `vector<S?>` takes a tagged `__nullable<S>`
 record of its own, present or absent (`@FR-L-Null-Tag`); **`LOFT_NO_LOOP_REBIND_ABSENT=1`** binds <!-- doc-lint: ok -->

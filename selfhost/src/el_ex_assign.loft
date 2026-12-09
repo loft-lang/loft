@@ -379,7 +379,19 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           _ => true
         };
         if valued && (semi || result is TyVoid) {
-          l += [ir::NdDrop { inner: x.code }];
+          // `@FR-H-Drop` (loft#2861) — a fresh value no structure owns dies at the end of the
+          // statement that discarded it: bound to a hidden local in a block of its own, marked
+          // as a name the user wrote, so the bind's own release runs there (`Parser::parse_block`).
+          if el_types::type_owns(e, t, []) && discards_a_fresh_value(e, x.code, [])
+              && (env_variable("LOFT_NO_DISCARD_SCOPE") ?? "") == "" {
+            // A construction's deps name only its own work ref, which the bind takes over.
+            construction = match el_ir::unspan(x.code) { NdBlock { block: cb } => len(cb) > 0 && cb[0].name == "Object", _ => false };
+            held = el_vars::create_unique(vars, "discard", if construction { el_types::without_deps(t) } else { t });
+            el_vars::mark_user_named(vars, held, "discard");
+            l += [el_ir::v_block([el_ir::v_set(held, x.code)], ir::TyVoid, "discard")];
+          } else {
+            l += [ir::NdDrop { inner: x.code }];
+          }
           if context == "return from block" {
             t = ir::TyVoid;
           }
@@ -3904,4 +3916,47 @@ fn assign_tuple_record_member(e: el::El, vars: el_vars::Vars, tvar: integer, tix
   }
   put_r = ir::NdTuplePut { var: tvar, idx: tix, inner: val };
   ex(if len(pre_ops) == 0 { put_r } else { ir::NdInsert { items: pre_ops + [put_r] } }, ir::TyVoid)
+}
+
+// port: parser/control.rs discards_a_fresh_value — a discarded statement value holds a FRESH
+// value on every path (`(H-Move)`'s first position): a call that is no projection, a
+// construction, a variable the value's own blocks set from a fresh value, an `if` whose arms
+// are.  Any other shape answers no and keeps the plain `drop` (loft#2861).
+fn discards_a_fresh_value(e: el::El, n: ir::Node, set_fresh: vector<integer>) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr } => {
+      nm = el::def(e, def_nr).name;
+      !(nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetRecord" || nm == "OpRefFromChildRec")
+    },
+    NdVar { n: v } => set_fresh.contains(v),
+    NdBlock { block } => {
+      if len(block) == 0 {
+        return false;
+      }
+      bl = block[0];
+      if bl.name == "Object" { true } else { fresh_through(e, bl.operators, set_fresh) }
+    },
+    NdInsert { items } => fresh_through(e, items, set_fresh),
+    NdIf { t, f } => discards_a_fresh_value(e, t, set_fresh) && (el_ir::unspan(f) is NdNull || discards_a_fresh_value(e, f, set_fresh)),
+    _ => false
+  }
+}
+
+fn fresh_through(e: el::El, ops: vector<ir::Node>, set_fresh: vector<integer>) -> boolean {
+  if len(ops) == 0 {
+    return false;
+  }
+  for op in ops[0..len(ops) - 1] {
+    match el_ir::unspan(op) {
+      NdSet { var, inner } => {
+        if discards_a_fresh_value(e, inner, set_fresh) {
+          set_fresh += [var];
+        } else {
+          set_fresh = [for y in set_fresh if y != var { y }];
+        }
+      },
+      _ => {}
+    }
+  }
+  discards_a_fresh_value(e, ops[len(ops) - 1], set_fresh)
 }
