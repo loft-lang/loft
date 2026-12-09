@@ -24,7 +24,7 @@ first left out and leans on no unbuilt ruling: [§ The second batch](#the-second
 - [The use cases](#the-use-cases) — 11 cells, 10 right
 - [What exists](#what-exists) — the census and the cost
 - [A value struct at a call](#a-value-struct-at-a-call--ruled-p5-r1) — **ruled (P5-R1): a value struct is a value everywhere**
-- [An operator's operands (P5-Q2)](#an-operators-operands-p5-q2) — recommended, after C17's second form
+- [An operator's operands (P5-Q2)](#an-operators-operands-p5-q2) — ruled A (P5-R3): `const`, after C17's second form
 - [A plain enum's order](#a-plain-enums-order--ruled-p5-r2) — **ruled (P5-R2): the declaration is the order**
 - [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — a feature candidate
 - [The accumulator: C17's second form, widened](#the-accumulator-c17s-second-form-widened)
@@ -220,6 +220,13 @@ documented surface, made on purpose.
 
 ## An operator's operands (P5-Q2)
 
+**Ruled (owner, 2026-12-09): P5-R3 — A, an operator's operands are `const`** (`next`
+excepted).  *"take A"*.  A body that writes an operand is refused where it writes, as a
+`const` parameter is today (`a03`).  The order holds: the builder widens C17's form across a
+call first (a literal holding the operand whole, a bind of it written and answered, `a07`,
+`a08`), so the pure accumulator is linear before the writing one is refused.  `a01` and `a05`
+expect the refusal and keep today's answer as a `TODAY` line.
+
 An operator's operand is a parameter like any other, so on a plain struct a write
 through it reaches the caller by `(F-ParamHeap)`: `s = a + b` changes `a` (`design/a01`).
 Declared `const`, the write is refused where it is written (`a03`), and a body that
@@ -265,7 +272,7 @@ What each rests on, checked:
 - **B stops being one rule once C24-R1 is built.**  `a06` writes C24-R1's copy by hand:
   `a + b` leaves `a.c` at `11`, the copied `a3` keeps `1`.
 
-**Recommended, unchanged: A**, after C17's form is widened.  B gives an answer that
+**Recommended, and ruled (P5-R3): A**, after C17's form is widened.  B gives an answer that
 depends on the other operand once C24-R1 is built.  C gives the answers A gives
 wherever A compiles, and differs only by admitting a body whose text writes the
 caller in an `fn` and a copy in an `operator`; A refuses that text.  Both A and C make
