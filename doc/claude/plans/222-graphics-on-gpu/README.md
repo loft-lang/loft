@@ -15,7 +15,9 @@ the 23 steps with their code references, and one comment per result; this file i
 (`graphics` 0.14.1, `stage` 0.21.1, `gpu` 0.4.2, `gpu_gl` 0.3.3, `gpu_vulkan` and `gpu_metal`
 0.2.2).  Step 22 (the browser, which @PLN223 routed here as its C2) and a Metal source for
 graphics' one shader of its own (the wipe: a clear inside a scissor) are built in
-loft-libs-graphics#142 (`graphics` 0.16.1, `gpu_gl` 0.3.9).  **Open: the timings T1–T7 below.**
+loft-libs-graphics#142 (`graphics` 0.16.1, `gpu_gl` 0.3.9).  The timings T1 and T3, the two that
+could change the design, are measured on a Mac's real GPU and change nothing
+([probes/README.md § Timings](probes/README.md#timings-timings)).  **Open: T2 and T4–T7.**
 Step 17 moved to [@PLN223](../223-drawing-api/README.md) B2, done there.
 
 ## Goal
@@ -49,7 +51,7 @@ the hardware.
 | 21 | `stage` on Vulkan | built, #120: 166 of 166 under the validation layer.  `text2d` draws on a canvas and has no shader |
 | 22 | The browser | built, #142.  A page's `gpu_gl` table claimed version 2, which refuses a depth write without a test, so graphics' clear (a quad that writes depth) was refused, silently; the page now has `depthFunc` and claims `GPU_BACKEND_WRITES_DEPTH`, and a refused clear leaves a line in `refused`.  `graphics/browser/check.loft` passes all of its checks in headless Chrome, and `.github/workflows/browser.yml` runs it.  A page still has no `polygonOffset`, so a depth bias stays refused there |
 | 23 | The repository README as the stack map, its table written from the manifests (`./packages.py`) | built, #120 |
-| T1–T7 | Timings, from @PLN223 (the list is in [its issue](https://github.com/loft-lang/plans/issues/223)): a draw with a uniform block on each backend, finding the pipeline, a whole `stage` frame, the consumers' frames, alternating materials, a cold native build, opening a window | **open.**  Needs a real GPU's OpenGL and the shipped build, under a fresh `LOFT_HOME`, beside the software renderers; T1 and T3 first |
+| T1–T7 | Timings, from @PLN223 (the list is in [its issue](https://github.com/loft-lang/plans/issues/223)): a draw with a uniform block on each backend, finding the pipeline, a whole `stage` frame, the consumers' frames, alternating materials, a cold native build, opening a window | T1 and T3 measured on an M3 Max (Apple's OpenGL and Metal): a block per draw on a real driver costs less than 0.13's named uniforms, and stage's 13 blocks a frame are ~15 µs of a 0.6 ms frame, so neither changes the design ([probes/README.md § Timings](probes/README.md#timings-timings)).  **T2 and T4–T7 open** |
 
 ## Rulings the build rests on
 
