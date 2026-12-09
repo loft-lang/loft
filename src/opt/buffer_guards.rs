@@ -55,7 +55,40 @@
 //! and why.
 
 use crate::data::{Data, DefType, Type, Value};
-use crate::use_analysis::writes_slot_here;
+use crate::use_analysis::{slots_written_here, writes_slot_here};
+use std::collections::{HashMap, HashSet};
+
+/// The slots a piece of code may write, gathered in one walk ([`slots_written_here`]): what
+/// [`writes_slot`] answers for every slot at once, for a body asked about many slots.
+struct Writes {
+    /// A call through a function value: every slot.
+    all: bool,
+    slots: HashSet<u16>,
+}
+
+impl Writes {
+    fn of(code: &Value, data: &Data, fresh: bool) -> Writes {
+        let mut w = Writes {
+            all: false,
+            slots: HashSet::new(),
+        };
+        code.any_node(&mut |n| {
+            slots_written_here(n, data, fresh, &mut |x| match x {
+                Some(x) => {
+                    w.slots.insert(x);
+                }
+                None => w.all = true,
+            });
+            false
+        });
+        w
+    }
+
+    /// [`writes_slot`]`(code, v, …)` for the code this was gathered from.
+    fn has(&self, v: u16) -> bool {
+        self.all || self.slots.contains(&v)
+    }
+}
 
 /// May evaluating `code` write variable `v`'s SLOT — not a field or element through it?  A
 /// `Set` (unless `fresh`: then only one of a non-null value); an operator taking the slot as its
@@ -640,13 +673,8 @@ struct Binding {
 /// a call in one arm of an `||`, a loop's condition, a `match` arm's early exit — where the
 /// list walk needs the binding in reach.  `LOFT_NO_ANSWER_SLOT_GUARDS=1` keeps those guards.
 fn answer_slots(code: &Value, bindings: &[Binding], data: &Data, guarded: u32) -> Vec<(u16, u16)> {
-    let database = data.def_nr("OpDatabase");
-    let clear = data.def_nr("OpClear");
-    let free = data.def_nr("OpFreeRef");
-    let top: &[Value] = match code.unspan() {
-        Value::Block(bl) => &bl.operators,
-        _ => &[],
-    };
+    let writes = SlotWrites::gather(code, data, guarded);
+    let mut verdicts: HashMap<u32, bool> = HashMap::new();
     let mut pairs: Vec<(u16, u16)> = Vec::new();
     for bd in bindings {
         if pairs.contains(&(bd.v, bd.b)) {
@@ -654,40 +682,158 @@ fn answer_slots(code: &Value, bindings: &[Binding], data: &Data, guarded: u32) -
         }
         let mine: Vec<&Binding> = bindings.iter().filter(|o| o.v == bd.v).collect();
         if mine.iter().any(|o| o.b != bd.b || !o.live)
-            || mine
-                .iter()
-                .any(|o| live_buffer_verdict(data, o.f, &mut Vec::new(), true).is_err())
+            || mine.iter().any(|o| {
+                !*verdicts.entry(o.f).or_insert_with(|| {
+                    live_buffer_verdict(data, o.f, &mut Vec::new(), true).is_ok()
+                })
+            })
         {
             continue;
         }
-        let (v, b) = (bd.v, bd.b);
-        let binds = |n: &Value| {
-            matches!(n, Value::Set(x, val) if *x == v
-                && matches!(tail(val), Value::Call(_, a)
-                    if matches!(a.last().map(Value::unspan), Some(Value::Var(y)) if *y == b)))
-        };
-        let v_ok = !code.any_node(&mut |n| {
-            writes_slot_here(n, v, data, false)
-                && !(matches!(n, Value::Set(x, val) if *x == v && is_null(val, data))
-                    || binds(n)
-                    || is_guard(n, guarded, v, b))
-        });
-        let first_bind = top.iter().position(|st| st.any_node(&mut |n| binds(n)));
-        let opening_null = |n: &Value| {
-            first_bind.is_some_and(|fb| top[..fb].iter().any(|st| std::ptr::eq(st.unspan(), n)))
-        };
-        let b_ok = !code.any_node(&mut |n| {
-            writes_slot_here(n, b, data, false)
-                && !(matches!(n, Value::Call(op, a) if (*op == database || *op == clear || *op == free)
-                        && matches!(a.first().map(Value::unspan), Some(Value::Var(y)) if *y == b))
-                    || matches!(n, Value::Set(x, val) if *x == b && is_null(val, data)
-                        && opening_null(n)))
-        });
-        if v_ok && b_ok {
-            pairs.push((v, b));
+        if writes.answer_ok(bd.v, bd.b) && writes.buffer_ok(bd.v, bd.b) {
+            pairs.push((bd.v, bd.b));
         }
     }
     pairs
+}
+
+/// Every write of every slot in a body, sorted by kind in one walk ([`slots_written_here`]),
+/// for [`answer_slots`] to judge each pair without walking the body again.
+struct SlotWrites {
+    /// A call through a function value: it may write every slot.
+    all: bool,
+    /// A write of no kind below.
+    other: HashSet<u16>,
+    /// A remake in place or a release: `OpDatabase`, `OpClear`, `OpFreeRef` of the slot.
+    remade: HashSet<u16>,
+    /// `slot = f(…, y)`: the `y` each call answering into the slot was handed last.
+    binds: HashMap<u16, HashSet<u16>>,
+    /// `OpFreeRefIfDistinct(slot, y)`: the `y` of each guard.
+    guards: HashMap<u16, HashSet<u16>>,
+    /// `slot = null`: each one's index among the body's statements, `None` when nested.
+    nulls: HashMap<u16, Vec<Option<usize>>>,
+    /// The first body statement binding `v` from a call handed `b`, per `(v, b)`.
+    first_bind: HashMap<(u16, u16), usize>,
+}
+
+impl SlotWrites {
+    fn gather(code: &Value, data: &Data, guarded: u32) -> SlotWrites {
+        let remakes = [
+            data.def_nr("OpDatabase"),
+            data.def_nr("OpClear"),
+            data.def_nr("OpFreeRef"),
+        ];
+        let top: &[Value] = match code.unspan() {
+            Value::Block(bl) => &bl.operators,
+            _ => &[],
+        };
+        let mut sw = SlotWrites {
+            all: false,
+            other: HashSet::new(),
+            remade: HashSet::new(),
+            binds: HashMap::new(),
+            guards: HashMap::new(),
+            nulls: HashMap::new(),
+            first_bind: HashMap::new(),
+        };
+        code.any_node(&mut |node| {
+            slots_written_here(node, data, false, &mut |written| match written {
+                None => sw.all = true,
+                Some(slot) => sw.sort(node, slot, data, guarded, &remakes, top),
+            });
+            false
+        });
+        for (i, st) in top.iter().enumerate() {
+            st.any_node(&mut |node| {
+                if let Value::Set(slot, val) = node
+                    && let Value::Call(_, args) = tail(val)
+                    && let Some(buf) = args.last().and_then(var_of)
+                {
+                    sw.first_bind.entry((*slot, buf)).or_insert(i);
+                }
+                false
+            });
+        }
+        sw
+    }
+
+    /// File `node`'s write of `slot` under its kind.
+    fn sort(
+        &mut self,
+        node: &Value,
+        slot: u16,
+        data: &Data,
+        guarded: u32,
+        remakes: &[u32],
+        top: &[Value],
+    ) {
+        match node {
+            Value::Set(_, val) if is_null(val, data) => {
+                let at = top.iter().position(|st| std::ptr::eq(st.unspan(), node));
+                self.nulls.entry(slot).or_default().push(at);
+            }
+            Value::Set(_, val) => match tail(val) {
+                Value::Call(_, args) if let Some(buf) = args.last().and_then(var_of) => {
+                    self.binds.entry(slot).or_default().insert(buf);
+                }
+                _ => {
+                    self.other.insert(slot);
+                }
+            },
+            Value::Call(op, args) if *op == guarded => match args.as_slice() {
+                [first, second]
+                    if var_of(first) == Some(slot)
+                        && let Some(against) = var_of(second) =>
+                {
+                    self.guards.entry(slot).or_default().insert(against);
+                }
+                _ => {
+                    self.other.insert(slot);
+                }
+            },
+            Value::Call(op, args)
+                if remakes.contains(op) && args.first().and_then(var_of) == Some(slot) =>
+            {
+                self.remade.insert(slot);
+            }
+            _ => {
+                self.other.insert(slot);
+            }
+        }
+    }
+
+    /// Is `v` written only by nulls, calls handed `b` last, and guards against `b`?
+    fn answer_ok(&self, v: u16, b: u16) -> bool {
+        let only =
+            |m: &HashMap<u16, HashSet<u16>>| m.get(&v).is_none_or(|ys| ys.iter().all(|&y| y == b));
+        !self.all
+            && !self.other.contains(&v)
+            && !self.remade.contains(&v)
+            && only(&self.binds)
+            && only(&self.guards)
+    }
+
+    /// Is `b` only made again in place, released, or set to null among the body's statements
+    /// before the first binding of `v` from a call handed it?
+    fn buffer_ok(&self, v: u16, b: u16) -> bool {
+        let opening = self.first_bind.get(&(v, b)).copied();
+        !self.all
+            && !self.other.contains(&b)
+            && !self.binds.contains_key(&b)
+            && !self.guards.contains_key(&b)
+            && self.nulls.get(&b).is_none_or(|ats| {
+                ats.iter()
+                    .all(|at| matches!((at, opening), (Some(i), Some(fb)) if *i < fb))
+            })
+    }
+}
+
+/// The variable `v` names, through a span.
+fn var_of(v: &Value) -> Option<u16> {
+    match v.unspan() {
+        Value::Var(x) => Some(*x),
+        _ => None,
+    }
 }
 
 /// The recursion of [`drop_live_buffer`]: decide this node's list, then descend with each
@@ -868,6 +1014,8 @@ fn decide_list(
     let vars = data.def(walk.d).variables();
     let mut total = 0;
     let mut gone: Vec<usize> = Vec::new();
+    // Each statement's writes, gathered once for the list on its first guard.
+    let mut stmt_writes: Option<Vec<Writes>> = None;
     for gi in 0..ops.len() {
         let Value::Call(op, args) = ops[gi].unspan() else {
             continue;
@@ -882,6 +1030,8 @@ fn decide_list(
             continue;
         }
         let (x, y) = (*x, *y);
+        let sw = stmt_writes
+            .get_or_insert_with(|| ops.iter().map(|st| Writes::of(st, data, false)).collect());
         if walk.answer_slots.contains(&(x, y)) {
             if matches!(walk.mode, Live::Report | Live::Trace) {
                 eprintln!(
@@ -900,10 +1050,8 @@ fn decide_list(
         }
         // Which of the two is the answer: the one a call handed the other binds.
         let found = [(x, y), (y, x)].into_iter().find_map(|(v, b)| {
-            let at = ops[..gi].iter().rposition(|st| {
-                writes_slot(st, v, data, false) || writes_slot(st, b, data, false)
-            })?;
-            if writes_slot(&ops[at], b, data, false) {
+            let at = sw[..gi].iter().rposition(|w| w.has(v) || w.has(b))?;
+            if sw[at].has(b) {
                 return None;
             }
             let (f, cb) = binding_call(&ops[at], v, data, walk.wide)?;
@@ -1020,50 +1168,65 @@ fn remove_statements(ops: &mut Vec<Value>, gone: &[usize]) {
     });
 }
 
-/// Is `buf` null on every run of `code`: mentioned only by `Set(buf, null)`, the last argument
-/// of exactly one named call, the guards and its own free?
-fn always_null(code: &Value, buf: u16, data: &Data) -> bool {
-    let is_buf = |v: &Value| matches!(v.unspan(), Value::Var(b) if *b == buf);
-    let mut vars = 0usize;
-    let mut allowed = 0usize;
-    let mut calls = 0usize;
-    let mut other = false;
+/// The slots null on every run of `code`: each mentioned only by `Set(slot, null)`, the last
+/// argument of exactly one named call, the guards and its own free.  One walk counts every
+/// slot, so a body with many guards is read once.
+fn always_null_slots(code: &Value, data: &Data) -> HashSet<u16> {
+    let guarded = data.def_nr("OpFreeRefIfDistinct");
+    let plain = data.def_nr("OpFreeRef");
+    // Per slot: its `Var` mentions, the mentions a guard, a free or one named call allows, the
+    // named calls handed it last, and whether any other use was seen.
+    let mut vars: HashMap<u16, usize> = HashMap::new();
+    let mut allowed: HashMap<u16, usize> = HashMap::new();
+    let mut calls: HashMap<u16, usize> = HashMap::new();
+    let mut other: HashSet<u16> = HashSet::new();
     code.any_node(&mut |n| {
         match n {
-            Value::Var(v) if *v == buf => vars += 1,
-            Value::Set(v, x) if *v == buf => {
+            Value::Var(v) => *vars.entry(*v).or_default() += 1,
+            Value::Set(v, x) => {
                 let null = matches!(x.unspan(), Value::Null)
                     || matches!(x.unspan(), Value::Call(d, a) if a.is_empty()
                         && data.def(*d).name() == "OpNullRefSentinel");
                 if !null {
-                    other = true;
+                    other.insert(*v);
                 }
             }
-            Value::CallRef(v, _)
-            | Value::Iter(v, _, _, _)
+            Value::CallRef(v, args) => {
+                other.insert(*v);
+                other.extend(args.iter().filter_map(var_of));
+            }
+            Value::Iter(v, _, _, _)
             | Value::TupleGet(v, _)
             | Value::TuplePut(v, _, _)
             | Value::FnRef(_, v, _)
-            | Value::FnRefDnr(v)
-                if *v == buf =>
-            {
-                other = true;
+            | Value::FnRefDnr(v) => {
+                other.insert(*v);
             }
-            Value::CallRef(_, args) if args.iter().any(is_buf) => other = true,
             Value::Call(d, args) => {
-                let name = data.def(*d).name();
-                if name == "OpFreeRefIfDistinct" || name == "OpFreeRef" {
-                    allowed += args.iter().filter(|a| is_buf(a)).count();
-                } else if !name.starts_with("Op") && args.last().is_some_and(is_buf) {
-                    calls += 1;
-                    allowed += 1;
+                if *d == guarded || *d == plain {
+                    for b in args.iter().filter_map(var_of) {
+                        *allowed.entry(b).or_default() += 1;
+                    }
+                } else if !data.def(*d).name().starts_with("Op")
+                    && let Some(b) = args.last().and_then(var_of)
+                {
+                    *calls.entry(b).or_default() += 1;
+                    *allowed.entry(b).or_default() += 1;
                 }
             }
             _ => {}
         }
-        other
+        false
     });
-    !other && calls == 1 && vars == allowed
+    calls
+        .iter()
+        .filter(|&(b, &c)| {
+            c == 1
+                && !other.contains(b)
+                && vars.get(b).copied().unwrap_or(0) == allowed.get(b).copied().unwrap_or(0)
+        })
+        .map(|(&b, _)| b)
+        .collect()
 }
 
 /// Remove (or, in report mode, list) every call-buffer guard over an always-null buffer;
@@ -1099,18 +1262,13 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         }
         let def = data.def(d);
         let vars = def.variables();
-        let mut pairs: Vec<(u16, u16)> = Vec::new();
-        def.code().any_node(&mut |n| {
-            if let Value::Call(g, args) = n
-                && *g == guarded
-                && let [x, y] = args.as_slice()
-                && let (Value::Var(x), Value::Var(y)) = (x.unspan(), y.unspan())
-                && x != y
-            {
-                pairs.push((*x, *y));
-            }
-            false
-        });
+        let pairs = guard_pairs(def.code(), guarded);
+        if pairs.is_empty() {
+            continue;
+        }
+        // Each asked of the whole body once, not once per pair.
+        let null_slots = always_null_slots(def.code(), data);
+        let fresh_writes = Writes::of(def.code(), data, true);
         // `(x, y)` → `None`: the guard goes; `Some(res)`: it is `OpFreeRef(res)`.
         let mut decided: Vec<((u16, u16), Option<u16>)> = Vec::new();
         for (x, y) in pairs {
@@ -1123,7 +1281,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
                     // it (`@FR-O-LazyBuffer`, off under `LOFT_NO_LAZY_BUFFER`): only a buffer
                     // whose null init writes null is null where it is set to null.
                     && !crate::bind_lowering::vector_null_mints(vars, b)
-                    && always_null(def.code(), b, data)
+                    && null_slots.contains(&b)
             };
             // The minted pair: `x` a local, `y` a by-value parameter or a local, each slot
             // receiving only nulls and its own mints.
@@ -1135,8 +1293,8 @@ pub fn rewrite_program(data: &mut Data) -> usize {
                     && !vars.is_skip_free(x)
                     && !vars.is_captured(y)
                     && !matches!(vars.tp(y).base(), Type::RefVar(_))
-                    && !writes_slot(def.code(), x, data, true)
-                    && !writes_slot(def.code(), y, data, true)
+                    && !fresh_writes.has(x)
+                    && !fresh_writes.has(y)
             };
             let verdict = if buffer(x) {
                 Some(None)
@@ -1175,6 +1333,24 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         live_buffer_misses(data, guarded);
     }
     total
+}
+
+/// The pair `(x, y)` of every guard `OpFreeRefIfDistinct(x, y)` over two distinct variables
+/// in `code`, in walk order.
+fn guard_pairs(code: &Value, guarded: u32) -> Vec<(u16, u16)> {
+    let mut pairs: Vec<(u16, u16)> = Vec::new();
+    code.any_node(&mut |n| {
+        if let Value::Call(g, args) = n
+            && *g == guarded
+            && let [x, y] = args.as_slice()
+            && let (Value::Var(x), Value::Var(y)) = (x.unspan(), y.unspan())
+            && x != y
+        {
+            pairs.push((*x, *y));
+        }
+        false
+    });
+    pairs
 }
 
 /// Rewrite every guard over a decided pair: `None` goes, `Some(res)` is `OpFreeRef(res)`.
