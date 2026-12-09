@@ -211,6 +211,8 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       el::refuse(e, "a text slice bound that is not an integer: {type_kind(y.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
+    bf = el_ex_null::node_start(e, b[0]!);
+    el_convert::check_nullable_index(e, if bf > 0 { bf } else { e.p.nodes[b[0]!].at }, y.tp);
     bounds += [if b#index == 1 && inclusive { el::cl(e, "OpAddInt", [y.code, ir::NdInt { n: 1 }]) } else { y.code }];
   }
   code = el::cl(e, "OpGetTextSub", [x.code] + bounds);
@@ -353,6 +355,8 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
       el::refuse(e, "a vector slice bound that is no integer");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
+    bf = el_ex_null::node_start(e, b[0]!);
+    el_convert::check_nullable_index(e, if bf > 0 { bf } else { e.p.nodes[b[0]!].at }, y.tp);
     bounds += [y.code];
     btypes += [y.tp];
   }
@@ -921,10 +925,12 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   // (`OpTextCharacter`); a nullable text takes the vector road's refusal below.
   if x.tp is TyText {
     i = el_ex_assign::expression(e, vars, keys[0]);
-    if !el_types::is_unknown(i.tp) && !(i.tp is TyInteger) {
+    if !el_types::is_unknown(i.tp) && !(el_types::base(i.tp) is TyInteger) {
       el::refuse(e, "an index that is not an integer: {type_kind(i.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
+    kf = el_ex_null::node_start(e, keys[0]);
+    el_convert::check_nullable_index(e, if kf > 0 { kf } else { e.p.nodes[keys[0]].at }, i.tp);
     code = el::cl(e, "OpTextCharacter", [x.code, i.code]);
     if !e.first_pass {
       code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
@@ -964,6 +970,8 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     el::refuse(e, "an index that is not an integer: {type_kind(i.tp)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  kf = el_ex_null::node_start(e, keys[0]);
+  el_convert::check_nullable_index(e, if kf > 0 { kf } else { e.p.nodes[keys[0]].at }, i.tp);
   // A function value's element: its four-byte definition number, read as a function-valued
   // field is (`fn_ref_field_read`: the number, then the reference null beside it).
   if el_types::base(inner) is TyFunction {
@@ -976,8 +984,8 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     fdeps = match el_ir::unspan(x.code) { NdVar { n: fxv } => [fxv], _ => el_types::deps(x.tp) };
     return ex(el_ir::v_block([el::cl(e, "OpGetInt4", [el::cl(e, "OpGetVector", [x.code, ir::NdInt { n: 4 }, i.code]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", [])], fnt, "fn_ref_field_read"), el_types::with_deps(fnt, fdeps));
   }
-  // An index not provably in range reads the element as `τ?` (`@FR-N-Index`).
-  may_miss = !fits(e, vars, i.code, x.code, false);
+  // An index not provably in range (or a nullable receiver, `@FR-N-Domain` loft#1450) reads the element as `τ?` (`@FR-N-Index`).
+  may_miss = (x.tp is TyOptional) || (i.tp is TyOptional) || !fits(e, vars, i.code, x.code, false);
   // `@C182`, `@FR-L-OutOfLine`: a `vector<S?>` of a recursive struct `S` stores 4-byte link words.
   lw_sd = match inner {
     TyOptional { inner: lwi } => match lwi {

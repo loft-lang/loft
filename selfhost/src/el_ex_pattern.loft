@@ -2148,9 +2148,10 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   base_in = if narrow_spec != null { el_types::without_deps(el_types::base(l.tp)) } else { int_t };
   in_t = if l.tp is TyOptional { ir::TyOptional { inner: base_in } } else { base_in };
   elem_t = base_in;
-  if narrow_spec != null {
+  if enum_d < 0 && base_in is TyInteger { spec } {
     last = if hc == null { null } else if incl { hc } else { hc! - 1 };
-    if !open && !(last != null && last! <= narrow_spec!.max && last! >= narrow_spec!.min) {
+    end_fits = last != null && last! <= spec.max && last! >= spec.min;
+    if !end_fits {
       ju = el_ex_null::int_arm_union(e, base_in, h.tp);
       if ju != null {
         elem_t = match ju! { TyOptional { inner: jui } => jui, _ => ju! };

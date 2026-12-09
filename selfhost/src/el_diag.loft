@@ -499,10 +499,10 @@ fn walk_call_arg_diag(
 ) {
   match cx.p.nodes[a]! {
     SArg { e: ae } => {
-      walk_allow_amp_expr(cx, b, def, ae, is_gen, st);
+      if ae != null { walk_fn_syn_diags(cx, b, def, ae!, is_gen, false, st); }
     }
     _ => {
-      walk_allow_amp_expr(cx, b, def, a, is_gen, st);
+      walk_fn_syn_diags(cx, b, def, a, is_gen, false, st);
     }
   }
 }
@@ -537,34 +537,20 @@ fn walk_fn_syn_diags(
     }
     SStmt { e: se, semi } => {
       if se != null {
-        // Check bare `&a;` statement discarding a reference (only when terminated with `;`):
-        if semi {
-          match cx.p.nodes[se!]! {
-            SUnary { at, op: uop, e: ue } => {
-              if uop == "&" {
-                uname = if ue == null { "a" } else {
-                  match cx.p.nodes[ue!]! { SName { name: un } => un, _ => "a" }
-                };
-                el::diag_error(cx, at, "a bare `&{uname}` discards the reference");
-                return;
-              }
+        // Check bare `&a;` or block-final `&a` statement discarding a reference (`@FR-B-Ref-AnnotationOnly`):
+        match cx.p.nodes[se!]! {
+          SUnary { at, op: uop, e: ue } => {
+            if uop == "&" {
+              uname = if ue == null { "a" } else {
+                match cx.p.nodes[ue!]! { SName { name: un } => un, _ => "a" }
+              };
+              el::diag_error(cx, at, "`&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`); a bare `&{uname}` discards the reference. Drop it, or write `name = &{uname}` to bind one");
+              return;
             }
-            _ => {}
           }
-        } else {
-          // Tail expression `&place` in a `-> &T` block/arm:
-          match cx.p.nodes[se!]! {
-            SUnary { at: uat, op: uop, e: ue } => {
-              if uop == "&" {
-                check_amp_operand(cx, uat, ue, st);
-                if ue != null { walk_fn_syn_diags(cx, b, def, ue!, is_gen, false, st); }
-                return;
-              }
-            }
-            _ => {}
-          }
+          _ => {}
         }
-        walk_fn_syn_diags(cx, b, def, se!, is_gen, true, st);
+        walk_fn_syn_diags(cx, b, def, se!, is_gen, semi == false && false, st);
       }
     }
     SYield { at, e: ye } => {
@@ -580,17 +566,6 @@ fn walk_fn_syn_diags(
         el::diag_error(cx, at, "a generator's body produces values only through `yield`");
       }
       if je != null {
-        // `return &place` is valid in a `-> &T` function: step inside `&` and verify addressable!
-        match cx.p.nodes[je!]! {
-          SUnary { at: uat, op: uop, e: inner_r } => {
-            if kind == "return" && uop == "&" {
-              check_amp_operand(cx, uat, inner_r, st);
-              if inner_r != null { walk_fn_syn_diags(cx, b, def, inner_r!, is_gen, false, st); }
-              return;
-            }
-          }
-          _ => {}
-        }
         walk_fn_syn_diags(cx, b, def, je!, is_gen, false, st);
       }
     }
@@ -905,14 +880,14 @@ fn walk_fn_syn_diags(
       saved_p1 = len(st.plain_vars);
       saved_a1 = len(st.amp_vars);
       collect_is_binders(cx.p, cond, false, st);
-      walk_allow_amp_expr(cx, b, def, then, is_gen, st);
+      walk_fn_syn_diags(cx, b, def, then, is_gen, false, st);
       pop_block_live(st, saved_then, saved_p1, saved_a1, true);
       if other != null {
         saved_else = len(st.live_vars);
         saved_p2 = len(st.plain_vars);
         saved_a2 = len(st.amp_vars);
         collect_is_binders(cx.p, cond, true, st);
-        walk_allow_amp_expr(cx, b, def, other!, is_gen, st);
+        walk_fn_syn_diags(cx, b, def, other!, is_gen, false, st);
         pop_block_live(st, saved_else, saved_p2, saved_a2, true);
       } else {
         // `if x is not V { r } { return ...; }`: captures from a negated `is not` guard remain live after a diverging `then`.
@@ -920,7 +895,7 @@ fn walk_fn_syn_diags(
       }
     }
     SBin { op, l, r } => {
-      if op == "==" || op == "!=" || op == "??" {
+      if op == "==" || op == "!=" {
         walk_allow_amp_expr(cx, b, def, l, is_gen, st);
         walk_allow_amp_expr(cx, b, def, r, is_gen, st);
       } else {
@@ -929,26 +904,46 @@ fn walk_fn_syn_diags(
       }
     }
     SParen { e: pe } => {
-      walk_allow_amp_expr(cx, b, def, pe, is_gen, st);
+      if pe != null { walk_fn_syn_diags(cx, b, def, pe!, is_gen, false, st); }
     }
     SPostfix { e: pe } => {
-      walk_allow_amp_expr(cx, b, def, pe, is_gen, st);
+      if pe != null { walk_fn_syn_diags(cx, b, def, pe!, is_gen, false, st); }
     }
     SString { parts } => {
       for pt in parts { walk_fn_syn_diags(cx, b, def, pt, is_gen, false, st); }
     }
     SVecLit { items } => {
-      for it in items { walk_allow_amp_expr(cx, b, def, it, is_gen, st); }
+      for it in items { walk_fn_syn_diags(cx, b, def, it, is_gen, false, st); }
     }
     STupleLit { elems } => {
-      for el_i in elems { walk_allow_amp_expr(cx, b, def, el_i, is_gen, st); }
+      for el_i in elems { walk_fn_syn_diags(cx, b, def, el_i, is_gen, false, st); }
     }
-    SStructLit { fields, base } => {
+    SStructLit { name: sl_name, fields, base } => {
       if base != null { walk_fn_syn_diags(cx, b, def, base!, is_gen, false, st); }
+      sd = -1;
+      for dd in b.data.definitions {
+        if (dd.def_type == el::DT_STRUCT || dd.def_type == el::DT_ENUM_VALUE) && dd.name == sl_name {
+          sd = dd#index;
+          break;
+        }
+      }
       for fi in fields {
         match cx.p.nodes[fi]! {
-          SFieldInit { e: fe } => {
-            walk_allow_amp_expr(cx, b, def, fe, is_gen, st);
+          SFieldInit { name: fnm, e: fe } => {
+            allow_ref = sd < 0;
+            if sd >= 0 {
+              for fa in b.data.definitions[sd]!.attributes {
+                if fa.name == fnm {
+                  allow_ref = el_types::is_pointer(fa.typedef[0] ?? ir::TyVoid);
+                  break;
+                }
+              }
+            }
+            if allow_ref {
+              walk_allow_amp_expr(cx, b, def, fe, is_gen, st);
+            } else if fe != null {
+              walk_fn_syn_diags(cx, b, def, fe!, is_gen, false, st);
+            }
           }
           _ => {}
         }
@@ -983,7 +978,7 @@ fn walk_fn_syn_diags(
       }
       if lbody != null {
         lam_gen = is_iterator_syn_type(cx.p, lret);
-        walk_allow_amp_expr(cx, b, def, lbody, lam_gen, st);
+        walk_fn_syn_diags(cx, b, def, lbody!, lam_gen, false, st);
       }
       pop_block_live(st, saved_live, saved_plain, saved_amp, false);
       st.ended_vars = prev_ended;
@@ -999,7 +994,7 @@ fn walk_fn_syn_diags(
             collect_pat_binders(cx.p, pt, st);
           }
           if guard != null { walk_fn_syn_diags(cx, b, def, guard!, is_gen, false, st); }
-          if body != null { walk_allow_amp_expr(cx, b, def, body, is_gen, st); }
+          if body != null { walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st); }
           pop_block_live(st, saved_arm, saved_p, saved_a, true);
         }
       }

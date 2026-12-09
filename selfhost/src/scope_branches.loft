@@ -318,6 +318,11 @@ fn confined_to_one_arm(s: scope_scan::Scopes, v: integer, t_val: ir::Node, f_val
   if in_t + in_f != total || (collection && in_t > 0 && in_f > 0 && !per_arm_backing) {
     return false;
   }
+  if (env_variable("LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE") ?? "") == ""
+    && ((in_t > 0 && !arm_opens_scope(s, v, t_val, f)) || (in_f > 0 && !arm_opens_scope(s, v, f_val, f)))
+  {
+    return false;
+  }
   if leaves_as_value(t_val, v) || leaves_as_value(f_val, v) || returned_in(t_val, v) || returned_in(f_val, v) {
     return false;
   }
@@ -331,6 +336,15 @@ fn confined_to_one_arm(s: scope_scan::Scopes, v: integer, t_val: ir::Node, f_val
     }
   }
   true
+}
+
+// port: branches.rs fn arm_opens_scope — `@FR-H-Drop`'s scope-end clause (`loft#2759`).
+fn arm_opens_scope(s: scope_scan::Scopes, v: integer, arm: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(arm) {
+    NdBlock => true,
+    NdIf { cond, t, f: fb } => scope_phase::mentions_of(cond, v) == 0 && confined_to_one_arm(s, v, t, fb, f),
+    _ => false
+  }
 }
 
 // port: branches.rs fn find_assigned_vars

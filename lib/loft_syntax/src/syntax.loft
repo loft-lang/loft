@@ -389,11 +389,14 @@ fn assign_sign(p: Syntax) -> integer? {
   }
 }
 
-// A key field, `-` marking a descending one: answered as a name node spelled `-name`.
+// A key field, `-` marking a descending one (or `#` a cursor's kept attribute): answered as a
+// name node spelled `-name` / `#name`.
 fn key_field(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [Minus, Ident { name }] => add(p, SName { at: at, name: "-{name}", member: "" }),
+    [Hash, KwBreak] => add(p, SName { at: at, name: "#break", member: "" }),
+    [Hash, Ident { name }] => add(p, SName { at: at, name: "#{name}", member: "" }),
     [Ident { name }] => add(p, SName { at: at, name: name, member: "" }),
     _ => null
   }

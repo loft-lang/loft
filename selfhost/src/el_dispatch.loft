@@ -724,7 +724,7 @@ pub fn file_has_pending_fn(e: el::El, name: text) -> boolean {
 
 // port: data.rs original_name (`source_name_of_key`) — the name a definition key was written as:
 // a method's or a free overload's rest, an instance key's template key read again.
-fn original_name(key: text) -> text {
+pub fn original_name(key: text) -> text {
   k = key;
   for _step in 0..len(key) {
     if k.starts_with("n_") {

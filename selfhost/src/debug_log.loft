@@ -537,8 +537,9 @@ pub fn dump_fn_bytecode(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream
 
   start_pos = (st.starts[d_nr] ?? 0) as integer;
   end_pos = (st.starts[d_nr + 1] ?? 0) as integer;
+  abs_pos = if end_pos > start_pos { start_pos } else { 0 };
   targets = collect_jump_targets(b, op_defs, st.code, start_pos, end_pos);
-  r += "{0:4}[{sig_sp}]: return-address  @abs={start_pos}\n";
+  r += "{0:4}[{sig_sp}]: return-address  @abs={abs_pos}\n";
 
   cur: vector<integer> = [start_pos];
   while (cur[0] ?? 0) < end_pos {
@@ -682,7 +683,7 @@ pub fn show_code_str(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, c
     if cfg.ir {
       r += report::fn_ir_block(b, d);
     }
-    if cfg.bytecode && (st.starts[d_nr + 1] ?? 0) > (st.starts[d_nr] ?? 0) {
+    if cfg.bytecode {
       r += "byte-code for {d.position.file}:";
       r += dump_fn_bytecode(b, img, st, op_defs, code_held, d_nr, cfg.annotate_slots);
     }

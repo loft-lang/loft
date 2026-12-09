@@ -10,6 +10,36 @@ use ir;
 use scope_fn;
 use scope;
 
+struct SavedLoops {
+  def_nr: integer,
+  scopes: vector<integer>,
+  starts: vector<integer>,
+  ends: vector<integer>
+}
+
+pub struct LoopRanges {
+  pub rows: vector<SavedLoops>
+}
+
+pub fn saved_loops(def_nr: integer, iv: scope::Intervals) -> SavedLoops {
+  SavedLoops { def_nr: def_nr, scopes: iv.loop_scope, starts: iv.loop_start, ends: iv.loop_end }
+}
+
+pub fn snapshot_loop_ranges(b: ir::Bundle) -> LoopRanges {
+  ops = scope::ops_of(b);
+  rows: vector<SavedLoops> = [];
+  for d in b.data.definitions {
+    if !has_body(d) {
+      continue;
+    }
+    iv = scope::intervals(d.code[0]!, d.variables, ops);
+    if len(iv.loop_scope) > 0 {
+      rows += [SavedLoops { def_nr: d#index, scopes: iv.loop_scope, starts: iv.loop_start, ends: iv.loop_end }];
+    }
+  }
+  LoopRanges { rows: rows }
+}
+
 // `n` with its direct children replaced by `kids`, in the order `scope_fn::children` gives them
 // (`Value::for_each_child_mut`).  A leaf is answered as it is.
 pub fn with_children(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
@@ -128,13 +158,28 @@ pub fn add_unique(f: ir::Function, prefix: text, t: ir::TypeT, scope: integer) -
 // `compute_function_intervals` then `assign_function_slots` for definition `d`, whose code a
 // pass just replaced (`scope_check::check` lays a function out the same way).
 pub fn relayout(b: ir::Bundle, d: integer) {
+  relayout_with(b, d, LoopRanges { rows: [] });
+}
+
+pub fn relayout_with(b: ir::Bundle, d: integer, lr: LoopRanges) {
   ops = scope::ops_of(b);
   code = b.data.definitions[d]!.code[0]!;
   f = &b.data.definitions[d].variables;
   if f == null {
     return;
   }
-  iv = scope::intervals(code, f, ops);
+  ps: vector<integer> = [];
+  pst: vector<integer> = [];
+  pen: vector<integer> = [];
+  for r in lr.rows {
+    if r.def_nr == d {
+      ps = r.scopes;
+      pst = r.starts;
+      pen = r.ends;
+      break;
+    }
+  }
+  iv = scope::intervals_seeded(code, f, ops, ps, pst, pen);
   scope::assign_slots(f, iv, scope::range_aliases(code, f, ops), scope::local_start(f));
   nc = scope::zero_var_size(code);
   b.data.definitions[d].code = [nc];
