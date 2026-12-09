@@ -5957,7 +5957,12 @@ answered here rather than decided in the code.
                  does; a local promoted onto the buffer and filled BEFORE the parameter
                  is read (`mat4_mul` builds its result at entry and reads `mb` after)
                  declines, because the fill would overwrite the argument it is about
-                 to read.  Declines also, keeping the call's own buffer and the copy: a
+                 to read; so does a view exit materialised into the buffer behind a bare
+                 mint (`match t { …, _ => t }` over a struct enum), whose mint empties
+                 the record the copied value then reads — only the guarded mint, which
+                 does nothing where a record was handed in, and a copy of the parameter
+                 onto itself (H-CopySelf) write the buffer whole outside a literal.
+                 Declines also, keeping the call's own buffer and the copy: a
                  callee that on some exit answers a store other than the buffer
                  (R-Place); a callee that MINTS into its buffer (a returned vector
                  literal); a callee that stores or returns a view of a field of d into
