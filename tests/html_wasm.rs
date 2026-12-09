@@ -1107,8 +1107,12 @@ fn wasm_library_suite() {
             Ok(s) => s,
             Err(_) => continue,
         };
-        // Opt-in: only main()-bearing lib tests have a wasm entry point.
-        if !source.contains("fn main(") {
+        // Opt-in: only main()-bearing lib tests have a wasm entry point.  A definition starts
+        // its line, so `fn main(` inside a string or a comment does not count.
+        if !source
+            .lines()
+            .any(|l| l.starts_with("fn main(") || l.starts_with("pub fn main("))
+        {
             println!("skip {pkg}/{file} (no fn main — no wasm entry)");
             continue;
         }
