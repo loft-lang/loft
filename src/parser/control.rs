@@ -8773,43 +8773,7 @@ impl Parser {
                 .map(|elm| Type::Vector(elm.clone(), Deps::none()))
                 .or_else(|| views.then(|| self.data.def(d_nr).returned().without_deps()))
             {
-                let copy = self.create_unique("__ret_copy", &owned);
-                if copy != u16::MAX {
-                    self.vars.defined(copy);
-                    let rec_tp = match owned.base() {
-                        Type::Vector(elm, _) => self.append_elem_tp(elm),
-                        _ => 0,
-                    };
-                    for &param in &yielded {
-                        for op in &mut bl.operators {
-                            self.copy_returned_var_into(op, param, copy, rec_tp, false);
-                        }
-                        if let Some(last) = bl.operators.last_mut() {
-                            self.copy_returned_var_into(last, param, copy, rec_tp, true);
-                        }
-                    }
-                    // A Join's other leaves — a local holding the recursive call's result
-                    // (the join's arm owner) — fill the same copy, so the return has ONE
-                    // source.  Two sources are each exempt from the frees on both paths, and
-                    // the one the path did not return was nobody's (loft#1872).
-                    for op in &mut bl.operators {
-                        self.copy_other_returned_locals(op, &yielded, copy, rec_tp, false);
-                    }
-                    if let Some(last) = bl.operators.last_mut() {
-                        self.copy_other_returned_locals(last, &yielded, copy, rec_tp, true);
-                    }
-                    // `@FR-F-Ret` (P4-D25) — and every leaf that VIEWS a store, a field of the
-                    // instance's own record or of a parameter, fills it too.
-                    if views {
-                        let n = bl.operators.len();
-                        for (i, op) in bl.operators.iter_mut().enumerate() {
-                            self.copy_returned_views_into(op, copy, &owned, rec_tp, i + 1 == n);
-                        }
-                    }
-                    bl.operators
-                        .insert(0, crate::data::v_set(copy, Value::Null));
-                    bl.result = owned;
-                }
+                self.fill_return_copy(&mut bl.operators, &mut bl.result, owned, &yielded, views);
             }
         }
         self.data.definitions[d_nr as usize].code = code;
@@ -9058,6 +9022,56 @@ impl Parser {
             .enumerate()
             .any(|(i, op)| leaf(op, x, i + 1 == n))
     }
+    /// The one return copy of [`Self::promote_monomorph_vector_return`], `owned`-typed: every
+    /// yielded parameter, every other returned local and, where `views`, every leaf that views
+    /// a store fills it, so each path hands up the one store the frame minted.
+    fn fill_return_copy(
+        &mut self,
+        ops: &mut Vec<Value>,
+        result: &mut Type,
+        owned: Type,
+        yielded: &[u16],
+        views: bool,
+    ) {
+        let copy = self.create_unique("__ret_copy", &owned);
+        if copy == u16::MAX {
+            return;
+        }
+        self.vars.defined(copy);
+        let rec_tp = match owned.base() {
+            Type::Vector(elm, _) => self.append_elem_tp(elm),
+            _ => 0,
+        };
+        for &param in yielded {
+            for op in ops.iter_mut() {
+                self.copy_returned_var_into(op, param, copy, rec_tp, false);
+            }
+            if let Some(last) = ops.last_mut() {
+                self.copy_returned_var_into(last, param, copy, rec_tp, true);
+            }
+        }
+        // A Join's other leaves — a local holding the recursive call's result (the join's arm
+        // owner) — fill the same copy, so the return has ONE source.  Two sources are each
+        // exempt from the frees on both paths, and the one the path did not return was
+        // nobody's (loft#1872).
+        for op in ops.iter_mut() {
+            self.copy_other_returned_locals(op, yielded, copy, rec_tp, false);
+        }
+        if let Some(last) = ops.last_mut() {
+            self.copy_other_returned_locals(last, yielded, copy, rec_tp, true);
+        }
+        // `@FR-F-Ret` (P4-D25) — and every leaf that VIEWS a store, a field of the instance's
+        // own record or of a parameter, fills it too.
+        if views {
+            let n = ops.len();
+            for (i, op) in ops.iter_mut().enumerate() {
+                self.copy_returned_views_into(op, copy, &owned, rec_tp, i + 1 == n);
+            }
+        }
+        ops.insert(0, crate::data::v_set(copy, Value::Null));
+        *result = owned;
+    }
+
     /// `@FR-F-Ret` (P4-D25) — does this instance's COLLECTION return hand a VIEW up where its
     /// return is owned?  The instance declares a borrow only where every return leaf views a
     /// parameter ([`Self::derive_monomorph_return_deps`] asks the same walk); anywhere else
