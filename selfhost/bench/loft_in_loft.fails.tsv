@@ -165,12 +165,8 @@ loft-suite/rules/closures/L-CapHeap/1725-a-reassigned-join-capture-keeps-the-sto
 loft-suite/rules/closures/L-CapHeap/a-captured-local-a-callee-may-give-a-new-record-through-a-ref-parameter-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/closures/L-CapOwn/2504-a-capture-relayed-by-a-nested-lambda-stays-its-owners.loft	refused a lambda answering a record or a collection beside a shared capture	refused (refused a lambda answering a record or a collection beside a shared capture)
 loft-suite/rules/closures/L-CapOwn/2747-a-closure-over-an-element-takes-the-store-and-the-siblings-release-at-the-owners-end.loft	refused a vector literal item of a type with a drop hook	pass
-loft-suite/rules/closures/L-CapOwn/2747-a-closure-over-an-unhooked-member-leaves-the-owners-hooked-sibling-to-its-end.loft	fault exit 1	pass
 loft-suite/rules/closures/L-CapOwn/2747-a-closure-that-outlives-the-owner-of-a-field-or-element-it-captured-takes-that-store-over.loft	refused a vector literal item of a type with a drop hook	pass
-loft-suite/rules/closures/L-CapOwn/2747-a-closure-that-outlives-the-owner-of-a-parameter-it-captured-takes-that-store-over.loft	fault exit 1	pass
-loft-suite/rules/closures/L-CapOwn/2747-a-closure-that-outlives-the-owner-of-a-vector-parameter-it-captured-takes-that-store-over.loft	fault exit 1	pass
 loft-suite/rules/closures/L-CapOwn/2747-a-taken-owner-that-holds-more-than-the-captured-member-releases-the-rest-at-its-end.loft	refused a vector literal item of a type with a drop hook	pass
-loft-suite/rules/closures/L-CapOwn/2831-a-closure-over-a-fn-ref-parameter-takes-its-record-over-where-it-outlives-the-owner.loft	fault exit 1	pass
 loft-suite/rules/closures/L-CapOwn/2835-a-closure-over-a-view-the-loop-binds-again-borrows-it.loft	fault exit 245	fault test_a_loop_variable_captured_in_one_pass: error: assertion failed: the vector outlives the loop: got , want one:1 two:20 t
 loft-suite/rules/closures/L-CapOwn/explicit-return-call-args-and-rebound-captured-fns-release-once.loft	fault exit 1	pass
 loft-suite/rules/closures/L-CapOwn/unbound-and-chained-closures-release-captured-closures-once.loft	fault exit 1	pass

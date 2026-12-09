@@ -229,6 +229,32 @@ fn known_type_of(b: ir::Bundle, tp: ir::TypeT) -> integer {
   }
 }
 
+// `codegen.rs:5749-5764`: `OpVarVector` over a keyed collection notes `Stores::vector(u16::MAX)`
+// (`"vector"`), minting that `PtVector` row in `b.types` if no earlier vector created it.
+fn var_debug_type(b: ir::Bundle, tp: ir::TypeT) -> integer {
+  bt = base(tp);
+  if bt is TySorted || bt is TyHash || bt is TyIndex || bt is TyRadix || bt is TyTrie {
+    for ti in 0..len(b.types) {
+      if b.types[ti]!.name == "vector" {
+        return ti;
+      }
+    }
+    num = len(b.types);
+    b.types += [ir::DbType {
+      name: "vector",
+      parts: [ir::PtVector { content: 65535 }],
+      keys: [],
+      complex: true,
+      linked: false,
+      size: 4,
+      align: 4,
+      field_groups: [],
+    }];
+    return num;
+  }
+  known_type_of(b, tp)
+}
+
 // `data.def(data.type_def_nr(tp)).known_type` (`src/data.rs:15922`).
 fn type_def_known(b: ir::Bundle, tp: ir::TypeT) -> integer {
   match tp {
@@ -2596,7 +2622,7 @@ fn variable(g: Gen, v: integer) -> ir::TypeT {
     return tp;
   }
   if g.dbg_on && (name == "OpVarRef" || name == "OpVarEnum" || name == "OpVarVector") {
-    note_type(g, known_type_of(g.b, tp));
+    note_type(g, var_debug_type(g.b, tp));
   }
   add_op(g, name);
   put_u16(g.o, at);
