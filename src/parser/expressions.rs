@@ -4742,6 +4742,11 @@ use a separate collection or add after the loop"
             self.slot_links.note(self.context, *v, self.vars.name(*v));
             let link = self.vars.name(*v).to_string();
             self.head_links.push((self.context, link, *src));
+            if matches!(self.vars.tp(*v).base(), Type::Unknown(0))
+                && matches!(self.vars.tp(*src).base(), Type::Unknown(0))
+            {
+                self.late_link_binds.push((self.context, *v, *src));
+            }
             return;
         }
         // `(F-Order)` — a field read off a node type declared below is judged once it is known.

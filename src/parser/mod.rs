@@ -1240,6 +1240,10 @@ pub struct Parser {
     /// item)`: the type pass 1 could not give them, read back at its end
     /// (`Parser::late_local_type`).
     late_local_sources: Vec<(u32, u16, String)>,
+    /// `@FR-F-Order` — pass 1's first write of a link, `link = &src`, where `src` has no type
+    /// yet (an item declared below): the link is typed at the end of pass 1
+    /// (`Parser::settle_late_links`).
+    late_link_binds: Vec<(u32, u16, u16)>,
     /// `(F-Order)` — pass 2's links whose last `&` bind named a DENSE head-node local, `(function,
     /// link) → local`: a `null` written whole through one is refused as pass 1 refuses it when
     /// it typed the link `&τ` (`Parser::refuse_null_into_dense_head`).
@@ -2583,6 +2587,7 @@ impl Parser {
             unresolved_binds: Vec::new(),
             last_forward_value: None,
             late_local_sources: Vec::new(),
+            late_link_binds: Vec::new(),
             dense_head_link: HashMap::new(),
             head_copied: Vec::new(),
             head_refused: Vec::new(),
