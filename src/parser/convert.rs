@@ -973,7 +973,11 @@ impl Parser {
             *code = Value::Null;
             return Some(false);
         };
-        let snippet = if spec.open_end {
+        let snippet = if spec.open_end && spec.rev {
+            // Only a plain enum's reversed open range gets here (`@FR-I-Enum`); over integers
+            // the parse refused it.
+            "(a: __cursor_source) -> iterator<__cursor_item> { for e in rev(a..) { yield e; } }"
+        } else if spec.open_end {
             "(a: __cursor_source) -> iterator<__cursor_item> { for e in a.. { yield e; } }"
         } else if spec.rev && spec.inclusive {
             "(a: __cursor_source, b: __cursor_till) -> iterator<__cursor_item> { for e in rev(a..=b) { yield e; } }"

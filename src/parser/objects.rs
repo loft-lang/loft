@@ -5277,19 +5277,14 @@ impl Parser {
                 open_end_tp = Some(in_type.base().clone());
             }
         }
-        // `@FR-I-RangeFrom` — `rev(a..)` over integers or characters has no last value to
-        // start from, so it is refused, in the words the cursor spelling uses.  Read as an
-        // expression, the `)` closing the `rev(` gave a null end and a misleading "a range bound
-        // is `null`".  An enum's open range ends at its last variant, and a slice's at the
-        // subject's length: neither is refused here.
-        if reverse
-            && *data == Value::Null
-            && !incl
-            && !open_end
-            && self.lexer.peek_token(")")
-            && !matches!(in_type.base(), Type::Enum(..))
-        {
-            if !self.first_pass {
+        // `rev(a..)`: the `)` closing the `rev(` ends the range, so its end is OPEN — read as
+        // an expression, that `)` gave a null end.  `@FR-I-Enum` — a plain enum's open end is
+        // its last variant, so `rev(Gr..)` walks down from it (the enum lowering below sets the
+        // end).  `@FR-I-RangeFrom` — over integers or characters there is no last value to
+        // start from, so it is refused, in the words the cursor spelling uses.  A slice's open
+        // end is the subject's length, read below.
+        if reverse && *data == Value::Null && !incl && !open_end && self.lexer.peek_token(")") {
+            if !self.first_pass && !matches!(in_type.base(), Type::Enum(..)) {
                 diagnostic!(self.lexer, Level::Error, "{REV_OPEN_RANGE}");
             }
             open_end = true;
@@ -5973,7 +5968,10 @@ impl Parser {
             };
             self.reverse_iterator = outer_rev;
             self.lexer.token(")");
-            if open_end {
+            // `@FR-I-Enum` — a plain enum's open end is its last variant, so its reversed
+            // cursor walks down from it; over integers or characters it is refused
+            // (`@FR-I-RangeFrom`).
+            if open_end && !matches!(tp.base(), Type::Enum(..)) {
                 if !self.first_pass {
                     diagnostic!(self.lexer, Level::Error, "{REV_OPEN_RANGE}");
                 }
@@ -5987,7 +5985,7 @@ impl Parser {
                 till,
                 till_tp,
                 inclusive: incl,
-                open_end: false,
+                open_end,
                 rev: true,
                 whole_enum: None,
             });
