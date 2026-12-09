@@ -572,6 +572,61 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx:
   false
 }
 
+// `@FR-H-RefSet` — is `fname` of struct `n` a stored `reference<T>`?  Writing one re-points it
+// and copies nothing, so a droppable placed there is no copy (Rust's census never sees one:
+// `OpSetDbRef` is no copy site).
+fn struct_field_is_pointer(b: ir::Bundle, n: integer, fname: text) -> boolean {
+  if n < 0 || n >= len(b.data.definitions) {
+    return false;
+  }
+  for attr in b.data.definitions[n]!.attributes {
+    if attr.name == fname && len(attr.typedef) > 0 {
+      return el_types::is_pointer(attr.typedef[0]!);
+    }
+  }
+  false
+}
+
+// The destination of `x.f = e` is a stored reference: the receiver's own type where it is a
+// variable (a `&` parameter through its link), else every struct field of that name.
+fn assign_target_is_pointer(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, target: integer) -> boolean {
+  if target < 0 || target >= len(p.nodes) {
+    return false;
+  }
+  if p.nodes[target]! is SMember { e, name, call } {
+    if call || e == null {
+      return false;
+    }
+    match p.nodes[e!]! {
+      SName { name: rn, member: rm } => {
+        if rm == "" {
+          rtp = el_types::base(el_types::peel_link(find_var_type(def.variables, rn)));
+          if rtp is TyReference { n } {
+            return struct_field_is_pointer(b, n, name);
+          }
+          return false;
+        }
+      }
+      _ => {}
+    }
+    found = false;
+    for sd in b.data.definitions {
+      if sd.def_type == el::DT_STRUCT {
+        for attr in sd.attributes {
+          if attr.name == name && len(attr.typedef) > 0 {
+            if !el_types::is_pointer(attr.typedef[0]!) {
+              return false;
+            }
+            found = true;
+          }
+        }
+      }
+    }
+    return found;
+  }
+  false
+}
+
 fn check_placed_expr(
   e: el::El,
   b: ir::Bundle,
@@ -960,7 +1015,7 @@ fn walk_fn_lints(
               remove_view_owner(view_owners, rebind_var);
               check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, at, rhs!, true, in_loop, moved_vars);
             }
-          } else if op == "=" {
+          } else if op == "=" && !assign_target_is_pointer(b, cx.p, def, target) {
             check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, at, rhs!, true, in_loop, moved_vars);
           }
           walk_expr_structures(cx, b, def, rhs!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
@@ -1029,15 +1084,24 @@ fn walk_expr_structures(
   }
   nd = cx.p.nodes[idx]!;
   match nd {
-    SStructLit { at, base, fields } => {
+    SStructLit { at, name: sname, member: smember, base, fields } => {
       if base != null {
         check_placed_expr(cx, b, def, view_owners, loop_vars, at, idx, false);
       }
+      lit_name = if smember != "" { smember } else { sname };
+      lit_n = -1;
+      for sd in b.data.definitions {
+        if lit_n < 0 && sd.def_type == el::DT_STRUCT && sd.name == lit_name {
+          lit_n = sd#index;
+        }
+      }
       for fidx in fields {
         match cx.p.nodes[fidx]! {
-          SFieldInit { at: fat, e: fe } => {
+          SFieldInit { at: fat, name: fname, e: fe } => {
             if fe != null {
-              check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, fat, fe!, true, in_loop, moved_vars);
+              if !struct_field_is_pointer(b, lit_n, fname) {
+                check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, fat, fe!, true, in_loop, moved_vars);
+              }
               walk_expr_structures(cx, b, def, fe!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
             }
           }
