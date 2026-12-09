@@ -8846,10 +8846,6 @@ impl Parser {
     /// wanted — a base typed as the ENUM is refused, naming the checked cast
     /// (`..(n as V)` inside `if n is V`) that names the variant statically.  A whole
     /// struct-enum `E { ..base }` is this road with no named fields (loft#2728).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one road: the destination, the named fields as assignments, the base and its four refusals, the bind"
-    )]
     /// Is the literal at the lexer's `{` one pass 1 recorded as an update (`S { …, ..base }`)?
     /// Keyed as `parse_object_inner` keys it, by the position after the brace; looked at, not
     /// consumed.  Pass 1 answers no: it has not met the `..` yet.
@@ -8867,6 +8863,10 @@ impl Parser {
         is_update
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one road: the destination, the named fields as assignments, the base and its four refusals, the bind"
+    )]
     fn parse_object_update(
         &mut self,
         td_nr: u32,
