@@ -5261,7 +5261,13 @@ use a separate collection or add after the loop"
                 self.vars.add_target_mention(target);
             }
         }
-        if !self.first_pass && self.vars.exists(target) {
+        // `@FR-H-Drop` — a value whose type runs an `OpDrop` hook is read by that hook when the
+        // next write displaces it or its scope ends, so no write to it is dead: deleting
+        // `p = w.pass(c)` would delete the pass the hook ends.
+        if !self.first_pass
+            && self.vars.exists(target)
+            && !self.data.type_owns_droppable_anywhere(&self.vars.tp(target).clone())
+        {
             self.vars.track_write(target, &mut self.lexer);
         }
     }
