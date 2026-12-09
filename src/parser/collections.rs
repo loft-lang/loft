@@ -4089,7 +4089,7 @@ use #count instead"
         // (`iterator_as_vector`); any other iterator — a format loop `"{for x in v { x }}"`
         // among them — keeps its own rendering.
         let slice_vec;
-        let (tp, format) = if let Type::Iterator(elm, ..) = &tp
+        let (tp, format) = if let Type::Iterator(elm, ..) = tp.base()
             && Self::vector_slice_marked(format)
         {
             let want = Type::Vector(elm.clone(), crate::data::Deps::none());

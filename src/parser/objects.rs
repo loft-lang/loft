@@ -5205,6 +5205,8 @@ impl Parser {
         // caller's `4` at `6`, `a..6` never ended, and the C backend refused the program.
         let in_type = match in_type {
             Type::RefVar(pointee) => *pointee,
+            // A `τ?` start keeps its `?`: the bound's absence is `(I-RangeNull)`'s to judge.
+            nullable @ Type::Optional(_) => nullable,
             other => other,
         };
         let mut incl = self.lexer.has_token("=");
@@ -5339,9 +5341,12 @@ impl Parser {
         // got for `Ci { r: 1 }..`, `"a".."c"` or `true..false`; a `float` start ran on the
         // interpreter and was refused by the C backend.  The start then stands in at `0`, so
         // nothing cascades from it.
-        if let Type::RefVar(pointee) = till_tp.clone() {
-            till_tp = *pointee;
-        }
+        till_tp = match till_tp {
+            Type::RefVar(pointee) => *pointee,
+            // A `τ?` end keeps its `?`, as the start does.
+            nullable @ Type::Optional(_) => nullable,
+            other => other,
+        };
         let mut in_type = in_type;
         if *data == Value::Null
             && let Some(why) = self.range_start_refusal(&in_type)
@@ -6055,10 +6060,7 @@ impl Parser {
     /// first pass), the poison `Never`, a `null` start (`(I-RangeNull)` refuses it in its own
     /// words) and any kind not listed here are left to the lowering.
     pub(crate) fn range_start_refusal(&self, tp: &Type) -> Option<String> {
-        let mut tp = tp;
-        while let Type::Optional(inner) | Type::RefVar(inner) | Type::Rewritten(inner) = tp {
-            tp = inner;
-        }
+        let tp = tp.peel_link();
         let fielded = match tp {
             Type::Enum(e, true, _) => Some(*e),
             Type::Reference(..) => match self.variant_parent_enum(tp) {
