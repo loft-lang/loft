@@ -484,7 +484,12 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   lv = loop_var(vars, h.src_id, h.id, step);
   vars.active_loops += [lv];
   vars.active_values += [x.code];
-  el_ex_iter_attr::push_last_err(vars, lv, h.filter != null, if held >= 0 { el_ex_iter_attr::CURSOR_NO_LAST_ERR } else { el_ex_iter_attr::GEN_LAST_ERR });
+  // (`@FR-I-Peek`: a held cursor whose type keeps `#last` answers `x#last` itself.)
+  if held >= 0 && !starts_with(el_vars::name_of(vars, held), "__") && (match el_types::base(el_types::peel_link(x.tp)) { TyIterator { keeps } => (keeps & 2) != 0, _ => false }) {
+    el_ex_iter_attr::push_last_cursor(vars, lv, h.filter != null, held);
+  } else {
+    el_ex_iter_attr::push_last_err(vars, lv, h.filter != null, if held >= 0 { el_ex_iter_attr::CURSOR_NO_LAST_ERR } else { el_ex_iter_attr::GEN_LAST_ERR });
+  }
   bound = destructure_members(e, vars, h.binds, members, lv: lv);
   if len(bound) < len(members) {
     return ex(ir::NdNull, ir::TyVoid);

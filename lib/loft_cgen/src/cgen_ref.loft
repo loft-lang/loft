@@ -713,6 +713,8 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       PtShortRaw { start: _, nullable: _ } => true,
       PtInt { start: _, nullable: _ } => true,
       PtIntRaw { start: _, nullable: _ } => true,
+      // A plain enum, one byte with no record (`@FR-Slice-Value`): no value names a record.
+      PtEnum { values } => len([for pv in values if pv.nr != 65535 { 1 }]) == 0,
       _ => false,
     }));
     if !scalar || tp < 0 {

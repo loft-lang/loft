@@ -2672,7 +2672,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     el::refuse(e, "a `{name}` this port does not build in place");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if source < 0 && len(types) == 1 && el_types::base(el_types::peel_link(first)) is TyIterator && (name == "next" || name == "exhausted") {
+  if source < 0 && len(types) == 1 && el_types::base(el_types::peel_link(first)) is TyIterator && (name == "next" || name == "exhausted" || name == "peek") {
     return iterator_builtin_call(e, vars, name, list[0]!, types[0]!);
   }
   // `@FR-Disp-Select`: a name that is an overload set reaches the member its argument types
@@ -3797,7 +3797,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     }
     return ic;
   }
-  if len(list) == 1 && el_types::base(el_types::peel_link(x.tp)) is TyIterator && (name == "next" || name == "exhausted") {
+  if len(list) == 1 && el_types::base(el_types::peel_link(x.tp)) is TyIterator && (name == "next" || name == "exhausted" || name == "peek") {
     ibc = iterator_builtin_call(e, vars, name, list[0]!, types[0]!);
     return if e.first_pass { ibc } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ibc.code }, ibc.tp) };
   }
@@ -4615,6 +4615,31 @@ fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_node: 
   step = match el_types::base(el_types::peel_link(recv_tp)) { TyIterator { step: st } => st, _ => ir::TyVoid };
   if name == "exhausted" {
     return ex(el::cl(e, "OpCoroutineExhausted", [recv_node]), ir::TyBoolean);
+  }
+  // `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor.  A record it
+  // answers is a view of the one the cursor keeps (the step that takes it hands it over); a text
+  // is a copy.
+  if name == "peek" {
+    if el_types::base(step) is TyTuple {
+      if !e.first_pass {
+        el::diag_error(e, -1, "`peek` shows the end as null, and a tuple has no null of its own — step with `next` and keep what it gave");
+      }
+      return ex(ir::NdNull, step);
+    }
+    pops = el_ex_loop::next_operands(step);
+    if len(pops) == 0 {
+      el::refuse(e, "a `peek` of a cursor of this element type: {type_kind(step)}");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    ptp = step;
+    match el_ir::unspan(recv_node) {
+      NdVar { n: pv } => {
+        held_rec = match el_types::base(step) { TyReference { n: _ } => true, TyEnum { is_ref } => is_ref, _ => false };
+        if held_rec { ptp = el_types::with_deps(step, [pv]); }
+      },
+      _ => {}
+    }
+    return ex(el::cl(e, "OpCursorPeek", [recv_node] + [pops[0]!]), ptp);
   }
   ops = el_ex_loop::next_operands(step);
   if len(ops) == 0 {

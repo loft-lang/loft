@@ -122,7 +122,9 @@ pub struct KeyLoop {
 pub struct LoopLast {
   pub lv: integer,
   pub expr: ir::Node,
-  pub err: text = ""
+  pub err: text = "",
+  // A loop over a held cursor: its `x#last` is the cursor's own (`cursor_last`), built where read.
+  pub cursor: integer = -1
 }
 
 pub struct LoopColl {
@@ -264,6 +266,8 @@ pub struct Vars {
   pub active_values: vector<ir::Node>,
   pub key_loops: vector<KeyLoop> = [],
   pub loop_lasts: vector<LoopLast> = [],
+  // Why the last `cursor_last` gave no look (completes `` `c#last` …``).
+  pub last_why: text = "",
   pub loop_colls: vector<LoopColl> = [],
   pub loop_source_places: vector<LoopSourcePlace> = [],
   pub pending_loop_write: vector<PendingLoopWrite> = [],

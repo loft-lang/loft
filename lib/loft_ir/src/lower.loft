@@ -2405,6 +2405,8 @@ fn scalar_element(b: ir::Bundle, tp: integer) -> boolean {
     PtShortRaw { start: _, nullable: _ } => true,
     PtInt { start: _, nullable: _ } => true,
     PtIntRaw { start: _, nullable: _ } => true,
+    // A plain enum, one byte with no record (`@FR-Slice-Value`): no value names a record.
+    PtEnum { values } => len([for pv in values if pv.nr != 65535 { 1 }]) == 0,
     _ => false,
   }
 }

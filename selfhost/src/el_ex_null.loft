@@ -746,6 +746,18 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
     while k >= 0 && vars.active_loops[k] != lv {
       k -= 1;
     }
+    // `@FR-I-Break` — `c#break` names a loop by the CURSOR it steps (`cursor_break`'s
+    // `loop_of_cursor`).
+    if attr == "break" && k < 0 && el_ex_iter_attr::named_cursor(vars, var) >= 0 {
+      cv = el_ex_iter_attr::named_cursor(vars, var);
+      k = len(vars.active_values) - 1;
+      while k >= 0 && !(el_ir::unspan(vars.active_values[k]!) == ir::NdVar { n: cv }) {
+        k -= 1;
+      }
+      if k >= 0 {
+        lv = vars.active_loops[k] ?? -1;
+      }
+    }
     if lv >= 0 && k >= 0 {
       // (Every `while` opened inside the target loop is a level out too: `Function::loops_out`.)
       inner_whiles = len([for wm in vars.while_marks if wm > k { 1 }]);
@@ -760,6 +772,19 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
   if attr == "remove" && arg == null && tp == null {
     lv = el_vars::var(vars, var);
     return el_ex_iter_attr::eval_remove(e, vars, var, lv, at);
+  }
+  // `@FR-I-Keep` — `g#count` on a CURSOR (not a loop's element): the items taken from it by any
+  // holder, kept by a cursor whose type says `#count`.
+  if attr == "count" && arg == null && tp == null && el_ex_iter_attr::named_cursor(vars, var) >= 0 {
+    cv = el_ex_iter_attr::named_cursor(vars, var);
+    el_vars::in_use(vars, cv, true);
+    if match el_types::base(el_types::peel_link(el_vars::tp(vars, cv))) { TyIterator { keeps } => (keeps & 1) != 0, _ => false } {
+      return ex(el::cl(e, "OpCursorCount", [ir::NdVar { n: cv }]), count_type(e));
+    }
+    if !e.first_pass {
+      el::diag_error(e, at, "`{var}#count` counts the items taken from `{var}`, and `{el_convert::source_type_name(e, el_vars::tp(vars, cv))}` keeps no count — make it `iterator<…[#count]>` where it is made");
+    }
+    return ex(ir::NdInt { n: 0 }, count_type(e));
   }
   if (attr == "count" || attr == "first") && arg == null && tp == null {
     lv = el_vars::var(vars, var);
