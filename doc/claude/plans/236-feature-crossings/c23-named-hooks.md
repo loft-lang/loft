@@ -1,6 +1,6 @@
 # C23 — A definition the compiler calls by its name
 
-**Status: evaluated 2026-12-09, recommendation not ruled.**  Measured on `main` at
+**Status: evaluated 2026-12-09; ruled the same day (C23-R1); open: what the step of a cursor is written as.**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The cells are in
 [probes/c23-named-hooks/](probes/c23-named-hooks/); a cell with `// EXPECT:` has one right
 answer and runs under `probes/p5-user-operators/one.sh`, a cell with `// TODAY:` records what
@@ -119,7 +119,62 @@ tag and "not yet supported" (`src/parser/closures.rs`, the `(P215-deferred)` pai
 The class is small and it sits on refusals; the names a program can **write** are where the
 wrong answers are.
 
-## Recommendation — not ruled
+## Ruled — C23-R1 (owner, 2026-12-09)
+
+*"I do not want any operator defined fn to be callable."*
+
+**No `operator` definition is called by name.**  It is the rule @C176 states, taken without
+exception, and it is what makes the first recommendation below worth having: a hook written
+`operator drop` is a hook no program can run a second time.  Held against the build, every
+operator name called both ways (`a.plus(b)`, `plus(a, b)`):
+
+| definition | called by name today | under the ruling |
+|---|---|---|
+| `operator plus`, `minus`, `times`, `divided_by`, `remainder`, `negate`, `compare`, `to_text`, `to_<type>` | refused, naming the form to write | as today |
+| the stdlib's operator group names (`OpAdd(1, 2)`, 18 of 22) | answers | refused in a program |
+| the three hooks, once they are `operator drop`, `copy`, `lit` / `hole_<kind>` | `fn OpDrop` answers (`hook/h04`, `h05`) | refused |
+| **`operator next`** | **answers: `c.next()` and `next(c)` both step the cursor (`hook/h11`, `h12`)** | **open — below** |
+
+**Why (owner, the same day):** *"they are deliberately cut from the default namespace so any
+fn can be defined by the user without interfering with normal operations. Both on the
+definition and the calling side."*  An `operator` definition lives outside the names a
+program calls.  Measured, both backends: a program's `fn plus` beside `operator plus` is its
+own function and `a + b` still reaches the operator (`step/s03`), and the same holds for
+`next` (`step/s01`, `s02`).
+
+**Open: `next` is the one operator a call reaches.**  C9 refused `next(c)`; C10 lifted that
+([c10-shared-cursor.md](c10-shared-cursor.md) L2), because a cursor of a program's own type
+had no step outside `for`, and a consumer generic over its cursor could not be written.
+@C176 as amended reads "`next`'s form is the step call itself".  On the calling side that is
+the interference the owner names: `c.next()` steps the cursor until the program gives the
+type a `fn next`, and from then on the same call reaches that function (`step/s01`).
+
+**The owner's question: move the step to `#next` only?**  A `#` word is the right kind of
+form: a cursor already has them, two of them act (`#remove`, `#break`), and none is a name a
+program can define, so no call reaches an operator any more.  **The word `#next` is taken.**
+On a text loop and a text cursor it is the byte offset after the item last taken
+(`step/s04`, `s05`), written beside `#index` to slice (`t[c#index..c#next]`); on a struct
+cursor and a generator it is refused today for that reason (`step/s06`, `s07`).  A text
+cursor uses the step and that offset in one line (`a = it.next(); … t[0..it#next]`), so the
+one word cannot carry both.
+
+| | the step is written | the text offset | what changes in existing code |
+|---|---|---|---|
+| A | `c#next` | renamed (for example `c#end`) | the offset word: 2 published libraries (11 uses), the stdlib (6), the self-hosted compiler (9), 243 lines of suite and tests — and the 446 step calls below |
+| B | a new word (for example `c#take`) | `c#next`, as today | the step calls only: 399 lines in the suite, 47 under `tests/`; no library, no consumer application, nothing in the stdlib or the self-hosted compiler |
+
+**Recommended: B.**  It reaches the ruling — no operator definition is called — and breaks
+no published library; the docs already say a cursor's item is "taken".  A is the better
+word and the worse change: it gives one published word a new meaning on the cursor that
+uses both.  Either way the generator's step moves with the struct cursor's, or the two kinds
+of cursor step differently again, which C10 removed; and `next` becomes a name with no
+meaning of the language's, so `c.next()` is the program's own function or unknown.
+
+Measured: every cell named here, on both backends; the counts.  Assumed, not built: that a
+`#` word can both step and answer the item (the acting words today answer nothing), and that
+it reads through a generic's bound as the call does today.
+
+## Recommendation — item 1 ruled by C23-R1, items 2 and 3 not ruled
 
 **1. What the compiler calls on its own is written `operator`, never `fn`.**
 `operator drop(self: T)`, `operator copy(self: T)`, `operator lit(self: T, s: text)` and
