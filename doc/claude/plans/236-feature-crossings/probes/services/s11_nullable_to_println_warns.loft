@@ -1,0 +1,8 @@
+// The contrast to s10: the same `text?` passed to `println` directly is an (N-Store) store into
+// a `text` parameter and warns; written in a format hole it renders `null` without a word.
+fn lookup(k: text) -> text? { if k == "HOME" { "/h" } else { null } }
+fn main() {
+  t = lookup("MISSING");
+  println(t);
+}
+// EXPECT: warning: a nullable `text?` is stored into parameter 1 of `println`

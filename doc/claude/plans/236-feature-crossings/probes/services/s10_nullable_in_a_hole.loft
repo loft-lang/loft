@@ -1,0 +1,8 @@
+// The premise of the services' N: a `text?` in a format hole.  (F-Render): "an absent value
+// renders `null`".  If a hole takes a `text?` without a word, N does not stop s08's "null/cfg".
+fn lookup(k: text) -> text? { if k == "HOME" { "/h" } else { null } }
+fn main() {
+  t = lookup("MISSING");
+  println("{t}/cfg");
+}
+// EXPECT: null/cfg

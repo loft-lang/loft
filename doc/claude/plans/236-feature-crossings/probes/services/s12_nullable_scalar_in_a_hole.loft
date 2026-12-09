@@ -1,0 +1,8 @@
+// A nullable scalar in a hole, the report use: (F-Render) renders `null`, a width spec pads it,
+// and no spec spells "render the null" on purpose (`:j` is refused on an integer).
+fn count(k: text) -> integer? { if k == "a" { 3 } else { null } }
+fn main() {
+  n = count("b");
+  println("n={n} [{n:>5}]");
+}
+// EXPECT: n=null [ null]

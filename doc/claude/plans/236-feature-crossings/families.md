@@ -232,8 +232,9 @@ Main @ `3a1ff6f65`, both backends, cells in
   `as_number -> float`, `as_long -> i64` (STDLIB.md: *"null on kind mismatch"*) and
   `env_variable -> text` (no doc says what a missing variable gives) each answer null in a
   non-null type: `s01`, `s03`, `s07`, both backends, no diagnostic.  The cost is a silent
-  wrong answer: `"{env_variable("MISSING")}/cfg"` is `null/cfg` (`s08`), where the rule
-  gives a refusal until the null is discharged.
+  wrong answer: `"{env_variable("MISSING")}/cfg"` is `null/cfg` (`s08`).  Declaring `text?`
+  does not by itself stop that line: a `text?` in a format hole renders `null` by
+  `(F-Render)`, with no word (`s10`): § A nullable value in a format hole.
 - **Programs already treat them as nullable.**  The consumers write
   `env_variable("PWD") ?? "."`; the `??` on a non-null `text` is accepted without advice.
   Uses outside tests: `as_text` 55, `as_number` 18, `as_long` 5, `env_variable` 62 in the
@@ -295,6 +296,58 @@ without a word, which is the one cost the soft freeze does not take.
 Measured: `s07`, `s09` on both backends, the call-site counts, the seven languages run.
 Assumed: the JSON libraries as documented; the counts are a regex over source, so a site is
 classified by the token after the call.
+
+### A nullable value in a format hole
+
+N types `env_variable` `text?`, and the warning it buys lands where the result is stored.  A
+format hole is not a store: `"{env_variable("MISSING")}/cfg"` still reads `null/cfg` (`s10`).
+The question is whether a hole is one of `(N-Store)`'s slots.
+
+- **The rules disagree, and the hole falls between them.**  `(N-Store)` lists its slots: a
+  local, a field, an element, a tuple member, an argument, a return, an index; a hole is not on
+  the list, nor on its list of reads.  `(F-Render)` gives every type's null a rendering
+  (`null`; a character's is nothing).  The hole follows `(F-Render)`, both backends.
+- **Every other way into text speaks.**  `println(t)` warns `(N-Store)` (`s11`);
+  `R { p: t }`, `x: integer = a / b` and `show(t)` warn the same way; `t as text` is refused
+  (`s13`), although `(F-Mode)` puts `"{x}"` and `x as text` in one DISPLAY mode.  The hole
+  and `+` are silent, and `+` has a rule for it: `(N-Prop)`'s text concat, so `"a" + t` is null.
+- **The typed literals already decided it for their targets.**  `format_hole` peels the `τ?`
+  and lets the target's `hole_text` parameter decide: `v: text?` takes the null, `v: text`
+  refuses it.  A plain string behaves as a target whose hole is `v: τ?`.
+- **How often it happens** ([`hole_census.sh`](probes/services/hole_census.sh), a throwaway
+  instrumented build of main @ `3a1ff6f65` that logs each hole's type):
+
+  | tree | files compiled | distinct holes | nullable | what the nullable ones build |
+  |---|---|---|---|---|
+  | crawler, moros, tile-world-game | 289 of 309 | ~2,400 | 3, all `integer?`/`float?` | a `println`/`log` line; each null is unreachable (a guarded `/`, `sqrt` of ≥ 1) |
+  | the self-hosted compiler | 2 entry points | 6,766 | 100: 55 `text?`, 43 `integer?`, 2 other | 99 build generated C, 1 a `println`; nearly all are reads like `w.push_heads[head].name`, an index the compiler cannot prove |
+  | the standard library | — | — | 3 `text?` | a path, from `segs[n - 1 - i]` |
+
+  So a hole's type does not tell a report from data: the compiler's `integer?` holes write C
+  as its `text?` holes do.  A rule split by type (`text?` only) misses half the cases.
+- **Other languages** ([`langs/hole_run.sh`](probes/services/langs/hole_run.sh), run):
+  Python `None/cfg`, Node `undefined/cfg`, Go `<nil>/cfg`, Java `null/cfg`, Ruby `/cfg`;
+  Rust refuses at compile time (`Option<&str>` has no `Display`).  Read, not run: C# renders
+  nothing, Kotlin `null`, Swift renders `Optional(…)` and warns.
+
+| | A nullable value in a hole | What changes |
+|---|---|---|
+| **S** a read, as now | `(F-Render)` renders `null`; the hole stays off `(N-Store)`'s list | nothing; `null/cfg` and the 99 compiler holes stay silent, and the hole stays the one silent way into text |
+| **W** a slot under `(N-Store)` | the same warning as `println(t)`, the same discharge (`t!`, a guard, `?? d`, `?`); `(F-Render)`'s null row still renders a null field or element inside a value | the plain string becomes a target whose hole is `v: τ`; 106 holes warn (3 in consumers, 100 in the compiler, 3 in the library), each cured by one discharge; no spelling says "render the null on purpose", so a report that wants `null` writes a guard |
+| **P** W, except a string that goes straight to `println`/`log`/`assert` | the report uses stay silent | the consumers' 3 stay silent, the compiler's 99 warn; but `println(t)` warns today (`s11`), so P makes a hole more lenient than the call it sits in, and a program's own logger is not on the list |
+| **E** render nothing | change `(F-Render)`'s null rows to `""` | `"{t}/cfg"` becomes `/cfg`, the root directory, without a word; a null field still renders `null` (`(F-Render-Fields)`), so a value and its field disagree |
+| **R** refuse | an error, as Rust does | stricter than every other slot (`(N-Store)` errors only on narrow widths); the consumers' 3 report lines stop compiling |
+
+**Recommended: W.**  It is the rule loft already has, applied to the one slot that skips it:
+the warning, its text and its cures are `(N-Store)`'s, and the census puts 102 of its 106 hits
+where a broken invariant today writes the word `null` into data or code.  It closes the gap N
+left: with `env_variable` typed `text?`, W is what makes `"{env_variable("MISSING")}/cfg"`
+speak.  S keeps the gap, E moves it, P contradicts `s11`, R is stricter than the rule.
+
+Measured: `s10`–`s13` on both backends, the census above, the six languages run.  Assumed:
+the 20 consumer files that did not compile (library version skew, a missing native shim,
+programs main now refuses) hold no more nullable holes than the 289 that did; the compiler census covers what
+its two entry points load.
 
 ## Capabilities — ruled R2
 

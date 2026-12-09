@@ -1,0 +1,9 @@
+// (F-Mode) puts `"{x}"` and `x as text` in one DISPLAY mode, yet on a `text?` the cast is
+// refused where the hole (s10) renders `null`.
+fn lookup(k: text) -> text? { if k == "HOME" { "/h" } else { null } }
+fn main() {
+  t = lookup("MISSING");
+  c = t as text;
+  println(c);
+}
+// EXPECT: error: cannot cast a possibly-null `text?` to the non-null `text`
