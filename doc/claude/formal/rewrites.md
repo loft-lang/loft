@@ -5896,8 +5896,11 @@ answered here rather than decided in the code.
 
 ```
   (R-Rebind)     `x = f(x, …)` — a whole-value bind to a plain OWNED local x (O-Owner:
-                 never a parameter, a view, a `&` link or a witnessed local, nor a `τ?`
-                 that may be absent) — or to the frame's OWN return buffer promoted onto
+                 never a parameter, a view, a `&` link or a witnessed local; a `τ?` only
+                 where the parameter receiving it is a `τ?` too: on its null path the
+                 callee is handed a null buffer, every literal exit mints, and x adopts
+                 the minted store as it adopted the call's own) — or to the frame's OWN
+                 return buffer promoted onto
                  a named local (`fn build() -> Doc { d = …; d = step(d, …); d }`), the
                  record the caller handed this frame to fill, which shares no store with
                  a sibling parameter because every road that hands a buffer in refuses
@@ -5930,7 +5933,22 @@ answered here rather than decided in the code.
                  call, rebind or not: where f answers its buffer on every exit, g is safe
                  with its parameter as its buffer, nothing before f names B and no other
                  argument of f or g reads B or f's result, f fills B and g updates it in
-                 place, one copy of the record where there were two.  The call site binds nothing and frees
+                 place, one copy of the record where there were two.  The CHILD clause
+                 holds at every call too: inside a literal built into B, a call whose
+                 result the out-of-line child field `off` takes and gives up
+                 (`Tree { left: ins(t.left, k), ..t }`) is handed B's child at `off` as
+                 its buffer, where it answers its buffer on every exit and its result
+                 is named nowhere else, no free included: the field write then finds
+                 its own child and leaves it, and an absent child reads null, so the
+                 call mints and the write takes that store.  At a rebind B's child is
+                 the parameter's, so a literal holding such a call is admitted only
+                 where the call comes before every write to B but the base copy, no
+                 other argument reads
+                 d, and the argument at the same field, `d.off`, is received by a
+                 parameter the callee is safe for — the child's own rebind, judged by
+                 this rule; the frame's own recursion on the same parameter is the
+                 question being answered and is assumed, since every call that runs
+                 ends.  So a persistent insert writes its path in place.  The call site binds nothing and frees
                  nothing: x's store stays x's, freed at x's scope exit as before, and
                  the call's own hidden buffer is never minted (O-LazyBuffer);
                  O-Buffer's destination clause is what makes this buffer no store of
@@ -5944,7 +5962,8 @@ answered here rather than decided in the code.
                  (R-Place); a callee that MINTS into its buffer (a returned vector
                  literal); a callee that stores or returns a view of a field of d into
                  a place that outlives the call while an exit overwrites that field; a
-                 recursive call; a `?`/`??` discharge on the result; and the field form
+                 rebind of x inside f itself (the callee is the caller); a `?`/`??`
+                 discharge on the result; and the field form
                  `o.f = f(o.f, …)` exactly as R-Place admits or declines the place.
   (R-Compact)    `V = t` — a whole-value bind of a plain vector place V (a local, a
                  field, an element) from a local t that was declared `[]`, filled ONLY

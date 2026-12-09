@@ -37,6 +37,11 @@
 //! (`compose`, which also runs at every call of such a function: the inner call fills the
 //! buffer and the outer one updates it in place).  A text or reference field read off the
 //! parameter, a vector read at another of its fields and a promoted buffer each decline.
+//! A nullable local is handed too where the parameter receiving it is nullable: on its null
+//! path the buffer is null and the callee mints.  A call whose result an out-of-line child
+//! field of the buffer takes is handed that child as its buffer (`hand_children`, at every
+//! call), so at a rebind a persistent insert's recursion writes the parameter's path in
+//! place; `Cx::handed_ok` asks the call to be safe for the child it then rebinds.
 //!
 //! `LOFT_NO_REBIND_PLACE=1` keeps every copy (the switch, read by the parser too);
 //! `LOFT_TRACE_REBIND=1` names each admission and each decline.
@@ -53,6 +58,7 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
         return;
     }
     compose(data, database, d_nr);
+    hand_children(data, database, d_nr);
     // Both facts below are read off the body BEFORE it is taken out for the rewrite: the
     // oracle's definitions (asked on an empty body it answers its fail-open default), and
     // which locals a binding makes a view of a place.
@@ -319,11 +325,6 @@ fn admit(
     if (func.is_argument(local) && !own_buffer) || func.is_compiler_generated(local) {
         return Err("the local is a parameter or a compiler temp");
     }
-    // A NULLABILITY question, spelled (`@FR-N-Shape`): a nullable local holds no record
-    // to hand as the buffer on its null path, so the rewrite keeps to the plain spelling.
-    if func.tp(local).peel_optional().1 {
-        return Err("the local is nullable");
-    }
     let Type::Reference(td, _) = func.tp(local).base() else {
         return Err(NOT_A_RECORD);
     };
@@ -437,6 +438,14 @@ fn admit(
     }
     if attr.typedef.base().heap_def_nr() != Some(td) {
         return Err("the parameter's record type is not the local's");
+    }
+    // A NULLABILITY question, spelled (`@FR-N-Shape`): a nullable local holds no record on
+    // its null path, so there it hands the callee a null buffer, which every literal exit
+    // mints (`callee_safe`) and the local adopts, as it adopted the minted work-ref before.
+    // The parameter receiving it must be nullable too, so the callee meets the null it
+    // would have met.
+    if func.tp(local).peel_optional().1 && !attr.typedef.peel_optional().1 {
+        return Err("the local is nullable and the parameter is not");
     }
     callee_safe(data, facts.database, callee_nr, Some(param_idx), td, 0)?;
     Ok(buf_idx)
@@ -603,6 +612,7 @@ fn callee_safe(
         body,
         buf_var,
         p_var,
+        slot: k,
         viewers,
         vec_offs,
         get_field: data.def_nr("OpGetField"),
@@ -855,6 +865,167 @@ fn compose_at(
     Ok(Some(fb))
 }
 
+/// `@FR-R-Rebind`'s child clause — inside a literal built into this frame's buffer `B`, a
+/// call whose result is written to an out-of-line child field,
+///
+/// ```text
+/// L = g(…, W);  OpSetChildRec(OpGetField(B, off, tp), L, tp | free)
+/// ```
+///
+/// — the write giving the result up (`COPY_FREE_SOURCE`) — is handed that child,
+/// `OpRefFromChildRec(OpGetField(B, off, tp))`, as its buffer in place
+/// of its own work-ref `W`.  `g` answers its buffer on every exit (`callee_safe` with no
+/// parameter), so the field write finds its own child written back and leaves it
+/// (`Stores::set_child_rec`); an absent child reads null and `g` mints, and the write takes
+/// that store as it took `W`'s.  Elsewhere `B`'s child is `B`'s own, written by nobody
+/// else; at a rebind of this frame it is the parameter's, which `object_ok` judges.  `L` is
+/// named only by that write, never freed (it may name `B`'s child), and `W` only by the call
+/// and by frees; no other
+/// argument of `g` reads `B`.  Every doubt keeps `W`.
+fn hand_children(data: &mut Data, database: &Stores, d_nr: u32) {
+    let Some(buf) = buffer_var(data, d_nr) else {
+        return;
+    };
+    let from_child = data.def_nr("OpRefFromChildRec");
+    let mut sites: Vec<(u16, u16, Value)> = Vec::new();
+    data.def(d_nr).code().walk(&mut |n| {
+        let Value::Block(bl) = n else {
+            return;
+        };
+        if bl.name != "Object" {
+            return;
+        }
+        for pair in bl.operators.windows(2) {
+            match hand_at(data, database, d_nr, buf, &pair[0], &pair[1]) {
+                Ok(Some(site)) => sites.push(site),
+                Ok(None) => {}
+                Err((g, reason)) => {
+                    if crate::keys::trace_rebind() {
+                        eprintln!(
+                            "[rebind] fn={} child hand-off to {} DECLINED: {reason}",
+                            data.def(d_nr).name(),
+                            data.def(g).name()
+                        );
+                    }
+                }
+            }
+        }
+    });
+    if sites.is_empty() {
+        return;
+    }
+    crate::rewrite_census::fired("R-Rebind", sites.len());
+    if crate::keys::trace_rebind() {
+        eprintln!(
+            "[rebind] fn={} HANDED {} child field(s) to their calls",
+            data.def(d_nr).name(),
+            sites.len()
+        );
+    }
+    fn hand(n: &mut Value, sites: &[(u16, u16, Value)], from_child: u32) {
+        if let Value::Set(lift, lv) = n
+            && let Some((_, work, field)) = sites.iter().find(|(l, _, _)| *l == *lift)
+            && let Value::Call(_, gargs) = lv.unspan_mut()
+            && let Some(slot) = gargs
+                .iter_mut()
+                .find(|a| matches!(a.unspan(), Value::Var(x) if *x == *work))
+        {
+            *slot = Value::Call(from_child, vec![field.clone()]);
+            return;
+        }
+        n.for_each_child_mut(&mut |c| hand(c, sites, from_child));
+    }
+    hand(
+        &mut data.definitions[d_nr as usize].code,
+        &sites,
+        from_child,
+    );
+}
+
+/// [`hand_children`]'s judgement of the statements `call`, `write`: `Ok(Some((L, W,
+/// field)))` where they are the hand-off and admitted, `Ok(None)` where they are not the
+/// pattern, `Err` with the callee and the reason where they are and decline.
+fn hand_at(
+    data: &Data,
+    database: &Stores,
+    d_nr: u32,
+    buf: u16,
+    call: &Value,
+    write: &Value,
+) -> Result<Option<(u16, u16, Value)>, (u32, &'static str)> {
+    let def = data.def(d_nr);
+    let vars = def.variables();
+    let (Value::Set(lift, lv), Value::Call(sc, sargs)) = (call.unspan(), write.unspan()) else {
+        return Ok(None);
+    };
+    let Value::Call(g, gargs) = lv.unspan() else {
+        return Ok(None);
+    };
+    if *sc != data.def_nr("OpSetChildRec")
+        || sargs.len() != 3
+        || !matches!(sargs[1].unspan(), Value::Var(x) if *x == *lift)
+        || !matches!(sargs[2].unspan(), Value::Int(raw)
+            if *raw as u16 & crate::keys::COPY_FREE_SOURCE != 0)
+        || !matches!(sargs[0].unspan(), Value::Call(d, fa) if *d == data.def_nr("OpGetField")
+            && fa.len() == 3
+            && matches!(fa[0].unspan(), Value::Var(x) if *x == buf))
+        || !vars.is_compiler_generated(*lift)
+        || !is_loft_fn(data, *g)
+    {
+        return Ok(None);
+    }
+    let Some(gb) = buffer_index(data, *g, gargs) else {
+        return Ok(None);
+    };
+    let Value::Var(work) = gargs[gb].unspan() else {
+        return Ok(None);
+    };
+    let work = *work;
+    let fail = |reason| Err((*g, reason));
+    if !vars.is_compiler_generated(work)
+        || vars.is_argument(work)
+        || !vars.name(work).starts_with("__ref_")
+        || vars.name(work).starts_with("__ref_p2_")
+    {
+        return fail("the call's buffer is not a work-ref");
+    }
+    if gargs
+        .iter()
+        .enumerate()
+        .any(|(j, a)| j != gb && a.reads_var(buf))
+    {
+        return fail("an argument reads the buffer");
+    }
+    // `W` may be named besides its call only as what a free releases (never handed in, it
+    // stays null); `L` not even there: a free of it would release the host's store once it
+    // names the child, so the field write must be the one place it is given up.
+    let (mut work_named, mut work_freed, mut lift_named) = (0usize, 0usize, 0usize);
+    def.code().walk(&mut |n| match n {
+        Value::Call(d, a)
+            if data.def(*d).name().starts_with("OpFreeRef")
+                && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == work)
+                && !a[1..].iter().any(|x| x.reads_var(work)) =>
+        {
+            work_freed += 1;
+        }
+        Value::Var(x) if *x == work => work_named += 1,
+        Value::Var(x) if *x == *lift => lift_named += 1,
+        _ => {}
+    });
+    if work_named.saturating_sub(work_freed) != 1 || lift_named != 1 {
+        return fail("the work-ref or the result is named elsewhere");
+    }
+    let Some(child_td) =
+        buffer_var(data, *g).and_then(|b| data.def(*g).variables().tp(b).base().heap_def_nr())
+    else {
+        return fail("the callee's buffer is not its `__retbuf` argument");
+    };
+    if let Err(reason) = callee_safe(data, database, *g, None, child_td, 1) {
+        return fail(reason);
+    }
+    Ok(Some((*lift, work, sargs[0].clone())))
+}
+
 /// Does `v` leave through a `return` on every path: a `return`, a branch both of whose arms
 /// leave, or a block one of whose statements does (what follows never runs)?
 fn leaves(v: &Value) -> bool {
@@ -876,6 +1047,8 @@ struct Cx<'a> {
     body: &'a Block,
     buf_var: u16,
     p_var: u16,
+    /// The parameter slot `p_var` is, for the recursion `handed_ok` assumes safe.
+    slot: Option<usize>,
     viewers: HashSet<u16>,
     vec_offs: HashSet<i32>,
     get_field: u32,
@@ -912,6 +1085,69 @@ impl Cx<'_> {
             }
             _ => None,
         }
+    }
+
+    /// `OpRefFromChildRec(OpGetField(Var(v), off, …))`: the field offset of `v`'s child.
+    fn child_of(&self, a: &Value, v: u16) -> Option<i32> {
+        match a.unspan() {
+            Value::Call(d, args)
+                if args.len() == 1 && self.data.def(*d).name() == "OpRefFromChildRec" =>
+            {
+                self.field_off(&args[0], v)
+            }
+            _ => None,
+        }
+    }
+
+    /// A call `hand_children` handed this buffer's child at `off` as its buffer.  At a rebind
+    /// the buffer is the parameter's record, so that child is the parameter's own: a call
+    /// handed the parameter's child at the same field is the child's rebind, safe where `g`
+    /// is for the slot receiving it, and a call that reads the parameter otherwise would see
+    /// its child rewritten under it.  Direct recursion on this frame's own slot is the
+    /// question being answered, assumed: every call that runs ends, so its own exits are
+    /// judged at the depth where it does.  With no parameter the child is this frame's own.
+    fn handed_ok(
+        &self,
+        g: u32,
+        gargs: &[Value],
+        gb: usize,
+        off: i32,
+        seen_write: bool,
+    ) -> Result<(), &'static str> {
+        if self.p_var == u16::MAX {
+            return Ok(());
+        }
+        if seen_write {
+            return Err("a child hand-off after a write to the buffer");
+        }
+        let mut slot: Option<usize> = None;
+        for (j, a) in gargs.iter().enumerate() {
+            if j == gb {
+                continue;
+            }
+            if self.child_of(a, self.p_var) == Some(off) && slot.is_none() {
+                slot = Some(j);
+            } else if self.reads_viewer(a) || a.reads_var(self.buf_var) {
+                return Err("a child hand-off's argument reads the parameter's record");
+            }
+        }
+        let Some(j) = slot else {
+            return Ok(());
+        };
+        if g == self.f && Some(j) == self.slot {
+            return Ok(());
+        }
+        let child_td = buffer_var(self.data, g)
+            .and_then(|b| self.data.def(g).variables().tp(b).base().heap_def_nr())
+            .ok_or("the callee's buffer is not its `__retbuf` argument")?;
+        callee_safe(
+            self.data,
+            self.database,
+            g,
+            Some(j),
+            child_td,
+            self.depth + 1,
+        )
     }
 
     fn yields_buffer(&self, bl: &Block) -> bool {
@@ -1066,6 +1302,14 @@ impl Cx<'_> {
                 Value::Set(target, expr) => {
                     if self.vars.is_argument(*target) {
                         return Err("the literal writes an argument");
+                    }
+                    if let Value::Call(g, gargs) = expr.unspan()
+                        && let Some(gb) = buffer_index(self.data, *g, gargs)
+                        && let Some(off) = self.child_of(&gargs[gb], self.buf_var)
+                    {
+                        self.handed_ok(*g, gargs, gb, off, seen_write)?;
+                        seen_write = true;
+                        continue;
                     }
                     if seen_write && self.reads_viewer(expr) {
                         return Err("a read of the parameter after a write to the buffer");
