@@ -5198,6 +5198,15 @@ impl Parser {
         in_type: Type,
         reverse: bool,
     ) -> Type {
+        // `@FR-I-Range`, `@FR-I-For` — `x` is the VALUE, and a range's bounds are values taken
+        // once: a bound held behind a `&` (a `&integer` parameter) types the range by what it
+        // refers to.  Typed `&integer`, the hidden start, the counter and `x` were references
+        // to the caller's variable, so each step wrote it: `a..=5` answered `null` and left the
+        // caller's `4` at `6`, `a..6` never ended, and the C backend refused the program.
+        let in_type = match in_type {
+            Type::RefVar(pointee) => *pointee,
+            other => other,
+        };
         let mut incl = self.lexer.has_token("=");
         // A range over no subject (`a..b`), as against a slice (`v[a..b]`): read before the
         // subject is named below.
@@ -5330,6 +5339,9 @@ impl Parser {
         // got for `Ci { r: 1 }..`, `"a".."c"` or `true..false`; a `float` start ran on the
         // interpreter and was refused by the C backend.  The start then stands in at `0`, so
         // nothing cascades from it.
+        if let Type::RefVar(pointee) = till_tp.clone() {
+            till_tp = *pointee;
+        }
         let mut in_type = in_type;
         if *data == Value::Null
             && let Some(why) = self.range_start_refusal(&in_type)
