@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// the step through a generic bound: `next(c)` and `c.next()` on a plain parameter bounded by an interface that names `operator next` step the caller's cursor (a cursor is a place).
+// EXPECT: 4 3 | 3
+struct Cd { n: integer }
+operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } self.n -= 1; self.n }
+interface CdSteps { operator next(self: Self) -> integer? }
+fn first_two<C: CdSteps>(c: C) -> text { a = next(c) ?? -1; b = c.next() ?? -1; "{a} {b}" }
+fn main() { c = Cd { n: 5 }; println("{first_two(c)} | {c.n}"); }

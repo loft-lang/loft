@@ -1,6 +1,6 @@
 # C23 — A definition the compiler calls by its name
 
-**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2); open: what the step of a cursor is written as, and `test_…`.**  Measured on `main` at
+**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2); open: what the step of a cursor is written as (re-checked: B′ recommended, `operator take` stepped by `c#take`), and `test_…`.**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The cells are in
 [probes/c23-named-hooks/](probes/c23-named-hooks/); a cell with `// EXPECT:` has one right
 answer and runs under `probes/p5-user-operators/one.sh`, a cell with `// TODAY:` records what
@@ -177,32 +177,49 @@ file's.  Every `#next` written in code on this machine, by what it is read on:
 suite and 47 under `tests/`, and by no library, consumer, stdlib or self-hosted source (the
 consumer's four `next(…)` calls reach its own function).
 
-| | the step is written | the position word | what changes in existing code |
-|---|---|---|---|
-| A | `c#next` | `#after`, on a text and on a `File` | the 228 uses above, 10 of them in two published libraries, and the 446 step calls |
-| B | a new word (for example `c#take`) | `#next`, as today | the 446 step calls only |
+**The first recommendation was A, with `#after`**: the form carries the operator's word, as
+every other operator's form names it.  It counted on three refusals to keep the rename loud —
+`#next` on a `File` and on a text loop variable has no step to mean and is refused naming
+`#after`; `f#next = pos` is refused, `seek(pos)` and `position()` staying; on a text cursor
+the word turns from an offset into the item, which a slice bound, an addition and an integer
+bind refuse — and left one hole to read: a format string.  Assumed then: that a `#` word can
+step and answer the item, and that it reads through a generic's bound.
 
-**Recommended: A, with `#after`.**  The form then carries the operator's own word
-(`operator next`, `c#next`), as every other operator's form names it, and the cost in
-published code is ten lines.  What keeps the rename from changing a meaning without a word:
+### The alternatives, re-checked (2026-12-09, `main` at `3a1ff6f65`)
 
-- On a `File` and on a text loop variable `#next` has no step to mean — a `File` declares no
-  `operator next`, a loop variable is the item — so there it is refused, naming `#after`.
-- On a text cursor the word changes from an integer to the item taken.  A slice bound, an
-  addition or an integer bind refuses the new type; only a format string (`"{it#next}"`)
-  would print an item for an offset, so the 13 suite uses are read one by one.
-- `f#next = pos` is an assignment to a step, refused the same way; `seek(pos)` and
-  `position()` stay as the named methods.
+| | the step | the position word | existing code that changes | an old use that changes meaning without a word |
+|---|---|---|---|---|
+| A | `c#next` | `#after`, on a text and on a `File` | the 228 position uses, 10 of them in two published libraries (`graphics`, `world`), and the 446 step calls | **yes**: a text cursor's offset in a format string; one suite line (`I-Keep/a-cursor-keeps-the-position-…`: `"{tok}@{start}..{it#next}"`) would then take a step and print a character; and the two refusals in `I-Keep/a-position-cannot-be-made-up-…` (`println("{it#next}")`) would compile |
+| A in two releases | first `#after`, with `#next` refused on a text and a `File`, naming it; one release later `c#next` steps | `#after` | as A, a release apart | no: every old use is refused for one release; the step leaves the call one release later |
+| B | a new word (`c#take`) beside `operator next` | `#next`, as today | the 446 step calls | no; but the form no longer carries the operator's word |
+| B′ | `c#take`, with the operator renamed `operator take` | `#next`, as today | the 446 step calls; the 20 `operator next` bodies outside the attic (suite 13, tests and docs) and one in this repo's `lib/process`, whose `for line in c.lines()` callers do not change; the `Steps` interface | no |
 
-Both libraries' uses are the file position, so it is the file's word, not the text's, that
-the rename records as a change of a published surface.  Either way the generator's step moves
-with the struct cursor's, or the two kinds of cursor step differently again, which C10
-removed; and `next` becomes a name with no meaning of the language's.
+What each rests on, checked:
 
-Measured: every cell named here, on both backends; the counts (the classification reads
-how the name before `#next` is declared in its file, and left 29 uses unclassified).  Assumed, not built: that a
-`#` word can both step and answer the item (the acting words today answer nothing), and that
-it reads through a generic's bound as the call does today.
+- **A `#` word can lower to a call that answers a value.**  The `#` dispatch
+  (`src/parser/collections.rs`, from line 3432) sets the expression and its type for each
+  word; `#remove` already lowers to an emitted operation (`emit_cursor_remove_op`).
+  Read, not built.
+- **It works through a generic.**  The step through a bound works today, by the call
+  (`step/s08`: `4 3 | 3`, both backends), and a `#` word on a generic parameter is resolved
+  per concrete type (`x#fields`, `step/s09`: `3 1`).  A bound's `#` step would take that
+  shape; not built.
+- **`#take` is free**: no line in the stdlib, the compiler, the tests, the suite, the
+  libraries or the consumers writes it.  A program's own `fn take` (one in `loft-libs-world`,
+  three in a consumer game) stays its own beside `operator take`, as `fn plus` does beside
+  `operator plus` (`step/s03`, C23-R1).
+- **Where the silent case can be.**  Every `#next` inside a format string was listed: on a
+  `File` (most of them) and on a text loop variable, A refuses it, since neither has a step;
+  on a text cursor A compiles it.  That class has the one suite line and the two refusal
+  cells above, and no line in a library, a consumer, the stdlib or the self-hosted compiler.
+
+**Recommended: B′.**  The form still carries the operator's own word, which was A's reason,
+and no existing use changes its meaning: `#next` keeps both of its meanings, so the 228
+uses and the 10 published lines stay.  What moves is the step (446 calls, which move under
+every alternative) and the name of an operator that no published library outside this repo
+defines.  A in two releases gives the same safety at the price of a release and of the
+position word's rename.  A as one change has the silent case.  Not measured: the word
+itself.  `take` reads as "take one item", C9's wording, and is the owner's to change.
 
 ## The goal — C23-R2 (owner, 2026-12-09)
 

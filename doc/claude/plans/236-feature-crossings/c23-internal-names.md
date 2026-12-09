@@ -1,6 +1,6 @@
 # C23 — What the language keeps for itself in a program's namespaces
 
-**Status: evaluated 2026-12-09; C23-R3 to C23-R7 ruled: mechanism 1 taken with its filter
+**Status: evaluated 2026-12-09; C23-R3 to C23-R8 ruled: mechanism 1 taken with its filter
 where a written name is resolved (C23-R6); mechanism 2 taken as the kind of a name in its
 type (C23-R7), after its first form (not entered) was found not to hold.**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The companion of
@@ -96,7 +96,7 @@ Two.  Each is in the build today for another purpose, and each has one place to 
 wrote skips a stdlib definition that is not `pub`; `def_nr` and the compiler's 1,330
 lookups stay as they are; the 9 types and `yield_frame` gain `pub`; the three `Op` gates
 go; `private/guard_private_names.py` prints `97461` on both backends when it is built.
-Still open inside it: the self-hosted compiler's five names, below (R recommended).
+The self-hosted compiler's five names: ruled C23-R8, below.
 
 A library already keeps its private definitions out of the program that uses it, on both
 backends: a program defines its own `helper` beside a library's private `helper` and each
@@ -169,7 +169,13 @@ today: a program's `fn float_from_bits` is refused as "reserved", a program's `a
 `integer` is refused, and its `abs` on its own type is admitted beside the stdlib's
 (measured, both backends).  Mechanism 1 leaves that as it is.
 
-#### The self-hosted compiler's five names — open, the alternatives run
+#### The self-hosted compiler's five names — ruled C23-R8
+
+**Ruled — C23-R8 (owner, 2026-12-09): R, the four calls use the `pub` surface.**  *"take
+R"*.  For the builder, with C23-R6: `os_temp_dir()` → `temp_dir() ?? ""` and
+`os_cache_dir()` → `cache_dir() ?? ""` in `selfhost/src/natives.loft`; `get_store_lock(e)` →
+a write's `else` arm in `selfhost/kernels/stores.loft` and the `tests/scripts` file.  No
+name becomes `pub`.
 
 Five private names appear in loft source outside the stdlib.  Read per use, two are not
 reached through a program's namespace at all: `"enumerate"` and `"keys_definition"` are
@@ -186,7 +192,7 @@ calls, at four places: `os_temp_dir()` and `os_cache_dir()` in `selfhost/src/nat
 | verified | — | — | equal on both backends: `(temp_dir() ?? "") == os_temp_dir()` and the cache pair are `true` (`q07`, `temp_dir` is `os_temp_dir()` with `""` turned into null); the `else` arm answers `300` as the call does (`q08`, `q09`), since the compiler lowers the arm to that call (`src/parser/store_else.rs:136`) |
 | sites | 3 declarations and their docs | a mechanism, plus the two files outside `selfhost/` | 4 lines |
 
-**Recommended: R.**  It adds nothing to the public surface and opens no door, and each
+**Recommended, and ruled (C23-R8): R.**  It adds nothing to the public surface and opens no door, and each
 replacement answers what the call answers.  The test file and the kernel then reach the
 lock the way a program is meant to, through the form that asks it.
 
