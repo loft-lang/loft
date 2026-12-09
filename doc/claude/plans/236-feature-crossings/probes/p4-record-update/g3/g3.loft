@@ -1,0 +1,1 @@
+fn main() { t = ["a", "b"]; println("{for x in t {x}}"); println("{for x in t {x}:>4}"); println("{1..4}"); }
