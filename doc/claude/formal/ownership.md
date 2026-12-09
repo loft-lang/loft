@@ -127,7 +127,14 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 at an exit that answers another — declines on that store.  A callee that
                 never rebinds the buffer — it only hands it on, `fn f(i) -> V { g(i) }` —
                 holds the store it was handed at every such free, so each declines and
-                no run-time compare is needed.
+                no run-time compare is needed.  Minting into a live buffer makes that
+                store again in place — but a store a live generator frame holds, which
+                gets a fresh one (G-Arg-Rebind) — so a callee that copies its answer into
+                the buffer still hands the buffer back.  On the caller's side, a local
+                whose every write is a null or a call handed a live buffer that hands it
+                back, over a buffer only ever made again in place or released, names that
+                buffer's store or nothing wherever its guard runs — on every path, every
+                pass of a loop — so that guard needs no run-time compare either.
                 A buffer that IS A DESTINATION PLACE is the exception, and the only one:
                 where (R-Place) hands a call the place its result is going — the place
                 EXISTS at the call and no argument reaches it — the buffer is not a
