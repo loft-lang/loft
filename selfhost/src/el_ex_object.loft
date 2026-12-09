@@ -1408,10 +1408,21 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     _ => {}
   }
   // A field step's receiver that is a field step itself is read knowing the chain goes on.
-  x = match e.p.nodes[re!] {
-    SMember { at: ra, e: rre, name: rn, args: rargs, call: rc } => if is_field_step(e, re!) { member(e, vars, ra, rre, rn, rargs, rc, true) } else { el_ex_assign::expression(e, vars, re!) },
-    _ => el_ex_assign::expression(e, vars, re!)
-  };
+  step_at = -1;
+  step_re: integer? = null;
+  step_nm = "";
+  if is_field_step(e, re!) {
+    match e.p.nodes[re!] {
+      SMember { at: ra, e: rre, name: rn } => { step_at = ra; step_re = rre; step_nm = rn; },
+      _ => {}
+    }
+  }
+  x = ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  if step_at >= 0 {
+    x = member(e, vars, step_at, step_re, step_nm, [], false, true);
+  } else {
+    x = el_ex_assign::expression(e, vars, re!);
+  }
   // (A METHOD call's record answer — `c.run().ok` — borrows nothing, and the chain goes on: it is
   // held in an inline ref (`parse_part_inner`'s hold, `.` next), as a field step's record is.)
   // (Only a CALL of a function — not `T.parse(…)`, which lowers to a cast and is held nowhere.)
@@ -2559,25 +2570,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         if an != "" {
           // (A qualified call names its library's one function of that name.)
           np = if hd >= 0 && (if source >= 0 { el_dispatch::source_set(e, source, name) < 0 } else { el_dispatch::own_set(e, name) < 0 }) { attr_nr(el::def(e, hd), an) } else { -1 };
-          gap_ok = np >= len(list);
-          if gap_ok {
-            for k in len(list)..np {
-              ka = el::def(e, hd).attributes[k];
-              kv = if ka == null { ir::NdNull } else { el_ir::unspan(ka!.value[0] ?? ir::NdNull) };
-              if !(kv is NdInt || kv is NdLong || kv is NdFloat || kv is NdSingle || kv is NdBoolean || kv is NdText) {
-                gap_ok = false;
-              }
-            }
-          }
-          if !gap_ok {
+          if !fill_named_gap(e, vars, hd, np, list, types, built) {
             el::refuse(e, "a named argument");
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-          }
-          for k in len(list)..np {
-            ka = el::def(e, hd).attributes[k]!;
-            list += [ka.value[0]!];
-            types += [ka.typedef[0] ?? ir::TyVoid];
-            built += [ir::TyUnknown { n: 0 }];
           }
         }
         hint_lambda(e, vars, hd, len(list), ae!, sofar: types);
@@ -3767,25 +3762,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         // the position reached, the parameters it skips taking their constant defaults.
         if an != "" {
           mnp = if hint_nr >= 0 && el_dispatch::own_set(e, name) < 0 { attr_nr(el::def(e, hint_nr), an) } else { -1 };
-          mgap = mnp >= len(list);
-          if mgap {
-            for k in len(list)..mnp {
-              ka = el::def(e, hint_nr).attributes[k];
-              kv = if ka == null { ir::NdNull } else { el_ir::unspan(ka!.value[0] ?? ir::NdNull) };
-              if !(kv is NdInt || kv is NdLong || kv is NdFloat || kv is NdSingle || kv is NdBoolean || kv is NdText) {
-                mgap = false;
-              }
-            }
-          }
-          if !mgap {
+          if !fill_named_gap(e, vars, hint_nr, mnp, list, types, built) {
             el::refuse(e, "a named argument");
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-          }
-          for k in len(list)..mnp {
-            ka = el::def(e, hint_nr).attributes[k]!;
-            list += [ka.value[0]!];
-            types += [ka.typedef[0] ?? ir::TyVoid];
-            built += [ir::TyUnknown { n: 0 }];
           }
         }
         if el_trace::on() {
@@ -4965,4 +4944,33 @@ fn flatten_inserts(n: ir::Node, out: vector<ir::Node>) {
     },
     _ => { out += [n]; }
   }
+}
+
+fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, list: &vector<ir::Node>, types: &vector<ir::TypeT>, built: &vector<ir::TypeT>) -> boolean {
+  if np < len(list) || d < 0 {
+    return false;
+  }
+  for k in len(list)..np {
+    ka = el::def(e, d).attributes[k];
+    kv = if ka == null { ir::NdNull } else { el_ir::unspan(ka!.value[0] ?? ir::NdNull) };
+    khoist = match kv { NdCall { def_nr: hdn, args: hda } => len(hda) == 0 && starts_with(el::def(e, hdn).name, "n___dflt_"), _ => false };
+    if !(kv is NdInt || kv is NdLong || kv is NdFloat || kv is NdSingle || kv is NdBoolean || kv is NdText || khoist) {
+      return false;
+    }
+  }
+  for k in len(list)..np {
+    ka = el::def(e, d).attributes[k]!;
+    kv = el_ir::unspan(ka.value[0] ?? ir::NdNull);
+    khd = match kv { NdCall { def_nr: hdn, args: hda } => if len(hda) == 0 && starts_with(el::def(e, hdn).name, "n___dflt_") { hdn } else { -1 }, _ => -1 };
+    if khd >= 0 {
+      khc = el_ex_call::call_args(e, vars, khd, [], []);
+      list += [if khc == null { ir::NdNull } else { khc!.code }];
+      types += [if khc == null { ka.typedef[0] ?? ir::TyVoid } else { khc!.tp }];
+    } else {
+      list += [ka.value[0]!];
+      types += [ka.typedef[0] ?? ir::TyVoid];
+    }
+    built += [ir::TyUnknown { n: 0 }];
+  }
+  true
 }

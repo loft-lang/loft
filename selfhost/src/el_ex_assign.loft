@@ -2338,8 +2338,38 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // The bind that DECLARES a link to a place makes the local that place's view (`t = p`, `p` a
   // `&` parameter): a link, not a write through one (`declaring`, above).
   if link && link_rd >= 0 && !declaring {
-    is_senum = match el_vars::tp(vars, v) { TyRefVar { inner } => el_types::base(inner) is TyEnum, _ => false };
+    link_inner = match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => ir::TyVoid };
+    is_senum = el_types::base(link_inner) is TyEnum;
     x = expression(e, vars, rhs!);
+    rec_tp = if is_senum { ir::TyEnum { n: link_rd, is_ref: true, dep: [] } } else { ir::TyReference { n: link_rd, dep: [] } };
+    // C18 step 4, `@C185`, `@FR-F-ParamRef` (`param_writes_into` + `write_into_param`): a whole
+    // write `p = val` through a `&R` / `&R?` / `&E` / `&E?` parameter copies INTO the linked
+    // record instead of swapping the parameter's handle.
+    opt_inner = link_inner is TyOptional;
+    writes_into = vars.vars[v].argument
+      && el_types::type_var(e, el_types::base(link_inner)) < 0
+      && env_variable("LOFT_NO_PARAM_WRITE_INTO") == null
+      && (!is_senum || env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") == null)
+      && !(x.tp is TyNull)
+      && (!opt_inner || (binds::slot_link_def(e.b, el_vars::tp(vars, v)) == null && env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") == null && !(x.tp is TyOptional)));
+    if writes_into {
+      if e.first_pass {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      kt = el::def(e, link_rd).known_type;
+      bit = if (el_ir::unspan(x.code) is NdCall) && el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 };
+      src_code = el_ex_place::staged_place_source(e, vars, ir::NdVar { n: v }, x.code, link_rd, kt);
+      dst_place = el_ex_place::release_displaced_closures(e, vars, ir::NdVar { n: v }, ir::NdVar { n: v }, rec_tp);
+      copy_op = el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }]);
+      if !opt_inner {
+        return ex(copy_op, ir::TyVoid);
+      }
+      iw = el_vars::work_ref_p2(vars, rec_tp);
+      el_vars::set_skip_free(vars, iw, "install_into_empty_param");
+      fresh = el_ir::v_block([el_ir::v_set(iw, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: iw }, ir::NdInt { n: kt }]), ir::NdVar { n: iw }], rec_tp, "param_install");
+      install = el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: v }])]), el_ir::v_set(v, fresh), ir::NdNull);
+      return ex(ir::NdInsert { items: [install, copy_op] }, ir::TyVoid);
+    }
     view = el_ir::unspan(x.code);
     bare_var = match view { NdVar { n: rv } => rv != v, _ => false };
     if !bare_var && !amp_rhs_is_place(e, view) {
@@ -2355,7 +2385,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       wv = if x.tp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { x.code };
       return ex(if e.first_pass { ir::NdNull } else { link_param_rebind(e, vars, v, el_ir::v_set(v, wv)) }, ir::TyVoid);
     }
-    rec_tp = if is_senum { ir::TyEnum { n: link_rd, is_ref: true, dep: [] } } else { ir::TyReference { n: link_rd, dep: [] } };
     tmp = el_vars::work_ref(vars, rec_tp);
     el_vars::set_skip_free(vars, tmp, "assign_refvar_reference");
     if e.first_pass {

@@ -139,6 +139,8 @@ pub struct El {
   pub dflt_vars: integer = 0,
   // `Parser::default`: parsing the standard library
   pub default: boolean,
+  // `@FR-L-Escape` (loft#2749): first definition index whose pass-1 schema layout waits for `between_passes`
+  pub deferred_layout_from: integer = -1,
   // the definition whose body is being elaborated; -1 = none (`u32::MAX`)
   pub context: integer,
   // `Parser::line`: the last line a marker was written for

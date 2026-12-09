@@ -423,7 +423,9 @@ fn rewrite(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::Node) -> ir::Nod
       if is_handle_link(f, x) && binds::link_write_releases(f, x) {
         return ir::NdSet { var: x, inner: wrap_link_rhs(b, f, cx, inner) };
       }
-      if is_handle_var(f, x) && !scope_fn::is_argument(f, x) && !scope_fn::is_skip_free(f, x) && scope_fn::unspan(inner) is NdVar && kept(b, f, cx, inner) {
+      // `@FR-G-Hold` (loft#2748): a local handle that will release at its own scope end retains
+      // when bound from another handle variable (parameter, view, or another local handle).
+      if is_handle_var(f, x) && !scope_fn::is_argument(f, x) && !scope_fn::is_skip_free(f, x) && match scope_fn::unspan(inner) { NdVar { n: y } => y != x && (is_handle_var(f, y) || is_handle_link(f, y)), _ => false } {
         return ir::NdSet { var: x, inner: wrap(cx, inner) };
       }
       if scope_fn::base(scope_fn::tp(f, x)) is TyTuple {

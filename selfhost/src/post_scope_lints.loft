@@ -13,6 +13,7 @@ use el_ir;
 use el_types;
 use binds;
 use diagnostics;
+use scope_param_handoff;
 
 struct VarMove {
   name: text,
@@ -1105,6 +1106,21 @@ fn walk_expr_structures(
 
 pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   if diagnostics::has_errors(e.diags) || tree < 0 || tree >= len(e.p.nodes) {
+    return;
+  }
+  // `@C188`, `@FR-F-ParamRebind` — refuse plain-parameter whole-write hand-offs no copy can sound-answer.
+  std_end = 0;
+  for sd in b.data.definitions {
+    if sd.source == el::STD_SOURCE {
+      std_end = sd#index + 1;
+    } else {
+      break;
+    }
+  }
+  for hr in scope_param_handoff::handoff_refusals(b, std_end) {
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", hr.message, hr.file, hr.line, 1);
+  }
+  if diagnostics::has_errors(e.diags) {
     return;
   }
   refuse_lease = !env_on_flag("LOFT_NO_LEASE_REFUSE");

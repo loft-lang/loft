@@ -2189,3 +2189,26 @@ pub fn ownership_report_ext(b: ir::Bundle, build_lines: vector<text>, ret_shows:
 pub fn ownership_report(b: ir::Bundle) -> text {
   ownership_report_ext(b, [], [], [], false)
 }
+
+// `enum_place::reset` (`@FR-R-InPlaceLiteral`, loft#2832): release an embedded enum place's old
+// variant heap (`OpClear`) and zero its bytes before building a new variant in place.
+pub fn enum_place_reset(b: ir::Bundle, place: ir::Node, kt: integer) -> vector<ir::Node> {
+  if kt < 0 || kt >= len(b.types) || !((b.types[kt]!.parts[0] ?? ir::PtBase) is PtEnum) {
+    return [];
+  }
+  size = b.types[kt]!.size;
+  clear_d = def_nr(b, "OpClear");
+  set4_d = def_nr(b, "OpSetInt4");
+  set1_d = def_nr(b, "OpSetByte");
+  ops: vector<ir::Node> = [ir::NdCall { def_nr: clear_d, args: [place, ir::NdInt { n: kt }] }];
+  at = 0;
+  while at + 4 <= size {
+    ops += [ir::NdCall { def_nr: set4_d, args: [place, ir::NdInt { n: at }, ir::NdInt { n: 0 }] }];
+    at += 4;
+  }
+  while at < size {
+    ops += [ir::NdCall { def_nr: set1_d, args: [place, ir::NdInt { n: at }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }] }];
+    at += 1;
+  }
+  ops
+}

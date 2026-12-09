@@ -922,7 +922,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       if lbody == null {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      return ex(ir::NdInsert { items: lvstage + lbody! }, ir::TyVoid);
+      vreset = own::enum_place_reset(e.b, el_ir::unspan(p.code), el::def(e, lit_sed).known_type);
+      return ex(ir::NdInsert { items: lvstage + vreset + lbody! }, ir::TyVoid);
     }
     place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "");
   }
@@ -2026,7 +2027,14 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
     if built == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    return ex(ir::NdInsert { items: lstage + built! }, ir::TyVoid);
+    preset: vector<ir::Node> = [];
+    if !in_place && el::def(e, rd).def_type == el::DT_ENUM_VALUE {
+      rparent = el::def(e, rd).parent;
+      if rparent >= 0 && rparent != el::NONE && el::def(e, rparent).def_type == el::DT_ENUM {
+        preset = own::enum_place_reset(e.b, place, el::def(e, rparent).known_type);
+      }
+    }
+    return ex(ir::NdInsert { items: lstage + preset + built! }, ir::TyVoid);
   }
   if el_types::is_unknown(rec.tp) {
     return ex(ir::NdNull, ir::TyVoid);

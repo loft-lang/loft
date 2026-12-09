@@ -604,7 +604,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
         for d in scope_fn::deps(f, v) {
           scope_fn::make_independent(f, v, d);
         }
-        f.variables[v].skip_free = false;
+        if binds::owner_witness(f, v) == null || (scope_fn::is_captured(f, v) && !scope_args::is_value_branch(unspanned)) {
+          f.variables[v].skip_free = false;
+        }
         match scope_fn::base(t) {
           TyVector { inner } => if scope_args::has_vector_wrapper(b, inner) {
             elem = ir_fill_loop::vector_element_type(b, inner);
@@ -986,10 +988,11 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   if w >= 0 {
     temps: vector<integer> = [];
     kind = scope_witness::witness_set_kind(s, b, value, v, ov, f, temps);
-    guarded_release = ir::NdIf { cond: distinct(s, w, v), t: scope_witness::release_witness(s, w, scope_drops::witness_hook(s, b, f, v, w)), f: ir::NdNull };
+    plain_release = scope_witness::release_witness(s, w, scope_drops::witness_hook(s, b, f, v, w));
+    guarded_release = ir::NdIf { cond: distinct(s, w, v), t: plain_release, f: ir::NdNull };
     if kind == scope_witness::SET_MINT || kind == scope_witness::SET_MINT_READING {
       transfer_lift_to_witness(s, b, set_value);
-      witness_ops += [guarded_release, scope_witness::witness_points_at(s, w, v)];
+      witness_ops += [if env_variable("LOFT_NO_WITNESS_PLAIN_MINT") != null { guarded_release } else { plain_release }, scope_witness::witness_points_at(s, w, v)];
     } else if kind == scope_witness::SET_OTHER {
       witness_ops += [guarded_release];
       if env_variable("LOFT_NO_NCC_WITNESS_HANDOVER") == null && (scope_fn::reads_var(value, v) || scope_fn::reads_var(value, ov)) {
