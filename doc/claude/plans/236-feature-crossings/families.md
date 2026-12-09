@@ -352,7 +352,7 @@ the 20 consumer files that did not compile (library version skew, a missing nati
 programs main now refuses) hold no more nullable holes than the 289 that did; the compiler census covers what
 its two entry points load.
 
-### Under W: printing a null on purpose
+### Under W: printing a null on purpose — ruled G
 
 W warns on `"n={n}"`.  A report that means to print the missing value needs a spelling for it,
 and W's warning has to name it.  Is a new one wanted?
@@ -382,13 +382,59 @@ and W's warning has to name it.  Is a new one wanted?
 | **J** `:j` on a nullable scalar, exempt from W | `{n:j}` gives `3` or `null` | `:j` is refused on numbers and text today; it duplicates `as text` for a number, and on a text it quotes (`"ab"`), so it is not the same text with `null` added |
 | **D** a new spec `{n:?}` | | collides with the fill character (`s17`) |
 
-**Recommended: G.**  W needs no new syntax: every case has a spelling today, each a conversion
-or a discharge the reader can see, and that is W's invariant — a null reaches text only through
-a spelling that names it.  T and T′ change what `??` means, J duplicates `as text`, D collides.
-The one site the census found becomes `{o.value as text}`.
+**Ruled — printing a null on purpose (owner, 2026-12-09): G.**  W needs no new syntax: every
+case has a spelling today, each a conversion or a discharge the reader can see, and that is
+W's invariant — a null reaches text only through a spelling that names it.  T and T′ change
+what `??` means, J duplicates `as text`, D collides.  The one site the census found becomes
+`{o.value as text}`; W's warning names the spellings of the table's G row.
 
 Measured: `s14`–`s18` on both backends, five languages run.  Assumed: the census's single
 on-purpose site is representative; more code that prints nulls on purpose would weigh for T.
+
+### Under G: `as text` on a nullable
+
+G names `n as text` as the way to print a missing number.  On a `text?` the same spelling is
+refused (`s13`).  Is that split the rule, or a gap?
+
+- **What `as` does with a nullable today** (both backends):
+
+  | the cast | answers |
+  |---|---|
+  | `as text` from `integer?`, `float?`, `boolean?`, an enum, a struct, a vector | the text `null`, present (`s19`); a `character?` gives nothing |
+  | `text? as text` | refused, naming `as text?`, `?` and `?? d` (`s13`) |
+  | `integer? as integer`, `float? as float`, `integer? as float` | refused, the same message |
+  | `Col? as Col`, `P? as P` | **accepted**: the non-null value holds a null, an exhaustive `match` on it answers `null` (`s20`, `s21`) |
+  | `integer? as text?` | the text `null`, so the null is lost and `?? "-"` never applies (`s22`) |
+
+- **The rules say which rows are right.**  `(N-Cast)` makes `as τ` an assertion, and
+  `formal/types.md` says *"there is NO implicit τ? ⤳ τ: a value leaves `τ?` by `??`, `?`, `!`
+  or `match`"*: a cast to the value's own type is no way out, so `text? as text`,
+  `integer? as integer` and `Col? as Col` are refused alike.  `(F-Mode)` makes `x as text` the
+  DISPLAY conversion and `(F-Render)` renders a null as `null`; from another type the result is
+  a new value, not the operand unwrapped.  `(N-Cast?)` makes `as τ?` *"value if it fits, else
+  null"*.  So `s20`–`s22` are defects the rules already answer, both backends, silent; they are
+  not part of this decision.
+- **Other languages**, an explicit conversion of a missing number and a missing string
+  ([`langs/conv_run.sh`](probes/services/langs/conv_run.sh), run): Python `'None'` for both,
+  Node and Java `"null"` for both, Ruby `""` for both; Rust has no conversion for either.  None
+  splits by the operand's type, as loft does; none has a cast that is also a discharge.
+
+| | `t as text`, `t` a `text?` | What it costs |
+|---|---|---|
+| **K** as now: a cast to its own type | refused, as `integer? as integer` is; the cure for a text is `t ?? "null"` (`s15`) | `as text` reads two ways by its operand: a rendering from another type, a discharge from a text |
+| **U** always the rendering | `"null"`, as `n as text` | `(N-Cast)`'s rule gains its one exception; `t as text` reads as a no-op and becomes a one-word cure for W's warning that writes `null` into a path — `s10`'s hazard, spelled |
+| **C** always checked | `as text` on any `τ?` types `text?` | G's spelling for a number stops working: `"{n as text}"` warns under W again; contradicts G |
+| **R** always refused | `as text` on any `τ?` refused | the same: G loses `n as text`, and a number needs a guard to print `null` |
+
+**Recommended: K.**  Two rules already split the cases, without overlap: a cast to the value's
+own type is an assertion and never a way out of `τ?` (`(N-Cast)`), and a cast to text from
+another type renders it (`(F-Mode)`).  U gives `(N-Cast)` its first exception and the one
+spelling of the null-into-a-path line that reads as a no-op; C and R undo G.  The other
+languages are uniform only because none of them has a cast that discharges.
+
+Measured: `s13`, `s19`–`s22` on both backends, five languages run.  Assumed: no program writes
+`t as text` today, since it is refused; the three defects fixed by the rules as written change
+no ruling.
 
 ## Capabilities — ruled R2
 

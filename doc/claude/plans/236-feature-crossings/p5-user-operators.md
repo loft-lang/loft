@@ -656,7 +656,7 @@ builds on it can be run:
 |---|---|---|
 | P5-R1 — a value struct is a value everywhere | `value/v01`–`v03`, `design/a02`, `everywhere/e02`, `e03`, `e05b`, `e09` | a value-struct parameter, `self` and capture against the other families: a link to one inside the callee, a record update of one, a bounded generic's `T` met by one, a hook type, a library's function given this source's value struct, a coroutine that holds one; the copy left out where nothing writes, and whether `(R-ValueLocal)` drops its gate; every `&`-to-element crossing, behind P5-D2 |
 | P5-R2 — the declaration is a plain enum's order | `design/b01`, `b03`, `b07`, `b09` | the order met by `Ordered` against a nullable enum, a keyed collection's range, a library's generic, an enum of another source; the refusal's text and the cure it names |
-| C20 — an operator's operands are `const` | — (recommended, after C17's second form) | whether the pure accumulator is the fast one; which working operators the refusal reaches |
+| C20 — an operator's operands are `const` | — (ruled A, P5-R3; built after C17's second form) | whether the pure accumulator is the fast one; which working operators the refusal reaches |
 | P4-R1, C17 — the whole write to a view; the update in place | `probes/p4-record-update/view/view_matrix.py` (60 of 84 as ruled) | [p4-record-update.md](p4-record-update.md) |
 
 **When a build lands** on `main`: re-run this batch (`one.sh`, six configurations) — a
