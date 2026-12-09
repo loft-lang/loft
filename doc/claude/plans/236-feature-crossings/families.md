@@ -12,7 +12,7 @@ family has had.  It is what the owner's directive asks for
 ([STABILITY_ROADMAP.md § The owner's directive](../../STABILITY_ROADMAP.md)): a family is
 locked when its crossing set has been crossed with nothing left open, and the base language is
 a list of families.  Which families ARE the base is the owner's call; § The rings is a
-proposal, with its grounds checked and G recommended.
+ruled G (owner, 2026-12-09): the base is families 1–16 and 18.
 
 ## How it was built
 
@@ -117,7 +117,8 @@ The rule-led walk built the cells above.  The crossing pass has reached this muc
 
 The directive needs a pass to end on a count.  With this list the count exists:
 
-- **Neighbours**: one cell at least with each other family of its ring (below) — the family's
+- **Neighbours**: one cell at least with each other family of its ring and of every ring inside
+  it (below) — the family's
   value as the neighbour's operand, and the neighbour's as its own.  The `pairs` column is the
   starting position; a pass raises it to the size of the ring.
 - **Idioms**: the rows of `00-vs-rust.html`, [OCAML_BAR.md](../../bars/OCAML_BAR.md) and
@@ -131,17 +132,17 @@ The directive needs a pass to end on a count.  With this list the count exists:
 A family is LOCKED when those four are complete with nothing open.  A defect found is fixed
 inside the pass and does not reopen what was crossed before it.
 
-## The rings — a proposal for the owner
+## The rings — ruled G
 
 | Ring | Families | Why |
 |---|---|---|
-| **1 — the base** | 1–15 and 18 | what any program writes: values, absence, records, binding, ownership, calls, closures, generics, operators, expressions, matching, iteration, collections, text, and how files become a program.  515 of the 668 rules are surface; these hold 431, ring 2 holds 76 |
-| **2 — locked after the base** | 16 generators, 17 `par`, 19 stored data | each rests on ring 1 (a generator's frame, a worker's stores, a record's layout) and is used by fewer programs; `par` and stored data are also the two thinnest under the walk |
+| **1 — the base** | 1–16 and 18 | what any program writes: values, absence, records, binding, ownership, calls, closures, generics, operators, expressions, matching, iteration, collections, text, generators, and how files become a program.  515 of the 668 rules are surface; these hold 444, ring 2 holds 63 |
+| **2 — locked after the base** | 17 `par`, 19 stored data | each rests on ring 1 (a worker's stores, a record's layout), nothing in ring 1 rests on it, and no project writes it; the two thinnest under the walk |
 | **outside** | 20 capabilities; the cost layer; the tools; the services until they have rules | the capability chapter calls itself aspirational; a rewrite is crossed with the family it acts on (P12) and promises speed, not meaning; a tool is a CLI surface |
 
 ### The proposal's two grounds, checked
 
-Ring 2's row gives two grounds: each family *rests on ring 1*, and each is *used by fewer
+The proposal put 16, 17 and 19 in ring 2 on two grounds: each *rests on ring 1*, and each is *used by fewer
 programs*.  Both were measured against the code (main @ `3a1ff6f65`).
 
 **Use.**  A family counts as used by a project when a non-test source of it writes the
@@ -191,7 +192,8 @@ beside a closure is its first neighbour.
 | **G** the base closed under "rests on" | 1–16, 18 | 17, 19 | 136 | every ring-1 family's rules are defined by ring-1 rules; both grounds hold for 17 and 19 |
 | **F** flat | 1–19 | — | 171 | nothing locks until every pair is crossed |
 
-**Recommended: G.**  A lock is a claim that a family's answers are settled.  A family whose
+**Ruled — the rings (owner, 2026-12-09): G.**  The table above is the ruled one; the
+proposal's first table put generators in ring 2.  A lock is a claim that a family's answers are settled.  A family whose
 rule is written in terms of another family's answer is settled only when that one is, so the
 base must contain what its members are defined by.  Use decides only among families nothing
 rests on, and there it agrees: no project writes `par` or a stored-data `reference<`.  G costs
