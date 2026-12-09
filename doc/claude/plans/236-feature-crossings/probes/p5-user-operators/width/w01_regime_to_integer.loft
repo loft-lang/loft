@@ -1,0 +1,8 @@
+#width 32
+// A regime file's `operator to_integer(self: K) -> integer`, its `integer` being the i32: refused
+// (P5-D4).  By (W-Name) alone it answers the file's integer; by (Op-Conv)'s "a narrowed integer
+// has no `to_` name" the i32 has none — families.md § A conversion at 32 bits.
+struct K { d: integer }
+operator to_integer(self: K) -> integer { self.d }
+fn main() { k = K { d: 300 }; println("{k as integer}"); }
+// EXPECT: error: `operator to_integer` answers a type it names

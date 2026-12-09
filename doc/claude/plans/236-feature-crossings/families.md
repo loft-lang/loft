@@ -391,7 +391,7 @@ what `??` means, J duplicates `as text`, D collides.  The one site the census fo
 Measured: `s14`–`s18` on both backends, five languages run.  Assumed: the census's single
 on-purpose site is representative; more code that prints nulls on purpose would weigh for T.
 
-### Under G: `as text` on a nullable
+### Under G: `as text` on a nullable — ruled K
 
 G names `n as text` as the way to print a missing number.  On a `text?` the same spelling is
 refused (`s13`).  Is that split the rule, or a gap?
@@ -426,15 +426,21 @@ refused (`s13`).  Is that split the rule, or a gap?
 | **C** always checked | `as text` on any `τ?` types `text?` | G's spelling for a number stops working: `"{n as text}"` warns under W again; contradicts G |
 | **R** always refused | `as text` on any `τ?` refused | the same: G loses `n as text`, and a number needs a guard to print `null` |
 
-**Recommended: K.**  Two rules already split the cases, without overlap: a cast to the value's
-own type is an assertion and never a way out of `τ?` (`(N-Cast)`), and a cast to text from
-another type renders it (`(F-Mode)`).  U gives `(N-Cast)` its first exception and the one
+**Ruled — `as text` on a nullable (owner, 2026-12-09): K.**  Two rules already split the
+cases, without overlap: a cast to the value's own type is an assertion and never a way out of
+`τ?` (`(N-Cast)`), and a cast to text from another type renders it (`(F-Mode)`).  U gives `(N-Cast)` its first exception and the one
 spelling of the null-into-a-path line that reads as a no-op; C and R undo G.  The other
 languages are uniform only because none of them has a cast that discharges.
 
 Measured: `s13`, `s19`–`s22` on both backends, five languages run.  Assumed: no program writes
 `t as text` today, since it is refused; the three defects fixed by the rules as written change
 no ruling.
+
+A fourth defect of the same kind, met while looking for the next question: `"a" + t` with `t`
+null is null, as `(E-NullArg)` says, but it is typed `text` where `(N-Prop)` types it `text?`,
+so `x: text = "a" + t` and `println("a" + t)` say nothing; `s += t` is typed `text?` (`s23`,
+both backends).  The rules answer it; with it built, a concatenation warns where its result is
+stored, as a hole does where it is written.
 
 ## Capabilities — ruled R2
 

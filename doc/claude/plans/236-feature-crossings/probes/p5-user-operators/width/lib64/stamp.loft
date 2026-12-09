@@ -1,0 +1,5 @@
+#width 64
+// A 64-bit library type whose conversion answers a value past i32 (as `time`'s `DateTime` does).
+pub struct Stamp { ms: integer }
+pub operator to_integer(self: Stamp) -> integer { self.ms }
+pub fn stamp(ms: integer) -> Stamp { Stamp { ms: ms } }

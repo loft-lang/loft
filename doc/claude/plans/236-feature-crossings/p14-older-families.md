@@ -77,7 +77,8 @@ Where the pass starts:
   rule restated per consumer.  The crossing: every consumer of a value × the value typed
   as its variant, and as its enum.
 - **A conversion at 32 bits.**  P5-D4: at `--width 32` a conversion to the plain integer
-  has no spelling.  The crossing: every conversion of @F5 × the two widths.
+  is refused as the rules spell it; the build names it for the 64-bit type (`to_integer`
+  written `-> i64`, reached by `as i64`) — C26, open.  The crossing: every conversion of @F5 × the two widths.
 - **A link's type.**  P4-W1: a link to a local of a recursive record type is typed `T?`,
   a warning at 64 bits and an error at `--width 32`.
 - **Outside idioms**: C's and Rust's `as` between widths, a narrowing that does not fit,

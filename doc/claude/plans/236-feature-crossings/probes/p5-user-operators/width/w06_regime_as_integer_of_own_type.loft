@@ -1,0 +1,7 @@
+#width 32
+// The same type asked for as the file's `integer`: no conversion is found, although (W-Name)
+// says `x as integer` of a float in a regime file is "the i32 of it, null where it does not fit".
+struct K { ms: i64 }
+operator to_integer(self: K) -> i64 { self.ms }
+fn main() { k = K { ms: 7l }; n = k as integer; println("{n}"); }
+// EXPECT: error: Unknown cast from K to i32
