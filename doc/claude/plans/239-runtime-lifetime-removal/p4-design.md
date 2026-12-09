@@ -123,6 +123,22 @@ Kept, by reason (`LOFT_LIVE_BUFFER_MISSES=1`): the buffer is not live at the cal
 that may be null keeps its guard), an unguarded mint 62, an exit that answers another store 26,
 a rebind to another store 24, other 3.  The 606 row (a call returning a parameter) is next.
 
+*S1b, the null answer, built (2026-12-09).*  The live-buffer rule's largest miss over
+`tests/scripts`, `tests/docs` and `examples` was "an exit answers another store" (51 of 115
+kept guards).  Read per callee, those exits answer a parameter, a field of a local of the
+callee's, or null.  Null is decidable for the ANSWER's guard only: `OpFreeRefIfDistinct(v, b)`
+over a null `v` frees nothing (`@FR-H-FreeNull`), while `(b, v)` frees the buffer.  So the
+summary gains a mode that admits a null exit, asked for the answer's guard
+(`LOFT_NO_NULL_ANSWER_GUARDS=1` keeps the strict one).  The null must be the exit's own value: a
+local's null init is followed by a mint into the slot (`OpDatabase`, not a `Set`), and reading
+it as a null answer dropped the free of a record the callee built — the first build leaked one
+store per call, and that mistake is the cell's falsifier.  Reach: 4 guards in 4 programs (IR M3
+519 → 514 with the 5th from a chain).  A coinductive reading of recursion (a cycle taken to
+answer as claimed) and a tail-self loop read as no exit were built beside it, reached nothing
+in that corpus, and were taken out again.  The other misses are the variant work's (a callee
+answering a parameter) and P3's (a field of an owned local).  Cell:
+`rules/ownership/O-Buffer/a-call-answering-its-live-buffer-or-null-…`.
+
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
 slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
