@@ -471,6 +471,9 @@ pub struct Parser {
     /// `(T-Destr)` over places — the value the next `parse_assign_op` stores, read off the
     /// pattern's temp, in place of a right-hand side it would otherwise parse itself.
     pub(crate) preset_rhs: Option<(Value, Type)>,
+    /// `@FR-B-Copy` — the next `parse_object_update` stages its named fields: each
+    /// value is bound to a temporary before any field is written (`Parser::parse_object_update`).
+    pub(crate) update_staged_next: bool,
     /// The variable whose `x: const T = …` declaration is being parsed: its own initialising
     /// bind sets the value and is not a write `const` forbids (`@FR-Const-ConstructExempt`).
     /// `u16::MAX` outside one.
@@ -2451,6 +2454,7 @@ impl Parser {
             rebuild_watch_hit: false,
             in_tuple_lhs: false,
             preset_rhs: None,
+            update_staged_next: false,
             declaring_const: u16::MAX,
             in_const_decl: false,
             sandbox: crate::sandbox::SandboxConfig::default(),

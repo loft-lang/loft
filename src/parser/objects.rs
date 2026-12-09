@@ -8846,6 +8846,47 @@ impl Parser {
     /// wanted — a base typed as the ENUM is refused, naming the checked cast
     /// (`..(n as V)` inside `if n is V`) that names the variant statically.  A whole
     /// struct-enum `E { ..base }` is this road with no named fields (loft#2728).
+    /// `@FR-B-Copy` — must a staged update keep the copy after all?  Yes where evaluating a value may
+    /// WRITE `dest` or a variable viewing its store (the copy reads the base before any value
+    /// runs), and where a value of a HEAP type (a record, a vector, a collection) reads them:
+    /// a compiler temporary bound to a place is a view of it, so a later field write would
+    /// change what it holds (an exchange of two children).  A scalar or a text value is its
+    /// own.  `find_written_vars` follows a call into its callee's writes of the parameter it is
+    /// handed and treats a closure call as a write, and a stage not of the `s = e` shape counts
+    /// too: a copy is never wrong, only slower.
+    fn stages_need_the_copy(&self, stages: &[Value], dest: u16) -> bool {
+        let mut watched: Vec<u16> = self.vars.store_viewers(dest).into_iter().collect();
+        watched.push(dest);
+        let mut written = crate::fxhash::FxHashSet::default();
+        let mut cache = crate::fxhash::FxHashMap::default();
+        for stage in stages {
+            let Value::Set(tmp, value) = stage.unspan() else {
+                return true;
+            };
+            let own_value = matches!(
+                self.vars.tp(*tmp).base(),
+                Type::Integer(_)
+                    | Type::Float
+                    | Type::Single
+                    | Type::Boolean
+                    | Type::Character
+                    | Type::Text(_)
+                    | Type::Enum(_, false, _)
+            );
+            if !own_value && watched.iter().any(|w| value.reads_var(*w)) {
+                return true;
+            }
+            crate::parser::find_written_vars(
+                value,
+                &self.data,
+                &self.vars,
+                &mut written,
+                &mut cache,
+            );
+        }
+        watched.iter().any(|w| written.contains(w))
+    }
+
     /// Is the literal at the lexer's `{` one pass 1 recorded as an update (`S { …, ..base }`)?
     /// Keyed as `parse_object_inner` keys it, by the position after the brace; looked at, not
     /// consumed.  Pass 1 answers no: it has not met the `..` yet.
@@ -8874,6 +8915,9 @@ impl Parser {
         dest: Option<u16>,
         literal_pos: &crate::lexer::Position,
     ) -> Type {
+        // This parse stages its named fields (`update_staged_next`, set by the retry
+        // below); taken at once, so an update nested in a field value parses as its own.
+        let staged = std::mem::take(&mut self.update_staged_next);
         let link = self.lexer.link();
         let work = self.vars.work_ref();
         let work_p2 = self.vars.work_ref_p2();
@@ -8919,8 +8963,9 @@ impl Parser {
             self.change_var_type(dest, &ret);
         }
         let parent_tp = Type::Reference(td_nr, crate::data::Deps::none()).depending(dest);
-        // The named fields, each as the assignment `dest.f = e`.
+        // The named fields, each as the assignment `dest.f = e`; staged, each value bound first.
         let mut writes: Vec<Value> = Vec::new();
+        let mut staged_values: Vec<Value> = Vec::new();
         let mut reads_dest = false;
         loop {
             if self.lexer.peek_token("..") {
@@ -9009,7 +9054,37 @@ impl Parser {
                 // computed before the update stores, `(E-Asgn)`), but in place the bind and
                 // the earlier writes have already replaced it: watch for it, as a rebuilt
                 // literal's collection member does (`Parser::rebuild_watch`).
-                let outer_watch = (!fresh).then(|| self.arm_rebuild_watch(dest));
+                let outer_watch = (!fresh && !staged).then(|| self.arm_rebuild_watch(dest));
+                if staged {
+                    // Staged: the value is bound first, `s = e` — a bind copies (`(B-Copy)`),
+                    // so it holds what the base held — and the field is written from it once
+                    // every value is bound.  Named for its site, so pass 2 may stage a literal
+                    // pass 1 did not (`Function::site_temp`).
+                    let site = {
+                        let p = self.lexer.peek_pos();
+                        (p.line, p.pos)
+                    };
+                    let tmp = self.vars.site_temp(
+                        ("upd_stage", "upd_stage_late"),
+                        site,
+                        self.first_pass,
+                        &f_type,
+                        &mut self.lexer,
+                    );
+                    self.vars.defined(tmp);
+                    let mut stage = Value::Var(tmp);
+                    self.parse_assign_op(
+                        &mut stage,
+                        "=",
+                        &f_type,
+                        &Value::Var(tmp),
+                        Type::Null,
+                        tmp,
+                        false,
+                    );
+                    staged_values.push(stage);
+                    self.preset_rhs = Some((Value::Var(tmp), self.vars.tp(tmp).clone()));
+                }
                 self.parse_assign_op(
                     &mut target,
                     "=",
@@ -9019,6 +9094,7 @@ impl Parser {
                     u16::MAX,
                     false,
                 );
+                self.preset_rhs = None;
                 if let Some((w, hit)) = outer_watch {
                     reads_dest |= self.rebuild_watch_hit;
                     self.rebuild_watch = w;
@@ -9101,6 +9177,33 @@ impl Parser {
             && self.vars.is_argument(dest)
             && matches!(self.vars.tp(dest).base(), Type::RefVar(_))
             && !self.is_hidden_param(dest);
+        // `@FR-B-Copy`, `(E-Asgn)` — an update of a local from itself whose named fields read it
+        // (`u = U { hp: u.hp + 1, ..u }`) is written in place when each value is bound first:
+        // the fields not named are the base's already, and every value reads what the base
+        // held.  Built apart instead, it paid a copy in and a copy back.  A value that may WRITE
+        // the base (`hp: bump(u)`, a call handed it, a closure call) keeps the copy, which reads
+        // the base before any value runs, and so does a heap value read from the base, which a
+        // temporary would only view (`Parser::stages_need_the_copy`).
+        // `LOFT_NO_UPDATE_STAGE=1` builds every such update apart.
+        let self_update = matches!(base.unspan(), Value::Var(v) if *v == dest);
+        if !fresh
+            && !staged
+            && reads_dest
+            && ends_here
+            && !into_caller
+            && self_update
+            && !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_STAGE").is_some())
+        {
+            self.lexer.revert(link);
+            self.abandon_work_refs(work, work_p2);
+            self.update_staged_next = true;
+            return self.parse_object_update(td_nr, code, Some(dest), literal_pos);
+        }
+        if staged && !self.first_pass && self.stages_need_the_copy(&staged_values, dest) {
+            self.lexer.revert(link);
+            self.abandon_work_refs(work, work_p2);
+            return self.parse_object_update(td_nr, code, None, literal_pos);
+        }
         if !fresh && (!ends_here || reads_dest || into_caller) {
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
@@ -9216,6 +9319,7 @@ impl Parser {
             }
             ops.push(bind);
         }
+        ops.append(&mut staged_values);
         ops.append(&mut writes);
         // The literal's value is the record it names: a struct or a variant, or a whole enum.
         let value_tp = |deps| {
