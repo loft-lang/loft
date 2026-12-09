@@ -30,6 +30,7 @@ use el_ex_vector;
 use el_expressions;
 use el_ex_deliver;
 use el_ex_into;
+use ir_same_read;
 
 pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: integer, owned: ir::TypeT, may_alias: boolean = false) -> ir::Node? {
   if el_trace::on() {
@@ -468,7 +469,10 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
       kept += [op];
     }
   }
-  if e.first_pass {
+  // (A field value that runs anything but a pure read — a call that may write the parameter,
+  // `St { tick: bump(s), ..s }` — keeps its place: staged ahead of the base copy it would read
+  // the parameter before the base does, `literal_values_are_pure`.)
+  if e.first_pass || !literal_values_are_pure(e, kept) {
     return kept;
   }
   staged: vector<ir::Node> = [];
@@ -499,6 +503,28 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
   }
   staged += body;
   staged
+}
+
+// `Parser::literal_values_are_pure`: does every statement of the literal compute only pure reads
+// (`ir_same_read::pure`) — a variable, a set or a write whose operands are such reads, or the
+// buffer's guarded mint (an `if` with a `null` arm)?  Rust's `pure_or_declared` also admits a call
+// of a function declared pure; the port does not track that, so such a literal is not staged here
+// — the order it is written in is the order it runs in, which answers the same.
+fn literal_values_are_pure(e: el::El, ops: vector<ir::Node>) -> boolean {
+  for op in ops {
+    ok = match el_ir::unspan(op) {
+      NdVar { n: _ } => true,
+      NdSet { var: _, inner } => ir_same_read::pure(e.b, inner),
+      NdReturn { inner } => ir_same_read::pure(e.b, inner),
+      NdCall { def_nr: _, args } => len([for a in args if !ir_same_read::pure(e.b, a) { 1 }]) == 0,
+      NdIf { cond: _, t, f } => el_ir::unspan(t) is NdNull || el_ir::unspan(f) is NdNull,
+      _ => false
+    };
+    if !ok {
+      return false;
+    }
+  }
+  true
 }
 
 // The offset of `OpGetField(buf, off, _)`, or null.
