@@ -151,26 +151,55 @@ type a `fn next`, and from then on the same call reaches that function (`step/s0
 
 **The owner's question: move the step to `#next` only?**  A `#` word is the right kind of
 form: a cursor already has them, two of them act (`#remove`, `#break`), and none is a name a
-program can define, so no call reaches an operator any more.  **The word `#next` is taken.**
-On a text loop and a text cursor it is the byte offset after the item last taken
-(`step/s04`, `s05`), written beside `#index` to slice (`t[c#index..c#next]`); on a struct
-cursor and a generator it is refused today for that reason (`step/s06`, `s07`).  A text
-cursor uses the step and that offset in one line (`a = it.next(); … t[0..it#next]`), so the
-one word cannot carry both.
+program can define, so no call reaches an operator any more.  **The word `#next` is taken, twice.**  On a text loop and a text cursor it is the byte offset
+after the item last taken (`step/s04`, `s05`), written beside `#index` to slice
+(`t[c#index..c#next]`).  On a `File` it is the byte position the next read or write lands at,
+and it is assignable: `f#next = pos` seeks ([STDLIB_FILES.md](../../STDLIB_FILES.md)).  On a
+struct cursor and a generator it is refused today for the first reason (`step/s06`, `s07`).
+A text cursor uses the step and the offset in one line (`a = it.next(); … t[0..it#next]`),
+so the one word cannot carry both.
 
-| | the step is written | the text offset | what changes in existing code |
+**The owner's second question: rename that one to `#after`?**  `#after` is unused — no
+source, stdlib, suite or doc line writes it, and `c#after` is an unknown word today.  Both
+meanings are "the position after what was last read", which is how STDLIB_FILES.md words the
+file's.  Every `#next` written in code on this machine, by what it is read on:
+
+| | file position | of those assigned (a seek) | text loop | text cursor | not classified | total |
+|---|---|---|---|---|---|---|
+| the stdlib (`default/`) | 0 | 0 | 4 | 0 | 0 | 4 |
+| the self-hosted compiler | 0 | 0 | 2 | 0 | 0 | 2 |
+| `tests/` | 89 | 24 | 3 | 0 | 6 | 98 |
+| the suite | 57 | 10 | 21 | 13 | 23 | 114 |
+| published libraries (`graphics` 6, `world` 4) | 10 | 8 | 0 | 0 | 0 | 10 |
+| consumer applications | 0 | 0 | 0 | 0 | 0 | 0 |
+
+228 uses, 156 of them the file position.  The step itself is called on 399 lines of the
+suite and 47 under `tests/`, and by no library, consumer, stdlib or self-hosted source.
+
+| | the step is written | the position word | what changes in existing code |
 |---|---|---|---|
-| A | `c#next` | renamed (for example `c#end`) | the offset word: 2 published libraries (11 uses), the stdlib (6), the self-hosted compiler (9), 243 lines of suite and tests — and the 446 step calls below |
-| B | a new word (for example `c#take`) | `c#next`, as today | the step calls only: 399 lines in the suite, 47 under `tests/`; no library, no consumer application, nothing in the stdlib or the self-hosted compiler |
+| A | `c#next` | `#after`, on a text and on a `File` | the 228 uses above, 10 of them in two published libraries, and the 446 step calls |
+| B | a new word (for example `c#take`) | `#next`, as today | the 446 step calls only |
 
-**Recommended: B.**  It reaches the ruling — no operator definition is called — and breaks
-no published library; the docs already say a cursor's item is "taken".  A is the better
-word and the worse change: it gives one published word a new meaning on the cursor that
-uses both.  Either way the generator's step moves with the struct cursor's, or the two kinds
-of cursor step differently again, which C10 removed; and `next` becomes a name with no
-meaning of the language's, so `c.next()` is the program's own function or unknown.
+**Recommended: A, with `#after`.**  The form then carries the operator's own word
+(`operator next`, `c#next`), as every other operator's form names it, and the cost in
+published code is ten lines.  What keeps the rename from changing a meaning without a word:
 
-Measured: every cell named here, on both backends; the counts.  Assumed, not built: that a
+- On a `File` and on a text loop variable `#next` has no step to mean — a `File` declares no
+  `operator next`, a loop variable is the item — so there it is refused, naming `#after`.
+- On a text cursor the word changes from an integer to the item taken.  A slice bound, an
+  addition or an integer bind refuses the new type; only a format string (`"{it#next}"`)
+  would print an item for an offset, so the 13 suite uses are read one by one.
+- `f#next = pos` is an assignment to a step, refused the same way; `seek(pos)` and
+  `position()` stay as the named methods.
+
+Both libraries' uses are the file position, so it is the file's word, not the text's, that
+the rename records as a change of a published surface.  Either way the generator's step moves
+with the struct cursor's, or the two kinds of cursor step differently again, which C10
+removed; and `next` becomes a name with no meaning of the language's.
+
+Measured: every cell named here, on both backends; the counts (the classification reads
+how the name before `#next` is declared in its file, and left 29 uses unclassified).  Assumed, not built: that a
 `#` word can both step and answer the item (the acting words today answer nothing), and that
 it reads through a generic's bound as the call does today.
 
