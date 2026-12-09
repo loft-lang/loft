@@ -37,7 +37,7 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
 Tools are cached by content digest under `target/selfhost-tools/` (`LOFT_NO_TOOL_CACHE=1`
 rebuilds); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
 """
-import argparse, concurrent.futures as cf, glob, os, re, shutil, signal, subprocess, sys, tempfile
+import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile
 import scratch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -408,13 +408,13 @@ def _is_legacy_plain(f, suite):
 
 
 def _exec_env_sig(cenv, check_df):
-    """Execution-relevant switches for emitted-C verdict caching."""
+    """Execution-relevant switches for emitted-C and VM verdict caching (pure lists so JSON round-trips equal)."""
     keys = (
         "LOFT_STORE_LIMIT", "LOFT_LIMIT", "LOFT_FRAME_LIMIT", "LOFT_MEMORY_LIMIT",
         "LOFT_POISON", "LOFT_STRICT_STORES", "LOFT_DOUBLE_FREE",
         "LOFT_LEAK_CHECK", "LOFT_NATIVE_LEAK_CHECK",
     )
-    return (bool(check_df), tuple((k, cenv.get(k, "")) for k in keys if cenv.get(k)))
+    return [bool(check_df), [[k, cenv.get(k, "")] for k in keys if cenv.get(k)]]
 
 
 def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout, *,
@@ -486,18 +486,241 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
                 pass
 
 
-def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suite, *,
-                             cacheable=True, skip_cgen_on_hold=False):
+def _unescape_wire(s):
+    if "\\" not in s:
+        return s
+    out, i, n = [], 0, len(s)
+    while i < n:
+        if s[i] == "\\" and i + 1 < n:
+            nb = s[i + 1]
+            out.append({"\\": "\\", "t": "\t", "n": "\n", "r": "\r", "p": "|"}.get(nb, nb))
+            i += 2
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+
+
+def _decode_wire_list(raw):
+    if not raw or raw == "0":
+        return []
+    colon = raw.find(":")
+    if colon < 0:
+        return []
+    try:
+        cnt = int(raw[:colon])
+    except ValueError:
+        return []
+    if cnt <= 0:
+        return []
+    body = raw[colon + 1:]
+    if cnt == 1 and body == "":
+        return [""]
+    return [_unescape_wire(p) for p in body.split("|")]
+
+
+def _encode_wire_item(s):
+    return (s.replace("\\", "\\\\")
+             .replace("\t", "\\t")
+             .replace("\n", "\\n")
+             .replace("\r", "\\r")
+             .replace("|", "\\p"))
+
+
+def _parse_stage_row(line):
+    cols = line.rstrip("\r\n").split("\t")
+    get = lambda idx, d="": cols[idx] if idx < len(cols) else d
+    return {
+        "spec": _unescape_wire(get(0)),
+        "path": _unescape_wire(get(1)),
+        "raw_store": _unescape_wire(get(2)),
+        "closed_store": _unescape_wire(get(3)),
+        "stop_code": int(get(4, "0") or "0"),
+        "stop_reason": _unescape_wire(get(5)),
+        "failed": int(get(6, "0") or "0"),
+        "ignored": int(get(7, "0") or "0"),
+        "is_script": get(8, "0") == "1",
+        "diag_done": get(9, "0") == "1",
+        "sb_seen": get(10, "0") == "1",
+        "sb_checked": get(11, "0") == "1",
+        "credited_fns": _decode_wire_list(get(12, "0")),
+        "diag_lines": _decode_wire_list(get(13, "0")),
+        "raw_cols": cols,
+    }
+
+
+def _rewrite_stage_row_paths(cols, raw_store="", closed_store=""):
+    patched = list(cols) + [""] * max(0, 14 - len(cols))
+    patched[2] = _encode_wire_item(raw_store)
+    patched[3] = _encode_wire_item(closed_store)
+    return "\t".join(patched[:14])
+
+
+def _elab_env_sig(cenv, run_cwd):
+    keys = tuple(
+        (k, v) for k, v in sorted(cenv.items())
+        if k.startswith("LOFT_") and k not in (
+            "LOFT_NO_CACHE", "LOFT_NO_VERDICT_CACHE", "LOFT_NO_TOOL_CACHE",
+            "LOFT_NATIVE_CACHE_DIR", "LOFT_STDLIB_UNIT_DIR",
+            "LOFT_LEAK_CHECK", "LOFT_NATIVE_LEAK_CHECK", "LOFT_STORE_LIMIT",
+            "LOFT_STRICT_STORES", "LOFT_POISON", "LOFT_DOUBLE_FREE",
+            "LOFT_MEMORY_LIMIT", "LOFT_FRAME_LIMIT",
+        )
+    )
+    return (os.path.abspath(run_cwd), keys)
+
+
+def _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g):
+    discovered_fns = None
+    stop = _classify_runner_stop(rc_g, out_g, err_g)
+    if stop:
+        return stop, None
+    if check_df and DOUBLE_FREE_RE.search(out_g + err_g):
+        return "fault double-free", None
+    if is_script:
+        if rc_w == 0 and rc_g == 0:
+            kept_lines = []
+            for gl in out_g.splitlines():
+                m_ok = OK_SUMMARY_RE.match(gl)
+                if m_ok:
+                    discovered_fns = [x.strip() for x in (m_ok.group(2) or "").split(",") if x.strip()]
+                    continue
+                if re.match(r"^\s*ok\s+\S+\s+\(expected (?:error|warning)", gl):
+                    continue
+                kept_lines.append(gl)
+            body_g = "\n".join(kept_lines) + ("\n" if kept_lines else "")
+            if STORE_REPORT_RE.sub("", body_g) == STORE_REPORT_RE.sub("", out_w):
+                return "agree", discovered_fns
+            return "differ stdout mismatch", discovered_fns
+        if rc_w != 0:
+            return (f"differ silent-pass (oracle exit {rc_w})" if rc_g == 0 else f"oracle-fail exit {rc_w}"), None
+        return _fmt_runner_fault(out_g, err_g, rc_g), None
+    if rc_w == 0 and rc_g == 0:
+        for gl in reversed(out_g.splitlines()):
+            m_ok = OK_SUMMARY_RE.match(gl)
+            if m_ok:
+                discovered_fns = [x.strip() for x in (m_ok.group(2) or "").split(",") if x.strip()]
+                break
+        return "agree", discovered_fns
+    if rc_w != 0:
+        return (f"differ silent-pass (oracle exit {rc_w})" if rc_g == 0 else f"oracle-fail exit {rc_w}"), None
+    return _fmt_runner_fault(out_g, err_g, rc_g), None
+
+
+def _check_defined_non_plain_legacy(f, loft, runner, cgen, std, tmp, env, timeout, suite, *,
+                                    cacheable=True, skip_cgen_on_hold=False):
+    """Fallback path when an external `LOFT_LIL_RUNNER` binary override is supplied."""
     with open(f, encoding="utf-8", errors="replace") as fh:
         src = fh.read()
     libs = tuple(elab_gate.lib_dirs(src, f))
-    if cacheable and verdict_cache.enabled():
+    ignore_file, ignore_fns, fail_file, fail_fns, user_args, src_test_fns = _parse_test_meta(src)
+    if ignore_file:
+        return "agree", "pass"
+    is_diag = DIAGNOSTIC_ANN.search(src) is not None
+    cell_timeout = min(timeout, 30) if is_diag else timeout
+    is_script = SCRIPT_ANN.search(src) is not None
+    has_cwd = CWD_DIRECTIVE_RE.search(src) is not None
+    suite_abs = os.path.abspath(suite) if suite else ""
+    run_cwd = suite_abs if (suite_abs and f.startswith(suite_abs + os.sep)) else ROOT
+    job_tmp = tempfile.mkdtemp(prefix="def-", dir=tmp)
+    try:
+        cenv = {**_cell_env_for(src, env), "TMPDIR": job_tmp}
+        check_df = bool(cenv.get("LOFT_DOUBLE_FREE"))
+        flag = "--interpret" if is_script else "--tests"
+        rc_w, out_w, _ = _proc([loft, flag, f], cenv, cell_timeout, cwd=run_cwd)
+        rc_g, out_g, err_g = _proc([runner, "--tests", std, f], cenv, cell_timeout, cwd=run_cwd)
+        front, discovered_fns = _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g)
+        if skip_cgen_on_hold and front != "agree":
+            return front, "skipped (front held)"
+        if is_diag and front == "fault timeout":
+            return front, "refused (fault timeout)"
+        st_path = os.path.join(job_tmp, "prog.store")
+        got_c = os.path.join(job_tmp, "prog.c")
+        rc_e, out_e, err_e = _proc([runner, "--emit-image", st_path, f, std], cenv, cell_timeout, cwd=run_cwd)
+        if rc_e == 0 and not os.path.exists(st_path):
+            return front, "pass"
+        if rc_e != 0 or not os.path.exists(st_path):
+            stop_e = _classify_runner_stop(rc_e, out_e, err_e) or f"exit {rc_e}"
+            return front, f"refused ({stop_e})"
+        peeled_fns = set(re.findall(r"^\s*ok\s+\S+::([A-Za-z0-9_]+)\s+\(expected error", out_e, re.M))
+        exec_cwd = run_cwd if has_cwd else os.path.dirname(f)
+        exec_env = {**cenv, "LOFT_SOURCE_DIR": os.path.dirname(f)}
+        comp = _run_cgen_half(
+            f, libs, loft, cgen, st_path, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
+            is_script=is_script, fail_file=fail_file, user_args=user_args,
+            discovered_fns=discovered_fns, src_test_fns=src_test_fns,
+            ignore_fns=ignore_fns, fail_fns=fail_fns, peeled_fns=peeled_fns,
+            out_w=out_w, check_df=check_df, cacheable=cacheable,
+        )
+        return front, comp
+    finally:
+        shutil.rmtree(job_tmp, ignore_errors=True)
+
+
+def _run_cgen_half(f, libs, loft, cgen, st_path, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout, *,
+                   is_script, fail_file, user_args, discovered_fns, src_test_fns,
+                   ignore_fns, fail_fns, peeled_fns, out_w, check_df, cacheable):
+    if is_script:
+        if discovered_fns is not None and len(discovered_fns) == 0:
+            return "pass"
+        rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR], cenv, timeout, cwd=run_cwd)
+        if rc_c != 0 or not os.path.exists(got_c):
+            cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
+            return f"refused {cwhat}".strip()
+        return _compile_and_run_emitted_c(
+            f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
+            mode="script", user_args=user_args, native_fns=(), out_w=out_w,
+            check_df=check_df, cacheable=cacheable,
+        )
+    if fail_file:
+        return "pass"
+    cand_fns = discovered_fns if discovered_fns is not None else src_test_fns
+    native_fns = [fn for fn in cand_fns if fn not in ignore_fns and fn not in fail_fns and fn not in peeled_fns]
+    if not native_fns:
+        return "pass"
+    if user_args and native_fns == ["main"]:
+        rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR], cenv, timeout, cwd=run_cwd)
+        if rc_c != 0 or not os.path.exists(got_c):
+            cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
+            return f"refused {cwhat}".strip()
+        return _compile_and_run_emitted_c(
+            f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
+            mode="main_args", user_args=user_args, native_fns=(), out_w=out_w,
+            check_df=check_df, cacheable=cacheable,
+        )
+    fn_flags = [arg for fn in native_fns for arg in ("--fn", fn)]
+    rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR, "--tests", *fn_flags], cenv, timeout, cwd=run_cwd)
+    if rc_c != 0 or not os.path.exists(got_c):
+        cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
+        if "no test functions" in cwhat:
+            return "pass"
+        return f"refused {cwhat}".strip()
+    return _compile_and_run_emitted_c(
+        f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
+        mode="tests", user_args=(), native_fns=native_fns, out_w="",
+        check_df=check_df, cacheable=cacheable,
+    )
+
+
+def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suite, *,
+                             cacheable=True, skip_cgen_on_hold=False, stages=None):
+    if not stages:
+        return _check_defined_non_plain_legacy(
+            f, loft, runner, cgen, std, tmp, env, timeout, suite,
+            cacheable=cacheable, skip_cgen_on_hold=skip_cgen_on_hold,
+        )
+    elab_exe, mid_exe, vm_exe = stages
+    use_vc = cacheable and verdict_cache.enabled()
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        src = fh.read()
+    libs = tuple(elab_gate.lib_dirs(src, f))
+    if use_vc:
         cfr, cco = verdict_cache.get_lil_defined_verdict(ROOT, loft, env, f, libs)
         if cfr is not None and (cco is not None or (skip_cgen_on_hold and cfr != "agree")):
             return cfr, (cco if cco is not None else "skipped (front held)")
     ignore_file, ignore_fns, fail_file, fail_fns, user_args, src_test_fns = _parse_test_meta(src)
     if ignore_file:
-        if cacheable and verdict_cache.enabled():
+        if use_vc:
             verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, "agree", "pass")
         return "agree", "pass"
 
@@ -511,151 +734,474 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
     try:
         cenv = {**_cell_env_for(src, env), "TMPDIR": job_tmp}
         check_df = bool(cenv.get("LOFT_DOUBLE_FREE"))
+        esig = _elab_env_sig(cenv, run_cwd)
+        cl, vdict = verdict_cache.get_lil_stage_chain(ROOT, loft, env, f, libs) if use_vc else ({}, {})
+        stage_updates = {}
 
-        # ── Half 1: Self-hosted front end + bytecode runner ──
-        discovered_fns = None
-        if is_script:
-            rc_w, out_w, err_w = _proc([loft, "--interpret", f], cenv, cell_timeout, cwd=run_cwd)
-            rc_g, out_g, err_g = _proc([runner, "--tests", std, f], cenv, cell_timeout, cwd=run_cwd)
-            stop = _classify_runner_stop(rc_g, out_g, err_g)
-            if stop:
-                front = stop
-            elif check_df and DOUBLE_FREE_RE.search(out_g + err_g):
-                front = "fault double-free"
-            elif rc_w == 0 and rc_g == 0:
-                g_lines = out_g.splitlines()
-                kept_lines = []
-                for gl in g_lines:
-                    m_ok = OK_SUMMARY_RE.match(gl)
-                    if m_ok:
-                        discovered_fns = [x.strip() for x in (m_ok.group(2) or "").split(",") if x.strip()]
-                        continue
-                    if re.match(r"^\s*ok\s+\S+\s+\(expected (?:error|warning)", gl):
-                        continue
-                    kept_lines.append(gl)
-                body_g = "\n".join(kept_lines) + ("\n" if kept_lines else "")
-                if STORE_REPORT_RE.sub("", body_g) == STORE_REPORT_RE.sub("", out_w):
-                    front = "agree"
-                else:
-                    front = "differ stdout mismatch"
-            elif rc_w != 0:
-                front = f"differ silent-pass (oracle exit {rc_w})" if rc_g == 0 else f"oracle-fail exit {rc_w}"
-            else:
-                front = _fmt_runner_fault(out_g, err_g, rc_g)
+        # ── Stage 1 (`lil_elab`, executed at most once per file) ──
+        raw_hit = verdict_cache.get_lil_raw_artifact(ROOT, loft, env, f, libs, esig) if use_vc else None
+        raw_path_disk = ""
+        if raw_hit is not None:
+            row_line_norm, raw_pair, raw_sha = raw_hit
+            row = _parse_stage_row(row_line_norm)
         else:
-            rc_w, out_w, err_w = _proc([loft, "--tests", f], cenv, cell_timeout, cwd=run_cwd)
-            rc_g, out_g, err_g = _proc([runner, "--tests", std, f], cenv, cell_timeout, cwd=run_cwd)
-            stop = _classify_runner_stop(rc_g, out_g, err_g)
-            if stop:
-                front = stop
-            elif check_df and DOUBLE_FREE_RE.search(out_g + err_g):
-                front = "fault double-free"
-            elif rc_w == 0 and rc_g == 0:
-                for gl in reversed(out_g.splitlines()):
-                    m_ok = OK_SUMMARY_RE.match(gl)
-                    if m_ok:
-                        discovered_fns = [x.strip() for x in (m_ok.group(2) or "").split(",") if x.strip()]
-                        break
-                front = "agree"
-            elif rc_w != 0:
-                front = f"differ silent-pass (oracle exit {rc_w})" if rc_g == 0 else f"oracle-fail exit {rc_w}"
+            m1_path = os.path.join(job_tmp, "m1.tsv")
+            rc_el, out_el, err_el = _proc(
+                [elab_exe, "--batch-tests", job_tmp, m1_path, std, f], cenv, cell_timeout, cwd=run_cwd,
+            )
+            if rc_el != 0 or not os.path.isfile(m1_path):
+                stop_el = _classify_runner_stop(rc_el, out_el, err_el)
+                if stop_el:
+                    front = stop_el
+                    comp = "skipped (front held)" if skip_cgen_on_hold else f"refused ({stop_el})"
+                else:
+                    rc_w, out_w, _ = (
+                        verdict_cache.tests_oracle(ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
+                        if use_vc else _proc([loft, "--interpret" if is_script else "--tests", f], cenv, cell_timeout, cwd=run_cwd)
+                    )
+                    front, _ = _eval_vm_output(is_script, check_df, rc_w, out_w, rc_el, out_el, err_el)
+                    comp = "skipped (front held)" if (skip_cgen_on_hold and front != "agree") else f"refused (exit {rc_el})"
+                if use_vc and "timeout" not in front and "timeout" not in comp:
+                    verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, None if comp.startswith("skipped") else comp)
+                return front, comp
+            with open(m1_path, encoding="utf-8", errors="replace") as mfh:
+                first_line = (mfh.read().splitlines() or [""])[0]
+            row = _parse_stage_row(first_line)
+            has_raw = bool(row["raw_store"] and os.path.isfile(row["raw_store"]))
+            raw_path_disk = row["raw_store"] if has_raw else ""
+            row_line_norm = _rewrite_stage_row_paths(row["raw_cols"], raw_store=("RAW" if has_raw else ""), closed_store="")
+            if has_raw:
+                raw_pair = verdict_cache.read_image_pair(raw_path_disk)
+                raw_sha = verdict_cache.image_pair_sha(raw_path_disk, prefix=row_line_norm.encode("utf-8"))
             else:
-                front = _fmt_runner_fault(out_g, err_g, rc_g)
+                raw_pair = None
+                raw_sha = hashlib.sha256(row_line_norm.encode("utf-8")).hexdigest()[:24]
+            row = _parse_stage_row(row_line_norm)
+            if use_vc:
+                verdict_cache.set_lil_raw_artifact(ROOT, loft, env, f, libs, esig, row_line_norm, raw_pair, raw_sha)
+
+        # Short-circuit elaborator refusals / diagnostic-only files with zero `lil_middle` or `cgen` spawns.
+        if not row["raw_store"]:
+            stop_1 = _classify_runner_stop(row["stop_code"], "", row["stop_reason"]) if row["stop_code"] else ""
+            if stop_1:
+                front = stop_1
+                comp = "skipped (front held)" if skip_cgen_on_hold else f"refused ({stop_1})"
+            else:
+                rc_w, out_w, _ = (
+                    verdict_cache.tests_oracle(ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
+                    if use_vc else _proc([loft, "--interpret" if is_script else "--tests", f], cenv, cell_timeout, cwd=run_cwd)
+                )
+                if not is_script and row["diag_done"]:
+                    if row["failed"] == 0 and row["stop_code"] == 0:
+                        front = "agree" if rc_w == 0 else f"differ silent-pass (oracle exit {rc_w})"
+                        comp = "skipped (front held)" if (skip_cgen_on_hold and front != "agree") else "pass"
+                    else:
+                        rc_sim = row["stop_code"] if row["stop_code"] >= 2 else 1
+                        front = f"oracle-fail exit {rc_w}" if rc_w != 0 else _fmt_runner_fault("\n".join(row["diag_lines"]), "", rc_sim)
+                        comp = "skipped (front held)" if skip_cgen_on_hold else f"refused (exit {rc_sim})"
+                else:
+                    m2_diag = os.path.join(job_tmp, "m2_diag.tsv")
+                    with open(m2_diag, "w", encoding="utf-8", newline="\n") as mfh:
+                        mfh.write(row_line_norm + "\n")
+                    rc_g, out_g, err_g = _proc([vm_exe, "--batch-run", m2_diag, std], cenv, cell_timeout, cwd=run_cwd)
+                    front, _ = _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g)
+                    if skip_cgen_on_hold and front != "agree":
+                        comp = "skipped (front held)"
+                    elif row["diag_done"] and row["failed"] == 0 and row["stop_code"] == 0:
+                        comp = "pass"
+                    else:
+                        rc_sim = row["stop_code"] if row["stop_code"] != 0 else 1
+                        comp = f"refused (exit {rc_sim})"
+            if use_vc and "timeout" not in front and "timeout" not in comp:
+                verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, None if comp.startswith("skipped") else comp)
+            return front, comp
+
+        # ── Stage 2 (`lil_middle`, keyed by `raw_sha` + `D_mid`) ──
+        mid_rec = vdict.get("lil_raw_mid") if use_vc else None
+        closed_path_disk = ""
+        if mid_rec and mid_rec.get("raw") == raw_sha and mid_rec.get("mid_d") == cl.get("mid"):
+            mid_stop = mid_rec.get("stop", "")
+            closed_sha = mid_rec.get("closed", "")
+            peeled_fns = set(mid_rec.get("peeled", ()))
+            m2_cols = mid_rec.get("cols") or row["raw_cols"]
+        else:
+            if not raw_path_disk:
+                raw_path_disk = os.path.join(job_tmp, "s_0.raw.store")
+                verdict_cache.write_image_pair(raw_path_disk, raw_pair)
+            m1_in = os.path.join(job_tmp, "m1_in.tsv")
+            m2_out = os.path.join(job_tmp, "m2_out.tsv")
+            with open(m1_in, "w", encoding="utf-8", newline="\n") as mfh:
+                mfh.write(_rewrite_stage_row_paths(row["raw_cols"], raw_store=raw_path_disk, closed_store="") + "\n")
+            rc_m, out_m, err_m = _proc([mid_exe, "--batch-close", m1_in, m2_out, std], cenv, cell_timeout, cwd=run_cwd)
+            if rc_m != 0 or not os.path.isfile(m2_out):
+                mid_stop = _classify_runner_stop(rc_m, out_m, err_m) or f"exit {rc_m}"
+                closed_sha = ""
+                peeled_fns = set(row["credited_fns"])
+                m2_cols = row["raw_cols"]
+            else:
+                with open(m2_out, encoding="utf-8", errors="replace") as mfh:
+                    m2_line = (mfh.read().splitlines() or [""])[0]
+                m2_row = _parse_stage_row(m2_line)
+                m2_cols = m2_row["raw_cols"]
+                peeled_fns = set(m2_row["credited_fns"])
+                if m2_row["stop_code"] != 0 or not m2_row["closed_store"] or not os.path.isfile(m2_row["closed_store"]):
+                    mid_stop = _classify_runner_stop(m2_row["stop_code"], "", m2_row["stop_reason"]) or f"exit {m2_row['stop_code'] or 2}"
+                    closed_sha = ""
+                else:
+                    mid_stop = ""
+                    closed_path_disk = m2_row["closed_store"]
+                    closed_sha = verdict_cache.image_pair_sha(closed_path_disk)
+                    if use_vc:
+                        verdict_cache.set_lil_closed_artifact(
+                            ROOT, loft, env, closed_sha, verdict_cache.read_image_pair(closed_path_disk),
+                        )
+            if use_vc and "timeout" not in mid_stop:
+                stage_updates["lil_raw_mid"] = {
+                    "raw": raw_sha, "mid_d": cl["mid"], "stop": mid_stop,
+                    "closed": closed_sha, "peeled": sorted(peeled_fns),
+                    "cols": _rewrite_stage_row_paths(m2_cols, raw_store="", closed_store=("CLOSED" if closed_sha else "")).split("\t"),
+                }
+
+        if mid_stop:
+            if mid_stop.startswith(("refused", "unscoped", "unpassed", "stopped", "unwritten")):
+                front = mid_stop
+            else:
+                rc_w, _, _ = (
+                    verdict_cache.tests_oracle(ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
+                    if use_vc else _proc([loft, "--interpret" if is_script else "--tests", f], cenv, cell_timeout, cwd=run_cwd)
+                )
+                front = f"oracle-fail exit {rc_w}" if rc_w != 0 else f"fault {mid_stop}"
+            comp = "skipped (front held)" if skip_cgen_on_hold else f"refused ({mid_stop})"
+            if use_vc and "timeout" not in front and "timeout" not in comp:
+                stage_updates["lil_def_front"] = {"d": cl["front"], "v": front}
+                if not comp.startswith("skipped"):
+                    stage_updates["lil_def_comp"] = {"d": f"{cl['front']}:{cl['cgen']}", "v": comp}
+                verdict_cache.update_lil_stage_chain(ROOT, loft, env, f, libs, stage_updates)
+            return front, comp
+
+        def _ensure_closed_on_disk():
+            nonlocal closed_path_disk
+            if closed_path_disk and os.path.isfile(closed_path_disk):
+                return closed_path_disk
+            cpair = verdict_cache.get_lil_closed_artifact(ROOT, loft, env, closed_sha) if use_vc else None
+            if cpair is None:
+                if not raw_path_disk or not os.path.isfile(raw_path_disk):
+                    rp = os.path.join(job_tmp, "s_0.raw.store")
+                    verdict_cache.write_image_pair(rp, raw_pair)
+                else:
+                    rp = raw_path_disk
+                cp = os.path.join(job_tmp, "s_0.closed.store")
+                _proc([mid_exe, "--close", rp, cp, std], cenv, cell_timeout, cwd=run_cwd)
+                closed_path_disk = cp
+                return cp
+            cp = os.path.join(job_tmp, "s_0.closed.store")
+            verdict_cache.write_image_pair(cp, cpair)
+            closed_path_disk = cp
+            return cp
+
+        # ── Stage 3A (`lil_vm` + cached Rust `tests_oracle`, keyed by `closed_sha` + `D_vm`) ──
+        vm_sig = [is_script, list(_exec_env_sig(cenv, check_df))]
+        vm_rec = vdict.get("lil_closed_vm") if use_vc else None
+        out_w_cached = None
+        if vm_rec and vm_rec.get("closed") == closed_sha and vm_rec.get("vm_d") == cl.get("vm") and vm_rec.get("sig") == vm_sig:
+            front = vm_rec["fr"]
+            discovered_fns = vm_rec.get("disc")
+        else:
+            cp_path = _ensure_closed_on_disk()
+            m2_run = os.path.join(job_tmp, "m2_run.tsv")
+            with open(m2_run, "w", encoding="utf-8", newline="\n") as mfh:
+                mfh.write(_rewrite_stage_row_paths(m2_cols, raw_store="", closed_store=cp_path) + "\n")
+            rc_w, out_w_cached, _ = (
+                verdict_cache.tests_oracle(ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
+                if use_vc else _proc([loft, "--interpret" if is_script else "--tests", f], cenv, cell_timeout, cwd=run_cwd)
+            )
+            rc_g, out_g, err_g = _proc([vm_exe, "--batch-run", m2_run, std], cenv, cell_timeout, cwd=run_cwd)
+            front, discovered_fns = _eval_vm_output(is_script, check_df, rc_w, out_w_cached, rc_g, out_g, err_g)
+            if use_vc and "timeout" not in front:
+                stage_updates["lil_closed_vm"] = {
+                    "closed": closed_sha, "vm_d": cl["vm"], "sig": vm_sig,
+                    "fr": front, "disc": discovered_fns,
+                }
 
         if skip_cgen_on_hold and front != "agree":
-            if cacheable and verdict_cache.enabled():
-                verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, None)
+            if use_vc and "timeout" not in front:
+                stage_updates["lil_def_front"] = {"d": cl["front"], "v": front}
+                verdict_cache.update_lil_stage_chain(ROOT, loft, env, f, libs, stage_updates)
             return front, "skipped (front held)"
 
-        # ── Half 2: Pure Loft front end (`--emit-image`) -> Loft `cgen` -> `cc` -> execute ──
         if is_diag and front == "fault timeout":
-            comp = "refused (fault timeout)"
-            if cacheable and verdict_cache.enabled():
-                verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, comp)
-            return front, comp
-        st_path = os.path.join(job_tmp, "prog.store")
-        got_c = os.path.join(job_tmp, "prog.c")
-        rc_e, out_e, err_e = _proc([runner, "--emit-image", st_path, f, std], cenv, cell_timeout, cwd=run_cwd)
-        if rc_e == 0 and not os.path.exists(st_path):
-            comp = "pass"
-            if cacheable and verdict_cache.enabled():
-                verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, comp)
-            return front, comp
-        if rc_e != 0 or not os.path.exists(st_path):
-            stop_e = _classify_runner_stop(rc_e, out_e, err_e) or f"exit {rc_e}"
-            comp = f"refused ({stop_e})"
-            if cacheable and verdict_cache.enabled():
-                verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, comp)
-            return front, comp
+            return front, "refused (fault timeout)"
 
-        peeled_fns = set(re.findall(r"^\s*ok\s+\S+::([A-Za-z0-9_]+)\s+\(expected error", out_e, re.M))
-        exec_cwd = run_cwd if has_cwd else os.path.dirname(f)
-        exec_env = {**cenv, "LOFT_SOURCE_DIR": os.path.dirname(f)}
-
-        if is_script:
-            if discovered_fns is not None and len(discovered_fns) == 0:
-                comp = "pass"
-            else:
-                rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR], cenv, timeout, cwd=run_cwd)
-                if rc_c != 0 or not os.path.exists(got_c):
-                    cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
-                    comp = f"refused {cwhat}".strip()
-                else:
-                    comp = _compile_and_run_emitted_c(
-                        f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
-                        mode="script", user_args=user_args, native_fns=(), out_w=out_w,
-                        check_df=check_df, cacheable=cacheable,
-                    )
+        # ── Stage 3B (`cgen`, keyed by `closed_sha` + `D_cgen`, reusing the SAME closed `.store`!) ──
+        cand_fns = discovered_fns if discovered_fns is not None else src_test_fns
+        native_fns = [fn for fn in cand_fns if fn not in ignore_fns and fn not in fail_fns and fn not in peeled_fns]
+        comp_sig = [is_script, bool(fail_file), list(user_args), list(native_fns), list(_exec_env_sig(cenv, check_df))]
+        cg_rec = vdict.get("lil_closed_cgen") if use_vc else None
+        if cg_rec and cg_rec.get("closed") == closed_sha and cg_rec.get("cgen_d") == cl.get("cgen") and cg_rec.get("sig") == comp_sig:
+            comp = cg_rec["co"]
         else:
-            # Native test mode skips @IGNORE, @EXPECT_FAIL, and peeled compile-time functions (`src/test_runner.rs:1869-1895`).
-            if fail_file:
-                comp = "pass"
-            else:
-                cand_fns = discovered_fns if discovered_fns is not None else src_test_fns
-                native_fns = [fn for fn in cand_fns if fn not in ignore_fns and fn not in fail_fns and fn not in peeled_fns]
-                if not native_fns:
-                    comp = "pass"
-                elif user_args and native_fns == ["main"]:
-                    rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR], cenv, timeout, cwd=run_cwd)
-                    if rc_c != 0 or not os.path.exists(got_c):
-                        cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
-                        comp = f"refused {cwhat}".strip()
-                    else:
-                        comp = _compile_and_run_emitted_c(
-                            f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
-                            mode="main_args", user_args=user_args, native_fns=(), out_w=out_w,
-                            check_df=check_df, cacheable=cacheable,
-                        )
-                else:
-                    fn_flags = [arg for fn in native_fns for arg in ("--fn", fn)]
-                    rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR, "--tests", *fn_flags], cenv, timeout, cwd=run_cwd)
-                    if rc_c != 0 or not os.path.exists(got_c):
-                        cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
-                        if "no test functions" in cwhat:
-                            comp = "pass"
-                        else:
-                            comp = f"refused {cwhat}".strip()
-                    else:
-                        comp = _compile_and_run_emitted_c(
-                            f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
-                            mode="tests", user_args=(), native_fns=native_fns, out_w="",
-                            check_df=check_df, cacheable=cacheable,
-                        )
+            if is_script and out_w_cached is None:
+                _, out_w_cached, _ = (
+                    verdict_cache.tests_oracle(ROOT, loft, f, libs, True, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
+                    if use_vc else _proc([loft, "--interpret", f], cenv, cell_timeout, cwd=run_cwd)
+                )
+            cp_path = _ensure_closed_on_disk()
+            got_c = os.path.join(job_tmp, "prog.c")
+            exec_cwd = run_cwd if has_cwd else os.path.dirname(f)
+            exec_env = {**cenv, "LOFT_SOURCE_DIR": os.path.dirname(f)}
+            comp = _run_cgen_half(
+                f, libs, loft, cgen, cp_path, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
+                is_script=is_script, fail_file=fail_file, user_args=user_args,
+                discovered_fns=discovered_fns, src_test_fns=src_test_fns,
+                ignore_fns=ignore_fns, fail_fns=fail_fns, peeled_fns=peeled_fns,
+                out_w=(out_w_cached or ""), check_df=check_df, cacheable=cacheable,
+            )
+            if use_vc and "timeout" not in comp:
+                stage_updates["lil_closed_cgen"] = {
+                    "closed": closed_sha, "cgen_d": cl["cgen"], "sig": comp_sig, "co": comp,
+                }
 
-        if cacheable and verdict_cache.enabled():
-            verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, comp)
+        if use_vc and "timeout" not in front and "timeout" not in comp:
+            stage_updates["lil_def_front"] = {"d": cl["front"], "v": front}
+            stage_updates["lil_def_comp"] = {"d": f"{cl['front']}:{cl['cgen']}", "v": comp}
+            verdict_cache.update_lil_stage_chain(ROOT, loft, env, f, libs, stage_updates)
         return front, comp
     finally:
         shutil.rmtree(job_tmp, ignore_errors=True)
 
 
-def check(f, loft, runner, cgen, std, tmp, env, timeout, *, suite=None, cacheable_cgen=True, skip_cgen_on_hold=False):
+BATCH_SIZE = 24
+
+
+def _prewarm_non_plain_chunk(chunk, run_cwd, cenv_base, loft, elab_exe, mid_exe, std, tmp, env, timeout):
+    """Elaborate up to `BATCH_SIZE` non-plain files in ONE `lil_elab --batch-tests` invocation
+    (loading `std.store` once), and close any changed `raw.store`s in ONE `lil_middle --batch-close`."""
+    chunk_dir = tempfile.mkdtemp(prefix="bnp-", dir=tmp)
+    try:
+        cenv = {**cenv_base, "TMPDIR": chunk_dir}
+        esig = _elab_env_sig(cenv, run_cwd)
+        need_elab = []
+        cached_rows = []
+        for f, libs in chunk:
+            hit = verdict_cache.get_lil_raw_artifact(ROOT, loft, env, f, libs, esig) if verdict_cache.enabled() else None
+            if hit is not None:
+                cached_rows.append((f, libs, hit[0], hit[1], hit[2], ""))
+            else:
+                need_elab.append((f, libs))
+        if need_elab:
+            m1_path = os.path.join(chunk_dir, "m1.tsv")
+            btimeout = max(timeout, 30 * len(need_elab))
+            rc_el, _, _ = _proc(
+                [elab_exe, "--batch-tests", chunk_dir, m1_path, std, *(f for f, _ in need_elab)],
+                cenv, btimeout, cwd=run_cwd,
+            )
+            if rc_el == 0 and os.path.isfile(m1_path):
+                with open(m1_path, encoding="utf-8", errors="replace") as mfh:
+                    raw_lines = [ln for ln in mfh.read().splitlines() if ln.strip()]
+                if len(raw_lines) == len(need_elab):
+                    for (f, libs), first_line in zip(need_elab, raw_lines):
+                        row = _parse_stage_row(first_line)
+                        has_raw = bool(row["raw_store"] and os.path.isfile(row["raw_store"]))
+                        rpath = row["raw_store"] if has_raw else ""
+                        row_line_norm = _rewrite_stage_row_paths(
+                            row["raw_cols"], raw_store=("RAW" if has_raw else ""), closed_store="",
+                        )
+                        if has_raw:
+                            rpair = verdict_cache.read_image_pair(rpath)
+                            rsha = verdict_cache.image_pair_sha(rpath, prefix=row_line_norm.encode("utf-8"))
+                        else:
+                            rpair = None
+                            rsha = hashlib.sha256(row_line_norm.encode("utf-8")).hexdigest()[:24]
+                        if verdict_cache.enabled():
+                            verdict_cache.set_lil_raw_artifact(ROOT, loft, env, f, libs, esig, row_line_norm, rpair, rsha)
+                        cached_rows.append((f, libs, row_line_norm, rpair, rsha, rpath))
+
+        if not verdict_cache.enabled():
+            return
+        need_mid = []
+        for idx, (f, libs, row_line_norm, rpair, rsha, rpath) in enumerate(cached_rows):
+            if rpair is None:
+                continue
+            cl, vdict = verdict_cache.get_lil_stage_chain(ROOT, loft, env, f, libs)
+            mid_rec = vdict.get("lil_raw_mid")
+            if mid_rec and mid_rec.get("raw") == rsha and mid_rec.get("mid_d") == cl.get("mid"):
+                continue
+            if not rpath or not os.path.isfile(rpath):
+                rpath = os.path.join(chunk_dir, f"r_{idx}.raw.store")
+                verdict_cache.write_image_pair(rpath, rpair)
+            row = _parse_stage_row(row_line_norm)
+            need_mid.append((f, libs, cl, rsha, _rewrite_stage_row_paths(row["raw_cols"], raw_store=rpath, closed_store="")))
+        if not need_mid:
+            return
+        m1_mid = os.path.join(chunk_dir, "m1_mid.tsv")
+        m2_mid = os.path.join(chunk_dir, "m2_mid.tsv")
+        with open(m1_mid, "w", encoding="utf-8", newline="\n") as mfh:
+            for _, _, _, _, rline in need_mid:
+                mfh.write(rline + "\n")
+        btimeout = max(timeout, 30 * len(need_mid))
+        rc_m, _, _ = _proc([mid_exe, "--batch-close", m1_mid, m2_mid, std], cenv, btimeout, cwd=run_cwd)
+        if rc_m == 0 and os.path.isfile(m2_mid):
+            with open(m2_mid, encoding="utf-8", errors="replace") as mfh:
+                m2_lines = [ln for ln in mfh.read().splitlines() if ln.strip()]
+            if len(m2_lines) == len(need_mid):
+                for (f, libs, cl, rsha, _), m2_line in zip(need_mid, m2_lines):
+                    m2_row = _parse_stage_row(m2_line)
+                    peeled_fns = set(m2_row["credited_fns"])
+                    if m2_row["stop_code"] != 0 or not m2_row["closed_store"] or not os.path.isfile(m2_row["closed_store"]):
+                        mid_stop = _classify_runner_stop(m2_row["stop_code"], "", m2_row["stop_reason"]) or f"exit {m2_row['stop_code'] or 2}"
+                        closed_sha = ""
+                    else:
+                        mid_stop = ""
+                        closed_sha = verdict_cache.image_pair_sha(m2_row["closed_store"])
+                        verdict_cache.set_lil_closed_artifact(
+                            ROOT, loft, env, closed_sha, verdict_cache.read_image_pair(m2_row["closed_store"]),
+                        )
+                    if "timeout" not in mid_stop:
+                        verdict_cache.update_lil_stage_chain(ROOT, loft, env, f, libs, {
+                            "lil_raw_mid": {
+                                "raw": rsha, "mid_d": cl["mid"], "stop": mid_stop,
+                                "closed": closed_sha, "peeled": sorted(peeled_fns),
+                                "cols": _rewrite_stage_row_paths(
+                                    m2_row["raw_cols"], raw_store="", closed_store=("CLOSED" if closed_sha else ""),
+                                ).split("\t"),
+                            }
+                        })
+    finally:
+        shutil.rmtree(chunk_dir, ignore_errors=True)
+
+
+def _prewarm_legacy_plain_chunk(chunk, libs, loft, elab_exe, std, tmp, front_env, timeout):
+    """Batch-verify up to `BATCH_SIZE` legacy-plain files in ONE `lil_elab --elab --batch` invocation."""
+    chunk_dir = tempfile.mkdtemp(prefix="blp-", dir=tmp)
+    try:
+        pending = []
+        for idx, (f, can_fast) in enumerate(chunk):
+            ok_oc, img_pair, r_stderr, dr_out, dr_err = verdict_cache.parsed_oracle(
+                ROOT, loft, [elab_exe, "--defs"], f, libs, std, front_env,
+            )
+            if not ok_oc:
+                continue
+            pimg = os.path.join(chunk_dir, f"p_{idx}.store")
+            verdict_cache.write_image_pair(pimg, img_pair)
+            pending.append((str(idx), f, can_fast, pimg, r_stderr, dr_out, dr_err))
+        if not pending:
+            return
+        manifest = os.path.join(chunk_dir, "elab_batch.tsv")
+        with open(manifest, "w", encoding="utf-8", newline="\n") as mfh:
+            for tag, f, _, pimg, _, _, _ in pending:
+                mfh.write(f"{tag}\t{pimg}\t{f}\n")
+        btimeout = max(timeout, 30 * len(pending))
+        eenv = {
+            **front_env, "LOFT_ELAB_LIB": ":".join(libs), "LOFT_TIMEOUT": str(btimeout),
+            "LOFT_REPORT_CONTRACT": "1", "LOFT_REPORT_STATE": "1", "LOFT_TRACE_VARFLAGS": "*",
+        }
+        rc_b, out_b, err_b = _proc([elab_exe, "--elab", "--batch", manifest, std], eenv, btimeout + 30)
+        if rc_b == -9:
+            return
+        out_blocks = elab_gate._split_batch_stream(out_b)
+        err_blocks = elab_gate._split_batch_stream(err_b)
+        for tag, f, can_fast, _, r_stderr, dr_out, dr_err in pending:
+            if tag not in out_blocks or tag not in err_blocks:
+                continue
+            rc_i, out_i = out_blocks[tag]
+            _, err_i = err_blocks[tag]
+            lines = out_i.splitlines()
+            refused = [l[len("refused: "):] for l in lines if l.startswith("refused: ")]
+            if refused:
+                verdict_cache.set_elab_verdict(ROOT, loft, front_env, f, libs, "refused", refused[0])
+                verdict_cache.set_front_verdict(ROOT, loft, front_env, f, libs, "refused", [refused[0][:100]])
+            elif rc_i == 0 and can_fast:
+                mine = [l for l in lines if not l.startswith(("refused: ", "refused-in: "))]
+                want = dr_out.splitlines()
+                if mine == want:
+                    own = {mm.group(1) for mm in (re.match(r"^#\d+ (\S+) type=[145] ", l) for l in want) if mm}
+                    cdiff, _ = elab_gate.contract_compare(elab_gate.contract_facts(r_stderr), elab_gate.contract_facts(err_i), own)
+                    sdiff = elab_gate.state_compare(elab_gate.state_table(dr_err), elab_gate.state_table(err_i), own)
+                    if not cdiff and not sdiff:
+                        verdict_cache.set_elab_verdict(ROOT, loft, front_env, f, libs, "agree", "")
+                        verdict_cache.set_front_verdict(ROOT, loft, front_env, f, libs, "agree", [""], exact_elab=True)
+    finally:
+        shutil.rmtree(chunk_dir, ignore_errors=True)
+
+
+def _prewarm_batches(file_paths, loft, stages, std, tmp, env, timeout, suite, jobs, skip_cgen_on_hold):
+    """Amortize `std.store` loading across multi-file batches before the per-file check pool."""
+    if not stages or not verdict_cache.enabled() or len(file_paths) < 4:
+        return
+    elab_exe, mid_exe, _ = stages
+    suite_abs = os.path.abspath(suite) if suite else ""
+    front_env = {**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
+    np_groups = {}
+    lp_groups = {}
+    for f in file_paths:
+        if not os.path.isfile(f):
+            continue
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                src = fh.read()
+        except OSError:
+            continue
+        if _is_legacy_plain(f, suite):
+            libs = tuple(elab_gate.lib_dirs(src))
+            cfv, _ = verdict_cache.get_front_verdict(ROOT, loft, front_env, f, libs)
+            if cfv is not None:
+                continue
+            can_fast = verdict_cache.can_fast_verify_via_elab(ROOT, loft, front_env, f, libs)
+            leg_hit = verdict_cache.get_legacy_raw_artifact(ROOT, loft, front_env, f, libs)
+            if leg_hit is None:
+                lp_groups.setdefault(libs, []).append((f, can_fast))
+        else:
+            libs = tuple(elab_gate.lib_dirs(src, f))
+            cfr, cco = verdict_cache.get_lil_defined_verdict(ROOT, loft, env, f, libs)
+            if cfr is not None and (cco is not None or (skip_cgen_on_hold and cfr != "agree")):
+                continue
+            ignore_file, _, _, _, _, _ = _parse_test_meta(src)
+            if ignore_file:
+                continue
+            run_cwd = suite_abs if (suite_abs and f.startswith(suite_abs + os.sep)) else ROOT
+            cenv_base = _cell_env_for(src, env)
+            esig = _elab_env_sig(cenv_base, run_cwd)
+            np_groups.setdefault((run_cwd, esig), (cenv_base, []))[1].append((f, libs))
+
+    tasks = []
+    total_np = sum(len(items) for _, items in np_groups.values())
+    np_chunk = max(3, min(BATCH_SIZE, (total_np + max(1, jobs) - 1) // max(1, jobs))) if total_np else BATCH_SIZE
+    for (run_cwd, _), (cenv_base, items) in np_groups.items():
+        if len(items) >= 2:
+            for k in range(0, len(items), np_chunk):
+                tasks.append(("np", items[k:k + np_chunk], run_cwd, cenv_base))
+    total_lp = sum(len(items) for items in lp_groups.values())
+    lp_chunk = max(3, min(BATCH_SIZE, (total_lp + max(1, jobs) - 1) // max(1, jobs))) if total_lp else BATCH_SIZE
+    for libs, items in lp_groups.items():
+        if len(items) >= 2:
+            for k in range(0, len(items), lp_chunk):
+                tasks.append(("lp", items[k:k + lp_chunk], libs, None))
+    if not tasks:
+        return
+    with cf.ThreadPoolExecutor(jobs) as ex:
+        futs = []
+        for kind, chunk, arg1, arg2 in tasks:
+            if kind == "np":
+                futs.append(ex.submit(
+                    _prewarm_non_plain_chunk, chunk, arg1, arg2, loft, elab_exe, mid_exe, std, tmp, env, timeout,
+                ))
+            else:
+                futs.append(ex.submit(
+                    _prewarm_legacy_plain_chunk, chunk, arg1, loft, elab_exe, std, tmp, front_env, timeout,
+                ))
+        for fut in cf.as_completed(futs):
+            fut.result()
+
+
+def check(f, loft, runner, cgen, std, tmp, env, timeout, *, suite=None, cacheable_cgen=True, skip_cgen_on_hold=False, stages=None):
     """(interpreter verdict, compiler verdict): `agree`/`pass` when the half holds, else what it read."""
     if not os.path.isfile(f):
         return "missing: not in the suite this tree pins", "missing"
     if _is_legacy_plain(f, suite):
         front_env = {**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
-        _, fv, what = run_image_survey.one(f, loft, runner, tmp, front_env, timeout, front_std=std)
+        _, fv, what = run_image_survey.one(
+            f, loft, runner, tmp, front_env, timeout, front_std=std, stages=stages,
+        )
         front = "agree" if fv == "agree" else f"{fv} {what[0] if what else ''}".strip()
         if skip_cgen_on_hold and front != "agree":
             if cacheable_cgen and verdict_cache.enabled():
@@ -667,7 +1213,7 @@ def check(f, loft, runner, cgen, std, tmp, env, timeout, *, suite=None, cacheabl
         return front, _fmt_comp(cv, cwhat)
     return _check_defined_non_plain(
         f, loft, runner, cgen, std, tmp, env, timeout, suite,
-        cacheable=cacheable_cgen, skip_cgen_on_hold=skip_cgen_on_hold,
+        cacheable=cacheable_cgen, skip_cgen_on_hold=skip_cgen_on_hold, stages=stages,
     )
 
 
@@ -715,7 +1261,7 @@ def main():
     ap.add_argument("--candidates", nargs="+", action="extend", default=[],
                     help="candidate or corpus programs to check (updates loft_in_loft.fails.tsv with --write)")
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
-    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 6))
+    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 16))
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--shard", default=None, help="K/N: check every N-th defined corpus program from offset K")
     ap.add_argument("--only-failing", action="store_true",
@@ -784,20 +1330,28 @@ def main():
         if pre_runner:
             os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
         with cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "2"))) as ex:
-            fr = None if pre_runner else ex.submit(build_runner, o.loft, None, env)
+            fs = None if pre_runner else ex.submit(scratch.stage_tools, ROOT, o.loft, env, timeout=3600)
             fc = None if pre_cgen else ex.submit(build_cgen, o.loft, None, env)
-            runner = pre_runner or fr.result()
+            stages = None if pre_runner else fs.result()
+            runner = pre_runner or ""
             cgen = pre_cgen or fc.result()
         std = os.path.join(tmp, "std.store")
         if not verdict_cache.ensure_std_store(ROOT, o.loft, {**env, "LOFT_NO_TEXT_BORROW": "1"}, std):
             sys.exit("the empty program wrote no image")
+        target_paths = {n: (explicit_paths.get(n) or os.path.abspath(path_of(n, suite))) for n in names}
+        if not pre_cgen:
+            _prewarm_batches(
+                [target_paths[n] for n in names], o.loft, stages, std, tmp, env,
+                o.timeout, suite, o.jobs, o.skip_cgen_on_hold,
+            )
         results = {}
         with cf.ThreadPoolExecutor(o.jobs) as ex:
             futs = {
                 ex.submit(
-                    check, explicit_paths.get(n) or os.path.abspath(path_of(n, suite)),
+                    check, target_paths[n],
                     o.loft, runner, cgen, std, tmp, env, o.timeout, suite=suite,
                     cacheable_cgen=not pre_cgen, skip_cgen_on_hold=o.skip_cgen_on_hold,
+                    stages=stages,
                 ): n
                 for n in names
             }

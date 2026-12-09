@@ -185,6 +185,8 @@ def closures(root, loft, env):
         "oracle": oracle_d,
         "elab": closure_hash(elab_rel, extra=psw),
         "scope": closure_hash(mid_rel, extra=(ssw, scope_port)),
+        "mid": closure_hash(mid_rel, extra=(rsw, scope_port)),
+        "vm": closure_hash(vm_rel, extra=(rsw,)),
         "backend": closure_hash((mid_rel, vm_rel), extra=(rsw, scope_port)),
         "front": closure_hash((elab_rel, mid_rel, vm_rel), extra=(rsw, scope_port)),
         "cgen": closure_hash(os.path.join("selfhost", "front", "cgen.loft"), extra=(rsw, cgen_assume)),
@@ -666,6 +668,158 @@ def set_lil_defined_verdict(root, loft, env, path, libs, fr, co):
         update_verdicts(root, cl["oracle"], pk, updates)
 
 
+def image_pair_sha(path, prefix=b""):
+    """Return 24-hex-char SHA-256 over `prefix`, `path`, and `path + '.dschema'` (`''` when missing)."""
+    if not path or not os.path.isfile(path):
+        return ""
+    h = hashlib.sha256()
+    if prefix:
+        h.update(prefix)
+        h.update(b"\0")
+    _hash_path(h, path)
+    h.update(b"\0")
+    side = path + ".dschema"
+    if os.path.isfile(side):
+        _hash_path(h, side)
+    return h.hexdigest()[:24]
+
+
+def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp=""):
+    """Return `(rc, stdout, stderr)` of `loft --interpret` (script) or `loft --tests`, cached when deterministic."""
+    cl = closures(root, loft, cenv)
+    pk = prog_digest(path, libs)
+    sw_keys = tuple(
+        (k, v) for k, v in sorted(cenv.items())
+        if k.startswith("LOFT_") and k not in (
+            "LOFT_NO_CACHE", "LOFT_NO_VERDICT_CACHE", "LOFT_NO_TOOL_CACHE",
+            "LOFT_NATIVE_CACHE_DIR", "LOFT_STDLIB_UNIT_DIR",
+        )
+    )
+    mode = "script" if is_script else "tests"
+    key = _sha256_bytes(f"{pk}|{mode}|{os.path.abspath(cwd)}|{sw_keys}".encode("utf-8"))[:24]
+    cpath = _oracle_path(root, cl["oracle"], "tests_oc", key)
+    hit = _read_zlib_pickle(cpath)
+    if hit is not None:
+        return hit
+    flag = "--interpret" if is_script else "--tests"
+    try:
+        p = subprocess.run([loft, flag, path], capture_output=True, text=True, errors="replace",
+                           env=cenv, timeout=timeout, cwd=cwd)
+        rc, out, err = p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired:
+        return -9, "", "timeout"
+    combined = out + err
+    if rc != -9 and (not job_tmp or job_tmp not in combined) and str(os.getpid()) not in combined:
+        _write_zlib_pickle(cpath, (rc, out, err))
+    return rc, out, err
+
+
+def get_lil_raw_artifact(root, loft, env, path, libs, elab_sig):
+    """Return `(row_line, raw_pair, raw_sha)` when `D_elab` and `elab_sig` match, else `None`."""
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    key = _sha256_bytes(f"{cl['elab']}|{pk}|{elab_sig}".encode("utf-8"))[:24]
+    return _read_zlib_pickle(_oracle_path(root, cl["oracle"], "lil_raw", key))
+
+
+def set_lil_raw_artifact(root, loft, env, path, libs, elab_sig, row_line, raw_pair, raw_sha):
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    key = _sha256_bytes(f"{cl['elab']}|{pk}|{elab_sig}".encode("utf-8"))[:24]
+    _write_zlib_pickle(_oracle_path(root, cl["oracle"], "lil_raw", key), (row_line, raw_pair, raw_sha))
+
+
+def get_lil_closed_artifact(root, loft, env, closed_sha):
+    """Return `(store_bytes, dschema_bytes)` for `closed_sha`, or `None`."""
+    if not closed_sha:
+        return None
+    cl = closures(root, loft, env)
+    return _read_zlib_pickle(_oracle_path(root, cl["oracle"], "lil_closed", closed_sha))
+
+
+def set_lil_closed_artifact(root, loft, env, closed_sha, closed_pair):
+    if not closed_sha:
+        return
+    cl = closures(root, loft, env)
+    cpath = _oracle_path(root, cl["oracle"], "lil_closed", closed_sha)
+    if not os.path.isfile(cpath):
+        _write_zlib_pickle(cpath, closed_pair)
+
+
+def get_lil_stage_chain(root, loft, env, path, libs=()):
+    """Return `(cl, verdicts_dict)` for content-addressed stage lookup in `lil_check`."""
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    return cl, read_verdicts(root, cl["oracle"], pk)
+
+
+def update_lil_stage_chain(root, loft, env, path, libs, updates):
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    update_verdicts(root, cl["oracle"], pk, updates)
+
+
+def get_legacy_raw_artifact(root, loft, env, path, libs=()):
+    """Return `(rc_el, err_el, raw_pair, raw_sha)` when `D_elab` matches for a legacy-plain file."""
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    key = _sha256_bytes(f"{cl['elab']}|{pk}".encode("utf-8"))[:24]
+    return _read_zlib_pickle(_oracle_path(root, cl["oracle"], "leg_raw", key))
+
+
+def set_legacy_raw_artifact(root, loft, env, path, libs, rc_el, err_el, raw_pair, raw_sha):
+    if rc_el == -9:
+        return
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    key = _sha256_bytes(f"{cl['elab']}|{pk}".encode("utf-8"))[:24]
+    _write_zlib_pickle(_oracle_path(root, cl["oracle"], "leg_raw", key), (rc_el, err_el, raw_pair, raw_sha))
+
+
+def get_legacy_by_closed(root, loft, env, path, libs, closed_sha):
+    """Return `(fv, what)` when `closed_sha` and `D_vm` match the last legacy-plain run."""
+    if not closed_sha:
+        return None, None
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    rec = read_verdicts(root, cl["oracle"], pk).get("legacy_closed_vm")
+    if rec and rec.get("closed") == closed_sha and rec.get("vm_d") == cl["vm"]:
+        return rec.get("fv"), rec.get("what", [""])
+    return None, None
+
+
+def set_legacy_by_closed(root, loft, env, path, libs, closed_sha, fv, what):
+    if not closed_sha or (fv == "fault" and what == ["timeout"]):
+        return
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    update_verdicts(root, cl["oracle"], pk, {
+        "legacy_closed_vm": {"closed": closed_sha, "vm_d": cl["vm"], "fv": fv, "what": what},
+    })
+
+
+def get_legacy_by_raw(root, loft, env, path, libs, raw_sha):
+    """Return `(fv, what)` when `raw_sha` and `D_backend` match the last legacy-plain run."""
+    if not raw_sha:
+        return None, None
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    rec = read_verdicts(root, cl["oracle"], pk).get("legacy_raw_backend")
+    if rec and rec.get("raw") == raw_sha and rec.get("bd") == cl["backend"]:
+        return rec.get("fv"), rec.get("what", [""])
+    return None, None
+
+
+def set_legacy_by_raw(root, loft, env, path, libs, raw_sha, fv, what):
+    if not raw_sha or (fv == "fault" and what == ["timeout"]):
+        return
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    update_verdicts(root, cl["oracle"], pk, {
+        "legacy_raw_backend": {"raw": raw_sha, "bd": cl["backend"], "fv": fv, "what": what},
+    })
+
+
 def get_lil_c_exec(root, loft, env, path, libs, c_key, exec_sig):
     """Return cached compiler-half verdict keyed by emitted-C hash `c_key` and `exec_sig`."""
     cl = closures(root, loft, env)
@@ -677,8 +831,8 @@ def get_lil_c_exec(root, loft, env, path, libs, c_key, exec_sig):
 
 
 def set_lil_c_exec(root, loft, env, path, libs, c_key, exec_sig, verdict):
-    """Persist compiler-half verdict `verdict` under emitted-C hash `c_key`."""
-    if verdict != "pass":
+    """Persist deterministic compiler-half verdict `verdict` under emitted-C hash `c_key`."""
+    if not verdict or "timeout" in verdict:
         return
     cl = closures(root, loft, env)
     pk = prog_digest(path, libs)
