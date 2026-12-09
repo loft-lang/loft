@@ -69,15 +69,19 @@
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> iterator</code></pre>
+<p>A sequence produced one value at a time: <code>iterator&lt;T&gt;</code> is what a function that <code>yield</code>s returns, and what a <code>for</code> loop walks.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> radix</code></pre>
+<p>A name kept for the standard library's keyed collections: a program cannot declare a type of this name.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> spatial</code></pre>
+<p>A collection of records keyed on one to three coordinate fields: <code>spatial&lt;T[x, y]&gt;</code> or <code>spatial&lt;T[x, y, z]&gt;</code>.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">type</span> trie</code></pre>
+<p>A collection keyed on one text field: <code>trie&lt;T[field]&gt;</code> finds a record by its exact key, or walks the records whose key starts with a prefix, in key order.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(self: const spatial) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
@@ -97,6 +101,7 @@
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">yield_frame</a></span>()</code></pre>
+<p>Ends the current frame and hands control back to the host's frame loop: in the browser the next animation frame, under the interpreter the loop that resumes the program.  A frame-driven program — an animation, a game loop — calls it once per frame, so it runs and is tested without a graphics backend; <code>gl_swap_buffers</code> ends a frame the same way. A <code>--native</code> build has no host loop to return to: there the call returns at once and the program runs straight through.</p>
 </div>
 
   </article>

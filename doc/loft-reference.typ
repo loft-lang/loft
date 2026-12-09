@@ -8748,6 +8748,8 @@ Where `self` stands against `other`, by code point, in the order `\<` uses.
 pub type reference size(12)
 ```
 
+A reference to a stored record: `reference\<T\>` points at a `T` record, and assigning it re-points it.
+
 ```rust
 pub fn split(self: text, separator: character) -> vector<text>
 ```
@@ -8829,6 +8831,8 @@ Operations on vector\<T\> — the primary ordered collection type. Vectors are g
 pub type sorted size(4)
 ```
 
+A vector kept sorted on key fields: `sorted\<T\[field\]\>`, where a `-` before a field sorts on it descending.
+
 ```rust
 pub fn len(self: const vector) -> integer
 ```
@@ -8851,9 +8855,13 @@ Remove all elements from the vector, setting its length to 0.
 pub type hash size(4)
 ```
 
+A collection of records found by key: `hash\<T\[field1, field2\]\>` looks a `T` up by the values of its key fields.
+
 ```rust
 pub type index size(4)
 ```
+
+A B-tree index of records on key fields: `index\<T\[field1, -field2\]\>`, walked in key order, ascending, or descending on a field with a `-`.
 
 ```rust
 pub fn len(self: const hash) -> integer
@@ -8945,17 +8953,25 @@ Writes v followed by a newline to standard ERROR.
 pub type iterator
 ```
 
+A sequence produced one value at a time: `iterator\<T\>` is what a function that `yield`s returns, and what a `for` loop walks.
+
 ```rust
 pub type radix
 ```
+
+A name kept for the standard library's keyed collections: a program cannot declare a type of this name.
 
 ```rust
 pub type spatial
 ```
 
+A collection of records keyed on one to three coordinate fields: `spatial\<T\[x, y\]\>` or `spatial\<T\[x, y, z\]\>`.
+
 ```rust
 pub type trie
 ```
+
+A collection keyed on one text field: `trie\<T\[field\]\>` finds a record by its exact key, or walks the records whose key starts with a prefix, in key order.
 
 ```rust
 pub fn len(self: const spatial) -> integer
@@ -8984,6 +9000,8 @@ The byte footprint of a trie: its tree's node array, room included. Allocation-l
 ```rust
 pub fn yield_frame()
 ```
+
+Ends the current frame and hands control back to the host's frame loop: in the browser the next animation frame, under the interpreter the loop that resumes the program.  A frame-driven program — an animation, a game loop — calls it once per frame, so it runs and is tested without a graphics backend; `gl\_swap\_buffers` ends a frame the same way. A `--native` build has no host loop to return to: there the call returns at once and the program runs straight through.
 
 == Vector aggregates
 

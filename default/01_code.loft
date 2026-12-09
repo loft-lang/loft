@@ -1245,6 +1245,8 @@ fn OpConvEnumFromNull() -> enumerate;
 // A reference to a record, this can 'live' inside an array
 // Might this be a reference to a record field? As It might be a reference to a single value inside an array.
 // This allows a vector to be a reference to a field.
+/// A reference to a stored record: `reference<T>` points at a `T` record, and assigning it
+/// re-points it.
 pub type reference size(12);
 fn OpDatabase(pos: const u16, db_tp: const u16);
 #cold
@@ -1541,6 +1543,8 @@ fn OpSetTextReplace(v1: reference, fld: const u16, val: text);
 /// A vector or struct passed to a function is passed by reference: the callee's appends and
 /// element writes reach the caller.  Binding one to a new local (`w = v`) copies it.
 pub type vector size(4);
+/// A vector kept sorted on key fields: `sorted<T[field]>`, where a `-` before a field sorts
+/// on it descending.
 pub type sorted size(4);
 // All vectors are referenced by the field that points towards them.
 fn OpVarVector(pos: const u16) -> vector;
@@ -1854,6 +1858,8 @@ fn OpCopyClosure(src: reference, tp: const u16) -> reference;
 // Get a record from a structure. This operator also reads a dynamic key from stack (not shown here)
 fn OpGetRecord(data: reference, db_tp: const u16, no_keys: const u8) -> reference[data];
 // These types should eventually become unnecessary because of the unified internal database API
+/// A collection of records found by key: `hash<T[field1, field2]>` looks a `T` up by the
+/// values of its key fields.
 pub type hash size(4);
 fn OpHashAdd(data: reference, rec: reference, tp: const u16);
 #impure(parent_write)
@@ -1923,6 +1929,8 @@ fn spatial_range(
   limit: integer
 ) -> reference;
 #impure(parent_write)
+/// A B-tree index of records on key fields: `index<T[field1, -field2]>`, walked in key order,
+/// ascending, or descending on a field with a `-`.
 pub type index size(4);
 
 // P192: hash<T[key]> bucket-array walk.  No const args needed —
@@ -2251,6 +2259,8 @@ fn OpFillKeyed(parent: reference, src: reference, tp: const u16, parent_tp: cons
 // do, and the copy is placed under them with its key fields set to them, so `c[k] = v`
 // reads back as `c[k]` whatever key `value` carried.
 fn OpSetKeyed(coll: reference, value: reference, tp: const u16, no_keys: const u8);
+/// A sequence produced one value at a time: `iterator<T>` is what a function that `yield`s
+/// returns, and what a `for` loop walks.
 pub type iterator;
 // Forward-declared builtin collection type-keywords: reserved names whose full
 // implementation lands with the crawler/moros/dryopea library work.  Declaring
@@ -2258,8 +2268,14 @@ pub type iterator;
 // `DefType::Type` definitions, so `struct radix` / `enum spatial` are cleanly
 // rejected as a name conflict instead of being silently swallowed (struct) or
 // panicking in `complete_definition` (enum/type).
+/// A name kept for the standard library's keyed collections: a program cannot declare a type
+/// of this name.
 pub type radix;
+/// A collection of records keyed on one to three coordinate fields: `spatial<T[x, y]>` or
+/// `spatial<T[x, y, z]>`.
 pub type spatial;
+/// A collection keyed on one text field: `trie<T[field]>` finds a record by its exact key, or
+/// walks the records whose key starts with a prefix, in key order.
 pub type trie;
 // Number of elements in a spatial<T[x,y]> (radix / Morton tree).  Reads
 // the tree's cached length word (O(1)), mirroring `len` on a hash.  Declared
@@ -2411,12 +2427,12 @@ fn protect_store_frees(r: reference);
 #pure
 fn unprotect_store_frees(r: reference);
 #pure
-// Ends the current frame and hands control back to the host's frame loop: in the browser
-// the next animation frame, under the interpreter the loop that resumes the program.  A
-// frame-driven program — an animation, a game loop — calls it once per frame, so it runs
-// and is tested without a graphics backend; `gl_swap_buffers` ends a frame the same way.
-// A `--native` build has no host loop to return to: there the call returns at once and the
-// program runs straight through.
+/// Ends the current frame and hands control back to the host's frame loop: in the browser
+/// the next animation frame, under the interpreter the loop that resumes the program.  A
+/// frame-driven program — an animation, a game loop — calls it once per frame, so it runs
+/// and is tested without a graphics backend; `gl_swap_buffers` ends a frame the same way.
+/// A `--native` build has no host loop to return to: there the call returns at once and the
+/// program runs straight through.
 pub fn yield_frame();
 #rust"()"
 // The empty `#rust` body is the native meaning, spelled out because a void built-in with no
