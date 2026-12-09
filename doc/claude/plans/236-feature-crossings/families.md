@@ -254,12 +254,47 @@ Main @ `3a1ff6f65`, both backends, cells in
 the alternative that checks exactly that, and the rules it applies lock with ring 1.  R adds
 chapters for behaviour no probe found wrong; L does not fit the services that exist.
 
-Under E the four take the rule's answer.  Which one is the builder's choice inside it: `τ?`
-(what STDLIB.md says for the extractors, and what the consumers' `?? "."` already expects), or
-the type's default (`""`, `0`) where a missing value means empty.
+Under E the four take the rule's answer: `τ?`, or the type's default where a missing value
+means empty — a choice of meaning, § Under E: null, or the type's default.
 
 Measured: cells `s01`–`s08` on both backends, the use counts, the declarations in
 `default/*.loft`.  Assumed: these four are all; the guard E asks for is what would show it.
+
+### Under E: null, or the type's default
+
+E left the choice to the builder; it is not one.  The two answers differ in meaning: with the
+default, an unset variable and one set to `""` read the same, and a JSON `0` reads as a
+mismatch does.
+
+- **The run-time already answers null.**  `LOFT_S09_EMPTY=` and an unset `LOFT_S09_UNSET` read
+  `""` and null on both backends (`s09`); a mismatched extractor reads null (`s07`).  Only the
+  declared types say otherwise.
+- **The callers.**  `env_variable`: the consumers write `??` after 48 of their 62 calls, the
+  self-hosted compiler after 265 (and `==`/`!=` at 106, both right with a null); about 50
+  sites pass the result on directly.  The extractors: 78 calls in the consumers, 2 with `??`
+  — the rest read a field the program knows the kind of (`want_cells = gc.as_long()`).
+- **Other languages, an unset variable and one set to `""`**
+  ([`probes/services/langs/run.sh`](probes/services/langs/run.sh)): Python `None`, Ruby
+  `nil`, Rust `Err(NotPresent)`, C `NULL`, Node `undefined`, Java `null`, each with `""` for
+  the empty one; Go's `Getenv` answers `""` for both, and Go added `LookupEnv` to tell them
+  apart.  For JSON (read, not run): Rust's `serde_json` `as_i64`, `as_str`, `as_f64`,
+  `as_bool` answer an `Option`; Go's `gjson` answers `0` and `""`.
+
+| | `env_variable`, `as_text`, `as_number`, `as_long` | Measured |
+|---|---|---|
+| **N** `τ?` for all four | the run-time's answer, declared; `as_bool` is already `boolean?` | the 313 `??` sites keep their meaning; the ~50 env sites and ~76 extractor sites that use the result directly get `(N-Store)`'s warning, each discharged once (`?? 0`, `!`) |
+| **D** the default (`""`, `0`, `0.0`) for all four | the declarations stay; the run-time changes | the 313 `??` sites never take their default again, silently — `"{env_variable("PWD") ?? "."}/build"` becomes `/build`; unset and empty, `0` and a mismatch, become one answer; `as_bool` stays `boolean?` unless it changes too |
+| **S** split: `env_variable` `text?`, the extractors their default | each where its callers are | the extractors' callers keep compiling; a mismatch is then a silent `0`, the one thing STDLIB.md says it is not |
+| **T** two functions, as Go: `env_variable -> text` with `""`, and a `text?` lookup | both questions spelled | the 313 `??` sites change silently, as under D, unless moved to the lookup |
+
+**Recommended: N.**  It is `(N-Domain)`'s answer, the run-time's present behaviour, what
+STDLIB.md says of the extractors and what `as_bool` already declares; every warning it adds
+sits where a missing value is today read without a check.  D and T change working code
+without a word, which is the one cost the soft freeze does not take.
+
+Measured: `s07`, `s09` on both backends, the call-site counts, the seven languages run.
+Assumed: the JSON libraries as documented; the counts are a regex over source, so a site is
+classified by the token after the call.
 
 ## Capabilities — ruled R2
 
