@@ -5240,6 +5240,44 @@ impl Parser {
             .collect()
     }
 
+    /// `@FR-R-Rebind`, `@FR-H-ClearRelease` — a vector field the literal leaves at its
+    /// zeroing default (`log: []`, or `log: [1, 2]`, whose elements are pushed after it) is
+    /// emptied with `OpClearVector` instead.  On a minted buffer the handle is still 0 and the
+    /// clear does nothing; on an offered record, which a rebind site hands in, the old vector
+    /// is released (the record is its store's root) and the field reads empty.  A zeroed
+    /// handle would drop the old vector without releasing what its elements own.
+    fn clear_vector_defaults(&mut self, bl: &mut crate::data::Block, buf_var: u16, td: u32) {
+        let set_int4 = self.data.def_nr("OpSetInt4");
+        let struct_tp = self.data.def(td).known_type();
+        let fields: Vec<(i32, usize)> = (0..self.data.attributes(td))
+            .filter(|&aid| matches!(self.data.attr_type(td, aid).base(), Type::Vector(_, _)))
+            .map(|aid| {
+                let name = self.data.attr_name(td, aid);
+                (i32::from(self.database.position(struct_tp, &name)), aid)
+            })
+            .collect();
+        for op in &mut bl.operators {
+            let Value::Call(d, args) = op.unspan() else {
+                continue;
+            };
+            if *d != set_int4
+                || args.len() != 3
+                || !matches!(args[0].unspan(), Value::Var(x) if *x == buf_var)
+                || !matches!(args[2].unspan(), Value::Int(0))
+            {
+                continue;
+            }
+            let Value::Int(off) = args[1].unspan() else {
+                continue;
+            };
+            let Some(&(_, aid)) = fields.iter().find(|(o, _)| o == off) else {
+                continue;
+            };
+            let field = self.get_field(td, aid, Value::Var(buf_var));
+            *op = self.cl("OpClearVector", &[field]);
+        }
+    }
+
     /// `@FR-E-Record` — may the values of a literal built into a buffer be staged?  The rule
     /// reduces the base first, then each value in the order written; staging moves a value
     /// ahead of the base copy and of the values written before it.  Nothing can tell when
@@ -5351,6 +5389,7 @@ impl Parser {
                 && matches!(args[1].unspan(), Value::Int(off) if replaced.contains(off))
                 && matches!(args[2].unspan(), Value::Int(0)))
         });
+        self.clear_vector_defaults(bl, buf_var, td);
         if self.first_pass || !self.literal_values_are_pure(bl) {
             return;
         }
