@@ -617,6 +617,30 @@ The sub-steps, each gated alone:
   and C, all pass and matched the bracket before it went; the slot matrix holds; the
   interpreter's time on the part-4 probes moves within noise, and the C output is
   unchanged.
+- **S6e′ — site A, the keyed replace, answers by a compare too (design).**  What S6b′ leaves
+  is the parser's keyed bracket (`parser/expressions.rs`, loft#1140): 19 IR lines in 4 programs
+  (O-Complete/1142, N-Coal's spatial and trie subjects, L-Null's keyed return, L-CapHeap's
+  spatial capture), where `OpReplaceKeyed` binds a keyed call's answer with the source-free bit
+  and the callee may answer its argument or a collection it built (`jn_mint(x, c) { if c { x }
+  else { [ … ] } }`).  The bracket is the IR's, so both backends carry it: the interpreter's
+  `n_protect_store_frees`, and C's `loft_protect` read by `loft_free_protected` in
+  `loft_keyed.h`'s eight source-frees.  Unlike B and C it opens BEFORE the value runs, so it
+  names the stores the arguments held then, the order `@FR-O-Move` refuses for B and C.
+  Two ways to answer it statically:
+  1. *The copy variant* (S6b's route): the callee copies an answered parameter into its buffer,
+     and the bind frees with no test.  A keyed answer has no return buffer today (`retbuf_var`
+     is a record's), so this is a keyed `__retbuf` first — the larger step.
+  2. *The compare after the call*, as B and C now do: the answer's store against each guarded
+     argument's, choosing the replace that frees or the one that keeps.  The IR cannot name the
+     answer twice without a temporary the scope pass would free, so the compare lives in the
+     writers: the IR carries the guarded variables on the replace node, the bytecode writer
+     emits `OpDistinctStore` and the two `OpReplaceKeyed`s, the C writer a `store_nr` test
+     around `loft_replace_keyed`'s `free_source`.
+  Default: 2, for the same reason as B and C (a register compare the C compiler folds, one
+  rule for every copy's source-free), with the guarded list's derivation unchanged.  Red: the
+  minting arm leaks (the compare missing a store); the caller's collection freed (a guarded
+  argument the list drops, `addi([], 4)`'s buffer).  Then S6e has nothing left to remove but
+  the mechanism.
 - **S6c — the three swaps write into the place.**  A whole write through `&keyed` replaces the
   place's contents as the vector write does; `&S?` written null ends the record the place held,
   and a sibling argument naming that record is refused (`(B-Ref-Reshape)`); a function value
