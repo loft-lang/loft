@@ -12903,28 +12903,49 @@ fn summarised_written_params(data: &Data, callee: u32) -> Option<HashSet<u16>> {
 }
 
 /// May evaluating this one node — not its children — write variable `slot`'s SLOT (see
-/// `opt::buffer_guards::writes_slot`)?
+/// `opt::buffer_guards::writes_slot`)?  The query form of [`slots_written_here`], which holds
+/// the rule.
 pub(crate) fn writes_slot_here(node: &Value, slot: u16, data: &Data, fresh: bool) -> bool {
-    let is_v = |arg: &Value| matches!(arg.unspan(), Value::Var(x) if *x == slot);
+    let mut hit = false;
+    slots_written_here(node, data, fresh, &mut |w| {
+        hit |= w.is_none_or(|x| x == slot);
+    });
+    hit
+}
+
+/// Every slot evaluating this one node — not its children — may write, each handed to `out`:
+/// `Some(slot)`, or `None` for every slot at once (a call through a function value).  A `Set`
+/// (unless `fresh`: then only one of a non-null value); an operator taking the slot as its
+/// first argument and destination (an init, a clear, an append, a create, a put, and — unless
+/// `fresh` — a mint or a free); a user call handing it to a `&` parameter; an iterator, tuple
+/// or function-value use.  One walk with this answers [`writes_slot_here`] for every slot.
+pub(crate) fn slots_written_here(
+    node: &Value,
+    data: &Data,
+    fresh: bool,
+    out: &mut dyn FnMut(Option<u16>),
+) {
     match node {
         Value::Set(target, val) => {
-            *target == slot
-                && !(fresh
-                    && (matches!(val.unspan(), Value::Null)
-                        || matches!(val.unspan(), Value::Call(d, a) if a.is_empty()
-                            && data.def(*d).name() == "OpNullRefSentinel")))
+            if !(fresh
+                && (matches!(val.unspan(), Value::Null)
+                    || matches!(val.unspan(), Value::Call(d, a) if a.is_empty()
+                        && data.def(*d).name() == "OpNullRefSentinel")))
+            {
+                out(Some(*target));
+            }
         }
-        Value::CallRef(..) => true,
+        Value::CallRef(..) => out(None),
         Value::Iter(x, _, _, _)
         | Value::TupleGet(x, _)
         | Value::TuplePut(x, _, _)
         | Value::FnRef(_, x, _)
-        | Value::FnRefDnr(x) => *x == slot,
-        Value::Call(d, args) if args.iter().any(is_v) => {
+        | Value::FnRefDnr(x) => out(Some(*x)),
+        Value::Call(d, args) => {
             let def = data.def(*d);
             let name = def.name();
             if name.starts_with("Op") {
-                is_v(&args[0])
+                if let Some(Value::Var(x)) = args.first().map(Value::unspan)
                     && (name.starts_with("OpInit")
                         || name.starts_with("OpClear")
                         || name.starts_with("OpAppend")
@@ -12932,16 +12953,22 @@ pub(crate) fn writes_slot_here(node: &Value, slot: u16, data: &Data, fresh: bool
                         || name.starts_with("OpPut")
                         || (!fresh
                             && (name.starts_with("OpDatabase") || name.starts_with("OpFree"))))
+                {
+                    out(Some(*x));
+                }
             } else {
-                args.iter().enumerate().any(|(k, a)| {
-                    is_v(a)
+                for (k, a) in args.iter().enumerate() {
+                    if let Value::Var(x) = a.unspan()
                         && def
                             .attributes
                             .get(k)
                             .is_none_or(|p| matches!(p.typedef.base(), Type::RefVar(_)))
-                })
+                    {
+                        out(Some(*x));
+                    }
+                }
             }
         }
-        _ => false,
+        _ => {}
     }
 }
