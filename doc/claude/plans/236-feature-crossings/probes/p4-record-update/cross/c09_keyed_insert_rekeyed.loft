@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
 // an element inserted as an update of another with a NEW key: a key field is not named in an update (P4-K1).
-// EXPECT: error: Cannot write to key field E.key
+// EXPECT: error: an update keeps its base's key field E.key
 struct E { key: text, value: integer }
 struct T { data: hash<E[key]>, n: integer }
 fn keys(t: T) -> text { r = ""; for row in t.data { if r != "" { r += " "; } r += "{row.key}{row.value}"; } r }

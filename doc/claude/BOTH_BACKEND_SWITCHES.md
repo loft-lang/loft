@@ -510,8 +510,9 @@ at the base: the named fields land in the base and its store is freed twice.  Gu
 `loft-suite/rules/binding/B-Copy/an-update-whose-base-is-a-link-*` and
 `…/an-update-bound-to-a-link-parameter-copies-into-its-callers-record.loft`.
 An update of a local from itself whose named fields read it (`u = Unit { hp: u.hp + 1, ..u }`,
-`@FR-B-Copy`, @PLN236 P4-N1) binds each value to a temporary, then writes the fields in place; a value that
-may write the base, or a heap value read from it, keeps the copy (`Parser::stages_need_the_copy`).
+`@FR-B-Copy`, @PLN236 P4-N1) binds each value to a temporary, then writes the fields in place; the copy
+rule covers each temporary as an author's bind (`Function::author_binds`), and a value that may write
+the base, a function value's call included, keeps the copy (`Parser::stages_need_the_copy`).
 **`LOFT_NO_UPDATE_STAGE=1`** builds every such update apart again: the same answers, a copy in and <!-- doc-lint: ok -->
 a copy back.  Guard `loft-suite/rules/binding/B-Copy/a-self-update-whose-fields-read-it-*`.
 
