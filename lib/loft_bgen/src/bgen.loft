@@ -269,6 +269,7 @@ fn type_def_known(b: ir::Bundle, tp: ir::TypeT) -> integer {
     TyRoutine { n } => b.data.definitions[n]?.known_type ?? 65535,
     TyEnum { n, is_ref: _, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
     TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
+    TyUnknown { n } => b.data.definitions[n]?.known_type ?? 65535,
     TyVector { inner: _, dep: _ } => 7,
     TyRefVar { inner } => {
       if record_like(base(inner)) { type_def_known(b, inner) } else { 65535 }
@@ -3553,6 +3554,9 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
           return null;
         }
         if g.dbg_on {
+          for ti in len(b.types)..len(g.b.types) {
+            b.types += [g.b.types[ti]!];
+          }
           texts.stacks += g.stacks;
           texts.types += g.types;
           texts.vars += g.vars;
@@ -3620,6 +3624,9 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
     texts.lines += g.lines;
   }
   if g.dbg_on {
+    for ti in len(b.types)..len(g.b.types) {
+      b.types += [g.b.types[ti]!];
+    }
     texts.stacks += g.stacks;
     texts.types += g.types;
     texts.vars += g.vars;

@@ -128,6 +128,7 @@ pub fn append_row(e: el::El, elem: ir::TypeT) -> integer {
   }
   match el_types::base(elem) {
     TyReference { n } => el::def(e, n).known_type,
+    TyIterator { step: _ } => el_schema::content_type(e, elem),
     _ => if el_ex_base::has_nullable_vec_elem(elem) { el_schema::content_type(e, el_types::base(elem)) } else if el_types::elem_name(e, elem) == "" { -1 } else { el_schema::content_type(e, elem) }
   }
 }
@@ -269,19 +270,30 @@ fn sliced_subject(e: el::El, x: Ex, vec_lit: boolean = false) -> integer {
 // a nullable bound are refused by name.
 pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, hi: vector<integer>, inclusive: boolean, vec_lit: boolean = false) -> Ex {
   elem = match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
+  scalar_elem = is_scalar(elem) || el_convert::plain_enum(elem) || el_ex_base::has_nullable_vec_elem(elem);
+  tv_elem = generic_holder(e, el_types::base(elem)) >= 0;
   sv = match el_ir::unspan(x.code) { NdVar { n } => n, _ => -1 };
   // A field or element of a local (`b.xs[1..3]`, `vv[-1][-2..]`) is a repeatable place read again
   // where the walk needs it (`is_repeatable_place`).
   place = sv < 0 && el_ex_name::repeatable_place(e, el_ir::unspan(x.code));
-  // A text or a plain record element is carried for a slice of a LOCAL: its walk reads the
-  // element whole, its bind materialises element by element (`Slice materialise`).
-  plain_record = struct_ref(e, elem) >= 0 && !(elem is TyOptional) && el::def(e, struct_ref(e, elem)).def_type == el::DT_STRUCT && !starts_with(el::def(e, struct_ref(e, elem)).name, "__");
-  // A CALL's result (`nums(5)[1..3]`) is held once in a work ref of its own, which is the
-  // subject wherever a local would be: `__ref_N = null; __ref_N = {#inline_container …}`.
+  // A CALL's result (`nums(5)[1..3]`) or non-repeatable expression (`v[1..][1..]`, `db.bags["m"]!.items[1..4]`)
+  // is held once in a work ref of its own (`objects.rs:5225-5249`).
   held = -1;
   held_at: vector<ir::Node> = [];
   ssubj = sliced_subject(e, x, vec_lit: vec_lit);
-  if sv < 0 && !place && !(x.tp is TyOptional) && (is_scalar(elem) || plain_record || elem is TyText) && el_ex_assign::minting_call(e, x.code) {
+  if !e.first_pass && vars.slice_node >= 0 && place {
+    sroot = place_root(e, el_ir::unspan(x.code));
+    if sroot >= 0 && e.loop_sources_replaced.contains("{e.context}:{el_vars::name_of(vars, sroot)}") {
+      param = el_types::without_deps(el_types::base(x.tp));
+      cp_tmp = el_vars::create_unique(vars, "_walk_cp", param);
+      el_vars::set_defined(vars, cp_tmp);
+      cb = el_ex_bind::vec_copy_bind(e, vars, cp_tmp, ex(x.code, param), owned_field: true);
+      held_at = [cb.code];
+      sv = cp_tmp;
+      place = false;
+    }
+  }
+  if sv < 0 && !place && !(x.tp is TyOptional) && el_ex_assign::minting_call(e, x.code) {
     cw = el_vars::work_ref_p2(vars, x.tp);
     el_vars::mark_inline(vars, cw, "bind_inline_container");
     held = el_vars::work_ref(vars, el_types::without_deps(x.tp));
@@ -292,19 +304,18 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
     // (Its `= null` is declared where the statement's other inline work refs are.)
     held_at = [el_ir::v_set(held, el_ir::v_block([el_ir::v_set(cw, x.code), ir::NdVar { n: cw }], el_types::with_deps(x.tp, [cw]), "inline_container"))];
     sv = held;
-  } else if sv < 0 && !place && !(x.tp is TyOptional) && (is_scalar(elem) || plain_record || elem is TyText) && ssubj != 0 {
-    // `parse_in_range_body`'s naming (loft#1521): a subject that is no repeatable place is
-    // named once.  A projection of a call's answer (`held(c, h).v[1..3]`) is a VIEW of the store
-    // the call's inline container keeps — the name borrows (skip-free, inline); any other call
-    // whose answer borrows nothing (`j.keys()`) hands back a fresh store the name owns.
+  } else if sv < 0 && !place && !(x.tp is TyOptional) {
+    // `parse_in_range_body`'s naming (loft#1521, `objects.rs:5225-5249`): any subject that is no
+    // repeatable place is named once.  A projection of a call's answer (`held(c, h).v[1..3]`) or
+    // block (`v[1..][1..]`, `db.bags["m"]!.items[1..4]`) borrows its container (skip-free, inline);
+    // a non-projection call whose answer borrows nothing (`j.keys()`) hands back a fresh store the name owns.
     named = x.code;
-    // (A projection of a loft call's answer reads it out of the inline container that holds
-    // the answer, `__ref_p2_N = call(…)`, as a call bound in place does.)
+    fresh = !vec_lit && ssubj == 2;
     match el_ir::unspan(x.code) {
       NdCall { def_nr: pd, args: pa } => {
         match el_ir::unspan(pa[0] ?? ir::NdNull) {
           NdCall { def_nr: cd } => {
-            if ssubj == 1 && el_ex_assign::minting_call(e, pa[0]!) {
+            if !fresh && el_ex_assign::minting_call(e, pa[0]!) {
               rt = el::def(e, cd).returned[0] ?? ir::TyVoid;
               cw = el_vars::work_ref_p2(vars, el_types::without_deps(rt));
               el_vars::mark_inline(vars, cw, "bind_inline_container");
@@ -318,7 +329,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
       _ => {}
     }
     held = el_vars::work_ref(vars, el_types::without_deps(x.tp));
-    if ssubj == 1 {
+    if !fresh {
       el_vars::mark_inline(vars, held, "parse_in_range_body");
       el_vars::set_skip_free(vars, held, "parse_in_range_body");
     }
@@ -327,17 +338,14 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
   }
   // (A FIELD of records is the same loop, the field read written out again as the subject.)
   // (…and a struct enum's: its record read through its handle, `OpGetField(…, 0, <enum>)`.)
-  heap_elem = (sv >= 0 || (place && !(elem is TyText))) && (elem is TyText || (struct_ref(e, elem) >= 0 && !(elem is TyOptional) && el::def(e, struct_ref(e, elem)).def_type == el::DT_STRUCT && !starts_with(el::def(e, struct_ref(e, elem)).name, "__")) || (el_types::struct_enum_def(elem) >= 0 && !(elem is TyOptional)));
-  nested = sv >= 0 && held < 0 && el_types::base(elem) is TyVector;
-  if (sv < 0 && !place) || (x.tp is TyOptional && !place) || !(is_scalar(elem) || heap_elem || nested) {
+  heap_elem = (sv >= 0 || place) && (elem is TyText || tv_elem || (struct_ref(e, elem) >= 0 && !(elem is TyOptional) && el::def(e, struct_ref(e, elem)).def_type == el::DT_STRUCT && !starts_with(el::def(e, struct_ref(e, elem)).name, "__")) || (el_types::struct_enum_def(elem) >= 0 && !(elem is TyOptional)));
+  nested = (sv >= 0 || place) && el_types::base(elem) is TyVector;
+  if (sv < 0 && !place) || (x.tp is TyOptional && !place) || !(scalar_elem || heap_elem || nested) {
     el::refuse(e, "a slice of a vector that is no local of plain scalars");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  // (Rust declares `vector<R>` where a slice is the first to put `R` in a vector of its own;
-  // where that falls is not carried for a field's records.)
-  if e.first_pass && place && heap_elem && el::def_nr(e, "main_vector<{el_types::elem_name(e, elem)}>") < 0 {
-    el::refuse(e, "a slice of a field of records that is the first vector of them");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  if (tv_elem || (place && heap_elem)) && el_types::elem_name(e, elem) != "" && el::def_nr(e, "main_vector<{el_types::elem_name(e, elem)}>") < 0 {
+    el_schema::make_vector_def(e, elem, el_types::elem_name(e, elem), el::pos_at(e, if e.at >= 0 { e.at } else { 0 }), true, narrow_early: false);
   }
   subj = if sv >= 0 { ir::NdVar { n: sv } } else { el_ir::unspan(x.code) };
   int_t = count_type(e);
@@ -551,7 +559,13 @@ pub fn slice_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   st = slice_start(e, vars, x, h.id);
   lv = loop_var(vars, h.src_id, h.id, st.elem);
   vars.active_loops += [lv];
-  vars.active_values += [ir::NdNull];
+  vars.active_values += [st.subj];
+  if rev {
+    vars.reversed += [lv];
+  }
+  if is_loop_source_place(e, st.subj) {
+    record_loop_source_places(e, vars, st.subj);
+  }
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::slice_last_expr(e, vars, st, rev));
   fc = el_ex_pattern::loop_filter(e, vars, h.filter);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
@@ -656,19 +670,20 @@ pub fn slice_null_flag(vars: el_vars::Vars, x: Ex) -> integer {
 // holds a store or an element type with no rows.
 pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? {
   elem = match x.tp { TyIterator { step } => step, _ => ir::TyVoid };
+  scalar_elem = is_scalar(elem) || el_ex_base::has_nullable_vec_elem(elem);
   init = ir::NdNull;
   subj = ir::NdNull;
   match x.code { NdIter { create, init: ii } => { subj = create; init = ii; }, _ => {} }
   // A local rebound to a slice of ITSELF (`t = t[1..]`) keeps that range in place
   // (`OpKeepRange`): carried for plain scalars.
-  keep = el_ir::unspan(subj) == ir::NdVar { n: v } && is_scalar(elem) && !vars.vars[v].argument;
+  keep = el_ir::unspan(subj) == ir::NdVar { n: v } && scalar_elem && !vars.vars[v].argument;
   // (`vector_needs_db_at_bind`: a bind that STARTS the local's binding finds it holding nothing,
   // whatever the first pass's dependency list — which names a later `s = other` — says.)
   starts = !vars.vars[v].argument && vars.bind_starts == v && !(el_vars::tp(vars, v) is TyRefVar);
   // A plain-scalar slice rebinding a local that holds its store already is cleared and copied
   // into that store (`slice_copy_form` without `needs_db`).
   vdeps = el_types::deps(el_vars::tp(vars, v));
-  rebind = !keep && !starts && ((!vars.vars[v].argument && len(vdeps) > 0) || hidden_param(e, vars, v)) && is_scalar(elem);
+  rebind = !keep && !starts && ((!vars.vars[v].argument && len(vdeps) > 0) || hidden_param(e, vars, v)) && scalar_elem;
   if (len(vdeps) > 0 || vars.vars[v].argument) && !keep && !starts && !rebind {
     el::refuse(e, "a vector slice bound to a local that has a store");
     return null;
@@ -696,7 +711,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   // so is a four-byte one, `i32` / `u32` (`int<…>`), whose name is the eight-byte `integer`, and
   // a vector of narrow elements, `vector<u8>`.)
   sized = match elem { TyInteger { spec } => el_types::narrow_width(spec) > 0 || el_types::int4(spec) || el_types::uint4(spec), _ => false } || el_types::narrow_vector(elem);
-  if (rec < 0 && is_scalar(elem)) || sized {
+  if (rec < 0 && scalar_elem) || sized {
     rec = el_schema::content_type(e, elem);
   }
   if rows == null || rec < 0 || lov < 0 || hiv < 0 {

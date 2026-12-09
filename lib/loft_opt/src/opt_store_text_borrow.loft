@@ -93,7 +93,7 @@ fn call_args(v: ir::Node) -> vector<ir::Node> {
 }
 
 fn place_op(name: text) -> boolean {
-  name == "OpGetField" || name == "OpGetVector" || name == "OpGetVectorNullable"
+  name == "OpGetField" || name == "OpGetVector" || name == "OpGetVectorNullable" || name == "OpVectorRef" || name == "OpVectorRefNullable"
 }
 
 // `param_rooted`: a place rooted at a value parameter the body never rebinds.

@@ -212,6 +212,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   vars.read_target = ex(ir::NdNull, el_types::without_deps(el_types::base(p.tp))).tp;
   vars.place_tuple_subject = keep_pts;
   vars.place_tuple_opt = keep_pto;
+  check_loop_source_write(e, vars, e.at, p.code, op, p.tp);
   // `@C182`, `@FR-B-RefType-Return` — peel `place_ref_call` or hoist collection place-return calls.
   match el_ir::unspan(p.code) {
     NdBlock { block: prb } => {
@@ -756,7 +757,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // (An element at an index nothing proves reads as `τ?`; a literal is still written into it
   // field by field, a record there or a fault.)
   // (So is an embedded struct field of such an element, `os[k].f = It { … }`.)
-  if op == "=" && e.p.nodes[rhs] is SStructLit && !el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code)) && (!(p.tp is TyOptional) || element_rooted(e, el_ir::unspan(p.code))) && !grouped_vector_elem(e, vars, el_ir::unspan(p.code)) && struct_ref(e, el_types::base(p.tp)) >= 0 {
+  if op == "=" && match e.p.nodes[rhs] { SStructLit { base: sb } => sb == null, _ => false } && !el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code)) && (!(p.tp is TyOptional) || element_rooted(e, el_ir::unspan(p.code))) && !grouped_vector_elem(e, vars, el_ir::unspan(p.code)) && struct_ref(e, el_types::base(p.tp)) >= 0 {
     return literal_into_place(e, vars, el_ir::unspan(p.code), struct_ref(e, el_types::base(p.tp)), rhs);
   }
   // `assign_var_nr`'s text arm: `o.s += t` appends to a `_field_N` local that takes the
@@ -1248,6 +1249,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         return ex(ir::NdNull, ir::TyVoid);
       }
       return record_place_write(e, vars, rd_place, pb, xd);
+    }
+    if op == "=" && is_tvfield {
+      w_tvn = place_write(e, el_ir::unspan(p.code), x.code);
+      if w_tvn != null {
+        return ex(w_tvn!, ir::TyVoid);
+      }
     }
     el::refuse(e, "an assignment to a nullable place: {if field_place { "a field" } else { "an element" }} of {type_kind(pb)} given {type_kind(x.tp)}{if op == "=" { "" } else { " by {op}" }}");
     return ex(ir::NdNull, ir::TyVoid);
@@ -2475,6 +2482,7 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
   match el_ir::unspan(n) {
     // `@FR-B-Ref-Uniform`: a `&` local is read as what it links.
     NdVar { n: v } => match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => el_vars::tp(vars, v) },
+    NdBlock { block } => if len(block) > 0 && len(block[0]!.result) > 0 { block[0]!.result[0]! } else { ir::TyVoid },
     NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_type(e, vars, t) } else { ir::TyVoid },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;

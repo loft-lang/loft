@@ -310,6 +310,7 @@ pub struct El {
   pub nstore_what: text = "",
   pub cursor_snippet: vector<ir::TypeT> = [],
   pub cursor_lambda_sites: vector<integer> = [],
+  pub refused_type_templates: vector<integer> = [],
   pub base_def_count: integer = 0
 }
 

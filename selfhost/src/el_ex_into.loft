@@ -68,75 +68,103 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   // (`parse_object`'s value road).
   match e.p.nodes[n] {
     SStructLit { name: un, member: um, fields: ufs, base: ub } => {
-      if (um == "" || el_ex_place::qualified_variant(e, un, um) != "") && ub != null {
+      if (um == "" || el_ex_place::qualified_variant(e, un, um) != "" || el::use_exists(e, un)) && ub != null {
         uqn = if el_ex_place::qualified_variant(e, un, um) != "" { el_ex_place::qualified_variant(e, un, um) } else { un };
-        // port: objects.rs parse_object_update (dest = Some(v))
-        if vars.bind_declares {
-          ud = el::def_nr(e, uqn);
-          is_uvar = ud >= 0 && el::def(e, ud).def_type == el::DT_ENUM_VALUE && len(el::def(e, ud).attributes) > 0;
-          if ud < 0 || (el::def(e, ud).def_type != el::DT_STRUCT && !is_uvar) {
-            el::refuse(e, "an update of something other than a plain struct");
-            return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-          }
-          uret = ir::TyReference { n: ud, dep: [] };
-          if e.first_pass {
-            el_ex_pattern::first_pass_fields(e, vars, ud, ufs);
-            _ = el_ex_assign::expression(e, vars, ub!);
-            _ = el_vars::change_var_type(e, vars, v, uret);
-            return ex(ir::NdNull, ir::TyRewritten { inner: uret });
-          }
-          ref_mark_u = vars.work_ref;
-          p2_mark_u = vars.work_ref_p2;
-          _ = el_vars::change_var_type(e, vars, v, uret);
-          uwrites = el_ex_object::update_writes(e, vars, ir::NdVar { n: v }, ud, ufs);
-          bx = el_ex_assign::expression(e, vars, ub!);
-          bx_d = match el_types::base(bx.tp) { TyReference { n: bxn } => bxn, _ => -1 };
-          if uwrites == null || bx_d != ud || (bx.tp is TyOptional) {
-            refuse_known(e, bx.tp, "an update over a base of another type");
-            return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-          }
-          reads_dest = false;
-          for uw0 in uwrites! {
-            if el_ir::reads_var(uw0, v) { reads_dest = true; }
-          }
-          if !reads_dest && !(el_ir::unspan(bx.code) is NdVar) && len(el_types::deps(bx.tp)) > 0 {
-            vw = el_vars::work_ref_p2(vars, bx.tp);
-            el_vars::set_defined(vars, vw);
-            uproj = match el_ir::unspan(bx.code) {
-              NdCall { def_nr: upd } => {
-                upnm = el::def(e, upd).name;
-                upnm == "OpGetField" || upnm == "OpGetVector" || upnm == "OpVectorRef" || upnm == "OpGetDbRef"
-              },
-              _ => false
-            };
-            if uproj {
-              el_vars::set_skip_free(vars, vw, "parse_object_update");
-            }
-            uops = [el_ir::v_set(vw, bx.code), el_ir::v_set(v, ir::NdVar { n: vw })] + uwrites!;
-            return ex(ir::NdInsert { items: uops }, ir::TyRewritten { inner: uret });
-          }
-          // Fall back to `update_value` (mints a fresh copy from any base expression, including
-          // `(g as Circle)` when `g` is proven and `bx.code` is `NdVar { n: g }`, or a call result).
-          rw_u = ref_mark_u;
-          while rw_u < vars.work_ref {
-            rwv_u = el_vars::var(vars, "__ref_{rw_u + 1}");
-            if rwv_u >= 0 && !vars.vars[rwv_u].argument {
-              el_vars::set_skip_free(vars, rwv_u, "mark_skip_free_by_name");
-            }
-            rw_u += 1;
-          }
-          rp_u = p2_mark_u;
-          while rp_u < vars.work_ref_p2 {
-            rpv_u = el_vars::var(vars, "__ref_p2_{rp_u + 1}");
-            if rpv_u >= 0 && !vars.vars[rpv_u].argument {
-              el_vars::set_skip_free(vars, rpv_u, "mark_skip_free_by_name");
-            }
-            rp_u += 1;
+        uqm = if el_ex_place::qualified_variant(e, un, um) != "" { "" } else { um };
+        ud0 = el::qualified_def(e, uqn, uqm);
+        if ud0 < 0 && uqm == "" && v >= 0 && el_types::struct_enum_def(el_vars::tp(vars, v)) >= 0 {
+          uvd_h = el::variant_of(e, el_types::struct_enum_def(el_vars::tp(vars, v)), uqn);
+          if uvd_h >= 0 {
+            ud0 = uvd_h;
           }
         }
-        o = el_ex_object::update_value(e, vars, el::def_nr(e, uqn), ufs, ub!);
-        if !e.first_pass && el_ir::is_null(o.code) {
-          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        // port: objects.rs parse_object_update (dest = Some(v))
+        if vars.bind_declares {
+          ud = ud0;
+          if !el_ex_object::literal_def(e, ud) {
+            uli = el_ex_object::literal_instance(e, vars, ud, ufs, expected: if v >= 0 { el_vars::tp(vars, v) } else { ir::TyUnknown { n: 0 } }, base: ub);
+            if uli >= 0 {
+              ud = uli;
+            }
+          }
+          is_open_u = ud >= 0 && (el_types::is_open_instance(e, ud) || (el::def(e, ud).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, ud).parent)));
+          is_uvar = ud >= 0 && el::def(e, ud).def_type == el::DT_ENUM_VALUE && len(el::def(e, ud).attributes) > 0;
+          is_whole_enum = ud >= 0 && el::def(e, ud).def_type == el::DT_ENUM && el_types::struct_enum_def(el::def(e, ud).returned[0] ?? ir::TyVoid) == ud;
+          if !is_open_u && !is_whole_enum && ud >= 0 && (el::def(e, ud).def_type == el::DT_STRUCT || is_uvar) {
+            uret = ir::TyReference { n: ud, dep: [] };
+            if e.first_pass {
+              el_ex_pattern::first_pass_fields(e, vars, ud, ufs);
+              _ = el_ex_assign::expression(e, vars, ub!);
+              _ = el_vars::change_var_type(e, vars, v, uret);
+              return ex(ir::NdNull, ir::TyRewritten { inner: uret });
+            }
+            ref_mark_u = vars.work_ref;
+            p2_mark_u = vars.work_ref_p2;
+            _ = el_vars::change_var_type(e, vars, v, uret);
+            uwrites = update_writes(e, vars, ir::NdVar { n: v }, ud, ufs, dest_var: v);
+            bx = el_ex_assign::expression(e, vars, ub!);
+            bat_tok = el_ex_null::node_start(e, ub!);
+            if bat_tok <= 0 {
+              bat_tok = e.p.nodes[ub!].at;
+            }
+            judged = judge_update_base(e, ud, bx.tp, bat_tok);
+            if uwrites == null || judged == null {
+              return ex(ir::NdNull, ir::TyNever);
+            }
+            reads_dest = false;
+            for uw0 in uwrites! {
+              if el_ir::reads_var(uw0, v) { reads_dest = true; }
+            }
+            if !reads_dest && !(el_ir::unspan(bx.code) is NdVar) && !(bx.tp is TyRefVar) && len(el_types::deps(bx.tp)) > 0 {
+              vw = el_vars::work_ref_p2(vars, bx.tp);
+              el_vars::set_defined(vars, vw);
+              uproj = match el_ir::unspan(bx.code) {
+                NdCall { def_nr: upd } => {
+                  upnm = el::def(e, upd).name;
+                  upnm == "OpGetField" || upnm == "OpGetVector" || upnm == "OpVectorRef" || upnm == "OpGetDbRef"
+                },
+                _ => false
+              };
+              if uproj {
+                el_vars::set_skip_free(vars, vw, "parse_object_update");
+              }
+              uops = [el_ir::v_set(vw, bx.code), el_ir::v_set(v, ir::NdVar { n: vw })] + uwrites!;
+              return ex(ir::NdInsert { items: uops }, ir::TyRewritten { inner: uret });
+            }
+            // Fall back to `update_value` (mints a fresh copy from any base expression).
+            rw_u = ref_mark_u;
+            while rw_u < vars.work_ref {
+              rwv_u = el_vars::var(vars, "__ref_{rw_u + 1}");
+              if rwv_u >= 0 && !vars.vars[rwv_u].argument {
+                el_vars::set_skip_free(vars, rwv_u, "mark_skip_free_by_name");
+              }
+              rw_u += 1;
+            }
+            rp_u = p2_mark_u;
+            while rp_u < vars.work_ref_p2 {
+              rpv_u = el_vars::var(vars, "__ref_p2_{rp_u + 1}");
+              if rpv_u >= 0 && !vars.vars[rpv_u].argument {
+                el_vars::set_skip_free(vars, rpv_u, "mark_skip_free_by_name");
+              }
+              rp_u += 1;
+            }
+            // Re-run via `update_value` without double-reporting diagnostics (`uwrites` & `judged` already succeeded).
+            o_fb = update_value(e, vars, ud, ufs, ub!);
+            if !e.first_pass && el_ir::is_null(o_fb.code) {
+              return ex(ir::NdNull, o_fb.tp);
+            }
+            return ex(el_ir::v_set(v, o_fb.code), ir::TyRewritten { inner: el_types::without_deps(o_fb.tp) });
+          }
+        }
+        o = update_value(e, vars, ud0, ufs, ub!);
+        if vars.bind_declares && !el_types::is_unknown(o.tp) && !(o.tp is TyNever) {
+          _ = el_vars::change_var_type(e, vars, v, el_types::without_deps(o.tp));
+        }
+        if e.first_pass {
+          return ex(ir::NdNull, ir::TyRewritten { inner: el_types::without_deps(o.tp) });
+        }
+        if el_ir::is_null(o.code) {
+          return ex(ir::NdNull, o.tp);
         }
         return ex(el_ir::v_set(v, o.code), ir::TyRewritten { inner: el_types::without_deps(o.tp) });
       }
@@ -1798,7 +1826,7 @@ pub fn keyed_group_clear(e: el::El, vars: el_vars::Vars, place: ir::Node) -> vec
     f = fields[n]!;
     is_view = (f.other_indexes[0] ?? -1) == 65535;
     if is_view {
-      ops += [el::cl(e, "OpClearKeyed", [field_at_offset(place, f.position), ir::NdInt { n: f.content + 32768 }])];
+      ops += [el::cl(e, "OpClearKeyed", [field_at_offset(place, f.position, f.content), ir::NdInt { n: f.content + 32768 }])];
     } else if primary < 0 {
       primary = n;
     }
@@ -1807,13 +1835,13 @@ pub fn keyed_group_clear(e: el::El, vars: el_vars::Vars, place: ir::Node) -> vec
     pf = fields[primary]!;
     match e.b.types[pf.content]!.parts[0] ?? ir::PtBase {
       PtArray { content: ac } => {
-        ops += [el::cl(e, "OpKeepVectorRange", [field_at_offset(place, pf.position), ir::NdInt { n: ac }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el::cl(e, "OpClearVector", [field_at_offset(place, pf.position)])];
+        ops += [el::cl(e, "OpKeepVectorRange", [field_at_offset(place, pf.position, pf.content), ir::NdInt { n: ac }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el::cl(e, "OpClearVector", [field_at_offset(place, pf.position, pf.content)])];
       },
       PtVector { content: _ } => {
-        ops += [el::cl(e, "OpClearVector", [field_at_offset(place, pf.position)])];
+        ops += [el::cl(e, "OpClearVector", [field_at_offset(place, pf.position, pf.content)])];
       },
       _ => {
-        ops += [el::cl(e, "OpClearKeyed", [field_at_offset(place, pf.position), ir::NdInt { n: pf.content }])];
+        ops += [el::cl(e, "OpClearKeyed", [field_at_offset(place, pf.position, pf.content), ir::NdInt { n: pf.content }])];
       }
     }
   }
@@ -1886,7 +1914,7 @@ pub fn keyed_sibling_view_fills(e: el::El, vars: el_vars::Vars, place: ir::Node)
   for nr in nrs {
     mf = fields[nr]!;
     if mf.position != off {
-      ops += [el::cl(e, "OpIndexGroup", [uplace, field_at_offset(uplace, mf.position), ir::NdInt { n: mf.content }, ir::NdInt { n: st }, ir::NdInt { n: me }])];
+      ops += [el::cl(e, "OpIndexGroup", [uplace, field_at_offset(uplace, mf.position, mf.content), ir::NdInt { n: mf.content }, ir::NdInt { n: st }, ir::NdInt { n: me }])];
     }
   }
   ops
@@ -1903,12 +1931,15 @@ pub fn vector_clear_lowering(e: el::El, vars: el_vars::Vars, place: ir::Node, ve
 }
 
 // `Parser::field_at`: the field read `to` at another offset of the same record.
-fn field_at_offset(to: ir::Node, off: integer) -> ir::Node {
+pub fn field_at_offset(to: ir::Node, off: integer, content: integer = -1) -> ir::Node {
   match el_ir::unspan(to) {
     NdCall { def_nr, args } => {
       na = args;
       if len(na) > 1 {
         na[1] = ir::NdInt { n: off };
+      }
+      if content >= 0 && len(na) > 2 {
+        na[2] = ir::NdInt { n: content };
       }
       ir::NdCall { def_nr: def_nr, args: na }
     },
@@ -2964,4 +2995,312 @@ fn rehome_variant_default(n: ir::Node, own: integer, fresh: integer) -> ir::Node
     NdSet { var, inner } => ir::NdSet { var: if var == own { fresh } else { var }, inner: rehome_variant_default(inner, own, fresh) },
     _ => el_ex_base::rename_reads(n, own, fresh)
   }
+}
+
+// port: objects.rs judge_update_base (`@FR-B-Copy`, `@FR-E-Record`, `@FR-C-Ref`, `@FR-B-Ref-Uniform`)
+pub fn judge_update_base(e: el::El, td_nr: integer, base_tp0: ir::TypeT, base_at: integer) -> ir::TypeT? {
+  if td_nr < 0 {
+    return null;
+  }
+  def = el::def(e, td_nr);
+  name = def.name;
+  variant = def.def_type == el::DT_ENUM_VALUE;
+  whole_enum = def.def_type == el::DT_ENUM && el_types::struct_enum_def(def.returned[0] ?? ir::TyVoid) == td_nr;
+  shown = if variant || whole_enum { name } else { el_dispatch::source_type_name(e, ir::TyReference { n: td_nr, dep: [] }) };
+  through_link = env_variable("LOFT_NO_UPDATE_THROUGH_LINK") == null;
+  base_tp = base_tp0;
+  match el_types::base(base_tp0) {
+    TyRefVar { inner: rv_in } => {
+      if through_link {
+        absent_lk = (base_tp0 is TyOptional) || (rv_in is TyOptional);
+        shape = el_types::base(rv_in);
+        base_tp = if absent_lk { ir::TyOptional { inner: shape } } else { shape };
+      }
+    },
+    _ => {}
+  }
+  bb = el_types::base(base_tp);
+  is_same = if whole_enum {
+    match bb {
+      TyEnum { n: en0, is_ref: er0 } => er0 && en0 == td_nr,
+      TyReference { n: vn0 } => el::def(e, vn0).def_type == el::DT_ENUM_VALUE && el::def(e, vn0).parent == td_nr,
+      _ => false
+    }
+  } else {
+    match bb {
+      TyReference { n: dn0 } => dn0 == td_nr,
+      _ => false
+    }
+  };
+  absent = is_same && (base_tp is TyOptional);
+  enum_base = variant && match bb { TyEnum { n: en1, is_ref: er1 } => er1 && en1 == def.parent, _ => false };
+  judged = !(bb is TyNever) && !el_types::is_unknown(bb);
+  if !judged || (is_same && !absent) {
+    return base_tp;
+  }
+  if e.first_pass {
+    return null;
+  }
+  src_shown = el_dispatch::source_type_name(e, base_tp);
+  msg = if absent {
+    "the base after `..` may be absent ({src_shown}) — discharge it first, `..(base ?? …)` or `..base?`"
+  } else if enum_base {
+    base_vd = el::def_nr(e, name);
+    is_tmpl_part = (def.parent >= 0 && (el::def(e, def.parent).def_type == el::DT_TYPE_TEMPLATE || el::def(e, def.parent).instance_of >= 0)) || (base_vd >= 0 && el::def(e, base_vd).parent >= 0 && el::def(e, el::def(e, base_vd).parent).def_type == el::DT_TYPE_TEMPLATE);
+    cure = if is_tmpl_part {
+      "`match` on it and build `{name}` from its fields"
+    } else {
+      "name the variant: `..(base as {name})` inside `if base is {name}`"
+    };
+    "the base after `..` is a `{src_shown}`, which may hold any of its variants — {cure}"
+  } else {
+    kind = if variant { "variant" } else if whole_enum { "enum or one of its variants" } else { "type" };
+    "the base after `..` must be a `{shown}`, the literal's own {kind} — got {src_shown}"
+  };
+  el::diag_error(e, base_at, msg);
+  null
+}
+
+// port: objects.rs parse_object_update (`S { f: v, ..base }` as a value)
+pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<integer>, base: integer) -> Ex {
+  d = d0;
+  if !el_ex_object::literal_def(e, d) {
+    li = el_ex_object::literal_instance(e, vars, d, fields, base: base);
+    if li >= 0 && (el_types::is_open_instance(e, li) || (el::def(e, li).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, li).parent))) {
+      return el_ex_name::open_object_expr(e, vars, li, fields, e.at, base: base);
+    }
+    if li >= 0 {
+      d = li;
+    }
+  }
+  if d >= 0 && (el_types::is_open_instance(e, d) || (el::def(e, d).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, d).parent))) {
+    return el_ex_name::open_object_expr(e, vars, d, fields, e.at, base: base);
+  }
+  is_var = d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE;
+  whole_enum = d >= 0 && el::def(e, d).def_type == el::DT_ENUM && el_types::struct_enum_def(el::def(e, d).returned[0] ?? ir::TyVoid) == d;
+  if d < 0 || (el::def(e, d).def_type != el::DT_STRUCT && !is_var && !whole_enum) {
+    el::refuse(e, "an update of something other than a plain struct");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if whole_enum && len(fields) > 0 {
+    if !e.first_pass {
+      el::diag_error(e, e.p.nodes[fields[0]!].at, "`{el::def(e, d).name}` is an enum, which declares no fields of its own — write `{el::def(e, d).name} {{ ..base }}` to copy it whole, or name the variant whose fields you want to update");
+    }
+    return ex(ir::NdNull, ir::TyNever);
+  }
+  ret_bare = if whole_enum { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
+  if e.first_pass {
+    el_ex_pattern::first_pass_fields(e, vars, d, fields);
+    _ = el_ex_assign::expression(e, vars, base);
+    return ex(ir::NdNull, ret_bare);
+  }
+  wt = if whole_enum { ir::TyEnum { n: d, is_ref: true, dep: [] } } else if is_var { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
+  w = el_vars::work_ref_p2(vars, wt);
+  kt = ir::NdInt { n: el::def(e, d).known_type };
+  wr = ir::NdVar { n: w };
+  writes = update_writes(e, vars, wr, d, fields, dest_var: w);
+  b = el_ex_assign::expression(e, vars, base);
+  bat_tok = el_ex_null::node_start(e, base);
+  if bat_tok <= 0 {
+    bat_tok = e.p.nodes[base].at;
+  }
+  judged = judge_update_base(e, d, b.tp, bat_tok);
+  if writes == null || judged == null {
+    return ex(ir::NdNull, ir::TyNever);
+  }
+  ops = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [wr, kt]), el::cl(e, "OpCopyRecord", [b.code, wr, kt])] + writes! + [wr];
+  tp = if whole_enum { ir::TyEnum { n: d, is_ref: true, dep: [w] } } else { ir::TyReference { n: d, dep: [w] } };
+  ex(el_ir::v_block(ops, tp, "Object"), tp)
+}
+
+// An update's named fields written into the record at `r` (after `OpCopyRecord(base, r, kt)`), in
+// the literal's order: supports const-field diagnosis and every field type (`objects.rs:8835-9037`).
+pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fields: vector<integer>, dest_var: integer = -1) -> vector<ir::Node>? {
+  out: vector<ir::Node> = [];
+  def = el::def(e, d);
+  rw_var = if dest_var >= 0 { dest_var } else { match el_ir::unspan(r) { NdVar { n: rn0 } => rn0, _ => -1 } };
+  for fi in fields {
+    match e.p.nodes[fi] {
+      SFieldInit { name: fname, e: fe } => {
+        a = attr_nr(def, fname);
+        if a < 0 || fe == null {
+          if !e.first_pass {
+            el::diag_error(e, e.p.nodes[fi].at, "Unknown field `{fname}` on `{def.name}`");
+          }
+          return null;
+        }
+        if def.attributes[a]!.const_field {
+          if !e.first_pass {
+            el::diag_error(e, e.p.nodes[fi].at, "cannot reassign const field '{fname}' of {if def.def_type == el::DT_ENUM_VALUE { "variant" } else { "struct" }} '{def.name}' — const fields are write-once-at-construction");
+          }
+          return null;
+        }
+        fpos = field_position(e, d, fname);
+        if el_schema::out_of_line(e, d, a) {
+          at_ol = def.attributes[a]!.typedef[0] ?? ir::TyVoid;
+          sub_d = struct_ref(e, el_types::base(at_ol));
+          sub_kt = if sub_d >= 0 { el::def(e, sub_d).known_type } else { -1 };
+          fplace_ol = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: sub_kt }]);
+          ol = out_of_line_set(e, vars, fplace_ol, sub_kt, sub_d, fe!, init: false, owner_d: d, fname: fname);
+          if ol == null {
+            return null;
+          }
+          out += [ol!];
+          continue;
+        }
+        at = def.attributes[a]!.typedef[0] ?? ir::TyVoid;
+        if el_types::base(at) is TyVector {
+          vin = match el_types::base(at) { TyVector { inner: vi } => vi, _ => ir::TyVoid };
+          vkt = el_schema::content_type(e, el_types::base(at));
+          vplace = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: vkt }]);
+          out += clear_vector_at(e, vars, vplace, at);
+          if (at is TyOptional) && (e.p.nodes[fe!] is SNull) {
+            out += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];
+            continue;
+          }
+          if e.p.nodes[fe!] is SVecLit {
+            built_v = el_ex_object::field_vector(e, vars, rw_var, r, d, fname, fe!);
+            if built_v == null {
+              return null;
+            }
+            if len(built_v!) > 0 {
+              out += [ir::NdInsert { items: built_v! }];
+            }
+            continue;
+          }
+          vc = field_vector_copy(e, vars, r, d, fname, vin, fe!);
+          if vc == null {
+            return null;
+          }
+          out += vc!;
+          continue;
+        }
+        kd = el_types::keyed_elem(el_types::base(at));
+        if kd >= 0 {
+          knr = el_schema::keyed_type(e, el_types::base(at));
+          kplace = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: knr }]);
+          if (at is TyOptional) && (e.p.nodes[fe!] is SNull) {
+            out += [el::cl(e, "OpClearKeyed", [kplace, ir::NdInt { n: knr }]), el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];
+            continue;
+          }
+          if e.p.nodes[fe!] is SVecLit {
+            out += [el::cl(e, "OpClearKeyed", [kplace, ir::NdInt { n: knr }])];
+            built_k = el_ex_object::field_vector(e, vars, rw_var, r, d, fname, fe!);
+            if built_k == null {
+              return null;
+            }
+            if len(built_k!) > 0 {
+              out += [ir::NdInsert { items: built_k! }];
+            }
+            continue;
+          }
+          vars.expect_node = fe!;
+          vars.expect = el_types::base(at);
+          kx = el_ex_assign::expression(e, vars, fe!);
+          vars.expect_node = -1;
+          vars.expect = ir::TyVoid;
+          kbit = keyed_source(e, kx, el_types::base(at));
+          if kbit >= 0 {
+            out += [el::cl(e, "OpReplaceKeyed", [kx.code, kplace, ir::NdInt { n: knr + kbit }])];
+            continue;
+          }
+          if vector_of(e, kx.tp, kd) && (el_ir::unspan(kx.code) is NdVar || el_ir::unspan(kx.code) is NdCall) {
+            out += [el::cl(e, "OpClearKeyed", [kplace, ir::NdInt { n: knr }]), el::cl(e, "OpFillKeyed", [r, kx.code, ir::NdInt { n: knr }, ir::NdInt { n: def.known_type }, ir::NdInt { n: a }])];
+            continue;
+          }
+          refuse_known(e, kx.tp, "a keyed field written from something other than a place, a fresh call or a vector: {type_kind(kx.tp)}");
+          return null;
+        }
+        sed = el_types::struct_enum_def(at);
+        if sed >= 0 && is_nullable_wrapper(e, at) {
+          skt = ir::NdInt { n: el::def(e, sed).known_type };
+          slot_ref = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, skt]);
+          if literal_of(e, fe!, nullable_payload(e, sed)) {
+            nb = nullable_some_literal(e, vars, sed, fe!);
+            if nb == null {
+              return null;
+            }
+            out += [el::cl(e, "OpCopyRecord", [nb!, slot_ref, skt])];
+          } else {
+            nx = el_ex_assign::expression(e, vars, fe!);
+            if nx.tp is TyNull {
+              out += [nullable_set_null(e, sed, slot_ref)];
+            } else if struct_ref(e, el_types::base(nx.tp)) == nullable_payload(e, sed) {
+              out += nullable_slot_write(e, vars, sed, slot_ref, nx.code);
+            } else {
+              refuse_known(e, nx.tp, "a nullable record field given {type_kind(nx.tp)}");
+              return null;
+            }
+          }
+          continue;
+        }
+        if sed >= 0 {
+          prev_eh = vars.enum_hint;
+          vars.enum_hint = sed;
+          sx = el_ex_assign::expression(e, vars, fe!);
+          vars.enum_hint = prev_eh;
+          if el_types::is_unknown(sx.tp) {
+            return null;
+          }
+          ekt = ir::NdInt { n: el::def(e, sed).known_type };
+          efield = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ekt]);
+          if sx.tp is TyNull {
+            out += [el::cl(e, "OpClearKeyed", [efield, ekt]), el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
+          } else {
+            out += [el::cl(e, "OpCopyRecord", [sx.code, efield, ekt])];
+          }
+          continue;
+        }
+        if el_types::is_pointer(at) {
+          amp_inner = match e.p.nodes[fe!] { SUnary { op: uo, e: ue } => if uo == "&" { ue } else { null }, _ => null };
+          px = el_ex_assign::expression(e, vars, if amp_inner != null { amp_inner! } else { fe! });
+          out += [el::cl(e, "OpSetDbRef", [r, ir::NdInt { n: fpos }, if px.tp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { px.code }])];
+          continue;
+        }
+        sref = struct_ref(e, el_types::base(at));
+        if sref >= 0 {
+          ix = el_ex_assign::expression(e, vars, fe!);
+          if el_types::is_unknown(ix.tp) {
+            return null;
+          }
+          ikt = ir::NdInt { n: el::def(e, sref).known_type };
+          out += [el::cl(e, "OpCopyRecord", [ix.code, el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ikt]), ikt])];
+          continue;
+        }
+        if at is TyTuple { elems } {
+          tx = el_ex_assign::expression(e, vars, fe!);
+          tw = el_ex_object::tuple_field_set(e, vars, elems, r, fpos, tx.code, tx.tp, "tuple_field_set_via_assign");
+          if tw == null {
+            return null;
+          }
+          out += [tw!];
+          continue;
+        }
+        x = el_ex_assign::expression(e, vars, fe!);
+        if el_types::base(at) is TyText {
+          c = stored(e, vars, x, at);
+          if c == null {
+            refuse_known(e, x.tp, "an update field value its type converts: {display_type_name(e, x.tp)} to {display_type_name(e, at)}");
+            return null;
+          }
+          out += [el::cl(e, "OpSetTextReplace", [r, ir::NdInt { n: fpos }, c!])];
+        } else if el_convert::plain_scalar(at) || el_convert::plain_enum(at) || (el_types::base(at) is TyFunction) {
+          c = if el_types::base(at) is TyFunction { x.code } else { stored(e, vars, x, at) };
+          if c == null {
+            refuse_known(e, x.tp, "an update field value its type converts: {display_type_name(e, x.tp)} to {display_type_name(e, at)}");
+            return null;
+          }
+          out += [el_ex_object::set_field(e, d, a, r, c!)];
+        } else {
+          el::refuse(e, "an update of a field of this type: {display_type_name(e, at)}");
+          return null;
+        }
+      },
+      _ => {
+        el::refuse(e, "a field initialiser of this form in an update");
+        return null;
+      }
+    }
+  }
+  out
 }

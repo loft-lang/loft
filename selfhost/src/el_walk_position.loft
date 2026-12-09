@@ -3374,4 +3374,453 @@ pub fn register_moved_vector_walks(e: el::El) {
   for dg in all_diags {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", dg.msg, dg.file, dg.line, 1);
   }
+  check_cursor_replace_cross_args(e);
+}
+
+struct CursorVarPlaces {
+  v: integer,
+  places: vector<el_walk_places::ReplacePlace>
+}
+
+struct CursorCopyPair {
+  dst: integer,
+  src: integer
+}
+
+fn is_collection_cursor_callee(e: el::El, cd: integer) -> boolean {
+  if cd < 0 || cd >= len(e.b.data.definitions) {
+    return false;
+  }
+  cdef = el::def(e, cd);
+  if !(el_types::base(cdef.returned[0] ?? ir::TyVoid) is TyIterator) || len(cdef.attributes) == 0 {
+    return false;
+  }
+  if cdef.name.contains("___cursor_vector") || cdef.name.contains("___cursor_slice") {
+    return true;
+  }
+  if cdef.position.file == "<cursor>" {
+    p0 = el_types::base(el_types::peel_link(cdef.attributes[0]!.typedef[0] ?? ir::TyVoid));
+    return el_types::is_collection(p0);
+  }
+  false
+}
+
+fn collect_direct_replace_writes(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  out: &vector<el_walk_places::ReplacePlace>
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var, inner } => {
+      if !(el_ir::unspan(inner) is NdNull) && var >= 0 && var < len(f.variables) {
+        vtp = f.variables[var]!.type_def[0] ?? ir::TyVoid;
+        if el_types::base(vtp) is TyRefVar {
+          p0 = el_walk_places::resolve_full_place(el_walk_places::ReplacePlace { valid: true, root: var, steps: [] }, links, aliases);
+          el_walk_places::push_unique_place(out, p0);
+        }
+      }
+    },
+    NdCall { def_nr: cd, args } => {
+      if cd >= 0 && cd < len(e.b.data.definitions) {
+        nm = el::def(e, cd).name;
+        target_idx = -1;
+        if (nm == "OpReplaceVector" || nm == "OpClearVector" || nm == "OpClearKeyed") && len(args) >= 1 {
+          target_idx = 0;
+        } else if nm == "OpReplaceKeyed" && len(args) >= 2 {
+          target_idx = 1;
+        } else if nm == "OpCopyRecord" && len(args) >= 3 {
+          raw_tp = match el_ir::unspan(args[2]!) { NdInt { n: rt } => rt, _ => -1 };
+          if raw_tp >= 0 && (raw_tp & 16384) == 0 {
+            target_idx = 1;
+          }
+        }
+        if target_idx >= 0 {
+          raw = el_walk_places::replace_place_of(e, f, args[target_idx]!);
+          if raw.valid {
+            el_walk_places::push_unique_place(out, el_walk_places::resolve_full_place(raw, links, aliases));
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    collect_direct_replace_writes(e, f, ch, links, aliases, out);
+  }
+}
+
+fn walk_call_replace_effects(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  fnrefs: vector<el_walk_places::FnRefEntry>,
+  clos_builds: vector<el_walk_places::ClosCapEntry>,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  replace_map: vector<FnEffects>,
+  out: &vector<el_walk_places::ReplacePlace>
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr: callee, args } => {
+      map_callee_effects(e, f, callee, args, 65535, clos_builds, links, aliases, replace_map, out);
+    },
+    NdCallRef { var: fn_var, args } => {
+      for t in el_walk_places::lookup_fnref_targets(fnrefs, fn_var) {
+        map_callee_effects(e, f, t.d_nr, args, t.clos_var, clos_builds, links, aliases, replace_map, out);
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    walk_call_replace_effects(e, f, ch, fnrefs, clos_builds, links, aliases, replace_map, out);
+  }
+}
+
+fn upsert_cursor_var_place(map: &vector<CursorVarPlaces>, v: integer, p: el_walk_places::ReplacePlace) -> boolean {
+  if !p.valid || v < 0 {
+    return false;
+  }
+  for entry in map {
+    if entry.v == v {
+      before = len(entry.places);
+      pts = entry.places;
+      el_walk_places::push_unique_place(pts, p);
+      if len(pts) > before {
+        map[entry#index].places = pts;
+        return true;
+      }
+      return false;
+    }
+  }
+  map += [CursorVarPlaces { v: v, places: [p] }];
+  true
+}
+
+fn lookup_cursor_var_places(map: vector<CursorVarPlaces>, v: integer) -> vector<el_walk_places::ReplacePlace> {
+  for entry in map {
+    if entry.v == v {
+      return entry.places;
+    }
+  }
+  []
+}
+
+fn scan_cursor_binds(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  enclosing_lhs: integer,
+  var_map: &vector<CursorVarPlaces>,
+  copies: &vector<CursorCopyPair>,
+  has_cursor: &boolean
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var: lhs, inner: rhs } => {
+      match el_ir::unspan(rhs) {
+        NdVar { n: src } => { copies += [CursorCopyPair { dst: lhs, src: src }]; },
+        _ => {}
+      }
+      scan_cursor_binds(e, f, rhs, links, aliases, lhs, var_map, copies, has_cursor);
+      return;
+    },
+    NdCall { def_nr: cd, args } => {
+      for a in args {
+        scan_cursor_binds(e, f, a, links, aliases, enclosing_lhs, var_map, copies, has_cursor);
+      }
+      if is_collection_cursor_callee(e, cd) && len(args) >= 1 {
+        has_cursor = true;
+        if enclosing_lhs >= 0 {
+          raw = el_walk_places::replace_place_of(e, f, args[0]!);
+          if raw.valid {
+            _ = upsert_cursor_var_place(var_map, enclosing_lhs, el_walk_places::resolve_full_place(raw, links, aliases));
+          }
+        }
+      }
+      return;
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    scan_cursor_binds(e, f, ch, links, aliases, enclosing_lhs, var_map, copies, has_cursor);
+  }
+}
+
+fn collect_arg_cursor_places(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  var_map: vector<CursorVarPlaces>,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  out: &vector<el_walk_places::ReplacePlace>
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n: v } => {
+      for cp in lookup_cursor_var_places(var_map, v) {
+        el_walk_places::push_unique_place(out, cp);
+      }
+    },
+    NdCall { def_nr: cd, args } => {
+      if is_collection_cursor_callee(e, cd) && len(args) >= 1 {
+        raw = el_walk_places::replace_place_of(e, f, args[0]!);
+        if raw.valid {
+          el_walk_places::push_unique_place(out, el_walk_places::resolve_full_place(raw, links, aliases));
+        }
+        return;
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    collect_arg_cursor_places(e, f, ch, var_map, links, aliases, out);
+  }
+}
+
+fn orig_callee_name_for_diag(nm: text) -> text {
+  if nm.starts_with("n_") {
+    return nm[2..];
+  }
+  if nm.starts_with("t_") {
+    i = 2;
+    n = 0;
+    while i < len(nm) && nm[i] >= '0' && nm[i] <= '9' {
+      n = n * 10 + ((nm[i] as integer) - ('0' as integer));
+      i += 1;
+    }
+    if n > 0 && i + n < len(nm) && nm[i + n] == '_' {
+      return nm[i + n + 1..];
+    }
+  }
+  nm
+}
+
+fn written_var_name_for_diag(f: ir::Function, v: integer) -> text {
+  if v < 0 || v >= len(f.variables) {
+    return "";
+  }
+  nm = f.variables[v]!.name;
+  h = nm.rfind("#");
+  if h == null {
+    return nm;
+  }
+  tail = nm[h! + 1..];
+  if len(tail) == 0 {
+    return nm;
+  }
+  for ch in tail {
+    if ch < '0' || ch > '9' {
+      return nm;
+    }
+  }
+  nm[0..h!]
+}
+
+fn walk_cursor_replace_calls(
+  e: el::El,
+  f: ir::Function,
+  file: text,
+  node: ir::Node,
+  cur_line: integer,
+  replace_map: vector<FnEffects>,
+  var_map: vector<CursorVarPlaces>,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdBlock { block } => {
+      if len(block) > 0 {
+        ln = cur_line;
+        for op in block[0]!.operators {
+          match el_ir::unspan(op) {
+            NdLine { n: nl } => { ln = nl; },
+            _ => { walk_cursor_replace_calls(e, f, file, op, ln, replace_map, var_map, links, aliases); }
+          }
+        }
+      }
+      return;
+    },
+    NdLoop { block } => {
+      if len(block) > 0 {
+        ln = cur_line;
+        for op in block[0]!.operators {
+          match el_ir::unspan(op) {
+            NdLine { n: nl } => { ln = nl; },
+            _ => { walk_cursor_replace_calls(e, f, file, op, ln, replace_map, var_map, links, aliases); }
+          }
+        }
+      }
+      return;
+    },
+    NdInsert { items } => {
+      ln = cur_line;
+      for op in items {
+        match el_ir::unspan(op) {
+          NdLine { n: nl } => { ln = nl; },
+          _ => { walk_cursor_replace_calls(e, f, file, op, ln, replace_map, var_map, links, aliases); }
+        }
+      }
+      return;
+    },
+    NdCall { def_nr: callee, args } => {
+      entries = lookup_effects(replace_map, callee);
+      if len(entries) > 0 && callee >= 0 && callee < len(e.b.data.definitions) {
+        cdef = el::def(e, callee);
+        seen_pairs: vector<text> = [];
+        for en in entries {
+          if (en.slot & el_walk_places::CAPTURE_SLOT_BIT) != 0 || en.slot < 0 || en.slot >= len(args) {
+            continue;
+          }
+          k = en.slot;
+          c_base = el_walk_places::replace_place_of(e, f, args[k]!);
+          if !c_base.valid {
+            continue;
+          }
+          write_place = el_walk_places::resolve_full_place(el_walk_places::with_suffix(c_base, en.steps), links, aliases);
+          if !write_place.valid {
+            continue;
+          }
+          for other_arg in args {
+            j = other_arg#index;
+            pkey = "{k}:{j}";
+            if j == k || seen_pairs.contains(pkey) || j >= len(cdef.attributes) {
+              continue;
+            }
+            atp = el_types::base(el_types::peel_link(cdef.attributes[j]!.typedef[0] ?? ir::TyVoid));
+            if !(atp is TyIterator) {
+              continue;
+            }
+            cur_places: vector<el_walk_places::ReplacePlace> = [];
+            collect_arg_cursor_places(e, f, other_arg, var_map, links, aliases, cur_places);
+            hit = false;
+            for cp in cur_places {
+              if el_walk_places::replaces(e.b, write_place, cp) {
+                hit = true;
+                break;
+              }
+            }
+            if hit {
+              seen_pairs += [pkey];
+              cname = written_var_name_for_diag(f, write_place.root);
+              fname = orig_callee_name_for_diag(cdef.name);
+              cparam = if k < len(cdef.attributes) { cdef.attributes[k]!.name } else { cname };
+              vparam = cdef.attributes[j]!.name;
+              msg = "cannot pass both `{cname}` and a cursor over it to `{fname}` — `{fname}` gives `{cparam}` a new value while `{vparam}` steps it; step the cursor before replacing `{cname}`, or pass a copy";
+              diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", msg, file, cur_line, 1);
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    walk_cursor_replace_calls(e, f, file, ch, cur_line, replace_map, var_map, links, aliases);
+  }
+}
+
+fn check_cursor_replace_cross_args(e: el::El) {
+  any_cursor = false;
+  fn_links: vector<FnLinkTable> = [];
+  fn_aliases: vector<FnLinkTable> = [];
+  for def in e.b.data.definitions {
+    d_nr = def#index;
+    if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    code = def.code[0]!;
+    links = el_walk_places::collect_local_links(e, def.variables, code);
+    aliases = el_walk_places::collect_local_source_aliases(e, def.variables, code);
+    if len(links) > 0 { fn_links += [FnLinkTable { d_nr: d_nr, entries: links }]; }
+    if len(aliases) > 0 { fn_aliases += [FnLinkTable { d_nr: d_nr, entries: aliases }]; }
+    if !is_def_done(e, d_nr) {
+      vm_tmp: vector<CursorVarPlaces> = [];
+      cp_tmp: vector<CursorCopyPair> = [];
+      hc = false;
+      scan_cursor_binds(e, def.variables, code, links, aliases, -1, vm_tmp, cp_tmp, hc);
+      if hc {
+        any_cursor = true;
+      }
+    }
+  }
+  if !any_cursor {
+    return;
+  }
+  max_steps = 8;
+  replace_map: vector<FnEffects> = [];
+  for def in e.b.data.definitions {
+    d_nr = def#index;
+    if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    links = lookup_fn_links(fn_links, d_nr);
+    aliases = lookup_fn_links(fn_aliases, d_nr);
+    direct: vector<el_walk_places::ReplacePlace> = [];
+    collect_direct_replace_writes(e, def.variables, def.code[0]!, links, aliases, direct);
+    for p in direct {
+      _ = record_param_or_capture_effect(d_nr, p, def.variables, max_steps, replace_map);
+    }
+  }
+  changed = len(replace_map) > 0;
+  while changed {
+    changed = false;
+    for def in e.b.data.definitions {
+      d_nr = def#index;
+      if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+        continue;
+      }
+      code = def.code[0]!;
+      links = lookup_fn_links(fn_links, d_nr);
+      aliases = lookup_fn_links(fn_aliases, d_nr);
+      fnrefs = el_walk_places::collect_fnref_targets(code);
+      clos_builds = el_walk_places::collect_closure_builds(e, def.variables, code);
+      cw: vector<el_walk_places::ReplacePlace> = [];
+      walk_call_replace_effects(e, def.variables, code, fnrefs, clos_builds, links, aliases, replace_map, cw);
+      for p in cw {
+        if record_param_or_capture_effect(d_nr, p, def.variables, max_steps, replace_map) {
+          changed = true;
+        }
+      }
+    }
+  }
+  if len(replace_map) == 0 {
+    return;
+  }
+  for def in e.b.data.definitions {
+    d_nr = def#index;
+    if def.def_type != el::DT_FUNCTION || is_def_done(e, d_nr) || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    code = def.code[0]!;
+    links = lookup_fn_links(fn_links, d_nr);
+    aliases = lookup_fn_links(fn_aliases, d_nr);
+    var_map: vector<CursorVarPlaces> = [];
+    copies: vector<CursorCopyPair> = [];
+    hc = false;
+    scan_cursor_binds(e, def.variables, code, links, aliases, -1, var_map, copies, hc);
+    if !hc {
+      continue;
+    }
+    prop = true;
+    while prop {
+      prop = false;
+      for cp in copies {
+        for pl in lookup_cursor_var_places(var_map, cp.src) {
+          if upsert_cursor_var_place(var_map, cp.dst, pl) {
+            prop = true;
+          }
+        }
+      }
+    }
+    walk_cursor_replace_calls(e, def.variables, def.position.file, code, def.position.line, replace_map, var_map, links, aliases);
+  }
 }

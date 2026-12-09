@@ -647,6 +647,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     return true;
   }
   code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = el_ex_loop::settle_parametric_yield_copies(e, d, code);
+  e.b.data.definitions[d].code = [code];
   // `push_deferred_fnref_buffers`: a call through a function value that answers a text is
   // handed its work buffers here, where the instance knows the value answers one — each a
   // `__work_cN` of the instance's own, set empty at the body's head.

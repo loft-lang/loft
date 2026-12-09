@@ -4498,8 +4498,9 @@ fn vector_shift_sites_notify_active_walks() {
 #[test]
 fn loft_in_loft_fails_tsv_only_shrinks() {
     // The port's 674 plus 81 programs #2862's language changes moved past it = 755; the
-    // #2865 join's run then lists 80 of them passing and 16 cells its own changes added = 691.
-    const MAX_LIL_FAILS: usize = 691;
+    // #2865 join's run then lists 80 of them passing and 16 cells its own changes added = 691;
+    // the port's next batch (36/36 docs introspect parity, casts, slices, updates) passes 24 more = 667.
+    const MAX_LIL_FAILS: usize = 667;
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let tsv = root.join("selfhost/bench/loft_in_loft.fails.tsv");
