@@ -629,35 +629,33 @@ pub fn checkpoint_phase(phase: &'static str) {
     }
 }
 
+/// Is the deadline armed?  A caller that must compute a breadcrumb first asks this, so the
+/// disabled path stays one relaxed load.
+#[inline]
+pub fn armed() -> bool {
+    ARMED.load(Ordering::Relaxed)
+}
+
 /// Compiler pass per-definition checkpoint — names the pass (`phase`) and the definition
-/// `d_nr` (`original_name` or `name`, plus its declaration `file:line`), and cooperatively
-/// exits with `124` if the deadline has been reached.
+/// (`name`, declared at `file:line`), and cooperatively exits with `124` if the deadline has
+/// been reached.  `data::checkpoint_def` reads those from a definition number.
 ///
 /// Hot path when disabled: one relaxed atomic load + branch, return.
 #[inline]
-pub fn checkpoint_def(phase: &'static str, data: &crate::data::Data, d_nr: u32) {
+pub fn checkpoint_named(phase: &'static str, name: &str, file: &str, line: u32) {
     if !ARMED.load(Ordering::Relaxed) {
         return;
     }
     if let Ok(mut bc) = BREADCRUMB.try_lock() {
-        let def = data.def(d_nr);
-        let pos = def.position();
-        let orig = def.original_name();
-        let name = if orig.is_empty() {
-            def.name()
-        } else {
-            orig.as_str()
-        };
         bc.phase = phase;
         bc.fn_name = "";
         bc.parse_fn.clear();
         bc.parse_fn.push_str(name);
-        let file = pos.file.as_str();
         if bc.file != file {
             bc.file.clear();
             bc.file.push_str(file);
         }
-        bc.line = pos.line;
+        bc.line = line;
     }
     if deadline_reached() {
         graceful_exit();

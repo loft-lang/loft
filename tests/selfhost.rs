@@ -82,22 +82,56 @@ fn the_selfhost_tests_pass_on_an_emitted_image() {
         }
     });
 
-    let tested = loft::platform::process::harness_command(loft())
-        .arg("test")
-        .args(std::env::var("LOFT_SELFHOST_BACKEND").ok())
-        .current_dir(root().join("selfhost"))
-        .env("LOFT_SELFHOST_IMAGE", &image)
-        .env("LOFT_SELFHOST_KERNELS", &kernels)
-        .env("LOFT_SELFHOST_NOT_AN_IMAGE", &not_an_image)
-        .env("LOFT_TIMEOUT", "120")
-        .output()
-        .expect("run loft test");
+    // Each test file imports whole library packages (`use loft_ir;` loads every module of
+    // `loft_ir`), so each pays for compiling them; the files are independent, so they run side
+    // by side as the kernels do.  In one `loft test` they took the test past the duration gate.
+    let files: Vec<PathBuf> = fa::read_dir(root().join("selfhost/tests"))
+        .expect("selfhost/tests")
+        .into_iter()
+        .map(|entry| entry.os_spelling())
+        .filter(|f| fa::extension(f).as_deref() == Some("loft"))
+        .collect();
+    assert!(!files.is_empty(), "selfhost/tests holds no test file");
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failures = std::sync::Mutex::new(Vec::<String>::new());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(file) = files.get(i) else {
+                        break;
+                    };
+                    let tested = loft::platform::process::harness_command(loft())
+                        .arg("test")
+                        .args(std::env::var("LOFT_SELFHOST_BACKEND").ok())
+                        .arg(file)
+                        .current_dir(root().join("selfhost"))
+                        .env("LOFT_SELFHOST_IMAGE", &image)
+                        .env("LOFT_SELFHOST_KERNELS", &kernels)
+                        .env("LOFT_SELFHOST_NOT_AN_IMAGE", &not_an_image)
+                        .env("LOFT_TIMEOUT", "120")
+                        .output()
+                        .expect("run loft test");
+                    let out = String::from_utf8_lossy(&tested.stdout);
+                    if !(tested.status.success() && out.contains("passed") && !out.contains("FAIL"))
+                    {
+                        let err = String::from_utf8_lossy(&tested.stderr);
+                        failures
+                            .lock()
+                            .expect("failures")
+                            .push(format!("{}:\n{out}\n{err}", file.display()));
+                    }
+                }
+            });
+        }
+    });
     let _ = fa::remove_dir_all(&tmp);
-    let out = String::from_utf8_lossy(&tested.stdout);
-    let err = String::from_utf8_lossy(&tested.stderr);
+    let failures = failures.into_inner().expect("failures");
     assert!(
-        tested.status.success() && out.contains("passed") && !out.contains("FAIL"),
-        "selfhost tests:\n{out}\n{err}"
+        failures.is_empty(),
+        "selfhost tests:\n{}",
+        failures.join("\n")
     );
 }
 

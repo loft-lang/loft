@@ -2555,7 +2555,7 @@ fn emit_unit_with(
     let split = split_units_asked(hosted.is_some() || shape.browser || shape.wasm);
     cx.split_units.set(split);
     for &d in &fns {
-        crate::timeout::checkpoint_def("codegen-c", data, d);
+        crate::data::checkpoint_def("codegen-c", data, d);
         let (sig, body) =
             function(&cx, &crate::twins::TwinKey::plain(d)).map_err(|why| Refusal {
                 function: data.def(d).original_name().clone(),

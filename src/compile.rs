@@ -296,7 +296,7 @@ pub fn byte_code_from(
         {
             continue;
         }
-        crate::timeout::checkpoint_def("codegen-bytecode", data, d_nr);
+        crate::data::checkpoint_def("codegen-bytecode", data, d_nr);
         // loft#665 piece 3 — an internal panic in codegen names the user's function rather
         // than only a compiler source line (loft#662 reported `codegen.rs:2955`, which told
         // the reporter nothing about their program).

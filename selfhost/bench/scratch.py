@@ -682,4 +682,38 @@ def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
             os.chmod(tmp_w, 0o755)
         os.replace(tmp_w, wrap_path)
     _prune_tool_cache(cache_base, "run_front")
-    return _copy_out(wrap_dir, wrap_name)
+    if out is None:
+        return wrap_path
+    # An `--out` directory is shipped on its own (CI uploads it as an artifact), so the wrapper
+    # written there carries the three stages beside it and names them from its own directory.
+    os.makedirs(out, exist_ok=True)
+    stages = []
+    for exe in (el_exe, mid_exe, vm_exe):
+        name = os.path.basename(exe)
+        dst = os.path.join(out, "stages", name)
+        if os.path.isdir(dst):
+            shutil.rmtree(dst)
+        shutil.copytree(os.path.dirname(exe), dst)
+        stages.append(os.path.join("stages", name, name))
+    out_path = os.path.join(out, wrap_name)
+    if os.name == "nt":
+        body = (
+            f'@set "LOFT_LIL_ELAB=%~dp0{stages[0]}"\r\n'
+            f'@set "LOFT_LIL_MIDDLE=%~dp0{stages[1]}"\r\n'
+            f'@set "LOFT_LIL_VM=%~dp0{stages[2]}"\r\n'
+            f'@"{sys.executable}" "{driver_py}" %*\r\n'
+        )
+    else:
+        body = (
+            "#!/bin/sh\n"
+            'd=$(cd "$(dirname "$0")" && pwd)\n'
+            f'export LOFT_LIL_ELAB="$d/{stages[0]}"\n'
+            f'export LOFT_LIL_MIDDLE="$d/{stages[1]}"\n'
+            f'export LOFT_LIL_VM="$d/{stages[2]}"\n'
+            f'exec "{sys.executable}" "{driver_py}" "$@"\n'
+        )
+    with open(out_path, "w", encoding="utf-8") as fh:
+        fh.write(body)
+    if os.name != "nt":
+        os.chmod(out_path, 0o755)
+    return out_path

@@ -451,8 +451,8 @@ pub struct ReshapeRefusal {
 /// @C79 — ownership stays internal: a reshape under a live `&` is refused, never silently copied.
 #[must_use]
 pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<ReshapeRefusal> {
-    let _param_writes = crate::parser::param_writes_summary(data);
-    let _written_params = crate::use_analysis::written_params_summary(data);
+    let _param_writes = crate::parser::param_writes_summary_lazy(data);
+    let _written_params = crate::use_analysis::written_params_summary_lazy(data);
     let removed = removed_params_map(data);
     // @FR-B-Ref-Reshape — *"The disturbance may be in this frame or in anything the frame
     // CALLS"*, and `(B-Disturb)` states the same for all four events: *"an event disturbs
@@ -487,7 +487,7 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
     let written = super::nested_ref_args::whole_written_ref_params(data);
     let mut handoff_memo = super::param_handoff::Memo::default();
     for d_nr in 0..data.definitions() {
-        crate::timeout::checkpoint_def("parse/reshape-refusals", data, d_nr);
+        crate::data::checkpoint_def("parse/reshape-refusals", data, d_nr);
         out.extend(def_reshape_refusals(
             data, d_nr, &removed, disturbed, database,
         ));

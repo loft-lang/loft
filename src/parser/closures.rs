@@ -1181,6 +1181,26 @@ pub(crate) type ParamWrites = crate::fxhash::FxHashMap<u32, Vec<bool>>;
 
 /// Compute the summary for `data` and answer [`callee_param_writes`] from it until dropped.
 pub(crate) fn param_writes_summary(data: &Data) -> ParamWritesSummary {
+    data.param_writes
+        .open(crate::data::Lazy::Ready(param_writes_of(data)))
+}
+
+/// [`param_writes_summary`], computed on the span's first read: for a span whose code holds
+/// the `Data` shared, where a phase that never asks should not pay for it.
+pub(crate) fn param_writes_summary_lazy(data: &Data) -> ParamWritesSummary {
+    data.param_writes
+        .open(crate::data::Lazy::<ParamWrites>::Pending)
+}
+
+/// Compute a lazy [`param_writes_summary_lazy`] span now, if it is still pending: a pass that
+/// changes bodies calls it before its first change, so the summary describes the bodies the
+/// pass found, as an eager one would.
+pub(crate) fn settle_param_writes(data: &Data) {
+    data.param_writes
+        .with_lazy(|| param_writes_of(data), |_: Option<&mut ParamWrites>| ());
+}
+
+fn param_writes_of(data: &Data) -> ParamWrites {
     let mut cur: crate::fxhash::FxHashMap<u32, Vec<bool>> = crate::fxhash::FxHashMap::default();
     let fns: Vec<u32> = (0..data.definitions())
         .filter(|&d| *data.def(d).code() != Value::Null && !data.def(d).attributes().is_empty())
@@ -1237,11 +1257,13 @@ pub(crate) fn param_writes_summary(data: &Data) -> ParamWritesSummary {
             }
         }
     }
-    data.param_writes.open(cur)
+    cur
 }
 
 /// The summary's answer for `fn_nr`, when one is open for this `Data` and holds it.
 fn summarised_param_writes(data: &Data, fn_nr: u32) -> Option<Vec<bool>> {
-    data.param_writes
-        .with(|m: Option<&mut ParamWrites>| m.as_ref()?.get(&fn_nr).cloned())
+    data.param_writes.with_lazy(
+        || param_writes_of(data),
+        |m: Option<&mut ParamWrites>| m.as_ref()?.get(&fn_nr).cloned(),
+    )
 }

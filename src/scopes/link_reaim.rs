@@ -890,7 +890,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
     type Found = (Vec<Rebind>, Vec<RemovalFollow>);
     let mut plans: Vec<(u32, Found)> = Vec::new();
     for d in candidates {
-        crate::timeout::checkpoint_def("parse/reshape-refusals", data, d);
+        crate::data::checkpoint_def("parse/reshape-refusals", data, d);
         let def = data.def(d);
         let found = super::view_walk::ViewWalk::link_reaims(
             &def.code,

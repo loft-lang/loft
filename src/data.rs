@@ -6155,6 +6155,39 @@ impl ScopedCell {
         }))
     }
 
+    /// Run `f` on a [`Lazy`] span's value, computing it with `make` on the span's first read.
+    /// Outside any span, and while `make` runs (a read it makes itself), `f` sees `None`: the
+    /// caller answers as it does with no span open.  Only a span whose code holds the `Data`
+    /// shared may be lazy — its bodies are the same at its first read as at its opening.
+    ///
+    /// # Panics
+    /// When one memo is read as two types, as [`Self::with`].
+    pub fn with_lazy<T: Send + 'static, R>(
+        &self,
+        make: impl FnOnce() -> T,
+        f: impl FnOnce(Option<&mut T>) -> R,
+    ) -> R {
+        let pending = self.with(|m: Option<&mut Lazy<T>>| match m {
+            Some(l @ Lazy::Pending) => {
+                *l = Lazy::Computing;
+                true
+            }
+            _ => false,
+        });
+        if pending {
+            let value = make();
+            self.with(|m: Option<&mut Lazy<T>>| {
+                if let Some(l) = m {
+                    *l = Lazy::Ready(value);
+                }
+            });
+        }
+        self.with(|m: Option<&mut Lazy<T>>| match m {
+            Some(Lazy::Ready(v)) => f(Some(v)),
+            _ => f(None),
+        })
+    }
+
     /// Open a span holding `value` until the answered guard drops.
     pub fn open<T: Send + 'static>(&self, value: T) -> ScopedSpan {
         let mut slot = self
@@ -6179,6 +6212,16 @@ impl ScopedCell {
             prev,
         }
     }
+}
+
+/// A span value computed on its first read ([`ScopedCell::with_lazy`]): a phase that never
+/// asks pays nothing for it.
+pub enum Lazy<T> {
+    /// Opened, not yet read.
+    Pending,
+    /// Being computed; a read from inside the computation answers as no span would.
+    Computing,
+    Ready(T),
 }
 
 /// The open span of a [`ScopedCell`]; dropping it restores the value the span replaced.
@@ -17680,4 +17723,23 @@ pub(crate) fn tag_read_payload<'a>(
         return None;
     };
     (is_zero(zero) && is_zero(at) && tag_slot.unspan() == slot.unspan()).then_some(then_arm)
+}
+
+/// The `LOFT_TIMEOUT` breadcrumb for a compiler pass at definition `d_nr`: its source name
+/// (`original_name`, else `name`) and where it is declared.  The lookup lives here so the
+/// timeout module, a runtime one, names no compiler data.
+#[inline]
+pub fn checkpoint_def(phase: &'static str, data: &Data, d_nr: u32) {
+    if !crate::timeout::armed() {
+        return;
+    }
+    let def = data.def(d_nr);
+    let pos = def.position();
+    let orig = def.original_name();
+    let name = if orig.is_empty() {
+        def.name()
+    } else {
+        orig.as_str()
+    };
+    crate::timeout::checkpoint_named(phase, name, pos.file.as_str(), pos.line);
 }

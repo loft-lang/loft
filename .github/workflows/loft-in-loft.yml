@@ -113,7 +113,10 @@ jobs:
           merge-multiple: true
           path: target/lil-bin
       - name: Mark binaries executable
-        run: chmod +x target/lil-bin/loft target/lil-bin/run_front target/lil-bin/cgen
+        # The artifact drops the executable bit; `stages/` holds run_front's three stage binaries.
+        run: |
+          chmod +x target/lil-bin/loft target/lil-bin/run_front target/lil-bin/cgen
+          find target/lil-bin/stages -type f -exec chmod +x {} +
       - name: Corpus programs (shard ${{ matrix.shard }}/4) through both halves
         run: |
           set -o pipefail
