@@ -1239,7 +1239,8 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
         has_self = len(params) > 0 && (match e.p.nodes[params[0]!]! { SParam { name: pn } => pn == "self", _ => false });
         if !has_self && !is_op {
           for sd in b.data.definitions {
-            if sd#index < std_upto && sd.def_type == 1 && sd.name == "n_{fnm}" {
+            // (`@FR-F-Std`: only a `pub` name is the standard library's in a program.)
+            if sd#index < std_upto && sd.def_type == 1 && sd.pub_visible && sd.name == "n_{fnm}" {
               el::diag_error(e, at, "`{fnm}` is a standard-library function, and its name is reserved for it");
               break;
             }

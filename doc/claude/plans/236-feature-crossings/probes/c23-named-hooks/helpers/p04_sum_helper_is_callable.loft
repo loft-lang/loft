@@ -3,4 +3,5 @@
 // @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
 // a rewrite's helper is callable.
 // TODAY: 16
+// AFTER C23-R6: error: Unknown function vector_sum_int
 fn main() { println("{vector_sum_int([1, 2, 3], 10)}"); }

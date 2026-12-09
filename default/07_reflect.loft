@@ -259,7 +259,7 @@ pub struct ValueInfo {
 /// (`f(5)`) is a compile error naming it ("field_value needs a record — integer
 /// has no fields to read").
 // @FR-G-Mono
-pub fn reflect_field(value: const TypeInfo, position: integer, kt: integer) -> ValueInfo;
+fn reflect_field(value: const TypeInfo, position: integer, kt: integer) -> ValueInfo;
 #impure(host_io)
 
 /// The value at the end of a PATH of positions — `field_value(x, [8, 0])`.
@@ -288,5 +288,5 @@ pub fn reflect_field(value: const TypeInfo, position: integer, kt: integer) -> V
 /// field there.
 ///
 /// A one-element path is the single-position form, and answers identically.
-pub fn reflect_field_path(value: const TypeInfo, path: const vector<integer>, kt: integer) -> ValueInfo;
+fn reflect_field_path(value: const TypeInfo, path: const vector<integer>, kt: integer) -> ValueInfo;
 #impure(host_io)

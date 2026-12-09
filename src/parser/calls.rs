@@ -146,6 +146,14 @@ impl Parser {
                     self.data.select_fn(source, name, types)
                 }
             };
+            // `@FR-F-Std` (C23-R6) — a bare name the program wrote reaches the standard
+            // library's `pub` items only: a private one (an operator function, a lowering
+            // target) leaves the name to the program's own definition, or to none.
+            let d = if self.default || source != u16::MAX {
+                d
+            } else {
+                self.data.written_or_own(d, &format!("n_{name}"))
+            };
             // loft#2331 (`@FR-B-Scope`: a file's declarations hold in any order) — pass 1
             // has not registered a function this file declares BELOW the call, so the name
             // reaches another file's definition of it: a library's own `type_named(a, b)`

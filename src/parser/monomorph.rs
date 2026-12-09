@@ -755,6 +755,8 @@ impl Parser {
                     && *d != u32::MAX
                     && (*d as usize) < self.data.definitions.len()
                     && self.data.def(*d).name().starts_with("n_parallel_")
+                    // C23-R2: the stdlib's builtin, not a program's `parallel_…` (`@FR-F-Std`).
+                    && self.data.def(*d).is_stdlib()
                 {
                     for a in args {
                         if let Value::Int(w) = a.unspan()
@@ -929,6 +931,8 @@ impl Parser {
                     && *d != u32::MAX
                     && (*d as usize) < self.data.definitions.len()
                     && self.data.def(*d).name().starts_with("n_parallel_")
+                    // C23-R2: the stdlib's builtin, not a program's `parallel_…` (`@FR-F-Std`).
+                    && self.data.def(*d).is_stdlib()
                 {
                     for a in args.iter_mut() {
                         if let Value::Int(w) = a

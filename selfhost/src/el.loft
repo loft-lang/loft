@@ -1052,12 +1052,56 @@ pub fn variant_of(el: El, d: integer, name: text) -> integer {
   -1
 }
 
+// `Data::def_nr`, the compiler's lookup (`@FR-F-Std`, C23-R6): a standard-library item that
+// is not `pub` is the compiler's, so it wins over a definition of the same name the current
+// source made for itself.
 pub fn def_nr(el: El, name: text) -> integer {
+  d = own_or_std(el, name);
+  if d >= 0 && def(el, d).source != STD_SOURCE {
+    s = source_nr(el, STD_SOURCE, name);
+    if s >= 0 && !def(el, s).pub_visible {
+      return s;
+    }
+  }
+  d
+}
+
+// `Data::own_or_std`: the current source's own binding of `name`, else the standard library's.
+pub fn own_or_std(el: El, name: text) -> integer {
   d = source_nr(el, el.source, name);
   if d >= 0 || el.source == STD_SOURCE {
     return d;
   }
   source_nr(el, STD_SOURCE, name)
+}
+
+// `Data::written_nr` (`@FR-F-Std`): the definition a name a program WROTE reaches — the
+// source's own first, then the standard library's only when it is `pub`.
+pub fn written_nr(el: El, name: text) -> integer {
+  if el.source == STD_SOURCE {
+    return def_nr(el, name);
+  }
+  own = source_nr(el, el.source, name);
+  if own >= 0 {
+    return own;
+  }
+  s = source_nr(el, STD_SOURCE, name);
+  if s >= 0 && def(el, s).pub_visible { s } else { -1 }
+}
+
+// `Parser::written_def` (`@FR-F-Std`): a lookup of a name the source WROTE, in `source` when
+// the call qualifies it.
+pub fn look_written(el: El, source: integer, name: text) -> integer {
+  if source < 0 { written_nr(el, name) } else { source_nr(el, source, name) }
+}
+
+// `Data::written_or_own`: `d` as a program's call reaches it — a private standard-library
+// definition leaves the name to the source's own `key`, or to none.
+pub fn written_or_own(el: El, d: integer, key: text) -> integer {
+  if d < 0 || el.source == STD_SOURCE || def(el, d).source != STD_SOURCE || def(el, d).pub_visible {
+    return d;
+  }
+  source_nr(el, el.source, key)
 }
 
 // `Parser::cl`: a call of the definition named `op`.

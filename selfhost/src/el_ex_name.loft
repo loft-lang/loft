@@ -736,7 +736,8 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
   }
   // A function's name read as a value: its definition number, typed as the function
   // (`fn_ref_arg_types`); a name bound as a value shadows it.
-  fd = el_ex_object::look(e, source, "n_{name}");
+  // (`@FR-F-Std`: a function the program names, not a private standard-library item.)
+  fd = el::look_written(e, source, "n_{name}");
   if fd >= 0 && el::def(e, fd).def_type == el::DT_FUNCTION {
     return ex(ir::NdInt { n: fd }, el_types::function_value_type(e, fd));
   }

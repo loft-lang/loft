@@ -86,7 +86,6 @@
 <li class="toc-indent"><a href="#stdlib-json">JSON</a></li>
 <li class="toc-indent"><a href="#stdlib-json-reading-values">JSON: reading values</a></li>
 <li class="toc-indent"><a href="#stdlib-json-building-values">JSON: building values</a></li>
-<li class="toc-indent"><a href="#stdlib-json-the-struct-bridge">JSON: the struct bridge</a></li>
 <li class="toc-indent"><a href="#stdlib-type-reflection">Type reflection</a></li>
 </ul>
 </nav>
@@ -233,9 +232,9 @@
   positions = [];
   nexts = [];
   <span class="kw">for</span> c <span class="kw">in</span> <span class="st">"Hi 😊!"</span> {
-    positions += [c#<span class="ty">index</span>];
+    positions += [c#<span class="ty"><a href="stdlib-collections.html">index</a></span>];
     nexts += [c#after];
-    <span class="kw">if</span> c#<span class="ty">index</span> &gt;= <span class="nm">3</span> { result += c; }
+    <span class="kw">if</span> c#<span class="ty"><a href="stdlib-collections.html">index</a></span> &gt;= <span class="nm">3</span> { result += c; }
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(result == <span class="st">"😊!"</span>, <span class="st">"Character iteration was {result}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{positions}"</span> == <span class="st">"[0,1,2,3,7]"</span>, <span class="st">"Character positions was {positions}"</span>);
@@ -1096,8 +1095,8 @@
       labels += <span class="st">","</span>
     }</code></pre>
 <p><code>#index</code> matches <code>#count</code> here: both run 0,1,2,3,4 over the five elements.</p>
-<pre><code>    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v#<span class="ty">index</span> == v#count, <span class="st">"index tracks count: {v#index} vs {v#count}"</span>);
-    index_sum += v#<span class="ty">index</span>;
+<pre><code>    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v#<span class="ty"><a href="stdlib-collections.html">index</a></span> == v#count, <span class="st">"index tracks count: {v#index} vs {v#count}"</span>);
+    index_sum += v#<span class="ty"><a href="stdlib-collections.html">index</a></span>;
     labels += <span class="st">"{v#count}:{v.key}"</span>
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first_key == <span class="st">"Zero"</span>, <span class="st">"First element: {first_key}"</span>);
@@ -1209,7 +1208,7 @@
   value: <span class="ty"><a href="stdlib-types.html">integer</a></span>
 }</code></pre>
 <pre><code><span class="kw">struct</span> <span class="en">Db</span> {
-  map: <span class="ty">index</span> &lt; <span class="en">Elm</span>[nr, -key] &gt;
+  map: <span class="ty"><a href="stdlib-collections.html">index</a></span> &lt; <span class="en">Elm</span>[nr, -key] &gt;
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <h2 id="adding-and-looking-up-records">Adding and Looking Up Records</h2>
@@ -1290,7 +1289,7 @@
   name: <span class="ty"><a href="stdlib-types.html">text</a></span>
 }</code></pre>
 <pre><code><span class="kw">struct</span> <span class="en">Data</span> {
-  h: <span class="ty">hash</span> &lt; <span class="en">Keyword</span>[name] &gt;
+  h: <span class="ty"><a href="stdlib-collections.html">hash</a></span> &lt; <span class="en">Keyword</span>[name] &gt;
 }</code></pre>
 <h2 id="combining-hash-and-vector">Combining Hash and Vector</h2>
 <p>Pairing a hash with a vector on the same record type gives you the best of both worlds: the hash for instant lookup by key, and the vector for iterating in insertion order.</p>
@@ -1300,7 +1299,7 @@
 }</code></pre>
 <pre><code><span class="kw">struct</span> <span class="en">Counting</span> {
   entries: <span class="ty"><a href="stdlib-collections.html">vector</a></span> &lt; <span class="en">Count</span> &gt;,
-  lookup: <span class="ty">hash</span> &lt; <span class="en">Count</span>[t] &gt;
+  lookup: <span class="ty"><a href="stdlib-collections.html">hash</a></span> &lt; <span class="en">Count</span>[t] &gt;
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">fill</span>(c: <span class="en">Counting</span>) {
   c.entries =[
@@ -2093,7 +2092,7 @@ elapsed_ms  = elapsed_us / 1000
 <pre><code><span class="kw">struct</span> <span class="en">Item</span> { key: <span class="ty"><a href="stdlib-types.html">text</a></span>, count: <span class="ty"><a href="stdlib-types.html">integer</a></span> }
 <span class="kw">struct</span> <span class="en">Catalogue</span> {
   all:    <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Item</span>&gt;,
-  by_key: <span class="ty">hash</span>&lt;<span class="en">Item</span>[key]&gt;,
+  by_key: <span class="ty"><a href="stdlib-collections.html">hash</a></span>&lt;<span class="en">Item</span>[key]&gt;,
 }</code></pre>
 <p>A field with a declared default, beside one without.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Tile</span>      { name: <span class="ty"><a href="stdlib-types.html">text</a></span>, palette_pick: <span class="ty"><a href="stdlib-types.html">integer</a></span> = -<span class="nm">1</span> }
@@ -2177,12 +2176,12 @@ elapsed_ms  = elapsed_us / 1000
 <p>On a text loop, <code>c#index</code> is the byte offset of the current character. On a vector loop, <code>v#index</code> is the 0-based element position. Both are called <code>#index</code> but represent different units.</p>
 <pre><code>  v = [<span class="nm">10</span>, <span class="nm">20</span>, <span class="nm">30</span>];
   idx = <span class="nm">0</span>;
-  <span class="kw">for</span> x <span class="kw">in</span> v { idx = x#<span class="ty">index</span>; }
+  <span class="kw">for</span> x <span class="kw">in</span> v { idx = x#<span class="ty"><a href="stdlib-collections.html">index</a></span>; }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(idx == <span class="nm">2</span>, <span class="st">"vector #index: element position (0-based)"</span>);</code></pre>
 <p>Text #index is a byte offset, not a character count:</p>
 <pre><code>  t = <span class="st">"aé"</span>;
   byte_pos = <span class="nm">0</span>;
-  <span class="kw">for</span> c <span class="kw">in</span> t { byte_pos = c#<span class="ty">index</span>; }
+  <span class="kw">for</span> c <span class="kw">in</span> t { byte_pos = c#<span class="ty"><a href="stdlib-collections.html">index</a></span>; }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(byte_pos == <span class="nm">1</span>, <span class="st">"text #index: byte offset of 'é' (byte 1, not char 1)"</span>);</code></pre>
 <h2 id="evaluates-the-left-side-exactly-once"><code>??</code> evaluates the left side exactly once</h2>
 <p>The <code>??</code> operator means "use this value, or if it is null, use the right side instead". The left-hand expression is evaluated exactly once regardless of whether the result is null. The example below uses <code>counted_call</code> (defined above) to verify this.</p>
@@ -2304,7 +2303,7 @@ r = Reading.parse(`{{}}`)     // r.id == 0, r.drift == null
   value: <span class="ty"><a href="stdlib-types.html">integer</a></span>
 }</code></pre>
 <pre><code><span class="kw">struct</span> <span class="en">Item</span> { key: <span class="ty"><a href="stdlib-types.html">text</a></span>, count: <span class="ty"><a href="stdlib-types.html">integer</a></span> }
-<span class="kw">struct</span> <span class="en">Catalogue</span> { all: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Item</span>&gt;, by_key: <span class="ty">hash</span>&lt;<span class="en">Item</span>[key]&gt; }</code></pre>
+<span class="kw">struct</span> <span class="en">Catalogue</span> { all: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Item</span>&gt;, by_key: <span class="ty"><a href="stdlib-collections.html">hash</a></span>&lt;<span class="en">Item</span>[key]&gt; }</code></pre>
 <h2 id="what-went-wrong-json-errors-and-errors">What went wrong — <code>json_errors()</code> and <code>#errors</code></h2>
 <p>Both parse forms report. <code>json_errors()</code> holds the LAST parse's diagnostics and is replaced by the next parse, so a successful parse leaves it empty. It is a TEXT, not a collection — several diagnostics are joined with <code>|</code> — so ask <code>json_errors() != ""</code>, not <code>len(...) &gt; 0</code>, and never loop over it.</p>
 <pre><code>if json_errors() != "" { log_warn(json_errors()); }
@@ -2336,8 +2335,8 @@ User.parse(json_parse(text))   -&gt;  Addr.zip: expected JNumber, got JString
 <span class="kw">struct</span> <span class="en">Pair</span>   { p: (<span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="ty"><a href="stdlib-types.html">text</a></span>) }
 <span class="kw">struct</span> <span class="en">Holder</span> { n: <span class="ty"><a href="stdlib-types.html">integer</a></span>, rows: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Item</span>&gt;? }
 <span class="kw">struct</span> <span class="en">Leaf</span>   { name: <span class="ty"><a href="stdlib-types.html">text</a></span> }
-<span class="kw">struct</span> <span class="en">Pick</span>   { leaves: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Leaf</span>&gt;, best: <span class="ty">reference</span>&lt;<span class="en">Leaf</span>&gt;? }
-<span class="kw">struct</span> <span class="en">Link</span>   { label: <span class="ty"><a href="stdlib-types.html">text</a></span>, to: <span class="ty">reference</span>&lt;<span class="en">Leaf</span>&gt; }</code></pre>
+<span class="kw">struct</span> <span class="en">Pick</span>   { leaves: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Leaf</span>&gt;, best: <span class="ty"><a href="stdlib-text.html">reference</a></span>&lt;<span class="en">Leaf</span>&gt;? }
+<span class="kw">struct</span> <span class="en">Link</span>   { label: <span class="ty"><a href="stdlib-types.html">text</a></span>, to: <span class="ty"><a href="stdlib-text.html">reference</a></span>&lt;<span class="en">Leaf</span>&gt; }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {
   u = <span class="en">User</span> { id: <span class="nm">42</span>, name: <span class="st">"Alice"</span>, email: <span class="st">"alice@example.com"</span> };
   json = <span class="st">"{u:j}"</span>;
@@ -4626,6 +4625,9 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>Where <code>self</code> stands against <code>other</code>, by code point, in the order <code>&lt;</code> uses.</p>
 </div>
 <div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">type</span> <span class="ty"><a href="stdlib-text.html">reference</a></span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(<span class="nm">12</span>)</code></pre>
+</div>
+<div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">split</a></span>(self: <span class="ty"><a href="stdlib-types.html">text</a></span>, separator: <span class="ty"><a href="stdlib-types.html">character</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;</code></pre>
 <p>Splits self on every occurrence of separator and returns the parts as a vector. Use to parse CSV lines or space-separated tokens. Every separator ends a part, so a trailing separator leaves an empty last part (&quot;a,&quot;.split(',') is [&quot;a&quot;, &quot;&quot;]); an empty text has no parts at all.</p>
 </div>
@@ -4673,7 +4675,13 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>Returns a copy of self with every occurrence of value replaced by with.</p>
 </div>
 <h2 id="stdlib-collections">Collections</h2>
-<p class="section-desc">Operations on vector&lt;T&gt; — the primary ordered collection type. Vectors are grown by appending with += and elements are accessed by index. A vector or struct passed to a function is passed by reference: the callee's appends and element writes reach the caller.  Binding one to a new local (`w = v`) copies it.</p>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">type</span> <span class="ty"><a href="stdlib-collections.html">vector</a></span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(<span class="nm">4</span>)</code></pre>
+<p>Operations on vector&lt;T&gt; — the primary ordered collection type. Vectors are grown by appending with += and elements are accessed by index. A vector or struct passed to a function is passed by reference: the callee's appends and element writes reach the caller.  Binding one to a new local (<code>w = v</code>) copies it.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">type</span> <span class="ty"><a href="stdlib-collections.html">sorted</a></span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(<span class="nm">4</span>)</code></pre>
+</div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(self: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
 <p>Number of elements in the vector. Use in loop bounds: for i in 0..v.len().</p>
@@ -4687,15 +4695,21 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>Remove all elements from the vector, setting its length to 0.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(self: const <span class="ty">hash</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">type</span> <span class="ty"><a href="stdlib-collections.html">hash</a></span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(<span class="nm">4</span>)</code></pre>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">type</span> <span class="ty"><a href="stdlib-collections.html">index</a></span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(<span class="nm">4</span>)</code></pre>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(self: const <span class="ty"><a href="stdlib-collections.html">hash</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
 <p>Number of elements in a hash collection.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(self: const <span class="ty">hash</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(self: const <span class="ty"><a href="stdlib-collections.html">hash</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
 <p>The byte footprint of a hash: its full bucket table, holes included.  The table is the hash's own allocation — <code>elms</code> slots (an empty slot is a hole and still counts, because open addressing's spare capacity IS the format).  A slot is 8 bytes; a hash that owns its records keeps each in its slot too, so a slot then costs 8 bytes plus the record.  Records kept in separate allocations are not counted.  Grows in steps as the table rehashes (it is rebuilt at half full).  0 for an empty (unallocated) hash.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(self: const <span class="ty">index</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(self: const <span class="ty"><a href="stdlib-collections.html">index</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
 <p>The byte footprint of an index: its B+tree's node arena, room included. Allocation-local, as <code>size</code> of a hash: the element records live in separate allocations and are not counted.  Grows in steps as the arena doubles.  0 for an empty (unallocated) index.</p>
 </div>
 <h2 id="stdlib-output-and-diagnostics">Output and Diagnostics</h2>
@@ -4744,6 +4758,18 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>Writes v followed by a newline to standard ERROR.</p>
 </div>
 <div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">type</span> iterator</code></pre>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">type</span> radix</code></pre>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">type</span> spatial</code></pre>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">type</span> trie</code></pre>
+</div>
+<div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(self: const spatial) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
 <p>Number of elements in a spatial (radix / Morton tree) collection.</p>
 </div>
@@ -4758,6 +4784,9 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">size</a></span>(self: const trie) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
 <p>The byte footprint of a trie: its tree's node array, room included. Allocation-local, as <code>size</code> of a hash: the element records are not counted.  0 for an empty (unallocated) one.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">yield_frame</a></span>()</code></pre>
 </div>
 <h2 id="stdlib-vector-aggregates">Vector aggregates</h2>
 <div class="item">
@@ -4785,7 +4814,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>Give a vector room for <code>n</code> elements, so filling it does not grow it step by step: <code>reserve(v, n)</code> or <code>v.reserve(n)</code>.  Changes neither <code>len(v)</code> nor what is in it, and a count the vector already covers does nothing.  A <code>hash</code> takes <code>reserve(h, n)</code> too.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> insert &lt; <span class="en">T</span> &gt; (self: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, <span class="ty">index</span>: <span class="ty"><a href="stdlib-types.html">integer</a></span>, elem: <span class="en">T</span>)</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> insert &lt; <span class="en">T</span> &gt; (self: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, <span class="ty"><a href="stdlib-collections.html">index</a></span>: <span class="ty"><a href="stdlib-types.html">integer</a></span>, elem: <span class="en">T</span>)</code></pre>
 <p>Insert <code>elem</code> at <code>index</code>, moving the elements from there one place up: <code>insert(v, i, x)</code> or <code>v.insert(i, x)</code>.  Both arguments are values before the vector grows, so an element read from the vector itself (<code>v.insert(0, v[1])</code>) is the one it was.</p>
 </div>
 <div class="item">
@@ -5063,14 +5092,14 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <h2 id="stdlib-persistent-stores">Persistent stores</h2>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-persistent-stores.html">store_persist_copy</a></span>(r: const <span class="ty">reference</span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#update</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-persistent-stores.html">store_persist_copy</a></span>(r: const <span class="ty"><a href="stdlib-text.html">reference</a></span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#update</code></pre>
 <p>Write an image of <code>r</code> to <code>path</code>, laid out for PAGING, and keep the live collection as it is. Use this to save a collection and for a file another program (or a browser) will READ — a vocabulary, a map, any shipped dataset — where what matters is how few pages a query touches.</p>
 <p>The image is a rebuilt copy, with each record placed in its collection's own order — key order for a <code>trie</code> — so one prefix is one run of pages. Records in the live store sit where they were INSERTED; written as they are, a 20-record prefix query on a 74,692-word vocabulary read 22 requests and 1.25 MB, against 4 and 0.26 MB from the rebuilt image.</p>
 <p>The live collection is untouched: nothing moves, so every reference you hold stays valid, and writes after this do not reach the file. Write it again to save a later state; <code>store_load</code> reads it back. words: trie&lt;Word[w]&gt; = [] for w in vocabulary() { words += [Word { w: w }] } store_persist_copy(words, &quot;vocab.store&quot;)   // ship this file // a reader pages it: store_load_prefix(local, &quot;vocab.store&quot;, &quot;kerk&quot;, 20)</p>
 <p>A <code>reference&lt;T&gt;</code> to a record in the same collection is carried: it names the same record in the image.  Returns <code>false</code> on an I/O or format error, and for a collection the image cannot carry — one holding a reference into another store. The image is sized to its content, with none of the growth slack the live store keeps.  Beside it goes its layout (<code>&lt;path&gt;.dschema</code>).  A guard (<code>&lt;path&gt;.guard</code>, the SHA-256 of both files) is not written here: whoever wants one writes it, and a load then says when the file differs from the one it was written for.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-persistent-stores.html">store_load</a></span>(r: <span class="ty">reference</span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-persistent-stores.html">store_load</a></span>(r: <span class="ty"><a href="stdlib-text.html">reference</a></span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#read</code></pre>
 <p>Load a persisted store IMAGE fully into memory, populating the empty store-rooted collection <code>r</code> so it can be queried like any in-memory collection — the reading counterpart of <code>store_persist_copy</code>.  It copies the file into memory, so it works on EVERY backend, wasm included, and writes after it stay in memory: write the collection again with <code>store_persist_copy</code> to save them.  A file whose <code>.dschema</code> records an older layout than <code>r</code>'s declared type is converted in memory: every added field takes its default (which may read the record through <code>$</code>), and the file itself is left as it is.  Returns <code>false</code> on a missing / truncated / wrong-format file, and on a change the conversion cannot carry, such as one that looks like a rename (no panic; the reason is printed on stderr). Before it adopts the file it walks the record numbers and lengths inside it (the walk <code>store_verify</code> runs), so a crafted, corrupt or changed file cannot send a read outside its own data: it is refused (<code>false</code>, the reason on stderr).  A guard beside the file that does not match it is reported on stderr and the file is read all the same — the walk still holds.  To know a file is the one its publisher wrote, load it by <code>store_load_url</code> with its SHA-256 pin. This is the whole-file load that the browser's working-set path builds on. h: hash&lt;Rec[id]&gt; = [] store_load(h, &quot;world.store&quot;)   // h now holds the file's records</p>
 </div>
 <div class="item">
@@ -5090,19 +5119,19 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p><code>major.minor.patch</code>.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-persistent-stores.html">store_load_url</a></span>(r: <span class="ty">reference</span>, url: <span class="ty"><a href="stdlib-types.html">text</a></span>, sha256: <span class="ty"><a href="stdlib-types.html">text</a></span>, schema_sha256: <span class="ty"><a href="stdlib-types.html">text</a></span> = <span class="st">""</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-persistent-stores.html">store_load_url</a></span>(r: <span class="ty"><a href="stdlib-text.html">reference</a></span>, url: <span class="ty"><a href="stdlib-types.html">text</a></span>, sha256: <span class="ty"><a href="stdlib-types.html">text</a></span>, schema_sha256: <span class="ty"><a href="stdlib-types.html">text</a></span> = <span class="st">""</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#read</code></pre>
 <p>Load a persisted store IMAGE over HTTP(S) from a TRUSTED source, establishing authenticity BEFORE the bytes are adopted: fetch the whole image at <code>url</code>, verify its SHA-256 against the caller-pinned <code>sha256</code> (lowercase hex), and only on a match heap-load it into <code>r</code> — the bytes never touch disk. A fetch error or a hash mismatch REFUSES the load (returns false, loads nothing). The fetch→verify→trust discipline the registry install uses, bridged onto the store loader; <code>url</code> may be <code>http(s)://</code> or <code>file://</code>. Like <code>store_load</code>, it refuses an image whose <code>&lt;url&gt;.dschema</code> records a different layout than <code>r</code>'s type, and an image with no <code>.dschema</code> at all. Whole-file counterpart of the paged <code>store_load_key(s)</code>/<code>store_load_range</code> loaders. <code>schema_sha256</code> pins that <code>.dschema</code> too: the layout file decides how the pinned bytes are read, so whoever can change it on the host (or on the path, for <code>http://</code>) can change what the image means.  Given, a sidecar whose SHA-256 differs, or that is missing, refuses the load; left out, the sidecar is read unpinned, as before.  Pin both for a source you do not control (<code>shasum -a 256 world.store world.store.dschema</code> gives the two). h: hash&lt;Rec[id]&gt; = [] store_load_url(h, &quot;https://cdn.example/world.store&quot;, &quot;&lt;sha256-hex&gt;&quot;, &quot;&lt;dschema-sha256-hex&gt;&quot;)</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-persistent-stores.html">store_load_url_trusted</a></span>(r: <span class="ty">reference</span>, url: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-persistent-stores.html">store_load_url_trusted</a></span>(r: <span class="ty"><a href="stdlib-text.html">reference</a></span>, url: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#read</code></pre>
 <p>Load a whole store IMAGE over HTTP(S)/file:// from a TRUSTED source into <code>r</code> — the INSTANT counterpart of store_load_url: skips the SHA-256 pin (you trust the origin) for a fast read, but is still structurally validated, so a corrupt or malformed image is rejected (false), never adopted, and an image whose <code>&lt;url&gt;.dschema</code> records a different layout is refused. Use store_load_url for an untrusted source. world: hash&lt;Rec[id]&gt; = [] store_load_url_trusted(world, &quot;https://cdn.internal/world.store&quot;)</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-persistent-stores.html">store_verify</a></span>(r: const <span class="ty">reference</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-persistent-stores.html">store_verify</a></span>(r: const <span class="ty"><a href="stdlib-text.html">reference</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
 <p>Structural integrity check of a store-rooted collection's heap graph: verify every internal pointer targets a live record — no dangling / out-of-bounds / cyclic edge. Returns true when sound, false (with a reason on stderr) when not. The verifier behind the working-set loader's confidence: after any <code>store_load*</code>, <code>store_verify(local)</code> proves the (partial) copy produced a structurally valid heap, not one with a pointer left aimed at the source. h: hash&lt;Rec[id]&gt; = [] store_load_key(h, &quot;block.store&quot;, 42) assert(store_verify(h))   // the load produced a sound heap</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-persistent-stores.html">store_reclaim</a></span>(r: <span class="ty">reference</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#update</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-persistent-stores.html">store_reclaim</a></span>(r: <span class="ty"><a href="stdlib-text.html">reference</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#update</code></pre>
 <p>Give back the free space at the END of a store-rooted collection's store, and return the BYTES handed back to the allocator (0 when there was nothing to give). Records are never moved, so every reference into the collection stays valid.</p>
 <p>You say when, because only the program knows whether a drop is permanent: a collection that shrinks and grows again would just pay to re-grow. Read <code>store_memory()</code> first, and read it as a RANKING rather than a quantity: its <code>tail%</code> says which store is worth reclaiming, and it is NOT the size of the return. A reclaimed store lands at <code>tail 11%</code> — a growth reserve the allocator keeps — so what comes back is <code>tail% - 11%</code> of the resulting capacity, never the whole tail. Measured across eight shapes with tails from 13% to 60%: at a 13% tail the report suggests ~36 KB and the call hands back 5832 bytes. Treat a reading near 11% as nothing to get back, not a little. Its <code>inner%</code> is the space BETWEEN records, which this does not touch — though the number RISES after a reclaim, because the capacity it is a percentage of has shrunk.</p>
 <p>WHERE the drop was matters as much as how big it was. <code>mergeable</code> counts adjacent free neighbours that never coalesced, so it measures how CONTIGUOUS the drop was, and that is exactly the part this call can fix: the same 2000 records dropped contiguously merge 2004 free blocks down to 7 and hand back 25400 bytes, while dropped alternately they leave 1997 blocks standing forever — the live records between them are what keeps them apart — and hand back 16312.</p>
@@ -5110,7 +5139,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <h2 id="stdlib-lazy-stores">Lazy stores</h2>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_bind_lazy</a></span>(local: <span class="ty">reference</span>, source: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_bind_lazy</a></span>(local: <span class="ty"><a href="stdlib-text.html">reference</a></span>, source: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#read</code></pre>
 <p>Bind a COLLECTION to a lazy source. After this, a lookup that MISSES fetches that one entry and inserts it, so the next lookup is an ordinary resident hit; a lookup that hits never leaves the process. The collection is therefore automatically the cached data set — there is no separate cache.</p>
 <p>Per COLLECTION, not per store: <code>persons</code> and <code>companies</code> are different sources, and two collections of one type can bind differently. Binding replaces, and may be done before the collection holds anything.</p>
 <p><code>source</code> is either an IMAGE — what <code>store_load_key</code> accepts: a local <code>.store</code> file or an <code>http(s)://</code> URL served with Range — or a DATABASE, named by a driver prefix. Returns false for a null collection. persons: hash&lt;Person[id]&gt; = [] store_bind_lazy(persons, &quot;people.store&quot;) p = persons[42]        // fetches exactly entry 42, then holds it</p>
@@ -5119,7 +5148,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>FALSE means the binding was not made, and it is worth checking. A <code>.store</code> IMAGE is read a page at a time, which only a <code>hash</code>, a <code>trie</code> or a <code>spatial</code> supports: a <code>sorted</code> or <code>index</code> bound to one is refused HERE, at the call that is wrong, rather than answering <code>null</code> at every later lookup. Those kinds load whole — <code>store_load</code> / <code>store_load_url_trusted</code> carry all of them. A DATABASE source judges its own schema on the first fault instead, since what it can serve is a fact about the other end. if !store_bind_lazy(tiles, &quot;tiles.store&quot;) { store_load(tiles, &quot;tiles.store&quot;);     // whole-image, every kind }</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_lazy_query</a></span>(local: <span class="ty">reference</span>, condition: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_lazy_query</a></span>(local: <span class="ty"><a href="stdlib-text.html">reference</a></span>, condition: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
 <p>Run an explicit condition against this collection's bound DATABASE source and pull every matching row into the collection. Answers how many records the collection gained.</p>
 <p>The escape hatch for what the collection's KEY cannot express — a predicate on another column, a pattern, a range nobody declared an index for. A keyed lookup derives its own query and needs no call; this one cannot be derived, so it is written down and visible rather than happening behind a lookup.</p>
 <p>found = store_lazy_query(persons, &quot;name LIKE 'Ada%'&quot;); p = persons[42]        // hits what the query already brought in</p>
@@ -5127,30 +5156,30 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p><code>condition</code> is SQL, sent as written (the connection is read-only). Answers 0 both when nothing matched and when the query could not run; <code>store_lazy_error</code> tells those apart.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_lazy_range</a></span>(local: <span class="ty">reference</span>, lo: <span class="ty"><a href="stdlib-types.html">integer</a></span>, hi: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_lazy_range</a></span>(local: <span class="ty"><a href="stdlib-text.html">reference</a></span>, lo: <span class="ty"><a href="stdlib-types.html">integer</a></span>, hi: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
 <p>Pull a whole KEY RANGE from this collection's bound DATABASE source in ONE query. Answers how many records the collection gained.</p>
 <p>This is what keeps lazy reading usable rather than merely correct. Fetching 500 records one lookup at a time is 500 round trips; the same 500 as a range is one. So when you know the span you want, ask for the span:</p>
 <p>store_lazy_range(events, 100, 199);   // one query, up to 100 records for e in events { .. }               // all resident, no further fetching</p>
 <p>The collection must be ORDERED (<code>sorted</code> or <code>index</code>) — a <code>hash</code> has no order to range over — and keyed on ONE column, since two numbers cannot say which value pins a composite key's leading column; use <code>store_lazy_query</code> for that. Both bounds are inclusive, in the collection's own key order. A record already resident is left alone. Answers 0 when nothing matched AND when the query could not run; <code>store_lazy_error</code> tells those apart.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_lazy_error</a></span>(local: const <span class="ty">reference</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span></code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_lazy_error</a></span>(local: const <span class="ty"><a href="stdlib-text.html">reference</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span></code></pre>
 <p>Why a lazy fetch for this collection could not REACH its source, or &quot;&quot; when it is healthy.</p>
 <p>A lookup cannot tell you this. C80 says a value read never raises, so a miss answers <code>null</code> whether the key is genuinely absent or the source is unreachable — and those are different facts, one stable and one not. Ask this after a null to tell them apart:</p>
 <p>p = persons[42]; if p == null { why = store_lazy_error(persons); if why == &quot;&quot; { /* really no such person */ } else { /* could not reach: {why} */ } }</p>
 <p>The FIRST failure's reason, kept — not the last: it names the original cause, and later ones are usually the same failure repeating. Nothing clears it but <code>store_lazy_clear</code>. An absence does NOT, and neither does a later success: reaching the source now says nothing about what an earlier failure already lost, and answering &quot;healthy&quot; over a traversal that missed data is the silent wrong answer this channel exists to prevent.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_lazy_faults</a></span>(local: const <span class="ty">reference</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_lazy_faults</a></span>(local: const <span class="ty"><a href="stdlib-text.html">reference</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
 <p>How many fetches could not REACH this collection's source. 0 is healthy. The magnitude behind <code>store_lazy_error</code>: after a traversal it answers &quot;how incomplete am I&quot;.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_lazy_clear</a></span>(local: <span class="ty">reference</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_lazy_clear</a></span>(local: <span class="ty"><a href="stdlib-text.html">reference</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
 <p>Acknowledge this collection's fetch failures, returning whether there was anything to acknowledge.</p>
 <p>The ONLY thing that clears them. A later fetch happening to succeed does NOT: a traversal whose first lookup could not reach the source and whose second could is MISSING data, and answering &quot;healthy&quot; afterwards would be exactly the silent wrong answer this channel exists to prevent. Clearing is a caller saying &quot;I have seen this&quot;, which is a different event entirely.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_lazy_fail</a></span>(local: <span class="ty">reference</span>, why: <span class="ty"><a href="stdlib-types.html">text</a></span>) fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-lazy-stores.html">store_lazy_fail</a></span>(local: <span class="ty"><a href="stdlib-text.html">reference</a></span>, why: <span class="ty"><a href="stdlib-types.html">text</a></span>) fs#read</code></pre>
 <p>A loft DRIVER reporting that it could not reach its source.</p>
 <p>The writing end of the channel <code>store_lazy_error</code> reads. A driver written in loft (<code>fn lazy_fetch(...)</code>) has the same three answers a Rust source has, and two of them are an integer: <code>1</code> inserted, <code>0</code> absent. The third is not — &quot;the source is down&quot; carries a REASON, and answering <code>0</code> for it would be a silent wrong answer, because a caller cannot tell it from &quot;no such person&quot;.</p>
 <p>fn lazy_fetch(coll: hash&lt;Person[id]&gt;, source: text, key_int: integer, key_text: text) -&gt; integer { if !db.db_open(source) { store_lazy_fail(coll, &quot;cannot open {source}: {db.db_last_error()}&quot;); return 0; } .. }</p>
@@ -5158,36 +5187,36 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <h2 id="stdlib-paged-store-loading">Paged store loading</h2>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_key</a></span>(local: <span class="ty">reference</span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, key: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_key</a></span>(local: <span class="ty"><a href="stdlib-text.html">reference</a></span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, key: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#read</code></pre>
 <p>Working-set load: fetch ONE integer-keyed entry from a persisted HASH image into the empty local hash <code>local</code>, reading only the pages the lookup touches — not the whole file. The bounded-fetch counterpart of <code>store_load</code>, for when <code>local</code> should hold only the entries actually asked for (a phone pulling the few map tiles a route needs from a large block). The singular of <code>store_load_keys</code> and the integer form of <code>store_load_key_text</code>. <code>path</code> is a local file or an <code>http(s)://</code> URL served with <code>Range</code>, on every target including the browser (<code>--html</code>), where the fetch goes through the same bridge <code>store_load_url_trusted</code> uses. Returns false when the key is absent, the file is unreadable, or the collection is not an integer-keyed hash.</p>
 <p>The entry's own fields are RELOCATED into the local store, so <code>text</code>, nested structs and flat vectors all come across; only a <code>vector&lt;text&gt;</code> or a <code>vector&lt;vector&gt;</code> is refused (its element pointers would dangle), and a refusal says so on stderr rather than looking like an absent key. The server is trusted for the values it sends, as a mapped file trusts its filesystem (no read leaves the file whatever it sends); over plain <code>http://</code> to another machine the first read of a run says so. For a source you do not control, load the whole image with <code>store_load_url</code> and its SHA-256 pin. tiles: hash&lt;Tile[id]&gt; = [] store_load_key(tiles, &quot;block.store&quot;, 42)   // tiles now holds entry 42 only</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_key_text</a></span>(local: <span class="ty">reference</span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, key: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_key_text</a></span>(local: <span class="ty"><a href="stdlib-text.html">reference</a></span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, key: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> fs#read</code></pre>
 <p>Text-keyed form of <code>store_load_key</code>: fetch ONE entry from a persisted <code>hash&lt;T[textkey]&gt;</code> or <code>trie&lt;T[textkey]&gt;</code> (a place-name / string-id index) into <code>local</code>, reading only the pages the lookup touches. Returns false when the key is absent or the collection isn't a copyable text-keyed hash or trie. places: hash&lt;Place[name]&gt; = [] store_load_key_text(places, &quot;gazetteer.store&quot;, &quot;Amsterdam&quot;)</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_prefix</a></span>(local: <span class="ty">reference</span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, pre: <span class="ty"><a href="stdlib-types.html">text</a></span>, <span class="kw">limit</span>: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_prefix</a></span>(local: <span class="ty"><a href="stdlib-text.html">reference</a></span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, pre: <span class="ty"><a href="stdlib-types.html">text</a></span>, <span class="kw">limit</span>: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
 <p>Prefix form: fetch every entry whose text key begins with <code>pre</code> from a persisted <code>trie&lt;T[k]&gt;</code> into <code>local</code>, reading only the pages the prefix walk touches — what a search box needs, and what a <code>sorted</code> range cannot express without a hand-built successor string. Returns the count loaded.</p>
 <p><code>limit</code> caps the WALK, not just the answer: with <code>limit</code> 8 the ninth record is never stepped to, so its pages are never fetched. A negative <code>limit</code> means no cap, which on a common prefix reads the whole run. words: trie&lt;Word[w]&gt; = [] store_load_prefix(words, &quot;vocab.store&quot;, &quot;kerk&quot;, 20)</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_box</a></span>(local: <span class="ty">reference</span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, from: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, till: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, <span class="kw">limit</span>: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_box</a></span>(local: <span class="ty"><a href="stdlib-text.html">reference</a></span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, from: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, till: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, <span class="kw">limit</span>: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
 <p>Box form: fetch every entry inside the closed bounding box <code>from</code>..<code>till</code> from a persisted <code>spatial&lt;T[x, y]&gt;</code> into <code>local</code>, reading only the pages the box walk touches — what a map viewport needs. Returns the count loaded. The corners are vectors so the same call serves 1, 2 or 3 axes, and writing them the other way round names the same box.</p>
 <p>TWO bounds, and a map needs both. <code>limit</code> caps the WALK, not just the answer: with <code>limit</code> 200 the 201st marker is never stepped to, so its pages are never fetched (a negative <code>limit</code> means no cap). And the BOX bounds it — the Morton interval between two corners is a superset the Z-order curve threads in and out of, so a wide, shallow viewport would otherwise read 1.46 M records to return 4 k. Measured on a 3.2 M-point map index: 5.3 pages of 64 KB for the first viewport, ~1.5 for each pan after it, against a 158 MB whole-image download.</p>
 <p>Those numbers assume a dataset written with locality in every axis, which is the one thing this call cannot do for you. The Morton walk is symmetric; a file laid out along ONE axis is not, so a box crossing that axis pays for every stride it crosses. On a 62 500-point grid returning the same 500 records, a 250x2 box read 107 pages of 64 KiB against 7 for its 2x250 mirror, and the two swapped when the identical data was written in the other axis order — 81 % of the image to return 0.8 % of the records. Write such a dataset TILED: it has no bad orientation, and for the square-ish boxes a viewport uses it beats either linear order. pins: spatial&lt;Pin[x, y]&gt; = [] store_load_box(pins, &quot;map.store&quot;, [x1, y1], [x2, y2], 200)</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_keys</a></span>(local: <span class="ty">reference</span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, keys: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_keys</a></span>(local: <span class="ty"><a href="stdlib-text.html">reference</a></span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, keys: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
 <p>Plural form of <code>store_load_key</code>: fetch the given integer keys' entries into <code>local</code> in one call (the paged reader is opened once and its cache reused), returning how many were found. Keys absent from the remote are skipped. Same relocation rules as <code>store_load_key</code>. tiles: hash&lt;Tile[id]&gt; = [] got = store_load_keys(tiles, &quot;block.store&quot;, [7, 13, 42])   // got == 3</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_keys_text</a></span>(local: <span class="ty">reference</span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, keys: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_keys_text</a></span>(local: <span class="ty"><a href="stdlib-text.html">reference</a></span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, keys: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
 <p>Plural form of <code>store_load_key_text</code>, and the text twin of <code>store_load_keys</code>: fetch the given text keys' entries into <code>local</code> in ONE call, returning how many were found. Keys absent from the remote are skipped. Serves a <code>hash&lt;T[k]&gt;</code> and a <code>trie&lt;T[k]&gt;</code> alike, like the single-key form.</p>
 <p>Looping <code>store_load_key_text</code> is not the same call: each one opens its own reader, so a ring of twenty asset names re-fetches the same 64 KiB bucket-table page twenty times. This opens the reader once and shares its page cache — which is what makes it the PREFETCH call: ask for the ring at a load or level boundary, so no frame is ever the thing that discovers it needs an asset. art: hash&lt;Blob[bl_key]&gt; = [] got = store_load_keys_text(art, &quot;pack.store&quot;, [&quot;page/mobs&quot;, &quot;hit.ogg&quot;])</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_range</a></span>(local: <span class="ty">reference</span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, lo: <span class="ty"><a href="stdlib-types.html">integer</a></span>, hi: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-paged-store-loading.html">store_load_range</a></span>(local: <span class="ty"><a href="stdlib-text.html">reference</a></span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>, lo: <span class="ty"><a href="stdlib-types.html">integer</a></span>, hi: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> fs#read</code></pre>
 <p>Range form: fetch every entry whose integer key is in [lo, hi] from a persisted <code>sorted&lt;T[k]&gt;</code> into <code>local</code>, reading only the pages the range walk touches — the ordered-collection counterpart of <code>store_load_keys</code> (a phone pulling the corridor of map tiles a route crosses). Returns the count loaded. tiles: sorted&lt;Tile[tkey]&gt; = [] store_load_range(tiles, &quot;block.store&quot;, lo_cell, hi_cell)</p>
 </div>
 <h2 id="stdlib-environment">Environment</h2>
@@ -5485,7 +5514,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>JObject indexer — returns the value at <code>name</code>, or <code>JNull</code> when <code>self</code> isn't a JObject or the key is missing.  Chained access like <code>root.field(&quot;a&quot;).field(&quot;b&quot;)</code> is safe — every intermediate missing produces <code>JNull</code>, never a trap.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-json-reading-values.html">item</a></span>(self: const <span class="en"><a href="stdlib-json.html">JsonValue</a></span>, <span class="ty">index</span>: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en"><a href="stdlib-json.html">JsonValue</a></span>[self]</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-json-reading-values.html">item</a></span>(self: const <span class="en"><a href="stdlib-json.html">JsonValue</a></span>, <span class="ty"><a href="stdlib-collections.html">index</a></span>: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en"><a href="stdlib-json.html">JsonValue</a></span>[self]</code></pre>
 <p>JArray indexer — returns the element at <code>index</code>, or <code>JNull</code> when <code>self</code> isn't a JArray or the index is out of bounds.</p>
 </div>
 <div class="item">
@@ -5558,20 +5587,6 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-json-building-values.html">json_object</a></span>(fields: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en"><a href="stdlib-json.html">JsonField</a></span>&gt;) -&gt; <span class="en"><a href="stdlib-json.html">JsonValue</a></span></code></pre>
 <p>Build a JsonValue set to the <code>JObject</code> variant carrying the supplied fields.  Each field's value deep-copies via the same <code>dbref_to_parsed</code> walker as <code>json_array</code>, so a JObject can carry captured-subtree JArray / JObject values.  Empty input produces a real empty JObject.</p>
-</div>
-<h2 id="stdlib-json-the-struct-bridge">JSON: the struct bridge</h2>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-json-the-struct-bridge.html">struct_from_jsonvalue</a></span>(v: const <span class="en"><a href="stdlib-json.html">JsonValue</a></span>, struct_kt: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en"><a href="stdlib-json.html">JsonValue</a></span></code></pre>
-<p>Internal walker — populate a struct of the given <code>struct_kt</code> (known-type number) from a JsonValue.  Compile-time codegen for <code>Struct.parse(JsonValue)</code> emits exactly one call to this function regardless of struct shape; the runtime walker uses <code>stores.types[struct_kt].parts</code> to dispatch on each field's declared type (primitive, nested struct, JsonValue passthrough, or vector). Path-qualified schema-side diagnostics on type mismatches go to <code>json_errors()</code>.  Users should not call this directly — write <code>MyStruct.parse(value)</code> instead.</p>
-<p>Return type is declared as <code>JsonValue</code> here purely because it shares the same DbRef byte layout as the actual <code>reference[T]</code> the walker produces — the compile-time codegen at <code>parse_type_parse</code> overrides the type to <code>reference[T]</code> for the caller while the stack accounting remains correct.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-json-the-struct-bridge.html">struct_to_json</a></span>(self_ref: const <span class="en"><a href="stdlib-json.html">JsonValue</a></span>, struct_kt: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span></code></pre>
-<p>Serialise any user struct to canonical JSON (RFC 8259) — what <code>instance.to_json()</code> calls.  Text fields are escaped (<code>&quot;</code> / <code>\</code> / control bytes); nested structs and vectors recurse; a <code>JsonValue</code>-typed field renders its subtree as it is.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-json-the-struct-bridge.html">struct_to_json_pretty</a></span>(self_ref: const <span class="en"><a href="stdlib-json.html">JsonValue</a></span>, struct_kt: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span></code></pre>
-<p>As <code>struct_to_json</code> but produces a pretty (2-space-indent, one element per line) form.  Same field-type matrix.</p>
 </div>
 <h2 id="stdlib-type-reflection">Type reflection</h2>
 <div class="item">
@@ -5729,24 +5744,6 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p><code>kind</code> says which payload carries the answer, so a caller matches it once rather than asking a different question per type:</p>
 <p>| <code>kind</code> | read | |---|---| | <code>IntegerKind</code> · <code>LongKind</code> | <code>i</code> | | <code>BooleanKind</code> | <code>i</code> — 1 or 0 | | <code>CharacterKind</code> | <code>i</code> — the code point | | <code>FloatKind</code> · <code>SingleKind</code> | <code>f</code> | | <code>TextKind</code> | <code>t</code> | | <code>RecordKind</code> · <code>VectorKind</code> · <code>KeyedKind</code> · <code>RefKind</code> | nothing — no scalar reading | | <code>OtherKind</code> | nothing — see <code>field_value</code> |</p>
 <p>A boolean and a character ride in <code>i</code> for the reason a bound SQL value does: one integer path is one thing to get right, and the <code>kind</code> beside it is what keeps them apart.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-type-reflection.html">reflect_field</a></span>(value: const <span class="en"><a href="stdlib-type-reflection.html">TypeInfo</a></span>, position: <span class="ty"><a href="stdlib-types.html">integer</a></span>, kt: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en"><a href="stdlib-type-reflection.html">ValueInfo</a></span></code></pre>
-<p>The value <code>value</code> holds at byte <code>position</code> — the VALUE half of reflection.</p>
-<p><code>type_of</code> says a record has a <code>text</code> at byte 16; this reads it. Together they are what a generic serialiser, an ORM write or a diff needs, and neither half is enough alone:</p>
-<p><code></code><code>loft t = type_of(row); for f in t.fields { v = field_value(row, f.position); if v.is_null { println(&quot;{f.name}=null&quot;) } else { println(&quot;{f.name}={v.t}&quot;) } } </code><code></code></p>
-<p>**The position is CHECKED against the type's own descriptor, never trusted.** A number that does not begin a field — a hand-made offset, a stale one, a position from a different type — answers <code>OtherKind</code>. A field whose type has no scalar reading (a nested record, a vector, a keyed collection, a stored reference) answers its own kind with no payload. So there is no offset a caller can pass that reads bytes belonging to something else, which is what makes this ordinary loft rather than a pointer.</p>
-<p><code>kind</code> is the DESCRIPTOR's answer, not the caller's: passing the position of an <code>integer</code> field does not make the reading an integer, it makes it whatever that field is. That is why the kind is reported rather than requested.</p>
-<p>**Inside a generic it reads the concrete type.** Inside <code>fn f&lt;T&gt;(v: T, …)</code>, both <code>field_value(v, pos)</code> and <code>field_value(v, path)</code> read the layout of the type <code>T</code> is at each call; a call that makes <code>T</code> a type with no fields (<code>f(5)</code>) is a compile error naming it (&quot;field_value needs a record — integer has no fields to read&quot;).</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-type-reflection.html">reflect_field_path</a></span>(value: const <span class="en"><a href="stdlib-type-reflection.html">TypeInfo</a></span>, path: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, kt: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en"><a href="stdlib-type-reflection.html">ValueInfo</a></span></code></pre>
-<p>The value at the end of a PATH of positions — <code>field_value(x, [8, 0])</code>.</p>
-<p><code>type_of</code> reports a nested record's fields at positions relative to THAT record, so one number cannot name <code>origin.x</code> — and reflection hands back no handle to a nested record to call <code>field_value</code> on again. A path closes that: each element is a position in the record the previous element landed in.</p>
-<p>**The offsets must not be added up by the caller.** <code>field_value(doc, 8 + 0)</code> asks for a field BEGINNING at byte 8 of <code>Doc</code>, which is <code>origin</code> itself — the check that makes this ordinary loft rather than a pointer is that a position must begin a field of the type it is read against. So the walk happens inside, one descriptor step per element, each checked the same way.</p>
-<p><code></code><code>loft // Doc.origin @8, Point.y @8 v = field_value(doc, [8, 8]);   // doc.origin.y </code><code></code></p>
-<p>Every step but the last must land on an INLINE record. A step onto a scalar, a vector, a keyed collection or a stored reference answers <code>OtherKind</code> and reads nothing: a stored reference names a record with its own identity, and following it would be a pointer chase rather than a field read. An empty path answers <code>OtherKind</code> for the same reason a bad position does — nothing names a field there.</p>
-<p>A one-element path is the single-position form, and answers identically.</p>
 </div>
 </section>
 </body>

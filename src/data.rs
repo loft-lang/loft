@@ -11130,11 +11130,13 @@ impl Data {
         // redefinition.  The stdlib (STD_SOURCE) and the user's MAIN program keep the global-scope
         // check (a MAIN top-level def that a stdlib method would silently shadow is a @C95 error).
         let scoped = self.source != STD_SOURCE && self.source != MAIN_SOURCE;
+        // `@FR-F-Std` (C23-R6): the stdlib's private items are not in the MAIN program's
+        // namespace, so a program's definition under one of their names collides with nothing.
         let own = |data: &Self, nm: &str| -> u32 {
             if scoped {
                 data.source_nr(data.source, nm)
             } else {
-                data.def_nr(nm)
+                data.written_nr(nm)
             }
         };
         let o_nr = own(self, fn_name);
@@ -11768,7 +11770,9 @@ impl Data {
                 d_nr
             }
         } else {
-            let d_nr = self.def_nr(&format!("n_{fn_name}"));
+            // The definition being declared: the source's own first (`@FR-F-Std` — a program's
+            // `fn` under a private stdlib name is its own, not the stdlib's).
+            let d_nr = self.own_or_std(&format!("n_{fn_name}"));
             if d_nr != u32::MAX {
                 return d_nr;
             }
@@ -13679,9 +13683,63 @@ impl Data {
     /// This will test both the own source file or the standard library data.
     #[must_use]
     pub fn def_nr(&self, name: &str) -> u32 {
+        let d = self
+            .def_names
+            .get_or_std(name, self.source)
+            .unwrap_or(u32::MAX);
+        // `@FR-F-Std` (C23-R6) — a stdlib item that is not `pub` is the compiler's: a program
+        // or library may define the same name for itself ([`Self::written_nr`] reaches that),
+        // and the compiler's lookup still answers the stdlib's.
+        if d != u32::MAX && self.definitions[d as usize].source != STD_SOURCE {
+            if let Some(s) = self.def_names.get(name, STD_SOURCE)
+                && !self.definitions[s as usize].pub_visible
+            {
+                return s;
+            }
+        }
+        d
+    }
+
+    /// The current source's own binding of `name`, else the standard library's — what
+    /// [`Self::def_nr`] answered before a private stdlib item became the compiler's.
+    #[must_use]
+    pub fn own_or_std(&self, name: &str) -> u32 {
         self.def_names
             .get_or_std(name, self.source)
             .unwrap_or(u32::MAX)
+    }
+
+    /// `@FR-F-Std` (C23-R6) — the definition a name a PROGRAM wrote reaches: the current
+    /// source's own first, then the standard library's only when it is `pub`.  The stdlib's
+    /// private items (its operator functions, the targets the compiler lowers to) are not in a
+    /// program's namespace, so a program's own definition of such a name is what it calls,
+    /// and with none the name is unknown.  [`Self::def_nr`] stays the compiler's lookup.
+    #[must_use]
+    pub fn written_nr(&self, name: &str) -> u32 {
+        if self.source == STD_SOURCE {
+            return self.def_nr(name);
+        }
+        if let Some(own) = self.def_names.get(name, self.source) {
+            return own;
+        }
+        match self.def_names.get(name, STD_SOURCE) {
+            Some(s) if self.definitions[s as usize].pub_visible => s,
+            _ => u32::MAX,
+        }
+    }
+
+    /// `@FR-F-Std` — `d` as a name a program wrote may reach it: `d` itself, or — when `d` is
+    /// a stdlib item that is not `pub` — the current source's own definition of `key`.
+    #[must_use]
+    pub fn written_or_own(&self, d: u32, key: &str) -> u32 {
+        if d == u32::MAX
+            || self.source == STD_SOURCE
+            || self.definitions[d as usize].source != STD_SOURCE
+            || self.definitions[d as usize].pub_visible
+        {
+            return d;
+        }
+        self.def_names.get(key, self.source).unwrap_or(u32::MAX)
     }
 
     /// @PLN125 arc B — the scope-end hook declared for a type, or `u32::MAX` when it has
