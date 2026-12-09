@@ -5240,6 +5240,31 @@ impl Parser {
             .collect()
     }
 
+    /// `@FR-E-Record` — may the values of a literal built into a buffer be staged?  The rule
+    /// reduces the base first, then each value in the order written; staging moves a value
+    /// ahead of the base copy and of the values written before it.  Nothing can tell when
+    /// every value is a plain computation (`same_read::pure_or_declared`, the guarded mint
+    /// aside): a value with an effect would see, or be seen by, the reads it moved past —
+    /// `St { tick: bump(s), ..s }` must copy `s` before `bump` writes it.  Otherwise nothing
+    /// is staged, and the scope pass reads the unstaged read of the parameter as a write
+    /// that consults it and declines the rebind site (`@FR-R-Rebind`).
+    fn literal_values_are_pure(&self, bl: &crate::data::Block) -> bool {
+        let is_guarded_mint = |v: &Value| {
+            matches!(v.unspan(), Value::If(_, t, e)
+                if matches!(t.unspan(), Value::Null) || matches!(e.unspan(), Value::Null))
+        };
+        bl.operators.iter().all(|op| match op.unspan() {
+            Value::Var(_) => true,
+            Value::Set(_, e) | Value::Return(e) => {
+                crate::same_read::pure_or_declared(&self.data, e)
+            }
+            Value::Call(_, args) => args
+                .iter()
+                .all(|a| crate::same_read::pure_or_declared(&self.data, a)),
+            v => is_guarded_mint(v),
+        })
+    }
+
     /// `@FR-R-Rebind` — make an exit literal built into an OFFERED buffer correct when that
     /// buffer IS a by-value parameter's record, which is what a rebind site hands in.
     ///
@@ -5326,7 +5351,7 @@ impl Parser {
                 && matches!(args[1].unspan(), Value::Int(off) if replaced.contains(off))
                 && matches!(args[2].unspan(), Value::Int(0)))
         });
-        if self.first_pass {
+        if self.first_pass || !self.literal_values_are_pure(bl) {
             return;
         }
         let mut staged: Vec<Value> = Vec::new();
