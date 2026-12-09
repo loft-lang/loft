@@ -10,15 +10,15 @@ the 23 steps with their code references, and one comment per result; this file i
 
 ## Status
 
-**Steps 1–16 SHIPPED 2026-11-20** as `graphics` 0.14.0, `stage` 0.21.0, `gpu` 0.4.1 and
-`gpu_gl` 0.3.2.  Steps 6c, 6d, 6f, 18–21 and 23 are built in loft-libs-graphics#120
-(`graphics` 0.14.1, `stage` 0.21.1, `gpu` 0.4.2, `gpu_gl` 0.3.3, `gpu_vulkan` and `gpu_metal`
-0.2.2).  Step 22 (the browser, which @PLN223 routed here as its C2) and a Metal source for
-graphics' one shader of its own (the wipe: a clear inside a scissor) are built in
-loft-libs-graphics#142 (`graphics` 0.16.1, `gpu_gl` 0.3.9).  The timings T1 and T3, the two that
-could change the design, are measured on a Mac's real GPU and change nothing
-([probes/README.md § Timings](probes/README.md#timings-timings)).  **Open: T2 and T4–T7.**
-Step 17 moved to [@PLN223](../223-drawing-api/README.md) B2, done there.
+**DONE 2026-12-09.**  Steps 1–16 shipped 2026-11-20 (`graphics` 0.14.0, `stage` 0.21.0, `gpu`
+0.4.1, `gpu_gl` 0.3.2); steps 6c, 6d, 6f, 18–21 and 23 in loft-libs-graphics#120; step 22 (the
+browser) and the wipe's Metal source in loft-libs-graphics#142 (`graphics` 0.16.1, `gpu_gl`
+0.3.9).  Step 17 moved to [@PLN223](../223-drawing-api/README.md) B2, done there.  The timings
+T1 and T3, the two that could change the design, were measured on a Mac's real GPU and changed
+nothing ([probes/README.md § Timings](probes/README.md#timings-timings)).  Routed on closing, to
+loft-libs-graphics: the timings T2 and T4–T7 (#146), a draw rebinding what is bound (#144),
+stage's missing Metal source (#143), and whether `gpu` refuses a mesh missing a shader input on
+every backend (#145).
 
 ## Goal
 
@@ -51,7 +51,7 @@ the hardware.
 | 21 | `stage` on Vulkan | built, #120: 166 of 166 under the validation layer.  `text2d` draws on a canvas and has no shader |
 | 22 | The browser | built, #142.  A page's `gpu_gl` table claimed version 2, which refuses a depth write without a test, so graphics' clear (a quad that writes depth) was refused, silently; the page now has `depthFunc` and claims `GPU_BACKEND_WRITES_DEPTH`, and a refused clear leaves a line in `refused`.  `graphics/browser/check.loft` passes all of its checks in headless Chrome, and `.github/workflows/browser.yml` runs it.  A page still has no `polygonOffset`, so a depth bias stays refused there |
 | 23 | The repository README as the stack map, its table written from the manifests (`./packages.py`) | built, #120 |
-| T1–T7 | Timings, from @PLN223 (the list is in [its issue](https://github.com/loft-lang/plans/issues/223)): a draw with a uniform block on each backend, finding the pipeline, a whole `stage` frame, the consumers' frames, alternating materials, a cold native build, opening a window | T1 and T3 measured on an M3 Max (Apple's OpenGL and Metal): a block per draw on a real driver costs less than 0.13's named uniforms, and stage's 13 blocks a frame are ~15 µs of a 0.6 ms frame, so neither changes the design ([probes/README.md § Timings](probes/README.md#timings-timings)).  **T2 and T4–T7 open** |
+| T1–T7 | Timings, from @PLN223 (the list is in [its issue](https://github.com/loft-lang/plans/issues/223)): a draw with a uniform block on each backend, finding the pipeline, a whole `stage` frame, the consumers' frames, alternating materials, a cold native build, opening a window | T1 and T3 measured on an M3 Max (Apple's OpenGL and Metal): a block per draw on a real driver costs less than 0.13's named uniforms, and stage's 13 blocks a frame are ~15 µs of a 0.6 ms frame, so neither changes the design ([probes/README.md § Timings](probes/README.md#timings-timings)).  T2 and T4–T7 routed to loft-libs-graphics#146 |
 
 ## Rulings the build rests on
 
@@ -74,13 +74,9 @@ the hardware.
 
 ## What other backends ask of a shader
 
-Found by running graphics' tests on Vulkan; `graphics/README.md` § Other backends states them.
-
-- A shader's inputs are numbered in the order of the locations it wrote, so per-copy inputs
-  are declared in the order of their offsets.
-- A mesh gives every input its shader reads: OpenGL reads a missing one as zero, Vulkan
-  refuses the pipeline.  Whether `gpu` should refuse it on OpenGL too is open.
-- A SPIR-V source is for one PAIR of stages: the block is laid out from both stages' uniforms.
+Found by running graphics' tests on Vulkan; their home is `graphics/README.md` § Other backends
+(in loft-libs-graphics).  Whether `gpu` refuses a mesh missing a shader input on OpenGL too, as
+Vulkan does, is loft-libs-graphics#145.
 
 ## Documentation
 
