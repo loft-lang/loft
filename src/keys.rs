@@ -1743,6 +1743,18 @@ pub fn adopt_first_bind_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ADOPT_FIRST_BIND"))
 }
 
+/// `@FR-O-Detach` on a moved call (`variants`): a rebind whose call moves the local in
+/// (`t = f@mv(t)`) and copies the answer (the copy arm, `LOFT_NO_ADOPT_FIRST_BIND=1` or a
+/// callee that does not mint) resets the local after the call and copies into a fresh store,
+/// whose source-free releases a moved store answered back — **DEFAULT ON**, bytecode (the C
+/// writer makes its store after the call already).  `LOFT_NO_MOVED_FRESH=1` resets before the
+/// call: the callee is handed null, and the store the local held leaks.  Read at codegen time;
+/// the falsifier of the store records' `reset-read` finding.
+pub fn moved_fresh_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_MOVED_FRESH"))
+}
+
 /// `LOFT_NO_LATE_OWNER_RESCAN=1` — an early `return` scanned before the bind that strips a
 /// local's view deps skips that local again, which the frame's exit frees: the store leaks on
 /// the early path (`Scopes::late_owners`, `scopes::phase::run_scan_phase`).

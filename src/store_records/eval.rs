@@ -1562,6 +1562,24 @@ impl Run<'_> {
         rb: crate::bind_lowering::ReBind,
     ) -> Val {
         use crate::bind_lowering::DisplacedFree;
+        // The copy arm resets `x`'s slot before the call unless `ReBind::resets_after_call`
+        // says it waits; a call that reads `x` is then handed the null sentinel, and the store
+        // `x` held is left with no owner (`@FR-O-Detach`).
+        if rb.rhs_reads_v
+            && !rb.exchange
+            && !rb.resets_after_call()
+            && let Some(k) = Self::stores_of(old).first()
+        {
+            let name = self.var_name(x);
+            self.find(
+                "reset-read",
+                k.site,
+                format!(
+                    "`{name}` is reset before the call that reads it: the call is handed null \
+                     and the store `{name}` held is never released"
+                ),
+            );
+        }
         if crate::use_analysis::call_return_frees_source(self.data, self.d_nr, val) {
             Self::consume(s, value);
             if rb.free != DisplacedFree::Stash {

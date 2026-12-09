@@ -2778,7 +2778,6 @@ impl State {
             }
             let ReBind {
                 s1_substituted,
-                rhs_reads_v,
                 entry_w,
                 owned_ref,
                 witnessed,
@@ -3068,19 +3067,19 @@ impl State {
                         self.code_add(bump);
                         stack.grow(bump);
                     }
-                    // #360: when the RHS call READS `v` (stash_old_for_post_free),
-                    // the slot re-init is emitted AFTER the call evaluates —
-                    // see the copy emission below — so the call's arguments
-                    // still see v's old store.  For every other shape the
-                    // re-init stays here, before the copy sequence.
-                    // A witnessed local whose value READS it keeps its slot until the
-                    // call has run (@FR-O-Detach) and takes the fresh store afterwards.
+                    // #360, @FR-O-Detach: where the RHS call can READ `v` the slot re-init is
+                    // emitted AFTER the call evaluates — see the copy emission below — so the
+                    // call's arguments still see v's old store: a stashed displaced store, a
+                    // witnessed local's, and a store the call moves into the callee
+                    // (`ReBind::resets_after_call`).  For every other shape the re-init stays
+                    // here, before the copy sequence.
                     //
                     // The slot is reset here, before the call, so `v` names no store a callee
                     // could be handed again; the store itself is made once, after the call, by
                     // the `OpDatabase` the copy lands in — as the C backend makes it.  Made here
                     // too, it was claimed, reset and claimed again (STORE_MODEL D43).
-                    let alloc_after = stash_old_for_post_free || (witnessed && rhs_reads_v);
+                    let alloc_after = rb.resets_after_call();
+                    debug_assert!(!stash_old_for_post_free || alloc_after);
                     // An exchange keeps `v`'s store: the slot keeps naming it, and the copy
                     // below exchanges the answer into it (`ReBind::exchange`, STORE_MODEL D43).
                     if !alloc_after && !rb.exchange {

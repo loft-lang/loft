@@ -132,6 +132,7 @@ One walk over the control-flow graph `src/ownership_cfg.rs` already builds:
 | **wrong end** | a free of a foreign store, or of a view |
 | **out of scope** | a use of a variable lies outside the variable's scope (`@FR-B-Scope`) |
 | **unwritten free** | a release some path from the function's entry reaches before any write of the variable (`@FR-H-Free`) |
+| **reset read** | a reassignment resets its local before the call that reads it, so the call is handed null and the store the local held has no owner (`@FR-O-Detach`) |
 
 The last kind is not read off a record.  `src/scope_check.rs` walks the closed program's block
 nesting against the variable table's scopes, under `LOFT_OWN_ORACLE=check-records` and in the
@@ -372,7 +373,11 @@ written out per arm as a reassignment is (`scan_set`'s `writes_out`);
 reassignment copied into a fresh store keeps the local's old store protected across the copy
 when the value reads the local (`ReBind::protects_old`, one answer for the code generator and
 the records, beside `ReBind::copies_into_fresh`); `LOFT_NO_FRESH_PROTECTS_OLD=1` leaves it out,
-and the copy's source-free and the stashed free both release it.  A literal buffer adopted by
+and the copy's source-free and the stashed free both release it.  A reassignment copied from a
+call that moves the local in (`t = f@mv(t)`) resets the local only after the call and copies
+into a fresh store, unprotected, since the moved store is the callee's
+(`ReBind::resets_after_call`); `LOFT_NO_MOVED_FRESH=1` resets it before the call, and the
+records report `reset-read`.  A literal buffer adopted by
 an owning local that is assigned again takes no scope-exit free (the local releases its store
 on every path) — a local renamed onto the return buffer included, which releases at exit
 through its entry witness, and a local the exit returns, which the return releases;
