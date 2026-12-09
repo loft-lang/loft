@@ -238,6 +238,40 @@ stay: `c = b + 1; d = b + 2` leaves `b` holding both points.
 is the fast one; then the operands `const`.  Under P5-Q1's B the rule is true of a value
 struct by P5-R1, and this question is about the plain struct only.
 
+### The alternatives, run again after C24-R1 (2026-12-09, `main` at `3a1ff6f65`)
+
+The interpreter and `--native` agree on every row; times are the loop of 16,000 steps
+alone, measured with `ticks()`.
+
+| program | A — the operands are `const` | B — a parameter like any other (today) | C — a value inside the body too, as P5-R1 gives a value struct |
+|---|---|---|---|
+| a body that writes `self` (`a01`) | refused where written: *"Cannot modify const parameter 'self'; remove 'const' or use a local copy"* | `s = a + b` changes `a` | admitted; the write lands in the operator's own copy |
+| `c = b + 1; d = b + 2` (`a05`) | `b` keeps `[]`, `c` `[1]`, `d` `[2]` (`a07`, `a08`) | `b` holds `[1,2]` | as A |
+| the accumulator `a += i`, 16,000 steps | 52–85 ms on every configuration, the square of the length, until C17's form is widened | 0–1 ms, linear | as A |
+| beside C24-R1 (`a06`) | no write to place | the write reaches `a` in `a + b`, but not in `a + bump(a)`, where C24-R1 copies `a` first | the same everywhere |
+| the same body text in an `fn` and in an `operator` | refused in one, so the text never means two things | means the same | writes the caller in the `fn`, a copy in the `operator`, silently |
+
+What each rests on, checked:
+
+- **No working operator writes an operand, `next` aside.**  A scan of every operator body
+  under loft, its worktrees, the suite, the libraries and the consumers: 714 bodies; the
+  only ones that write an operand are the 20 `operator next` bodies and P5's own design
+  cells.  The scan can fail: it finds `a01`, `a02`, `a03` and `a05`.  So A refuses no
+  program anyone has written, `next` excepted as the rule says.
+- **The refusal is built.**  `const` on an operator's operand is refused at the write
+  (`a03`), with a message that names the cure.
+- **C is not built even where it is ruled.**  P5-R1 gives a value struct C's answer;
+  `a02` still answers `11 11 99` for `11 1 20`.
+- **B stops being one rule once C24-R1 is built.**  `a06` writes C24-R1's copy by hand:
+  `a + b` leaves `a.c` at `11`, the copied `a3` keeps `1`.
+
+**Recommended, unchanged: A**, after C17's form is widened.  B gives an answer that
+depends on the other operand once C24-R1 is built.  C gives the answers A gives
+wherever A compiles, and differs only by admitting a body whose text writes the
+caller in an `fn` and a copy in an `operator`; A refuses that text.  Both A and C make
+the accumulator quadratic until the builder widens C17's form, which is why the order
+holds.
+
 ## A plain enum's order — ruled (P5-R2)
 
 **Ruled (owner, 2026-12-07): E1 — the declaration is the order.**  A plain enum meets
