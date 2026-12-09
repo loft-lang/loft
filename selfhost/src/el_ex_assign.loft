@@ -1011,6 +1011,14 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       }
       ex(vpcode, vpvec)
     },
+    // `@FR-I-Cursor` — a range written where a value goes (`r = 0..20;`, `r = (0..20);`) is no
+    // value: Rust's `parse_block` / `parse_parenthesised` refusal.
+    SRange { at: rat } => {
+      if !e.first_pass {
+        el::diag_error(e, rat, "a range is not a value — iterate it in a `for` loop or cast it to a cursor with `(a..b) as iterator<integer>`");
+      }
+      ex(ir::NdNull, ir::TyNever)
+    },
     // `$` in a struct's own declaration — a field's computed value or default — is the record
     // (`parse_var`: `Var(0)`, a reference to the struct).
     SDollar => {

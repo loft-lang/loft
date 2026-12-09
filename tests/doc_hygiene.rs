@@ -4499,7 +4499,7 @@ fn vector_shift_sites_notify_active_walks() {
 fn loft_in_loft_fails_tsv_only_shrinks() {
     // The programs loft-in-loft does not yet answer as Rust loft does.  A change ports its Rust
     // side to selfhost/ with it, so the list only shrinks (plans/91 § After parity).
-    const MAX_LIL_FAILS: usize = 651;
+    const MAX_LIL_FAILS: usize = 647;
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let tsv = root.join("selfhost/bench/loft_in_loft.fails.tsv");

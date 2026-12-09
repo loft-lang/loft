@@ -332,8 +332,6 @@ loft-suite/rules/iteration/I-Comp/a-build-that-reads-its-destination-reads-what-
 loft-suite/rules/iteration/I-Comp/a-comprehension-into-a-keyed-collection-files-each-record-by-its-key.loft	refused an operator with no builtin candidate: + on TyHash, TyVector	refused (refused an operator with no builtin candidate: + on TyHash, TyVector)
 loft-suite/rules/iteration/I-Comp/a-comprehension-into-a-keyed-field-finds-each-record-by-its-key.loft	refused a keyed field written from something other than a place, a fresh call or a vector: TyVector	refused (refused a keyed field written from something other than a place, a fresh call or a vector: TyVector)
 loft-suite/rules/iteration/I-Comp/a-comprehension-yields-a-tuple-element-whole.loft	refused a tuple member of this subject: TyReference	refused (refused a tuple member of this subject: TyReference)
-loft-suite/rules/iteration/I-Cursor/a-bare-or-invalid-range-cursor-is-refused.loft	refused an expression form: SRange	refused (refused an expression form: SRange)
-loft-suite/rules/iteration/I-Cursor/a-const-cursor-is-not-stepped-refused.loft	refused a call of an unknown function: next	refused (refused a call of an unknown function: next)
 loft-suite/rules/iteration/I-Cursor/a-keyed-collection-is-a-cursor-that-resumes-by-key.loft	refused an iterator of an element other than a plain scalar, a text, a record or a tuple of those	refused (refused an iterator of an element other than a plain scalar, a text, a record or a tuple of those)
 loft-suite/rules/iteration/I-Cursor/a-range-is-a-cursor-by-as.loft	refused a name that is not a variable: `Ew` is an enum	refused (refused a name that is not a variable: `Ew` is an enum)
 loft-suite/rules/iteration/I-Cursor/a-ref-iterator-parameter-steps-and-rebinds.loft	refused a whole value written through a `&` link	refused (refused a whole value written through a `&` link)
@@ -342,8 +340,7 @@ loft-suite/rules/iteration/I-Cursor/a-slice-is-a-cursor-wherever-a-cursor-goes.l
 loft-suite/rules/iteration/I-Cursor/every-source-a-for-walks-is-a-cursor-by-as-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/iteration/I-Cursor/every-source-a-for-walks-is-a-cursor-by-as.loft	refused a variable attribute: #break	refused (refused a variable attribute: #break)
 loft-suite/rules/iteration/I-Empty/2676-a-write-before-a-loop-is-read-when-the-body-runs-zero-times.loft	refused a call that is not of a function by its bare name: a local of type TyUnknown	refused (refused a call that is not of a function by its bare name: a local of type TyUnknown)
-loft-suite/rules/iteration/I-Enum/a-reversed-open-enum-range-walks-down-from-the-last-variant.loft	refused a comprehension over a reversed range or key range	refused (refused a comprehension over a reversed range or key range)
-loft-suite/rules/iteration/I-Enum/a-walk-over-an-enum-with-fielded-variants-is-refused.loft	refused a name that is not a variable: `Fsh` is an enum	refused (refused a name that is not a variable: `Fsh` is an enum)
+loft-suite/rules/iteration/I-Enum/a-reversed-open-enum-range-walks-down-from-the-last-variant.loft	refused a call with defaulted or hidden parameters: i_4text_n_assert_eq	refused (refused a call with defaulted or hidden parameters: i_4text_n_assert_eq)
 loft-suite/rules/iteration/I-For/1695-a-loop-over-a-collection-field-walks-the-value-it-started-with.loft	refused a write that replaces a vector a loop walks (the walk takes a copy)	refused (refused a write that replaces a vector a loop walks (the walk takes a copy))
 loft-suite/rules/iteration/I-For/a-for-ends-where-its-source-ends-and-a-format-for-walks-what-a-statement-walks.loft	refused a formatted value of this type: TyVoid	refused (refused a formatted value of this type: TyVoid)
 loft-suite/rules/iteration/I-For/an-append-to-a-link-parameter-during-its-walk-is-refused.loft	fault exit 1	refused (exit 1)
@@ -392,7 +389,6 @@ loft-suite/rules/iteration/I-Position/a-walk-follows-a-removal-through-a-functio
 loft-suite/rules/iteration/I-Position/a-walk-follows-its-own-moves-beside-a-link-a-par-worker-a-closure-and-a-keyed-collection.loft	refused a lambda that captures a local of its function: written by it, of this type TyText	refused (refused a lambda that captures a local of its function: written by it, of this type TyText)
 # joined: loft-suite@1d99630 I-Position, I-Index: the receipt heads its fields
 loft-suite/rules/iteration/I-Position/an-insert-where-the-walks-own-element-was-removed-is-behind-the-walk.loft	fault exit 1	pass
-loft-suite/rules/iteration/I-RangeNull/a-written-null-bound-is-refused.loft	refused a range over this type: TyInteger	refused (refused a range over this type: TyInteger)
 loft-suite/rules/iteration/I-Remove/2846-a-second-own-removal-in-one-pass-removes-nothing.loft	fault exit 1	pass
 loft-suite/rules/iteration/I-Remove/a-remove-on-a-list-link-unlinks-the-node-it-names.loft	refused a generic call whose argument types bind no type	refused (refused a generic call whose argument types bind no type)
 loft-suite/rules/iteration/I-Remove/remove-in-a-slice-walk-and-on-a-cursor.loft	fault exit 1	refused (exit 1)

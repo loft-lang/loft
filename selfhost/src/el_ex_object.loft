@@ -2758,6 +2758,11 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     if e.declined.contains(name) {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
+    // (No definition took `next` and its argument is no cursor: say what `next` steps.)
+    if name == "next" && len(list) == 1 && len(types) == 1 && !el_types::is_unknown(first) && !(el_types::base(first) is TyNever) {
+      el::diag_error(e, -1, "`next` steps a cursor — a generator, or a type with `operator next` — and `{el_convert::source_type_name(e, el_types::base(first))}` is neither");
+      return ex(ir::NdNull, ir::TyNever);
+    }
     el::refuse(e, "a call of an unknown function: {name}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }

@@ -114,6 +114,9 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     el::refuse(e, "an `unordered(…)` walk, or a reversed one that destructures or runs `par`");
     return ex(ir::NdNull, ir::TyVoid);
   }
+  if el_ex_pattern::fielded_enum_source(e, vars, source) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   if e.p.nodes[source] is SRange || el_ex_pattern::plain_enum_source(e, vars, source) >= 0 {
     if par != null {
       if rev {
@@ -540,6 +543,12 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
 // name.
 pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: integer) -> Ex {
   held_v = match el_ir::unspan(x.code) { NdVar { n: hv } => hv, _ => -1 };
+  // (`@FR-I-Cursor`: a `for` over a variable steps that variable, and a value-`const` cursor
+  // cannot be stepped.)
+  if held_v >= 0 && !e.first_pass && vars.vars[held_v].value_const {
+    cn = el_vars::name_of(vars, held_v);
+    el::diag_error(e, -1, "a `for` steps the cursor it walks, and `{cn}` is const: walk a copy — `d = {cn}; for x in d {{ … }}`");
+  }
   it_t = if held_v >= 0 { el_vars::tp(vars, held_v) } else { x.tp };
   nrt = if nd < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, nd).returned[0] ?? ir::TyVoid };
   // (`for_type` peels `Optional` while keeping the `next` operator's raw return deps.)
@@ -1686,6 +1695,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     },
     _ => {}
   }
+  if el_ex_pattern::fielded_enum_source(e, vars, source) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   ranged = e.p.nodes[source] is SRange || el_ex_pattern::plain_enum_source(e, vars, source) >= 0;
   // The walk: a range's own step, or the source hoisted into `_vector_N` and walked as a `for`
   // walks it.
@@ -1699,7 +1711,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     // (A `_` walk's counter is a unique `_index_N`, as the vector walk's is.)
-    // (`rev` reaches the walk only for its `rev(a..)` refusal: a reversed range is refused below.)
+    // (`rev`: the walk steps down from the end, as `rev_range_for`'s does.)
     rw = el_ex_pattern::range_walk(e, vars, if src_id == "_" { "_" } else { id }, source, rev: rev);
     if rw == null {
       return ex(ir::NdNull, ir::TyVoid);
@@ -1739,8 +1751,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     el::refuse(e, "a comprehension over an `unordered(…)` walk");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if rev && (ranged || keyed || snap) {
-    el::refuse(e, "a comprehension over a reversed range or key range");
+  if rev && (keyed || snap) {
+    el::refuse(e, "a comprehension over a reversed key range");
     return ex(ir::NdNull, ir::TyVoid);
   }
   ss: el_ex_vector::SliceStart? = null;
