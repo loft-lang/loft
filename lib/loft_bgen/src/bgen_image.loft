@@ -684,7 +684,7 @@ fn drop_cascade(b: ir::Bundle, rec: integer) -> integer {
   if nr >= 0 {
     return nr;
   }
-  def_named(b, "t_{len(def.name)}{def.name}_OpDrop")
+  def_named(b, "t_{len(def.name)}{def.name}_#drop")
 }
 
 // `run_image_fnrefs`: what a call through a function value needs to know of its target —

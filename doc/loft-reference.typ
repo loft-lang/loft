@@ -6803,17 +6803,17 @@ struct Query {
 `lit` gets the bytes you wrote in the source file.
 
 ```rust
-fn lit(self: Query, s: text) { self.parts += [s]; }
+operator lit(self: Query, s: text) { self.parts += [s]; }
 ```
 
 `hole\_text` gets an interpolated value. It is never added to `parts`.
 
 ```rust
-fn hole_text(self: Query, v: text?) { self.values += [v ?? ""]; }
+operator hole_text(self: Query, v: text?) { self.values += [v ?? ""]; }
 ```
 
 ```rust
-fn hole_int(self: Query, v: integer) { self.values += ["{v}"]; }
+operator hole_int(self: Query, v: integer) { self.values += ["{v}"]; }
 ```
 
 Show the two lists separately, so you can see what went where.
@@ -7353,7 +7353,7 @@ The catalogue is generated from the `loft-lang/features` issue tracker, which is
 - \*\*\@F111\*\* — `for f in s\#fields` — a compile-time loop over a struct's scalar fields
 - \*\*\@F113\*\* — Associated types — an interface names a companion type
 - \*\*\@F114\*\* — A library type reads an element through a named method — `\[…\]` is the built-in collections'
-- \*\*\@F115\*\* — `OpDrop` — a type runs code when its scope lets it die
+- \*\*\@F115\*\* — `operator drop` — a type runs code when its scope lets it die
 - \*\*\@F118\*\* — Time (now / ticks)
 - \*\*\@F120\*\* — Lexer in loft (lib/lexer.loft) — part of the loft-in-loft front end, not a user library yet
 - \*\*\@F121\*\* — Parser in loft (lib/parser.loft) — part of the loft-in-loft front end, not a user library yet

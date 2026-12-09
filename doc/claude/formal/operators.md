@@ -61,6 +61,16 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                definition (Op-Mark, F-OneBody), the stdlib's operators on the built-in types
                included.  @C176.
 
+  (Op-Hook)    the three definitions the compiler calls on its own are operators, keyed by their
+               form as every operator is: `operator drop(self: T)` runs when the value's owner
+               ends ((H-Drop)), `operator copy(self: T)` on the new value a copy makes
+               ((H-Copy-Lease)), and `operator lit(self: T, s: text)` / `operator
+               hole_<kind>(self: T, v: τ)` with each piece of a format string aimed at `T`.  None
+               is called by name (Op-Name); `drop`, `copy`, `lit` and `hole_<kind>` stay free as
+               ordinary names beside them.  The old spelling — `fn OpDrop`, `fn OpCopy`, a method
+               `fn lit` / `fn hole_<kind>` — is keyed as the operator for one release and told
+               what to write (C23-R1).
+
   (Op-Left)    `a ⊕ b` calls the method of the LEFT operand's type, chosen among that name's
                members by the right operand's type as the call `a.m(b)` chooses (Disp-Select).
                The right operand's type is never asked and no form is commuted; each operand

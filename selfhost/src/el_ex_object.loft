@@ -3854,7 +3854,12 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   if d < 0 {
     if !e.first_pass {
-      el::refuse(e, "a method call: {name}");
+      hook_msg = el_ex_call::hook_called_by_name(e, name, x.tp);
+      if hook_msg != "" {
+        el::diag_error(e, at, hook_msg);
+      } else {
+        el::refuse(e, "a method call: {name}");
+      }
     }
     note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

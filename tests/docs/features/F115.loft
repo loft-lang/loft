@@ -11,7 +11,7 @@ fn take(id: integer) -> Lease {
 }
 
 // Runs when a scope that OWNS a Lease lets it die.
-fn OpDrop(self: Lease) { println("release {self.id}"); }
+operator drop(self: Lease) { println("release {self.id}"); }
 
 fn hold() {
     a = take(1);

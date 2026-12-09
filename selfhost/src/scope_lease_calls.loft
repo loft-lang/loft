@@ -63,7 +63,7 @@ struct Census {
 pub fn lease_calls(b: ir::Bundle, from: integer, settled: vector<boolean>) {
   has_any = false;
   for d in b.data.definitions {
-    if d.def_type == 1 && d.name.ends_with("_OpCopy") {
+    if d.def_type == 1 && d.name.ends_with("_#copy") {
       has_any = true;
     }
   }

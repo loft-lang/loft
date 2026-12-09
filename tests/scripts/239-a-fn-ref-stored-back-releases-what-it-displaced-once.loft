@@ -52,7 +52,7 @@ fn check(nm: text, want: text) {
   assert(got == want, "{nm}: {got}");
 }
 
-fn OpDrop(self: H) { note("D{self.id}"); }
+operator drop(self: H) { note("D{self.id}"); }
 fn mk(i: integer) -> H { H { id: i } }
 fn mkf(i: integer) -> fn() -> integer { w = [mk(i)]; fn() -> integer { w[0].id } }
 fn keep(g: fn() -> integer) -> fn() -> integer { g }

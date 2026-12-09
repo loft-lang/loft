@@ -3179,7 +3179,31 @@ pub fn interpolation_target(e: el::El, t: ir::TypeT) -> integer {
   if d < 0 || el::def(e, d).def_type != el::DT_STRUCT {
     return -1;
   }
-  if type_method(e, d, "lit") < 0 { -1 } else { d }
+  if type_method(e, d, "#lit") < 0 { -1 } else { d }
+}
+
+// `Parser::operator_called_by_name` for the hooks (`@FR-Op-Hook`, C23-R1): a call of a type's
+// `operator drop` / `copy` / `lit` / `hole_<kind>` by name — `OpDrop` and `OpCopy` being their
+// old names — is refused, saying what the hook is.  "" where the call names no hook.
+pub fn hook_called_by_name(e: el::El, name: text, tp: ir::TypeT) -> text {
+  form = if name == "OpDrop" { "drop" } else if name == "OpCopy" { "copy" } else { name };
+  if !(form == "drop" || form == "copy" || form == "lit" || form.starts_with("hole_")) {
+    return "";
+  }
+  d = match el_types::base(tp) {
+    TyReference { n, dep: _ } => n,
+    _ => -1
+  };
+  if d < 0 || type_method(e, d, el::op_key(form)) < 0 {
+    return "";
+  }
+  if form == "drop" {
+    return "`drop` is an `operator` the compiler runs when the value's owner ends, and is not called by name";
+  }
+  if form == "copy" {
+    return "`copy` is an `operator` the compiler runs on the new value a copy makes, and is not called by name";
+  }
+  "`{form}` is an `operator` a format string reaches with each piece it builds, and is not called by name — write the format string"
 }
 
 // `Parser::type_method`: the method `name` of type `d` (`t_<LEN><Type>_<name>`), looked up in the
@@ -3275,7 +3299,7 @@ fn template_lit(e: el::El, vars: el_vars::Vars, target: integer, var: integer, s
   if s == "" {
     return true;
   }
-  d = type_method(e, target, "lit");
+  d = type_method(e, target, "#lit");
   if d < 0 || len(el::def(e, d).attributes) != 2 {
     el::refuse(e, "a format target's `lit` of another shape");
     return false;
@@ -3311,7 +3335,7 @@ fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, 
     el::refuse(e, "a hole of this type in a template that builds a value: {type_kind(t)}");
     return false;
   }
-  d = type_method(e, target, "hole_{kind}");
+  d = type_method(e, target, "#hole_{kind}");
   if d < 0 || len(el::def(e, d).attributes) != 2 {
     if e.first_pass {
       return true;

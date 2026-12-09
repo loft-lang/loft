@@ -21,12 +21,12 @@ struct Query {
 }
 
 // `lit` gets the bytes you wrote in the source file.
-fn lit(self: Query, s: text) { self.parts += [s]; }
+operator lit(self: Query, s: text) { self.parts += [s]; }
 
 // `hole_text` gets an interpolated value. It is never added to `parts`.
-fn hole_text(self: Query, v: text?) { self.values += [v ?? ""]; }
+operator hole_text(self: Query, v: text?) { self.values += [v ?? ""]; }
 
-fn hole_int(self: Query, v: integer) { self.values += ["{v}"]; }
+operator hole_int(self: Query, v: integer) { self.values += ["{v}"]; }
 
 // Show the two lists separately, so you can see what went where.
 fn shape(self: Query) -> text {

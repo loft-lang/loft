@@ -1140,7 +1140,7 @@ pub fn set_returned(el: El, d: integer, tp: ir::TypeT) {
 // `Data::is_operator_form_name` / `Data::op_key` (`@FR-Op-Name`, @C176): an `operator` definition
 // is registered and looked up under `#<form>` so the bare name stays free for user functions.
 pub fn is_operator_form_name(name: text) -> boolean {
-  name == "compare" || name == "plus" || name == "minus" || name == "times" || name == "divided_by" || name == "remainder" || name == "negate" || name == "next" || name.starts_with("to_")
+  name == "compare" || name == "plus" || name == "minus" || name == "times" || name == "divided_by" || name == "remainder" || name == "negate" || name == "next" || name == "drop" || name == "copy" || name == "lit" || name.starts_with("to_") || name.starts_with("hole_")
 }
 
 pub fn op_key(form: text) -> text {

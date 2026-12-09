@@ -558,7 +558,7 @@ fn def_in(b: ir::Bundle, key: text, source: integer) -> integer {
 
 fn drop_hook_nr(b: ir::Bundle, d: integer) -> integer {
   def = b.data.definitions[d]!;
-  def_in(b, "t_{def.name.size()}{def.name}_OpDrop", def.source)
+  def_in(b, "t_{def.name.size()}{def.name}_#drop", def.source)
 }
 
 fn iterator_def(b: ir::Bundle) -> integer {

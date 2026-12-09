@@ -350,7 +350,7 @@ pub fn drop_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
   if nr != NONE {
     return nr;
   }
-  named(b, def.source, "t_{def.name.size()}{def.name}_OpDrop")
+  named(b, def.source, "t_{def.name.size()}{def.name}_#drop")
 }
 
 // `@C177` — `Data::display_owner`: a variant held as itself takes its enum's display.

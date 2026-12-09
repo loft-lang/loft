@@ -165,7 +165,7 @@ fn value_param_answer(b: ir::Bundle, d: integer) -> boolean {
 
 fn any_drop_hook(b: ir::Bundle) -> boolean {
   for d in b.data.definitions {
-    if d.def_type == 1 && d.name.ends_with("_OpDrop") {
+    if d.def_type == 1 && d.name.ends_with("_#drop") {
       return true;
     }
   }

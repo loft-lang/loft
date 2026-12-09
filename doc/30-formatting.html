@@ -33,10 +33,10 @@
   const values: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;,
 }</code></pre>
 <p><code>lit</code> gets the bytes you wrote in the source file.</p>
-<pre><code><span class="kw">fn</span> <span class="fn-call">lit</span>(self: <span class="en">Query</span>, s: <span class="ty"><a href="stdlib-types.html">text</a></span>) { self.parts += [s]; }</code></pre>
+<pre><code><span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">lit</span>(self: <span class="en">Query</span>, s: <span class="ty"><a href="stdlib-types.html">text</a></span>) { self.parts += [s]; }</code></pre>
 <p><code>hole_text</code> gets an interpolated value. It is never added to <code>parts</code>.</p>
-<pre><code><span class="kw">fn</span> <span class="fn-call">hole_text</span>(self: <span class="en">Query</span>, v: <span class="ty"><a href="stdlib-types.html">text</a></span>?) { self.values += [v ?? <span class="st">""</span>]; }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">hole_int</span>(self: <span class="en">Query</span>, v: <span class="ty"><a href="stdlib-types.html">integer</a></span>) { self.values += [<span class="st">"{v}"</span>]; }</code></pre>
+<pre><code><span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">hole_text</span>(self: <span class="en">Query</span>, v: <span class="ty"><a href="stdlib-types.html">text</a></span>?) { self.values += [v ?? <span class="st">""</span>]; }</code></pre>
+<pre><code><span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">hole_int</span>(self: <span class="en">Query</span>, v: <span class="ty"><a href="stdlib-types.html">integer</a></span>) { self.values += [<span class="st">"{v}"</span>]; }</code></pre>
 <p>Show the two lists separately, so you can see what went where.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">shape</span>(self: <span class="en">Query</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
   out = <span class="st">""</span>;
@@ -217,12 +217,12 @@ struct Query {
 }
 
 // `lit` gets the bytes you wrote in the source file.
-fn lit(self: Query, s: text) { self.parts += [s]; }
+operator lit(self: Query, s: text) { self.parts += [s]; }
 
 // `hole_text` gets an interpolated value. It is never added to `parts`.
-fn hole_text(self: Query, v: text?) { self.values += [v ?? ""]; }
+operator hole_text(self: Query, v: text?) { self.values += [v ?? ""]; }
 
-fn hole_int(self: Query, v: integer) { self.values += ["{v}"]; }
+operator hole_int(self: Query, v: integer) { self.values += ["{v}"]; }
 
 // Show the two lists separately, so you can see what went where.
 fn shape(self: Query) -&gt; text {

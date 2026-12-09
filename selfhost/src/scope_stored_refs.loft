@@ -106,7 +106,7 @@ pub fn insert_evacuations(b: ir::Bundle, code: ir::Node, evs: vector<integer>) -
     evacuate: scope_fn::def_nr(b, "OpEvacuate"),
     get_db_ref: scope_fn::def_nr(b, "OpGetDbRef"),
     distinct: scope_fn::def_nr(b, "OpDistinctStore"),
-    drops: [for d in b.data.definitions if d.def_type == 1 && (d.name.ends_with("_OpDrop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept")) { d#index }]
+    drops: [for d in b.data.definitions if d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept")) { d#index }]
   };
   visit_evacuations(code, evs, ops)
 }

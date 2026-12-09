@@ -1060,7 +1060,7 @@ pub fn copy_hook_nr(data: &Data, type_def: u32) -> u32 {
         return u32::MAX;
     }
     let def = data.def(type_def);
-    let key = Data::mangle_method(def.name(), "OpCopy");
+    let key = Data::mangle_method(def.name(), Data::COPY_KEY);
     let nr = data.source_nr(def.source, &key);
     if nr != u32::MAX {
         return nr;

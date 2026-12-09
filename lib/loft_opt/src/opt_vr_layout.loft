@@ -768,7 +768,7 @@ fn copy_hook_nr(b: ir::Bundle, td: integer) -> integer {
     return -1;
   }
   tdef = b.data.definitions[td]!;
-  key = "t_{tdef.name.size()}{tdef.name}_OpCopy";
+  key = "t_{tdef.name.size()}{tdef.name}_#copy";
   for d in b.data.definitions {
     if d.name == key && d.source == tdef.source {
       return d#index;
@@ -783,7 +783,7 @@ fn copy_hook_nr(b: ir::Bundle, td: integer) -> integer {
 }
 
 pub fn is_drop_function(d: ir::Definition) -> boolean {
-  d.def_type == 1 && (d.name.ends_with("_OpDrop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept"))
+  d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept"))
 }
 
 fn has_yield(n: ir::Node) -> boolean {

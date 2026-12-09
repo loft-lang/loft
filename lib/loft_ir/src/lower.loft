@@ -3711,7 +3711,7 @@ pub fn is_free(b: ir::Bundle, n: ir::Node) -> boolean {
       name = b.data.definitions[def_nr]!.name;
       name.starts_with("OpFree")
         || name == "OpDropFnRef"
-        || (name.starts_with("t_") && (name.ends_with("_OpDrop") || name.ends_with("_OpDropAll")))
+        || (name.starts_with("t_") && (name.ends_with("_#drop") || name.ends_with("_OpDropAll")))
         || name == "n_set_store_lock"
     },
     NdInsert { items } => {
