@@ -1,0 +1,72 @@
+diff --git b/src/scopes/stored_refs.rs a/src/scopes/stored_refs.rs
+index 4d18663065..c072daab8d 100644
+--- b/src/scopes/stored_refs.rs
++++ a/src/scopes/stored_refs.rs
+@@ -33,9 +33,8 @@ use crate::fxhash::FxHashMap as HashMap;
+ use crate::fxhash::FxHashSet as HashSet;
+ use crate::variables::Function;
+ 
+-/// A callee stores a reference to a record of argument `home` into argument `holder` — each
+-/// the argument's position at a call site, not the parameter's variable number; `root` when
+-/// it names the argument's own record rather than one inside it.
++/// A callee stores a reference to a record of argument `home` into argument `holder`; `root`
++/// when it names the argument's own record rather than one inside it.
+ #[derive(Clone, PartialEq, Eq)]
+ struct ParamPair {
+     holder: u16,
+@@ -1290,9 +1289,7 @@ impl Walk<'_> {
+                 | "OpGetVector"
+                 | "OpGetVectorNullable"
+                 | "OpNewRecord"
+-                | "OpGetRecord"
+-                // A `&` argument is spelled as a link to its place: its root is the place's.
+-                | "OpCreateStack" => args.first().and_then(|a| self.root(a)),
++                | "OpGetRecord" => args.first().and_then(|a| self.root(a)),
+                 _ => None,
+             },
+             Value::Block(b) => b.operators.last().and_then(|t| self.root(t)),
+@@ -1458,10 +1455,9 @@ impl Walk<'_> {
+     }
+ 
+     /// The known record type a value of type `tp` is: a struct's, or a struct enum's, whose
+-    /// record is one of its variants (loft#2612).  A `&` link is the record it reaches
+-    /// (`@FR-B-Ref-Uniform`): `m.r = w` through a `&` parameter links as through a plain one.
++    /// record is one of its variants (loft#2612).
+     fn record_def(&self, tp: &Type) -> Option<u16> {
+-        match tp.peel_link() {
++        match tp.base() {
+             Type::Reference(d, _) | Type::Enum(d, true, _) => Some(self.data.def(*d).known_type()),
+             _ => None,
+         }
+@@ -1623,13 +1619,10 @@ impl Walk<'_> {
+         for hold in holds {
+             match (hold.param, lasts) {
+                 (Some(home_param), Life::Caller(holder_param)) => {
+-                    if *holder_param != home_param
+-                        && let (Some(holder), Some(home)) =
+-                            (self.arg_at(*holder_param), self.arg_at(home_param))
+-                    {
++                    if *holder_param != home_param {
+                         self.found.push(ParamPair {
+-                            holder,
+-                            home,
++                            holder: *holder_param,
++                            home: home_param,
+                             field: hold.field.clone(),
+                             root: hold.root,
+                         });
+@@ -1796,14 +1789,6 @@ impl Walk<'_> {
+         }
+     }
+ 
+-    /// The position among the call's arguments of parameter variable `v`: a call site
+-    /// lists the arguments in order, and a local the parser added before a hidden parameter
+-    /// (a return buffer renamed onto it leaves one) numbers the variables apart from them.
+-    fn arg_at(&self, v: u16) -> Option<u16> {
+-        let at = self.function.arguments().iter().position(|&a| a == v)?;
+-        u16::try_from(at).ok()
+-    }
+-
+     fn callee_name(&self, d: u32) -> String {
+         let n = self.data.def(d).name();
+         n.strip_prefix("n_").unwrap_or(n).to_string()
