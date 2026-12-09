@@ -1,6 +1,6 @@
 # C23 — A definition the compiler calls by its name
 
-**Status: evaluated 2026-12-09; ruled the same day (C23-R1); open: what the step of a cursor is written as.**  Measured on `main` at
+**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2); open: what the step of a cursor is written as, and `test_…`.**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The cells are in
 [probes/c23-named-hooks/](probes/c23-named-hooks/); a cell with `// EXPECT:` has one right
 answer and runs under `probes/p5-user-operators/one.sh`, a cell with `// TODAY:` records what
@@ -174,6 +174,38 @@ Measured: every cell named here, on both backends; the counts.  Assumed, not bui
 `#` word can both step and answer the item (the acting words today answer nothing), and that
 it reads through a generic's bound as the call does today.
 
+## The goal — C23-R2 (owner, 2026-12-09)
+
+*"I want an as clean namespace as possible (main is the sole leftover) because the use
+influence on it is already complex enough."*
+
+**In the names a program gives its functions, `main` is the only one the language gives a
+meaning.**  Held against the build, what else carries one today:
+
+| a function named | the language's meaning | today | under the goal |
+|---|---|---|---|
+| `OpDrop`, `OpCopy`, `lit`, `hole_<kind>` | a hook the compiler calls | answers | an `operator` definition (C23-R1) |
+| `next`, beside `operator next` | a call of it steps the cursor | answers | the step leaves the call; a `#` word (above) |
+| `parallel_…` | taken for a parallel builtin at three places in the compiler | **a wrong answer** — below | the compiler asks which definition it is, not what it is called |
+| `len` as a method, `len` / `size` | taken for a collection's length (the trusted-index rule, a lint, the `#width 32` check) | no wrong answer found in three cells | the same |
+| `__lambda_…` | taken for a lambda the compiler made | parse errors (`names/n04`) | `__` names are the stdlib's |
+| `Op…` | an operator group of the stdlib's table | answers (`reach/r01`) | `Op…` names are the stdlib's |
+| `test_…` | `loft test` runs it | answers | **not settled by the sentence** — it is a second name with a meaning, given by a tool and not by the compiler |
+| `main` | where the run starts | answers | the leftover |
+
+`assert`, `panic`, `sizeof` and `debug_assert` are keywords and never enter this namespace.
+The stdlib's own functions (`len`, `println`) are ordinary definitions of `std`; what a `use`
+does to them is the complexity the sentence names, and is not counted here.
+
+**A program's function named `parallel_…` has an argument rewritten.**  Inside a generic that
+holds a parallel loop, the compiler renumbers the loop's worker in every call of a function
+whose name starts with `parallel_` — the builtins' prefix — by replacing the integer argument
+equal to the worker's definition number.  A program's own `fn parallel_mine(w: integer)` is
+such a function: `parallel_mine(909)` answers `915` on both backends, and the same program
+with the function named `pick_mine` answers `909` (`names/n06`, `n07`).  Nothing is said.
+The value is the worker's definition number on this build, so the cell's `909` moves when
+the stdlib gains a definition; a sweep of 0 to 5,999 found exactly that one value.
+
 ## Recommendation — item 1 ruled by C23-R1, items 2 and 3 not ruled
 
 **1. What the compiler calls on its own is written `operator`, never `fn`.**
@@ -206,7 +238,8 @@ Checked where an identifier is read, this closes every row of the second table a
 costs no existing program anything.
 
 **3. One census keeps the class at zero.**  The compiler finds the three hooks by a string
-(`ends_with("_OpDrop")`, `ends_with("_OpCopy")`, `"lit"`, `"hole_"`).  A guard that lists
+(`ends_with("_OpDrop")`, `ends_with("_OpCopy")`, `"lit"`, `"hole_"`), and the builtins by a
+prefix a program's function can carry (`starts_with("n_parallel_")`, `ends_with("_len")`).  A guard that lists
 every place the compiler looks a program's definition up by a fixed name, and only shrinks,
 makes the next such hook a visible decision.
 
