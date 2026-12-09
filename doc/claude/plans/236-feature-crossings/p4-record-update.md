@@ -310,12 +310,13 @@ U4 is `@FR-R-Rebind` one shape wider: at `s = step(s)` the caller hands `s`'s re
 the callee's buffer, and an exit that updates the parameter (`State { tick: s.tick + 1,
 ..s }`) copies that record onto itself, which leaves it as it is, then writes the named
 fields.  `cost/t04`: 8000 steps over 10000 integers take 1 ms (12 with
-`LOFT_NO_REBIND_PLACE`).  Admitted: `inplace/s01`, `s05`, `s06`; guard
-`loft-suite/rules/rewrites/R-Rebind/a-rebind-whose-callee-updates-its-parameter-writes-the-fields-in-place`.
-A text value, a child exchange, a vector built from the parameter and a value with an
-effect keep the copy, as do `s02` (an exit answering the parameter inside an `if`), `s03`
-(a fresh value with a vector field), `s04` (a composition) and the tree insert `t05` (a
-nullable local).  What is built already is also what writes through a view, against P4-R1
+`LOFT_NO_REBIND_PLACE`).  A fresh exit's empty vector field is cleared in the record,
+not zeroed, so a reset arm is admitted too.  Admitted: `inplace/s01`, `s03`, `s05`,
+`s06`; guards `loft-suite/rules/rewrites/R-Rebind/a-rebind-whose-callee-updates-its-parameter-writes-the-fields-in-place`,
+`…/a-rebind-whose-callee-resets-a-vector-field-empties-it`.  A text value, a child
+exchange, a vector built from the parameter and a value with an effect keep the copy, as
+do `s02` (an exit answering the parameter inside an `if`; the early `return s` spelling
+is admitted), `s04` (a composition) and the tree insert `t05` (a nullable local).  What is built already is also what writes through a view, against P4-R1
 ([§ The whole write to a view](#the-whole-write-to-a-view--ruled-p4-r1)).
 
 ## Found on the way

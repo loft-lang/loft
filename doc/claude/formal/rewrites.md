@@ -6128,7 +6128,9 @@ to bisect to.
   `a-rebind-whose-callee-updates-its-parameter-writes-the-fields-in-place`).  DECLINES,
   measured on the cells: a text or reference field read off the parameter (not staged),
   a vector read at another of the parameter's fields (the two-vector swap), a vector
-  field built from a literal list or omitted, a chain exit, a promoted buffer, the local
+  field of texts built from a literal list (an empty, omitted or scalar-list vector field
+  is cleared with `OpClearVector`, which releases the old vector at the site — guard
+  `a-rebind-whose-callee-resets-a-vector-field-empties-it`), a chain exit, a promoted buffer, the local
   handed in twice, a view local, a witnessed local, recursion.  21 sites admitted across 6 corpus files; the cells
   `a-rebind-from-a-call-taking-the-same-local-keeps-its-values` c1–c20 pass on both
   backends under the falsifiers, and a build with the staging and the consults-the-
