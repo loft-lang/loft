@@ -40,7 +40,7 @@ with how many of the other nineteen families the crossings ledger has a row.
 run P17, P15, P6–P12, P14, P16, P18, P19: the two with questions already waiting first —
 what a capture is, and two rules of evaluation already found broken — then the passes
 cut from the cycles, then the other two of the base and the two that rest on it
-([families.md § The rings](families.md#the-rings--a-proposal-for-the-owner)).  A pass
+([families.md § The rings](families.md#the-rings--ruled-g)).  A pass
 keeps its number; the number is its name, not its turn.  The pacing rule holds for each
 ([README § In-plan policy](README.md#in-plan-policy)): a pass waits until at most one
 earlier pass has rulings unbuilt on `main`, so P17 waits as P6 did.  Two of its four

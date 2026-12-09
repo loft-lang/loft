@@ -60,7 +60,7 @@ fn every_selfhost_test_file_has_its_test() {
         .into_iter()
         .map(|entry| entry.os_spelling())
         .filter(|f| fa::extension(f).as_deref() == Some("loft"))
-        .filter_map(|f| f.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .filter_map(fa::file_name)
         .collect();
     files.sort();
     let mut listed: Vec<String> = SELFHOST_FILES.iter().map(|f| (*f).to_string()).collect();
