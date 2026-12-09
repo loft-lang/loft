@@ -1,0 +1,11 @@
+e01_bind [Gr,Bl] 2
+e02_open [Gr,Bl,Ra] [Ra,Gr]
+e03_negative [Bl,Ra]
+e04_field [Gr,Bl] [Bl,Ra]
+e05_return [Gr,Bl]
+e06_append [Bl,Gr,Bl] 3
+e07_reversed [Bl,Gr] [Ra,Bl,Gr]
+e08_nullable [null,Bl] 2
+e09_self [Gr,Bl]
+e10_struct_enum 2
+e11_compare true true Bl

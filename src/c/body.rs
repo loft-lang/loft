@@ -12479,10 +12479,13 @@ impl FnWriter<'_> {
         };
         let tp = u16::try_from(Self::literal(tp, "element type")?)
             .map_err(|_| "an element type out of range")?;
-        // The parser emits these for scalar elements only; anything else is refused.
+        // The parser emits these for the elements `crate::data::is_scalar` names — a plain
+        // enum among them, one byte with no record (`@FR-Slice-Value`); anything else is
+        // refused.
+        let parts = self.cx.stores.types.get(tp as usize).map(|t| &t.parts);
         let scalar = (tp <= 6 && tp != 5)
             || matches!(
-                self.cx.stores.types.get(tp as usize).map(|t| &t.parts),
+                parts,
                 Some(
                     crate::database::Parts::Byte(..)
                         | crate::database::Parts::Short(..)
@@ -12490,7 +12493,9 @@ impl FnWriter<'_> {
                         | crate::database::Parts::Int(..)
                         | crate::database::Parts::IntRaw(..)
                 )
-            );
+            )
+            || (matches!(parts, Some(crate::database::Parts::Enum(_)))
+                && !self.cx.stores.is_struct_enum(tp));
         if !scalar {
             return Err("a slice of elements that are not scalars".into());
         }
