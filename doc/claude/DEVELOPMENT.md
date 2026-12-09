@@ -199,7 +199,12 @@ waits on them, and none touches their trees):
    How the PR came to be — agents and branches, plan phase ids, the
    joining, the checks run, open questions, what was left for later — generally stays out.  A check's output the process
    asks for, such as step 4's census, goes in a comment.  Then dispatch the PR-head nightly
-   (§ The PR-head nightly below), so its reds join run 1's.
+   (§ The PR-head nightly below), so its reds join run 1's.  **Then clear the runner queue for
+   it** (owner): list the repository's queued and running runs (`gh run list -s queued` and
+   `-s in_progress`) and cancel each one that only competes with the PR — a second run of one
+   workflow on the same sha (keep the scheduled one), a scheduled rerun of a workflow already
+   green on that sha, a run on a branch that has moved on.  A run that measures something not
+   yet measured stays.
 7. **Validate and fix red steps on the stacked branch** (`<host>-pr<N>-next`), each checked
    with its own probe as in step 5.  **Work each red job as it
    ends, not when the run does**: `scripts/pr_watch.py <N>` in the background (or a 5-minute
