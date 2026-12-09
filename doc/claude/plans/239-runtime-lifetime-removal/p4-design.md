@@ -786,17 +786,18 @@ The sub-steps, each gated alone:
   `loft_protect`/`loft_unprotect`/`loft_free_protected` and their readers in `loft_rt.h` and
   `loft_keyed.h` (S10's M8 lines), `free_displaced`'s test, the store records' `protected` set,
   `protectable_ref_args`' bracket half.  `runtime_lifetime.py --against` reads M8 at 0.
-  *Parked — the self-host port still raises the count.*  No compiler, stdlib or library emits
-  either native after S6c, and removing the count, its readers and the store records'
-  `protected` set changed no answer on the suite — but `tests/selfhost.rs` double-frees
-  (`run.loft::test_a_bind_from_a_borrowing_call_copies`, the structs kernel's `c = keep(src)`):
-  the port's own code generator and scope pass still emit the brackets of the Rust compiler
-  before S6a–S6c (`selfhost/src/bgen.loft` `protect_call`, `bgen_set.loft` `unprotect_stashed`,
-  `scope_args.loft`'s `amp_foreign` and snapshot brackets, `el_ex_assign.loft`), and its C shim
-  calls `loft_protect` on the shared runtime.  S6e lands whole once the port mirrors those
-  steps.  Three pieces need no port and can go before it: the `LOFT_KEYED_BRACKET_NAMES_INNER`
-  switch (its filter always on), the store records' `protected` set and
-  `frame_calls::is_store_bracket` (the Rust IR never carries the natives).
+  *Built, after the port's mirror.*  No compiler, stdlib or library emitted either native
+  after S6c, and the self-host port dropped its own brackets and its shim's `loft_crt_protect`
+  (c55d6e4ec0, which mirrors S6a–S6d), so nothing set the count, and each reader went without
+  changing an answer: `Store::free_protect_depth` and C's `loft_store_t.protect` (with the
+  layout check's row), `free_displaced`'s test, the copy's, the keyed writes' and the scratch
+  release's tests on both backends, the content swap's, the leak-site report's column, the
+  store records' `protected` set and its two filters, `frame_calls::is_store_bracket`, and the
+  `LOFT_KEYED_BRACKET_NAMES_INNER` switch (its filter now always on).  `protectable_ref_args`
+  had no bracket half left: its witnesses feed only the copy's store compare.  The two natives
+  stay DECLARED, as no-ops that pop their argument, because the port numbers natives by
+  position (`lib/loft_vm/src/native_names.loft`); nothing calls them.  `(H-Free)`'s prose states
+  the discipline the compiler enforces; the marker's text is in `formal/heap-history.md`.
 - **S6f — the rule.**  `(F-ParamHeap)` gains (L)'s sentence; the q5 cells become suite cells.
 
 Found on the way: loft#2839 — a plain parameter handed to `&` and on to a function value that
