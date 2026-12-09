@@ -13,8 +13,10 @@ the 23 steps with their code references, and one comment per result; this file i
 **Steps 1–16 SHIPPED 2026-11-20** as `graphics` 0.14.0, `stage` 0.21.0, `gpu` 0.4.1 and
 `gpu_gl` 0.3.2.  Steps 6c, 6d, 6f, 18–21 and 23 are built in loft-libs-graphics#120
 (`graphics` 0.14.1, `stage` 0.21.1, `gpu` 0.4.2, `gpu_gl` 0.3.3, `gpu_vulkan` and `gpu_metal`
-0.2.2).  **Open: step 22** (the browser), and a Metal source for the library's own shaders.
-Step 17 moved to [@PLN223](../223-drawing-api/README.md) B2.
+0.2.2).  **Open: step 22** (the browser, which @PLN223 routed here as its C2), a Metal source
+for graphics' one shader of its own (the wipe: a clear inside a scissor; painting and sprites
+carry Metal through `gpu_paint` since @PLN223 B2), and the timings T1–T7 below.  Step 17 moved
+to [@PLN223](../223-drawing-api/README.md) B2, done there.
 
 ## Goal
 
@@ -32,7 +34,7 @@ the hardware.
 
 | Steps | What | State |
 |---|---|---|
-| 1–3 | Probes: a shader's loose uniforms into one block; window switches as pipeline state; cost per draw | done; the cost on a real GPU's OpenGL is unmeasured (@PLN223 T1) |
+| 1–3 | Probes: a shader's loose uniforms into one block; window switches as pipeline state; cost per draw | done; the cost on a real GPU's OpenGL is unmeasured (T1 below) |
 | 4–6 (A) | `gpu` 0.4.0: `DEPTH_WRITE`, which a clear inside a scissor needs | shipped |
 | 6b | A checked build of `gpu_gl` (`GPU_GL_CHECKED`): KHR_debug, an error read per call, a handle register, freed pipelines poisoned | shipped, `gpu_gl` 0.3.1 |
 | 6c | An AddressSanitizer leg: `asan/` (a compiler wrapper, a runner, a self-test that must see a use after free) and `.github/workflows/sanitize.yml` | built, #120; the workflow has not run on GitHub |
@@ -47,6 +49,7 @@ the hardware.
 | 21 | `stage` on Vulkan | built, #120: 166 of 166 under the validation layer.  `text2d` draws on a canvas and has no shader |
 | 22 | The browser | **open.**  `gpu_gl` builds for a page only with loft#2601.  With it `graphics/browser/check.loft` runs in headless Chrome: 11 of 12 drawing checks pass; a clear in a framebuffer does not show (a `gpu` pass cleared into a target does: the fault is in graphics' clear there, which is a quad).  Nothing in the library CI runs `browser/check.sh` |
 | 23 | The repository README as the stack map, its table written from the manifests (`./packages.py`) | built, #120 |
+| T1–T7 | Timings, from @PLN223 (the list is in [its issue](https://github.com/loft-lang/plans/issues/223)): a draw with a uniform block on each backend, finding the pipeline, a whole `stage` frame, the consumers' frames, alternating materials, a cold native build, opening a window | **open.**  Needs a real GPU's OpenGL and the shipped build, under a fresh `LOFT_HOME`, beside the software renderers; T1 and T3 first |
 
 ## Rulings the build rests on
 
