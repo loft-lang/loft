@@ -30,7 +30,12 @@
 //! unpromoted `__retbuf` whose writes consult the parameter only through the staged temps
 //! that precede them or the self-view replace of the same vector field, and no vector
 //! field keeps a zeroing default.  An update of that parameter, `S { f: e, ..p }`, is such a
-//! literal: its base copy, ahead of every write, is a record copied onto itself here.  A chain exit, a text or reference field read off the
+//! literal: its base copy, ahead of every write, is a record copied onto itself here.  A
+//! branch exit is judged arm by arm.  A chain exit `g(…, a, …, buffer)` answers what `g`
+//! writes into the buffer: admitted where `g` is safe with its parameter as its buffer and
+//! `a` is the parameter or an inner call the composition clause handed the same buffer
+//! (`compose`, which also runs at every call of such a function: the inner call fills the
+//! buffer and the outer one updates it in place).  A text or reference field read off the
 //! parameter, a vector read at another of its fields and a promoted buffer each decline.
 //!
 //! `LOFT_NO_REBIND_PLACE=1` keeps every copy (the switch, read by the parser too);
@@ -47,6 +52,7 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
     if !crate::keys::rebind_place_enabled() || data.def_type(d_nr) != DefType::Function {
         return;
     }
+    compose(data, database, d_nr);
     // Both facts below are read off the body BEFORE it is taken out for the rewrite: the
     // oracle's definitions (asked on an empty body it answers its fail-open default), and
     // which locals a binding makes a view of a place.
@@ -432,7 +438,7 @@ fn admit(
     if attr.typedef.base().heap_def_nr() != Some(td) {
         return Err("the parameter's record type is not the local's");
     }
-    callee_safe(data, facts.database, callee_nr, param_idx, td)?;
+    callee_safe(data, facts.database, callee_nr, Some(param_idx), td, 0)?;
     Ok(buf_idx)
 }
 
@@ -460,7 +466,7 @@ fn admit_callee(
     let buf_idx = callee
         .hidden_return_buffer_attr()
         .ok_or("the callee has no hidden return buffer")?;
-    if callee.attributes()[buf_idx].name != "__retbuf" {
+    if buffer_var(data, callee_nr).is_none() {
         return Err("the callee's buffer was promoted onto a local");
     }
     if args.len() <= buf_idx {
@@ -535,37 +541,71 @@ fn callee_safe(
     data: &Data,
     database: &Stores,
     f: u32,
-    k: usize,
+    k: Option<usize>,
     td: u32,
+    depth: u8,
 ) -> Result<(), &'static str> {
+    if depth > MAX_CHAIN_DEPTH {
+        return Err("a chain of callees deeper than this pass reads");
+    }
     let callee = data.def(f);
+    if *callee.code() == Value::Null || !callee.rust().is_empty() || !callee.native().is_empty() {
+        return Err(NO_LOFT_BODY);
+    }
     let vars = callee.variables();
-    let buf_var = vars.var("__retbuf");
-    if buf_var == u16::MAX || !vars.is_argument(buf_var) {
+    let Some(buf_var) = buffer_var(data, f) else {
         return Err("the callee's buffer is not its `__retbuf` argument");
+    };
+    if vars.tp(buf_var).base().heap_def_nr() != Some(td) {
+        return Err("the buffer's record type is not the local's");
     }
-    let p_var = vars.var(&callee.attributes()[k].name);
-    if p_var == u16::MAX || !vars.is_argument(p_var) {
-        return Err("the callee's parameter has no variable");
-    }
+    // No parameter: the question is whether every exit answers the buffer (`compose`).
+    let p_var = match k {
+        Some(k) => {
+            let attr = &callee.attributes()[k];
+            if attr.hidden
+                || matches!(attr.typedef.base(), Type::RefVar(_))
+                || attr.typedef.base().heap_def_nr() != Some(td)
+            {
+                return Err("the parameter receiving the local is not by value");
+            }
+            let p = vars.var(&attr.name);
+            if p == u16::MAX || !vars.is_argument(p) {
+                return Err("the callee's parameter has no variable");
+            }
+            p
+        }
+        None => u16::MAX,
+    };
     let struct_tp = data.def(td).known_type();
     let vec_offs: HashSet<i32> = (0..data.attributes(td))
         .filter(|&aid| matches!(data.attr_type(td, aid).base(), Type::Vector(_, _)))
         .map(|aid| i32::from(database.position(struct_tp, &data.attr_name(td, aid))))
         .collect();
-    let mut viewers = vars.store_viewers(p_var);
-    viewers.insert(p_var);
+    let mut viewers = if p_var == u16::MAX {
+        HashSet::new()
+    } else {
+        vars.store_viewers(p_var)
+    };
+    if p_var != u16::MAX {
+        viewers.insert(p_var);
+    }
+    let Value::Block(body) = callee.code().unspan() else {
+        return Err("the callee's body is not a block");
+    };
     let cx = Cx {
         data,
+        database,
+        f,
+        td,
+        depth,
         vars,
+        body,
         buf_var,
         p_var,
         viewers,
         vec_offs,
         get_field: data.def_nr("OpGetField"),
-    };
-    let Value::Block(body) = callee.code().unspan() else {
-        return Err("the callee's body is not a block");
     };
     // Every `return`, wherever it stands.
     let mut err: Option<&'static str> = None;
@@ -601,6 +641,220 @@ fn callee_safe(
     err.map_or(Ok(()), Err)
 }
 
+/// How many chain callees deep `callee_safe` follows before it declines.
+const MAX_CHAIN_DEPTH: u8 = 4;
+
+/// The variable of `f`'s hidden return buffer, while it is a buffer the caller handed in:
+/// the unpromoted `__retbuf`, or the `__ref_N` a chain exit renamed it to.  `None` for a
+/// buffer promoted onto a named local or an inline container (`__ref_p2_N`), whose writes
+/// are not exits.
+fn buffer_var(data: &Data, f: u32) -> Option<u16> {
+    let def = data.def(f);
+    let name = def.attributes()[def.hidden_return_buffer_attr()?]
+        .name
+        .as_str();
+    if name != "__retbuf" && (!name.starts_with("__ref_") || name.starts_with("__ref_p2_")) {
+        return None;
+    }
+    let vars = def.variables();
+    let v = vars.var(name);
+    (v != u16::MAX && vars.is_argument(v) && (name == "__retbuf" || vars.is_compiler_generated(v)))
+        .then_some(v)
+}
+
+/// A loft-bodied function, not a lambda.
+fn is_loft_fn(data: &Data, f: u32) -> bool {
+    data.def_type(f) == DefType::Function
+        && *data.def(f).code() != Value::Null
+        && data.def(f).rust().is_empty()
+        && data.def(f).native().is_empty()
+        && !data.def(f).name().contains("__lambda")
+}
+
+/// The argument index of `f`'s hidden return buffer in the call `f(args)`.
+fn buffer_index(data: &Data, f: u32, args: &[Value]) -> Option<usize> {
+    if !is_loft_fn(data, f) {
+        return None;
+    }
+    let b = data.def(f).hidden_return_buffer_attr()?;
+    (b < args.len()).then_some(b)
+}
+
+/// The one top-level `v = g(args)` of `body`; `v`'s `null` initialisation aside, any other
+/// bind of `v` answers `None`.
+fn top_level_call(body: &Block, v: u16) -> Option<(u32, &[Value])> {
+    let mut found = None;
+    for op in &body.operators {
+        if let Value::Set(x, val) = op.unspan()
+            && *x == v
+            && !matches!(val.unspan(), Value::Null)
+        {
+            if found.is_some() {
+                return None;
+            }
+            match val.unspan() {
+                Value::Call(g, args) => found = Some((*g, args.as_slice())),
+                _ => return None,
+            }
+        }
+    }
+    found
+}
+
+/// `@FR-R-Rebind`'s composition clause — `g(f(…), …)` as a function's exit, lowered
+/// `L = f(…, W); R = g(…, L, …, B)`, hands the inner call this frame's buffer `B` in place
+/// of its own work-ref `W`: `f` fills `B` and answers it, and `g`, handed `B` as its
+/// parameter and as its buffer, writes the fields in place.  One copy of the record where
+/// there were two, at every call; and at a rebind site of this function, where `B` is the
+/// caller's record, none (`Cx::chain_ok`).  Admitted only where
+/// - `f` answers its buffer on every exit, so `L` is `B` (`callee_safe` with no parameter);
+/// - `g` is safe with its parameter as its buffer where it receives `L`;
+/// - nothing before the inner call names `B` but the scope pass's alias of it, so `B` holds
+///   what the caller handed in, and no other argument of either call reads `B` or `L`;
+/// - `W` is named nowhere else.
+///
+/// Every doubt declines: the inner call keeps its own work-ref and the copy.
+fn compose(data: &mut Data, database: &Stores, d_nr: u32) {
+    let Some(buf) = buffer_var(data, d_nr) else {
+        return;
+    };
+    let Some(td) = data.def(d_nr).variables().tp(buf).base().heap_def_nr() else {
+        return;
+    };
+    let Value::Block(body) = data.def(d_nr).code().unspan() else {
+        return;
+    };
+    let site = (0..body.operators.len().saturating_sub(1)).find_map(|i| {
+        match compose_at(data, database, d_nr, &body.operators, i, buf, td) {
+            Ok(Some(fb)) => Some((i, fb)),
+            Ok(None) => None,
+            Err((outer, inner, reason)) => {
+                if crate::keys::trace_rebind() {
+                    eprintln!(
+                        "[rebind] fn={} compose {}({}) DECLINED: {reason}",
+                        data.def(d_nr).name(),
+                        data.def(outer).name(),
+                        data.def(inner).name()
+                    );
+                }
+                None
+            }
+        }
+    });
+    let Some((i, fb)) = site else {
+        return;
+    };
+    crate::rewrite_census::fired("R-Rebind", 1);
+    if crate::keys::trace_rebind() {
+        eprintln!(
+            "[rebind] fn={} COMPOSED: the inner call fills the buffer",
+            data.def(d_nr).name()
+        );
+    }
+    if let Value::Block(body) = data.definitions[d_nr as usize].code.unspan_mut()
+        && let Value::Set(_, lv) = body.operators[i].unspan_mut()
+        && let Value::Call(_, fargs) = lv.unspan_mut()
+    {
+        fargs[fb] = Value::Var(buf);
+    }
+}
+
+/// [`compose`]'s judgement of the statements `ops[i]`, `ops[i + 1]`: `Ok(Some(fb))` — the
+/// inner call's buffer argument index — where they are the composition and admitted,
+/// `Ok(None)` where they are not the pattern, `Err` with the two callees and the reason where
+/// they are and decline.
+fn compose_at(
+    data: &Data,
+    database: &Stores,
+    d_nr: u32,
+    ops: &[Value],
+    i: usize,
+    buf: u16,
+    td: u32,
+) -> Result<Option<usize>, (u32, u32, &'static str)> {
+    let vars = data.def(d_nr).variables();
+    let (Value::Set(inner, lv), Value::Set(_, rv)) = (ops[i].unspan(), ops[i + 1].unspan()) else {
+        return Ok(None);
+    };
+    let (Value::Call(inner_fn, fargs), Value::Call(outer_fn, gargs)) = (lv.unspan(), rv.unspan())
+    else {
+        return Ok(None);
+    };
+    let (Some(fb), Some(gb)) = (
+        buffer_index(data, *inner_fn, fargs),
+        buffer_index(data, *outer_fn, gargs),
+    ) else {
+        return Ok(None);
+    };
+    let Value::Var(work) = fargs[fb].unspan() else {
+        return Ok(None);
+    };
+    let work = *work;
+    if *inner_fn == d_nr
+        || *outer_fn == d_nr
+        || !matches!(gargs[gb].unspan(), Value::Var(x) if *x == buf)
+        || !vars.is_compiler_generated(*inner)
+        || !vars.is_compiler_generated(work)
+        || vars.is_argument(work)
+        || !vars.name(work).starts_with("__ref_")
+    {
+        return Ok(None);
+    }
+    let slots: Vec<usize> = (0..gargs.len())
+        .filter(|&j| j != gb && matches!(gargs[j].unspan(), Value::Var(x) if *x == *inner))
+        .collect();
+    let [slot] = slots[..] else {
+        return Ok(None);
+    };
+    let fail = |reason| Err((*outer_fn, *inner_fn, reason));
+    let clean_args = fargs
+        .iter()
+        .enumerate()
+        .all(|(j, a)| j == fb || !a.reads_var(buf))
+        && gargs
+            .iter()
+            .enumerate()
+            .all(|(j, a)| j == gb || j == slot || (!a.reads_var(buf) && !a.reads_var(*inner)));
+    if !clean_args {
+        return fail("an argument reads the buffer or the inner result");
+    }
+    let alias = data.def_nr("OpRefAlias");
+    let buf_untouched = ops[..i].iter().all(|op| match op.unspan() {
+        Value::Set(_, v) if matches!(v.unspan(), Value::Call(d, a)
+            if *d == alias && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == buf)) =>
+        {
+            true
+        }
+        other => !other.reads_var(buf),
+    });
+    if !buf_untouched {
+        return fail("the buffer is named before the inner call");
+    }
+    // Besides the inner call, `W` may be named only as what a free releases: never handed
+    // in, it stays null, and freeing it releases nothing.
+    let (mut named, mut freed) = (0usize, 0usize);
+    data.def(d_nr).code().walk(&mut |n| match n {
+        Value::Call(d, a)
+            if data.def(*d).name().starts_with("OpFreeRef")
+                && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == work)
+                && !a[1..].iter().any(|x| x.reads_var(work)) =>
+        {
+            freed += 1;
+        }
+        Value::Var(x) if *x == work => named += 1,
+        _ => {}
+    });
+    if named.saturating_sub(freed) != 1 {
+        return fail("the inner call's work-ref is named elsewhere");
+    }
+    if let Err(reason) = callee_safe(data, database, *inner_fn, None, td, 1)
+        .and_then(|()| callee_safe(data, database, *outer_fn, Some(slot), td, 1))
+    {
+        return fail(reason);
+    }
+    Ok(Some(fb))
+}
+
 /// Does `v` leave through a `return` on every path: a `return`, a branch both of whose arms
 /// leave, or a block one of whose statements does (what follows never runs)?
 fn leaves(v: &Value) -> bool {
@@ -614,7 +868,12 @@ fn leaves(v: &Value) -> bool {
 
 struct Cx<'a> {
     data: &'a Data,
+    database: &'a Stores,
+    f: u32,
+    td: u32,
+    depth: u8,
     vars: &'a Function,
+    body: &'a Block,
     buf_var: u16,
     p_var: u16,
     viewers: HashSet<u16>,
@@ -673,6 +932,11 @@ impl Cx<'_> {
             Value::Var(v) if *v == self.p_var || *v == self.buf_var => Ok(()),
             Value::Return(inner) => self.exit_ok(inner),
             Value::Block(bl) if bl.name == "Object" && self.yields_buffer(bl) => Ok(()),
+            Value::Var(r) => match top_level_call(self.body, *r) {
+                Some((g, gargs)) => self.chain_ok(g, gargs),
+                None => Err("an exit answers neither the parameter nor the buffer"),
+            },
+            Value::Call(g, gargs) if is_loft_fn(self.data, *g) => self.chain_ok(*g, gargs),
             Value::If(_, t, f) => {
                 self.exit_ok(t)?;
                 self.exit_ok(f)
@@ -688,6 +952,94 @@ impl Cx<'_> {
             }
             _ => Err("an exit answers neither the parameter nor the buffer"),
         }
+    }
+
+    /// A chain exit, `g(…, a, …, buffer)`, answers what `g` writes into this frame's buffer.
+    /// At a rebind site the buffer is the parameter's record, so `g` must be safe with its
+    /// parameter as its buffer where it receives `a`, and `a` is that record: the parameter
+    /// itself, or the result of an inner call `f(…, p, …, buffer)` that `compose` handed the
+    /// same buffer, which answers it (`f` safe for the parameter where it receives `p`).  No
+    /// other argument of either call may read the parameter's record.
+    fn chain_ok(&self, outer_fn: u32, gargs: &[Value]) -> Result<(), &'static str> {
+        const NOT_A_CHAIN: &str = "an exit answers neither the parameter nor the buffer";
+        let gb = buffer_index(self.data, outer_fn, gargs).ok_or(NOT_A_CHAIN)?;
+        if !matches!(gargs[gb].unspan(), Value::Var(arg) if *arg == self.buf_var)
+            || outer_fn == self.f
+        {
+            return Err(NOT_A_CHAIN);
+        }
+        let mut slot: Option<(usize, u16)> = None;
+        for (j, handed) in gargs.iter().enumerate() {
+            if j == gb {
+                continue;
+            }
+            if let Value::Var(v) = handed.unspan()
+                && (*v == self.p_var || self.composed_inner(*v).is_some())
+            {
+                if slot.is_some() {
+                    return Err("a chain exit hands the record in twice");
+                }
+                slot = Some((j, *v));
+            } else if self.reads_viewer(handed) || handed.reads_var(self.buf_var) {
+                return Err("a chain exit's argument reads the parameter's record");
+            }
+        }
+        let (slot, handed) = slot.ok_or(NOT_A_CHAIN)?;
+        callee_safe(
+            self.data,
+            self.database,
+            outer_fn,
+            Some(slot),
+            self.td,
+            self.depth + 1,
+        )?;
+        if handed == self.p_var {
+            return Ok(());
+        }
+        let (inner_fn, fargs) = self.composed_inner(handed).ok_or(NOT_A_CHAIN)?;
+        let fb = buffer_index(self.data, inner_fn, fargs).ok_or(NOT_A_CHAIN)?;
+        let mut pk: Option<usize> = None;
+        for (j, arg) in fargs.iter().enumerate() {
+            if j == fb {
+                continue;
+            }
+            if matches!(arg.unspan(), Value::Var(v) if *v == self.p_var) && pk.is_none() {
+                pk = Some(j);
+            } else if self.reads_viewer(arg) || arg.reads_var(self.buf_var) {
+                return Err("a chain exit's argument reads the parameter's record");
+            }
+        }
+        match pk {
+            Some(j) => callee_safe(
+                self.data,
+                self.database,
+                inner_fn,
+                Some(j),
+                self.td,
+                self.depth + 1,
+            ),
+            // Not handed the parameter: it must answer the buffer on every exit.
+            None => callee_safe(
+                self.data,
+                self.database,
+                inner_fn,
+                None,
+                self.td,
+                self.depth + 1,
+            ),
+        }
+    }
+
+    /// `a` is bound once, at the top of the body, to `f(…, buffer)` — an inner call `compose`
+    /// handed this frame's buffer.
+    fn composed_inner(&self, a: u16) -> Option<(u32, &[Value])> {
+        if !self.vars.is_compiler_generated(a) {
+            return None;
+        }
+        let (f, fargs) = top_level_call(self.body, a)?;
+        let fb = buffer_index(self.data, f, fargs)?;
+        (matches!(fargs[fb].unspan(), Value::Var(x) if *x == self.buf_var) && f != self.f)
+            .then_some((f, fargs))
     }
 
     /// The literal's writes are safe when the buffer IS the parameter's record.

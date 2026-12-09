@@ -5922,7 +5922,15 @@ answered here rather than decided in the code.
                  one of these exits, however it is spelled: a tail `if c { d } else
                  { Doc { …, ..d } }`, `return if …`, a `return` in each arm, or `if c
                  { return d; }` before a tail literal (F-Ret: the literal arm builds
-                 into the buffer as a lone literal exit does).  The call site binds nothing and frees
+                 into the buffer as a lone literal exit does).  A CHAIN exit `g(…, a, …,
+                 B)` answers what g writes into the buffer B: admitted where g is safe
+                 with its parameter as its buffer and a is the parameter, or the result
+                 of an inner call `f(…, d, …)` that is handed B too and is safe for d.
+                 That inner hand-off — the COMPOSITION, `tick(score(d))` — holds at every
+                 call, rebind or not: where f answers its buffer on every exit, g is safe
+                 with its parameter as its buffer, nothing before f names B and no other
+                 argument of f or g reads B or f's result, f fills B and g updates it in
+                 place, one copy of the record where there were two.  The call site binds nothing and frees
                  nothing: x's store stays x's, freed at x's scope exit as before, and
                  the call's own hidden buffer is never minted (O-LazyBuffer);
                  O-Buffer's destination clause is what makes this buffer no store of

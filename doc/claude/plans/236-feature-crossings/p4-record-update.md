@@ -316,18 +316,26 @@ arm and an update of it on the other is admitted however it is spelled: a tail `
 `return if …`, a `return` in each arm, an early `return s`.  The literal arm builds into the
 buffer as a lone literal exit does (`literal_exits_into_buffer` reads the bare tail as an
 exit, arm by arm).  `cost/t13`: 4000 steps over 10000 integers take 0 ms in every spelling
-(5 to 6 with `LOFT_NO_REBIND_PLACE`), on both backends.  Admitted: `inplace/s01`, `s02`,
-`s03`, `s05`, `s06`; guards `loft-suite/rules/rewrites/R-Rebind/a-rebind-whose-callee-updates-its-parameter-writes-the-fields-in-place`,
+(5 to 6 with `LOFT_NO_REBIND_PLACE`), on both backends.  A composition, `both(s) =
+tick(score(s))`, hands the inner call the buffer the outer one was given, at every call
+(the composition clause), so `tick` updates in place what `score` filled; at `s = both(s)`
+that buffer is `s`'s record.  `cost/t14`: 4000 rebinds take 0 ms (9 to 14 with
+`LOFT_NO_REBIND_PLACE`).  Admitted: `inplace/s01`, `s02`, `s03`, `s05`, `s06`; guards `loft-suite/rules/rewrites/R-Rebind/a-rebind-whose-callee-updates-its-parameter-writes-the-fields-in-place`,
 `…/a-rebind-whose-callee-resets-a-vector-field-empties-it`,
-`…/a-rebind-whose-callee-answers-its-parameter-or-an-update-of-it-writes-in-place`.  A text value, a child
+`…/a-rebind-whose-callee-answers-its-parameter-or-an-update-of-it-writes-in-place`,
+`…/a-composition-of-updates-builds-the-inner-one-in-the-outer-buffer`.  A text value, a child
 exchange, a vector built from the parameter and a value with an effect keep the copy, as
 do two shapes whose cause is outside the rebind:
 
-- `s04`, a composition `tick(logit(s))`: the callee's buffer is promoted onto a local.
+- `s04` as written, `tick(logit(s))`: `logit`'s vector field is built from the parameter
+  (`log: app(s.log, s.tick)`) into its place, after the base copy, so at a rebind it would
+  read the field it is replacing, and the rebind declines.  The composition still holds:
+  one copy of the record where there were two (`cost/t14` `both_log`: within noise, the
+  vector `app` builds is the cost).
 - `t05`, the tree insert: the local is nullable, and the place is a nullable child field
   whose value is a recursive call.
 
-Each of the two keeps its one copy and answers right.  What is built already is also what writes through a view, against P4-R1
+Each of the two keeps its copy and answers right.  What is built already is also what writes through a view, against P4-R1
 ([§ The whole write to a view](#the-whole-write-to-a-view--ruled-p4-r1)).
 
 ## Found on the way
