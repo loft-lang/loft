@@ -8846,38 +8846,44 @@ impl Parser {
     /// wanted — a base typed as the ENUM is refused, naming the checked cast
     /// (`..(n as V)` inside `if n is V`) that names the variant statically.  A whole
     /// struct-enum `E { ..base }` is this road with no named fields (loft#2728).
-    /// `@FR-B-Copy` — must a staged update keep the copy after all?  Yes where evaluating a value may
-    /// WRITE `dest` or a variable viewing its store (the copy reads the base before any value
-    /// runs), and where a value of a HEAP type (a record, a vector, a collection) reads them:
-    /// a compiler temporary bound to a place is a view of it, so a later field write would
-    /// change what it holds (an exchange of two children).  A scalar or a text value is its
-    /// own.  `find_written_vars` follows a call into its callee's writes of the parameter it is
-    /// handed and treats a closure call as a write, and a stage not of the `s = e` shape counts
-    /// too: a copy is never wrong, only slower.
-    fn stages_need_the_copy(&self, stages: &[Value], dest: u16) -> bool {
-        let mut watched: Vec<u16> = self.vars.store_viewers(dest).into_iter().collect();
+    /// `@FR-B-Copy` — must a staged update keep the copy after all?  Yes where evaluating a value
+    /// may WRITE `dest` or a variable viewing its store: the copy reads the base before any
+    /// value runs.  A value read from the base needs nothing here — its temporary is an
+    /// author's bind (`Function::author_binds`), so where a field write would change what it
+    /// views (an exchange of two children) the copy rule copies it, as it copies `s = u.j`.
+    /// Each stage is walked whole, the bind of its temporary included: the temporaries
+    /// (`temps`) are not watched, so their own writes answer nothing.  `find_written_vars`
+    /// follows a call into its callee's writes of the parameter it is handed; a function value,
+    /// called or handed on, counts as a write, since what it captured is out of that walk's
+    /// sight: a copy is never wrong, only slower.
+    fn stages_need_the_copy(&self, stages: &[Value], temps: &[u16], dest: u16) -> bool {
+        // A temporary bound to a read of the base views its store, so it is one of the base's
+        // viewers; its own bind is no write of the base.
+        let mut watched: Vec<u16> = self
+            .vars
+            .store_viewers(dest)
+            .into_iter()
+            .filter(|v| !temps.contains(v))
+            .collect();
         watched.push(dest);
         let mut written = crate::fxhash::FxHashSet::default();
         let mut cache = crate::fxhash::FxHashMap::default();
         for stage in stages {
-            let Value::Set(tmp, value) = stage.unspan() else {
-                return true;
-            };
-            let own_value = matches!(
-                self.vars.tp(*tmp).base(),
-                Type::Integer(_)
-                    | Type::Float
-                    | Type::Single
-                    | Type::Boolean
-                    | Type::Character
-                    | Type::Text(_)
-                    | Type::Enum(_, false, _)
-            );
-            if !own_value && watched.iter().any(|w| value.reads_var(*w)) {
+            // A function value writes what it captured, and `find_written_vars` reads only the
+            // `&` parameters of a call through one: a value that calls one or hands one on may
+            // write the base (`g = fn() { u.name = "elf"; 1 }; u = U { hp: g(), ..u }`).
+            let runs_a_function_value = stage.any_node(&mut |n| match n {
+                Value::CallRef(..) | Value::FnRef(..) | Value::FnRefDnr(_) => true,
+                Value::Var(v) => {
+                    *v < self.vars.count() && matches!(self.vars.tp(*v).base(), Type::Function(..))
+                }
+                _ => false,
+            });
+            if runs_a_function_value {
                 return true;
             }
             crate::parser::find_written_vars(
-                value,
+                stage,
                 &self.data,
                 &self.vars,
                 &mut written,
@@ -8966,6 +8972,7 @@ impl Parser {
         // The named fields, each as the assignment `dest.f = e`; staged, each value bound first.
         let mut writes: Vec<Value> = Vec::new();
         let mut staged_values: Vec<Value> = Vec::new();
+        let mut stage_temps: Vec<u16> = Vec::new();
         let mut reads_dest = false;
         loop {
             if self.lexer.peek_token("..") {
@@ -9072,6 +9079,8 @@ impl Parser {
                         &mut self.lexer,
                     );
                     self.vars.defined(tmp);
+                    self.vars.author_binds.insert(tmp);
+                    stage_temps.push(tmp);
                     let mut stage = Value::Var(tmp);
                     self.parse_assign_op(
                         &mut stage,
@@ -9182,8 +9191,7 @@ impl Parser {
         // the fields not named are the base's already, and every value reads what the base
         // held.  Built apart instead, it paid a copy in and a copy back.  A value that may WRITE
         // the base (`hp: bump(u)`, a call handed it, a closure call) keeps the copy, which reads
-        // the base before any value runs, and so does a heap value read from the base, which a
-        // temporary would only view (`Parser::stages_need_the_copy`).
+        // the base before any value runs (`Parser::stages_need_the_copy`).
         // `LOFT_NO_UPDATE_STAGE=1` builds every such update apart.
         let self_update = matches!(base.unspan(), Value::Var(v) if *v == dest);
         if !fresh
@@ -9199,7 +9207,10 @@ impl Parser {
             self.update_staged_next = true;
             return self.parse_object_update(td_nr, code, Some(dest), literal_pos);
         }
-        if staged && !self.first_pass && self.stages_need_the_copy(&staged_values, dest) {
+        if staged
+            && !self.first_pass
+            && self.stages_need_the_copy(&staged_values, &stage_temps, dest)
+        {
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
             return self.parse_object_update(td_nr, code, None, literal_pos);

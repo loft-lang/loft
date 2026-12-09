@@ -717,6 +717,13 @@ pub struct Function {
     /// it out (`scopes::view_walk`).  A slice capture keeps the author's name, so no naming
     /// convention tells it from a bind.  Carried like `text_payload_views`.
     pub pattern_captures: std::collections::HashSet<u16>,
+    /// The compiler temporaries that stand for an author's `=` (`@FR-B-Copy`): a staged record
+    /// update binds each named value to one before any field is written
+    /// (`Parser::parse_object_update`), and the update means the copy the author's own
+    /// `s = u.j` would take.  So the copy rule covers them as it covers a named bind, where
+    /// every other `_` temporary is the lowering's own (`scopes::view_walk::plain_bind`).
+    /// Carried like `text_payload_views`.
+    pub author_binds: std::collections::HashSet<u16>,
     /// The locals a plain bind made a VIEW of a keyed collection PROJECTION (`g = n.inn.h`,
     /// `g = vs[0].h` — `(B-View-Depth)`, loft#1759).  The disturbance walk opens each like a
     /// keyed payload view, and where its container is disturbed while it is still used the
@@ -1062,6 +1069,7 @@ impl Function {
             walk_replace: None,
             text_payload_views: std::collections::HashSet::new(),
             pattern_captures: std::collections::HashSet::new(),
+            author_binds: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
             group_write_views: HashMap::new(),
@@ -1334,6 +1342,7 @@ impl Function {
         self.text_payload_views
             .clone_from(&other.text_payload_views);
         self.pattern_captures.clone_from(&other.pattern_captures);
+        self.author_binds.clone_from(&other.author_binds);
         self.keyed_views.clone_from(&other.keyed_views);
         self.materialised_views
             .clone_from(&other.materialised_views);
@@ -1458,6 +1467,7 @@ impl Function {
             walk_replace: other.walk_replace.clone(),
             text_payload_views: other.text_payload_views.clone(),
             pattern_captures: other.pattern_captures.clone(),
+            author_binds: other.author_binds.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
             group_write_views: other.group_write_views.clone(),
