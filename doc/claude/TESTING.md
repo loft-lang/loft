@@ -911,8 +911,9 @@ including `@EXPECT_ERROR`, `@EXPECT_WARNING`, `@EXPECT_FAIL`, `@IGNORE`, `@ARGS`
 
 **A new or changed test lands only when it runs correctly on loft-in-loft** (owner): both
 halves pass it — `python3 selfhost/bench/lil_check.py <file.loft>` — before it is committed,
-in this repo, the language suite or a library.  It never joins the holdouts: a test that needs
-the port to catch up waits for the port, it is not listed.  A CHANGED test that is a holdout
+in this repo, the language suite or a library.  Where the self-hosted code fails it, the
+author of the test writes the self-hosted code that makes it pass (`selfhost/`, `lib/loft_*`),
+in the same change; the test never joins the holdouts.  A CHANGED test that is a holdout
 passes too, and leaves the list (`--write`).  Suite chapters run directly through the
 self-hosted CLI wrapper (`selfhost/bench/lil_loft.py`):
 `loft-suite run --loft selfhost/bench/lil_loft.py --mode both-c`.  The holdouts that predate
