@@ -23,8 +23,8 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>gpu_paint source</h1>
 <article>
-<p><a href="lib-gpu_paint.html">← gpu_paint</a> · <a href="lib-gpu_paint-api.html">API reference</a> · version 0.2.3</p>
-<p class="lib-legend">4 file(s), 1035 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<p><a href="lib-gpu_paint.html">← gpu_paint</a> · <a href="lib-gpu_paint-api.html">API reference</a> · version 0.2.4</p>
+<p class="lib-legend">4 file(s), 1018 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
 <table class="lib-table">
@@ -32,14 +32,14 @@
 <tr><td><code>Sprites</code> <span class="search-kind">struct</span></td><td><a href="#src-gpu-paint-loft-L306">306</a></td><td>—</td><td><a href="#src-gpu-paint-loft-L328">328</a> <a href="#src-gpu-paint-loft-L330">330</a> <a href="#src-gpu-paint-loft-L341">341</a> <a href="#src-gpu-paint-loft-L352">352</a> <a href="#src-gpu-paint-loft-L452">452</a></td></tr>
 <tr><td><code>cols</code> <span class="search-kind">const</span></td><td><a href="#src-gpu-paint-loft-L308">308</a></td><td>—</td><td><a href="#src-gpu-paint-loft-L325">325</a> <a href="#src-gpu-paint-loft-L332">332</a> <a href="#src-gpu-paint-loft-L343">343</a> <a href="#src-gpu-paint-loft-L344">344</a> <a href="#src-gpu-paint-loft-L345">345</a> <a href="#src-gpu-paint-loft-L347">347</a> … (8 total)</td></tr>
 <tr><td><code>rows</code> <span class="search-kind">const</span></td><td><a href="#src-gpu-paint-loft-L309">309</a></td><td>—</td><td><a href="#src-gpu-paint-loft-L326">326</a> <a href="#src-gpu-paint-loft-L333">333</a> <a href="#src-gpu-paint-loft-L346">346</a> <a href="#src-gpu-paint-loft-L347">347</a> <a href="#src-gpu-paint-loft-L353">353</a> <a href="#src-gpu-paint-loft-L459">459</a></td></tr>
-<tr><td><code>sprites</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L320">320</a></td><td>—</td><td><a href="#tests-record-loft-L71">71</a> <a href="#tests-same-as-graphics-loft-L192">192</a> <a href="#tests-same-as-graphics-loft-L205">205</a> <a href="#tests-same-as-graphics-loft-L222">222</a> <a href="#tests-same-as-graphics-loft-L225">225</a> <a href="#tests-same-as-graphics-loft-L234">234</a> … (10 total)</td></tr>
-<tr><td><code>draw</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L352">352</a></td><td>—</td><td><a href="#src-gpu-paint-loft-L360">360</a> <a href="#src-gpu-paint-loft-L435">435</a> <a href="#src-gpu-paint-loft-L445">445</a> <a href="#src-gpu-paint-loft-L466">466</a> <a href="#tests-record-loft-L54">54</a> <a href="#tests-record-loft-L59">59</a> … (16 total)</td></tr>
+<tr><td><code>sprites</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L320">320</a></td><td>—</td><td><a href="#tests-record-loft-L71">71</a> <a href="#tests-same-as-graphics-loft-L194">194</a> <a href="#tests-same-as-graphics-loft-L197">197</a> <a href="#tests-same-as-graphics-loft-L209">209</a> <a href="#tests-same-as-graphics-loft-L210">210</a> <a href="#tests-same-as-graphics-loft-L223">223</a> … (10 total)</td></tr>
+<tr><td><code>draw</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L352">352</a></td><td>—</td><td><a href="#src-gpu-paint-loft-L360">360</a> <a href="#src-gpu-paint-loft-L435">435</a> <a href="#src-gpu-paint-loft-L445">445</a> <a href="#src-gpu-paint-loft-L466">466</a> <a href="#tests-record-loft-L54">54</a> <a href="#tests-record-loft-L59">59</a> … (14 total)</td></tr>
 <tr><td><code>Painter</code> <span class="search-kind">struct</span></td><td><a href="#src-gpu-paint-loft-L366">366</a></td><td>—</td><td><a href="#src-gpu-paint-loft-L387">387</a> <a href="#src-gpu-paint-loft-L394">394</a> <a href="#src-gpu-paint-loft-L413">413</a> <a href="#src-gpu-paint-loft-L419">419</a> <a href="#src-gpu-paint-loft-L439">439</a> <a href="#src-gpu-paint-loft-L450">450</a></td></tr>
-<tr><td><code>painter</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L387">387</a></td><td><a href="#tests-same-as-graphics-loft-L146">GPP-001</a></td><td><a href="#tests-record-loft-L22">22</a> <a href="#tests-record-loft-L39">39</a> <a href="#tests-same-as-graphics-loft-L116">116</a> <a href="#tests-same-as-graphics-loft-L131">131</a> <a href="#tests-same-as-graphics-loft-L159">159</a> <a href="#tests-same-as-graphics-loft-L174">174</a> … (19 total)</td></tr>
-<tr><td><code>resize</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L413">413</a></td><td><a href="#tests-same-as-graphics-loft-L146">GPP-001</a></td><td><a href="#tests-same-as-graphics-loft-L124">124</a> <a href="#tests-same-as-graphics-loft-L139">139</a> <a href="#tests-same-as-graphics-loft-L260">260</a> <a href="#tests-same-as-graphics-loft-L265">265</a> <a href="#tests-same-as-graphics-loft-L279">279</a> <a href="#tests-same-on-metal-loft-L88">88</a> … (7 total)</td></tr>
-<tr><td><code>rect</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L418">418</a></td><td>—</td><td><a href="#tests-record-loft-L43">43</a> <a href="#tests-same-as-graphics-loft-L109">109</a> <a href="#tests-same-as-graphics-loft-L120">120</a> <a href="#tests-same-as-graphics-loft-L121">121</a> <a href="#tests-same-as-graphics-loft-L123">123</a> <a href="#tests-same-as-graphics-loft-L125">125</a> … (20 total)</td></tr>
-<tr><td><code>image</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L439">439</a></td><td>—</td><td><a href="#tests-record-loft-L45">45</a> <a href="#tests-record-loft-L63">63</a> <a href="#tests-same-as-graphics-loft-L152">152</a> <a href="#tests-same-as-graphics-loft-L167">167</a> <a href="#tests-same-as-graphics-loft-L168">168</a> <a href="#tests-same-as-graphics-loft-L173">173</a> … (14 total)</td></tr>
-<tr><td><code>sprite</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L449">449</a></td><td>—</td><td><a href="#tests-record-loft-L86">86</a> <a href="#tests-same-as-graphics-loft-L215">215</a> <a href="#tests-same-as-graphics-loft-L216">216</a> <a href="#tests-same-as-graphics-loft-L231">231</a> <a href="#tests-same-as-graphics-loft-L232">232</a> <a href="#tests-same-on-metal-loft-L132">132</a> … (7 total)</td></tr>
+<tr><td><code>painter</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L387">387</a></td><td><a href="#tests-same-as-graphics-loft-L149">GPP-001</a></td><td><a href="#tests-record-loft-L22">22</a> <a href="#tests-record-loft-L39">39</a> <a href="#tests-same-as-graphics-loft-L121">121</a> <a href="#tests-same-as-graphics-loft-L157">157</a> <a href="#tests-same-as-graphics-loft-L195">195</a> <a href="#tests-same-as-graphics-loft-L235">235</a> … (14 total)</td></tr>
+<tr><td><code>resize</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L413">413</a></td><td><a href="#tests-same-as-graphics-loft-L149">GPP-001</a></td><td><a href="#tests-same-as-graphics-loft-L129">129</a> <a href="#tests-same-as-graphics-loft-L146">146</a> <a href="#tests-same-as-graphics-loft-L242">242</a> <a href="#tests-same-on-metal-loft-L88">88</a> <a href="#tests-same-on-metal-loft-L154">154</a></td></tr>
+<tr><td><code>rect</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L418">418</a></td><td>—</td><td><a href="#tests-record-loft-L43">43</a> <a href="#tests-same-as-graphics-loft-L103">103</a> <a href="#tests-same-as-graphics-loft-L107">107</a> <a href="#tests-same-as-graphics-loft-L108">108</a> <a href="#tests-same-as-graphics-loft-L110">110</a> <a href="#tests-same-as-graphics-loft-L120">120</a> … (19 total)</td></tr>
+<tr><td><code>image</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L439">439</a></td><td>—</td><td><a href="#tests-record-loft-L45">45</a> <a href="#tests-record-loft-L63">63</a> <a href="#tests-same-as-graphics-loft-L156">156</a> <a href="#tests-same-as-graphics-loft-L163">163</a> <a href="#tests-same-as-graphics-loft-L164">164</a> <a href="#tests-same-as-graphics-loft-L169">169</a> … (14 total)</td></tr>
+<tr><td><code>sprite</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-paint-loft-L449">449</a></td><td>—</td><td><a href="#tests-record-loft-L86">86</a> <a href="#tests-same-as-graphics-loft-L203">203</a> <a href="#tests-same-as-graphics-loft-L204">204</a> <a href="#tests-same-as-graphics-loft-L217">217</a> <a href="#tests-same-as-graphics-loft-L218">218</a> <a href="#tests-same-on-metal-loft-L132">132</a> … (7 total)</td></tr>
 </table>
 <h2 id="src-gpu-paint-loft">src/gpu_paint.loft</h2>
 <pre class="src"><code><span id="src-gpu-paint-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -604,313 +604,296 @@
 <pre class="src"><code><span id="tests-same-as-graphics-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
 <span id="tests-same-as-graphics-loft-L2"><span class="cm">// SPDX-License-Identifier: LGPL-3.0-or-later</span></span>
 <span id="tests-same-as-graphics-loft-L3"><span class="cm">//</span></span>
-<span id="tests-same-as-graphics-loft-L4"><span class="cm">// A painter and a sprite sheet through `gpu` draw the same pixels as the graphics library's</span></span>
-<span id="tests-same-as-graphics-loft-L5"><span class="cm">// own `Painter` and `Sprites`, byte for byte.  Each test opens a window of each, draws one</span></span>
-<span id="tests-same-as-graphics-loft-L6"><span class="cm">// scene both ways and compares the two captures whole; it also asks that the scene shows more</span></span>
-<span id="tests-same-as-graphics-loft-L7"><span class="cm">// than one colour.  Each test runs on every backend here: `gpu_gl`, and `gpu_vulkan` on Linux.</span></span>
-<span id="tests-same-as-graphics-loft-L8"><span class="cm">// graphics and the backends are not dependencies of this package: one is the path it is</span></span>
-<span id="tests-same-as-graphics-loft-L9"><span class="cm">// measured against, the others draw here.  Without a display every test returns at once</span></span>
-<span id="tests-same-as-graphics-loft-L10"><span class="cm">// (`DISPLAY`, or `GRAPHICS_TEST_WINDOW=1` on a Mac).</span></span>
-<span id="tests-same-as-graphics-loft-L11"><span class="kw">use</span> gpu;</span>
-<span id="tests-same-as-graphics-loft-L12"><span class="kw">use</span> gpu_gl;</span>
-<span id="tests-same-as-graphics-loft-L13"><span class="kw">use</span> gpu_vulkan;</span>
-<span id="tests-same-as-graphics-loft-L14"><span class="kw">use</span> gpu_paint;</span>
-<span id="tests-same-as-graphics-loft-L15"><span class="kw">use</span> graphics;</span>
-<span id="tests-same-as-graphics-loft-L16"></span>
-<span id="tests-same-as-graphics-loft-L17"><span class="cm">// The backends each test draws through: OpenGL, and Vulkan on a machine it has a window host</span></span>
-<span id="tests-same-as-graphics-loft-L18"><span class="cm">// for (Linux), where a Vulkan driver is then expected (Mesa's lavapipe serves).</span></span>
-<span id="tests-same-as-graphics-loft-L19"><span class="kw">fn</span> <span class="fn-call">backends</span>() -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">i64</a></span>&gt; {</span>
-<span id="tests-same-as-graphics-loft-L20">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">i64</a></span>&gt; = [gpu_gl::<span class="fn-call">table</span>()];</span>
-<span id="tests-same-as-graphics-loft-L21">  <span class="kw">if</span> gpu_vulkan::<span class="fn-call">table</span>() != <span class="nm">0</span> { out += [gpu_vulkan::<span class="fn-call">table</span>()]; }</span>
-<span id="tests-same-as-graphics-loft-L22">  out</span>
-<span id="tests-same-as-graphics-loft-L23">}</span>
-<span id="tests-same-as-graphics-loft-L24"></span>
-<span id="tests-same-as-graphics-loft-L25"><span class="kw">fn</span> <span class="fn-call">display</span>() -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="tests-same-as-graphics-loft-L26">  <span class="fn-call">must_draw</span>((<span class="fn-call"><a href="stdlib-environment.html">env_variable</a></span>(<span class="st">"DISPLAY"</span>) ?? <span class="st">""</span>) != <span class="st">""</span> || (<span class="fn-call"><a href="stdlib-environment.html">env_variable</a></span>(<span class="st">"GRAPHICS_TEST_WINDOW"</span>) ?? <span class="st">""</span>) == <span class="st">"1"</span>)</span>
-<span id="tests-same-as-graphics-loft-L27">}</span>
-<span id="tests-same-as-graphics-loft-L28"></span>
-<span id="tests-same-as-graphics-loft-L29"><span class="cm">// A run that says its tests must draw (`GRAPHICS_TEST_MUST_DRAW=1`: the library CI, on a runner</span></span>
-<span id="tests-same-as-graphics-loft-L30"><span class="cm">// it gave a display) fails here, where a test would otherwise return having drawn nothing.</span></span>
-<span id="tests-same-as-graphics-loft-L31"><span class="kw">fn</span> <span class="fn-call">must_draw</span>(can: <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="tests-same-as-graphics-loft-L32">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(can || (<span class="fn-call"><a href="stdlib-environment.html">env_variable</a></span>(<span class="st">"GRAPHICS_TEST_MUST_DRAW"</span>) ?? <span class="st">""</span>) != <span class="st">"1"</span>, <span class="st">"this run's tests must draw (GRAPHICS_TEST_MUST_DRAW=1) and found no display to draw on"</span>);</span>
-<span id="tests-same-as-graphics-loft-L33">  can</span>
-<span id="tests-same-as-graphics-loft-L34">}</span>
-<span id="tests-same-as-graphics-loft-L35"></span>
-<span id="tests-same-as-graphics-loft-L36">const <span class="en">BLACK</span>: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0xFF000000</span>;</span>
-<span id="tests-same-as-graphics-loft-L37">const <span class="en">RED</span>: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0xFFFF0000</span>;</span>
-<span id="tests-same-as-graphics-loft-L38">const <span class="en">GREEN</span>: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0xFF00FF00</span>;</span>
-<span id="tests-same-as-graphics-loft-L39">const <span class="en">BLUE</span>: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0xFF0000FF</span>;</span>
-<span id="tests-same-as-graphics-loft-L40"></span>
-<span id="tests-same-as-graphics-loft-L41"><span class="cm">// The largest gap between two pixels in any one channel.</span></span>
-<span id="tests-same-as-graphics-loft-L42"><span class="kw">fn</span> <span class="fn-call">channel_gap</span>(a: <span class="ty"><a href="stdlib-types.html">u32</a></span>, b: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="tests-same-as-graphics-loft-L43">  worst = <span class="nm">0</span>;</span>
-<span id="tests-same-as-graphics-loft-L44">  <span class="kw">for</span> shift <span class="kw">in</span> [<span class="nm">0</span>, <span class="nm">8</span>, <span class="nm">16</span>, <span class="nm">24</span>] {</span>
-<span id="tests-same-as-graphics-loft-L45">    x = ((a <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>) &gt;&gt; shift) &amp; <span class="nm">255</span>;</span>
-<span id="tests-same-as-graphics-loft-L46">    y = ((b <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>) &gt;&gt; shift) &amp; <span class="nm">255</span>;</span>
-<span id="tests-same-as-graphics-loft-L47">    gap = <span class="kw">if</span> x &gt; y { x - y } <span class="kw">else</span> { y - x };</span>
-<span id="tests-same-as-graphics-loft-L48">    <span class="kw">if</span> gap &gt; worst { worst = gap; }</span>
-<span id="tests-same-as-graphics-loft-L49">  }</span>
-<span id="tests-same-as-graphics-loft-L50">  worst</span>
-<span id="tests-same-as-graphics-loft-L51">}</span>
-<span id="tests-same-as-graphics-loft-L52"></span>
-<span id="tests-same-as-graphics-loft-L53"><span class="cm">// The same pixels, byte for byte, through OpenGL: graphics draws on OpenGL too.  Through another</span></span>
-<span id="tests-same-as-graphics-loft-L54"><span class="cm">// stack two differences are measured and allowed, the rest held byte for byte:</span></span>
-<span id="tests-same-as-graphics-loft-L55"><span class="cm">//   - a channel off by 1, where a stack rounds a blend or a filter's weights its own way (RADV</span></span>
-<span id="tests-same-as-graphics-loft-L56"><span class="cm">//     against llvmpipe's OpenGL: 504 pixels of the rectangles, 223 of the images);</span></span>
-<span id="tests-same-as-graphics-loft-L57"><span class="cm">//   - `edges` pixels more, where an edge passes within a quarter of a pixel of pixels' middles</span></span>
-<span id="tests-same-as-graphics-loft-L58"><span class="cm">//     and llvmpipe's OpenGL places it a quarter of a pixel off where Vulkan places it by the</span></span>
-<span id="tests-same-as-graphics-loft-L59"><span class="cm">//     spec's arithmetic (the sprites: their one top row, 11 pixels, on lavapipe and RADV).</span></span>
-<span id="tests-same-as-graphics-loft-L60"><span class="kw">fn</span> <span class="fn-call">same</span>(old: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt;, new: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt;, what: <span class="ty"><a href="stdlib-types.html">text</a></span>, edges: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
-<span id="tests-same-as-graphics-loft-L61">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(old) == <span class="bi"><a href="stdlib-text.html">len</a></span>(new) &amp;&amp; <span class="bi"><a href="stdlib-text.html">len</a></span>(old) &gt; <span class="nm">0</span>, <span class="st">"{what}: {len(old)} pixels through graphics, {len(new)} through {gpu::backend_name()}"</span>);</span>
-<span id="tests-same-as-graphics-loft-L62">  other = gpu::<span class="fn-call">backend_name</span>() != <span class="st">"gpu_gl"</span>;</span>
-<span id="tests-same-as-graphics-loft-L63">  differ = <span class="nm">0</span>;</span>
-<span id="tests-same-as-graphics-loft-L64">  first = -<span class="nm">1</span>;</span>
-<span id="tests-same-as-graphics-loft-L65">  colours = <span class="nm">0</span>;</span>
-<span id="tests-same-as-graphics-loft-L66">  <span class="kw">for</span> p <span class="kw">in</span> old {</span>
-<span id="tests-same-as-graphics-loft-L67">    q = new[p#<span class="ty">index</span>] ?? <span class="nm">0</span>;</span>
-<span id="tests-same-as-graphics-loft-L68">    <span class="cm">// a window of `gpu` reads back opaque; graphics' alpha, where its window has one, is not compared</span></span>
-<span id="tests-same-as-graphics-loft-L69">    <span class="kw">if</span> (p | <span class="nm">0xFF000000</span>) != q {</span>
-<span id="tests-same-as-graphics-loft-L70">      gap = <span class="fn-call">channel_gap</span>(p | <span class="nm">0xFF000000</span>, q);</span>
-<span id="tests-same-as-graphics-loft-L71">      <span class="kw">if</span> !other || gap &gt; <span class="nm">1</span> {</span>
-<span id="tests-same-as-graphics-loft-L72">        differ += <span class="nm">1</span>;</span>
-<span id="tests-same-as-graphics-loft-L73">        <span class="kw">if</span> first &lt; <span class="nm">0</span> { first = p#<span class="ty">index</span>; }</span>
-<span id="tests-same-as-graphics-loft-L74">      }</span>
-<span id="tests-same-as-graphics-loft-L75">    }</span>
-<span id="tests-same-as-graphics-loft-L76">    <span class="kw">if</span> p != old[<span class="nm">0</span>] { colours += <span class="nm">1</span>; }</span>
-<span id="tests-same-as-graphics-loft-L77">  }</span>
-<span id="tests-same-as-graphics-loft-L78">  allowed = <span class="kw">if</span> other { edges } <span class="kw">else</span> { <span class="nm">0</span> };</span>
-<span id="tests-same-as-graphics-loft-L79">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(colours &gt; <span class="nm">0</span>, <span class="st">"{what}: the scene shows one colour only"</span>);</span>
-<span id="tests-same-as-graphics-loft-L80">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(differ &lt;= allowed, <span class="st">"{what}: {differ} pixels differ ({allowed} allowed), the first at {first}: {old[first] ?? 0:x} through graphics, {new[first] ?? 0:x} through {gpu::backend_name()}"</span>);</span>
-<span id="tests-same-as-graphics-loft-L81">}</span>
-<span id="tests-same-as-graphics-loft-L82"></span>
-<span id="tests-same-as-graphics-loft-L83"><span class="cm">// The old painter blends where its window does: plain transparency, as the new one blends.</span></span>
-<span id="tests-same-as-graphics-loft-L84"><span class="kw">fn</span> <span class="fn-call">blending</span>(w: graphics::<span class="en">Window</span>, on: <span class="ty"><a href="stdlib-types.html">boolean</a></span>) {</span>
-<span id="tests-same-as-graphics-loft-L85">  <span class="kw">if</span> on {</span>
-<span id="tests-same-as-graphics-loft-L86">    w.<span class="fn-call">enable</span>(graphics::<span class="en">GL_BLEND</span>);</span>
-<span id="tests-same-as-graphics-loft-L87">    w.<span class="fn-call">blend</span>(graphics::<span class="en">BLEND_SRC_ALPHA</span>, graphics::<span class="en">BLEND_ONE_MINUS_SRC_ALPHA</span>);</span>
-<span id="tests-same-as-graphics-loft-L88">  } <span class="kw">else</span> {</span>
-<span id="tests-same-as-graphics-loft-L89">    w.<span class="fn-call">disable</span>(graphics::<span class="en">GL_BLEND</span>);</span>
+<span id="tests-same-as-graphics-loft-L4"><span class="cm">// A painter and a sprite sheet through `gpu` draw the same pixels as graphics' pass calls</span></span>
+<span id="tests-same-as-graphics-loft-L5"><span class="cm">// (`w.pass(colour)`, then `rect`, `image`, `sprite`), byte for byte.  Each test opens a window of</span></span>
+<span id="tests-same-as-graphics-loft-L6"><span class="cm">// each, draws one</span></span>
+<span id="tests-same-as-graphics-loft-L7"><span class="cm">// scene both ways and compares the two captures whole; it also asks that the scene shows more</span></span>
+<span id="tests-same-as-graphics-loft-L8"><span class="cm">// than one colour.  Each test runs on every backend here: `gpu_gl`, and `gpu_vulkan` on Linux.</span></span>
+<span id="tests-same-as-graphics-loft-L9"><span class="cm">// graphics and the backends are not dependencies of this package: one is the path it is</span></span>
+<span id="tests-same-as-graphics-loft-L10"><span class="cm">// measured against, the others draw here.  Without a display every test returns at once</span></span>
+<span id="tests-same-as-graphics-loft-L11"><span class="cm">// (`DISPLAY`, or `GRAPHICS_TEST_WINDOW=1` on a Mac).</span></span>
+<span id="tests-same-as-graphics-loft-L12"><span class="kw">use</span> gpu;</span>
+<span id="tests-same-as-graphics-loft-L13"><span class="kw">use</span> gpu_gl;</span>
+<span id="tests-same-as-graphics-loft-L14"><span class="kw">use</span> gpu_vulkan;</span>
+<span id="tests-same-as-graphics-loft-L15"><span class="kw">use</span> gpu_paint;</span>
+<span id="tests-same-as-graphics-loft-L16"><span class="kw">use</span> graphics;</span>
+<span id="tests-same-as-graphics-loft-L17"></span>
+<span id="tests-same-as-graphics-loft-L18"><span class="cm">// The backends each test draws through: OpenGL, and Vulkan on a machine it has a window host</span></span>
+<span id="tests-same-as-graphics-loft-L19"><span class="cm">// for (Linux), where a Vulkan driver is then expected (Mesa's lavapipe serves).</span></span>
+<span id="tests-same-as-graphics-loft-L20"><span class="kw">fn</span> <span class="fn-call">backends</span>() -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">i64</a></span>&gt; {</span>
+<span id="tests-same-as-graphics-loft-L21">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">i64</a></span>&gt; = [gpu_gl::<span class="fn-call">table</span>()];</span>
+<span id="tests-same-as-graphics-loft-L22">  <span class="kw">if</span> gpu_vulkan::<span class="fn-call">table</span>() != <span class="nm">0</span> { out += [gpu_vulkan::<span class="fn-call">table</span>()]; }</span>
+<span id="tests-same-as-graphics-loft-L23">  out</span>
+<span id="tests-same-as-graphics-loft-L24">}</span>
+<span id="tests-same-as-graphics-loft-L25"></span>
+<span id="tests-same-as-graphics-loft-L26"><span class="kw">fn</span> <span class="fn-call">display</span>() -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="tests-same-as-graphics-loft-L27">  <span class="fn-call">must_draw</span>((<span class="fn-call"><a href="stdlib-environment.html">env_variable</a></span>(<span class="st">"DISPLAY"</span>) ?? <span class="st">""</span>) != <span class="st">""</span> || (<span class="fn-call"><a href="stdlib-environment.html">env_variable</a></span>(<span class="st">"GRAPHICS_TEST_WINDOW"</span>) ?? <span class="st">""</span>) == <span class="st">"1"</span>)</span>
+<span id="tests-same-as-graphics-loft-L28">}</span>
+<span id="tests-same-as-graphics-loft-L29"></span>
+<span id="tests-same-as-graphics-loft-L30"><span class="cm">// A run that says its tests must draw (`GRAPHICS_TEST_MUST_DRAW=1`: the library CI, on a runner</span></span>
+<span id="tests-same-as-graphics-loft-L31"><span class="cm">// it gave a display) fails here, where a test would otherwise return having drawn nothing.</span></span>
+<span id="tests-same-as-graphics-loft-L32"><span class="kw">fn</span> <span class="fn-call">must_draw</span>(can: <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="tests-same-as-graphics-loft-L33">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(can || (<span class="fn-call"><a href="stdlib-environment.html">env_variable</a></span>(<span class="st">"GRAPHICS_TEST_MUST_DRAW"</span>) ?? <span class="st">""</span>) != <span class="st">"1"</span>, <span class="st">"this run's tests must draw (GRAPHICS_TEST_MUST_DRAW=1) and found no display to draw on"</span>);</span>
+<span id="tests-same-as-graphics-loft-L34">  can</span>
+<span id="tests-same-as-graphics-loft-L35">}</span>
+<span id="tests-same-as-graphics-loft-L36"></span>
+<span id="tests-same-as-graphics-loft-L37">const <span class="en">BLACK</span>: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0xFF000000</span>;</span>
+<span id="tests-same-as-graphics-loft-L38">const <span class="en">RED</span>: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0xFFFF0000</span>;</span>
+<span id="tests-same-as-graphics-loft-L39">const <span class="en">GREEN</span>: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0xFF00FF00</span>;</span>
+<span id="tests-same-as-graphics-loft-L40">const <span class="en">BLUE</span>: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0xFF0000FF</span>;</span>
+<span id="tests-same-as-graphics-loft-L41"></span>
+<span id="tests-same-as-graphics-loft-L42"><span class="cm">// The largest gap between two pixels in any one channel.</span></span>
+<span id="tests-same-as-graphics-loft-L43"><span class="kw">fn</span> <span class="fn-call">channel_gap</span>(a: <span class="ty"><a href="stdlib-types.html">u32</a></span>, b: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="tests-same-as-graphics-loft-L44">  worst = <span class="nm">0</span>;</span>
+<span id="tests-same-as-graphics-loft-L45">  <span class="kw">for</span> shift <span class="kw">in</span> [<span class="nm">0</span>, <span class="nm">8</span>, <span class="nm">16</span>, <span class="nm">24</span>] {</span>
+<span id="tests-same-as-graphics-loft-L46">    x = ((a <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>) &gt;&gt; shift) &amp; <span class="nm">255</span>;</span>
+<span id="tests-same-as-graphics-loft-L47">    y = ((b <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>) &gt;&gt; shift) &amp; <span class="nm">255</span>;</span>
+<span id="tests-same-as-graphics-loft-L48">    gap = <span class="kw">if</span> x &gt; y { x - y } <span class="kw">else</span> { y - x };</span>
+<span id="tests-same-as-graphics-loft-L49">    <span class="kw">if</span> gap &gt; worst { worst = gap; }</span>
+<span id="tests-same-as-graphics-loft-L50">  }</span>
+<span id="tests-same-as-graphics-loft-L51">  worst</span>
+<span id="tests-same-as-graphics-loft-L52">}</span>
+<span id="tests-same-as-graphics-loft-L53"></span>
+<span id="tests-same-as-graphics-loft-L54"><span class="cm">// The same pixels, byte for byte, through OpenGL: graphics draws on OpenGL too.  Through another</span></span>
+<span id="tests-same-as-graphics-loft-L55"><span class="cm">// stack two differences are measured and allowed, the rest held byte for byte:</span></span>
+<span id="tests-same-as-graphics-loft-L56"><span class="cm">//   - a channel off by 1, where a stack rounds a blend or a filter's weights its own way (RADV</span></span>
+<span id="tests-same-as-graphics-loft-L57"><span class="cm">//     against llvmpipe's OpenGL: 504 pixels of the rectangles, 223 of the images);</span></span>
+<span id="tests-same-as-graphics-loft-L58"><span class="cm">//   - `edges` pixels more, where an edge passes within a quarter of a pixel of pixels' middles</span></span>
+<span id="tests-same-as-graphics-loft-L59"><span class="cm">//     and llvmpipe's OpenGL places it a quarter of a pixel off where Vulkan places it by the</span></span>
+<span id="tests-same-as-graphics-loft-L60"><span class="cm">//     spec's arithmetic (the sprites: their one top row, 11 pixels, on lavapipe and RADV).</span></span>
+<span id="tests-same-as-graphics-loft-L61"><span class="kw">fn</span> <span class="fn-call">same</span>(old: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt;, new: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt;, what: <span class="ty"><a href="stdlib-types.html">text</a></span>, edges: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
+<span id="tests-same-as-graphics-loft-L62">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(old) == <span class="bi"><a href="stdlib-text.html">len</a></span>(new) &amp;&amp; <span class="bi"><a href="stdlib-text.html">len</a></span>(old) &gt; <span class="nm">0</span>, <span class="st">"{what}: {len(old)} pixels through graphics, {len(new)} through {gpu::backend_name()}"</span>);</span>
+<span id="tests-same-as-graphics-loft-L63">  other = gpu::<span class="fn-call">backend_name</span>() != <span class="st">"gpu_gl"</span>;</span>
+<span id="tests-same-as-graphics-loft-L64">  differ = <span class="nm">0</span>;</span>
+<span id="tests-same-as-graphics-loft-L65">  first = -<span class="nm">1</span>;</span>
+<span id="tests-same-as-graphics-loft-L66">  colours = <span class="nm">0</span>;</span>
+<span id="tests-same-as-graphics-loft-L67">  <span class="kw">for</span> p <span class="kw">in</span> old {</span>
+<span id="tests-same-as-graphics-loft-L68">    q = new[p#<span class="ty">index</span>] ?? <span class="nm">0</span>;</span>
+<span id="tests-same-as-graphics-loft-L69">    <span class="cm">// a window of `gpu` reads back opaque; graphics' alpha, where its window has one, is not compared</span></span>
+<span id="tests-same-as-graphics-loft-L70">    <span class="kw">if</span> (p | <span class="nm">0xFF000000</span>) != q {</span>
+<span id="tests-same-as-graphics-loft-L71">      gap = <span class="fn-call">channel_gap</span>(p | <span class="nm">0xFF000000</span>, q);</span>
+<span id="tests-same-as-graphics-loft-L72">      <span class="kw">if</span> !other || gap &gt; <span class="nm">1</span> {</span>
+<span id="tests-same-as-graphics-loft-L73">        differ += <span class="nm">1</span>;</span>
+<span id="tests-same-as-graphics-loft-L74">        <span class="kw">if</span> first &lt; <span class="nm">0</span> { first = p#<span class="ty">index</span>; }</span>
+<span id="tests-same-as-graphics-loft-L75">      }</span>
+<span id="tests-same-as-graphics-loft-L76">    }</span>
+<span id="tests-same-as-graphics-loft-L77">    <span class="kw">if</span> p != old[<span class="nm">0</span>] { colours += <span class="nm">1</span>; }</span>
+<span id="tests-same-as-graphics-loft-L78">  }</span>
+<span id="tests-same-as-graphics-loft-L79">  allowed = <span class="kw">if</span> other { edges } <span class="kw">else</span> { <span class="nm">0</span> };</span>
+<span id="tests-same-as-graphics-loft-L80">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(colours &gt; <span class="nm">0</span>, <span class="st">"{what}: the scene shows one colour only"</span>);</span>
+<span id="tests-same-as-graphics-loft-L81">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(differ &lt;= allowed, <span class="st">"{what}: {differ} pixels differ ({allowed} allowed), the first at {first}: {old[first] ?? 0:x} through graphics, {new[first] ?? 0:x} through {gpu::backend_name()}"</span>);</span>
+<span id="tests-same-as-graphics-loft-L82">}</span>
+<span id="tests-same-as-graphics-loft-L83"></span>
+<span id="tests-same-as-graphics-loft-L84"><span class="cm">// A 4 x 2 picture: two cells of 2 x 2, each pixel its own colour, one of them see-through.</span></span>
+<span id="tests-same-as-graphics-loft-L85"><span class="kw">fn</span> <span class="fn-call">sheet_pixels</span>() -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; {</span>
+<span id="tests-same-as-graphics-loft-L86">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; = [];</span>
+<span id="tests-same-as-graphics-loft-L87">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..8</span> {</span>
+<span id="tests-same-as-graphics-loft-L88">    alpha = <span class="kw">if</span> i == <span class="nm">5</span> { <span class="nm">0</span> } <span class="kw">else</span> { <span class="nm">255</span> };</span>
+<span id="tests-same-as-graphics-loft-L89">    out += [graphics::<span class="fn-call">rgba</span>(<span class="nm">30</span> + <span class="nm">25</span> * i, <span class="nm">240</span> - <span class="nm">22</span> * i, <span class="nm">60</span> + <span class="nm">9</span> * (i % <span class="nm">3</span>), alpha)];</span>
 <span id="tests-same-as-graphics-loft-L90">  }</span>
-<span id="tests-same-as-graphics-loft-L91">}</span>
-<span id="tests-same-as-graphics-loft-L92"></span>
-<span id="tests-same-as-graphics-loft-L93"><span class="cm">// A 4 x 2 picture: two cells of 2 x 2, each pixel its own colour, one of them see-through.</span></span>
-<span id="tests-same-as-graphics-loft-L94"><span class="kw">fn</span> <span class="fn-call">sheet_pixels</span>() -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; {</span>
-<span id="tests-same-as-graphics-loft-L95">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; = [];</span>
-<span id="tests-same-as-graphics-loft-L96">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..8</span> {</span>
-<span id="tests-same-as-graphics-loft-L97">    alpha = <span class="kw">if</span> i == <span class="nm">5</span> { <span class="nm">0</span> } <span class="kw">else</span> { <span class="nm">255</span> };</span>
-<span id="tests-same-as-graphics-loft-L98">    out += [graphics::<span class="fn-call">rgba</span>(<span class="nm">30</span> + <span class="nm">25</span> * i, <span class="nm">240</span> - <span class="nm">22</span> * i, <span class="nm">60</span> + <span class="nm">9</span> * (i % <span class="nm">3</span>), alpha)];</span>
-<span id="tests-same-as-graphics-loft-L99">  }</span>
-<span id="tests-same-as-graphics-loft-L100">  out</span>
-<span id="tests-same-as-graphics-loft-L101">}</span>
-<span id="tests-same-as-graphics-loft-L102"></span>
-<span id="tests-same-as-graphics-loft-L103"><span class="cm">// The unit quad stretched to `sx` x `sy` around the middle of the target, at depth `z`.</span></span>
-<span id="tests-same-as-graphics-loft-L104"><span class="kw">fn</span> <span class="fn-call">placed</span>(sx: <span class="ty"><a href="stdlib-types.html">float</a></span>, sy: <span class="ty"><a href="stdlib-types.html">float</a></span>, z: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt; {</span>
-<span id="tests-same-as-graphics-loft-L105">  [sx, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, sy, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, -sx / <span class="nm">2.0</span>, -sy / <span class="nm">2.0</span>, z, <span class="nm">1.0</span>]</span>
-<span id="tests-same-as-graphics-loft-L106">}</span>
-<span id="tests-same-as-graphics-loft-L107"></span>
-<span id="tests-same-as-graphics-loft-L108"><span class="kw">fn</span> <span class="fn-call">rectangles_opaque_blended_and_after_a_resize_on</span>(table: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
-<span id="tests-same-as-graphics-loft-L109">  wo = graphics::<span class="fn-call">open_window</span>(<span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"old-rect"</span>);</span>
-<span id="tests-same-as-graphics-loft-L110">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-same-as-graphics-loft-L111">  <span class="cm">// Capture and close the reference window in its own block; each `gpu` object carries its own</span></span>
-<span id="tests-same-as-graphics-loft-L112">  <span class="cm">// backend table, so releases go to the backend that created the handle even across devices.</span></span>
-<span id="tests-same-as-graphics-loft-L113">  old_px: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; = [];</span>
-<span id="tests-same-as-graphics-loft-L114">  {</span>
-<span id="tests-same-as-graphics-loft-L115">    w = wo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"a display is set and no window opened"</span>);</span>
-<span id="tests-same-as-graphics-loft-L116">    op = w.<span class="fn-call">painter</span>() ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the old painter"</span>);</span>
-<span id="tests-same-as-graphics-loft-L117"></span>
-<span id="tests-same-as-graphics-loft-L118">    w.<span class="fn-call"><a href="stdlib-collections.html">clear</a></span>(<span class="en">BLACK</span>);</span>
-<span id="tests-same-as-graphics-loft-L119">    <span class="fn-call">blending</span>(w, <span class="kw">false</span>);</span>
-<span id="tests-same-as-graphics-loft-L120">    op.<span class="fn-call">rect</span>(w, <span class="nm">8.0</span>, <span class="nm">4.0</span>, <span class="nm">16.0</span>, <span class="nm">10.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.3</span>);</span>
-<span id="tests-same-as-graphics-loft-L121">    op.<span class="fn-call">rect</span>(w, <span class="nm">20.5</span>, <span class="nm">9.25</span>, <span class="nm">30.0</span>, <span class="nm">20.5</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-same-as-graphics-loft-L122">    <span class="fn-call">blending</span>(w, <span class="kw">true</span>);</span>
-<span id="tests-same-as-graphics-loft-L123">    op.<span class="fn-call">rect</span>(w, <span class="nm">4.0</span>, <span class="nm">8.0</span>, <span class="nm">40.0</span>, <span class="nm">30.0</span>, <span class="nm">0.2</span>, <span class="nm">1.0</span>, <span class="nm">0.4</span>, <span class="nm">0.35</span>);</span>
-<span id="tests-same-as-graphics-loft-L124">    op.<span class="fn-call">resize</span>(<span class="nm">32</span>, <span class="nm">24</span>);</span>
-<span id="tests-same-as-graphics-loft-L125">    op.<span class="fn-call">rect</span>(w, <span class="nm">24.0</span>, <span class="nm">18.0</span>, <span class="nm">8.0</span>, <span class="nm">6.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.5</span>);</span>
-<span id="tests-same-as-graphics-loft-L126">    old = w.<span class="fn-call">capture</span>();</span>
-<span id="tests-same-as-graphics-loft-L127">    old_px += old.data;</span>
-<span id="tests-same-as-graphics-loft-L128">    w.<span class="fn-call">close</span>();</span>
-<span id="tests-same-as-graphics-loft-L129">  }</span>
-<span id="tests-same-as-graphics-loft-L130">  dev = gpu::<span class="fn-call">open</span>(table, <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"new-rect"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-same-as-graphics-loft-L131">  np = gpu_paint::<span class="fn-call">painter</span>(dev, gpu::<span class="en">INTO_WINDOW</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the new painter"</span>);</span>
-<span id="tests-same-as-graphics-loft-L132"></span>
-<span id="tests-same-as-graphics-loft-L133">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="en">BLACK</span>);</span>
-<span id="tests-same-as-graphics-loft-L134">  np.blend = <span class="kw">false</span>;</span>
-<span id="tests-same-as-graphics-loft-L135">  np.<span class="fn-call">rect</span>(dev, <span class="nm">8.0</span>, <span class="nm">4.0</span>, <span class="nm">16.0</span>, <span class="nm">10.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.3</span>);</span>
-<span id="tests-same-as-graphics-loft-L136">  np.<span class="fn-call">rect</span>(dev, <span class="nm">20.5</span>, <span class="nm">9.25</span>, <span class="nm">30.0</span>, <span class="nm">20.5</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-same-as-graphics-loft-L137">  np.blend = <span class="kw">true</span>;</span>
-<span id="tests-same-as-graphics-loft-L138">  np.<span class="fn-call">rect</span>(dev, <span class="nm">4.0</span>, <span class="nm">8.0</span>, <span class="nm">40.0</span>, <span class="nm">30.0</span>, <span class="nm">0.2</span>, <span class="nm">1.0</span>, <span class="nm">0.4</span>, <span class="nm">0.35</span>);</span>
-<span id="tests-same-as-graphics-loft-L139">  np.<span class="fn-call">resize</span>(<span class="nm">32</span>, <span class="nm">24</span>);</span>
-<span id="tests-same-as-graphics-loft-L140">  np.<span class="fn-call">rect</span>(dev, <span class="nm">24.0</span>, <span class="nm">18.0</span>, <span class="nm">8.0</span>, <span class="nm">6.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.5</span>);</span>
-<span id="tests-same-as-graphics-loft-L141">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-same-as-graphics-loft-L142">  <span class="fn-call">same</span>(old_px, dev.<span class="fn-call">capture</span>(), <span class="st">"rectangles"</span>, <span class="nm">0</span>);</span>
-<span id="tests-same-as-graphics-loft-L143">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()} [{gpu::backend_name()}]"</span>);</span>
-<span id="tests-same-as-graphics-loft-L144">}</span>
-<span id="tests-same-as-graphics-loft-L145"></span>
-<span id="tests-same-as-graphics-loft-L146"><span class="cm">// @GPP-001 — opaque and alpha-blended rectangles through Painter, plus projection resize.</span></span>
-<span id="tests-same-as-graphics-loft-L147"><span class="kw">fn</span> <span class="fn-call">test_rectangles_opaque_blended_and_after_a_resize</span>() {</span>
-<span id="tests-same-as-graphics-loft-L148">  <span class="kw">for</span> t <span class="kw">in</span> <span class="fn-call">backends</span>() { <span class="fn-call">rectangles_opaque_blended_and_after_a_resize_on</span>(t); }</span>
-<span id="tests-same-as-graphics-loft-L149">}</span>
-<span id="tests-same-as-graphics-loft-L150"></span>
-<span id="tests-same-as-graphics-loft-L151"><span class="kw">fn</span> <span class="fn-call">an_image_keeps_its_rows_and_skips_the_transparent_on</span>(table: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
-<span id="tests-same-as-graphics-loft-L152">  wo = graphics::<span class="fn-call">open_window</span>(<span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"old-image"</span>);</span>
-<span id="tests-same-as-graphics-loft-L153">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-same-as-graphics-loft-L154">  <span class="cm">// Capture and close the reference window in its own block; each `gpu` object carries its own</span></span>
-<span id="tests-same-as-graphics-loft-L155">  <span class="cm">// backend table, so releases go to the backend that created the handle even across devices.</span></span>
-<span id="tests-same-as-graphics-loft-L156">  old_px: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; = [];</span>
-<span id="tests-same-as-graphics-loft-L157">  {</span>
-<span id="tests-same-as-graphics-loft-L158">    w = wo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"a display is set and no window opened"</span>);</span>
-<span id="tests-same-as-graphics-loft-L159">    op = w.<span class="fn-call">painter</span>() ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the old painter"</span>);</span>
-<span id="tests-same-as-graphics-loft-L160">    px = <span class="fn-call">sheet_pixels</span>();</span>
-<span id="tests-same-as-graphics-loft-L161"></span>
-<span id="tests-same-as-graphics-loft-L162">    ot = w.<span class="fn-call">texture_from</span>(graphics::<span class="en">Canvas</span> { width: <span class="nm">4</span>, height: <span class="nm">2</span>, data: px });</span>
-<span id="tests-same-as-graphics-loft-L163">    ot.<span class="fn-call"><a href="stdlib-vector-aggregates.html">filter</a></span>(<span class="kw">true</span>);</span>
-<span id="tests-same-as-graphics-loft-L164">    ol = w.<span class="fn-call">texture_from</span>(graphics::<span class="en">Canvas</span> { width: <span class="nm">4</span>, height: <span class="nm">2</span>, data: px });</span>
-<span id="tests-same-as-graphics-loft-L165">    w.<span class="fn-call"><a href="stdlib-collections.html">clear</a></span>(<span class="en">BLUE</span>);</span>
-<span id="tests-same-as-graphics-loft-L166">    <span class="fn-call">blending</span>(w, <span class="kw">true</span>);</span>
-<span id="tests-same-as-graphics-loft-L167">    op.<span class="fn-call">image</span>(w, ot, <span class="nm">30.0</span>, <span class="nm">2.0</span>, <span class="nm">32.0</span>, <span class="nm">40.0</span>);</span>
-<span id="tests-same-as-graphics-loft-L168">    op.<span class="fn-call">image</span>(w, ol, <span class="nm">2.0</span>, <span class="nm">20.0</span>, <span class="nm">24.0</span>, <span class="nm">24.0</span>);</span>
-<span id="tests-same-as-graphics-loft-L169">    old = w.<span class="fn-call">capture</span>();</span>
-<span id="tests-same-as-graphics-loft-L170">    old_px += old.data;</span>
-<span id="tests-same-as-graphics-loft-L171">    w.<span class="fn-call">close</span>();</span>
-<span id="tests-same-as-graphics-loft-L172">  }</span>
-<span id="tests-same-as-graphics-loft-L173">  dev = gpu::<span class="fn-call">open</span>(table, <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"new-image"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-same-as-graphics-loft-L174">  np = gpu_paint::<span class="fn-call">painter</span>(dev, gpu::<span class="en">INTO_WINDOW</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the new painter"</span>);</span>
-<span id="tests-same-as-graphics-loft-L175"></span>
-<span id="tests-same-as-graphics-loft-L176">  nt = dev.<span class="fn-call">texture_from</span>(<span class="fn-call">sheet_pixels</span>(), <span class="nm">4</span>, <span class="nm">2</span>);</span>
-<span id="tests-same-as-graphics-loft-L177">  nt.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
-<span id="tests-same-as-graphics-loft-L178">  nl = dev.<span class="fn-call">texture_from</span>(<span class="fn-call">sheet_pixels</span>(), <span class="nm">4</span>, <span class="nm">2</span>);</span>
-<span id="tests-same-as-graphics-loft-L179">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="en">BLUE</span>);</span>
-<span id="tests-same-as-graphics-loft-L180">  np.<span class="fn-call">image</span>(dev, nt, <span class="nm">30.0</span>, <span class="nm">2.0</span>, <span class="nm">32.0</span>, <span class="nm">40.0</span>);</span>
-<span id="tests-same-as-graphics-loft-L181">  np.<span class="fn-call">image</span>(dev, nl, <span class="nm">2.0</span>, <span class="nm">20.0</span>, <span class="nm">24.0</span>, <span class="nm">24.0</span>);</span>
-<span id="tests-same-as-graphics-loft-L182">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-same-as-graphics-loft-L183">  <span class="fn-call">same</span>(old_px, dev.<span class="fn-call">capture</span>(), <span class="st">"images"</span>, <span class="nm">0</span>);</span>
-<span id="tests-same-as-graphics-loft-L184">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()} [{gpu::backend_name()}]"</span>);</span>
-<span id="tests-same-as-graphics-loft-L185">}</span>
-<span id="tests-same-as-graphics-loft-L186"></span>
-<span id="tests-same-as-graphics-loft-L187"><span class="kw">fn</span> <span class="fn-call">test_an_image_keeps_its_rows_and_skips_the_transparent</span>() {</span>
-<span id="tests-same-as-graphics-loft-L188">  <span class="kw">for</span> t <span class="kw">in</span> <span class="fn-call">backends</span>() { <span class="fn-call">an_image_keeps_its_rows_and_skips_the_transparent_on</span>(t); }</span>
-<span id="tests-same-as-graphics-loft-L189">}</span>
-<span id="tests-same-as-graphics-loft-L190"></span>
-<span id="tests-same-as-graphics-loft-L191"><span class="kw">fn</span> <span class="fn-call">sprites_at_pixel_positions_and_in_a_scene_with_depth_on</span>(table: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
-<span id="tests-same-as-graphics-loft-L192">  wo = graphics::<span class="fn-call">open_window</span>(<span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"old-sprites"</span>);</span>
-<span id="tests-same-as-graphics-loft-L193">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-same-as-graphics-loft-L194">  <span class="cm">// Capture and close the reference window in its own block; each `gpu` object carries its own</span></span>
-<span id="tests-same-as-graphics-loft-L195">  <span class="cm">// backend table, so releases go to the backend that created the handle even across devices.</span></span>
-<span id="tests-same-as-graphics-loft-L196">  old_px: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; = [];</span>
-<span id="tests-same-as-graphics-loft-L197">  {</span>
-<span id="tests-same-as-graphics-loft-L198">    w = wo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"a display is set and no window opened"</span>);</span>
-<span id="tests-same-as-graphics-loft-L199">    op = w.<span class="fn-call">painter</span>() ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the old painter"</span>);</span>
-<span id="tests-same-as-graphics-loft-L200">    px = <span class="fn-call">sheet_pixels</span>();</span>
-<span id="tests-same-as-graphics-loft-L201"></span>
-<span id="tests-same-as-graphics-loft-L202">    <span class="cm">// Two sprites in a scene: the near one drawn first, so the far one is hidden where they</span></span>
-<span id="tests-same-as-graphics-loft-L203">    <span class="cm">// overlap only if depth is tested and written.  Then two by the painter, over them, in</span></span>
-<span id="tests-same-as-graphics-loft-L204">    <span class="cm">// call order whatever the depth.</span></span>
-<span id="tests-same-as-graphics-loft-L205">    os = w.<span class="fn-call">sprites</span>(graphics::<span class="en">Canvas</span> { width: <span class="nm">4</span>, height: <span class="nm">2</span>, data: px }, <span class="nm">2</span>, <span class="nm">1</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the old sheet"</span>);</span>
-<span id="tests-same-as-graphics-loft-L206">    os.texture.<span class="fn-call"><a href="stdlib-vector-aggregates.html">filter</a></span>(<span class="kw">true</span>);</span>
-<span id="tests-same-as-graphics-loft-L207">    <span class="cm">// In a page the two libraries draw in the page's one context, and graphics takes the state</span></span>
-<span id="tests-same-as-graphics-loft-L208">    <span class="cm">// it finds: say what this scene relies on, which a painter before it turned off.</span></span>
-<span id="tests-same-as-graphics-loft-L209">    w.<span class="fn-call">enable</span>(graphics::<span class="en">GL_DEPTH_TEST</span>);</span>
-<span id="tests-same-as-graphics-loft-L210">    w.<span class="fn-call">depth_write</span>(<span class="kw">true</span>);</span>
-<span id="tests-same-as-graphics-loft-L211">    w.<span class="fn-call"><a href="stdlib-collections.html">clear</a></span>(<span class="en">BLACK</span>);</span>
-<span id="tests-same-as-graphics-loft-L212">    <span class="fn-call">blending</span>(w, <span class="kw">false</span>);</span>
-<span id="tests-same-as-graphics-loft-L213">    os.<span class="fn-call">draw</span>(w, <span class="fn-call">placed</span>(<span class="nm">1.2</span>, <span class="nm">1.4</span>, -<span class="nm">0.5</span>), <span class="nm">1</span>);</span>
-<span id="tests-same-as-graphics-loft-L214">    os.<span class="fn-call">draw</span>(w, <span class="fn-call">placed</span>(<span class="nm">1.9</span>, <span class="nm">0.8</span>, <span class="nm">0.5</span>), <span class="nm">0</span>);</span>
-<span id="tests-same-as-graphics-loft-L215">    op.<span class="fn-call">sprite</span>(w, os, <span class="nm">2.0</span>, <span class="nm">30.0</span>, <span class="nm">20.0</span>, <span class="nm">16.0</span>, <span class="nm">0</span>);</span>
-<span id="tests-same-as-graphics-loft-L216">    op.<span class="fn-call">sprite</span>(w, os, <span class="nm">12.0</span>, <span class="nm">34.0</span>, <span class="nm">20.0</span>, <span class="nm">12.0</span>, <span class="nm">1</span>);</span>
-<span id="tests-same-as-graphics-loft-L217">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(w.<span class="fn-call">enabled</span>(graphics::<span class="en">GL_DEPTH_TEST</span>), <span class="st">"the old painter handed depth testing back on [{gpu::backend_name()}]"</span>);</span>
-<span id="tests-same-as-graphics-loft-L218">    old = w.<span class="fn-call">capture</span>();</span>
-<span id="tests-same-as-graphics-loft-L219">    old_px += old.data;</span>
-<span id="tests-same-as-graphics-loft-L220">    w.<span class="fn-call">close</span>();</span>
-<span id="tests-same-as-graphics-loft-L221">  }</span>
-<span id="tests-same-as-graphics-loft-L222">  dev = gpu::<span class="fn-call">open</span>(table, <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"new-sprites"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-same-as-graphics-loft-L223">  np = gpu_paint::<span class="fn-call">painter</span>(dev, gpu::<span class="en">INTO_WINDOW</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the new painter"</span>);</span>
-<span id="tests-same-as-graphics-loft-L224"></span>
-<span id="tests-same-as-graphics-loft-L225">  ns = gpu_paint::<span class="fn-call">sprites</span>(dev, <span class="fn-call">sheet_pixels</span>(), <span class="nm">4</span>, <span class="nm">2</span>, <span class="nm">2</span>, <span class="nm">1</span>, gpu::<span class="en">INTO_WINDOW</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the new sheet"</span>);</span>
-<span id="tests-same-as-graphics-loft-L226">  ns.texture.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
-<span id="tests-same-as-graphics-loft-L227">  np.blend = <span class="kw">false</span>;</span>
-<span id="tests-same-as-graphics-loft-L228">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="en">BLACK</span>);</span>
-<span id="tests-same-as-graphics-loft-L229">  ns.<span class="fn-call">draw</span>(dev, <span class="fn-call">placed</span>(<span class="nm">1.2</span>, <span class="nm">1.4</span>, -<span class="nm">0.5</span>), <span class="nm">1</span>);</span>
-<span id="tests-same-as-graphics-loft-L230">  ns.<span class="fn-call">draw</span>(dev, <span class="fn-call">placed</span>(<span class="nm">1.9</span>, <span class="nm">0.8</span>, <span class="nm">0.5</span>), <span class="nm">0</span>);</span>
-<span id="tests-same-as-graphics-loft-L231">  np.<span class="fn-call">sprite</span>(dev, ns, <span class="nm">2.0</span>, <span class="nm">30.0</span>, <span class="nm">20.0</span>, <span class="nm">16.0</span>, <span class="nm">0</span>);</span>
-<span id="tests-same-as-graphics-loft-L232">  np.<span class="fn-call">sprite</span>(dev, ns, <span class="nm">12.0</span>, <span class="nm">34.0</span>, <span class="nm">20.0</span>, <span class="nm">12.0</span>, <span class="nm">1</span>);</span>
-<span id="tests-same-as-graphics-loft-L233">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-same-as-graphics-loft-L234">  <span class="fn-call">same</span>(old_px, dev.<span class="fn-call">capture</span>(), <span class="st">"sprites"</span>, <span class="nm">11</span>);</span>
-<span id="tests-same-as-graphics-loft-L235">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()} [{gpu::backend_name()}]"</span>);</span>
-<span id="tests-same-as-graphics-loft-L236">}</span>
+<span id="tests-same-as-graphics-loft-L91">  out</span>
+<span id="tests-same-as-graphics-loft-L92">}</span>
+<span id="tests-same-as-graphics-loft-L93"></span>
+<span id="tests-same-as-graphics-loft-L94"><span class="cm">// The unit quad stretched to `sx` x `sy` around the middle of the target, at depth `z`.</span></span>
+<span id="tests-same-as-graphics-loft-L95"><span class="kw">fn</span> <span class="fn-call">placed</span>(sx: <span class="ty"><a href="stdlib-types.html">float</a></span>, sy: <span class="ty"><a href="stdlib-types.html">float</a></span>, z: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt; {</span>
+<span id="tests-same-as-graphics-loft-L96">  [sx, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, sy, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, -sx / <span class="nm">2.0</span>, -sy / <span class="nm">2.0</span>, z, <span class="nm">1.0</span>]</span>
+<span id="tests-same-as-graphics-loft-L97">}</span>
+<span id="tests-same-as-graphics-loft-L98"></span>
+<span id="tests-same-as-graphics-loft-L99"><span class="cm">// The rectangle scene through graphics' pass calls, which paint at the target's own pixels: the</span></span>
+<span id="tests-same-as-graphics-loft-L100"><span class="cm">// scene without its last, resized rectangle.</span></span>
+<span id="tests-same-as-graphics-loft-L101"><span class="kw">fn</span> <span class="fn-call">rectangles_on_a_pass</span>() -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; {</span>
+<span id="tests-same-as-graphics-loft-L102">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; = [];</span>
+<span id="tests-same-as-graphics-loft-L103">  w = graphics::<span class="fn-call">open_window</span>(<span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"pass-rect"</span>) ?? <span class="kw">return</span> out;</span>
+<span id="tests-same-as-graphics-loft-L104">  {</span>
+<span id="tests-same-as-graphics-loft-L105">    p = w.<span class="fn-call">pass</span>(<span class="en">BLACK</span>);</span>
+<span id="tests-same-as-graphics-loft-L106">    p.<span class="fn-call">blending</span>(<span class="kw">false</span>);</span>
+<span id="tests-same-as-graphics-loft-L107">    p.<span class="fn-call">rect</span>(<span class="nm">8.0</span>, <span class="nm">4.0</span>, <span class="nm">16.0</span>, <span class="nm">10.0</span>, graphics::<span class="fn-call">rgba</span>(<span class="nm">255</span>, <span class="nm">0</span>, <span class="nm">0</span>, <span class="nm">77</span>));</span>
+<span id="tests-same-as-graphics-loft-L108">    p.<span class="fn-call">rect</span>(<span class="nm">20.5</span>, <span class="nm">9.25</span>, <span class="nm">30.0</span>, <span class="nm">20.5</span>, <span class="en">BLUE</span>);</span>
+<span id="tests-same-as-graphics-loft-L109">    p.<span class="fn-call">blending</span>(<span class="kw">true</span>);</span>
+<span id="tests-same-as-graphics-loft-L110">    p.<span class="fn-call">rect</span>(<span class="nm">4.0</span>, <span class="nm">8.0</span>, <span class="nm">40.0</span>, <span class="nm">30.0</span>, graphics::<span class="fn-call">rgba</span>(<span class="nm">51</span>, <span class="nm">255</span>, <span class="nm">102</span>, <span class="nm">89</span>));</span>
+<span id="tests-same-as-graphics-loft-L111">  }</span>
+<span id="tests-same-as-graphics-loft-L112">  out += w.<span class="fn-call">capture</span>().data;</span>
+<span id="tests-same-as-graphics-loft-L113">  w.<span class="fn-call">close</span>();</span>
+<span id="tests-same-as-graphics-loft-L114">  out</span>
+<span id="tests-same-as-graphics-loft-L115">}</span>
+<span id="tests-same-as-graphics-loft-L116"></span>
+<span id="tests-same-as-graphics-loft-L117"><span class="cm">// The same scene through `gpu_paint`, and a last rectangle after a resize when `resized`.</span></span>
+<span id="tests-same-as-graphics-loft-L118"><span class="kw">fn</span> <span class="fn-call">rectangles_through_gpu_paint</span>(table: <span class="ty"><a href="stdlib-types.html">i64</a></span>, resized: <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; {</span>
+<span id="tests-same-as-graphics-loft-L119">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; = [];</span>
+<span id="tests-same-as-graphics-loft-L120">  dev = gpu::<span class="fn-call">open</span>(table, <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"new-rect"</span>) ?? <span class="kw">return</span> out;</span>
+<span id="tests-same-as-graphics-loft-L121">  np = gpu_paint::<span class="fn-call">painter</span>(dev, gpu::<span class="en">INTO_WINDOW</span>) ?? <span class="kw">return</span> out;</span>
+<span id="tests-same-as-graphics-loft-L122">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="en">BLACK</span>);</span>
+<span id="tests-same-as-graphics-loft-L123">  np.blend = <span class="kw">false</span>;</span>
+<span id="tests-same-as-graphics-loft-L124">  np.<span class="fn-call">rect</span>(dev, <span class="nm">8.0</span>, <span class="nm">4.0</span>, <span class="nm">16.0</span>, <span class="nm">10.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">77.0</span> / <span class="nm">255.0</span>);</span>
+<span id="tests-same-as-graphics-loft-L125">  np.<span class="fn-call">rect</span>(dev, <span class="nm">20.5</span>, <span class="nm">9.25</span>, <span class="nm">30.0</span>, <span class="nm">20.5</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-same-as-graphics-loft-L126">  np.blend = <span class="kw">true</span>;</span>
+<span id="tests-same-as-graphics-loft-L127">  np.<span class="fn-call">rect</span>(dev, <span class="nm">4.0</span>, <span class="nm">8.0</span>, <span class="nm">40.0</span>, <span class="nm">30.0</span>, <span class="nm">0.2</span>, <span class="nm">1.0</span>, <span class="nm">0.4</span>, <span class="nm">89.0</span> / <span class="nm">255.0</span>);</span>
+<span id="tests-same-as-graphics-loft-L128">  <span class="kw">if</span> resized {</span>
+<span id="tests-same-as-graphics-loft-L129">    np.<span class="fn-call">resize</span>(<span class="nm">32</span>, <span class="nm">24</span>);</span>
+<span id="tests-same-as-graphics-loft-L130">    np.<span class="fn-call">rect</span>(dev, <span class="nm">24.0</span>, <span class="nm">18.0</span>, <span class="nm">8.0</span>, <span class="nm">6.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.5</span>);</span>
+<span id="tests-same-as-graphics-loft-L131">  }</span>
+<span id="tests-same-as-graphics-loft-L132">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-same-as-graphics-loft-L133">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()} [{gpu::backend_name()}]"</span>);</span>
+<span id="tests-same-as-graphics-loft-L134">  out += dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-same-as-graphics-loft-L135">  out</span>
+<span id="tests-same-as-graphics-loft-L136">}</span>
+<span id="tests-same-as-graphics-loft-L137"></span>
+<span id="tests-same-as-graphics-loft-L138"><span class="kw">fn</span> <span class="fn-call">rectangles_opaque_blended_and_after_a_resize_on</span>(table: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
+<span id="tests-same-as-graphics-loft-L139">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-same-as-graphics-loft-L140">  through = <span class="fn-call">rectangles_through_gpu_paint</span>(table, <span class="kw">false</span>);</span>
+<span id="tests-same-as-graphics-loft-L141">  <span class="fn-call">same</span>(<span class="fn-call">rectangles_on_a_pass</span>(), through, <span class="st">"rectangles on a pass"</span>, <span class="nm">0</span>);</span>
+<span id="tests-same-as-graphics-loft-L142">  <span class="cm">// a resize paints at the pixels of the size it was told: here a quarter of the window</span></span>
+<span id="tests-same-as-graphics-loft-L143">  resized = <span class="fn-call">rectangles_through_gpu_paint</span>(table, <span class="kw">true</span>);</span>
+<span id="tests-same-as-graphics-loft-L144">  differ = <span class="nm">0</span>;</span>
+<span id="tests-same-as-graphics-loft-L145">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(through) { <span class="kw">if</span> through[i] != resized[i] { differ += <span class="nm">1</span>; } }</span>
+<span id="tests-same-as-graphics-loft-L146">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(differ &gt; <span class="nm">0</span>, <span class="st">"the rectangle after the resize shows [{gpu::backend_name()}]"</span>);</span>
+<span id="tests-same-as-graphics-loft-L147">}</span>
+<span id="tests-same-as-graphics-loft-L148"></span>
+<span id="tests-same-as-graphics-loft-L149"><span class="cm">// @GPP-001 — opaque and alpha-blended rectangles, plus projection resize.</span></span>
+<span id="tests-same-as-graphics-loft-L150"><span class="kw">fn</span> <span class="fn-call">test_rectangles_opaque_blended_and_after_a_resize</span>() {</span>
+<span id="tests-same-as-graphics-loft-L151">  <span class="kw">for</span> t <span class="kw">in</span> <span class="fn-call">backends</span>() { <span class="fn-call">rectangles_opaque_blended_and_after_a_resize_on</span>(t); }</span>
+<span id="tests-same-as-graphics-loft-L152">}</span>
+<span id="tests-same-as-graphics-loft-L153"></span>
+<span id="tests-same-as-graphics-loft-L154"><span class="kw">fn</span> <span class="fn-call">an_image_keeps_its_rows_and_skips_the_transparent_on</span>(table: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
+<span id="tests-same-as-graphics-loft-L155">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-same-as-graphics-loft-L156">  dev = gpu::<span class="fn-call">open</span>(table, <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"new-image"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-same-as-graphics-loft-L157">  np = gpu_paint::<span class="fn-call">painter</span>(dev, gpu::<span class="en">INTO_WINDOW</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the new painter"</span>);</span>
+<span id="tests-same-as-graphics-loft-L158"></span>
+<span id="tests-same-as-graphics-loft-L159">  nt = dev.<span class="fn-call">texture_from</span>(<span class="fn-call">sheet_pixels</span>(), <span class="nm">4</span>, <span class="nm">2</span>);</span>
+<span id="tests-same-as-graphics-loft-L160">  nt.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
+<span id="tests-same-as-graphics-loft-L161">  nl = dev.<span class="fn-call">texture_from</span>(<span class="fn-call">sheet_pixels</span>(), <span class="nm">4</span>, <span class="nm">2</span>);</span>
+<span id="tests-same-as-graphics-loft-L162">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="en">BLUE</span>);</span>
+<span id="tests-same-as-graphics-loft-L163">  np.<span class="fn-call">image</span>(dev, nt, <span class="nm">30.0</span>, <span class="nm">2.0</span>, <span class="nm">32.0</span>, <span class="nm">40.0</span>);</span>
+<span id="tests-same-as-graphics-loft-L164">  np.<span class="fn-call">image</span>(dev, nl, <span class="nm">2.0</span>, <span class="nm">20.0</span>, <span class="nm">24.0</span>, <span class="nm">24.0</span>);</span>
+<span id="tests-same-as-graphics-loft-L165">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-same-as-graphics-loft-L166">  new_px = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-same-as-graphics-loft-L167">  pass_px: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; = [];</span>
+<span id="tests-same-as-graphics-loft-L168">  {</span>
+<span id="tests-same-as-graphics-loft-L169">    w = graphics::<span class="fn-call">open_window</span>(<span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"pass-image"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"a window for the pass"</span>);</span>
+<span id="tests-same-as-graphics-loft-L170">    pt = w.<span class="fn-call">texture_from</span>(graphics::<span class="en">Canvas</span> { width: <span class="nm">4</span>, height: <span class="nm">2</span>, data: <span class="fn-call">sheet_pixels</span>() });</span>
+<span id="tests-same-as-graphics-loft-L171">    pt.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
+<span id="tests-same-as-graphics-loft-L172">    pl = w.<span class="fn-call">texture_from</span>(graphics::<span class="en">Canvas</span> { width: <span class="nm">4</span>, height: <span class="nm">2</span>, data: <span class="fn-call">sheet_pixels</span>() });</span>
+<span id="tests-same-as-graphics-loft-L173">    {</span>
+<span id="tests-same-as-graphics-loft-L174">      p = w.<span class="fn-call">pass</span>(<span class="en">BLUE</span>);</span>
+<span id="tests-same-as-graphics-loft-L175">      p.<span class="fn-call">image</span>(pt, <span class="nm">30.0</span>, <span class="nm">2.0</span>, <span class="nm">32.0</span>, <span class="nm">40.0</span>);</span>
+<span id="tests-same-as-graphics-loft-L176">      p.<span class="fn-call">image</span>(pl, <span class="nm">2.0</span>, <span class="nm">20.0</span>, <span class="nm">24.0</span>, <span class="nm">24.0</span>);</span>
+<span id="tests-same-as-graphics-loft-L177">    }</span>
+<span id="tests-same-as-graphics-loft-L178">    pass_px += w.<span class="fn-call">capture</span>().data;</span>
+<span id="tests-same-as-graphics-loft-L179">    w.<span class="fn-call">close</span>();</span>
+<span id="tests-same-as-graphics-loft-L180">  }</span>
+<span id="tests-same-as-graphics-loft-L181">  <span class="fn-call">same</span>(pass_px, new_px, <span class="st">"images on a pass"</span>, <span class="nm">0</span>);</span>
+<span id="tests-same-as-graphics-loft-L182">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()} [{gpu::backend_name()}]"</span>);</span>
+<span id="tests-same-as-graphics-loft-L183">}</span>
+<span id="tests-same-as-graphics-loft-L184"></span>
+<span id="tests-same-as-graphics-loft-L185"><span class="kw">fn</span> <span class="fn-call">test_an_image_keeps_its_rows_and_skips_the_transparent</span>() {</span>
+<span id="tests-same-as-graphics-loft-L186">  <span class="kw">for</span> t <span class="kw">in</span> <span class="fn-call">backends</span>() { <span class="fn-call">an_image_keeps_its_rows_and_skips_the_transparent_on</span>(t); }</span>
+<span id="tests-same-as-graphics-loft-L187">}</span>
+<span id="tests-same-as-graphics-loft-L188"></span>
+<span id="tests-same-as-graphics-loft-L189"><span class="kw">fn</span> <span class="fn-call">sprites_at_pixel_positions_and_in_a_scene_with_depth_on</span>(table: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
+<span id="tests-same-as-graphics-loft-L190">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-same-as-graphics-loft-L191">  <span class="cm">// Two sprites in a scene: the near one drawn first, so the far one is hidden where they overlap</span></span>
+<span id="tests-same-as-graphics-loft-L192">  <span class="cm">// only if depth is tested and written.  Then two by the painter, over them, in call order</span></span>
+<span id="tests-same-as-graphics-loft-L193">  <span class="cm">// whatever the depth.</span></span>
+<span id="tests-same-as-graphics-loft-L194">  dev = gpu::<span class="fn-call">open</span>(table, <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"new-sprites"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-same-as-graphics-loft-L195">  np = gpu_paint::<span class="fn-call">painter</span>(dev, gpu::<span class="en">INTO_WINDOW</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the new painter"</span>);</span>
+<span id="tests-same-as-graphics-loft-L196"></span>
+<span id="tests-same-as-graphics-loft-L197">  ns = gpu_paint::<span class="fn-call">sprites</span>(dev, <span class="fn-call">sheet_pixels</span>(), <span class="nm">4</span>, <span class="nm">2</span>, <span class="nm">2</span>, <span class="nm">1</span>, gpu::<span class="en">INTO_WINDOW</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the new sheet"</span>);</span>
+<span id="tests-same-as-graphics-loft-L198">  ns.texture.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
+<span id="tests-same-as-graphics-loft-L199">  np.blend = <span class="kw">false</span>;</span>
+<span id="tests-same-as-graphics-loft-L200">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="en">BLACK</span>);</span>
+<span id="tests-same-as-graphics-loft-L201">  ns.<span class="fn-call">draw</span>(dev, <span class="fn-call">placed</span>(<span class="nm">1.2</span>, <span class="nm">1.4</span>, -<span class="nm">0.5</span>), <span class="nm">1</span>);</span>
+<span id="tests-same-as-graphics-loft-L202">  ns.<span class="fn-call">draw</span>(dev, <span class="fn-call">placed</span>(<span class="nm">1.9</span>, <span class="nm">0.8</span>, <span class="nm">0.5</span>), <span class="nm">0</span>);</span>
+<span id="tests-same-as-graphics-loft-L203">  np.<span class="fn-call">sprite</span>(dev, ns, <span class="nm">2.0</span>, <span class="nm">30.0</span>, <span class="nm">20.0</span>, <span class="nm">16.0</span>, <span class="nm">0</span>);</span>
+<span id="tests-same-as-graphics-loft-L204">  np.<span class="fn-call">sprite</span>(dev, ns, <span class="nm">12.0</span>, <span class="nm">34.0</span>, <span class="nm">20.0</span>, <span class="nm">12.0</span>, <span class="nm">1</span>);</span>
+<span id="tests-same-as-graphics-loft-L205">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-same-as-graphics-loft-L206">  new_px = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-same-as-graphics-loft-L207">  pass_px: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; = [];</span>
+<span id="tests-same-as-graphics-loft-L208">  {</span>
+<span id="tests-same-as-graphics-loft-L209">    w = graphics::<span class="fn-call">open_window</span>(<span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"pass-sprites"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"a window for the pass"</span>);</span>
+<span id="tests-same-as-graphics-loft-L210">    ps = w.<span class="fn-call">sprites</span>(graphics::<span class="en">Canvas</span> { width: <span class="nm">4</span>, height: <span class="nm">2</span>, data: <span class="fn-call">sheet_pixels</span>() }, <span class="nm">2</span>, <span class="nm">1</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the pass's sheet"</span>);</span>
+<span id="tests-same-as-graphics-loft-L211">    ps.texture.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
+<span id="tests-same-as-graphics-loft-L212">    {</span>
+<span id="tests-same-as-graphics-loft-L213">      p = w.<span class="fn-call">pass</span>(<span class="en">BLACK</span>);</span>
+<span id="tests-same-as-graphics-loft-L214">      p.<span class="fn-call">blending</span>(<span class="kw">false</span>);</span>
+<span id="tests-same-as-graphics-loft-L215">      p.<span class="fn-call">sprite_at</span>(ps, <span class="fn-call">placed</span>(<span class="nm">1.2</span>, <span class="nm">1.4</span>, -<span class="nm">0.5</span>), <span class="nm">1</span>);</span>
+<span id="tests-same-as-graphics-loft-L216">      p.<span class="fn-call">sprite_at</span>(ps, <span class="fn-call">placed</span>(<span class="nm">1.9</span>, <span class="nm">0.8</span>, <span class="nm">0.5</span>), <span class="nm">0</span>);</span>
+<span id="tests-same-as-graphics-loft-L217">      p.<span class="fn-call">sprite</span>(ps, <span class="nm">2.0</span>, <span class="nm">30.0</span>, <span class="nm">20.0</span>, <span class="nm">16.0</span>, <span class="nm">0</span>);</span>
+<span id="tests-same-as-graphics-loft-L218">      p.<span class="fn-call">sprite</span>(ps, <span class="nm">12.0</span>, <span class="nm">34.0</span>, <span class="nm">20.0</span>, <span class="nm">12.0</span>, <span class="nm">1</span>);</span>
+<span id="tests-same-as-graphics-loft-L219">    }</span>
+<span id="tests-same-as-graphics-loft-L220">    pass_px += w.<span class="fn-call">capture</span>().data;</span>
+<span id="tests-same-as-graphics-loft-L221">    w.<span class="fn-call">close</span>();</span>
+<span id="tests-same-as-graphics-loft-L222">  }</span>
+<span id="tests-same-as-graphics-loft-L223">  <span class="fn-call">same</span>(pass_px, new_px, <span class="st">"sprites on a pass"</span>, <span class="nm">11</span>);</span>
+<span id="tests-same-as-graphics-loft-L224">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()} [{gpu::backend_name()}]"</span>);</span>
+<span id="tests-same-as-graphics-loft-L225">}</span>
+<span id="tests-same-as-graphics-loft-L226"></span>
+<span id="tests-same-as-graphics-loft-L227"><span class="kw">fn</span> <span class="fn-call">test_sprites_at_pixel_positions_and_in_a_scene_with_depth</span>() {</span>
+<span id="tests-same-as-graphics-loft-L228">  <span class="kw">for</span> t <span class="kw">in</span> <span class="fn-call">backends</span>() { <span class="fn-call">sprites_at_pixel_positions_and_in_a_scene_with_depth_on</span>(t); }</span>
+<span id="tests-same-as-graphics-loft-L229">}</span>
+<span id="tests-same-as-graphics-loft-L230"></span>
+<span id="tests-same-as-graphics-loft-L231"><span class="kw">fn</span> <span class="fn-call">a_painter_draws_into_a_texture_that_another_shows_on</span>(table: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
+<span id="tests-same-as-graphics-loft-L232">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-same-as-graphics-loft-L233">  <span class="cm">// A 32 x 24 picture painted first, then shown over part of the window.</span></span>
+<span id="tests-same-as-graphics-loft-L234">  dev = gpu::<span class="fn-call">open</span>(table, <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"new-into"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-same-as-graphics-loft-L235">  inner = gpu_paint::<span class="fn-call">painter</span>(dev, gpu::<span class="en">INTO_COLOUR</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"a painter into a texture"</span>);</span>
+<span id="tests-same-as-graphics-loft-L236">  outer = gpu_paint::<span class="fn-call">painter</span>(dev, gpu::<span class="en">INTO_WINDOW</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"a painter into the window"</span>);</span>
 <span id="tests-same-as-graphics-loft-L237"></span>
-<span id="tests-same-as-graphics-loft-L238"><span class="kw">fn</span> <span class="fn-call">test_sprites_at_pixel_positions_and_in_a_scene_with_depth</span>() {</span>
-<span id="tests-same-as-graphics-loft-L239">  <span class="kw">for</span> t <span class="kw">in</span> <span class="fn-call">backends</span>() { <span class="fn-call">sprites_at_pixel_positions_and_in_a_scene_with_depth_on</span>(t); }</span>
-<span id="tests-same-as-graphics-loft-L240">}</span>
-<span id="tests-same-as-graphics-loft-L241"></span>
-<span id="tests-same-as-graphics-loft-L242"><span class="kw">fn</span> <span class="fn-call">a_painter_draws_into_a_texture_that_another_shows_on</span>(table: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
-<span id="tests-same-as-graphics-loft-L243">  wo = graphics::<span class="fn-call">open_window</span>(<span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"old-into"</span>);</span>
-<span id="tests-same-as-graphics-loft-L244">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-same-as-graphics-loft-L245">  <span class="cm">// Capture and close the reference window in its own block; each `gpu` object carries its own</span></span>
-<span id="tests-same-as-graphics-loft-L246">  <span class="cm">// backend table, so releases go to the backend that created the handle even across devices.</span></span>
-<span id="tests-same-as-graphics-loft-L247">  old_px: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; = [];</span>
-<span id="tests-same-as-graphics-loft-L248">  {</span>
-<span id="tests-same-as-graphics-loft-L249">    w = wo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"a display is set and no window opened"</span>);</span>
-<span id="tests-same-as-graphics-loft-L250">    op = w.<span class="fn-call">painter</span>() ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the old painter"</span>);</span>
-<span id="tests-same-as-graphics-loft-L251"></span>
-<span id="tests-same-as-graphics-loft-L252">    <span class="cm">// A 32 x 24 picture painted first, then shown over part of the window.</span></span>
-<span id="tests-same-as-graphics-loft-L253">    oc = w.<span class="fn-call">texture</span>(<span class="nm">32</span>, <span class="nm">24</span>);</span>
-<span id="tests-same-as-graphics-loft-L254">    oc.<span class="fn-call"><a href="stdlib-vector-aggregates.html">filter</a></span>(<span class="kw">true</span>);</span>
-<span id="tests-same-as-graphics-loft-L255">    of = w.<span class="fn-call">framebuffer</span>(oc);</span>
-<span id="tests-same-as-graphics-loft-L256">    w.<span class="fn-call">render_to</span>(of);</span>
-<span id="tests-same-as-graphics-loft-L257">    w.<span class="fn-call">viewport</span>(<span class="nm">0</span>, <span class="nm">0</span>, <span class="nm">32</span>, <span class="nm">24</span>);</span>
-<span id="tests-same-as-graphics-loft-L258">    w.<span class="fn-call"><a href="stdlib-collections.html">clear</a></span>(<span class="en">RED</span>);</span>
-<span id="tests-same-as-graphics-loft-L259">    <span class="fn-call">blending</span>(w, <span class="kw">false</span>);</span>
-<span id="tests-same-as-graphics-loft-L260">    op.<span class="fn-call">resize</span>(<span class="nm">32</span>, <span class="nm">24</span>);</span>
-<span id="tests-same-as-graphics-loft-L261">    op.<span class="fn-call">rect</span>(w, <span class="nm">4.0</span>, <span class="nm">3.0</span>, <span class="nm">12.0</span>, <span class="nm">8.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-same-as-graphics-loft-L262">    w.<span class="fn-call">render_to_window</span>();</span>
-<span id="tests-same-as-graphics-loft-L263">    w.<span class="fn-call">viewport</span>(<span class="nm">0</span>, <span class="nm">0</span>, <span class="nm">64</span>, <span class="nm">48</span>);</span>
-<span id="tests-same-as-graphics-loft-L264">    w.<span class="fn-call"><a href="stdlib-collections.html">clear</a></span>(<span class="en">BLACK</span>);</span>
-<span id="tests-same-as-graphics-loft-L265">    op.<span class="fn-call">resize</span>(<span class="nm">64</span>, <span class="nm">48</span>);</span>
-<span id="tests-same-as-graphics-loft-L266">    op.<span class="fn-call">image</span>(w, oc, <span class="nm">8.0</span>, <span class="nm">6.0</span>, <span class="nm">48.0</span>, <span class="nm">36.0</span>);</span>
-<span id="tests-same-as-graphics-loft-L267">    old = w.<span class="fn-call">capture</span>();</span>
-<span id="tests-same-as-graphics-loft-L268">    old_px += old.data;</span>
-<span id="tests-same-as-graphics-loft-L269">    w.<span class="fn-call">close</span>();</span>
-<span id="tests-same-as-graphics-loft-L270">  }</span>
-<span id="tests-same-as-graphics-loft-L271">  dev = gpu::<span class="fn-call">open</span>(table, <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"new-into"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-same-as-graphics-loft-L272">  inner = gpu_paint::<span class="fn-call">painter</span>(dev, gpu::<span class="en">INTO_COLOUR</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"a painter into a texture"</span>);</span>
-<span id="tests-same-as-graphics-loft-L273">  outer = gpu_paint::<span class="fn-call">painter</span>(dev, gpu::<span class="en">INTO_WINDOW</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"a painter into the window"</span>);</span>
-<span id="tests-same-as-graphics-loft-L274"></span>
-<span id="tests-same-as-graphics-loft-L275">  nc = dev.<span class="fn-call">texture</span>(<span class="nm">32</span>, <span class="nm">24</span>);</span>
-<span id="tests-same-as-graphics-loft-L276">  nc.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
-<span id="tests-same-as-graphics-loft-L277">  nf = dev.<span class="fn-call">colour_target</span>(nc);</span>
-<span id="tests-same-as-graphics-loft-L278">  inner.blend = <span class="kw">false</span>;</span>
-<span id="tests-same-as-graphics-loft-L279">  inner.<span class="fn-call">resize</span>(<span class="nm">32</span>, <span class="nm">24</span>);</span>
-<span id="tests-same-as-graphics-loft-L280">  dev.<span class="fn-call">begin</span>(nf, gpu::<span class="en">CLEAR</span>, <span class="en">RED</span>);</span>
-<span id="tests-same-as-graphics-loft-L281">  inner.<span class="fn-call">rect</span>(dev, <span class="nm">4.0</span>, <span class="nm">3.0</span>, <span class="nm">12.0</span>, <span class="nm">8.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-same-as-graphics-loft-L282">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-same-as-graphics-loft-L283">  outer.blend = <span class="kw">false</span>;</span>
-<span id="tests-same-as-graphics-loft-L284">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="en">BLACK</span>);</span>
-<span id="tests-same-as-graphics-loft-L285">  outer.<span class="fn-call">image</span>(dev, nc, <span class="nm">8.0</span>, <span class="nm">6.0</span>, <span class="nm">48.0</span>, <span class="nm">36.0</span>);</span>
+<span id="tests-same-as-graphics-loft-L238">  nc = dev.<span class="fn-call">texture</span>(<span class="nm">32</span>, <span class="nm">24</span>);</span>
+<span id="tests-same-as-graphics-loft-L239">  nc.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
+<span id="tests-same-as-graphics-loft-L240">  nf = dev.<span class="fn-call">colour_target</span>(nc);</span>
+<span id="tests-same-as-graphics-loft-L241">  inner.blend = <span class="kw">false</span>;</span>
+<span id="tests-same-as-graphics-loft-L242">  inner.<span class="fn-call">resize</span>(<span class="nm">32</span>, <span class="nm">24</span>);</span>
+<span id="tests-same-as-graphics-loft-L243">  dev.<span class="fn-call">begin</span>(nf, gpu::<span class="en">CLEAR</span>, <span class="en">RED</span>);</span>
+<span id="tests-same-as-graphics-loft-L244">  inner.<span class="fn-call">rect</span>(dev, <span class="nm">4.0</span>, <span class="nm">3.0</span>, <span class="nm">12.0</span>, <span class="nm">8.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-same-as-graphics-loft-L245">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-same-as-graphics-loft-L246">  outer.blend = <span class="kw">false</span>;</span>
+<span id="tests-same-as-graphics-loft-L247">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="en">BLACK</span>);</span>
+<span id="tests-same-as-graphics-loft-L248">  outer.<span class="fn-call">image</span>(dev, nc, <span class="nm">8.0</span>, <span class="nm">6.0</span>, <span class="nm">48.0</span>, <span class="nm">36.0</span>);</span>
+<span id="tests-same-as-graphics-loft-L249">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-same-as-graphics-loft-L250">  new_px = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-same-as-graphics-loft-L251">  pass_px: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; = [];</span>
+<span id="tests-same-as-graphics-loft-L252">  {</span>
+<span id="tests-same-as-graphics-loft-L253">    w = graphics::<span class="fn-call">open_window</span>(<span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"pass-into"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"a window for the pass"</span>);</span>
+<span id="tests-same-as-graphics-loft-L254">    pc = w.<span class="fn-call">texture</span>(<span class="nm">32</span>, <span class="nm">24</span>);</span>
+<span id="tests-same-as-graphics-loft-L255">    pc.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
+<span id="tests-same-as-graphics-loft-L256">    pf = w.<span class="fn-call">framebuffer</span>(pc);</span>
+<span id="tests-same-as-graphics-loft-L257">    {</span>
+<span id="tests-same-as-graphics-loft-L258">      p = w.<span class="fn-call">pass_into</span>(pf, <span class="en">RED</span>);</span>
+<span id="tests-same-as-graphics-loft-L259">      p.<span class="fn-call">blending</span>(<span class="kw">false</span>);</span>
+<span id="tests-same-as-graphics-loft-L260">      p.<span class="fn-call">rect</span>(<span class="nm">4.0</span>, <span class="nm">3.0</span>, <span class="nm">12.0</span>, <span class="nm">8.0</span>, <span class="en">GREEN</span>);</span>
+<span id="tests-same-as-graphics-loft-L261">    }</span>
+<span id="tests-same-as-graphics-loft-L262">    {</span>
+<span id="tests-same-as-graphics-loft-L263">      p = w.<span class="fn-call">pass</span>(<span class="en">BLACK</span>);</span>
+<span id="tests-same-as-graphics-loft-L264">      p.<span class="fn-call">blending</span>(<span class="kw">false</span>);</span>
+<span id="tests-same-as-graphics-loft-L265">      p.<span class="fn-call">image</span>(pc, <span class="nm">8.0</span>, <span class="nm">6.0</span>, <span class="nm">48.0</span>, <span class="nm">36.0</span>);</span>
+<span id="tests-same-as-graphics-loft-L266">    }</span>
+<span id="tests-same-as-graphics-loft-L267">    pass_px += w.<span class="fn-call">capture</span>().data;</span>
+<span id="tests-same-as-graphics-loft-L268">    w.<span class="fn-call">close</span>();</span>
+<span id="tests-same-as-graphics-loft-L269">  }</span>
+<span id="tests-same-as-graphics-loft-L270">  <span class="fn-call">same</span>(pass_px, new_px, <span class="st">"a painted texture shown on a pass"</span>, <span class="nm">0</span>);</span>
+<span id="tests-same-as-graphics-loft-L271">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()} [{gpu::backend_name()}]"</span>);</span>
+<span id="tests-same-as-graphics-loft-L272">}</span>
+<span id="tests-same-as-graphics-loft-L273"></span>
+<span id="tests-same-as-graphics-loft-L274"><span class="kw">fn</span> <span class="fn-call">test_a_painter_draws_into_a_texture_that_another_shows</span>() {</span>
+<span id="tests-same-as-graphics-loft-L275">  <span class="kw">for</span> t <span class="kw">in</span> <span class="fn-call">backends</span>() { <span class="fn-call">a_painter_draws_into_a_texture_that_another_shows_on</span>(t); }</span>
+<span id="tests-same-as-graphics-loft-L276">}</span>
+<span id="tests-same-as-graphics-loft-L277"></span>
+<span id="tests-same-as-graphics-loft-L278"><span class="kw">fn</span> <span class="fn-call">a_painter_for_the_window_is_refused_in_a_pass_into_a_texture_on</span>(table: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
+<span id="tests-same-as-graphics-loft-L279">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-same-as-graphics-loft-L280">  dev = gpu::<span class="fn-call">open</span>(table, <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"new-kind"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-same-as-graphics-loft-L281">  np = gpu_paint::<span class="fn-call">painter</span>(dev, gpu::<span class="en">INTO_WINDOW</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the new painter"</span>);</span>
+<span id="tests-same-as-graphics-loft-L282">  t = dev.<span class="fn-call">texture</span>(<span class="nm">16</span>, <span class="nm">16</span>);</span>
+<span id="tests-same-as-graphics-loft-L283">  f = dev.<span class="fn-call">colour_target</span>(t);</span>
+<span id="tests-same-as-graphics-loft-L284">  dev.<span class="fn-call">begin</span>(f, gpu::<span class="en">CLEAR</span>, <span class="en">GREEN</span>);</span>
+<span id="tests-same-as-graphics-loft-L285">  np.<span class="fn-call">rect</span>(dev, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">8.0</span>, <span class="nm">8.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
 <span id="tests-same-as-graphics-loft-L286">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-same-as-graphics-loft-L287">  <span class="fn-call">same</span>(old_px, dev.<span class="fn-call">capture</span>(), <span class="st">"a painted texture shown"</span>, <span class="nm">0</span>);</span>
-<span id="tests-same-as-graphics-loft-L288">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()} [{gpu::backend_name()}]"</span>);</span>
+<span id="tests-same-as-graphics-loft-L287">  got = dev.<span class="fn-call">refusals</span>();</span>
+<span id="tests-same-as-graphics-loft-L288">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((got[<span class="nm">0</span>] ?? <span class="st">""</span>) == <span class="st">"bind: the pipeline was built for another kind of target than this pass draws into"</span>, <span class="st">"the painter's pipeline is the window's: {got} [{gpu::backend_name()}]"</span>);</span>
 <span id="tests-same-as-graphics-loft-L289">}</span>
 <span id="tests-same-as-graphics-loft-L290"></span>
-<span id="tests-same-as-graphics-loft-L291"><span class="kw">fn</span> <span class="fn-call">test_a_painter_draws_into_a_texture_that_another_shows</span>() {</span>
-<span id="tests-same-as-graphics-loft-L292">  <span class="kw">for</span> t <span class="kw">in</span> <span class="fn-call">backends</span>() { <span class="fn-call">a_painter_draws_into_a_texture_that_another_shows_on</span>(t); }</span>
+<span id="tests-same-as-graphics-loft-L291"><span class="kw">fn</span> <span class="fn-call">test_a_painter_for_the_window_is_refused_in_a_pass_into_a_texture</span>() {</span>
+<span id="tests-same-as-graphics-loft-L292">  <span class="kw">for</span> t <span class="kw">in</span> <span class="fn-call">backends</span>() { <span class="fn-call">a_painter_for_the_window_is_refused_in_a_pass_into_a_texture_on</span>(t); }</span>
 <span id="tests-same-as-graphics-loft-L293">}</span>
-<span id="tests-same-as-graphics-loft-L294"></span>
-<span id="tests-same-as-graphics-loft-L295"><span class="kw">fn</span> <span class="fn-call">a_painter_for_the_window_is_refused_in_a_pass_into_a_texture_on</span>(table: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
-<span id="tests-same-as-graphics-loft-L296">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-same-as-graphics-loft-L297">  dev = gpu::<span class="fn-call">open</span>(table, <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"new-kind"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-same-as-graphics-loft-L298">  np = gpu_paint::<span class="fn-call">painter</span>(dev, gpu::<span class="en">INTO_WINDOW</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"the new painter"</span>);</span>
-<span id="tests-same-as-graphics-loft-L299">  t = dev.<span class="fn-call">texture</span>(<span class="nm">16</span>, <span class="nm">16</span>);</span>
-<span id="tests-same-as-graphics-loft-L300">  f = dev.<span class="fn-call">colour_target</span>(t);</span>
-<span id="tests-same-as-graphics-loft-L301">  dev.<span class="fn-call">begin</span>(f, gpu::<span class="en">CLEAR</span>, <span class="en">GREEN</span>);</span>
-<span id="tests-same-as-graphics-loft-L302">  np.<span class="fn-call">rect</span>(dev, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">8.0</span>, <span class="nm">8.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-same-as-graphics-loft-L303">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-same-as-graphics-loft-L304">  got = dev.<span class="fn-call">refusals</span>();</span>
-<span id="tests-same-as-graphics-loft-L305">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((got[<span class="nm">0</span>] ?? <span class="st">""</span>) == <span class="st">"bind: the pipeline was built for another kind of target than this pass draws into"</span>, <span class="st">"the painter's pipeline is the window's: {got} [{gpu::backend_name()}]"</span>);</span>
-<span id="tests-same-as-graphics-loft-L306">}</span>
-<span id="tests-same-as-graphics-loft-L307"></span>
-<span id="tests-same-as-graphics-loft-L308"><span class="kw">fn</span> <span class="fn-call">test_a_painter_for_the_window_is_refused_in_a_pass_into_a_texture</span>() {</span>
-<span id="tests-same-as-graphics-loft-L309">  <span class="kw">for</span> t <span class="kw">in</span> <span class="fn-call">backends</span>() { <span class="fn-call">a_painter_for_the_window_is_refused_in_a_pass_into_a_texture_on</span>(t); }</span>
-<span id="tests-same-as-graphics-loft-L310">}</span>
 </code></pre>
 <h2 id="tests-same-on-metal-loft">tests/same_on_metal.loft</h2>
 <pre class="src"><code><span id="tests-same-on-metal-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
