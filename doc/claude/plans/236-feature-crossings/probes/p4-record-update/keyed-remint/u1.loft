@@ -1,0 +1,5 @@
+// @PLN236 P4-D19 probe — a user-level bind of a keyed field copies (`OpReplaceKeyed`), so its re-mint clears no record (`@FR-B-Copy`); the store records read it clean.
+// EXPECT: 1 5
+struct E { k: text, v: integer }
+struct Bag { m: hash<E[k]>, n: integer }
+fn main() { b = Bag { m: [E { k: "a", v: 1 }], n: 5 }; h = b.m; h = []; println("{len(b.m)} {b.n}"); }
