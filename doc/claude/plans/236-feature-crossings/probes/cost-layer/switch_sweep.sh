@@ -4,6 +4,7 @@
 # prints, per switch, the cells whose output moved.  A both-backend switch needs no native run:
 # both backends run what the parser and the scope pass produced (formal/rewrites.md (R-Switch)).
 #   cost-layer/switch_sweep.sh LOFT_NO_FORMAT_APPEND LOFT_NO_WRAPPER_INLINE
+case "${1:-}" in -h|--help) sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0 ;; esac
 P=$(cd "$(dirname "$0")/.." && pwd); L=${LOFT:-$P/../../../../../target/debug/loft}
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; export P L W
 grep -rlE "^// EXPECT: [^e]" --include=*.loft "$P" | grep -v capabilities-routes | sort > "$W/cells"
@@ -14,7 +15,7 @@ one() { # one TAG FILE
   else LOFT_NO_CACHE=1 LOFT_TIMEOUT=60 "$L" --interpret ${lib:+--lib $(dirname "$2")/$lib} "$2" >"$out" 2>&1; fi
   echo "exit=$?" >>"$out"; cd /; rm -rf "$t"; }
 export -f one
-norm() { sed -E 's#/tmp/[^ :`"]*#$TMP#g; s/ bc:[0-9]+/ bc:_/g; s/[0-9]+ ms/_ ms/g; s/pc=[0-9]+/pc=_/g; s/0x[0-9a-f]+/0x_/g' "$1"; }
+norm() { sed -E 's#/tmp[/][^ :`"]*#$TMP#g; s/ bc:[0-9]+/ bc:_/g; s/[0-9]+ ms/_ ms/g; s/pc=[0-9]+/pc=_/g; s/0x[0-9a-f]+/0x_/g' "$1"; }
 for tag in on on2 "$@"; do mkdir -p "$W/$tag"; xargs -P "${JOBS:-4}" -I{} bash -c 'one "$0" "$1"' "$tag" {} < "$W/cells"; done
 for sw in "$@"; do
   moved=$(for f in $(ls -A "$W/on"); do

@@ -1,6 +1,9 @@
 # Which consumer projects and published libraries write each family's marker (families.md § The rings).
 # Reads sibling checkouts under /home/user; the paths in units() are the only machine-specific part.
 import os, re, sys, glob
+if sys.argv[1:2] in (["--help"], ["-h"]):
+    print(__doc__ or open(__file__, encoding="utf-8").read().split("\nimport", 1)[0])
+    sys.exit(0)
 M = {
  '2 absence ??/x?': r'\?\?',
  '3 records': r'^\s*(pub\s+)?(struct|enum)\s+[A-Z]',
@@ -26,7 +29,7 @@ def units():
         for d in sorted(os.listdir(H+'/'+root)):
             full=H+'/'+root+'/'+d
             if os.path.isdir(full) and glob.glob(full+'/**/*.loft',recursive=True):
-                yield 'library', root.split('/')[-1]+'/'+d, full
+                yield 'library', os.path.basename(root)+'/'+d, full
 def files(full):
     for f in glob.glob(full+'/**/*.loft',recursive=True):
         rel=f[len(full):]
@@ -34,7 +37,7 @@ def files(full):
         yield f
 rows=[]
 for kind,name,full in units():
-    txt=''.join(open(f,errors='replace').read()+'\n' for f in files(full))
+    txt=''.join(open(f,encoding='utf-8',errors='replace').read()+'\n' for f in files(full))
     hit={k:bool(re.search(v,txt,re.M)) for k,v in M.items()}
     rows.append((kind,name,hit,len(txt.splitlines())))
 for kind in ['consumer','library']:
@@ -42,4 +45,4 @@ for kind in ['consumer','library']:
     print(f'== {kind}s: {len(R)} units, {sum(r[3] for r in R)} lines')
     for k in M:
         users=[r[1] for r in R if r[2][k]]
-        print(f'{k:22} {len(users):3}  ' + (' '.join(u.split("/")[-1] for u in users) if len(users)<=8 else ''))
+        print(f'{k:22} {len(users):3}  ' + (' '.join(os.path.basename(u) for u in users) if len(users)<=8 else ''))
