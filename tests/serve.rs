@@ -745,6 +745,15 @@ fn serve_game_debug_control_end_to_end() {
         .join("lib")
         .to_string_lossy()
         .into_owned();
+    // On a cold cache the interpreter first builds the standard library's C unit, which takes
+    // seconds; built here, through the same cache, the bound below measures the game's start.
+    let warm = tmp_program("gamedbg_warm", "use engine_host;\nfn main() {}\n");
+    let _ = std::process::Command::new(&loft_bin)
+        .arg("--interpret")
+        .arg(&warm)
+        .arg("--lib")
+        .arg(&lib)
+        .output();
     start_server_libs(port, file, vec![lib]);
     let mut ws = ws_connect(port);
     ws_send(
