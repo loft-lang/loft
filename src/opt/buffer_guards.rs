@@ -131,7 +131,7 @@ fn drop_never_free(code: &mut Value, guarded: u32, data: &Data, report: Option<&
 /// for.  Anything else answers `false`, and so does a cycle of chain calls: a `false` keeps
 /// the guard, which frees exactly as before.
 pub(crate) fn answers_live_buffer(data: &Data, d: u32, active: &mut Vec<u32>) -> bool {
-    live_buffer_verdict(data, d, active).is_ok()
+    live_buffer_verdict(data, d, active, false).is_ok()
 }
 
 /// The frees of `buf` under `if OpDistinctStore(buf, w)`, `w = OpRefAlias(buf)` bound once:
@@ -173,7 +173,17 @@ fn witnessed_frees(
 }
 
 /// [`answers_live_buffer`], with the reason for a `false` (the report mode's census).
-fn live_buffer_verdict(data: &Data, d: u32, active: &mut Vec<u32>) -> Result<(), &'static str> {
+///
+/// `nullable` also admits an exit that answers null: the summary is then "answers its live
+/// buffer or null", which decides the guard `OpFreeRefIfDistinct(v, b)` — `v` names `b`'s store
+/// and the guard declines, or `v` is null and its free is nothing (`@FR-H-FreeNull`) — but not
+/// `OpFreeRefIfDistinct(b, v)`, which over a null `v` frees the buffer.
+fn live_buffer_verdict(
+    data: &Data,
+    d: u32,
+    active: &mut Vec<u32>,
+    nullable: bool,
+) -> Result<(), &'static str> {
     if active.contains(&d) {
         return Err("cycle");
     }
@@ -258,11 +268,11 @@ fn live_buffer_verdict(data: &Data, d: u32, active: &mut Vec<u32>) -> Result<(),
     // buffer) leaves the slot naming the same store.
     let kept = rebinds
         .iter()
-        .all(|val| exit_answers(data, buf, &assigns, &mut seen, active, val));
+        .all(|val| exit_answers(data, buf, &assigns, &mut seen, active, val, false));
     let all = kept
         && exits
             .iter()
-            .all(|e| exit_answers(data, buf, &assigns, &mut seen, active, e));
+            .all(|e| exit_answers(data, buf, &assigns, &mut seen, active, e, nullable));
     active.pop();
     if !kept {
         return Err("rebound");
@@ -274,6 +284,15 @@ fn live_buffer_verdict(data: &Data, d: u32, active: &mut Vec<u32>) -> Result<(),
     }
 }
 
+/// Is `v` a null reference, in either spelling (`null`, `OpNullRefSentinel()`)?
+fn is_null(v: &Value, data: &Data) -> bool {
+    match v.unspan() {
+        Value::Null => true,
+        Value::Call(f, args) => args.is_empty() && data.def(*f).name() == "OpNullRefSentinel",
+        _ => false,
+    }
+}
+
 /// The exit walk of [`answers_live_buffer`].
 fn exit_answers(
     data: &Data,
@@ -282,9 +301,11 @@ fn exit_answers(
     seen: &mut Vec<u16>,
     active: &mut Vec<u32>,
     v: &Value,
+    nullable: bool,
 ) -> bool {
     match v.unspan() {
         Value::Var(x) if *x == buf => true,
+        _ if is_null(v, data) => nullable,
         Value::Var(x) => {
             if seen.contains(x) {
                 return false;
@@ -293,38 +314,41 @@ fn exit_answers(
                 return false;
             };
             seen.push(*x);
-            let all = vals
-                .iter()
-                .all(|val| exit_answers(data, buf, assigns, seen, active, val));
+            // A local's `null` is its init, which a later mint into the slot (`OpDatabase(x, …)`,
+            // not a `Set`) may follow: the null an exit may answer is the exit's own value, never
+            // a local's init.
+            let all = vals.iter().all(|val| {
+                !is_null(val, data) && exit_answers(data, buf, assigns, seen, active, val, nullable)
+            });
             seen.pop();
             all
         }
-        Value::Return(e) => exit_answers(data, buf, assigns, seen, active, e),
+        Value::Return(e) => exit_answers(data, buf, assigns, seen, active, e, nullable),
         Value::Block(b) => b
             .operators
             .last()
-            .is_some_and(|last| exit_answers(data, buf, assigns, seen, active, last)),
+            .is_some_and(|last| exit_answers(data, buf, assigns, seen, active, last, nullable)),
         Value::Insert(ls) => ls
             .last()
-            .is_some_and(|last| exit_answers(data, buf, assigns, seen, active, last)),
+            .is_some_and(|last| exit_answers(data, buf, assigns, seen, active, last, nullable)),
         Value::If(_, then, other) => {
-            exit_answers(data, buf, assigns, seen, active, then)
-                && exit_answers(data, buf, assigns, seen, active, other)
+            exit_answers(data, buf, assigns, seen, active, then, nullable)
+                && exit_answers(data, buf, assigns, seen, active, other, nullable)
         }
         Value::Call(f, args) => {
             let def = data.def(*f);
             if def.name() == "OpGetField" {
                 matches!(args.get(1).map(Value::unspan), Some(Value::Int(0)))
-                    && args
-                        .first()
-                        .is_some_and(|a| exit_answers(data, buf, assigns, seen, active, a))
+                    && args.first().is_some_and(|a| {
+                        exit_answers(data, buf, assigns, seen, active, a, nullable)
+                    })
             } else if def.name().starts_with("n_") {
                 let Some((last, rest)) = args.split_last() else {
                     return false;
                 };
                 matches!(last.unspan(), Value::Var(x) if *x == buf)
                     && !rest.iter().any(|a| a.reads_var(buf))
-                    && answers_live_buffer(data, *f, active)
+                    && live_buffer_verdict(data, *f, active, nullable).is_ok()
             } else {
                 false
             }
@@ -721,7 +745,13 @@ fn decide_list(
             continue;
         };
         let decided = match state_at(ops, at, loop_writes, up, b, data, walk.wide) {
-            BufState::Live => match live_buffer_verdict(data, callee, &mut Vec::new()) {
+            // The answer's own guard reads null as nothing freed; the buffer's does not.
+            BufState::Live => match live_buffer_verdict(
+                data,
+                callee,
+                &mut Vec::new(),
+                x == v && nullable_answers(),
+            ) {
                 Ok(()) if !crate::keys::env_set("LOFT_NO_LIVE_BUFFER_GUARDS") => {
                     Ok("the live buffer")
                 }
@@ -795,6 +825,12 @@ fn live_buffer_misses(data: &Data, guarded: u32) {
         let mut code = data.def(d).code().clone();
         drop_live_buffer(&mut code, guarded, data, d, Live::Misses);
     }
+}
+
+/// The null exit admitted for an answer's guard ([`live_buffer_verdict`]);
+/// `LOFT_NO_NULL_ANSWER_GUARDS=1` keeps the strict summary there too.
+fn nullable_answers() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_NULL_ANSWER_GUARDS").is_some())
 }
 
 /// Is `op` the guard `OpFreeRefIfDistinct(x, y)`?

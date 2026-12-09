@@ -1,0 +1,11 @@
+--- a/src/opt/buffer_guards.rs
++++ b/src/opt/buffer_guards.rs
+@@ -318,7 +318,7 @@
+             // not a `Set`) may follow: the null an exit may answer is the exit's own value, never
+             // a local's init.
+             let all = vals.iter().all(|val| {
+-                !is_null(val, data) && exit_answers(data, buf, assigns, seen, active, val, nullable)
++                exit_answers(data, buf, assigns, seen, active, val, nullable)
+             });
+             seen.pop();
+             all
