@@ -1,0 +1,3 @@
+// @PLN236 P4-D27 probe — a range of fielded variant values is refused (`@FR-I-Enum`); the message names an operator.
+enum Sh { Ci { r: integer }, Bo { w: integer } }
+fn main() { it = rev(Ci { r: 1 }..) as iterator<Sh>; _ = next(it); }
