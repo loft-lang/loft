@@ -272,7 +272,7 @@ close them today.
 the language: *"__ is nothing special.. we keep everything we define OUT of the namespace."*
 All 52 are already declared without `pub`.  What puts them in a program's namespace is that
 the stdlib is the one library whose private definitions a program can reach, and
-[c23-internal-names.md § The mechanisms](c23-internal-names.md#the-mechanisms--recommended-not-ruled)
+[c23-internal-names.md § The mechanisms](c23-internal-names.md#the-mechanisms--the-first-ruled-c23-r6-the-second-recommended)
 holds the mechanism that ends it: a program sees the stdlib's `pub` items, and the compiler
 asks the stdlib's own table for what it lowers to.  A program's `parallel_for`,
 `vector_sum_int` and `get_store_lock` are then its own names, and `names/n06` answers right
@@ -309,7 +309,7 @@ one, and the old spelling needs a window in which it is told and still works.
 function name or call starting with `Op` and a capital, are the standard library's.  The
 owner: no spelling is special; what the language defines stays out of the namespace, so a
 program defines any name freely.  What takes its place is in
-[c23-internal-names.md](c23-internal-names.md#the-mechanisms--recommended-not-ruled).
+[c23-internal-names.md](c23-internal-names.md#the-mechanisms--the-first-ruled-c23-r6-the-second-recommended).
 
 **3. One census keeps the class at zero.**  The compiler finds the three hooks by a string
 (`ends_with("_OpDrop")`, `ends_with("_OpCopy")`, `"lit"`, `"hole_"`), and the builtins by a
