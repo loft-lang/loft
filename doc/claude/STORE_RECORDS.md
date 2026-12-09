@@ -305,7 +305,14 @@ every later read of that field finds the wiped record
 (`LOFT_RECORDS_NO_REMINT_ENDS_PLACED=1` leaves such a record live).  The same re-mint ends the
 record for every other name that may hold the store `h` alone holds (`@FR-O-Detach`): a binding
 left naming a construction temporary's record, read after the temporary's next `OpDatabase`, reads
-the cleared record (`LOFT_RECORDS_NO_REMINT_ENDS_ALIASES=1` leaves such a name live).  A store key
+the cleared record (`LOFT_RECORDS_NO_REMINT_ENDS_ALIASES=1` leaves such a name live).  A KEYED
+local's re-mint clears the whole store it names, since a keyed type has no place mint
+(`Stores::mint_at_place` takes a vector wrapper only).  So a keyed name bound to an INLINE field
+of another record (`x = OpGetField(r, …)`) ends that record: a local's is ended and read after
+its end, and a `&` or by-value parameter's is a `wrong-end` of the caller's store.  A field read
+through a stored reference (a closure's capture, `OpGetDbRef`) names the collection's own store,
+and its re-mint is the replacement the write asks for.  The graph set follows the same re-mint from the names the
+records ended (`LOFT_RECORDS_NO_KEYED_REMINT_ENDS=1` ends only the view).  A store key
 that joins a live generation of its site with an ended one is correlated with the names its live
 part holds, so an alias of one of those reads the live record and an alias of any other name reads
 the end.

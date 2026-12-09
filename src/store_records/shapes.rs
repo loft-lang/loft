@@ -2034,7 +2034,48 @@ impl Run<'_> {
                     .find(|k| !k.older)
                     .map_or(u32::MAX, |k| k.site);
                 let rn = self.var_name(r);
+                // A keyed re-mint clears the whole store its name holds
+                // (`Run::keyed_remint_container`): the record holding the field it views ends.
+                // Which record that is, the records say (`Run::keyed_ended`, filled by their
+                // twin `Run::remint_ends_placed`) — the graphs may not follow the view: a `&`
+                // parameter's field has no node, and a keyed `= null` binds null here where the
+                // lowering clears in place.
+                let caller = Self::pts(st, r).iter().find_map(|p| match *p {
+                    super::Pt::Param(q) if self.keyed_remint_container(r, q) => Some(q),
+                    _ => None,
+                });
+                let containers = std::mem::take(&mut self.keyed_ended);
                 self.shapes_map(st, |run, mut g| {
+                    let how = format!("the re-mint OpDatabase({rn})");
+                    if let Some(q) = caller {
+                        let p = run.var_name(q);
+                        run.shape_find(
+                            "wrong-end",
+                            format!("{how} clears the caller's store `{p}`"),
+                        );
+                        run.note(&mut g, true, |_, _| {
+                            format!("{how} clears the caller's store `{p}`")
+                        });
+                        run.witness("wrong-end", &g);
+                    }
+                    let mut ended = Vec::new();
+                    for &y in &containers {
+                        if let Tgt::Node(n) = g.get(y)
+                            && g.nodes[n as usize].param == u16::MAX
+                            && !ended.contains(&n)
+                        {
+                            run.shape_free(&mut g, Tgt::Node(n), &how, &how);
+                            ended.push(n);
+                        }
+                    }
+                    if matches!(g.get(r), Tgt::Node(n) if ended.contains(&n)) {
+                        let old = g.get(r);
+                        let t = run.mint(&mut g, site);
+                        g.names.insert(r, t);
+                        g.meta.kind.insert(r, Hold::Owns);
+                        run.facts_bind(&mut g, r, t, old);
+                        return vec![g];
+                    }
                     // A store the local still names is re-initialised in place.
                     if let Tgt::Node(n) = g.get(r) {
                         run.replace_walked(&mut g, Tgt::Node(n), &format!("`{rn}` was made again"));
