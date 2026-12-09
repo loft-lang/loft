@@ -11,8 +11,9 @@ state, the steps, and the probes the design rests on.
 
 ## Status
 
-**DONE 2026-12-09** — built in loft-libs-graphics#141: `graphics` 0.16.0, `gpu` 0.6.0, the new
-`canvas` 0.1.0, and patches of every package that depends on them.  The surface now lives in
+**DONE 2026-12-09** — built and merged in loft-libs-graphics#141: `graphics` 0.16.0, `gpu` 0.6.0, the new
+`canvas` 0.1.0, and a release of every package that depends on them — `scene3d` 0.9.0 and
+`stage` 0.23.0 declared breaks too (a field added to a record is one, private or not).  The surface now lives in
 the libraries' docs: `graphics/README.md` § Surface and § Moving from 0.15, `canvas/README.md`,
 `gpu/README.md` (`State.bias`, `GPU_BACKEND_BIAS`), `scene3d/README.md` (decals).
 
@@ -100,7 +101,8 @@ and none can change this plan's design any more, which is built.
 - `graphics/README.md` § Surface rewritten, § Moving from 0.15 — loft-libs-graphics `287ebbe`.
 - `canvas/README.md` (new), `gpu/README.md` (bias), `scene3d/README.md` (decals), the
   `stage`, `gpu_paint`, `drawing` and `text2d` READMEs — `287ebbe`.
-- `LIBRARIES.md` through `make libcatalogue` — after the release.
+- `LIBRARIES.md` through `make libcatalogue` — regenerated 2026-12-09 from the merged `main`
+  (its unreleased tier); `canvas` gets its own entry once it is in the registry.
 
 ## See also
 
