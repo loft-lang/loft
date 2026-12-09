@@ -8846,6 +8846,22 @@ impl Parser {
     /// wanted — a base typed as the ENUM is refused, naming the checked cast
     /// (`..(n as V)` inside `if n is V`) that names the variant statically.  A whole
     /// struct-enum `E { ..base }` is this road with no named fields (loft#2728).
+    /// `@FR-B-Copy` — may evaluating `value` run a function value: call one, through a local or
+    /// a field (`g()`, `h.f()`), or hand one on (`call(g)`)?  A function value writes what it
+    /// captured, and `find_written_vars` reads only the `&` parameters of a call through one,
+    /// so such a value may write a record no walk of it names
+    /// (`g = fn() { u.name = "elf"; 1 }; u = U { hp: call(g), ..u }`).  A variable whose type
+    /// pass 1 does not know yet answers no there; pass 2 asks again.
+    fn runs_a_function_value(&self, value: &Value) -> bool {
+        value.any_node(&mut |n| match n {
+            Value::CallRef(..) | Value::FnRef(..) | Value::FnRefDnr(_) => true,
+            Value::Var(v) => {
+                *v < self.vars.count() && matches!(self.vars.tp(*v).base(), Type::Function(..))
+            }
+            _ => false,
+        })
+    }
+
     /// `@FR-B-Copy` — must a staged update keep the copy after all?  Yes where evaluating a value
     /// may WRITE `dest` or a variable viewing its store: the copy reads the base before any
     /// value runs.  A value read from the base needs nothing here — its temporary is an
@@ -8869,17 +8885,7 @@ impl Parser {
         let mut written = crate::fxhash::FxHashSet::default();
         let mut cache = crate::fxhash::FxHashMap::default();
         for stage in stages {
-            // A function value writes what it captured, and `find_written_vars` reads only the
-            // `&` parameters of a call through one: a value that calls one or hands one on may
-            // write the base (`g = fn() { u.name = "elf"; 1 }; u = U { hp: g(), ..u }`).
-            let runs_a_function_value = stage.any_node(&mut |n| match n {
-                Value::CallRef(..) | Value::FnRef(..) | Value::FnRefDnr(_) => true,
-                Value::Var(v) => {
-                    *v < self.vars.count() && matches!(self.vars.tp(*v).base(), Type::Function(..))
-                }
-                _ => false,
-            });
-            if runs_a_function_value {
+            if self.runs_a_function_value(stage) {
                 return true;
             }
             crate::parser::find_written_vars(
@@ -9104,6 +9110,10 @@ impl Parser {
                     false,
                 );
                 self.preset_rhs = None;
+                // A value that runs a function value may write the base without naming it
+                // (`hp: call(g)`, `g` writing its captured `u`): it is staged, and the stage
+                // keeps the copy (`Parser::stages_need_the_copy`).
+                reads_dest |= !fresh && !staged && self.runs_a_function_value(&target);
                 if let Some((w, hit)) = outer_watch {
                     reads_dest |= self.rebuild_watch_hit;
                     self.rebuild_watch = w;
