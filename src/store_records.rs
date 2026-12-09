@@ -1194,10 +1194,6 @@ struct Run<'a> {
     /// The variables inside an IR `n_protect_store_frees` bracket: a source-free
     /// in it declines the stores they name.
     protected: Vec<u16>,
-    /// The call a code generator brackets around the call itself (`LOFT_NO_PROTECT_AFTER_CALL`),
-    /// by node, with the stores its reference arguments held before it: a release inside the
-    /// callee declines them.
-    call_bracket: Option<(usize, BTreeSet<SKey>)>,
     /// The compiler temporaries the function frees with a plain `OpFreeRef` (a lift, a literal's
     /// work-ref): each still owns the record it holds, wherever a reference to it is written.
     freed_temps: BTreeSet<u16>,
@@ -1644,7 +1640,6 @@ fn run_fn<'a>(
         fn_fresh_calls: BTreeSet::new(),
         leaving: BTreeSet::new(),
         protected: Vec::new(),
-        call_bracket: None,
         freed_temps: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
@@ -1929,12 +1924,6 @@ fn components(data: &Data, fns: &[u32]) -> Vec<Vec<u32>> {
 /// use of its store again.
 fn set_dbref_value_use() -> bool {
     crate::env_once!(std::env::var_os("LOFT_RECORDS_SET_DBREF_VALUE_USE").is_some())
-}
-
-/// `LOFT_RECORDS_BRACKET_EVERY_BIND=1` — the records read a call bracket at every first bind and
-/// rebind of a call, not only at the copy arms the interpreter brackets.
-fn bracket_every_bind() -> bool {
-    crate::env_once!(std::env::var_os("LOFT_RECORDS_BRACKET_EVERY_BIND").is_some())
 }
 
 /// ` (line N)` after a finding seen at a source line; nothing before the first marker.

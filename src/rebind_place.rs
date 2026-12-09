@@ -116,6 +116,9 @@ fn number(v: &Value, pos: &mut usize, order: &mut Order) {
     let stmts = match v {
         Value::Block(b) | Value::Loop(b) => Some(&b.operators),
         Value::Insert(ops) => Some(ops),
+        // A `Span` is a node of its own here, numbered before what it wraps, which the
+        // descent below numbers next.
+        Value::Span(_) => None,
         _ => None,
     };
     if let Some(stmts) = stmts {

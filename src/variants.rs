@@ -139,7 +139,7 @@ fn sites(
     // callee that the answer is never that buffer (`copy_source_may_be_buffer`).  A variant
     // answers the buffer itself, so the re-mint would drop what it filled: the call there
     // stays shared, whose answer the block copies anyway.
-    if let Value::Block(b) = node
+    if let Value::Block(b) = node.unspan()
         && b.name == "return_source"
     {
         let mut n = 0;
@@ -252,7 +252,7 @@ fn retarget(
 ) {
     // `sites` gives a `return_source` block one undecided entry per `Set` and walks no
     // further into it; the walks must meet the same sites in the same order.
-    if let Value::Block(b) = node
+    if let Value::Block(b) = node.unspan()
         && b.name == "return_source"
     {
         node.walk(&mut |x| *k += usize::from(matches!(x, Value::Set(..))));

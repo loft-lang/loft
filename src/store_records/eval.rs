@@ -883,8 +883,7 @@ impl Run<'_> {
                 self.bind(&mut s, x, &value);
                 return Some((s, Val::null()));
             }
-            let pre_protected = self.first_bind_bracket(&st, val, arm);
-            let (mut s, value) = self.eval_bracketed(val, st, pre_protected.as_ref())?;
+            let (mut s, value) = self.eval(val, st)?;
             let bound = match arm {
                 // A fn-ref holds the closure record its build names (`FnRef(_, w)` reads `w`),
                 // so its first bind holds that store as a reassignment does.  One read out of a
@@ -914,7 +913,7 @@ impl Run<'_> {
                 FirstArm::CallCopy { .. } | FirstArm::NullableCallCopy { .. } => {
                     if crate::use_analysis::call_return_frees_source(data, self.d_nr, val) {
                         Self::consume(&mut s, &value);
-                        self.unprotected_source_free(&mut s, val, &value, pre_protected.as_ref());
+                        self.unprotected_source_free(&mut s, val, &value);
                     }
                     self.copied(&mut s, node)
                 }
@@ -1480,11 +1479,7 @@ impl Run<'_> {
                 self.end(&mut st, x, "the displaced free", true);
             }
         }
-        // Only the copy arm (R2b) brackets the call at run time.
-        let pre_protected = self
-            .pre_call_protected(&st, val)
-            .filter(|_| matches!(rb.arm, ReArm::CallCopy { .. }) || bracket_every_bind());
-        let (mut s, value) = self.eval_bracketed(val, st, pre_protected.as_ref())?;
+        let (mut s, value) = self.eval(val, st)?;
         // What `x` held, read AFTER the value: a call that makes a store at a site `x`'s old
         // store came from moves that store to the older generation (`fresh`), and a key read
         // before it would name the new store instead (a loop's `fixed = step(i)`).
@@ -1526,16 +1521,7 @@ impl Run<'_> {
                 Self::consume(&mut s, &value);
                 self.copied(&mut s, node)
             }
-            ReArm::CallCopy { .. } => self.call_copy_bound(
-                &mut s,
-                node,
-                x,
-                val,
-                &value,
-                &old,
-                rb,
-                pre_protected.as_ref(),
-            ),
+            ReArm::CallCopy { .. } => self.call_copy_bound(&mut s, node, x, val, &value, &old, rb),
             // `@FR-O-Witness` — a witnessed local owns nothing its slot names (its witness does),
             // so both writers reset the slot before the copy (`OpInitRef`, the C writer's
             // `fresh_unless_owned`): the copy is a store of its own, never the one the witness
@@ -1574,13 +1560,12 @@ impl Run<'_> {
         value: &Val,
         old: &Pts,
         rb: crate::bind_lowering::ReBind,
-        pre_protected: Option<&BTreeSet<SKey>>,
     ) -> Val {
         use crate::bind_lowering::DisplacedFree;
         if crate::use_analysis::call_return_frees_source(self.data, self.d_nr, val) {
             Self::consume(s, value);
             if rb.free != DisplacedFree::Stash {
-                self.unprotected_source_free(s, val, value, pre_protected);
+                self.unprotected_source_free(s, val, value);
             }
             // The copy's source-free releases what the call answered, and a call that
             // reads `x` may answer `x`'s own store.  Unprotected (`ReBind::protects_old`),
@@ -1712,72 +1697,17 @@ impl Run<'_> {
         }
     }
 
-    /// The stores the copy bracket protects when it is set around the call itself
-    /// (`LOFT_NO_PROTECT_AFTER_CALL`): what the protectable arguments name BEFORE the call.
-    /// `None` when the bracket is set after the call, as the code generators set it by default
-    /// (`keys::protect_after_call`), so the source-free reads the state after the call.
-    /// The stores a first bind's copy bracket protects: the copy arm's only (F9c, F7-copy).  A
-    /// plain bind or a join sets none at run time, so the records read the call unbracketed.
-    pub(super) fn first_bind_bracket(
-        &self,
-        st: &State,
-        val: &Value,
-        arm: crate::bind_lowering::FirstArm,
-    ) -> Option<BTreeSet<SKey>> {
-        let bracketed = matches!(
-            arm,
-            crate::bind_lowering::FirstArm::CallCopy { .. }
-                | crate::bind_lowering::FirstArm::NullableCallCopy { .. }
-        );
-        self.pre_call_protected(st, val)
-            .filter(|_| bracketed || bracket_every_bind())
-    }
-
-    /// Evaluate a bind's value with the call bracket `pre` (its protected stores) set for it.
-    pub(super) fn eval_bracketed(
-        &mut self,
-        val: &Value,
-        st: State,
-        pre: Option<&BTreeSet<SKey>>,
-    ) -> Option<(State, Val)> {
-        self.call_bracket = pre.map(|p| (std::ptr::from_ref(val.unspan()) as usize, p.clone()));
-        let out = self.eval(val, st);
-        self.call_bracket = None;
-        out
-    }
-
-    pub(super) fn pre_call_protected(&self, st: &State, call: &Value) -> Option<BTreeSet<SKey>> {
-        if crate::keys::protect_after_call() {
-            return None;
-        }
-        Some(
-            crate::use_analysis::bracketed_ref_args(self.data, self.d_nr, call)
-                .into_iter()
-                .flat_map(|a| Self::stores_of(&Self::pts(st, a)))
-                .collect(),
-        )
-    }
-
     /// A copy's source-free (`COPY_FREE_SOURCE`) releases what the call answered unless the
     /// copy bracket protects it: a store of the answer that no protectable argument names
     /// (`use_analysis::protectable_ref_args`, the code generator's own list) ends here.  The
     /// arguments are read after the call (`@FR-O-Move`: a `&` argument the callee re-points
-    /// holds another store than the one it answers), or before it where `pre` says the bracket is
-    /// set around the call.
-    pub(super) fn unprotected_source_free(
-        &mut self,
-        st: &mut State,
-        call: &Value,
-        value: &Val,
-        pre: Option<&BTreeSet<SKey>>,
-    ) {
-        let protected: BTreeSet<SKey> = match pre {
-            Some(p) => p.clone(),
-            None => crate::use_analysis::bracketed_ref_args(self.data, self.d_nr, call)
+    /// holds another store than the one it answers).
+    pub(super) fn unprotected_source_free(&mut self, st: &mut State, call: &Value, value: &Val) {
+        let protected: BTreeSet<SKey> =
+            crate::use_analysis::bracketed_ref_args(self.data, self.d_nr, call)
                 .into_iter()
                 .flat_map(|a| Self::stores_of(&Self::pts(st, a)))
-                .collect(),
-        };
+                .collect();
         let freed: BTreeSet<SKey> = Self::stores_of(&value.pts)
             .into_iter()
             .filter(|k| !protected.contains(k) && !value.corr.contains(k))

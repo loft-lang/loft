@@ -578,6 +578,45 @@ The sub-steps, each gated alone:
   `return_source` decline that now keeps `held` shared).  Guards:
   `tests/answer_guards.rs` `a_bracketed_bind_takes_the_copy_variant` (`handed`, `shapes`,
   `widen`, and `rows` staying shared, which fails under the wider rule).
+- **S6b′ — the interpreter's copy bind frees by a compare, as C's does.**  What part 4 leaves
+  (224 protect lines, corpus + suite) is the copy binds B and C, and they are the
+  interpreter's alone: over the 43 programs that still bracket, the bytecode holds 231 M8
+  lines, the C writer's output 29 and the IR 19, all in 4 programs, which are sites A, D and E
+  (`runtime_lifetime.py --emitted --c`).  The C writer never brackets a copy bind: its
+  call-copy path (`c::body`, first bind and rebind alike) copies the answer, then frees it
+  only where `keep` holds — `r.store_nr != a.store_nr` for each of `bracketed_ref_args`, plus
+  the destination's prior store where the value reads it.  The interpreter's bracket is the
+  same decision through a count: protect each argument's store, copy with the source-free
+  bit, unprotect.  They are one decision because the bracket opens after the call, so its
+  window holds the copy and no user code, and no outer frame's protection is open during
+  it.  Measured with a sentinel on the
+  count's two interpreter readers over those 43 programs: only the copy's source-free
+  (`release_copy_source`) ever declines a free, in 16 programs; the displaced free
+  (`free_displaced`) never does.  So the bytecode writer emits C's compare: the answer is
+  kept on the eval stack past `OpCopyRefOrNull` (copied without the bit), and freed after it
+  unless its store is one of those arguments' — `OpDistinctStore` per argument, the compare
+  a C compiler folds — with no protect call and no new op.  The rebind's stash
+  (`protects_old`, `@FR-O-Witness`) is the destination's prior store in `keep`, as C has it.
+  The decline reasons the variant pass gives these sites, for the record: an exit answering a
+  value the copy cannot place 59, the return naming no one parameter 39, a call the variant
+  pass sees no `Set` site for 66, a callee with no return buffer (generic instances) 24, a
+  callee writing the parameter's slot 20, no join 15, the rest 20.  Red: a leak where an
+  argument's store differs and a path still answered it; a re-free where the compare
+  misses a store the bracket held.  Gate: the slot matrix, the 43 programs under strict
+  stores + poison + leak on both backends, `runtime_lifetime.py` reading bytecode M8 at
+  the C writer's count.
+  *Built.*  `copy_answer_freeing_unless_held` (`state::codegen`) emits it for the first
+  bind and the rebind; the rebind's stashed old store is one more compared reference,
+  dropped after the copy.  The kept copy carries `COPY_EXCHANGE_KEEPS_SOURCE`, not the bare
+  type: the source-free bit also marks an exchange site, whose destination has no store yet,
+  and the bare type copied into the sentinel.  `LOFT_NO_PROTECT_AFTER_CALL` goes with the
+  bracket — the compare reads the arguments after the call by construction — and with it
+  the store records' pre-call bracket and `LOFT_RECORDS_BRACKET_EVERY_BIND`.  Over the 43
+  programs: bytecode protect lines 231 → 19 (the IR's own, sites A, D and E, which S6e
+  takes); 172 runs, part 4 on and off, strict stores + poison and leak check, interpreter
+  and C, all pass and matched the bracket before it went; the slot matrix holds; the
+  interpreter's time on the part-4 probes moves within noise, and the C output is
+  unchanged.
 - **S6c — the three swaps write into the place.**  A whole write through `&keyed` replaces the
   place's contents as the vector write does; `&S?` written null ends the record the place held,
   and a sibling argument naming that record is refused (`(B-Ref-Reshape)`); a function value
