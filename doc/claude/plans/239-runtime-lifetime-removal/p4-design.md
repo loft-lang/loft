@@ -794,10 +794,9 @@ The sub-steps, each gated alone:
   before S6a–S6c (`selfhost/src/bgen.loft` `protect_call`, `bgen_set.loft` `unprotect_stashed`,
   `scope_args.loft`'s `amp_foreign` and snapshot brackets, `el_ex_assign.loft`), and its C shim
   calls `loft_protect` on the shared runtime.  S6e lands whole once the port mirrors those
-  steps.  What needs no port and is done: the `LOFT_KEYED_BRACKET_NAMES_INNER` switch is gone
-  (its filter always on), the store records' `protected` set and `frame_calls::is_store_bracket`
-  went (the Rust IR never carries the natives), and the docs that called the copy's store
-  compare a bracket say compare.
+  steps.  Three pieces need no port and can go before it: the `LOFT_KEYED_BRACKET_NAMES_INNER`
+  switch (its filter always on), the store records' `protected` set and
+  `frame_calls::is_store_bracket` (the Rust IR never carries the natives).
 - **S6f — the rule.**  `(F-ParamHeap)` gains (L)'s sentence; the q5 cells become suite cells.
 
 Found on the way: loft#2839 — a plain parameter handed to `&` and on to a function value that
