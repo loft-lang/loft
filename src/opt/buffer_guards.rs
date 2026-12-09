@@ -248,7 +248,7 @@ fn live_buffer_verdict(
     if frees != witnessed_frees {
         return Err("freed");
     }
-    if mints != guarded_mints {
+    if mints != guarded_mints && !remint_keeps_store(code, buf, data, def.variables()) {
         return Err("unguarded mint");
     }
     let Value::Block(body) = code.unspan() else {
@@ -282,6 +282,55 @@ fn live_buffer_verdict(
     } else {
         Err("an exit answers another store")
     }
+}
+
+/// Does a mint into `buf` without the null guard keep the store a live `buf` names?  A mint
+/// over a live store makes it again in place on both backends (`alloc_record_at`,
+/// `loft_database`), so the callee still answers its caller's store — unless a live generator
+/// frame holds that store, which then mints into a fresh one (`@FR-G-Arg-Rebind`).  A frame
+/// holds the stores of the arguments it is handed, so this asks that neither `buf` nor any heap
+/// local assigned from it (the closure: the entry witness, the answer local) is handed to a
+/// call — but `buf` itself as a chain call's buffer, its last argument, which [`exit_answers`]
+/// judges — to a function value, or to an iterator.
+/// `LOFT_NO_REMINT_BUFFER_GUARDS=1` refuses every unguarded mint, as before.
+fn remint_keeps_store(
+    code: &Value,
+    buf: u16,
+    data: &Data,
+    vars: &crate::variables::Function,
+) -> bool {
+    if crate::env_once!(std::env::var_os("LOFT_NO_REMINT_BUFFER_GUARDS").is_some()) {
+        return false;
+    }
+    let mut names = vec![buf];
+    loop {
+        let mut grew = false;
+        code.any_node(&mut |n| {
+            if let Value::Set(y, val) = n
+                && !names.contains(y)
+                && vars.tp(*y).base().heap_def_nr().is_some()
+                && names.iter().any(|&x| val.reads_var(x))
+            {
+                names.push(*y);
+                grew = true;
+            }
+            false
+        });
+        if !grew {
+            break;
+        }
+    }
+    let reads = |a: &Value| names.iter().any(|&x| a.reads_var(x));
+    let is_buf = |a: &Value| matches!(a.unspan(), Value::Var(x) if *x == buf);
+    !code.any_node(&mut |n| match n {
+        Value::Call(f, args) if !data.def(*f).name().starts_with("Op") => args
+            .iter()
+            .enumerate()
+            .any(|(i, a)| reads(a) && !(i + 1 == args.len() && is_buf(a))),
+        Value::CallRef(_, args) => args.iter().any(|a| reads(a)),
+        Value::Iter(..) | Value::FnRef(..) | Value::TuplePut(..) => reads(n),
+        _ => false,
+    })
 }
 
 /// Is `v` a null reference, in either spelling (`null`, `OpNullRefSentinel()`)?
