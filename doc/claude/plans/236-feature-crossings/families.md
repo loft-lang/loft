@@ -139,7 +139,7 @@ inside the pass and does not reopen what was crossed before it.
 |---|---|---|
 | **1 — the base** | 1–16 and 18 | what any program writes: values, absence, records, binding, ownership, calls, closures, generics, operators, expressions, matching, iteration, collections, text, generators, and how files become a program.  515 of the 668 rules are surface; these hold 444, ring 2 holds 63 |
 | **2 — locked after the base** | 17 `par`, 19 stored data | each rests on ring 1 (a worker's stores, a record's layout), nothing in ring 1 rests on it, and no project writes it; the two thinnest under the walk |
-| **outside** | 20 capabilities; the cost layer; the tools; the services until they have rules | the capability chapter calls itself aspirational; a rewrite is crossed with the family it acts on (P12) and promises speed, not meaning; a tool is a CLI surface |
+| **outside** | 20 capabilities; the cost layer; the tools; what a service does (its edge is held by ring 1's rules and locks with it, § The services) | the capability chapter calls itself aspirational; a rewrite is crossed with the family it acts on (P12) and promises speed, not meaning; a tool is a CLI surface |
 
 ### The proposal's two grounds, checked
 
@@ -210,7 +210,7 @@ oldest: 1 types and conversion, 11 expressions, 4 tuples, 8 closures, then the f
 P2–P11 already open.  As queued (owner, 2026-12-07), the four are P14–P17: P17 and P15
 run ahead of P6, P14 and P16 follow P12.
 
-## The services — what holds them
+## The services — ruled E
 
 The question G leaves: is a service of the standard library — math, files, the environment,
 JSON, time, logging — under rules, or under its prose and tests?  F43 random is not one: it
@@ -248,7 +248,7 @@ Main @ `3a1ff6f65`, both backends, cells in
 | **R** a chapter each | `math.md`, `json.md`, `env.md`, `time.md`, `logging.md`: the services join the base and are crossed with its families | the four are caught the same way as under E; five chapters and their cells more, and the services become part of what 1.0 freezes |
 | **L** move them to packages | the language is the base; each service a library on its testbed, as `random` is | holds for none of the four measured: JSON is wired into the compiler (`Type.parse`, `#errors`, `:j`), files into `paths.md` and the capabilities, math into `(N-Domain)` |
 
-**Recommended: E.**  The defect found is a service breaking a rule the base already has; E is
+**Ruled — the services (owner, 2026-12-09): E.**  The defect found is a service breaking a rule the base already has; E is
 the alternative that checks exactly that, and the rules it applies lock with ring 1.  R adds
 chapters for behaviour no probe found wrong; L does not fit the services that exist.
 
