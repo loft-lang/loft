@@ -29,6 +29,10 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
                                                 check specific `.loft` test files (including newly
                                                 added files outside the baseline); --write updates
                                                 corpus entries in loft_in_loft.fails.tsv
+  lil_check.py --changed [BASE] [--jobs N]      check every corpus program the branch changed since
+                                                its merge base with BASE (default origin/main): its
+                                                own `.loft` tests and the suite cells between the two
+                                                pins; what a change must hold on loft-in-loft
   lil_check.py --write [--jobs N]               sweep the defined corpus and re-pin
                                                 loft_in_loft.fails.tsv to what still fails
   lil_check.py --build-tool {runner,cgen,cli} [--out DIR]
@@ -1230,6 +1234,35 @@ def parse_shard(spec):
     return k, n
 
 
+def _git(args, cwd):
+    p = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", cwd=cwd)
+    if p.returncode != 0:
+        sys.exit(f"git {' '.join(args)}: {p.stderr.strip()}")
+    return p.stdout
+
+
+def changed_programs(base, suite, corpus_set):
+    """The corpus programs the branch changed since its merge base with `base`: the tree's own
+    `.loft` tests (committed or not) and the suite cells between the base's pin and the
+    current one.  A deleted program is not listed."""
+    mb = _git(["merge-base", base, "HEAD"], ROOT).strip()
+    names = set()
+    for rel in _git(["diff", "--name-only", "--diff-filter=AMR", mb], ROOT).splitlines():
+        if rel.endswith(".loft"):
+            names.add(baseline.name_of(os.path.realpath(os.path.join(ROOT, rel)), ROOT, suite))
+    for rel in _git(["ls-files", "--others", "--exclude-standard", "--", "*.loft"], ROOT).splitlines():
+        names.add(baseline.name_of(os.path.realpath(os.path.join(ROOT, rel)), ROOT, suite))
+    old_pin = _git(["show", f"{mb}:tests/loft-suite.pin"], ROOT).strip()
+    with open(os.path.join(ROOT, "tests", "loft-suite.pin"), encoding="utf-8") as fh:
+        new_pin = fh.read().strip()
+    if old_pin != new_pin:
+        for rel in _git(["diff", "--name-only", "--diff-filter=AMR", old_pin, new_pin, "--", "rules"],
+                        suite).splitlines():
+            if rel.endswith(".loft"):
+                names.add(baseline.name_of(os.path.realpath(os.path.join(suite, rel)), ROOT, suite))
+    return sorted(n for n in names if n in corpus_set)
+
+
 def resolve_candidates(raw_items, suite):
     """Resolve CLI paths or corpus names to `(entries, skipped_rows)` where each entry is `(name, abs_path)`."""
     entries, skipped, seen = [], [], set()
@@ -1264,6 +1297,8 @@ def main():
     ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 16))
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--shard", default=None, help="K/N: check every N-th defined corpus program from offset K")
+    ap.add_argument("--changed", nargs="?", const="origin/main", default=None, metavar="BASE",
+                    help="check the corpus programs changed since the merge base with BASE (origin/main)")
     ap.add_argument("--only-failing", action="store_true",
                     help="re-check only the holdouts currently listed in loft_in_loft.fails.tsv")
     ap.add_argument("--build-tool", choices=("runner", "cgen", "cli"), default=None,
@@ -1282,6 +1317,8 @@ def main():
     if o.no_verdict_cache:
         os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
     cand_args = list(o.files) + list(o.candidates)
+    if o.changed and (o.shard or o.discover or o.only_failing or cand_args):
+        sys.exit("--changed cannot be combined with --shard, --discover, --only-failing, or candidate files")
     if o.shard and (o.discover or o.only_failing or cand_args):
         sys.exit("--shard cannot be combined with --discover, --only-failing, or candidate files")
     if o.only_failing and (o.discover or cand_args):
@@ -1306,6 +1343,11 @@ def main():
     known_fails = read_fails()
     skipped = []
     explicit_paths = {}
+    if o.changed:
+        cand_args = changed_programs(o.changed, suite, corpus_set)
+        if not cand_args:
+            print(f"0 corpus programs changed since {o.changed}")
+            return 0
     if cand_args:
         entries, skipped = resolve_candidates(cand_args, suite)
         for s, why in skipped:
