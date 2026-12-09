@@ -487,7 +487,7 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
     let written = super::nested_ref_args::whole_written_ref_params(data);
     let mut handoff_memo = super::param_handoff::Memo::default();
     for d_nr in 0..data.definitions() {
-        crate::timeout::checkpoint_def("parse/reshape-refusals", data, d_nr);
+        crate::data::checkpoint_def("parse/reshape-refusals", data, d_nr);
         out.extend(def_reshape_refusals(
             data, d_nr, &removed, disturbed, database,
         ));

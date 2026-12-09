@@ -17681,3 +17681,22 @@ pub(crate) fn tag_read_payload<'a>(
     };
     (is_zero(zero) && is_zero(at) && tag_slot.unspan() == slot.unspan()).then_some(then_arm)
 }
+
+/// The `LOFT_TIMEOUT` breadcrumb for a compiler pass at definition `d_nr`: its source name
+/// (`original_name`, else `name`) and where it is declared.  The lookup lives here so the
+/// timeout module, a runtime one, names no compiler data.
+#[inline]
+pub fn checkpoint_def(phase: &'static str, data: &Data, d_nr: u32) {
+    if !crate::timeout::armed() {
+        return;
+    }
+    let def = data.def(d_nr);
+    let pos = def.position();
+    let orig = def.original_name();
+    let name = if orig.is_empty() {
+        def.name()
+    } else {
+        orig.as_str()
+    };
+    crate::timeout::checkpoint_named(phase, name, pos.file.as_str(), pos.line);
+}

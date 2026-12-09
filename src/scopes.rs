@@ -818,7 +818,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) || data.def(d_nr).variables.done {
             continue;
         }
-        crate::timeout::checkpoint_def("scopes", data, d_nr);
+        crate::data::checkpoint_def("scopes", data, d_nr);
         let _census_body = crate::rewrite_census::InBody::enter("ir", data.def(d_nr).name());
         let free_ref_nr = data.def_nr("OpFreeRef");
         let mut orig_code = data.definitions[d_nr as usize].code.clone();

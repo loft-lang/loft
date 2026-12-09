@@ -254,7 +254,7 @@ impl Parser {
             if matches!(self.data.def(d_nr).code.unspan(), Value::Null) {
                 continue;
             }
-            crate::timeout::checkpoint_def("parse/moved-vector-walks", &self.data, d_nr);
+            crate::data::checkpoint_def("parse/moved-vector-walks", &self.data, d_nr);
             // Stdlib `sort` and `sort_by` copy keys / elements into temporary vectors and write
             // `self` only after those walks complete; `inject_stdlib_sort_reorder_guards` already
             // guards `self` at entry.
@@ -710,7 +710,7 @@ impl Parser {
             if !is_user_fn(caller) {
                 continue;
             }
-            crate::timeout::checkpoint_def("parse/walk-shared-pairs", &self.data, caller);
+            crate::data::checkpoint_def("parse/walk-shared-pairs", &self.data, caller);
             let def = self.data.def(caller);
             def.code.walk(&mut |n| {
                 if let Value::Call(d, _) = n {
@@ -1008,7 +1008,7 @@ impl Parser {
             if matches!(def.code.unspan(), Value::Null) {
                 continue;
             }
-            crate::timeout::checkpoint_def("parse/walk-effects", &self.data, d_nr);
+            crate::data::checkpoint_def("parse/walk-effects", &self.data, d_nr);
             let links = fn_links.get(&d_nr).unwrap_or(&empty_map);
             let aliases = fn_aliases.get(&d_nr).unwrap_or(&empty_map);
             if is_stdlib_reorder_fn(&self.data, d_nr)
@@ -1069,7 +1069,7 @@ impl Parser {
                 if matches!(def.code.unspan(), Value::Null) {
                     continue;
                 }
-                crate::timeout::checkpoint_def("parse/walk-effects", &self.data, d_nr);
+                crate::data::checkpoint_def("parse/walk-effects", &self.data, d_nr);
                 let links = fn_links.get(&d_nr);
                 let aliases = fn_aliases.get(&d_nr);
                 let (cr, cm, cg) = self.collect_call_effects(

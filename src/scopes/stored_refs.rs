@@ -161,7 +161,7 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
     loop {
         let mut changed = false;
         for &d in &functions {
-            crate::timeout::checkpoint_def("parse/stored-reference-homes", data, d);
+            crate::data::checkpoint_def("parse/stored-reference-homes", data, d);
             let mut scratch = StoredRefs::default();
             let found = run(data, database, d, &pairs, &mut scratch);
             let entry = pairs.entry(d).or_default();
@@ -178,7 +178,7 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
     }
     let mut out = StoredRefs::default();
     for &d in &functions {
-        crate::timeout::checkpoint_def("parse/stored-reference-homes", data, d);
+        crate::data::checkpoint_def("parse/stored-reference-homes", data, d);
         run(data, database, d, &pairs, &mut out);
     }
     one_host_per_own_record(&mut out);

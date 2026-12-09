@@ -50,7 +50,7 @@ impl Parser {
         let addr_taken = address_taken_defs(&self.data);
         let n_defs = self.data.definitions.len() as u32;
         for d in 0..n_defs {
-            crate::timeout::checkpoint_def("parse/work-buffers", &self.data, d);
+            crate::data::checkpoint_def("parse/work-buffers", &self.data, d);
             if self.work_buffer_def_decline(d, &addr_taken).is_some() {
                 continue;
             }
@@ -67,7 +67,7 @@ impl Parser {
             let graph = static_calls(&self.data);
             let again = super::result_buffer::runs_again(&self.data, &graph);
             for d in 0..n_defs {
-                crate::timeout::checkpoint_def("parse/work-buffers", &self.data, d);
+                crate::data::checkpoint_def("parse/work-buffers", &self.data, d);
                 if self.work_buffer_def_decline(d, &addr_taken).is_some() {
                     continue;
                 }
@@ -93,7 +93,7 @@ impl Parser {
         for _ in 0..MAX_ROUNDS {
             let mut next = HashSet::new();
             for d in 0..n_defs {
-                crate::timeout::checkpoint_def("parse/work-buffers", &self.data, d);
+                crate::data::checkpoint_def("parse/work-buffers", &self.data, d);
                 if self.work_buffer_def_decline(d, &addr_taken).is_some() {
                     continue;
                 }
@@ -529,7 +529,7 @@ impl Parser {
             pool.clear();
         }
         for c in 0..self.data.definitions.len() as u32 {
-            crate::timeout::checkpoint_def("parse/work-buffers", &self.data, c);
+            crate::data::checkpoint_def("parse/work-buffers", &self.data, c);
             let calls_promoted = self.data.def(c).code.any_node(&mut |v| {
                 matches!(v, Value::Call(d, args) if promoted.contains(d) && args.len() < self.data.attributes(*d))
             });

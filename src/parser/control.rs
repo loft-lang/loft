@@ -8193,7 +8193,7 @@ impl Parser {
         let _own_memo = crate::use_analysis::ownership_memo_scope(&self.data);
         let mut flagged: Vec<u32> = Vec::new();
         for d in 0..self.data.definitions() {
-            crate::timeout::checkpoint_def("parse/tret-promotion", &self.data, d);
+            crate::data::checkpoint_def("parse/tret-promotion", &self.data, d);
             let def = self.data.def(d);
             // The reader's own definitions: the program's source under `parse`, and under a
             // session's `parse_str` (the REPL, the live-reload shadow, the test harness) the
