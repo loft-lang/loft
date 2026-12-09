@@ -6619,8 +6619,8 @@ pub fn post_scope_lints(
     }
     // `data` is borrowed shared for every lint: the callee facts each one asks are computed once
     // for the program (loft#2620) — the copy lint's survival walk asked them per function.
-    let _param_writes = crate::parser::param_writes_summary(data);
-    let _written_params = written_params_summary(data);
+    let _param_writes = crate::parser::param_writes_summary_lazy(data);
+    let _written_params = written_params_summary_lazy(data);
     let _own_memo = ownership_memo_scope(data);
     // @PLN90 W5 — the enforced copy lint (gated `LOFT_WARN_COPIES`).
     crate::timeout::checkpoint_phase("lints/copies");
@@ -12813,6 +12813,28 @@ pub(crate) type WrittenParamsSummary = crate::data::ScopedSpan;
 pub(crate) type WrittenParams = HashMap<u32, HashSet<u16>>;
 
 pub(crate) fn written_params_summary(data: &Data) -> WrittenParamsSummary {
+    data.written_params
+        .open(crate::data::Lazy::Ready(written_params_of(data)))
+}
+
+/// [`written_params_summary`], computed on the span's first read: for a span whose code holds
+/// the `Data` shared, where a phase that never asks should not pay for it.
+pub(crate) fn written_params_summary_lazy(data: &Data) -> WrittenParamsSummary {
+    data.written_params
+        .open(crate::data::Lazy::<WrittenParams>::Pending)
+}
+
+/// Compute a lazy [`written_params_summary_lazy`] span now, if it is still pending: a pass that
+/// changes bodies calls it before its first change, so the summary describes the bodies the
+/// pass found, as an eager one would.
+pub(crate) fn settle_written_params(data: &Data) {
+    data.written_params.with_lazy(
+        || written_params_of(data),
+        |_: Option<&mut WrittenParams>| (),
+    );
+}
+
+fn written_params_of(data: &Data) -> WrittenParams {
     // Per function: its own write-through parameters, and the (callee, position, parameter)
     // hand-ons — both read from its body once.
     let mut base: HashMap<u32, HashSet<u16>> = HashMap::default();
@@ -12862,12 +12884,13 @@ pub(crate) fn written_params_summary(data: &Data) -> WrittenParamsSummary {
             break;
         }
     }
-    data.written_params.open(cur)
+    cur
 }
 
 fn summarised_written_params(data: &Data, callee: u32) -> Option<HashSet<u16>> {
-    data.written_params
-        .with(|m: Option<&mut WrittenParams>| match m {
+    data.written_params.with_lazy(
+        || written_params_of(data),
+        |m: Option<&mut WrittenParams>| match m {
             Some(map) => match map.get(&callee) {
                 Some(w) => Some(w.clone()),
                 // A native (no loft body) writes nothing a walk could read: `callee_written_params`
@@ -12877,7 +12900,8 @@ fn summarised_written_params(data: &Data, callee: u32) -> Option<HashSet<u16>> {
                 None => None,
             },
             _ => None,
-        })
+        },
+    )
 }
 
 /// May evaluating this one node — not its children — write variable `slot`'s SLOT (see

@@ -148,7 +148,7 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
     // as `scopes::check` does: `Walk::call_writes` asks `params_written_through` at every
     // call site passing a local record, which otherwise re-walks the transitive call graph
     // from an empty memo per call.
-    let _written_params = crate::use_analysis::written_params_summary(data);
+    let _written_params = crate::use_analysis::written_params_summary_lazy(data);
     let functions: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
