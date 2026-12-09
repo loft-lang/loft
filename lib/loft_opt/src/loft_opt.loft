@@ -1,0 +1,56 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @PLN242 — `loft_opt` compiler/runtime library package entry.
+
+use loft_ir;
+use cgen_types;
+use cgen_natives;
+use opt_adopt;
+use opt_apart;
+use opt_apart_records;
+use opt_apart_value;
+use opt_apart_vector;
+use opt_append_twin;
+use opt_below_len;
+use opt_decode_structure;
+use opt_decode_structure_scan;
+use opt_decode_view;
+use opt_destination;
+use opt_facts;
+use opt_fill;
+use opt_frame_calls;
+use opt_hand_over;
+use opt_hoist;
+use opt_inputs;
+use opt_iteration;
+use opt_keyed_place;
+use opt_lazy_split;
+use opt_lease;
+use opt_length;
+use opt_names;
+use opt_non_sentinel;
+use opt_push;
+use opt_range;
+use opt_ranged_call;
+use opt_split_table;
+use opt_store_text_borrow;
+use opt_tabulate;
+use opt_text_borrow;
+use opt_transient;
+use opt_version;
+use opt_view;
+use opt_vr;
+use opt_vr_disturb;
+use opt_vr_facts;
+use opt_vr_fnref;
+use opt_vr_fresh;
+use opt_vr_layout;
+use opt_vr_leaves;
+use opt_vr_locals;
+use opt_vr_shape;
+use opt_vr_sites;
+use opt_vr_view;
+use opt_window;
+use opt_writes;
+use opt_wset;

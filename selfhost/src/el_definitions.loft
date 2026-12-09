@@ -421,9 +421,31 @@ fn use_decl(e: el::El, it: integer) {
   e.pending += [el::PendingImport { for_source: e.source, lib_source: src, star: star, names: imports, public: public }];
 }
 
+fn source_loaded_from(e: el::El, f: text) -> integer {
+  canon = el::absolute(f);
+  for sf in e.source_files {
+    if el::absolute(sf.name) == canon {
+      for u in e.use_names {
+        if u.source == sf.source {
+          return sf.source;
+        }
+      }
+    }
+  }
+  -1
+}
+
 // The library `id` read from `f` and elaborated (this pass) under a new source, then this
 // file's state back.
 fn load_library(e: el::El, id: text, alias: text, f: text) {
+  existing = source_loaded_from(e, f);
+  if existing >= 0 {
+    el::use_alias(e, id, existing);
+    if alias != "" {
+      el::use_alias(e, alias, existing);
+    }
+    return;
+  }
   src = file(f).content() ?? "";
   p = syntax::prepare(lex(src));
   tree = syntax::parse_file(p);
@@ -440,6 +462,7 @@ fn load_library(e: el::El, id: text, alias: text, f: text) {
   keep_line = e.line;
   e.loading += [keep_source];
   el::use_add(e, id);
+  el::note_source_file(e, e.source, f);
   if alias != "" {
     el::use_alias(e, alias, e.source);
   }
@@ -1877,6 +1900,9 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   }
   x = el_ex_assign::expression(e, vars, init);
   e.dflt_vars = len(vars.vars);
+  if x.tp is TyNull {
+    return ir::NdNull;
+  }
   if el_types::is_unknown(x.tp) {
     // An untyped `[]` (a collection field's empty default, Rust's `__dflt_<S>_<f>` builder) is
     // not carried.
@@ -3452,9 +3478,11 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       match code {
         NdBlock { block } => {
           bl = block[0];
-          keep_cf = [for d0 in el_types::deps(entry_rt) if d0 == 65534 { d0 }];
-          bl.result = [el_types::with_deps(el_types::without_deps(rt), keep_cf)];
-          code = ir::NdBlock { block: [bl] };
+          if len(bl.operators) > 0 {
+            keep_cf = [for d0 in el_types::deps(entry_rt) if d0 == 65534 { d0 }];
+            bl.result = [el_types::with_deps(el_types::without_deps(rt), keep_cf)];
+            code = ir::NdBlock { block: [bl] };
+          }
         },
         _ => {}
       }
@@ -3644,11 +3672,22 @@ fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) {
       if a.hidden || starts_with(a.name, "__") {
         continue;
       }
-      match a.typedef[0] ?? ir::TyVoid {
-        TyReference { n: d, dep } => {
-          v = el_vars::var(vars, a.name);
-          local_record = v >= 0 && !vars.vars[v].argument && el_types::base(el_vars::tp(vars, v)) is TyReference;
-          if len(dep) > 0 && el::def(e, d).def_type == el::DT_STRUCT && !starts_with(el::def(e, d).name, "__") && local_record {
+      atp = el_types::base(a.typedef[0] ?? ir::TyVoid);
+      v = el_vars::var(vars, a.name);
+      if atp is TyFunction && v >= 0 && vars.vars[v]!.argument && el_ex_base::attr_nr(el::def(e, rec), "{a.name}__clos") >= 0 {
+        fr = el::def_nr(e, "__fn_record");
+        if fr < 0 {
+          fr = el::add_def(e, "__fn_record", el::def(e, rec).position, el::DT_STRUCT);
+          e.b.data.definitions[fr].returned = [ir::TyReference { n: fr, dep: [] }];
+        }
+        slots += [el::Capture { name: a.name, tp: ir::TyReference { n: fr, dep: [el_types::MARKER] } }];
+        continue;
+      }
+      match atp {
+        TyReference { n: d, dep } => if v >= 0 && len(dep) > 0 {
+          vec_param = vars.vars[v]!.argument && (el_types::base(el_types::peel_link(el_vars::tp(vars, v))) is TyVector);
+          rec_ok = vec_param || (el::def(e, d).def_type == el::DT_STRUCT && !starts_with(el::def(e, d).name, "__") && (el_types::base(el_vars::tp(vars, v)) is TyReference));
+          if rec_ok {
             slots += [el::Capture { name: a.name, tp: ir::TyReference { n: d, dep: [el_types::MARKER] } }];
           }
         },
@@ -4041,7 +4080,7 @@ fn scalar_place_read_to_field(e: el::El, n: ir::Node) -> ir::Node {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if len(args) == 2 && (nm == "OpGetInt" || nm == "OpGetFloat" || nm == "OpGetSingle" || nm == "OpGetBoolean" || nm == "OpGetCharacter" || nm == "OpGetEnum") {
-        el_ir::cl(e, "OpGetField", [args[0]!, args[1]!])
+        el::cl(e, "OpGetField", [args[0]!, args[1]!])
       } else {
         n
       }
@@ -4123,7 +4162,7 @@ pub fn reserve_late_return_buffers(e: el::El) {
     // (Any function of the program, not a lambda only: one whose result named a record
     // declared below it — `fn mk(n) -> X { … }` before `struct X` — was the stub's `Unknown` at
     // its signature, so it gets its buffer here, once the stub resolved.)
-    if d.def_type != el::DT_FUNCTION || d.returned_ref || d.source != e.source || !(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) {
+    if d.def_type != el::DT_FUNCTION || d.returned_ref || !el::is_active_source(e, d.source) || !(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) {
       continue;
     }
     // A `τ?` result's buffer is `τ`'s, the borrows the first pass merged kept.

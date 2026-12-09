@@ -8,6 +8,8 @@
 // program's own call of the same function answers.  Such a body does not answer before the
 // table is loaded.  (The text predicates and the text answers: `tests/crt_bodies.rs`.)
 
+use loft_ir;
+use loft_vm;
 use ir;
 use load;
 use state;

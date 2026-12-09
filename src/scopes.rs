@@ -724,6 +724,7 @@ struct Scopes<'s> {
 /// allocation (the Phase-4 Goal-E watermark guard).  Never panics in normal builds.
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
+    crate::timeout::checkpoint_phase("scopes/pre-passes");
     // The functions this call checks: every rewrite below acts on theirs alone.  A function
     // the pass already settled (`variables.done`: an earlier load's, or one decoded from the
     // program cache's image) holds every rewrite's result, and a second run is not a no-op —
@@ -811,6 +812,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) || data.def(d_nr).variables.done {
             continue;
         }
+        crate::timeout::checkpoint_def("scopes", data, d_nr);
         let _census_body = crate::rewrite_census::InBody::enter("ir", data.def(d_nr).name());
         let free_ref_nr = data.def_nr("OpFreeRef");
         let mut orig_code = data.definitions[d_nr as usize].code.clone();
@@ -1080,6 +1082,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         }
         assign_function_slots(data, d_nr);
     }
+    crate::timeout::checkpoint_phase("scopes/post-passes");
     // `@FR-O-Owner` — a literal buffer whose store a local owner takes over is detached, now
     // that the deps say who owns and the frees say who releases.
     if crate::keys::buffer_detach_enabled() {

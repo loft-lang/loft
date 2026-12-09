@@ -9,6 +9,9 @@
 // reads (compared with `src/fill.rs` by a check), `--refused` what the front end refused.
 
 #cwd
+use loft_syntax;
+use loft_ir;
+use loft_opt;
 use lex;
 use syntax;
 use el;

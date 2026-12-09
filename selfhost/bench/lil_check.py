@@ -82,14 +82,19 @@ def build_cgen(loft, out, env):
     return scratch.cached_tool(
         ROOT, loft, os.path.join(ROOT, "selfhost", "front", "cgen.loft"), env,
         ship=ship, split_ship=ship,
-        libs=(os.path.join(ROOT, "selfhost", "src"), os.path.join(ROOT, "selfhost", "crt", "src")),
+        libs=scratch.selfhost_lib_dirs(ROOT),
         timeout=3600, out=out)
 
 
 def build_cli(loft, out, env):
     os.makedirs(out, exist_ok=True)
-    runner = os.environ.get("LOFT_LIL_RUNNER") or build_runner(loft, None, env)
-    cgen = os.environ.get("LOFT_LIL_CGEN") or build_cgen(loft, None, env)
+    pre_runner = os.environ.get("LOFT_LIL_RUNNER")
+    pre_cgen = os.environ.get("LOFT_LIL_CGEN")
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+        fr = None if pre_runner else ex.submit(build_runner, loft, None, env)
+        fc = None if pre_cgen else ex.submit(build_cgen, loft, None, env)
+        runner = pre_runner or fr.result()
+        cgen = pre_cgen or fc.result()
     std = os.path.join(out, "std.store")
     if not verdict_cache.ensure_std_store(ROOT, loft, {**env, "LOFT_NO_TEXT_BORROW": "1"}, std):
         sys.exit("the empty program wrote no image")

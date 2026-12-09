@@ -429,7 +429,7 @@ pub fn resume_by_key_step(
   end_vals: vector<ir::Node>,
   pos: ir::Position
 ) -> ResumedStep {
-  plain = ResumedStep { step: el_ir::cl(e, "OpStep", step_args), setup: [], keep: [] };
+  plain = ResumedStep { step: el::cl(e, "OpStep", step_args), setup: [], keep: [] };
   sa2 = step_args[2] ?? ir::NdNull;
   on = match sa2 { NdInt { n } => n, _ => 0 };
   on_kind = on & 63;
@@ -471,7 +471,7 @@ pub fn resume_by_key_step(
   }
   ops += [ir::NdInt { n: len(end_vals) }];
   ops += end_vals;
-  ResumedStep { step: el_ir::cl(e, "OpStepKey", ops), setup: setup, keep: keep }
+  ResumedStep { step: el::cl(e, "OpStepKey", ops), setup: setup, keep: keep }
 }
 
 // `Parser::resume_range` (`@FR-I-Resume`).
@@ -488,7 +488,7 @@ pub fn resume_range(
 ) -> ResumedRange {
   plain = ResumedRange {
     start: el_ir::v_set(iter_var, start_call),
-    next: el_ir::v_block([el_ir::cl(e, "OpStep", step_args)], elem_tp, block_name),
+    next: el_ir::v_block([el::cl(e, "OpStep", step_args)], elem_tp, block_name),
     keep: []
   };
   iterate_nr = el::def_nr(e, "OpIterate");
@@ -631,37 +631,37 @@ pub fn item_absent_node(e: el::El, lv: integer, tp: ir::TypeT) -> ir::Node {
   b = el_types::base(cur);
   v = ir::NdVar { n: lv };
   if b is TyVector || keyed_kind(b) {
-    return el_ir::cl(e, "OpVectorIsNull", [v]);
+    return el::cl(e, "OpVectorIsNull", [v]);
   }
   if b is TyFloat {
-    return el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromFloat", [v])]);
+    return el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromFloat", [v])]);
   }
   if b is TySingle {
-    return el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromSingle", [v])]);
+    return el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromSingle", [v])]);
   }
   match b {
     TyEnum { n: ed, is_ref } => {
       if !is_ref {
-        return el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromEnum", [v])]);
+        return el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromEnum", [v])]);
       }
       if ed >= 0 && starts_with(el::def(e, ed).name, "__nullable<") {
-        return el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpConvIntFromEnum", [el_ir::cl(e, "OpGetEnum", [v, ir::NdInt { n: 0 }])]), ir::NdInt { n: 0 }]);
+        return el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [v, ir::NdInt { n: 0 }])]), ir::NdInt { n: 0 }]);
       }
-      return el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [v]), ir::NdBoolean { b: true }, el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpGetInt4", [v, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
+      return el_ir::v_if(el::cl(e, "OpRefIsNull", [v]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [v, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
     },
     TyReference { n: rd } => {
       if el_types::type_var(e, b) >= 0 {
-        return el_ir::cl(e, "OpNot", [v, ir::NdInt { n: -2147483641 }, ir::NdInt { n: rd }]);
+        return el::cl(e, "OpNot", [v, ir::NdInt { n: -2147483641 }, ir::NdInt { n: rd }]);
       }
       if cur is TyOptional {
-        return el_ir::cl(e, "OpRefIsNull", [v]);
+        return el::cl(e, "OpRefIsNull", [v]);
       }
-      return el_ir::cl(e, "OpEqRef", [v, el_ir::cl(e, "OpNullRefSentinel", [])]);
+      return el::cl(e, "OpEqRef", [v, el::cl(e, "OpNullRefSentinel", [])]);
     },
-    TyInteger { spec: _ } => return el_ir::cl(e, "OpEqInt", [v, el_ir::cl(e, "OpConvIntFromNull", [])]),
-    TyBoolean => return el_ir::cl(e, "OpEqBool", [v, el_ir::cl(e, "OpConvBoolFromNull", [])]),
-    TyCharacter => return el_ir::cl(e, "OpEqCharacter", [v, el_ir::cl(e, "OpConvCharacterFromNull", [])]),
-    TyText { dep: _ } => return el_ir::cl(e, "OpEqText", [v, el_ir::cl(e, "OpConvTextFromNull", [])]),
-    _ => return el_ir::cl(e, "OpEqRef", [v, el_ir::cl(e, "OpNullRefSentinel", [])])
+    TyInteger { spec: _ } => return el::cl(e, "OpEqInt", [v, el::cl(e, "OpConvIntFromNull", [])]),
+    TyBoolean => return el::cl(e, "OpEqBool", [v, el::cl(e, "OpConvBoolFromNull", [])]),
+    TyCharacter => return el::cl(e, "OpEqCharacter", [v, el::cl(e, "OpConvCharacterFromNull", [])]),
+    TyText { dep: _ } => return el::cl(e, "OpEqText", [v, el::cl(e, "OpConvTextFromNull", [])]),
+    _ => return el::cl(e, "OpEqRef", [v, el::cl(e, "OpNullRefSentinel", [])])
   }
 }

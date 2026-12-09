@@ -1,0 +1,35 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The natives of a plain program by the number `OpStaticCall` carries (@PLN91,
+// doc/claude/plans/91-self-host/rust-dependencies.md step 2): the run image's `natives` table
+// kept in loft, so the bytecode writer needs none from an image.  The order is the number: a
+// new native is added at the end.  A program's own `#c` declarations follow these, in
+// definition order (`of`); a library loaded with natives of its own is not held yet.
+//
+// `selfhost/bench/bgen_check.loft --stream` compares it with the image's table.
+use ir;
+use native_names;
+
+pub fn names() -> vector<text> {
+  native_names::stdlib_names()
+}
+
+// The natives of program `b`: the standard ones, then each definition with a declared C
+// signature and no body, in definition order — the order `c_call::register` adds them to the
+// interpreter's static-call table (a declaration whose signature does not fit is an error at
+// its declaration, so a program that compiles has none).
+pub fn of(b: ir::Bundle) -> vector<text> {
+  out = names();
+  for d in b.data.definitions {
+    bodyless = match d.code[0] ?? ir::NdNull {
+      NdNull => true,
+      _ => false,
+    };
+    if d.c_sig != "" && bodyless {
+      out += [d.name];
+    }
+  }
+  out
+}

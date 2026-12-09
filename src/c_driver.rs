@@ -1094,6 +1094,7 @@ impl std::fmt::Display for BuildError {
 /// `cc` run to completion.  A deadline that falls in the compile names it (`blocked=`), as the
 /// rustc path does, rather than reading as `phase=parse`.
 fn run_cc(cmd: &mut Spawn) -> std::io::Result<loft::platform::process::Ran> {
+    loft::timeout::checkpoint_phase("compile-c");
     loft::timeout::blocked_on("cc compiling the program");
     let out = cmd.run(b"");
     loft::timeout::unblocked();

@@ -1349,7 +1349,7 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
   }
   result = bl.result[0] ?? ir::TyVoid;
   def_returned = b.data.definitions[s.d_nr]!.returned[0] ?? ir::TyVoid;
-  is_body_return = s.scope == 0 && !(result is TyVoid) && !(def_returned is TyVoid);
+  is_body_return = s.scope == 0 && len(bl.operators) > 0 && !(result is TyVoid) && !(def_returned is TyVoid);
   ncc_watermark = len(s.ncc_lifts);
   ncc_statement_scope(s, bl, f);
   outer_scope = s.scope;

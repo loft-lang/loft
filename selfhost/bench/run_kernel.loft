@@ -5,6 +5,8 @@
 // loads the program image, runs `<entry>` with the integer arguments, and prints the answer,
 // the microseconds the run took, and those the load took — the run alone is what compares
 // with the kernel's own `main` under `loft --interpret`.
+use loft_ir;
+use loft_vm;
 use load;
 use lower;
 use run;

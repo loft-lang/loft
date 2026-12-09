@@ -6,6 +6,7 @@
 // token as `LOFT_TRACE_TOKENS` writes the Rust lexer's — `file<TAB>line<TAB>col<TAB>kind payload`
 // — so `tokens_gate.py` can diff the two streams.  A file it cannot read is reported on stderr.
 #cwd
+use loft_syntax;
 use lex;
 
 fn emit(path: text) {

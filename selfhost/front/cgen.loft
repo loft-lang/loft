@@ -12,6 +12,10 @@
 // (`LOFT_TRACE_SHAPES`) — compared by `selfhost/bench/cgen_survey.py --layer shapes`.
 
 #cwd
+use loft_ir;
+use loft_opt;
+use loft_bgen;
+use loft_cgen;
 use load;
 use cgen;
 

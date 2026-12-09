@@ -146,6 +146,9 @@ fn harness(dir: &std::path::Path, defines: &[&str]) -> std::path::PathBuf {
 
 fn harness_of(dir: &std::path::Path, defines: &[&str], harness: &str) -> std::path::PathBuf {
     generate(dir);
+    loft::c_shim::put_width_header(dir).expect("stage loft_width.h");
+    loft::c_shim::put_runtime_headers(dir, &[std::path::PathBuf::from(SHIM)])
+        .expect("stage runtime headers");
     let obj = dir.join("crt.o");
     let cc = harness_command("cc")
         .args(["-std=c11", "-w", "-O2", "-c", "-I"])

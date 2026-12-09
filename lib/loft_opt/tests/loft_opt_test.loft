@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @FR-Art-Name — standalone testbed for `loft_opt` (@PLN242 L4).
+
+use cgen_natives;
+
+fn test_opt_native_table() {
+  assert(cgen_natives::native_c("n_panic") == "loft_panic", "n_panic resolves in cgen_natives");
+  assert(cgen_natives::native_c("n_assert") == "loft_assert", "n_assert resolves in cgen_natives");
+  assert(cgen_natives::native_c("__not_a_stdlib_native__") == null, "unknown native is null");
+}

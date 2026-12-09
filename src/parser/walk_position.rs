@@ -160,6 +160,7 @@ impl Parser {
             if matches!(self.data.def(d_nr).code.unspan(), Value::Null) {
                 continue;
             }
+            crate::timeout::checkpoint_def("parse/moved-vector-walks", &self.data, d_nr);
             // Stdlib `sort` and `sort_by` copy keys / elements into temporary vectors and write
             // `self` only after those walks complete; `inject_stdlib_sort_reorder_guards` already
             // guards `self` at entry.
@@ -289,6 +290,8 @@ impl Parser {
         (a, b): (&Value, &Value),
         links: &HashMap<u16, ReplacePlace>,
         aliases: &HashMap<u16, ReplacePlace>,
+        var_holds_ref: &mut HashMap<u16, bool>,
+        caller_sharing: &mut HashMap<u16, Vec<u16>>,
     ) -> Result<Vec<(u16, u16)>, &'static str> {
         let vars = &self.data.def(caller).variables;
         // @PLN241 P1d — a choice is apart when each of its arms is.
@@ -297,7 +300,14 @@ impl Parser {
                 let mut rests_on = Vec::new();
                 for arm in &arms {
                     let pair = if swap { (other, arm) } else { (arm, other) };
-                    rests_on.extend(self.arguments_apart(caller, pair, links, aliases)?);
+                    rests_on.extend(self.arguments_apart(
+                        caller,
+                        pair,
+                        links,
+                        aliases,
+                        var_holds_ref,
+                        caller_sharing,
+                    )?);
                 }
                 return Ok(rests_on);
             }
@@ -321,12 +331,11 @@ impl Parser {
             return Err("dependencies too deep");
         };
         // A stored reference points into a store no dependency of its variable names.
-        if ba
-            .iter()
-            .chain(&bb)
-            .chain([&ra, &rb])
-            .any(|v| crate::data::type_holds_stored_ref(&self.data, vars.tp(*v)))
-        {
+        if ba.iter().chain(&bb).chain([&ra, &rb]).any(|v| {
+            *var_holds_ref
+                .entry(*v)
+                .or_insert_with(|| crate::data::type_holds_stored_ref(&self.data, vars.tp(*v)))
+        }) {
             return Err("an argument holds a stored reference");
         }
         if ba.iter().any(|v| bb.contains(v)) {
@@ -342,7 +351,12 @@ impl Parser {
             for q in &bb {
                 if vars.is_argument(*p)
                     && vars.is_argument(*q)
-                    && crate::data::store_sharing_params(&self.data, caller, *p).contains(q)
+                    && caller_sharing
+                        .entry(*p)
+                        .or_insert_with(|| {
+                            crate::data::store_sharing_params(&self.data, caller, *p)
+                        })
+                        .contains(q)
                 {
                     rests_on.push((*p.min(q), *p.max(q)));
                 }
@@ -553,22 +567,30 @@ impl Parser {
                 && matches!(self.data.def(d).def_type, DefType::Function)
                 && !matches!(self.data.def(d).code.unspan(), Value::Null)
         };
-        let pairs_of = |d: u32, count: u16| -> Vec<(u16, u16)> {
-            (0..count)
-                .flat_map(|i| {
-                    crate::data::store_sharing_params(&self.data, d, i)
-                        .into_iter()
-                        .filter(move |j| *j > i && *j < count)
-                        .map(move |j| (i, j))
+        let mut pairs_memo: HashMap<(u32, u16), Vec<(u16, u16)>> = HashMap::default();
+        let pairs_of = |memo: &mut HashMap<(u32, u16), Vec<(u16, u16)>>,
+                        d: u32,
+                        count: u16|
+         -> Vec<(u16, u16)> {
+            memo.entry((d, count))
+                .or_insert_with(|| {
+                    (0..count)
+                        .flat_map(|i| {
+                            crate::data::store_sharing_params(&self.data, d, i)
+                                .into_iter()
+                                .filter(move |j| *j > i && *j < count)
+                                .map(move |j| (i, j))
+                        })
+                        .collect()
                 })
-                .collect()
+                .clone()
         };
         // A unit built without the program that calls it holds no call of its surface.
         let mut manifest_dirs: HashMap<std::path::PathBuf, bool> = HashMap::default();
         for d in 0..self.data.definitions() {
             if is_user_fn(d) && self.callable_from_outside(d, &mut manifest_dirs) {
                 let count = u16::try_from(self.data.def(d).attributes.len()).unwrap_or(0);
-                for (i, j) in pairs_of(d, count) {
+                for (i, j) in pairs_of(&mut pairs_memo, d, count) {
                     shared
                         .entry((d, i, j))
                         .or_insert("callable from outside the unit it is built in");
@@ -580,6 +602,7 @@ impl Parser {
             if !is_user_fn(caller) {
                 continue;
             }
+            crate::timeout::checkpoint_def("parse/walk-shared-pairs", &self.data, caller);
             let def = self.data.def(caller);
             def.code.walk(&mut |n| {
                 if let Value::Call(d, _) = n {
@@ -588,6 +611,8 @@ impl Parser {
             });
             let links = collect_local_links(&def.code, &def.variables, self);
             let aliases = collect_local_source_aliases(&def.code, &def.variables, self);
+            let mut var_holds_ref: HashMap<u16, bool> = HashMap::default();
+            let mut caller_sharing: HashMap<u16, Vec<u16>> = HashMap::default();
             def.code.walk(&mut |n| match n {
                 // A function value is a `FnRef`, or its definition number as a plain integer
                 // (`g = f`, a field, an argument).  An integer that happens to be a
@@ -603,15 +628,24 @@ impl Parser {
                         && is_user_fn(d)
                     {
                         let count = u16::try_from(self.data.def(d).attributes.len()).unwrap_or(0);
-                        for (i, j) in pairs_of(d, count) {
+                        for (i, j) in pairs_of(&mut pairs_memo, d, count) {
                             shared.entry((d, i, j)).or_insert("taken as a value");
                         }
                     }
                 }
                 Value::Call(d, args) if is_user_fn(*d) => {
-                    for (i, j) in pairs_of(*d, u16::try_from(args.len()).unwrap_or(0)) {
+                    for (i, j) in
+                        pairs_of(&mut pairs_memo, *d, u16::try_from(args.len()).unwrap_or(0))
+                    {
                         let pair = (&args[usize::from(i)], &args[usize::from(j)]);
-                        match self.arguments_apart(caller, pair, &links, &aliases) {
+                        match self.arguments_apart(
+                            caller,
+                            pair,
+                            &links,
+                            &aliases,
+                            &mut var_holds_ref,
+                            &mut caller_sharing,
+                        ) {
                             Err(why) => {
                                 shared.entry((*d, i, j)).or_insert(why);
                             }
@@ -630,7 +664,7 @@ impl Parser {
         for d in 0..self.data.definitions() {
             if is_user_fn(d) && !called.contains(&d) {
                 let count = u16::try_from(self.data.def(d).attributes.len()).unwrap_or(0);
-                for (i, j) in pairs_of(d, count) {
+                for (i, j) in pairs_of(&mut pairs_memo, d, count) {
                     shared.entry((d, i, j)).or_insert("no call names it");
                 }
             }
@@ -736,6 +770,7 @@ impl Parser {
             if matches!(def.code.unspan(), Value::Null) {
                 continue;
             }
+            crate::timeout::checkpoint_def("parse/walk-effects", &self.data, d_nr);
             let links = fn_links.get(&d_nr).unwrap_or(&empty_map);
             let aliases = fn_aliases.get(&d_nr).unwrap_or(&empty_map);
             if is_stdlib_reorder_fn(&self.data, d_nr)
@@ -796,6 +831,7 @@ impl Parser {
                 if matches!(def.code.unspan(), Value::Null) {
                     continue;
                 }
+                crate::timeout::checkpoint_def("parse/walk-effects", &self.data, d_nr);
                 let links = fn_links.get(&d_nr);
                 let aliases = fn_aliases.get(&d_nr);
                 let (cr, cm, cg) = self.collect_call_effects(

@@ -153,35 +153,40 @@ def closures(root, loft, env):
     _walk_digest(ho, root, os.path.join(root, "src", "c"))
     oracle_d = ho.hexdigest()[:24]
 
-    libs = (os.path.join(root, "selfhost", "src"), os.path.join(root, "selfhost", "crt", "src"))
+    libs = scratch.selfhost_lib_dirs(root)
     psw = _parser_switches(env)
     ssw = _scope_oracle_switches(env)
     rsw = _rust_switches(env)
     scope_port = env.get("LOFT_SCOPE_PORT", "0") != "0"
     cgen_assume = env.get("LOFT_CGEN_ASSUME", "")
 
-    def closure_hash(entry_rel, extra=(), exclude_el=False):
-        entry = os.path.join(root, entry_rel)
-        if not os.path.isfile(entry):
+    def closure_hash(entry_rels, extra=()):
+        if isinstance(entry_rels, str):
+            entry_rels = (entry_rels,)
+        entries = [os.path.join(root, rel) for rel in entry_rels if os.path.isfile(os.path.join(root, rel))]
+        if not entries:
             return "none"
         h = hashlib.sha256()
         h.update(oracle_d.encode("utf-8"))
         h.update(repr(extra).encode("utf-8"))
-        for full in scratch.transitive_loft_sources(root, entry, libs):
-            bn = os.path.basename(full)
-            if exclude_el and (bn in ("elab.loft", "lex.loft", "syntax.loft") or bn.startswith("el_")):
-                continue
+        all_sources = set()
+        for entry in entries:
+            all_sources.update(scratch.transitive_loft_sources(root, entry, libs))
+        for full in sorted(all_sources):
             h.update(os.path.relpath(full, root).encode("utf-8"))
             h.update(b"\0")
             _hash_path(h, full)
         return h.hexdigest()[:24]
 
+    elab_rel = os.path.join("selfhost", "bench", "lil_elab.loft")
+    mid_rel = os.path.join("selfhost", "bench", "lil_middle.loft")
+    vm_rel = os.path.join("selfhost", "bench", "lil_vm.loft")
     res = {
         "oracle": oracle_d,
-        "elab": closure_hash(os.path.join("selfhost", "front", "elab.loft"), extra=psw),
-        "scope": closure_hash(os.path.join("selfhost", "compare", "scoped.loft"), extra=(ssw, scope_port)),
-        "backend": closure_hash(os.path.join("selfhost", "bench", "run_front.loft"), extra=(rsw, scope_port), exclude_el=True),
-        "front": closure_hash(os.path.join("selfhost", "bench", "run_front.loft"), extra=(rsw, scope_port)),
+        "elab": closure_hash(elab_rel, extra=psw),
+        "scope": closure_hash(mid_rel, extra=(ssw, scope_port)),
+        "backend": closure_hash((mid_rel, vm_rel), extra=(rsw, scope_port)),
+        "front": closure_hash((elab_rel, mid_rel, vm_rel), extra=(rsw, scope_port)),
         "cgen": closure_hash(os.path.join("selfhost", "front", "cgen.loft"), extra=(rsw, cgen_assume)),
         "psw_tag": _tag(psw),
         "ssw_tag": _tag(ssw),

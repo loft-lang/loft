@@ -303,7 +303,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     }
     rc
   };
-  row = el_ir::cl(e, "OpGetVectorNullable", [v, ir::NdInt { n: es }, i]);
+  row = el::cl(e, "OpGetVectorNullable", [v, ir::NdInt { n: es }, i]);
   acc = if (elem is TyReference) || destr { row } else { el_ex_base::elem_read(e, elem, row) };
   if destr {
     dtd = match w.var_tp { TyReference { n: dtdn } => dtdn, _ => -1 };
@@ -323,8 +323,8 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   for bvv in views {
     el_vars::set_skip_free(vars, bvv, "build_parallel_for_ir");
   }
-  stop = el_ir::v_if(el_ir::cl(e, "OpLeInt", [ir::NdVar { n: len_var }, i]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull);
-  step = el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }]));
+  stop = el_ir::v_if(el::cl(e, "OpLeInt", [ir::NdVar { n: len_var }, i]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull);
+  step = el_ir::v_set(idx, el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }]));
   queue = ir::NdCall { def_nr: el::def_nr(e, ln.queue), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
   ops = [
     fill,
@@ -393,8 +393,8 @@ fn rewrite_whole_binds(e: el::El, n: ir::Node, var: integer, accessor: ir::Node,
         }
         return ir::NdInsert { items: [
           el_ir::v_set(t, ir::NdNull),
-          el_ir::cl(e, "OpDatabase", [ir::NdVar { n: t }, ir::NdInt { n: kt }]),
-          el_ir::cl(e, "OpCopyRecord", [accessor, ir::NdVar { n: t }, ir::NdInt { n: kt }])
+          el::cl(e, "OpDatabase", [ir::NdVar { n: t }, ir::NdInt { n: kt }]),
+          el::cl(e, "OpCopyRecord", [accessor, ir::NdVar { n: t }, ir::NdInt { n: kt }])
         ] };
       }
       ir::NdSet { var: t, inner: rewrite_whole_binds(e, inner, var, accessor, copy_vars, copy_kts) }
@@ -509,9 +509,9 @@ fn lane_read(e: el::El, ln: Lane, i: ir::Node) -> ir::Node {
     return raw;
   }
   if ln.wrap == "ne" {
-    return el_ir::v_if(el_ir::cl(e, "OpEqInt", [raw, ir::NdInt { n: 255 }]), el_ir::cl(e, "OpConvBoolFromNull", []), el_ir::cl(e, "OpNeInt", [raw, ir::NdInt { n: 0 }]));
+    return el_ir::v_if(el::cl(e, "OpEqInt", [raw, ir::NdInt { n: 255 }]), el::cl(e, "OpConvBoolFromNull", []), el::cl(e, "OpNeInt", [raw, ir::NdInt { n: 0 }]));
   }
-  el_ir::cl(e, ln.wrap, [raw])
+  el::cl(e, ln.wrap, [raw])
 }
 
 // `build_parallel_for_ir`'s route for a worker answering `ret`: the wide lane for an 8-byte
@@ -1086,7 +1086,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, h: integer, bound: ir::Type
       }
       rc
     };
-    row = el_ir::cl(e, "OpGetVectorNullable", [v, ir::NdInt { n: es }, i]);
+    row = el::cl(e, "OpGetVectorNullable", [v, ir::NdInt { n: es }, i]);
     acc = if (elem is TyReference) { row } else { el_ex_base::elem_read(e, elem, row) };
     views: vector<integer> = [];
     code = lower_whole_binds(e, vars, code, plan.elem_var, acc, views);
@@ -1094,8 +1094,8 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, h: integer, bound: ir::Type
     for bvv in views {
       el_vars::set_skip_free(vars, bvv, "build_parallel_for_ir");
     }
-    stop = el_ir::v_if(el_ir::cl(e, "OpLeInt", [ir::NdVar { n: len_var }, i]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull);
-    step = el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }]));
+    stop = el_ir::v_if(el::cl(e, "OpLeInt", [ir::NdVar { n: len_var }, i]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull);
+    step = el_ir::v_set(idx, el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }]));
     queue = ir::NdCall { def_nr: el::def_nr(e, ln.queue), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
     ops = [
       fill,

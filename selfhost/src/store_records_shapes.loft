@@ -8,7 +8,6 @@
 use ir;
 use own;
 use binds;
-use bgen_set;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_story::*;
@@ -926,7 +925,7 @@ fn join_witness(r: Run, nid: integer, x: integer, val: ir::Node) -> integer? {
     }
     return null;
   }
-  rb = bgen_set::re_bind_of(r.b, r.ops.own_ops, r.defs, r.d_nr, x, val);
+  rb = binds::re_bind_of(r.b, r.ops.own_ops, r.defs, r.d_nr, x, val);
   if rb.arm == "R1" {
     return rb.base;
   }

@@ -713,6 +713,20 @@ pub fn reset_uses(el: El) {
   el.deferred_imports = [];
 }
 
+// Whether `src` is a source elaborated in this compilation unit (the main program or a library
+// loaded during this run, not `STD_SOURCE` and not a frozen `TestBase` preloaded library).
+pub fn is_active_source(el: El, src: integer) -> boolean {
+  if src == STD_SOURCE {
+    return false;
+  }
+  for u in el.preloaded_uses {
+    if u.source == src {
+      return false;
+    }
+  }
+  true
+}
+
 // `Data::use_exists`.
 pub fn use_exists(el: El, name: text) -> boolean {
   el.use_names[name] != null
@@ -1035,6 +1049,11 @@ pub fn def_nr(el: El, name: text) -> integer {
     return d;
   }
   source_nr(el, STD_SOURCE, name)
+}
+
+// `Parser::cl`: a call of the definition named `op`.
+pub fn cl(el: El, op: text, args: vector<ir::Node>) -> ir::Node {
+  ir::NdCall { def_nr: def_nr(el, op), args: args }
 }
 
 // `Parser::prelude_shadowed`: a name this source has not defined yet that a standard library

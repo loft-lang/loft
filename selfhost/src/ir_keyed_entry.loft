@@ -16,7 +16,6 @@ use scope_fn;
 use lower;
 use types;
 use opt_push;
-use el_types;
 use ir_pass_tree;
 use ir_keyed_place;
 
@@ -589,7 +588,7 @@ fn subscript_replacement(b: ir::Bundle, stmt: ir::Node, d: integer, calls: Calls
     return [];
   }
   f = b.data.definitions[d]!.variables;
-  entry = add(temps, el_types::without_deps(scope_fn::tp(f, ks.buf)), scope);
+  entry = add(temps, ir_pass_tree::without_deps(scope_fn::tp(f, ks.buf)), scope);
   stmts: vector<ir::Node> = [];
   writes: vector<ir::Node> = [];
   for op in ks.body {

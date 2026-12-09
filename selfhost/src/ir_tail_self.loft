@@ -12,7 +12,6 @@ use ir;
 use scope_fn;
 use lower;
 use cgen_types;
-use el;
 use ir_pass_tree;
 use ir_tail_frame;
 
@@ -471,7 +470,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
   fid = lower::find(b, "OpFreeRefIfDistinct") ?? -1;
   null_ref = lower::find(b, "OpNullRefSentinel") ?? -1;
   for def in b.data.definitions {
-    if !ir_pass_tree::has_body(def) || el::is_operator(def) || def.rust != "" || def.native != "" {
+    if !ir_pass_tree::has_body(def) || ir_pass_tree::is_operator(def) || def.rust != "" || def.native != "" {
       continue;
     }
     d = def#index;

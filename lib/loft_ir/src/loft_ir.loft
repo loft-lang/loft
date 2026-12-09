@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @PLN242 — `loft_ir` compiler/runtime library package entry.
+
+use crt;
+pub use ir::*;
+use load;
+use types;
+use ptypes;
+use consts;
+use ops;
+use eq;
+use fold;
+use narrow;
+use show;
+use el_ir;
+use frame;
+use own;
+use binds;
+use loop_shape;
+use ret_adopt;
+use lower;
+use char_walk;

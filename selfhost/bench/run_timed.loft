@@ -9,6 +9,8 @@
 // the line beside the Rust interpreter's phases.  A construct the loft interpreter does not carry is reported as
 // `refused: <reason>` with exit 3.
 #cwd
+use loft_ir;
+use loft_vm;
 use load;
 use lower;
 use run;

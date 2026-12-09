@@ -1,0 +1,691 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 / @PLN239 P4 S2 (`@FR-F-ParamRebind`) — `src/opt/param_rebind.rs` transcribed: a rebound
+// heap parameter's store owned by its witness slot `w`, replacing runtime `OpFreeRefIfDistinct`
+// guards with compile-time `OpFreeRef(w)`.
+
+use ir;
+use own;
+use binds;
+use scope_fn;
+use lower;
+use ir_pass_tree;
+use ir_buffer_guards;
+
+struct Ops {
+  field: integer,
+  guarded: integer,
+  put: integer,
+  free: integer,
+  sentinel: integer,
+  mint: integer,
+  null_ref: integer,
+  own_ops: own::Ops
+}
+
+struct WitnessPair {
+  c: integer,
+  w: integer
+}
+
+struct Rebind {
+  value: integer,
+  writes: integer,
+  fresh: boolean
+}
+
+struct DeferredRebind {
+  value: integer,
+  writes: integer,
+  fresh: boolean,
+  keep: integer
+}
+
+fn var_is(v: ir::Node, x: integer) -> boolean {
+  (ir_pass_tree::var_of(v) ?? -1) == x
+}
+
+fn call_is_2(v: ir::Node, op: integer, a0: integer, a1: integer) -> boolean {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr: g, args } => g == op && len(args) == 2 && var_is(args[0]!, a0) && var_is(args[1]!, a1),
+    _ => false
+  }
+}
+
+fn call_is_1(v: ir::Node, op: integer, a0: integer) -> boolean {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr: g, args } => g == op && len(args) == 1 && var_is(args[0]!, a0),
+    _ => false
+  }
+}
+
+fn collect_entry_witnesses(n: ir::Node, f: ir::Function, ops: Ops, out: &vector<WitnessPair>) {
+  match n {
+    NdCall { def_nr: g, args } => if g == ops.put && len(args) == 2 {
+      w = ir_pass_tree::var_of(args[0]!) ?? -1;
+      c = ir_pass_tree::var_of(args[1]!) ?? -1;
+      if w >= 0 && w < len(f.variables) && c >= 0 && c < len(f.variables) {
+        vw = f.variables[w]!;
+        vc = f.variables[c]!;
+        if vc.argument && !vw.argument && !vc.captured && !vw.captured && !(scope_fn::base(vc.type_def[0] ?? ir::TyVoid) is TyRefVar) {
+          out += [WitnessPair { c: c, w: w }];
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    collect_entry_witnesses(ch, f, ops, out);
+  }
+}
+
+struct FreshBufScan {
+  ok: boolean
+}
+
+fn walk_fresh_buffer(b: ir::Bundle, n: ir::Node, buf: integer, free_op: integer, st: FreshBufScan) {
+  if !st.ok {
+    return;
+  }
+  match n {
+    NdSet { var: x, inner: val } => if x == buf {
+      if !(scope_fn::unspan(val) is NdNull) {
+        st.ok = false;
+      }
+    },
+    NdCall { def_nr: g, args: a } => {
+      if g == free_op && len(a) == 1 && var_is(a[0]!, buf) {
+      } else {
+        cnt = 0;
+        for arg in a {
+          if var_is(arg, buf) {
+            cnt += 1;
+          }
+        }
+        if cnt > 0 {
+          nm = ir_pass_tree::def_name(b, g);
+          if nm.starts_with("Op") || cnt != 1 || !var_is(a[len(a) - 1]!, buf) {
+            st.ok = false;
+          }
+        }
+      }
+    },
+    NdIter { var: ix } => if ix == buf { st.ok = false; },
+    NdTupleGet { var: gx } => if gx == buf { st.ok = false; },
+    NdTuplePut { var: px } => if px == buf { st.ok = false; },
+    NdFnRef { var: fx } => if fx == buf { st.ok = false; },
+    NdFnRefDnr { n: dx } => if dx == buf { st.ok = false; },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    walk_fresh_buffer(b, ch, buf, free_op, st);
+  }
+}
+
+fn fresh_buffer(b: ir::Bundle, code: ir::Node, buf: integer, d: integer, free_op: integer) -> boolean {
+  f = b.data.definitions[d]!.variables;
+  if buf < 0 || buf >= len(f.variables) {
+    return false;
+  }
+  vr = f.variables[buf]!;
+  if vr.argument || vr.captured {
+    return false;
+  }
+  st = FreshBufScan { ok: true };
+  walk_fresh_buffer(b, code, buf, free_op, st);
+  st.ok
+}
+
+fn list_ops(n: ir::Node) -> vector<ir::Node>? {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => block[0]!.operators,
+    NdLoop { block } => block[0]!.operators,
+    NdInsert { items } => items,
+    _ => null
+  }
+}
+
+fn walk_minted_only(b: ir::Bundle, n: ir::Node, x: integer, mint: integer) -> boolean {
+  bad = match n {
+    NdSet { var: y, inner: val } => y == x && !(scope_fn::unspan(val) is NdNull),
+    NdCall { def_nr: g, args: a } => g != mint && len(a) > 0 && var_is(a[0]!, x) && ir_buffer_guards::writes_slot_here(b, n, x, true),
+    _ => false
+  };
+  if bad {
+    return true;
+  }
+  for ch in scope_fn::children(n) {
+    if walk_minted_only(b, ch, x, mint) {
+      return true;
+    }
+  }
+  false
+}
+
+fn minted_only(b: ir::Bundle, code: ir::Node, d: integer, x: integer, ops: Ops) -> boolean {
+  f = b.data.definitions[d]!.variables;
+  if x < 0 || x >= len(f.variables) {
+    return false;
+  }
+  vr = f.variables[x]!;
+  if vr.argument || vr.captured {
+    return false;
+  }
+  !walk_minted_only(b, code, x, ops.mint)
+}
+
+fn is_var_copy_rebind(b: ir::Bundle, own_ops: own::Ops, d: integer, param: integer, val: ir::Node, src: integer) -> boolean {
+  f = b.data.definitions[d]!.variables;
+  if param < 0 || param >= len(f.variables) || src < 0 || src >= len(f.variables) || src == param {
+    return false;
+  }
+  tp = f.variables[param]!.type_def[0] ?? ir::TyVoid;
+  owned_ref = binds::owned_ref(b, own_ops, d, f, param, val);
+  witnessed = binds::owner_witness(f, param) != null;
+  reads_v = binds::reads_var(val, param);
+  buffer_kept = !reads_v && binds::rebind_keeps_displaced(f, param) && binds::owns_its_binding(b, f, param, val);
+  if !(owned_ref || witnessed || buffer_kept) || binds::s1_substituted(b, param, val) {
+    return false;
+  }
+  if binds::copies_captured_projection(f, param) && binds::has_no_deps(tp) && !own::is_skip_free(f, param)
+    && !owned_ref && !buffer_kept && !reads_v && !binds::rhs_is_new_record(b, val)
+    && binds::projection_container_var(b, val) != null {
+    return false;
+  }
+  hd = own::heap_def_nr(tp);
+  if hd == null {
+    return false;
+  }
+  sd = own::record_copy_source(b, f, param, src);
+  sd != null && own::copies_as(b, hd!, sd!)
+}
+
+fn fresh_rebind(b: ir::Bundle, code: ir::Node, d: integer, op: ir::Node, param: integer, wit: integer, ops: Ops) -> boolean {
+  match scope_fn::unspan(op) {
+    NdCall { def_nr: m, args } => m == ops.mint && len(args) > 0 && var_is(args[0]!, param),
+    NdSet { var: target, inner: val } => {
+      if target != param {
+        return false;
+      }
+      vu = scope_fn::unspan(val);
+      if vu is NdNull {
+        return true;
+      }
+      match vu {
+        NdCall { def_nr: callee, args } => {
+          if len(args) == 0 && callee == ops.null_ref {
+            return true;
+          }
+          if len(args) == 0 || callee < 0 || callee >= len(b.data.definitions) {
+            return false;
+          }
+          buf = ir_pass_tree::var_of(args[len(args) - 1]!) ?? -1;
+          if buf < 0 || buf == param || buf == wit || b.data.definitions[callee]!.def_type != 1 {
+            return false;
+          }
+          for k in 0..len(args) - 1 {
+            if var_is(args[k]!, buf) {
+              return false;
+            }
+          }
+          ir_buffer_guards::answers_live_buffer(b, callee, []) && fresh_buffer(b, code, buf, d, ops.free)
+        },
+        NdVar { n: src } => src != wit && is_var_copy_rebind(b, ops.own_ops, d, param, val, src),
+        NdBlock { block } => {
+          bops = block[0]!.operators;
+          if len(bops) == 0 {
+            return false;
+          }
+          bx = ir_pass_tree::var_of(bops[len(bops) - 1]!) ?? -1;
+          bx >= 0 && bx != param && bx != wit && minted_only(b, code, d, bx, ops)
+        },
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+fn rebind_at(b: ir::Bundle, code: ir::Node, d: integer, stmts: vector<ir::Node>, at: integer, param: integer, wit: integer, ops: Ops) -> Rebind? {
+  if at + 1 >= len(stmts) {
+    return null;
+  }
+  nxt = stmts[at + 1]!;
+  has_val = at + 2 < len(stmts);
+  if call_is_1(nxt, ops.sentinel, param) {
+    fr = has_val && fresh_rebind(b, code, d, stmts[at + 2]!, param, wit, ops);
+    return Rebind { value: at + 2, writes: 2, fresh: fr };
+  }
+  if has_val {
+    match scope_fn::unspan(nxt) {
+      NdCall { def_nr: op, args } => if op == ops.mint && len(args) > 0 {
+        db = ir_pass_tree::var_of(args[0]!) ?? -1;
+        if db >= 0 && db != param {
+          match scope_fn::unspan(stmts[at + 2]!) {
+            NdSet { var: target, inner: val } => if target == param {
+              match scope_fn::unspan(val) {
+                NdCall { def_nr: get_op, args: gargs } => if get_op == ops.field && len(gargs) > 0 && var_is(gargs[0]!, db) {
+                  return Rebind { value: at + 2, writes: 1, fresh: minted_only(b, code, d, db, ops) };
+                },
+                _ => {}
+              }
+            },
+            _ => {}
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  null
+}
+
+struct KeepScan {
+  named: integer,
+  other: boolean
+}
+
+fn walk_keep_uses(n: ir::Node, keep: integer, st: KeepScan) {
+  match n {
+    NdVar { n: y } => if y == keep { st.named += 1; },
+    NdSet { var: sy, inner: val } => if sy == keep && !(scope_fn::unspan(val) is NdNull) { st.other = true; },
+    NdIter { var: iy } => if iy == keep { st.other = true; },
+    NdTupleGet { var: gy } => if gy == keep { st.other = true; },
+    NdTuplePut { var: py } => if py == keep { st.other = true; },
+    NdFnRef { var: fy } => if fy == keep { st.other = true; },
+    NdFnRefDnr { n: dy } => if dy == keep { st.other = true; },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    walk_keep_uses(ch, keep, st);
+  }
+}
+
+fn deferred_at(b: ir::Bundle, code: ir::Node, d: integer, stmts: vector<ir::Node>, at: integer, param: integer, wit: integer, ops: Ops) -> DeferredRebind? {
+  if at < 3 || at >= len(stmts) {
+    return null;
+  }
+  keep = -1;
+  match scope_fn::unspan(stmts[at]!) {
+    NdCall { def_nr: g, args: a } => {
+      if g != ops.guarded || len(a) != 2 || !var_is(a[1]!, wit) {
+        return null;
+      }
+      keep = ir_pass_tree::var_of(a[0]!) ?? -1;
+    },
+    _ => return null
+  }
+  if keep < 0 || keep == param || keep == wit {
+    return null;
+  }
+  val_stmt = stmts[at - 1]!;
+  is_param_set = match scope_fn::unspan(val_stmt) { NdSet { var: t } => t == param, _ => false };
+  if !call_is_2(stmts[at - 3]!, ops.put, keep, param) || !call_is_1(stmts[at - 2]!, ops.sentinel, param) || !is_param_set {
+    return null;
+  }
+  ks = KeepScan { named: 0, other: false };
+  walk_keep_uses(code, keep, ks);
+  if ks.other || ks.named != 2 {
+    return null;
+  }
+  DeferredRebind { value: at, writes: 2, fresh: fresh_rebind(b, code, d, val_stmt, param, wit, ops), keep: keep }
+}
+
+fn rebinds_slot(b: ir::Bundle, n: ir::Node, c: integer) -> boolean {
+  if !ir_buffer_guards::writes_slot_here(b, n, c, false) {
+    return false;
+  }
+  match n {
+    NdCall { def_nr: g, args: a } => if len(a) > 0 && var_is(a[0]!, c) {
+      nm = ir_pass_tree::def_name(b, g);
+      if nm.starts_with("OpClear") || nm.starts_with("OpAppend") {
+        return false;
+      }
+    },
+    _ => {}
+  }
+  true
+}
+
+fn mentions_var_node(n: ir::Node, c: integer) -> boolean {
+  match n {
+    NdVar { n: x } => if x == c { return true; },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    if mentions_var_node(ch, c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn exit_release(b: ir::Bundle, stmts: vector<ir::Node>, from: integer, c: integer, top: boolean) -> boolean {
+  total = len(stmts);
+  for k in from..total {
+    u = scope_fn::unspan(stmts[k]!);
+    match u {
+      NdReturn { inner: e } => return !mentions_var_node(e, c),
+      NdCall { def_nr: g, args: a } => {
+        if !ir_pass_tree::def_name(b, g).starts_with("OpFree") {
+          return false;
+        }
+        for arg in a {
+          if mentions_var_node(arg, c) {
+            return false;
+          }
+        }
+      },
+      NdVar { n: x } => if top && k + 1 == total {
+        return x != c;
+      } else {
+        return false;
+      },
+      _ => return false
+    }
+  }
+  top
+}
+
+struct VerdictScan {
+  uses: integer,
+  allowed: integer,
+  bad_init: boolean,
+  puts: integer,
+  releases: integer,
+  put_statements: integer,
+  writes: integer,
+  rebinds: integer,
+  guards: integer,
+  expected: integer,
+  fresh: boolean,
+  last: boolean,
+  deferred: integer
+}
+
+fn walk_verdict_uses(b: ir::Bundle, n: ir::Node, c: integer, w: integer, ops: Ops, st: VerdictScan) {
+  match n {
+    NdVar { n: x } => if x == w { st.uses += 1; },
+    NdSet { var: sx, inner: val } => if sx == w && !(scope_fn::unspan(val) is NdNull) { st.bad_init = true; },
+    NdIter { var: ix } => if ix == w { st.bad_init = true; },
+    NdTupleGet { var: gx } => if gx == w { st.bad_init = true; },
+    NdTuplePut { var: px } => if px == w { st.bad_init = true; },
+    NdFnRef { var: fx } => if fx == w { st.bad_init = true; },
+    NdFnRefDnr { n: dx } => if dx == w { st.bad_init = true; },
+    _ => {
+      if call_is_2(n, ops.guarded, c, w) {
+        st.allowed += 1;
+      } else if call_is_2(n, ops.put, w, c) {
+        st.allowed += 1;
+        st.puts += 1;
+      } else {
+        match n {
+          NdCall { def_nr: g, args: a } => if g == ops.guarded && len(a) == 2 && var_is(a[1]!, w) {
+            k = ir_pass_tree::var_of(a[0]!) ?? -1;
+            if k >= 0 && k != c && k != w {
+              st.allowed += 1;
+              st.releases += 1;
+            }
+          },
+          _ => {}
+        }
+      }
+    }
+  }
+  if rebinds_slot(b, n, c) {
+    st.writes += 1;
+  }
+  // `any_node` visits a `Span` AND the list inside it (`list(n)` peels `Span` in Rust's
+  // `any_node`, wait: only count unspanned lists once? No! In Rust `list(n)` matches
+  // `n.unspan()`, so a `Span(Block)` would count twice! Wait: top-level blocks/loops/inserts in
+  // loft IR are only wrapped in Span when expression-blocks; match unspanned `n` directly here so
+  // `Span` delegates to its child!)
+  match n {
+    NdBlock { block } => {
+      for s in block[0]!.operators {
+        if call_is_2(s, ops.put, w, c) {
+          st.put_statements += 1;
+        }
+      }
+    },
+    NdLoop { block } => {
+      for s in block[0]!.operators {
+        if call_is_2(s, ops.put, w, c) {
+          st.put_statements += 1;
+        }
+      }
+    },
+    NdInsert { items } => {
+      for s in items {
+        if call_is_2(s, ops.put, w, c) {
+          st.put_statements += 1;
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    walk_verdict_uses(b, ch, c, w, ops, st);
+  }
+}
+
+fn walk_verdict_lists(b: ir::Bundle, code: ir::Node, d: integer, n: ir::Node, is_top: boolean, c: integer, w: integer, ops: Ops, st: VerdictScan) {
+  match n {
+    NdSpan { inner } => {
+      walk_verdict_lists(b, code, d, inner, is_top, c, w, ops, st);
+      return;
+    },
+    _ => {}
+  }
+  has_list = false;
+  o: vector<ir::Node> = [];
+  match n {
+    NdBlock { block } => { has_list = true; o = block[0]!.operators; },
+    NdLoop { block } => { has_list = true; o = block[0]!.operators; },
+    NdInsert { items } => { has_list = true; o = items; },
+    _ => {}
+  }
+  if has_list {
+    for i in 0..len(o) {
+      dr = deferred_at(b, code, d, o, i, c, w, ops);
+      if dr != null {
+        st.deferred += 1;
+        st.rebinds += 1;
+        st.expected += dr!.writes;
+        if !dr!.fresh {
+          st.fresh = false;
+        }
+      } else if call_is_2(o[i]!, ops.guarded, c, w) {
+        st.guards += 1;
+        rb = rebind_at(b, code, d, o, i, c, w, ops);
+        if rb != null {
+          st.rebinds += 1;
+          st.expected += rb!.writes;
+          if !rb!.fresh {
+            st.fresh = false;
+          }
+        } else if !exit_release(b, o, i + 1, c, is_top) {
+          st.last = false;
+        }
+      }
+    }
+  }
+  for ch in scope_fn::children(n) {
+    walk_verdict_lists(b, code, d, ch, false, c, w, ops, st);
+  }
+}
+
+fn verdict_ok(b: ir::Bundle, code: ir::Node, d: integer, c: integer, w: integer, ops: Ops) -> boolean {
+  st = VerdictScan {
+    uses: 0, allowed: 0, bad_init: false, puts: 0, releases: 0, put_statements: 0,
+    writes: 0, rebinds: 0, guards: 0, expected: 0, fresh: true, last: true, deferred: 0
+  };
+  walk_verdict_uses(b, code, c, w, ops, st);
+  if st.bad_init || st.uses != st.allowed || st.puts != 1 || st.put_statements != 1 {
+    return false;
+  }
+  walk_verdict_lists(b, code, d, code, true, c, w, ops, st);
+  st.deferred == st.releases
+    && st.fresh
+    && st.last
+    && st.rebinds > 0
+    && st.writes == st.guards + st.expected
+}
+
+fn put_may_pass_walk(b: ir::Bundle, n: ir::Node, w: integer, c: integer) -> boolean {
+  bad = match n {
+    NdReturn => true,
+    NdBreak => true,
+    NdContinue => true,
+    NdYield => true,
+    NdVar { n: x } => x == w,
+    NdSet { var: sx } => sx == w,
+    _ => false
+  };
+  if bad || rebinds_slot(b, n, c) {
+    return true;
+  }
+  for ch in scope_fn::children(n) {
+    if put_may_pass_walk(b, ch, w, c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn put_may_pass(b: ir::Bundle, s: ir::Node, w: integer, c: integer) -> boolean {
+  !put_may_pass_walk(b, s, w, c)
+}
+
+fn replace_unspanned(op: ir::Node, rep: ir::Node) -> ir::Node {
+  match op {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_unspanned(inner, rep) },
+    _ => rep
+  }
+}
+
+fn apply_stmts(b: ir::Bundle, snapshot: ir::Node, d: integer, stmts: vector<ir::Node>, has_value: boolean, param: integer, wit: integer, ops: Ops) -> vector<ir::Node> {
+  end = len(stmts) - (if has_value && len(stmts) > 0 { 1 } else { 0 });
+  def_ats: vector<integer> = [];
+  def_keeps: vector<integer> = [];
+  for at in 0..len(stmts) {
+    dr = deferred_at(b, snapshot, d, stmts, at, param, wit, ops);
+    if dr != null {
+      def_ats += [at];
+      def_keeps += [dr!.keep];
+    }
+  }
+  saves: vector<integer> = [];
+  for at in 0..len(stmts) {
+    if scope_fn::has(def_ats, at) {
+      saves += [at];
+    } else if call_is_2(stmts[at]!, ops.guarded, param, wit) {
+      rb = rebind_at(b, snapshot, d, stmts, at, param, wit, ops);
+      if rb != null {
+        pos = rb!.value;
+        while pos + 1 < end && put_may_pass(b, stmts[pos + 1]!, wit, param) {
+          pos += 1;
+        }
+        saves += [pos];
+      }
+    }
+  }
+  out: vector<ir::Node> = [];
+  for idx in 0..len(stmts) {
+    op = stmts[idx]!;
+    drop_put = call_is_2(op, ops.put, wit, param);
+    if !drop_put {
+      for dk in def_keeps {
+        if call_is_2(op, ops.put, dk, param) {
+          drop_put = true;
+        }
+      }
+    }
+    if drop_put {
+      if scope_fn::has(saves, idx) {
+        out += [ir::NdCall { def_nr: ops.put, args: [ir::NdVar { n: wit }, ir::NdVar { n: param }] }];
+      }
+      continue;
+    }
+    if call_is_2(op, ops.guarded, param, wit) || scope_fn::has(def_ats, idx) {
+      op = replace_unspanned(op, ir::NdCall { def_nr: ops.free, args: [ir::NdVar { n: wit }] });
+    }
+    out += [op];
+    if scope_fn::has(saves, idx) {
+      out += [ir::NdCall { def_nr: ops.put, args: [ir::NdVar { n: wit }, ir::NdVar { n: param }] }];
+    }
+  }
+  out
+}
+
+fn apply_node(b: ir::Bundle, snapshot: ir::Node, d: integer, n: ir::Node, param: integer, wit: integer, ops: Ops) -> ir::Node {
+  kids = scope_fn::children(n);
+  rebuilt = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for ch in kids { apply_node(b, snapshot, d, ch, param, wit, ops) }]) };
+  match rebuilt {
+    NdBlock { block } => {
+      bl = block[0]!;
+      has_val = !(scope_fn::base(bl.result[0] ?? ir::TyVoid) is TyVoid);
+      ir::NdBlock { block: [ir_pass_tree::with_operators(bl, apply_stmts(b, snapshot, d, bl.operators, has_val, param, wit, ops))] }
+    },
+    NdLoop { block } => {
+      lbl = block[0]!;
+      ir::NdLoop { block: [ir_pass_tree::with_operators(lbl, apply_stmts(b, snapshot, d, lbl.operators, false, param, wit, ops))] }
+    },
+    NdInsert { items } => ir::NdInsert { items: apply_stmts(b, snapshot, d, items, false, param, wit, ops) },
+    _ => rebuilt
+  }
+}
+
+pub fn rewrite_program(b: ir::Bundle) -> integer {
+  if ir_buffer_guards::env_set("LOFT_NO_PARAM_REBIND_OWNER") {
+    return 0;
+  }
+  ops = Ops {
+    field: lower::find(b, "OpGetField") ?? -1,
+    guarded: lower::find(b, "OpFreeRefIfDistinct") ?? -1,
+    put: lower::find(b, "OpPutRef") ?? -1,
+    free: lower::find(b, "OpFreeRef") ?? -1,
+    sentinel: lower::find(b, "OpInitRefSentinel") ?? -1,
+    mint: lower::find(b, "OpDatabase") ?? -1,
+    null_ref: lower::find(b, "OpNullRefSentinel") ?? -1,
+    own_ops: own::ops_of(b)
+  };
+  if ops.guarded < 0 || ops.put < 0 || ops.free < 0 {
+    return 0;
+  }
+  total = 0;
+  for d in b.data.definitions {
+    if !ir_pass_tree::has_body(d)
+      || d.name.starts_with("Op")
+      || d.rust != ""
+      || d.native != ""
+      || (scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyIterator) {
+      continue;
+    }
+    d_nr = d#index;
+    code = d.code[0]!;
+    pairs: vector<WitnessPair> = [];
+    collect_entry_witnesses(code, d.variables, ops, pairs);
+    if len(pairs) == 0 {
+      continue;
+    }
+    accepted: vector<WitnessPair> = [];
+    for pr in pairs {
+      if verdict_ok(b, code, d_nr, pr.c, pr.w, ops) {
+        accepted += [pr];
+      }
+    }
+    if len(accepted) == 0 {
+      continue;
+    }
+    total += len(accepted);
+    for pr in accepted {
+      code = apply_node(b, code, d_nr, code, pr.c, pr.w, ops);
+      b.data.definitions[d_nr].variables.variables[pr.w].skip_free = false;
+    }
+    b.data.definitions[d_nr].code = [code];
+  }
+  total
+}

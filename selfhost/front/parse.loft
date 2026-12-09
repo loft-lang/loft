@@ -5,6 +5,7 @@
 // and parses each source file with the loft front end and writes one line per file: `ok
 // <nodes>` or `fail <line>:<col>` at the farthest token a rule reached, with that token.
 #cwd
+use loft_syntax;
 use lex;
 use syntax;
 

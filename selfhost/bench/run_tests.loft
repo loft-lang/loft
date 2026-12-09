@@ -5,6 +5,12 @@
 //   `run_tests <run image> <program.loft[::selector]> <program image> <std image>`
 //   `run_tests --check-ann <program.loft>`
 #cwd
+use loft_syntax;
+use loft_testkit;
+use loft_ir;
+use loft_opt;
+use loft_bgen;
+use loft_vm;
 use lil_test_ann;
 use lil_test_run;
 

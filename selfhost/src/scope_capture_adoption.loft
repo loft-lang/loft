@@ -1244,6 +1244,9 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
       cap = scope_capture_builds::owner_slot_capture(b, record, a);
       if cap != "" {
         c = scope_fn::var(f, cap);
+        if c >= 0 && scope_fn::is_argument(f, c) {
+          continue;
+        }
         if c < 0 || !owner_slot_takes(b, f, builds, record, c) {
           never += [record * 65536 + a];
         }

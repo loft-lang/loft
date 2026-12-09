@@ -2492,15 +2492,15 @@ pub(crate) fn keyed_local_type_in(
 
 #[cfg(test)]
 mod tests {
-    /// The writer's format number is the one the runner is built with: `selfhost/src/ir.loft`
+    /// The writer's format number is the one the runner is built with: `lib/loft_ir/src/ir.loft`
     /// spells it `pub RUN_IMAGE_FORMAT = <n>;`.
     #[test]
     fn the_run_image_format_is_the_loft_schemas() {
         let src = crate::file_access::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/selfhost/src/ir.loft"
+            "/lib/loft_ir/src/ir.loft"
         ))
-        .expect("selfhost/src/ir.loft");
+        .expect("lib/loft_ir/src/ir.loft");
         let n: i64 = src
             .lines()
             .find_map(|l| {

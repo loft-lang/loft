@@ -332,10 +332,10 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if fn_walk {
     ft = el_types::without_deps(el_types::base(elem));
     fi = ir::NdVar { n: idx };
-    fread = el_ir::v_block([el_ir::cl(e, "OpGetInt4", [el_ir::cl(e, "OpGetVectorNullable", [ir::NdVar { n: vec }, ir::NdInt { n: 4 }, fi]), ir::NdInt { n: 0 }]), el_ir::cl(e, "OpNullRefSentinel", [])], ft, "fn_ref_field_read");
-    fnext = el_ir::v_block([el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [fi, ir::NdInt { n: 1 }])), fread], ft, "iter next");
+    fread = el_ir::v_block([el::cl(e, "OpGetInt4", [el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: vec }, ir::NdInt { n: 4 }, fi]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", [])], ft, "fn_ref_field_read");
+    fnext = el_ir::v_block([el_ir::v_set(idx, el::cl(e, "OpAddInt", [fi, ir::NdInt { n: 1 }])), fread], ft, "iter next");
     fbrk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
-    fend = el_ir::v_if(el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpLtInt", [ir::NdInt { n: 0 }, ir::NdFnRefDnr { n: lv }])]), fbrk, ir::NdNull);
+    fend = el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpLtInt", [ir::NdInt { n: 0 }, ir::NdFnRefDnr { n: lv }])]), fbrk, ir::NdNull);
     fsteps: vector<ir::Node> = [el_ir::v_set(lv, fnext), fend];
     fsteps += heads;
     if fc != null {
@@ -354,7 +354,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   i = ir::NdVar { n: idx };
   brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
   past_end = vector_past_end(e, vec, idx);
-  before = el_ir::v_if(el_ir::cl(e, "OpLtInt", [i, ir::NdInt { n: 0 }]), brk, ir::NdNull);
+  before = el_ir::v_if(el::cl(e, "OpLtInt", [i, ir::NdInt { n: 0 }]), brk, ir::NdNull);
   elem_tp = el_vars::tp(vars, lv);
   step_v = el_ex_walk::split_loop_item_view(e, vars, lv, elem_tp, x.tp, false, el_ex_walk::block_after_pos(e, h.body), el_ex_walk::body_and_filter(b.code, fc));
   steps: vector<ir::Node> = [el_ir::v_set(step_v, next), past_end, before];
@@ -367,7 +367,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   }
   steps += [b.code];
   lp = el_ir::v_loop(steps, "For loop");
-  start = if rev { el_ir::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } };
+  start = if rev { el::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } };
   el_ex_null::counted(e, cnt, ex(el_ir::v_block([el_ir::v_set(vec, x.code), el_ir::v_set(idx, start), lp], ir::TyVoid, "For block"), ir::TyVoid))
 }
 
@@ -505,8 +505,8 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   gv = ir::NdVar { n: g };
   brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
   steps: vector<ir::Node> = [
-    el_ir::v_set(lv, el_ir::cl(e, "OpCoroutineNext", [gv] + ops)),
-    el_ir::v_if(el_ir::cl(e, "OpCoroutineExhausted", [gv]), brk, ir::NdNull)
+    el_ir::v_set(lv, el::cl(e, "OpCoroutineNext", [gv] + ops)),
+    el_ir::v_if(el::cl(e, "OpCoroutineExhausted", [gv]), brk, ir::NdNull)
   ];
   if fc != null {
     steps += heads;
@@ -665,7 +665,7 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
     return null;
   }
   i = ir::NdVar { n: idx };
-  get = if record && !e.first_pass && linked_record(e, elem) { el_ir::cl(e, "OpVectorRefNullable", [ir::NdVar { n: vec }, i]) } else { el_ir::cl(e, "OpGetVectorNullable", [ir::NdVar { n: vec }, ir::NdInt { n: size }, i]) };
+  get = if record && !e.first_pass && linked_record(e, elem) { el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: vec }, i]) } else { el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: vec }, ir::NdInt { n: size }, i]) };
   if !record {
     get = elem_read(e, elem, get);
   }
@@ -675,7 +675,7 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
   // (A tagged `__nullable<S>` element is the slot itself: its tag is at the element's start.)
   // (A LINKED element is read through its id, `OpVectorRefNullable`: the record itself.)
   if record && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) && !linked_record(e, elem) {
-    get = el_ir::cl(e, "OpGetField", [get, ir::NdInt { n: 0 }, ir::NdInt { n: pk }]);
+    get = el::cl(e, "OpGetField", [get, ir::NdInt { n: 0 }, ir::NdInt { n: pk }]);
   }
   // A tuple element is read as its record.
   // (A vector element keeps the store its inner vector borrows, `vector<integer>["__vdb_3"]`.)
@@ -684,9 +684,9 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
   st = match elem { TyTuple { elems } => ir::TyReference { n: el_types::tuple_def_of(e, elems), dep: [] }, _ => elem };
   // A reversed walk steps down, past the first element to the `i32` null (the "rev step").
   step = if rev {
-    el_ir::v_block([el_ir::v_if(el_ir::cl(e, "OpLeInt", [ir::NdInt { n: 1 }, i]), el_ir::cl(e, "OpMinInt", [i, ir::NdInt { n: 1 }]), ir::NdInt { n: -2147483648 })], ir::TyInteger { spec: i32_spec() }, "rev step")
+    el_ir::v_block([el_ir::v_if(el::cl(e, "OpLeInt", [ir::NdInt { n: 1 }, i]), el::cl(e, "OpMinInt", [i, ir::NdInt { n: 1 }]), ir::NdInt { n: -2147483648 })], ir::TyInteger { spec: i32_spec() }, "rev step")
   } else {
-    el_ir::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }])
+    el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }])
   };
   el_ir::v_block([el_ir::v_set(idx, step), get], st, "iter next")
 }
@@ -694,7 +694,7 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
 // `vector_loop_break`'s forward test: the walk ends past the hoisted vector's last element.
 pub fn vector_past_end(e: el::El, vec: integer, idx: integer) -> ir::Node {
   brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
-  el_ir::v_if(el_ir::cl(e, "OpLeInt", [el_ir::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]), ir::NdVar { n: idx }]), brk, ir::NdNull)
+  el_ir::v_if(el::cl(e, "OpLeInt", [el::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]), ir::NdVar { n: idx }]), brk, ir::NdNull)
 }
 
 // `Parser::parse_vector_for` + `build_comprehension_code` for `v = [for x in src (if f)? { body }]`
@@ -777,7 +777,7 @@ pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::Typ
     o = el_vars::create_unique(vars, "yieldcopy", el_types::without_deps(step));
     el_vars::set_defined(vars, o);
     ops = el_ex_pattern::literal_store(e, vars, o, rows!);
-    ops += [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: o }]), el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: o }, v, ir::NdInt { n: rec }]), ir::NdVar { n: o }];
+    ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: o }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: o }, v, ir::NdInt { n: rec }]), ir::NdVar { n: o }];
     return el_ir::v_block(ops, ir::TyVector { inner: elm, dep: [o] }, "yield_copy");
   }
   if step is TyTuple {
@@ -865,8 +865,8 @@ pub fn yield_from(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   }
   s = ir::NdVar { n: sv };
   lp: vector<ir::Node> = [
-    el_ir::v_set(iv, el_ir::cl(e, "OpCoroutineNext", [s] + ops)),
-    el_ir::v_if(el_ir::cl(e, "OpCoroutineExhausted", [s]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull),
+    el_ir::v_set(iv, el::cl(e, "OpCoroutineNext", [s] + ops)),
+    el_ir::v_if(el::cl(e, "OpCoroutineExhausted", [s]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull),
     ir::NdYield { inner: ir::NdVar { n: iv } }
   ];
   ex(el_ir::v_block([el_ir::v_set(sv, sub.code), el_ir::v_loop(lp, "yield from")], ir::TyVoid, "yield from block"), ir::TyVoid)
@@ -914,7 +914,7 @@ pub fn yield_owned_record(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::T
     et = ir::TyEnum { n: sen, is_ref: true, dep: [] };
     eo = el_vars::work_ref_p2(vars, et);
     ek = ir::NdInt { n: ekt };
-    efill = el_ir::v_block([el_ir::cl(e, "OpDatabase", [ir::NdVar { n: eo }, ek]), el_ir::cl(e, "OpCopyRecord", [v, ir::NdVar { n: eo }, ek])], ir::TyVoid, "yield_copy_fill");
+    efill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: eo }, ek]), el::cl(e, "OpCopyRecord", [v, ir::NdVar { n: eo }, ek])], ir::TyVoid, "yield_copy_fill");
     return el_ir::v_block([el_ir::v_set(eo, ir::NdNull), efill, ir::NdVar { n: eo }], ir::TyEnum { n: sen, is_ref: true, dep: [eo] }, "yield_copy");
   }
   rd = struct_ref(e, step);
@@ -932,7 +932,7 @@ pub fn yield_owned_record(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::T
   kt = el::def(e, rd).known_type;
   o = el_vars::work_ref_p2(vars, ir::TyReference { n: rd, dep: [] });
   k = ir::NdInt { n: kt };
-  fill = el_ir::v_block([el_ir::cl(e, "OpDatabase", [ir::NdVar { n: o }, k]), el_ir::cl(e, "OpCopyRecord", [v, ir::NdVar { n: o }, k])], ir::TyVoid, "yield_copy_fill");
+  fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: o }, k]), el::cl(e, "OpCopyRecord", [v, ir::NdVar { n: o }, k])], ir::TyVoid, "yield_copy_fill");
   el_ir::v_block([el_ir::v_set(o, ir::NdNull), fill, ir::NdVar { n: o }], ir::TyReference { n: rd, dep: [o] }, "yield_copy")
 }
 
@@ -993,11 +993,11 @@ fn par_range(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, par: i
     el_vars::set_var_type(vars, mat, ir::TyVector { inner: int_t, dep: [db] });
     el_vars::set_var_type(vars, celm, ir::TyReference { n: el::def_nr(e, "integer"), dep: [db] });
     dest = ir::NdVar { n: mat };
-    steps = [el_ir::v_set(me, el_ir::v_block(rw.steps, int_t, "Iter range")), el_ir::v_set(comp, ir::NdVar { n: me }), el_ir::cl(e, el_ex_pattern::push_op(int_t), el_ex_pattern::push_args(e, vars, int_t, dest, ir::NdVar { n: comp }))];
+    steps = [el_ir::v_set(me, el_ir::v_block(rw.steps, int_t, "Iter range")), el_ir::v_set(comp, ir::NdVar { n: me }), el::cl(e, el_ex_pattern::push_op(int_t), el_ex_pattern::push_args(e, vars, int_t, dest, ir::NdVar { n: comp }))];
     items = [
-      el_ir::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r!.main_known }]),
-      el_ir::v_set(mat, el_ir::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: r!.vec_known }])),
-      el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
+      el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r!.main_known }]),
+      el_ir::v_set(mat, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: r!.vec_known }])),
+      el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
     ] + (if len(el_ex_pattern::range_init(rw)) > 1 { [ir::NdInsert { items: el_ex_pattern::range_init(rw) }] } else { el_ex_pattern::range_init(rw) }) + [el_ir::v_loop(steps, "For comprehension")];
     // (A range start of more than one statement — a bound held in `_range_end_N` — stays a
     // group of its own.)
@@ -1072,19 +1072,19 @@ fn par_text(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, loo
     dest = ir::NdVar { n: mat };
     steps: vector<ir::Node> = [];
     items: vector<ir::Node> = [
-      el_ir::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r!.main_known }]),
-      el_ir::v_set(mat, el_ir::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: el_ex_base::wrapper_row(e, r!) }])),
-      el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
+      el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r!.main_known }]),
+      el_ir::v_set(mat, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: el_ex_base::wrapper_row(e, r!) }])),
+      el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
     ];
     if walks_txt {
       t = ir::NdVar { n: tv };
       i = ir::NdVar { n: idx };
       steps = [
         el_ir::v_set(me, text_step(e, tv, pos, idx, res)),
-        el_ir::v_if(el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromText", [t])]), brk, ir::NdNull),
-        el_ir::v_if(el_ir::cl(e, "OpLeInt", [el_ir::cl(e, "OpSizeText", [t]), i]), brk, ir::NdNull),
+        el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [t])]), brk, ir::NdNull),
+        el_ir::v_if(el::cl(e, "OpLeInt", [el::cl(e, "OpSizeText", [t]), i]), brk, ir::NdNull),
         el_ir::v_set(comp, ir::NdVar { n: me }),
-        el_ir::cl(e, push, el_ex_pattern::push_args(e, vars, ct, dest, ir::NdVar { n: comp }))
+        el::cl(e, push, el_ex_pattern::push_args(e, vars, ct, dest, ir::NdVar { n: comp }))
       ];
       items += [
         el_ir::v_set(idx, ir::NdInt { n: 0 }),
@@ -1094,10 +1094,10 @@ fn par_text(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, loo
       ];
     } else {
       steps = [
-        el_ir::v_set(me, el_ir::cl(e, "OpCoroutineNext", [ir::NdVar { n: gv }] + ops_next)),
-        el_ir::v_if(el_ir::cl(e, "OpCoroutineExhausted", [ir::NdVar { n: gv }]), brk, ir::NdNull),
+        el_ir::v_set(me, el::cl(e, "OpCoroutineNext", [ir::NdVar { n: gv }] + ops_next)),
+        el_ir::v_if(el::cl(e, "OpCoroutineExhausted", [ir::NdVar { n: gv }]), brk, ir::NdNull),
         el_ir::v_set(comp, ir::NdVar { n: me }),
-        el_ir::cl(e, push, el_ex_pattern::push_args(e, vars, ct, dest, ir::NdVar { n: comp }))
+        el::cl(e, push, el_ex_pattern::push_args(e, vars, ct, dest, ir::NdVar { n: comp }))
       ];
       if !el_ir::is_null(setup) {
         items += [setup];
@@ -1164,25 +1164,25 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
     w = ir::NdVar { n: mat };
     ck = el::def(e, el_d).known_type;
     vk = ir::NdInt { n: r!.vec_known };
-    next = el_ir::v_block([el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }])), el_ir::cl(e, "OpStep", [ir::NdVar { n: state }, src, ir::NdInt { n: on }, ir::NdInt { n: arg }])], elem, "sorted iter next");
+    next = el_ir::v_block([el_ir::v_set(idx, el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }])), el::cl(e, "OpStep", [ir::NdVar { n: state }, src, ir::NdInt { n: on }, ir::NdInt { n: arg }])], elem, "sorted iter next");
     brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
     steps = [
       el_ir::v_set(me, next),
-      el_ir::v_if(el_ir::cl(e, "OpEqRef", [ir::NdVar { n: me }, el_ir::cl(e, "OpNullRefSentinel", [])]), brk, ir::NdNull),
+      el_ir::v_if(el::cl(e, "OpEqRef", [ir::NdVar { n: me }, el::cl(e, "OpNullRefSentinel", [])]), brk, ir::NdNull),
       el_ir::v_set(comp_v, ir::NdVar { n: me }),
-      el_ir::v_set(elm_v, el_ir::cl(e, "OpNewRecord", [w, vk, ir::NdInt { n: 65535 }])),
-      el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: comp_v }, el_ir::cl(e, "OpGetField", [ir::NdVar { n: elm_v }, ir::NdInt { n: 0 }, ir::NdInt { n: ck }]), ir::NdInt { n: ck + 16384 }]),
-      el_ir::cl(e, "OpFinishRecord", [w, ir::NdVar { n: elm_v }, vk, ir::NdInt { n: 65535 }])
+      el_ir::v_set(elm_v, el::cl(e, "OpNewRecord", [w, vk, ir::NdInt { n: 65535 }])),
+      el::cl(e, "OpCopyRecord", [ir::NdVar { n: comp_v }, el::cl(e, "OpGetField", [ir::NdVar { n: elm_v }, ir::NdInt { n: 0 }, ir::NdInt { n: ck }]), ir::NdInt { n: ck + 16384 }]),
+      el::cl(e, "OpFinishRecord", [w, ir::NdVar { n: elm_v }, vk, ir::NdInt { n: 65535 }])
     ];
-    start = el_ir::cl(e, "OpIterate", [src, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
+    start = el::cl(e, "OpIterate", [src, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
     items = [
-      el_ir::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r!.main_known }]),
-      el_ir::v_set(mat, el_ir::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: el_ex_base::wrapper_row(e, r!) }])),
-      el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+      el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r!.main_known }]),
+      el_ir::v_set(mat, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: el_ex_base::wrapper_row(e, r!) }])),
+      el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
       ir::NdInsert { items: [el_ir::v_set(state, start), el_ir::v_set(idx, ir::NdInt { n: -1 })] },
       el_ir::v_loop(steps, "For comprehension")
     ];
-    mx = ex(if scratch >= 0 { ir::NdInsert { items: [el_ir::v_set(scratch, el_ir::cl(e, "n_hash_unsorted", [x.code, ir::NdInt { n: known }])), ir::NdInsert { items: items }] } } else { ir::NdInsert { items: items } }, el_vars::tp(vars, mat));
+    mx = ex(if scratch >= 0 { ir::NdInsert { items: [el_ir::v_set(scratch, el::cl(e, "n_hash_unsorted", [x.code, ir::NdInt { n: known }])), ir::NdInsert { items: items }] } } else { ir::NdInsert { items: items } }, el_vars::tp(vars, mat));
   }
   el_par::par_for(e, vars, el_par::Walk { src_id: h.src_id, id: h.id, x: mx, vec: mat, elem: elem, var_tp: el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, [vdep]), loop_nr: loop_nr }, par, h.body)
 }
@@ -1319,7 +1319,7 @@ fn key_whole_field(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
       }
     }
   }
-  start = el_ir::cl(e, "OpIterate", [fx.code, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
+  start = el::cl(e, "OpIterate", [fx.code, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
   KeyRange { iter: -1, start: start, coll: fx.code, on: on, arg: arg, elem: elem, whole: true, pre: [], ct: ct }
 }
 
@@ -1368,7 +1368,7 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
       }
     }
   }
-  start = el_ir::cl(e, "OpIterate", [ir::NdVar { n: cv }, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
+  start = el::cl(e, "OpIterate", [ir::NdVar { n: cv }, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
   KeyRange { iter: -1, start: start, coll: ir::NdVar { n: cv }, on: on, arg: arg, elem: elem, whole: true, pre: pre, ct: ct }
 }
 
@@ -1527,11 +1527,11 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
   args += [ir::NdInt { n: len(to) }];
   args += to;
   rm_tp = if (ct is TyIndex) { known } else { el::def(e, el_d).known_type };
-  KeyRange { iter: it, start: el_ir::cl(e, "OpIterate", args), coll: coll, on: on, arg: arg, elem: elem, partial: partial, rm_tp: rm_tp, fie: fie, ct: ct }
+  KeyRange { iter: it, start: el::cl(e, "OpIterate", args), coll: coll, on: on, arg: arg, elem: elem, partial: partial, rm_tp: rm_tp, fie: fie, ct: ct }
 }
 
 pub fn key_range_step(e: el::El, kr: KeyRange) -> ir::Node {
-  el_ir::v_block([el_ir::cl(e, "OpStep", [ir::NdVar { n: kr.iter }, kr.coll, ir::NdInt { n: kr.on }, ir::NdInt { n: kr.arg }])], kr.elem, if kr.partial { "Partial key match" } else { "Iterate keys" })
+  el_ir::v_block([el::cl(e, "OpStep", [ir::NdVar { n: kr.iter }, kr.coll, ir::NdInt { n: kr.on }, ir::NdInt { n: kr.arg }])], kr.elem, if kr.partial { "Partial key match" } else { "Iterate keys" })
 }
 
 // `for x in s[lo..hi]`: the key range's iterator started, then each record until the sentinel.
@@ -2006,16 +2006,16 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     el_vars::set_var_type(vars, scratch, scratch_tp);
     sknown = el_schema::keyed_type(e, snap_ct);
     built_scratch = match el_ir::unspan(x.code) { NdCall { def_nr } => el::def(e, def_nr).name == "n_trie_prefix" || el::def(e, def_nr).name == "n_spatial_range", _ => false };
-    snap_fill = el_ir::v_set(scratch, if built_scratch { x.code } else { el_ir::cl(e, if snap_ct is TyHash { if unordered { "n_hash_unsorted" } else { "n_hash_sorted" } } else { "n_radix_sorted" }, [x.code, ir::NdInt { n: sknown }]) });
-    snap_start = el_ir::cl(e, "OpIterate", [ir::NdVar { n: scratch }, ir::NdInt { n: 132 }, ir::NdInt { n: 4 }, ir::NdKeys { keys: el_schema::key_descriptors(e, sknown) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
+    snap_fill = el_ir::v_set(scratch, if built_scratch { x.code } else { el::cl(e, if snap_ct is TyHash { if unordered { "n_hash_unsorted" } else { "n_hash_sorted" } } else { "n_radix_sorted" }, [x.code, ir::NdInt { n: sknown }]) });
+    snap_start = el::cl(e, "OpIterate", [ir::NdVar { n: scratch }, ir::NdInt { n: 132 }, ir::NdInt { n: 4 }, ir::NdKeys { keys: el_schema::key_descriptors(e, sknown) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
   }
   nx: ir::Node? = if snap {
-    el_ir::v_block([el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])), el_ir::cl(e, "OpStep", [ir::NdVar { n: snap_state }, ir::NdVar { n: scratch }, ir::NdInt { n: 132 }, ir::NdInt { n: 4 }])], elem, "sorted iter next")
+    el_ir::v_block([el_ir::v_set(idx, el::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])), el::cl(e, "OpStep", [ir::NdVar { n: snap_state }, ir::NdVar { n: scratch }, ir::NdInt { n: 132 }, ir::NdInt { n: 4 }])], elem, "sorted iter next")
   } else if keyed && kr!.whole {
-    el_ir::v_block([el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])), rs_kr.step], elem, "sorted iter next")
+    el_ir::v_block([el_ir::v_set(idx, el::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])), rs_kr.step], elem, "sorted iter next")
   } else if keyed { rr_kr.next } else if ranged { el_ir::v_block(rw!.steps, elem, "Iter range") } else if sliced { el_ex_vector::slice_read(e, vars, ss!, rev: rev) } else if texted { text_step(e, ttv, tpos, idx, tres) } else if gen {
     gops = next_operands(elem);
-    if len(gops) == 0 { null } else { el_ir::cl(e, "OpCoroutineNext", [ir::NdVar { n: gvar }] + gops) }
+    if len(gops) == 0 { null } else { el::cl(e, "OpCoroutineNext", [ir::NdVar { n: gvar }] + gops) }
   } else { vector_step(e, vec, idx, elem, rev: rev) };
   if nx != null && !keep_ok && len(wk_list) > 0 {
     nx = el_ex_walk::step_by_position(e, nx!);
@@ -2038,14 +2038,14 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     el_vars::depend(vars, v, pre_db);
     if reads_dest {
       deferred_repoint = true;
-      dest = el_ir::cl(e, "OpGetField", [ir::NdVar { n: pre_db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }]);
+      dest = el::cl(e, "OpGetField", [ir::NdVar { n: pre_db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }]);
     }
   }
   ren_bsrc = -1;
   if reads_dest && (arg_vec_dest || deferred_repoint) {
     bsrc = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: elem_tp, dep: [] });
     el_vars::set_defined(vars, bsrc);
-    snap_ops = el_ex_pattern::literal_store(e, vars, bsrc, r) + [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: bsrc }, ir::NdVar { n: v }, ir::NdInt { n: snap_row }])];
+    snap_ops = el_ex_pattern::literal_store(e, vars, bsrc, r) + [el::cl(e, "OpAppendVector", [ir::NdVar { n: bsrc }, ir::NdVar { n: v }, ir::NdInt { n: snap_row }])];
     ren_bsrc = bsrc;
   }
   x_code = if ren_bsrc >= 0 { el_ex_base::rename_var(x.code, v, ren_bsrc) } else { x.code };
@@ -2067,16 +2067,16 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   if keyed || snap {
     steps += [el_ir::v_if(el_ex_walk::item_absent_node(e, step_v, elem), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
   } else if gen {
-    steps += [el_ir::v_if(el_ir::cl(e, "OpCoroutineExhausted", [ir::NdVar { n: gvar }]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
+    steps += [el_ir::v_if(el::cl(e, "OpCoroutineExhausted", [ir::NdVar { n: gvar }]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
   } else if texted {
     tbrk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
-    steps += [el_ir::v_if(el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromText", [ir::NdVar { n: ttv }])]), tbrk, ir::NdNull), el_ir::v_if(el_ir::cl(e, "OpLeInt", [el_ir::cl(e, "OpSizeText", [ir::NdVar { n: ttv }]), ir::NdVar { n: idx }]), tbrk, ir::NdNull)];
+    steps += [el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [ir::NdVar { n: ttv }])]), tbrk, ir::NdNull), el_ir::v_if(el::cl(e, "OpLeInt", [el::cl(e, "OpSizeText", [ir::NdVar { n: ttv }]), ir::NdVar { n: idx }]), tbrk, ir::NdNull)];
   } else if ref_vec {
     steps += [el_ir::v_if(el_ex_walk::item_absent_node(e, step_v, elem), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
   } else if !ranged && !sliced {
     steps += [vector_past_end(e, vec, idx)];
     if rev {
-      steps += [el_ir::v_if(el_ir::cl(e, "OpLtInt", [ir::NdVar { n: idx }, ir::NdInt { n: 0 }]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
+      steps += [el_ir::v_if(el::cl(e, "OpLtInt", [ir::NdVar { n: idx }, ir::NdInt { n: 0 }]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
     }
   }
   if step_v != lv {
@@ -2099,10 +2099,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
     tsets: vector<ir::Node> = [];
     for tm in tup_elems {
-      tsets += [el_ir::cl(e, el_ex_object::tuple_set_op(el_types::base(tm)), [ir::NdVar { n: celm }, ir::NdInt { n: tfs[tm#index]!.position }, ir::NdTupleGet { var: comp, idx: tm#index }])];
+      tsets += [el::cl(e, el_ex_object::tuple_set_op(el_types::base(tm)), [ir::NdVar { n: celm }, ir::NdInt { n: tfs[tm#index]!.position }, ir::NdTupleGet { var: comp, idx: tm#index }])];
     }
     tek = ir::NdInt { n: r.vec_known };
-    steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el_ir::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), el_ir::v_block(tsets, ir::TyVoid, "tuple_elem_set"), el_ir::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
+    steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), el_ir::v_block(tsets, ir::TyVoid, "tuple_elem_set"), el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
   } else if made {
     if fill_count >= 0 {
       el::refuse(e, "a range comprehension that fills or unrolls a constant");
@@ -2110,10 +2110,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
     ek = ir::NdInt { n: r.vec_known };
     wr = if in_t is TyText {
-      el_ir::cl(e, "OpSetText", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdVar { n: comp }])
+      el::cl(e, "OpSetText", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdVar { n: comp }])
     } else {
       mk = el::def(e, made_d).known_type;
-      mcp = el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, el_ir::cl(e, "OpGetField", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: mk }]), ir::NdInt { n: mk + 16384 }]);
+      mcp = el::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, el::cl(e, "OpGetField", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: mk }]), ir::NdInt { n: mk + 16384 }]);
       if el::def(e, made_d).name.starts_with("__tuple<") { el_ir::v_block([mcp], ir::TyVoid, "tuple_elem_set") } else { mcp }
     };
     // (A record body answers its record: the body's block is typed without the work ref.)
@@ -2139,20 +2139,20 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
         el::refuse(e, "a comprehension of vectors with no row for the element");
         return ex(ir::NdNull, ir::TyVoid);
       }
-      vcp = el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, ir::NdVar { n: celm }, ir::NdInt { n: ivk }]);
+      vcp = el::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, ir::NdVar { n: celm }, ir::NdInt { n: ivk }]);
       vwop = if in_t is TyOptional && b.tp is TyNull {
-        el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }])
+        el::cl(e, "OpSetInt4", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }])
       } else if in_t is TyOptional && b.tp is TyOptional {
-        el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [ir::NdVar { n: comp }]), el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), vcp)
+        el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: comp }]), el::cl(e, "OpSetInt4", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), vcp)
       } else {
         vcp
       };
-      steps += [el_ir::v_set(comp, body_code), el_ir::v_set(celm, el_ir::cl(e, "OpNewRecord", [dest, ek, ir::NdInt { n: 65535 }])), el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), vwop, el_ir::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, ek, ir::NdInt { n: 65535 }])];
+      steps += [el_ir::v_set(comp, body_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, ek, ir::NdInt { n: 65535 }])), el::cl(e, "OpSetInt4", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), vwop, el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, ek, ir::NdInt { n: 65535 }])];
     } else {
-      steps += [el_ir::v_set(comp, body_code), el_ir::v_set(celm, el_ir::cl(e, "OpNewRecord", [dest, ek, ir::NdInt { n: 65535 }])), wr, el_ir::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, ek, ir::NdInt { n: 65535 }])];
+      steps += [el_ir::v_set(comp, body_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, ek, ir::NdInt { n: 65535 }])), wr, el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, ek, ir::NdInt { n: 65535 }])];
     }
   } else {
-    steps += [el_ir::v_set(comp, cbody_code), el_ir::cl(e, push, el_ex_pattern::push_args(e, vars, in_t, dest, ir::NdVar { n: comp }))];
+    steps += [el_ir::v_set(comp, cbody_code), el::cl(e, push, el_ex_pattern::push_args(e, vars, in_t, dest, ir::NdVar { n: comp }))];
   }
   items: vector<ir::Node> = [];
   froot = if len(vars.lit_place) > 0 { -1 } else { el_ex_base::place_root(e, dest) };
@@ -2172,7 +2172,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
           el_vars::set_var_type(vars, celm, ir::TyReference { n: if made_d >= 0 { made_d } else { 0 }, dep: [v] });
         }
       }
-      items = snap_ops + [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: v }])];
+      items = snap_ops + [el::cl(e, "OpClearVector", [ir::NdVar { n: v }])];
     } else {
       db = pre_db;
       // (`build_comprehension_code`'s value form allocates through `vector_db`, not `insert_new`:
@@ -2193,14 +2193,14 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       }
       if deferred_repoint {
         items = snap_ops + [
-          el_ir::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
-          el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
+          el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
+          el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
         ];
       } else {
         items = [
-          el_ir::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
-          el_ir::v_set(v, el_ir::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
-          el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
+          el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
+          el_ir::v_set(v, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
+          el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
         ];
       }
     }
@@ -2227,11 +2227,11 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     count = el_ex_assign::expression(e, vars, fill_count);
     // (A field's fill makes no room first.)
     if v >= 0 {
-      items += [el_ir::cl(e, "OpPreAllocVector", [dest, ir::NdInt { n: 2 }, ir::NdInt { n: elem_size(in_t) }])];
+      items += [el::cl(e, "OpPreAllocVector", [dest, ir::NdInt { n: 2 }, ir::NdInt { n: elem_size(in_t) }])];
     }
     items += [
-      el_ir::cl(e, push, el_ex_pattern::push_args(e, vars, in_t, dest, value)),
-      el_ir::cl(e, "OpAppendCopy", [dest, count.code, ir::NdInt { n: r.vec_known }])
+      el::cl(e, push, el_ex_pattern::push_args(e, vars, in_t, dest, value)),
+      el::cl(e, "OpAppendCopy", [dest, count.code, ir::NdInt { n: r.vec_known }])
     ];
     return ex(ir::NdInsert { items: items }, if as_value && v >= 0 { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid });
   }
@@ -2245,13 +2245,13 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     items += [ir::NdInsert { items: rw_init_ops }, el_ir::v_loop(steps, "For comprehension")];
     return ex(ir::NdInsert { items: items }, ir::TyVoid);
   }
-  items += if snap { [sfill_code, el_ir::v_set(snap_state, sstart_code), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] + rs_setup_ops } else if keyed { match rr_start_code { NdInsert { items: rri } => rri, _ => [rr_start_code] } } else if ranged { rw_init_ops } else if sliced { match ss_init_code { NdInsert { items: si } => si, _ => [] } } else if texted { [el_ir::v_set(idx, ir::NdInt { n: 0 }), el_ir::v_set(ttv, x_code), el_ir::v_set(tpos, ir::NdInt { n: 0 })] } else if gen { [if gheld >= 0 { ir::NdNull } else { el_ir::v_set(gvar, x_code) }] } else if ref_vec { [el_ir::v_set(idx, ir::NdInt { n: -1 })] } else { [el_ir::v_set(vec, x_code), el_ir::v_set(idx, if rev { el_ir::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
+  items += if snap { [sfill_code, el_ir::v_set(snap_state, sstart_code), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] + rs_setup_ops } else if keyed { match rr_start_code { NdInsert { items: rri } => rri, _ => [rr_start_code] } } else if ranged { rw_init_ops } else if sliced { match ss_init_code { NdInsert { items: si } => si, _ => [] } } else if texted { [el_ir::v_set(idx, ir::NdInt { n: 0 }), el_ir::v_set(ttv, x_code), el_ir::v_set(tpos, ir::NdInt { n: 0 })] } else if gen { [if gheld >= 0 { ir::NdNull } else { el_ir::v_set(gvar, x_code) }] } else if ref_vec { [el_ir::v_set(idx, ir::NdInt { n: -1 })] } else { [el_ir::v_set(vec, x_code), el_ir::v_set(idx, if rev { el::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
   items += [el_ir::v_loop(steps, "For comprehension")];
   if deferred_repoint {
     items += [el_ir::v_set(v, dest)];
   }
   if snap {
-    items += [el_ir::cl(e, "OpFreeScratch", [ir::NdVar { n: scratch }]), el_ir::v_set(scratch, el_ir::cl(e, "OpNullRefSentinel", []))];
+    items += [el::cl(e, "OpFreeScratch", [ir::NdVar { n: scratch }]), el_ir::v_set(scratch, el::cl(e, "OpNullRefSentinel", []))];
   }
   ex(ir::NdInsert { items: items }, if as_value && v >= 0 { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid })
 }
@@ -2308,9 +2308,9 @@ fn text_step(e: el::El, tv: integer, pos: integer, idx: integer, res: integer) -
   r = ir::NdVar { n: res };
   el_ir::v_block([
     el_ir::v_set(idx, p),
-    el_ir::v_set(res, el_ir::cl(e, "OpTextCharacterNullable", [t, p])),
-    el_ir::v_set(pos, el_ir::cl(e, "OpAddInt", [p, el_ir::cl(e, "OpLengthCharacter", [r])])),
-    el_ir::v_if(el_ir::cl(e, "OpLeInt", [p, i]), el_ir::v_set(pos, el_ir::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }])), ir::NdNull),
+    el_ir::v_set(res, el::cl(e, "OpTextCharacterNullable", [t, p])),
+    el_ir::v_set(pos, el::cl(e, "OpAddInt", [p, el::cl(e, "OpLengthCharacter", [r])])),
+    el_ir::v_if(el::cl(e, "OpLeInt", [p, i]), el_ir::v_set(pos, el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }])), ir::NdNull),
     r
   ], ir::TyCharacter, "for text next")
 }
@@ -2331,8 +2331,17 @@ pub fn text_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
   fc = el_ex_pattern::loop_filter(e, vars, h.filter);
-  src_tp = match el_ir::unspan(x.code) { NdVar { n } => ir::TyText { dep: [n] }, _ => x.tp };
+  sub_args: vector<ir::Node> = match el_ir::unspan(x.code) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetTextSub" && len(args) == 3 { args } else { [] },
+    _ => []
+  };
+  sliced = len(sub_args) == 3;
+  raw_t = if sliced { sub_args[0]! } else { x.code };
+  src_tp = match el_ir::unspan(raw_t) { NdVar { n } => ir::TyText { dep: [n] }, _ => x.tp };
   tv = el_vars::create_unique(vars, "for_text", src_tp);
+  from_v = if sliced { el_vars::create_unique(vars, "slice_from", ir::TyInteger { spec: i32_spec() }) } else { -1 };
+  till_v = if sliced { el_vars::create_unique(vars, "slice_till", ir::TyInteger { spec: i32_spec() }) } else { -1 };
+  end_v = if sliced { el_vars::create_unique(vars, "slice_end", int_t) } else { -1 };
   res = el_vars::create_unique(vars, "for_result", ir::TyCharacter);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   cnt = el_vars::pop_loop(vars);
@@ -2346,22 +2355,36 @@ pub fn text_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   r = ir::NdVar { n: res };
   next = el_ir::v_block([
     el_ir::v_set(idx, p),
-    el_ir::v_set(res, el_ir::cl(e, "OpTextCharacterNullable", [t, p])),
-    el_ir::v_set(pos, el_ir::cl(e, "OpAddInt", [p, el_ir::cl(e, "OpLengthCharacter", [r])])),
-    el_ir::v_if(el_ir::cl(e, "OpLeInt", [p, i]), el_ir::v_set(pos, el_ir::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }])), ir::NdNull),
+    el_ir::v_set(res, el::cl(e, "OpTextCharacterNullable", [t, p])),
+    el_ir::v_set(pos, el::cl(e, "OpAddInt", [p, el::cl(e, "OpLengthCharacter", [r])])),
+    el_ir::v_if(el::cl(e, "OpLeInt", [p, i]), el_ir::v_set(pos, el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }])), ir::NdNull),
     r
   ], ir::TyCharacter, "for text next");
   brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
+  limit_node = if sliced { ir::NdVar { n: end_v } } else { el::cl(e, "OpSizeText", [t]) };
   steps: vector<ir::Node> = [
     el_ir::v_set(lv, next),
-    el_ir::v_if(el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromText", [t])]), brk, ir::NdNull),
-    el_ir::v_if(el_ir::cl(e, "OpLeInt", [el_ir::cl(e, "OpSizeText", [t]), i]), brk, ir::NdNull)
+    el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [t])]), brk, ir::NdNull),
+    el_ir::v_if(el::cl(e, "OpLeInt", [limit_node, i]), brk, ir::NdNull)
   ];
   if fc != null {
     steps += [fc!];
   }
   steps += [b.code];
-  init: vector<ir::Node> = [el_ir::v_set(idx, ir::NdInt { n: 0 }), el_ir::v_set(tv, x.code), el_ir::v_set(pos, ir::NdInt { n: 0 })];
+  init: vector<ir::Node> = if sliced {
+    fv_n = ir::NdVar { n: from_v };
+    tv_n = ir::NdVar { n: till_v };
+    [
+      el_ir::v_set(idx, ir::NdInt { n: 0 }),
+      el_ir::v_set(tv, raw_t),
+      el_ir::v_set(from_v, sub_args[1]!),
+      el_ir::v_set(till_v, sub_args[2]!),
+      el_ir::v_set(end_v, el::cl(e, "OpTextSliceEnd", [t, fv_n, tv_n])),
+      el_ir::v_set(pos, el::cl(e, "OpTextSliceStart", [t, fv_n, tv_n]))
+    ]
+  } else {
+    [el_ir::v_set(idx, ir::NdInt { n: 0 }), el_ir::v_set(tv, x.code), el_ir::v_set(pos, ir::NdInt { n: 0 })]
+  };
   el_ex_null::counted(e, cnt, ex(el_ir::v_block(init + [el_ir::v_loop(steps, "For loop")], ir::TyVoid, "For block"), ir::TyVoid))
 }
 
@@ -2507,12 +2530,12 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
     // A range slice's call builds the scratch itself (`keyed_slice`); a whole collection is
     // copied into one.
     built = match el_ir::unspan(x.code) { NdCall { def_nr } => el::def(e, def_nr).name == "n_trie_prefix" || el::def(e, def_nr).name == "n_spatial_range", _ => false };
-    pre += [el_ir::v_set(scratch, if built { x.code } else { el_ir::cl(e, if ct is TyHash { if unordered { "n_hash_unsorted" } else { "n_hash_sorted" } } else { "n_radix_sorted" }, [x.code, ir::NdInt { n: known }]) })];
+    pre += [el_ir::v_set(scratch, if built { x.code } else { el::cl(e, if ct is TyHash { if unordered { "n_hash_unsorted" } else { "n_hash_sorted" } } else { "n_radix_sorted" }, [x.code, ir::NdInt { n: known }]) })];
     src = ir::NdVar { n: scratch };
   }
-  start = el_ir::cl(e, "OpIterate", [src, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
+  start = el::cl(e, "OpIterate", [src, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
   i = ir::NdVar { n: idx };
-  for_next = el_ir::v_set(step_v, el_ir::v_block([el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }])), rs.step], elem, "sorted iter next"));
+  for_next = el_ir::v_set(step_v, el_ir::v_block([el_ir::v_set(idx, el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }])), rs.step], elem, "sorted iter next"));
   keep_nodes: vector<ir::Node> = [];
   if len(rs.keep) > 0 {
     if el_ex_walk::any_may_write(e, el_ex_walk::body_and_filter(b.code, fc)) {
@@ -2536,7 +2559,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   init_kf += rs.setup;
   pre += [ir::NdInsert { items: init_kf }, lp];
   if scratch >= 0 {
-    pre += [el_ir::cl(e, "OpFreeScratch", [ir::NdVar { n: scratch }]), el_ir::v_set(scratch, el_ir::cl(e, "OpNullRefSentinel", []))];
+    pre += [el::cl(e, "OpFreeScratch", [ir::NdVar { n: scratch }]), el_ir::v_set(scratch, el::cl(e, "OpNullRefSentinel", []))];
   }
   el_ex_null::counted(e, cnt, ex(el_ir::v_block(pre, ir::TyVoid, "For block"), ir::TyVoid))
 }
@@ -2668,20 +2691,20 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
   if text_out || rec_out || enum_out || vec_out || opt_narrow_out {
     sv = ir::NdVar { n: slot };
     vk = ir::NdInt { n: rows!.vec_known };
-    steps += [el_ir::v_set(slot, el_ir::cl(e, "OpNewRecord", [w, vk, ir::NdInt { n: 65535 }]))];
+    steps += [el_ir::v_set(slot, el::cl(e, "OpNewRecord", [w, vk, ir::NdInt { n: 65535 }]))];
     if vec_out {
       // (The fresh element vector starts empty, then takes the answer's items.)
-      steps += [el_ir::cl(e, "OpSetInt4", [sv, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
-      steps += [el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, sv, ir::NdInt { n: element_vector_known(e, out) }])];
+      steps += [el::cl(e, "OpSetInt4", [sv, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      steps += [el::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, sv, ir::NdInt { n: element_vector_known(e, out) }])];
     } else if text_out || opt_narrow_out {
       steps += [el_ex_pattern::elem_write(e, out, sv, ir::NdVar { n: comp })];
     } else {
       rk = el::def(e, heap_def(el_types::base(out))).known_type;
-      steps += [el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, el_ir::cl(e, "OpGetField", [sv, ir::NdInt { n: 0 }, ir::NdInt { n: rk }]), ir::NdInt { n: rk + 16384 }])];
+      steps += [el::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, el::cl(e, "OpGetField", [sv, ir::NdInt { n: 0 }, ir::NdInt { n: rk }]), ir::NdInt { n: rk + 16384 }])];
     }
-    steps += [el_ir::cl(e, "OpFinishRecord", [w, sv, vk, ir::NdInt { n: 65535 }])];
+    steps += [el::cl(e, "OpFinishRecord", [w, sv, vk, ir::NdInt { n: 65535 }])];
   } else {
-    steps += [el_ir::cl(e, push, el_ex_pattern::push_args(e, vars, out, w, ir::NdVar { n: comp }))];
+    steps += [el::cl(e, push, el_ex_pattern::push_args(e, vars, out, w, ir::NdVar { n: comp }))];
   }
   fill = if fv >= 0 { ir::NdInsert { items: [el_ir::v_set(mv, list[0]!), el_ir::v_set(fv, list[1]!)] } } else { el_ir::v_set(mv, list[0]!) };
   ops += [fill, el_ir::v_set(idx, ir::NdInt { n: -1 }), el_ir::v_loop(steps, "For comprehension"), w];
@@ -2836,19 +2859,19 @@ pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   if in_text || in_rec || in_vec || opt_narrow_in {
     sv = ir::NdVar { n: slot };
     vk = ir::NdInt { n: rows!.vec_known };
-    steps += [el_ir::v_set(slot, el_ir::cl(e, "OpNewRecord", [w, vk, ir::NdInt { n: 65535 }]))];
+    steps += [el_ir::v_set(slot, el::cl(e, "OpNewRecord", [w, vk, ir::NdInt { n: 65535 }]))];
     if in_vec {
-      steps += [el_ir::cl(e, "OpSetInt4", [sv, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
-      steps += [el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, sv, ir::NdInt { n: element_vector_known(e, in_elem) }])];
+      steps += [el::cl(e, "OpSetInt4", [sv, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      steps += [el::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, sv, ir::NdInt { n: element_vector_known(e, in_elem) }])];
     } else if in_text || opt_narrow_in {
       steps += [el_ex_pattern::elem_write(e, in_elem, sv, ir::NdVar { n: comp })];
     } else {
       rk = el::def(e, struct_ref(e, el_types::base(in_elem))).known_type;
-      steps += [el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, el_ir::cl(e, "OpGetField", [sv, ir::NdInt { n: 0 }, ir::NdInt { n: rk }]), ir::NdInt { n: rk + 16384 }])];
+      steps += [el::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, el::cl(e, "OpGetField", [sv, ir::NdInt { n: 0 }, ir::NdInt { n: rk }]), ir::NdInt { n: rk + 16384 }])];
     }
-    steps += [el_ir::cl(e, "OpFinishRecord", [w, sv, vk, ir::NdInt { n: 65535 }])];
+    steps += [el::cl(e, "OpFinishRecord", [w, sv, vk, ir::NdInt { n: 65535 }])];
   } else {
-    steps += [el_ir::cl(e, push, el_ex_pattern::push_args(e, vars, in_elem, w, ir::NdVar { n: comp }))];
+    steps += [el::cl(e, push, el_ex_pattern::push_args(e, vars, in_elem, w, ir::NdVar { n: comp }))];
   }
   fill = if fv >= 0 { ir::NdInsert { items: [el_ir::v_set(mv, list[0]!), el_ir::v_set(fv, list[1]!)] } } else { el_ir::v_set(mv, list[0]!) };
   ops += [fill, el_ir::v_set(idx, ir::NdInt { n: -1 }), el_ir::v_loop(steps, "For comprehension"), w];
@@ -3051,7 +3074,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   known = if keyed_kind(in_b) { el_schema::keyed_type(e, in_b) } else { -1 };
   built = is_hash_snap && match el_ir::unspan(list[0]!) { NdCall { def_nr: bdn } => el::def(e, bdn).name == "n_trie_prefix" || el::def(e, bdn).name == "n_spatial_range", _ => false };
   source_fill = if is_hash_snap {
-    el_ir::v_set(scratch, if built { list[0]! } else { el_ir::cl(e, if (in_b is TyHash) { if unordered { "n_hash_unsorted" } else { "n_hash_sorted" } } else { "n_radix_sorted" }, [list[0]!, ir::NdInt { n: known }]) })
+    el_ir::v_set(scratch, if built { list[0]! } else { el::cl(e, if (in_b is TyHash) { if unordered { "n_hash_unsorted" } else { "n_hash_sorted" } } else { "n_radix_sorted" }, [list[0]!, ir::NdInt { n: known }]) })
   } else {
     el_ir::v_set(mv, list[0]!)
   };
@@ -3070,7 +3093,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     elm_v
   };
   create_iter = if keyed_kind(in_b) {
-    init_red: vector<ir::Node> = [el_ir::v_set(state, el_ir::cl(e, "OpIterate", [ir::NdVar { n: iter_target }, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])), el_ir::v_set(idx, ir::NdInt { n: -1 })];
+    init_red: vector<ir::Node> = [el_ir::v_set(state, el::cl(e, "OpIterate", [ir::NdVar { n: iter_target }, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])), el_ir::v_set(idx, ir::NdInt { n: -1 })];
     init_red += rs_red.setup;
     ir::NdInsert { items: init_red }
   } else if (in_b is TyVector) {
@@ -3079,17 +3102,17 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     ir::NdNull
   };
   for_next = if keyed_kind(in_b) {
-    el_ir::v_set(step_v, el_ir::v_block([el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])), rs_red.step], elm_t, "sorted iter next"))
+    el_ir::v_set(step_v, el_ir::v_block([el_ir::v_set(idx, el::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])), rs_red.step], elm_t, "sorted iter next"))
   } else if (in_b is TyVector) {
     el_ir::v_set(step_v, vector_step(e, mv, idx, in_elem)!)
   } else {
-    el_ir::v_set(step_v, el_ir::cl(e, "OpCoroutineNext", [ir::NdVar { n: mv }] + next_operands(in_elem)))
+    el_ir::v_set(step_v, el::cl(e, "OpCoroutineNext", [ir::NdVar { n: mv }] + next_operands(in_elem)))
   };
   brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
   break_if_null = if (in_b is TyVector) {
     ir::NdInsert { items: [vector_past_end(e, mv, idx)] }
   } else if (in_b is TyIterator) {
-    el_ir::v_if(el_ir::cl(e, "OpCoroutineExhausted", [ir::NdVar { n: mv }]), brk, ir::NdNull)
+    el_ir::v_if(el::cl(e, "OpCoroutineExhausted", [ir::NdVar { n: mv }]), brk, ir::NdNull)
   } else {
     el_ir::v_if(el_ex_walk::item_absent_node(e, step_v, elm_t), brk, ir::NdNull)
   };
@@ -3117,9 +3140,9 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   };
   fstep = if (ab is TyText) {
     fwork = el_vars::work_text_p2(vars);
-    ir::NdInsert { items: [el_ir::cl(e, "OpClearText", [ir::NdVar { n: fwork }]), el_ir::cl(e, "OpAppendText", [ir::NdVar { n: fwork }, fcall]), el_ir::v_set(acc, ir::NdVar { n: fwork })] }
+    ir::NdInsert { items: [el::cl(e, "OpClearText", [ir::NdVar { n: fwork }]), el::cl(e, "OpAppendText", [ir::NdVar { n: fwork }, fcall]), el_ir::v_set(acc, ir::NdVar { n: fwork })] }
   } else if keyed_kind(ab) {
-    el_ir::cl(e, "OpReplaceKeyed", [fcall, ir::NdVar { n: acc }, ir::NdInt { n: el_schema::keyed_type(e, ab) }])
+    el::cl(e, "OpReplaceKeyed", [fcall, ir::NdVar { n: acc }, ir::NdInt { n: el_schema::keyed_type(e, ab) }])
   } else {
     el_ir::v_set(acc, fcall)
   };
@@ -3148,20 +3171,20 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     el_vars::set_skip_free(vars, vdb, "parse_reduce");
     el_vars::mark_inline(vars, vdb, "parse_reduce");
     ops = [
-      el_ir::cl(e, "OpDatabase", [ir::NdVar { n: vdb }, ir::NdInt { n: vrows.main_known }]),
-      el_ir::v_set(acc, el_ir::cl(e, "OpGetField", [ir::NdVar { n: vdb }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, vrows) }])),
-      el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: vdb }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
-      el_ir::v_set(vdb, el_ir::cl(e, "OpNullRefSentinel", []))
+      el::cl(e, "OpDatabase", [ir::NdVar { n: vdb }, ir::NdInt { n: vrows.main_known }]),
+      el_ir::v_set(acc, el::cl(e, "OpGetField", [ir::NdVar { n: vdb }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, vrows) }])),
+      el::cl(e, "OpSetInt4", [ir::NdVar { n: vdb }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+      el_ir::v_set(vdb, el::cl(e, "OpNullRefSentinel", []))
     ];
     if !el_ex_pattern::is_empty_literal(init_code) {
       aop = if (acc_type is TyOptional) { "OpReplaceVector" } else { "OpAppendVector" };
-      ops += [el_ir::cl(e, aop, [ir::NdVar { n: acc }, init_code, ir::NdInt { n: el_ex_vector::append_row(e, velm) }])];
+      ops += [el::cl(e, aop, [ir::NdVar { n: acc }, init_code, ir::NdInt { n: el_ex_vector::append_row(e, velm) }])];
     }
   } else if keyed_kind(ab) {
     ops = [el_ir::v_set(acc, ir::NdNull)];
     kkt = el_schema::keyed_type(e, ab);
     if !el_ex_pattern::is_empty_literal(init_code) && kkt >= 0 {
-      ops += [el_ir::cl(e, "OpReplaceKeyed", [init_code, ir::NdVar { n: acc }, ir::NdInt { n: kkt }])];
+      ops += [el::cl(e, "OpReplaceKeyed", [init_code, ir::NdVar { n: acc }, ir::NdInt { n: kkt }])];
     }
   } else if (ab is TyReference) || el_convert::struct_enum(ab) {
     rec_d = match ab { TyReference { n: rdn } => rdn, TyEnum { n: edn } => edn, _ => -1 };
@@ -3173,12 +3196,12 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
         el_vars::set_skip_free(vars, init_tmp, "parse_reduce");
       }
       copy_tp = db_tp + 16384;
-      copy_branch = el_ir::v_block([el_ir::cl(e, "OpDatabase", [ir::NdVar { n: acc }, ir::NdInt { n: db_tp }]), el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: init_tmp }, ir::NdVar { n: acc }, ir::NdInt { n: copy_tp }])], ir::TyVoid, "reduce init copy");
-      ops = [el_ir::v_set(acc, ir::NdNull), el_ir::v_set(init_tmp, init_code), el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: init_tmp }]), ir::NdNull, copy_branch)];
+      copy_branch = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: acc }, ir::NdInt { n: db_tp }]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: init_tmp }, ir::NdVar { n: acc }, ir::NdInt { n: copy_tp }])], ir::TyVoid, "reduce init copy");
+      ops = [el_ir::v_set(acc, ir::NdNull), el_ir::v_set(init_tmp, init_code), el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: init_tmp }]), ir::NdNull, copy_branch)];
     } else {
       free_bit = if (el_ir::unspan(init_code) is NdCall) && el_ex_link::gives_away_its_store(e, init_code) { 32768 } else { 0 };
       copy_tp = db_tp + free_bit + 16384;
-      ops = [el_ir::v_set(acc, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: acc }, ir::NdInt { n: db_tp }]), el_ir::cl(e, "OpCopyRecord", [init_code, ir::NdVar { n: acc }, ir::NdInt { n: copy_tp }])];
+      ops = [el_ir::v_set(acc, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: acc }, ir::NdInt { n: db_tp }]), el::cl(e, "OpCopyRecord", [init_code, ir::NdVar { n: acc }, ir::NdInt { n: copy_tp }])];
     }
   } else {
     ops = [el_ir::v_set(acc, init_code)];
@@ -3188,7 +3211,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   }
   ops += [source_fill, create_iter, el_ir::v_loop(steps, "reduce loop")];
   if scratch >= 0 {
-    ops += [el_ir::cl(e, "OpFreeScratch", [ir::NdVar { n: scratch }]), el_ir::v_set(scratch, el_ir::cl(e, "OpNullRefSentinel", []))];
+    ops += [el::cl(e, "OpFreeScratch", [ir::NdVar { n: scratch }]), el_ir::v_set(scratch, el::cl(e, "OpNullRefSentinel", []))];
   }
   ops += [ir::NdVar { n: acc }];
   ex(el_ir::v_block(ops, acc_type, "reduce"), acc_type)
@@ -3442,19 +3465,19 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   el_vars::set_defined(vars, cnt);
   keep_fmt: vector<ir::Node> = [];
   if keyed && !e.first_pass {
-    kstart = el_ir::cl(e, "OpIterate", [ksrc_fmt, ir::NdInt { n: on_fmt }, ir::NdInt { n: arg_fmt }, ir::NdKeys { keys: el_schema::key_descriptors(e, known_fmt) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
+    kstart = el::cl(e, "OpIterate", [ksrc_fmt, ir::NdInt { n: on_fmt }, ir::NdInt { n: arg_fmt }, ir::NdKeys { keys: el_schema::key_descriptors(e, known_fmt) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
     walk_items: vector<ir::Node> = [el_ir::v_set(state, kstart), el_ir::v_set(idx, ir::NdInt { n: -1 })];
     walk_items += rs_fmt.setup;
     walk = ir::NdInsert { items: walk_items };
     harg: ir::Node = if sv >= 0 { ir::NdVar { n: sv } } else { call_hold };
-    init = if scratch >= 0 { [ir::NdInsert { items: [el_ir::v_set(scratch, el_ir::cl(e, if unordered { "n_hash_unsorted" } else { "n_hash_sorted" }, [harg, ir::NdInt { n: known_fmt }])), walk] }] } else { [walk] };
+    init = if scratch >= 0 { [ir::NdInsert { items: [el_ir::v_set(scratch, el::cl(e, if unordered { "n_hash_unsorted" } else { "n_hash_sorted" }, [harg, ir::NdInt { n: known_fmt }])), walk] }] } else { [walk] };
     // (An ordered call's answer is held first, `_vector_N = <call>`, ahead of the walk over it.)
     if scratch < 0 && !(call_hold is NdNull) {
       init_c: vector<ir::Node> = [call_hold];
       init_c += init;
       init = [ir::NdInsert { items: init_c }];
     }
-    knext = el_ir::v_block([el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])), rs_fmt.step], lt, "sorted iter next");
+    knext = el_ir::v_block([el_ir::v_set(idx, el::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])), rs_fmt.step], lt, "sorted iter next");
     for_next = el_ir::v_set(step_v, knext);
     if len(rs_fmt.keep) > 0 {
       if el_ex_walk::any_may_write(e, el_ex_walk::body_and_filter(b.code, fc)) {
@@ -3471,8 +3494,8 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     tt = ir::NdVar { n: tv };
     tbrk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
     head = [el_ir::v_set(step_v, text_step(e, tv, pos, idx, res)),
-      el_ir::v_if(el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromText", [tt])]), tbrk, ir::NdNull),
-      el_ir::v_if(el_ir::cl(e, "OpLeInt", [el_ir::cl(e, "OpSizeText", [tt]), ir::NdVar { n: idx }]), tbrk, ir::NdNull)];
+      el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [tt])]), tbrk, ir::NdNull),
+      el_ir::v_if(el::cl(e, "OpLeInt", [el::cl(e, "OpSizeText", [tt]), ir::NdVar { n: idx }]), tbrk, ir::NdNull)];
   } else if range {
     head = [el_ir::v_set(step_v, el_ir::v_block(rw!.steps, lt, "Iter range"))];
   } else {
@@ -3497,11 +3520,11 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   // accumulator is — a `&text` one too; only the element's rendering follows it.)
   app = "OpAppendText";
   steps: vector<ir::Node> = head;
-  steps += [el_ir::v_set(val, b.code), el_ir::v_if(el_ir::cl(e, "OpLtInt", [ir::NdInt { n: 0 }, ir::NdVar { n: cnt }]), el_ir::cl(e, app, [ir::NdVar { n: w }, ir::NdText { s: "," }]), ir::NdNull), el_ir::v_set(cnt, el_ir::cl(e, "OpAddInt", [ir::NdVar { n: cnt }, ir::NdInt { n: 1 }]))];
+  steps += [el_ir::v_set(val, b.code), el_ir::v_if(el::cl(e, "OpLtInt", [ir::NdInt { n: 0 }, ir::NdVar { n: cnt }]), el::cl(e, app, [ir::NdVar { n: w }, ir::NdText { s: "," }]), ir::NdNull), el_ir::v_set(cnt, el::cl(e, "OpAddInt", [ir::NdVar { n: cnt }, ir::NdInt { n: 1 }]))];
   el_ex_call::append_spec(e, vars, steps, w, ir::NdVar { n: val }, vt, stack, f);
-  out_fmt: vector<ir::Node> = [el_ir::cl(e, app, [ir::NdVar { n: w }, ir::NdText { s: "[" }]), ir::NdInsert { items: init }];
+  out_fmt: vector<ir::Node> = [el::cl(e, app, [ir::NdVar { n: w }, ir::NdText { s: "[" }]), ir::NdInsert { items: init }];
   out_fmt += extra;
-  out_fmt += [el_ir::v_set(cnt, ir::NdInt { n: 0 }), el_ir::v_loop(steps, "Append Iter"), el_ir::cl(e, app, [ir::NdVar { n: w }, ir::NdText { s: "]" }])];
+  out_fmt += [el_ir::v_set(cnt, ir::NdInt { n: 0 }), el_ir::v_loop(steps, "Append Iter"), el::cl(e, app, [ir::NdVar { n: w }, ir::NdText { s: "]" }])];
   out_fmt
 }
 
@@ -3561,9 +3584,9 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   if name == "any" {
     step = el_ir::v_if(test, el_ir::v_block([el_ir::v_set(acc, ir::NdBoolean { b: true }), ir::NdBreak { n: 0 }], ir::TyVoid, "any_hit"), ir::NdNull);
   } else if name == "all" {
-    step = el_ir::v_if(el_ir::cl(e, "OpNot", [test]), el_ir::v_block([el_ir::v_set(acc, ir::NdBoolean { b: false }), ir::NdBreak { n: 0 }], ir::TyVoid, "all_miss"), ir::NdNull);
+    step = el_ir::v_if(el::cl(e, "OpNot", [test]), el_ir::v_block([el_ir::v_set(acc, ir::NdBoolean { b: false }), ir::NdBreak { n: 0 }], ir::TyVoid, "all_miss"), ir::NdNull);
   } else {
-    step = el_ir::v_if(test, el_ir::v_set(acc, el_ir::cl(e, "OpAddInt", [ir::NdVar { n: acc }, ir::NdInt { n: 1 }])), ir::NdNull);
+    step = el_ir::v_if(test, el_ir::v_set(acc, el::cl(e, "OpAddInt", [ir::NdVar { n: acc }, ir::NdInt { n: 1 }])), ir::NdNull);
   }
   start: ir::Node = if name == "count_if" { ir::NdInt { n: 0 } } else { ir::NdBoolean { b: name == "all" } };
   stmts: vector<ir::Node> = [el_ir::v_set(acc, start), el_ir::v_set(mv, list[0]!)];

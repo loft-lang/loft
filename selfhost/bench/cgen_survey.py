@@ -420,9 +420,9 @@ def main():
     if o.plain:
         # `LOFT_CGEN_SRC`: the generator source the run was built from (a snapshot), whose list
         # goes with it; the tree's own otherwise.
-        src = os.environ.get("LOFT_CGEN_SRC", os.path.join(root, "selfhost", "src"))
+        src = os.environ.get("LOFT_CGEN_SRC", os.path.join(root, "lib", "loft_cgen", "src"))
         with open(os.path.join(src, "cgen_w.loft"), encoding="utf-8") as fh:
-            row = re.search(r"^PLAIN_SWITCHES = \[(.*)\];$", fh.read(), re.M)
+            row = re.search(r"^(?:pub )?PLAIN_SWITCHES = \[(.*)\];$", fh.read(), re.M)
         for name in re.findall(r'"(LOFT_NO_[A-Z0-9_]+)"', row.group(1)):
             if name != o.assume:
                 env[name] = "1"
@@ -437,7 +437,7 @@ def main():
             o.generator = scratch.cached_tool(
                 root, loft, os.path.join(root, "selfhost", "front", "cgen.loft"), env,
                 ship=True, split_ship=True,
-                libs=(os.path.join(root, "selfhost", "src"), os.path.join(root, "selfhost", "crt", "src")),
+                libs=scratch.selfhost_lib_dirs(root),
                 timeout=900)
         files = [os.path.abspath(f) for f in census.corpus(root, suite if os.path.isdir(suite) else None,
                                                            o.chapter, o.scripts_only)

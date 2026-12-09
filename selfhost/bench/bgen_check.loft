@@ -6,6 +6,10 @@
 // ones the Rust writer left in the run image.  Prints how many functions are identical, how
 // many differ (each named, a defect) and how many the writer does not write yet.
 #cwd
+use loft_ir;
+use loft_opt;
+use loft_bgen;
+use loft_vm;
 use ir;
 use load;
 use bgen;

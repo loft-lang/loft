@@ -209,7 +209,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       }
     }
   }
-  fnref_stand_down(s, f, ls, releases);
+  fnref_stand_down(s, b, f, ls, releases);
   captured_record_stand_down(s, b, f, ls);
   captured_view_stand_down(s, f, guarded);
   if len(guarded) > 0 {
@@ -510,10 +510,12 @@ fn hook_of(st: ir::Node, r: integer) -> boolean {
 // port: get_free_vars.rs fn fnref_stand_down — a fn-ref released beside a frame record it may
 // hold stands down where it holds that record's store (`@FR-L-CapKeep`): its release moves
 // ahead of the records' and runs only where the store differs from each.
-fn fnref_stand_down(s: scope_scan::Scopes, f: ir::Function, ls: vector<ir::Node>, releases: vector<scope_scan::VarList>) {
+fn fnref_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vector<ir::Node>, releases: vector<scope_scan::VarList>) {
   if env_variable("LOFT_NO_FNREF_STAND_DOWN") != null {
     return;
   }
+  classed_ok = env_variable("LOFT_NO_CLASSED_STAND_DOWN") == null;
+  one_holders: vector<integer> = if classed_ok { scope_closure_keep::one_holder_records(b, f, s.def_code) } else { [] };
   k = len(releases) - 1;
   while k >= 0 {
     rel = releases[k]!;
@@ -552,6 +554,17 @@ fn fnref_stand_down(s: scope_scan::Scopes, f: ir::Function, ls: vector<ir::Node>
       } else {
         rest += [st];
       }
+    }
+    all_one_holder = classed_ok;
+    for r in records {
+      if !scope_fn::has(one_holders, r) {
+        all_one_holder = false;
+      }
+    }
+    if all_one_holder {
+      ls.clear();
+      ls += rest;
+      continue;
     }
     guarded = ir::NdInsert { items: release };
     j = len(records) - 1;

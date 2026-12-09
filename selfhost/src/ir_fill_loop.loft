@@ -15,8 +15,6 @@ use loop_shape;
 use opt_push;
 use opt_window;
 use opt_append_twin;
-use el;
-use el_types;
 use ir_pass_tree;
 
 struct Ops {
@@ -52,7 +50,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   for d in b.data.definitions {
     // A native NAME is no reason to skip: a library export or a compiled stdlib function keeps
     // the loft body a native build emits.
-    if !ir_pass_tree::has_body(d) || el::is_operator(d) || d.rust != "" {
+    if !ir_pass_tree::has_body(d) || ir_pass_tree::is_operator(d) || d.rust != "" {
       continue;
     }
     c = Count { n: 0 };
@@ -316,13 +314,13 @@ fn narrow_content(b: ir::Bundle, spec: ir::IntegerSpec, nullable: boolean) -> in
   if spec.forced_size > 0 {
     s = spec.forced_size;
   } else {
-    w = if nullable { el_types::nullable_width(spec) } else { el_types::narrow_width(spec) };
+    w = if nullable { ir_pass_tree::nullable_width(spec) } else { ir_pass_tree::narrow_width(spec) };
     s = w;
   }
   if s != 1 && s != 2 && s != 4 {
     return -1;
   }
-  m = if nullable && (s == 1 || s == 2) { el_types::nullable_start(spec) } else { spec.min };
+  m = if nullable && (s == 1 || s == 2) { ir_pass_tree::nullable_start(spec) } else { spec.min };
   if s == 1 {
     name = if m == 0 && !nullable { "byte" } else { "byte<{m},{nullable}>" };
     return narrow_part(b, name, ir::PtByte { start: m, nullable: nullable }, 1);
@@ -360,7 +358,7 @@ fn def_known(b: ir::Bundle, n: integer) -> integer {
 pub fn vector_element_type(b: ir::Bundle, content: ir::TypeT) -> integer {
   match content {
     TyInteger { spec } => {
-      if (spec.forced_size == 0 && el_types::narrow_width(spec) > 0) || (spec.forced_size > 0 && spec.forced_size < 8) {
+      if (spec.forced_size == 0 && ir_pass_tree::narrow_width(spec) > 0) || (spec.forced_size > 0 && spec.forced_size < 8) {
         n = narrow_content(b, spec, false);
         if n >= 0 {
           return n;
@@ -370,7 +368,7 @@ pub fn vector_element_type(b: ir::Bundle, content: ir::TypeT) -> integer {
     },
     TyOptional { inner } => match inner {
       TyInteger { spec } => {
-        if (spec.forced_size == 0 && el_types::narrow_width(spec) > 0) || (spec.forced_size > 0 && spec.forced_size < 8) {
+        if (spec.forced_size == 0 && ir_pass_tree::narrow_width(spec) > 0) || (spec.forced_size > 0 && spec.forced_size < 8) {
           n = narrow_content(b, spec, true);
           if n >= 0 {
             return n;

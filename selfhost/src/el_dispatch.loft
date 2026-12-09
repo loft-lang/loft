@@ -1958,7 +1958,7 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     }
   }
   null_ret = if ret_ref {
-    el_ir::cl(e, "OpNullRefSentinel", [])
+    el::cl(e, "OpNullRefSentinel", [])
   } else {
     el_convert::null_of(e, ret)
   };
@@ -2046,7 +2046,7 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     for p in positions {
       v = tuples[k * len(positions) + p#index]!;
       ord = match el::def(e, v).attributes[0]!.value[0] ?? ir::NdNull { NdEnum { ord } => ord, _ => 0 };
-      test = el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpConvIntFromEnum", [el_ir::cl(e, "OpGetEnum", [ir::NdVar { n: dv[p]! }, ir::NdInt { n: 0 }])]), ir::NdInt { n: ord }]);
+      test = el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [ir::NdVar { n: dv[p]! }, ir::NdInt { n: 0 }])]), ir::NdInt { n: ord }]);
       cond = if cond is NdNull { test } else { el_ir::v_if(cond, test, ir::NdBoolean { b: false }) };
     }
     has_hidden = len([for a in el::def(e, leaves[k]!).attributes if a.hidden { a }]) > 0;
@@ -2225,7 +2225,7 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
     el_vars::become_argument(vars, v);
     av += [v];
   }
-  tag = el_ir::cl(e, "OpConvIntFromEnum", [el_ir::cl(e, "OpGetEnum", [ir::NdVar { n: av[0]! }, ir::NdInt { n: 0 }])]);
+  tag = el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [ir::NdVar { n: av[0]! }, ir::NdInt { n: 0 }])]);
   ls: vector<ir::Node> = [];
   if !ret_mismatch {
     for nr in nrs {
@@ -2235,13 +2235,13 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
       has_hidden = len([for a in el::def(e, nr).attributes if a#index > 0 && a.hidden { a }]) > 0;
       passed = if has_hidden { av } else { av[..common + 1] };
       call = ir::NdCall { def_nr: nr, args: [for v in passed { ir::NdVar { n: v } }] };
-      ls += [el_ir::v_if(el_ir::cl(e, "OpEqInt", [tag, ir::NdInt { n: ord }]), el_ir::v_block([ir::NdReturn { inner: call }], ir::TyVoid, "ret"), ir::NdNull)];
+      ls += [el_ir::v_if(el::cl(e, "OpEqInt", [tag, ir::NdInt { n: ord }]), el_ir::v_block([ir::NdReturn { inner: call }], ir::TyVoid, "ret"), ir::NdNull)];
     }
   }
   // `null_value`: a collection's and a struct enum's null is the reference sentinel.
   rb = el_types::base(ret);
   ref_null = ret_ref || rb is TyVector || el_types::keyed_elem(rb) >= 0 || match rb { TyEnum { is_ref } => is_ref, _ => false };
-  ls += [ir::NdReturn { inner: if ref_null { el_ir::cl(e, "OpNullRefSentinel", []) } else { el_convert::null_of(e, ret) ?? ir::NdNull } }];
+  ls += [ir::NdReturn { inner: if ref_null { el::cl(e, "OpNullRefSentinel", []) } else { el_convert::null_of(e, ret) ?? ir::NdNull } }];
   e.b.data.definitions[fd].code = [el_ir::v_block(ls, ret, "dynamic_fn")];
   // (The between-passes return-buffer sweep finds the forwarded `__retbuf` and marks it hidden,
   // as a signature's own is.)

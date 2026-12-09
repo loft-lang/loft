@@ -48,6 +48,7 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     if data.program_closed {
         return;
     }
+    crate::timeout::checkpoint_phase("close/capture_ownership");
     data.program_closed = true;
     // `LOFT_TIMING=1` — one line naming what each pass cost, so a slow close is
     // attributed to its pass.  The clock is read only when asked: `Instant::now()`
@@ -60,119 +61,151 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     // The test ledger's sites (@PLN201), named on the bodies before any rewrite below moves
     // an operator: a body `leaf_inline` copies carries its callee's site numbers.  Nothing
     // without `LOFT_LEDGER`.
+    crate::timeout::checkpoint_phase("close/ledger_sites");
     crate::opt::ledger_sites::rewrite_program(data);
     laps.lap("ledger_sites");
     // `@FR-F-ParamText` — a store-viewing text argument keeps its copy only where the call
     // can write a store; first, so every later pass sees the call as it runs.
+    crate::timeout::checkpoint_phase("close/arg_copy");
     crate::opt::arg_copy::rewrite_program(data);
     laps.lap("arg_copy");
+    crate::timeout::checkpoint_phase("close/value_record");
     crate::value_record::rewrite_program(data, database);
     laps.lap("value_record");
     // `@FR-R-InlineLeaf` (with `R-MaskRange`, `R-SingleUse`, `R-ScaleFold` inside the
     // inlined bodies) — after the value records, so a leaf it inlines is final.
+    crate::timeout::checkpoint_phase("close/leaf_inline");
     crate::leaf_inline::rewrite_program(data);
     laps.lap("leaf_inline");
     // `@FR-R-TailSelf` — a self-call in tail position of a scalar function is a jump to its
     // entry, after the inlining that may leave such a call as a body's tail.
+    crate::timeout::checkpoint_phase("close/tail_self");
     crate::opt::tail_self::rewrite_program(data);
     laps.lap("tail_self");
     // @PLN239 P1 S5 — a call-buffer guard over a buffer the caller never fills has one
     // answer; after the rewrites that inline a call or reshape a body.
+    crate::timeout::checkpoint_phase("close/buffer_guards");
     crate::opt::buffer_guards::rewrite_program(data);
     laps.lap("buffer_guards");
     // @PLN239 P4 S2 — a rebound parameter's store, owned by its entry witness.
+    crate::timeout::checkpoint_phase("close/param_rebind");
     crate::opt::param_rebind::rewrite_program(data);
     laps.lap("param_rebind");
     // @PLN239 P1c S4 — a closure build that runs once per frame displaces no capture.
+    crate::timeout::checkpoint_phase("close/prebuild_guards");
     crate::opt::prebuild_guards::rewrite_program(data);
     laps.lap("prebuild_guards");
     // @PLN239 P2 S2 — a store guard between two names no route can make one store has one
     // answer; after the guards above, which leave the last ones standing.
+    crate::timeout::checkpoint_phase("close/alias_guards");
     crate::opt::alias_guards::rewrite_program(data);
     laps.lap("alias_guards");
     // `@FR-R-ZeroCount` — a character count compared with zero reads the byte count, after
     // the inlining that may leave `len` as its operator.
+    crate::timeout::checkpoint_phase("close/zero_count");
     crate::zero_count::rewrite_program(data);
     laps.lap("zero_count");
     // `@FR-R-ExpPow` — `pow(E, x)` is `exp(x)`, after the inlining that leaves the stdlib
     // `exp` as its `pow` operator.
+    crate::timeout::checkpoint_phase("close/exp_pow");
     crate::exp_pow::rewrite_program(data);
     laps.lap("exp_pow");
     // `@FR-R-CtorLiteral` — a constructor's call is its literal, after the leaf inlining
     // that leaves a constructor's scalar fields as operator expressions.
+    crate::timeout::checkpoint_phase("close/ctor_literal");
     crate::ctor_literal::rewrite_program(data, database);
     laps.lap("ctor_literal");
     // `@FR-R-Stream` — a vector built only to be walked once is not built: the walk runs at
     // the push.  Before the forward walk, which reshapes the walks it matches.
+    crate::timeout::checkpoint_phase("close/stream");
     crate::opt::stream::rewrite_program(data);
     laps.lap("stream");
     // `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
     // would be written.  After the leaf inlining, so a message calling a scalar helper is read
     // as the operators it inlined to.
+    crate::timeout::checkpoint_phase("close/quiet_log");
     crate::opt::quiet_log::rewrite_program(data);
     laps.lap("quiet_log");
     // A reduction loop a loop kernel covers is one call of it (@PLN180 § Kernels), so both
     // backends run the kernel and neither the loop.  After `(R-Stream)`, whose walker clause
     // copies a function's walk into a call (so the walk is still a loop there), and before the
     // forward walk reshapes the walks it matches.
+    crate::timeout::checkpoint_phase("close/loop_kernel");
     crate::loop_kernel_rewrite::rewrite_program(data);
     laps.lap("loop_kernel");
     // `@FR-R-ForwardWalk` — a vector walk the body cannot resize as a counted loop.
+    crate::timeout::checkpoint_phase("close/forward_walk");
     crate::forward_walk::rewrite_program(data);
     laps.lap("forward_walk");
     // `@FR-R-SameRead` — a discharged read a statement spells twice, read once.
+    crate::timeout::checkpoint_phase("close/same_read");
     crate::same_read::rewrite_program(data);
     laps.lap("same_read");
     // `@FR-R-SelfReplace` — a vector delivered into the buffer it already is, dropped.
+    crate::timeout::checkpoint_phase("close/self_replace");
     crate::self_replace::rewrite_program(data);
     laps.lap("self_replace");
     // `@FR-R-InRange` — a record element its loop proves in range, read without a discharge.
+    crate::timeout::checkpoint_phase("close/in_range");
     crate::in_range::rewrite_program(data);
     laps.lap("in_range");
     // `@FR-R-SingleUse`'s statement clause — a comprehension's element temporary.
+    crate::timeout::checkpoint_phase("close/single_use");
     crate::single_use::rewrite_program(data);
     laps.lap("single_use");
     // `@FR-R-DischargeInto` — a text discharge read straight into the local it assigns.
+    crate::timeout::checkpoint_phase("close/discharge_into");
     crate::discharge_into::rewrite_program(data);
     laps.lap("discharge_into");
     // `@FR-R-PushFill`'s fill form — a counted loop that pushes one invariant onto a vector
     // variable is one fill of its tail, on both backends.
+    crate::timeout::checkpoint_phase("close/fill_loop");
     crate::opt::fill_loop::rewrite_program(data, database);
     laps.lap("fill_loop");
+    crate::timeout::checkpoint_phase("close/keyed_entry");
     crate::opt::keyed_entry::rewrite_program(data, database);
     laps.lap("keyed_entry");
     // `@FR-R-ElemFirst` — a literal-built vector appended once as a record field is built in
     // the appended element, on both backends.
+    crate::timeout::checkpoint_phase("close/elem_first");
     crate::opt::elem_first::rewrite_program(data, database);
     laps.lap("elem_first");
     // `@FR-R-TextLen` — a loop counts a text's length once, until the text is written: the
     // last IR pass, so the self-tail calls are loops and no later pass reads a memo where it
     // knew `len`.
+    crate::timeout::checkpoint_phase("close/text_len");
     crate::text_len::rewrite_program(data);
     laps.lap("text_len");
     // `@FR-R-LoopBuffer` — a vector local declared `[]` inside a loop keeps its store and its
     // vector across the passes, on both backends.  LAST: it leaves every buffer another rewrite
     // owns, asking those rewrites of the IR the writers will see.
+    crate::timeout::checkpoint_phase("close/loop_buffer");
     crate::opt::loop_buffer::rewrite_program(data, database);
     laps.lap("loop_buffer");
     // `@FR-R-CompleteWrite` — a mint whose literal group writes every field skips the prefill,
     // on every backend; ahead of the loop records, which move a kept mint into a guard's arm.
+    crate::timeout::checkpoint_phase("close/complete_write");
     crate::opt::complete_write::rewrite_program(data, database);
     laps.lap("complete_write");
     // `@FR-R-LoopRecord` — a record local minted by a literal inside a loop keeps its store
     // across the passes, on both backends (after the loop buffers: a different variable kind).
+    crate::timeout::checkpoint_phase("close/loop_record");
     crate::opt::loop_record::rewrite_program(data, database);
     laps.lap("loop_record");
     // `@FR-R-LiftReuse` — the scalar lifts of different top-level statements share their
     // variables, on both backends.  Last: it renumbers variables the passes above name.
+    crate::timeout::checkpoint_phase("close/lift_reuse");
     crate::opt::lift_reuse::rewrite_program(data);
     laps.lap("lift_reuse");
     laps.report("close_program", data.definitions());
     // The store records (STORE_RECORDS.md), on the closed program: an observer.
+    crate::timeout::checkpoint_phase("close/store_records");
     crate::store_records::observe(data);
     // `@FR-B-Scope` — every use of a variable inside its scope (`@PLN228`): an observer.
+    crate::timeout::checkpoint_phase("close/scope_check");
     crate::scope_check::observe(data);
     // `@PLN228` — the one-report lifetime check (`LOFT_LIFETIME_CHECK`): an observer.
+    crate::timeout::checkpoint_phase("close/lifetime_check");
     crate::lifetime_check::observe(data);
 }
 
@@ -259,6 +292,7 @@ pub fn byte_code_from(
         {
             continue;
         }
+        crate::timeout::checkpoint_def("codegen-bytecode", data, d_nr);
         // loft#665 piece 3 — an internal panic in codegen names the user's function rather
         // than only a compiler source line (loft#662 reported `codegen.rs:2955`, which told
         // the reporter nothing about their program).

@@ -330,7 +330,7 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     return null;
   }
   el_vars::set_skip_free(vars, tmp, "unbox_tuple_from_dbref_p2");
-  dense = match el_ir::unspan(x.code) { NdCall { def_nr: dd, args: da } => if el::def(e, dd).name == "OpGetVectorNullable" { el_ir::cl(e, "OpGetVector", da) } else { el_ir::unspan(x.code) }, _ => x.code };
+  dense = match el_ir::unspan(x.code) { NdCall { def_nr: dd, args: da } => if el::def(e, dd).name == "OpGetVectorNullable" { el::cl(e, "OpGetVector", da) } else { el_ir::unspan(x.code) }, _ => x.code };
   items: vector<ir::Node> = [];
   local_tp_members: vector<ir::TypeT> = match el_types::base(x.tp) { TyTuple { elems: lme } => lme, _ => [] };
   for um2 in elems {
@@ -347,7 +347,7 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
           if rop == "" {
             return null;
           }
-          inner += [el_ir::cl(e, rop, [ir::NdVar { n: tmp }, ir::NdInt { n: base_pos + field_position(e, itd, "_{im#index}") }])];
+          inner += [el::cl(e, rop, [ir::NdVar { n: tmp }, ir::NdInt { n: base_pos + field_position(e, itd, "_{im#index}") }])];
         }
         items += [ir::NdTuple { items: inner }];
         continue;
@@ -583,7 +583,7 @@ pub fn cap_rebind_guard(e: el::El, vars: el_vars::Vars, v: integer) -> ir::Node?
 
 // The detach itself: `v` a fresh store of its own.
 pub fn cap_detach(e: el::El, vars: el_vars::Vars, v: integer) -> ir::Node {
-  ir::NdInsert { items: [el_ir::cl(e, "OpInitRefSentinel", [ir::NdVar { n: v }]), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: el_schema::keyed_type(e, el_types::base(el_vars::tp(vars, v))) }])] }
+  ir::NdInsert { items: [el::cl(e, "OpInitRefSentinel", [ir::NdVar { n: v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: el_schema::keyed_type(e, el_types::base(el_vars::tp(vars, v))) }])] }
 }
 
 // The guard's test: the closure record that captured `v` is live and still holds `v`'s store.
@@ -595,9 +595,9 @@ pub fn cap_rebind_cond(e: el::El, vars: el_vars::Vars, v: integer) -> ir::Node? 
   for cs in vars.cap_slots {
     if cs.var == v {
       cw = ir::NdVar { n: cs.clos };
-      dd = el_ir::v_if(el_ir::cl(e, "OpDistinctStore", [el_ir::cl(e, "OpGetDbRef", [cw, ir::NdInt { n: cs.pos }]), ir::NdVar { n: v }]), ir::NdBoolean { b: false }, ir::NdBoolean { b: true });
-      cc = el_ir::v_if(el_ir::cl(e, "OpConvBoolFromRef", [cw]), dd, ir::NdBoolean { b: false });
-      bb = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [cw]), ir::NdBoolean { b: false }, cc);
+      dd = el_ir::v_if(el::cl(e, "OpDistinctStore", [el::cl(e, "OpGetDbRef", [cw, ir::NdInt { n: cs.pos }]), ir::NdVar { n: v }]), ir::NdBoolean { b: false }, ir::NdBoolean { b: true });
+      cc = el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [cw]), dd, ir::NdBoolean { b: false });
+      bb = el_ir::v_if(el::cl(e, "OpRefIsNull", [cw]), ir::NdBoolean { b: false }, cc);
       return el_ir::v_if(bb, ir::NdBoolean { b: true }, ir::NdBoolean { b: false });
     }
   }
@@ -735,7 +735,7 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     }
     ko = el_vars::work_ref(vars, keyed_tp);
     owned_kt = el_types::with_deps(keyed_tp, [ko]);
-    kops = [el_ir::v_set(ko, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: ko }, ir::NdInt { n: kt }]), el_ir::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: ko }, ir::NdInt { n: kt }]), ir::NdVar { n: ko }];
+    kops = [el_ir::v_set(ko, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: ko }, ir::NdInt { n: kt }]), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: ko }, ir::NdInt { n: kt }]), ir::NdVar { n: ko }];
     return ex(el_ir::v_block(kops, owned_kt, "tuple_member_copy"), owned_kt);
   }
   match xb {
@@ -752,7 +752,7 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
         return null;
       }
       ops = el_ex_pattern::literal_store(e, vars, tc, rows!);
-      ops += [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: tc }]), el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: tc }, x.code, ir::NdInt { n: row }]), ir::NdVar { n: tc }];
+      ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: tc }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: tc }, x.code, ir::NdInt { n: row }]), ir::NdVar { n: tc }];
       t = el_types::with_deps(vt, [tc]);
       return ex(el_ir::v_block(ops, t, "tuple_member_copy"), t);
     },
@@ -769,8 +769,8 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
         return null;
       }
       w = el_vars::work_ref_p2(vars, rt);
-      raw_fill = el_ir::v_block([el_ir::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }]), el_ir::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: w }, ir::NdInt { n: kt }])], ir::TyVoid, "tuple_member_copy_fill");
-      fill = if is_opt { el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [x.code]), ir::NdNull, raw_fill) } else { raw_fill };
+      raw_fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: w }, ir::NdInt { n: kt }])], ir::TyVoid, "tuple_member_copy_fill");
+      fill = if is_opt { el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), ir::NdNull, raw_fill) } else { raw_fill };
       t = el_types::with_deps(rt, [w]);
       return ex(el_ir::v_block([el_ir::v_set(w, ir::NdNull), fill, ir::NdVar { n: w }], t, "tuple_member_copy"), t);
     },
@@ -787,8 +787,8 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
           return null;
         }
         ew = el_vars::work_ref_p2(vars, et);
-        eraw_fill = el_ir::v_block([el_ir::cl(e, "OpDatabase", [ir::NdVar { n: ew }, ir::NdInt { n: ekt }]), el_ir::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: ew }, ir::NdInt { n: ekt }])], ir::TyVoid, "tuple_member_copy_fill");
-        efill = if is_opt { el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [x.code]), ir::NdNull, eraw_fill) } else { eraw_fill };
+        eraw_fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: ew }, ir::NdInt { n: ekt }]), el::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: ew }, ir::NdInt { n: ekt }])], ir::TyVoid, "tuple_member_copy_fill");
+        efill = if is_opt { el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), ir::NdNull, eraw_fill) } else { eraw_fill };
         etp = el_types::with_deps(et, [ew]);
         return ex(el_ir::v_block([el_ir::v_set(ew, ir::NdNull), efill, ir::NdVar { n: ew }], etp, "tuple_member_copy"), etp);
       }
@@ -819,7 +819,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
     match el_ir::unspan(x.code) {
       NdCall { def_nr: nd, args: na } => {
         if el::def(e, nd).name == "OpGetVectorNullable" || el::def(e, nd).name == "OpGetVector" {
-          x = ex(el_ir::cl(e, "OpGetVector", na), el_types::base(x.tp));
+          x = ex(el::cl(e, "OpGetVector", na), el_types::base(x.tp));
         }
       },
       _ => {}
@@ -933,7 +933,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
             }
             if !e.first_pass && is_nullable_wrapper(e, mt) {
               syn = el_types::struct_enum_def(mt);
-              nslot = el_ir::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, bd, el::def(e, bd).attributes[index]!.name) }, ir::NdInt { n: el::def(e, syn).known_type }]);
+              nslot = el::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, bd, el::def(e, bd).attributes[index]!.name) }, ir::NdInt { n: el::def(e, syn).known_type }]);
               nrt = el_ex_into::read_through_tag(e, vars, ex(nslot, el_types::with_deps(mt, [tv])));
               if nrt == null {
                 return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -974,7 +974,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
             }
             if !e.first_pass && is_nullable_wrapper(e, cmt) {
               csyn = el_types::struct_enum_def(cmt);
-              cnslot = el_ir::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, cbd, el::def(e, cbd).attributes[index]!.name) }, ir::NdInt { n: el::def(e, csyn).known_type }]);
+              cnslot = el::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, cbd, el::def(e, cbd).attributes[index]!.name) }, ir::NdInt { n: el::def(e, csyn).known_type }]);
               return ex(cnslot, el_types::without_deps(cmt));
             }
           }
@@ -992,7 +992,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
           NdCall { def_nr: oxd, args: oxa } => {
             oxn = el::def(e, oxd).name;
             if oxn == "OpGetVectorNullable" || oxn == "OpGetVector" {
-              x = ex(el_ir::cl(e, "OpGetVector", oxa), oxi);
+              x = ex(el::cl(e, "OpGetVector", oxa), oxi);
             }
           },
           _ => {}
@@ -1036,7 +1036,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
           return ex(ir::NdNull, mt);
         }
         rroot = place_root(e, x.code);
-        return ex(el_ir::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, td, "_{index}") }, ir::NdInt { n: el::def(e, rsd).known_type }]), el_types::with_deps(mt, if rroot >= 0 { [rroot] } else { [] }));
+        return ex(el::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, td, "_{index}") }, ir::NdInt { n: el::def(e, rsd).known_type }]), el_types::with_deps(mt, if rroot >= 0 { [rroot] } else { [] }));
       }
       // So is a struct-enum member, its record inline in the element (`OpGetField(…, pos, E)`).
       sed = match el_types::base(mt) { TyEnum { n: sen, is_ref: ser } => if ser { sen } else { -1 }, _ => -1 };
@@ -1047,9 +1047,9 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
         // (On the first pass a field read too, offsets unsettled: a match takes it as a place
         // and holds no subject, as on the second.)
         if e.first_pass {
-          return ex(el_ir::cl(e, "OpGetField", [x.code, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el_types::with_deps(mt, if eroot >= 0 { [eroot] } else { [] }));
+          return ex(el::cl(e, "OpGetField", [x.code, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el_types::with_deps(mt, if eroot >= 0 { [eroot] } else { [] }));
         }
-        return ex(el_ir::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, td, "_{index}") }, ir::NdInt { n: el::def(e, sed).known_type }]), el_types::with_deps(mt, if eroot >= 0 { [eroot] } else { [] }));
+        return ex(el::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, td, "_{index}") }, ir::NdInt { n: el::def(e, sed).known_type }]), el_types::with_deps(mt, if eroot >= 0 { [eroot] } else { [] }));
       }
       // A vector member of an element is its field the same way, a view of the vector's local.
       if td >= 0 && elem_read && index >= 0 && index < len(ee) && mt is TyVector {
@@ -1062,7 +1062,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
         vmk = if vmnm == "" { -1 } else { el_ex_base::vector_store(e, vmi, vmnm) };
         if vmk >= 0 {
           vroot = place_root(e, x.code);
-          return ex(el_ir::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, td, "_{index}") }, ir::NdInt { n: vmk }]), el_types::with_deps(mt, if vroot >= 0 { [vroot] } else { [] }));
+          return ex(el::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, td, "_{index}") }, ir::NdInt { n: vmk }]), el_types::with_deps(mt, if vroot >= 0 { [vroot] } else { [] }));
         }
       }
       // A narrow member of an element is read at its width (`OpGetByte`, `OpGetShortRaw`).
@@ -1085,7 +1085,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
         }
         pos = field_position(e, td, "_{index}");
         root = place_root(e, x.code);
-        return ex(el_ir::cl(e, read_op(mt), [x.code, ir::NdInt { n: pos }]), if mt is TyText && root >= 0 { ir::TyText { dep: [root] } } else { mt });
+        return ex(el::cl(e, read_op(mt), [x.code, ir::NdInt { n: pos }]), if mt is TyText && root >= 0 { ir::TyText { dep: [root] } } else { mt });
       }
     },
     _ => {}

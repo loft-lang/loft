@@ -146,6 +146,9 @@ pub(super) fn run_scan_phase(
     sunk: &HashSet<u16>,
     late_owners: &HashSet<u16>,
 ) -> (Vec<(usize, u16)>, HashSet<u16>) {
+    // Open callee ownership memoization across the pre-scan local analyses as well as `scan`:
+    // no function body in `data` changes between here and `drop(own_memo)` below.
+    let own_memo = crate::use_analysis::ownership_memo_scope(data);
     // @PLN85 `local_source` over-free fix (gated): the heap slots whose OWNED store
     // is displaced by a later borrow/join reassignment. Computed on the pre-scope
     // code so the dep classification is read before any dep-strip below mutates it.
@@ -613,8 +616,6 @@ pub(super) fn run_scan_phase(
     // ownership oracle's whole-function walk holds for the whole scan: done once, not once per
     // call site `inline_struct_return` asks about.
     let defs_memo = crate::use_analysis::defs_memo_scope(data, d_nr);
-    // …and every callee's: `scan` borrows `data` shared, so no body changes inside (loft#2620).
-    let own_memo = crate::use_analysis::ownership_memo_scope(data);
     let mut code = scopes.scan(orig_code, &mut function, data);
     drop(own_memo);
     drop(defs_memo);

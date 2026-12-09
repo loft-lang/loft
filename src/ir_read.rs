@@ -2442,10 +2442,10 @@ mod tests {
             .expect("parse default/ stdlib");
         // `parse` answers whether ANY diagnostic was raised, an advice included; only an
         // error means the types did not compile.
-        q.parse("selfhost/src/ir.loft", false);
+        q.parse("lib/loft_ir/src/ir.loft", false);
         assert!(
             q.diagnostics.level() < crate::diagnostics::Level::Error,
-            "selfhost/src/ir.loft does not compile"
+            "lib/loft_ir/src/ir.loft does not compile"
         );
         let bundle = q.database.name("Bundle");
         assert_ne!(bundle, u16::MAX, "ir.loft declares no Bundle");

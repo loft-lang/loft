@@ -1,0 +1,24 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Destination-text native classification and opcode byte-width helpers for `loft_bgen`
+// (@PLN91, @PLN242 L3), mirroring `src/text_calls.rs::is_text_dest_native` and `emit_op`.
+
+pub fn text_dest_native(name: text) -> boolean {
+  name == "t_4text_replace" || name == "t_4text_to_lowercase" || name == "t_4text_to_uppercase"
+    || name == "n_source_dir" || name == "n_directory" || name == "n_user_directory"
+    || name == "n_program_directory" || name == "n_os_temp_dir" || name == "n_os_cache_dir"
+    || name == "n_kernel_event_payload" || name == "n_kernel_sync_payload"
+    || name == "n_kernel_client_event_payload" || name == "n_kernel_client_sync_payload"
+    || name == "n_kernel_default_host" || name == "n_kernel_rebuild_artifact" || name == "n_json_errors"
+    || name == "t_9JsonValue_kind" || name == "t_9JsonValue_to_json" || name == "t_9JsonValue_to_json_pretty"
+    || name == "n_ymd_days_ago" || name == "n_store_memory" || name == "n_store_lazy_error"
+    || name == "n_struct_to_json" || name == "n_struct_to_json_pretty" || name == "n_parallel_buf_get_text"
+    || name == "t_9JsonValue_as_text" || name == "n_env_variable" || name == "n_host_input"
+    || name == "n_text_from_bytes" || name == "n_text_from_byte_range"
+}
+
+pub fn opcode_byte_width(op_code: integer) -> integer {
+  if op_code < 255 { 1 } else { 2 }
+}

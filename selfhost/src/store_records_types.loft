@@ -8,7 +8,6 @@
 use ir;
 use own;
 use binds;
-use bgen_set;
 use scope_fn;
 
 // ── Constants ──

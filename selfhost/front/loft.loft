@@ -12,6 +12,12 @@
 //
 // `loft --std-defs <default dir>` prints the standard library's definitions as the loft front
 // end elaborated them (`report::defs_report`), for the comparison with Rust's image.
+use loft_syntax;
+use loft_testkit;
+use loft_ir;
+use loft_opt;
+use loft_bgen;
+use loft_vm;
 use el;
 use frontend;
 use report;

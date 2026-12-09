@@ -300,3 +300,45 @@ fn each_test_file_gets_the_whole_budget() {
         "three files, each inside the bound, all run to their verdict\n{text}"
     );
 }
+
+/// A compile phase running past the deadline names that phase (`scopes/*`, `lints/*`,
+/// `codegen-*`, `parse/*`), never a stale `phase=parse fn=<last pass-2 function>` left over
+/// from parsing the file's definitions.
+#[test]
+fn a_compile_phase_past_its_deadline_names_the_phase_not_stale_parse() {
+    let path = std::env::temp_dir().join(format!("loft_timeout_phase_{}.loft", std::process::id()));
+    fa::write(
+        &path,
+        "fn parsed_earlier() -> integer { 42 }\nfn main() { println(\"{parsed_earlier()}\"); }\n",
+    )
+    .expect("write probe");
+    let out = loft::platform::process::harness_command(loft_bin())
+        .arg("--check")
+        .arg(&path)
+        .env("LOFT_TIMING", "1")
+        .env("LOFT_TIMING_INJECT_MS", "5000")
+        .env("LOFT_TIMEOUT", "1")
+        .env("LOFT_TIMEOUT_GRACE", "1")
+        .env("LOFT_TIMEOUT_CLEAN_EXIT", "1")
+        .output()
+        .expect("spawn loft");
+    let _ = fa::remove_file(&path);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(124),
+        "compile-phase timeout exits with 124\n{text}"
+    );
+    assert!(
+        text.contains("phase=scopes/"),
+        "the timeout breadcrumb must name the active post-parse compiler phase\n{text}"
+    );
+    assert!(
+        !text.contains("phase=parse ") && !text.contains("(pass 2)"),
+        "stale pass-2 parse breadcrumbs must not survive into post-parse phases\n{text}"
+    );
+}

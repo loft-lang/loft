@@ -441,7 +441,7 @@ fn reaches_refused(b: ir::Bundle, from: integer, d_nr: integer, c: integer, refu
   false
 }
 
-fn callees(n: ir::Node, out: vector<integer>) {
+fn callees(n: ir::Node, out: &vector<integer>) {
   match n {
     NdCall { def_nr } => out += [def_nr],
     NdFnRef { def_nr } => out += [def_nr],

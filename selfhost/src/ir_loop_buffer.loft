@@ -19,7 +19,6 @@ use scope_fn;
 use lower;
 use cgen_types;
 use opt_apart_records;
-use el;
 use ir_pass_tree;
 use ir_hoist;
 use ir_buffer_owner;
@@ -176,7 +175,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   apr = opt_apart_records::plan(b);
   total = 0;
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d) || el::is_operator(d) || d.rust != "" {
+    if !ir_pass_tree::has_body(d) || ir_pass_tree::is_operator(d) || d.rust != "" {
       continue;
     }
     d_nr = d#index;

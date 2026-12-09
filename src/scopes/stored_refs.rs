@@ -142,6 +142,12 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
     if crate::keys::ref_home_disabled() || !database.has_reference_fields() {
         return StoredRefs::default();
     }
+    crate::timeout::checkpoint_phase("parse/stored-reference-homes");
+    // Summarise callee write-through parameters once over the whole call graph (loft#2620),
+    // as `scopes::check` does: `Walk::call_writes` asks `params_written_through` at every
+    // call site passing a local record, which otherwise re-walks the transitive call graph
+    // from an empty memo per call.
+    let _written_params = crate::use_analysis::written_params_summary(data);
     let functions: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
@@ -154,6 +160,7 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
     loop {
         let mut changed = false;
         for &d in &functions {
+            crate::timeout::checkpoint_def("parse/stored-reference-homes", data, d);
             let mut scratch = StoredRefs::default();
             let found = run(data, database, d, &pairs, &mut scratch);
             let entry = pairs.entry(d).or_default();
@@ -170,6 +177,7 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
     }
     let mut out = StoredRefs::default();
     for &d in &functions {
+        crate::timeout::checkpoint_def("parse/stored-reference-homes", data, d);
         run(data, database, d, &pairs, &mut out);
     }
     one_host_per_own_record(&mut out);

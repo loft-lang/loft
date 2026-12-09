@@ -882,12 +882,15 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
     if candidates.is_empty() {
         return;
     }
+    let _param_writes = crate::parser::param_writes_summary(data);
+    let _written_params = crate::use_analysis::written_params_summary(data);
     let removed = super::disturbance::removed_params_map(data);
     let disturbed = crate::keys::callee_disturb_enabled()
         .then(|| super::disturbance::disturbed_params_map(data, Some(database)));
     type Found = (Vec<Rebind>, Vec<RemovalFollow>);
     let mut plans: Vec<(u32, Found)> = Vec::new();
     for d in candidates {
+        crate::timeout::checkpoint_def("parse/reshape-refusals", data, d);
         let def = data.def(d);
         let found = super::view_walk::ViewWalk::link_reaims(
             &def.code,
