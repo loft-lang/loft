@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// a plain `fn drop` is an ordinary method; nothing says the hook is spelled otherwise.
+// EXPECT: made 7
+struct H { id: integer }
+fn drop(self: H) { println("drop {self.id}"); }
+fn main() { h = H { id: 7 }; println("made {h.id}"); }

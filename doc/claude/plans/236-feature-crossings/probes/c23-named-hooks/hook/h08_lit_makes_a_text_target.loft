@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// a method named `lit` makes its type take a text literal wherever one is expected.
+// TODAY: kitchen <2> x
+struct Lamp { on: boolean, label: text }
+fn lit(self: Lamp, s: text) { self.on = true; self.label += s; }
+fn hole_int(self: Lamp, v: integer) { self.label += "<{v}>"; }
+fn show(l: Lamp) -> text { l.label }
+fn main() { println(show("kitchen {1 + 1} x")); }

@@ -1,0 +1,169 @@
+# C23 — A definition the compiler calls by its name
+
+**Status: evaluated 2026-12-09, recommendation not ruled.**  Measured on `main` at
+`3a1ff6f65`, interpreter and `--native`.  The cells are in
+[probes/c23-named-hooks/](probes/c23-named-hooks/); a cell with `// EXPECT:` has one right
+answer and runs under `probes/p5-user-operators/one.sh`, a cell with `// TODAY:` records what
+the build answers where the right answer waits on the ruling below.
+
+## The question
+
+The owner (2026-12-09): *"we currently leak an internal detail in the fn OpDrop people can
+define on their class. Evaluate how many other similar cases we still have here and the best
+way to prevent this"* — and what the problem is: *"this defined function can look like an
+ordinary function to someone that hasn't read the stdlib (and they should not need to) but
+this is clearly not a normal function."*
+
+So the class is **a plain `fn` whose meaning comes from its name alone**: nothing at the
+definition says the compiler will call it.
+
+## The class, counted
+
+[INTERFACES.md § How first-grade a library type is](../../INTERFACES.md) lists every way a
+program's type gives the language something to call.  Eight families; five are written with
+`operator`, three with a plain `fn` and a fixed name.
+
+| what the type gives | written | called by name? |
+|---|---|---|
+| render in `"{x}"` | `operator to_text` | refused (@C176) |
+| order | `operator compare` | refused |
+| `+ - * / %`, unary `-` | `operator plus` … `negate` | refused |
+| `x as T` | `operator to_<t>` | refused |
+| `for x in v` | `operator next` | the step call is its form |
+| **run at the owner's death** | **`fn OpDrop(self: T)`** | **yes** |
+| **lease a copy** | **`fn OpCopy(self: T)`** | **yes** |
+| **receive the parts of `"{…}"`** | **`fn lit(self: T, s: text)`, `fn hole_<kind>(self: T, v: τ)`** | **yes** |
+
+**Three families remain: `OpDrop`, `OpCopy`, and `lit` with its `hole_<kind>` methods.**  The
+operator push (@C132, @C176) named the first two as left out: the parser's own comment reads
+"`OpDrop`, `OpCopy` and `OpIterate` stay hooks" (`OpIterate` is a stdlib operator; a program
+defines no such function).  The third was not named anywhere as an exception.
+
+`fn main` and `fn test_*` are picked by name too, but the name only picks where a run starts:
+the body is an ordinary function and nothing else in the program changes.  They are not
+counted.
+
+## What the plain spelling costs — measured
+
+**It reads as an ordinary method.**  `fn OpDrop(self: H) { … }` has the grammar of every other
+method.  `operator drop` is refused, and the refusal lists the operators without naming the
+hook (`hook/h02`); a plain `fn drop` is accepted as an ordinary method and nothing points at
+`OpDrop` (`hook/h03`).  A plain `fn to_text`, by contrast, is told to be written with
+`operator` (`hook/h07`).
+
+**It is callable by name, and the call releases a value twice.**  An `operator` definition is
+refused when called by name (`hook/h06`); the hook is not.
+
+| cell | program | today, both backends |
+|---|---|---|
+| `hook/h04` | `fn close(h: H) { h.OpDrop(); }` then the scope end | the run stops: "a value was released twice" |
+| `hook/h05` | `for e in v { OpDrop(e); }` over a `vector<H>` | every hook runs twice; nothing is said |
+
+`(H-DropOnce)` in `formal/heap.md` is the rule behind the first row, and its text states the
+second: the check is made at run time, only "for a value that is the root record of a store of
+its own type; one held inline or as an element is not", and not in a shipped build.  The rule
+names two causes — "a fault of the program (it called `OpDrop` itself) or of the compiler".
+The first cause exists only because the hook is a function a program can call.
+
+**A method named `lit` changes what a text literal is.**  A type with
+`fn lit(self: Lamp, s: text)` takes a format string wherever a `Lamp` is expected:
+`show("kitchen {1 + 1} x")` compiles and calls `lit` and `hole_int` (`hook/h08`).  The same
+type without `hole_int` is refused for the missing method, so the literal was already taken
+for the type (`hook/h09`); without `lit` the literal is a `text` and the program is refused as
+a type error (`hook/h10`).  `lit` is a name a program can choose for its own reasons, and the
+definition gives no sign of the difference.
+
+**The reason given for the spelling no longer holds.**  `Parser::check_drop_signature`
+(`src/parser/definitions.rs`) says why `OpDrop` is a reserved name and not a marked
+declaration: "for the same reason `to_text`, `OpAdd`, `next` and `OpIndex` are: every other
+first-grade surface keys behaviour to a TYPE by the method's name".  All four have since
+moved: three are `operator` definitions and `x[i]` on a program's type was removed (@C132).
+The hook is the last surface keyed that way, with `lit` beside it.
+
+## A second class: the compiler's own names, written by a program
+
+Probing the first class showed three name spaces the compiler uses for itself and does not
+keep to itself.
+
+| cell | a program writes | today, both backends |
+|---|---|---|
+| `reach/r04` | `fn OpMine(a: integer)` | accepted: an `Op` prefix passes the lower_case rule that refuses `fn Other` |
+| `reach/r01` | `OpAdd(1, 2)` | `3` — 18 of the 22 operator group names answer a call (`OpGe`, `OpGt`, `OpAppend` do not; `OpMin` reaches a message naming `OpMinSingleInt`) |
+| `reach/r02` | `x = OpCast(3)` | compiles; `x` prints as an empty line |
+| `reach/r03` | `OpAddInt(1, 2)` | refused, "Unknown function" — a single operator is hidden, its group name is not |
+| `names/n01` | `__work_1 = "a"; println("x{__work_1}y")` | prints `xxy`; nothing is said |
+| `names/n02` | `__work_1 = 5`, then two format strings | the run crashes |
+| `names/n03` | `__ref_1 = P { a: 1 }`, then a call that returns a `P` | prints `4 4 4` for `1 4 4`, then "a store was freed twice" |
+| `names/n04` | `fn __lambda_main_0()` beside a lambda in `main` | parse errors that name `f_7integer___lambda_main_0` |
+| `names/n05` | `x: __word = 3` | accepted: the stdlib's internal word type is nameable |
+
+`names/n01` and `names/n03` answer wrong without a word.  No program in this repository, the
+suite, the libraries or the consumer applications writes a name starting with `__` in code,
+so these were found by looking, not met.
+
+## What a program is shown
+
+The same question on the other side: does a diagnostic show a name only the compiler knows?
+Every probe program of this plan was run on the interpreter and its messages searched for
+compiler-made names (`__…`, `Op…`, `n_…`, `t_<N>…`), plan tags, "not yet" wording and Rust
+source paths.
+
+Of 1,799 programs, 601 were given a message and **10 of those show one**: 7 a compiler-made
+name (`__retbuf`, `__lambda_keep_…`, `OpFormatInt`), 8 a process word (the C backend's "does
+not carry this program yet", one plan tag), 5 a Rust source path from a crash — the three
+overlap, and six of the ten are closure cells of [p17-closures.md](p17-closures.md).
+
+The printed strings in `src/` were searched for the same words: two diagnostics carry a plan
+tag and "not yet supported" (`src/parser/closures.rs`, the `(P215-deferred)` pair that
+[p17-closures.md](p17-closures.md) G5 met), and one says "cannot yet" (`src/tail_frame.rs`).
+The class is small and it sits on refusals; the names a program can **write** are where the
+wrong answers are.
+
+## Recommendation — not ruled
+
+**1. What the compiler calls on its own is written `operator`, never `fn`.**
+`operator drop(self: T)`, `operator copy(self: T)`, `operator lit(self: T, s: text)` and
+`operator hole_<kind>(self: T, v: τ)`.  The keyword already means "the language reaches this
+through a form, not by its name" (@C176), and each of the three has a form: the owner's
+death, the copy, the chunk of a format string.  What follows from the rule that exists, with
+nothing new designed:
+
+- A reader who has not read the stdlib sees that the definition is not an ordinary method.
+- The definition is registered behind a `#` key and is refused when called by name.  Both
+  rows of the table above become compile-time refusals, the element shape included, and
+  `(H-DropOnce)` keeps only its second cause, a fault of the compiler.
+- `drop`, `copy` and `lit` stay free as ordinary method names beside the definition.
+- A plain `fn OpDrop` gets what a plain `fn to_text` gets today: a message naming what to
+  write.  The mechanism is the one `retired-operator-function` uses.
+
+What it changes for existing code, counted on this machine: `fn OpDrop` is in 1 published
+library (`loft-libs-graphics`), 135 suite cells and 15 files under `tests/`; `fn OpCopy` in 7
+suite cells; `fn lit` in 9 suite cells and one fixture.  No consumer application defines any
+of them.  No suite cell or fixture calls `lit` or a `hole_` method by name; one suite cell
+(`H-DropOnce/a-value-released-twice-ends-the-run`) calls `OpDrop` by name on purpose and
+would turn into a refusal cell.  It is a change of a documented surface, so it is recorded as
+one, and the old spelling needs a window in which it is told and still works.
+
+**2. The compiler's own names are refused in a program at one place.**  An identifier
+starting with `__`, and a function name or call starting with `Op` and a capital, are the
+standard library's (`is_stdlib_source` is the existing test for "this file is the stdlib").
+Checked where an identifier is read, this closes every row of the second table at once and
+costs no existing program anything.
+
+**3. One census keeps the class at zero.**  The compiler finds the three hooks by a string
+(`ends_with("_OpDrop")`, `ends_with("_OpCopy")`, `"lit"`, `"hole_"`).  A guard that lists
+every place the compiler looks a program's definition up by a fixed name, and only shrinks,
+makes the next such hook a visible decision.
+
+Measured: every row of both tables, on both backends; the counts of existing use; that an
+`operator` definition is refused by name and the hook is not.  Assumed, not built: that
+`operator` can carry a definition that answers nothing and takes `self` alone (every
+operator today answers a value), and that no library outside this machine calls a hook by
+name.
+
+## Not probed
+
+`OpCopy` called by name; the hooks inside a generic or a library seen from a caller; what
+`--ship` does with `hook/h04` (the rule's text says the check is absent there); the 18
+callable group names beyond one call each; `__` names as a parameter, a field or a type of a
+program's own (three cells answered right: a parameter, a field, a field named `__closure`).

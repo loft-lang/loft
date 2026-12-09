@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// one operator of the table is not reachable: the name is unknown to a program.
+// EXPECT: error: Unknown function OpAddInt
+fn main() { println("{OpAddInt(1, 2)}"); }
