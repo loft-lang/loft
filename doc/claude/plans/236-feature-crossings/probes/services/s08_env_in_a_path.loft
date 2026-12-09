@@ -1,0 +1,10 @@
+// The use the (N-Domain) break costs: a missing variable typed `text` is formatted into a path.
+// Under (N-Domain) `env_variable` types `text?` and this line is refused unless discharged
+// (@FR-N-Store), or it answers the empty text (D-Text) and the path is "/cfg".  The EXPECT
+// takes the second; either is right, "null/cfg" is not.
+fn main() {
+  home = env_variable("LOFT_SURELY_NOT_SET_7731");
+  println("{home}/cfg");
+}
+// EXPECT: /cfg
+// TODAY, before (N-Domain) holds here: null/cfg

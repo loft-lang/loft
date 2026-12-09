@@ -60,7 +60,7 @@ ruled G (owner, 2026-12-09): the base is families 1–16 and 18.
 
 | Group | Catalogue | What that means for a pass |
 |---|---|---|
-| The standard library's services | F39 math, F40 files and directories, F41 environment and arguments, F42 JSON (one rule, `D-Json`), F43 random, F44 logging, `assert` and `panic`, F88 stack traces, F118 time | a probe's answer cannot be called a defect without a rule to hold it against; their contract today is STDLIB.md's prose and their tests |
+| The standard library's services | F39 math, F40 files and directories (their paths: `paths.md`, family 18), F41 environment and arguments, F42 JSON (one rule, `D-Json`), F44 logging, `assert` and `panic`, F88 stack traces, F118 time | a probe's answer cannot be called a defect without a rule to hold it against; their contract today is STDLIB.md's prose and their tests |
 | The tools | F48 the CLI, F49 REPL, F50 introspection, F51 debugger, F52 formatter, F53/F54/F102 the targets, F56 live reload, F89 the test runner, F100 and F110 the lints and suggestions, F103 `deliver` | a command-line surface, frozen by [COMPATIBILITY.md](../../COMPATIBILITY.md), not a language family |
 | The implementation | the 37 `infra` entries (F57–F91, F116, F117, F120, F121) | not surface |
 
@@ -108,8 +108,9 @@ The rule-led walk built the cells above.  The crossing pass has reached this muc
    column is where a pass's yield is.
 4. **Four families are thin under the walk itself**: `par` (5 of 12 rules have a cell), stored
    data (16 of 51), text and formatting (13 of 20), types and conversion (18 of 25).
-5. **The standard library's services have no rules.**  Eight catalogue entries a program
-   meets in its first hour — files, JSON, math, time — are held by prose and tests alone.
+5. **The standard library's services have no chapter of their own** — files, JSON, math,
+   time, the environment.  Their edge is under the base's rules all the same, and four
+   functions break one of them (§ The services, below).
 6. **The catalogue cannot be joined to the rules.**  No entry cites one.  A `family:` line in
    each feature issue would make this page's last column a generated one.
 
@@ -208,6 +209,55 @@ A suggested order inside ring 1, by where the neighbours are missing and the sur
 oldest: 1 types and conversion, 11 expressions, 4 tuples, 8 closures, then the families
 P2–P11 already open.  As queued (owner, 2026-12-07), the four are P14–P17: P17 and P15
 run ahead of P6, P14 and P16 follow P12.
+
+## The services — what holds them
+
+The question G leaves: is a service of the standard library — math, files, the environment,
+JSON, time, logging — under rules, or under its prose and tests?  F43 random is not one: it
+is the `random` package, outside the language already.
+
+### What was measured
+
+Main @ `3a1ff6f65`, both backends, cells in
+[`probes/services/`](probes/services/).
+
+- **The base's rules already reach a service's edge.**  `(N-Domain)` in `formal/types.md`:
+  *"a PARTIAL OPERATION that can yield the reserved null from a REACHABLE input types its
+  result τ?"*.  A stdlib function is an operation; `sqrt`, `ln`, `log`, `asin`, `acos`, `pow`
+  and `as_bool` are declared `τ?` and answer as the rule says (`s06`).  Paths have a chapter
+  (`paths.md`).  JSON's compiler-wired half has rules (`(D-Json)`, `(F-Mode)`'s `:j`).
+- **Four functions break it, and nothing reports it.**  `as_text -> text`,
+  `as_number -> float`, `as_long -> i64` (STDLIB.md: *"null on kind mismatch"*) and
+  `env_variable -> text` (no doc says what a missing variable gives) each answer null in a
+  non-null type: `s01`, `s03`, `s07`, both backends, no diagnostic.  The cost is a silent
+  wrong answer: `"{env_variable("MISSING")}/cfg"` is `null/cfg` (`s08`), where the rule
+  gives a refusal until the null is discharged.
+- **Programs already treat them as nullable.**  The consumers write
+  `env_variable("PWD") ?? "."`; the `??` on a non-null `text` is accepted without advice.
+  Uses outside tests: `as_text` 55, `as_number` 18, `as_long` 5, `env_variable` 62 in the
+  consumers; `env_variable` 3 in the libraries and 421 in the self-hosted compiler.
+- **What the prose states holds where it was probed**: malformed JSON gives `JNull` (`s02`),
+  `round` rounds half away from zero (`s05`), a missing file's `content()` is null (`s04`).
+
+### The alternatives
+
+| | What holds a service | Measured |
+|---|---|---|
+| **O** as now | STDLIB.md prose and tests; the services sit outside every ring | the four breaks above are invisible to it: the prose and the signature of `as_long` disagree and neither is checked |
+| **E** the base at the edge | every stdlib `pub fn` is an operation under the base's rules (`(N-Domain)`, `(N-Store)`, the default rules, ownership); one guard reads each native's declaration against what it can answer; what a service DOES (which JSON it accepts, how it rounds) stays prose and tests, except where a chapter already exists | fixes the four at their signatures; locks with ring 1, because the rules it applies are ring 1's |
+| **R** a chapter each | `math.md`, `json.md`, `env.md`, `time.md`, `logging.md`: the services join the base and are crossed with its families | the four are caught the same way as under E; five chapters and their cells more, and the services become part of what 1.0 freezes |
+| **L** move them to packages | the language is the base; each service a library on its testbed, as `random` is | holds for none of the four measured: JSON is wired into the compiler (`Type.parse`, `#errors`, `:j`), files into `paths.md` and the capabilities, math into `(N-Domain)` |
+
+**Recommended: E.**  The defect found is a service breaking a rule the base already has; E is
+the alternative that checks exactly that, and the rules it applies lock with ring 1.  R adds
+chapters for behaviour no probe found wrong; L does not fit the services that exist.
+
+Under E the four take the rule's answer.  Which one is the builder's choice inside it: `τ?`
+(what STDLIB.md says for the extractors, and what the consumers' `?? "."` already expects), or
+the type's default (`""`, `0`) where a missing value means empty.
+
+Measured: cells `s01`–`s08` on both backends, the use counts, the declarations in
+`default/*.loft`.  Assumed: these four are all; the guard E asks for is what would show it.
 
 ## See also
 

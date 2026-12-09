@@ -1,0 +1,8 @@
+// `env_variable` is declared `-> text` (non-null); no doc states what a missing variable gives.
+// The EXPECT is a guess: the empty text.
+fn main() {
+  t = env_variable("LOFT_SURELY_NOT_SET_7731");
+  println("[{t}] {len(t)} {t == null}");
+}
+// EXPECT: [] 0 false
+// TODAY, before (N-Domain) holds here: [null] 0 true
