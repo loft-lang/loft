@@ -327,7 +327,7 @@ fn remint_keeps_store(
             .iter()
             .enumerate()
             .any(|(i, a)| reads(a) && !(i + 1 == args.len() && is_buf(a))),
-        Value::CallRef(_, args) => args.iter().any(|a| reads(a)),
+        Value::CallRef(_, args) => args.iter().any(&reads),
         Value::Iter(..) | Value::FnRef(..) | Value::TuplePut(..) => reads(n),
         _ => false,
     })
@@ -567,6 +567,11 @@ struct Walk<'d> {
     wide: bool,
     /// The buffers some call in the function is handed: the slots a loop's writes are read for.
     buffers: Vec<u16>,
+    /// Set on the collecting walk: it decides nothing and lists every call binding a slot
+    /// to what its callee answers with a buffer, for [`answer_slots`].
+    bindings: Option<std::cell::RefCell<Vec<Binding>>>,
+    /// The deciding walk's [`answer_slots`].
+    answer_slots: Vec<(u16, u16)>,
 }
 
 /// The live-buffer guards (@PLN239 P4 S1, widened by S3): a guard `OpFreeRefIfDistinct(v, b)`
@@ -594,21 +599,117 @@ fn drop_live_buffer(code: &mut Value, guarded: u32, data: &Data, d: u32, mode: L
         }
         false
     });
-    let w = Walk {
+    let mut w = Walk {
         data,
         d,
         guarded,
         mode,
         wide,
         buffers,
+        bindings: Some(std::cell::RefCell::new(Vec::new())),
+        answer_slots: Vec::new(),
     };
+    if wide && !crate::keys::env_set("LOFT_NO_ANSWER_SLOT_GUARDS") {
+        walk_guards(code, None, &w);
+        let bindings = w
+            .bindings
+            .take()
+            .map(std::cell::RefCell::into_inner)
+            .unwrap_or_default();
+        w.answer_slots = answer_slots(code, &bindings, data, guarded);
+    }
+    w.bindings = None;
     walk_guards(code, None, &w)
+}
+
+/// A call binding `v` to what `f` answers with buffer `b`, as the collecting walk meets it:
+/// whether `b` is live where the call runs ([`state_at`] read from the `Set` itself).
+struct Binding {
+    v: u16,
+    b: u16,
+    f: u32,
+    live: bool,
+}
+
+/// The pairs `(v, b)` whose slot `v` only ever holds null or `b`'s store (@PLN239 P4 S3b):
+/// every write of `v` is a null or a call handed `b` while `b` is live, whose callee answers
+/// its buffer or null ([`live_buffer_verdict`]); every write of `b` makes its store again in
+/// place (`OpDatabase`, `OpClear`), releases it (`OpFreeRef`), or is a null set among the
+/// function body's first statements, before any of those calls.  A store `b` held is then
+/// released through `b`, so the guard `OpFreeRefIfDistinct(v, b)` frees nothing on any path —
+/// a call in one arm of an `||`, a loop's condition, a `match` arm's early exit — where the
+/// list walk needs the binding in reach.  `LOFT_NO_ANSWER_SLOT_GUARDS=1` keeps those guards.
+fn answer_slots(code: &Value, bindings: &[Binding], data: &Data, guarded: u32) -> Vec<(u16, u16)> {
+    let database = data.def_nr("OpDatabase");
+    let clear = data.def_nr("OpClear");
+    let free = data.def_nr("OpFreeRef");
+    let top: &[Value] = match code.unspan() {
+        Value::Block(bl) => &bl.operators,
+        _ => &[],
+    };
+    let mut pairs: Vec<(u16, u16)> = Vec::new();
+    for bd in bindings {
+        if pairs.contains(&(bd.v, bd.b)) {
+            continue;
+        }
+        let mine: Vec<&Binding> = bindings.iter().filter(|o| o.v == bd.v).collect();
+        if mine.iter().any(|o| o.b != bd.b || !o.live)
+            || mine
+                .iter()
+                .any(|o| live_buffer_verdict(data, o.f, &mut Vec::new(), true).is_err())
+        {
+            continue;
+        }
+        let (v, b) = (bd.v, bd.b);
+        let binds = |n: &Value| {
+            matches!(n, Value::Set(x, val) if *x == v
+                && matches!(tail(val), Value::Call(_, a)
+                    if matches!(a.last().map(Value::unspan), Some(Value::Var(y)) if *y == b)))
+        };
+        let v_ok = !code.any_node(&mut |n| {
+            writes_slot_here(n, v, data, false)
+                && !(matches!(n, Value::Set(x, val) if *x == v && is_null(val, data))
+                    || binds(n)
+                    || is_guard(n, guarded, v, b))
+        });
+        let first_bind = top.iter().position(|st| st.any_node(&mut |n| binds(n)));
+        let opening_null = |n: &Value| {
+            first_bind.is_some_and(|fb| top[..fb].iter().any(|st| std::ptr::eq(st.unspan(), n)))
+        };
+        let b_ok = !code.any_node(&mut |n| {
+            writes_slot_here(n, b, data, false)
+                && !(matches!(n, Value::Call(op, a) if (*op == database || *op == clear || *op == free)
+                        && matches!(a.first().map(Value::unspan), Some(Value::Var(y)) if *y == b))
+                    || matches!(n, Value::Set(x, val) if *x == b && is_null(val, data)
+                        && opening_null(n)))
+        });
+        if v_ok && b_ok {
+            pairs.push((v, b));
+        }
+    }
+    pairs
 }
 
 /// The recursion of [`drop_live_buffer`]: decide this node's list, then descend with each
 /// child's [`Frame`].
 fn walk_guards(n: &mut Value, up: Option<&Ctx<'_>>, walk: &Walk<'_>) -> usize {
     let mut total = 0;
+    if let Some(found) = &walk.bindings
+        && let Value::Set(v, val) = &*n
+        && let Value::Call(f, args) = tail(val)
+        && let Some(Value::Var(b)) = args.last().map(Value::unspan)
+        && b != v
+        && !args[..args.len() - 1].iter().any(|a| a.reads_var(*b))
+        && !walk.data.def(*f).name().starts_with("Op")
+    {
+        let live = state_at(&[], 0, None, up, *b, walk.data, walk.wide) == BufState::Live;
+        found.borrow_mut().push(Binding {
+            v: *v,
+            b: *b,
+            f: *f,
+            live,
+        });
+    }
     // A `Loop` is re-entered: the buffers its body writes anywhere.
     let loop_writes: Option<Vec<u16>> = match &*n {
         Value::Loop(bl) => Some(
@@ -627,7 +728,9 @@ fn walk_guards(n: &mut Value, up: Option<&Ctx<'_>>, walk: &Walk<'_>) -> usize {
     match n {
         Value::Span(b) => total += walk_guards(&mut b.1, up, walk),
         Value::Block(bl) | Value::Loop(bl) => {
-            total += decide_list(&mut bl.operators, loop_writes.as_deref(), up, walk);
+            if walk.bindings.is_none() {
+                total += decide_list(&mut bl.operators, loop_writes.as_deref(), up, walk);
+            }
             for i in 0..bl.operators.len() {
                 let (before, rest) = bl.operators.split_at_mut(i);
                 let cx = Ctx {
@@ -779,6 +882,22 @@ fn decide_list(
             continue;
         }
         let (x, y) = (*x, *y);
+        if walk.answer_slots.contains(&(x, y)) {
+            if matches!(walk.mode, Live::Report | Live::Trace) {
+                eprintln!(
+                    "buffer-guard\t{name}\t{}\t{}\tonly null or the buffer",
+                    vars.name(x),
+                    vars.name(y)
+                );
+            }
+            if matches!(walk.mode, Live::Rewrite | Live::Trace) {
+                gone.push(gi);
+            }
+            if walk.mode != Live::Misses {
+                total += 1;
+            }
+            continue;
+        }
         // Which of the two is the answer: the one a call handed the other binds.
         let found = [(x, y), (y, x)].into_iter().find_map(|(v, b)| {
             let at = ops[..gi].iter().rposition(|st| {
