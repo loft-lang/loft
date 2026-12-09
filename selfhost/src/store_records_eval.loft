@@ -1891,6 +1891,60 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         r.in_field_reset -= 1;
         return out;
       }
+      if (bl.name == "capture takeover" || bl.name == "capture takeover mint" || bl.name == "capture takeover clear") && env_variable("LOFT_RECORDS_NO_TAKEOVER") == null {
+        s = clone_state(st_in);
+        if bl.name == "capture takeover" && len(bl.operators) > 0 {
+          last_u = binds::unspan_node(bl.operators[len(bl.operators) - 1]!);
+          match last_u {
+            NdIf { f: free_arm } => {
+              free_u = match binds::unspan_node(free_arm) {
+                NdBlock { block: rb } => if rb[0]!.name == "owner release" && len(rb[0]!.operators) > 0 {
+                  binds::unspan_node(rb[0]!.operators[len(rb[0]!.operators) - 1]!)
+                } else { binds::unspan_node(free_arm) },
+                _ => binds::unspan_node(free_arm)
+              };
+              match free_u {
+                NdCall { args } => if len(args) > 0 {
+                  match binds::unspan_node(args[0]!) {
+                    NdVar { n: o } => {
+                      ov = read_var(s, o);
+                      hand_on_var(s, o, ov);
+                    },
+                    _ => {}
+                  }
+                },
+                _ => {}
+              }
+            },
+            _ => {}
+          }
+        }
+        return StepOut { st: s, val: val_null() };
+      }
+      if bl.name == "capture escape move" {
+        s = clone_state(st_in);
+        hands_over = false;
+        if len(bl.operators) > 0 {
+          match binds::unspan_node(bl.operators[0]!) {
+            NdCall { def_nr: d, args: a } => if d >= 0 && d < len(r.b.data.definitions) && r.b.data.definitions[d]!.name == "OpSetDbRef" && len(a) == 3 {
+              c0 = match binds::unspan_node(a[0]!) { NdCall { def_nr: d0 } => d0 >= 0 && d0 < len(r.b.data.definitions) && r.b.data.definitions[d0]!.name == "OpFnRefClosure", _ => false };
+              c2 = match binds::unspan_node(a[2]!) { NdCall { def_nr: d2 } => d2 >= 0 && d2 < len(r.b.data.definitions) && r.b.data.definitions[d2]!.name == "OpGetDbRef", _ => false };
+              hands_over = c0 && c2;
+            },
+            _ => {}
+          }
+        }
+        if hands_over && len(bl.operators) > 0 {
+          match binds::unspan_node(bl.operators[len(bl.operators) - 1]!) {
+            NdSet { var: o } => {
+              ov = read_var(s, o);
+              hand_on_var(s, o, ov);
+            },
+            _ => {}
+          }
+        }
+        return seq_ops(r, bl.operators, op_nids, s);
+      }
       out = seq_ops(r, bl.operators, op_nids, st_in);
       if out == null {
         return null;

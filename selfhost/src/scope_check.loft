@@ -53,6 +53,7 @@ use scope_host_store;
 use scope_host_result;
 use scope_rebind_place;
 use scope_stored_refs;
+use scope_capture_takeover;
 use scope_return_field;
 use scope_place_result;
 use scope_exit_vector;
@@ -250,6 +251,9 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
     code = scope_stored_refs::keep_placed_results(b, ph.code, ph.function);
     // `@FR-H-RefHome` — a copied-out home's record is evacuated before each free of its owner.
     code = scope_stored_refs::insert_evacuations(b, code, d.ref_evacuations);
+    // `@FR-L-CapOwn`, @C180 — a closure that outlives the owner of a parameter it captured
+    // takes that store over: decided on the settled IR, where the pass placed the frees.
+    code = scope_capture_takeover::rewrite(b, d_nr, code, ph.function);
     // `@FR-R-Place`, `@FR-R-MoveLast` — a call result built where it will live.
     pr = scope_place_result::rewrite(b, d_nr, code, ph.function, refused_nrs);
     if pr.why != "" {

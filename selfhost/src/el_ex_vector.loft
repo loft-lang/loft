@@ -565,7 +565,10 @@ pub fn slice_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
     el::refuse(e, "a `for` over a vector slice of this element type: {type_kind(st.elem)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  steps: vector<ir::Node> = [el_ir::v_set(lv, read!)];
+  brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
+  past_end = el_ir::v_if(el::cl(e, "OpLeInt", [el::cl(e, "OpLengthVector", [st.subj]), ir::NdVar { n: st.idx }]), brk, ir::NdNull);
+  before_start = el_ir::v_if(el::cl(e, "OpLtInt", [ir::NdVar { n: st.idx }, ir::NdInt { n: 0 }]), brk, ir::NdNull);
+  steps: vector<ir::Node> = [el_ir::v_set(lv, read!), past_end, before_start];
   if fc != null {
     steps += [fc!];
   }

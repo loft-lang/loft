@@ -1,0 +1,1687 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `src/capture_takeover.rs` transcribed (`@FR-L-CapOwn`, `@C180`): a closure that
+// outlives the owner of a parameter it captured takes that store over, either by the static
+// escape move (`@PLN239 P5 S4`) or by run-time take-over at each release, loop re-mint, or
+// loop-pass vector clear.
+
+use ir;
+use scope_fn;
+use scope_handles;
+use binds;
+use opt_names;
+use opt_vr_leaves;
+use opt_vr_layout;
+use ir_pass_tree;
+
+pub const ESCAPE_MOVE = "capture escape move";
+
+const HOOKS_CAPTURED = 0;
+const HOOKS_OWNER = 1;
+const HOOKS_EXCEPT = 2;
+const HOOKS_ELEMENT = 3;
+
+const AFTER_REMINT = 0;
+const AFTER_NEUTRAL = 1;
+const AFTER_READ = 2;
+
+struct Capture {
+  lambda: integer,
+  param: integer,
+  slot: integer,
+  own: integer,
+  fn_ref: boolean,
+}
+
+struct OwnerEntry {
+  o: integer,
+  caps: vector<Capture>,
+  kind: integer,
+  skip: integer,
+  depth: integer,
+}
+
+struct Ops {
+  free_ref: integer,
+  free_ref_if_distinct: integer,
+  fn_ref_closure: integer,
+  fn_ref_detach_shared: integer,
+  eq_int: integer,
+  conv_bool_ref: integer,
+  ref_is_null: integer,
+  store_live: integer,
+  distinct: integer,
+  get_dbref: integer,
+  set_dbref: integer,
+  null_ref: integer,
+  database: integer,
+  drop_fn_ref: integer,
+  clear_vector: integer,
+  get_field: integer,
+  get_vector: integer,
+}
+
+struct Place {
+  var: integer,
+  tp: ir::TypeT,
+  exact: boolean,
+  skip: integer,
+  depth: integer,
+  except: boolean,
+  has_element: boolean,
+  element: integer,
+}
+
+struct OwnerCap {
+  o: integer,
+  cap: Capture,
+}
+
+struct HolderPair {
+  g: integer,
+  o: integer,
+}
+
+struct EscapeFact {
+  g: integer,
+  o: integer,
+  cap: Capture,
+}
+
+struct PathStep {
+  ops: vector<ir::Node>,
+  idx: integer,
+  is_loop: boolean,
+}
+
+struct PathRecord {
+  steps: vector<PathStep>,
+}
+
+fn ops_of(b: ir::Bundle) -> Ops {
+  Ops {
+    free_ref: scope_fn::def_nr(b, "OpFreeRef"),
+    free_ref_if_distinct: scope_fn::def_nr(b, "OpFreeRefIfDistinct"),
+    fn_ref_closure: scope_fn::def_nr(b, "OpFnRefClosure"),
+    fn_ref_detach_shared: scope_fn::def_nr(b, "OpFnRefDetachShared"),
+    eq_int: scope_fn::def_nr(b, "OpEqInt"),
+    conv_bool_ref: scope_fn::def_nr(b, "OpConvBoolFromRef"),
+    ref_is_null: scope_fn::def_nr(b, "OpRefIsNull"),
+    store_live: scope_fn::def_nr(b, "OpStoreLive"),
+    distinct: scope_fn::def_nr(b, "OpDistinctStore"),
+    get_dbref: scope_fn::def_nr(b, "OpGetDbRef"),
+    set_dbref: scope_fn::def_nr(b, "OpSetDbRef"),
+    null_ref: scope_fn::def_nr(b, "OpNullRefSentinel"),
+    database: scope_fn::def_nr(b, "OpDatabase"),
+    drop_fn_ref: scope_fn::def_nr(b, "OpDropFnRef"),
+    clear_vector: scope_fn::def_nr(b, "OpClearVector"),
+    get_field: scope_fn::def_nr(b, "OpGetField"),
+    get_vector: scope_fn::def_nr(b, "OpGetVector"),
+  }
+}
+
+fn v_block(name: text, ops: vector<ir::Node>) -> ir::Node {
+  ir::NdBlock { block: [ir_pass_tree::block(name, ops, ir::TyVoid, scope_fn::NONE)] }
+}
+
+fn attr_nr(d: ir::Definition, nm: text) -> integer {
+  for a in d.attributes {
+    if a.name == nm {
+      return a#index;
+    }
+  }
+  -1
+}
+
+fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
+  if type_def == opt_names::NONE || type_def < 0 || type_def >= len(b.data.definitions) {
+    return -1;
+  }
+  def = b.data.definitions[type_def]!;
+  nr = opt_names::named(b, def.source, "t_{def.name.size()}{def.name}_OpDrop");
+  if nr == opt_names::NONE { -1 } else { nr }
+}
+
+fn drop_cascade_except_nr(b: ir::Bundle, type_def: integer) -> integer {
+  if type_def == opt_names::NONE || type_def < 0 || type_def >= len(b.data.definitions) {
+    return -1;
+  }
+  def = b.data.definitions[type_def]!;
+  spelling = def.name;
+  if def.def_type == opt_names::ENUM_VALUE && def.parent != opt_names::NONE && def.parent >= 0 && def.parent < len(b.data.definitions) {
+    spelling = "{b.data.definitions[def.parent]!.name}::{def.name}";
+  }
+  nr = opt_names::named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAllExcept");
+  if nr == opt_names::NONE { -1 } else { nr }
+}
+
+fn source_def(b: ir::Bundle, nm: text) -> integer {
+  for d in b.data.definitions {
+    if d.source == 0 && d.name == nm {
+      return d#index;
+    }
+  }
+  -1
+}
+
+fn type_def_nr(b: ir::Bundle, t: ir::TypeT) -> integer {
+  match t {
+    TyRewritten { inner } => type_def_nr(b, inner),
+    TyOptional { inner } => type_def_nr(b, inner),
+    TyInteger => source_def(b, "integer"),
+    TyBoolean => source_def(b, "boolean"),
+    TyFloat => source_def(b, "float"),
+    TyText => source_def(b, "text"),
+    TySingle => source_def(b, "single"),
+    TyCharacter => source_def(b, "character"),
+    TyRoutine { n } => n,
+    TyEnum { n } => n,
+    TyReference { n } => n,
+    TyUnknown { n } => n,
+    TyVector => source_def(b, "vector"),
+    TyRefVar { inner } => if inner is TyReference { type_def_nr(b, inner) } else { source_def(b, "reference") },
+    TySorted => source_def(b, "sorted"),
+    TyIndex => source_def(b, "index"),
+    TyHash => source_def(b, "hash"),
+    TyRadix => source_def(b, "spatial"),
+    TyTrie => source_def(b, "trie"),
+    TyFunction => scope_fn::def_nr(b, "i32"),
+    TyIterator => source_def(b, "iterator"),
+    _ => -1
+  }
+}
+
+fn is_fn_var(f: ir::Function, v: integer) -> boolean {
+  v >= 0 && v < scope_fn::count(f) && (scope_fn::base(scope_fn::tp(f, v)) is TyFunction)
+}
+
+fn store_owner(f: ir::Function, v: integer) -> integer {
+  if v < 0 || v >= scope_fn::count(f) || !(scope_fn::base(scope_fn::tp(f, v)) is TyVector) {
+    return v;
+  }
+  ds = scope_fn::deps(f, v);
+  if len(ds) == 1 && ds[0]! >= 0 && ds[0]! < scope_fn::count(f) {
+    return ds[0]!;
+  }
+  v
+}
+
+// port: capture_takeover.rs fn captured_params
+pub fn captured_params(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if fn_nr < 0 || fn_nr >= len(b.data.definitions) {
+    return out;
+  }
+  def = b.data.definitions[fn_nr]!;
+  if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
+    return out;
+  }
+  deps: vector<integer> = match scope_fn::base(def.returned[0] ?? ir::TyVoid) {
+    TyFunction { dep } => dep,
+    _ => { return out; }
+  };
+  for raw in deps {
+    if raw == scope_fn::NONE || (raw / 32768) % 2 != 1 {
+      continue;
+    }
+    w = raw - 32768;
+    if w < 0 || w >= scope_fn::count(def.variables) {
+      continue;
+    }
+    record = match scope_fn::base(scope_fn::tp(def.variables, w)) {
+      TyReference { n } => n,
+      _ => -1
+    };
+    if record < 0 || record >= len(b.data.definitions) {
+      continue;
+    }
+    rdef = b.data.definitions[record]!;
+    for a in def.attributes {
+      p = a#index;
+      if !a.hidden && attr_nr(rdef, a.name) >= 0 && attr_nr(rdef, "{a.name}__own") >= 0 && !scope_fn::has(out, p) {
+        out += [p];
+      }
+    }
+  }
+  out
+}
+
+// port: capture_takeover.rs fn factory_captures
+fn factory_captures(b: ir::Bundle, fn_nr: integer) -> vector<Capture> {
+  out: vector<Capture> = [];
+  if fn_nr < 0 || fn_nr >= len(b.data.definitions) {
+    return out;
+  }
+  def = b.data.definitions[fn_nr]!;
+  if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
+    return out;
+  }
+  deps: vector<integer> = match scope_fn::base(def.returned[0] ?? ir::TyVoid) {
+    TyFunction { dep } => dep,
+    _ => { return out; }
+  };
+  for raw in deps {
+    if raw == scope_fn::NONE || (raw / 32768) % 2 != 1 {
+      continue;
+    }
+    w = raw - 32768;
+    if w < 0 || w >= scope_fn::count(def.variables) {
+      continue;
+    }
+    record = match scope_fn::base(scope_fn::tp(def.variables, w)) {
+      TyReference { n } => n,
+      _ => -1
+    };
+    if record < 0 || record >= len(b.data.definitions) {
+      continue;
+    }
+    lambda = -1;
+    for ld in b.data.definitions {
+      if ld.closure_record == record {
+        lambda = ld#index;
+        break;
+      }
+    }
+    if lambda < 0 {
+      continue;
+    }
+    rdef = b.data.definitions[record]!;
+    kt = rdef.known_type;
+    if kt < 0 || kt == scope_fn::NONE {
+      continue;
+    }
+    for a in def.attributes {
+      param = a#index;
+      if a.hidden || attr_nr(rdef, a.name) < 0 {
+        continue;
+      }
+      own_name = "{a.name}__own";
+      if attr_nr(rdef, own_name) < 0 {
+        continue;
+      }
+      clos_name = "{a.name}__clos";
+      fn_ref = (scope_fn::base(a.typedef[0] ?? ir::TyVoid) is TyFunction) && attr_nr(rdef, clos_name) >= 0;
+      slot_field = if fn_ref { clos_name } else { a.name };
+      slot = scope_handles::position(b, kt, slot_field);
+      own_pos = scope_handles::position(b, kt, own_name);
+      if slot != scope_fn::NONE && own_pos != scope_fn::NONE {
+        out += [Capture { lambda: lambda, param: param, slot: slot, own: own_pos, fn_ref: fn_ref }];
+      }
+    }
+  }
+  out
+}
+
+fn is_pointer_marker_ref(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyReference { dep } => len(dep) == 1 && dep[0]! == scope_fn::NONE,
+    _ => false
+  }
+}
+
+// port: capture_takeover.rs fn owner_place
+fn owner_place(b: ir::Bundle, ops: Ops, f: ir::Function, arg: ir::Node) -> Place? {
+  u = scope_fn::unspan(arg);
+  match u {
+    NdVar { n: v } => {
+      if v < 0 || v >= scope_fn::count(f) {
+        return null;
+      }
+      return Place {
+        var: v,
+        tp: scope_fn::tp(f, v),
+        exact: true,
+        skip: 0,
+        depth: 0,
+        except: true,
+        has_element: false,
+        element: -1,
+      };
+    },
+    NdBlock { block } => {
+      bops = block[0]!.operators;
+      if len(bops) == 0 {
+        return null;
+      }
+      return owner_place(b, ops, f, bops[len(bops) - 1]!);
+    },
+    NdCall { def_nr: d, args } => {
+      if d == ops.get_field {
+        if len(args) < 2 {
+          return null;
+        }
+        off = ir_pass_tree::int_of(args[1]!) ?? -1;
+        if off < 0 {
+          return null;
+        }
+        up = owner_place(b, ops, f, args[0]!);
+        if up == null {
+          return null;
+        }
+        r = match scope_fn::base(up!.tp) {
+          TyReference { n } => n,
+          _ => -1
+        };
+        if r < 0 || r >= len(b.data.definitions) {
+          return null;
+        }
+        rdef = b.data.definitions[r]!;
+        kt = rdef.known_type;
+        has_field = false;
+        field_tp = ir::TyVoid;
+        others = false;
+        for a in rdef.attributes {
+          atp = a.typedef[0] ?? ir::TyVoid;
+          pos = scope_handles::position(b, kt, a.name);
+          if pos == off && !has_field {
+            has_field = true;
+            field_tp = atp;
+          } else if opt_vr_leaves::owns_droppable(b, atp) {
+            others = true;
+          }
+        }
+        if !has_field {
+          return null;
+        }
+        embedded = !is_pointer_marker_ref(field_tp);
+        return Place {
+          var: up!.var,
+          tp: field_tp,
+          exact: up!.exact && !others && drop_hook_nr(b, r) < 0,
+          skip: up!.skip + off,
+          depth: up!.depth + 1,
+          except: up!.except && embedded && drop_cascade_except_nr(b, r) >= 0,
+          has_element: false,
+          element: -1,
+        };
+      }
+      if d == ops.get_vector {
+        if len(args) == 0 {
+          return null;
+        }
+        up = owner_place(b, ops, f, args[0]!);
+        if up == null {
+          return null;
+        }
+        elm_tp = match scope_fn::base(up!.tp) {
+          TyVector { inner } => inner,
+          _ => { return null; }
+        };
+        exact = up!.exact && !opt_vr_leaves::owns_droppable(b, elm_tp);
+        has_el = up!.depth == 0 || (up!.depth == 1 && up!.except);
+        el_nr = if has_el { type_def_nr(b, elm_tp) } else { -1 };
+        return Place {
+          var: up!.var,
+          tp: elm_tp,
+          exact: exact,
+          skip: 0,
+          depth: up!.depth,
+          except: false,
+          has_element: has_el && el_nr >= 0,
+          element: el_nr,
+        };
+      }
+      return null;
+    },
+    _ => { return null; }
+  }
+}
+
+fn element_owner(b: ir::Bundle, f: ir::Function, o: integer, elm: integer, depth: integer) -> boolean {
+  r = match scope_fn::base(scope_fn::tp(f, o)) {
+    TyReference { n } => n,
+    _ => -1
+  };
+  if r < 0 || drop_cascade_except_nr(b, r) < 0 {
+    return false;
+  }
+  if depth == 1 {
+    return true;
+  }
+  for a in b.data.definitions[r]!.attributes {
+    match scope_fn::base(a.typedef[0] ?? ir::TyVoid) {
+      TyVector { inner } => if type_def_nr(b, inner) == elm {
+        return true;
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
+fn collect_fn_temp_copies(n: ir::Node, f: ir::Function, a: integer, out: &vector<integer>) {
+  match n {
+    NdSet { var: t, inner: val } => {
+      if (ir_pass_tree::var_of(val) ?? -1) == a && t != a && is_fn_var(f, t) && scope_fn::is_compiler_generated(f, t) && !scope_fn::has(out, t) {
+        out += [t];
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    collect_fn_temp_copies(ch, f, a, out);
+  }
+}
+
+fn fn_owners(code: ir::Node, f: ir::Function, a: integer) -> vector<integer> {
+  if !is_fn_var(f, a) || scope_fn::is_argument(f, a) {
+    return [];
+  }
+  out: vector<integer> = [a];
+  collect_fn_temp_copies(code, f, a, out);
+  out
+}
+
+fn find_owner_idx(list: vector<OwnerEntry>, o: integer) -> integer {
+  for e in list {
+    if e.o == o {
+      return e#index;
+    }
+  }
+  -1
+}
+
+fn has_capture(caps: vector<Capture>, c: Capture) -> boolean {
+  for k in caps {
+    if k.lambda == c.lambda && k.slot == c.slot {
+      return true;
+    }
+  }
+  false
+}
+
+fn collect_owners_walk(b: ir::Bundle, ops: Ops, root_code: ir::Node, f: ir::Function, n: ir::Node, out: &vector<OwnerEntry>, refused: &vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: fn_nr, args } => {
+      for c in factory_captures(b, fn_nr) {
+        if c.fn_ref {
+          a = if c.param < len(args) { ir_pass_tree::var_of(args[c.param]!) ?? -1 } else { -1 };
+          if a >= 0 {
+            for o in fn_owners(root_code, f, a) {
+              idx = find_owner_idx(out, o);
+              if idx >= 0 {
+                if out[idx]!.kind == HOOKS_CAPTURED && !has_capture(out[idx]!.caps, c) {
+                  out[idx].caps += [c];
+                }
+              } else {
+                out += [OwnerEntry { o: o, caps: [c], kind: HOOKS_CAPTURED, skip: 0, depth: 0 }];
+              }
+            }
+          }
+        } else if c.param < len(args) {
+          pl = owner_place(b, ops, f, args[c.param]!);
+          if pl != null {
+            o = store_owner(f, pl!.var);
+            is_ref = scope_fn::base(scope_fn::tp(f, o)) is TyReference;
+            if o >= 0 && o < scope_fn::count(f) && !scope_fn::is_argument(f, o) && is_ref && !scope_fn::has(refused, o) {
+              hkind = -1;
+              hskip = 0;
+              hdepth = 0;
+              if !opt_vr_leaves::owns_droppable(b, pl!.tp) {
+                hkind = HOOKS_OWNER;
+              } else if pl!.exact {
+                hkind = HOOKS_CAPTURED;
+              } else if pl!.except && pl!.depth > 0 && o == pl!.var && !scope_fn::is_compiler_generated(f, o) {
+                hkind = HOOKS_EXCEPT;
+                hskip = pl!.skip;
+                hdepth = pl!.depth;
+              } else if pl!.has_element && element_owner(b, f, o, pl!.element, pl!.depth) {
+                hkind = HOOKS_ELEMENT;
+              }
+              idx = find_owner_idx(out, o);
+              if hkind >= 0 && idx >= 0 && out[idx]!.kind == hkind && out[idx]!.skip == hskip && out[idx]!.depth == hdepth {
+                if !has_capture(out[idx]!.caps, c) {
+                  out[idx].caps += [c];
+                }
+              } else if hkind >= 0 && idx < 0 {
+                out += [OwnerEntry { o: o, caps: [c], kind: hkind, skip: hskip, depth: hdepth }];
+              } else {
+                if idx >= 0 {
+                  out.remove(idx);
+                }
+                if !scope_fn::has(refused, o) {
+                  refused += [o];
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    collect_owners_walk(b, ops, root_code, f, ch, out, refused);
+  }
+}
+
+fn owners_in(b: ir::Bundle, ops: Ops, code: ir::Node, f: ir::Function) -> vector<OwnerEntry> {
+  out: vector<OwnerEntry> = [];
+  refused: vector<integer> = [];
+  collect_owners_walk(b, ops, code, f, code, out, refused);
+  out
+}
+
+// ── Static escape move (`@PLN239 P5 S4`, `escape_moves`) ──
+
+fn escape_holds(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vector<integer>, v: ir::Node) -> vector<OwnerCap> {
+  out: vector<OwnerCap> = [];
+  match scope_fn::unspan(v) {
+    NdCall { def_nr: fn_nr, args } => {
+      for c in factory_captures(b, fn_nr) {
+        if !c.fn_ref && c.param < len(args) {
+          pl = owner_place(b, ops, f, args[c.param]!);
+          if pl != null {
+            so = store_owner(f, pl!.var);
+            if scope_fn::has(candidates, so) {
+              out += [OwnerCap { o: so, cap: c }];
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  out
+}
+
+fn has_holder_pair(pairs: vector<HolderPair>, g: integer, o: integer) -> boolean {
+  for p in pairs {
+    if p.g == g && p.o == o {
+      return true;
+    }
+  }
+  false
+}
+
+fn holder_any(pairs: vector<HolderPair>, g: integer) -> boolean {
+  for p in pairs {
+    if p.g == g {
+      return true;
+    }
+  }
+  false
+}
+
+fn owners_of_holder(pairs: vector<HolderPair>, g: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  for p in pairs {
+    if p.g == g && !scope_fn::has(out, p.o) {
+      out += [p.o];
+    }
+  }
+  out
+}
+
+fn collect_holders_walk(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vector<integer>, n: ir::Node, holders: &vector<HolderPair>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: g, inner: v } => if is_fn_var(f, g) {
+      for oc in escape_holds(b, ops, f, candidates, v) {
+        if !has_holder_pair(holders, g, oc.o) {
+          holders += [HolderPair { g: g, o: oc.o }];
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    collect_holders_walk(b, ops, f, candidates, ch, holders);
+  }
+}
+
+fn collect_returned_holders(n: ir::Node, holders: vector<HolderPair>, returned: &vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdReturn { inner: r } => {
+      g = ir_pass_tree::var_of(r) ?? -1;
+      if g >= 0 && holder_any(holders, g) && !scope_fn::has(returned, g) {
+        returned += [g];
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    collect_returned_holders(ch, holders, returned);
+  }
+}
+
+fn has_drop_fn_call(n: ir::Node, drop_fn: integer, g: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => if d == drop_fn && len(args) > 0 && (ir_pass_tree::var_of(args[0]!) ?? -1) == g {
+      return true;
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    if has_drop_fn_call(ch, drop_fn, g) {
+      return true;
+    }
+  }
+  false
+}
+
+fn scan_bind_escapes_list(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vector<integer>, returned: vector<integer>, list: vector<ir::Node>, bind_escapes: &vector<HolderPair>, bound_in_list: &vector<HolderPair>) {
+  for i in 0..len(list) {
+    st = list[i]!;
+    match scope_fn::unspan(st) {
+      NdSet { var: g, inner: v } => {
+        for oc in escape_holds(b, ops, f, candidates, v) {
+          dropped = false;
+          for j in i + 1..len(list) {
+            if has_drop_fn_call(list[j]!, ops.drop_fn_ref, g) {
+              dropped = true;
+              break;
+            }
+          }
+          if scope_fn::has(returned, g) || !dropped {
+            bind_escapes += [HolderPair { g: g, o: oc.o }];
+          }
+          bound_in_list += [HolderPair { g: g, o: oc.o }];
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+fn walk_bind_escapes(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vector<integer>, returned: vector<integer>, n: ir::Node, bind_escapes: &vector<HolderPair>, bound_in_list: &vector<HolderPair>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdBlock { block } => {
+      bops = block[0]!.operators;
+      scan_bind_escapes_list(b, ops, f, candidates, returned, bops, bind_escapes, bound_in_list);
+      for op in bops {
+        walk_bind_escapes(b, ops, f, candidates, returned, op, bind_escapes, bound_in_list);
+      }
+    },
+    NdLoop { block } => {
+      lops = block[0]!.operators;
+      scan_bind_escapes_list(b, ops, f, candidates, returned, lops, bind_escapes, bound_in_list);
+      for op in lops {
+        walk_bind_escapes(b, ops, f, candidates, returned, op, bind_escapes, bound_in_list);
+      }
+    },
+    NdInsert { items } => {
+      scan_bind_escapes_list(b, ops, f, candidates, returned, items, bind_escapes, bound_in_list);
+      for op in items {
+        walk_bind_escapes(b, ops, f, candidates, returned, op, bind_escapes, bound_in_list);
+      }
+    },
+    NdIf { cond, t, f: e } => {
+      walk_bind_escapes(b, ops, f, candidates, returned, cond, bind_escapes, bound_in_list);
+      walk_bind_escapes(b, ops, f, candidates, returned, t, bind_escapes, bound_in_list);
+      walk_bind_escapes(b, ops, f, candidates, returned, e, bind_escapes, bound_in_list);
+    },
+    NdSet { inner: v } => walk_bind_escapes(b, ops, f, candidates, returned, v, bind_escapes, bound_in_list),
+    NdReturn { inner: v } => walk_bind_escapes(b, ops, f, candidates, returned, v, bind_escapes, bound_in_list),
+    NdCall { args } => {
+      for a in args {
+        walk_bind_escapes(b, ops, f, candidates, returned, a, bind_escapes, bound_in_list);
+      }
+    },
+    _ => {}
+  }
+}
+
+fn check_holder_uses(n: ir::Node, f: ir::Function, holders: vector<HolderPair>, ops: Ops, refused: &vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdVar { n: g } => {
+      for o in owners_of_holder(holders, g) {
+        if !scope_fn::has(refused, o) {
+          refused += [o];
+        }
+      }
+      return;
+    },
+    NdReturn { inner: r } => {
+      rg = ir_pass_tree::var_of(r) ?? -1;
+      if rg >= 0 && holder_any(holders, rg) {
+        return;
+      }
+      check_holder_uses(r, f, holders, ops, refused);
+      return;
+    },
+    NdSet { var: x, inner: v } => {
+      vg = ir_pass_tree::var_of(v) ?? -1;
+      if vg >= 0 && holder_any(holders, vg) && is_fn_var(f, x) {
+        return;
+      }
+      check_holder_uses(v, f, holders, ops, refused);
+      return;
+    },
+    NdCall { def_nr: op, args } => {
+      if op == ops.fn_ref_closure || op == ops.drop_fn_ref || op == ops.free_ref || op == ops.fn_ref_detach_shared {
+        for a in args {
+          ag = ir_pass_tree::var_of(a) ?? -1;
+          if !(ag >= 0 && holder_any(holders, ag)) {
+            check_holder_uses(a, f, holders, ops, refused);
+          }
+        }
+        return;
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    check_holder_uses(ch, f, holders, ops, refused);
+  }
+}
+
+fn node_mints_owner(n: ir::Node, database_op: integer, o: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: x } => if x == o { return true; },
+    NdCall { def_nr: d, args } => if database_op >= 0 && d == database_op && len(args) > 0 && (ir_pass_tree::var_of(args[0]!) ?? -1) == o {
+      return true;
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    if node_mints_owner(ch, database_op, o) {
+      return true;
+    }
+  }
+  false
+}
+
+fn node_sets_var(n: ir::Node, g: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: x } => if x == g { return true; },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    if node_sets_var(ch, g) {
+      return true;
+    }
+  }
+  false
+}
+
+fn walk_escape_stmt(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vector<integer>, holders: vector<HolderPair>, bind_escapes: vector<HolderPair>, op: ir::Node, facts: &vector<EscapeFact>, escapes: &vector<EscapeFact>, refused: &vector<integer>) {
+  u = scope_fn::unspan(op);
+  match u {
+    NdSet { var: g, inner: v } => {
+      nm = scope_fn::name(f, g);
+      stash = nm.starts_with("__fkeep_") || nm.starts_with("__fdisp_");
+      h = ir_pass_tree::var_of(v) ?? -1;
+      if h >= 0 && holder_any(holders, h) && !stash {
+        found_idx = -1;
+        for fc in facts {
+          if fc.g == h {
+            found_idx = fc#index;
+            break;
+          }
+        }
+        if found_idx >= 0 {
+          fc = facts[found_idx]!;
+          escapes += [EscapeFact { g: g, o: fc.o, cap: fc.cap }];
+        } else {
+          for ro in owners_of_holder(holders, h) {
+            if !scope_fn::has(refused, ro) {
+              refused += [ro];
+            }
+          }
+        }
+      }
+      held_v = escape_holds(b, ops, f, candidates, v);
+      has_hold = len(held_v) > 0;
+      hold_o = if has_hold { held_v[0]!.o } else { -1 };
+      snap: vector<EscapeFact> = [for fc in facts { fc }];
+      for fc in snap {
+        if node_mints_owner(v, ops.database, fc.o) && !(has_hold && hold_o == fc.o) {
+          kept: vector<EscapeFact> = [for k in facts if k.o != fc.o { k }];
+          facts = kept;
+        }
+      }
+      kept_g: vector<EscapeFact> = [for k in facts if k.g != g { k }];
+      facts = kept_g;
+      if has_hold {
+        oc = held_v[0]!;
+        facts += [EscapeFact { g: g, o: oc.o, cap: oc.cap }];
+        if has_holder_pair(bind_escapes, g, oc.o) {
+          escapes += [EscapeFact { g: g, o: oc.o, cap: oc.cap }];
+        }
+      }
+      kept_p: vector<EscapeFact> = [for k in facts if k.o != g { k }];
+      facts = kept_p;
+    },
+    NdIf { cond, t, f: e } => {
+      walk_escape_stmt(b, ops, f, candidates, holders, bind_escapes, cond, facts, escapes, refused);
+      inner_t: vector<EscapeFact> = [for fc in facts { fc }];
+      walk_escape_stmt(b, ops, f, candidates, holders, bind_escapes, t, inner_t, escapes, refused);
+      inner_e: vector<EscapeFact> = [for fc in facts { fc }];
+      walk_escape_stmt(b, ops, f, candidates, holders, bind_escapes, e, inner_e, escapes, refused);
+      snap: vector<EscapeFact> = [for fc in facts { fc }];
+      for fc in snap {
+        if node_sets_var(t, fc.g) || node_mints_owner(t, ops.database, fc.o) || node_sets_var(e, fc.g) || node_mints_owner(e, ops.database, fc.o) {
+          kept: vector<EscapeFact> = [for k in facts if k.g != fc.g { k }];
+          facts = kept;
+        }
+      }
+    },
+    NdBlock { block } => {
+      for sop in block[0]!.operators {
+        walk_escape_stmt(b, ops, f, candidates, holders, bind_escapes, sop, facts, escapes, refused);
+      }
+    },
+    NdInsert { items } => {
+      for sop in items {
+        walk_escape_stmt(b, ops, f, candidates, holders, bind_escapes, sop, facts, escapes, refused);
+      }
+    },
+    NdLoop { block } => {
+      kept: vector<EscapeFact> = [for fc in facts if !node_sets_var(u, fc.g) && !node_mints_owner(u, ops.database, fc.o) { fc }];
+      facts = kept;
+      inner_l: vector<EscapeFact> = [for fc in facts { fc }];
+      for sop in block[0]!.operators {
+        walk_escape_stmt(b, ops, f, candidates, holders, bind_escapes, sop, inner_l, escapes, refused);
+      }
+    },
+    _ => {}
+  }
+}
+
+fn node_has_var_ref(n: ir::Node, o: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdVar { n: x } => if x == o { return true; },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    if node_has_var_ref(ch, o) {
+      return true;
+    }
+  }
+  false
+}
+
+fn node_touches_var_or_set(n: ir::Node, o: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdVar { n: x } => if x == o { return true; },
+    NdSet { var: x } => if x == o { return true; },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    if node_touches_var_or_set(ch, o) {
+      return true;
+    }
+  }
+  false
+}
+
+fn node_calls_db_on(n: ir::Node, database_op: integer, o: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => if d == database_op && len(args) > 0 && (ir_pass_tree::var_of(args[0]!) ?? -1) == o {
+      return true;
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    if node_calls_db_on(ch, database_op, o) {
+      return true;
+    }
+  }
+  false
+}
+
+fn after_escape(st: ir::Node, o: integer, ops: Ops) -> integer {
+  if !node_touches_var_or_set(st, o) {
+    return AFTER_NEUTRAL;
+  }
+  u = scope_fn::unspan(st);
+  match u {
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        a = after_escape(op, o, ops);
+        if a != AFTER_NEUTRAL {
+          return a;
+        }
+      }
+      return AFTER_NEUTRAL;
+    },
+    NdInsert { items } => {
+      for op in items {
+        a = after_escape(op, o, ops);
+        if a != AFTER_NEUTRAL {
+          return a;
+        }
+      }
+      return AFTER_NEUTRAL;
+    },
+    NdCall { def_nr: d, args } => {
+      if (d == ops.free_ref || d == ops.free_ref_if_distinct) && len(args) > 0 && (ir_pass_tree::var_of(args[0]!) ?? -1) == o {
+        for i in 1..len(args) {
+          if node_has_var_ref(args[i]!, o) {
+            return AFTER_READ;
+          }
+        }
+        return AFTER_NEUTRAL;
+      }
+      if d == ops.database && len(args) > 0 && (ir_pass_tree::var_of(args[0]!) ?? -1) == o {
+        return AFTER_REMINT;
+      }
+      return AFTER_READ;
+    },
+    NdSet { var: x, inner: v } => {
+      if x == o && !node_has_var_ref(v, o) {
+        return AFTER_REMINT;
+      }
+      return AFTER_READ;
+    },
+    NdIf { cond, t, f: e } => {
+      match scope_fn::unspan(cond) {
+        NdCall { def_nr: d, args } => if (d == ops.ref_is_null || d == ops.conv_bool_ref) && len(args) == 1 && (ir_pass_tree::var_of(args[0]!) ?? -1) == o {
+          if node_calls_db_on(t, ops.database, o) || node_calls_db_on(e, ops.database, o) {
+            return AFTER_REMINT;
+          }
+          return AFTER_NEUTRAL;
+        },
+        _ => {}
+      }
+      return AFTER_READ;
+    },
+    _ => { return AFTER_READ; }
+  }
+}
+
+fn is_bind_escape_value(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vector<integer>, bind_escapes: vector<HolderPair>, fn_v: integer, owner_o: integer, v: ir::Node) -> boolean {
+  if !has_holder_pair(bind_escapes, fn_v, owner_o) {
+    return false;
+  }
+  for oc in escape_holds(b, ops, f, candidates, v) {
+    if oc.o == owner_o {
+      return true;
+    }
+  }
+  false
+}
+
+fn find_escape_paths(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vector<integer>, bind_escapes: vector<HolderPair>, n: ir::Node, fn_v: integer, owner_o: integer, holders_of_o: vector<integer>, path: vector<PathStep>, out: &vector<PathRecord>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdBlock { block } => {
+      bops = block[0]!.operators;
+      for i in 0..len(bops) {
+        next_p = path + [PathStep { ops: bops, idx: i, is_loop: false }];
+        find_escape_paths(b, ops, f, candidates, bind_escapes, bops[i]!, fn_v, owner_o, holders_of_o, next_p, out);
+      }
+    },
+    NdLoop { block } => {
+      lops = block[0]!.operators;
+      for i in 0..len(lops) {
+        next_p = path + [PathStep { ops: lops, idx: i, is_loop: true }];
+        find_escape_paths(b, ops, f, candidates, bind_escapes, lops[i]!, fn_v, owner_o, holders_of_o, next_p, out);
+      }
+    },
+    NdInsert { items } => {
+      for i in 0..len(items) {
+        next_p = path + [PathStep { ops: items, idx: i, is_loop: false }];
+        find_escape_paths(b, ops, f, candidates, bind_escapes, items[i]!, fn_v, owner_o, holders_of_o, next_p, out);
+      }
+    },
+    NdIf { cond, t, f: e } => {
+      find_escape_paths(b, ops, f, candidates, bind_escapes, cond, fn_v, owner_o, holders_of_o, path, out);
+      find_escape_paths(b, ops, f, candidates, bind_escapes, t, fn_v, owner_o, holders_of_o, path, out);
+      find_escape_paths(b, ops, f, candidates, bind_escapes, e, fn_v, owner_o, holders_of_o, path, out);
+    },
+    NdSet { var: x, inner: v } => {
+      vg = ir_pass_tree::var_of(v) ?? -1;
+      if x == fn_v && ((vg >= 0 && scope_fn::has(holders_of_o, vg)) || is_bind_escape_value(b, ops, f, candidates, bind_escapes, fn_v, owner_o, v)) {
+        out += [PathRecord { steps: path }];
+      }
+      find_escape_paths(b, ops, f, candidates, bind_escapes, v, fn_v, owner_o, holders_of_o, path, out);
+    },
+    NdCall { args } => {
+      for a in args {
+        find_escape_paths(b, ops, f, candidates, bind_escapes, a, fn_v, owner_o, holders_of_o, path, out);
+      }
+    },
+    NdReturn { inner: v } => find_escape_paths(b, ops, f, candidates, bind_escapes, v, fn_v, owner_o, holders_of_o, path, out),
+    _ => {}
+  }
+}
+
+fn path_dead_after(steps: vector<PathStep>, w: integer, ops: Ops) -> boolean {
+  si = len(steps) - 1;
+  while si >= 0 {
+    step = steps[si]!;
+    si -= 1;
+    for j in step.idx + 1..len(step.ops) {
+      a = after_escape(step.ops[j]!, w, ops);
+      if a == AFTER_REMINT {
+        return true;
+      }
+      if a == AFTER_READ {
+        return false;
+      }
+    }
+    if step.is_loop {
+      for j in 0..step.idx + 1 {
+        a = after_escape(step.ops[j]!, w, ops);
+        if a == AFTER_REMINT {
+          break;
+        }
+        if a == AFTER_READ {
+          return false;
+        }
+      }
+    }
+  }
+  true
+}
+
+fn dead_after_every(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vector<integer>, bind_escapes: vector<HolderPair>, code: ir::Node, fn_v: integer, owner_o: integer, holders_of_o: vector<integer>, w: integer) -> boolean {
+  paths: vector<PathRecord> = [];
+  find_escape_paths(b, ops, f, candidates, bind_escapes, code, fn_v, owner_o, holders_of_o, [], paths);
+  for p in paths {
+    if !path_dead_after(p.steps, w, ops) {
+      return false;
+    }
+  }
+  true
+}
+
+fn after_escape_stmt(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vector<integer>, holders: vector<HolderPair>, bind_escapes: vector<HolderPair>, escapes: vector<EscapeFact>, moved: vector<integer>, op: ir::Node) -> vector<ir::Node> {
+  match scope_fn::unspan(op) {
+    NdSet { var: fv, inner: v } => {
+      found: EscapeFact? = null;
+      vg = ir_pass_tree::var_of(v) ?? -1;
+      if vg >= 0 {
+        g_owners = owners_of_holder(holders, vg);
+        for ef in escapes {
+          if ef.g == fv && scope_fn::has(moved, ef.o) && scope_fn::has(g_owners, ef.o) {
+            found = ef;
+            break;
+          }
+        }
+      } else {
+        for oc in escape_holds(b, ops, f, candidates, v) {
+          if has_holder_pair(bind_escapes, fv, oc.o) {
+            for ef in escapes {
+              if ef.g == fv && ef.o == oc.o && scope_fn::has(moved, ef.o) {
+                found = ef;
+                break;
+              }
+            }
+          }
+          if found != null {
+            break;
+          }
+        }
+      }
+      if found == null {
+        return [];
+      }
+      ef = found!;
+      clos = ir::NdCall { def_nr: ops.fn_ref_closure, args: [ir::NdVar { n: fv }] };
+      get_slot = ir::NdCall { def_nr: ops.get_dbref, args: [clos, ir::NdInt { n: ef.cap.slot }] };
+      set_own = ir::NdCall { def_nr: ops.set_dbref, args: [clos, ir::NdInt { n: ef.cap.own }, get_slot] };
+      reset = if scope_fn::is_compiler_generated(f, ef.o) {
+        ir::NdSet { var: ef.o, inner: ir::NdCall { def_nr: ops.null_ref, args: [] } }
+      } else {
+        ir::NdSet { var: ef.o, inner: ir::NdNull }
+      };
+      return [v_block(ESCAPE_MOVE, [set_own, reset])];
+    },
+    _ => { return []; }
+  }
+}
+
+fn place_escape_list(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vector<integer>, holders: vector<HolderPair>, bind_escapes: vector<HolderPair>, escapes: vector<EscapeFact>, moved: vector<integer>, list: vector<ir::Node>) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for op in list {
+    rop = place_escape_moves(b, ops, f, candidates, holders, bind_escapes, escapes, moved, op);
+    out += [rop];
+    for ex in after_escape_stmt(b, ops, f, candidates, holders, bind_escapes, escapes, moved, rop) {
+      out += [ex];
+    }
+  }
+  out
+}
+
+fn place_escape_moves(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vector<integer>, holders: vector<HolderPair>, bind_escapes: vector<HolderPair>, escapes: vector<EscapeFact>, moved: vector<integer>, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: place_escape_moves(b, ops, f, candidates, holders, bind_escapes, escapes, moved, inner) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      ir::NdBlock { block: [ir_pass_tree::with_operators(bl, place_escape_list(b, ops, f, candidates, holders, bind_escapes, escapes, moved, bl.operators))] }
+    },
+    NdLoop { block } => {
+      lbl = block[0]!;
+      ir::NdLoop { block: [ir_pass_tree::with_operators(lbl, place_escape_list(b, ops, f, candidates, holders, bind_escapes, escapes, moved, lbl.operators))] }
+    },
+    NdInsert { items } => ir::NdInsert { items: place_escape_list(b, ops, f, candidates, holders, bind_escapes, escapes, moved, items) },
+    NdIf { cond, t, f: e } => ir::NdIf {
+      cond: place_escape_moves(b, ops, f, candidates, holders, bind_escapes, escapes, moved, cond),
+      t: place_escape_moves(b, ops, f, candidates, holders, bind_escapes, escapes, moved, t),
+      f: place_escape_moves(b, ops, f, candidates, holders, bind_escapes, escapes, moved, e),
+    },
+    NdSet { var: x, inner: v } => ir::NdSet { var: x, inner: place_escape_moves(b, ops, f, candidates, holders, bind_escapes, escapes, moved, v) },
+    NdReturn { inner: v } => ir::NdReturn { inner: place_escape_moves(b, ops, f, candidates, holders, bind_escapes, escapes, moved, v) },
+    NdCall { def_nr: cd, args } => ir::NdCall {
+      def_nr: cd,
+      args: [for a in args { place_escape_moves(b, ops, f, candidates, holders, bind_escapes, escapes, moved, a) }],
+    },
+    _ => n
+  }
+}
+
+fn escape_moves(b: ir::Bundle, ops: Ops, d_nr: integer, owners: vector<OwnerEntry>, moved_out: &vector<integer>) -> ir::Node {
+  def = b.data.definitions[d_nr]!;
+  f = def.variables;
+  code = def.code[0]!;
+  candidates: vector<integer> = [];
+  for oe in owners {
+    if !is_fn_var(f, oe.o) && !scope_fn::is_argument(f, oe.o) && !scope_fn::is_captured(f, oe.o) && (scope_fn::base(scope_fn::tp(f, oe.o)) is TyReference) {
+      if oe.kind == HOOKS_CAPTURED || (oe.kind == HOOKS_OWNER && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, oe.o))) {
+        candidates += [oe.o];
+      }
+    }
+  }
+  if len(candidates) == 0 {
+    return code;
+  }
+  holders: vector<HolderPair> = [];
+  collect_holders_walk(b, ops, f, candidates, code, holders);
+  if len(holders) == 0 {
+    return code;
+  }
+  returned: vector<integer> = [];
+  collect_returned_holders(code, holders, returned);
+  bind_escapes: vector<HolderPair> = [];
+  bound_in_list: vector<HolderPair> = [];
+  walk_bind_escapes(b, ops, f, candidates, returned, code, bind_escapes, bound_in_list);
+  refused: vector<integer> = [];
+  for hp in holders {
+    if !has_holder_pair(bound_in_list, hp.g, hp.o) && !scope_fn::has(refused, hp.o) {
+      refused += [hp.o];
+    }
+  }
+  check_holder_uses(code, f, holders, ops, refused);
+  facts: vector<EscapeFact> = [];
+  raw_escapes: vector<EscapeFact> = [];
+  walk_escape_stmt(b, ops, f, candidates, holders, bind_escapes, code, facts, raw_escapes, refused);
+  for ef in raw_escapes {
+    if scope_fn::has(refused, ef.o) {
+      continue;
+    }
+    watched: vector<integer> = [];
+    for v in 0..scope_fn::count(f) {
+      if !scope_fn::is_compiler_generated(f, v) && (v == ef.o || store_owner(f, v) == ef.o) {
+        watched += [v];
+      }
+    }
+    if len(watched) == 0 {
+      continue;
+    }
+    holders_of_o: vector<integer> = [for hp in holders if hp.o == ef.o { hp.g }];
+    for w in watched {
+      if !dead_after_every(b, ops, f, candidates, bind_escapes, code, ef.g, ef.o, holders_of_o, w) {
+        if !scope_fn::has(refused, ef.o) {
+          refused += [ef.o];
+        }
+        break;
+      }
+    }
+  }
+  escapes: vector<EscapeFact> = [for ef in raw_escapes if !scope_fn::has(refused, ef.o) { ef }];
+  for c in candidates {
+    has_h = false;
+    for hp in holders {
+      if hp.o == c {
+        has_h = true;
+        break;
+      }
+    }
+    has_e = false;
+    for ef in escapes {
+      if ef.o == c {
+        has_e = true;
+        break;
+      }
+    }
+    if !scope_fn::has(refused, c) && has_h && has_e && !scope_fn::has(moved_out, c) {
+      moved_out += [c];
+    }
+  }
+  if len(moved_out) == 0 {
+    return code;
+  }
+  place_escape_moves(b, ops, f, candidates, holders, bind_escapes, escapes, moved_out, code)
+}
+
+// ── Run-time take-over (`Cx::visit_in`, `release_takeover`, `mint_takeover`) ──
+
+fn owner_store_expr(ops: Ops, f: ir::Function, o: integer) -> ir::Node {
+  if is_fn_var(f, o) {
+    ir::NdCall { def_nr: ops.fn_ref_closure, args: [ir::NdVar { n: o }] }
+  } else {
+    ir::NdVar { n: o }
+  }
+}
+
+fn slot_empty_expr(ops: Ops, own: ir::Node) -> ir::Node {
+  ir::NdIf {
+    cond: ir::NdCall { def_nr: ops.ref_is_null, args: [own] },
+    t: ir::NdBoolean { b: true },
+    f: ir::NdIf {
+      cond: ir::NdCall { def_nr: ops.conv_bool_ref, args: [own] },
+      t: ir::NdBoolean { b: false },
+      f: ir::NdBoolean { b: true },
+    },
+  }
+}
+
+fn and_expr(a: ir::Node, b_expr: ir::Node) -> ir::Node {
+  ir::NdIf { cond: a, t: b_expr, f: ir::NdBoolean { b: false } }
+}
+
+fn not_expr(a: ir::Node) -> ir::Node {
+  ir::NdIf { cond: a, t: ir::NdBoolean { b: false }, f: ir::NdBoolean { b: true } }
+}
+
+fn except_release_expr(b: ir::Bundle, ops: Ops, f: ir::Function, o: integer, skip: integer, depth: integer, at: ir::Node) -> ir::Node {
+  r = match scope_fn::base(scope_fn::tp(f, o)) {
+    TyReference { n } => n,
+    _ => -1
+  };
+  except = if r >= 0 { drop_cascade_except_nr(b, r) } else { -1 };
+  if except < 0 {
+    return ir::NdNull;
+  }
+  ir::NdIf {
+    cond: ir::NdCall { def_nr: ops.conv_bool_ref, args: [ir::NdVar { n: o }] },
+    t: ir::NdCall { def_nr: except, args: [ir::NdVar { n: o }, ir::NdInt { n: skip }, ir::NdInt { n: depth }, at] },
+    f: ir::NdNull,
+  }
+}
+
+fn taken_expr(ops: Ops, f: ir::Function, o: integer, caps: vector<Capture>, held: vector<integer>) -> ir::Node {
+  out: ir::Node = ir::NdBoolean { b: false };
+  hi = len(held) - 1;
+  while hi >= 0 {
+    h = held[hi]!;
+    hi -= 1;
+    ci = len(caps) - 1;
+    while ci >= 0 {
+      c = caps[ci]!;
+      ci -= 1;
+      clos = ir::NdCall { def_nr: ops.fn_ref_closure, args: [ir::NdVar { n: h }] };
+      own = ir::NdCall { def_nr: ops.get_dbref, args: [clos, ir::NdInt { n: c.own }] };
+      names = ir::NdIf {
+        cond: slot_empty_expr(ops, own),
+        t: ir::NdBoolean { b: false },
+        f: ir::NdIf {
+          cond: ir::NdCall { def_nr: ops.distinct, args: [own, owner_store_expr(ops, f, o)] },
+          t: ir::NdBoolean { b: false },
+          f: ir::NdBoolean { b: true },
+        },
+      };
+      this_t = ir::NdIf {
+        cond: ir::NdCall { def_nr: ops.eq_int, args: [ir::NdFnRefDnr { n: h }, ir::NdInt { n: c.lambda }] },
+        t: ir::NdIf {
+          cond: ir::NdCall { def_nr: ops.ref_is_null, args: [clos] },
+          t: ir::NdBoolean { b: false },
+          f: ir::NdIf {
+            cond: ir::NdCall { def_nr: ops.store_live, args: [clos] },
+            t: names,
+            f: ir::NdBoolean { b: false },
+          },
+        },
+        f: ir::NdBoolean { b: false },
+      };
+      out = ir::NdIf { cond: this_t, t: ir::NdBoolean { b: true }, f: out };
+    }
+  }
+  out
+}
+
+fn takeovers_exprs(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntry>, o: integer, caps: vector<Capture>, held: vector<integer>, hooks: boolean) -> vector<ir::Node> {
+  idx = find_owner_idx(owners, o);
+  element = hooks && idx >= 0 && owners[idx]!.kind == HOOKS_ELEMENT;
+  chain: ir::Node = ir::NdNull;
+  any = false;
+  hi = len(held) - 1;
+  while hi >= 0 {
+    h = held[hi]!;
+    hi -= 1;
+    ci = len(caps) - 1;
+    while ci >= 0 {
+      c = caps[ci]!;
+      ci -= 1;
+      clos = ir::NdCall { def_nr: ops.fn_ref_closure, args: [ir::NdVar { n: h }] };
+      slot_val = ir::NdCall { def_nr: ops.get_dbref, args: [clos, ir::NdInt { n: c.slot }] };
+      own_val = ir::NdCall { def_nr: ops.get_dbref, args: [clos, ir::NdInt { n: c.own }] };
+      take: ir::Node = ir::NdCall { def_nr: ops.set_dbref, args: [clos, ir::NdInt { n: c.own }, slot_val] };
+      if element {
+        except = except_release_expr(b, ops, f, o, -1, 0, slot_val);
+        take = v_block("take element", [take, except]);
+      }
+      lambda_t = ir::NdCall { def_nr: ops.eq_int, args: [ir::NdFnRefDnr { n: h }, ir::NdInt { n: c.lambda }] };
+      store_o = owner_store_expr(ops, f, o);
+      names_o = not_expr(ir::NdCall { def_nr: ops.distinct, args: [slot_val, store_o] });
+      test = and_expr(
+        lambda_t,
+        and_expr(
+          not_expr(ir::NdCall { def_nr: ops.ref_is_null, args: [store_o] }),
+          and_expr(
+            not_expr(ir::NdCall { def_nr: ops.ref_is_null, args: [clos] }),
+            and_expr(
+              ir::NdCall { def_nr: ops.store_live, args: [clos] },
+              and_expr(names_o, slot_empty_expr(ops, own_val))
+            )
+          )
+        )
+      );
+      chain = ir::NdIf { cond: test, t: take, f: chain };
+      any = true;
+    }
+  }
+  if any { [chain] } else { [] }
+}
+
+fn buffer_owner(ops: Ops, f: ir::Function, test: ir::Node, mint_arm: ir::Node) -> integer {
+  owner = match scope_fn::unspan(test) {
+    NdCall { def_nr: op, args } => if op == ops.ref_is_null && len(args) == 1 {
+      ir_pass_tree::var_of(args[0]!) ?? -1
+    } else { -1 },
+    _ => -1
+  };
+  if owner < 0 || !scope_fn::is_compiler_generated(f, owner) {
+    return -1;
+  }
+  if node_calls_db_on(mint_arm, ops.database, owner) { owner } else { -1 }
+}
+
+fn mint_owner(ops: Ops, f: ir::Function, owners: vector<OwnerEntry>, node: ir::Node) -> integer {
+  o = match scope_fn::unspan(node) {
+    NdCall { def_nr: d, args } => if d == ops.database && len(args) > 0 {
+      cand = ir_pass_tree::var_of(args[0]!) ?? -1;
+      if cand >= 0 && scope_fn::is_compiler_generated(f, cand) { cand } else { -1 }
+    } else { -1 },
+    NdIf { cond, t } => buffer_owner(ops, f, cond, t),
+    _ => -1
+  };
+  if o >= 0 && find_owner_idx(owners, o) >= 0 { o } else { -1 }
+}
+
+fn release_owner(ops: Ops, owners: vector<OwnerEntry>, node: ir::Node) -> integer {
+  match scope_fn::unspan(node) {
+    NdCall { def_nr: d, args } => {
+      o = if d == ops.free_ref && len(args) == 1 {
+        ir_pass_tree::var_of(args[0]!) ?? -1
+      } else if d == ops.free_ref_if_distinct && len(args) == 2 {
+        ir_pass_tree::var_of(args[0]!) ?? -1
+      } else {
+        -1
+      };
+      if o >= 0 && find_owner_idx(owners, o) >= 0 { o } else { -1 }
+    },
+    _ => -1
+  }
+}
+
+fn clear_owner(ops: Ops, f: ir::Function, owners: vector<OwnerEntry>, node: ir::Node) -> integer {
+  match scope_fn::unspan(node) {
+    NdCall { def_nr: d, args } => if d == ops.clear_vector && len(args) == 1 {
+      v = ir_pass_tree::var_of(args[0]!) ?? -1;
+      if v < 0 {
+        return -1;
+      }
+      o = store_owner(f, v);
+      idx = find_owner_idx(owners, o);
+      if idx >= 0 && (owners[idx]!.kind == HOOKS_CAPTURED || owners[idx]!.kind == HOOKS_ELEMENT) { o } else { -1 }
+    } else { -1 },
+    _ => -1
+  }
+}
+
+fn hook_of(b: ir::Bundle, ops: Ops, node: ir::Node, owner: integer) -> boolean {
+  u = scope_fn::unspan(node);
+  match u {
+    NdCall { def_nr: op, args } => if op == ops.drop_fn_ref {
+      return len(args) == 1 && (ir_pass_tree::var_of(args[0]!) ?? -1) == owner;
+    },
+    NdIf { cond, t } => {
+      c_ok = match scope_fn::unspan(cond) {
+        NdCall { def_nr: cop, args: cargs } => cop == ops.conv_bool_ref && len(cargs) == 1 && (ir_pass_tree::var_of(cargs[0]!) ?? -1) == owner,
+        _ => false
+      };
+      if !c_ok {
+        return false;
+      }
+      return match scope_fn::unspan(t) {
+        NdCall { def_nr: top, args: targs } => top >= 0 && top < len(b.data.definitions) && opt_vr_layout::is_drop_function(b.data.definitions[top]!) && len(targs) == 1 && (ir_pass_tree::var_of(targs[0]!) ?? -1) == owner,
+        _ => false
+      };
+    },
+    _ => {}
+  }
+  false
+}
+
+fn release_takeover(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntry>, o: integer, hooks: vector<ir::Node>, held: vector<integer>, free: ir::Node, clear: boolean) -> ir::Node {
+  idx = find_owner_idx(owners, o);
+  if idx < 0 {
+    return free;
+  }
+  oe = owners[idx]!;
+  has_hook = len(hooks) > 0;
+  rest: ir::Node = if oe.kind == HOOKS_EXCEPT && has_hook {
+    except_release_expr(b, ops, f, o, oe.skip, oe.depth, ir::NdCall { def_nr: ops.null_ref, args: [] })
+  } else {
+    ir::NdNull
+  };
+  if clear {
+    rest = v_block("taken pass store", [rest, ir::NdSet { var: o, inner: ir::NdCall { def_nr: ops.null_ref, args: [] } }]);
+  }
+  steps = takeovers_exprs(b, ops, f, owners, o, oe.caps, held, has_hook);
+  if len(steps) == 0 {
+    if has_hook {
+      return v_block("owner release", [hooks[0]!, free]);
+    }
+    return free;
+  }
+  release = if has_hook { v_block("owner release", [hooks[0]!, free]) } else { free };
+  steps += [ir::NdIf { cond: taken_expr(ops, f, o, oe.caps, held), t: rest, f: release }];
+  v_block(if clear { "capture takeover clear" } else { "capture takeover" }, steps)
+}
+
+fn mint_takeover(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntry>, o: integer, held: vector<integer>, node: ir::Node) -> ir::Node {
+  idx = find_owner_idx(owners, o);
+  if idx < 0 {
+    return node;
+  }
+  oe = owners[idx]!;
+  steps = takeovers_exprs(b, ops, f, owners, o, oe.caps, held, true);
+  if len(steps) == 0 {
+    return node;
+  }
+  steps += [ir::NdIf {
+    cond: taken_expr(ops, f, o, oe.caps, held),
+    t: ir::NdSet { var: o, inner: ir::NdCall { def_nr: ops.null_ref, args: [] } },
+    f: ir::NdNull,
+  }];
+  steps += [node];
+  v_block("capture takeover mint", steps)
+}
+
+fn visit_list(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntry>, list: vector<ir::Node>, held: &vector<integer>, in_loop: boolean) -> vector<ir::Node> {
+  mark = len(held);
+  cur: vector<ir::Node> = [for x in list { x }];
+  ej = -1;
+  ei = -1;
+  eo = -1;
+  if in_loop {
+    for i in 0..len(cur) {
+      mo = mint_owner(ops, f, owners, cur[i]!);
+      if mo >= 0 {
+        first_j = -1;
+        for j in 0..i {
+          if node_has_var_ref(cur[j]!, mo) {
+            first_j = j;
+            break;
+          }
+        }
+        if first_j >= 0 {
+          ej = first_j;
+          ei = i;
+          eo = mo;
+        }
+        break;
+      }
+    }
+  }
+  for k in 0..len(cur) {
+    if ej >= 0 && k == ej {
+      region: vector<ir::Node> = [];
+      for r in ej..ei {
+        region += [visit_in(b, ops, f, owners, cur[r]!, held, in_loop)];
+        cur[r] = ir::NdNull;
+      }
+      region += [cur[ei]!];
+      cur[ei] = ir::NdNull;
+      rnode = v_block("capture takeover region", region);
+      cur[ej] = mint_takeover(b, ops, f, owners, eo, held, rnode);
+    } else if ej >= 0 && k > ej && k <= ei {
+      // Moved into `capture takeover region`.
+    } else {
+      ro = release_owner(ops, owners, cur[k]!);
+      ro_idx = if ro >= 0 { find_owner_idx(owners, ro) } else { -1 };
+      co = clear_owner(ops, f, owners, cur[k]!);
+      if ro >= 0 && ro_idx >= 0 && owners[ro_idx]!.kind != HOOKS_OWNER {
+        hk_idx = -1;
+        p = k - 1;
+        while p >= 0 {
+          if node_has_var_ref(cur[p]!, ro) {
+            hk_idx = p;
+            break;
+          }
+          p -= 1;
+        }
+        hooks: vector<ir::Node> = [];
+        if hk_idx >= 0 && hook_of(b, ops, cur[hk_idx]!, ro) {
+          hooks += [cur[hk_idx]!];
+          cur[hk_idx] = ir::NdNull;
+        }
+        cur[k] = release_takeover(b, ops, f, owners, ro, hooks, held, cur[k]!, false);
+      } else if co >= 0 {
+        hk_idx = -1;
+        p = k - 1;
+        while p >= 0 {
+          if node_has_var_ref(cur[p]!, co) {
+            hk_idx = p;
+            break;
+          }
+          p -= 1;
+        }
+        hooks: vector<ir::Node> = [];
+        if hk_idx >= 0 && hook_of(b, ops, cur[hk_idx]!, co) {
+          hooks += [cur[hk_idx]!];
+          cur[hk_idx] = ir::NdNull;
+        }
+        cur[k] = release_takeover(b, ops, f, owners, co, hooks, held, cur[k]!, true);
+      } else {
+        cur[k] = visit_in(b, ops, f, owners, cur[k]!, held, in_loop);
+      }
+    }
+    match scope_fn::unspan(cur[k]!) {
+      NdSet { var: hv } => if is_fn_var(f, hv) && !scope_fn::has(held, hv) {
+        held += [hv];
+      },
+      _ => {}
+    }
+  }
+  while len(held) > mark {
+    held.remove(len(held) - 1);
+  }
+  cur
+}
+
+fn visit_in(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntry>, node: ir::Node, held: &vector<integer>, in_loop: boolean) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: visit_in(b, ops, f, owners, inner, held, in_loop) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      ir::NdBlock { block: [ir_pass_tree::with_operators(bl, visit_list(b, ops, f, owners, bl.operators, held, in_loop))] }
+    },
+    NdLoop { block } => {
+      lbl = block[0]!;
+      ir::NdLoop { block: [ir_pass_tree::with_operators(lbl, visit_list(b, ops, f, owners, lbl.operators, held, true))] }
+    },
+    NdInsert { items } => ir::NdInsert { items: visit_list(b, ops, f, owners, items, held, in_loop) },
+    NdIf { cond, t, f: e } => {
+      bo = if in_loop { buffer_owner(ops, f, cond, t) } else { -1 };
+      if bo >= 0 && find_owner_idx(owners, bo) >= 0 {
+        return mint_takeover(b, ops, f, owners, bo, held, node);
+      }
+      nc = visit_in(b, ops, f, owners, cond, held, in_loop);
+      mark = len(held);
+      nt = visit_in(b, ops, f, owners, t, held, in_loop);
+      while len(held) > mark {
+        held.remove(len(held) - 1);
+      }
+      ne = visit_in(b, ops, f, owners, e, held, in_loop);
+      while len(held) > mark {
+        held.remove(len(held) - 1);
+      }
+      ir::NdIf { cond: nc, t: nt, f: ne }
+    },
+    NdCall { def_nr: cd, args } => {
+      if in_loop {
+        mo = mint_owner(ops, f, owners, node);
+        if mo >= 0 {
+          return mint_takeover(b, ops, f, owners, mo, held, node);
+        }
+      }
+      ro = release_owner(ops, owners, node);
+      if ro >= 0 {
+        return release_takeover(b, ops, f, owners, ro, [], held, node, false);
+      }
+      ir::NdCall { def_nr: cd, args: [for a in args { visit_in(b, ops, f, owners, a, held, in_loop) }] }
+    },
+    NdSet { var: x, inner: v } => ir::NdSet { var: x, inner: visit_in(b, ops, f, owners, v, held, in_loop) },
+    NdReturn { inner: v } => ir::NdReturn { inner: visit_in(b, ops, f, owners, v, held, in_loop) },
+    _ => node
+  }
+}
+
+// port: capture_takeover.rs fn rewrite
+pub fn rewrite(b: ir::Bundle, d_nr: integer, code_in: ir::Node, f: ir::Function) -> ir::Node {
+  if d_nr < 0 || d_nr >= len(b.data.definitions) || b.data.definitions[d_nr]!.def_type != 1 || env_variable("LOFT_NO_CAPTURE_TAKEOVER") != null {
+    return code_in;
+  }
+  ops = ops_of(b);
+  owners = owners_in(b, ops, code_in, f);
+  if len(owners) == 0 {
+    return code_in;
+  }
+  code = code_in;
+  if env_variable("LOFT_NO_ESCAPE_MOVE") == null {
+    saved_code: vector<ir::Node> = [for c in b.data.definitions[d_nr]!.code { c }];
+    saved_vars = b.data.definitions[d_nr]!.variables;
+    b.data.definitions[d_nr].code = [code];
+    b.data.definitions[d_nr].variables = f;
+    moved: vector<integer> = [];
+    code = escape_moves(b, ops, d_nr, owners, moved);
+    b.data.definitions[d_nr].code = saved_code;
+    b.data.definitions[d_nr].variables = saved_vars;
+    if len(moved) > 0 {
+      owners = [for oe in owners if !scope_fn::has(moved, oe.o) { oe }];
+      if len(owners) == 0 {
+        return code;
+      }
+    }
+  }
+  held: vector<integer> = [];
+  visit_in(b, ops, f, owners, code, held, false)
+}
