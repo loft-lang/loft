@@ -1271,6 +1271,10 @@ pub struct Parser {
     pub(crate) late_lambda_returns: Vec<(u32, String, bool)>,
     /// The scratch buffer `parse_call` builds a callee's definition name in on pass 1.
     call_def_name: String,
+    /// `@FR-F-Std` (C23-R6) — the next `call` is of a name the PROGRAM wrote (`parse_call`
+    /// sets it), not one the compiler lowers to: only such a name is held to the standard
+    /// library's `pub` items.  `call` takes it on entry, so a call it builds itself is clear.
+    written_call: bool,
     /// loft#945 — every short `|x|` lambda whose return type is to be read off its own
     /// BODY, because nothing else names it: no `-> τ` (the short form forbids one) and no
     /// return in the hint that placed it (`map`'s callback, whose `U` is free).
@@ -2596,6 +2600,7 @@ impl Parser {
             pending_reduce_fwd_init: None,
             late_lambda_returns: Vec::new(),
             call_def_name: String::new(),
+            written_call: false,
             infer_ret_defs: std::collections::HashSet::new(),
             adopted_ret_defs: std::collections::HashSet::new(),
             ref_linked_tuple_locals: std::collections::HashSet::new(),

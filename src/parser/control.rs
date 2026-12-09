@@ -15960,6 +15960,7 @@ impl Parser {
                 self.last_forward_value = self.forward_value(d, &def);
                 self.call_def_name = def;
             }
+            self.written_call = true;
             return self.call(val, source, name, &list, &Vec::new(), &[], &[], name_pos);
         }
         // The callee as the call names it: a qualified `pkg::f(…)` is `pkg`'s `f`, not a
@@ -16787,6 +16788,7 @@ impl Parser {
             tps.push(Type::Text(Deps::none()));
             args.push(Value::Int(call_pos.line as i32));
             tps.push(Type::Integer(IntegerSpec::wide()));
+            self.written_call = true;
             return self.call(
                 val, source, name, &args, &tps, named_args, arg_pos, name_pos,
             );
@@ -16794,6 +16796,7 @@ impl Parser {
         if let Some(tp) = self.try_fn_ref_call(val, name, list, types, name_pos) {
             return tp;
         }
+        self.written_call = true;
         self.call(
             val, source, name, list, types, named_args, arg_pos, name_pos,
         )

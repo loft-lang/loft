@@ -82,6 +82,7 @@ impl Parser {
         arg_pos: &[Position],
         name_pos: &Position,
     ) -> Type {
+        let written = std::mem::take(&mut self.written_call);
         // Create a new list of parameters based on the current ones
         // We still need to know the types.
         let mut d_nr = if self.default && is_op(name) {
@@ -148,8 +149,9 @@ impl Parser {
             };
             // `@FR-F-Std` (C23-R6) — a bare name the program wrote reaches the standard
             // library's `pub` items only: a private one (an operator function, a lowering
-            // target) leaves the name to the program's own definition, or to none.
-            let d = if self.default || source != u16::MAX {
+            // target) leaves the name to the program's own definition, or to none.  A call
+            // the compiler builds (`__cursor_text`, …) reaches its target whatever it is.
+            let d = if !written || self.default || source != u16::MAX {
                 d
             } else {
                 self.data.written_or_own(d, &format!("n_{name}"))

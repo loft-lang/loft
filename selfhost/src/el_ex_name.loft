@@ -38,6 +38,7 @@ use el_ex_tuple;
 use el_ex_bind;
 use el_ex_into;
 use el_ex_deliver;
+use el_diag;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -761,7 +762,11 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  el::refuse(e, "a name that is not a variable: {kind}");
+  if d < 0 {
+    el_diag::unknown_variable(e, vars, name, kind);
+  } else {
+    el::refuse(e, "a name that is not a variable: {kind}");
+  }
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
 }
 
