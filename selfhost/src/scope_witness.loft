@@ -205,11 +205,12 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
       any_capture = true;
     }
   }
+  mat_cap_ok = env_variable("LOFT_NO_MATERIALISED_CAPTURE_WITNESS") == null;
+  cap_witnesses: vector<integer> = [];
   if any_capture {
     for v in scope_phase::multi_assigned_in(code) {
-      if v < scope_fn::count(f) && scope_fn::is_captured(f, v) && scope_capture_builds::has_owner_slot(b, f, v) && witness_candidate(f, v) && scope_scan::get(s.views_to_materialise, v) < 0 {
-        scope_scan::set_add(minted, v);
-        scope_scan::set_add(viewed, v);
+      if v < scope_fn::count(f) && scope_fn::is_captured(f, v) && scope_capture_builds::has_owner_slot(b, f, v) && witness_candidate(f, v) && (mat_cap_ok || scope_scan::get(s.views_to_materialise, v) < 0) {
+        scope_scan::set_add(cap_witnesses, v);
       }
     }
   }
@@ -220,9 +221,8 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
       if v < scope_fn::count(f) && !scope_fn::has(in_loops, v) && scope_fn::is_captured(f, v) && scope_capture_builds::has_owner_slot(b, f, v)
         && !scope_fn::is_argument(f, v) && !scope_fn::name(f, v).starts_with("__") && !scope_fn::was_loop_var(f, v)
         && !(scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null
-        && scope_scan::get(s.views_to_materialise, v) < 0 {
-        scope_scan::set_add(minted, v);
-        scope_scan::set_add(viewed, v);
+        && (mat_cap_ok || scope_scan::get(s.views_to_materialise, v) < 0) {
+        scope_scan::set_add(cap_witnesses, v);
       }
     }
   }
@@ -245,12 +245,15 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
     }
     if (scope_fn::is_captured(f, v) || backs) && !scope_fn::is_argument(f, v) && !scope_fn::name(f, v).starts_with("__")
       && !scope_fn::was_loop_var(f, v) && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null
-      && scope_scan::get(s.views_to_materialise, v) < 0 {
-      scope_scan::set_add(minted, v);
-      scope_scan::set_add(viewed, v);
+      && (mat_cap_ok || scope_scan::get(s.views_to_materialise, v) < 0) {
+      scope_scan::set_add(cap_witnesses, v);
     }
   }
-  scope_handles::sorted([for v in minted if scope_fn::has(viewed, v) && scope_scan::get(s.views_to_materialise, v) < 0 { v }])
+  out_w: vector<integer> = [for v in minted if scope_fn::has(viewed, v) && scope_scan::get(s.views_to_materialise, v) < 0 { v }];
+  for cw in cap_witnesses {
+    scope_scan::set_add(out_w, cw);
+  }
+  scope_handles::sorted(out_w)
 }
 
 // port: witness.rs fn coalesce_subject_temp — the `__ncc_N` subject temp a `??` block hands over

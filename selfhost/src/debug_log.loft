@@ -1426,7 +1426,13 @@ pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Strea
   }
   slots_txt = if want_slots { emit_introspect_slots(b, fn_filter, all_fns) } else { "" };
   types_txt = if want_types { emit_introspect_types(b, fn_filter, all_fns) } else { "" };
-  own_txt = if want_own { own::ownership_report_ext(b, scope_closure_keep::all_closure_build_lines(b), fn_filter, all_fns) } else { "" };
+  ret_shows: vector<text> = [];
+  if want_own {
+    for d in b.data.definitions {
+      ret_shows += [if d.def_type == 1 { report::type_show_in(b, d.variables, d.returned[0] ?? ir::TyVoid) } else { "" }];
+    }
+  }
+  own_txt = if want_own { own::ownership_report_ext(b, scope_closure_keep::all_closure_build_lines(b), ret_shows, fn_filter, all_fns) } else { "" };
 
   if as_json {
     jparts: vector<text> = [];

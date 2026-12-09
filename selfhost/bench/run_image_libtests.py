@@ -152,8 +152,7 @@ def main():
             out = os.path.join(tmp, "runner")
             os.makedirs(out, exist_ok=True)
             p = subprocess.run([o.loft, "--native-c", "--ship", "--out", out,
-                                "--lib", os.path.join(root, "selfhost", "src"),
-                                "--lib", os.path.join(root, "selfhost", "crt", "src"),
+                                *(a for d in scratch.selfhost_lib_dirs(root) for a in ("--lib", d)),
                                 os.path.join(root, "selfhost", "bench", "run_image_run.loft")],
                                capture_output=True, text=True, env=env, timeout=900)
             runner = os.path.join(out, "run_image_run")

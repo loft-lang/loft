@@ -35,7 +35,7 @@ fn enabled() -> bool {
 /// How a callee treats its `&` record parameter `i`: `None` when it never writes the record
 /// whole, `Some(true)` when the whole write is first on every path (see the module comment),
 /// `Some(false)` otherwise.
-type Memo = HashMap<(u32, usize), Option<bool>>;
+pub(super) type Memo = HashMap<(u32, usize), Option<bool>>;
 
 fn is_var(v: &Value, p: u16) -> bool {
     matches!(v.unspan(), Value::Var(x) if *x == p)
@@ -629,7 +629,7 @@ fn i_of(node: &Value, p: u16, data: &Data) -> usize {
 }
 
 /// `@C188` — the hand-offs no copy answers as the rules do, refused at the call.
-pub(super) fn handoff_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
+pub(super) fn handoff_refusals(data: &Data, d_nr: u32, memo: &mut Memo) -> Vec<ReshapeRefusal> {
     let mut out = Vec::new();
     if !enabled() {
         return out;
@@ -638,8 +638,7 @@ pub(super) fn handoff_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
     if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
         return out;
     }
-    let mut memo = Memo::default();
-    let refused: Vec<u16> = plans(data, d_nr, &mut memo)
+    let refused: Vec<u16> = plans(data, d_nr, memo)
         .into_iter()
         .filter_map(|(p, r)| r.is_err().then_some(p))
         .collect();
@@ -649,7 +648,7 @@ pub(super) fn handoff_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
     let file = def.position.file.to_string();
     let mut reported: Vec<u16> = Vec::new();
     walk_lined(&def.code, def.position.line, &mut |node, line| {
-        for (_, p, first) in handoffs(node, data, d_nr, &mut memo) {
+        for (_, p, first) in handoffs(node, data, d_nr, memo) {
             if !refused.contains(&p) || (first && reported.contains(&p)) {
                 continue;
             }

@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @PLN242 — `loft_bgen` compiler/runtime library package entry.
+
+use crt;
+use loft_ir;
+use loft_opt;
+use bgen;
+use bgen_natives;
+use bgen_image;
+use bgen_loop;
+use bgen_set;
+use bgen_text;
+use bgen_tuple;
+use bgen_yield;

@@ -261,14 +261,21 @@ impl Parser {
         // after the second pass completes (so all reads have been
         // counted).  Silenceable via `LOFT_NO_HINT_NOT_NULL=1`.
         if !self.first_pass && !default {
+            crate::timeout::checkpoint_phase("parse/not-null-hints");
             self.emit_not_null_hints();
             // @PLN130 F9 (loft#779) — the whole world is parsed here, so a callee's body can
             // be asked whether it removes from a `&` parameter.
+            crate::timeout::checkpoint_phase("parse/match-guards");
             self.check_match_guards();
+            crate::timeout::checkpoint_phase("parse/closure-keeps");
             self.check_closure_keeps();
+            crate::timeout::checkpoint_phase("parse/reshape-refusals");
             self.check_reshape_under_reference();
+            crate::timeout::checkpoint_phase("parse/drop-cascades");
             self.synth_drop_cascades();
+            crate::timeout::checkpoint_phase("parse/layout-baseline");
             self.check_layout_baseline();
+            crate::timeout::checkpoint_phase("parse/running-world");
             self.check_running_world();
         }
         self.diagnostics.fill(self.lexer.diagnostics());
@@ -919,6 +926,7 @@ impl Parser {
     /// to the promoted defs and never drained, and promoting a def twice would give it two
     /// buffers.
     pub(crate) fn after_pass2(&mut self) {
+        crate::timeout::checkpoint_phase("parse/tret-promotion");
         self.force_tret.clear();
         self.report_tret_promotions();
         if !self.force_tret.is_empty() {
@@ -927,16 +935,20 @@ impl Parser {
         // `@FR-R-WorkBuffer` — after the text promotion, whose `a == v` renumbering settles
         // the argument order this reads, and before the store-text instances below clone
         // their function's final signature.
+        crate::timeout::checkpoint_phase("parse/work-buffers");
         self.promote_work_buffers();
         // After the promotion: a store instance clones its function's FINAL signature, and a
         // call it retargets already carries any buffer the promotion added.
+        crate::timeout::checkpoint_phase("parse/store-text-instances");
         self.mint_store_text_instances();
         // `@FR-I-Replace` — isolate walk and cursor sources replaced by `=` (inline, via `&` or
         // holder callees declared above or below, or via `CallRef`).
+        crate::timeout::checkpoint_phase("parse/replace-walk-sources");
         self.isolate_replaced_walk_sources();
         // `@FR-I-Position`, `@FR-R-WalkPlain` — refuse visible vector reorders under an active
         // walk and register only vector/slice walks that an element move, `CallRef`, or `yield`
         // can reach.
+        crate::timeout::checkpoint_phase("parse/moved-vector-walks");
         self.register_moved_vector_walks();
         self.report_return_drift();
     }

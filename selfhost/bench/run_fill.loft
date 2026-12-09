@@ -6,6 +6,8 @@
 // same program (`loft --emit-image`, `--emit-run-image`).  Prints the answer and the
 // microseconds of the call, as a kernel's own `main` prints them.
 
+use loft_ir;
+use loft_vm;
 use ir;
 use load;
 use state;

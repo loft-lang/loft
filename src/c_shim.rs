@@ -41,6 +41,64 @@ pub fn put_width_header(dir: &std::path::Path) -> Result<(), String> {
         .map_err(|e| format!("cannot write loft_width.h: {e}"))
 }
 
+/// `@PLN242` L0 — the runtime C headers embedded in this binary that `selfhost/crt/shim/crt.c`
+/// includes directly or transitively when `"loft_crt.h"` is named, staged beside `loft_width.h`
+/// so `crt` builds cleanly from any package directory without relative `../../../src/c/` paths.
+const CRT_RUNTIME_HEADER: &str = "loft_crt.h";
+const CRT_RUNTIME_HEADERS: &[(&str, &str)] = &[
+    ("loft_btree.h", include_str!("c/loft_btree.h")),
+    ("loft_cc.h", include_str!("c/loft_cc.h")),
+    ("loft_crt.h", include_str!("c/loft_crt.h")),
+    ("loft_cx.h", include_str!("c/loft_cx.h")),
+    ("loft_engine.h", include_str!("c/loft_engine.h")),
+    ("loft_hash.h", include_str!("c/loft_hash.h")),
+    ("loft_https.h", include_str!("c/loft_https.h")),
+    ("loft_image.h", include_str!("c/loft_image.h")),
+    ("loft_io.h", include_str!("c/loft_io.h")),
+    ("loft_json.h", include_str!("c/loft_json.h")),
+    ("loft_keyed.h", include_str!("c/loft_keyed.h")),
+    ("loft_keys.h", include_str!("c/loft_keys.h")),
+    ("loft_lex.h", include_str!("c/loft_lex.h")),
+    ("loft_log.h", include_str!("c/loft_log.h")),
+    ("loft_os.h", include_str!("c/loft_os.h")),
+    ("loft_paged.h", include_str!("c/loft_paged.h")),
+    ("loft_paged_load.h", include_str!("c/loft_paged_load.h")),
+    ("loft_parse.h", include_str!("c/loft_parse.h")),
+    ("loft_process.h", include_str!("c/loft_process.h")),
+    ("loft_radix.h", include_str!("c/loft_radix.h")),
+    ("loft_radix_db.h", include_str!("c/loft_radix_db.h")),
+    ("loft_radix_walk.h", include_str!("c/loft_radix_walk.h")),
+    ("loft_rt.h", include_str!("c/loft_rt.h")),
+    ("loft_sock.h", include_str!("c/loft_sock.h")),
+    ("loft_store.h", include_str!("c/loft_store.h")),
+    ("loft_text.h", include_str!("c/loft_text.h")),
+];
+
+/// Does any of `paths` name [`CRT_RUNTIME_HEADER`]?
+fn wants_runtime_headers(paths: &[std::path::PathBuf]) -> bool {
+    paths.iter().any(|p| {
+        crate::file_access::read_to_string(p).is_ok_and(|t| t.contains(CRT_RUNTIME_HEADER))
+    })
+}
+
+/// Write [`CRT_RUNTIME_HEADERS`] into `dir` when one of `paths` names [`CRT_RUNTIME_HEADER`].
+///
+/// # Errors
+/// When a header cannot be written.
+pub fn put_runtime_headers(
+    dir: &std::path::Path,
+    paths: &[std::path::PathBuf],
+) -> Result<(), String> {
+    if !wants_runtime_headers(paths) {
+        return Ok(());
+    }
+    for (name, content) in CRT_RUNTIME_HEADERS {
+        crate::file_access::write(dir.join(name), content)
+            .map_err(|e| format!("cannot write {name}: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Build (or reuse) the shim for `pkg_dir` from `sources`, returning the shared
 /// library's path.
 ///
@@ -124,6 +182,7 @@ pub fn put_shim_includes(
     paths: &[std::path::PathBuf],
 ) -> Result<(), String> {
     put_width_header(dir)?;
+    put_runtime_headers(dir, paths)?;
     put_bodies(dir, paths)?;
     put_dep_headers_of(dir, paths)
 }
@@ -357,6 +416,7 @@ pub fn build(pkg_dir: &str, sources: &[String]) -> Result<std::path::PathBuf, St
     // `@C158`: these fixed flags are a shim's only ones — a package declares none.
     cmd.push_arg("-O2").push_arg("-fPIC").push_arg("-shared");
     put_width_header(&stage)?;
+    put_runtime_headers(&stage, &paths)?;
     put_bodies(&stage, &paths)?;
     put_dep_headers(&stage, pkg_dir)?;
     cmd.push_arg("-I").push_arg(&stage);
@@ -641,8 +701,8 @@ fn identity_with(
     if crate::keys::width32_all() {
         hasher.update(b"w32");
     }
-    // The compiled bodies a shim includes are this binary's (`put_bodies`).
-    if wants_bodies(&paths) {
+    // The compiled bodies and staged runtime headers a shim includes are this binary's.
+    if wants_bodies(&paths) || wants_runtime_headers(&paths) {
         hasher.update(bodies_identity().as_bytes());
     }
     // A dependency's headers are part of what the shim compiles to (@C165): another copy of
@@ -711,6 +771,7 @@ fn archive_with(
     let stage = out_dir.join(format!(".stage-a.{}", std::process::id()));
     crate::file_access::create_dir_all(&stage).map_err(|e| format!("cannot create {e}"))?;
     put_width_header(&stage)?;
+    put_runtime_headers(&stage, &paths)?;
     put_bodies(&stage, &paths)?;
     put_dep_headers(&stage, pkg_dir)?;
     let fail = |msg: String| {

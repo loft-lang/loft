@@ -1,0 +1,230 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — Stage 2 (`lil-middle`) of the decoupled self-host toolchain: runs the scope pass
+// (`scope_check` / `scope`), post-scope IR passes (`ir_passes::close_program`), and store-record
+// observation (`store_records::observe`) over `.store` bundles with zero elaborator, bytecode-VM,
+// or C-emitter imports so edits to `scope*` or `ir_*` recompile only this stage.
+#cwd
+use ir;
+use load;
+use front_bundle;
+use scope;
+use scope_check;
+use ir_passes;
+use store_records;
+use report;
+use lil_stage_wire;
+
+fn run_defs(a: vector<text>) {
+  b = load::load(a[0] ?? "");
+  if b == null {
+    eprintln("no image at {a[0] ?? ""}");
+    exit(2);
+  }
+  from = if (a[1] ?? "") == "program" { load::std_count(b!) } else { (a[1] ?? "0") as integer ?? 0 };
+  std = if len(a) > 2 { load::load(a[2] ?? "") } else { null };
+  if len(a) > 2 && std == null {
+    eprintln("no image at {a[2] ?? ""}");
+    exit(2);
+  }
+  if std != null && (a[1] ?? "") == "program" {
+    from = load::std_count(std!);
+  }
+  print(report::defs_report(b!, from, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
+  if env_variable("LOFT_REPORT_STATE") == "1" {
+    eprintln(report::state_report(b!, from));
+  }
+  if std != null {
+    print(report::schema_from(b!, load::type_count(std!)));
+  }
+}
+
+fn run_scoped(a: vector<text>) {
+  b = load::load(a[0] ?? "");
+  std = load::load(a[1] ?? "");
+  if b == null || std == null {
+    eprintln("usage: scoped <parsed image> <std image>");
+    exit(2);
+  }
+  port = (env_variable("LOFT_SCOPE_PORT") ?? "0") != "0";
+  upto = load::std_count(std!);
+  for r in if port { scope_check::check(b!, upto) } else { scope::scope_bundle(b!) } {
+    println("unscoped: {r}");
+  }
+  print(report::defs_report(b!, upto));
+  if env_variable("LOFT_REPORT_STATE") == "1" {
+    eprintln(report::state_report(b!, upto));
+  }
+  store_records::observe(b!, upto);
+}
+
+fn run_passed(a: vector<text>) {
+  b = load::load(a[0] ?? "");
+  std = load::load(a[1] ?? "");
+  if b == null || std == null {
+    eprintln("usage: passed <scoped image> <std image>");
+    exit(2);
+  }
+  post = if len(a) > 2 { load::load(a[2] ?? "") } else { null };
+  if post != null {
+    ir_passes::carry_native(b!, post!);
+  }
+  for r in ir_passes::close_program(b!) {
+    println("unscoped: {r}");
+  }
+  if post != null {
+    for r in ir_passes::fact_rows(b!, post!, load::std_count(std!)) {
+      println("fact: {r}");
+    }
+  }
+  print(report::defs_report(b!, load::std_count(std!)));
+}
+
+fn run_close_single(in_raw: text, out_closed: text, std_path: text, legacy: boolean) {
+  b = load::load(in_raw);
+  std = load::load(std_path);
+  if b == null || std == null {
+    eprintln("stopped: an image does not load ({in_raw}, {std_path})");
+    exit(2);
+  }
+  upto = load::std_count(std!);
+  if legacy && env_variable("LOFT_FRONT_VARS") == "1" {
+    front_bundle::dump_vars(b!);
+  }
+  def_port = if legacy { "0" } else { "1" };
+  port = (env_variable("LOFT_SCOPE_PORT") ?? def_port) != "0";
+  sr = if port { scope_check::check(b!, upto) } else { scope::scope_bundle(b!) };
+  if len(sr) > 0 {
+    if legacy {
+      for r in sr {
+        eprintln("unscoped: {r}");
+      }
+    } else {
+      eprintln("unscoped: {sr[0] ?? ""}");
+    }
+    exit(5);
+  }
+  pr = ir_passes::close_program(b!);
+  if len(pr) > 0 {
+    if legacy {
+      for r in pr {
+        eprintln("unpassed: {r}");
+      }
+    } else {
+      eprintln("unpassed: {pr[0] ?? ""}");
+    }
+    exit(6);
+  }
+  store_records::observe(b!, upto);
+  if legacy && env_variable("LOFT_FRONT_REPORT") == "1" {
+    print(report::defs_report(b!, upto));
+    if env_variable("LOFT_REPORT_STATE") == "1" {
+      eprintln(report::state_report(b!, upto));
+    }
+    exit(0);
+  }
+  if !load::save(b!, out_closed) {
+    eprintln("stopped: cannot write image {out_closed}");
+    exit(2);
+  }
+}
+
+fn run_batch_close(manifest_in: text, manifest_out: text, std_path: text) {
+  std = load::load(std_path);
+  if std == null {
+    eprintln("stopped: no std image at {std_path}");
+    exit(2);
+  }
+  upto = load::std_count(std!);
+  port = (env_variable("LOFT_SCOPE_PORT") ?? "1") != "0";
+  rows = lil_stage_wire::read_manifest(manifest_in);
+  out_rows: vector<lil_stage_wire::StageRow> = [];
+  for row in rows {
+    r = row;
+    if r.raw_store != "" && r.stop_code == 0 {
+      b = load::load(r.raw_store);
+      if b == null {
+        r.stop_code = 2;
+        r.stop_reason = "stopped: cannot load raw image {r.raw_store}";
+        r.credited_fns = [];
+        r.diag_lines = [];
+        r.diag_done = false;
+      } else {
+        sr = if port { scope_check::check(b!, upto) } else { scope::scope_bundle(b!) };
+        if len(sr) > 0 {
+          r.stop_code = 5;
+          r.stop_reason = "unscoped: {sr[0] ?? ""}";
+          r.credited_fns = [];
+          r.diag_lines = [];
+          r.diag_done = false;
+        } else {
+          pr = ir_passes::close_program(b!);
+          if len(pr) > 0 {
+            r.stop_code = 6;
+            r.stop_reason = "unpassed: {pr[0] ?? ""}";
+            r.credited_fns = [];
+            r.diag_lines = [];
+            r.diag_done = false;
+          } else {
+            store_records::observe(b!, upto);
+            closed_p = "{r.raw_store}.closed.store";
+            if !load::save(b!, closed_p) {
+              r.stop_code = 2;
+              r.stop_reason = "stopped: cannot write closed image {closed_p}";
+            } else {
+              r.closed_store = closed_p;
+            }
+          }
+        }
+      }
+    }
+    out_rows += [r];
+  }
+  if !lil_stage_wire::write_manifest(manifest_out, out_rows) {
+    eprintln("stopped: cannot write manifest {manifest_out}");
+    exit(2);
+  }
+}
+
+fn main() {
+  a = arguments();
+  if len(a) == 0 {
+    eprintln("usage: lil_middle (--scoped | --passed | --defs | --close | --batch-close) ...");
+    exit(2);
+  }
+  cmd = a[0] ?? "";
+  rest: vector<text> = [for i in 1..len(a) { a[i]! }];
+  if cmd == "--defs" {
+    run_defs(rest);
+    return;
+  }
+  if cmd == "--scoped" {
+    run_scoped(rest);
+    return;
+  }
+  if cmd == "--passed" {
+    run_passed(rest);
+    return;
+  }
+  if cmd == "--close" {
+    legacy = len(rest) > 0 && (rest[0] ?? "") == "--legacy";
+    off = if legacy { 1 } else { 0 };
+    if len(rest) < off + 3 {
+      eprintln("usage: lil_middle --close [--legacy] <in_raw.store> <out_closed.store> <std.store>");
+      exit(2);
+    }
+    run_close_single(rest[off] ?? "", rest[off + 1] ?? "", rest[off + 2] ?? "", legacy);
+    return;
+  }
+  if cmd == "--batch-close" {
+    if len(rest) < 3 {
+      eprintln("usage: lil_middle --batch-close <manifest_in> <manifest_out> <std.store>");
+      exit(2);
+    }
+    run_batch_close(rest[0] ?? "", rest[1] ?? "", rest[2] ?? "");
+    return;
+  }
+  eprintln("lil_middle: unknown mode {cmd}");
+  exit(2);
+}

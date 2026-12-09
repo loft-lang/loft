@@ -1,0 +1,823 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — Stage 1 (`lil-elab`) of the decoupled self-host toolchain: lexing, syntax parsing,
+// script desugaring, two-pass elaboration, `TestBase` library sharing, syntax/post-scope lints,
+// `[sandbox]` capability admission, multi-round error peeling (`MAX_PEEL`), and `@EXPECT_ERROR` /
+// `@EXPECT_WARNING` / `--deny-warnings` evaluation.  Imports zero `scope*`, `ir_passes`, `bgen*`,
+// `fill*`, or `cgen*` modules so edits outside the elaborator never recompile this stage.
+#cwd
+use lex;
+use syntax;
+use el;
+use el_definitions;
+use el_expressions;
+use el_ex_call;
+use el_buffers;
+use el_store_text;
+use el_tret;
+use el_drop;
+use el_upgrade;
+use el_refhome;
+use el_contract;
+use ir;
+use load;
+use front_bundle;
+use report;
+use script;
+use diagnostics;
+use lex_syntax_diag;
+use el_diag;
+use post_scope_lints;
+use sandbox;
+use lil_test_ann;
+use lil_test_diag;
+use lil_stage_wire;
+
+struct TestBaseSlot {
+  key: text,
+  seen: integer,
+  ok: boolean,
+  el: el::El,
+}
+
+struct ResolvedLibs {
+  lib_dirs: vector<text>,
+  flag_lib_dirs: vector<text>,
+}
+
+fn resolve_dir_for(f: text, raw: text) -> text {
+  if raw == "" || raw.starts_with("/") || exists(raw) {
+    return raw;
+  }
+  rules_at = f.find("/rules/") ?? -1;
+  if rules_at > 0 {
+    suite_cand = "{f[0..rules_at]}/{raw}";
+    if exists(suite_cand) {
+      return suite_cand;
+    }
+  }
+  fdir = lil_stage_wire::parent_dir(f);
+  if fdir != "" {
+    rel_cand = "{fdir}/{raw}";
+    if exists(rel_cand) {
+      return rel_cand;
+    }
+  }
+  raw
+}
+
+fn resolve_libs(f: text, cli_libs: vector<text>, cli_project: text, ann: lil_test_ann::Annotations) -> ResolvedLibs {
+  lib_dirs: vector<text> = [];
+  flag_dirs: vector<text> = [];
+  if ann.project != "" {
+    p = resolve_dir_for(f, ann.project);
+    lib_dirs += ["{p}/lib"];
+  }
+  if cli_project != "" {
+    p = resolve_dir_for(f, cli_project);
+    pl = "{p}/lib";
+    if !lib_dirs.contains(pl) {
+      lib_dirs += [pl];
+    }
+  }
+  for cl in cli_libs {
+    r = resolve_dir_for(f, cl);
+    if r != "" {
+      if !flag_dirs.contains(r) {
+        flag_dirs += [r];
+      }
+      if !lib_dirs.contains(r) {
+        lib_dirs += [r];
+      }
+    }
+  }
+  for ex in ann.extra_lib_dirs {
+    r = resolve_dir_for(f, ex);
+    if r != "" {
+      if !flag_dirs.contains(r) {
+        flag_dirs += [r];
+      }
+      if !lib_dirs.contains(r) {
+        lib_dirs += [r];
+      }
+    }
+  }
+  ResolvedLibs { lib_dirs: lib_dirs, flag_lib_dirs: flag_dirs }
+}
+
+fn leading_use_region(source: text) -> text {
+  region = "";
+  pending = "";
+  saw_use = false;
+  for raw in source.split('\n') {
+    line = raw.trim();
+    if pending != "" {
+      pending += " {line}";
+    } else if line == "" || line.starts_with("//") {
+      continue;
+    } else if line.starts_with("#") {
+      if saw_use || region != "" {
+        return "";
+      }
+      region += "{line}\n";
+      continue;
+    } else if !(line == "use" || line.starts_with("use ") || line.starts_with("use\t")) {
+      break;
+    } else {
+      pending = line;
+    }
+    semi = pending.find(";") ?? -1;
+    if semi < 0 {
+      continue;
+    }
+    tail = pending[semi + 1..pending.size()].trim();
+    if tail != "" && !tail.starts_with("//") {
+      return "";
+    }
+    region += "{pending[0..semi + 1]}\n";
+    pending = "";
+    saw_use = true;
+  }
+  if pending != "" || !saw_use {
+    return "";
+  }
+  region
+}
+
+fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
+  e.source = el::MAIN_SOURCE;
+  e.first_pass = true;
+  e.line = 0;
+  el::reset_uses(e);
+  el_definitions::elab_file(e, tree);
+  el_definitions::resolve_adopted_stubs(e);
+  el_definitions::reserve_late_return_buffers(e);
+  e.first_pass = false;
+  e.line = 0;
+  el::reset_uses(e);
+  el_definitions::elab_file(e, tree);
+  el_definitions::finish_deferred_imports(e);
+  el_ex_call::rebuild_stale(e);
+  el_tret::promote_text_returns(e);
+  el_buffers::promote_work_buffers(e);
+  el_store_text::mint_store_text_instances(e);
+  el_refhome::check_stored_reference_homes(e);
+  el_refhome::check_later_fresh_binds(e);
+  el_drop::synth_copy_cascades(e);
+  el_upgrade::synth_upgrade_drain(e);
+  el_drop::synth_drop_cascades(e);
+  el_definitions::mark_width32(e, upto);
+}
+
+fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs) -> el::El? {
+  p = syntax::prepare(lex::lex(region));
+  tree = syntax::parse_file(p);
+  if tree == null {
+    return null;
+  }
+  e = el::new_el(p, base_file, false);
+  e.lib_dirs = libs.lib_dirs;
+  e.flag_lib_dirs = libs.flag_lib_dirs;
+  for ln in region.split('\n') {
+    e.lines += [ln];
+  }
+  el::load_base(e, base, upto, types_upto);
+  finish_elab_passes(e, tree ?? 0, upto);
+  if len(e.refused) > 0 || diagnostics::has_errors(e.diags) {
+    return null;
+  }
+  el::freeze_uses(e);
+  e
+}
+
+fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f: text, active_src: text, libs: ResolvedLibs, bases: &vector<TestBaseSlot>) -> el::El? {
+  if lil_stage_wire::env_flag_on("LOFT_NO_TEST_BASE") {
+    return null;
+  }
+  region = leading_use_region(active_src);
+  if region == "" {
+    return null;
+  }
+  dir = lil_stage_wire::parent_dir(f);
+  key = "{dir}\t{libs.lib_dirs.join(":")}\t{libs.flag_lib_dirs.join(":")}\t{region}";
+  idx = -1;
+  for s in bases {
+    if s.key == key {
+      idx = s#index;
+    }
+  }
+  if idx < 0 {
+    dummy = el::new_el(syntax::prepare(lex::lex("")), "", false);
+    bases += [TestBaseSlot { key: key, seen: 1, ok: false, el: dummy }];
+    return null;
+  }
+  if bases[idx]!.seen == 1 {
+    base_file = if dir == "" { "__loft_test_base.loft" } else { "{dir}/__loft_test_base.loft" };
+    built = build_test_base_el(base, upto, types_upto, base_file, region, libs);
+    if lil_stage_wire::env_flag_on("LOFT_TEST_BASE_REPORT") {
+      one_line = region.replace("\n", " ").trim();
+      if built != null {
+        eprintln("loft: test base shared — {one_line}");
+      } else {
+        eprintln("loft: test base refused — {one_line}");
+      }
+    }
+    bases[idx].seen = 2;
+    if built != null {
+      bases[idx].ok = true;
+      bases[idx].el = built!;
+    }
+  }
+  if !bases[idx]!.ok {
+    return null;
+  }
+  bases[idx]!.el
+}
+
+fn elaborate_one_spec(
+  base: ir::Bundle,
+  std: ir::Bundle,
+  spec: text,
+  out_raw_store: text,
+  cli_libs: vector<text>,
+  cli_project: text,
+  no_warnings: boolean,
+  deny_warnings: boolean,
+  bases: &vector<TestBaseSlot>
+) -> lil_stage_wire::StageRow {
+  sel = lil_test_ann::parse_selector(spec);
+  display_f = sel.path;
+  row = lil_stage_wire::empty_row(spec, display_f);
+  raw_content = file(display_f).content();
+  if raw_content == null {
+    row.stop_code = 2;
+    row.stop_reason = "stopped: cannot read {display_f}";
+    return row;
+  }
+  raw_src = raw_content ?? "";
+  ann = lil_test_ann::parse_annotations(raw_src);
+  if ann.ignore_file {
+    row.ignored = 1;
+    return row;
+  }
+  f = lil_stage_wire::canonical_path(display_f);
+  upto = load::std_count(std);
+  types_upto = load::type_count(std);
+  des = script::script_desugar_mapped(raw_src);
+  active_src = if des.ok { des.source } else { raw_src };
+  row.is_script = des.ok || ann.script;
+  libs = resolve_libs(f, cli_libs, cli_project, ann);
+  eff_proj = if ann.project != "" {
+    resolve_dir_for(f, ann.project)
+  } else if cli_project != "" {
+    resolve_dir_for(f, cli_project)
+  } else {
+    ""
+  };
+  sb_cfg = sandbox::sandbox_policy_for(f, eff_proj);
+  if sb_cfg.active {
+    row.sb_seen = true;
+  }
+  buckets = lil_test_diag::new_buckets();
+  all_blanked_fns: vector<text> = [];
+  final_bundle: ir::Bundle? = null;
+  final_round_clean = false;
+  file_short = lil_stage_wire::base_name(f);
+  fdir = lil_stage_wire::parent_dir(f);
+  base_pseudo = if fdir == "" { "__loft_test_base.loft" } else { "{fdir}/__loft_test_base.loft" };
+  wants_diag = len(ann.expect_errors) > 0 || len(ann.expect_errors_fn) > 0;
+
+  depth = 0;
+  while depth <= lil_test_diag::MAX_PEEL {
+    seeded = if sb_cfg.active { null } else { maybe_seed_from_base(base, upto, types_upto, f, active_src, libs, bases) };
+    p = syntax::prepare(lex::lex(active_src));
+    tree = syntax::parse_file(p);
+    if tree == null {
+      pdg = diagnostics::new_diagnostics();
+      lex_syntax_diag::emit_parse_failure(p, f, pdg);
+      if des.ok {
+        diagnostics::remap_lines(pdg, f, des.line_map);
+      }
+      round_errors = lil_test_diag::push_round_lines(buckets, diagnostics::compact_lines(pdg));
+      if depth < lil_test_diag::MAX_PEEL {
+        ps = lil_test_diag::peel_failing_fns(active_src, round_errors, file_short, ann);
+        if ps.peeled {
+          all_blanked_fns += ps.blanked_fns;
+          active_src = ps.next_src;
+          depth += 1;
+          continue;
+        }
+      }
+      if !wants_diag {
+        row.stop_code = 2;
+        row.stop_reason = "stopped: {f} does not parse";
+        return row;
+      }
+      final_round_clean = false;
+      break;
+    }
+
+    e = if seeded != null {
+      el::clone_base(seeded!, p, f)
+    } else {
+      ne = el::new_el(p, f, false);
+      ne.lib_dirs = libs.lib_dirs;
+      ne.flag_lib_dirs = libs.flag_lib_dirs;
+      el::load_base(ne, base, upto, types_upto);
+      ne
+    };
+    for ln in active_src.split('\n') {
+      e.lines += [ln];
+    }
+    if ann.width == 32 && !e.width32_files.contains(f) {
+      e.width32_files += [f];
+    }
+    finish_elab_passes(e, tree ?? 0, upto);
+    cap_info = sandbox::collect_syntax_caps(e, tree ?? 0);
+    el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0, upto);
+
+    if !diagnostics::has_errors(e.diags) && len(e.refused) > 0 {
+      row.stop_code = 4;
+      row.stop_reason = "refused: {e.refused[0] ?? ""}";
+      return row;
+    }
+
+    sb_errs: vector<text> = [];
+    cur_bundle: ir::Bundle? = null;
+    if !diagnostics::has_errors(e.diags) {
+      b = front_bundle::graft(base, e.b);
+      b_lint = front_bundle::lint_snapshot(b);
+      post_scope_lints::run_post_scope_lints(e, b_lint, tree ?? 0);
+      sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
+      if sb_res.checked_file {
+        row.sb_checked = true;
+      }
+      sb_errs = sb_res.errors;
+      cur_bundle = b;
+    }
+
+    if des.ok {
+      diagnostics::remap_lines(e.diags, f, des.line_map);
+    }
+    round_lines: vector<text> = [];
+    if depth == 0 && seeded != null {
+      round_lines += diagnostics::compact_lines_outside(seeded!.diags, base_pseudo);
+    }
+    round_lines += diagnostics::compact_lines(e.diags);
+    round_errors = lil_test_diag::push_round_lines(buckets, round_lines);
+    for sbe in sb_errs {
+      round_errors += [sbe];
+      buckets.errors += [sbe];
+    }
+
+    if len(round_errors) == 0 {
+      final_bundle = cur_bundle;
+      final_round_clean = true;
+      break;
+    }
+    if depth < lil_test_diag::MAX_PEEL {
+      ps = lil_test_diag::peel_failing_fns(active_src, round_errors, file_short, ann);
+      if ps.peeled {
+        all_blanked_fns += ps.blanked_fns;
+        active_src = ps.next_src;
+        depth += 1;
+        continue;
+      }
+    }
+    final_round_clean = false;
+    break;
+  }
+
+  verdict = lil_test_diag::evaluate_file_diagnostics(
+    display_f,
+    file_short,
+    ann,
+    sel,
+    buckets,
+    all_blanked_fns,
+    final_round_clean,
+    no_warnings,
+    deny_warnings
+  );
+  row.diag_lines = verdict.print_lines;
+  row.credited_fns = verdict.credited_fns;
+  if verdict.skip_exec {
+    if verdict.summary_line != "" {
+      row.diag_lines += [verdict.summary_line];
+    }
+    row.diag_done = true;
+    if !verdict.ok {
+      row.failed = 1;
+    }
+    return row;
+  }
+  if final_bundle != null && out_raw_store != "" {
+    if !load::save(final_bundle!, out_raw_store) {
+      row.stop_code = 2;
+      row.stop_reason = "stopped: cannot write image {out_raw_store}";
+      return row;
+    }
+    row.raw_store = out_raw_store;
+  }
+  row
+}
+
+fn run_defs(a: vector<text>) {
+  b = load::load(a[0] ?? "");
+  if b == null {
+    eprintln("no image at {a[0] ?? ""}");
+    exit(2);
+  }
+  from = if (a[1] ?? "") == "program" { load::std_count(b!) } else { (a[1] ?? "0") as integer ?? 0 };
+  std = if len(a) > 2 { load::load(a[2] ?? "") } else { null };
+  if len(a) > 2 && std == null {
+    eprintln("no image at {a[2] ?? ""}");
+    exit(2);
+  }
+  if std != null && (a[1] ?? "") == "program" {
+    from = load::std_count(std!);
+  }
+  print(report::defs_report(b!, from, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
+  if env_variable("LOFT_REPORT_STATE") == "1" {
+    eprintln(report::state_report(b!, from));
+  }
+  if std != null {
+    print(report::schema_from(b!, load::type_count(std!)));
+  }
+}
+
+fn run_elab_stdlib(files: vector<text>) {
+  e = el::new_el(syntax::prepare(lex::lex("")), "", true);
+  for f in files {
+    src = file(f).content() ?? "";
+    p = syntax::prepare(lex::lex(src));
+    tree = syntax::parse_file(p);
+    if tree == null {
+      eprintln("{f}: does not parse");
+      exit(2);
+    }
+    e.p = p;
+    e.file = f;
+    e.first_pass = true;
+    el_definitions::elab_file(e, tree ?? 0);
+  }
+  print(report::defs_report(e.b, 0));
+  for r in e.refused {
+    println("refused: {r}");
+  }
+}
+
+fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre_types_upto: integer, std_image: text) -> integer {
+  base = load::load(image);
+  if base == null {
+    eprintln("no image at {image}");
+    return 2;
+  }
+  src = file(f).content() ?? "";
+  p = syntax::prepare(lex::lex(src));
+  tree = syntax::parse_file(p);
+  if tree == null {
+    eprintln("{f}: does not parse");
+    return 2;
+  }
+  e = el::new_el(p, f, false);
+  for ln in src.split('\n') {
+    e.lines += [ln];
+  }
+  upto = load::std_count(base!);
+  types_upto = load::type_count(base!);
+  if has_std {
+    if pre_upto >= 0 {
+      types_upto = pre_types_upto;
+      upto = pre_upto;
+    } else {
+      std = load::load(std_image);
+      if std == null {
+        eprintln("no image at {std_image}");
+        return 2;
+      }
+      types_upto = load::type_count(std!);
+      upto = load::std_count(std!);
+    }
+  }
+  el::load_base(e, base!, upto, types_upto);
+  e.source = el::MAIN_SOURCE;
+  e.first_pass = true;
+  e.line = 0;
+  el::reset_uses(e);
+  el_definitions::elab_file(e, tree ?? 0);
+  el_definitions::resolve_adopted_stubs(e);
+  el_definitions::reserve_late_return_buffers(e);
+  e.first_pass = false;
+  e.line = 0;
+  el::reset_uses(e);
+  el_definitions::elab_file(e, tree ?? 0);
+  el_definitions::finish_deferred_imports(e);
+  el_ex_call::rebuild_stale(e);
+  el_tret::promote_text_returns(e);
+  el_buffers::promote_work_buffers(e);
+  el_store_text::mint_store_text_instances(e);
+  el_refhome::check_stored_reference_homes(e);
+  el_drop::synth_copy_cascades(e);
+  el_upgrade::synth_upgrade_drain(e);
+  el_drop::synth_drop_cascades(e);
+  el_definitions::mark_width32(e, upto);
+  print(report::defs_report(e.b, upto, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
+  if env_variable("LOFT_REPORT_STATE") == "1" {
+    eprintln(report::state_report(e.b, upto));
+  }
+  if env_variable("LOFT_REPORT_CONTRACT") == "1" {
+    eprint(el_contract::report(e, upto));
+  }
+  if has_std {
+    print(report::schema_from(e.b, types_upto));
+  }
+  for r in e.refused {
+    println("refused: {r}");
+  }
+  for ri in e.refused_in {
+    println("refused-in: {ri.fname}\t{ri.line}\t{ri.what}");
+  }
+  if env_variable("LOFT_ELAB_WHERE") == "1" {
+    for r in e.refused {
+      eprintln("where: line {e.refused_at[r#index] ?? 0}: {r}");
+    }
+  }
+  0
+}
+
+fn run_elab_batch(manifest: text, std_image: text) {
+  has_std = len(std_image) > 0;
+  std_upto = 0;
+  std_types_upto = 0;
+  if has_std {
+    std = load::load(std_image);
+    if std == null {
+      eprintln("no image at {std_image}");
+      exit(2);
+    }
+    std_types_upto = load::type_count(std!);
+    std_upto = load::std_count(std!);
+  }
+  raw = file(manifest).content() ?? "";
+  for row in raw.split('\n') {
+    if len(row) == 0 {
+      continue;
+    }
+    cols = row.split('\t');
+    if len(cols) < 3 {
+      continue;
+    }
+    tag = cols[0] ?? "";
+    img = cols[1] ?? "";
+    prog = cols[2] ?? "";
+    println("\t@@ELAB_BEGIN@@\t{tag}");
+    eprintln("\t@@ELAB_BEGIN@@\t{tag}");
+    rc = elab_program_loaded(img, prog, has_std, std_upto, std_types_upto, "");
+    println("\t@@ELAB_END@@\t{tag}\t{rc}");
+    eprintln("\t@@ELAB_END@@\t{tag}\t{rc}");
+  }
+}
+
+fn run_elab(files: vector<text>) {
+  if len(files) == 0 {
+    return;
+  }
+  if files[0] == "--batch" {
+    run_elab_batch(files[1] ?? "", files[2] ?? "");
+    return;
+  }
+  if !files[0].ends_with(".store") {
+    run_elab_stdlib(files);
+    return;
+  }
+  std_image = files[2] ?? "";
+  rc = elab_program_loaded(files[0], files[1] ?? "", len(std_image) > 0, -1, -1, std_image);
+  if rc != 0 {
+    exit(rc);
+  }
+}
+
+fn run_legacy_raw(out_raw: text, f: text, image: text, std_image: text) {
+  base = load::load(image);
+  std = load::load(std_image);
+  if base == null || std == null {
+    eprintln("stopped: an image does not load ({image}, {std_image})");
+    exit(2);
+  }
+  upto = load::std_count(std!);
+  types_upto = load::type_count(std!);
+  src = file(f).content() ?? "";
+  p = syntax::prepare(lex::lex(src));
+  tree = syntax::parse_file(p);
+  if tree == null {
+    eprintln("stopped: {f} does not parse");
+    exit(2);
+  }
+  e = el::new_el(p, f, false);
+  for ln in src.split('\n') {
+    e.lines += [ln];
+  }
+  el::load_base(e, base!, upto, types_upto);
+  finish_elab_passes(e, tree ?? 0, upto);
+  if len(e.refused) > 0 {
+    for r in e.refused {
+      eprintln("refused: {r}");
+    }
+    exit(4);
+  }
+  b = front_bundle::graft(base!, e.b);
+  if !load::save(b, out_raw) {
+    eprintln("stopped: cannot write image {out_raw}");
+    exit(2);
+  }
+}
+
+fn main() {
+  a = arguments();
+  if len(a) == 0 {
+    eprintln("usage: lil_elab (--elab | --defs | --legacy-raw | --emit-raw | --batch-tests) ...");
+    exit(2);
+  }
+  cmd = a[0] ?? "";
+  rest: vector<text> = [for i in 1..len(a) { a[i]! }];
+  if cmd == "--elab" {
+    run_elab(rest);
+    return;
+  }
+  if cmd == "--defs" {
+    run_defs(rest);
+    return;
+  }
+  if cmd == "--legacy-raw" {
+    if len(rest) < 4 {
+      eprintln("usage: lil_elab --legacy-raw <out_raw.store> <prog.loft> <image.store> <std.store>");
+      exit(2);
+    }
+    run_legacy_raw(rest[0] ?? "", rest[1] ?? "", rest[2] ?? "", rest[3] ?? "");
+    return;
+  }
+  if cmd == "--emit-raw" {
+    mode = "image";
+    cli_libs: vector<text> = [];
+    cli_project = "";
+    no_warn = lil_stage_wire::env_flag_on("LOFT_NO_WARNINGS");
+    deny_warn = lil_stage_wire::env_flag_on("LOFT_DENY_WARNINGS");
+    pos_args: vector<text> = [];
+    i = 0;
+    while i < len(rest) {
+      tok = rest[i] ?? "";
+      if tok == "--mode" && i + 1 < len(rest) {
+        mode = rest[i + 1] ?? "image";
+        i += 2;
+      } else if tok == "--lib" && i + 1 < len(rest) {
+        cli_libs += [rest[i + 1] ?? ""];
+        i += 2;
+      } else if tok == "--project" && i + 1 < len(rest) {
+        cli_project = rest[i + 1] ?? "";
+        i += 2;
+      } else if tok == "--no-warnings" {
+        no_warn = true;
+        i += 1;
+      } else if tok == "--deny-warnings" {
+        deny_warn = true;
+        i += 1;
+      } else if (tok == "--log-conf" || tok == "--timeout" || tok == "--width") && i + 1 < len(rest) {
+        i += 2;
+      } else if tok == "--production" {
+        i += 1;
+      } else {
+        pos_args += [tok];
+        i += 1;
+      }
+    }
+    if len(pos_args) < 3 {
+      eprintln("usage: lil_elab --emit-raw [--mode image|pure|quiet] [flags...] <out_raw.store> <spec> <std.store>");
+      exit(2);
+    }
+    out_raw = pos_args[0] ?? "";
+    spec = pos_args[1] ?? "";
+    std_path = pos_args[2] ?? "";
+    std = load::load(std_path);
+    if std == null {
+      eprintln("stopped: cannot load std image {std_path}");
+      exit(2);
+    }
+    bases: vector<TestBaseSlot> = [];
+    row = elaborate_one_spec(std!, std!, spec, out_raw, cli_libs, cli_project, no_warn, deny_warn, bases);
+    if mode == "pure" {
+      if row.raw_store == "" {
+        if row.diag_done {
+          for dl in row.diag_lines {
+            eprintln(dl);
+          }
+          exit(if row.failed > 0 { 1 } else { 0 });
+        }
+        eprintln(row.stop_reason);
+        exit(if row.stop_code != 0 { row.stop_code } else { 2 });
+      }
+      return;
+    }
+    if mode == "quiet" {
+      if row.raw_store == "" {
+        for dl in row.diag_lines {
+          eprintln(dl);
+        }
+        if row.stop_reason != "" && len(row.diag_lines) == 0 {
+          eprintln(row.stop_reason);
+        }
+        exit(if row.stop_code != 0 { row.stop_code } else { 1 });
+      }
+      return;
+    }
+    if row.stop_code != 0 {
+      eprintln(row.stop_reason);
+      exit(row.stop_code);
+    }
+    if row.failed > 0 {
+      for dl in row.diag_lines {
+        println(dl);
+      }
+      exit(1);
+    }
+    for dl in row.diag_lines {
+      println(dl);
+    }
+    return;
+  }
+  if cmd == "--batch-tests" {
+    base_path = "";
+    cli_libs: vector<text> = [];
+    cli_project = "";
+    no_warn = lil_stage_wire::env_flag_on("LOFT_NO_WARNINGS");
+    deny_warn = lil_stage_wire::env_flag_on("LOFT_DENY_WARNINGS");
+    pos_args: vector<text> = [];
+    i = 0;
+    while i < len(rest) {
+      tok = rest[i] ?? "";
+      if tok == "--base" && i + 1 < len(rest) {
+        base_path = rest[i + 1] ?? "";
+        i += 2;
+      } else if tok == "--lib" && i + 1 < len(rest) {
+        cli_libs += [rest[i + 1] ?? ""];
+        i += 2;
+      } else if tok == "--project" && i + 1 < len(rest) {
+        cli_project = rest[i + 1] ?? "";
+        i += 2;
+      } else if tok == "--no-warnings" {
+        no_warn = true;
+        i += 1;
+      } else if tok == "--deny-warnings" {
+        deny_warn = true;
+        i += 1;
+      } else {
+        pos_args += [tok];
+        i += 1;
+      }
+    }
+    if len(pos_args) < 3 {
+      eprintln("usage: lil_elab --batch-tests [flags...] <out_dir> <manifest_out> <std.store> [inputs...]");
+      exit(2);
+    }
+    out_dir = pos_args[0] ?? "";
+    manifest_out = pos_args[1] ?? "";
+    std_path = pos_args[2] ?? "";
+    inputs: vector<text> = [for j in 3..len(pos_args) { pos_args[j]! }];
+    std = load::load(std_path);
+    if std == null {
+      eprintln("stopped: no std image at {std_path}");
+      exit(2);
+    }
+    base = if base_path != "" { load::load(base_path) } else { std };
+    if base == null {
+      eprintln("stopped: no image at {base_path}");
+      exit(2);
+    }
+    specs = lil_stage_wire::collect_test_specs(inputs);
+    if len(specs) == 0 {
+      eprintln("loft: no test files found");
+      exit(1);
+    }
+    bases: vector<TestBaseSlot> = [];
+    cur_dir = "";
+    rows: vector<lil_stage_wire::StageRow> = [];
+    for sp in specs {
+      sel = lil_test_ann::parse_selector(sp);
+      d = lil_stage_wire::parent_dir(sel.path);
+      if d != cur_dir {
+        bases = [];
+        cur_dir = d;
+      }
+      raw_out = "{out_dir}/s_{sp#index}.raw.store";
+      rows += [elaborate_one_spec(base!, std!, sp, raw_out, cli_libs, cli_project, no_warn, deny_warn, bases)];
+    }
+    if !lil_stage_wire::write_manifest(manifest_out, rows) {
+      eprintln("stopped: cannot write manifest {manifest_out}");
+      exit(2);
+    }
+    return;
+  }
+  eprintln("lil_elab: unknown mode {cmd}");
+  exit(2);
+}

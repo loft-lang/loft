@@ -11,7 +11,10 @@ use ir_arg_copy;
 use ir_value_record;
 use ir_leaf_inline;
 use ir_tail_self;
+use ir_buffer_guards;
+use ir_param_rebind;
 use ir_prebuild_guards;
+use ir_alias_guards;
 use ir_capture_ownership;
 use ir_zero_count;
 use ir_exp_pow;
@@ -33,6 +36,7 @@ use ir_loop_buffer;
 use ir_complete_write;
 use ir_loop_record;
 use ir_lift_reuse;
+use sidecars;
 
 // `close_program`'s passes over `b`, in order.  Answers the functions a pass refuses by name.
 pub fn close_program(b: ir::Bundle) -> vector<text> {
@@ -55,8 +59,14 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   ir_leaf_inline::rewrite_program(b);
   // `@FR-R-TailSelf` — a self-call in tail position of a function is a jump to its entry.
   refused += ir_tail_self::rewrite_program(b);
+  // @PLN239 P1 S5 — a call-buffer guard over a buffer the caller never fills has one answer.
+  ir_buffer_guards::rewrite_program(b);
+  // @PLN239 P4 S2 — a rebound parameter's store, owned by its entry witness.
+  ir_param_rebind::rewrite_program(b);
   // @PLN239 P1c S4 — a closure build that runs once per frame displaces no capture.
   ir_prebuild_guards::rewrite_program(b);
+  // @PLN239 P2 S2 — a store guard between two names no route can make one store has one answer.
+  ir_alias_guards::rewrite_program(b);
   // `@FR-R-ZeroCount` — a character count compared with zero reads the byte count.
   ir_zero_count::rewrite_program(b);
   // `@FR-R-ExpPow` — `pow(E, x)` is `exp(x)`.
@@ -106,6 +116,7 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   // `@FR-R-LiftReuse` — the scalar lifts of different top-level statements share their
   // variables.  Last: it renumbers variables the passes above name.
   ir_lift_reuse::rewrite_program(b);
+  sidecars::populate(b);
   refused
 }
 

@@ -9498,6 +9498,7 @@ fn main() {
     // @PLN199 A2 — the functions `compiled_stdlib::mark` will route below, under the same
     // condition, named to the parser before it reads a call to one.
     if !native_mode && html_out.is_none() {
+        loft::timeout::checkpoint_phase("compiled-stdlib");
         let stdlib_dir = std::path::Path::new(&dir).join("default");
         p.compiled_bridges = loft::compiled_stdlib::prepare(&stdlib_dir.to_string_lossy());
     }
@@ -10364,6 +10365,7 @@ fn main() {
             p.data.open_world = true;
         }
         compile::close_program(&mut p.data, &mut p.database);
+        loft::timeout::checkpoint_phase("cache-save");
         loft::startup_cache::save_program(
             &p,
             &abs_file,

@@ -18,6 +18,12 @@
 //   3  `stopped: not carried…`  the writer or the runner does not carry an operator
 //   1  `stopped: …`   a fault
 #cwd
+use loft_syntax;
+use loft_testkit;
+use loft_ir;
+use loft_opt;
+use loft_bgen;
+use loft_vm;
 use lex;
 use syntax;
 use el;

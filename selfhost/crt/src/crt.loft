@@ -2878,3 +2878,10 @@ pub fn assert_at(test: boolean, message: text, file: text, line: integer) {
 pub fn exit_at(code: integer) {
   c_exit(code);
 }
+
+fn c_process_run(stk: integer, argv_at: integer, in_at: integer, os: integer, or_: integer, op: integer, es: integer, er: integer, ep: integer) -> integer;
+#c "loft_crt_process_run" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+pub fn process_run(stk: integer, argv_at: integer, in_at: integer, os: integer, or_: integer, op: integer, es: integer, er: integer, ep: integer) -> integer {
+  c_process_run(stk, argv_at, in_at, os, or_, op, es, er, ep)
+}

@@ -1505,7 +1505,7 @@ pub struct SrReBind {
 }
 
 pub fn sr_re_bind(r: Run, v: integer, value: ir::Node) -> SrReBind {
-  rb0 = bgen_set::re_bind_of(r.b, r.ops.own_ops, r.defs, r.d_nr, v, value);
+  rb0 = binds::re_bind_of(r.b, r.ops.own_ops, r.defs, r.d_nr, v, value);
   f = r.b.data.definitions[r.d_nr]!.variables;
   vr = f.variables[v]!;
   nullable_local = binds::nullable_local(f, v);

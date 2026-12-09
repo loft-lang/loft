@@ -338,7 +338,10 @@ layered:
 
   `fn`/`file` name the loft function the run was in, per call on both backends; `entry` names
   the entry point it was reached from, which under `--tests` is the TEST — the field that says
-  which of the swept-in files is responsible.  `phase=parse` means a hung compile.
+  which of the swept-in files is responsible.  During compilation `phase` names the active pass
+  (`parse`, `parse/<subpass>`, `scopes`, `scopes/<subpass>`, `lints/<lint>`, `close-program`,
+  `cache-save`, `codegen-bytecode`, `codegen-c`, `compile-c`) and `fn`/`file` name the
+  definition currently being checked or emitted where the pass walks definitions.
 
 | Mechanism | Default | How |
 |---|---|---|

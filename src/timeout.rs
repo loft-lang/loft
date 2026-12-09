@@ -607,6 +607,63 @@ fn interp_position() -> Option<(&'static str, &'static str, u32)> {
     Some((name.as_str(), file.as_str(), *line))
 }
 
+/// Compiler phase checkpoint — updates `phase` and clears any stale function / source
+/// breadcrumb from an earlier pass (so post-parse passes, scope analysis, lints, cache writes,
+/// and codegen never report the last parsed function's name on a hang).
+///
+/// Hot path when disabled: one relaxed atomic load + branch, return.
+#[inline]
+pub fn checkpoint_phase(phase: &'static str) {
+    if !ARMED.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Ok(mut bc) = BREADCRUMB.try_lock() {
+        bc.phase = phase;
+        bc.fn_name = "";
+        bc.parse_fn.clear();
+        bc.file.clear();
+        bc.line = 0;
+    }
+    if deadline_reached() {
+        graceful_exit();
+    }
+}
+
+/// Compiler pass per-definition checkpoint — names the pass (`phase`) and the definition
+/// `d_nr` (`original_name` or `name`, plus its declaration `file:line`), and cooperatively
+/// exits with `124` if the deadline has been reached.
+///
+/// Hot path when disabled: one relaxed atomic load + branch, return.
+#[inline]
+pub fn checkpoint_def(phase: &'static str, data: &crate::data::Data, d_nr: u32) {
+    if !ARMED.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Ok(mut bc) = BREADCRUMB.try_lock() {
+        let def = data.def(d_nr);
+        let pos = def.position();
+        let orig = def.original_name();
+        let name = if orig.is_empty() {
+            def.name()
+        } else {
+            orig.as_str()
+        };
+        bc.phase = phase;
+        bc.fn_name = "";
+        bc.parse_fn.clear();
+        bc.parse_fn.push_str(name);
+        let file = pos.file.as_str();
+        if bc.file != file {
+            bc.file.clear();
+            bc.file.push_str(file);
+        }
+        bc.line = pos.line;
+    }
+    if deadline_reached() {
+        graceful_exit();
+    }
+}
+
 /// Parser checkpoint — `file` is a runtime `&str` (filename from
 /// argv / `use` resolution), so we copy into the breadcrumb's owned
 /// `String`.  Called once per parse() entry plus once every N lexer

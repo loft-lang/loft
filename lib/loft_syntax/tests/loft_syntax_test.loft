@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @FR-G-Prec — standalone testbed for `loft_syntax` (@PLN242 L1).
+
+use lex::*;
+use syntax;
+use script;
+use diagnostics;
+
+fn test_parse_tokens_and_desugar_script() {
+  src = [
+    KwFn, Ident { name: "twice" }, LParen, Ident { name: "n" }, Colon, Ident { name: "integer" }, RParen,
+    Arrow, Ident { name: "integer" }, LBrace, Ident { name: "n" }, Star, Int { v: 2, zero: false }, RBrace, End
+  ];
+  pos = [for i in 0..src.len() { i + 1 }];
+  t = Toks { src: src, line: pos, col: pos, eline: pos, ecol: pos };
+  p = syntax::prepare(t);
+  root = syntax::parse_file(p);
+  assert(root != null, "token stream parses cleanly");
+  assert(p.nodes.len() > 4, "syntax tree nodes populated: {p.nodes.len()}");
+  des = script::script_desugar_mapped("x = 2 + 3;\nassert(x == 5);\n");
+  assert(des.ok && des.source.contains("fn main()"), "script desugars to fn main");
+  d = diagnostics::new_diagnostics();
+  assert(!diagnostics::has_errors(d), "fresh diagnostics has no errors");
+}

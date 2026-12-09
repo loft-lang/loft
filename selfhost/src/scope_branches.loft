@@ -61,6 +61,7 @@ fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
 // and buffer where a bind of `ov` in the branches reads the disturbed container.
 pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds: vector<ir::Node>) -> integer {
   nv = scope_fn::copy_variable(f, ov);
+  f.variables[nv].materialised = false;
   cause_c = scope_scan::get(s.views_to_materialise, ov);
   if cause_c >= 0 {
     reads = false;
@@ -70,6 +71,7 @@ pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds
       }
     }
     if reads {
+      f.variables[nv].materialised = true;
       scope_scan::put(s.views_to_materialise, nv, cause_c);
       mb = scope_scan::get(s.materialise_buffers, ov);
       if mb >= 0 {

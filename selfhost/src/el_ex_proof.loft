@@ -29,9 +29,10 @@ pub fn statement_proofs(e: el::El, vars: el_vars::Vars, code: ir::Node) {
         if !sp.then {
           push_sign(vars, sp);
         }
-        pp = presence_proof(e, vars, cond);
-        if !pp.then {
-          push_present(vars, pp.v);
+        for pp in presence_proofs(e, vars, cond) {
+          if !pp.then {
+            push_present(vars, pp.v);
+          }
         }
         vp = variant_proof(e, cond);
         if vp != null && !vp!.then {
@@ -70,9 +71,10 @@ fn assert_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) {
     push_sign(vars, sp);
   }
   push_bounds(vars, guard_pairs(e, test));
-  pp = presence_proof(e, vars, test);
-  if pp.then {
-    push_present(vars, pp.v);
+  for pp in presence_proofs(e, vars, test) {
+    if pp.then {
+      push_present(vars, pp.v);
+    }
   }
 }
 
@@ -192,58 +194,65 @@ pub fn tag_read_of(e: el::El, n: ir::Node) -> integer {
   }
 }
 
-pub fn presence_proof(e: el::El, vars: el_vars::Vars, test: ir::Node) -> DivProof {
-  none = DivProof { v: -1, then: false };
+pub fn presence_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) -> vector<DivProof> {
   match test {
-    NdSpan { pos: _, inner } => presence_proof(e, vars, inner),
-    NdVar { n } => DivProof { v: n, then: true },
+    NdSpan { pos: _, inner } => presence_proofs(e, vars, inner),
+    NdVar { n } => [DivProof { v: n, then: true }],
     NdBlock { block } => if len(block) > 0 && block[0].name == "tvnullcheck" && len(block[0].operators) == 1 {
       match el_ir::unspan(block[0].operators[0]!) {
-        NdVar { n } => DivProof { v: n, then: true },
-        _ => none
+        NdVar { n } => [DivProof { v: n, then: true }],
+        _ => []
       }
     } else {
-      none
+      []
     },
-    // `a && b` (`if a { b } else { false }`): where it holds, both conjuncts do — either one's
-    // presence proof is the conjunction's (`narrowings_from_condition`).
-    NdIf { cond, t, f } => if el_ir::unspan(t) == ir::NdBoolean { b: true } { or_presence(presence_proof(e, vars, cond), presence_proof(e, vars, f)) } else if el_ir::unspan(f) == ir::NdBoolean { b: false } { and_presence(presence_proof(e, vars, cond), presence_proof(e, vars, t)) } else { none },
+    // `a && b` (`if a { b } else { false }`): where it holds, both conjuncts do; `a || b`
+    // (`if a { true } else { b }`): where it fails, both disjuncts fail (`narrowings_from_condition`).
+    NdIf { cond, t, f } => if el_ir::unspan(t) == ir::NdBoolean { b: true } {
+      [for p in presence_proofs(e, vars, cond) if p.v >= 0 && !p.then { p }] + [for p in presence_proofs(e, vars, f) if p.v >= 0 && !p.then { p }]
+    } else if el_ir::unspan(f) == ir::NdBoolean { b: false } {
+      [for p in presence_proofs(e, vars, cond) if p.v >= 0 && p.then { p }] + [for p in presence_proofs(e, vars, t) if p.v >= 0 && p.then { p }]
+    } else {
+      []
+    },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
-      // `heap_null_test`'s tagged arm: `s == null` on a `__nullable<S>` local reads its tag
-      // (`OpEqInt(OpConvIntFromEnum(OpGetEnum(s, 0)), 0)`), proving it present where it fails.
       if nm == "OpEqInt" && len(args) == 2 && is_zero(args[1]!) {
         tagged = tag_read_of(e, args[0]!);
         if tagged >= 0 && is_nullable_wrapper(e, el_vars::tp(vars, tagged)) {
-          return DivProof { v: tagged, then: false };
+          return [DivProof { v: tagged, then: false }];
         }
       }
       if len(args) == 2 && (starts_with(nm, "OpEq") || starts_with(nm, "OpNe")) {
         for side in [0, 1] {
           match el_ir::unspan(args[side]!) {
-            NdVar { n } => { if from_null(e, args[1 - side]!) { return DivProof { v: n, then: starts_with(nm, "OpNe") }; } },
+            NdVar { n } => { if from_null(e, args[1 - side]!) { return [DivProof { v: n, then: starts_with(nm, "OpNe") }]; } },
             _ => {}
           }
         }
-        return none;
+        return [];
       }
       if len(args) != 1 {
-        return none;
+        return [];
       }
       if nm == "OpNot" {
-        inner = presence_proof(e, vars, args[0]!);
-        return DivProof { v: inner.v, then: !inner.then };
+        return [for inner in presence_proofs(e, vars, args[0]!) { DivProof { v: inner.v, then: !inner.then } }];
       }
       if nm != "OpRefIsNull" && nm != "OpVectorIsNull" && !starts_with(nm, "OpConvBoolFrom") {
-        return none;
+        return [];
       }
       match el_ir::unspan(args[0]!) {
-        NdVar { n } => DivProof { v: n, then: starts_with(nm, "OpConvBoolFrom") },
-        _ => none
+        NdVar { n } => [DivProof { v: n, then: starts_with(nm, "OpConvBoolFrom") }],
+        _ => []
       }
     },
-    _ => none
+    _ => []
   }
+}
+
+pub fn presence_proof(e: el::El, vars: el_vars::Vars, test: ir::Node) -> DivProof {
+  ps = presence_proofs(e, vars, test);
+  if len(ps) > 0 { ps[0]! } else { DivProof { v: -1, then: false } }
 }
 
 pub struct ProjProof {
@@ -376,9 +385,10 @@ pub fn assume_condition(e: el::El, vars: el_vars::Vars, test: ir::Node, side: bo
   if sgp.then == side {
     push_sign(vars, sgp);
   }
-  pp = presence_proof(e, vars, test);
-  if pp.then == side {
-    push_present(vars, pp.v);
+  for pp in presence_proofs(e, vars, test) {
+    if pp.then == side {
+      push_present(vars, pp.v);
+    }
   }
   jp = projection_proof(e, test);
   if jp != null && jp!.then == side {

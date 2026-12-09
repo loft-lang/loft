@@ -381,6 +381,8 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
     if !enabled() {
         return Vec::new();
     }
+    let _param_writes = crate::parser::param_writes_summary(data);
+    let _written_params = crate::use_analysis::written_params_summary(data);
     let mut queue: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
@@ -400,6 +402,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
     while at < queue.len() {
         let caller = queue[at];
         at += 1;
+        crate::timeout::checkpoint_def("parse/reshape-refusals", data, caller);
         let mut hazards: Vec<GrowthHazard> = Vec::new();
         def_reshape_hazards(
             data,
@@ -482,8 +485,13 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
 /// goes, since nothing calls it.  A call put back inside another form can leave that form
 /// refused in turn, so the check repeats until nothing changes.
 pub(crate) fn withdraw_refused(data: &mut Data, database: &crate::database::Stores, made: &[Made]) {
+    if made.is_empty() {
+        return;
+    }
     let mut gone: Vec<bool> = vec![false; made.len()];
     loop {
+        let _param_writes = crate::parser::param_writes_summary(data);
+        let _written_params = crate::use_analysis::written_params_summary(data);
         let removed = super::disturbance::removed_params_map(data);
         let disturbed = crate::keys::callee_disturb_enabled()
             .then(|| super::disturbance::disturbed_params_map(data, Some(database)));

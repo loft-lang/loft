@@ -28,6 +28,15 @@ pub fn graft(image: ir::Bundle, elaborated: ir::Bundle) -> ir::Bundle {
   elaborated
 }
 
+// A standalone snapshot of `b`'s definitions and types in its own store, so post-scope lints can
+// inspect `definitions`/`types` while pushing diagnostics onto `el::El` without aliasing `e.b`.
+pub fn lint_snapshot(b: ir::Bundle) -> ir::Bundle {
+  snap = ir::empty_bundle();
+  snap.data.definitions = [for d in b.data.definitions { d }];
+  snap.types = [for t in b.types { t }];
+  snap
+}
+
 // Each program function's locals with the flags the scope pass reads (`run_front`'s
 // `LOFT_FRONT_VARS=1`): what gate E's report does not print.
 pub fn dump_vars(b: ir::Bundle) {

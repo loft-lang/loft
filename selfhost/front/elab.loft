@@ -6,6 +6,9 @@
 // with its own two passes — and writes the definitions as `report::defs_report` writes them,
 // then one `refused: …` line per construct elaboration does not carry yet.
 #cwd
+use loft_syntax;
+use loft_ir;
+use loft_opt;
 use lex;
 use syntax;
 use el;

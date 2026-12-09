@@ -27,7 +27,7 @@ mkdir -p "$cgen_out"
 
 cgen_plain() {
   local n
-  for n in $(grep -E '^PLAIN_SWITCHES = \[' "$cgen_root/selfhost/src/cgen_w.loft" | grep -oE 'LOFT_NO_[A-Z0-9_]+'); do
+  for n in $(grep -E '^(pub )?PLAIN_SWITCHES = \[' "$cgen_root/lib/loft_cgen/src/cgen_w.loft" | grep -oE 'LOFT_NO_[A-Z0-9_]+'); do
     export "$n=1"
   done
 }

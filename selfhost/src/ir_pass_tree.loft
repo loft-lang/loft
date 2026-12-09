@@ -151,3 +151,128 @@ pub fn has_body(d: ir::Definition) -> boolean {
   }
   !(c! is NdNull)
 }
+
+// `Definition::is_operator`: a function named `Op` and a capital.
+pub fn is_operator(d: ir::Definition) -> boolean {
+  d.def_type == 1 && len(d.name) > 2 && d.name.starts_with("Op") && "{d.name[2]}" >= "A" && "{d.name[2]}" <= "Z"
+}
+
+// `Type::with_deps`: the same type carrying `deps` as its own borrow list.
+pub fn with_deps(t: ir::TypeT, deps: vector<integer>) -> ir::TypeT {
+  match t {
+    TyText { dep: _ } => ir::TyText { dep: deps },
+    TyReference { n } => ir::TyReference { n: n, dep: deps },
+    TyEnum { n, is_ref } => ir::TyEnum { n: n, is_ref: is_ref, dep: deps },
+    TyIndex { n, keys } => ir::TyIndex { n: n, keys: keys, dep: deps },
+    TyRadix { n, names } => ir::TyRadix { n: n, names: names, dep: deps },
+    TyTrie { n, key } => ir::TyTrie { n: n, key: key, dep: deps },
+    TyHash { n, names } => ir::TyHash { n: n, names: names, dep: deps },
+    TySorted { n, keys } => ir::TySorted { n: n, keys: keys, dep: deps },
+    TyVector { inner } => ir::TyVector { inner: inner, dep: deps },
+    TyFunction { args, result, consts } => ir::TyFunction { args: args, result: result, dep: deps, consts: consts },
+    TyRefVar { inner } => ir::TyRefVar { inner: with_deps(inner, deps) },
+    TyOptional { inner } => ir::TyOptional { inner: with_deps(inner, deps) },
+    TyRewritten { inner } => ir::TyRewritten { inner: with_deps(inner, deps) },
+    TyTuple { elems } => ir::TyTuple { elems: [for x in elems { with_deps(x, deps) }] },
+    _ => t
+  }
+}
+
+// `Type::without_deps`: the type with no borrows at any depth.
+pub fn without_deps(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyVector { inner } => ir::TyVector { inner: without_deps(inner), dep: [] },
+    TyRefVar { inner } => ir::TyRefVar { inner: without_deps(inner) },
+    TyOptional { inner } => ir::TyOptional { inner: without_deps(inner) },
+    TyRewritten { inner } => ir::TyRewritten { inner: without_deps(inner) },
+    TyTuple { elems } => ir::TyTuple { elems: [for x in elems { without_deps(x) }] },
+    _ => with_deps(t, [])
+  }
+}
+
+pub fn narrow_width(spec: ir::IntegerSpec) -> integer {
+  if spec.forced_size == 0 && spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295) {
+    return 0;
+  }
+  s = if spec.forced_size > 0 { spec.forced_size } else if spec.max - spec.min + 1 <= 256 { 1 } else if spec.max - spec.min + 1 <= 65536 { 2 } else { 8 };
+  if s == 1 || s == 2 { s } else { 0 }
+}
+
+pub fn nullable_start(spec: ir::IntegerSpec) -> integer {
+  full = (spec.forced_size == 1 && spec.max - spec.min + 1 == 256) || (spec.forced_size == 2 && spec.max - spec.min + 1 == 65536);
+  if spec.min < 0 && full { spec.min + 1 } else { spec.min }
+}
+
+pub fn nullable_width(spec: ir::IntegerSpec) -> integer {
+  if narrow_width(spec) == 0 {
+    return 0;
+  }
+  if spec.forced_size > 0 {
+    return spec.forced_size;
+  }
+  codes = spec.max - spec.min + 2;
+  if codes <= 256 { 1 } else if codes <= 65536 { 2 } else { 0 }
+}
+
+fn moved_deps(dep: vector<integer>, from: integer, to: integer) -> vector<integer> {
+  [for d in dep { if d == from { to } else { d } }]
+}
+
+pub fn renumber_type(t: ir::TypeT, from: integer, to: integer) -> ir::TypeT {
+  match t {
+    TyText { dep } => ir::TyText { dep: moved_deps(dep, from, to) },
+    TyReference { n, dep } => ir::TyReference { n: n, dep: moved_deps(dep, from, to) },
+    TyEnum { n, is_ref, dep } => ir::TyEnum { n: n, is_ref: is_ref, dep: moved_deps(dep, from, to) },
+    TySorted { n, keys, dep } => ir::TySorted { n: n, keys: keys, dep: moved_deps(dep, from, to) },
+    TyIndex { n, keys, dep } => ir::TyIndex { n: n, keys: keys, dep: moved_deps(dep, from, to) },
+    TyRadix { n, names, dep } => ir::TyRadix { n: n, names: names, dep: moved_deps(dep, from, to) },
+    TyTrie { n, key, dep } => ir::TyTrie { n: n, key: key, dep: moved_deps(dep, from, to) },
+    TyHash { n, names, dep } => ir::TyHash { n: n, names: names, dep: moved_deps(dep, from, to) },
+    TyVector { inner, dep } => ir::TyVector { inner: renumber_type(inner, from, to), dep: moved_deps(dep, from, to) },
+    TyFunction { args, result, dep, consts } => ir::TyFunction { args: args, result: result, dep: moved_deps(dep, from, to), consts: consts },
+    TyRefVar { inner } => ir::TyRefVar { inner: renumber_type(inner, from, to) },
+    TyRewritten { inner } => ir::TyRewritten { inner: renumber_type(inner, from, to) },
+    TyOptional { inner } => ir::TyOptional { inner: renumber_type(inner, from, to) },
+    TyIterator { step, inner } => ir::TyIterator { step: renumber_type(step, from, to), inner: renumber_type(inner, from, to) },
+    TyTuple { elems } => ir::TyTuple { elems: [for x in elems { renumber_type(x, from, to) }] },
+    _ => t
+  }
+}
+
+fn renumber_list(l: vector<ir::Node>, from: integer, to: integer) -> vector<ir::Node> {
+  [for x in l { renumber(x, from, to) }]
+}
+
+pub fn renumber(n: ir::Node, from: integer, to: integer) -> ir::Node {
+  match n {
+    NdVar { n: v } => ir::NdVar { n: if v == from { to } else { v } },
+    NdSet { var, inner } => ir::NdSet { var: if var == from { to } else { var }, inner: renumber(inner, from, to) },
+    NdCallRef { var, args } => ir::NdCallRef { var: if var == from { to } else { var }, args: renumber_list(args, from, to) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: renumber_list(args, from, to) },
+    NdInsert { items } => ir::NdInsert { items: renumber_list(items, from, to) },
+    NdTuple { items } => ir::NdTuple { items: renumber_list(items, from, to) },
+    NdParallel { arms } => ir::NdParallel { arms: renumber_list(arms, from, to) },
+    NdBlock { block } => {
+      b = block[0];
+      b.result = [for t in b.result { renumber_type(t, from, to) }];
+      b.operators = renumber_list(b.operators, from, to);
+      ir::NdBlock { block: [b] }
+    },
+    NdLoop { block } => {
+      b = block[0];
+      b.result = [for t in b.result { renumber_type(t, from, to) }];
+      b.operators = renumber_list(b.operators, from, to);
+      ir::NdLoop { block: [b] }
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: renumber(cond, from, to), t: renumber(t, from, to), f: renumber(f, from, to) },
+    NdReturn { inner } => ir::NdReturn { inner: renumber(inner, from, to) },
+    NdDrop { inner } => ir::NdDrop { inner: renumber(inner, from, to) },
+    NdYield { inner } => ir::NdYield { inner: renumber(inner, from, to) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: renumber(inner, from, to) },
+    NdIter { var, create, next, init } => ir::NdIter { var: if var == from { to } else { var }, create: renumber(create, from, to), next: renumber(next, from, to), init: renumber(init, from, to) },
+    NdTupleGet { var, idx } => ir::NdTupleGet { var: if var == from { to } else { var }, idx: idx },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: if var == from { to } else { var }, idx: idx, inner: renumber(inner, from, to) },
+    NdFnRef { def_nr, var, t } => ir::NdFnRef { def_nr: def_nr, var: if var == from { to } else { var }, t: [for x in t { renumber_type(x, from, to) }] },
+    _ => n
+  }
+}

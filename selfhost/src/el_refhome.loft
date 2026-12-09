@@ -83,7 +83,7 @@ pub fn check_stored_reference_homes(e: el::El) {
     return;
   }
   for d in e.b.data.definitions {
-    if d.source != el::MAIN_SOURCE || d.def_type != el::DT_FUNCTION {
+    if !el::is_active_source(e, d.source) || d.def_type != el::DT_FUNCTION {
       continue;
     }
     code = d.code[0] ?? ir::NdNull;
@@ -1297,7 +1297,7 @@ fn rotate_list(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, in_loop: b
       el_vars::mark_caller_hidden_buf(vars, partner, "rotate_retbufs_list");
       vars.rot_partners += [buf * 65536 + partner];
     }
-    out += [el_ir::cl(e, "OpPutRef", [ir::NdVar { n: buf }, ir::NdVar { n: partner }]), el_ir::cl(e, "OpPutRef", [ir::NdVar { n: partner }, ir::NdVar { n: target }])];
+    out += [el::cl(e, "OpPutRef", [ir::NdVar { n: buf }, ir::NdVar { n: partner }]), el::cl(e, "OpPutRef", [ir::NdVar { n: partner }, ir::NdVar { n: target }])];
   }
   out
 }

@@ -228,7 +228,7 @@ pub fn sizeof_value(e: el::El, tp: ir::TypeT, alias: integer, int_t: ir::TypeT) 
   }
   tvh = el_types::type_var(e, el_types::base(tp));
   if tvh >= 0 {
-    return ex(el_ir::cl(e, "OpSizeofRef", [ir::NdInt { n: -2147483647 }, ir::NdInt { n: tvh }]), int_t);
+    return ex(el::cl(e, "OpSizeofRef", [ir::NdInt { n: -2147483647 }, ir::NdInt { n: tvh }]), int_t);
   }
   sized(e, packed_size(e, tp, alias), int_t)
 }
@@ -250,7 +250,7 @@ pub fn variant_size(e: el::El, vars: el_vars::Vars, value: ir::Node, en: integer
   int_t = count_type(e);
   d = el_vars::create_unique(vars, "sizeof_disc", int_t);
   el_vars::set_defined(vars, d);
-  disc = el_ir::cl(e, "OpConvIntFromEnum", [el_ir::cl(e, "OpGetEnum", [value, ir::NdInt { n: 0 }])]);
+  disc = el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [value, ir::NdInt { n: 0 }])]);
   chain = ir::NdInt { n: absent };
   variants = [for x in e.b.data.definitions if x.def_type == el::DT_ENUM_VALUE && x.parent == en { x#index }];
   for c in rev(variants) {
@@ -259,7 +259,7 @@ pub fn variant_size(e: el::El, vars: el_vars::Vars, value: ir::Node, en: integer
       continue;
     }
     size = e.b.types[el::def(e, c).known_type]!.size;
-    chain = el_ir::v_if(el_ir::cl(e, "OpEqInt", [ir::NdVar { n: d }, ir::NdInt { n: nr }]), ir::NdInt { n: size }, chain);
+    chain = el_ir::v_if(el::cl(e, "OpEqInt", [ir::NdVar { n: d }, ir::NdInt { n: nr }]), ir::NdInt { n: size }, chain);
   }
   el_ir::v_block([el_ir::v_set(d, disc), chain], int_t, "sizeof variant")
 }
@@ -468,11 +468,11 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   pos_check = ir::NdNull;
   for ri in rev(0..len(resolved)) {
     ra = resolved[ri]!;
-    d_expr = if sd >= 0 { el_ir::cl(e, "OpConvIntFromEnum", [el_ir::cl(e, "OpGetEnum", [test_subj, ir::NdInt { n: 0 }])]) } else { el_ir::cl(e, "OpConvIntFromEnum", [test_subj]) };
-    eq = el_ir::cl(e, "OpEqInt", [d_expr, ir::NdInt { n: ra.ord }]);
+    d_expr = if sd >= 0 { el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [test_subj, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpConvIntFromEnum", [test_subj]) };
+    eq = el::cl(e, "OpEqInt", [d_expr, ir::NdInt { n: ra.ord }]);
     pos_check = if pos_check is NdNull { eq } else { el_ir::v_if(eq, ir::NdBoolean { b: true }, pos_check) };
   }
-  test = if negated { el_ir::cl(e, "OpNot", [pos_check]) } else { pos_check };
+  test = if negated { el::cl(e, "OpNot", [pos_check]) } else { pos_check };
   if !captures {
     if len(cond) == 0 {
       return ex(test, ir::TyBoolean);
@@ -589,8 +589,8 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
         if ci == len(resolved) - 1 {
           chain = cblk;
         } else {
-          cd_expr = el_ir::cl(e, "OpConvIntFromEnum", [el_ir::cl(e, "OpGetEnum", [stable, ir::NdInt { n: 0 }])]);
-          ceq = el_ir::cl(e, "OpEqInt", [cd_expr, ir::NdInt { n: ca.ord }]);
+          cd_expr = el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [stable, ir::NdInt { n: 0 }])]);
+          ceq = el::cl(e, "OpEqInt", [cd_expr, ir::NdInt { n: ca.ord }]);
           chain = el_ir::v_if(ceq, cblk, chain);
         }
       }
@@ -699,7 +699,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
     vct = el_types::without_deps(el_types::unrewritten(el::def(e, d).returned[0]));
     anchor = el_vars::create_unique(vars, "const_view", vct);
     el_vars::set_skip_free(vars, anchor, "parse_constant_value");
-    return ex(el_ir::cl(e, "OpConstRef", [ir::NdInt { n: d }]), el_types::with_deps(vct, [anchor]));
+    return ex(el::cl(e, "OpConstRef", [ir::NdInt { n: d }]), el_types::with_deps(vct, [anchor]));
   }
   // A constant the first pass could not type yet (its value read at file scope before what it
   // names was complete): untyped there, resolved on the second, as a name declared below is.
@@ -844,7 +844,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     return el_cell::read(e, ir::NdVar { n: v }, bc);
   }
   if el_ex_vector::store_text_link(vars, v) {
-    return ex(el_ir::cl(e, "OpGetText", [el_ir::cl(e, "OpVarRef", [ir::NdVar { n: v }]), ir::NdInt { n: 0 }]), ir::TyText { dep: [v] });
+    return ex(el::cl(e, "OpGetText", [el::cl(e, "OpVarRef", [ir::NdVar { n: v }]), ir::NdInt { n: 0 }]), ir::TyText { dep: [v] });
   }
   match t {
     TyRefVar { inner } => {
@@ -889,7 +889,7 @@ pub fn unit_variant(e: el::El, vars: el_vars::Vars, en: integer, vd: integer) ->
   if body == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  list = [el_ir::v_set(w, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: el::def(e, vd).known_type }])] + body! + [ir::NdVar { n: w }];
+  list = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: el::def(e, vd).known_type }])] + body! + [ir::NdVar { n: w }];
   ex(el_ir::v_block(list, ir::TyEnum { n: en, is_ref: true, dep: [w] }, "EnumUnitLit"), ret)
 }
 
@@ -1265,12 +1265,12 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
     elem = match fb { TyVector { inner } => inner, _ => ir::TyVoid };
     row = el_ex_vector::append_row(e, elem);
     vclears = el_ex_into::clear_vector_at(e, vars, el_ir::unspan(read), ft);
-    return ir::NdInsert { items: vclears + [el_ir::cl(e, "OpAppendVector", [el_ir::unspan(read), val, ir::NdInt { n: row }])] };
+    return ir::NdInsert { items: vclears + [el::cl(e, "OpAppendVector", [el_ir::unspan(read), val, ir::NdInt { n: row }])] };
   }
   if (fb is TyReference && !el_types::is_pointer(ft)) || el_types::struct_enum_def(fb) >= 0 {
     kd = if fb is TyReference { struct_ref(e, fb) } else { el_types::struct_enum_def(fb) };
     if kd >= 0 && el::def(e, kd).known_type != el_schema::NO_TYPE {
-      return el_ir::cl(e, "OpCopyRecord", [val, el_ir::unspan(read), ir::NdInt { n: el::def(e, kd).known_type }]);
+      return el::cl(e, "OpCopyRecord", [val, el_ir::unspan(read), ir::NdInt { n: el::def(e, kd).known_type }]);
     }
   }
   el_ex_place::place_write(e, el_ir::unspan(read), val) ?? el_ex_object::set_field(e, cd, fnr, recv, val)
@@ -1297,7 +1297,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
   }
   w = el_vars::work_ref_p2(vars, tp);
   r = ir::NdVar { n: w };
-  list: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull), el_ir::cl(e, "OpDatabase", [r, ir::NdInt { n: el::def(e, cd).known_type }])];
+  list: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [r, ir::NdInt { n: el::def(e, cd).known_type }])];
   def = el::def(e, cd);
   found: vector<text> = [];
   for op in bl.operators[3..] {
@@ -1312,10 +1312,10 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
             at = def.attributes[a]!.typedef[0] ?? ir::TyVoid;
             if el_types::base(at) is TyVector {
               fpos = field_position(e, cd, fname);
-              list += [el_ir::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
+              list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
             }
             conv = if el_types::is_pointer(at) {
-              if ftp is TyNull { el_ir::cl(e, "OpNullRefSentinel", []) } else { fval }
+              if ftp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { fval }
             } else if el_types::base(at) is TyVector || (el_types::base(at) is TyReference) || el_types::struct_enum_def(el_types::base(at)) >= 0 {
               fval
             } else {

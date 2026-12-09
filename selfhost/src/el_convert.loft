@@ -308,14 +308,14 @@ pub fn dn4_cast(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, 
   }
   c = const_int(e, code);
   if c != null {
-    return if c! < lo || c! > hi { el_ir::cl(e, "OpConvIntFromNull", []) } else { code };
+    return if c! < lo || c! > hi { el::cl(e, "OpConvIntFromNull", []) } else { code };
   }
   tmp = el_vars::create_unique(vars, "_dn4", src);
   t = ir::NdVar { n: tmp };
-  nl = el_ir::cl(e, "OpConvIntFromNull", []);
+  nl = el::cl(e, "OpConvIntFromNull", []);
   // (A bound past `i32` is a 64-bit literal, `int_literal`: `u32`'s `4294967295i64`.)
-  inner = el_ir::v_if(el_ir::cl(e, "OpLeInt", [t, int_literal(hi)]), t, nl);
-  outer = el_ir::v_if(el_ir::cl(e, "OpLeInt", [int_literal(lo), t]), inner, nl);
+  inner = el_ir::v_if(el::cl(e, "OpLeInt", [t, int_literal(hi)]), t, nl);
+  outer = el_ir::v_if(el::cl(e, "OpLeInt", [int_literal(lo), t]), inner, nl);
   el_ir::v_block([el_ir::v_set(tmp, code), outer], res, "dn4cast")
 }
 
@@ -454,7 +454,7 @@ pub fn guard_range(e: el::El, code: ir::Node, target: ir::TypeT, source: ir::Typ
   c = const_int(e, code);
   if c != null {
     if c! < lo || c! > hi {
-      return if nullable { el_ir::cl(e, "OpConvIntFromNull", []) } else { ir::NdLong { n: dflt } };
+      return if nullable { el::cl(e, "OpConvIntFromNull", []) } else { ir::NdLong { n: dflt } };
     }
     return code;
   }
@@ -466,7 +466,7 @@ pub fn guard_range(e: el::El, code: ir::Node, target: ir::TypeT, source: ir::Typ
     },
     _ => {}
   }
-  el_ir::cl(e, "OpRangeDefault", [code, ir::NdLong { n: lo }, ir::NdLong { n: hi }, ir::NdLong { n: dflt }])
+  el::cl(e, "OpRangeDefault", [code, ir::NdLong { n: lo }, ir::NdLong { n: hi }, ir::NdLong { n: dflt }])
 }
 
 // `Parser::guard_compound_range` (loft#1009): a compound step into a slot that declares a range —
@@ -494,7 +494,7 @@ pub fn guard_compound(e: el::El, code: ir::Node, target: ir::TypeT, nullable: bo
   if calls_op(e, code, "OpNarrow32") && r.lo <= -2147483647 && r.hi >= 2147483647 && dflt == null {
     return code;
   }
-  el_ir::cl(e, "OpRangeDefault", [code, ir::NdLong { n: r.lo }, ir::NdLong { n: r.hi }, ir::NdLong { n: dflt }])
+  el::cl(e, "OpRangeDefault", [code, ir::NdLong { n: r.lo }, ir::NdLong { n: r.hi }, ir::NdLong { n: dflt }])
 }
 
 fn calls_op(e: el::El, n: ir::Node, name: text) -> boolean {
@@ -633,7 +633,7 @@ pub fn width32_store(e: el::El, code: ir::Node, src: ir::TypeT, dst: ir::TypeT) 
   if calls_op(e, code, "OpNarrow32") {
     return code;
   }
-  el_ir::cl(e, "OpNarrow32", [code])
+  el::cl(e, "OpNarrow32", [code])
 }
 
 // `Parser::narrow_into_u32_with_default` (`@FR-I-Narrow-U32`): a value narrowed into a non-null
@@ -649,7 +649,7 @@ pub fn into_u32_with_default(e: el::El, code: ir::Node, should: ir::TypeT) -> ir
   if e.first_pass || calls_op(e, code, "OpRangeDefault") {
     return code;
   }
-  el_ir::cl(e, "OpRangeDefault", [code, ir::NdLong { n: 0 }, ir::NdLong { n: 4294967295 }, ir::NdLong { n: 0 }])
+  el::cl(e, "OpRangeDefault", [code, ir::NdLong { n: 0 }, ir::NdLong { n: 4294967295 }, ir::NdLong { n: 0 }])
 }
 
 // `Parser::is_narrowing_int_store`, the one test every implicit integer store asks (`@FR-I-Sub`).

@@ -1,0 +1,728 @@
+// The one home of the compiler's IR types (@PLN91 S0.3).  Two readers depend on it:
+// - the Rust compiler, whose store schema `src/ir_schema_gen.rs` registers these types and is
+//   kept in step with this file by `doc_hygiene::ir_schema_gen_matches_its_loft_source`, so an
+//   edit here is an edit to the layout of every saved image, made in both files;
+// - the loft-written interpreter beside it (`load.loft`, …), which reads a program image as
+//   these records.  `#package` shows them to the files of this directory and the one above.
+//
+// @PLN11 arc A — the COMPLETE compiler IR transcribed as loft types, so
+// `loft --native` generates the store schema + record accessors for the whole
+// thing.  The generated Rust IS arc A's schema (db.structure/enumerate/value/
+// vector/field registrations) plus the read/write record patterns.
+//
+// Mapping from the native Rust IR (src/data.rs) to loft types:
+//   Box<Self>            -> Self                 (a child, out of line: @FR-L-OutOfLine)
+//   Vec<Self>            -> vector<Self>
+//   u8/u16/u32/i32/i64   -> integer             (width tuning is later; layout probe)
+//   bool                 -> boolean
+//   f64 -> float ; f32   -> single ; String -> text
+//   Vec<u16> (dep lists) -> vector<integer>
+//   Vec<(String,bool)>   -> vector<SortKey>
+//   Vec<String>          -> vector<text>   (modelled as vector<NameRef>)
+//   Option<T>            -> a sentinel field + the value (loft has no Option)
+
+// ---- small leaf structs -----------------------------------------------------
+
+pub struct Position {
+  pub file: text,
+  pub line: integer,
+  pub pos: integer,
+}
+
+pub struct Key {
+  // src/keys.rs::Key
+  pub type_nr: integer, // i8
+  pub position: integer, // u16
+  pub start: integer, // i32 — the field's storage START (loft#812)
+}
+
+pub struct SortKey {
+  // one (String, bool) entry of a sort/index key list
+  pub name: text,
+  pub asc: boolean,
+}
+
+pub struct NameRef {
+  // one String entry of a Vec<String> (spatial/hash keys)
+  pub name: text,
+}
+
+pub struct NameNr {
+  // one Function.names entry (variable name -> var_nr)
+  pub name: text,
+  pub nr: integer, // u16
+}
+
+pub struct IntegerSpec {
+  // src/data.rs::IntegerSpec
+  pub min: integer, // i32
+  pub max: integer, // u32
+  pub not_null: boolean,
+  pub forced_size: integer, // Option<NonZeroU8> -> 0 = None
+}
+
+// ---- Type (24 variants) -----------------------------------------------------
+
+// Every enum variant name is a GLOBAL type name in loft, so each must be
+// unique across all enums AND not collide with a builtin (boolean, vector, …).
+// Hence the Ty / Nd CamelCase prefixes on Type / Node variants (loft enum
+// variants must be CamelCase — no underscores).
+pub enum TypeT {
+  TyUnknown { pub n: integer },
+  TyNull,
+  TyVoid,
+  TyNever,
+  TyInteger { pub spec: IntegerSpec },
+  TyBoolean,
+  TyFloat,
+  TySingle,
+  TyCharacter,
+  TyText { pub dep: vector<integer> },
+  TyKeys,
+  TyEnum { pub n: integer, pub is_ref: boolean, pub dep: vector<integer> },
+  TyReference { pub n: integer, pub dep: vector<integer> },
+  TyRefVar { pub inner: TypeT },
+  TyVector { pub inner: TypeT, pub dep: vector<integer> },
+  TyRoutine { pub n: integer },
+  TyIterator { pub step: TypeT, pub inner: TypeT, pub keeps: integer = 0 },
+  TySorted { pub n: integer, pub keys: vector<SortKey>, pub dep: vector<integer> },
+  TyIndex { pub n: integer, pub keys: vector<SortKey>, pub dep: vector<integer> },
+  TyRadix { pub n: integer, pub names: vector<NameRef>, pub dep: vector<integer> },
+  TyHash { pub n: integer, pub names: vector<NameRef>, pub dep: vector<integer> },
+  TyFunction { pub args: vector<TypeT>, pub result: TypeT, pub dep: vector<integer>, pub consts: integer },
+  TyRewritten { pub inner: TypeT },
+  TyTuple { pub elems: vector<TypeT> },
+  // @PLN25 — the `τ?` nullability marker, a child like TyRefVar's; the runtime layout
+  // is the base's (sentinel storage), but the marker is persisted so a nullable type
+  // survives the store round-trip (its N-Store contract).
+  TyOptional { pub inner: TypeT },
+  // `trie<T[k]>` — ONE text key, so the key is a plain `text` rather than the
+  // `vector<NameRef>` the multi-key kinds carry.  APPENDED, not slotted next to
+  // TyRadix: the discriminant is its POSITION here, so inserting in the middle
+  // would renumber every variant after it and orphan already-stored IR.
+  TyTrie { pub n: integer, pub key: text, pub dep: vector<integer> },
+}
+
+// ---- Value (32 variants) ----------------------------------------------------
+// Block is folded inline as its own struct that holds Value.
+
+pub enum Node {
+  NdNull,
+  NdLine { pub n: integer },
+  NdSpan { pub pos: Position, pub inner: Node },
+  NdInt { pub n: integer },
+  NdEnum { pub ord: integer, pub tp: integer },
+  NdBoolean { pub b: boolean },
+  NdFloat { pub f: float },
+  NdLong { pub n: integer? },  // `Value::Long` holds every i64, its minimum included: loft reads that as null
+  NdSingle { pub f: single },
+  NdText { pub s: text },
+  NdCall { pub def_nr: integer, pub args: vector<Node> },
+  NdCallRef { pub var: integer, pub args: vector<Node> },
+  // BY REFERENCE, as a box-of-one vector — the idiom this schema already uses
+  // for `Block.result`, `DbField.default` and every other single sub-record.
+  // `src/data.rs` boxes a `Block`, and inlining it cost every Node in the image
+  // the size of the largest one (48-byte stride for a 12-byte `NdVar`).
+  //
+  // NOT `reference<Block>`: that generates a 12-byte `Parts::DbRef`, three times
+  // the width for the same indirection, and nothing else in this store reads one.
+  NdBlock { pub block: vector<Block> },
+  NdInsert { pub items: vector<Node> },
+  NdVar { pub n: integer },
+  NdSet { pub var: integer, pub inner: Node },
+  NdReturn { pub inner: Node },
+  NdBreak { pub n: integer },
+  NdContinue { pub n: integer },
+  NdIf { pub cond: Node, pub t: Node, pub f: Node },
+  NdLoop { pub block: vector<Block> },   // box-of-one, as NdBlock
+  NdDrop { pub inner: Node },
+  NdIter { pub var: integer, pub create: Node, pub next: Node, pub init: Node },
+  NdKeys { pub keys: vector<Key> },
+  NdTuple { pub items: vector<Node> },
+  NdTupleGet { pub var: integer, pub idx: integer },
+  NdTuplePut { pub var: integer, pub idx: integer, pub inner: Node },
+  NdYield { pub inner: Node },
+  NdFnRef { pub def_nr: integer, pub var: integer, pub t: vector<TypeT> },
+  NdFnRefDnr { pub n: integer },
+  NdParallel { pub arms: vector<Node> },
+  NdRawExpr { pub s: text },
+}
+
+pub struct Block {
+  // src/data.rs::Block
+  pub name: text,
+  pub operators: vector<Node>,
+  pub result: vector<TypeT>,
+  pub scope: integer,
+  pub var_size: integer,
+}
+
+
+// ---- Definition / Attribute / Function / Variable ---------------------------
+
+pub struct Attribute {
+  // src/data.rs::Attribute
+  pub name: text,
+  pub typedef: vector<TypeT>,
+  pub mutable: boolean,
+  pub constant: boolean,
+  pub init: boolean,
+  pub nullable: boolean,
+  pub primary: boolean,
+  pub hidden: boolean,
+  pub const_field: boolean, // @PLN40 — write-once struct field; last bool keeps prior offsets stable
+  pub value_const: boolean, // C124 — a value-const field, or a `const` parameter read at every call
+  pub work_buffer: boolean, // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
+  pub pub_field: boolean, // @PLN187 — a field declared `pub`
+  pub value: vector<Node>,
+  pub check: vector<Node>,
+  pub check_message: vector<Node>,
+  pub alias_d_nr: integer,
+  pub assigned_lambda_d_nr: integer,
+  pub links: text, // @PLN86 F8b — group#right member links; "" = unlinked
+  pub fact: text, // @PLN187 where the declared type names a `type` alias; "" = nowhere
+}
+
+pub struct Variable {
+  // src/variables/mod.rs::Variable (debug-symbol subset)
+  pub name: text,
+  pub type_def: vector<TypeT>,
+  pub stack_pos: integer,
+  pub uses: integer,
+  pub argument: boolean,
+  pub stack_allocated: boolean,
+  pub skip_free: boolean,
+  pub captured: boolean,
+  pub caller_hidden_buf: boolean,
+  // @PLN157 § V-g — the copy from a borrowing call is elided; a fact the emitters read
+  pub view_elided: boolean,
+  // @FR-O-LazyBuffer — a hidden return buffer minted at its first use; read by both emitters
+  pub lazy_buffer: boolean,
+  // @FR-O-Move — the one bind after an `if`'s pre-init is a first bind; read by both emitters
+  pub deferred_first_bind: boolean,
+  // @PLN167 decision 1 — a `&` names this narrow local, so it holds its field encoding; read by
+  // both emitters, so a warm load without it read the encoded slot as the value
+  pub linked_narrow: boolean,
+  // @PLN167 decision 2 — a `&text` link to a text FIELD or ELEMENT (the store kind): it holds
+  // the slot's DbRef and is read and written through the field ops; read by both emitters
+  pub store_text_link: boolean,
+  // loft#1834 — a user identifier names it (a signature or a mention), so a user's `_`-prefixed
+  // name is not read as a compiler temporary; `is_compiler_generated` reads it
+  pub user_named: boolean,
+  // loft#1840 — the program's own `+=` wrote into it; the `lost-write` lint reads it, because
+  // the copy-fill a whole-value bind lowers to is the same op a user's append is
+  pub user_appended: boolean,
+  // loft#1840 — a whole-value bind COPIED a place into it (B-Copy); the `lost-write` lint
+  // reports an append only into a copy, never into a collection being built
+  pub copy_bound: boolean,
+  // loft#1522 — a construction work-ref still names its store, so no rebind frees it; read by
+  // `owns_displaced_store`, the displacement free both emitters ask (loft#1858)
+  pub buffer_witnessed: boolean,
+  // loft#2034 — `const` before the type; read after parsing by the literal hoist's alias gate,
+  // the use analysis and library placement, so a warm load must keep it
+  pub value_const: boolean,
+  // @PLN91 — a local the arm that consumed it moved out (`Function::is_arm_consumed`): read by
+  // the scope pass, so the loft port reads it from the image
+  pub arm_consumed: boolean,
+  // @PLN91 — it served as a loop's variable (`Function::was_loop_var`): read by the scope pass,
+  // so the loft port reads it from the image
+  pub was_loop_var: boolean,
+  // @PLN91 — a buffer a placed call result is claimed in (`Function::is_place_buffer`) and a
+  // store a stored reference names (`Function::is_ref_home`, `@FR-H-RefHome`): read by the
+  // scope pass, so the loft port reads them from the image
+  pub place_buffer: boolean,
+  pub ref_home: boolean,
+  // @PLN237 — a walk's hold on its collection (`Function::is_walk_hold`) and a `&` link
+  pub iteration_source: boolean,
+  pub walk_scratch: boolean,
+  pub amp_link: boolean,
+  // `@FR-B-Copy` — the view walk materialised it: its projection binds copy
+  // (`Function::is_materialised`): read by both backends' copy arms and the owner witness
+  pub materialised: boolean,
+  // @PLN91 — the deps each earlier bind of it ended with (`Variable::viewed`, the parse's
+  // record of what a rebind on one path leaves live on another): read by the scope pass
+  pub viewed: vector<integer>,
+  // @PLN91 — the other stores a `??` temp or an arm-bound vector may deliver
+  // (`Function::join_owners`, loft#1721 / loft#1726): read by the scope pass's capture analysis
+  pub join_owners: vector<integer>,
+  // @FR-O-Witness — the owner witness `__own_<name>` of a mixed-ownership local (u16::MAX = none);
+  // read by both emitters, so it must survive the snapshot exactly as `skip_free` does
+  pub owner_witness: integer,
+  // @PLN87 P2.1 — a rebound parameter's entry witness (u16::MAX = none): which store the CALLER
+  // handed, so its release is the function-exit free and no other (loft#1858)
+  pub rebind_orig: integer,
+  // The scope that declares it: the yield emitter skips a temp declared INSIDE the yielded
+  // value (loft#1676), and a warm load that read every scope as unknown nulled a live local
+  // (loft#1858)
+  pub scope: integer,
+}
+
+pub struct Function {
+  // src/variables/mod.rs::Function (the stored subset)
+  pub name: text,
+  pub file: text,
+  pub variables: vector<Variable>,
+  pub names: vector<NameNr>, // name -> var_nr map (pruned on scope exit; not
+  // reconstructible from `variables`, so stored)
+  pub inline_refs: vector<integer>, // inline_ref_vars set (compile-derived; stored)
+}
+
+pub struct LinkedFieldGroup {
+  pub kind: integer, // Tuple=0 / Index=1
+  pub instance: integer,
+  pub field_indices: vector<integer>,
+  pub alignment: integer,
+  pub size: integer,
+}
+
+pub struct Definition {
+  // src/data.rs::Definition (portable IR subset)
+  pub name: text,
+  pub source: integer,
+  pub def_type: integer, // DefType ordinal
+  pub parent: integer,
+  pub position: Position,
+  pub attributes: vector<Attribute>,
+  pub code: vector<Node>,
+  pub returned: vector<TypeT>,
+  pub returned_not_null: boolean,
+  pub rust: text,
+  pub native: text,
+  pub op_code: integer,
+  pub known_type: integer,
+  pub variables: Function,
+  pub pub_visible: boolean,
+  pub null_safe: boolean, // @PLN46 W2 #null_safe -> false = unannotated
+  pub closure_record: integer,
+  pub mutated_captures: vector<NameRef>,
+  pub scalars_to_box: vector<NameRef>,
+  pub bounds: vector<integer>,
+  pub forced_size: integer, // Option<u8> -> 0 = None
+  pub purity: integer, // Purity ordinal
+  pub field_groups: vector<LinkedFieldGroup>,
+  pub synthetic: text, // Option<&'static str> -> "" = None
+  pub cap: text, // @PLN86 #cap "group" -> "" = unannotated
+  pub superseded: text, // @PLN102 arc C #superseded "Y" -> "" = not superseded
+  pub c_symbol: text, // @PLN24 #c "sym" -> "" = not a C binding
+  pub c_sig: text, // @PLN24 the declared C signature, e.g. "int(void*)"
+  pub type_params: vector<integer>, // @PLN165 D2 a type template's variables, in header order
+  pub instance_of: integer, // @PLN165 D3 the type template an instance was minted from; -1 = none
+  pub instance_args: vector<TypeT>, // @PLN165 D3 that instance's type arguments, header order
+  pub builtin: boolean, // @PLN165 arc E #builtin: a call selecting it lowers through the special form of its name
+  pub operator_form: boolean, // @PLN182 written `operator`: what an operator form on its `self` type reaches
+  pub returned_fact: text, // @PLN187 where the declared result names a `type` alias; "" = nowhere
+  pub returned_const: boolean, // @FR-Const-Foreign `-> const T`: the producer's data is value-const
+  pub native_answer_tp: integer, // loft#2227 a #native heap answer's copy-out type id; 65535 = none
+  pub op_hot: boolean, // `#hot`: a standard-library operator numbered in the first class (`Data::op_code`)
+  pub op_cold: boolean, // `#cold`: one numbered in the last class; neither = the class between
+  pub no_prefill: text, // @FR-R-CompleteWrite the mints whose literal writes every field; "" = none
+  pub width32: boolean, // @PLN204 the body is under the 32-bit regime (`Data::body_width32`)
+  pub value_struct: boolean, // @PLN91 a `value struct` (`Data::is_value_struct`), read by the scope pass
+  // @PLN91 `Function::ref_evacuations` (`@FR-H-RefHome`), four integers each — holder, field,
+  // owner, type — read by the scope pass's `insert_evacuations`
+  pub ref_evacuations: vector<integer>,
+  // @PLN91 the constant twin `__const_<name>` is linked (`Definition::literal_const`, @FR-R-Const)
+  pub const_linked: boolean,
+  // @FR-B-RefType-Return `-> &T`: the function returns a caller place rather than a value
+  pub returned_ref: boolean,
+  // @PLN237 what each store does in the body, in the source's terms: one `store=…` line per
+  // store, written by the Rust store records into an image emitted after the scope pass
+  // (`LOFT_EMIT_SCOPED`); "" elsewhere.  `report::state_report` prints each as a `[state]` line.
+  pub store_facts: text,
+}
+
+// One retained import (src/data.rs::AppliedImport).  `rebuild_indices` can
+// reconstruct every definition only under its OWN source, so the cross-source
+// bindings a `use` creates are replayed from this list — a warm load that did
+// not carry it lost every `use lib::*` name (loft#1359).
+pub struct AppliedImport {
+  pub lib_source: integer,
+  pub into_source: integer,
+  pub name: text, // "" = wildcard `use lib;` / `use lib::*`
+  pub bind: text, // the local name a selective import binds (`use lib::name as bind`)
+  pub public: boolean, // `pub use`: the names pass on to whoever imports `into_source` (@C98)
+}
+
+// One `use` short name or alias -> source number (src/data.rs::Data.use_names).
+// Not derivable from the definitions: an alias names a source, not a definition.
+pub struct UseName {
+  pub name: text,
+  pub source: integer,
+}
+
+// One type-variable placeholder and the bound-set key it stands for
+// (src/data.rs::Data.type_var_bound_keys).  Not derivable from the definitions: an
+// attribute-less struct and a placeholder look alike there, and a parse that continues a
+// loaded Data asks this map which placeholder a header `<T: Bound>` already names.
+pub struct TypeVarBound {
+  pub holder: integer,
+  pub bounds: text,
+}
+
+pub struct Data {
+  // src/data.rs::Data (the stored core)
+  pub definitions: vector<Definition>,
+  pub source: integer,
+  pub imports: vector<AppliedImport>,
+  pub use_names: vector<UseName>,
+  pub type_var_bounds: vector<TypeVarBound>,
+  // @PLN199 G0b-2 — the name each library source was loaded under
+  // (src/data.rs::Data.source_labels), as `UseName`s: what a library artifact names that
+  // source's types and functions by, which the source number cannot be.
+  pub source_labels: vector<UseName>,
+  // @PLN237 H4 — `(callee_def_nr, param_idx)` pairs where a callee replaces its `&` collection
+  // parameter (`Data::walk_replaced`), read by the store checker
+  pub walk_replaced: vector<integer>,
+}
+
+// ---- Database type schema (src/database) ------------------------------------
+// @PLN11 arc D / D2a — the database's own type schema (`Stores.types`), so a
+// cache-loaded `Data`'s baked `known_type`s stay valid without re-running the
+// parse-time `fill_all` (whose incremental known_type assignment defeats a
+// load).  Mirrors src/database/types.rs::Type + Parts + Field + keys::Content.
+// `Type.parents` is a derived back-reference index (rebuilt on load, not
+// stored); `Key` and `LinkedFieldGroup` above are reused verbatim.
+
+pub enum DbContent {
+  // src/keys.rs::Content — a field's default value
+  DcLong { pub v: integer },
+  DcFloat { pub v: float },
+  DcSingle { pub v: single },
+  DcStr { pub v: text },
+}
+
+pub struct DbField {
+  // src/database/mod.rs::Field
+  pub name: text,
+  pub content: integer, // u16 known_type of the field value
+  pub position: integer, // u16 byte offset
+  pub default: vector<DbContent>, // Content (box-of-one)
+  pub other_indexes: vector<integer>,
+  pub nullable: boolean, // @PLN127 arc D — declared nullable; not a layout fact
+  pub target: integer, // @C91 — u16 known_type a stored `reference<T>` names; 65535 otherwise
+}
+
+pub struct EnumPair {
+  // one (u16, text) of Parts::Enum
+  pub nr: integer,
+  pub name: text,
+}
+
+pub struct KeyField {
+  // one (u16, bool) of a Sorted/Ordered/Index key list
+  pub nr: integer,
+  pub asc: boolean,
+}
+
+pub enum DbParts {
+  // src/database/mod.rs::Parts (19 variants)
+  PtBase,
+  PtStruct { pub fields: vector<DbField> },
+  PtEnum { pub values: vector<EnumPair> },
+  PtEnumValue { pub value: integer, pub fields: vector<DbField> },
+  PtByte { pub start: integer, pub nullable: boolean },
+  PtShort { pub start: integer, pub nullable: boolean },
+  PtInt { pub start: integer, pub nullable: boolean },
+  PtShortRaw { pub start: integer, pub nullable: boolean },
+  PtVector { pub content: integer },
+  PtArray { pub content: integer },
+  PtSorted { pub content: integer, pub keys: vector<KeyField> },
+  PtOrdered { pub content: integer, pub keys: vector<KeyField> },
+  PtHash { pub content: integer, pub fields: vector<integer> },
+  PtIndex { pub content: integer, pub keys: vector<KeyField> },
+  PtRadix { pub content: integer, pub fields: vector<integer> },
+  PtDbRef,
+  PtChildRec { pub content: integer },
+  // The schema twin of TyTrie — content type nr + the key FIELD INDEX.
+  // Appended for the same reason.
+  PtTrie { pub content: integer, pub key: integer },
+  // The 4-byte UNSIGNED integer encoding (`u32`), the twin of PtShortRaw one width up.
+  // Appended rather than placed beside PtInt: a variant's position IS its wire code,
+  // so inserting one renumbers every code after it and no store written by an older
+  // build would read back.
+  PtIntRaw { pub start: integer, pub nullable: boolean },
+}
+
+pub struct DbType {
+  // src/database/types.rs::Type (parents = derived, not stored)
+  pub name: text,
+  pub parts: vector<DbParts>, // Parts (box-of-one)
+  pub keys: vector<Key>,
+  pub complex: boolean,
+  pub linked: boolean,
+  pub size: integer,
+  pub align: integer,
+  pub field_groups: vector<LinkedFieldGroup>,
+}
+
+// The store root for a saved bundle: the IR plus its database type schema, and whether the
+// program declared `#cwd` — its relative paths resolve against the working directory, not its
+// own (`Stores::program_relative`), which a run from the image must know as a compiled one does.
+pub struct Bundle {
+  pub data: Data,
+  pub types: vector<DbType>,
+  pub cwd: boolean,
+  // @PLN91 strand 12: the program's C libraries (an image of another layout is refused by its
+  // `.dschema` and written again).
+  pub c_libraries: vector<ImageCLib>,
+  // @PLN91 strand 12: the layout facts of every root type a store is persisted, loaded or
+  // verified as (`ir_store::run_image_sidecars`, the run image's rows), each root's converter
+  // description for a load of another layout, the `upgrade` routines' types as (item, old,
+  // version) triples, and the release names a sidecar carries — what `schema_sidecar` and
+  // `Stores::release` answer for the Rust writer.
+  pub sidecars: vector<RunSidecar>,
+  pub upgrades: vector<ImageUpgrade>,
+  pub upgrade_types: vector<integer>,
+  pub oldest: text,
+  pub bridge: text,
+  pub version: text,
+  // @PLN91 strand 12: what the host answers by running the interpreter or the toolchain, for a
+  // program that reaches it (`ir_store::bundle_facts`): the reflection table
+  // (`c::reflect::table_of`, every type's `reflect_type` answer read back), the TLS lines a
+  // unit that fetches over a URL carries (`tls::unit_lines`), each keyed collection's SQL plan
+  // for a lazy `sqlite:` source (`sql_query::derive_select`), and the lazy drivers by the
+  // element they serve (`Data::lazy_fetch_drivers`), or why they were refused.
+  pub reflect: text,
+  pub tls_lines: text,
+  pub sql_plans: vector<ImageSqlPlan>,
+  pub lazy_drivers: vector<ImageLazyDriver>,
+  pub lazy_refusal: text,
+  // `Data::open_world`: an OPEN program (a live tier) takes no whole-program rewrite, so the C
+  // writer's value-record plan is empty (`Cx::value_records`).
+  pub open_world: boolean,
+  // Each built constant's store as the C unit writes it (`Cx::const_code`): its words, as the
+  // host's own store holds them, and how many.  The loft writer's own builder (`consts.loft`)
+  // lays a store out as the C runtime does, a valid store with other bytes.
+  pub consts: vector<ImageConst>,
+}
+
+// @FTR-078 — the compiler's whole IR vocabulary written as loft types: 24 `Type` variants,
+// 34 `Value` variants, and the definition/function/variable tables — laid out so the store
+// schema for the same graph falls out of it
+// The empty bundle a program image is read into (`load.loft`).
+pub fn empty_bundle() -> Bundle {
+  Bundle { data: Data { definitions: [], source: 0 }, types: [], cwd: false, c_libraries: [], sidecars: [], upgrades: [], upgrade_types: [], oldest: "", bridge: "", version: "", reflect: "", tls_lines: "", sql_plans: [], lazy_drivers: [], lazy_refusal: "", open_world: false, consts: [] }
+}
+
+// @PLN91 the RUN image (`loft --emit-run-image`): the bytecode the Rust writer produced
+// (`compile::byte_code`) for the program and the standard library, ONE code stream stored as it
+// was written and executed in place by the loft runner — no IR, no lowering on the run path.
+// A function is only where its code starts: `starts[d]` is definition `d`'s first byte.  Code
+// is laid out in definition order, so `starts` rises: a definition with no bytecode (a native,
+// a type, an operator) starts where the one before it ended, and one more entry holds the
+// stream's end — definition `d`'s code is `code[starts[d]..starts[d + 1]]`.  Beside it the
+// operators by opcode — each one's name and the layout of its constant operands, one letter
+// per operand (`ir_store::operand_layout`) — the natives by the index `OpStaticCall` carries,
+// the type schema of the program's stores, the entry definition and whether the program
+// declared `#cwd`.
+// One constant of the run image (`OpConstRef`): its definition, where its root sits in its store
+// and the store's bytes as Rust built them (`const_literal::build_const_vectors`) — the runner
+// adopts them as a store of its own, nothing rebuilt from IR.
+pub struct RunConst {
+  pub def: integer,
+  pub rec: integer,
+  pub pos: integer,
+  pub bytes: vector<u8>,
+}
+
+// A function's shape as a call through a function reference needs it
+// (`State::fn_call_ref_to`), for one that is not a plain call: the text-buffer bytes the call
+// drops (a reference type pushes as many as the widest text answer needs), the hidden return
+// buffers it allocates in order (-1 a record's, a type number a vector's of that type), its
+// kind — 0 bytecode, 1 a native, 2 a generator — and the drop cascade of its closure record
+// (`OpDropFnRef`, -1 for none).
+pub struct RunFnRef {
+  pub def: integer,
+  pub drop: integer,
+  pub kind: integer,
+  pub cascade: integer,
+  pub hidden: vector<integer>,
+}
+
+// A generator's frame as its definition describes it (`state::gen_facts`), for the coroutine
+// operators: the byte offsets of its text and reference arguments, the size of its locals region
+// (zeroed at first resume), the slots of its text locals and of the locals whose stores an
+// abandoned suspended frame frees, and the offsets of the reference elements of the tuple it
+// yields, nulled in the value an exhausted generator answers.
+pub struct RunGen {
+  pub def: integer,
+  pub zone2: integer,
+  pub text_args: vector<integer>,
+  pub ref_args: vector<integer>,
+  pub text_locals: vector<integer>,
+  pub owned_locals: vector<integer>,
+  pub tuple_refs: vector<integer>,
+}
+
+// A `par` worker (`parallel_natives::parallel_queue_dispatch`): its definition, how it takes
+// its row — 0 a reference to the row, -1 a text, `n` a primitive of `n` bytes, `1000 + n` a
+// tuple of `n` bytes — the byte size of its answer as an argument, its hidden text work
+// buffers and return destinations (`parallel_natives::worker_hidden_counts`), and for a tuple
+// row how each element moves from the row to the argument (`parallel::tuple_row_plan`): per
+// element its offset in the row, its stored width, its argument width and its kind (0 copied,
+// 1 a text inflated to a `Str`, 2 a function number widened to a fn-ref with no closure).
+pub struct RunWorker {
+  pub def: integer,
+  pub input: integer,
+  pub ret: integer,
+  pub texts: integer,
+  pub dests: integer,
+  pub row: vector<integer>,
+}
+
+// A persisted root type's sidecar (`schema_sidecar::LayoutIdentity`, as the C backend's
+// `sidecar_table` writes it): the sidecar text split where its slot line goes, the layout hash
+// and dump a load gates on, whether a load walks the type (`load_walks_type`), whether it holds
+// a stored reference (written through the converter, which the runner does not carry) and
+// whether its key order moved (converted by a whole load, likewise).
+pub struct RunSidecar {
+  pub tp: integer,
+  pub hash: integer,
+  // A paged load's plan (`paged_plan`): the collection the store holds, its element type (-1
+  // when it serves no `load_key`), its kind (0 a hash, 1 a trie, 2 a spatial index), and the
+  // reason a load is refused (empty for none).
+  pub pcoll: integer,
+  pub pcontent: integer,
+  pub pkind: integer,
+  pub prefusal: text,
+  // The refusal of a box load, which wants a spatial index (empty for none).
+  pub pboxrefusal: text,
+  // A range load's plan: the sorted collection's element type (the root type itself is the
+  // collection), -1 for none, and its refusal (empty for none).
+  pub prangecontent: integer,
+  pub prangerefusal: text,
+  pub walks: boolean,
+  pub refs: boolean,
+  pub rekey: boolean,
+  pub before: text,
+  pub after: text,
+  pub dump: text,
+}
+
+// The run image's format: the number a writer stores in `RunImage.format` and a runner reads
+// back before it trusts anything else (`load::load_run`).  A change of the image's LAYOUT is
+// carried by the store load's own conversion (`store_load`, the `.dschema`); this number is for
+// a change of what the bytes and the tables MEAN — the bytecode's encoding, a table's
+// convention — under an unchanged layout.  Raise it with any such change, in the same commit as
+// the writer (`src/ir_store.rs` `RUN_IMAGE_FORMAT`, which a test holds equal to this).  0 is an
+// image written before the field existed.
+pub RUN_IMAGE_FORMAT = 1;
+
+pub struct RunImage {
+  // The format it was written in (`RUN_IMAGE_FORMAT`); 0 for an image older than the field.
+  pub format: integer,
+  pub code: vector<u8>,
+  pub starts: vector<u32>,
+  pub ops: vector<text>,
+  pub layouts: vector<text>,
+  pub natives: vector<text>,
+  pub consts: vector<RunConst>,
+  pub fnrefs: vector<RunFnRef>,
+  pub types: vector<DbType>,
+  pub gens: vector<RunGen>,
+  // Per native: the definition whose loft body a `loft_shared_<name>` native was compiled from
+  // (the compiled standard library, @PLN181), which the runner runs as bytecode; -1 for any
+  // other native, a `#dest` form included.
+  pub shared: vector<integer>,
+  pub workers: vector<RunWorker>,
+  pub sidecars: vector<RunSidecar>,
+  // The release's oldest readable layout and its bridge (`Stores::release`), which a load gates
+  // an older image on.
+  pub oldest: text,
+  pub bridge: text,
+  // The program's own directory as `source_dir()` answers it (`file_access::given`).
+  pub source: text,
+  // The store instances of the functions that take a `&text` (`OpCallRefStore`), as triples:
+  // the function's definition, the mask of its parameters given a stored text, and the
+  // instance minted for that mask (`Data::store_text_instance`).
+  pub store_insts: vector<integer>,
+  pub main: integer,
+  pub cwd: boolean,
+  // Per definition: the name a stack trace shows (`Definition::trace_name`, "" for none) and
+  // the index in `files` of the file it is declared in.
+  pub names: vector<text>,
+  pub def_files: vector<u32>,
+  pub files: vector<text>,
+  // The line table (`State::line_numbers`): (code position, line) pairs in position order; a
+  // position's line is the last pair's at or before it.
+  pub lines: vector<u32>,
+  // Per native: a program's own `#c` binding as `symbol;args;ret;answer` — each argument's slot
+  // width (`b` a byte, `c` four bytes, `i` eight), the return's C width and sign (`s8`…`u64`,
+  // `v` for none) and the answer's slot width — or "".
+  pub cnatives: vector<text>,
+}
+
+// The empty run image one is read into.
+pub fn empty_run_image() -> RunImage {
+  RunImage { format: RUN_IMAGE_FORMAT, code: [], starts: [], ops: [], layouts: [], natives: [], consts: [], fnrefs: [], types: [], gens: [], shared: [], workers: [], sidecars: [], oldest: "", bridge: "", source: "", store_insts: [], main: 0, cwd: false, names: [], def_files: [], files: [], lines: [], cnatives: [] }
+}
+
+// One C library a package declares (`src/c_libs.rs` `CLibrary`): its soname or the path of a
+// library it ships beside its `loft.toml`, the declaring package's directory, whether it is an
+// `[c] optional-libs` entry, and the sources of a `[c] shim`, one absolute path per line ("" for
+// a declared library).  The C writer reads them for a `#c` binding (`bound_by`,
+// `c_symbol_is_lazy`) and the unit's library tables.  The rest is what the host resolved for
+// the C writer from the file system and the toolchain, "" where it has nothing (the Rust
+// writer asks the same questions while it writes; `c::c_library_facts`): the library file the
+// package ships beside its `loft.toml` (`existing_lib_beside`, a portable path), the link lines
+// it adds and the `bound:` lines among them, a shim's built archive, the names an optional
+// library is looked up by, the package's name and version, and the platform's export-dynamic
+// link argument.  Lists are one entry per line.
+pub struct ImageCLib {
+  pub name: text,
+  pub pkg_dir: text,
+  pub optional: boolean,
+  pub shim: text,
+  pub shipped: text,
+  pub links: text,
+  pub bound: text,
+  pub archive: text,
+  pub variants: text,
+  pub package: text,
+  pub version: text,
+  pub export_dynamic: text,
+}
+
+// A converting load's description of root type `tp` (`Cx::upgrade_table`): the layout the
+// converter derives its map against (`Stores::layout_descriptor` of the root and every
+// `upgrade` routine's `old`), rendered as its dump and facts, and its type numbers by name.
+pub struct ImageUpgrade {
+  pub tp: integer,
+  pub desc: text,
+  pub names: vector<text>,
+  pub ids: vector<integer>,
+}
+
+// One keyed collection type's SQL plan (`Cx::sql_plan`): the equality select `derive_select`
+// derives from the layout, its parameter count and the columns it names (each a field number of
+// the element), the filter form's text ("" for none) and the range form's text and parameter
+// count ("" for none: an unordered collection).
+pub struct ImageSqlPlan {
+  pub tp: integer,
+  pub text: text,
+  pub params: integer,
+  pub columns: vector<ImageSqlCol>,
+  pub filter: text,
+  pub range: text,
+  pub range_params: integer,
+}
+
+pub struct ImageSqlCol {
+  pub column: text,
+  pub field: integer,
+}
+
+// A lazy driver (`Data::lazy_fetch_drivers`): the element type's name it serves and its
+// definition.
+pub struct ImageLazyDriver {
+  pub element: text,
+  pub d: integer,
+}
+
+// One built constant of the image (`Bundle::consts`): its definition, its store's word count and
+// its words as the unit spells them (`Nu, Nu, …`).
+pub struct ImageConst {
+  pub d: integer,
+  pub n: integer,
+  pub words: text,
+}

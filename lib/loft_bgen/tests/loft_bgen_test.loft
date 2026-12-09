@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @FR-Art-Name — standalone testbed for `loft_bgen` (@PLN242 L3).
+
+use bgen_natives;
+
+fn test_bgen_dest_natives_and_opcode_width() {
+  assert(bgen_natives::text_dest_native("t_4text_replace"), "replace writes into dest");
+  assert(!bgen_natives::text_dest_native("n_panic"), "n_panic is not a text dest native");
+  assert(bgen_natives::opcode_byte_width(42) == 1, "low opcode is 1 byte");
+  assert(bgen_natives::opcode_byte_width(255) == 2, "extended opcode is 2 bytes");
+}

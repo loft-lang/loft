@@ -24,7 +24,7 @@ fn is_handle_projection(b: ir::Bundle, rhs: ir::Node) -> boolean {
 
 // port: handles.rs fn handle_leaves — the values a handle right-hand side can deliver: the tails
 // of a value `if` and of a block, each arm on its own path.
-fn handle_leaves(rhs: ir::Node, out: vector<ir::Node>) {
+fn handle_leaves(rhs: ir::Node, out: &vector<ir::Node>) {
   u = scope_fn::unspan(rhs);
   match u {
     NdIf { t, f } => {
@@ -202,7 +202,7 @@ pub fn owned_handle_members(b: ir::Bundle, code: ir::Node, f: ir::Function) -> v
   out
 }
 
-fn handle_view_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, views: vector<integer>, owned: vector<integer>) {
+fn handle_view_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, views: &vector<integer>, owned: &vector<integer>) {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var: v, inner } => if scope_fn::base(scope_fn::tp(f, v)) is TyIterator && scope_fn::is_skip_free(f, v) {
