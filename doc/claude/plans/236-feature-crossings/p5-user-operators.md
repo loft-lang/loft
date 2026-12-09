@@ -26,7 +26,7 @@ first left out and leans on no unbuilt ruling: [§ The second batch](#the-second
 - [A value struct at a call](#a-value-struct-at-a-call--ruled-p5-r1) — **ruled (P5-R1): a value struct is a value everywhere**
 - [An operator's operands (P5-Q2)](#an-operators-operands-p5-q2) — ruled A (P5-R3): `const`, after C17's second form
 - [A plain enum's order](#a-plain-enums-order--ruled-p5-r2) — **ruled (P5-R2): the declaration is the order**
-- [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — a feature candidate
+- [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — a feature candidate; B recommended (a built-in `self` where the other operand is a type of this source, as C#, Rust, C++ allow)
 - [The accumulator: C17's second form, widened](#the-accumulator-c17s-second-form-widened)
 - [The crossing batch](#the-crossing-batch) — 98 cells in all, 78 right on the interpreter, every miss a finding or a cell awaiting a ruling's build
 - [The claims check](#the-claims-check)
@@ -365,6 +365,45 @@ The candidate, recorded for the owner and not built: a built-in `self` is admitt
 the OTHER operand is a type of this source.  The definition stays explicit and written
 once, nothing is commuted (a matrix times a vector must not be), and the stdlib can hold
 no definition it could collide with, since the stdlib names no type of the program.
+
+### The alternatives, run (main @ `3a1ff6f65`, both backends)
+
+- **Dispatch already keys on the pair.**  Among the left type's definitions the right
+  operand's type picks one: `V2 * float` and `V2 * V2` live side by side (`design/c04`).  B
+  adds pairs whose left is a built-in; it changes no lookup.
+- **What A cannot spell.**  `k * v` has `v * k`; `k - v` and `k / v` have no operator form at
+  all and take a named function (`design/c05`: `recip(a) * 8.0`).
+- **No program asks yet.**  No consumer defines an operator; of the 47 published libraries
+  only `time` does, with no number on the left.  The graphics libraries do their vector
+  arithmetic on `vector<float>` with named functions (`scene3d`'s `times`, tile-world-game's
+  `mul`, `drawing`'s `scaled`).
+- **Other languages** (run: [`langs/`](probes/p5-user-operators/langs/), each printing
+  `2 4 9 8` for `2.0 * a` and `10.0 - a`).  Rust admits `impl Mul<V2> for f64` because `V2`
+  is local (its orphan rule); C++ a free `operator*(double, V2)`; Python asks the right
+  operand's reflected `__rmul__` when the left declines; Ruby has `Float#*` ask the right
+  operand to `coerce`.  Read, not run: C# declares `operator *(double, V2)` inside `V2` and
+  requires one parameter to be the containing type — B's rule word for word; Kotlin an
+  extension `operator fun Double.times(V2)`; Swift a static `*` in an extension of `V2`; Lua
+  looks up `__mul` on the right operand when the left has none.  None commutes a form
+  implicitly.
+
+| | `2.0 * v`, `10.0 - v` | Rules touched | Measured |
+|---|---|---|---|
+| **A** as now | refused; write `v * 2.0`, and a named function for `10.0 - v` | none | `c01`, `c02`, `c05` |
+| **B** a built-in `self` where the other operand is a type of this source | one explicit definition per form, nothing commuted | `(Op-Home)` gains the exception `(Op-Conv)` already has | the pair lookup exists (`c04`); Rust, C++, C#, Kotlin, Swift take this shape |
+| **C** commute: `k * v` runs `v * k` | `2.0 * v` only; `10.0 - v` still has none | `(Op-Left)`'s "no form is commuted" goes | wrong for any product that does not commute (a matrix), and no language measured does it |
+| **D** ask the right operand when the left has no member | as B, through a second name or a fallback order | `(Op-Left)`'s "the right operand's type is never asked" goes | Python, Ruby and Lua do this, each with a run-time protocol (`NotImplemented`, `coerce`); loft would decide it at compile time anyway, so it is B with one more name |
+
+**Recommended: B.**  It is the exception the rules already make for a conversion, for the same
+reason (no two packages can claim one definition: only the source that owns the right
+operand's type may write it, and the stdlib names no program type), and it keeps
+`(Op-Left)` whole.  Nothing that runs today changes meaning: every form B admits is refused
+now.  Since no program asks for it, when to build it is the builder's pacing.
+
+Measured: `c01`–`c05` on both backends, the four languages run, the census of operator
+definitions.  Assumed: the four languages read and not run behave as their documentation
+says; a library type as `self` (not a built-in) is left out, so that two libraries' types
+need no rule about which of them owns the pair.
 
 ## The accumulator: C17's second form, widened
 
