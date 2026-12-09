@@ -850,7 +850,7 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 - **These defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
-  - *A record linked into its holder through a helper* (loft#2859) — cell `H-RefHome/2859-a-
+  - *A record linked into its holder through a helper* — cell `H-RefHome/2859-a-
     record-linked-through-a-helper-lives-as-long-as-its-holder`, cure switch
     `LOFT_NO_HELPER_LINKS=1` (the stored-reference summaries read a parameter's variable number
     as its argument position, and follow no `&` parameter's link).  With it the cell fails as
