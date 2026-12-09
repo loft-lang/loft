@@ -315,6 +315,17 @@ mod tests {
             "index out of bounds",
             "F1-harness-cache",
         ),
+        // Plan 236 P17's probes of its open closure defects (p17-closures.md § Findings):
+        // P17-D6, a closure that writes its capture run in a parallel worker, stops on the
+        // worker's read-only borrow or panics the worker thread; P17-D7's written capture of a
+        // generic's `T` (`t09`) writes into the constant store.
+        ("p17-closures/par/p1", "Write to read-only store", "P17-D6"),
+        ("p17-closures/par/p1", "a scoped thread panicked", "P17-D6"),
+        (
+            "p17-closures/generic/t09_generic_counter.loft",
+            "Write to read-only store",
+            "P17-D7",
+        ),
     ];
 
     /// Replay `classify_source` over every `.loft` file in the repo. Each file
@@ -331,6 +342,11 @@ mod tests {
         // stack per nesting level of an expression, so a test thread's 2 MiB overflowed on
         // the 100-term sum in `a-frame-never-pushes-past-the-room-its-entry-made.loft`,
         // which the CLI runs (loft#1863).  A panic re-raises here, failing the test as before.
+        // A program that crashes the process (SIGSEGV, SIGBUS) ends the replay with no panic to
+        // collect, and the test harness drops the output it captured, so the log would name no
+        // file.  The crash reporter writes past the capture, straight to stderr: each seed is
+        // its subject (`input:`), and a crash while one runs also names its op and line.
+        crate::crash_report::install("seed-corpus-replay");
         let stack = std::env::var("RUST_MIN_STACK")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
@@ -380,6 +396,7 @@ mod tests {
                 // overflow) leaves this as the last line, naming the culprit.
                 eprintln!("TRY {}", f.strip_prefix(base).unwrap_or(f).display());
             }
+            crate::crash_report::set_subject(&f.strip_prefix(base).unwrap_or(f).to_string_lossy());
             match observe_msg(&bytes, poison) {
                 Ok(Outcome::Ran) => ran += 1,
                 Ok(_) => {}
