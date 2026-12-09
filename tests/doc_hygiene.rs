@@ -2503,7 +2503,7 @@ fn ir_schema_gen_matches_its_loft_source() {
     let mut p = loft::parser::Parser::new();
     p.parse_dir("default", true, false)
         .expect("the standard library parses");
-    p.parse("selfhost/src/ir.loft", false);
+    p.parse("lib/loft_ir/src/ir.loft", false);
     let parsed = &p.database;
     let mut differ = Vec::new();
     for tp in base..generated.types.len() {
@@ -4497,7 +4497,7 @@ fn vector_shift_sites_notify_active_walks() {
 /// 766-row baseline passes.
 #[test]
 fn loft_in_loft_fails_tsv_only_shrinks() {
-    const MAX_LIL_FAILS: usize = 766;
+    const MAX_LIL_FAILS: usize = 648;
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let tsv = root.join("selfhost/bench/loft_in_loft.fails.tsv");

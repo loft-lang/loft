@@ -24,7 +24,7 @@ trap 'kill $SRV 2>/dev/null; rm -f "$REPORT"' EXIT
 sleep 1
 run() {  # $1 = query, $2 = seconds to wait for the page's line
   : > "$REPORT"
-  timeout $(( 45 * ${WAIT_SCALE:-1} )) "$CHROME" --headless=new --no-sandbox --disable-gpu \
+  timeout -k 5 $(( 45 * ${WAIT_SCALE:-1} )) "$CHROME" --headless=new --no-sandbox --disable-gpu \
     "http://127.0.0.1:$PORT/par-thread-proof.html$1" >/dev/null 2>&1 &
   local ch=$!; await_report "$REPORT" "$2"; stop_browser $ch
   head -1 "$REPORT"

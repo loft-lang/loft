@@ -102,13 +102,13 @@ fn find_twin(e: el::El, d: integer, mask: integer) -> integer {
 }
 
 fn store_text_read(e: el::El, v: integer) -> ir::Node {
-  r = el_ir::cl(e, "OpVarRef", [ir::NdVar { n: v }]);
-  el_ir::cl(e, "OpGetText", [r, ir::NdInt { n: 0 }])
+  r = el::cl(e, "OpVarRef", [ir::NdVar { n: v }]);
+  el::cl(e, "OpGetText", [r, ir::NdInt { n: 0 }])
 }
 
 fn store_text_write(e: el::El, v: integer, val: ir::Node) -> ir::Node {
-  r = el_ir::cl(e, "OpVarRef", [ir::NdVar { n: v }]);
-  el_ir::cl(e, "OpSetText", [r, ir::NdInt { n: 0 }, val])
+  r = el::cl(e, "OpVarRef", [ir::NdVar { n: v }]);
+  el::cl(e, "OpSetText", [r, ir::NdInt { n: 0 }, val])
 }
 
 fn collect_derived_links(e: el::El, n: ir::Node, links: &vector<integer>) {
@@ -191,7 +191,7 @@ fn rewrite_store_text(e: el::El, vars: el_vars::Vars, node: ir::Node, links: vec
               return store_text_write(e, x0, ir::NdText { s: "" });
             }
             read = store_text_read(e, x0);
-            op = el_ir::cl(e, twin, [ir::NdVar { n: work }] + rest);
+            op = el::cl(e, twin, [ir::NdVar { n: work }] + rest);
             back = store_text_write(e, x0, ir::NdVar { n: work });
             return ir::NdInsert { items: [el_ir::v_set(work, read), op, back] };
           }
@@ -203,7 +203,7 @@ fn rewrite_store_text(e: el::El, vars: el_vars::Vars, node: ir::Node, links: vec
           tl = is_fn && i < len(gdef.attributes) && is_text_link_type(gdef.attributes[i]!.typedef[0] ?? ir::TyVoid);
           ax = match el_ir::unspan(a) { NdVar { n: vx } => vx, _ => -1 };
           if tl && ax >= 0 && links.contains(ax) {
-            na += [el_ir::cl(e, "OpVarRef", [ir::NdVar { n: ax }])];
+            na += [el::cl(e, "OpVarRef", [ir::NdVar { n: ax }])];
           } else {
             na += [rewrite_store_text(e, vars, a, links, work)];
           }
@@ -223,7 +223,7 @@ fn rewrite_store_text(e: el::El, vars: el_vars::Vars, node: ir::Node, links: vec
         tl = i < len(pts) && is_text_link_type(pts[i]!);
         ax = match el_ir::unspan(a) { NdVar { n: vx } => vx, _ => -1 };
         if tl && ax >= 0 && links.contains(ax) {
-          na += [el_ir::cl(e, "OpVarRef", [ir::NdVar { n: ax }])];
+          na += [el::cl(e, "OpVarRef", [ir::NdVar { n: ax }])];
         } else {
           na += [rewrite_store_text(e, vars, a, links, work)];
         }

@@ -25,6 +25,7 @@
 /* The engine-host kernel (`lib/engine_host`): the runtime's own (`loft_engine.h`), its sockets
  * and its HTTPS client, as a C program that reaches a kernel native is built. */
 #define LOFT_ENGINE 1
+#define LOFT_PROCESS 1
 /* `@FR-Path-Case`: a name is compared with its directory's entries through the full lowercase
  * mapping (`É.txt` beside `é.txt` is a case clash), as a C program that reaches the file library
  * is built.  `loft_text_lower` and its table come with the compiled bodies (`loft_bodies.c`,
@@ -33,19 +34,20 @@
 #ifndef LOFT_CRT_NO_BODIES
 #define LOFT_PATH_FOLD 1
 #endif
-#include "../../../src/c/loft_crt.h"
+#include "loft_crt.h"
 /* The file routines (@PLN91 S6's files): a File record of the interpreted program is read and
  * written by the runtime's own `loft_get_file`, `loft_write_file`, `loft_read_file`, …, and a
  * relative path resolves against the program's directory as a C program's does. */
-#include "../../../src/c/loft_io.h"
-#include "../../../src/c/loft_image.h"
-#include "../../../src/c/loft_paged.h"
+#include "loft_io.h"
+#include "loft_image.h"
+#include "loft_paged.h"
 /* A second pass over the radix walks defines their paged twins, as the C backend's unit order. */
-#include "../../../src/c/loft_radix_walk.h"
-#include "../../../src/c/loft_paged_load.h"
-#include "../../../src/c/loft_sock.h"
-#include "../../../src/c/loft_https.h"
-#include "../../../src/c/loft_engine.h"
+#include "loft_radix_walk.h"
+#include "loft_paged_load.h"
+#include "loft_sock.h"
+#include "loft_https.h"
+#include "loft_process.h"
+#include "loft_engine.h"
 
 /* The text parser (`loft_parse.h`, `loft_json.h`) reads its unit's type table and asks which
  * types are a vector variable's own store (`main_vector<T>`); for the runner both come from the
@@ -70,9 +72,9 @@ static uint32_t loft_crt_jl[11];
 #define LOFT_JV_STRING_VALUE loft_crt_jl[8]
 #define LOFT_JV_ITEMS loft_crt_jl[9]
 #define LOFT_JV_FIELDS loft_crt_jl[10]
-#include "../../../src/c/loft_json.h"
-#include "../../../src/c/loft_parse.h"
-#include "../../../src/c/loft_log.h"
+#include "loft_json.h"
+#include "loft_parse.h"
+#include "loft_log.h"
 
 /* Leaf fault containment for the self-hosted test runner (`@PLN91` Sub-arc A): while
  * `loft_crt_test_armed` is set, a C-runtime halt (`loft_assert`, `loft_panic`, `loft_exit`,
@@ -155,12 +157,16 @@ static loft_str loft_crt_str(loft_cx *cx, const char *val, int64_t bytes) {
 }
 
 static int64_t loft_crt_out(loft_cx *cx, loft_text *t, char *out, int64_t cap) {
+    if (loft_text_is_null(cx, t)) {
+        loft_text_free(cx, t);
+        return -1;
+    }
     loft_str v = loft_view(cx, t);
     int64_t n = (int64_t) v.len;
     if (n <= cap && n > 0) {
         memcpy(out, v.p, (size_t) n);
     }
-    free(t->p);
+    loft_text_free(cx, t);
     return n;
 }
 
@@ -1551,11 +1557,15 @@ void loft_crt_vec_finish(int64_t store, int64_t rec, int64_t pos) {
     LOFT_CRT_END(cx);
 }
 
-/* How many stores are live: what a probe reads to see a free took effect. */
+/* How many stores are live: what a probe reads to see a free took effect.  Pinned runtime
+ * sentinels (such as `jv_sentinel` in `LOFT_RO_LOCK`) are excluded so leak checks match
+ * `loft_release_stores_since`. */
 int64_t loft_crt_live_stores(void) {
     loft_cx *cx = &loft_main_cx;
     int64_t n = 0;
-    for (uint32_t i = 0; i < cx->nstores; i++) n += cx->stores[i].live ? 1 : 0;
+    for (uint32_t i = 0; i < cx->nstores; i++) {
+        if (cx->stores[i].live && !cx->stores[i].pinned && cx->stores[i].read_only != LOFT_RO_LOCK) n++;
+    }
     return n;
 }
 
@@ -3686,7 +3696,7 @@ int64_t loft_crt_walk_remove(int64_t state, int64_t store, int64_t rec, int64_t 
  *   every other kind     nothing
  * The last record is `End` (kind 88), so a reader needs no count. */
 #define LOFT_LEX 1
-#include "../../../src/c/loft_lex.h"
+#include "loft_lex.h"
 
 static void loft_crt_lex_u32(loft_cx *cx, loft_lx_buf *e, uint64_t v, int bytes) {
     for (int i = 0; i < bytes; i++) loft_lx_buf_byte(cx, e, (uint8_t) (v >> (8 * i)));
@@ -4044,4 +4054,19 @@ void loft_crt_coro_stage_rem(int64_t c_rec, int64_t ckind, int64_t tp, int64_t c
         }
     }
     cx->active_gen_uid = prev;
+}
+
+int64_t loft_crt_process_run(int64_t stk, int64_t argv_at, int64_t in_at,
+                             int64_t os, int64_t or_, int64_t op,
+                             int64_t es, int64_t er, int64_t ep) {
+    loft_cx *cx = &loft_main_cx;
+    loft_str argv = loft_crt_view_or_empty(cx, stk, argv_at);
+    loft_str input = loft_crt_view_or_empty(cx, stk, in_at);
+    loft_text dummy_out = { 0, 0, 0 }, dummy_err = { 0, 0, 0 };
+    loft_text *out_t = (loft_text *) loft_place(cx, loft_crt_ref(cx, os, or_, op), 0);
+    loft_text *err_t = (loft_text *) loft_place(cx, loft_crt_ref(cx, es, er, ep), 0);
+    int64_t code = loft_process_run(cx, argv, input, out_t ? out_t : &dummy_out, err_t ? err_t : &dummy_err);
+    loft_text_free(cx, &dummy_out);
+    loft_text_free(cx, &dummy_err);
+    return code;
 }

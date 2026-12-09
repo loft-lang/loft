@@ -1372,12 +1372,18 @@ pub fn jv_float(which: integer, s: integer, r: integer, p: integer) -> float {
   f[0] ?? 0.0
 }
 
-pub fn jv_text(which: integer, s: integer, r: integer, p: integer) -> text {
+pub fn jv_text(which: integer, s: integer, r: integer, p: integer) -> text? {
   buf = room(256);
   n = c_jv(which, [], s, r, p, "", 0, 0, [0.0], buf);
+  if n < 0 {
+    return null;
+  }
   if n > len(buf) {
     buf = room(n);
     n = c_jv(which, [], s, r, p, "", 0, 0, [0.0], buf);
+    if n < 0 {
+      return null;
+    }
   }
   text_from_byte_range(buf, 0, n)
 }
@@ -2877,4 +2883,11 @@ pub fn assert_at(test: boolean, message: text, file: text, line: integer) {
 
 pub fn exit_at(code: integer) {
   c_exit(code);
+}
+
+fn c_process_run(stk: integer, argv_at: integer, in_at: integer, os: integer, or_: integer, op: integer, es: integer, er: integer, ep: integer) -> integer;
+#c "loft_crt_process_run" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+pub fn process_run(stk: integer, argv_at: integer, in_at: integer, os: integer, or_: integer, op: integer, es: integer, er: integer, ep: integer) -> integer {
+  c_process_run(stk, argv_at, in_at, os, or_, op, es, er, ep)
 }

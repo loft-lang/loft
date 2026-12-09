@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @PLN242 — `loft_syntax` compiler/runtime library package entry.
+
+use crt;
+pub use diagnostics::*;
+pub use lex::*;
+pub use lex_syntax_diag::*;
+pub use syntax::*;
+pub use script::*;

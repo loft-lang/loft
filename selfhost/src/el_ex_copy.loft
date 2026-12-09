@@ -94,7 +94,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
       _ => {
         // (A bare `null` arm answers the record's null, the sentinel — `type_null_arms`.)
         if el_ir::unspan(n) is NdNull {
-          return el_ir::cl(e, "OpNullRefSentinel", []);
+          return el::cl(e, "OpNullRefSentinel", []);
         }
         if el_expressions::branch_yields_null(e, n) {
           return n;
@@ -190,16 +190,16 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
   x = el_ir::unspan(src);
   kt = ir::NdInt { n: el::def(e, td).known_type };
   b = ir::NdVar { n: rb };
-  copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [src, b, kt]), b], owned, "materialized_view_return");
+  copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [src, b, kt]), b], owned, "materialized_view_return");
   // port: control.rs unless_source_is_buffer (loft#2673)
   if may_alias && (el_ir::unspan(n) is NdVar) && len(binds) == 0 {
-    copy = el_ir::v_if(el_ir::cl(e, "OpDistinctStore", [x, b]), copy, b);
+    copy = el_ir::v_if(el::cl(e, "OpDistinctStore", [x, b]), copy, b);
   }
   // The copy is bare only where its source is PROVEN present (`copy_source_is_present`); any
   // other source with no user call in it is tested by reading it again.
   guard = copy_needs_test(e, vars, x);
   if guard {
-    copy = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [if (x is NdVar) { x } else { src }]), el_ir::cl(e, "OpNullRefSentinel", []), copy);
+    copy = el_ir::v_if(el::cl(e, "OpRefIsNull", [if (x is NdVar) { x } else { src }]), el::cl(e, "OpNullRefSentinel", []), copy);
   }
   if len(binds) > 0 {
     copy = el_ir::v_block(binds + [copy], owned, "return_source");
@@ -948,6 +948,25 @@ pub fn returned_params(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, bu
     }
   }
   r
+}
+
+pub fn field_copy_returns(e: el::El, ops: vector<ir::Node>, buf: integer) -> boolean {
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdCall { def_nr, args } => {
+        if len(args) == 3 && el::def(e, def_nr).name == "OpAppendVector" && el_ir::unspan(args[0]) == ir::NdVar { n: buf } {
+          if match el_ir::unspan(args[1]) { NdCall { def_nr: rfd } => el::def(e, rfd).name == "OpGetField", _ => false } {
+            return true;
+          }
+        }
+      },
+      _ => {}
+    }
+    if field_copy_returns(e, el_ir::children(op), buf) {
+      return true;
+    }
+  }
+  false
 }
 
 // The `return`s among `ops` that answer anything but the buffer, at any depth.

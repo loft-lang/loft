@@ -1,0 +1,387 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — stage-manifest wire format and pure-stdlib path helpers shared across the decoupled
+// self-host stage binaries (`lil_elab`, `lil_middle`, `lil_vm`).  Imports no compiler modules so
+// each stage binary's transitive `.loft` closure stays strictly isolated.
+
+pub struct StageRow {
+  pub spec: text,
+  pub path: text,
+  pub raw_store: text,
+  pub closed_store: text,
+  pub stop_code: integer,
+  pub stop_reason: text,
+  pub failed: integer,
+  pub ignored: integer,
+  pub is_script: boolean,
+  pub diag_done: boolean,
+  pub sb_seen: boolean,
+  pub sb_checked: boolean,
+  pub credited_fns: vector<text>,
+  pub diag_lines: vector<text>,
+}
+
+pub fn empty_row(spec: text, path: text) -> StageRow {
+  StageRow {
+    spec: spec,
+    path: path,
+    raw_store: "",
+    closed_store: "",
+    stop_code: 0,
+    stop_reason: "",
+    failed: 0,
+    ignored: 0,
+    is_script: false,
+    diag_done: false,
+    sb_seen: false,
+    sb_checked: false,
+    credited_fns: [],
+    diag_lines: [],
+  }
+}
+
+pub fn escape_item(s: text) -> text {
+  out = "";
+  from = 0;
+  n = s.size();
+  for i in 0..n {
+    b = s.byte_at(i);
+    esc = if b == 92 {
+      "\\\\"
+    } else if b == 9 {
+      "\\t"
+    } else if b == 10 {
+      "\\n"
+    } else if b == 13 {
+      "\\r"
+    } else if b == 124 {
+      "\\p"
+    } else {
+      ""
+    };
+    if esc != "" {
+      if i > from {
+        out += s[from..i];
+      }
+      out += esc;
+      from = i + 1;
+    }
+  }
+  if from == 0 {
+    return s;
+  }
+  if from < n {
+    out += s[from..n];
+  }
+  out
+}
+
+pub fn unescape_item(s: text) -> text {
+  out = "";
+  from = 0;
+  i = 0;
+  n = s.size();
+  while i < n {
+    b = s.byte_at(i);
+    if b == 92 && i + 1 < n {
+      if i > from {
+        out += s[from..i];
+      }
+      nb = s.byte_at(i + 1);
+      if nb == 92 {
+        out += "\\";
+      } else if nb == 116 {
+        out += "\t";
+      } else if nb == 110 {
+        out += "\n";
+      } else if nb == 114 {
+        out += "\r";
+      } else if nb == 112 {
+        out += "|";
+      } else {
+        out += s[i + 1..i + 2];
+      }
+      i += 2;
+      from = i;
+    } else {
+      i += 1;
+    }
+  }
+  if from == 0 {
+    return s;
+  }
+  if from < n {
+    out += s[from..n];
+  }
+  out
+}
+
+pub fn encode_list(xs: vector<text>) -> text {
+  if len(xs) == 0 {
+    return "0";
+  }
+  parts: vector<text> = [for x in xs { escape_item(x) }];
+  "{len(xs)}:{parts.join("|")}"
+}
+
+pub fn decode_list(raw: text) -> vector<text> {
+  if raw == "" || raw == "0" {
+    return [];
+  }
+  colon = raw.find(":") ?? -1;
+  if colon < 0 {
+    return [];
+  }
+  cnt = raw[0..colon] as integer ?? 0;
+  if cnt <= 0 {
+    return [];
+  }
+  body = raw[colon + 1..raw.size()];
+  if cnt == 1 && body == "" {
+    return [""];
+  }
+  out: vector<text> = [];
+  for p in body.split('|') {
+    out += [unescape_item(p)];
+  }
+  out
+}
+
+fn b01(v: boolean) -> text {
+  if v { "1" } else { "0" }
+}
+
+pub fn format_row(r: StageRow) -> text {
+  cols: vector<text> = [
+    escape_item(r.spec),
+    escape_item(r.path),
+    escape_item(r.raw_store),
+    escape_item(r.closed_store),
+    "{r.stop_code}",
+    escape_item(r.stop_reason),
+    "{r.failed}",
+    "{r.ignored}",
+    b01(r.is_script),
+    b01(r.diag_done),
+    b01(r.sb_seen),
+    b01(r.sb_checked),
+    encode_list(r.credited_fns),
+    encode_list(r.diag_lines),
+  ];
+  cols.join("\t")
+}
+
+pub fn parse_row(line: text) -> StageRow {
+  cols = line.split('\t');
+  StageRow {
+    spec: unescape_item(cols[0] ?? ""),
+    path: unescape_item(cols[1] ?? ""),
+    raw_store: unescape_item(cols[2] ?? ""),
+    closed_store: unescape_item(cols[3] ?? ""),
+    stop_code: (cols[4] ?? "0") as integer ?? 0,
+    stop_reason: unescape_item(cols[5] ?? ""),
+    failed: (cols[6] ?? "0") as integer ?? 0,
+    ignored: (cols[7] ?? "0") as integer ?? 0,
+    is_script: (cols[8] ?? "0") == "1",
+    diag_done: (cols[9] ?? "0") == "1",
+    sb_seen: (cols[10] ?? "0") == "1",
+    sb_checked: (cols[11] ?? "0") == "1",
+    credited_fns: decode_list(cols[12] ?? "0"),
+    diag_lines: decode_list(cols[13] ?? "0"),
+  }
+}
+
+pub fn write_manifest(path: text, rows: vector<StageRow>) -> boolean {
+  out = "";
+  for r in rows {
+    out += "{format_row(r)}\n";
+  }
+  f = file(path);
+  f.write(out);
+  exists(path)
+}
+
+pub fn read_manifest(path: text) -> vector<StageRow> {
+  raw = file(path).content() ?? "";
+  out: vector<StageRow> = [];
+  for ln in raw.split('\n') {
+    if ln != "" {
+      out += [parse_row(ln)];
+    }
+  }
+  out
+}
+
+pub fn env_flag_on(name: text) -> boolean {
+  v = env_variable(name) ?? "";
+  v == "1" || v == "true"
+}
+
+pub fn env_store_limit() -> integer {
+  ev = env_variable("LOFT_STORE_LIMIT") ?? "";
+  if ev == "" { 0 } else { ev.trim() as integer ?? 0 }
+}
+
+pub fn parent_dir(f: text) -> text {
+  last = -1;
+  for i in 0..f.size() {
+    if f.byte_at(i) == 47 {
+      last = i;
+    }
+  }
+  if last < 0 { "" } else if last == 0 { "/" } else { f[0..last] }
+}
+
+pub fn base_name(f: text) -> text {
+  d = parent_dir(f);
+  if d == "" { f } else if d == "/" { f[1..f.size()] } else { f[d.size() + 1..f.size()] }
+}
+
+pub fn strip_dot_slash(p: text) -> text {
+  cur = p;
+  while cur.starts_with("./") {
+    cur = cur[2..cur.size()];
+  }
+  cur
+}
+
+fn normalize_abs_path(p: text) -> text {
+  segs: vector<text> = [];
+  for part in p.split('/') {
+    if part == "" || part == "." {
+      continue;
+    }
+    if part == ".." {
+      if len(segs) > 0 {
+        segs = [for k in 0..len(segs) - 1 { segs[k]! }];
+      }
+      continue;
+    }
+    segs += [part];
+  }
+  if len(segs) == 0 { "/" } else { "/{segs.join("/")}" }
+}
+
+pub fn canonical_path(p: text) -> text {
+  if p == "" {
+    return "";
+  }
+  if p.starts_with("/") {
+    return normalize_abs_path(p);
+  }
+  pwd = env_variable("PWD") ?? "";
+  if pwd.starts_with("/") {
+    cand = normalize_abs_path("{pwd}/{p}");
+    if exists(cand) || exists(parent_dir(cand)) {
+      return cand;
+    }
+  }
+  p
+}
+
+pub fn find_pkg_root(f: text) -> text {
+  norm = strip_dot_slash(f);
+  cur = parent_dir(norm);
+  steps = 0;
+  while steps < 16 {
+    steps += 1;
+    toml = if cur == "" { "loft.toml" } else if cur == "/" { "/loft.toml" } else { "{cur}/loft.toml" };
+    if exists(toml) {
+      return if cur == "" { "." } else { cur };
+    }
+    if cur == "" || cur == "/" {
+      break;
+    }
+    cur = parent_dir(cur);
+  }
+  ""
+}
+
+pub fn coverage_rel_path(src: text, test_file: text, pkg_root: text) -> text {
+  if src == "" || pkg_root == "" {
+    return "";
+  }
+  sn = strip_dot_slash(src);
+  tn = strip_dot_slash(test_file);
+  if sn == tn {
+    return "";
+  }
+  if pkg_root == "." {
+    if sn.starts_with("/") || sn.starts_with("../") {
+      return "";
+    }
+    return sn;
+  }
+  rn = strip_dot_slash(pkg_root);
+  pref = if rn == "/" { "/" } else { "{rn}/" };
+  if !sn.starts_with(pref) {
+    return "";
+  }
+  sn[pref.size()..sn.size()]
+}
+
+pub fn display_cov_fn_name(raw: text) -> text {
+  if raw.starts_with("n_") {
+    return raw[2..raw.size()];
+  }
+  if raw.starts_with("t_") {
+    i = 2;
+    n = 0;
+    while i < raw.size() {
+      b = raw.byte_at(i);
+      if b < 48 || b > 57 {
+        break;
+      }
+      n = n * 10 + (b - 48);
+      i += 1;
+    }
+    if i > 2 && n > 0 && i + n < raw.size() && raw.byte_at(i + n) == 95 {
+      ty = raw[i..i + n];
+      rest = raw[i + n + 1..raw.size()];
+      return "{ty}.{rest}";
+    }
+  }
+  raw
+}
+
+fn collect_dir_loft(dir: text, out: &vector<text>) {
+  entries: vector<text> = [];
+  for ent in file(dir).files() {
+    p = ent.path;
+    nm = base_name(p);
+    if nm.starts_with(".") {
+      continue;
+    }
+    entries += [p];
+  }
+  entries.sort();
+  for p in entries {
+    if p.ends_with(".loft") {
+      out += [p];
+    } else if is_dir(p) {
+      nm = base_name(p);
+      if nm != "target" && nm != "node_modules" {
+        collect_dir_loft(p, out);
+      }
+    }
+  }
+}
+
+pub fn collect_test_specs(inputs: vector<text>) -> vector<text> {
+  eff = if len(inputs) == 0 { ["."] } else { inputs };
+  out: vector<text> = [];
+  for inp in eff {
+    if inp.find("::") != null || inp.ends_with(".loft") {
+      out += [inp];
+    } else if exists("{inp}/tests") && is_dir("{inp}/tests") && exists("{inp}/loft.toml") {
+      collect_dir_loft("{inp}/tests", out);
+    } else if exists(inp) && is_dir(inp) {
+      collect_dir_loft(inp, out);
+    } else {
+      out += [inp];
+    }
+  }
+  out
+}

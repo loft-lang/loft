@@ -1,0 +1,1 @@
+fn main() { w = [11, 22, 33, 44]; c = ""; for x in rev(w[1..]) { c += "{x},"; } println("{c}"); }

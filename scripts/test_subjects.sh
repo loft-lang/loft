@@ -271,9 +271,9 @@ changed_filter() {
         for b in wrap native; do
           [[ "$seen" == *" $b "* ]] || { seen="$seen$b "; parts+=("binary($b)"); }
         done ;;
-      selfhost/*)
-        # Only `selfhost`, `crt_bodies` and `doc_hygiene` read `selfhost/` (`ownership_oracle`
-        # sweeps `selfhost/front/cells/` via `LIFETIME_PATHS` above).
+      selfhost/*|lib/loft_*)
+        # Only `selfhost`, `crt_bodies` and `doc_hygiene` read `selfhost/` and `lib/loft_*`
+        # (`ownership_oracle` sweeps `selfhost/front/cells/` via `LIFETIME_PATHS` above).
         for b in selfhost crt_bodies doc_hygiene; do
           [[ "$seen" == *" $b "* ]] || { seen="$seen$b "; parts+=("binary($b)"); }
         done ;;

@@ -1,0 +1,158 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 / @PLN239 P2 S2 — `src/opt/alias_guards.rs` transcribed: lower every store guard
+// (`OpFreeRefIfDistinct(w, r)` and `if OpDistinctStore(w, r) { if OpConvBoolFromRef(w) <hook> }`)
+// between two names in different may-alias classes.
+
+use ir;
+use scope_fn;
+use lower;
+use ir_pass_tree;
+use scope_alias_partition;
+
+struct GuardPair {
+  w: integer,
+  r: integer
+}
+
+fn has_pair(pairs: vector<GuardPair>, w: integer, r: integer) -> boolean {
+  for p in pairs {
+    if p.w == w && p.r == r {
+      return true;
+    }
+  }
+  false
+}
+
+fn var_pair(args: vector<ir::Node>) -> GuardPair? {
+  if len(args) != 2 {
+    return null;
+  }
+  a = ir_pass_tree::var_of(args[0]!) ?? -1;
+  b_var = ir_pass_tree::var_of(args[1]!) ?? -1;
+  if a < 0 || b_var < 0 {
+    return null;
+  }
+  GuardPair { w: a, r: b_var }
+}
+
+fn hook_tests_presence(t: ir::Node, w: integer, present: integer) -> boolean {
+  match scope_fn::unspan(t) {
+    NdIf { cond, f } => {
+      if !(scope_fn::unspan(f) is NdNull) {
+        return false;
+      }
+      match scope_fn::unspan(cond) {
+        NdCall { def_nr: g, args } => g == present && len(args) == 1 && (ir_pass_tree::var_of(args[0]!) ?? -1) == w,
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+fn collect_guards(n: ir::Node, guarded: integer, distinct: integer, present: integer, out: &vector<GuardPair>) {
+  match n {
+    NdCall { def_nr: g, args } => if g == guarded {
+      pr = var_pair(args);
+      if pr != null && !has_pair(out, pr!.w, pr!.r) {
+        out += [pr!];
+      }
+    },
+    NdIf { cond, t, f } => if scope_fn::unspan(f) is NdNull {
+      match scope_fn::unspan(cond) {
+        NdCall { def_nr: dg, args: dargs } => if dg == distinct {
+          dpr = var_pair(dargs);
+          if dpr != null && hook_tests_presence(t, dpr!.w, present) && !has_pair(out, dpr!.w, dpr!.r) {
+            out += [dpr!];
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    collect_guards(ch, guarded, distinct, present, out);
+  }
+}
+
+fn decidable(f: ir::Function, p: scope_alias_partition::Partition, w: integer, r: integer) -> boolean {
+  n = len(f.variables);
+  if w < 0 || w >= n || r < 0 || r >= n || w == r {
+    return false;
+  }
+  vr = f.variables[w]!;
+  !vr.argument
+    && !vr.captured
+    && !vr.skip_free
+    && scope_fn::is_dbref(scope_fn::base(vr.type_def[0] ?? ir::TyVoid))
+    && scope_alias_partition::find(p, w) != scope_alias_partition::find(p, r)
+}
+
+fn rewrite_node(n: ir::Node, guards: vector<GuardPair>, guarded: integer, distinct: integer, present: integer, plain: integer) -> ir::Node {
+  kids = scope_fn::children(n);
+  rebuilt = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { rewrite_node(c, guards, guarded, distinct, present, plain) }]) };
+  match rebuilt {
+    NdCall { def_nr: g, args } => if g == guarded {
+      pr = var_pair(args);
+      if pr != null && has_pair(guards, pr!.w, pr!.r) {
+        return ir::NdCall { def_nr: plain, args: [ir::NdVar { n: pr!.w }] };
+      }
+    },
+    NdIf { cond, t, f } => if scope_fn::unspan(f) is NdNull {
+      match scope_fn::unspan(cond) {
+        NdCall { def_nr: dg, args: dargs } => if dg == distinct {
+          dpr = var_pair(dargs);
+          if dpr != null && has_pair(guards, dpr!.w, dpr!.r) && hook_tests_presence(t, dpr!.w, present) {
+            return t;
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  rebuilt
+}
+
+pub fn rewrite_program(b: ir::Bundle) -> integer {
+  no_ag = env_variable("LOFT_NO_ALIAS_GUARDS") ?? "";
+  if no_ag != "" && no_ag != "0" {
+    return 0;
+  }
+  guarded = lower::find(b, "OpFreeRefIfDistinct") ?? -1;
+  distinct = lower::find(b, "OpDistinctStore") ?? -1;
+  present = lower::find(b, "OpConvBoolFromRef") ?? -1;
+  plain = lower::find(b, "OpFreeRef") ?? -1;
+  if guarded < 0 || plain < 0 {
+    return 0;
+  }
+  total = 0;
+  for d in b.data.definitions {
+    if !ir_pass_tree::has_body(d) || d.name.starts_with("Op") || d.rust != "" || d.native != "" {
+      continue;
+    }
+    code = d.code[0]!;
+    cand: vector<GuardPair> = [];
+    collect_guards(code, guarded, distinct, present, cand);
+    if len(cand) == 0 {
+      continue;
+    }
+    p = scope_alias_partition::partition([code], d.variables, b);
+    kept: vector<GuardPair> = [];
+    for g in cand {
+      if decidable(d.variables, p, g.w, g.r) {
+        kept += [g];
+      }
+    }
+    if len(kept) == 0 {
+      continue;
+    }
+    total += len(kept);
+    d_nr = d#index;
+    b.data.definitions[d_nr].code = [rewrite_node(code, kept, guarded, distinct, present, plain)];
+  }
+  total
+}

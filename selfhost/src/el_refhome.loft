@@ -83,7 +83,7 @@ pub fn check_stored_reference_homes(e: el::El) {
     return;
   }
   for d in e.b.data.definitions {
-    if d.source != el::MAIN_SOURCE || d.def_type != el::DT_FUNCTION {
+    if !el::is_active_source(e, d.source) || d.def_type != el::DT_FUNCTION {
       continue;
     }
     code = d.code[0] ?? ir::NdNull;
@@ -663,8 +663,9 @@ fn life_outlives(caller: boolean, p: vector<integer>, home_path: vector<integer>
   len(p) < len(home_path) && path_starts_with(home_path, p)
 }
 
+// A `&` link is the record it reaches (`@FR-B-Ref-Uniform`), as Rust's `record_def` reads it.
 fn record_def_kt(e: el::El, tp: ir::TypeT) -> integer {
-  match el_types::base(tp) {
+  match el_types::peel_link(tp) {
     TyReference { n: d } => el::def(e, d).known_type,
     TyEnum { n: d, is_ref } => if is_ref { el::def(e, d).known_type } else { -1 },
     _ => -1
@@ -830,7 +831,8 @@ fn walk_root(e: el::El, place: ir::Node) -> integer {
       },
       NdCall { def_nr, args } => {
         nm = el::def(e, def_nr).name;
-        if len(args) == 0 || !(nm == "OpGetField" || nm == "OpVectorRef" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpNewRecord" || nm == "OpGetRecord") {
+        // A `&` argument is spelled as a link to its place (`OpCreateStack`): its root is the place's.
+        if len(args) == 0 || !(nm == "OpGetField" || nm == "OpVectorRef" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpNewRecord" || nm == "OpGetRecord" || nm == "OpCreateStack") {
           return -1;
         }
         cur = el_ir::unspan(args[0]!);
@@ -1010,6 +1012,10 @@ fn walk_call(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
   if cd.def_type != el::DT_FUNCTION || len(args) < 2 {
     return;
   }
+  walk_call_holders(e, w, callee, args);
+  if w.refused {
+    return;
+  }
   buf = match el_ir::unspan(args[-1]!) { NdVar { n: bv } => bv, _ => -1 };
   if buf < 0 || buf >= len(f.variables) || !starts_with(f.variables[buf]!.name, "__ref_") {
     return;
@@ -1131,6 +1137,106 @@ fn has_reference_fields(e: el::El) -> boolean {
       if el_types::is_pointer(a.typedef[0] ?? ir::TyVoid) {
         return true;
       }
+    }
+  }
+  false
+}
+
+// A call whose callee links argument `j`'s record into argument `i`'s holder (Rust's
+// `ParamPair` read by `Walk::call`, each an ARGUMENT POSITION): a `&` parameter the callee writes
+// the reference into, or a record it is handed.  The return buffer is `walk_call`'s own case.
+fn walk_call_holders(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
+  f = el::def(e, w.d_nr).variables;
+  for ha in args {
+    i = ha#index;
+    h = walk_root(e, ha);
+    if h < 0 || h >= len(f.variables) || starts_with(f.variables[h]!.name, "__ref_") {
+      continue;
+    }
+    for ma in args {
+      j = ma#index;
+      if j == i || !links_into(e, callee, j, i, 0) {
+        continue;
+      }
+      home = value_home(e, f, ma);
+      if home < 0 || home == h {
+        continue;
+      }
+      ch_h: vector<integer> = [];
+      caller = ref_chain(f, h, ch_h) < 0;
+      lp = holder_block_life(w, f, h);
+      if !caller && lp == null {
+        continue;
+      }
+      hd0 = hold_for(w, f, home);
+      if hd0 == null {
+        continue;
+      }
+      hd = hd0!;
+      hd.root = el_ir::unspan(ma) is NdVar;
+      w.cur_site = -1;
+      w.cur_lit = false;
+      walk_carry(e, w, h, caller, lp ?? [], [hd]);
+      if w.refused {
+        return;
+      }
+    }
+  }
+}
+
+// The variable of function `f`'s parameter at argument position `pos`, or -1: a local may sit
+// between two parameters, so the two numberings differ (loft#2859).
+fn param_var(e: el::El, f: integer, pos: integer) -> integer {
+  d = el::def(e, f);
+  if pos < 0 || pos >= len(d.attributes) {
+    return -1;
+  }
+  nm = d.attributes[pos]!.name;
+  for v in d.variables.variables {
+    if v.name == nm {
+      return v#index;
+    }
+  }
+  -1
+}
+
+// Does function `f` store a reference to its argument `home` into its argument `holder`
+// (`OpSetDbRef(holder…, pos, home)`), itself or through a callee it hands both to?
+fn links_into(e: el::El, f: integer, home: integer, holder: integer, depth: integer) -> boolean {
+  if depth > 8 || f < 0 || len(el::def(e, f).code) == 0 {
+    return false;
+  }
+  hv = param_var(e, f, home);
+  rv = param_var(e, f, holder);
+  if hv < 0 || rv < 0 {
+    return false;
+  }
+  stores_into(e, el::def(e, f).code[0]!, hv, rv, depth)
+}
+
+fn stores_into(e: el::El, n: ir::Node, hv: integer, rv: integer, depth: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpSetDbRef" && len(args) == 3 && walk_root(e, args[0]!) == rv && root(e, args[2]!) == hv {
+        return true;
+      }
+      if el::def(e, def_nr).def_type == el::DT_FUNCTION {
+        for a in args {
+          for b in args {
+            if a#index != b#index && el_ir::unspan(b) == ir::NdVar { n: hv } && walk_root(e, a) == rv
+              && links_into(e, def_nr, b#index, a#index, depth + 1) {
+              return true;
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if stores_into(e, c, hv, rv, depth) {
+      return true;
     }
   }
   false
@@ -1297,7 +1403,7 @@ fn rotate_list(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, in_loop: b
       el_vars::mark_caller_hidden_buf(vars, partner, "rotate_retbufs_list");
       vars.rot_partners += [buf * 65536 + partner];
     }
-    out += [el_ir::cl(e, "OpPutRef", [ir::NdVar { n: buf }, ir::NdVar { n: partner }]), el_ir::cl(e, "OpPutRef", [ir::NdVar { n: partner }, ir::NdVar { n: target }])];
+    out += [el::cl(e, "OpPutRef", [ir::NdVar { n: buf }, ir::NdVar { n: partner }]), el::cl(e, "OpPutRef", [ir::NdVar { n: partner }, ir::NdVar { n: target }])];
   }
   out
 }

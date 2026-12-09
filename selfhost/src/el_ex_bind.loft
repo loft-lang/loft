@@ -100,9 +100,9 @@ pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
           w = el_vars::work_ref(vars, ir::TyReference { n: td, dep: [] });
           wb = ir::NdVar { n: w };
           copied = ir::TyReference { n: td, dep: [w] };
-          copy = el_ir::v_block([el_ir::v_set(w, ir::NdNull), el_ir::cl(e, "OpDatabase", [wb, kt]), el_ir::cl(e, "OpCopyRecord", [x.code, wb, kt]), wb], copied, "materialized_capture_bind");
+          copy = el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [wb, kt]), el::cl(e, "OpCopyRecord", [x.code, wb, kt]), wb], copied, "materialized_capture_bind");
           ntp = if x.tp is TyOptional { ir::TyOptional { inner: copied } } else { copied };
-          return ex(el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [x.code]), el_ir::cl(e, "OpNullRefSentinel", []), copy), ntp);
+          return ex(el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), el::cl(e, "OpNullRefSentinel", []), copy), ntp);
         }
       },
       _ => {}
@@ -132,7 +132,7 @@ pub fn discharge_seeded(e: el::El, code: ir::Node) -> ir::Node? {
       match el_ir::unspan(acc) {
         NdCall { def_nr: ad, args: aa } => {
           if el::def(e, ad).name == "OpGetVector" {
-            nacc = el_ir::cl(e, "OpGetVectorNullable", aa);
+            nacc = el::cl(e, "OpGetVectorNullable", aa);
             last = el_ir::replace_subtree(last, acc, nacc);
             items[len(items) - 1] = last;
             acc = nacc;
@@ -140,7 +140,7 @@ pub fn discharge_seeded(e: el::El, code: ir::Node) -> ir::Node? {
         },
         _ => {}
       }
-      seed = el_ir::v_if(el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromInt", [el_ir::cl(e, "OpGetInt", [acc, off])])]), el_ir::cl(e, "OpSetInt", [acc, off, ir::NdInt { n: 0 }]), ir::NdInsert { items: [] });
+      seed = el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [el::cl(e, "OpGetInt", [acc, off])])]), el::cl(e, "OpSetInt", [acc, off, ir::NdInt { n: 0 }]), ir::NdInsert { items: [] });
       return ir::NdInsert { items: items[..-1] + [seed, items[-1]!] };
     },
     _ => {}
@@ -344,8 +344,8 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
     if bnm != "" && brec >= 0 && el::def_nr(e, "main_vector<{bnm}>") >= 0 {
       el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
       return ex(ir::NdInsert { items: [
-        el_ir::cl(e, "OpClearVector", [ir::NdVar { n: v }]),
-        el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: v }, x.code, ir::NdInt { n: brec }])
+        el::cl(e, "OpClearVector", [ir::NdVar { n: v }]),
+        el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, x.code, ir::NdInt { n: brec }])
       ] }, ir::TyVoid);
     }
   }
@@ -422,10 +422,10 @@ pub fn vec_copy_ops(e: el::El, vars: el_vars::Vars, v: integer, src: ir::Node, e
   db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
   el_vars::depend(vars, v, db);
   [
-    el_ir::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
-    el_ir::v_set(v, el_ir::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
-    el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
-    el_ir::cl(e, if replace { "OpReplaceVector" } else { "OpAppendVector" }, [ir::NdVar { n: v }, src, ir::NdInt { n: rec }])
+    el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
+    el_ir::v_set(v, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
+    el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+    el::cl(e, if replace { "OpReplaceVector" } else { "OpAppendVector" }, [ir::NdVar { n: v }, src, ir::NdInt { n: rec }])
   ]
 }
 
@@ -471,12 +471,12 @@ pub fn jo_arm_copy(e: el::El, vars: el_vars::Vars, b: Ex) -> Ex? {
     db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
     el_vars::depend(vars, o, db);
     ops += [
-      el_ir::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
-      el_ir::v_set(o, el_ir::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
-      el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
+      el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
+      el_ir::v_set(o, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
+      el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
     ];
   }
-  ops += [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: o }]), el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: o }, ir::NdVar { n: v }, ir::NdInt { n: rec }]), ir::NdVar { n: o }];
+  ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: o }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: o }, ir::NdVar { n: v }, ir::NdInt { n: rec }]), ir::NdVar { n: o }];
   owned_t = ir::TyVector { inner: elm, dep: [o] };
   single = match el_ir::unspan(b.code) { NdVar { n: _ } => true, NdBlock { block } => len(block[0].operators) == 1, _ => false };
   if !single {

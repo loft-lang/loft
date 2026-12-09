@@ -308,14 +308,14 @@ pub fn dn4_cast(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, 
   }
   c = const_int(e, code);
   if c != null {
-    return if c! < lo || c! > hi { el_ir::cl(e, "OpConvIntFromNull", []) } else { code };
+    return if c! < lo || c! > hi { el::cl(e, "OpConvIntFromNull", []) } else { code };
   }
   tmp = el_vars::create_unique(vars, "_dn4", src);
   t = ir::NdVar { n: tmp };
-  nl = el_ir::cl(e, "OpConvIntFromNull", []);
+  nl = el::cl(e, "OpConvIntFromNull", []);
   // (A bound past `i32` is a 64-bit literal, `int_literal`: `u32`'s `4294967295i64`.)
-  inner = el_ir::v_if(el_ir::cl(e, "OpLeInt", [t, int_literal(hi)]), t, nl);
-  outer = el_ir::v_if(el_ir::cl(e, "OpLeInt", [int_literal(lo), t]), inner, nl);
+  inner = el_ir::v_if(el::cl(e, "OpLeInt", [t, int_literal(hi)]), t, nl);
+  outer = el_ir::v_if(el::cl(e, "OpLeInt", [int_literal(lo), t]), inner, nl);
   el_ir::v_block([el_ir::v_set(tmp, code), outer], res, "dn4cast")
 }
 
@@ -454,7 +454,7 @@ pub fn guard_range(e: el::El, code: ir::Node, target: ir::TypeT, source: ir::Typ
   c = const_int(e, code);
   if c != null {
     if c! < lo || c! > hi {
-      return if nullable { el_ir::cl(e, "OpConvIntFromNull", []) } else { ir::NdLong { n: dflt } };
+      return if nullable { el::cl(e, "OpConvIntFromNull", []) } else { ir::NdLong { n: dflt } };
     }
     return code;
   }
@@ -466,7 +466,7 @@ pub fn guard_range(e: el::El, code: ir::Node, target: ir::TypeT, source: ir::Typ
     },
     _ => {}
   }
-  el_ir::cl(e, "OpRangeDefault", [code, ir::NdLong { n: lo }, ir::NdLong { n: hi }, ir::NdLong { n: dflt }])
+  el::cl(e, "OpRangeDefault", [code, ir::NdLong { n: lo }, ir::NdLong { n: hi }, ir::NdLong { n: dflt }])
 }
 
 // `Parser::guard_compound_range` (loft#1009): a compound step into a slot that declares a range —
@@ -494,7 +494,7 @@ pub fn guard_compound(e: el::El, code: ir::Node, target: ir::TypeT, nullable: bo
   if calls_op(e, code, "OpNarrow32") && r.lo <= -2147483647 && r.hi >= 2147483647 && dflt == null {
     return code;
   }
-  el_ir::cl(e, "OpRangeDefault", [code, ir::NdLong { n: r.lo }, ir::NdLong { n: r.hi }, ir::NdLong { n: dflt }])
+  el::cl(e, "OpRangeDefault", [code, ir::NdLong { n: r.lo }, ir::NdLong { n: r.hi }, ir::NdLong { n: dflt }])
 }
 
 fn calls_op(e: el::El, n: ir::Node, name: text) -> boolean {
@@ -633,7 +633,7 @@ pub fn width32_store(e: el::El, code: ir::Node, src: ir::TypeT, dst: ir::TypeT) 
   if calls_op(e, code, "OpNarrow32") {
     return code;
   }
-  el_ir::cl(e, "OpNarrow32", [code])
+  el::cl(e, "OpNarrow32", [code])
 }
 
 // `Parser::narrow_into_u32_with_default` (`@FR-I-Narrow-U32`): a value narrowed into a non-null
@@ -649,7 +649,7 @@ pub fn into_u32_with_default(e: el::El, code: ir::Node, should: ir::TypeT) -> ir
   if e.first_pass || calls_op(e, code, "OpRangeDefault") {
     return code;
   }
-  el_ir::cl(e, "OpRangeDefault", [code, ir::NdLong { n: 0 }, ir::NdLong { n: 4294967295 }, ir::NdLong { n: 0 }])
+  el::cl(e, "OpRangeDefault", [code, ir::NdLong { n: 0 }, ir::NdLong { n: 4294967295 }, ir::NdLong { n: 0 }])
 }
 
 // `Parser::is_narrowing_int_store`, the one test every implicit integer store asks (`@FR-I-Sub`).
@@ -913,6 +913,9 @@ fn is_nullable_slot(e: el::El, tp: ir::TypeT) -> boolean {
 }
 
 fn nstore_place_what(e: el::El) -> text {
+  if e.nstore_what != "" {
+    return e.nstore_what;
+  }
   at = e.at;
   if at < 0 || at >= len(e.p.src) {
     return "the slot";
@@ -1016,7 +1019,7 @@ fn report_narrowing_if_applicable(e: el::El, vars: el_vars::Vars, code: ir::Node
   el::diag_error(
     e,
     e.at,
-    "cannot implicitly narrow {src_desc} to {dst_nm} — cast explicitly with `as {dst_nm}` or `{dst_nm}?`"
+    "cannot implicitly narrow {src_desc} to {dst_nm} (may lose data) — cast explicitly with `as {dst_nm}` or `{dst_nm}?`"
   );
 }
 
@@ -1139,7 +1142,12 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         nm = source_type_name(e, inner);
         dst_nm = source_type_name(e, should);
         what = nstore_place_what(e);
-        cure = "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare {what} `{dst_nm}?` (`?` takes the type's default — only when that default is the answer)";
+        decl_clause = if !what.starts_with("parameter") && what != "the yielded value" && what != "the index" && !dst_nm.starts_with("(") {
+          "; or declare {what} `{dst_nm}?` (`?` takes the type's default — only when that default is the answer)"
+        } else {
+          ""
+        };
+        cure = "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`{decl_clause}";
         if narrow_target {
           el::diag_error(e, e.at, "a nullable `{nm}?` cannot be stored into {what} of the non-null type `{dst_nm}` — {cure}");
           return null;
@@ -1168,6 +1176,45 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
     report_narrowing_if_applicable(e, vars, code, src, should);
   }
   res
+}
+
+// `@FR-N-Store` on an index or slice bound (`"the index"`, lenient on narrow ints).
+pub fn check_nullable_index(e: el::El, at_tok: integer, tp: ir::TypeT) {
+  if e.first_pass || e.source != el::MAIN_SOURCE || (env_variable("LOFT_NO_NULLFLOW") ?? "") != "" {
+    return;
+  }
+  match tp {
+    TyOptional { inner } => {
+      nm = source_type_name(e, inner);
+      cure = "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`";
+      el::diag_warn(e, "nullable-into-non-null", at_tok, "a nullable `{nm}?` is stored into the index of the non-null type `integer` — it becomes null there; {cure}");
+    },
+    _ => {}
+  }
+}
+
+// `@FR-N-Store` at a call argument (`process_call_args`): `callee_name` from `d`, exempting
+// null-transparent scalar builtins (`abs`, `min`, `max`, `clamp`, …).
+pub fn convert_call_arg(e: el::El, vars: el_vars::Vars, d: integer, param_nr: integer, code: ir::Node, src: ir::TypeT, should: ir::TypeT, orig_name: text) -> ir::Node? {
+  def = el::def(e, d);
+  cn = orig_name;
+  if def.synthetic == "dynamic_dispatcher" {
+    da = cn.find("__dyn_") ?? (cn.find("__sel_") ?? -1);
+    if da > 0 {
+      cn = cn[0..da];
+    }
+  } else if cn.starts_with("#") {
+    cn = cn[1..cn.size()];
+  }
+  null_trans = cn == "abs" || cn == "min" || cn == "max" || cn == "clamp" || cn == "floor" || cn == "ceil" || cn == "round" || cn == "sin" || cn == "cos" || cn == "tan" || cn == "atan" || cn == "exp";
+  if null_trans {
+    return convert_admitting(e, vars, code, src, should);
+  }
+  prev = e.nstore_what;
+  e.nstore_what = "parameter {param_nr + 1} of `{cn}`";
+  r = convert_store(e, vars, code, src, should);
+  e.nstore_what = prev;
+  r
 }
 
 // `convert_admitting`, an operator's argument: as a store, and a nullable value read as its base

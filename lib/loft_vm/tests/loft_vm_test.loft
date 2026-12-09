@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @FR-Art-Name — standalone testbed for `loft_vm` (@PLN242 L3).
+
+use native_names;
+
+fn test_vm_native_dispatch_table() {
+  ns = native_names::stdlib_names();
+  assert(ns.len() > 50, "vm native table carries stdlib entries: {ns.len()}");
+  assert(ns[0] == "n_assert", "slot 0 is n_assert");
+}

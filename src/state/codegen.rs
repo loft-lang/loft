@@ -2778,7 +2778,6 @@ impl State {
             }
             let ReBind {
                 s1_substituted,
-                rhs_reads_v,
                 entry_w,
                 owned_ref,
                 witnessed,
@@ -3068,19 +3067,19 @@ impl State {
                         self.code_add(bump);
                         stack.grow(bump);
                     }
-                    // #360: when the RHS call READS `v` (stash_old_for_post_free),
-                    // the slot re-init is emitted AFTER the call evaluates —
-                    // see the copy emission below — so the call's arguments
-                    // still see v's old store.  For every other shape the
-                    // re-init stays here, before the copy sequence.
-                    // A witnessed local whose value READS it keeps its slot until the
-                    // call has run (@FR-O-Detach) and takes the fresh store afterwards.
+                    // #360, @FR-O-Detach: where the RHS call can READ `v` the slot re-init is
+                    // emitted AFTER the call evaluates — see the copy emission below — so the
+                    // call's arguments still see v's old store: a stashed displaced store, a
+                    // witnessed local's, and a store the call moves into the callee
+                    // (`ReBind::resets_after_call`).  For every other shape the re-init stays
+                    // here, before the copy sequence.
                     //
                     // The slot is reset here, before the call, so `v` names no store a callee
                     // could be handed again; the store itself is made once, after the call, by
                     // the `OpDatabase` the copy lands in — as the C backend makes it.  Made here
                     // too, it was claimed, reset and claimed again (STORE_MODEL D43).
-                    let alloc_after = stash_old_for_post_free || (witnessed && rhs_reads_v);
+                    let alloc_after = rb.resets_after_call();
+                    debug_assert!(!stash_old_for_post_free || alloc_after);
                     // An exchange keeps `v`'s store: the slot keeps naming it, and the copy
                     // below exchanges the answer into it (`ReBind::exchange`, STORE_MODEL D43).
                     if !alloc_after && !rb.exchange {
@@ -3614,6 +3613,45 @@ impl State {
         stack.add_op("OpCopyRefOrNull", self);
         self.code_add(stack.var_pos(v));
         self.code_add(tp | crate::keys::COPY_EXCHANGE_KEEPS_SOURCE);
+        self.code_put(end, (self.code_pos - end - 4) as i32);
+    }
+
+    /// `OpReplaceKeyed(src, dest, tp, held…)` whose source-free spares a store one of `held`
+    /// holds after the call (`@FR-O-Move`): the answer's store is compared against each, and
+    /// the replace frees the answer only where all differ — the store-number compare
+    /// [`Self::copy_answer_freeing_unless_held`] makes for a copy bind, and the C writer's.
+    fn replace_keyed_unless_held(&mut self, stack: &mut Stack, ops: [&Value; 3], held: &[Value]) {
+        let [src, dest, tp] = ops;
+        let Value::Int(raw) = tp.unspan() else {
+            panic!("OpReplaceKeyed's type is no literal")
+        };
+        let raw = u16::try_from(*raw).expect("OpReplaceKeyed's type fits a u16");
+        self.generate(src, stack, false);
+        self.generate(dest, stack, false);
+        // Two references on the eval stack, the answer below the destination.
+        let answer_at = stack.position - 2 * stack.step(size_of::<crate::keys::DbRef>() as u16);
+        let mut keeps = Vec::with_capacity(held.len());
+        for h in held {
+            self.push_stacked_ref(stack, answer_at);
+            self.generate(h, stack, false);
+            stack.add_op("OpDistinctStore", self);
+            stack.add_op("OpGotoFalseWord", self);
+            keeps.push(self.code_pos);
+            self.code_add(0i32);
+        }
+        let level = stack.position;
+        stack.add_op("OpReplaceKeyed", self);
+        self.code_add(raw);
+        stack.add_op("OpGotoWord", self);
+        let end = self.code_pos;
+        self.code_add(0i32);
+        for k in keeps {
+            self.code_put(k, (self.code_pos - k - 4) as i32);
+        }
+        // Kept: the answer is an argument's store, so it is neither freed nor exchanged.
+        stack.position = level;
+        stack.add_op("OpReplaceKeyed", self);
+        self.code_add(raw & !0x8000);
         self.code_put(end, (self.code_pos - end - 4) as i32);
     }
 
@@ -4494,6 +4532,13 @@ impl State {
              (@FR-G-Mono)",
             stack.data.def(op).name()
         );
+        if let [src, dest, tp, held @ ..] = parameters
+            && !held.is_empty()
+            && stack.data.def(op).name() == "OpReplaceKeyed"
+        {
+            self.replace_keyed_unless_held(stack, [src, dest, tp], held);
+            return Type::Void;
+        }
         if let Some(f) = fusable_int(stack, op, parameters) {
             self.emit_fused_int(stack, &f, None);
             return stack.data.def(op).returned().clone();

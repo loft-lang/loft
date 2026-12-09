@@ -40,6 +40,7 @@ fn rule_of(kind: &str) -> &'static str {
         "out-of-scope" => "@FR-B-Scope",
         "unwritten-free" => "@FR-H-Free",
         "copied-lease" => "@FR-H-Lease",
+        "reset-read" => "@FR-O-Detach",
         // A double end and a wrong end both break the single owner's one release.
         _ => "@FR-O-Borrow",
     }

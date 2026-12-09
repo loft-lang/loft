@@ -11,6 +11,7 @@
 
 use ir;
 use scope_fn;
+use scope;
 use ir_pass_tree;
 
 struct Ops {
@@ -434,8 +435,10 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
       continue;
     }
     d_nr = d#index;
+    prev_iv = scope::intervals(code, d.variables, scope::ops_of(b));
+    lr = ir_pass_tree::LoopRanges { rows: [ir_pass_tree::saved_loops(d_nr, prev_iv)] };
     b.data.definitions[d_nr].code = [replace_loops(code, code, o)];
-    ir_pass_tree::relayout(b, d_nr);
+    ir_pass_tree::relayout_with(b, d_nr, lr);
     total += 1;
   }
   total

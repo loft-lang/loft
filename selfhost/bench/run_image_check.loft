@@ -8,6 +8,7 @@
 // names), and its operator table the trace's `op` lines' number and name.  Usage: `loft --lib
 // selfhost/src selfhost/bench/run_image_check.loft <image> [<code out>]` — with the second
 // argument it also writes the image's code stream there, byte for byte.
+use loft_ir;
 use ir;
 use load;
 

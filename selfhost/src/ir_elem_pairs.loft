@@ -19,6 +19,7 @@ use binds;
 use opt_vr_layout;
 use opt_vr_disturb;
 use ir_pass_tree;
+use scope_view_walk;
 
 pub const NONE = 65535;
 pub const ANY = 4294967295;
@@ -306,71 +307,8 @@ struct VPlace {
 // `use_analysis::view_source_place_depth`: `projection_walk` counting the two nullable element
 // reads as projections; null for no place.
 fn view_source_place_depth(b: ir::Bundle, value: ir::Node) -> VPlace? {
-  cur = value;
-  field = ANY;
-  elems = 0;
-  in_run = false;
-  for _ in 0..100000 {
-    u = scope_fn::unspan(cur);
-    match u {
-      NdIf { cond, t, f } => {
-        sv = own::variant_check_subject(b, t, f);
-        if sv != null {
-          return VPlace { v: sv!, f: field, depth: elems };
-        }
-        if binds::tag_read_payload(b, cond, t, f) {
-          cur = t;
-          continue;
-        }
-        return null;
-      },
-      NdCall { def_nr, args } => {
-        name = def_name(b, def_nr);
-        if !(own::is_projection_op(b, def_nr) || name == "OpGetVectorNullable" || name == "OpVectorRefNullable") {
-          return null;
-        }
-        if name == "OpGetField" {
-          off = arg_int(args, 1);
-          if off != null {
-            field = if in_run && field != ANY { field + off! } else { off! };
-          }
-          in_run = true;
-        } else {
-          elems = if elems < 255 { elems + 1 } else { 255 };
-          in_run = false;
-        }
-        if len(args) == 0 {
-          return null;
-        }
-        first = args[0]!;
-        dv = discharged_variable(first);
-        next = if dv is NdNull { scope_fn::unspan(first) } else { dv };
-        match next {
-          NdVar { n } => return VPlace { v: n, f: field, depth: elems },
-          _ => { cur = next; },
-        }
-      },
-      _ => return null,
-    }
-  }
-  null
-}
-
-// `use_analysis::discharged_variable`: an `ncr` block `{ if … else null; v }` as `v`.
-fn discharged_variable(v: ir::Node) -> ir::Node {
-  match scope_fn::unspan(v) {
-    NdBlock { block } => {
-      bl = block[0]!;
-      if bl.name == "ncr" && len(bl.operators) == 2 {
-        ok_test = match scope_fn::unspan(bl.operators[0]!) { NdIf { f } => scope_fn::unspan(f) is NdNull, _ => false };
-        if ok_test && (scope_fn::unspan(bl.operators[1]!) is NdVar) {
-          return scope_fn::unspan(bl.operators[1]!);
-        }
-      }
-      ir::NdNull
-    },
-    _ => ir::NdNull,
-  }
+  vp = scope_view_walk::view_source_place_depth(b, value);
+  if vp == null { null } else { VPlace { v: vp!.v, f: vp!.f, depth: vp!.depth } }
 }
 
 // The bindings a surrounding value block made: variable and value, pairwise.

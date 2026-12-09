@@ -338,6 +338,23 @@ impl Run<'_> {
         (s, Val { pts, corr })
     }
 
+    /// Is `x` a KEYED collection whose re-mint clears the whole store its name holds?  A keyed
+    /// type has no place mint (`Stores::mint_at_place` takes a vector wrapper only), so where
+    /// `x` views a keyed FIELD, the re-mint clears the record holding that field too.
+    /// `LOFT_RECORDS_NO_KEYED_REMINT_ENDS=1` answers no.
+    pub(super) fn keyed_remint(&self, x: u16) -> bool {
+        let vars = &self.data.def(self.d_nr).variables;
+        x < vars.count() && !keyed_remint_off() && crate::data::is_keyed(vars.tp(x))
+    }
+
+    /// Does the keyed re-mint of `x` end the record `r` names — the container whose INLINE
+    /// field `x` views (`x = OpGetField(r, …)`, `Run::field_views`; `@FR-O-Detach`)?  A keyed
+    /// field read through a stored reference (a closure's capture, `OpGetDbRef`) names the
+    /// collection's own store, whose re-mint is the replacement the write asks for.
+    pub(super) fn keyed_remint_container(&self, x: u16, r: u16) -> bool {
+        self.keyed_remint(x) && self.field_views.get(&x).is_some_and(|rs| rs.contains(&r))
+    }
+
     /// `OpDatabase(x)` on a store `x` still names re-initialises it in place, so a record built
     /// inside it (`r = OpPlaceRecord(x, …)`, [`State::placed`]) is gone: `r` names an ended
     /// generation of the store from here, and a use of it is a use after its end
@@ -354,7 +371,10 @@ impl Run<'_> {
     /// re-mint of the buffer it may name, ahead of that copy, clears what the copy then reads
     /// (loft#2673: `palt(p) ?? p` copied a cleared record into the buffer it was).
     /// `LOFT_RECORDS_NO_REMINT_ENDS_ALIASES=1` leaves such a name live.
-    pub(super) fn remint_ends_placed(&mut self, st: &mut State, x: u16, kept: &Pts) {
+    ///
+    /// `whole`: the re-mint is an `OpDatabase`, which clears the whole store, so a keyed `x`
+    /// viewing a field ends the record holding it too ([`Run::keyed_remint_container`]).
+    pub(super) fn remint_ends_placed(&mut self, st: &mut State, x: u16, kept: &Pts, whole: bool) {
         let placed: Vec<u16> = st
             .placed
             .iter()
@@ -375,6 +395,9 @@ impl Run<'_> {
                 vars.tp(x).base(),
                 crate::data::Type::Reference(_, _) | crate::data::Type::Enum(_, true, _)
             );
+        // `whole`: an `OpDatabase`, which clears the store; `OpReplaceKeyed` clears the
+        // collection's own records only, and the record holding it stays.
+        let keyed = whole && self.keyed_remint(x);
         for k in Self::stores_of(kept) {
             let held_by_x = Self::pts(st, x)
                 .iter()
@@ -389,7 +412,7 @@ impl Run<'_> {
             // name — so its re-mint ends no alias (`capture_takeover::ESCAPE_MOVE`).
             if aliases_end
                 && held_by_x
-                && record
+                && (record || keyed)
                 && !is_link(x)
                 && !self.escape_moved.contains(&x)
                 && info_of(st, k).has(LIVE)
@@ -399,6 +422,7 @@ impl Run<'_> {
                         && !gone.contains(&r)
                         && p.contains(&Pt::Store(k))
                         && !is_link(r)
+                        && (record || (keyed && self.keyed_remint_container(x, r)))
                         && (!self.var_name(r).starts_with("__")
                             || self.var_name(r).starts_with("___ret_join_"))
                     {
@@ -408,6 +432,14 @@ impl Run<'_> {
             }
             if gone.is_empty() {
                 continue;
+            }
+            if keyed {
+                let ended: Vec<u16> = gone
+                    .iter()
+                    .copied()
+                    .filter(|r| self.keyed_remint_container(x, *r))
+                    .collect();
+                self.keyed_ended.extend(ended);
             }
             let old = SKey {
                 site: k.site,
@@ -841,6 +873,20 @@ impl Run<'_> {
             // null (or names a freed store): a callee filling its hidden buffer answers the
             // caller's store, not one of its own (`state/io.rs::database`).
             let cur = Self::pts(&st, x);
+            // A keyed re-mint through a view of a field of the CALLER's record clears the
+            // caller's store (`keyed_remint_container`): a store this frame does not own ends.
+            for p in &cur {
+                if let Pt::Param(r) = *p
+                    && self.keyed_remint_container(x, r)
+                {
+                    let (xn, rn) = (self.var_name(x), self.var_name(r));
+                    self.find(
+                        "wrong-end",
+                        u32::MAX,
+                        format!("the re-mint of {xn} clears the caller's store `{rn}`"),
+                    );
+                }
+            }
             let kept: Pts = cur
                 .iter()
                 .copied()
@@ -856,7 +902,8 @@ impl Run<'_> {
                 })
                 .collect();
             let mut st = st;
-            self.remint_ends_placed(&mut st, x, &kept);
+            self.keyed_ended.clear();
+            self.remint_ends_placed(&mut st, x, &kept, true);
             // A re-minted store holds new content, with a lease of its own.
             for k in Self::stores_of(&kept) {
                 st.dropped.remove(&k);
@@ -1107,15 +1154,19 @@ impl Run<'_> {
             self.args(args, st)?
         };
         // A copy that frees its source store (`COPY_FREE_SOURCE`, `OpSets::freed_source`):
-        // the source's stores end here, except one the destination names or a bracket
-        // protects, whose release the runtime declines.  A source that is no variable (a
+        // the source's stores end here, except one the destination names, one a trailing
+        // operand holds (the keyed replace's guarded arguments, compared after the call), or
+        // one a bracket protects: the runtime declines each.  A source that is no variable (a
         // join `if c { keep } else { mk() }`) frees what its value names.
         if let Some((src, dst)) = self.data.op_sets().freed_source(d, args) {
             let x = Self::first_var(args, src).or_else(|| args.get(src).and_then(Self::tail_var));
+            let params = self.data.def(d).attributes().len();
+            let held = || vals.iter().skip(params).map(|v| v.pts.clone());
             let kept: BTreeSet<SKey> = vals
                 .get(dst)
                 .map(|v| v.pts.clone())
                 .into_iter()
+                .chain(held())
                 .chain(self.protected.iter().map(|p| Self::pts(&s, *p)))
                 .flat_map(|pts| Self::stores_of(&pts))
                 .collect();
@@ -1128,6 +1179,7 @@ impl Run<'_> {
                 .get(dst)
                 .map(|v| v.pts.clone())
                 .into_iter()
+                .chain(held())
                 .chain(self.protected.iter().map(|p| Self::pts(&s, *p)))
                 .flat_map(|pts| {
                     pts.into_iter()
@@ -1513,7 +1565,7 @@ impl Run<'_> {
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_REMINT_ENDS_PLACED").is_some())
         {
             let kept = Self::pts(&s, dst);
-            self.remint_ends_placed(&mut s, dst, &kept);
+            self.remint_ends_placed(&mut s, dst, &kept, false);
         }
         // `OpEvacuate(h, fld, owner, tp)` copies the record `h`'s reference names, where it
         // lives in `owner`'s store, into `h`'s own and re-points the reference there
@@ -2072,7 +2124,7 @@ impl Run<'_> {
                 && replaces_keyed_in_place(self.data, d, i, 0)
             {
                 let kept = Self::pts(s, *w);
-                self.remint_ends_placed(s, *w, &kept);
+                self.remint_ends_placed(s, *w, &kept, false);
             }
             let write = write_back_of(self.data, d, i);
             if write == WriteBack::None {
@@ -2419,4 +2471,10 @@ fn top_write_back_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
     } else {
         WriteBack::None
     }
+}
+
+/// `LOFT_RECORDS_NO_KEYED_REMINT_ENDS=1`: a keyed collection's in-place re-mint ends no record
+/// of the store it clears (`Run::remint_ends_placed`).
+fn keyed_remint_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_KEYED_REMINT_ENDS").is_some())
 }

@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @FR-Art-Name — standalone testbed for `loft_testkit` (@PLN242 L1).
+
+use loft_testkit;
+use lil_stage_wire;
+use lil_test_ann;
+
+fn test_stage_wire_and_annotations_roundtrip() {
+  r = lil_stage_wire::empty_row("suite.loft::test_ok", "suite.loft");
+  r.stop_reason = "clean";
+  r.diag_lines = ["boom\tline 2"];
+  parsed = lil_stage_wire::parse_row(lil_stage_wire::format_row(r));
+  assert(parsed.spec == "suite.loft::test_ok", "spec roundtrip");
+  assert(parsed.stop_reason == "clean", "stop_reason roundtrip");
+  assert(parsed.diag_lines.len() == 1, "list len roundtrip");
+  assert(parsed.diag_lines[0] == "boom\tline 2", "escaped tab roundtrip");
+  sel = lil_test_ann::parse_selector("foo/bar.loft::test_one");
+  assert(sel.path == "foo/bar.loft", "selector path");
+  assert(sel.has_filter && sel.names.len() == 1 && sel.names[0] == "test_one", "selector filter");
+}

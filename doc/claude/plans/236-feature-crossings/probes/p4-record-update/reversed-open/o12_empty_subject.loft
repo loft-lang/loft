@@ -1,0 +1,1 @@
+fn main() { w: vector<integer> = []; a = w[rev(0..)]; println("{a} {len(a)}"); }

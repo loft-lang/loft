@@ -13,9 +13,10 @@
 // library build exports (`native_adopt::mark_exports`).  The passes read it (a native function
 // keeps its signature) and the scoped image is taken before it is set.  It is also what the
 // `fact:` rows compare the stored facts the report does not print against.
+use loft_ir;
+use loft_opt;
 use load;
 use report;
-use el;
 use ir_passes;
 
 fn main() {
@@ -37,9 +38,9 @@ fn main() {
   // `no_prefill` (`@FR-R-CompleteWrite`), and a closure record's capture field layout
   // (`sync_capture_ownership`).  A definition that differs is named on a `fact:` row.
   if post != null {
-    for r in ir_passes::fact_rows(b!, post!, el::std_count(std!)) {
+    for r in ir_passes::fact_rows(b!, post!, load::std_count(std!)) {
       println("fact: {r}");
     }
   }
-  print(report::defs_report(b!, el::std_count(std!)));
+  print(report::defs_report(b!, load::std_count(std!)));
 }

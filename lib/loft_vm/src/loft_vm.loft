@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @PLN242 — `loft_vm` compiler/runtime library package entry.
+
+use crt;
+use loft_ir;
+use state;
+use state_ops;
+use fill;
+use fill_run;
+use natives;
+use native_names;
+use native_table;
+use files;
+use run;

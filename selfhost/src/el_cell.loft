@@ -122,7 +122,7 @@ pub fn flip(e: el::El, vars: el_vars::Vars) -> vector<ir::Node> {
       el_vars::set_name(vars, n.name, sh);
       vt = value_of(e, cd);
       // One `Insert` per parameter, each put at the body's start (`boxed_cell_alloc_and_set`).
-      seeds = [ir::NdInsert { items: [el_ir::v_set(sh, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: sh }, ir::NdInt { n: el::def(e, cd).known_type }]), el_ir::cl(e, "OpSet{op_suffix(vt)}", [ir::NdVar { n: sh }, ir::NdInt { n: 0 }, ir::NdVar { n: v }])] }] + seeds;
+      seeds = [ir::NdInsert { items: [el_ir::v_set(sh, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: sh }, ir::NdInt { n: el::def(e, cd).known_type }]), el::cl(e, "OpSet{op_suffix(vt)}", [ir::NdVar { n: sh }, ir::NdInt { n: 0 }, ir::NdVar { n: v }])] }] + seeds;
       continue;
     }
     el_vars::set_var_type(vars, v, ir::TyReference { n: cd, dep: [] });
@@ -170,7 +170,7 @@ fn op_suffix(t: ir::TypeT) -> text {
 // `auto_deref_boxed_scalar`: the cell's value read at `place`, typed as the value (its `?` kept).
 pub fn read(e: el::El, place: ir::Node, cd: integer) -> Ex {
   vt = value_of(e, cd);
-  ex(el_ir::cl(e, "OpGet{op_suffix(vt)}", [place, ir::NdInt { n: 0 }]), vt)
+  ex(el::cl(e, "OpGet{op_suffix(vt)}", [place, ir::NdInt { n: 0 }]), vt)
 }
 
 // The cell a plain-name assignment target writes: the boxed local's own slot, or — in the lambda
@@ -269,11 +269,11 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
         el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
         el_vars::mark_user_appended(vars, c.v, "parse_assign_inner");
         w = el_vars::work_text(vars);
-        return ex(ir::NdInsert { items: [el_ir::cl(e, "OpClearText", [ir::NdVar { n: w }]), el_ir::cl(e, "OpAppendText", [ir::NdVar { n: w }, cur.code]), el_ir::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code]), el_ir::cl(e, setter, [c.place, ir::NdInt { n: 0 }, ir::NdVar { n: w }])] }, ir::TyVoid);
+        return ex(ir::NdInsert { items: [el::cl(e, "OpClearText", [ir::NdVar { n: w }]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, cur.code]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, ir::NdVar { n: w }])] }, ir::TyVoid);
       }
       f = el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
       fv = ir::NdVar { n: f };
-      return ex(ir::NdInsert { items: [el_ir::v_set(f, cur.code), el_ir::cl(e, "OpAppendText", [fv, x.code]), el_ir::cl(e, setter, [c.place, ir::NdInt { n: 0 }, fv])] }, ir::TyVoid);
+      return ex(ir::NdInsert { items: [el_ir::v_set(f, cur.code), el::cl(e, "OpAppendText", [fv, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, fv])] }, ir::TyVoid);
     }
     r = call_op(e, vars, bin, [cur.code, x.code], [vt, x.tp]);
     if el_types::is_unknown(r.tp) {
@@ -312,10 +312,10 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
-  write = el_ir::cl(e, setter, [c.place, ir::NdInt { n: 0 }, conv!]);
+  write = el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, conv!]);
   if c.v >= 0 && (first || !el_vars::was_defined(vars, c.v)) {
     el_vars::set_defined(vars, c.v);
-    return ex(ir::NdInsert { items: [el_ir::v_set(c.v, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: c.v }, ir::NdInt { n: el::def(e, c.cd).known_type }]), write] }, ir::TyVoid);
+    return ex(ir::NdInsert { items: [el_ir::v_set(c.v, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: c.v }, ir::NdInt { n: el::def(e, c.cd).known_type }]), write] }, ir::TyVoid);
   }
   ex(write, ir::TyVoid)
 }

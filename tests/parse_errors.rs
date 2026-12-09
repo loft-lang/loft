@@ -6713,3 +6713,15 @@ fn test() { o: Odd = KB { m: 1, n: 2 }; x = &o.n; x = 9; }"
          at a_link_to_a_field_at_different_offsets_names_the_offsets:2:50",
     );
 }
+
+// `@FR-H-Drop` — a value whose type runs an `OpDrop` hook is read by that hook when the next
+// write displaces it or its scope ends, so a write to it is never a dead assignment: deleting
+// `x = make(7)` or a block's `p = make(1)` deletes a hook's run (a graphics pass held for its
+// begin and end is this shape).  A plain local keeps the warning.
+#[test]
+fn a_droppable_write_is_never_a_dead_assignment() {
+    code!(
+        "struct D { n: integer }\nfn OpDrop(self: D) { print(\"d{self.n} \"); }\nfn make(n: integer) -> D { D { n: n } }\nfn test() {\n  x = make(7);\n  x = make(8);\n  { p = make(1); }\n  { p = make(2); }\n  y = 1;\n  y = 2;\n  assert(y == 2 && x.n == 8);\n}"
+    )
+    .warning("Dead assignment — 'y' is overwritten before being read at a_droppable_write_is_never_a_dead_assignment:9:9");
+}

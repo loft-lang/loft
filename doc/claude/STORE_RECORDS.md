@@ -132,6 +132,7 @@ One walk over the control-flow graph `src/ownership_cfg.rs` already builds:
 | **wrong end** | a free of a foreign store, or of a view |
 | **out of scope** | a use of a variable lies outside the variable's scope (`@FR-B-Scope`) |
 | **unwritten free** | a release some path from the function's entry reaches before any write of the variable (`@FR-H-Free`) |
+| **reset read** | a reassignment resets its local before the call that reads it, so the call is handed null and the store the local held has no owner (`@FR-O-Detach`) |
 
 The last kind is not read off a record.  `src/scope_check.rs` walks the closed program's block
 nesting against the variable table's scopes, under `LOFT_OWN_ORACLE=check-records` and in the
@@ -254,8 +255,9 @@ the free that ended the store (`(ended at line L by OpFreeRefIfDistinct(x))`).  
 of a block is its value is one reading shared with the C writer
 (`op_sets::is_release_statement`): a release after the value, a witness's with its reset
 included, yields none.
-A copy arm's source-free (F9c, F7-copy, R2b) releases the answer's stores except those a
-reference argument holds after the call, as both writers compare.  A callee that
+A copy arm's source-free (F9c, F7-copy, R2b) and the keyed replace's (`OpReplaceKeyed`'s
+trailing operands) release the answer's stores except those a reference argument holds after
+the call, as both writers compare.  A callee that
 writes a fresh value through a `&` argument ends the caller's old store and binds the argument to
 a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain
 parameter argument with no `n_protect_store_frees` witness reports `wrong-end`
@@ -303,7 +305,14 @@ every later read of that field finds the wiped record
 (`LOFT_RECORDS_NO_REMINT_ENDS_PLACED=1` leaves such a record live).  The same re-mint ends the
 record for every other name that may hold the store `h` alone holds (`@FR-O-Detach`): a binding
 left naming a construction temporary's record, read after the temporary's next `OpDatabase`, reads
-the cleared record (`LOFT_RECORDS_NO_REMINT_ENDS_ALIASES=1` leaves such a name live).  A store key
+the cleared record (`LOFT_RECORDS_NO_REMINT_ENDS_ALIASES=1` leaves such a name live).  A KEYED
+local's re-mint clears the whole store it names, since a keyed type has no place mint
+(`Stores::mint_at_place` takes a vector wrapper only).  So a keyed name bound to an INLINE field
+of another record (`x = OpGetField(r, …)`) ends that record: a local's is ended and read after
+its end, and a `&` or by-value parameter's is a `wrong-end` of the caller's store.  A field read
+through a stored reference (a closure's capture, `OpGetDbRef`) names the collection's own store,
+and its re-mint is the replacement the write asks for.  The graph set follows the same re-mint from the names the
+records ended (`LOFT_RECORDS_NO_KEYED_REMINT_ENDS=1` ends only the view).  A store key
 that joins a live generation of its site with an ended one is correlated with the names its live
 part holds, so an alias of one of those reads the live record and an alias of any other name reads
 the end.
@@ -371,7 +380,11 @@ written out per arm as a reassignment is (`scan_set`'s `writes_out`);
 reassignment copied into a fresh store keeps the local's old store protected across the copy
 when the value reads the local (`ReBind::protects_old`, one answer for the code generator and
 the records, beside `ReBind::copies_into_fresh`); `LOFT_NO_FRESH_PROTECTS_OLD=1` leaves it out,
-and the copy's source-free and the stashed free both release it.  A literal buffer adopted by
+and the copy's source-free and the stashed free both release it.  A reassignment copied from a
+call that moves the local in (`t = f@mv(t)`) resets the local only after the call and copies
+into a fresh store, unprotected, since the moved store is the callee's
+(`ReBind::resets_after_call`); `LOFT_NO_MOVED_FRESH=1` resets it before the call, and the
+records report `reset-read`.  A literal buffer adopted by
 an owning local that is assigned again takes no scope-exit free (the local releases its store
 on every path) — a local renamed onto the return buffer included, which releases at exit
 through its entry witness, and a local the exit returns, which the return releases;

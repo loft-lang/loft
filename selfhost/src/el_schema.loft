@@ -29,11 +29,15 @@ struct Gap {
 
 pub const NO_TYPE = 65535;
 
-// `typedef::fill_all`, the part a plain struct reaches: every struct the file declared that has
-// no type number yet is registered, in definition order, then the schema is finished.
-pub fn fill_all(e: el::El, start_def: integer = 0) {
-  // `actual_types_deferred`: the forward references resolve to what their stubs became; a stub
-  // nothing adopted (outside a suspended cyclic `use`) is the undefined type Rust reports.
+// `typedef::actual_types_deferred`: run at the end of every file on both passes before `enum_fn`
+// so same-file forward-reference stubs resolve on attributes/returns and plain enums take their
+// store rows before `enum_fn` builds synthetic dispatchers (`@FR-L-Escape`, loft#2749).
+pub fn actual_types(e: el::El, start_def: integer = 0) {
+  for d in start_def..len(e.b.data.definitions) {
+    if el::def(e, d).def_type == el::DT_STRUCT {
+      e.b.data.definitions[d].returned = [ir::TyReference { n: d, dep: [] }];
+    }
+  }
   for d in 0..len(e.b.data.definitions) {
     df = el::def(e, d);
     if df.source == e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
@@ -43,9 +47,28 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       copy_unknown_fields(e, d);
     }
   }
-  // `actual_types_deferred` before it: each enum the file declared, in definition order, a
-  // schema enum of its name whose values its variants are, each variant valued its position
-  // (`register_enum_db`, `stamp_enum_variants`).
+  for d in start_def..len(e.b.data.definitions) {
+    df = el::def(e, d);
+    if df.def_type == el::DT_ENUM && df.known_type == NO_TYPE && !starts_with(df.name, "__nullable<") {
+      register_enum(e, d);
+    }
+  }
+}
+
+// `typedef::fill_all`, the part a plain struct reaches: every struct the file declared that has
+// no type number yet is registered, in definition order, then the schema is finished.
+pub fn fill_all(e: el::El, start_def: integer = 0) {
+  // Re-resolve forward references on definitions still waiting for a layout (`typedef.rs:564`)
+  // and register any plain enums not yet registered.
+  for d in 0..len(e.b.data.definitions) {
+    df = el::def(e, d);
+    if df.source == e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
+      el::refuse(e, "an undefined type, or one declared in another file of a cycle");
+    }
+    if df.def_type == el::DT_FUNCTION || ((df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0)) && df.known_type == NO_TYPE) {
+      copy_unknown_fields(e, d);
+    }
+  }
   for d in e.b.data.definitions {
     if d.def_type == el::DT_ENUM && d.known_type == NO_TYPE && !starts_with(d.name, "__nullable<") {
       register_enum(e, d#index);
@@ -71,7 +94,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
   // (`link_shared_nullable_views`: the keyed field is re-typed over `__nullable<S>`) — not
   // carried: refused by name.
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_STRUCT || d.source != e.source {
+    if d.def_type != el::DT_STRUCT || !(d#index >= start_def || d.source == e.source) {
       continue;
     }
     for a in d.attributes {
@@ -91,19 +114,17 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
   // it, at the position the lexer has reached: the end of the file.
   eof = el::pos_at(e, len(e.p.src) - 1);
   for d in e.b.data.definitions {
-    // Definitions from `start_def` onward belong to the current file even when a generic
-    // instance or its variants carry `STD_SOURCE` (`Bag<integer>`'s
-    // `items: vector<(integer, integer)>` takes its wrapper here; instances from earlier
-    // files already got their field wrappers in those files).
-    instance_part = d#index >= start_def && (d.instance_of >= 0 || (d.def_type == el::DT_ENUM_VALUE && d.parent >= 0 && el::def(e, d.parent).instance_of >= 0));
-    if !(d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) || (d.source != e.source && !instance_part) {
+    // Definitions from `start_def` onward belong to the current layout batch (including imported
+    // modules laid out in `between_passes` under `@FR-L-Escape`, loft#2749, and generic instances
+    // whose `source` is `STD_SOURCE`).
+    if !(d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) || !(d#index >= start_def || d.source == e.source) {
       continue;
     }
     for a in d.attributes {
       match a.typedef[0] {
         TyVector { inner } => {
           nm = el_types::elem_name(e, inner);
-          if nm != "" && wants_vector_def(e, nm) {
+          if nm != "" && el::def_nr(e, "main_vector<{nm}>") < 0 {
             make_vector_def(e, inner, nm, eof, false, store: false);
           }
           // A tuple element (`vector_wrapper_name` of a tuple, `vector_def` with
@@ -144,7 +165,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
   // registered before the schema is finished, in function and variable order; a `sorted` is made
   // where it is met.
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_FUNCTION || d.source != e.source {
+    if d.def_type != el::DT_FUNCTION || !(d#index >= start_def || d.source == e.source) {
       continue;
     }
     for v in d.variables.variables {
@@ -282,6 +303,10 @@ fn resolved_stub(e: el::El, t: ir::TypeT) -> ir::TypeT? {
     TyVector { inner, dep } => {
       r = resolved_stub(e, inner);
       if r == null { null } else { ir::TyVector { inner: r!, dep: dep } }
+    },
+    TyRefVar { inner } => {
+      r = resolved_stub(e, inner);
+      if r == null { null } else { ir::TyRefVar { inner: r! } }
     },
     _ => null
   }
@@ -798,6 +823,12 @@ fn fill_database(e: el::El, d: integer) {
     if a.nullable {
       set_field_nullable(e, s, f);
     }
+    if len(a.value) > 0 {
+      dc = fold_declared_default(e, a.value[0]!);
+      if dc != null {
+        set_field_default(e, s, f, dc!);
+      }
+    }
     // A function field a capturing lambda was assigned to is split: its closure half is a
     // child record of the lambda's closure record, right after the function's number.
     if ft is TyFunction && a.assigned_lambda_d_nr != el::NONE && a.assigned_lambda_d_nr >= 0 {
@@ -977,7 +1008,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
     // A nullable struct enum's slot is the enum's record (its null the zero tag).
     // (A nullable plain enum is stored as the enum's byte, its null inside: `vector<C?>` is laid
     // out as `vector<C>`.)
-    TyOptional { inner } => match inner { TyEnum { n, is_ref: _ } => enum_content(e, n), TyReference { n: rd, dep: rdp } => if !rdp.contains(el_types::MARKER) && element_is_link_word(e, rd) { if el::def(e, rd).known_type == NO_TYPE && el::def(e, rd).source == e.source { fill_database(e, rd); } if el::def(e, rd).known_type == NO_TYPE { -1 } else { child_rec(e, el::def(e, rd).known_type) } } else { -1 }, TyInteger { spec: ns } => if el_types::int4(ns) || el_types::uint4(ns) || el_types::narrow_width(ns) > 0 { int_part(e, ns, el::NONE, true) } else if el_types::nullable_scalar_elem(e, t) == "integer" { schema_type(e, "integer") } else { -1 }, TyFloat => known(e, "float"), TySingle => known(e, "single"), TyBoolean => known(e, "boolean"), TyText { dep: _ } => known(e, "text"), TyCharacter => known(e, "character"), _ => -1 },
+    TyOptional { inner } => match inner { TyEnum { n, is_ref: _ } => enum_content(e, n), TyReference { n: rd, dep: rdp } => if !rdp.contains(el_types::MARKER) && element_is_link_word(e, rd) { if el::def(e, rd).known_type == NO_TYPE && !layout_blocked(e, rd, []) { fill_database(e, rd); } if el::def(e, rd).known_type == NO_TYPE { -1 } else { child_rec(e, el::def(e, rd).known_type) } } else { -1 }, TyInteger { spec: ns } => if el_types::int4(ns) || el_types::uint4(ns) || el_types::narrow_width(ns) > 0 { int_part(e, ns, el::NONE, true) } else if el_types::nullable_scalar_elem(e, t) == "integer" { schema_type(e, "integer") } else { -1 }, TyFloat => known(e, "float"), TySingle => known(e, "single"), TyBoolean => known(e, "boolean"), TyText { dep: _ } => known(e, "text"), TyCharacter => known(e, "character"), _ => -1 },
     TyBoolean => known(e, "boolean"),
     TyFloat => known(e, "float"),
     TySingle => known(e, "single"),
@@ -1004,7 +1035,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
       if el::def(e, n).def_type != el::DT_STRUCT {
         return -1;
       }
-      if el::def(e, n).known_type == NO_TYPE && el::def(e, n).source == e.source {
+      if el::def(e, n).known_type == NO_TYPE && !layout_blocked(e, n, []) {
         fill_database(e, n);
       }
       k = el::def(e, n).known_type;
@@ -1623,6 +1654,46 @@ fn set_field_nullable(e: el::El, s: integer, f: integer) {
   set_fields(e, s, fields);
 }
 
+fn set_field_default(e: el::El, s: integer, f: integer, dc: ir::DbContent) {
+  fields = struct_fields(e, s);
+  fields[f].default = [dc];
+  set_fields(e, s, fields);
+}
+
+// `typedef::fold_declared_default`: a field's constant default folded into `DbField.default`
+// for JSON/prefill (`@FR-D-NoEnumF`).
+fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
+  match val {
+    NdSpan { inner } => fold_declared_default(e, inner),
+    NdInt { n } => ir::DcLong { v: n },
+    NdLong { n } => if n == null { null } else { ir::DcLong { v: n! } },
+    NdEnum { ord } => if ord > 0 { ir::DcLong { v: ord } } else { null },
+    NdBoolean { b } => ir::DcLong { v: if b { 1 } else { 0 } },
+    NdFloat { f } => ir::DcFloat { v: f },
+    NdSingle { f } => ir::DcSingle { v: f },
+    NdText { s } => ir::DcStr { v: s },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if len(args) == 1 && (nm == "OpMinSingleInt" || nm == "OpMinSingleFloat" || nm == "OpMinSingleSingle") {
+        inner = fold_declared_default(e, args[0]!);
+        if inner == null {
+          null
+        } else {
+          match inner! {
+            DcLong { v } => ir::DcLong { v: -v },
+            DcFloat { v } => ir::DcFloat { v: -v },
+            DcSingle { v } => ir::DcSingle { v: -v },
+            _ => null
+          }
+        }
+      } else {
+        null
+      }
+    },
+    _ => null
+  }
+}
+
 // A record type's fields: a struct's or an enum variant's.
 pub fn struct_fields(e: el::El, s: integer) -> vector<ir::DbField> {
   r: vector<ir::DbField> = [];
@@ -1672,6 +1743,7 @@ fn finish(e: el::El) {
   // `vector` field of it laid out by id (`array<T>`, its records pushed out, the element marked
   // linked).  A `sorted` field of one (`ordered<T[…]>`) is refused by name.
   linked: vector<integer> = [];
+  record_backed: vector<integer> = [];
   for t in e.b.types {
     if !is_record(t) {
       continue;
@@ -1684,7 +1756,7 @@ fn finish(e: el::El) {
         PtTrie { content } => content,
         _ => NO_TYPE
       };
-      if keyed != NO_TYPE {
+      if keyed != NO_TYPE && !linked.contains(keyed) {
         linked += [keyed];
       }
       if len(f.other_indexes) > 0 {
@@ -1696,17 +1768,25 @@ fn finish(e: el::El) {
           _ => NO_TYPE
         };
         if grouped != NO_TYPE {
-          linked += [grouped];
+          if !linked.contains(grouped) {
+            linked += [grouped];
+          }
+          if !record_backed.contains(grouped) {
+            record_backed += [grouped];
+          }
         }
       }
       if !starts_with(t.name, "__closure_") && f.target != NO_TYPE && (e.b.types[f.content]!.parts[0] ?? ir::PtBase) is PtDbRef && record_target(e.b.types[f.target]!) && !starts_with(e.b.types[f.target]!.name, "__") {
         if !linked.contains(f.target) {
           linked += [f.target];
         }
+        if !record_backed.contains(f.target) {
+          record_backed += [f.target];
+        }
       }
     }
   }
-  for lt in linked {
+  for lt in record_backed {
     e.b.types[lt].linked = true;
   }
   link_inline_holders(e, linked);

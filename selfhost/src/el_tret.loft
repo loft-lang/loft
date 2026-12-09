@@ -27,7 +27,7 @@ pub fn promote_text_returns(e: el::El) {
   }
   flagged: vector<integer> = [];
   for d in e.b.data.definitions {
-    if d.source == el::MAIN_SOURCE && d.def_type == el::DT_FUNCTION && own::text_return_orphan_risk(e.b, d#index) != "" {
+    if el::is_active_source(e, d.source) && d.def_type == el::DT_FUNCTION && own::text_return_orphan_risk(e.b, d#index) != "" {
       flagged += [d#index];
     }
   }

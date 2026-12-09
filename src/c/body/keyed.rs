@@ -1163,20 +1163,37 @@ impl FnWriter<'_> {
                     K::Int,
                 )))
             }
-            ("OpReplaceKeyed", [src, dest, tp]) => {
+            ("OpReplaceKeyed", [src, dest, tp, held @ ..]) => {
                 let raw = u16::try_from(Self::literal(tp, "type")?)
                     .map_err(|_| "a type number out of range".to_string())?;
                 let tp = raw & 0x7FFF;
                 self.keyed_of(tp)?;
                 self.cx.copy_type(tp)?;
-                let (src, dest) = self.two(name, &[src, dest], ind)?;
+                let mut operands = vec![src, dest];
+                operands.extend(held);
+                let mut es = self.args(&operands, ind)?.into_iter();
+                let (Some(src), Some(dest)) = (es.next(), es.next()) else {
+                    return Err(format!("{name} without two operands"));
+                };
+                let src = as_ref(src)?;
+                // Bit 1: the element tree may move whole (`@FR-H-SwapIn`).
+                let swap = i32::from(self.cx.swap_safe(tp)) << 1;
+                // Bit 0: the answer is given up — where it is no store a guarded argument holds
+                // after the call (`@FR-O-Move`), the compare the bytecode writer makes.
+                let keep = es
+                    .map(|h| Ok(format!("{src}.store_nr != {}.store_nr", as_ref(h)?)))
+                    .collect::<Result<Vec<_>, String>>()?;
+                let flags = if raw & 0x8000 == 0 {
+                    swap.to_string()
+                } else if keep.is_empty() {
+                    (1 | swap).to_string()
+                } else {
+                    format!("({}) | {swap}", keep.join(" && "))
+                };
                 Ok(Some(E::new(
                     format!(
-                        "loft_replace_keyed(cx, loft_types, {tp}, {}, {}, {})",
-                        as_ref(src)?,
-                        as_ref(dest)?,
-                        // Bit 1: the element tree may move whole (`@FR-H-SwapIn`).
-                        i32::from(raw & 0x8000 != 0) | (i32::from(self.cx.swap_safe(tp)) << 1)
+                        "loft_replace_keyed(cx, loft_types, {tp}, {src}, {}, {flags})",
+                        as_ref(dest)?
                     ),
                     K::Void,
                 )))

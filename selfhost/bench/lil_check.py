@@ -37,7 +37,7 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
 Tools are cached by content digest under `target/selfhost-tools/` (`LOFT_NO_TOOL_CACHE=1`
 rebuilds); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
 """
-import argparse, concurrent.futures as cf, glob, os, re, shutil, subprocess, sys, tempfile
+import argparse, concurrent.futures as cf, glob, os, re, shutil, signal, subprocess, sys, tempfile
 import scratch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -82,14 +82,19 @@ def build_cgen(loft, out, env):
     return scratch.cached_tool(
         ROOT, loft, os.path.join(ROOT, "selfhost", "front", "cgen.loft"), env,
         ship=ship, split_ship=ship,
-        libs=(os.path.join(ROOT, "selfhost", "src"), os.path.join(ROOT, "selfhost", "crt", "src")),
+        libs=scratch.selfhost_lib_dirs(ROOT),
         timeout=3600, out=out)
 
 
 def build_cli(loft, out, env):
     os.makedirs(out, exist_ok=True)
-    runner = os.environ.get("LOFT_LIL_RUNNER") or build_runner(loft, None, env)
-    cgen = os.environ.get("LOFT_LIL_CGEN") or build_cgen(loft, None, env)
+    pre_runner = os.environ.get("LOFT_LIL_RUNNER")
+    pre_cgen = os.environ.get("LOFT_LIL_CGEN")
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+        fr = None if pre_runner else ex.submit(build_runner, loft, None, env)
+        fc = None if pre_cgen else ex.submit(build_cgen, loft, None, env)
+        runner = pre_runner or fr.result()
+        cgen = pre_cgen or fc.result()
     std = os.path.join(out, "std.store")
     if not verdict_cache.ensure_std_store(ROOT, loft, {**env, "LOFT_NO_TEXT_BORROW": "1"}, std):
         sys.exit("the empty program wrote no image")
@@ -212,11 +217,29 @@ def _is_wrong_answer(fr, co):
 
 
 def _proc(cmd, env, timeout, cwd=None):
-    try:
-        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", env=env, timeout=timeout, cwd=cwd)
-        return p.returncode, p.stdout, p.stderr
-    except subprocess.TimeoutExpired:
-        return -9, "", "timeout"
+    with subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        env=env,
+        cwd=cwd,
+        start_new_session=(os.name != "nt"),
+    ) as p:
+        try:
+            out, err = p.communicate(timeout=timeout)
+            return p.returncode, out, err
+        except subprocess.TimeoutExpired:
+            if os.name != "nt":
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                p.kill()
+            p.communicate()
+            return -9, "", "timeout"
 
 
 def _parse_test_meta(src):

@@ -1,0 +1,16 @@
+o01_bind            [44,33,22] 3
+o02_negative        [44,33] 2
+o03_zero            [44,33,22,11] 4
+o04_past            [] []
+o05_walk            44,33,22,
+o06_format          [44,33]
+o07_field           [44,33,22]
+o08_generic         [44,33,22]
+o09_records         33,22, 2 33
+o10_text_elems      ["cc","bb"]
+o11_wrapped         44,33,22,
+o12_empty_subject   [] 0
+o13_return          [44,33,22]
+o14_computed_start  [44,33]
+o15_float           [3.5,2.5]
+o16_range_no_end    a compile error: rev(a..) has no start

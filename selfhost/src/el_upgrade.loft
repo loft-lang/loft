@@ -190,7 +190,7 @@ fn drain_fn(e: el::El) -> integer {
   el_vars::set_defined(vars, k);
   next = ir::NdCall { def_nr: el::def_nr(e, "n_store_upgrade_owed_next"), args: [] };
   finish = ir::NdCall { def_nr: el::def_nr(e, "n_store_upgrade_owed_finish"), args: [] };
-  done = el_ir::cl(e, "OpLtInt", [ir::NdVar { n: k }, ir::NdInt { n: 0 }]);
+  done = el::cl(e, "OpLtInt", [ir::NdVar { n: k }, ir::NdInt { n: 0 }]);
   step: vector<ir::Node> = [el_ir::v_set(k, next), el_ir::v_if(done, ir::NdBreak { n: 0 }, ir::NdNull), ir::NdNull];
   body: vector<ir::Node> = [el_ir::v_loop(step, "upgrade drain"), el_ir::v_if(finish, ir::NdVar { n: ok }, ir::NdBoolean { b: false })];
   e.b.data.definitions[f].code = [el_ir::v_block(body, ir::TyBoolean, "block")];

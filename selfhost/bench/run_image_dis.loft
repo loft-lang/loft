@@ -4,6 +4,7 @@
 // Disassemble one definition of a run image (@PLN91 run image): each operator's position, name
 // and constant operands, read through the image's own operator table and layouts.  Usage:
 // `loft --lib selfhost/src selfhost/bench/run_image_dis.loft <image> <definition number>`.
+use loft_ir;
 use ir;
 use load;
 

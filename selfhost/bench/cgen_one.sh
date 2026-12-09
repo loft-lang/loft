@@ -21,8 +21,8 @@ func="${2:?a function name, as the bodies layer names it (n_main)}"
 lines="${3:-70}"
 switches=$(python3 - "$root" <<'PY'
 import re, sys
-src = open(sys.argv[1] + "/selfhost/src/cgen_w.loft").read()
-row = re.search(r"^PLAIN_SWITCHES = \[(.*)\];$", src, re.M).group(1)
+src = open(sys.argv[1] + "/lib/loft_cgen/src/cgen_w.loft").read()
+row = re.search(r"^(?:pub )?PLAIN_SWITCHES = \[(.*)\];$", src, re.M).group(1)
 print(" ".join(x + "=1" for x in re.findall(r'"(LOFT_NO_[A-Z0-9_]+)"', row)))
 PY
 )

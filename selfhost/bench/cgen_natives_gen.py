@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Write selfhost/src/cgen_natives.loft from the Rust generator's native tables.
+"""Write lib/loft_opt/src/cgen_natives.loft from the Rust generator's native tables.
 
 @PLN91 strand 12 (doc/claude/plans/91-self-host/12-c-generator.md).  `native_c`,
 `host_native_c` and `json_native_c` in src/c/mod.rs say which C runtime function implements a
@@ -15,7 +15,7 @@ import argparse, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SOURCE = os.path.join(ROOT, "src", "c", "mod.rs")
-OUT = os.path.join(ROOT, "selfhost", "src", "cgen_natives.loft")
+OUT = os.path.join(ROOT, "lib", "loft_opt", "src", "cgen_natives.loft")
 TABLES = ["native_c", "host_native_c", "json_native_c"]
 
 
@@ -63,7 +63,7 @@ def main():
     if o.check:
         with open(OUT, encoding="utf-8") as f:
             if f.read() != text:
-                sys.exit("selfhost/src/cgen_natives.loft is out of date: run selfhost/bench/cgen_natives_gen.py")
+                sys.exit("lib/loft_opt/src/cgen_natives.loft is out of date: run selfhost/bench/cgen_natives_gen.py")
         return
     with open(OUT, "w", encoding="utf-8") as f:
         f.write(text)

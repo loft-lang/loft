@@ -6,9 +6,9 @@
 // `from` may be `program`: the first definition after the standard library's, where `elab
 // <image> <program>` starts its report.  With the standard library's image, the schema follows:
 // the types after the ones that image holds.
+use loft_ir;
 use load;
 use report;
-use el;
 
 fn main() {
   a = arguments();
@@ -19,20 +19,20 @@ fn main() {
   }
   // With the standard library's image, the program starts where that image's definitions end
   // (a synthetic definition the program registers first is the program's — `elab`'s rule).
-  from = if a[1] == "program" { el::std_count(b!) } else { (a[1] ?? "0") as integer ?? 0 };
+  from = if a[1] == "program" { load::std_count(b!) } else { (a[1] ?? "0") as integer ?? 0 };
   std = if len(a) > 2 { load::load(a[2] ?? "") } else { null };
   if len(a) > 2 && std == null {
     eprintln("no image at {a[2] ?? ""}");
     exit(2);
   }
   if std != null && a[1] == "program" {
-    from = el::std_count(std!);
+    from = load::std_count(std!);
   }
   print(report::defs_report(b!, from, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
   if env_variable("LOFT_REPORT_STATE") == "1" {
     eprintln(report::state_report(b!, from));
   }
   if std != null {
-    print(report::schema_from(b!, el::type_count(std!)));
+    print(report::schema_from(b!, load::type_count(std!)));
   }
 }

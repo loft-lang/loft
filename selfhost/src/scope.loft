@@ -145,6 +145,7 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
     free_text: lower::find(b, "OpFreeText") ?? -1,
     free_ref: lower::find(b, "OpFreeRef") ?? -1,
     create_stack: lower::find(b, "OpCreateStack") ?? -1,
+    var_ref: lower::find(b, "OpVarRef") ?? -1,
     add_int: lower::find(b, "OpAddInt") ?? -1,
     lt_int: lower::find(b, "OpLtInt") ?? -1,
     le_int: lower::find(b, "OpLeInt") ?? -1,
@@ -156,6 +157,7 @@ pub struct Ops {
   free_text: integer,
   free_ref: integer,
   create_stack: integer,
+  var_ref: integer,
   add_int: integer,
   lt_int: integer,
   le_int: integer,
@@ -288,22 +290,178 @@ pub struct Intervals {
   pub first_def: vector<integer>,
   pub last_use: vector<integer>,
   seq: integer,
-  loop_scope: vector<integer>,
-  loop_start: vector<integer>,
-  loop_end: vector<integer>
+  pub loop_scope: vector<integer>,
+  pub loop_start: vector<integer>,
+  pub loop_end: vector<integer>
 }
 
 pub fn intervals(code: ir::Node, f: ir::Function, ops: Ops) -> Intervals {
+  intervals_seeded(code, f, ops, [], [], [])
+}
+
+pub fn intervals_seeded(code: ir::Node, f: ir::Function, ops: Ops, prev_scope: vector<integer>, prev_start: vector<integer>, prev_end: vector<integer>) -> Intervals {
   iv = Intervals {
     first_def: [for _ in f.variables { NO_DEF }],
     last_use: [for _ in f.variables { 0 }],
     seq: 0,
-    loop_scope: [],
-    loop_start: [],
-    loop_end: []
+    loop_scope: [for x in prev_scope { x }],
+    loop_start: [for x in prev_start { x }],
+    loop_end: [for x in prev_end { x }]
   };
   walk(code, f, ops, iv);
+  extend_links_to_their_targets(code, f, ops, iv);
+  extend_entry_witnesses(f, iv);
   iv
+}
+
+fn type_deps_into(t: ir::TypeT, out: &vector<integer>) {
+  match t {
+    TyOptional { inner } => type_deps_into(inner, out),
+    TyRefVar { inner } => type_deps_into(inner, out),
+    TyText { dep } => { out += dep; },
+    TyReference { dep } => { out += dep; },
+    TyVector { dep } => { out += dep; },
+    TyEnum { dep } => { out += dep; },
+    TySorted { dep } => { out += dep; },
+    TyHash { dep } => { out += dep; },
+    TyIndex { dep } => { out += dep; },
+    TyRadix { dep } => { out += dep; },
+    TyTrie { dep } => { out += dep; },
+    TyFunction { dep } => { out += dep; },
+    TyTuple { elems } => { for e in elems { type_deps_into(e, out); } },
+    _ => {}
+  }
+}
+
+fn link_targets_in_rhs(n: ir::Node, ops: Ops, out: &vector<integer>) {
+  match n {
+    NdSpan { inner } => link_targets_in_rhs(inner, ops, out),
+    NdCall { def_nr, args } => if (def_nr == ops.create_stack || def_nr == ops.var_ref) && len(args) == 1 {
+      a0 = match args[0]! { NdSpan { inner } => inner, _ => args[0]! };
+      match a0 {
+        NdVar { n: tv } => if !out.contains(tv) { out += [tv]; },
+        _ => {}
+      }
+    },
+    NdIf { t, f } => {
+      link_targets_in_rhs(t, ops, out);
+      link_targets_in_rhs(f, ops, out);
+    },
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      if k > 0 { link_targets_in_rhs(block[0].operators[k - 1]!, ops, out); }
+    },
+    NdInsert { items } => {
+      k = len(items);
+      if k > 0 { link_targets_in_rhs(items[k - 1]!, ops, out); }
+    },
+    _ => {}
+  }
+}
+
+fn collect_link_edges(n: ir::Node, f: ir::Function, ops: Ops, links: &vector<integer>, targets: &vector<integer>) {
+  match n {
+    NdSpan { inner } => collect_link_edges(inner, f, ops, links, targets),
+    NdSet { var: lv, inner } => {
+      if lv >= 0 && lv < len(f.variables) && (base(f.variables[lv]!.type_def[0] ?? ir::TyVoid) is TyRefVar) {
+        ts: vector<integer> = [];
+        link_targets_in_rhs(inner, ops, ts);
+        for tv in ts {
+          if tv >= 0 && tv < len(f.variables) && tv != lv {
+            links += [lv];
+            targets += [tv];
+          }
+        }
+      }
+      collect_link_edges(inner, f, ops, links, targets);
+    },
+    NdBlock { block } => { for o in block[0].operators { collect_link_edges(o, f, ops, links, targets); } },
+    NdLoop { block } => { for o in block[0].operators { collect_link_edges(o, f, ops, links, targets); } },
+    NdInsert { items } => { for o in items { collect_link_edges(o, f, ops, links, targets); } },
+    NdTuple { items } => { for o in items { collect_link_edges(o, f, ops, links, targets); } },
+    NdCall { args } => { for a in args { collect_link_edges(a, f, ops, links, targets); } },
+    NdCallRef { args } => { for a in args { collect_link_edges(a, f, ops, links, targets); } },
+    NdIf { cond, t, f: e } => {
+      collect_link_edges(cond, f, ops, links, targets);
+      collect_link_edges(t, f, ops, links, targets);
+      collect_link_edges(e, f, ops, links, targets);
+    },
+    NdReturn { inner } => collect_link_edges(inner, f, ops, links, targets),
+    NdDrop { inner } => collect_link_edges(inner, f, ops, links, targets),
+    NdYield { inner } => collect_link_edges(inner, f, ops, links, targets),
+    NdTuplePut { inner } => collect_link_edges(inner, f, ops, links, targets),
+    NdIter { create, next, init } => {
+      collect_link_edges(create, f, ops, links, targets);
+      collect_link_edges(next, f, ops, links, targets);
+      collect_link_edges(init, f, ops, links, targets);
+    },
+    NdParallel { arms } => { for a in arms { collect_link_edges(a, f, ops, links, targets); } },
+    _ => {}
+  }
+}
+
+fn extend_links_to_their_targets(code: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
+  nv = len(f.variables);
+  if nv == 0 {
+    return;
+  }
+  links: vector<integer> = [];
+  targets: vector<integer> = [];
+  collect_link_edges(code, f, ops, links, targets);
+  max_rounds = if nv > 1 { nv } else { 1 };
+  for _ in 0..max_rounds {
+    moved = false;
+    for ei in 0..len(links) {
+      lv = links[ei]!;
+      tv = targets[ei]!;
+      want = iv.last_use[lv]!;
+      if iv.last_use[tv]! < want {
+        iv.last_use[tv] = want;
+        moved = true;
+      }
+    }
+    for v in 0..nv {
+      vt = f.variables[v]!.type_def[0] ?? ir::TyVoid;
+      if !(base(vt) is TyRefVar) {
+        continue;
+      }
+      first = iv.first_def[v]!;
+      last = iv.last_use[v]!;
+      deps: vector<integer> = [];
+      type_deps_into(vt, deps);
+      for d in deps {
+        if d < 0 || d >= nv || d == v {
+          continue;
+        }
+        if iv.last_use[d]! < last {
+          iv.last_use[d] = last;
+          moved = true;
+        }
+        if first != NO_DEF && (iv.first_def[d]! == NO_DEF || iv.first_def[d]! > first) {
+          iv.first_def[d] = first;
+          moved = true;
+        }
+      }
+    }
+    if !moved {
+      break;
+    }
+  }
+}
+
+fn extend_entry_witnesses(f: ir::Function, iv: Intervals) {
+  nv = len(f.variables);
+  for w in 0..nv {
+    nm = f.variables[w]!.name;
+    if nm.starts_with("__rbw_") {
+      buf_nm = nm[6..nm.size()];
+      for b_idx in 0..nv {
+        if f.variables[b_idx]!.name == buf_nm && iv.last_use[w]! < iv.last_use[b_idx]! {
+          iv.last_use[w] = iv.last_use[b_idx]!;
+        }
+      }
+    }
+  }
 }
 
 fn used(iv: Intervals, v: integer) {
@@ -350,9 +508,22 @@ fn walk(n: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
         walk(x, f, ops, iv);
       }
       end = iv.seq;
-      iv.loop_scope += [block[0].scope];
-      iv.loop_start += [start];
-      iv.loop_end += [end];
+      if block[0].scope != 65535 {
+        found_ls = -1;
+        for ls_idx in 0..len(iv.loop_scope) {
+          if iv.loop_scope[ls_idx]! == block[0].scope {
+            found_ls = ls_idx;
+          }
+        }
+        if found_ls >= 0 {
+          iv.loop_start[found_ls] = start;
+          iv.loop_end[found_ls] = end;
+        } else {
+          iv.loop_scope += [block[0].scope];
+          iv.loop_start += [start];
+          iv.loop_end += [end];
+        }
+      }
       // A variable defined before the loop and read in it may be read again at the next
       // round's top: it lives to the loop's last sequence number.
       if end > start {
@@ -650,7 +821,7 @@ pub fn range_aliases(code: ir::Node, f: ir::Function, ops: Ops) -> vector<Alias>
   out
 }
 
-fn collect_loops(n: ir::Node, out: vector<ir::Block>) {
+fn collect_loops(n: ir::Node, out: &vector<ir::Block>) {
   match n {
     NdLoop { block } => { out += [block[0]]; },
     _ => {}
@@ -740,7 +911,26 @@ fn align(t: ir::TypeT) -> integer {
     TyFloat => 8,
     TyFunction => 8,
     TyText => 8,
-    _ => 4
+    TyRefVar => 4,
+    TyReference => 4,
+    TyVector => 4,
+    TyIndex => 4,
+    TyHash => 4,
+    TySorted => 4,
+    TyRadix => 4,
+    TyTrie => 4,
+    TyIterator => 4,
+    TyTuple { elems } => {
+      mx = 1;
+      for el in elems {
+        a = align(el);
+        if a > mx {
+          mx = a;
+        }
+      }
+      mx
+    },
+    _ => 1
   }
 }
 

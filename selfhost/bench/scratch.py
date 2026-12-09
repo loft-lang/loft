@@ -11,6 +11,7 @@ progress keeps its directory fresh, since it creates entries in it as it goes, s
 from another checkout never touches it.
 """
 import atexit
+import concurrent.futures as cf
 import hashlib
 import os
 import re
@@ -99,13 +100,37 @@ def _hash_file(h, path):
             h.update(sub.digest())
 
 
+COMPILER_LIB_PKGS = (
+    "loft_syntax",
+    "loft_testkit",
+    "loft_ir",
+    "loft_opt",
+    "loft_bgen",
+    "loft_vm",
+    "loft_cgen",
+)
+
+
+def selfhost_lib_dirs(root):
+    """All `.loft` module directories belonging to `selfhost` and extracted `@PLN242` compiler libraries."""
+    root = os.path.abspath(root)
+    dirs = [
+        os.path.join(root, "selfhost", "src"),
+        os.path.join(root, "selfhost", "crt", "src"),
+    ]
+    for pkg in COMPILER_LIB_PKGS:
+        d = os.path.join(root, "lib", pkg, "src")
+        if os.path.isdir(d):
+            dirs.append(d)
+    return tuple(dirs)
+
+
 def transitive_loft_sources(root, src, libs=()):
     """Sorted absolute paths of `src` and every `.loft` module reachable through `use`."""
     root = os.path.abspath(root)
     search_dirs = []
     for d in (os.path.dirname(os.path.abspath(src)), *(os.path.abspath(x) for x in libs),
-              os.path.join(root, "selfhost", "src"),
-              os.path.join(root, "selfhost", "crt", "src")):
+              *selfhost_lib_dirs(root)):
         if os.path.isdir(d) and d not in search_dirs:
             search_dirs.append(d)
     seen = {os.path.abspath(src)}
@@ -211,10 +236,14 @@ def tool_digest(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
     h.update(repr((rel_src, bool(ship), bool(split_ship), rel_libs, build_switches)).encode())
     h.update(loft_compiler_identity(root, loft).encode())
     h.update(b"\0")
-    manifest = os.path.join(root, "selfhost", "loft.toml")
-    if os.path.isfile(manifest):
-        h.update(b"selfhost/loft.toml\0")
-        _hash_file(h, manifest)
+    for rel_manifest in (
+        os.path.join("selfhost", "loft.toml"),
+        *(os.path.join("lib", pkg, "loft.toml") for pkg in COMPILER_LIB_PKGS),
+    ):
+        manifest = os.path.join(root, rel_manifest)
+        if os.path.isfile(manifest):
+            h.update(rel_manifest.encode() + b"\0")
+            _hash_file(h, manifest)
     for sub in ("default", os.path.join("src", "c"), os.path.join("selfhost", "crt")):
         top = os.path.join(root, sub)
         if not os.path.isdir(top):
@@ -566,43 +595,125 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
 
 
 def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
-    """Build `selfhost/bench/run_front.loft` once and return an executable shim for `role`
-    (`'run_front'`, `'elab'`, `'defs'`, `'scoped'`, or `'passed'`), sharing one compiled binary across tools."""
+    """Build only the needed decoupled self-host stage binary/binaries (`lil_elab`, `lil_middle`,
+    `lil_vm`) in parallel and return an executable shim for `role` (`'run_front'`, `'elab'`,
+    `'defs'`, `'scoped'`, or `'passed'`)."""
     root = os.path.abspath(root)
-    libs = (os.path.join(root, "selfhost", "src"), os.path.join(root, "selfhost", "crt", "src"))
-    rf_src = os.path.join(root, "selfhost", "bench", "run_front.loft")
+    libs = selfhost_lib_dirs(root)
     tool_env = {k: v for k, v in env.items() if k not in ("LOFT_NO_TEXT_BORROW", "LOFT_NO_CACHE")}
     tool_env["LOFT_NO_WARNINGS"] = "1"
-    rf_exe = cached_tool(root, loft, rf_src, tool_env, ship=False, libs=libs, timeout=timeout)
-    if role == "run_front":
-        if out is not None:
-            os.makedirs(out, exist_ok=True)
-            for fn in os.listdir(os.path.dirname(rf_exe)):
-                sf = os.path.join(os.path.dirname(rf_exe), fn)
-                df = os.path.join(out, fn)
-                if os.path.isfile(sf) and os.path.abspath(df) != os.path.abspath(sf):
-                    shutil.copy2(sf, df)
-            return os.path.join(out, os.path.basename(rf_exe))
-        return rf_exe
-    entry_dir = os.path.dirname(rf_exe)
-    shim_name = role + (".cmd" if os.name == "nt" else "")
-    shim_path = os.path.join(entry_dir, shim_name)
-    if not os.path.isfile(shim_path):
-        tmp_shim = os.path.join(entry_dir, f".shim-{role}-{os.getpid()}")
-        if os.name == "nt":
-            body = f'@"%~dp0{os.path.basename(rf_exe)}" --{role} %*\r\n'
-        else:
-            body = f'#!/bin/sh\nexec "$(dirname "$0")/{os.path.basename(rf_exe)}" --{role} "$@"\n'
-        with open(tmp_shim, "w", encoding="utf-8") as fh:
-            fh.write(body)
-        os.chmod(tmp_shim, stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
-        os.replace(tmp_shim, shim_path)
-    if out is not None:
+    elab_src = os.path.join(root, "selfhost", "bench", "lil_elab.loft")
+    mid_src = os.path.join(root, "selfhost", "bench", "lil_middle.loft")
+    vm_src = os.path.join(root, "selfhost", "bench", "lil_vm.loft")
+
+    def _copy_out(src_dir, exe_name):
+        if out is None:
+            return os.path.join(src_dir, exe_name)
         os.makedirs(out, exist_ok=True)
-        for fn in os.listdir(entry_dir):
-            sf = os.path.join(entry_dir, fn)
+        for fn in os.listdir(src_dir):
+            sf = os.path.join(src_dir, fn)
             df = os.path.join(out, fn)
             if os.path.isfile(sf) and os.path.abspath(df) != os.path.abspath(sf):
                 shutil.copy2(sf, df)
-        return os.path.join(out, shim_name)
-    return shim_path
+        return os.path.join(out, exe_name)
+
+    def _write_role_shim(entry_dir, target_exe, flag):
+        shim_name = role + (".cmd" if os.name == "nt" else "")
+        shim_path = os.path.join(entry_dir, shim_name)
+        if not os.path.isfile(shim_path):
+            tmp_shim = os.path.join(entry_dir, f".shim-{role}-{os.getpid()}")
+            if os.name == "nt":
+                body = f'@"{target_exe}" {flag} %*\r\n'
+            else:
+                body = f'#!/bin/sh\nexec "{target_exe}" {flag} "$@"\n'
+            with open(tmp_shim, "w", encoding="utf-8") as fh:
+                fh.write(body)
+            os.chmod(tmp_shim, stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
+            os.replace(tmp_shim, shim_path)
+        return _copy_out(entry_dir, shim_name)
+
+    if role == "elab":
+        el_exe = cached_tool(root, loft, elab_src, tool_env, ship=False, libs=libs, timeout=timeout)
+        return _write_role_shim(os.path.dirname(el_exe), el_exe, "--elab")
+    if role in ("defs", "scoped", "passed"):
+        mid_exe = cached_tool(root, loft, mid_src, tool_env, ship=False, libs=libs, timeout=timeout)
+        return _write_role_shim(os.path.dirname(mid_exe), mid_exe, f"--{role}")
+
+    par_env = dict(tool_env)
+    par_env.setdefault("LOFT_C_UNITS_JOBS", str(max(1, min((os.cpu_count() or 4) // 3, 2))))
+    with cf.ThreadPoolExecutor(max_workers=3) as ex:
+        f_el = ex.submit(cached_tool, root, loft, elab_src, par_env, ship=False, libs=libs, timeout=timeout)
+        f_mid = ex.submit(cached_tool, root, loft, mid_src, par_env, ship=False, libs=libs, timeout=timeout)
+        f_vm = ex.submit(cached_tool, root, loft, vm_src, par_env, ship=False, libs=libs, timeout=timeout)
+        el_exe = f_el.result()
+        mid_exe = f_mid.result()
+        vm_exe = f_vm.result()
+
+    driver_py = os.path.join(root, "selfhost", "bench", "lil_front_driver.py")
+    h = hashlib.sha256()
+    h.update(f"{el_exe}|{mid_exe}|{vm_exe}|".encode("utf-8"))
+    _hash_file(h, driver_py)
+    wrap_key = h.hexdigest()[:16]
+    cache_base = os.environ.get("LOFT_TOOL_CACHE") or os.path.join(root, "target", "selfhost-tools")
+    wrap_dir = os.path.join(cache_base, f"run_front-{wrap_key}")
+    os.makedirs(wrap_dir, exist_ok=True)
+    wrap_name = "run_front" + (".cmd" if os.name == "nt" else "")
+    wrap_path = os.path.join(wrap_dir, wrap_name)
+    if not os.path.isfile(wrap_path):
+        tmp_w = os.path.join(wrap_dir, f".wrap-{os.getpid()}")
+        if os.name == "nt":
+            body = (
+                f'@set "LOFT_LIL_ELAB={el_exe}"\r\n'
+                f'@set "LOFT_LIL_MIDDLE={mid_exe}"\r\n'
+                f'@set "LOFT_LIL_VM={vm_exe}"\r\n'
+                f'@"{sys.executable}" "{driver_py}" %*\r\n'
+            )
+        else:
+            body = (
+                "#!/bin/sh\n"
+                f'export LOFT_LIL_ELAB="{el_exe}"\n'
+                f'export LOFT_LIL_MIDDLE="{mid_exe}"\n'
+                f'export LOFT_LIL_VM="{vm_exe}"\n'
+                f'exec "{sys.executable}" "{driver_py}" "$@"\n'
+            )
+        with open(tmp_w, "w", encoding="utf-8") as fh:
+            fh.write(body)
+        if os.name != "nt":
+            os.chmod(tmp_w, 0o755)
+        os.replace(tmp_w, wrap_path)
+    _prune_tool_cache(cache_base, "run_front")
+    if out is None:
+        return wrap_path
+    # An `--out` directory is shipped on its own (CI uploads it as an artifact), so the wrapper
+    # written there carries the three stages beside it and names them from its own directory.
+    os.makedirs(out, exist_ok=True)
+    stages = []
+    for exe in (el_exe, mid_exe, vm_exe):
+        name = os.path.basename(exe)
+        dst = os.path.join(out, "stages", name)
+        if os.path.isdir(dst):
+            shutil.rmtree(dst)
+        shutil.copytree(os.path.dirname(exe), dst)
+        stages.append(os.path.join("stages", name, name))
+    out_path = os.path.join(out, wrap_name)
+    if os.name == "nt":
+        body = (
+            f'@set "LOFT_LIL_ELAB=%~dp0{stages[0]}"\r\n'
+            f'@set "LOFT_LIL_MIDDLE=%~dp0{stages[1]}"\r\n'
+            f'@set "LOFT_LIL_VM=%~dp0{stages[2]}"\r\n'
+            f'@"{sys.executable}" "{driver_py}" %*\r\n'
+        )
+    else:
+        body = (
+            "#!/bin/sh\n"
+            'd=$(cd "$(dirname "$0")" && pwd)\n'
+            f'export LOFT_LIL_ELAB="$d/{stages[0]}"\n'
+            f'export LOFT_LIL_MIDDLE="$d/{stages[1]}"\n'
+            f'export LOFT_LIL_VM="$d/{stages[2]}"\n'
+            f'exec "{sys.executable}" "{driver_py}" "$@"\n'
+        )
+    with open(out_path, "w", encoding="utf-8") as fh:
+        fh.write(body)
+    if os.name != "nt":
+        os.chmod(out_path, 0o755)
+    return out_path

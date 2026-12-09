@@ -1,0 +1,223 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 / @PLN239 P2 S2 — `src/scopes/alias_partition.rs` transcribed: the may-share partition
+// of a function's record locals.  Two locals in different classes never name one store on any run.
+
+use ir;
+use scope_fn;
+
+pub struct Partition {
+  pub parent: vector<integer>
+}
+
+pub fn find(p: Partition, v: integer) -> integer {
+  r = v;
+  while (p.parent[r] ?? r) != r {
+    r = p.parent[r]!;
+  }
+  c = v;
+  while (p.parent[c] ?? r) != r {
+    nxt = p.parent[c]!;
+    p.parent[c] = r;
+    c = nxt;
+  }
+  r
+}
+
+pub fn join_vars(p: Partition, a: integer, b_var: integer) {
+  ra = find(p, a);
+  rb = find(p, b_var);
+  if ra != rb {
+    hi = if ra > rb { ra } else { rb };
+    lo = if ra < rb { ra } else { rb };
+    p.parent[hi] = lo;
+  }
+}
+
+fn is_scalar_or_text(t: ir::TypeT) -> boolean {
+  bt = scope_fn::base(t);
+  match bt {
+    TyInteger => true,
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyText => true,
+    TyNull => true,
+    TyVoid => true,
+    TyNever => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
+  }
+}
+
+pub fn holds_store(f: ir::Function, v: integer) -> boolean {
+  if v < 0 || v >= len(f.variables) {
+    return false;
+  }
+  !is_scalar_or_text(f.variables[v]!.type_def[0] ?? ir::TyVoid)
+}
+
+fn moves_no_identity(nm: text) -> boolean {
+  nm.starts_with("OpFreeRef")
+    || nm == "OpDistinctStore"
+    || nm == "OpCopyRecord"
+    || nm == "OpEqRef"
+    || nm == "OpNeRef"
+    || nm == "OpConvBoolFromRef"
+}
+
+fn collect_loop_vars(n: ir::Node, f: ir::Function, out: vector<integer>) {
+  match n {
+    NdVar { n: v } => if v >= 0 && v < len(f.variables) && holds_store(f, v) {
+      out += [v];
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    collect_loop_vars(ch, f, out);
+  }
+}
+
+fn value_names(e: ir::Node, f: ir::Function, b: ir::Bundle, out: vector<integer>) {
+  n_vars = len(f.variables);
+  match scope_fn::unspan(e) {
+    NdVar { n: v } => if v >= 0 && v < n_vars && holds_store(f, v) {
+      out += [v];
+    },
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        value_names(op, f, b, out);
+      }
+    },
+    NdInsert { items } => {
+      for op in items {
+        value_names(op, f, b, out);
+      }
+    },
+    NdIf { t, f: fa } => {
+      value_names(t, f, b, out);
+      value_names(fa, f, b, out);
+    },
+    NdCall { def_nr: d, args } => {
+      if d >= 0 && d < len(b.data.definitions) {
+        ret = b.data.definitions[d]!.returned[0] ?? ir::TyVoid;
+        if !is_scalar_or_text(ret) {
+          for a in args {
+            value_names(a, f, b, out);
+          }
+        }
+      }
+    },
+    NdCallRef { var: fn_v, args } => {
+      if fn_v >= 0 && fn_v < n_vars {
+        out += [fn_v];
+      }
+      for a in args {
+        value_names(a, f, b, out);
+      }
+    },
+    NdReturn { inner } => value_names(inner, f, b, out),
+    NdDrop { inner } => value_names(inner, f, b, out),
+    NdYield { inner } => value_names(inner, f, b, out),
+    NdTuple { items } => {
+      for x in items {
+        value_names(x, f, b, out);
+      }
+    },
+    NdParallel { arms } => {
+      for x in arms {
+        value_names(x, f, b, out);
+      }
+    },
+    NdTupleGet { var: tv } => if tv >= 0 && tv < n_vars { out += [tv]; },
+    NdFnRef { var: fv } => if fv >= 0 && fv < n_vars { out += [fv]; },
+    NdFnRefDnr { n: dv } => if dv >= 0 && dv < n_vars { out += [dv]; },
+    NdLoop { block } => {
+      for op in block[0]!.operators {
+        collect_loop_vars(op, f, out);
+      }
+    },
+    _ => {}
+  }
+}
+
+fn walk_partition(n: ir::Node, p: Partition, f: ir::Function, b: ir::Bundle) {
+  n_vars = len(f.variables);
+  match n {
+    NdSet { var: x, inner: e } => if x >= 0 && x < n_vars {
+      names: vector<integer> = [];
+      value_names(e, f, b, names);
+      for y in names {
+        join_vars(p, x, y);
+      }
+    },
+    NdTuplePut { var: tx, inner: te } => if tx >= 0 && tx < n_vars {
+      tnames: vector<integer> = [];
+      value_names(te, f, b, tnames);
+      for ty in tnames {
+        join_vars(p, tx, ty);
+      }
+    },
+    NdCall { def_nr: d, args } => if d >= 0 && d < len(b.data.definitions) && !moves_no_identity(b.data.definitions[d]!.name) {
+      cnames: vector<integer> = [];
+      for a in args {
+        value_names(a, f, b, cnames);
+      }
+      for k in 1..len(cnames) {
+        join_vars(p, cnames[k - 1]!, cnames[k]!);
+      }
+    },
+    NdCallRef { var: fn_v, args } => {
+      rnames: vector<integer> = [];
+      if fn_v >= 0 && fn_v < n_vars {
+        rnames += [fn_v];
+      }
+      for a in args {
+        value_names(a, f, b, rnames);
+      }
+      for k in 1..len(rnames) {
+        join_vars(p, rnames[k - 1]!, rnames[k]!);
+      }
+    },
+    NdIter { var: iv, create, next, init } => if iv >= 0 && iv < n_vars {
+      inames: vector<integer> = [];
+      value_names(create, f, b, inames);
+      value_names(next, f, b, inames);
+      value_names(init, f, b, inames);
+      for iy in inames {
+        join_vars(p, iv, iy);
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    walk_partition(ch, p, f, b);
+  }
+}
+
+pub fn partition(codes: vector<ir::Node>, f: ir::Function, b: ir::Bundle) -> Partition {
+  n = len(f.variables);
+  p = Partition { parent: [for i in 0..n { i }] };
+  external = -1;
+  for v in 0..n {
+    vr = f.variables[v]!;
+    if vr.argument || vr.captured {
+      if external >= 0 {
+        join_vars(p, external, v);
+      } else {
+        external = v;
+      }
+    }
+    for dep in scope_fn::depend(vr.type_def[0] ?? ir::TyVoid) {
+      if dep >= 0 && dep < n {
+        join_vars(p, v, dep);
+      }
+    }
+  }
+  for code in codes {
+    walk_partition(code, p, f, b);
+  }
+  p
+}

@@ -1,0 +1,1 @@
+fn main() { s = ""; for i in rev(1..4) { s += "{i}"; } println(s); }

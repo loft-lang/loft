@@ -1,0 +1,58 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @PLN242 — `loft_cgen` compiler/runtime library package entry.
+
+use crt;
+use loft_ir;
+use loft_opt;
+use loft_bgen;
+use cgen;
+use cgen_apart;
+use cgen_append;
+use cgen_bind;
+use cgen_clibs;
+use cgen_cold;
+use cgen_decode_structure;
+use cgen_decode_view;
+use cgen_deferred;
+use cgen_deliver;
+use cgen_dest;
+use cgen_eq;
+use cgen_file;
+use cgen_fn;
+use cgen_fnref;
+use cgen_fnval;
+use cgen_gen;
+use cgen_hoist;
+use cgen_inputs;
+use cgen_keyed;
+use cgen_lazy;
+use cgen_loop;
+use cgen_names;
+use cgen_par;
+use cgen_parallel;
+use cgen_parse;
+use cgen_recptr;
+use cgen_ref;
+use cgen_reltable;
+use cgen_rotate;
+use cgen_ser;
+use cgen_show;
+use cgen_split;
+use cgen_store;
+use cgen_switch;
+use cgen_table;
+use cgen_tables;
+use cgen_tail;
+use cgen_text;
+use cgen_texts;
+use cgen_tidy;
+use cgen_transient;
+use cgen_unicode;
+use cgen_unit;
+use cgen_value;
+use cgen_version;
+use cgen_vr;
+use cgen_w;
+use cgen_win;

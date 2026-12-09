@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @FR-Art-Name — standalone testbed for `loft_ir` (@PLN242 L2).
+
+use ir;
+use narrow;
+
+fn test_ir_schema_and_narrow_slots() {
+  assert(ir::RUN_IMAGE_FORMAT > 0, "run image format exported");
+  sp = ir::IntegerSpec { min: 0, max: 255, not_null: true, forced_size: 0 };
+  assert(narrow::byte_width(sp, false) == 1, "u8 width is 1");
+  sl = narrow::slot_of(sp, false, 1, false);
+  assert(sl.kind == "Byte", "u8 slot kind: {sl.kind}");
+  assert(narrow::get_op(sl.kind) == "OpGetByte", "u8 stack getter");
+}

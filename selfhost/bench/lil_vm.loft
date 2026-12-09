@@ -1,0 +1,690 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — Stage 3 (`lil-vm`) of the decoupled self-host toolchain: compiles closed `.store`
+// bundles to bytecode (`bgen_image`), executes tests / standalone programs on `fill_run` (or
+// `debug_log` under `LOFT_LOG`), and renders `introspect` and `--dump` debug reports.  Imports
+// zero `lex`, `syntax`, `el*`, `scope*`, `ir_passes`, or `cgen*` modules.
+#cwd
+use ir;
+use load;
+use binds;
+use native_table;
+use bgen_image;
+use state;
+use fill_run;
+use crt;
+use debug_log;
+use lil_test_ann;
+use lil_stage_wire;
+
+STD_SOURCE = 0;
+MAIN_SOURCE = 1;
+COMPILED_STDLIB_NAMES = [
+  "n_path_inside",
+  "t_4File_lines",
+  "t_4text_basename",
+  "t_4text_char_slice",
+  "t_4text_dir",
+  "t_4text_is_alphabetic",
+  "t_4text_is_alphanumeric",
+  "t_4text_is_control",
+  "t_4text_is_lowercase",
+  "t_4text_is_numeric",
+  "t_4text_is_uppercase",
+  "t_4text_is_whitespace",
+  "t_4text_resolve",
+  "t_4text_split",
+  "t_4text_split_text",
+  "t_6vector_join"
+];
+
+fn mark_compiled_stdlib(b: ir::Bundle) {
+  if (env_variable("LOFT_NO_COMPILED_STDLIB") ?? "") != "" {
+    return;
+  }
+  for d in b.data.definitions {
+    if d.source == STD_SOURCE && d.def_type == 1 && d.native == "" && COMPILED_STDLIB_NAMES.contains(d.name) {
+      b.data.definitions[d#index].native = "loft_shared_std__{d.name}";
+    }
+  }
+}
+
+struct TestOutcome {
+  fn_name: text,
+  passed: boolean,
+  ignored: boolean,
+  message: text,
+}
+
+struct CovEntry {
+  key: text,
+  rel_file: text,
+  line: integer,
+  shown: text,
+  hit: boolean,
+}
+
+struct FileReport {
+  path: text,
+  outcomes: vector<TestOutcome>,
+  passed: integer,
+  failed: integer,
+  ignored: integer,
+  stop_code: integer,
+  stop_reason: text,
+  is_script: boolean,
+  diag_lines: vector<text>,
+  diag_done: boolean,
+  sandbox_policy_seen: boolean,
+  sandbox_checked: boolean,
+  cov_entries: vector<CovEntry>,
+}
+
+fn report_from_row(r: lil_stage_wire::StageRow) -> FileReport {
+  outcomes: vector<TestOutcome> = [];
+  passed = 0;
+  if r.ignored > 0 && r.closed_store == "" && !r.diag_done && r.stop_code == 0 {
+    outcomes += [TestOutcome { fn_name: "<file>", passed: true, ignored: true, message: "ignored" }];
+  }
+  for cfn in r.credited_fns {
+    passed += 1;
+    outcomes += [TestOutcome { fn_name: cfn, passed: true, ignored: false, message: "" }];
+  }
+  FileReport {
+    path: r.path,
+    outcomes: outcomes,
+    passed: passed,
+    failed: r.failed,
+    ignored: r.ignored,
+    stop_code: r.stop_code,
+    stop_reason: r.stop_reason,
+    is_script: r.is_script,
+    diag_lines: r.diag_lines,
+    diag_done: r.diag_done,
+    sandbox_policy_seen: r.sb_seen,
+    sandbox_checked: r.sb_checked,
+    cov_entries: [],
+  }
+}
+
+fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::Selector) -> vector<integer> {
+  raw: vector<integer> = [];
+  has_test_prefix = false;
+  for d in b.data.definitions {
+    if d.def_type != 1 || d.source != MAIN_SOURCE {
+      continue;
+    }
+    if !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") || d.name.starts_with("n___dflt_") {
+      continue;
+    }
+    if binds::base(d.returned[0] ?? ir::TyVoid) is TyIterator {
+      continue;
+    }
+    callable = len(d.attributes) == 0
+      || (has_user_args
+        && len(d.attributes) == 1
+        && !d.attributes[0]!.hidden
+        && (binds::base(d.attributes[0]!.typedef[0] ?? ir::TyVoid) is TyVector));
+    if !callable {
+      continue;
+    }
+    user_name = d.name[2..d.name.size()];
+    if user_name.find("@") != null {
+      continue;
+    }
+    raw += [d#index];
+    if user_name.starts_with("test_") {
+      has_test_prefix = true;
+    }
+  }
+  if sel.has_filter {
+    filtered: vector<integer> = [];
+    for d in raw {
+      nm = b.data.definitions[d]!.name[2..b.data.definitions[d]!.name.size()];
+      if sel.names.contains(nm) {
+        filtered += [d];
+      }
+    }
+    return filtered;
+  }
+  if !has_test_prefix {
+    return raw;
+  }
+  tests: vector<integer> = [];
+  for d in raw {
+    if b.data.definitions[d]!.name.starts_with("n_test_") {
+      tests += [d];
+    }
+  }
+  tests
+}
+
+fn discover_tests_mode(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::Selector, is_script: boolean) -> vector<integer> {
+  if is_script && !sel.has_filter {
+    main_nr = -1;
+    for d in b.data.definitions {
+      if d.def_type == 1 && d.source == MAIN_SOURCE && d.name == "n_main" {
+        main_nr = d#index;
+      }
+    }
+    return if main_nr >= 0 { [main_nr] } else { [] };
+  }
+  discover_tests(b, has_user_args, sel)
+}
+
+fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, sel: lil_test_ann::Selector, ann: lil_test_ann::Annotations, leak_check: boolean, rep: FileReport) -> FileReport {
+  test_defs = discover_tests_mode(b, len(ann.user_args) > 0, sel, rep.is_script);
+  if sel.has_filter && len(test_defs) == 0 && len(rep.outcomes) == 0 {
+    rep.stop_code = 1;
+    rep.stop_reason = "loft: no test function matching '{sel.names.join(", ")}' in '{f}'";
+    rep.failed = 1;
+    return rep;
+  }
+  pkg_root = lil_stage_wire::find_pkg_root(f);
+  ndefs = len(b.data.definitions);
+  ebase = if pkg_root != "" && ndefs > 0 { crt::hold_room(ndefs) } else { 0 };
+  if ebase != 0 {
+    for zi in 0..ndefs {
+      crt::poke_u8(ebase, zi, 0);
+    }
+  }
+  src_dir = lil_stage_wire::parent_dir(f);
+  anchor_dir = if src_dir == "" { "." } else { src_dir };
+  img.source = anchor_dir;
+  crt::clear_args();
+  for ua in ann.user_args {
+    crt::add_arg(ua);
+  }
+  slim = if ann.store_limit > 0 { ann.store_limit } else { lil_stage_wire::env_store_limit() };
+  crt::set_store_limit(slim);
+  crt::enter_source_dir(anchor_dir, !b.cwd);
+  crt::test_arm(true);
+  log_cfg = debug_log::from_env();
+  dbg_st = if log_cfg.active { bgen_image::stream_debug(b, img.natives, true) } else { bgen_image::Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], why: "" } };
+  for d in test_defs {
+    def = b.data.definitions[d]!;
+    fn_name = def.name[2..def.name.size()];
+    if lil_test_ann::is_ignored_fn(ann, fn_name) {
+      rep.ignored += 1;
+      rep.outcomes += [TestOutcome { fn_name: fn_name, passed: true, ignored: true, message: "ignored" }];
+      continue;
+    }
+    crt::test_arm(true);
+    s = state::new_state(img, 1 << 16);
+    if ebase != 0 {
+      s.ebase = ebase;
+      s.elen = ndefs;
+    }
+    mark = crt::serial_now();
+    live_before = crt::live_stores();
+    ok = if log_cfg.active {
+      debug_log::run_def_logged(b, img, dbg_st, s, d, fn_name, log_cfg, true)
+    } else {
+      fill_run::run_def(b, img, s, d)
+    };
+    fault = !ok || s.fault != "";
+    fault_msg = s.fault;
+    returns_void = (def.returned[0] ?? ir::TyVoid) is TyVoid;
+    leaked = if !fault && leak_check && returns_void { crt::live_stores() - live_before } else { 0 };
+    crt::release_stores_since(mark);
+    s.free_state();
+    want_fail = lil_test_ann::should_fail(ann, fn_name);
+    passed = false;
+    msg = "";
+    if fault && fault_msg.starts_with("not carried") && !(want_fail && lil_test_ann::matches_expect_fail(ann, fn_name, fault_msg)) {
+      if rep.stop_code == 0 {
+        rep.stop_code = 3;
+        rep.stop_reason = "stopped: {fault_msg}";
+      }
+      passed = false;
+      msg = fault_msg;
+    } else if !fault && leaked > 0 {
+      passed = false;
+      msg = "{leaked} store(s) not freed at exit";
+    } else if fault {
+      if want_fail && lil_test_ann::matches_expect_fail(ann, fn_name, fault_msg) {
+        passed = true;
+      } else if want_fail {
+        passed = false;
+        msg = "failed, but the error did not match @EXPECT_FAIL: {fault_msg}";
+      } else {
+        passed = false;
+        msg = fault_msg;
+      }
+    } else if want_fail {
+      passed = false;
+      msg = "expected failure but function returned cleanly";
+    } else {
+      passed = true;
+    }
+    if passed {
+      rep.passed += 1;
+    } else {
+      rep.failed += 1;
+    }
+    rep.outcomes += [TestOutcome { fn_name: fn_name, passed: passed, ignored: false, message: msg }];
+  }
+  crt::test_arm(false);
+  crt::set_store_limit(0);
+  crt::leave_source_dir();
+  if ebase != 0 {
+    for d_nr in std_upto..ndefs {
+      cd = b.data.definitions[d_nr]!;
+      if cd.def_type != 1 || cd.source == STD_SOURCE || cd.native != "" {
+        continue;
+      }
+      if cd.name.starts_with("n___lambda_") || cd.name.starts_with("n___dflt_") || cd.name.starts_with("i_") || cd.name.find("<") != null {
+        continue;
+      }
+      rel = lil_stage_wire::coverage_rel_path(cd.position.file, f, pkg_root);
+      if rel == "" {
+        continue;
+      }
+      shown = lil_stage_wire::display_cov_fn_name(cd.name);
+      lpad = "{1000000 + cd.position.line}";
+      hit = crt::peek_u8(ebase, d_nr) != 0;
+      rep.cov_entries += [CovEntry {
+        key: "{rel}\t{lpad}\t{shown}",
+        rel_file: rel,
+        line: cd.position.line,
+        shown: shown,
+        hit: hit,
+      }];
+    }
+    crt::free_held(ebase);
+  }
+  rep
+}
+
+fn format_file_report(rep: FileReport) -> text {
+  prefix = "";
+  for dl in rep.diag_lines {
+    prefix += "{dl}\n";
+  }
+  if rep.diag_done {
+    return prefix;
+  }
+  if rep.stop_code != 0 && len(rep.outcomes) == 0 {
+    return "{prefix}  FAIL  {rep.path}  —  {rep.stop_reason}\n";
+  }
+  if rep.failed == 0 {
+    names: vector<text> = [];
+    for o in rep.outcomes {
+      if !o.ignored {
+        names += [o.fn_name];
+      }
+    }
+    plural = if rep.passed == 1 { "" } else { "s" };
+    ign = if rep.ignored > 0 { ", {rep.ignored} ignored" } else { "" };
+    list = if len(names) > 0 { ": {names.join(", ")}" } else { "" };
+    return "{prefix}  ok    {rep.path}  ({rep.passed} fn{plural}{ign}{list})\n";
+  }
+  out = prefix;
+  for o in rep.outcomes {
+    if !o.passed {
+      if o.message != "" {
+        out += "  FAIL  {rep.path}::{o.fn_name}  —  {o.message}\n";
+      } else {
+        out += "  FAIL  {rep.path}::{o.fn_name}\n";
+      }
+    }
+  }
+  out += "  FAIL  {rep.path}  ({rep.failed} failed, {rep.passed} passed)\n";
+  out
+}
+
+fn merge_cov_entries(acc: &vector<CovEntry>, incoming: vector<CovEntry>) {
+  for ce in incoming {
+    found = -1;
+    for ex in acc {
+      if ex.key == ce.key {
+        found = ex#index;
+        break;
+      }
+    }
+    if found >= 0 {
+      if ce.hit && !acc[found]!.hit {
+        acc[found].hit = true;
+      }
+    } else {
+      acc += [ce];
+    }
+  }
+}
+
+fn print_coverage_summary(cov_map: vector<CovEntry>) {
+  if len(cov_map) == 0 {
+    return;
+  }
+  keys: vector<text> = [];
+  for ce in cov_map {
+    if !ce.hit {
+      keys += [ce.key];
+    }
+  }
+  if len(keys) == 0 {
+    println("coverage: all {len(cov_map)} functions were entered by these tests");
+    return;
+  }
+  keys.sort();
+  println("coverage: {len(keys)} of {len(cov_map)} functions were never entered by these tests");
+  full = (env_variable("LOFT_COVERAGE") ?? "") == "list";
+  limit = if full || len(keys) <= 10 { len(keys) } else { 10 };
+  for ki in 0..limit {
+    k = keys[ki]!;
+    for ce in cov_map {
+      if ce.key == k {
+        println("  {ce.rel_file}:{ce.line}  {ce.shown}");
+        break;
+      }
+    }
+  }
+  if len(keys) > limit {
+    println("  … and {len(keys) - limit} more (LOFT_COVERAGE=list for the full list)");
+  }
+}
+
+fn run_batch(manifest_in: text, std_path: text, cli_mode: boolean, run_img_path: text) -> integer {
+  std = load::load(std_path);
+  if std == null {
+    eprintln("stopped: no std image at {std_path}");
+    return 2;
+  }
+  std_upto = load::std_count(std!);
+  leak_check = (env_variable("LOFT_LEAK_CHECK") ?? "") != "" || (env_variable("LOFT_NATIVE_LEAK_CHECK") ?? "") != "";
+  rows = lil_stage_wire::read_manifest(manifest_in);
+  cov_map: vector<CovEntry> = [];
+  total_pass = 0;
+  total_fail = 0;
+  files_failed = 0;
+  first_stop = 0;
+  sb_seen = false;
+  sb_files = 0;
+  for r in rows {
+    rep = report_from_row(r);
+    if r.closed_store != "" && rep.stop_code == 0 && !rep.diag_done {
+      b = load::load(r.closed_store);
+      if b == null {
+        rep.stop_code = 2;
+        rep.stop_reason = "stopped: cannot load closed image {r.closed_store}";
+      } else {
+        img = if run_img_path != "" {
+          loaded_img = load::load_run(run_img_path);
+          if loaded_img == null {
+            eprintln("stopped: cannot load run image {run_img_path}");
+            return 2;
+          }
+          loaded_img!
+        } else {
+          ir::empty_run_image()
+        };
+        mark_compiled_stdlib(b!);
+        nats = native_table::of(b!);
+        st = bgen_image::stream(b!, nats);
+        if st.why != "" {
+          rep.stop_code = 3;
+          rep.stop_reason = "stopped: not carried by the bytecode writer in loft: {st.why}";
+        } else {
+          bgen_image::install(b!, img, nats, st);
+          sel = lil_test_ann::parse_selector(r.spec);
+          raw_src = file(sel.path).content() ?? "";
+          ann = lil_test_ann::parse_annotations(raw_src);
+          rep = execute_loaded(img, b!, std_upto, lil_stage_wire::canonical_path(sel.path), sel, ann, leak_check, rep);
+        }
+      }
+    }
+    if rep.sandbox_policy_seen {
+      sb_seen = true;
+    }
+    if rep.sandbox_checked {
+      sb_files += 1;
+    }
+    merge_cov_entries(cov_map, rep.cov_entries);
+    if rep.ignored > 0 && rep.passed == 0 && rep.failed == 0 && !rep.diag_done && len(rows) > 1 {
+      continue;
+    }
+    print(format_file_report(rep));
+    total_pass += rep.passed;
+    total_fail += rep.failed;
+    if rep.failed > 0 || rep.stop_code != 0 {
+      files_failed += 1;
+      if rep.stop_code >= 2 && first_stop == 0 {
+        first_stop = rep.stop_code;
+      }
+      if len(rows) == 1 && rep.stop_reason != "" && (run_img_path == "" || len(rep.outcomes) == 0 || rep.stop_code >= 2) {
+        eprintln(rep.stop_reason);
+      }
+    }
+  }
+  if cli_mode || len(rows) > 1 {
+    adm_note = if sb_files > 0 {
+      "; admission checked on {sb_files} file{if sb_files == 1 { "" } else { "s" }}"
+    } else if sb_seen {
+      "; a [sandbox] policy is present but designated nothing here — admission covered NO code (check the selectors)"
+    } else {
+      "; no [sandbox] policy — admission not exercised"
+    };
+    file_word = if len(rows) == 1 { "file" } else { "files" };
+    scope_note = "[ran on the interpreter only — native not exercised: loft test --native{adm_note}]";
+    if files_failed == 0 && total_fail == 0 {
+      println("\ntest result: ok. {total_pass} passed; {len(rows)} {file_word}  {scope_note}");
+    } else {
+      tot = total_pass + total_fail;
+      println("\ntest result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(rows)} {file_word}  {scope_note}");
+    }
+  }
+  if cli_mode || len(rows) > 1 || (env_variable("LOFT_COVERAGE") ?? "") != "" {
+    print_coverage_summary(cov_map);
+  }
+  if len(rows) == 1 && first_stop >= 2 {
+    return first_stop;
+  }
+  if files_failed > 0 { 1 } else { 0 }
+}
+
+fn run_pure_closed(closed_path: text, prog_path: text, user_args: vector<text>) -> integer {
+  b = load::load(closed_path);
+  if b == null {
+    eprintln("stopped: cannot load closed image {closed_path}");
+    return 2;
+  }
+  src = file(prog_path).content() ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  mark_compiled_stdlib(b!);
+  img = ir::empty_run_image();
+  nats = native_table::of(b!);
+  st = bgen_image::stream(b!, nats);
+  if st.why != "" {
+    eprintln("stopped: not carried by the bytecode writer in loft: {st.why}");
+    return 3;
+  }
+  bgen_image::install(b!, img, nats, st);
+  src_dir = lil_stage_wire::parent_dir(prog_path);
+  anchor_dir = if src_dir == "" { "." } else { src_dir };
+  img.source = anchor_dir;
+  crt::clear_args();
+  eff_args = if len(user_args) > 0 { user_args } else { ann.user_args };
+  for ua in eff_args {
+    crt::add_arg(ua);
+  }
+  slim = if ann.store_limit > 0 { ann.store_limit } else { lil_stage_wire::env_store_limit() };
+  crt::set_store_limit(slim);
+  crt::enter_source_dir(anchor_dir, !b!.cwd);
+  s = state::new_state(img, 1 << 16);
+  log_cfg = debug_log::from_env();
+  ok = if log_cfg.active {
+    dbg_st = bgen_image::stream_debug(b!, img.natives, true);
+    debug_log::run_def_logged(b!, img, dbg_st, s, img.main, "main", log_cfg, false)
+  } else {
+    fill_run::run_main(img, s)
+  };
+  fault = s.fault;
+  s.free_state();
+  crt::set_store_limit(0);
+  crt::leave_source_dir();
+  if !ok {
+    eprintln("stopped: {fault}");
+    return if fault.starts_with("not carried") { 3 } else { 1 };
+  }
+  0
+}
+
+fn run_legacy(run_path: text, closed_path: text) {
+  img = load::load_run(run_path);
+  b = load::load(closed_path);
+  if img == null || b == null {
+    eprintln("stopped: an image does not load ({run_path}, {closed_path})");
+    exit(2);
+  }
+  mark_compiled_stdlib(b!);
+  nats = native_table::of(b!);
+  st = bgen_image::stream(b!, nats);
+  if st.why != "" {
+    eprintln("stopped: not carried by the bytecode writer in loft: {st.why}");
+    exit(3);
+  }
+  bgen_image::install(b!, img!, nats, st);
+  crt::fs_anchor(false);
+  s = state::new_state(img!, 1 << 16);
+  ok = fill_run::run_main(img!, s);
+  if !ok {
+    eprintln("stopped: {s.fault}");
+    exit(if s.fault.starts_with("not carried") { 3 } else { 1 });
+  }
+  crt::stack_free(s.stk);
+}
+
+fn main() {
+  a = arguments();
+  if len(a) == 0 {
+    eprintln("usage: lil_vm (--dump | introspect | --pure | --batch-run | --legacy-run) ...");
+    exit(2);
+  }
+  cmd = a[0] ?? "";
+  if cmd == "--dump" {
+    closed_path = a[1] ?? "";
+    b = load::load(closed_path);
+    if b == null {
+      eprintln("stopped: cannot load closed image {closed_path}");
+      exit(2);
+    }
+    mark_compiled_stdlib(b!);
+    img = ir::empty_run_image();
+    nats = native_table::of(b!);
+    st = bgen_image::stream_debug(b!, nats, true);
+    if st.why != "" {
+      eprintln("stopped: not carried by the bytecode writer in loft: {st.why}");
+      exit(3);
+    }
+    bgen_image::install(b!, img, nats, st);
+    live_sc = if exists("{closed_path}.live") { file("{closed_path}.live").content() ?? "" } else { "" };
+    cfg = if debug_log::is_active() { debug_log::from_env() } else { debug_log::static_config() };
+    eprint(debug_log::show_code_str(b!, img, st, cfg, live_sc));
+    return;
+  }
+  if cmd == "introspect" || cmd == "--introspect" {
+    sections: vector<text> = [];
+    fn_filter: vector<text> = [];
+    all_fns = false;
+    as_json = false;
+    pos_args: vector<text> = [];
+    i = 1;
+    while i < len(a) {
+      tok = a[i] ?? "";
+      if tok == "--show-bytecode" {
+        if !sections.contains("bytecode") { sections += ["bytecode"]; }
+        i += 1;
+      } else if tok == "--show-slots" {
+        if !sections.contains("slots") { sections += ["slots"]; }
+        i += 1;
+      } else if tok == "--show-types" {
+        if !sections.contains("types") { sections += ["types"]; }
+        i += 1;
+      } else if tok == "--show-ownership" {
+        if !sections.contains("ownership") { sections += ["ownership"]; }
+        i += 1;
+      } else if tok == "--fn" && i + 1 < len(a) {
+        fn_filter += [a[i + 1] ?? ""];
+        i += 2;
+      } else if tok == "--all-fns" {
+        all_fns = true;
+        i += 1;
+      } else if tok == "--json" {
+        as_json = true;
+        i += 1;
+      } else {
+        pos_args += [tok];
+        i += 1;
+      }
+    }
+    closed_path = pos_args[0] ?? "";
+    b = load::load(closed_path);
+    if b == null {
+      eprintln("stopped: cannot load closed image {closed_path}");
+      exit(2);
+    }
+    mark_compiled_stdlib(b!);
+    img = ir::empty_run_image();
+    nats = native_table::of(b!);
+    st = bgen_image::stream_debug(b!, nats, true);
+    if st.why != "" {
+      eprintln("stopped: not carried by the bytecode writer in loft: {st.why}");
+      exit(3);
+    }
+    bgen_image::install(b!, img, nats, st);
+    live_sc = if exists("{closed_path}.live") { file("{closed_path}.live").content() ?? "" } else { "" };
+    print(debug_log::introspect_report(b!, img, st, sections, fn_filter, all_fns, as_json, live_sc));
+    return;
+  }
+  if cmd == "--pure" {
+    if len(a) < 3 {
+      eprintln("usage: lil_vm --pure <closed.store> <prog.loft> [args...]");
+      exit(2);
+    }
+    uargs: vector<text> = [for j in 3..len(a) { a[j]! }];
+    rc = run_pure_closed(a[1] ?? "", a[2] ?? "", uargs);
+    if rc != 0 {
+      exit(rc);
+    }
+    return;
+  }
+  if cmd == "--legacy-run" {
+    if len(a) < 3 {
+      eprintln("usage: lil_vm --legacy-run <run.run> <closed.store>");
+      exit(2);
+    }
+    run_legacy(a[1] ?? "", a[2] ?? "");
+    return;
+  }
+  if cmd == "--batch-run" {
+    cli_mode = false;
+    run_img = "";
+    pos_args: vector<text> = [];
+    i = 1;
+    while i < len(a) {
+      tok = a[i] ?? "";
+      if tok == "--cli-mode" {
+        cli_mode = true;
+        i += 1;
+      } else if tok == "--run-image" && i + 1 < len(a) {
+        run_img = a[i + 1] ?? "";
+        i += 2;
+      } else {
+        pos_args += [tok];
+        i += 1;
+      }
+    }
+    if len(pos_args) < 2 {
+      eprintln("usage: lil_vm --batch-run [--cli-mode] [--run-image <run.run>] <manifest> <std.store>");
+      exit(2);
+    }
+    rc = run_batch(pos_args[0] ?? "", pos_args[1] ?? "", cli_mode, run_img);
+    if rc != 0 {
+      exit(rc);
+    }
+    return;
+  }
+  eprintln("lil_vm: unknown mode {cmd}");
+  exit(2);
+}

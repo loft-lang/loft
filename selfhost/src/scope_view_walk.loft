@@ -120,6 +120,9 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
   crule: vector<boolean> = [for _ in 0..n { false }];
   if copy_on {
     wt = written_through_locals(b, code, cw_done, cw_mask);
+    if env_variable("LOFT_NO_CLOSURE_WRITE_THROUGH") == null {
+      closure_written_captures(b, code, cw_done, cw_mask, wt);
+    }
     links_reach_their_places(f, wt);
     identity_compared_locals(b, code, wt);
     for v in wt {
@@ -1147,15 +1150,22 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
 }
 
 // A place a value views: the root variable, the field (`ANY` the whole variable), the depth.
-struct VPlace {
-  v: integer,
-  f: integer,
-  depth: integer,
+pub struct VPlace {
+  pub v: integer,
+  pub f: integer,
+  pub depth: integer,
 }
 
 // `use_analysis::view_source_place_depth`: `projection_walk` counting the two nullable element
 // reads as projections; null for no place.
-fn view_source_place_depth(b: ir::Bundle, value: ir::Node) -> VPlace? {
+pub fn view_source_place_depth(b: ir::Bundle, value: ir::Node) -> VPlace? {
+  view_source_place_depth_at(b, value, 0)
+}
+
+fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: integer) -> VPlace? {
+  if call_depth > 8 {
+    return null;
+  }
   cur = value;
   field = ANY;
   elems = 0;
@@ -1163,6 +1173,22 @@ fn view_source_place_depth(b: ir::Bundle, value: ir::Node) -> VPlace? {
   for _ in 0..100000 {
     u = scope_fn::unspan(cur);
     match u {
+      NdBlock { block } => {
+        bl = block[0]!;
+        if bl.name == "ncr" && len(bl.operators) > 0 {
+          match scope_fn::unspan(bl.operators[0]!) {
+            NdSet { var: tmp, inner: rhs } => {
+              last_ok = match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) { NdVar { n: lv } => lv == tmp, _ => false };
+              if last_ok {
+                cur = rhs;
+                continue;
+              }
+            },
+            _ => {}
+          }
+        }
+        return null;
+      },
       NdIf { cond, t, f } => {
         sv = own::variant_check_subject(b, t, f);
         if sv != null {
@@ -1176,6 +1202,18 @@ fn view_source_place_depth(b: ir::Bundle, value: ir::Node) -> VPlace? {
       },
       NdCall { def_nr, args } => {
         name = scope_args::def_name(b, def_nr);
+        if name == "OpRefFromChildRec" && len(args) > 0 {
+          match scope_fn::unspan(args[0]!) {
+            NdCall { def_nr: cd } => if cd >= 0 && cd < len(b.data.definitions) && b.data.definitions[cd]!.returned_ref {
+              cur = args[0]!;
+              continue;
+            },
+            _ => {}
+          }
+        }
+        if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref {
+          return place_return_vplace(b, def_nr, args, field, elems, in_run, call_depth + 1);
+        }
         if !(own::is_projection_op(b, def_nr) || name == "OpGetVectorNullable" || name == "OpVectorRefNullable") {
           return null;
         }
@@ -1204,6 +1242,206 @@ fn view_source_place_depth(b: ir::Bundle, value: ir::Node) -> VPlace? {
     }
   }
   null
+}
+
+// `@FR-B-RefType-Return` (`use_analysis::place_return_walk`): compose the outer projection chain
+// with a `-> &T` call's return projections rooted at its borrowed parameter.
+fn place_return_vplace(b: ir::Bundle, fn_nr: integer, args: vector<ir::Node>, outer_field: integer, outer_elems: integer, outer_in_run: boolean, call_depth: integer) -> VPlace? {
+  if call_depth > 8 {
+    return null;
+  }
+  cdef = b.data.definitions[fn_nr]!;
+  rdeps = scope_fn::depend(cdef.returned[0] ?? ir::TyVoid);
+  p = if len(rdeps) > 0 { rdeps[0]! } else { 0 };
+  if p < 0 || p >= len(args) {
+    return null;
+  }
+  arg = scope_fn::unspan(args[p]!);
+  match arg {
+    NdCall { def_nr: cs, args: cargs } => if scope_args::def_name(b, cs) == "OpCreateStack" && len(cargs) > 0 {
+      arg = scope_fn::unspan(cargs[0]!);
+    },
+    _ => {}
+  }
+  cplaces: vector<VPlace> = [];
+  if len(cdef.code) > 0 {
+    collect_callee_param_vplaces(b, cdef.code[0]!, p, call_depth, cplaces);
+  }
+  cal_field = ANY;
+  cal_elems = 0;
+  if len(cplaces) > 0 {
+    first_f = cplaces[0]!.f;
+    same_f = true;
+    for cp in cplaces {
+      if cp.f != first_f {
+        same_f = false;
+      }
+      if cp.depth > cal_elems {
+        cal_elems = cp.depth;
+      }
+    }
+    cal_field = if same_f { first_f } else { ANY };
+  }
+  comb_elems = if cal_elems + outer_elems < 255 { cal_elems + outer_elems } else { 255 };
+  comb_field = if cal_elems > 0 {
+    cal_field
+  } else if cal_field == ANY {
+    outer_field
+  } else if outer_field == ANY {
+    cal_field
+  } else if outer_in_run {
+    cal_field + outer_field
+  } else {
+    cal_field
+  };
+  dv = discharged_variable(arg);
+  arg_u = if dv is NdNull { arg } else { dv };
+  match arg_u {
+    NdVar { n: c } => return VPlace { v: c, f: comb_field, depth: comb_elems },
+    _ => {}
+  }
+  bp = view_source_place_depth_at(b, arg_u, call_depth + 1);
+  if bp == null {
+    return null;
+  }
+  final_elems = if bp!.depth + comb_elems < 255 { bp!.depth + comb_elems } else { 255 };
+  final_field = if bp!.depth > 0 {
+    bp!.f
+  } else if bp!.f == ANY {
+    comb_field
+  } else if comb_field == ANY {
+    bp!.f
+  } else {
+    bp!.f + comb_field
+  };
+  VPlace { v: bp!.v, f: final_field, depth: final_elems }
+}
+
+fn collect_callee_param_vplaces(b: ir::Bundle, code: ir::Node, param_var: integer, call_depth: integer, out: vector<VPlace>) {
+  if call_depth > 8 {
+    return;
+  }
+  env = Env { vars: [], vals: [] };
+  match scope_fn::unspan(code) {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      for op in ops {
+        match scope_fn::unspan(op) {
+          NdSet { var: sv, inner: rhs } => { env.vars += [sv]; env.vals += [rhs]; },
+          _ => {}
+        }
+      }
+      k = len(ops) - 1;
+      while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
+        k -= 1;
+      }
+      if k >= 0 && !(scope_fn::unspan(ops[k]!) is NdReturn) {
+        collect_leaf_param_vplace(b, ops[k]!, param_var, env, call_depth, 0, out);
+      }
+    },
+    _ => {}
+  }
+  walk_return_vplaces(b, code, param_var, env, call_depth, out);
+}
+
+fn walk_return_vplaces(b: ir::Bundle, n: ir::Node, param_var: integer, env: Env, call_depth: integer, out: vector<VPlace>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdReturn { inner } => collect_leaf_param_vplace(b, inner, param_var, env, call_depth, 0, out),
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    walk_return_vplaces(b, c, param_var, env, call_depth, out);
+  }
+}
+
+fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, env: Env, call_depth: integer, step: integer, out: vector<VPlace>) {
+  if step > 12 {
+    return;
+  }
+  u = scope_fn::unspan(val);
+  match u {
+    NdNull => {},
+    NdIf { t, f } => {
+      collect_leaf_param_vplace(b, t, param_var, env, call_depth, step + 1, out);
+      collect_leaf_param_vplace(b, f, param_var, env, call_depth, step + 1, out);
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }] };
+      for op in ops {
+        match scope_fn::unspan(op) {
+          NdSet { var: sv, inner: rhs } => { inner.vars += [sv]; inner.vals += [rhs]; },
+          _ => {}
+        }
+      }
+      k = len(ops) - 1;
+      while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
+        k -= 1;
+      }
+      if k >= 0 {
+        collect_leaf_param_vplace(b, ops[k]!, param_var, inner, call_depth, step + 1, out);
+      }
+    },
+    NdInsert { items } => {
+      inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }] };
+      for op in items {
+        match scope_fn::unspan(op) {
+          NdSet { var: sv, inner: rhs } => { inner.vars += [sv]; inner.vals += [rhs]; },
+          _ => {}
+        }
+      }
+      k = len(items) - 1;
+      while k >= 0 && (scope_fn::unspan(items[k]!) is NdLine) {
+        k -= 1;
+      }
+      if k >= 0 {
+        collect_leaf_param_vplace(b, items[k]!, param_var, inner, call_depth, step + 1, out);
+      }
+    },
+    NdVar { n: v } => {
+      if v == param_var {
+        out += [VPlace { v: param_var, f: ANY, depth: 0 }];
+      } else {
+        k = len(env.vars) - 1;
+        while k >= 0 {
+          if env.vars[k]! == v {
+            collect_leaf_param_vplace(b, env.vals[k]!, param_var, env, call_depth, step + 1, out);
+            return;
+          }
+          k -= 1;
+        }
+      }
+    },
+    NdCall { def_nr: d, args } => {
+      nm = scope_args::def_name(b, d);
+      if (nm == "OpVarRef" || nm == "OpGetStackRef" || nm == "OpGetSlotRef") && len(args) > 0 {
+        collect_leaf_param_vplace(b, args[0]!, param_var, env, call_depth, step + 1, out);
+        return;
+      }
+      vp = view_source_place_depth_at(b, u, call_depth);
+      if vp != null {
+        if vp!.v == param_var {
+          out += [vp!];
+        } else {
+          k = len(env.vars) - 1;
+          while k >= 0 {
+            if env.vars[k]! == vp!.v {
+              bp = view_source_place_depth_at(b, env.vals[k]!, call_depth);
+              if bp != null && bp!.v == param_var {
+                ce = if bp!.depth + vp!.depth < 255 { bp!.depth + vp!.depth } else { 255 };
+                cf = if bp!.depth > 0 { bp!.f } else if bp!.f == ANY { vp!.f } else if vp!.f == ANY { bp!.f } else { bp!.f + vp!.f };
+                out += [VPlace { v: param_var, f: cf, depth: ce }];
+              }
+              return;
+            }
+            k -= 1;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
 }
 
 // `use_analysis::discharged_variable`: an `ncr` block `{ if … else null; v }` as `v`.
@@ -1800,5 +2038,219 @@ fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
   }
   for ch in scope_fn::children(u) {
     shake_written_inline(w, b, ch);
+  }
+}
+
+fn op_writes_first(nm: text) -> boolean {
+  nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpAppendCopy"
+    || nm == "OpAppendVector" || nm == "OpClearVector" || nm == "OpClearKeyed" || nm == "OpSetKeyed"
+    || nm == "OpHashRemove" || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector"
+    || nm == "OpChildRecInPlace" || nm == "OpChildRec" || nm == "OpMoveChildRec" || nm == "OpDemoteRec" || nm == "OpMoveField"
+}
+
+fn field_root(b: ir::Bundle, arg: ir::Node, cp: integer) -> integer {
+  u = scope_fn::unspan(arg);
+  match u {
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      if nm == "OpGetDbRef" && len(args) == 2 {
+        match scope_fn::unspan(args[0]!) {
+          NdVar { n: c } => if c == cp {
+            match scope_fn::unspan(args[1]!) {
+              NdInt { n: off } => return off,
+              _ => {}
+            }
+          },
+          _ => {}
+        }
+        return -1;
+      }
+      if own::is_projection_op(b, def_nr) || ((nm == "OpCreateStack" || nm == "OpVarRef") && len(args) == 1) {
+        if len(args) > 0 {
+          return field_root(b, args[0]!, cp);
+        }
+      }
+      -1
+    },
+    NdInsert { items } => {
+      k = len(items);
+      if k == 0 {
+        return -1;
+      }
+      last = items[k - 1]!;
+      r0 = field_root(b, last, cp);
+      if r0 >= 0 {
+        return r0;
+      }
+      t = match scope_fn::unspan(last) {
+        NdCall { def_nr: ld, args: la } => if (scope_args::def_name(b, ld) == "OpCreateStack" || scope_args::def_name(b, ld) == "OpVarRef") && len(la) > 0 {
+          match scope_fn::unspan(la[0]!) { NdVar { n: tv } => tv, _ => -1 }
+        } else { -1 },
+        _ => -1
+      };
+      if t >= 0 {
+        for it in items[0..k - 1] {
+          match scope_fn::unspan(it) {
+            NdSet { var: sv, inner: val } => if sv == t {
+              r1 = field_root(b, val, cp);
+              if r1 >= 0 {
+                return r1;
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+fn closure_build_lambda(n: ir::Node, nd: integer) -> integer {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name != "fn_ref_with_closure" || len(bl.operators) == 0 {
+        return -1;
+      }
+      match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) {
+        NdFnRef { def_nr: d_nr } => if d_nr >= 0 && d_nr < nd { d_nr } else { -1 },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
+fn walk_lambda_written(b: ir::Bundle, n: ir::Node, cp: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, visiting: vector<integer>, written: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: callee, args } => if callee >= 0 && callee < len(b.data.definitions) {
+      cdef = b.data.definitions[callee]!;
+      nm = cdef.name;
+      if nm.starts_with("Op") {
+        if op_writes_first(nm) && len(args) > 0 {
+          off = field_root(b, args[0]!, cp);
+          if off >= 0 && !scope_fn::has(written, off) {
+            written += [off];
+          }
+        }
+        if (nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpMoveField") && len(args) > 1 {
+          off2 = field_root(b, args[1]!, cp);
+          if off2 >= 0 && !scope_fn::has(written, off2) {
+            written += [off2];
+          }
+        }
+      } else {
+        pmask = callee_written_mask(b, callee, cw_done, cw_mask, []);
+        no_body = len(cdef.code) == 0 || (cdef.code[0]! is NdNull);
+        for arg in args {
+          i = arg#index;
+          off3 = field_root(b, arg, cp);
+          if off3 >= 0 {
+            is_ref_p = i < len(cdef.attributes) && (scope_fn::base(cdef.attributes[i]!.typedef[0] ?? ir::TyVoid) is TyRefVar);
+            param_w = i < 60 && ((pmask >> i) & 1) != 0;
+            if (param_w || no_body || is_ref_p) && !scope_fn::has(written, off3) {
+              written += [off3];
+            }
+          }
+        }
+      }
+    },
+    NdCallRef { args } => {
+      for arg in args {
+        off = field_root(b, arg, cp);
+        if off >= 0 && !scope_fn::has(written, off) {
+          written += [off];
+        }
+      }
+    },
+    NdReturn { inner } => {
+      off = field_root(b, inner, cp);
+      if off >= 0 && !scope_fn::has(written, off) {
+        written += [off];
+      }
+    },
+    NdBlock { block } => {
+      inner_d = closure_build_lambda(u, len(b.data.definitions));
+      if inner_d >= 0 {
+        inner_fields = lambda_written_fields(b, inner_d, cw_done, cw_mask, visiting);
+        for op in block[0]!.operators {
+          match scope_fn::unspan(op) {
+            NdCall { def_nr: sd, args: sa } => if len(sa) == 3 && scope_args::def_name(b, sd) == "OpSetDbRef" {
+              match scope_fn::unspan(sa[1]!) {
+                NdInt { n: ioff } => if scope_fn::has(inner_fields, ioff) {
+                  poff = field_root(b, sa[2]!, cp);
+                  if poff >= 0 && !scope_fn::has(written, poff) {
+                    written += [poff];
+                  }
+                },
+                _ => {}
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    walk_lambda_written(b, ch, cp, cw_done, cw_mask, visiting, written);
+  }
+}
+
+fn lambda_written_fields(b: ir::Bundle, d_nr: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, visiting: vector<integer>) -> vector<integer> {
+  if d_nr < 0 || d_nr >= len(b.data.definitions) || scope_fn::has(visiting, d_nr) {
+    return [];
+  }
+  def = b.data.definitions[d_nr]!;
+  if len(def.code) == 0 {
+    return [];
+  }
+  cp = scope_fn::var(def.variables, "__closure");
+  if cp < 0 {
+    return [];
+  }
+  vis: vector<integer> = [for x in visiting { x }];
+  vis += [d_nr];
+  written: vector<integer> = [];
+  walk_lambda_written(b, def.code[0]!, cp, cw_done, cw_mask, vis, written);
+  written
+}
+
+fn closure_written_captures(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>, written: vector<integer>) {
+  u = scope_fn::unspan(n);
+  d_nr = closure_build_lambda(u, len(b.data.definitions));
+  if d_nr >= 0 {
+    fields = lambda_written_fields(b, d_nr, cw_done, cw_mask, []);
+    if len(fields) > 0 {
+      match u {
+        NdBlock { block } => {
+          for op in block[0]!.operators {
+            match scope_fn::unspan(op) {
+              NdCall { def_nr: sd, args: sa } => if len(sa) == 3 && scope_args::def_name(b, sd) == "OpSetDbRef" {
+                match scope_fn::unspan(sa[1]!) {
+                  NdInt { n: off } => if scope_fn::has(fields, off) {
+                    for r in arg_roots(b, sa[2]!) {
+                      if !scope_fn::has(written, r) {
+                        written += [r];
+                      }
+                    }
+                  },
+                  _ => {}
+                }
+              },
+              _ => {}
+            }
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  for ch in scope_fn::children(u) {
+    closure_written_captures(b, ch, cw_done, cw_mask, written);
   }
 }

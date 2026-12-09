@@ -1,0 +1,206 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @PLN91 strand 12 — the C generator in loft: the C shape of a loft type and of a function's
+// variables (`CType`, `Cx::ctype`, `Cx::local_ctype`, `variable_shapes` in src/c/mod.rs).
+//
+// A shape is held as its word — `int`, `text`, `tuple(int,ref)` — the spelling the trace layer
+// `shapes` compares (`LOFT_TRACE_SHAPES`): a tuple by its members, because the number of its C
+// struct is the order tuples were first met in, which a per-function comparison cannot know.
+
+use ir;
+use opt_non_sentinel;
+use own;
+
+// `Type::base`: the type without its `τ?` marker.
+pub fn base(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyOptional { inner } => base(inner),
+    _ => t,
+  }
+}
+
+// `Type::is_unknown`: an unresolved stub, or a vector of one.
+pub fn is_unknown(t: ir::TypeT) -> boolean {
+  match t {
+    TyUnknown { n: _ } => true,
+    TyReference { n, dep: _ } => n == 0,
+    TyVector { inner, dep: _ } => is_unknown(inner),
+    _ => false,
+  }
+}
+
+// `IntegerSpec::is_width32`: does a value of this integer type fit 32 bits by declaration?
+fn is_width32(spec: ir::IntegerSpec) -> boolean {
+  if spec.max > 2147483647 {
+    return false;
+  }
+  if spec.forced_size != 0 {
+    return spec.forced_size <= 4;
+  }
+  !(spec.min == -2147483647 && spec.max == 2147483647)
+}
+
+// `LOFT_NO_C_INT32=1` holds every integer in `int64_t`.
+pub fn no_c_int32() -> boolean {
+  (env_variable("LOFT_NO_C_INT32") ?? "0") != "0"
+}
+
+// `@FR-B-RefType-Return` (`LinkTarget::of`): is `c` a scalar or text shape a stack-backed
+// `-> &T` function may return a C pointer to?
+pub fn is_link_target(c: text) -> boolean {
+  c == "int" || c == "int32" || c == "bool" || c == "text" || c == "enum" || c == "float" || c == "single" || c == "char"
+}
+
+// `Cx::ctype`: the C shape of `t`, nullable or not — a null is held in the same shape — or
+// null where the C backend has none.  A whole build under `--width 32` is not asked here: the
+// image does not say it.
+pub fn ctype(t: ir::TypeT) -> text? {
+  match base(t) {
+    TyInteger { spec: _ } => "int",
+    TyBoolean => "bool",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "char",
+    TyFunction { args: _, result: _, dep: _, consts: _ } => "fn",
+    TyText { dep: _ } => "text",
+    TyReference { n: _, dep: _ } => "ref",
+    TyVector { inner: _, dep: _ } => "ref",
+    TyHash { n: _, names: _, dep: _ } => "ref",
+    TySorted { n: _, keys: _, dep: _ } => "ref",
+    TyIndex { n: _, keys: _, dep: _ } => "ref",
+    TyRadix { n: _, names: _, dep: _ } => "ref",
+    TyTrie { n: _, key: _, dep: _ } => "ref",
+    TyIterator { step: _, inner: _ } => "ref",
+    TyEnum { n: _, is_ref, dep: _ } => if is_ref { "ref" } else { "enum" },
+    TyTuple { elems } => tuple_shape(elems),
+    TyVoid => "void",
+    _ => null,
+  }
+}
+
+pub fn returned_ref_param_of(d: ir::Definition) -> integer {
+  own::depend_of(d.returned[0] ?? ir::TyVoid)[0] ?? 0
+}
+
+// `@FR-B-RefType-Return` (`Cx::return_ctype`): C return shape of `d` under place-twin mask `places`.
+pub fn return_ctype(d: ir::Definition, places: integer) -> text? {
+  r0 = d.returned[0] ?? return null;
+  if d.returned_ref {
+    match base(r0) {
+      TyRefVar { inner: ret_inner } => {
+        p = returned_ref_param_of(d);
+        if p >= 0 && p < len(d.attributes) {
+          match base(d.attributes[p]!.typedef[0] ?? ir::TyVoid) {
+            TyRefVar { inner: pin } => {
+              pb = base(pin);
+              c = ctype(pb) ?? "";
+              stack_kind = c == "int" || c == "bool" || c == "float" || c == "single" || c == "char" || c == "enum" || c == "text" || (pb is TyTuple);
+              if stack_kind {
+                arg_vars: vector<integer> = [for v in d.variables.variables if v.argument { v#index }];
+                store_param = (p < 63 && ((places >> p) & 1) != 0) || (p < len(arg_vars) && d.variables.variables[arg_vars[p]!]!.store_text_link);
+                if store_param {
+                  return "ref";
+                }
+                ic = ctype(ret_inner) ?? "";
+                if is_link_target(ic) {
+                  return "ptr({ic})";
+                }
+                return null;
+              }
+            },
+            _ => {},
+          }
+        }
+        return "ref";
+      },
+      _ => {},
+    }
+  }
+  ctype(r0)
+}
+
+// A tuple's shape by its members; a member without a shape, or a void one, leaves it none.
+fn tuple_shape(elems: vector<ir::TypeT>) -> text? {
+  members: vector<text> = [];
+  for e in elems {
+    m = ctype(e) ?? return null;
+    if m == "void" {
+      return null;
+    }
+    members += [m];
+  }
+  "tuple({members.join(",")})"
+}
+
+// `Cx::local_ctype`: a local of a body under the 32-bit regime holds a 32-bit integer in
+// `int32_t`.
+pub fn local_ctype(t: ir::TypeT, body32: boolean) -> text? {
+  match base(t) {
+    TyInteger { spec } => if body32 && is_width32(spec) && !no_c_int32() { "int32" } else { "int" },
+    _ => ctype(t),
+  }
+}
+
+// `type_word`: `t` in a word, for a refusal.
+fn type_word(t: ir::TypeT) -> text {
+  shown = "{t}";
+  cut = shown.find(" ") ?? shown.size();
+  shown[0..cut]
+}
+
+// `variable_shapes`: the C shape of each of `d`'s variables, in number order — a `&` parameter
+// its target's, a local nothing binds or one only ever bound to `null` the integer null's.
+// Null where a variable has no shape, the reason in `why`.
+pub fn variable_shapes(d: ir::Definition, why: &text) -> vector<text>? {
+  shapes: vector<text> = [];
+  // The locals a statement binds.  A `parallel` arm's locals are never scoped (the arm runs on a
+  // frame of its own), so an unscoped local is no proof that nothing binds it.
+  bound: vector<boolean> = [for _ in d.variables.variables { false }];
+  if len(d.code) > 0 {
+    opt_non_sentinel::walk(d.code[0]!, fn(n: ir::Node) {
+      match n {
+        NdSet { var, inner: _ } => { bound[var] = true; },
+        _ => {},
+      }
+    });
+  }
+  for v in d.variables.variables {
+    whole = base(v.type_def[0]);
+    tp = match whole {
+      TyRefVar { inner } => inner,
+      _ => whole,
+    };
+    // A name the first pass met before its declaration, a local only ever bound to `null`,
+    // and a local bound to a value that never arrives: a placeholder nothing reads.
+    placeholder = match tp {
+      TyNull => true,
+      TyNever => true,
+      _ => is_unknown(tp) && v.scope == 65535 && !(bound[v#index] ?? false),
+    };
+    if placeholder && !v.argument {
+      shapes += ["int"];
+      continue;
+    }
+    shape = if v.argument { ctype(tp) } else { local_ctype(tp, d.width32) };
+    if shape == null || shape == "void" {
+      why = "{if v.argument { "parameter" } else { "local" }} of type {type_word(tp)}";
+      return null;
+    }
+    shapes += [shape];
+  }
+  shapes
+}
+
+// The trace line of `d`'s shapes (`LOFT_TRACE_SHAPES`): `[shapes]<TAB>function<TAB>
+// number:name=shape …`, or null where a variable has no shape.
+pub fn shapes_line(d: ir::Definition) -> text? {
+  why = "";
+  shapes = variable_shapes(d, why) ?? return null;
+  row: vector<text> = [];
+  for s in shapes {
+    row += ["{s#index}:{d.variables.variables[s#index].name}={s}"];
+  }
+  "[shapes]\t{d.name}\t{row.join(" ")}"
+}

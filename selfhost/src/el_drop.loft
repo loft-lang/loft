@@ -81,7 +81,7 @@ pub fn synth_copy_cascades(e: el::El) {
     el_vars::become_argument(vars, nv);
     el_vars::set_defined(vars, nv);
     me = ir::NdVar { n: sv };
-    start = el_ir::cl(e, "OpMinInt", [el_ir::cl(e, "OpLengthVector", [me]), ir::NdVar { n: nv }]);
+    start = el::cl(e, "OpMinInt", [el::cl(e, "OpLengthVector", [me]), ir::NdVar { n: nv }]);
     inner = match st { TyVector { inner: i } => i, _ => ir::TyVoid };
     finish(e, c, vars, [elements_loop(e, vars, me, 0, inner, tg, start: start)], "drop_cascade");
   }
@@ -506,18 +506,18 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
     }
     vs = cascade_variants(e, t, h);
     disc_pos = el_schema::field_position(e, el::def(e, vs[0] ?? t).known_type, "enum");
-    disc = el_ir::cl(e, "OpConvIntFromEnum", [el_ir::cl(e, "OpGetEnum", [me, ir::NdInt { n: disc_pos }])]);
+    disc = el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [me, ir::NdInt { n: disc_pos }])]);
     for v in vs {
       tg = target(e, v, h);
       if tg >= 0 {
-        ops += [el_ir::v_if(el_ir::cl(e, "OpEqInt", [disc, ir::NdInt { n: variant_number(e, t, v) }]), ir::NdCall { def_nr: tg, args: [me] }, ir::NdNull)];
+        ops += [el_ir::v_if(el::cl(e, "OpEqInt", [disc, ir::NdInt { n: variant_number(e, t, v) }]), ir::NdCall { def_nr: tg, args: [me] }, ir::NdNull)];
       }
     }
     finish(e, c, vars, ops, if h.forward { "copy_cascade_enum" } else { "drop_cascade_enum" });
     return;
   }
   if el::def(e, t).def_type == el::DT_TYPE && el::def(e, t).name == "iterator" {
-    ops += [el_ir::cl(e, "OpFreeRef", [el_ir::cl(e, "OpGetDbRef", [me, ir::NdInt { n: 0 }])])];
+    ops += [el::cl(e, "OpFreeRef", [el::cl(e, "OpGetDbRef", [me, ir::NdInt { n: 0 }])])];
     finish(e, c, vars, ops, "drop_cascade");
     return;
   }
@@ -565,8 +565,8 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
       if tg < 0 {
         continue;
       }
-      slot = el_ir::cl(e, "OpGetDbRef", [me, ir::NdInt { n: el_schema::field_position(e, el::def(e, t).known_type, el::def(e, t).attributes[a]!.name) }]);
-      ops += [el_ir::v_if(el_ir::cl(e, "OpConvBoolFromRef", [slot]), elements_loop(e, vars, slot, len(vs) + n, inner, tg), ir::NdNull)];
+      slot = el::cl(e, "OpGetDbRef", [me, ir::NdInt { n: el_schema::field_position(e, el::def(e, t).known_type, el::def(e, t).attributes[a]!.name) }]);
+      ops += [el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [slot]), elements_loop(e, vars, slot, len(vs) + n, inner, tg), ir::NdNull)];
     }
   }
   if !h.forward {
@@ -595,14 +595,14 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
       continue;
     }
     field = if el_types::base(at.typedef[0] ?? ir::TyVoid) is TyTuple || el_types::base(at.typedef[0] ?? ir::TyVoid) is TyIterator {
-      el_ir::cl(e, "OpGetField", [me, ir::NdInt { n: el_schema::field_position(e, el::def(e, t).known_type, at.name) }, ir::NdInt { n: el::def(e, fd).known_type }])
+      el::cl(e, "OpGetField", [me, ir::NdInt { n: el_schema::field_position(e, el::def(e, t).known_type, at.name) }, ir::NdInt { n: el::def(e, fd).known_type }])
     } else {
       el_ex_base::field_get(e, t, a, me)
     };
     if field == null {
       return;
     }
-    live = el_ir::cl(e, "OpConvBoolFromRef", [field!]);
+    live = el::cl(e, "OpConvBoolFromRef", [field!]);
     call = ir::NdCall { def_nr: tg, args: [field!] };
     // `@FR-H-RefHome` (loft#2597): a stored `reference<T>` names a record the holder owns only
     // when it lies in the holder's own store; one of another store has an owner of its own, so
@@ -610,7 +610,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
     // release stays unconditional.
     pointer = match el_types::base(at.typedef[0] ?? ir::TyVoid) { TyReference { n: _, dep: pd } => pd.contains(el_types::MARKER), _ => false };
     if !h.forward && pointer && !starts_with(el::def(e, t).name, "__closure_") {
-      call = el_ir::v_if(el_ir::cl(e, "OpDistinctStore", [field!, me]), ir::NdNull, call);
+      call = el_ir::v_if(el::cl(e, "OpDistinctStore", [field!, me]), ir::NdNull, call);
     }
     ops += [el_ir::v_if(live, call, ir::NdNull)];
   }
@@ -624,15 +624,15 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
         continue;
       }
       off = el_schema::field_position(e, el::def(e, t).known_type, "{fa.name}__closure_rec");
-      child = el_ir::cl(e, "OpRefFromChildRec", [el_ir::cl(e, "OpGetField", [me, ir::NdInt { n: off }, ir::NdInt { n: 0 }])]);
-      ops += [el_ir::v_if(el_ir::cl(e, "OpConvBoolFromRef", [child]), ir::NdCall { def_nr: tg, args: [child] }, ir::NdNull)];
+      child = el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [me, ir::NdInt { n: off }, ir::NdInt { n: 0 }])]);
+      ops += [el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [child]), ir::NdCall { def_nr: tg, args: [child] }, ir::NdNull)];
     }
   }
   // `push_closure_releases`: last, a closure record releases each store it shares.
   if !h.forward {
     for a in cascade_captures(e, t) {
       an = el::def(e, t).attributes[a]!.name;
-      slot = el_ir::cl(e, "OpGetDbRef", [me, ir::NdInt { n: el_schema::field_position(e, el::def(e, t).known_type, an) }]);
+      slot = el::cl(e, "OpGetDbRef", [me, ir::NdInt { n: el_schema::field_position(e, el::def(e, t).known_type, an) }]);
       release: vector<ir::Node> = [];
       // (loft#1869: a captured function value's closure record whose lambda is a run-time fact,
       // `__fn_record`, releases what it adopted first, through the number beside it — as a
@@ -653,11 +653,11 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
           ftp = el::def(e, t).attributes[fba]!.typedef[0] ?? ir::TyVoid;
           hv = el_vars::add_variable(vars, "__held_fn", ftp);
           el_vars::set_skip_free(vars, hv, "push_closure_releases");
-          release += [el_ir::v_set(hv, el_ir::v_block([el_ir::cl(e, "OpGetInt4", [me, ir::NdInt { n: doff }]), slot], ftp, "fn_ref_field_read")), el_ir::cl(e, "OpDropFnRef", [ir::NdVar { n: hv }])];
+          release += [el_ir::v_set(hv, el_ir::v_block([el::cl(e, "OpGetInt4", [me, ir::NdInt { n: doff }]), slot], ftp, "fn_ref_field_read")), el::cl(e, "OpDropFnRef", [ir::NdVar { n: hv }])];
         }
       }
-      release += [el_ir::cl(e, "OpFreeRef", [slot])];
-      ops += [el_ir::v_if(el_ir::cl(e, "OpConvBoolFromRef", [slot]), el_ir::v_block(release, ir::TyVoid, "release"), ir::NdNull)];
+      release += [el::cl(e, "OpFreeRef", [slot])];
+      ops += [el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [slot]), el_ir::v_block(release, ir::TyVoid, "release"), ir::NdNull)];
     }
   }
   finish(e, c, vars, ops, "drop_cascade");
@@ -735,13 +735,13 @@ fn elements_loop(e: el::El, vars: el_vars::Vars, field: ir::Node, idx: integer, 
   ev = el_vars::add_variable(vars, "__dc_e{idx}", ev_tp);
   el_vars::set_skip_free(vars, ev, "elements_loop_from");
   i = ir::NdVar { n: iv };
-  past_end = el_ir::cl(e, "OpLeInt", [el_ir::cl(e, "OpLengthVector", [field]), i]);
-  read = el_ir::cl(e, "OpGetVectorNullable", [field, ir::NdInt { n: el_ex_base::element_stride(e, elem) }, i]);
+  past_end = el::cl(e, "OpLeInt", [el::cl(e, "OpLengthVector", [field]), i]);
+  read = el::cl(e, "OpGetVectorNullable", [field, ir::NdInt { n: el_ex_base::element_stride(e, elem) }, i]);
   body = [
     el_ir::v_if(past_end, el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull),
     el_ir::v_set(ev, read),
-    el_ir::v_if(el_ir::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: ev }]), ir::NdCall { def_nr: tg, args: [ir::NdVar { n: ev }] }, ir::NdNull),
-    el_ir::v_set(iv, el_ir::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }]))
+    el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: ev }]), ir::NdCall { def_nr: tg, args: [ir::NdVar { n: ev }] }, ir::NdNull),
+    el_ir::v_set(iv, el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }]))
   ];
   el_ir::v_block([el_ir::v_set(iv, start), el_ir::v_loop(body, "drop_elements")], ir::TyVoid, "drop_elements_block")
 }

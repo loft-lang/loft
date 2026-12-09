@@ -32,8 +32,9 @@ enum Step {
 /// How a callee writes a `&` parameter whole.  `Into`: the new value is copied into the record
 /// the link names (C18 step 4), which keeps every in-line place inside it and ends only what
 /// hangs below an out-of-line step — a child record, an element.  `Swap`: the link is pointed
-/// at another record (a nullable record, a struct-enum, a template's type variable, a callee
-/// the call cannot see), which ends every place inside.
+/// at another record or written null — a `&R?` (`r = null`, `r = r.left`, a template's type
+/// variable at a nullable record, a function value: [`value_whole`]) — which ends every place
+/// inside.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) enum Whole {
     Into,
@@ -47,6 +48,17 @@ fn record_link_param(tp: &Type) -> bool {
     match tp.base() {
         Type::RefVar(inner) => inner.heap_def_nr().is_some(),
         _ => false,
+    }
+}
+
+/// How a call through a function value may write a `&` record parameter of type `tp` whole:
+/// whatever function it holds writes a record INTO the place (@C185), and only a `&R?` can be
+/// written null, which ends the record — a swap.
+fn value_whole(tp: &Type) -> Whole {
+    if tp.is_optional() || matches!(tp.base(), Type::RefVar(inner) if inner.is_optional()) {
+        Whole::Swap
+    } else {
+        Whole::Into
     }
 }
 
@@ -74,7 +86,7 @@ fn passed_param(arg: &Value, data: &Data, function: &Function) -> Option<u16> {
 
 /// Is `rhs`, written into a `&` parameter, a RE-POINT (`slot = &slot.left`, which lowers to
 /// the cell of the new place) rather than a whole write through it?
-fn is_repoint(rhs: &Value, data: &Data) -> bool {
+pub(super) fn is_repoint(rhs: &Value, data: &Data) -> bool {
     matches!(rhs.unspan(), Value::Call(d, _) if matches!(op_name(data, *d), "OpCreateStack" | "OpVarRef"))
         // a fresh record installed into an empty `&R?` place before a write into it (@C185)
         || matches!(rhs.unspan(), Value::Block(bl) if bl.name == crate::parser::Parser::PARAM_INSTALL)
@@ -111,9 +123,10 @@ pub(super) fn swaps_ref_param(data: &Data, callee: u32, param: u16) -> bool {
         def.code.walk(&mut |v| match v {
             Value::Set(x, rhs) if *x == p && !is_repoint(rhs, data) => swaps = true,
             Value::CallRef(_, args)
-                if args
-                    .iter()
-                    .any(|a| passed_param(a, data, function) == Some(p)) =>
+                if value_whole(function.tp(p)) == Whole::Swap
+                    && args
+                        .iter()
+                        .any(|a| passed_param(a, data, function) == Some(p)) =>
             {
                 swaps = true;
             }
@@ -164,7 +177,7 @@ pub(super) fn whole_written_ref_params(data: &Data) -> HashMap<u32, HashMap<u16,
                     if let Some(p) = passed_param(a, data, function)
                         && is_ref_param(p)
                     {
-                        note(&mut out, d_nr, p, Whole::Swap);
+                        note(&mut out, d_nr, p, value_whole(function.tp(p)));
                     }
                 }
             }
@@ -527,6 +540,95 @@ fn captured_local_refusal(
     ))
 }
 
+/// `@FR-B-Ref-Reshape`, `@FR-F-ParamHeap` — a `&` record argument the callee may point at
+/// another record or write null (`Whole::Swap`, a function value included) releases the record
+/// its place held, in the callee.  A plain heap argument of the same call that names that
+/// record, or a place inside it, shares its store and would read it released: refused, and the
+/// message names the copy that keeps the read.
+fn released_sibling_refusal(
+    data: &Data,
+    (callee, params, args): (Option<u32>, &[(Type, String)], &[Value]),
+    refs: &[usize],
+    function: &Function,
+    written: &HashMap<u32, HashMap<u16, Whole>>,
+    env: &HashMap<u16, &Value>,
+) -> Option<String> {
+    for &k in refs {
+        if !record_link_param(&params[k].0) {
+            continue;
+        }
+        let whole = match callee {
+            None => Some(value_whole(&params[k].0)),
+            Some(c) => u16::try_from(k)
+                .ok()
+                .and_then(|k| written.get(&c).and_then(|s| s.get(&k)).copied()),
+        };
+        if whole != Some(Whole::Swap) {
+            continue;
+        }
+        let Some(outer) = place_path(&args[k], data, function, env, 0) else {
+            continue;
+        };
+        for (j, arg) in args.iter().enumerate().take(params.len()) {
+            let tp = &params[j].0;
+            if j == k
+                || matches!(tp.base(), Type::RefVar(_))
+                || !Type::RefVar(Box::new(tp.clone())).is_amp_rebindable_heap()
+            {
+                continue;
+            }
+            let Some(inner) = place_path(arg, data, function, env, 0) else {
+                continue;
+            };
+            if inner.0 == outer.0
+                && inner.1.starts_with(&outer.1)
+                && !callee.is_some_and(|c| dead_at_swap(data, c, k, j))
+            {
+                let name = function.name(outer.0);
+                let (to, who, it) = param_words(data, callee, &params[k].1);
+                let other = &params[j].1;
+                return Some(format!(
+                    "cannot pass `{name}` to {to} and, in the same call, to `{other}` — {who} \
+                     may write {it} null or point it at another record, which releases the \
+                     record `{other}` reads. Bind a copy before the call (`d = {name};`) and pass `d` for `{other}`"
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// `@FR-B-Ref-Reshape` — *"LIVENESS is the condition, not existence"*: is `callee`'s plain
+/// parameter `j` dead where its `&` parameter `k` is swapped?  So when the first swap is a
+/// statement of the body's own, `k = …`, nothing before it writes `k` or hands it on, and
+/// nothing after it reads `j`: the swap's right-hand side reads `j` before the record is
+/// released (`lift(slot, child) { slot = child; }`).  Anything else keeps the refusal.
+fn dead_at_swap(data: &Data, callee: u32, k: usize, j: usize) -> bool {
+    let def = data.def(callee);
+    let (Some(pk), Some(pj)) = (def.attributes().get(k), def.attributes().get(j)) else {
+        return false;
+    };
+    let (pk, pj) = (def.variables.var(&pk.name), def.variables.var(&pj.name));
+    let Value::Block(bl) = def.code.unspan() else {
+        return false;
+    };
+    let swap = |op: &Value| matches!(op.unspan(), Value::Set(x, rhs) if *x == pk && !is_repoint(rhs, data));
+    let Some(at) = bl.operators.iter().position(swap) else {
+        return false;
+    };
+    let touches_k = |op: &Value| {
+        op.any_node(&mut |n| match n {
+            Value::Set(x, rhs) => *x == pk && !is_repoint(rhs, data),
+            Value::Call(_, args) | Value::CallRef(_, args) => args
+                .iter()
+                .any(|a| passed_param(a, data, &def.variables) == Some(pk)),
+            _ => false,
+        })
+    };
+    let reads_j = |op: &Value| op.any_node(&mut |n| matches!(n, Value::Var(x) if *x == pj));
+    !bl.operators[..at].iter().any(touches_k) && !bl.operators[at + 1..].iter().any(reads_j)
+}
+
 /// The words a refusal at a `&` argument names its parameter with: (the parameter, the callee,
 /// the place) — `the `&` parameter `slot` of `put``, `put`, `slot` for a call by name; a
 /// function value's parameters have no names.
@@ -548,6 +650,25 @@ fn param_words(data: &Data, callee: Option<u32>, pname: &str) -> (String, String
     }
 }
 
+/// The compiler temps and `&` link locals of `code` bound exactly once, each to its binding:
+/// such a variable is read through what it was bound to, and one bound twice names no place.
+fn bound_once<'c>(code: &'c Value, function: &Function) -> HashMap<u16, &'c Value> {
+    let mut binds: HashMap<u16, Vec<&Value>> = HashMap::default();
+    code.walk(&mut |node| {
+        if let Value::Set(var, rhs) = node
+            && (function.is_compiler_generated(*var) || is_link_local(function, *var))
+            && !matches!(rhs.unspan(), Value::Null)
+        {
+            binds.entry(*var).or_default().push(rhs);
+        }
+    });
+    binds
+        .into_iter()
+        .filter(|(_, rhs)| rhs.len() == 1)
+        .map(|(var, rhs)| (var, rhs[0]))
+        .collect()
+}
+
 /// The refusals of one definition's calls: each call with a `&` record argument whose place
 /// strictly contains another `&` argument's place, where the callee writes that outer
 /// parameter whole (`written`) or is a function value.
@@ -565,21 +686,7 @@ pub(super) fn nested_ref_arg_refusals(
         return out;
     }
     let function = &def.variables;
-    // A compiler temp bound once is read through its binding; one bound twice names no place.
-    let mut binds: HashMap<u16, Vec<&Value>> = HashMap::default();
-    def.code.walk(&mut |node| {
-        if let Value::Set(var, rhs) = node
-            && (function.is_compiler_generated(*var) || is_link_local(function, *var))
-            && !matches!(rhs.unspan(), Value::Null)
-        {
-            binds.entry(*var).or_default().push(rhs);
-        }
-    });
-    let env: HashMap<u16, &Value> = binds
-        .into_iter()
-        .filter(|(_, rhs)| rhs.len() == 1)
-        .map(|(var, rhs)| (var, rhs[0]))
-        .collect();
+    let env = bound_once(&def.code, function);
     let file = def.position.file.to_string();
     let builds = CaptureBuilds::of(&def.code, data);
     walk_lined(&def.code, def.position.line, &mut |node, line| {
@@ -589,27 +696,36 @@ pub(super) fn nested_ref_arg_refusals(
         let refs: Vec<usize> = (0..args.len().min(params.len()))
             .filter(|&i| matches!(params[i].0.base(), Type::RefVar(_)))
             .collect();
-        for &k in &refs {
-            if let Some(message) =
+        // A `&` argument refused on its own (a keyed link, a captured local), then a plain
+        // argument the call's swap would release.
+        let message = refs
+            .iter()
+            .find_map(|&k| {
                 keyed_link_refusal(data, callee, &params[k], &args[k], function, written, k)
-            {
-                out.push(ReshapeRefusal {
-                    file: file.clone(),
-                    line,
-                    message,
-                });
-                return;
-            }
-            if let Some(message) = captured_local_refusal(
-                data, callee, &params[k], &args[k], function, written, &env, k, &builds, node,
-            ) {
-                out.push(ReshapeRefusal {
-                    file: file.clone(),
-                    line,
-                    message,
-                });
-                return;
-            }
+                    .or_else(|| {
+                        captured_local_refusal(
+                            data, callee, &params[k], &args[k], function, written, &env, k,
+                            &builds, node,
+                        )
+                    })
+            })
+            .or_else(|| {
+                released_sibling_refusal(
+                    data,
+                    (callee, &params, args),
+                    &refs,
+                    function,
+                    written,
+                    &env,
+                )
+            });
+        if let Some(message) = message {
+            out.push(ReshapeRefusal {
+                file: file.clone(),
+                line,
+                message,
+            });
+            return;
         }
         if refs.len() < 2 {
             return;
@@ -626,7 +742,7 @@ pub(super) fn nested_ref_arg_refusals(
                 continue;
             };
             let whole = match callee {
-                None => Some(Whole::Swap),
+                None => Some(value_whole(&params[k].0)),
                 Some(c) => u16::try_from(k)
                     .ok()
                     .and_then(|k| written.get(&c).and_then(|s| s.get(&k)).copied()),

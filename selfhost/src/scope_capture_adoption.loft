@@ -24,6 +24,7 @@ use ir_pass_tree;
 use scope_backings;
 use scope_handles;
 use scope_view_walk;
+use scope_closure_keep;
 
 // port: capture_adoption.rs fn capture_attr_is_cascade_relevant
 pub fn capture_attr_is_cascade_relevant(b: ir::Bundle, record: integer, a: integer) -> boolean {
@@ -589,6 +590,7 @@ struct ReleaseOps {
   ops: scope_scan::Ops,
   live: integer,
   eq_ref: integer,
+  plain: vector<integer>,
   settled: vector<boolean>,
   unsettled: vector<integer>,
   blocked: boolean
@@ -609,7 +611,8 @@ pub fn cascade_before_record_frees(b: ir::Bundle, ops: scope_scan::Ops, settled:
     if d.def_type != 1 || len(d.code) == 0 || !(settled[i] ?? false) || scope_fn::has(unsettled, i) || !holds_a_record(b, d.variables) {
       continue;
     }
-    rx = ReleaseOps { ops: ops, live: live, eq_ref: scope_fn::def_nr(b, "OpEqRef"), settled: settled, unsettled: unsettled, blocked: false };
+    plain: vector<integer> = if env_variable("LOFT_NO_CLASSED_CASCADE") != null { [] } else { scope_closure_keep::one_holder_records(b, d.variables, d.code[0]!) };
+    rx = ReleaseOps { ops: ops, live: live, eq_ref: scope_fn::def_nr(b, "OpEqRef"), plain: plain, settled: settled, unsettled: unsettled, blocked: false };
     code = patch_statement_lists(b, rx, d.code[0]!, d.variables);
     if rx.blocked {
       refuse += [i];
@@ -853,9 +856,11 @@ fn plain_free_of(rx: ReleaseOps, op: ir::Node, x: integer) -> boolean {
   false
 }
 
-// port: capture_adoption.rs fn ReleaseOps::guarded — `if OpStoreLive(v) { cascade(v) }`.
+// port: capture_adoption.rs fn ReleaseOps::guarded — `if OpStoreLive(v) { cascade(v) }`, or
+// `OpConvBoolFromRef(v)` when `v` is a `Confined | OneHolder` record (`rx.plain`).
 fn guarded(rx: ReleaseOps, v: integer, c: integer) -> ir::Node {
-  ir::NdIf { cond: ir::NdCall { def_nr: rx.live, args: [ir::NdVar { n: v }] }, t: ir::NdCall { def_nr: c, args: [ir::NdVar { n: v }] }, f: ir::NdNull }
+  test = if scope_fn::has(rx.plain, v) { rx.ops.conv_bool_from_ref } else { rx.live };
+  ir::NdIf { cond: ir::NdCall { def_nr: test, args: [ir::NdVar { n: v }] }, t: ir::NdCall { def_nr: c, args: [ir::NdVar { n: v }] }, f: ir::NdNull }
 }
 
 // port: capture_adoption.rs fn runs_cascade — a call of cascade `c` on `Var(v)` anywhere in `op`.
@@ -1244,6 +1249,9 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
       cap = scope_capture_builds::owner_slot_capture(b, record, a);
       if cap != "" {
         c = scope_fn::var(f, cap);
+        if c >= 0 && scope_fn::is_argument(f, c) {
+          continue;
+        }
         if c < 0 || !owner_slot_takes(b, f, builds, record, c) {
           never += [record * 65536 + a];
         }

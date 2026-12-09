@@ -1,0 +1,916 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@C188`, `@FR-F-ParamRebind` with `@C185` — `src/scopes/param_handoff.rs` transcribed:
+// a PLAIN heap parameter handed to a `&` parameter that the callee writes whole is copied into a
+// local `__hoc_<param>` of the forwarder before the top-level statement holding its first
+// hand-off, and every hand-off no copy can answer as the rules do is refused at the call.
+
+use ir;
+use own;
+use opt_length;
+use scope_fn;
+
+pub struct HandoffRefusal {
+  pub file: text,
+  pub line: integer,
+  pub message: text
+}
+
+struct MemoEntry {
+  key: text,
+  state: integer
+}
+
+struct Memo {
+  rows: hash<MemoEntry[key]>,
+  pw_cache: opt_length::Cache
+}
+
+const MEMO_NONE = -1;
+const MEMO_FALSE = 0;
+const MEMO_TRUE = 1;
+
+fn enabled() -> boolean {
+  (env_variable("LOFT_NO_PARAM_HANDOFF_COPY") ?? "") == ""
+}
+
+fn new_memo(b: ir::Bundle) -> Memo {
+  Memo { rows: [], pw_cache: opt_length::new_cache(b) }
+}
+
+fn memo_key(callee: integer, i: integer) -> text {
+  "{callee}:{i}"
+}
+
+fn memo_put(m: Memo, callee: integer, i: integer, state: integer) {
+  k = memo_key(callee, i);
+  e = m.rows[k];
+  if e != null {
+    m.rows[k] = null;
+  }
+  m.rows += [MemoEntry { key: k, state: state }];
+}
+
+fn peel_base(tp: ir::TypeT) -> ir::TypeT {
+  cur = tp;
+  for _ in 0..8 {
+    match cur {
+      TyOptional { inner } => { cur = inner; },
+      TyRewritten { inner } => { cur = inner; },
+      _ => { return cur; }
+    }
+  }
+  cur
+}
+
+fn is_operator_def(def: ir::Definition) -> boolean {
+  def.def_type == 1 && len(def.name) > 2 && def.name.starts_with("Op") && def.name[2] >= 'A' && def.name[2] <= 'Z'
+}
+
+fn writes_its_first_argument(name: text) -> boolean {
+  name.starts_with("OpSet")
+    || name.starts_with("OpPush")
+    || name == "OpNewRecord"
+    || name == "OpAppendCopy"
+    || name == "OpAppendVector"
+    || name == "OpClearVector"
+    || name == "OpClearKeyed"
+    || name == "OpSetKeyed"
+    || name == "OpHashRemove"
+    || name == "OpInsertVector"
+    || name == "OpRemoveVector"
+    || name == "OpReplaceVector"
+    || name == "OpChildRecInPlace"
+    || name == "OpChildRec"
+    || name == "OpMoveChildRec"
+    || name == "OpDemoteRec"
+    || name == "OpMoveField"
+}
+
+fn is_var(v: ir::Node, p: integer) -> boolean {
+  match scope_fn::unspan(v) {
+    NdVar { n: x } => x == p,
+    _ => false
+  }
+}
+
+fn mentions(v: ir::Node, p: integer) -> boolean {
+  match v {
+    NdVar { n: x } => if x == p { return true; },
+    NdSet { var: x } => if x == p { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(v) {
+    if mentions(c, p) {
+      return true;
+    }
+  }
+  false
+}
+
+fn handed_var(arg: ir::Node, b: ir::Bundle) -> integer {
+  u = scope_fn::unspan(arg);
+  match u {
+    NdVar { n: v } => v,
+    NdCall { def_nr: d, args: a } => {
+      if d >= 0 && d < len(b.data.definitions) && len(a) == 1 {
+        nm = b.data.definitions[d]!.name;
+        if nm == "OpCreateStack" || nm == "OpVarRef" {
+          match scope_fn::unspan(a[0]!) {
+            NdVar { n: v } => { return v; },
+            _ => {}
+          }
+        }
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+fn record_link(tp: ir::TypeT) -> boolean {
+  match peel_base(tp) {
+    TyRefVar { inner } => own::heap_def_nr(inner) != null,
+    _ => false
+  }
+}
+
+fn reaches_out(f: ir::Function, x: integer) -> boolean {
+  scope_fn::is_argument(f, x) || (peel_base(scope_fn::tp(f, x)) is TyRefVar)
+}
+
+fn mentions_reaching_out(v: ir::Node, f: ir::Function) -> boolean {
+  match v {
+    NdVar { n: x } => if reaches_out(f, x) { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(v) {
+    if mentions_reaching_out(c, f) {
+      return true;
+    }
+  }
+  false
+}
+
+fn impure(v: ir::Node, b: ir::Bundle, f: ir::Function) -> boolean {
+  hit = match v {
+    NdCallRef => true,
+    NdReturn => true,
+    NdBreak => true,
+    NdContinue => true,
+    NdSet { var: x } => reaches_out(f, x),
+    NdCall { def_nr: d, args } => if d >= 0 && d < len(b.data.definitions) {
+      def = b.data.definitions[d]!;
+      if !is_operator_def(def) {
+        true
+      } else {
+        writes_its_first_argument(def.name) && len(args) > 0 && mentions_reaching_out(args[0]!, f)
+      }
+    } else {
+      false
+    },
+    _ => false
+  };
+  if hit {
+    return true;
+  }
+  for c in scope_fn::children(v) {
+    if impure(c, b, f) {
+      return true;
+    }
+  }
+  false
+}
+
+fn writes_through(v: ir::Node, p: integer, b: ir::Bundle) -> boolean {
+  hit = match v {
+    NdCall { def_nr: d, args } => if d >= 0 && d < len(b.data.definitions) {
+      def = b.data.definitions[d]!;
+      if is_operator_def(def) {
+        writes_its_first_argument(def.name) && len(args) > 0 && mentions(args[0]!, p)
+      } else {
+        any_arg = false;
+        for a in args {
+          if mentions(a, p) {
+            any_arg = true;
+          }
+        }
+        any_arg
+      }
+    } else {
+      false
+    },
+    NdCallRef { args } => {
+      any_arg = false;
+      for a in args {
+        if mentions(a, p) {
+          any_arg = true;
+        }
+      }
+      any_arg
+    },
+    _ => false
+  };
+  if hit {
+    return true;
+  }
+  for c in scope_fn::children(v) {
+    if writes_through(c, p, b) {
+      return true;
+    }
+  }
+  false
+}
+
+// -1 = not a whole write, 0 = Some(false), 1 = Some(true)
+fn whole_write(op: ir::Node, p: integer, dirty: boolean, b: ir::Bundle, f: ir::Function, m: Memo) -> integer {
+  u = scope_fn::unspan(op);
+  match u {
+    NdCall { def_nr: d, args } => {
+      if d < 0 || d >= len(b.data.definitions) {
+        return -1;
+      }
+      def = b.data.definitions[d]!;
+      if def.name == "OpCopyRecord" && len(args) == 3 && is_var(args[1]!, p) {
+        src = args[0]!;
+        ok = (!mentions(src, p) || !dirty) && !writes_through(src, p, b);
+        return if ok { 1 } else { 0 };
+      }
+      if is_operator_def(def) || def.def_type != 1 {
+        return -1;
+      }
+      at = -1;
+      for a in args {
+        if handed_var(a, b) == p {
+          if at >= 0 {
+            return 0;
+          }
+          at = a#index;
+        }
+      }
+      if at < 0 || at >= len(def.attributes) || !record_link(def.attributes[at]!.typedef[0] ?? ir::TyVoid) {
+        return -1;
+      }
+      fst = into_first(b, d, at, m);
+      if fst == MEMO_NONE {
+        return -1;
+      }
+      if fst != MEMO_TRUE || dirty {
+        return 0;
+      }
+      for a in args {
+        if a#index != at && (mentions(a, p) || impure(a, b, f)) {
+          return 0;
+        }
+      }
+      1
+    },
+    _ => -1
+  }
+}
+
+fn any_writes_whole_node(n: ir::Node, b: ir::Bundle, callee: integer, p: integer) -> boolean {
+  match n {
+    NdCall { def_nr: d, args } => if d >= 0 && d < len(b.data.definitions) {
+      cdef = b.data.definitions[d]!;
+      if cdef.name == "OpCopyRecord" {
+        if len(args) > 1 && is_var(args[1]!, p) {
+          return true;
+        }
+      } else if !is_operator_def(cdef) && cdef.def_type == 1 && d != callee {
+        for a in args {
+          j = a#index;
+          if handed_var(a, b) == p && j < len(cdef.attributes) && record_link(cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if any_writes_whole_node(c, b, callee, p) {
+      return true;
+    }
+  }
+  false
+}
+
+fn collect_into_somewhere(n: ir::Node, b: ir::Bundle, callee: integer, p: integer, hand_ons: &vector<integer>) -> boolean {
+  match n {
+    NdCall { def_nr: d, args } => if d >= 0 && d < len(b.data.definitions) {
+      cdef = b.data.definitions[d]!;
+      if cdef.name == "OpCopyRecord" {
+        if len(args) > 1 && is_var(args[1]!, p) {
+          return true;
+        }
+      } else if !is_operator_def(cdef) && cdef.def_type == 1 && d != callee {
+        for a in args {
+          j = a#index;
+          if handed_var(a, b) == p && j < len(cdef.attributes) && record_link(cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
+            hand_ons += [d * 65536 + j];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if collect_into_somewhere(c, b, callee, p, hand_ons) {
+      return true;
+    }
+  }
+  false
+}
+
+fn writes_into_somewhere(b: ir::Bundle, callee: integer, p: integer, m: Memo) -> boolean {
+  def = b.data.definitions[callee]!;
+  if len(def.code) == 0 {
+    return false;
+  }
+  hand_ons: vector<integer> = [];
+  if collect_into_somewhere(def.code[0]!, b, callee, p, hand_ons) {
+    return true;
+  }
+  for ho in hand_ons {
+    if into_first(b, ho / 65536, ho % 65536, m) != MEMO_NONE {
+      return true;
+    }
+  }
+  false
+}
+
+// MEMO_NONE (-1), MEMO_FALSE (0), or MEMO_TRUE (1)
+fn into_first(b: ir::Bundle, callee: integer, i: integer, m: Memo) -> integer {
+  k = memo_key(callee, i);
+  hit = m.rows[k];
+  if hit != null {
+    return hit!.state;
+  }
+  memo_put(m, callee, i, MEMO_FALSE);
+  if callee < 0 || callee >= len(b.data.definitions) {
+    memo_put(m, callee, i, MEMO_NONE);
+    return MEMO_NONE;
+  }
+  def = b.data.definitions[callee]!;
+  if i < 0 || i >= len(def.attributes) || len(def.code) == 0 {
+    memo_put(m, callee, i, MEMO_NONE);
+    return MEMO_NONE;
+  }
+  f = def.variables;
+  p = scope_fn::var(f, def.attributes[i]!.name);
+  if p < 0 || !any_writes_whole_node(def.code[0]!, b, callee, p) {
+    memo_put(m, callee, i, MEMO_NONE);
+    return MEMO_NONE;
+  }
+  ops: vector<ir::Node> = match scope_fn::unspan(def.code[0]!) {
+    NdBlock { block } => block[0].operators,
+    _ => []
+  };
+  dirty = false;
+  answer = MEMO_FALSE;
+  found_into = false;
+  for op in ops {
+    ww = whole_write(op, p, dirty, b, f, m);
+    if ww >= 0 {
+      answer = if ww == 1 { MEMO_TRUE } else { MEMO_FALSE };
+      found_into = true;
+      break;
+    }
+    if mentions(op, p) && (dirty || writes_through(op, p, b)) {
+      break;
+    }
+    if impure(op, b, f) {
+      dirty = true;
+    }
+  }
+  if !found_into && answer == MEMO_FALSE && !writes_into_somewhere(b, callee, p, m) {
+    answer = MEMO_NONE;
+  }
+  memo_put(m, callee, i, answer);
+  answer
+}
+
+fn plain_heap_param(arg: ir::Node, b: ir::Bundle, d_nr: integer) -> integer {
+  u = scope_fn::unspan(arg);
+  p = match u {
+    NdCall { def_nr: d, args: a } => if d >= 0 && d < len(b.data.definitions) && len(a) == 1 && b.data.definitions[d]!.name == "OpCreateStack" {
+      match scope_fn::unspan(a[0]!) {
+        NdVar { n: x } => x,
+        _ => -1
+      }
+    } else {
+      -1
+    },
+    _ => -1
+  };
+  if p < 0 {
+    return -1;
+  }
+  def = b.data.definitions[d_nr]!;
+  f = def.variables;
+  for at in def.attributes {
+    if at.hidden && scope_fn::var(f, at.name) == p {
+      return -1;
+    }
+  }
+  pt = scope_fn::tp(f, p);
+  pb = peel_base(pt);
+  is_rec_or_enum = match pb {
+    TyReference => true,
+    TyEnum { is_ref } => is_ref,
+    _ => false
+  };
+  if scope_fn::is_argument(f, p)
+    && !scope_fn::is_compiler_generated(f, p)
+    && !(pb is TyRefVar)
+    && is_rec_or_enum
+    && own::heap_def_nr(pt) != null {
+    p
+  } else {
+    -1
+  }
+}
+
+struct HandoffHit {
+  idx: integer,
+  param: integer,
+  first: boolean
+}
+
+fn handoffs(node: ir::Node, b: ir::Bundle, d_nr: integer, m: Memo) -> vector<HandoffHit> {
+  out: vector<HandoffHit> = [];
+  match scope_fn::unspan(node) {
+    NdCall { def_nr: c, args } => {
+      if c < 0 || c >= len(b.data.definitions) {
+        return out;
+      }
+      cdef = b.data.definitions[c]!;
+      if is_operator_def(cdef) || cdef.def_type != 1 {
+        return out;
+      }
+      for a in args {
+        i = a#index;
+        p = plain_heap_param(a, b, d_nr);
+        if p >= 0 && i < len(cdef.attributes) && record_link(cdef.attributes[i]!.typedef[0] ?? ir::TyVoid) {
+          fst = into_first(b, c, i, m);
+          if fst != MEMO_NONE {
+            out += [HandoffHit { idx: i, param: p, first: fst == MEMO_TRUE }];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  out
+}
+
+fn scalar_tp(tp: ir::TypeT) -> boolean {
+  match peel_base(tp) {
+    TyNull => true,
+    TyVoid => true,
+    TyNever => true,
+    TyInteger => true,
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyText => true,
+    TyKeys => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
+  }
+}
+
+fn callee_writes_param(b: ir::Bundle, m: Memo, d: integer, j: integer) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return true;
+  }
+  def = b.data.definitions[d]!;
+  if j < 0 || j >= len(def.attributes) {
+    return true;
+  }
+  at = def.attributes[j]!;
+  if scalar_tp(at.typedef[0] ?? ir::TyVoid) {
+    return false;
+  }
+  if len(def.code) == 0 || (def.code[0]! is NdNull) {
+    return peel_base(at.typedef[0] ?? ir::TyVoid) is TyRefVar;
+  }
+  rows = opt_length::param_writes(b, d, m.pw_cache);
+  rows[j] ?? true
+}
+
+fn writes_through_here(v: ir::Node, b: ir::Bundle, m: Memo, p: integer) -> boolean {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr: d, args } => if d >= 0 && d < len(b.data.definitions) {
+      def = b.data.definitions[d]!;
+      if is_operator_def(def) {
+        return writes_its_first_argument(def.name) && len(args) > 0 && mentions(args[0]!, p);
+      }
+      for a in args {
+        if mentions(a, p) && callee_writes_param(b, m, d, a#index) {
+          return true;
+        }
+      }
+      false
+    } else {
+      false
+    },
+    NdCallRef { args } => {
+      for a in args {
+        if mentions(a, p) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+fn impure_here(v: ir::Node, b: ir::Bundle, m: Memo, f: ir::Function) -> boolean {
+  match scope_fn::unspan(v) {
+    NdCallRef => true,
+    NdSet { var: x } => reaches_out(f, x),
+    NdCall { def_nr: d, args } => if d >= 0 && d < len(b.data.definitions) {
+      def = b.data.definitions[d]!;
+      if !is_operator_def(def) {
+        if len(args) > len(def.attributes) {
+          return true;
+        }
+        for j in 0..len(args) {
+          if callee_writes_param(b, m, d, j) {
+            return true;
+          }
+        }
+        return false;
+      }
+      writes_its_first_argument(def.name) && len(args) > 0 && mentions_reaching_out(args[0]!, f)
+    } else {
+      false
+    },
+    _ => false
+  }
+}
+
+fn scan_node(node: ir::Node, b: ir::Bundle, d_nr: integer, f: ir::Function, param: integer, m: Memo, done: &boolean, dirty: &boolean, bad: &boolean) {
+  u = scope_fn::unspan(node);
+  match u {
+    NdIf { cond, t: then_n, f: other_n } => {
+      scan_node(cond, b, d_nr, f, param, m, done, dirty, bad);
+      then_done = done;
+      then_dirty = dirty;
+      scan_node(then_n, b, d_nr, f, param, m, then_done, then_dirty, bad);
+      other_done = done;
+      other_dirty = dirty;
+      scan_node(other_n, b, d_nr, f, param, m, other_done, other_dirty, bad);
+      done = then_done && other_done;
+      dirty = then_dirty || other_dirty;
+    },
+    NdLoop { block } => {
+      loop_dirty = dirty;
+      for _ in 0..2 {
+        pass_done = done;
+        for op in block[0].operators {
+          scan_node(op, b, d_nr, f, param, m, pass_done, loop_dirty, bad);
+        }
+      }
+      dirty = loop_dirty;
+    },
+    NdVar { n: v } => if v == param && !done && dirty {
+      bad = true;
+    },
+    NdSet { var: v, inner } => if v == param {
+      scan_node(inner, b, d_nr, f, param, m, done, dirty, bad);
+      done = true;
+    } else {
+      scan_default(u, b, d_nr, f, param, m, done, dirty, bad);
+    },
+    _ => scan_default(u, b, d_nr, f, param, m, done, dirty, bad)
+  }
+}
+
+fn scan_default(u: ir::Node, b: ir::Bundle, d_nr: integer, f: ir::Function, param: integer, m: Memo, done: &boolean, dirty: &boolean, bad: &boolean) {
+  handed = false;
+  for h in handoffs(u, b, d_nr, m) {
+    if h.param == param {
+      handed = true;
+    }
+  }
+  if !handed && !done && writes_through_here(u, b, m, param) {
+    bad = true;
+  }
+  for c in scope_fn::children(u) {
+    scan_node(c, b, d_nr, f, param, m, done, dirty, bad);
+  }
+  if handed {
+    done = true;
+  } else if !done && impure_here(u, b, m, f) {
+    dirty = true;
+  }
+}
+
+fn walk_handoff_params(n: ir::Node, b: ir::Bundle, d_nr: integer, m: Memo, params: &vector<integer>) {
+  for h in handoffs(n, b, d_nr, m) {
+    if !scope_fn::has(params, h.param) {
+      params += [h.param];
+    }
+  }
+  for c in scope_fn::children(n) {
+    walk_handoff_params(c, b, d_nr, m, params);
+  }
+}
+
+fn walk_first_at(n: ir::Node, b: ir::Bundle, d_nr: integer, p: integer, stmt_idx: integer, m: Memo, first_at: &integer, refused: &boolean) {
+  for h in handoffs(n, b, d_nr, m) {
+    if h.param == p {
+      if !h.first {
+        refused = true;
+      }
+      if first_at < 0 {
+        first_at = stmt_idx;
+      }
+    }
+  }
+  for c in scope_fn::children(n) {
+    walk_first_at(c, b, d_nr, p, stmt_idx, m, first_at, refused);
+  }
+}
+
+// >= 0: Ok(Some(at)); -1: Ok(None); -2: Err(())
+fn plan(b: ir::Bundle, d_nr: integer, p: integer, m: Memo) -> integer {
+  def = b.data.definitions[d_nr]!;
+  if len(def.code) == 0 {
+    return -1;
+  }
+  ops: vector<ir::Node> = match scope_fn::unspan(def.code[0]!) {
+    NdBlock { block } => block[0].operators,
+    _ => { return -1; }
+  };
+  first_at = -1;
+  refused = false;
+  for op in ops {
+    walk_first_at(op, b, d_nr, p, op#index, m, first_at, refused);
+  }
+  if first_at < 0 {
+    return -1;
+  }
+  if refused {
+    return -2;
+  }
+  done = false;
+  dirty = false;
+  bad = false;
+  for op in ops[first_at..] {
+    scan_node(op, b, d_nr, def.variables, p, m, done, dirty, bad);
+  }
+  if bad { -2 } else { first_at }
+}
+
+fn moved(dep: vector<integer>, from: integer, to: integer) -> vector<integer> {
+  [for d in dep { if d == from { to } else { d } }]
+}
+
+fn renumber_type(t: ir::TypeT, from: integer, to: integer) -> ir::TypeT {
+  match t {
+    TyText { dep } => ir::TyText { dep: moved(dep, from, to) },
+    TyReference { n, dep } => ir::TyReference { n: n, dep: moved(dep, from, to) },
+    TyEnum { n, is_ref, dep } => ir::TyEnum { n: n, is_ref: is_ref, dep: moved(dep, from, to) },
+    TySorted { n, keys, dep } => ir::TySorted { n: n, keys: keys, dep: moved(dep, from, to) },
+    TyIndex { n, keys, dep } => ir::TyIndex { n: n, keys: keys, dep: moved(dep, from, to) },
+    TyRadix { n, names, dep } => ir::TyRadix { n: n, names: names, dep: moved(dep, from, to) },
+    TyTrie { n, key, dep } => ir::TyTrie { n: n, key: key, dep: moved(dep, from, to) },
+    TyHash { n, names, dep } => ir::TyHash { n: n, names: names, dep: moved(dep, from, to) },
+    TyVector { inner, dep } => ir::TyVector { inner: renumber_type(inner, from, to), dep: moved(dep, from, to) },
+    TyFunction { args, result, dep, consts } => ir::TyFunction { args: args, result: result, dep: moved(dep, from, to), consts: consts },
+    TyRefVar { inner } => ir::TyRefVar { inner: renumber_type(inner, from, to) },
+    TyRewritten { inner } => ir::TyRewritten { inner: renumber_type(inner, from, to) },
+    TyOptional { inner } => ir::TyOptional { inner: renumber_type(inner, from, to) },
+    TyIterator { step, inner } => ir::TyIterator { step: renumber_type(step, from, to), inner: renumber_type(inner, from, to) },
+    TyTuple { elems } => ir::TyTuple { elems: [for x in elems { renumber_type(x, from, to) }] },
+    _ => t
+  }
+}
+
+fn renumber_node(n: ir::Node, from: integer, to: integer) -> ir::Node {
+  match n {
+    NdVar { n: v } => ir::NdVar { n: if v == from { to } else { v } },
+    NdSet { var, inner } => ir::NdSet { var: if var == from { to } else { var }, inner: renumber_node(inner, from, to) },
+    NdCallRef { var, args } => ir::NdCallRef { var: if var == from { to } else { var }, args: [for x in args { renumber_node(x, from, to) }] },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { renumber_node(x, from, to) }] },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { renumber_node(x, from, to) }] },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { renumber_node(x, from, to) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { renumber_node(x, from, to) }] },
+    NdBlock { block } => {
+      bl = block[0];
+      bl.result = [for t in bl.result { renumber_type(t, from, to) }];
+      bl.operators = [for x in bl.operators { renumber_node(x, from, to) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0];
+      bl.result = [for t in bl.result { renumber_type(t, from, to) }];
+      bl.operators = [for x in bl.operators { renumber_node(x, from, to) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: renumber_node(cond, from, to), t: renumber_node(t, from, to), f: renumber_node(f, from, to) },
+    NdReturn { inner } => ir::NdReturn { inner: renumber_node(inner, from, to) },
+    NdDrop { inner } => ir::NdDrop { inner: renumber_node(inner, from, to) },
+    NdYield { inner } => ir::NdYield { inner: renumber_node(inner, from, to) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: renumber_node(inner, from, to) },
+    NdIter { var, create, next, init } => ir::NdIter { var: if var == from { to } else { var }, create: renumber_node(create, from, to), next: renumber_node(next, from, to), init: renumber_node(init, from, to) },
+    NdTupleGet { var, idx } => ir::NdTupleGet { var: if var == from { to } else { var }, idx: idx },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: if var == from { to } else { var }, idx: idx, inner: renumber_node(inner, from, to) },
+    NdFnRef { def_nr, var, t } => ir::NdFnRef { def_nr: def_nr, var: if var == from { to } else { var }, t: [for x in t { renumber_type(x, from, to) }] },
+    NdFnRefDnr { n: v } => ir::NdFnRefDnr { n: if v == from { to } else { v } },
+    _ => n
+  }
+}
+
+fn copy_at(b: ir::Bundle, d_nr: integer, p: integer, at: integer) {
+  f = &b.data.definitions[d_nr].variables;
+  if f == null {
+    return;
+  }
+  tp = scope_fn::without_deps(scope_fn::tp(f!, p));
+  hd = own::heap_def_nr(tp);
+  if hd == null || hd! < 0 || hd! >= len(b.data.definitions) {
+    return;
+  }
+  kt = b.data.definitions[hd!]!.known_type;
+  h = scope_fn::add_temp_var(f!, "__hoc_{scope_fn::name(f!, p)}", tp);
+  code = b.data.definitions[d_nr]!.code[0]!;
+  match scope_fn::unspan(code) {
+    NdBlock { block } => {
+      bl = block[0];
+      head: vector<ir::Node> = bl.operators[..at];
+      tail: vector<ir::Node> = [for op in bl.operators[at..] { renumber_node(op, p, h) }];
+      inserted: vector<ir::Node> = [
+        scope_fn::v_set(h, ir::NdNull),
+        scope_fn::op(b, "OpDatabase", [ir::NdVar { n: h }, ir::NdInt { n: kt }]),
+        scope_fn::op(b, "OpCopyRecord", [ir::NdVar { n: p }, ir::NdVar { n: h }, ir::NdInt { n: kt }])
+      ];
+      bl.operators = head + inserted + tail;
+      b.data.definitions[d_nr].code = [ir::NdBlock { block: [bl] }];
+    },
+    _ => {}
+  }
+}
+
+pub fn rewrite_program(b: ir::Bundle, from: integer) {
+  if !enabled() {
+    return;
+  }
+  m = new_memo(b);
+  for d in b.data.definitions {
+    d_nr = d#index;
+    if d.def_type != 1 || len(d.code) == 0 || (d.code[0]! is NdNull) || d_nr < from {
+      continue;
+    }
+    params: vector<integer> = [];
+    walk_handoff_params(d.code[0]!, b, d_nr, m, params);
+    ok_params: vector<integer> = [];
+    for p in params {
+      if plan(b, d_nr, p, m) >= 0 {
+        ok_params += [p];
+      }
+    }
+    for p in ok_params {
+      at = plan(b, d_nr, p, m);
+      if at >= 0 {
+        copy_at(b, d_nr, p, at);
+      }
+    }
+  }
+}
+
+fn source_name_of_key(key: text) -> text {
+  k = key;
+  for _ in 0..len(key) {
+    if k.starts_with("n_") {
+      at = k.find("@");
+      return if at != null { k[2..at!] } else { k[2..] };
+    }
+    if !(k.starts_with("t_") || k.starts_with("f_") || k.starts_with("i_")) {
+      break;
+    }
+    body = k[2..];
+    digits = 0;
+    while digits < len(body) && body[digits] >= '0' && body[digits] <= '9' {
+      digits += 1;
+    }
+    if digits == 0 {
+      break;
+    }
+    rest = body.char_slice(digits + (body[0..digits] as integer ?? 0), len(body));
+    if !rest.starts_with("_") {
+      break;
+    }
+    if !k.starts_with("i_") {
+      tail = rest[1..];
+      at = tail.find("@");
+      return if at != null { tail[..at!] } else { tail };
+    }
+    k = rest[1..];
+  }
+  if len(k) > 2 { k[2..] } else { k }
+}
+
+fn walk_lined_refusals(
+  code: ir::Node,
+  line_in: integer,
+  b: ir::Bundle,
+  d_nr: integer,
+  f: ir::Function,
+  file_nm: text,
+  refused: vector<integer>,
+  m: Memo,
+  reported: &vector<integer>,
+  out: &vector<HandoffRefusal>
+) {
+  line = line_in;
+  cur_node = code;
+  while cur_node is NdSpan {
+    match cur_node {
+      NdSpan { pos, inner } => {
+        if pos.line > 0 {
+          line = pos.line;
+        }
+        cur_node = inner;
+      },
+      _ => {}
+    }
+  }
+  for h in handoffs(cur_node, b, d_nr, m) {
+    if !scope_fn::has(refused, h.param) || (h.first && scope_fn::has(reported, h.param)) {
+      continue;
+    }
+    match cur_node {
+      NdCall { def_nr: c } => {
+        nm = scope_fn::name(f, h.param);
+        callee = source_name_of_key(b.data.definitions[c]!.name);
+        msg = if h.first {
+          reported += [h.param];
+          "cannot hand `{nm}` to `{callee}` here: `{nm}` is not `&`, so from this call on it is this function's own copy, and a later use of it on a path that skips the call would read or write that copy instead of the caller's record. Declare `{nm}` `&`, or hand `{callee}` a copy (`c = {nm}; {callee}(c)`)"
+        } else {
+          "cannot hand `{nm}` to `{callee}`, which writes it whole only on some paths or after other work on it: `{nm}` is not `&`, so its whole write stays in this function while any other write through it reaches the caller. Declare `{nm}` `&` so the caller sees every write, or hand `{callee}` a copy (`c = {nm}; {callee}(c)`)"
+        };
+        out += [HandoffRefusal { file: file_nm, line: line, message: msg }];
+      },
+      _ => {}
+    }
+  }
+  stmts: vector<ir::Node> = [];
+  is_seq = false;
+  match cur_node {
+    NdBlock { block } => { stmts = block[0].operators; is_seq = true; },
+    NdLoop { block } => { stmts = block[0].operators; is_seq = true; },
+    NdInsert { items } => { stmts = items; is_seq = true; },
+    _ => {}
+  }
+  if is_seq {
+    cur = line;
+    for s in stmts {
+      match scope_fn::unspan(s) {
+        NdLine { n } => { cur = n; },
+        _ => {}
+      }
+      walk_lined_refusals(s, cur, b, d_nr, f, file_nm, refused, m, reported, out);
+    }
+  } else {
+    for ch in scope_fn::children(cur_node) {
+      walk_lined_refusals(ch, line, b, d_nr, f, file_nm, refused, m, reported, out);
+    }
+  }
+}
+
+pub fn handoff_refusals(b: ir::Bundle, from: integer) -> vector<HandoffRefusal> {
+  out: vector<HandoffRefusal> = [];
+  if !enabled() {
+    return out;
+  }
+  m = new_memo(b);
+  for d in b.data.definitions {
+    d_nr = d#index;
+    if d.def_type != 1 || len(d.code) == 0 || (d.code[0]! is NdNull) || d_nr < from {
+      continue;
+    }
+    params: vector<integer> = [];
+    walk_handoff_params(d.code[0]!, b, d_nr, m, params);
+    refused: vector<integer> = [];
+    for p in params {
+      if plan(b, d_nr, p, m) == -2 {
+        refused += [p];
+      }
+    }
+    if len(refused) == 0 {
+      continue;
+    }
+    reported: vector<integer> = [];
+    walk_lined_refusals(d.code[0]!, d.position.line, b, d_nr, d.variables, d.position.file, refused, m, reported, out);
+  }
+  out
+}

@@ -377,10 +377,20 @@ fn decide(
 /// @PLN236 C13 step 2 — give each call that hands a callee an element of a container the
 /// callee grows that callee's by-index form, closed under the calls the forms make.  Runs on
 /// the parser's bodies before the re-aim (@C191) and the refusal read them.
+/// Compute the lazy summaries before the first rewrite, so they describe the bodies as the pass
+/// found them, as eager ones would.
+fn settle_summaries(data: &Data) {
+    crate::parser::settle_param_writes(data);
+    crate::use_analysis::settle_written_params(data);
+}
+
 pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Stores) -> Vec<Made> {
     if !enabled() {
         return Vec::new();
     }
+    // Lazy, settled before the first rewrite: a program with nothing to rewrite skips them.
+    let _param_writes = crate::parser::param_writes_summary_lazy(data);
+    let _written_params = crate::use_analysis::written_params_summary_lazy(data);
     let mut queue: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
@@ -400,6 +410,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
     while at < queue.len() {
         let caller = queue[at];
         at += 1;
+        crate::data::checkpoint_def("parse/reshape-refusals", data, caller);
         let mut hazards: Vec<GrowthHazard> = Vec::new();
         def_reshape_hazards(
             data,
@@ -438,6 +449,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
         if decided.is_empty() {
             continue;
         }
+        settle_summaries(data);
         let mut to: HashMap<*const Value, (u32, Vec<Value>)> = HashMap::new();
         for (node, callee, shape, new_args) in decided {
             let key = (
@@ -482,8 +494,13 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
 /// goes, since nothing calls it.  A call put back inside another form can leave that form
 /// refused in turn, so the check repeats until nothing changes.
 pub(crate) fn withdraw_refused(data: &mut Data, database: &crate::database::Stores, made: &[Made]) {
+    if made.is_empty() {
+        return;
+    }
     let mut gone: Vec<bool> = vec![false; made.len()];
     loop {
+        let _param_writes = crate::parser::param_writes_summary(data);
+        let _written_params = crate::use_analysis::written_params_summary(data);
         let removed = super::disturbance::removed_params_map(data);
         let disturbed = crate::keys::callee_disturb_enabled()
             .then(|| super::disturbance::disturbed_params_map(data, Some(database)));

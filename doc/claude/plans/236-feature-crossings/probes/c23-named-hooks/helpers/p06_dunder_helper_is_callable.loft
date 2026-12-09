@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// a helper already named with `__` is callable too.
+// TODAY: a
+fn main() { it = __cursor_text("ab"); println("{next(it)}"); }

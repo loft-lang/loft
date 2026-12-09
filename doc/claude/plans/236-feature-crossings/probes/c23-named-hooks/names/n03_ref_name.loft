@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// a program's variable named as a compiler's record temporary reads another record.
+// EXPECT: 1 4 4
+struct P { a: integer }
+fn mk() -> P { P { a: 4 } }
+fn main() { __ref_1 = P { a: 1 }; q = mk(); println("{__ref_1.a} {q.a} {mk().a}"); }

@@ -113,6 +113,11 @@ fn mask_receiver(v: &mut Value, receiver: &Value) {
     }
 }
 
+/// `@FR-I-RangeFrom` — the refusal of a reversed open range over integers or characters, in
+/// a loop (`for i in rev(a..)`) and as a cursor (`rev(a..) as iterator<…>`) alike.
+const REV_OPEN_RANGE: &str =
+    "rev(a..) has no start — give the range an end bound (`rev(a..b)` or `rev(a..=b)`)";
+
 impl Parser {
     /// An abandoned construction's work-refs, marked skip-free so nothing frees what it never
     /// built — on the SECOND pass only.  The marks go by NAME and the names persist from pass 1
@@ -5260,7 +5265,7 @@ impl Parser {
         // counter past every value the loop variable's type holds.  A computed `integer`
         // keeps `i64::MAX`: its spec's `max` describes a value, not the type's storage.
         let mut open_end_tp = None;
-        let open_end = std::mem::take(&mut self.whole_enum_range)
+        let mut open_end = std::mem::take(&mut self.whole_enum_range)
             || (*data == Value::Null && !incl && self.lexer.peek_token("{"));
         if open_end {
             incl = true;
@@ -5272,6 +5277,25 @@ impl Parser {
                 open_end_tp = Some(in_type.base().clone());
             }
         }
+        // `@FR-I-RangeFrom` — `rev(a..)` over integers or characters has no last value to
+        // start from, so it is refused, in the words the cursor spelling uses.  Read as an
+        // expression, the `)` closing the `rev(` gave a null end and a misleading "a range bound
+        // is `null`".  An enum's open range ends at its last variant, and a slice's at the
+        // subject's length: neither is refused here.
+        if reverse
+            && *data == Value::Null
+            && !incl
+            && !open_end
+            && self.lexer.peek_token(")")
+            && !matches!(in_type.base(), Type::Enum(..))
+        {
+            if !self.first_pass {
+                diagnostic!(self.lexer, Level::Error, "{REV_OPEN_RANGE}");
+            }
+            open_end = true;
+            incl = true;
+            till = Value::Long(i64::MAX);
+        }
         // Where the end bound was WRITTEN, for a diagnostic about it; an open end has none.
         let mut till_at: Option<Position> = None;
         let mut slice_open_end = false;
@@ -5279,7 +5303,12 @@ impl Parser {
             tp
         } else if till != Value::Null {
             crate::data::I64.clone()
-        } else if self.lexer.peek_token("]") {
+        } else if self.lexer.peek_token("]")
+            || (reverse && *data != Value::Null && self.lexer.peek_token(")"))
+        {
+            // `@FR-Slice-Value` — an end that is not WRITTEN is the subject's length.  A
+            // reversed slice closes its range with the `rev(`'s `)` (`v[rev(1..)]`), not with
+            // the `]`; read as an expression, that `)` gave a null end and an empty slice.
             slice_open_end = *data != Value::Null;
             till = if *data == Value::Null {
                 Value::Int(i32::MAX)
@@ -5946,11 +5975,7 @@ impl Parser {
             self.lexer.token(")");
             if open_end {
                 if !self.first_pass {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "rev(a..) has no start — give the range an end bound (`rev(a..b)` or `rev(a..=b)`)"
-                    );
+                    diagnostic!(self.lexer, Level::Error, "{REV_OPEN_RANGE}");
                 }
                 *val = Value::Null;
                 return Type::Never;

@@ -1,9 +1,8 @@
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
 #
-# @PLN91 strand 1b — loft written in loft, starting with the interpreter.  It reads the
-# program IMAGE the Rust front end writes (`loft --emit-image`) as the compiler's own IR
-# records (`src/ir.loft`).  Plan: doc/claude/plans/91-self-host/1b-interpreter.md.
+# @PLN91 / @PLN242 — the active self-host Stage 1a frontier and CLI drivers, consuming the
+# extracted compiler and runtime libraries (`lib/loft_*`) and `selfhost/crt`.
 
 [package]
 name    = "selfhost"
@@ -11,4 +10,11 @@ version = "0.0.0"
 loft    = ">=0.8"
 
 [dependencies]
-crt = { path = "crt" }
+crt          = { path = "crt" }
+loft_syntax  = { path = "../lib/loft_syntax" }
+loft_testkit = { path = "../lib/loft_testkit" }
+loft_ir      = { path = "../lib/loft_ir" }
+loft_opt     = { path = "../lib/loft_opt" }
+loft_bgen    = { path = "../lib/loft_bgen" }
+loft_vm      = { path = "../lib/loft_vm" }
+loft_cgen    = { path = "../lib/loft_cgen" }

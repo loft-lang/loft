@@ -2471,6 +2471,7 @@ fn emit_unit_with(
 ) -> Result<String, Refusal> {
     // `#c_twin`: the C backend calls a twin's C routine and never compiles its loft body, so it
     // works from the definitions with those bodies taken out.
+    crate::timeout::checkpoint_phase("codegen-c/reach");
     let bound = data.with_c_twins_bound();
     let (data, twins) = match &bound {
         Some((d, t)) => (d, t.clone()),
@@ -2554,6 +2555,7 @@ fn emit_unit_with(
     let split = split_units_asked(hosted.is_some() || shape.browser || shape.wasm);
     cx.split_units.set(split);
     for &d in &fns {
+        crate::data::checkpoint_def("codegen-c", data, d);
         let (sig, body) =
             function(&cx, &crate::twins::TwinKey::plain(d)).map_err(|why| Refusal {
                 function: data.def(d).original_name().clone(),

@@ -33,8 +33,9 @@ use crate::fxhash::FxHashMap as HashMap;
 use crate::fxhash::FxHashSet as HashSet;
 use crate::variables::Function;
 
-/// A callee stores a reference to a record of argument `home` into argument `holder`; `root`
-/// when it names the argument's own record rather than one inside it.
+/// A callee stores a reference to a record of argument `home` into argument `holder` — each
+/// the argument's position at a call site, not the parameter's variable number; `root` when
+/// it names the argument's own record rather than one inside it.
 #[derive(Clone, PartialEq, Eq)]
 struct ParamPair {
     holder: u16,
@@ -142,6 +143,12 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
     if crate::keys::ref_home_disabled() || !database.has_reference_fields() {
         return StoredRefs::default();
     }
+    crate::timeout::checkpoint_phase("parse/stored-reference-homes");
+    // Summarise callee write-through parameters once over the whole call graph (loft#2620),
+    // as `scopes::check` does: `Walk::call_writes` asks `params_written_through` at every
+    // call site passing a local record, which otherwise re-walks the transitive call graph
+    // from an empty memo per call.
+    let _written_params = crate::use_analysis::written_params_summary_lazy(data);
     let functions: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
@@ -154,6 +161,7 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
     loop {
         let mut changed = false;
         for &d in &functions {
+            crate::data::checkpoint_def("parse/stored-reference-homes", data, d);
             let mut scratch = StoredRefs::default();
             let found = run(data, database, d, &pairs, &mut scratch);
             let entry = pairs.entry(d).or_default();
@@ -170,6 +178,7 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
     }
     let mut out = StoredRefs::default();
     for &d in &functions {
+        crate::data::checkpoint_def("parse/stored-reference-homes", data, d);
         run(data, database, d, &pairs, &mut out);
     }
     one_host_per_own_record(&mut out);
@@ -1289,7 +1298,9 @@ impl Walk<'_> {
                 | "OpGetVector"
                 | "OpGetVectorNullable"
                 | "OpNewRecord"
-                | "OpGetRecord" => args.first().and_then(|a| self.root(a)),
+                | "OpGetRecord"
+                // A `&` argument is spelled as a link to its place: its root is the place's.
+                | "OpCreateStack" => args.first().and_then(|a| self.root(a)),
                 _ => None,
             },
             Value::Block(b) => b.operators.last().and_then(|t| self.root(t)),
@@ -1455,9 +1466,10 @@ impl Walk<'_> {
     }
 
     /// The known record type a value of type `tp` is: a struct's, or a struct enum's, whose
-    /// record is one of its variants (loft#2612).
+    /// record is one of its variants (loft#2612).  A `&` link is the record it reaches
+    /// (`@FR-B-Ref-Uniform`): `m.r = w` through a `&` parameter links as through a plain one.
     fn record_def(&self, tp: &Type) -> Option<u16> {
-        match tp.base() {
+        match tp.peel_link() {
             Type::Reference(d, _) | Type::Enum(d, true, _) => Some(self.data.def(*d).known_type()),
             _ => None,
         }
@@ -1619,10 +1631,13 @@ impl Walk<'_> {
         for hold in holds {
             match (hold.param, lasts) {
                 (Some(home_param), Life::Caller(holder_param)) => {
-                    if *holder_param != home_param {
+                    if *holder_param != home_param
+                        && let (Some(holder), Some(home)) =
+                            (self.arg_at(*holder_param), self.arg_at(home_param))
+                    {
                         self.found.push(ParamPair {
-                            holder: *holder_param,
-                            home: home_param,
+                            holder,
+                            home,
                             field: hold.field.clone(),
                             root: hold.root,
                         });
@@ -1787,6 +1802,14 @@ impl Walk<'_> {
                 return;
             }
         }
+    }
+
+    /// The position among the call's arguments of parameter variable `v`: a call site
+    /// lists the arguments in order, and a local the parser added before a hidden parameter
+    /// (a return buffer renamed onto it leaves one) numbers the variables apart from them.
+    fn arg_at(&self, v: u16) -> Option<u16> {
+        let at = self.function.arguments().iter().position(|&a| a == v)?;
+        u16::try_from(at).ok()
     }
 
     fn callee_name(&self, d: u32) -> String {

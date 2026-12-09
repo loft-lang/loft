@@ -10,6 +10,8 @@
 // The runner keeps the working directory it was started in: the interpreted program's anchor is
 // the shim's (`crt::fs_anchor`), which moves into the program's directory unless it declared `#cwd`.
 #cwd
+use loft_ir;
+use loft_vm;
 use load;
 use lower;
 use run;

@@ -1,0 +1,713 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — pure-loft derivation of `Bundle.sidecars` and `Bundle.upgrades` (`src/ir_store.rs`
+// `run_image_sidecars` + `bundle_facts`, `src/schema_sidecar.rs`, `src/database/descriptor.rs`,
+// `src/database/allocation.rs`).  Populates layout identities, FNV-1a hashes, paged-load plans
+// and converter descriptions when the bundle was elaborated by the loft front end.
+
+use ir;
+use scope_fn;
+use lower;
+
+fn tp_name(ts: vector<ir::DbType>, k: integer) -> text {
+  if k >= 0 && k < len(ts) {
+    ts[k]!.name
+  } else {
+    "#{k}"
+  }
+}
+
+fn tp_size(ts: vector<ir::DbType>, k: integer) -> integer {
+  if k >= 0 && k < len(ts) && k != 65535 {
+    ts[k]!.size
+  } else {
+    0
+  }
+}
+
+fn layout_closure(ts: vector<ir::DbType>, roots: vector<integer>) -> vector<integer> {
+  seen: vector<integer> = [];
+  stack: vector<integer> = [];
+  for r in roots {
+    if r >= 0 && r < len(ts) && !scope_fn::has(seen, r) {
+      stack += [r];
+    }
+  }
+  while len(stack) > 0 {
+    kt = stack[len(stack) - 1]!;
+    stack.remove(len(stack) - 1);
+    if scope_fn::has(seen, kt) {
+      continue;
+    }
+    seen += [kt];
+    refs: vector<integer> = [];
+    match ts[kt]!.parts[0] {
+      PtStruct { fields } => { for f in fields { refs += [f.content]; } },
+      PtEnumValue { fields } => { for f in fields { refs += [f.content]; } },
+      PtVector { content } => { refs += [content]; },
+      PtArray { content } => { refs += [content]; },
+      PtSorted { content } => { refs += [content]; },
+      PtOrdered { content } => { refs += [content]; },
+      PtHash { content } => { refs += [content]; },
+      PtIndex { content } => { refs += [content]; },
+      PtRadix { content } => { refs += [content]; },
+      PtTrie { content } => { refs += [content]; },
+      PtChildRec { content } => { refs += [content]; },
+      PtEnum { values } => {
+        for v in values {
+          if v.nr != 65535 {
+            refs += [v.nr];
+          }
+        }
+      },
+      _ => {}
+    }
+    for r in refs {
+      if r >= 0 && r < len(ts) && !scope_fn::has(seen, r) {
+        stack += [r];
+      }
+    }
+  }
+  seen.sort();
+  seen
+}
+
+fn key_type_orders(ts: vector<ir::DbType>, t: integer, depth: integer) -> boolean {
+  nm = tp_name(ts, t);
+  if nm == "float" || nm == "single" || nm == "text" {
+    return true;
+  }
+  if depth >= 8 || t < 0 || t >= len(ts) {
+    return false;
+  }
+  match ts[t]!.parts[0] {
+    PtStruct { fields } => {
+      for f in fields {
+        if key_type_orders(ts, f.content, depth + 1) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+fn key_orders(ts: vector<ir::DbType>, elem: integer, keys: vector<ir::KeyField>) -> boolean {
+  if elem < 0 || elem >= len(ts) {
+    return false;
+  }
+  fields: vector<ir::DbField> = match ts[elem]!.parts[0] {
+    PtStruct { fields: fs } => fs,
+    PtEnumValue { fields: fs } => fs,
+    _ => []
+  };
+  for k in keys {
+    if k.nr >= 0 && k.nr < len(fields) && key_type_orders(ts, fields[k.nr]!.content, 0) {
+      return true;
+    }
+  }
+  false
+}
+
+fn fmt_key_fields(keys: vector<ir::KeyField>) -> text {
+  parts: vector<text> = [for k in keys { "({k.nr}, {if k.asc { "true" } else { "false" }})" }];
+  "[{parts.join(", ")}]"
+}
+
+fn fmt_u16_list(items: vector<integer>) -> text {
+  parts: vector<text> = [for x in items { "{x}" }];
+  "[{parts.join(", ")}]"
+}
+
+fn render_fields_dump(ts: vector<ir::DbType>, fields: vector<ir::DbField>) -> text {
+  parts: vector<text> = [for f in fields { "{f.name}@{f.position}:{tp_name(ts, f.content)}" }];
+  parts.join(", ")
+}
+
+fn render_parts_dump(ts: vector<ir::DbType>, id: integer) -> text {
+  match ts[id]!.parts[0] {
+    PtBase => "base",
+    PtStruct { fields } => "struct{{{render_fields_dump(ts, fields)}}}",
+    PtEnum { values } => {
+      inner: vector<text> = [for v in values {
+        tn = tp_name(ts, v.nr);
+        if v.nr != 65535 && tn != v.name { "{v.name}={tn}" } else { v.name }
+      }];
+      "enum{{{inner.join(", ")}}}"
+    },
+    PtEnumValue { value, fields } => "enumvalue[{value}]{{{render_fields_dump(ts, fields)}}}",
+    PtByte { start, nullable } => "byte(start={start},null={if nullable { "true" } else { "false" }})",
+    PtShort { start, nullable } => "short(start={start},null={if nullable { "true" } else { "false" }})",
+    PtInt { start, nullable } => "int4(start={start},null={if nullable { "true" } else { "false" }})",
+    PtShortRaw { start, nullable } => "shortraw(start={start},null={if nullable { "true" } else { "false" }})",
+    PtIntRaw { start, nullable } => "int4raw(start={start},null={if nullable { "true" } else { "false" }})",
+    PtVector { content } => "vector<{tp_name(ts, content)}>(elem_size={tp_size(ts, content)})",
+    PtArray { content } => "array<{tp_name(ts, content)}>(elem_size={tp_size(ts, content)})",
+    PtSorted { content, keys } => {
+      ord = if key_orders(ts, content, keys) { ",order=1" } else { "" };
+      "sorted<{tp_name(ts, content)}>(keys={fmt_key_fields(keys)},elem_size={tp_size(ts, content)}{ord})"
+    },
+    PtOrdered { content, keys } => {
+      ord = if key_orders(ts, content, keys) { ",order=1" } else { "" };
+      "ordered<{tp_name(ts, content)}>(keys={fmt_key_fields(keys)},elem_size={tp_size(ts, content)}{ord})"
+    },
+    PtHash { content, fields } => "hash<{tp_name(ts, content)}>(keys={fmt_u16_list(fields)},elem_size={tp_size(ts, content)},placement=5)",
+    PtIndex { content, keys } => {
+      ord = if key_orders(ts, content, keys) { ",order=1" } else { "" };
+      "index<{tp_name(ts, content)}>(keys={fmt_key_fields(keys)},elem_size={tp_size(ts, content)},placement=2{ord})"
+    },
+    PtRadix { content, fields } => "spatial<{tp_name(ts, content)}>(keys={fmt_u16_list(fields)},elem_size={tp_size(ts, content)})",
+    PtTrie { content, key } => "trie<{tp_name(ts, content)}[{key}]>,placement=2",
+    PtDbRef => "dbref12",
+    PtChildRec { content } => "childrec<{tp_name(ts, content)}>",
+    _ => "base"
+  }
+}
+
+fn render_dump(ts: vector<ir::DbType>, nodes: vector<integer>) -> text {
+  sorted: vector<integer> = [for x in nodes { x }];
+  // Insertion sort by `(tp_name, id)`.
+  i = 1;
+  while i < len(sorted) {
+    cur = sorted[i]!;
+    cnm = tp_name(ts, cur);
+    j = i - 1;
+    while j >= 0 {
+      prev = sorted[j]!;
+      pnm = tp_name(ts, prev);
+      if pnm > cnm || (pnm == cnm && prev > cur) {
+        sorted[j + 1] = prev;
+        j -= 1;
+      } else {
+        break;
+      }
+    }
+    sorted[j + 1] = cur;
+    i += 1;
+  }
+  out = "@endian\tlittle\n";
+  for id in sorted {
+    out += "{tp_name(ts, id)}\tsize={tp_size(ts, id)}\t{render_parts_dump(ts, id)}\n";
+  }
+  out
+}
+
+fn descriptor_name_ids(ts: vector<ir::DbType>, nodes: vector<integer>) -> vector<integer> {
+  ids: vector<integer> = [for x in nodes { x }];
+  for id in nodes {
+    fields: vector<ir::DbField> = match ts[id]!.parts[0] {
+      PtStruct { fields: fs } => fs,
+      PtEnumValue { fields: fs } => fs,
+      _ => []
+    };
+    for f in fields {
+      if f.target != 65535 && f.target >= 0 && f.target < len(ts) && !scope_fn::has(ids, f.target) {
+        ids += [f.target];
+      }
+    }
+  }
+  ids.sort();
+  ids
+}
+
+fn render_facts(ts: vector<ir::DbType>, nodes: vector<integer>, name_ids: vector<integer>) -> text {
+  lines: vector<text> = [];
+  for id in name_ids {
+    nm = tp_name(ts, id);
+    if scope_fn::has(nodes, id) {
+      if ts[id]!.linked {
+        lines += ["{nm}\tlinked"];
+      }
+      fields: vector<ir::DbField> = match ts[id]!.parts[0] {
+        PtStruct { fields: fs } => fs,
+        PtEnumValue { fields: fs } => fs,
+        _ => []
+      };
+      for f in fields {
+        if f.nullable {
+          lines += ["{nm}.{f.name}\tnullable"];
+        }
+        if f.target != 65535 {
+          tn = if scope_fn::has(name_ids, f.target) { tp_name(ts, f.target) } else { "" };
+          lines += ["{nm}.{f.name}\ttarget={tn}"];
+        }
+        if len(f.other_indexes) > 0 {
+          g: vector<text> = [for oi in f.other_indexes { "{oi}" }];
+          lines += ["{nm}.{f.name}\tgroup={g.join(",")}"];
+        }
+      }
+    }
+  }
+  lines.sort();
+  if len(lines) == 0 {
+    return "";
+  }
+  "{lines.join("\n")}\n"
+}
+
+fn fnv1a_limbs(dump: text) -> vector<integer> {
+  h0 = 8997;
+  h1 = 33826;
+  h2 = 40164;
+  h3 = 52210;
+  for i in 0..dump.size() {
+    b = dump.byte_at(i);
+    h0 = h0 ^ b;
+    m0 = h0 * 435;
+    n0 = m0 & 65535;
+    m1 = h1 * 435 + (m0 >> 16);
+    n1 = m1 & 65535;
+    m2 = h2 * 435 + h0 * 256 + (m1 >> 16);
+    n2 = m2 & 65535;
+    m3 = h3 * 435 + h1 * 256 + (m2 >> 16);
+    n3 = m3 & 65535;
+    h0 = n0;
+    h1 = n1;
+    h2 = n2;
+    h3 = n3;
+  }
+  [h0, h1, h2, h3]
+}
+
+fn limbs_to_i64(limbs: vector<integer>) -> integer {
+  hi = (limbs[3]! << 16) | limbs[2]!;
+  lo = (limbs[1]! << 16) | limbs[0]!;
+  (hi << 32) | lo
+}
+
+fn limbs_to_dec(limbs: vector<integer>) -> text {
+  hi = (limbs[3]! << 16) | limbs[2]!;
+  lo = (limbs[1]! << 16) | limbs[0]!;
+  if hi < 2147483648 {
+    v = (hi << 32) | lo;
+    return "{v}";
+  }
+  low = hi * 294967296 + lo;
+  billions = hi * 4 + low / 1000000000;
+  rest = low % 1000000000;
+  "{billions}{rest:09}"
+}
+
+fn is_inline_scalar(ts: vector<ir::DbType>, tp: integer) -> boolean {
+  if tp >= 0 && tp <= 6 && tp != 5 {
+    return true;
+  }
+  if tp < 0 || tp >= len(ts) {
+    return false;
+  }
+  match ts[tp]!.parts[0] {
+    PtByte => true,
+    PtShort => true,
+    PtShortRaw => true,
+    PtInt => true,
+    PtIntRaw => true,
+    _ => false
+  }
+}
+
+fn is_copyable_field(ts: vector<ir::DbType>, tp: integer) -> boolean {
+  if is_inline_scalar(ts, tp) || tp == 5 {
+    return true;
+  }
+  if tp < 0 || tp >= len(ts) {
+    return false;
+  }
+  match ts[tp]!.parts[0] {
+    PtVector { content } => {
+      if is_inline_scalar(ts, content) {
+        return true;
+      }
+      if content >= 0 && content < len(ts) {
+        is_rec = match ts[content]!.parts[0] { PtStruct => true, PtEnumValue => true, _ => false };
+        return is_rec && is_copyable_field(ts, content);
+      }
+      false
+    },
+    PtStruct { fields } => {
+      for f in fields {
+        if !is_copyable_field(ts, f.content) {
+          return false;
+        }
+      }
+      true
+    },
+    PtEnumValue { fields } => {
+      for f in fields {
+        if !is_copyable_field(ts, f.content) {
+          return false;
+        }
+      }
+      true
+    },
+    PtEnum { values } => {
+      for v in values {
+        if v.nr != 65535 && !is_copyable_field(ts, v.nr) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+fn is_copyable_entry(ts: vector<ir::DbType>, content_tp: integer) -> boolean {
+  if content_tp < 0 || content_tp >= len(ts) {
+    return false;
+  }
+  match ts[content_tp]!.parts[0] {
+    PtStruct { fields } => {
+      for f in fields {
+        if !is_copyable_field(ts, f.content) {
+          return false;
+        }
+      }
+      true
+    },
+    PtEnumValue { fields } => {
+      for f in fields {
+        if !is_copyable_field(ts, f.content) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => is_copyable_field(ts, content_tp)
+  }
+}
+
+fn not_copyable_reason(ts: vector<ir::DbType>, content_tp: integer) -> text {
+  which = "a field";
+  if content_tp >= 0 && content_tp < len(ts) {
+    fields: vector<ir::DbField> = match ts[content_tp]!.parts[0] {
+      PtStruct { fields: fs } => fs,
+      PtEnumValue { fields: fs } => fs,
+      _ => []
+    };
+    for f in fields {
+      if which == "a field" && !is_copyable_field(ts, f.content) {
+        which = "`{f.name}: {tp_name(ts, f.content)}`";
+      }
+    }
+  }
+  "entry type `{tp_name(ts, content_tp)}` has a field the working-set copy cannot relocate: {which} — its contents live behind pointers this copy would leave dangling in the local store; read the collection whole with `store_load` instead, which carries every field"
+}
+
+fn is_keyed_part(ts: vector<ir::DbType>, t: integer) -> boolean {
+  if t < 0 || t >= len(ts) {
+    return false;
+  }
+  match ts[t]!.parts[0] {
+    PtHash => true,
+    PtSorted => true,
+    PtOrdered => true,
+    PtIndex => true,
+    PtTrie => true,
+    PtRadix => true,
+    _ => false
+  }
+}
+
+fn wrong_collection_reason(ts: vector<ir::DbType>, tp: integer, want: text) -> text {
+  name = tp_name(ts, tp);
+  if tp >= 0 && tp < len(ts) {
+    match ts[tp]!.parts[0] {
+      PtTrie => return "its bound store roots `{name}`, not {want} — a trie is keyed on TEXT, so read it with `store_load_key_text` for one key or `store_load_prefix` for a prefix",
+      PtRadix => return "its bound store roots `{name}`, not {want} — a spatial index is keyed on COORDINATES, so read it with `store_load_box` for a bounding box",
+      PtHash => return "its bound store roots `{name}`, not {want} — that kind cannot be read a page at a time, so read it whole with `store_load` (or `store_load_url_trusted` for a URL)",
+      PtSorted => return "its bound store roots `{name}`, not {want} — that kind cannot be read a page at a time, so read it whole with `store_load` (or `store_load_url_trusted` for a URL)",
+      PtOrdered => return "its bound store roots `{name}`, not {want} — that kind cannot be read a page at a time, so read it whole with `store_load` (or `store_load_url_trusted` for a URL)",
+      PtIndex => return "its bound store roots `{name}`, not {want} — that kind cannot be read a page at a time, so read it whole with `store_load` (or `store_load_url_trusted` for a URL)",
+      _ => {}
+    }
+  }
+  "its bound store roots `{name}`, not {want} — a collection declared as a struct FIELD records the WRAPPER STRUCT as the store's type, so declare it as an annotated local (`h: hash<T[k]> = []`) for paged loads, or read it whole with `store_load`"
+}
+
+fn collection_type_of_store(ts: vector<ir::DbType>, tp: integer) -> integer {
+  if tp < 0 || tp >= len(ts) || tp == 65535 {
+    return 65535;
+  }
+  if is_keyed_part(ts, tp) {
+    return tp;
+  }
+  fields: vector<ir::DbField> = match ts[tp]!.parts[0] {
+    PtStruct { fields: fs } => fs,
+    PtEnumValue { fields: fs } => fs,
+    _ => []
+  };
+  found = -1;
+  count = 0;
+  for f in fields {
+    if is_keyed_part(ts, f.content) {
+      found = f.content;
+      count += 1;
+    }
+  }
+  if count == 1 { found } else { 65535 }
+}
+
+fn holds_stored_refs_walk(ts: vector<ir::DbType>, tp: integer, seen: vector<integer>) -> boolean {
+  if tp < 0 || tp >= len(ts) || scope_fn::has(seen, tp) {
+    return false;
+  }
+  seen += [tp];
+  match ts[tp]!.parts[0] {
+    PtDbRef => true,
+    PtStruct { fields } => {
+      for f in fields {
+        if holds_stored_refs_walk(ts, f.content, seen) { return true; }
+      }
+      false
+    },
+    PtEnumValue { fields } => {
+      for f in fields {
+        if holds_stored_refs_walk(ts, f.content, seen) { return true; }
+      }
+      false
+    },
+    PtEnum { values } => {
+      for v in values {
+        if v.nr != 65535 && holds_stored_refs_walk(ts, v.nr, seen) { return true; }
+      }
+      false
+    },
+    PtVector { content } => holds_stored_refs_walk(ts, content, seen),
+    PtArray { content } => holds_stored_refs_walk(ts, content, seen),
+    PtSorted { content } => holds_stored_refs_walk(ts, content, seen),
+    PtOrdered { content } => holds_stored_refs_walk(ts, content, seen),
+    PtHash { content } => holds_stored_refs_walk(ts, content, seen),
+    PtIndex { content } => holds_stored_refs_walk(ts, content, seen),
+    PtChildRec { content } => holds_stored_refs_walk(ts, content, seen),
+    PtRadix { content } => holds_stored_refs_walk(ts, content, seen),
+    PtTrie { content } => holds_stored_refs_walk(ts, content, seen),
+    _ => false
+  }
+}
+
+fn holds_trie_walk(ts: vector<ir::DbType>, tp: integer, seen: vector<integer>) -> boolean {
+  if tp < 0 || tp >= len(ts) || scope_fn::has(seen, tp) {
+    return false;
+  }
+  seen += [tp];
+  match ts[tp]!.parts[0] {
+    PtTrie => true,
+    PtStruct { fields } => {
+      for f in fields {
+        if holds_trie_walk(ts, f.content, seen) { return true; }
+      }
+      false
+    },
+    PtEnumValue { fields } => {
+      for f in fields {
+        if holds_trie_walk(ts, f.content, seen) { return true; }
+      }
+      false
+    },
+    PtEnum { values } => {
+      for v in values {
+        if v.nr != 65535 && holds_trie_walk(ts, v.nr, seen) { return true; }
+      }
+      false
+    },
+    PtVector { content } => holds_trie_walk(ts, content, seen),
+    PtArray { content } => holds_trie_walk(ts, content, seen),
+    PtSorted { content } => holds_trie_walk(ts, content, seen),
+    PtOrdered { content } => holds_trie_walk(ts, content, seen),
+    PtHash { content } => holds_trie_walk(ts, content, seen),
+    PtIndex { content } => holds_trie_walk(ts, content, seen),
+    PtChildRec { content } => holds_trie_walk(ts, content, seen),
+    PtRadix { content } => holds_trie_walk(ts, content, seen),
+    _ => false
+  }
+}
+
+fn is_store_sidecar_native(nm: text) -> boolean {
+  nm == "n_store_persist_copy"
+    || nm == "n_store_load"
+    || nm == "n_store_verify"
+    || nm == "n_store_load_url"
+    || nm == "n_store_load_url_trusted"
+    || nm == "n_store_load_key"
+    || nm == "n_store_load_key_text"
+    || nm == "n_store_load_keys"
+    || nm == "n_store_load_keys_text"
+    || nm == "n_store_load_prefix"
+    || nm == "n_store_load_box"
+    || nm == "n_store_load_range"
+    || nm == "n_store_bind_lazy"
+}
+
+fn root_tp_of_var(b: ir::Bundle, f: ir::Function, v: integer) -> integer {
+  if v < 0 || v >= len(f.variables) {
+    return -1;
+  }
+  t = f.variables[v]!.type_def[0] ?? ir::TyVoid;
+  bt = scope_fn::base(t);
+  match bt {
+    TyReference { n } => if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.known_type } else { -1 },
+    TyEnum { n, is_ref } => if is_ref && n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.known_type } else { -1 },
+    TyVector => lower::main_vector_of(b, [t]) ?? -1,
+    _ => lower::hash_type_of(b, [t]) ?? -1
+  }
+}
+
+fn peel_get_field_var(b: ir::Bundle, arg: ir::Node) -> integer {
+  cur = scope_fn::unspan(arg);
+  for _ in 0..16 {
+    match cur {
+      NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name == "OpGetField" && len(args) > 0 {
+        cur = scope_fn::unspan(args[0]!);
+      } else {
+        break;
+      },
+      _ => break
+    }
+  }
+  match cur {
+    NdVar { n } => n,
+    _ => -1
+  }
+}
+
+fn collect_store_roots(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) && is_store_sidecar_native(b.data.definitions[def_nr]!.name) && len(args) > 0 {
+        v = peel_get_field_var(b, args[0]!);
+        tp = root_tp_of_var(b, f, v);
+        if tp >= 0 && tp < len(b.types) && tp != 65535 && !scope_fn::has(out, tp) {
+          out += [tp];
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    collect_store_roots(b, f, ch, out);
+  }
+}
+
+fn build_sidecar(b: ir::Bundle, tp: integer) -> ir::RunSidecar {
+  ts = b.types;
+  nodes = layout_closure(ts, [tp]);
+  name_ids = descriptor_name_ids(ts, nodes);
+  dump = render_dump(ts, nodes);
+  facts = render_facts(ts, nodes, name_ids);
+  limbs = fnv1a_limbs(dump);
+  hash_i64 = limbs_to_i64(limbs);
+  hash_dec = limbs_to_dec(limbs);
+  root_nm = tp_name(ts, tp);
+  before = "LOFT-DSCHEMA v3\nhash={hash_dec}\nroot={root_nm}\n";
+  ver_line = if b.version != "" { "version={b.version}\n" } else { "" };
+  after = "{ver_line}--\n{dump}--facts--\n{facts}";
+  pcoll = collection_type_of_store(ts, tp);
+  pcontent = -1;
+  pkind = 0;
+  is_hash_or_trie = false;
+  is_radix = false;
+  if pcoll >= 0 && pcoll < len(ts) && pcoll != 65535 {
+    match ts[pcoll]!.parts[0] {
+      PtHash { content } => {
+        pcontent = content;
+        pkind = 0;
+        is_hash_or_trie = true;
+      },
+      PtTrie { content } => {
+        pcontent = content;
+        pkind = 1;
+        is_hash_or_trie = true;
+      },
+      PtRadix { content } => {
+        pcontent = content;
+        pkind = 2;
+        is_radix = true;
+      },
+      _ => {}
+    }
+  }
+  prefusal = if is_hash_or_trie && pcontent >= 0 {
+    if !is_copyable_entry(ts, pcontent) { not_copyable_reason(ts, pcontent) } else { "" }
+  } else {
+    wrong_collection_reason(ts, tp, "a hash or a trie")
+  };
+  pboxrefusal = if is_radix && pcontent >= 0 {
+    if !is_copyable_entry(ts, pcontent) { not_copyable_reason(ts, pcontent) } else { "" }
+  } else {
+    wrong_collection_reason(ts, tp, "a spatial index")
+  };
+  prangecontent = -1;
+  if tp >= 0 && tp < len(ts) {
+    match ts[tp]!.parts[0] {
+      PtSorted { content } => { prangecontent = content; },
+      PtOrdered { content } => { prangecontent = content; },
+      _ => {}
+    }
+  }
+  prangerefusal = if prangecontent >= 0 {
+    if !is_copyable_entry(ts, prangecontent) { not_copyable_reason(ts, prangecontent) } else { "" }
+  } else {
+    wrong_collection_reason(ts, tp, "a sorted collection")
+  };
+  refs = holds_stored_refs_walk(ts, tp, []);
+  walks = refs || holds_trie_walk(ts, tp, []);
+  rekey = dump.find(",order=1") != null;
+  ir::RunSidecar {
+    tp: tp,
+    hash: hash_i64,
+    pcoll: pcoll,
+    pcontent: pcontent,
+    pkind: pkind,
+    prefusal: prefusal,
+    pboxrefusal: pboxrefusal,
+    prangecontent: prangecontent,
+    prangerefusal: prangerefusal,
+    walks: walks,
+    refs: refs,
+    rekey: rekey,
+    before: before,
+    after: after,
+    dump: dump
+  }
+}
+
+pub fn populate(b: ir::Bundle) {
+  if len(b.sidecars) > 0 {
+    return;
+  }
+  tps: vector<integer> = [];
+  for d in b.data.definitions {
+    if len(d.code) > 0 {
+      collect_store_roots(b, d.variables, d.code[0]!, tps);
+    }
+  }
+  if len(tps) == 0 {
+    return;
+  }
+  old_tps: vector<integer> = [];
+  ut_i = 0;
+  while ut_i + 2 < len(b.upgrade_types) {
+    old_tps += [b.upgrade_types[ut_i + 1]!];
+    ut_i += 3;
+  }
+  ts = b.types;
+  for tp in tps {
+    b.sidecars += [build_sidecar(b, tp)];
+    roots: vector<integer> = [tp];
+    roots += old_tps;
+    nodes = layout_closure(ts, roots);
+    name_ids = descriptor_name_ids(ts, nodes);
+    dump = render_dump(ts, nodes);
+    facts = render_facts(ts, nodes, name_ids);
+    names: vector<text> = [for id in name_ids { tp_name(ts, id) }];
+    b.upgrades += [ir::ImageUpgrade {
+      tp: tp,
+      desc: "{dump}--facts--\n{facts}",
+      names: names,
+      ids: name_ids
+    }];
+  }
+}

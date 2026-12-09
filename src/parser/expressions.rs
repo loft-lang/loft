@@ -5261,7 +5261,15 @@ use a separate collection or add after the loop"
                 self.vars.add_target_mention(target);
             }
         }
-        if !self.first_pass && self.vars.exists(target) {
+        // `@FR-H-Drop` — a value whose type runs an `OpDrop` hook is read by that hook when the
+        // next write displaces it or its scope ends, so no write to it is dead: deleting
+        // `p = w.pass(c)` would delete the pass the hook ends.
+        if !self.first_pass
+            && self.vars.exists(target)
+            && !self
+                .data
+                .type_owns_droppable_anywhere(&self.vars.tp(target).clone())
+        {
             self.vars.track_write(target, &mut self.lexer);
         }
     }
@@ -5372,11 +5380,52 @@ use a separate collection or add after the loop"
     }
 
     #[allow(clippy::too_many_arguments)] // the inner fn's parameter list, forwarded
+    pub(crate) fn parse_assign_op(
+        &mut self,
+        code: &mut Value,
+        op: &str,
+        f_type: &Type,
+        to: &Value,
+        parent_tp: Type,
+        var_nr: u16,
+        skip_validate: bool,
+    ) -> Type {
+        let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
+        self.mark_vector_replace(code, op, f_type, var_nr);
+        tp
+    }
+
+    /// `@C188` — a whole write of a `&vector` parameter is held in a block named
+    /// [`Self::VECTOR_REPLACE`], so a forwarder that hands a plain parameter on to it can tell
+    /// it from a clear.  The vector's backing type is minted here, where the parser can, for
+    /// the copy that forwarder makes (`scopes::param_handoff`).
+    fn mark_vector_replace(&mut self, code: &mut Value, op: &str, f_type: &Type, var_nr: u16) {
+        if self.first_pass
+            || op != "="
+            || var_nr == u16::MAX
+            || !self.vars.is_argument(var_nr)
+            || matches!(code, Value::Null)
+        {
+            return;
+        }
+        let Type::RefVar(inner) = f_type.base() else {
+            return;
+        };
+        let Type::Vector(elm, _) = inner.base() else {
+            return;
+        };
+        let elm = (**elm).clone();
+        self.data.vector_def(&mut self.lexer, &elm);
+        let write = std::mem::replace(code, Value::Null);
+        *code = crate::data::v_block(vec![write], Type::Void, Self::VECTOR_REPLACE);
+    }
+
+    #[allow(clippy::too_many_arguments)] // the inner fn's parameter list, forwarded
     #[expect(
         clippy::too_many_lines,
         reason = "the assignment's bracketing steps around its inner parse, one per concern"
     )]
-    pub(crate) fn parse_assign_op(
+    fn parse_assign_op_body(
         &mut self,
         code: &mut Value,
         op: &str,
@@ -9384,7 +9433,6 @@ use a separate collection or add after the loop"
         // Rewrites `code` into an owned copy and returns false, so the general path
         // still emits the `Set(out, …)` that transfers it (loft#775).
         self.assign_refvar_reference(code, f_type, &s_type, op, var_nr);
-        self.assign_refvar_keyed(code, f_type, op, var_nr);
         if var_nr != u16::MAX && self.create_vector(code, f_type, op, var_nr, snapshot_len) {
             return Type::Void;
         }
@@ -9399,8 +9447,8 @@ use a separate collection or add after the loop"
             // shares its host's slot rather than owning a dedicated wrapper store: `Set(v, Null)`
             // would either no-op (`inline_ref`) or reset the host's whole store (`OpDatabase`).
             // Clear the keyed claim pointer in place instead.
-            if self.vars.is_amp_container_link(var_nr)
-                && let Some(kt) = self.keyed_type_id(f_type)
+            if self.keyed_place(var_nr, f_type)
+                && let Some(kt) = self.keyed_type_id(place_type(f_type))
             {
                 let clear = self.cl(
                     "OpClearKeyed",
@@ -9676,9 +9724,10 @@ use a separate collection or add after the loop"
         let keyed_kt = if !self.first_pass
             && op == "="
             && var_nr != u16::MAX
-            && crate::parser::vectors::owns_keyed_store(f_type)
+            && (crate::parser::vectors::owns_keyed_store(f_type)
+                || self.keyed_place(var_nr, f_type))
         {
-            self.keyed_type_id(f_type)
+            self.keyed_type_id(place_type(f_type))
         } else {
             None
         };
@@ -9707,7 +9756,7 @@ use a separate collection or add after the loop"
             // reassigned after its capture was built, which is what makes the frame free the
             // store the local now names (`1324-a-reassigned-capture-suppresses-the-store-the-
             // record-holds`); ordered mint-then-clear so the clear lands on the FRESH store.
-            let clear = if self.vars.is_amp_container_link(var_nr) {
+            let clear = if self.keyed_place(var_nr, f_type) {
                 let clear = self.cl(
                     "OpClearKeyed",
                     &[Value::Var(var_nr), Value::Int(i32::from(kt))],
@@ -9742,7 +9791,7 @@ use a separate collection or add after the loop"
             && crate::parser::vectors::is_keyed(&s_type)
             && !matches!(code, Value::Insert(_) | Value::Null)
             && !amp_collection_bind
-            && !self.vars.is_amp_container_link(var_nr)
+            && !self.keyed_place(var_nr, f_type)
             && self.keyed_projection_views(code, var_nr)
         {
             self.vars.keyed_views.insert(var_nr);
@@ -9761,7 +9810,7 @@ use a separate collection or add after the loop"
             // here, `g = n.inn.h; n.inn.h += [r]` left `g` one record short (loft#1759).  A
             // call, a branch and a whole variable are not projections and keep the copy — as
             // does a write THROUGH an existing `&` container link (`@FR-B-Ref-Write`).
-            && (self.vars.is_amp_container_link(var_nr)
+            && (self.keyed_place(var_nr, f_type)
                 || !self.keyed_projection_views(code, var_nr))
         {
             // `s = s` self-assign — emit nothing rather than clear+recopy
@@ -9867,7 +9916,7 @@ use a separate collection or add after the loop"
             // READ side an `Optional` short, so `hash<S[k]>?` kept the borrow it had just
             // deep-copied away from and took the sentinel path the paragraph above describes
             // (loft#1143).
-            if !self.vars.is_amp_container_link(var_nr) {
+            if !self.keyed_place(var_nr, f_type) {
                 if let Value::Var(rhs) = code.unspan() {
                     self.vars.make_independent(var_nr, *rhs);
                 } else {
@@ -9890,16 +9939,12 @@ use a separate collection or add after the loop"
             // `OpReplaceKeyed` (whose `remove_claims` clears `v`'s
             // existing store before `copy_claims`).  No parse-time
             // first-vs-reassign discriminator needed.
-            // loft#1140 — @P290 bracket, the same one `state/codegen.rs` emits around
-            // `OpCopyRecord`'s source-free.  Whether a borrowing callee hands back the
-            // argument's store or one it minted itself is a RUNTIME fact no static bit can
-            // carry, so the free is decided by marking the argument stores: `OpReplaceKeyed`
-            // refuses to free a source that is `is_free_protected`, and frees one that is
-            // not.  Without it this site had to choose statically, and either choice is
-            // wrong for one arm — free, and `fn id(x) -> hash<T[k]> { x }` takes the
-            // caller's collection; do not free, and the minting arm leaks one store per
-            // call.  `protectable_ref_args` is the same derivation the source-free gate
-            // above consults for coverage, so the marks and the licence cannot drift.
+            // loft#1140 — whether a borrowing callee hands back the argument's store or one it
+            // minted itself is a RUNTIME fact no static bit can carry, so the free compares
+            // the answer's store against each argument's, as the copy binds do: free, always,
+            // and `fn id(x) -> hash<T[k]> { x }` takes the caller's collection; never, and
+            // the minting arm leaks one store per call.  `protectable_ref_args` is the same
+            // derivation the source-free gate above consults, so the two cannot drift.
             //
             // ⚠ The elision that paragraph relies on does not happen for a KEYED local:
             // `scan_set` keeps a keyed `Set(v, Null)` on reassignment on purpose, because
@@ -9912,7 +9957,7 @@ use a separate collection or add after the loop"
             // assignment cannot read its own local, so a right-hand side that does is a
             // reassignment, and there the prepend is dropped: `OpReplaceKeyed` clears as part
             // of its copy, after the right-hand side ran.
-            let mut seq = if code.reads_var(var_nr) || self.vars.is_amp_container_link(var_nr) {
+            let mut seq = if code.reads_var(var_nr) || self.keyed_place(var_nr, f_type) {
                 Vec::new()
             } else {
                 mint.clone()
@@ -9929,30 +9974,24 @@ use a separate collection or add after the loop"
             } else {
                 crate::use_analysis::bracketed_ref_args(&self.data, self.context, code)
             };
-            // This bracket is set BEFORE the value runs, so it names only stores that exist
-            // then: a block argument's root is its tail, BOUND to a value inside the value itself
-            // (`set(["c", "a"])` names the literal's `_vec_1`), and protecting that before the
-            // block ran named a variable out of scope in the Rust writer (E0425, script 0.4.0).
-            // A buffer the value only pre-initialises (`Set(__kvb_N, Null)` before its
-            // `OpDatabase`, an empty keyed literal) is declared ahead of the statement and holds
-            // its store when the bracket is set: dropping it re-freed that store (G-Mono's
-            // `addi([], 4)`).  `LOFT_KEYED_BRACKET_NAMES_INNER=1` keeps them all.
+            // The compare names no variable the value binds itself: a block argument's root is
+            // its tail, BOUND to a value inside the value (`set(["c", "a"])` names the
+            // literal's `_vec_1`), whose scope ends inside it.  A buffer the value only
+            // pre-initialises (`Set(__kvb_N, Null)` before its `OpDatabase`, an empty keyed
+            // literal) is declared ahead of the statement and stays: dropping it re-freed that
+            // store (G-Mono's `addi([], 4)`).  `LOFT_KEYED_BRACKET_NAMES_INNER=1` keeps them all.
             if !crate::env_once!(std::env::var_os("LOFT_KEYED_BRACKET_NAMES_INNER").is_some()) {
                 let mut inner = Vec::new();
                 bound_to_a_value_in(code, &mut inner);
                 guarded.retain(|v| !inner.contains(v));
             }
-            for av in &guarded {
-                seq.push(self.cl("n_protect_store_frees", &[Value::Var(*av)]));
-            }
-            seq.push(replace);
-            for av in &guarded {
-                seq.push(self.cl("n_unprotect_store_frees", &[Value::Var(*av)]));
-            }
-            // `@FR-L-CapRebind` — a mint inside the destination moved the local off the store
-            // the bracket protected, so `unprotect(v)` above reached the FRESH one.  The old
-            // store is the one a record's slot still names; left protected, its release at
-            // the local's scope exit was refused and it leaked once per pass.
+            // `@FR-O-Move` — the source-free spares a store a guarded argument holds AFTER the
+            // call: each rides on the replace as a trailing operand, read once the destination
+            // is evaluated, and both writers compare the answer's store against it.
+            let mut held: Vec<Value> = guarded.iter().map(|v| Value::Var(*v)).collect();
+            // `@FR-L-CapRebind` — a mint inside the destination moves the local off the store
+            // the call may have answered.  The records its build captured still name that
+            // store, so the compare reads each built one's slot as well.
             if mint.is_some() && guarded.contains(&var_nr) && code.reads_var(var_nr) {
                 let records = self
                     .capture_records
@@ -9962,12 +10001,22 @@ use a separate collection or add after the loop"
                 for (w, pos) in records {
                     let is_null = self.cl("OpRefIsNull", &[Value::Var(w)]);
                     let built = self.cl("OpConvBoolFromRef", &[Value::Var(w)]);
-                    let present = v_if(is_null, Value::Boolean(false), built);
                     let slot = self.cl("OpGetDbRef", &[Value::Var(w), Value::Int(i32::from(pos))]);
-                    let unprotect = self.cl("n_unprotect_store_frees", &[slot]);
-                    seq.push(v_if(present, unprotect, Value::Null));
+                    held.push(v_if(
+                        is_null,
+                        Value::Var(var_nr),
+                        v_if(built, slot, Value::Var(var_nr)),
+                    ));
                 }
             }
+            let replace = match replace {
+                Value::Call(d, mut args) => {
+                    args.extend(held);
+                    Value::Call(d, args)
+                }
+                other => other,
+            };
+            seq.push(replace);
             *code = Value::Insert(seq);
             return Type::Void;
         }
@@ -14670,112 +14719,16 @@ use a separate collection or add after the loop"
                 || !matches!(src, Type::Optional(_) | Type::Null))
     }
 
-    /// The keyed sibling of [`Self::assign_refvar_reference`], and the same rule: a
-    /// whole-value `x = e` on a `&hash<T[k]>` (or `sorted`/`index`/`spatial`/`trie`)
-    /// REPOINTS the caller's slot (@FR-F-ParamRef), so whatever store it installs the caller
-    /// now owns.  @FR-B-Copy makes a plain heap whole-value bind a COPY, so that store has to
-    /// be one no live binding in the callee still names — otherwise @FR-O-Owner's single owner
-    /// is violated and one of two things goes wrong, depending only on who else holds it:
-    ///
-    /// * a source the CALLER can still reach (`x = o`, a plain heap parameter, which
-    ///   `(F-ParamHeap)` makes an alias of the caller's argument) leaves the caller's two
-    ///   bindings naming one store — mutating one is visible through the other — and
-    ///   orphans the store the write-back displaced;
-    /// * a source the CALLEE owns (`x = m`, its own minted local) is freed at the callee's
-    ///   scope exit, and every later read in the caller is a use-after-free that answers
-    ///   correctly until the slot is handed out again (loft#1303).
-    ///
-    /// The cure is the one the caller's frame needs either way: mint a fresh store, deep-copy
-    /// the source into it, and let the general path install THAT — after which codegen's
-    /// `amp_owned_writeback` leg sees an owned value and releases the displaced store, guarded
-    /// by `Stores::free_displaced` where the caller's binding does not own it (loft#1287).
-    ///
-    /// Copying INTO the target's existing store instead — the in-place refill a `&vector`
-    /// takes — is not available here: it never repoints, so through a plain forwarder the
-    /// write reaches the caller's CALLER, which `(F-ParamRebind)` forbids (loft#1291's
-    /// vector half, measured and backed out).
-    ///
-    /// Keyed on the IR SHAPE for [`Self::assign_refvar_reference`]'s reason — deps accumulate
-    /// as a body parses, so a deps test would mint the work-ref on pass 2 alone and shift
-    /// every later `__ref_N`. A field read and a bare variable are both the same shape on
-    /// both passes. `x = x` is excluded: it would copy a store onto itself and then free the
-    /// original as the displaced one.
-    ///
-    /// Answers `false` like its sibling, so the general path still emits the `Set(x, …)`
-    /// that installs the materialised store.
-    pub(crate) fn assign_refvar_keyed(
-        &mut self,
-        code: &mut Value,
-        f_type: &Type,
-        op: &str,
-        var_nr: u16,
-    ) -> bool {
-        let Type::RefVar(inner) = f_type else {
-            return false;
-        };
-        // `base()` for the sibling's reason: @FR-L-Null makes a `&hash<T[k]>?` the same
-        // question as its dense twin — the storage is what gets displaced.
-        let inner = inner.base();
-        if !crate::parser::vectors::is_keyed(inner) {
-            return false;
-        }
-        // The `&` PARAMETER write-back only — `(B-Ref-Alias)` makes a `&` local bind a live
-        // link to its source, which a copy would break.  See the sibling's gate.
-        //
-        // A FIELD right-hand side (`x = h.hs`) is the same defect and is measured: it left the
-        // caller aliasing the holder's collection, so `h.hs += …` was visible through `x`'s
-        // caller and the displaced store leaked.  The struct sibling has materialised a field
-        // since loft#775; no keyed site ever did.
-        //
-        // A keyed LITERAL (`p = [K { … }]`) is the third: it is built in a `__kvb_N`
-        // accumulator the callee OWNS and frees at exit (`Function::work_keyed`), so installing
-        // the accumulator itself handed the caller a store freed under it — the values read
-        // right only until the store was reused, and `LOFT_POISON` read the freed record
-        // (loft#1836).  Copied into the work-ref like a variable, the caller owns its own.
-        let keyed_literal = matches!(code.unspan(), Value::Block(b)
-            if matches!(b.operators.last().map(Value::unspan), Some(Value::Var(acc))
-                if self.vars.name(*acc).starts_with("__kvb_")));
-        let materialisable = keyed_literal
-            || self.is_field(code)
-            || matches!(code.unspan(), Value::Var(rv) if *rv != var_nr);
-        if op != "=" || !self.vars.is_argument(var_nr) || !materialisable {
-            return false;
-        }
-        let mut dep_free = inner.clone();
-        if let Some(d) = dep_free.deps_mut() {
-            *d = Deps::none();
-        }
-        let w = self.vars.work_refs(&dep_free, &mut self.lexer);
-        self.vars.set_skip_free(w);
-        if self.first_pass {
-            return false;
-        }
-        let Some(kt) = self.keyed_type_id(&dep_free) else {
-            return false;
-        };
-        let kt = i32::from(kt);
-        // No `0x8000` source-free bit: the source is a live binding — the caller's, or the
-        // callee's own local — and its own scope frees it.  That is the same reading
-        // `OpReplaceKeyed`'s local-assignment site gives the bit (@FR-O-Move: a store the
-        // callee only BORROWED is not the callee's to give away).
-        let src = std::mem::replace(code, Value::Null);
-        *code = v_block(
-            vec![
-                v_set(w, Value::Null),
-                self.cl("OpDatabase", &[Value::Var(w), Value::Int(kt)]),
-                self.cl("OpReplaceKeyed", &[src, Value::Var(w), Value::Int(kt)]),
-                Value::Var(w),
-            ],
-            {
-                let mut t = dep_free.clone();
-                if let Some(d) = t.deps_mut() {
-                    *d = Deps::frame1(w);
-                }
-                t
-            },
-            "materialized_amp_keyed",
-        );
-        false
+    /// Is `var_nr` a keyed PLACE — a `&` link to a collection (`d = &x.h`) or a `&` keyed
+    /// parameter — whose whole write replaces the place's contents, as a `&vector`'s does
+    /// (`@FR-F-ParamRef`, `@FR-F-ParamHeap`)?  A plain parameter handed on to a `&` is copied
+    /// first where the callee writes it (@C188), so the write reaches only the frame that
+    /// owns the place (`@FR-F-ParamRebind`).
+    pub(crate) fn keyed_place(&self, var_nr: u16, f_type: &Type) -> bool {
+        self.vars.is_amp_container_link(var_nr)
+            || (var_nr != u16::MAX
+                && self.vars.is_argument(var_nr)
+                && matches!(f_type.base(), Type::RefVar(inner) if crate::parser::vectors::is_keyed(inner)))
     }
 
     /// Bind a destructured tuple element to `v_nr` as a value the binding OWNS,
@@ -16008,6 +15961,14 @@ fn assigned_fn_ref(code: &Value, var: u16) -> Option<u32> {
         Value::Insert(ops) => ops.iter().find_map(|op| assigned_fn_ref(op, var)),
         Value::Block(bl) => bl.operators.iter().find_map(|op| assigned_fn_ref(op, var)),
         _ => None,
+    }
+}
+
+/// The type a place holds: a `&` parameter's referent, any other type itself.
+fn place_type(tp: &Type) -> &Type {
+    match tp.base() {
+        Type::RefVar(inner) => inner,
+        _ => tp,
     }
 }
 

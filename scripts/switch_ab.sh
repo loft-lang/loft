@@ -53,9 +53,9 @@
 # the programs written to catch that defect still catch it?  Such a program says so with
 # `// @catches: LOFT_NO_<CURE>`: its output MUST move with that switch, and is reported as
 # CAUGHT.  One that no longer moves is VACUOUS — the guard has stopped seeing the defect its
-# switch restores — and counts as a defect.  A `@catches` program runs with LOFT_STRICT_STORES
-# and LOFT_POISON armed on both legs, so a restored early release shows as a fault wherever
-# the allocator puts the next block.  A `@catches` program with `fn test…` and no `main` also
+# switch restores — and counts as a defect.  A `@catches` program runs with LOFT_STRICT_STORES,
+# LOFT_POISON and LOFT_LEAK_CHECK armed on both legs, so a restored early release shows as a
+# fault wherever the allocator puts the next block, and a restored leak as a failed check.  A `@catches` program with `fn test…` and no `main` also
 # runs its tests (`--tests`).  Every program without the header is compared as usual under the
 # cure's switch too.  A plain run of a file with no `main` runs its `test_*` functions and
 # reports each one that fails (`FAIL <name>`), so a program whose tests fail with a switch off
@@ -97,12 +97,14 @@ run_one() {
   args="$(sed -n 's#^// @ARGS: *##p' "$file" | head -1)"
   # A program that catches a cure's defect runs with the store checks armed on every leg:
   # LOFT_STRICT_STORES for a whole store released early, LOFT_POISON for a block released
-  # inside one.  A release of the wrong store is then a fault the output shows, instead of
-  # a value that moves only when a later allocation happens to reuse the freed memory.
-  # (Both arm on presence, so every other program runs with them unset.)
+  # inside one, LOFT_LEAK_CHECK for a store never released.  A release of the wrong store is
+  # then a fault the output shows, instead of a value that moves only when a later allocation
+  # happens to reuse the freed memory, and a cure whose defect is a leak (LOFT_NO_OWNER_WITNESS
+  # leaves a minted store behind) moves the output at all.  (All three arm on presence, so
+  # every other program runs with them unset.)
   # `env` takes its `-u` options before any assignment, so the unsets come first.
-  local unset=(-u LOFT_POISON -u LOFT_STRICT_STORES) set=() catches=0
-  grep -qE "^// @catches:.*\b$SWITCH\b" "$file" && { unset=(); set=(LOFT_POISON=1 LOFT_STRICT_STORES=1); catches=1; }
+  local unset=(-u LOFT_POISON -u LOFT_STRICT_STORES -u LOFT_LEAK_CHECK) set=() catches=0
+  grep -qE "^// @catches:.*\b$SWITCH\b" "$file" && { unset=(); set=(LOFT_POISON=1 LOFT_STRICT_STORES=1 LOFT_LEAK_CHECK=1); catches=1; }
   if [ "$mode" = off ]; then set+=("$SWITCH=1"); else unset+=(-u "$SWITCH"); fi
   env "${unset[@]}" "${set[@]}" LOFT_TIMEOUT="$AB_TIMEOUT" "$LOFT" $LOFT_ARGS --interpret $args "$file" >"$WORK/$mode/$base.out" 2>&1
   echo "exit=$?" >>"$WORK/$mode/$base.out"

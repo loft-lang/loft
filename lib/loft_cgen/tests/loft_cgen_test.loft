@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @FR-Art-Name — standalone testbed for `loft_cgen` (@PLN242 L4).
+
+use cgen_tidy;
+
+fn test_cgen_tidy_drops_unused_local() {
+  cleaned = cgen_tidy::tidy([], "    int64_t v0_unused = 0;\n    return 1;\n");
+  assert(!cleaned.contains("v0_unused"), "unused local dropped: {cleaned}");
+  assert(cleaned.contains("return 1;"), "return preserved");
+}

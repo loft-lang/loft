@@ -139,6 +139,8 @@ pub struct El {
   pub dflt_vars: integer = 0,
   // `Parser::default`: parsing the standard library
   pub default: boolean,
+  // `@FR-L-Escape` (loft#2749): first definition index whose pass-1 schema layout waits for `between_passes`
+  pub deferred_layout_from: integer = -1,
   // the definition whose body is being elaborated; -1 = none (`u32::MAX`)
   pub context: integer,
   // `Parser::line`: the last line a marker was written for
@@ -304,7 +306,8 @@ pub struct El {
   pub stored_ref_targets: vector<integer> = [],
   pub lib_dirs: vector<text> = [],
   pub flag_lib_dirs: vector<text> = [],
-  pub preloaded_uses: vector<PreloadedUse> = []
+  pub preloaded_uses: vector<PreloadedUse> = [],
+  pub nstore_what: text = ""
 }
 
 pub struct DeferredPar {
@@ -713,6 +716,20 @@ pub fn reset_uses(el: El) {
   el.deferred_imports = [];
 }
 
+// Whether `src` is a source elaborated in this compilation unit (the main program or a library
+// loaded during this run, not `STD_SOURCE` and not a frozen `TestBase` preloaded library).
+pub fn is_active_source(el: El, src: integer) -> boolean {
+  if src == STD_SOURCE {
+    return false;
+  }
+  for u in el.preloaded_uses {
+    if u.source == src {
+      return false;
+    }
+  }
+  true
+}
+
 // `Data::use_exists`.
 pub fn use_exists(el: El, name: text) -> boolean {
   el.use_names[name] != null
@@ -1035,6 +1052,11 @@ pub fn def_nr(el: El, name: text) -> integer {
     return d;
   }
   source_nr(el, STD_SOURCE, name)
+}
+
+// `Parser::cl`: a call of the definition named `op`.
+pub fn cl(el: El, op: text, args: vector<ir::Node>) -> ir::Node {
+  ir::NdCall { def_nr: def_nr(el, op), args: args }
 }
 
 // `Parser::prelude_shadowed`: a name this source has not defined yet that a standard library

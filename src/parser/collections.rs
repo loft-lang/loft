@@ -1673,6 +1673,13 @@ impl Parser {
     /// (`scopes::nested_ref_args`) do not count it.
     pub(crate) const PARAM_INSTALL: &'static str = "param_install";
 
+    /// The name of the block a whole write `p = …` of a `&vector` PARAMETER is held in.  The
+    /// write lowers to a clear and appends, as `p.clear(); p += …` does; but a whole write
+    /// through a plain parameter's hand-off stays in the forwarder (`@FR-F-ParamRebind`)
+    /// while a mutation reaches its caller (`@FR-F-ParamGrow`), so @C188 has to tell the two
+    /// apart (`scopes::param_handoff`).
+    pub(crate) const VECTOR_REPLACE: &'static str = "amp_vector_replace";
+
     /// @C186, `@FR-Col-Assign`, `@FR-B-Ref-Uniform` — the whole write `e = val` through a link to an
     /// element of a keyed collection.  `c[k] = v` reads back as `c[k]` whatever `v`'s own key
     /// says; the link names the element under its key, so the write lands in that record and
@@ -2663,10 +2670,8 @@ impl Parser {
         // loft#1303 — and `Sorted` had to leave the list for the fact to be named ONCE rather
         // than twice.  `assign_refvar_vector` is the only lowering that fills the target in
         // place, and it fires for `Vector` alone, so a `Vector` target is what "the right-hand
-        // side has already written the target" means.  A keyed target's block is
-        // `assign_refvar_keyed`'s materialisation, which fills a fresh WORK-REF that the `Set`
-        // still has to install; matching it here dropped the write and re-raised the refusal
-        // the line above describes.
+        // side has already written the target" means.  A keyed target's whole write is an
+        // `OpReplaceKeyed` into the place, which is no block this matches.
         if let Type::RefVar(tp) = f_type
             && matches!(**tp, Type::Vector(_, _))
             && matches!(val.unspan(), Value::Insert(_) | Value::Block(_))

@@ -1,0 +1,73 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A program IMAGE (`loft --emit-image`) opened as the compiler's own IR records (`ir.loft`),
+// and the first questions asked of it.  The interpreter's first module (@PLN91 S0.3).
+use ir;
+
+// The image at `path`, or null when it is missing, written under another layout, or not an
+// image at all: `store_load` refuses each, and says why on stderr.
+pub fn load(path: text) -> ir::Bundle? {
+  b = ir::empty_bundle();
+  if !store_load(b, path) {
+    return null;
+  }
+  b
+}
+
+// Persist `b` as a `.store` + `.store.dschema` image pair (`store_persist_copy`), readable by
+// `load` and by `selfhost/front/cgen.loft`.
+pub fn save(b: ir::Bundle, path: text) -> boolean {
+  store_persist_copy(b, path)
+}
+
+// The RUN image at `path` (`loft --emit-run-image`): the bytecode as the Rust writer produced
+// it, read in place.  Null when it is missing or written under another layout.
+pub fn load_run(path: text) -> ir::RunImage? {
+  r = ir::empty_run_image();
+  if !store_load(r, path) {
+    return null;
+  }
+  // An image in another format is refused before anything in it is read as this format.
+  if r.format != ir::RUN_IMAGE_FORMAT {
+    eprintln("{path}: a run image in format {r.format}; this runner reads format {ir::RUN_IMAGE_FORMAT} — write it again with the loft of this runner's release (`loft --emit-run-image`)");
+    return null;
+  }
+  r
+}
+
+// Do the program's relative paths resolve against its own directory?  Not when it declared `#cwd`.
+pub fn program_relative(b: ir::Bundle) -> boolean {
+  !b.cwd
+}
+
+// The definition the compiler named `name` (`n_main` for `fn main`), or null.
+pub fn definition(b: ir::Bundle, name: text) -> ir::Definition? {
+  for d in b.data.definitions {
+    if d.name == name {
+      return d;
+    }
+  }
+  null
+}
+
+// How many definitions the image holds: the standard library's and the program's.
+pub fn definitions(b: ir::Bundle) -> integer {
+  len(b.data.definitions)
+}
+
+// How many store types a bundle's schema holds.
+pub fn type_count(b: ir::Bundle) -> integer {
+  len(b.types)
+}
+
+// How many definitions the standard library owns at the start of `b` (source 0, before the
+// first definition of another source).
+pub fn std_count(b: ir::Bundle) -> integer {
+  for d in b.data.definitions {
+    if d.source != 0 {
+      return d#index;
+    }
+  }
+  len(b.data.definitions)
+}

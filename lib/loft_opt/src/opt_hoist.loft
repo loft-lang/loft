@@ -1,0 +1,1283 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @PLN91 strand 12 — the BASE clause of `hoist::hoistable` (`src/opt/hoist.rs`,
+// `src/opt/header.rs`): a loop whose body writes no store may hold the header of each vector
+// it indexes for its whole run (`@FR-R-Header`).
+//
+// Every tier above the base is off (the switches of `cgen_w::PLAIN_SWITCHES`): no write in
+// place, no held scalar, no push or mint, no callee inputs, no header held apart.
+
+use ir;
+use binds;
+use own;
+use loop_shape;
+use opt_names;
+use opt_non_sentinel;
+use opt_push;
+use opt_inputs;
+use opt_writes;
+use opt_facts;
+use opt_apart;
+use opt_wset;
+use cgen_types;
+use el_ir;
+
+// One vector a loop may hold: its path, the path's root variable, the expression naming it.
+pub struct Held {
+  pub path: text,
+  pub root: integer,
+  pub vector: ir::Node,
+}
+
+fn def_name(b: ir::Bundle, d: integer) -> text {
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
+}
+
+// `rebound_vars` with `close_over_links`: the variables the loop rebinds — a `Set`, a tuple
+// write, the re-mint of a hidden pass-2 buffer — and every link that may name one of them.
+pub fn rebound_vars(b: ir::Bundle, d: ir::Definition, lp: ir::Block) -> vector<boolean> {
+  count = len(d.variables.variables);
+  rebound: vector<boolean> = [for _ in 0..count { false }];
+  whole = ir::NdInsert { items: lp.operators };
+  opt_non_sentinel::walk(whole, fn(n: ir::Node) {
+    match n {
+      NdSet { var, inner: _ } => { if var < count { rebound[var] = true; } },
+      NdTuplePut { var, idx: _, inner: _ } => { if var < count { rebound[var] = true; } },
+      NdCall { def_nr, args } => {
+        name = def_name(b, def_nr);
+        if (name == "OpDatabase" || name == "OpDatabaseNP") && len(args) > 0 {
+          buf = loop_shape::var_of(loop_shape::unspan(args[0]));
+          if buf >= 0 && buf < count && d.variables.variables[buf]!.name.starts_with("__ref_p2_") {
+            rebound[buf] = true;
+          }
+        }
+      },
+      _ => {},
+    }
+  });
+  for _ in 0..count {
+    grew = false;
+    for v in 0..count {
+      if rebound[v]! {
+        continue;
+      }
+      for t in binds::link_targets(d.variables, v) {
+        if t >= 0 && t < count && rebound[t]! {
+          rebound[v] = true;
+          grew = true;
+        }
+      }
+    }
+    if !grew {
+      break;
+    }
+  }
+  rebound
+}
+
+// `vector_candidates`: the vectors the loop's body indexes (`OpGetVector`, its nullable twin)
+// by a pure path, in first-appearance order, but for those rooted at a variable the body
+// rebinds.
+fn vector_candidates(b: ir::Bundle, d: ir::Definition, lp: ir::Block) -> vector<Held> {
+  found = indexed_vectors(b, d, lp);
+  rebound = rebound_vars(b, d, lp);
+  out: vector<Held> = [];
+  for f in found {
+    if !rebound[f.root]! {
+      out += [f];
+    }
+  }
+  out
+}
+
+// `Type::peel_link`: the shape behind every `&` link, as `binds::base` reads it.
+fn peel_link(t: ir::TypeT) -> ir::TypeT {
+  match binds::base(t) {
+    TyRefVar { inner } => peel_link(inner),
+    _ => binds::base(t),
+  }
+}
+
+// `indexed_vectors`: the vectors the body indexes by a pure path, rebound or not.
+fn indexed_vectors(b: ir::Bundle, d: ir::Definition, lp: ir::Block) -> vector<Held> {
+  found: vector<Held> = [];
+  whole = ir::NdInsert { items: lp.operators };
+  opt_non_sentinel::walk(whole, fn(n: ir::Node) {
+    match n {
+      NdCall { def_nr, args } => {
+        name = def_name(b, def_nr);
+        if len(args) == 3 && (name == "OpGetVector" || name == "OpGetVectorNullable") {
+          root = -1;
+          path = opt_push::vector_path(b, args[0], root);
+          if path != "" {
+            // A bare variable must TYPE as a vector; a field path is shape-trusted.  A `&vector`
+            // parameter is a vector behind a link: the link moves neither the record nor the
+            // length, and a rebind through it lowers to a clear and an append, which the gate
+            // refuses.
+            typed = !path.ends_with(":") || (match peel_link(d.variables.variables[root]!.type_def[0] ?? ir::TyVoid) { TyVector { inner: _, dep: _ } => true, _ => false });
+            seen = false;
+            for f in found {
+              if f.path == path {
+                seen = true;
+              }
+            }
+            if typed && !seen {
+              found += [Held { path: path, root: root, vector: args[0] }];
+            }
+          }
+        }
+      },
+      _ => {},
+    }
+  });
+  found
+}
+
+// `LoopHoist`: what a loop may hold for its run — the headers of the vectors it reads, the
+// push headers of the paths it pushes to — whether no statement of it grows a store, and
+// whether its one growth is the pushes of one path.
+pub struct LoopHoist {
+  pub vectors: vector<Held>,
+  pub pushes: vector<Held>,
+  // The paths the loop mints records into that take a push header (`@FR-R-PushRec`).
+  pub mint_pushes: vector<Held>,
+  pub growth_free: boolean,
+  pub sole_push: boolean,
+  // The roots of what the loop grows: its pushed and minted paths and its reservations.
+  pub movers: vector<integer>,
+  // The record scalars the loop reads once before it (`@FR-R-Scalar`).
+  pub scalars: vector<Scalar>,
+  // The gate declined the loop: what it holds is the apart clause's.
+  pub declined: boolean,
+}
+
+// A record scalar a loop may hold: the record variable, the field's offset, the record's
+// schema type and the read itself.
+pub struct Scalar {
+  pub root: integer,
+  pub fld: integer,
+  pub tp: integer,
+  pub call: ir::Node,
+  // A sub-record path's `(record type, offset)` pairs a write evicts it by (`path_scalar`);
+  // empty for a bare variable's field, which `(tp, fld)` evicts.
+  pub evict: vector<integer>,
+}
+
+fn nothing() -> LoopHoist {
+  LoopHoist { vectors: [], pushes: [], mint_pushes: [], growth_free: false, sole_push: false, movers: [], scalars: [], declined: true }
+}
+
+// `owned_local`: a local that owns its store — no parameter, no link, not captured, and
+// depending on nothing but its own hidden store witness.
+pub fn owned_local(d: ir::Definition, r: integer) -> boolean {
+  v = d.variables.variables[r]!;
+  if v.argument || v.captured || (binds::base(v.type_def[0] ?? ir::TyVoid) is TyRefVar) {
+    return false;
+  }
+  for dep in own::tp_depend(d.variables, r) {
+    if dep < 0 || dep >= len(d.variables.variables) || !d.variables.variables[dep]!.name.starts_with("__vdb") {
+      return false;
+    }
+  }
+  true
+}
+
+// `work_buffer_arg`: is `r` a parameter that is a hidden work buffer?
+pub fn work_buffer_arg(d: ir::Definition, r: integer) -> boolean {
+  pos = 0;
+  for v in d.variables.variables {
+    if v.argument {
+      if v#index == r {
+        return pos < len(d.attributes) && d.attributes[pos]!.work_buffer;
+      }
+      pos += 1;
+    }
+  }
+  false
+}
+
+// `retbuf_var`: the variable of the function's hidden return buffer, -1 for none.
+pub fn retbuf_var(d: ir::Definition) -> integer {
+  attr = binds::hidden_return_buffer_attr(d) ?? return -1;
+  binds::var_named(d.variables, d.attributes[attr]!.name)
+}
+
+// The paths the loop pushes to (`@FR-R-Push`): its fusable scalar pushes, then its kept
+// ranges, each path once, in first-appearance order.
+fn pushed_paths(b: ir::Bundle, lp: ir::Block) -> vector<Held> {
+  found: vector<Held> = [];
+  whole = ir::NdInsert { items: lp.operators };
+  opt_non_sentinel::walk(whole, fn(n: ir::Node) {
+    match n {
+      NdCall { def_nr, args } => {
+        path = "";
+        root = -1;
+        if opt_push::fused(b, def_name(b, def_nr), args, path, root) > 0 {
+          seen = false;
+          for f in found {
+            if f.path == path {
+              seen = true;
+            }
+          }
+          if !seen {
+            found += [Held { path: path, root: root, vector: args[0] }];
+          }
+        }
+      },
+      _ => {},
+    }
+  });
+  opt_non_sentinel::walk(whole, fn(n: ir::Node) {
+    match n {
+      NdCall { def_nr, args } => {
+        root = -1;
+        path = opt_push::keep_range(b, def_name(b, def_nr), args, root);
+        if path != "" {
+          seen = false;
+          for f in found {
+            if f.path == path {
+              seen = true;
+            }
+          }
+          if !seen {
+            found += [Held { path: path, root: root, vector: args[0] }];
+          }
+        }
+      },
+      _ => {},
+    }
+  });
+  found
+}
+
+// The roots of the reservations in the loop (`pre_alloc_path`).
+fn reserved_roots(b: ir::Bundle, lp: ir::Block) -> vector<integer> {
+  roots: vector<integer> = [];
+  whole = ir::NdInsert { items: lp.operators };
+  opt_non_sentinel::walk(whole, fn(n: ir::Node) {
+    match n {
+      NdCall { def_nr, args } => {
+        root = -1;
+        if def_name(b, def_nr) == "OpPreAllocVector" && len(args) == 3 && opt_push::vector_path(b, args[0], root) != "" {
+          roots += [root];
+        }
+      },
+      _ => {},
+    }
+  });
+  roots
+}
+
+// `hoistable` under the write and push tiers: the vectors loop `lp` of function `vd` may hold
+// for its run and the paths it pushes to — nothing where a statement of its body may move a
+// store otherwise, where it rebinds a path it pushes to, or where a push could alias another
+// held vector.  The mint tier, the held scalars, the callee inputs and every apart clause are
+// not carried.
+fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, lp: ir::Block) -> LoopHoist {
+  tier = (if (env_variable("LOFT_NO_WRITE_HOIST") ?? "0") == "0" { 1 } else { 0 }) + (if (env_variable("LOFT_NO_PUSH_HOIST") ?? "0") == "0" { 4 } else { 0 }) + (if (env_variable("LOFT_NO_MINT_HOIST") ?? "0") == "0" { 8 } else { 0 });
+  d = b.data.definitions[vd]!;
+  fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
+  blocked = false;
+  for op in lp.operators {
+    if !blocked && opt_writes::blocks_under(b, w, vd, op, tier, fresh) {
+      blocked = true;
+    }
+  }
+  // `(R-Header)`'s text clause: a loop the gate declines is asked again with its text sets
+  // admitted.
+  text_grown = false;
+  if blocked {
+    if (env_variable("LOFT_NO_TEXT_SET_HEADER") ?? "0") != "0" {
+      return declined(b, w, facts, vd, lp);
+    }
+    again: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
+    for op in lp.operators {
+      if opt_writes::blocks_under(b, w, vd, op, tier + 16, again) {
+        return declined(b, w, facts, vd, lp);
+      }
+    }
+    text_grown = true;
+  }
+  out = LoopHoist { vectors: vector_candidates(b, d, lp), pushes: [], mint_pushes: [], growth_free: true, sole_push: false, movers: [], scalars: [], declined: false };
+  // `@FR-R-Inputs` — what an admitted callee indexes off a vector the body passes it joins
+  // the candidates, re-spelled over the argument.
+  if opt_inputs::enabled() {
+    in_rebound = rebound_vars(b, d, lp);
+    for in_site in opt_inputs::calls_in(b, ir::NdInsert { items: lp.operators }) {
+      in_args = in_site.args;
+      in_fi = opt_inputs::of(b, w, in_site.d);
+      for in_h in in_fi.headers {
+        if in_h.p < len(in_args) {
+          in_root = -1;
+          in_apath = opt_push::vector_path(b, in_args[in_h.p]!, in_root);
+          if in_apath != "" && in_root < len(in_rebound) && !in_rebound[in_root]! {
+            in_key = in_apath + in_h.offs;
+            in_seen = false;
+            for in_q in out.vectors {
+              if in_q.path == in_key {
+                in_seen = true;
+              }
+            }
+            if !in_seen {
+              out.vectors += [Held { path: in_key, root: in_root, vector: opt_inputs::substitute_path(in_h.expr, in_h.p, in_args[in_h.p]!) }];
+            }
+          }
+        }
+      }
+    }
+  }
+  pushes: vector<Held> = if tier & 4 != 0 { pushed_paths(b, lp) } else { [] };
+  // The paths the body mints a record element into, each with whether every mint group on
+  // it qualifies for the record push.
+  mints: vector<Held> = [];
+  qualifies: vector<boolean> = [];
+  if tier & 8 != 0 {
+    record_push = (env_variable("LOFT_NO_RECORD_PUSH") ?? "0") == "0";
+    heap_push = (env_variable("LOFT_NO_HEAP_RECORD_PUSH") ?? "0") == "0";
+    whole = ir::NdInsert { items: lp.operators };
+    opt_non_sentinel::walk(whole, fn(n: ir::Node) {
+      match n {
+        NdCall { def_nr, args } => {
+          if def_name(b, def_nr) == "OpNewRecord" {
+            path = "";
+            root = -1;
+            vtp = 0;
+            vector = opt_push::mint_target(b, d, "OpNewRecord", args, path, root, vtp);
+            if path != "" {
+              q = record_push && opt_push::mint_push_qualifies(b, vtp, heap_push);
+              at = -1;
+              for m in mints {
+                if m.path == path {
+                  at = m#index;
+                }
+              }
+              if at >= 0 {
+                qualifies[at] = qualifies[at]! && q;
+              } else {
+                mints += [Held { path: path, root: root, vector: vector }];
+                qualifies += [q];
+              }
+            }
+          }
+        },
+        _ => {},
+      }
+    });
+  }
+  movers: vector<integer> = [];
+  for p in pushes {
+    seen = false;
+    for m in movers {
+      if m == p.root {
+        seen = true;
+      }
+    }
+    if !seen {
+      movers += [p.root];
+    }
+  }
+  for p in mints {
+    seen = false;
+    for m in movers {
+      if m == p.root {
+        seen = true;
+      }
+    }
+    if !seen {
+      movers += [p.root];
+    }
+  }
+  for r in reserved_roots(b, lp) {
+    seen = false;
+    for m in movers {
+      if m == r {
+        seen = true;
+      }
+    }
+    if !seen {
+      movers += [r];
+    }
+  }
+  out.movers = movers;
+  // A loop admitted through its text sets grows the stores they claim in: it may not also
+  // push, mint or reserve, and its bases are kept only for vectors proven apart from every
+  // store a text set writes — none when a target's root is unknown.
+  if text_grown {
+    if len(movers) > 0 || len(pushes) > 0 || len(mints) > 0 {
+      return apart_hoist(b, w, facts, vd, lp);
+    }
+    out.movers = text_set_roots(b, lp);
+    out.growth_free = false;
+    return out;
+  }
+  if len(pushes) == 0 && len(mints) == 0 {
+    return out;
+  }
+  // A pushed path the body rebinds declines the loop.  This is the rebound-mover clause
+  // (`LOFT_NO_REBOUND_MOVER`) as the C writer runs it: `FnWriter::verdict` hands `hoistable`
+  // no emitter-owned buffers, so `rebinds_alias_free` admits no rebind and the tier's other
+  // allowances (`blocks_header_hoist`) have nothing to name.
+  rebound = rebound_vars(b, d, lp);
+  for p in pushes {
+    if rebound[p.root]! {
+      return apart_hoist(b, w, facts, vd, lp);
+    }
+  }
+  for p in mints {
+    if rebound[p.root]! {
+      return apart_hoist(b, w, facts, vd, lp);
+    }
+  }
+  // The movers: every pushed and every minted path.
+  moved: vector<Held> = [];
+  for p in pushes {
+    moved += [p];
+  }
+  for p in mints {
+    moved += [p];
+  }
+  others = false;
+  for q in out.vectors {
+    pushed = false;
+    for p in moved {
+      if p.path == q.path {
+        pushed = true;
+      }
+    }
+    if !pushed {
+      others = true;
+    }
+  }
+  retbuf = retbuf_var(d);
+  kept: vector<Held> = [];
+  if len(moved) > 1 || others {
+    // Every push root must be exclusive: a local that owns its store, the function's own
+    // return buffer, a work buffer.
+    any_retbuf = false;
+    for p in moved {
+      if !(owned_local(d, p.root) || p.root == retbuf || work_buffer_arg(d, p.root)) {
+        return apart_hoist(b, w, facts, vd, lp);
+      }
+      if p.root == retbuf {
+        any_retbuf = true;
+      }
+    }
+    for q in out.vectors {
+      // …or a vector the store facts prove apart from every mover.
+      apart = opt_facts::enabled();
+      for m in movers {
+        if apart && !opt_facts::distinct(b, facts, q.root, m) {
+          apart = false;
+        }
+      }
+      // A mover itself stays for now: it leaves the read list below.
+      is_mover = false;
+      for p in moved {
+        if p.path == q.path {
+          is_mover = true;
+        }
+      }
+      if is_mover || owned_local(d, q.root) || (d.variables.variables[q.root]!.argument && !any_retbuf) || apart {
+        kept += [q];
+      }
+    }
+  } else {
+    kept = out.vectors;
+  }
+  // A pushed path leaves the read list: it has one holder.
+  out.vectors = [];
+  for q in kept {
+    pushed = false;
+    for p in moved {
+      if p.path == q.path {
+        pushed = true;
+      }
+    }
+    if !pushed {
+      out.vectors += [q];
+    }
+  }
+  out.pushes = pushes;
+  for m in mints {
+    if qualifies[m#index]! {
+      out.mint_pushes += [m];
+    }
+  }
+  out.growth_free = false;
+  out.sole_push = len(pushes) == 1 && len(mints) == 0 && len(movers) == 1 && movers[0] == pushes[0].root;
+  out
+}
+
+// The size the fusable pushes of the loop onto `path` agree on (`push_size`), 0 where they
+// do not or there is none.
+pub fn push_size(b: ir::Bundle, lp: ir::Block, path: text) -> integer {
+  state = [0, 1];
+  whole = ir::NdInsert { items: lp.operators };
+  opt_non_sentinel::walk(whole, fn(n: ir::Node) {
+    match n {
+      NdCall { def_nr, args } => {
+        at = "";
+        root = -1;
+        size = opt_push::fused(b, def_name(b, def_nr), args, at, root);
+        if size > 0 && at == path {
+          if state[0]! != 0 && state[0]! != size {
+            state[1] = 0;
+          }
+          state[0] = size;
+        }
+      },
+      _ => {},
+    }
+  });
+  if state[1]! == 1 { state[0]! } else { 0 }
+}
+
+// `view_def_header`: statement `at` of `stmts` binds a vector local `d` to another vector's
+// path, and the statements after it index `d`, never rebind it and write no store (in place
+// only, with `in_place`): `d`'s header may be taken at the bind.  The local, or -1.
+pub fn view_def_header(b: ir::Bundle, w: opt_writes::Writes, vd: integer, stmts: vector<ir::Node>, at: integer, in_place: boolean) -> integer {
+  def = b.data.definitions[vd]!;
+  d = -1;
+  rhs = ir::NdNull;
+  match loop_shape::unspan(stmts[at]!) {
+    NdSet { var, inner } => {
+      d = var;
+      rhs = inner;
+    },
+    _ => return -1,
+  }
+  is_vector = match opt_names::peel_link(def.variables.variables[d]!.type_def[0] ?? ir::TyVoid) {
+    TyVector { inner: _, dep: _ } => true,
+    _ => false,
+  };
+  if !is_vector {
+    return -1;
+  }
+  root = -1;
+  if opt_push::vector_path(b, rhs, root) == "" || root == d {
+    return -1;
+  }
+  for op in stmts {
+    if op#index > at && (if in_place { opt_writes::blocks_in_place_untyped(b, w, vd, op) } else { opt_writes::blocks_plain(b, w, vd, op) }) {
+      return -1;
+    }
+  }
+  targets = binds::link_targets(def.variables, d);
+  state = [false, false];
+  rest = ir::NdInsert { items: stmts[at + 1..len(stmts)] };
+  opt_non_sentinel::walk(rest, fn(n: ir::Node) {
+    match n {
+      NdSet { var, inner: _ } => {
+        if var == d {
+          state[0] = true;
+        }
+        for t in targets {
+          if t == var {
+            state[0] = true;
+          }
+        }
+      },
+      NdTuplePut { var, idx: _, inner: _ } => {
+        if var == d {
+          state[0] = true;
+        }
+        for t in targets {
+          if t == var {
+            state[0] = true;
+          }
+        }
+      },
+      NdCall { def_nr, args } => {
+        name = def_name(b, def_nr);
+        if len(args) == 3 && (name == "OpGetVector" || name == "OpGetVectorNullable") && loop_shape::unspan(args[0]) == NdVar { n: d } {
+          state[1] = true;
+        }
+      },
+      _ => {},
+    }
+  });
+  if state[1]! && !state[0]! { d } else { -1 }
+}
+
+// The element size of the records the loop mints into `path` (`mint_size`), 0 for none.
+pub fn mint_size(b: ir::Bundle, vd: integer, lp: ir::Block, path: text) -> integer {
+  d = b.data.definitions[vd]!;
+  size = [0];
+  whole = ir::NdInsert { items: lp.operators };
+  opt_non_sentinel::walk(whole, fn(n: ir::Node) {
+    match n {
+      NdCall { def_nr, args } => {
+        if size[0]! == 0 && def_name(b, def_nr) == "OpNewRecord" {
+          at = "";
+          root = -1;
+          vtp = 0;
+          opt_push::mint_target(b, d, "OpNewRecord", args, at, root, vtp);
+          if at == path && vtp >= 0 && vtp < len(b.types) {
+            match b.types[vtp].parts[0] {
+              PtVector { content } => { if content >= 0 && content < len(b.types) { size[0] = b.types[content].size; } },
+              _ => {},
+            }
+          }
+        }
+      },
+      _ => {},
+    }
+  });
+  size[0]!
+}
+
+// `apart_hoist`: what a loop the gate declines still holds — the headers of the vectors it
+// only reads, in stores proved apart from everything that declined it.
+fn apart_hoist(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, lp: ir::Block) -> LoopHoist {
+  if !opt_facts::enabled() || (env_variable("LOFT_NO_APART_HEADERS") ?? "0") != "0" {
+    return nothing();
+  }
+  d = b.data.definitions[vd]!;
+  candidates = vector_candidates(b, d, lp);
+  paths: vector<text> = [];
+  roots: vector<integer> = [];
+  for c in candidates {
+    paths += [c.path];
+    roots += [c.root];
+  }
+  lent: vector<boolean> = [for v in d.variables.variables { work_buffer_arg(d, v#index) }];
+  keep = opt_apart::apart_headers(b, w, facts, vd, lp, paths, roots, lent);
+  out = nothing();
+  for c in candidates {
+    if keep[c#index]! {
+      out.vectors += [c];
+    }
+  }
+  // The loop grows no store these headers live in, so each carries its base.
+  out.growth_free = len(out.vectors) > 0;
+  out
+}
+
+// Is every rebind of `v` in the body a navigation — a field or an element of something?
+// Two flat walks, not a walk nested in the first one's lambda: a lambda that writes a
+// captured vector and builds an inner lambda over it frees the vector (loft#2504).
+fn navigates(b: ir::Bundle, lp: ir::Block, v: integer) -> boolean {
+  ok = [true];
+  values: vector<ir::Node> = [];
+  for st in lp.operators {
+    opt_non_sentinel::walk(st, fn(n: ir::Node) {
+      match n {
+        NdSet { var, inner } => { if var == v { values += [inner]; } },
+        NdTuplePut { var, idx: _, inner: _ } => { if var == v { ok[0] = false; } },
+        _ => {},
+      }
+    });
+  }
+  for value in values {
+    opt_non_sentinel::walk(value, fn(m: ir::Node) {
+      match m {
+        NdCall { def_nr, args: _ } => {
+          name = def_name(b, def_nr);
+          if !(name == "OpGetField" || name == "OpGetVector" || name == "OpGetVectorNullable") {
+            ok[0] = false;
+          }
+        },
+        NdBlock { block: _ } => { ok[0] = false; },
+        NdIf { cond: _, t: _, f: _ } => { ok[0] = false; },
+        NdLoop { block: _ } => { ok[0] = false; },
+        _ => {},
+      }
+    });
+  }
+  ok[0]!
+}
+
+// `rebound_apart_headers` (`@FR-R-Header`'s rebind clause) joined to a verdict: a bare
+// vector the loop rebinds by navigating is held apart and derived again after each rebind.
+pub fn with_rebound(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, lp: ir::Block, v: LoopHoist) {
+  if !opt_facts::enabled() || (env_variable("LOFT_NO_APART_HEADERS") ?? "0") != "0" || (env_variable("LOFT_NO_REBOUND_HEADER") ?? "0") != "0" {
+    return;
+  }
+  d = b.data.definitions[vd]!;
+  rebound = rebound_vars(b, d, lp);
+  candidates: vector<Held> = [];
+  for c in indexed_vectors(b, d, lp) {
+    if c.path.ends_with(":") && rebound[c.root]! && navigates(b, lp, c.root) {
+      candidates += [c];
+    }
+  }
+  if len(candidates) == 0 {
+    return;
+  }
+  paths: vector<text> = [];
+  roots: vector<integer> = [];
+  for c in candidates {
+    paths += [c.path];
+    roots += [c.root];
+  }
+  lent: vector<boolean> = [for x in d.variables.variables { work_buffer_arg(d, x#index) }];
+  keep = opt_apart::apart_headers(b, w, facts, vd, lp, paths, roots, lent);
+  // Held alone, the stores they live in grow nowhere in the loop: each carries its base.
+  alone = len(v.vectors) == 0 && len(v.pushes) == 0 && len(v.mint_pushes) == 0 && len(v.scalars) == 0;
+  for c in candidates {
+    if !keep[c#index]! {
+      continue;
+    }
+    held = false;
+    for q in v.vectors {
+      if q.path == c.path {
+        held = true;
+      }
+    }
+    if !held {
+      v.vectors += [c];
+    }
+  }
+  if alone && len(v.vectors) > 0 {
+    v.growth_free = true;
+  }
+}
+
+// `@FR-R-Header`'s growth half (`grown_apart_headers`, asked by the C alone): in a loop that
+// holds nothing but apart headers, a bare vector this activation owns alone that the loop grows
+// through statements of its own level is held with its base and derived again after each.
+// Answers the paths it added to `v`, which take a grown header.
+pub fn with_grown(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, lp: ir::Block, v: LoopHoist) -> vector<text> {
+  pending: vector<text> = [];
+  if len(v.pushes) > 0 || len(v.mint_pushes) > 0 || len(v.scalars) > 0 || (len(v.vectors) > 0 && !v.growth_free) {
+    return pending;
+  }
+  if !opt_facts::enabled() || (env_variable("LOFT_NO_APART_HEADERS") ?? "0") != "0" || (env_variable("LOFT_NO_GROWN_HEADER") ?? "0") != "0" {
+    return pending;
+  }
+  d = b.data.definitions[vd]!;
+  rebound = rebound_vars(b, d, lp);
+  candidates: vector<Held> = [];
+  for c in indexed_vectors(b, d, lp) {
+    if c.path.ends_with(":") && !rebound[c.root]! {
+      candidates += [c];
+    }
+  }
+  if len(candidates) == 0 {
+    return pending;
+  }
+  paths: vector<text> = [for c in candidates { c.path }];
+  roots: vector<integer> = [for c in candidates { c.root }];
+  lent: vector<boolean> = [for x in d.variables.variables { work_buffer_arg(d, x#index) }];
+  keep = opt_apart::grown_headers(b, w, facts, vd, lp, paths, roots, lent);
+  for c in candidates {
+    if !keep[c#index]! {
+      continue;
+    }
+    held = false;
+    for q in v.vectors {
+      if q.path == c.path {
+        held = true;
+      }
+    }
+    if !held {
+      pending += [c.path];
+      v.vectors += [c];
+      v.growth_free = true;
+    }
+  }
+  pending
+}
+
+pub fn scalar_getter(name: text) -> boolean {
+  name == "OpGetInt" || name == "OpGetInt4" || name == "OpGetInt4Raw" || name == "OpGetInt4Full" || name == "OpGetShort" || name == "OpGetShortRaw" || name == "OpGetShortFull" || name == "OpGetByte" || name == "OpGetByteNullable" || name == "OpGetSingle" || name == "OpGetFloat" || name == "OpGetBoolean" || name == "OpGetCharacter" || name == "OpGetEnum"
+}
+
+// `scalar_read`: the record variable of a scalar field read `getter(Var(v), fld)`, with the
+// offset in `fld`; -1 for any other call.
+pub fn scalar_read(name: text, args: vector<ir::Node>, fld: &integer) -> integer {
+  if !scalar_getter(name) || len(args) < 2 {
+    return -1;
+  }
+  v = loop_shape::var_of(loop_shape::unspan(args[0]));
+  match loop_shape::unspan(args[1]) {
+    NdInt { n } => { fld = n; },
+    _ => return -1,
+  }
+  v
+}
+
+// `hoistable`: the vector headers and the record scalars loop `lp` may derive once up front.
+pub fn hoistable(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, lp: ir::Block) -> LoopHoist {
+  out = hoist_paths(b, w, facts, vd, lp);
+  if out.declined || (env_variable("LOFT_NO_SCALAR_HOIST") ?? "0") != "0" {
+    return out;
+  }
+  d = b.data.definitions[vd]!;
+  rebound = rebound_vars(b, d, lp);
+  found: vector<Scalar> = [];
+  whole = ir::NdInsert { items: lp.operators };
+  opt_non_sentinel::walk(whole, fn(n: ir::Node) {
+    match n {
+      NdCall { def_nr, args } => {
+        fld = 0;
+        v = scalar_read(def_name(b, def_nr), args, fld);
+        if v >= 0 && v < len(rebound) && !rebound[v]! {
+          tp = opt_wset::plain_tp(b, d.variables.variables[v]!.type_def[0] ?? ir::TyVoid);
+          known = false;
+          for f in found {
+            if f.root == v && f.fld == fld {
+              known = true;
+            }
+          }
+          if tp >= 0 && !known {
+            found += [Scalar { root: v, fld: fld, tp: tp, call: n, evict: [] }];
+          }
+        }
+      },
+      _ => {},
+    }
+  });
+  // `@FR-R-Inputs` — what an admitted callee reads of a record the body passes it, re-spelled
+  // over that argument: a variable's field, or a sub-record path's summed one.
+  if opt_inputs::enabled() {
+    for cs_site in opt_inputs::calls_in(b, whole) {
+      cs_args = cs_site.args;
+      cs_fi = opt_inputs::of(b, w, cs_site.d);
+      for cs_s in cs_fi.scalars {
+        if cs_s.p >= len(cs_args) {
+          continue;
+        }
+        cs_arg = cs_args[cs_s.p]!;
+        cs_c = match loop_shape::unspan(cs_arg) { NdVar { n: x } => x, _ => -1 };
+        cs_tp = if cs_c >= 0 && cs_c < len(rebound) && !rebound[cs_c]! { opt_wset::plain_tp(b, d.variables.variables[cs_c]!.type_def[0] ?? ir::TyVoid) } else { -1 };
+        if cs_tp >= 0 {
+          cs_known = false;
+          for cs_f in found {
+            if cs_f.root == cs_c && cs_f.fld == cs_s.fld {
+              cs_known = true;
+            }
+          }
+          if !cs_known {
+            found += [Scalar { root: cs_c, fld: cs_s.fld, tp: cs_tp, call: opt_inputs::substitute_path(cs_s.getter, cs_s.p, ir::NdVar { n: cs_c }), evict: [] }];
+          }
+        } else {
+          cs_sum = 0;
+          cs_evict: vector<integer> = [];
+          cs_r = opt_inputs::path_scalar(b, d, cs_arg, cs_s.fld, cs_sum, cs_evict);
+          if cs_r >= 0 && cs_r < len(rebound) && !rebound[cs_r]! {
+            cs_known = false;
+            for cs_f in found {
+              if cs_f.root == cs_r && cs_f.fld == cs_sum {
+                cs_known = true;
+              }
+            }
+            if !cs_known {
+              found += [Scalar { root: cs_r, fld: cs_sum, tp: -1, call: opt_inputs::substitute_path(cs_s.getter, cs_s.p, cs_arg), evict: cs_evict }];
+            }
+          }
+        }
+      }
+    }
+  }
+  if len(found) == 0 {
+    return out;
+  }
+  written = opt_wset::empty();
+  fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
+  for op in lp.operators {
+    if !opt_wset::body_writes(b, w, vd, op, fresh, written) {
+      // A statement the write-set walk cannot type: no scalar hoists in this loop.
+      return out;
+    }
+  }
+  for f in found {
+    stale = false;
+    if len(f.evict) == 0 {
+      stale = opt_wset::evicts(written, f.tp, f.fld);
+    }
+    for e in f.evict {
+      if e#index % 2 == 0 && opt_wset::evicts(written, e, f.evict[e#index + 1]!) {
+        stale = true;
+      }
+    }
+    if !stale {
+      out.scalars += [f];
+    }
+  }
+  out
+}
+
+// The root variable of a text set's target — a variable, or a field or element of one; -1
+// where it is neither.
+fn place_root(b: ir::Bundle, v: ir::Node) -> integer {
+  match loop_shape::unspan(v) {
+    NdVar { n } => n,
+    NdCall { def_nr, args } => {
+      name = def_name(b, def_nr);
+      if len(args) > 0 && (name == "OpGetVector" || name == "OpGetVectorNullable" || name == "OpGetField") { place_root(b, args[0]) } else { -1 }
+    },
+    _ => -1,
+  }
+}
+
+// `text_set_roots`: the roots of the records the body's text sets write; none when one is
+// unknown.
+fn text_set_roots(b: ir::Bundle, lp: ir::Block) -> vector<integer> {
+  roots: vector<integer> = [];
+  known = [true];
+  whole = ir::NdInsert { items: lp.operators };
+  opt_non_sentinel::walk(whole, fn(n: ir::Node) {
+    match n {
+      NdCall { def_nr, args } => {
+        name = def_name(b, def_nr);
+        if def_nr >= 0 && def_nr < len(b.data.definitions) && (name == "OpSetText" || name == "OpSetTextReplace") {
+          r = if len(args) > 0 { place_root(b, args[0]) } else { -1 };
+          if r < 0 {
+            known[0] = false;
+          } else {
+            seen = false;
+            for o in roots {
+              if o == r {
+                seen = true;
+              }
+            }
+            if !seen {
+              roots += [r];
+            }
+          }
+        }
+      },
+      _ => {},
+    }
+  });
+  if known[0]! { roots } else { [] }
+}
+
+// `declined`: what a loop the gate declines still holds — the apart headers, or, where those
+// hold nothing, `@FR-R-PushRec`'s apart-call clause (`apart_mint`).
+fn declined(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, lp: ir::Block) -> LoopHoist {
+  apart = apart_hoist(b, w, facts, vd, lp);
+  if len(apart.vectors) == 0 {
+    minted = apart_mint(b, vd, lp);
+    if len(minted.mint_pushes) > 0 {
+      return minted;
+    }
+  }
+  apart
+}
+
+// `type_reaches`: can a value of type `t` hold a record of definition `target`, at any depth?
+// A type this walk does not know answers yes.
+fn type_reaches(b: ir::Bundle, t: ir::TypeT, target: integer, seen: vector<integer>) -> boolean {
+  match t {
+    TyInteger { spec: _ } => false,
+    TyBoolean => false,
+    TyFloat => false,
+    TySingle => false,
+    TyCharacter => false,
+    TyText { dep: _ } => false,
+    TyNull => false,
+    TyVoid => false,
+    TyNever => false,
+    TyEnum { n, is_ref, dep: _ } => is_ref && def_reaches(b, n, target, seen),
+    TyReference { n, dep: _ } => def_reaches(b, n, target, seen),
+    TySorted { n, keys: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyIndex { n, keys: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyRadix { n, names: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyTrie { n, key: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyHash { n, names: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyVector { inner, dep: _ } => type_reaches(b, inner, target, seen),
+    TyOptional { inner } => type_reaches(b, inner, target, seen),
+    TyRefVar { inner } => type_reaches(b, inner, target, seen),
+    TyRewritten { inner } => type_reaches(b, inner, target, seen),
+    TyTuple { elems } => {
+      for e in elems {
+        if type_reaches(b, e, target, seen) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => true,
+  }
+}
+
+fn def_reaches(b: ir::Bundle, d: integer, target: integer, seen: vector<integer>) -> boolean {
+  if d == target || d < 0 || d >= len(b.data.definitions) {
+    return true;
+  }
+  if seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  for a in b.data.definitions[d]!.attributes {
+    if len(a.typedef) > 0 && type_reaches(b, a.typedef[0]!, target, seen) {
+      return true;
+    }
+  }
+  for c in b.data.definitions {
+    if c.parent == d && c.def_type == 4 && def_reaches(b, c#index, target, seen) {
+      return true;
+    }
+  }
+  false
+}
+
+// The operands of `v` when it is a call of `name`; `found` false for any other node.
+fn call_named(b: ir::Bundle, v: ir::Node, name: text, found: &boolean) -> vector<ir::Node> {
+  found = false;
+  match loop_shape::unspan(v) {
+    NdCall { def_nr, args } => {
+      if def_name(b, def_nr) == name {
+        found = true;
+        return args;
+      }
+      []
+    },
+    _ => [],
+  }
+}
+
+// `only_statement`: a branch's one statement (a block or insert of exactly one, or the branch
+// itself); `found` false where it holds more or fewer.
+fn only_statement(branch: ir::Node, found: &boolean) -> ir::Node {
+  found = true;
+  ops = match loop_shape::unspan(branch) {
+    NdBlock { block } => block[0].operators,
+    NdInsert { items } => items,
+    _ => return loop_shape::unspan(branch),
+  };
+  if len(ops) != 1 {
+    found = false;
+    return ir::NdNull;
+  }
+  ops[0]!
+}
+
+// The buffer a pool statement — `if OpRefIsNull(b) { <mint of b> } else OpClear(b, tp)` —
+// pools; -1 for any other statement.  `placed`: the mint is `b = OpPlaceRecord(host, tp)`
+// (`placed_pool_of`, also asked of the placement itself), else `OpDatabase(b, tp)`
+// (`pool_of`).
+fn pool_buffer(b: ir::Bundle, stmt: ir::Node, placed: boolean) -> integer {
+  cond = ir::NdNull;
+  mint_branch = ir::NdNull;
+  release = ir::NdNull;
+  match loop_shape::unspan(stmt) {
+    NdIf { cond: c, t, f } => {
+      cond = c;
+      mint_branch = t;
+      release = f;
+    },
+    _ => {
+      if !placed {
+        return -1;
+      }
+      tp = -1;
+      return placement(b, stmt, tp);
+    },
+  }
+  found = false;
+  test = call_named(b, cond, "OpRefIsNull", found);
+  if !found || len(test) != 1 {
+    return -1;
+  }
+  buf = loop_shape::var_of(loop_shape::unspan(test[0]));
+  if buf < 0 {
+    return -1;
+  }
+  one = false;
+  mint = only_statement(mint_branch, one);
+  if !one {
+    return -1;
+  }
+  tp = -1;
+  if placed {
+    if placement(b, mint, tp) != buf {
+      return -1;
+    }
+  } else {
+    db = call_named(b, mint, "OpDatabase", found);
+    if !found || len(db) != 2 || loop_shape::var_of(loop_shape::unspan(db[0])) != buf {
+      return -1;
+    }
+    tp = match db[1] { NdInt { n } => n, _ => -1 };
+    if tp < 0 || tp > 65535 {
+      return -1;
+    }
+  }
+  clear = call_named(b, release, "OpClear", found);
+  if !found || len(clear) != 2 || loop_shape::var_of(loop_shape::unspan(clear[0])) != buf {
+    return -1;
+  }
+  // `@FR-R-Reuse`'s reset clause sets `POOL_RESET` on the release's type.
+  match clear[1] {
+    NdInt { n } => if tp == n & 32767 { buf } else { -1 },
+    _ => -1,
+  }
+}
+
+// `b = OpPlaceRecord(host, tp)`: the buffer, with `tp`; -1 for any other statement.
+fn placement(b: ir::Bundle, s: ir::Node, tp: &integer) -> integer {
+  match loop_shape::unspan(s) {
+    NdSet { var, inner } => {
+      found = false;
+      args = call_named(b, inner, "OpPlaceRecord", found);
+      if !found || len(args) != 2 {
+        return -1;
+      }
+      tp = match args[1] { NdInt { n } => n, _ => -1 };
+      if tp < 0 || tp > 65535 { -1 } else { var }
+    },
+    _ => -1,
+  }
+}
+
+// Every node of the loop's body, in walk order.
+fn body_nodes(lp: ir::Block) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  opt_non_sentinel::walk(ir::NdInsert { items: lp.operators }, fn(n: ir::Node) { out += [n]; });
+  out
+}
+
+// `apart_fresh`: the variables FRESH each pass, to a fixed point — the elements minted on
+// `path`, a placed record, a pooled call buffer, the result of a call handed a fresh buffer as
+// its return buffer, and a field view into a fresh record.
+fn apart_fresh(b: ir::Bundle, d: ir::Definition, nodes: vector<ir::Node>, path: text) -> vector<boolean> {
+  fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
+  grew = true;
+  while grew {
+    grew = false;
+    for n in nodes {
+      v = -1;
+      match n {
+        NdSet { var, inner } => {
+          match loop_shape::unspan(inner) {
+            NdCall { def_nr, args } => {
+              if def_nr >= 0 && def_nr < len(b.data.definitions) {
+                name = def_name(b, def_nr);
+                at = ""; r = -1; vtp = -1;
+                if name == "OpNewRecord" {
+                  opt_push::mint_target(b, d, name, args, at, r, vtp);
+                }
+                first = if len(args) > 0 { loop_shape::var_of(loop_shape::unspan(args[0])) } else { -1 };
+                ret = binds::hidden_return_buffer_attr(b.data.definitions[def_nr]!);
+                handed = if ret != null && ret! < len(args) { loop_shape::var_of(loop_shape::unspan(args[ret!]!)) } else { -1 };
+                tp = -1;
+                if (name == "OpNewRecord" && at != "" && at == path) || placement(b, n, tp) >= 0 || (name == "OpGetField" && first >= 0 && (fresh[first] ?? false)) || (handed >= 0 && (fresh[handed] ?? false)) {
+                  v = var;
+                }
+              }
+            },
+            _ => {},
+          }
+        },
+        NdIf { cond: _, t: _, f: _ } => {
+          v = pool_buffer(b, n, false);
+          if v < 0 {
+            v = pool_buffer(b, n, true);
+          }
+        },
+        _ => {},
+      }
+      if v >= 0 && v < len(fresh) && !fresh[v]! {
+        fresh[v] = true;
+        grew = true;
+      }
+    }
+  }
+  fresh
+}
+
+// The mint group's operators and a placement: the vector may stand as their first operand.
+fn host_op(name: text) -> boolean {
+  name == "OpPreAllocVector" || name == "OpNewRecord" || name == "OpFinishRecord" || name == "OpPlaceRecord"
+}
+
+// `apart_mentions_ok`'s walk: every variable `n` names must be `allowed` — save vector `p` as
+// the first operand of its own mint group or a placement — and no `CallRef`, `Parallel` or
+// `Yield` runs.
+fn mentions_ok(b: ir::Bundle, n: ir::Node, p: integer, allowed: vector<boolean>) -> boolean {
+  match loop_shape::unspan(n) {
+    NdVar { n: v } => return allowed[v] ?? false,
+    NdSet { var, inner: _ } => { if !(allowed[var] ?? false) { return false; } },
+    NdCallRef { var: _, args: _ } => return false,
+    NdParallel { arms: _ } => return false,
+    NdYield { inner: _ } => return false,
+    NdCall { def_nr, args } => {
+      if host_op(def_name(b, def_nr)) && len(args) > 0 && loop_shape::var_of(loop_shape::unspan(args[0])) == p {
+        for i in 1..len(args) {
+          if !mentions_ok(b, args[i]!, p, allowed) {
+            return false;
+          }
+        }
+        return true;
+      }
+    },
+    _ => {},
+  }
+  for c in el_ir::children(n) {
+    if !mentions_ok(b, c, p, allowed) {
+      return false;
+    }
+  }
+  true
+}
+
+// `apart_mint` (`@FR-R-PushRec`'s apart-call clause): the record-push header a loop the gate
+// declines still holds for the ONE vector it mints into, when every variable the body names
+// that can hold an element of that vector is fresh this pass and the vector itself stands only
+// as its own mint group's operand.  Answers that path as the loop's one mint push, or nothing.
+fn apart_mint(b: ir::Bundle, vd: integer, lp: ir::Block) -> LoopHoist {
+  // The push tier too: `LOFT_NO_PUSH_HOIST=1` promises a loop that pushes hoists nothing.
+  if (env_variable("LOFT_NO_MINT_HOIST") ?? "0") != "0" || (env_variable("LOFT_NO_RECORD_PUSH") ?? "0") != "0" || (env_variable("LOFT_NO_PUSH_HOIST") ?? "0") != "0" || (env_variable("LOFT_NO_APART_MINT") ?? "0") != "0" {
+    return nothing();
+  }
+  heap_push = (env_variable("LOFT_NO_HEAP_RECORD_PUSH") ?? "0") == "0";
+  d = b.data.definitions[vd]!;
+  nodes = body_nodes(lp);
+  target = "";
+  root = -1;
+  vector = ir::NdNull;
+  for n in nodes {
+    match n {
+      NdCall { def_nr, args } => {
+        if def_name(b, def_nr) == "OpNewRecord" {
+          at = ""; r = -1; vtp = -1;
+          found = opt_push::mint_target(b, d, "OpNewRecord", args, at, r, vtp);
+          if at == "" || !opt_push::mint_push_qualifies(b, vtp, heap_push) || (target != "" && target != at) {
+            return nothing();
+          }
+          if target == "" {
+            target = at;
+            root = r;
+            vector = found;
+          }
+        }
+      },
+      _ => {},
+    }
+  }
+  // A bare vector variable only.
+  if target == "" || !target.ends_with(":") {
+    return nothing();
+  }
+  elem = match cgen_types::base(d.variables.variables[root]!.type_def[0] ?? ir::TyVoid) {
+    TyVector { inner, dep: _ } => match cgen_types::base(inner) {
+      TyReference { n, dep: _ } => n,
+      TyEnum { n, is_ref, dep: _ } => if is_ref { n } else { -1 },
+      _ => -1,
+    },
+    _ => -1,
+  };
+  if elem < 0 {
+    return nothing();
+  }
+  fresh = apart_fresh(b, d, nodes, target);
+  allowed: vector<boolean> = [];
+  for v in d.variables.variables {
+    seen: vector<integer> = [];
+    allowed += [fresh[v#index]! || !type_reaches(b, v.type_def[0] ?? ir::TyVoid, elem, seen)];
+  }
+  for op in lp.operators {
+    if !mentions_ok(b, op, root, allowed) {
+      return nothing();
+    }
+  }
+  out = nothing();
+  out.movers = [root];
+  out.mint_pushes = [Held { path: target, root: root, vector: vector }];
+  out
+}

@@ -76,7 +76,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
           return el_ir::v_block([el_ir::v_set(w, ir::NdCall { def_nr: cd0, args: na0 }), ir::NdVar { n: w }], owned, "one_buffer_chain");
         }
         if rtd0 == td {
-          return el_ir::v_block([el_ir::v_set(w, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: el::def(e, td).known_type }]), el_ir::cl(e, "OpCopyRecord", [n, ir::NdVar { n: w }, ir::NdInt { n: el::def(e, td).known_type }]), ir::NdVar { n: w }], owned, "synthetic_tuple_return");
+          return el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: el::def(e, td).known_type }]), el::cl(e, "OpCopyRecord", [n, ir::NdVar { n: w }, ir::NdInt { n: el::def(e, td).known_type }]), ir::NdVar { n: w }], owned, "synthetic_tuple_return");
         }
       }
     },
@@ -138,7 +138,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
   if len(members) == 0 || len(members) != len(def.attributes) {
     return null;
   }
-  ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: def.known_type }])];
+  ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: def.known_type }])];
   for m in members {
     full = def.attributes[m#index]!.typedef[0] ?? ir::TyVoid;
     mt = el_types::base(full);
@@ -148,7 +148,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       _ => false
     };
     if (full is TyOptional) && (mt is TyVector) && is_null_elem {
-      ops += [el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: -1 }])];
+      ops += [el::cl(e, "OpSetInt4", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: -1 }])];
       continue;
     }
     raw_m = el_ex_tuple::tuple_member_copy_source(e, m) ?? m;
@@ -164,8 +164,8 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
         el::refuse(e, "a boxed tuple's vector member of this element type: {type_kind(vin)}");
         return null;
       }
-      vplace = el_ir::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: vk }]);
-      ops += [el_ir::cl(e, if from_var { "OpReplaceVector" } else { "OpAppendVector" }, [vplace, raw_m, ir::NdInt { n: vrow }])];
+      vplace = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: vk }]);
+      ops += [el::cl(e, if from_var { "OpReplaceVector" } else { "OpAppendVector" }, [vplace, raw_m, ir::NdInt { n: vrow }])];
       continue;
     }
     if !e.first_pass && is_nullable_wrapper(e, full) {
@@ -174,8 +174,8 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       if already_some {
         ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, raw_m)];
       } else {
-        nslot = el_ir::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: el::def(e, syn).known_type }]);
-        nmval = if um2 is NdNull { el_ir::cl(e, "OpNullRefSentinel", []) } else { raw_m };
+        nslot = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: el::def(e, syn).known_type }]);
+        nmval = if um2 is NdNull { el::cl(e, "OpNullRefSentinel", []) } else { raw_m };
         ops += el_ex_into::nullable_slot_write(e, vars, syn, nslot, nmval);
       }
       continue;
@@ -185,7 +185,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       el::refuse(e, "a boxed tuple with a member that is no plain scalar, text or record");
       return null;
     }
-    mval = if um2 is NdNull { if mt is TyText { el_ir::cl(e, "OpConvTextFromNull", []) } else { el_convert::null_of(e, mt) ?? raw_m } } else { raw_m };
+    mval = if um2 is NdNull { if mt is TyText { el::cl(e, "OpConvTextFromNull", []) } else { el_convert::null_of(e, mt) ?? raw_m } } else { raw_m };
     ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, mval)];
   }
   ops += [ir::NdVar { n: w }];
@@ -299,7 +299,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     // (A struct enum's null is the reference sentinel too, its block the declared `E?`.)
     senum_null = el_types::struct_enum_def(result) >= 0;
     tv_null = el::def(e, e.context).def_type == el::DT_GENERIC && el_types::type_var(e, rbase) >= 0;
-    nl = if tv_null { el_ir::v_block([el_ir::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(result), "tvnull") } else if rbase is TyVector || senum_null { el_convert::null_of(e, ir::TyReference { n: 0, dep: [] }) } else { el_convert::null_of(e, rbase) };
+    nl = if tv_null { el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(result), "tvnull") } else if rbase is TyVector || senum_null { el_convert::null_of(e, ir::TyReference { n: 0, dep: [] }) } else { el_convert::null_of(e, rbase) };
     if nl == null {
       el::refuse(e, "a `null` answered at the tail of a function of this type: {type_kind(rbase)}");
     } else {
@@ -488,15 +488,17 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     match code {
       NdBlock { block } => {
         bl = block[0];
-        if tuple_if_tail && len(bl.operators) > 0 {
-          twant = match result { TyTuple { elems: twe } => twe, _ => [] };
-          tconv = el_ex_closure::tuple_declared(e, vars, ex(bl.operators[-1]!, b.tp), twant);
-          if tconv != null {
-            bl.operators[len(bl.operators) - 1] = tconv!;
+        if len(bl.operators) > 0 {
+          if tuple_if_tail {
+            twant = match result { TyTuple { elems: twe } => twe, _ => [] };
+            tconv = el_ex_closure::tuple_declared(e, vars, ex(bl.operators[-1]!, b.tp), twant);
+            if tconv != null {
+              bl.operators[len(bl.operators) - 1] = tconv!;
+            }
           }
+          bl.result = [result];
+          code = ir::NdBlock { block: [bl] };
         }
-        bl.result = [result];
-        code = ir::NdBlock { block: [bl] };
       },
       _ => {}
     }
@@ -622,8 +624,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     match code {
       NdBlock { block } => {
         bl = block[0];
-        bl.result = [result];
-        code = ir::NdBlock { block: [bl] };
+        if len(bl.operators) > 0 {
+          bl.result = [result];
+          code = ir::NdBlock { block: [bl] };
+        }
       },
       _ => {}
     }
@@ -806,9 +810,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       match code {
         NdBlock { block } => {
           kb = block[0];
-          kb_base = el_types::without_deps(el_types::base(result));
-          kb.result = [if (result is TyOptional) { ir::TyOptional { inner: kb_base } } else { kb_base }];
-          code = ir::NdBlock { block: [kb] };
+          if len(kb.operators) > 0 {
+            kb_base = el_types::without_deps(el_types::base(result));
+            kb.result = [if (result is TyOptional) { ir::TyOptional { inner: kb_base } } else { kb_base }];
+            code = ir::NdBlock { block: [kb] };
+          }
         },
         _ => {}
       }
@@ -1106,11 +1112,15 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           _ => {}
         }
       }
-      if built == null && body_tail(code) is NdIf && match_arms_diverge(body_tail(code)) {
+      mtail_refs = match body_tail(code) {
+        NdBlock { block: mtb } => if (mtb[0].name == "scalar_match" || mtb[0].name == "match") && len(mtb[0].operators) > 0 { el_ir::unspan(mtb[0].operators[-1]!) } else { body_tail(code) },
+        _ => body_tail(code)
+      };
+      if built == null && mtail_refs is NdIf && match_arms_diverge(mtail_refs) {
         built = code;
         arms_answer = true;
       }
-      if built == null && body_tail(code) is NdIf && arms_build_into_refs(e, vars, body_tail(code)) {
+      if built == null && mtail_refs is NdIf && arms_build_into_refs(e, vars, mtail_refs) {
         built = code;
       }
       // A result answered by an `if` whose every arm hands back a parameter, a literal built in
@@ -1141,9 +1151,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           view_answer = true;
         }
       }
-      // …and so does a slice `match` whose every arm is such a literal: each built in its own
-      // work ref, handed up as it is (`ref_return` takes no promotion: `last=vector_match`).
-      if built == null && match el_ir::unspan(body_tail(code)) { NdBlock { block: vmt } => vmt[0].name == "vector_match", _ => false } && cursor_arms_answer(e, vars, body_tail(code)) && view_arm_param(e, vars, body_tail(code)) < 0 {
+      // …and so does a slice `match` (or scalar/enum `match`) whose every arm is such a literal: each
+      // built in its own work ref, handed up as it is (`ref_return` takes no promotion).
+      if built == null && match el_ir::unspan(body_tail(code)) { NdBlock { block: vmt } => vmt[0].name == "vector_match" || vmt[0].name == "scalar_match" || vmt[0].name == "match", _ => false } && cursor_arms_answer(e, vars, body_tail(code)) && view_arm_param(e, vars, body_tail(code)) < 0 {
         built = code;
         arms_answer = true;
       }
@@ -1192,7 +1202,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         if built != null && result is TyOptional {
           // (The null test is a statement of its own, as Rust's: no position of the tail's.)
           kbl = match built! { NdBlock { block: kbb } => kbb[0], _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
-          kbl.operators[-1] = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [ktail]), el_ir::cl(e, "OpNullRefSentinel", []), el_ir::unspan(kbl.operators[-1]!));
+          kbl.operators[-1] = el_ir::v_if(el::cl(e, "OpRefIsNull", [ktail]), el::cl(e, "OpNullRefSentinel", []), el_ir::unspan(kbl.operators[-1]!));
           built = ir::NdBlock { block: [kbl] };
         }
         if_copied = built != null;
@@ -1212,8 +1222,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           vb = ir::NdVar { n: rb };
           owned = el_types::with_deps(el_types::without_deps(el_vars::tp(vars, rb)), [rb]);
           vbl = match code { NdBlock { block } => block[0], _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
-          copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [vb, kt]), el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: vt }, vb, kt]), vb], owned, "materialized_view_return");
-          vbl.operators[-1] = el_ir::respan(vbl.operators[-1]!, el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: vt }]), el_ir::cl(e, "OpNullRefSentinel", []), copy));
+          copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [vb, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: vt }, vb, kt]), vb], owned, "materialized_view_return");
+          vbl.operators[-1] = el_ir::respan(vbl.operators[-1]!, el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: vt }]), el::cl(e, "OpNullRefSentinel", []), copy));
           vbl.result = [owned];
           built = ir::NdBlock { block: [vbl] };
           if_copied = true;
@@ -1362,7 +1372,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         // (A hoisted default's body is typed by the buffer as it is named now, not by the
         // retired placeholder: `default_value_fn` types it after the delivery.)
         brb = if (starts_with(el::def(e, e.context).name, "n___dflt_") || el::def(e, e.context).name.contains("___dflt_")) && el_ex_null::return_buffer(e, vars) >= 0 { el_ex_null::return_buffer(e, vars) } else { rb };
-        bl.result = [if used_ret_join { result } else { el_types::with_deps(el_types::without_deps(result), [brb]) }];
+        if len(bl.operators) > 0 {
+          bl.result = [if used_ret_join { result } else { el_types::with_deps(el_types::without_deps(result), [brb]) }];
+        }
         code = ir::NdBlock { block: [bl] };
         if mat_tail && attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
           code = el_ex_deliver::literal_exits_into_buffer(e, vars, code, rb, result);
@@ -1385,43 +1397,45 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     match code {
       NdBlock { block } => {
         bl = block[0];
-        // Where the arms are the answer the body is typed as the `if`, which borrows what either
-        // arm does (`joined_deps`; a literal arm borrows nothing).
-        ad = el_ex_copy::arms_deps(code);
-        // The body is typed with the result as this pass met it: a borrow the arms add now (a
-        // recursive arm's, known only after the first pass) reaches the declaration, not the body.
-        if ad != null && arms_answer && len(el_types::deps(result)) > 0 {
-          ad = [for dv in ad! if el_types::deps(result).contains(dv) { dv }];
-        }
-        // A `return` that merged a parameter's borrow this pass (`record_return`'s `MergeAttr`)
-        // is in the result now.
-        now = el::def(e, e.context).returned[0];
-        rt0 = result;
-        if !arms_answer && el_types::is_equal(e, el_types::without_deps(now), el_types::without_deps(result)) {
-          extra = 0;
-          visible = true;
-          for a2 in el_types::deps(now) {
-            if !el_types::deps(result).contains(a2) {
-              extra += 1;
-              at2 = el::def(e, e.context).attributes[a2];
-              if at2 == null || at2!.hidden {
-                visible = false;
+        if len(bl.operators) > 0 {
+          // Where the arms are the answer the body is typed as the `if`, which borrows what either
+          // arm does (`joined_deps`; a literal arm borrows nothing).
+          ad = el_ex_copy::arms_deps(code);
+          // The body is typed with the result as this pass met it: a borrow the arms add now (a
+          // recursive arm's, known only after the first pass) reaches the declaration, not the body.
+          if ad != null && arms_answer && len(el_types::deps(result)) > 0 {
+            ad = [for dv in ad! if el_types::deps(result).contains(dv) { dv }];
+          }
+          // A `return` that merged a parameter's borrow this pass (`record_return`'s `MergeAttr`)
+          // is in the result now.
+          now = el::def(e, e.context).returned[0];
+          rt0 = result;
+          if !arms_answer && el_types::is_equal(e, el_types::without_deps(now), el_types::without_deps(result)) {
+            extra = 0;
+            visible = true;
+            for a2 in el_types::deps(now) {
+              if !el_types::deps(result).contains(a2) {
+                extra += 1;
+                at2 = el::def(e, e.context).attributes[a2];
+                if at2 == null || at2!.hidden {
+                  visible = false;
+                }
               }
             }
+            // (A literal tail is built into the buffer and borrows nothing: the body then keeps
+            // the result as the pass met it, whatever an earlier `return` merged.)
+            lit_tail = match body_tail(code) { NdBlock { block: ltb } => ltb[0].name == "Object", _ => false };
+            if extra > 0 && visible && !lit_tail && el_ex_copy::returns_in(bl.operators) > 0 {
+              rt0 = now;
+            }
           }
-          // (A literal tail is built into the buffer and borrows nothing: the body then keeps
-          // the result as the pass met it, whatever an earlier `return` merged.)
-          lit_tail = match body_tail(code) { NdBlock { block: ltb } => ltb[0].name == "Object", _ => false };
-          if extra > 0 && visible && !lit_tail && el_ex_copy::returns_in(bl.operators) > 0 {
-            rt0 = now;
-          }
+          // (An `if` of parameter views beside a call arm keeps its then arm's type, whatever the
+          // signature merged: `view_join_type`.)
+          vjl = if len(bl.operators) > 0 { el_ir::unspan(el_ir::last(bl.operators)) } else { ir::NdNull };
+          vjt = if vjl is NdIf && el_ex_null::view_leaves(e, vars, vjl) { el_ex_null::view_join_type(e, vars, vjl) } else { null };
+          bl.result = [if vjt != null { vjt! } else if arms_answer { el_types::with_deps(result, ad ?? el_types::deps(result)) } else { rt0 }];
+          code = ir::NdBlock { block: [bl] };
         }
-        // (An `if` of parameter views beside a call arm keeps its then arm's type, whatever the
-        // signature merged: `view_join_type`.)
-        vjl = if len(bl.operators) > 0 { el_ir::unspan(el_ir::last(bl.operators)) } else { ir::NdNull };
-        vjt = if vjl is NdIf && el_ex_null::view_leaves(e, vars, vjl) { el_ex_null::view_join_type(e, vars, vjl) } else { null };
-        bl.result = [if vjt != null { vjt! } else if arms_answer { el_types::with_deps(result, ad ?? el_types::deps(result)) } else { rt0 }];
-        code = ir::NdBlock { block: [bl] };
       },
       _ => {}
     }
@@ -1831,7 +1845,7 @@ pub fn keyed_field_copy_out(e: el::El, vars: el_vars::Vars, n: ir::Node, t: ir::
       kt = match el_ir::unspan(ka[2]!) { NdInt { n: kn } => kn, _ => 0 };
       tmp = el_vars::create_unique(vars, "__blk_val", el_types::without_deps(el_types::base(t)));
       el_vars::set_defined(vars, tmp);
-      return ir::NdInsert { items: [el_ir::v_set(tmp, ir::NdNull), el_ir::cl(e, "OpReplaceKeyed", [n, ir::NdVar { n: tmp }, ir::NdInt { n: kt }]), ir::NdVar { n: tmp }] };
+      return ir::NdInsert { items: [el_ir::v_set(tmp, ir::NdNull), el::cl(e, "OpReplaceKeyed", [n, ir::NdVar { n: tmp }, ir::NdInt { n: kt }]), ir::NdVar { n: tmp }] };
     },
     _ => {}
   }
@@ -1996,7 +2010,7 @@ fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result
     match el_ir::unspan(value) {
       NdCall { args: nga } => {
         nbase = nga[0]!;
-        value = el_ir::cl(e, "OpGetField", [ir::NdVar { n: named }, nga[1]!, nga[2]!]);
+        value = el::cl(e, "OpGetField", [ir::NdVar { n: named }, nga[1]!, nga[2]!]);
       },
       _ => {}
     }
@@ -2051,7 +2065,7 @@ fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result
     match el_ir::unspan(value) {
       NdCall { def_nr: vfd, args: vfa } => {
         if el::def(e, vfd).name == "OpGetField" && len(vfa) == 3 {
-          copied = el_ir::v_if(el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpGetInt4", [vfa[0]!, vfa[1]!]), ir::NdInt { n: 0 }]), el_ir::cl(e, "OpNullRefSentinel", []), copied!);
+          copied = el_ir::v_if(el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [vfa[0]!, vfa[1]!]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), copied!);
         }
       },
       _ => {}
@@ -2203,7 +2217,7 @@ pub fn format_append(e: el::El, v: integer, code: ir::Node, stack: boolean) -> i
   }
   parts: vector<ir::Node> = [];
   if prefix != "" {
-    parts += [el_ir::cl(e, if stack { "OpAppendStackText" } else { "OpAppendText" }, [ir::NdVar { n: v }, ir::NdText { s: prefix }])];
+    parts += [el::cl(e, if stack { "OpAppendStackText" } else { "OpAppendText" }, [ir::NdVar { n: v }, ir::NdText { s: prefix }])];
   }
   for o in ops {
     if o#index == 0 || o#index == n - 1 {
@@ -2486,7 +2500,7 @@ pub fn tail_call_op(n: ir::Node) -> integer {
 // caller's, set empty and passed as a stack reference ("default ref").
 pub fn default_text_ref(e: el::El, vars: el_vars::Vars) -> ir::Node {
   wv = el_vars::caller_text_buf(vars);
-  el_ir::v_block([el_ir::v_set(wv, ir::NdText { s: "" }), el_ir::cl(e, "OpCreateStack", [ir::NdVar { n: wv }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [wv] }, "default ref")
+  el_ir::v_block([el_ir::v_set(wv, ir::NdText { s: "" }), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [wv] }, "default ref")
 }
 
 // `@PLN85 D-own-2`'s prune once the tail was copied whole into the buffer (`tail_copied`): a
@@ -2706,7 +2720,7 @@ pub fn rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, x: ir::N
       // answer took a buffer, so its `__ref_N` shows only now, where Rust's `ref_return` first
       // meets it — the vector road's `late_tail`.  `LOFT_ELAB_NO_LATE_RECORD_TAIL=1` switches it
       // off, the first bisect step.)
-      if e.first_pass || (rcd > e.context && (env_variable("LOFT_ELAB_NO_LATE_RECORD_TAIL") ?? "") == "") {
+      if e.first_pass || (env_variable("LOFT_ELAB_NO_LATE_RECORD_TAIL") ?? "") == "" {
         w = hidden_ref_arg(vars, args);
         if w >= 0 {
           return w;
@@ -2797,7 +2811,7 @@ pub fn materialize_whole_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb
   kt = ir::NdInt { n: el::def(e, td).known_type };
   b = ir::NdVar { n: rb };
   owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
-  bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return"));
+  bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return"));
   bl.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
   rba = attr_nr(el::def(e, e.context), "__retbuf");
   if rba >= 0 {
@@ -2876,7 +2890,7 @@ pub fn materialize_join_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb:
     }
     bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), arms!);
   } else {
-    bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return"));
+    bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return"));
   }
   cur_ret = el::def(e, e.context).returned[0] ?? result;
   vis_attr_deps: vector<integer> = [];
@@ -2973,7 +2987,7 @@ fn materialize_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, kt:
     },
     NdCall { def_nr } => { return if el::def(e, def_nr).name == "OpNullRefSentinel" { n } else { null }; },
     // (A `null` arm answers the record's null: the sentinel, `type_null_arms`.)
-    NdNull => { return el_ir::cl(e, "OpNullRefSentinel", []); },
+    NdNull => { return el::cl(e, "OpNullRefSentinel", []); },
     NdBlock { block } => {
       ab = block[0];
       b = ir::NdVar { n: rb };
@@ -2981,7 +2995,7 @@ fn materialize_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, kt:
         match el_ir::unspan(el_ir::last(ab.operators)) {
           NdIf { cond: ic, t: it, f: ifalse } => {
             if calls(e, el_ir::unspan(it), "OpGetField") && calls(e, el_ir::unspan(ifalse), "OpNullRefSentinel") {
-              ncp = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el_ir::cl(e, "OpCopyRecord", [it, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
+              ncp = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [it, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
               ab.operators[-1] = el_ir::v_if(ic, ncp, ifalse);
               ab.result = [owned];
               vars.mat_binding = true;
@@ -3017,7 +3031,7 @@ fn materialize_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, kt:
       // (A whole block copied in is typed without the store its own literal mints.)
       if any_block && !(el_ir::unspan(el_ir::last(ab.operators)) is NdVar) {
         ab.result = [el_types::without_deps(ab.result[0] ?? owned)];
-        return el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el_ir::cl(e, "OpCopyRecord", [ir::NdBlock { block: [ab] }, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
+        return el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [ir::NdBlock { block: [ab] }, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
       }
       // A NULLABLE binding is copied where present, inside its block: the sentinel where absent.
       av = match el_ir::unspan(el_ir::last(ab.operators)) { NdVar { n: an } => an, _ => -1 };
@@ -3031,21 +3045,21 @@ fn materialize_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, kt:
         vars.mat_dense = true;
       }
       if dense_bind {
-        dcp = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: av }, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
-        ab.operators[-1] = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: av }]), el_ir::cl(e, "OpNullRefSentinel", []), dcp);
+        dcp = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: av }, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
+        ab.operators[-1] = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: av }]), el::cl(e, "OpNullRefSentinel", []), dcp);
         ab.result = [owned];
         return ir::NdBlock { block: [ab] };
       }
       if av >= 0 && el_vars::tp(vars, av) is TyOptional {
-        cp = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: av }, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
-        ab.operators[-1] = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: av }]), el_ir::cl(e, "OpNullRefSentinel", []), cp);
+        cp = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: av }, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
+        ab.operators[-1] = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: av }]), el::cl(e, "OpNullRefSentinel", []), cp);
         // (An `if` arm's block answers the buffer; a slice binding's keeps its own type.)
         if any_block {
           ab.result = [owned];
         }
         return ir::NdBlock { block: [ab] };
       }
-      return el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el_ir::cl(e, "OpCopyRecord", [n, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
+      return el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [n, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
     },
     _ => {}
   }
@@ -3811,7 +3825,7 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
       // null-init a first definition, then a raw `OpPutRef` copy of the handle.
       for p in vars.rebind_params {
         orig = vars.rebind_origs[p#index] ?? -1;
-        ops: vector<ir::Node> = [el_ir::v_set(orig, ir::NdNull), el_ir::cl(e, "OpPutRef", [ir::NdVar { n: orig }, ir::NdVar { n: p }])];
+        ops: vector<ir::Node> = [el_ir::v_set(orig, ir::NdNull), el::cl(e, "OpPutRef", [ir::NdVar { n: orig }, ir::NdVar { n: p }])];
         for op in bl.operators {
           ops += [op];
         }

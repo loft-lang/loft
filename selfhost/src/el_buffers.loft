@@ -613,9 +613,9 @@ fn promote_one(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, v: in
   w = el_vars::rebind_witness(vars, v);
   el_vars::set_skip_free(vars, db, "promote_one");
   el_vars::mark_inline(vars, db, "promote_one");
-  is_null = el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]);
-  free = el_ir::cl(e, "OpFreeRefIfDistinct", [ir::NdVar { n: v }, ir::NdVar { n: w }]);
-  clear = el_ir::cl(e, "t_6vector_clear", [ir::NdVar { n: v }]);
+  is_null = el::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]);
+  free = el::cl(e, "OpFreeRefIfDistinct", [ir::NdVar { n: v }, ir::NdVar { n: w }]);
+  clear = el::cl(e, "t_6vector_clear", [ir::NdVar { n: v }]);
   body = replace_trio(e, code, v, db, is_null, free, clear);
   // The entry stash: the witness's null-init first, the raw copy after the leading null-inits.
   match el_ir::unspan(body) {
@@ -642,12 +642,12 @@ fn promote_one(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, v: in
       out: vector<ir::Node> = [];
       for op in ops {
         if op#index == at {
-          out += [el_ir::cl(e, "OpPutRef", [ir::NdVar { n: w }, ir::NdVar { n: v }])];
+          out += [el::cl(e, "OpPutRef", [ir::NdVar { n: w }, ir::NdVar { n: v }])];
         }
         out += [op];
       }
       if at >= len(ops) {
-        out += [el_ir::cl(e, "OpPutRef", [ir::NdVar { n: w }, ir::NdVar { n: v }])];
+        out += [el::cl(e, "OpPutRef", [ir::NdVar { n: w }, ir::NdVar { n: v }])];
       }
       bl.operators = out;
       return el_ir::respan(body, ir::NdBlock { block: [bl] });
@@ -1507,10 +1507,10 @@ fn promote_result_ref(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node
   el_vars::depend(vars, buf, db);
   b = ir::NdVar { n: buf };
   mint = ir::NdInsert { items: [
-    el_ir::cl(e, "OpFreeRefIfDistinct", [b, ir::NdVar { n: w }]),
-    el_ir::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: rw.main_known }]),
-    el_ir::v_set(buf, el_ir::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: el_ex_base::wrapper_row(e, rw) }])),
-    el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
+    el::cl(e, "OpFreeRefIfDistinct", [b, ir::NdVar { n: w }]),
+    el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: rw.main_known }]),
+    el_ir::v_set(buf, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: el_ex_base::wrapper_row(e, rw) }])),
+    el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
   ] };
   bl = match el_ir::unspan(code) { NdBlock { block } => block[0], _ => return code };
   ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull), el_ir::v_set(db, ir::NdNull)];
@@ -1541,15 +1541,15 @@ fn promote_result_ref(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node
   out: vector<ir::Node> = [];
   for op in ops {
     if op#index == at {
-      out += [el_ir::cl(e, "OpPutRef", [ir::NdVar { n: w }, b])];
+      out += [el::cl(e, "OpPutRef", [ir::NdVar { n: w }, b])];
     }
     if op#index == call_at {
-      out += [el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [b]), mint, ir::NdNull)];
+      out += [el_ir::v_if(el::cl(e, "OpRefIsNull", [b]), mint, ir::NdNull)];
     }
     out += [op];
   }
   if at >= len(ops) {
-    out += [el_ir::cl(e, "OpPutRef", [ir::NdVar { n: w }, b])];
+    out += [el::cl(e, "OpPutRef", [ir::NdVar { n: w }, b])];
   }
   bl.operators = out;
   el_ir::respan(code, ir::NdBlock { block: [bl] })

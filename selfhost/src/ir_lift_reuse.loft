@@ -11,8 +11,6 @@ use ir;
 use scope_fn;
 use cgen_types;
 use opt_vr_layout;
-use el;
-use el_tret;
 use ir_pass_tree;
 
 // The variable THIS node names (`Value::var_named_here`), -1 for none.
@@ -304,7 +302,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   }
   total = 0;
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d) || el::is_operator(d) || d.rust != "" {
+    if !ir_pass_tree::has_body(d) || ir_pass_tree::is_operator(d) || d.rust != "" {
       continue;
     }
     p = plan(b, d#index);
@@ -325,9 +323,9 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     }
     for fr in p!.from {
       t = p!.to[fr#index]!;
-      code = el_tret::renumber(code, fr, t);
+      code = ir_pass_tree::renumber(code, fr, t);
       for x in f.variables {
-        f.variables[x#index].type_def = [for y in x.type_def { el_tret::renumber_type(y, fr, t) }];
+        f.variables[x#index].type_def = [for y in x.type_def { ir_pass_tree::renumber_type(y, fr, t) }];
       }
       f.variables[t].scope = body_scope;
     }

@@ -6619,25 +6619,34 @@ pub fn post_scope_lints(
     }
     // `data` is borrowed shared for every lint: the callee facts each one asks are computed once
     // for the program (loft#2620) — the copy lint's survival walk asked them per function.
-    let _param_writes = crate::parser::param_writes_summary(data);
+    let _param_writes = crate::parser::param_writes_summary_lazy(data);
+    let _written_params = written_params_summary_lazy(data);
     let _own_memo = ownership_memo_scope(data);
     // @PLN90 W5 — the enforced copy lint (gated `LOFT_WARN_COPIES`).
+    crate::timeout::checkpoint_phase("lints/copies");
     warn_copies(data, diags, fallback_file);
     // @PLN107 S4a — the dead-store / lost-write lint (gated `LOFT_DEAD_STORES`).
+    crate::timeout::checkpoint_phase("lints/dead-stores");
     warn_dead_stores(data, diags, fallback_file);
     // @PLN139 stage G — the double-move lint.
+    crate::timeout::checkpoint_phase("lints/double-move");
     warn_double_move(data, diags, fallback_file);
     // loft#894 — the lost-temporary-write lint.
+    crate::timeout::checkpoint_phase("lints/lost-temp-writes");
     warn_lost_temp_writes(data, diags, fallback_file);
     // @PLN102 arc C step 4 — the `#superseded` fold lint, including its hard ERROR for a
     // steer whose successor does not resolve.
+    crate::timeout::checkpoint_phase("lints/superseded-fold");
     superseded_fold_diagnostics(data, diags, fallback_file);
+    crate::timeout::checkpoint_phase("lints/linked-group");
     warn_linked_group_append(data, diags, fallback_file);
     // loft#1397 — a payload binding whose subject's place is overwritten with another variant.
+    crate::timeout::checkpoint_phase("lints/variant-overwritten");
     warn_variant_overwritten(data, diags, fallback_file);
     // @PLN163 P0/P3 — the census of copies of a record with a release (gated
     // `LOFT_DROP_COPY_CENSUS`), and the errors the same verdicts raise (on by default;
     // `LOFT_NO_LEASE_REFUSE=1` switches them off).
+    crate::timeout::checkpoint_phase("lints/drop-copy-census");
     drop_copy_census(data, diags, fallback_file);
 }
 
@@ -6680,6 +6689,10 @@ fn raise_generator_spent_reads(
 /// variable (`-` when the source names none), the destination, the `(H-Move)` verdict
 /// (`src/lease.rs`), and `frees-source` when the op frees its source — then the count, which is
 /// printed even when it is zero.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the IR printing a line per copy site; its columns are read in place"
+)]
 pub fn drop_copy_census(
     data: &Data,
     diags: &mut crate::diagnostics::Diagnostics,
@@ -6701,6 +6714,7 @@ pub fn drop_copy_census(
             if !matches!(def.def_type, DefType::Function) {
                 continue;
             }
+            crate::data::checkpoint_def("lints/drop-copy-census", data, d_nr);
             let mut cx = Census {
                 data,
                 d_nr,
@@ -8226,6 +8240,10 @@ fn with_view_groups(
     acc
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one lint pass whose cases share the liveness it builds; a split would hand that state through"
+)]
 pub fn warn_dead_stores(
     data: &Data,
     diags: &mut crate::diagnostics::Diagnostics,
@@ -8234,11 +8252,14 @@ pub fn warn_dead_stores(
     if !crate::keys::dead_stores_enabled() {
         return;
     }
+    let mut confined: HashMap<u32, bool> = HashMap::default();
+    let mut answer_apart: HashMap<(u32, u16), bool> = HashMap::default();
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
+        crate::data::checkpoint_def("lints/dead-stores", data, d_nr);
         // `var_source` gives a line in the file THIS definition was parsed from, so the
         // file must come from the definition too — the same pairing that put the copy
         // notice on the consumer's entry file (loft#781). It bites harder here: this is a
@@ -8278,7 +8299,15 @@ pub fn warn_dead_stores(
             // one read (`v = f(s); v.x = 1; use(v.y)`), or an append into a field (`v.xs +=
             // [1]`), which `write_targets` does not count.  Judged per field, below.
             if reads > 0 {
-                report_lost_field_writes(data, def, v, def_file, diags);
+                report_lost_field_writes(
+                    data,
+                    def,
+                    v,
+                    def_file,
+                    diags,
+                    &mut confined,
+                    &mut answer_apart,
+                );
                 continue;
             }
             // The dead-store signal: mutated via an `OpSet*` (write_targets>0) but never read
@@ -8397,9 +8426,11 @@ fn report_lost_field_writes(
     v: u16,
     def_file: &str,
     diags: &mut crate::diagnostics::Diagnostics,
+    confined: &mut HashMap<u32, bool>,
+    answer_apart: &mut HashMap<(u32, u16), bool>,
 ) {
     // The path shape names the write itself; the field shape below is its order-blind fallback.
-    if report_writes_dead_after(data, def, v, def_file, diags) {
+    if report_writes_dead_after(data, def, v, def_file, diags, confined, answer_apart) {
         return;
     }
     let func = &def.variables;
@@ -8500,6 +8531,8 @@ fn report_writes_dead_after(
     v: u16,
     def_file: &str,
     diags: &mut crate::diagnostics::Diagnostics,
+    confined: &mut HashMap<u32, bool>,
+    answer_apart: &mut HashMap<(u32, u16), bool>,
 ) -> bool {
     let func = &def.variables;
     // A scalar holds no place, so nothing is written through it (`e = ch#index`): no walk.
@@ -8586,7 +8619,8 @@ fn report_writes_dead_after(
         lost: Vec::new(),
         acc: Vec::new(),
         params: HashMap::default(),
-        confined: HashMap::default(),
+        confined,
+        answer_apart,
         code: &def.code,
         reach: None,
     };
@@ -8846,7 +8880,9 @@ struct PathLive<'a> {
     /// [`callee_written_params`]' memo, for [`Self::call_writes`].
     params: HashMap<u32, HashSet<u16>>,
     /// [`crate::effect_confined::effect_confined`]'s memo, for [`Self::writes_only_the_copy`].
-    confined: HashMap<u32, bool>,
+    confined: &'a mut HashMap<u32, bool>,
+    /// [`answer_apart_from`]'s memo, for [`Self::writes_only_the_copy`].
+    answer_apart: &'a mut HashMap<(u32, u16), bool>,
     /// The function's body, and the locals a value read from the group can reach in it
     /// ([`spread_taint`]), made the first time a closure call needs them.
     code: &'a Value,
@@ -9013,6 +9049,10 @@ impl PathLive<'_> {
     /// copy is named only as the argument of such a call: `g = balustrade_quads(q, a, b)` in a
     /// loop writes `q` and reads it only to write it.  Any other shape answers no, so a read
     /// stays a read.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match over the IR node kinds a write can take"
+    )]
     fn writes_only_the_copy(&mut self, node: &Value) -> bool {
         let data = self.data;
         let top = node.unspan();
@@ -9045,7 +9085,11 @@ impl PathLive<'_> {
             ));
         }
         let reach = self.reach.as_ref();
-        let (params, confined) = (&mut self.params, &mut self.confined);
+        let (params, confined, answer_apart) = (
+            &mut self.params,
+            &mut *self.confined,
+            &mut *self.answer_apart,
+        );
         let in_copy = |a: &Value| {
             let roots = arg_roots(data, a);
             !roots.is_empty() && roots.iter().all(|r| *r == v)
@@ -9085,7 +9129,11 @@ impl PathLive<'_> {
                                 if named == 0 {
                                     continue;
                                 }
-                                if in_copy(a) && answer_apart_from(data, *d, i as u16, params) {
+                                let apart =
+                                    *answer_apart.entry((*d, i as u16)).or_insert_with(|| {
+                                        answer_apart_from(data, *d, i as u16, params)
+                                    });
+                                if in_copy(a) && apart {
                                     excused += named;
                                 } else {
                                     ok = false;
@@ -9909,6 +9957,7 @@ pub fn warn_double_move(
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
+        crate::data::checkpoint_def("lints/double-move", data, d_nr);
         // The file must come from the DEFINITION, not the entry file: this is a warning, and
         // a warning gates a library's CI, so a dependency's line number paired with the
         // consumer's path would fail a consumer on a line it cannot see (loft#781).
@@ -11005,6 +11054,7 @@ pub fn warn_lost_temp_writes(
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
+        crate::data::checkpoint_def("lints/lost-temp-writes", data, d_nr);
         // The file comes from the DEFINITION, not the entry file: this is a warning, and a
         // warning gates a library's CI, so a dependency's line paired with the consumer's
         // path would fail a consumer on a line it cannot see (loft#781).
@@ -11512,6 +11562,7 @@ pub fn warn_copies(data: &Data, diags: &mut crate::diagnostics::Diagnostics, fal
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
+        crate::data::checkpoint_def("lints/copies", data, d_nr);
         let mut lease_frame: Option<crate::lease::Frame> = None;
         for r in analyze_fn_survival(d_nr, &def.code, &def.variables, data, env_tier(), true).0 {
             // Only survival-split (source-duplicating) copies are user-facing, and only the
@@ -12762,6 +12813,28 @@ pub(crate) type WrittenParamsSummary = crate::data::ScopedSpan;
 pub(crate) type WrittenParams = HashMap<u32, HashSet<u16>>;
 
 pub(crate) fn written_params_summary(data: &Data) -> WrittenParamsSummary {
+    data.written_params
+        .open(crate::data::Lazy::Ready(written_params_of(data)))
+}
+
+/// [`written_params_summary`], computed on the span's first read: for a span whose code holds
+/// the `Data` shared, where a phase that never asks should not pay for it.
+pub(crate) fn written_params_summary_lazy(data: &Data) -> WrittenParamsSummary {
+    data.written_params
+        .open(crate::data::Lazy::<WrittenParams>::Pending)
+}
+
+/// Compute a lazy [`written_params_summary_lazy`] span now, if it is still pending: a pass that
+/// changes bodies calls it before its first change, so the summary describes the bodies the
+/// pass found, as an eager one would.
+pub(crate) fn settle_written_params(data: &Data) {
+    data.written_params.with_lazy(
+        || written_params_of(data),
+        |_: Option<&mut WrittenParams>| (),
+    );
+}
+
+fn written_params_of(data: &Data) -> WrittenParams {
     // Per function: its own write-through parameters, and the (callee, position, parameter)
     // hand-ons — both read from its body once.
     let mut base: HashMap<u32, HashSet<u16>> = HashMap::default();
@@ -12811,12 +12884,13 @@ pub(crate) fn written_params_summary(data: &Data) -> WrittenParamsSummary {
             break;
         }
     }
-    data.written_params.open(cur)
+    cur
 }
 
 fn summarised_written_params(data: &Data, callee: u32) -> Option<HashSet<u16>> {
-    data.written_params
-        .with(|m: Option<&mut WrittenParams>| match m {
+    data.written_params.with_lazy(
+        || written_params_of(data),
+        |m: Option<&mut WrittenParams>| match m {
             Some(map) => match map.get(&callee) {
                 Some(w) => Some(w.clone()),
                 // A native (no loft body) writes nothing a walk could read: `callee_written_params`
@@ -12826,7 +12900,8 @@ fn summarised_written_params(data: &Data, callee: u32) -> Option<HashSet<u16>> {
                 None => None,
             },
             _ => None,
-        })
+        },
+    )
 }
 
 /// May evaluating this one node — not its children — write variable `slot`'s SLOT (see

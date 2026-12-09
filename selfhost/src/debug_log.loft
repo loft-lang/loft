@@ -537,8 +537,9 @@ pub fn dump_fn_bytecode(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream
 
   start_pos = (st.starts[d_nr] ?? 0) as integer;
   end_pos = (st.starts[d_nr + 1] ?? 0) as integer;
+  abs_pos = if end_pos > start_pos { start_pos } else { 0 };
   targets = collect_jump_targets(b, op_defs, st.code, start_pos, end_pos);
-  r += "{0:4}[{sig_sp}]: return-address  @abs={start_pos}\n";
+  r += "{0:4}[{sig_sp}]: return-address  @abs={abs_pos}\n";
 
   cur: vector<integer> = [start_pos];
   while (cur[0] ?? 0) < end_pos {
@@ -638,21 +639,50 @@ pub fn dump_fn_bytecode(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream
   r + "\n"
 }
 
-pub fn dump_variables_with_live(b: ir::Bundle, d: ir::Definition, sops: scope::Ops) -> text {
+fn lookup_live_sidecar(sidecar: text, d_nr: integer, nvars: integer, fds: &vector<integer>, lus: &vector<integer>) -> boolean {
+  if sidecar == "" || d_nr < 0 {
+    return false;
+  }
+  prefix = "{d_nr}\t";
+  found = false;
+  for _ in 0..nvars {
+    fds += [4294967295];
+    lus += [0];
+  }
+  for ln in sidecar.split('\n') {
+    if ln.starts_with(prefix) {
+      cols = ln.split('\t');
+      if len(cols) >= 4 {
+        vi = (cols[1] ?? "-1") as integer ?? -1;
+        if vi >= 0 && vi < nvars {
+          fds[vi] = (cols[2] ?? "4294967295") as integer ?? 4294967295;
+          lus[vi] = (cols[3] ?? "0") as integer ?? 0;
+          found = true;
+        }
+      }
+    }
+  }
+  found
+}
+
+pub fn dump_variables_with_live(b: ir::Bundle, d: ir::Definition, sops: scope::Ops, d_nr: integer = -1, live_sidecar: text = "") -> text {
   dashes = "";
   for _ in 0..70 {
     dashes += "-";
   }
   f = d.variables;
-  iv = scope::intervals(d.code[0] ?? ir::NdNull, f, sops);
+  fds: vector<integer> = [];
+  lus: vector<integer> = [];
+  has_sc = lookup_live_sidecar(live_sidecar, d_nr, len(f.variables), fds, lus);
+  iv = scope::intervals(if has_sc { ir::NdNull } else { d.code[0] ?? ir::NdNull }, f, sops);
   r = "  {"#":<4} {"arg":<4} {"name":<20} {"type":<14} {"scope":<6} {"slot":<12} live\n";
   r += "  {dashes}\n";
   for v in f.variables {
     vi = v#index;
     arg = if v.argument { "arg" } else { "" };
     sc = if v.argument { "0" } else if v.scope == 65535 { "-" } else { "{v.scope}" };
-    fd = iv.first_def[vi] ?? 4294967295;
-    lu = iv.last_use[vi] ?? 0;
+    fd = if has_sc { fds[vi] ?? 4294967295 } else { iv.first_def[vi] ?? 4294967295 };
+    lu = if has_sc { lus[vi] ?? 0 } else { iv.last_use[vi] ?? 0 };
     live = if fd == 4294967295 { "-" } else { "[{fd}, {lu}]" };
     r += "  {vi:<4} {arg:<4} {v.name:<20} {report::short_type(v.type_def[0] ?? ir::TyVoid):<14} {sc:<6} {frame::slot(f, vi):<12} {live}\n";
   }
@@ -660,7 +690,7 @@ pub fn dump_variables_with_live(b: ir::Bundle, d: ir::Definition, sops: scope::O
 }
 
 // `compile::show_code` across all matching definitions in `b`.
-pub fn show_code_str(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, cfg: LogConfig) -> text {
+pub fn show_code_str(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, cfg: LogConfig, live_sidecar: text = "") -> text {
   op_defs = build_op_defs(b);
   code_held = if len(st.code) > 0 { crt::hold_bytes(st.code) } else { 0 };
   sops = scope::ops_of(b);
@@ -682,13 +712,13 @@ pub fn show_code_str(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, c
     if cfg.ir {
       r += report::fn_ir_block(b, d);
     }
-    if cfg.bytecode && (st.starts[d_nr + 1] ?? 0) > (st.starts[d_nr] ?? 0) {
+    if cfg.bytecode {
       r += "byte-code for {d.position.file}:";
       r += dump_fn_bytecode(b, img, st, op_defs, code_held, d_nr, cfg.annotate_slots);
     }
     if cfg.show_variables {
       r += "variables for {d.position.file}:{report::header(b, d)}\n";
-      r += dump_variables_with_live(b, d, sops);
+      r += dump_variables_with_live(b, d, sops, d_nr, live_sidecar);
     }
   }
   if code_held != 0 {
@@ -1348,7 +1378,7 @@ fn fn_matches_filter(name: text, fn_filter: vector<text>) -> boolean {
   false
 }
 
-fn emit_introspect_slots(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolean) -> text {
+fn emit_introspect_slots(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolean, live_sidecar: text = "") -> text {
   sops = scope::ops_of(b);
   r = "";
   for d in b.data.definitions {
@@ -1362,7 +1392,7 @@ fn emit_introspect_slots(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolea
       continue;
     }
     r += "fn {d.name}:\n";
-    r += dump_variables_with_live(b, d, sops);
+    r += dump_variables_with_live(b, d, sops, d#index, live_sidecar);
     r += "\n";
   }
   r
@@ -1397,7 +1427,7 @@ fn emit_introspect_types(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolea
   r
 }
 
-pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, sections: vector<text>, fn_filter: vector<text>, all_fns: boolean, as_json: boolean) -> text {
+pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, sections: vector<text>, fn_filter: vector<text>, all_fns: boolean, as_json: boolean, live_sidecar: text = "") -> text {
   want_all = len(sections) == 0;
   want_bc = want_all || sections.contains("bytecode");
   want_slots = want_all || sections.contains("slots");
@@ -1422,11 +1452,17 @@ pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Strea
       cfg.has_fn_filter = true;
       cfg.show_functions = user_fns;
     }
-    bc_txt = show_code_str(b, img, st, cfg);
+    bc_txt = show_code_str(b, img, st, cfg, live_sidecar);
   }
-  slots_txt = if want_slots { emit_introspect_slots(b, fn_filter, all_fns) } else { "" };
+  slots_txt = if want_slots { emit_introspect_slots(b, fn_filter, all_fns, live_sidecar) } else { "" };
   types_txt = if want_types { emit_introspect_types(b, fn_filter, all_fns) } else { "" };
-  own_txt = if want_own { own::ownership_report_ext(b, scope_closure_keep::all_closure_build_lines(b), fn_filter, all_fns) } else { "" };
+  ret_shows: vector<text> = [];
+  if want_own {
+    for d in b.data.definitions {
+      ret_shows += [if d.def_type == 1 { report::type_show_in(b, d.variables, d.returned[0] ?? ir::TyVoid) } else { "" }];
+    }
+  }
+  own_txt = if want_own { own::ownership_report_ext(b, scope_closure_keep::all_closure_build_lines(b), ret_shows, fn_filter, all_fns) } else { "" };
 
   if as_json {
     jparts: vector<text> = [];

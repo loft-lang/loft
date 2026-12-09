@@ -8,6 +8,8 @@
 // function, by how many they stop.  The IR runner's answers are held to the Rust interpreter's
 // by `selfhost/tests/run.loft`.
 
+use loft_ir;
+use loft_vm;
 use ir;
 use load;
 use run;

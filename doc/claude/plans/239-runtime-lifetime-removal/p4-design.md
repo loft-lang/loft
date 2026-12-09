@@ -641,12 +641,51 @@ The sub-steps, each gated alone:
   minting arm leaks (the compare missing a store); the caller's collection freed (a guarded
   argument the list drops, `addi([], 4)`'s buffer).  Then S6e has nothing left to remove but
   the mechanism.
+  *Built.*  The guarded variables are `OpReplaceKeyed`'s trailing operands
+  (`state::codegen::replace_keyed_unless_held`, `c::body::keyed`); the store records keep
+  what they hold.  `@FR-L-CapRebind`'s unprotect through each capture record's slot became a
+  compare against that slot: the rebind's mint has moved the local off the store the call may
+  have answered, and the record still names it.  No cell reached that compare; L-CapRebind's
+  `a-captured-local-rebound-through-a-call-that-may-answer-it-…` does, with a patch receipt.
+  IR protect calls over the suite 19 → 0.  Dropping the compare fails all four programs on
+  both backends.  `LOFT_KEYED_BRACKET_NAMES_INNER` no longer catches anything (its defect was
+  the rustc writer's scope); S6e retires it with the filter it switches.
 - **S6c — the three swaps write into the place.**  A whole write through `&keyed` replaces the
   place's contents as the vector write does; `&S?` written null ends the record the place held,
   and a sibling argument naming that record is refused (`(B-Ref-Reshape)`); a function value
   is read as writing into the place (`swaps_ref_param`'s `CallRef` arm goes).  With no swap
   left, D and E emit nothing and go.  Meaning change: e1's `k_opt`, `k_hash` (`freeze:broken`,
   a CHANGELOG line).
+  *Part 1 built — the keyed write.*  `Parser::keyed_place` routes a `&` keyed parameter's
+  whole write through the in-place branch a `&` collection link takes (`OpReplaceKeyed` into
+  the place, `= []` included), and `assign_refvar_keyed`'s fresh store installed in the place
+  is gone.  Two defects came up on the way.  The install freed a FIELD place's holding
+  record (loft#2857, fixed by this part).  And @C188's forwarder copy covered records only,
+  so the in-place write would have reached the caller through a plain keyed forwarder; @C188
+  now takes a keyed whole write too (`OpReplaceKeyed` into the parameter), copying with the
+  callee's type id, and refuses the some-paths hand-off as it does a record's (a program that
+  compiled before: `freeze:broken`, CHANGELOG).  The vector twin of that forwarder defect is
+  on main (loft#2858): a `&vector` whole write has no op of its own (`h = []` and `h.clear()`
+  lower alike).  The parser now holds a `&vector` parameter's `=` in a block named
+  `Parser::VECTOR_REPLACE` (minting its `main_vector<E>` backing type there), and @C188 reads
+  that block as the whole write and copies the vector as `c = h` does; a bare clear stays a
+  mutation the caller sees.  e1: `k_hash` reads `1`; its protect is gone.
+  *Part 2 built — the static answers.*  A census (every call site where `call_may_displace`
+  armed one of the scope pass's three protect emitters, over 8716 suite, test, plan and
+  library programs) found none reached but e1's: loft#1287's plain-parameter mark, loft#2145's
+  view mark and loft#2195's sibling bracket were each the fallback for a shape that now has a
+  static answer.  The swaps left are a `&R?` written null or repointed (`r = r.left`), and a
+  call through a function value at a `&R?` (`value_whole`: at a `&R`, whatever function it
+  holds writes into the place, so `swaps_ref_param`'s `CallRef` arm keeps only that).  Each
+  is answered where it is made: the callee's `FreeRefIfDistinct` releases the record in place;
+  a plain argument naming that record is refused while it is live at the swap
+  (`released_sibling_refusal`, keyed on `dead_at_swap`: the swap a statement of the callee's
+  own, the plain parameter not read after it — `lift(slot, child) { slot = child; }` runs);
+  @C188 takes a swap `Set` as a whole write, so a plain `R?` forwarder copies (keeping a null
+  argument null) or is refused on some paths.  A generic monomorph's keyed `&T` whole write
+  became an `OpReplaceKeyed` into the place, as its concrete twin's.  The three emitters are
+  gone; the runtime half (the count, `free_displaced`'s test) is S6e's.  Meaning change: e1's
+  `k_opt` is refused (`freeze:broken`, CHANGELOG); `k_fn` compiles and answers as before.
 - **S6d — text (q14, q16): settled by `(F-ParamText)`, built.**  A `text` parameter is the
   argument's value at the call, so q14 answers `old+fresh` and q16 `[old]` — the (V) column.
   The q5 analysis's sentence "a `const text` that may share a `&text` place reads through the

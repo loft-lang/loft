@@ -155,7 +155,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
       // (An early exit answering a constant's view is no store the buffer can be renamed onto:
       // the tail takes `Bind`, below.)
       cview_exits = el_ex_copy::const_view_returns(e, mids) + el_ex_copy::const_view_deliveries(e, mids, rb);
-      if tail_buf < 0 && tail_store >= 0 && row >= 0 && cview_exits == 0 && len(el_ex_copy::returned_params(e, vars, mids, rb)) == 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::buffer_returns(mids, rb) && attr_nr(el::def(e, d), "__retbuf") >= 0 && starts_with(el_vars::name_of(vars, tail_store), "__vdb_") {
+      if tail_buf < 0 && tail_store >= 0 && row >= 0 && cview_exits == 0 && !el_ex_copy::field_copy_returns(e, mids, rb) && len(el_ex_copy::returned_params(e, vars, mids, rb)) == 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::buffer_returns(mids, rb) && attr_nr(el::def(e, d), "__retbuf") >= 0 && starts_with(el_vars::name_of(vars, tail_store), "__vdb_") {
         rename_onto(e, vars, rb, tail_store);
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
@@ -163,7 +163,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
           }
         }
         bl.result = [el_types::without_deps(el_types::base(result))];
-        bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: tail_store }]), bl.operators[0]] };
+        bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: tail_store }]), bl.operators[0]] };
         return ir::NdBlock { block: [bl] };
       }
       // The buffer still `__retbuf` and the tail a literal: every exit delivers into it, the
@@ -184,7 +184,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
         }
         b = ir::NdVar { n: rb };
         own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
-        bl.operators[-1] = el_ir::v_block([el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, bl.operators[-1], ir::NdInt { n: row }]), b], own, "one_buffer_vec_copy");
+        bl.operators[-1] = el_ir::v_block([el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, bl.operators[-1], ir::NdInt { n: row }]), b], own, "one_buffer_vec_copy");
         ps = el_ex_copy::returned_params(e, vars, bl.operators[0..len(bl.operators) - 1], rb);
         // (An exit answering a constant's view makes the tail `Bind` — the literal copied into a
         // buffer nobody renamed — and the body's result names no buffer.)
@@ -192,7 +192,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
         bl.result = [if result is TyOptional { ir::TyOptional { inner: lbt } } else { lbt }];
         // (The leading clear is the dense result's step: a `vector<T>?` tail clears on each path.)
         if !(result is TyOptional) {
-          bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b]), bl.operators[0]] };
+          bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), bl.operators[0]] };
         }
         return ir::NdBlock { block: [bl] };
       }
@@ -226,13 +226,14 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
           return code;
         }
         code = ir::NdBlock { block: [bl] };
-      } else if tail_buf < 0 && tail is NdIf && deliverable_arms(e, vars, tail) && row >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 {
+      } else if tail_buf < 0 && el_ex_null::vector_buffer(e, vars) >= 0 && row >= 0 && (((match tail { NdBlock { block: mtb0 } => if (mtb0[0].name == "scalar_match" || mtb0[0].name == "match") && len(mtb0[0].operators) > 0 { el_ir::unspan(mtb0[0].operators[-1]!) } else { tail }, _ => tail }) is NdIf && deliverable_arms(e, vars, match tail { NdBlock { block: mtb1 } => if (mtb1[0].name == "scalar_match" || mtb1[0].name == "match") && len(mtb1[0].operators) > 0 { el_ir::unspan(mtb1[0].operators[-1]!) } else { tail }, _ => tail })) || (calls(e, tail, "OpGetField") && place_root(e, tail) >= 0 && vars.vars[place_root(e, tail)]!.argument && !hidden_param(e, vars, place_root(e, tail)))) {
+        mvb = el_ex_null::vector_buffer(e, vars);
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = mid_deliver(e, vars, op, rb, row);
+            bl.operators[op#index] = mid_deliver(e, vars, op, mvb, row);
           }
         }
-        if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], rb) > allowed_nulls {
+        if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], mvb) > allowed_nulls {
           el::refuse(e, "a vector `return` before the body's end");
           return code;
         }
@@ -305,7 +306,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
         return ir::NdBlock { block: [bl] };
       }
       bl.result = [rown];
-      bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: renamed }]), bl.operators[0]] };
+      bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: renamed }]), bl.operators[0]] };
       return ir::NdBlock { block: [bl] };
     }
     // `Rename` over a tail call: the buffer renamed onto the call's own `__ref_N` on the first
@@ -317,7 +318,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
       }
       // (Renamed on this pass, the body keeps the bare result: Rust's block names no buffer.)
       bl.result = [if late_tail { el_types::without_deps(el_types::base(result)) } else { el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
-      bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: rcall }]), bl.operators[0]] };
+      bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: rcall }]), bl.operators[0]] };
       return ir::NdBlock { block: [bl] };
     }
   }
@@ -345,7 +346,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
       }
       abl.operators[-1] = deliver_arms(e, vars, atail, al, arec);
       if all_self && len(abl.operators) > 0 {
-        abl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: al }]), abl.operators[0]] };
+        abl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: al }]), abl.operators[0]] };
       }
       abl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb])];
       return ir::NdBlock { block: [abl] };
@@ -400,7 +401,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
       // (A dense result beside a `null` arm opens by clearing the local the buffer was renamed
       // onto, its first statement inside that `Insert` — Rust's head clear of a renamed buffer.)
       if !ropt && written_null_arm(e, tail_syntax(e, vars.body)) && vb != rb && len(rbl.operators) > 0 {
-        rbl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: vb }]), rbl.operators[0]] };
+        rbl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: vb }]), rbl.operators[0]] };
       }
       // (`materialize_vector_arms_into` copies every parameter arm into `vb`, so the settled
       // signature borrows only the renamed buffer, pruning any pass-1 `MergeAttr` parameter.)
@@ -688,8 +689,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
         if ntl >= 0 && nrow >= 0 && nbk >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
           el_trace::retpromo(e, vars, ntl, "Bind");
           b = ir::NdVar { n: rb };
-          copy = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, ir::NdVar { n: ntl }, ir::NdInt { n: nrow }]), el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: nbk }]), b] };
-          ob.operators[-1] = el_ir::respan(ob.operators[-1], el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [ir::NdVar { n: ntl }]), el_ir::cl(e, "OpNullRefSentinel", []), copy));
+          copy = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, ir::NdVar { n: ntl }, ir::NdInt { n: nrow }]), el::cl(e, "OpFreeRef", [ir::NdVar { n: nbk }]), b] };
+          ob.operators[-1] = el_ir::respan(ob.operators[-1], el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: ntl }]), el::cl(e, "OpNullRefSentinel", []), copy));
           ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
           return ir::NdBlock { block: [ob] };
         }
@@ -704,8 +705,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
             e.b.data.definitions[d].returned = [el_types::with_deps(vret0, el_types::deps(vret0) + [ba])];
           }
           b = ir::NdVar { n: rb };
-          copy = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, ir::NdVar { n: vtl }, ir::NdInt { n: nrow }]), b] };
-          ob.operators[-1] = el_ir::respan(ob.operators[-1], el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [ir::NdVar { n: vtl }]), el_ir::cl(e, "OpNullRefSentinel", []), copy));
+          copy = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, ir::NdVar { n: vtl }, ir::NdInt { n: nrow }]), b] };
+          ob.operators[-1] = el_ir::respan(ob.operators[-1], el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: vtl }]), el::cl(e, "OpNullRefSentinel", []), copy));
           ob.result = [ir::TyOptional { inner: if was_return { el_types::without_deps(el_types::base(result)) } else { el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) } }];
           return ir::NdBlock { block: [ob] };
         }
@@ -720,8 +721,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
           vtmp = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: vti } => vti, _ => ir::TyVoid }, dep: [vroot] });
           el_vars::set_defined(vars, vtmp);
           vb = ir::NdVar { n: rb };
-          vcopy = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [vb]), el_ir::cl(e, "OpAppendVector", [vb, ir::NdVar { n: vtmp }, ir::NdInt { n: nrow }]), vb] };
-          ob.operators[-1] = el_ir::respan(ob.operators[-1], ir::NdInsert { items: [el_ir::v_set(vtmp, ptl), el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [ir::NdVar { n: vtmp }]), el_ir::cl(e, "OpNullRefSentinel", []), vcopy)] });
+          vcopy = ir::NdInsert { items: [el::cl(e, "OpClearVector", [vb]), el::cl(e, "OpAppendVector", [vb, ir::NdVar { n: vtmp }, ir::NdInt { n: nrow }]), vb] };
+          ob.operators[-1] = el_ir::respan(ob.operators[-1], ir::NdInsert { items: [el_ir::v_set(vtmp, ptl), el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: vtmp }]), el::cl(e, "OpNullRefSentinel", []), vcopy)] });
           ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
           return ir::NdBlock { block: [ob] };
         }
@@ -957,7 +958,10 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     ret = el_types::with_deps(ret, el_types::deps(ret) + [ba]);
     e.b.data.definitions[d].returned = [ret];
   }
-  if len(bl.operators) == 0 || !el_types::deps(ret).contains(ba) {
+  if len(bl.operators) == 0 {
+    return code;
+  }
+  if !el_types::deps(ret).contains(ba) {
     el::refuse(e, "a function returning a vector from this tail: {el_ex_copy::tail_kind(e, vars, code)}");
     return code;
   }
@@ -999,9 +1003,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
       rb_node = ir::NdVar { n: buf };
       rv_node = ir::NdVar { n: rv };
       rv_own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]);
-      rv_clear = el_ir::cl(e, "OpClearVector", [rb_node]);
-      rv_append = el_ir::cl(e, "OpAppendVector", [rb_node, rv_node, ir::NdInt { n: row }]);
-      bl.operators[-1] = el_ir::v_block([el_ir::v_if(el_ir::cl(e, "OpDistinctStore", [rv_node, rb_node]), ir::NdInsert { items: [rv_clear, rv_append] }, ir::NdNull), rb_node], rv_own, "one_buffer_vec_copy");
+      rv_clear = el::cl(e, "OpClearVector", [rb_node]);
+      rv_append = el::cl(e, "OpAppendVector", [rb_node, rv_node, ir::NdInt { n: row }]);
+      bl.operators[-1] = el_ir::v_block([el_ir::v_if(el::cl(e, "OpDistinctStore", [rv_node, rb_node]), ir::NdInsert { items: [rv_clear, rv_append] }, ir::NdNull), rb_node], rv_own, "one_buffer_vec_copy");
       bl.result = [el_types::without_deps(el_types::base(result))];
     } else {
       if bk < 0 || row < 0 {
@@ -1010,7 +1014,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
       }
       rename_onto(e, vars, rb, bk);
       buf = bk;
-      bl.operators[-1] = ir::NdInsert { items: [el_ir::cl(e, "OpReplaceVector", [ir::NdVar { n: bk }, ir::NdVar { n: rv }, ir::NdInt { n: row }]), ir::NdVar { n: bk }] };
+      bl.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [ir::NdVar { n: bk }, ir::NdVar { n: rv }, ir::NdInt { n: row }]), ir::NdVar { n: bk }] };
       bl.result = [el_types::without_deps(el_types::base(result))];
     }
   } else if literal {
@@ -1038,12 +1042,12 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
       el_trace::retpromo(e, vars, if local >= 0 { local } else if tsubj >= 0 { tsubj } else if tuple_tail >= 0 { tuple_tail } else { place_root(e, tail) }, "Bind");
     }
     // port: control.rs materialize_vector_return_into (loft#2694, @FR-F-Ret)
-    vclear = el_ir::cl(e, "OpClearVector", [b]);
-    vappend = el_ir::cl(e, "OpAppendVector", [b, src, ir::NdInt { n: rec }]);
+    vclear = el::cl(e, "OpClearVector", [b]);
+    vappend = el::cl(e, "OpAppendVector", [b, src, ir::NdInt { n: rec }]);
     ldeps = if local >= 0 { el_types::deps(el_vars::tp(vars, local)) } else { [] };
     single_lit = local >= 0 && !vars.vars[local].argument && count_syn_assigns(e, vars.body, el_vars::name_of(vars, local)) == 1 && len(ldeps) > 0 && len([for ld in ldeps if ld < 0 || ld >= len(vars.vars) || !starts_with(el_vars::name_of(vars, ld), "__vdb") { 1 }]) == 0;
     vcopy_ops: vector<ir::Node> = if local >= 0 && local != rb && !single_lit {
-      [el_ir::v_if(el_ir::cl(e, "OpDistinctStore", [src, b]), ir::NdInsert { items: [vclear, vappend] }, ir::NdNull), b]
+      [el_ir::v_if(el::cl(e, "OpDistinctStore", [src, b]), ir::NdInsert { items: [vclear, vappend] }, ir::NdNull), b]
     } else {
       [vclear, vappend, b]
     };
@@ -1053,7 +1057,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     el::refuse(e, "a function returning a vector from this tail: {el_ex_copy::tail_kind(e, vars, code)}");
     return code;
   }
-  bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: buf }]), bl.operators[0]] };
+  bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: buf }]), bl.operators[0]] };
   ir::NdBlock { block: [bl] }
 }
 
@@ -1142,7 +1146,7 @@ pub fn lambda_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
         bl.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
       } else {
         bl.operators[-1] = el_ir::respan(bl.operators[-1], el_ex_null::buffer_chain(ir::NdCall { def_nr: rcd, args: nargs }, rb, result));
-        bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: rb }]), bl.operators[0]] };
+        bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: rb }]), bl.operators[0]] };
         bl.result = [el_types::without_deps(el_types::base(result))];
       }
       d = e.context;
@@ -1203,7 +1207,7 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     if crec >= 0 {
       cb = ir::NdVar { n: rb };
       cown = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
-      bl.operators[-1] = el_ir::v_block([el_ir::cl(e, "OpClearVector", [cb]), el_ir::cl(e, "OpAppendVector", [cb, bl.operators[-1], ir::NdInt { n: crec }]), cb], cown, "borrow_tail_copy_104");
+      bl.operators[-1] = el_ir::v_block([el::cl(e, "OpClearVector", [cb]), el::cl(e, "OpAppendVector", [cb, bl.operators[-1], ir::NdInt { n: crec }]), cb], cown, "borrow_tail_copy_104");
       bl.result = [el_types::without_deps(el_types::base(result))];
       cba = attr_nr(el::def(e, e.context), "__retbuf");
       cret = el::def(e, e.context).returned[0];
@@ -1254,10 +1258,10 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     el_trace::retpromo(e, vars, lbk, "Bind");
   }
   own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
-  bl.operators[-1] = el_ir::v_block([el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, bl.operators[-1], ir::NdInt { n: rec }]), b], own, "one_buffer_vec_copy");
+  bl.operators[-1] = el_ir::v_block([el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, bl.operators[-1], ir::NdInt { n: rec }]), b], own, "one_buffer_vec_copy");
   // (A `vector<T>?` result opens with no clear of its own and keeps its `?` on the body.)
   if !(result is TyOptional) {
-    bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b]), bl.operators[0]] };
+    bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), bl.operators[0]] };
     bl.result = [el_types::without_deps(el_types::base(result))];
   }
   d = e.context;
@@ -1394,29 +1398,29 @@ pub fn vector_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer
       if v == rb || el_types::deps(t).contains(rb) || !(el_types::base(t) is TyVector) {
         return n;
       }
-      seq = [el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, n, ir::NdInt { n: rec }])];
+      seq = [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, n, ir::NdInt { n: rec }])];
       if !vars.vars[v]!.skip_free {
         if proxy_says_owned(vars, v) && vars.work_refs.contains(v) && !vars.vars[v]!.argument {
-          seq += [el_ir::cl(e, "OpFreeRef", [n])];
+          seq += [el::cl(e, "OpFreeRef", [n])];
           consumed += [v];
         } else {
           for dp in el_types::deps(t) {
             if vars.vars[dp] != null && !vars.vars[dp]!.argument && proxy_says_owned(vars, dp) {
-              seq += [el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: dp }])];
+              seq += [el::cl(e, "OpFreeRef", [ir::NdVar { n: dp }])];
             }
           }
         }
       }
       ir::NdInsert { items: seq + [b] }
     },
-    NdTupleGet { var: _, idx: _ } => ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, n, ir::NdInt { n: rec }]), b] },
+    NdTupleGet { var: _, idx: _ } => ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, n, ir::NdInt { n: rec }]), b] },
     _ => n
   }
 }
 
 // port: control.rs push_arm_free — `OpFreeRef(local)` placed before the arm's value.
 pub fn push_arm_free(e: el::El, arm: ir::Node, local: integer) -> ir::Node {
-  free = el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: local }]);
+  free = el::cl(e, "OpFreeRef", [ir::NdVar { n: local }]);
   match arm {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: push_arm_free(e, inner, local) },
     NdInsert { items } => {
@@ -1516,8 +1520,8 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
               lv = if lb.name == "Vector" && len(lb.operators) > 0 { match el_ir::unspan(lb.operators[-1]!) { NdVar { n: vn } => vn, _ => -1 } } else { -1 };
               if lv >= 0 && crec >= 0 && el_ir::unspan(t) == ir::NdVar { n: cq } {
                 b0 = ir::NdVar { n: rb };
-                lb.operators[-1] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b0]), el_ir::cl(e, "OpAppendVector", [b0, ir::NdVar { n: lv }, ir::NdInt { n: crec }]), el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: lv }]), b0] };
-                ta = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b0]), el_ir::cl(e, "OpAppendVector", [b0, t, ir::NdInt { n: crec }]), el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: lv }]), b0] };
+                lb.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b0]), el::cl(e, "OpAppendVector", [b0, ir::NdVar { n: lv }, ir::NdInt { n: crec }]), el::cl(e, "OpFreeRef", [ir::NdVar { n: lv }]), b0] };
+                ta = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b0]), el::cl(e, "OpAppendVector", [b0, t, ir::NdInt { n: crec }]), el::cl(e, "OpFreeRef", [ir::NdVar { n: lv }]), b0] };
                 bl.operators[-1] = ir::NdIf { cond: cond, t: ta, f: ir::NdBlock { block: [lb] } };
                 bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), [cq])];
                 return ir::NdBlock { block: [bl] };
@@ -1526,8 +1530,8 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
             NdCall { def_nr: fd, args: fa } => {
               if el::def(e, fd).name == "OpGetDbRef" && e.closure_var >= 0 && len(fa) > 0 && el_ir::unspan(fa[0]!) == ir::NdVar { n: e.closure_var } && crec >= 0 && el_ir::unspan(t) == ir::NdVar { n: cq } {
                 b0 = ir::NdVar { n: rb };
-                ta = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b0]), el_ir::cl(e, "OpAppendVector", [b0, t, ir::NdInt { n: crec }]), b0] };
-                ca = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b0]), el_ir::cl(e, "OpAppendVector", [b0, f, ir::NdInt { n: crec }]), b0] };
+                ta = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b0]), el::cl(e, "OpAppendVector", [b0, t, ir::NdInt { n: crec }]), b0] };
+                ca = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b0]), el::cl(e, "OpAppendVector", [b0, f, ir::NdInt { n: crec }]), b0] };
                 bl.operators[-1] = ir::NdIf { cond: cond, t: ta, f: ca };
                 bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), [cq])];
                 return ir::NdBlock { block: [bl] };
@@ -1581,9 +1585,9 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
         nlit = match nf { NdBlock { block: nfb } => if nfb[0].name == "Vector" && len(nfb[0].operators) > 0 { match el_ir::unspan(nfb[0].operators[-1]!) { NdVar { n: nlv } => nlv, _ => -1 } } else { -1 }, _ => -1 };
         if nrec >= 0 && nown >= 0 && nlit >= 0 && el_ir::unspan(nt) == ir::NdVar { n: nsub } {
           nb0 = ir::NdVar { n: rb };
-          nta = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [nb0]), el_ir::cl(e, "OpAppendVector", [nb0, nt, ir::NdInt { n: nrec }]), el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: nown }]), nb0] };
+          nta = ir::NdInsert { items: [el::cl(e, "OpClearVector", [nb0]), el::cl(e, "OpAppendVector", [nb0, nt, ir::NdInt { n: nrec }]), el::cl(e, "OpFreeRef", [ir::NdVar { n: nown }]), nb0] };
           nfl = match nf { NdBlock { block: nfb2 } => nfb2[0], _ => return code };
-          nfl.operators[-1] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [nb0]), el_ir::cl(e, "OpAppendVector", [nb0, ir::NdVar { n: nlit }, ir::NdInt { n: nrec }]), nb0] };
+          nfl.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [nb0]), el::cl(e, "OpAppendVector", [nb0, ir::NdVar { n: nlit }, ir::NdInt { n: nrec }]), nb0] };
           nb.operators[1] = el_ir::respan(nb.operators[1]!, ir::NdIf { cond: ncond, t: nta, f: ir::NdBlock { block: [nfl] } });
           bl.operators[-1] = el_ir::respan(bl.operators[-1]!, ir::NdBlock { block: [nb] });
           bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb])];
@@ -1628,8 +1632,8 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
               llv = if llb.name == "Vector" && len(llb.operators) > 0 { match el_ir::unspan(llb.operators[-1]!) { NdVar { n: lvn } => lvn, _ => -1 } } else { -1 };
               if llv >= 0 && lrec >= 0 && lbk >= 0 && el_ir::unspan(lt) == ir::NdVar { n: cl } {
                 lb0 = ir::NdVar { n: rb };
-                llb.operators[-1] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [lb0]), el_ir::cl(e, "OpAppendVector", [lb0, ir::NdVar { n: llv }, ir::NdInt { n: lrec }]), el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: llv }]), lb0] };
-                lta = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [lb0]), el_ir::cl(e, "OpAppendVector", [lb0, lt, ir::NdInt { n: lrec }]), el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: lbk }]), el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: llv }]), lb0] };
+                llb.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [lb0]), el::cl(e, "OpAppendVector", [lb0, ir::NdVar { n: llv }, ir::NdInt { n: lrec }]), el::cl(e, "OpFreeRef", [ir::NdVar { n: llv }]), lb0] };
+                lta = ir::NdInsert { items: [el::cl(e, "OpClearVector", [lb0]), el::cl(e, "OpAppendVector", [lb0, lt, ir::NdInt { n: lrec }]), el::cl(e, "OpFreeRef", [ir::NdVar { n: lbk }]), el::cl(e, "OpFreeRef", [ir::NdVar { n: llv }]), lb0] };
                 bl.operators[-1] = el_ir::respan(bl.operators[-1]!, ir::NdIf { cond: lcond, t: lta, f: ir::NdBlock { block: [llb] } });
                 bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb])];
                 return ir::NdBlock { block: [bl] };
@@ -1808,7 +1812,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   b = ir::NdVar { n: rb };
   if param {
     own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
-    copy_in = el_ir::v_block([el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, tail, ir::NdInt { n: rec }]), b], own, "borrow_tail_copy_104");
+    copy_in = el_ir::v_block([el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, tail, ir::NdInt { n: rec }]), b], own, "borrow_tail_copy_104");
     // A NULLABLE answer is copied where present (loft30-gate e2652f44a): the view held in a
     // skip-free `_fwd_elm_N`, answered as it is where null.
     if result is TyOptional {
@@ -1816,8 +1820,8 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
       el_vars::set_defined(vars, fwd);
       el_vars::set_skip_free(vars, fwd, "copy_borrow_tail_into_retbuf");
       fv = ir::NdVar { n: fwd };
-      inner = el_ir::v_block([el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, fv, ir::NdInt { n: rec }]), b], own, "borrow_tail_copy_104");
-      copy_in = el_ir::v_block([el_ir::v_set(fwd, tail), el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [fv]), fv, inner)], own, "borrow_tail_copy_104");
+      inner = el_ir::v_block([el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, fv, ir::NdInt { n: rec }]), b], own, "borrow_tail_copy_104");
+      copy_in = el_ir::v_block([el_ir::v_set(fwd, tail), el_ir::v_if(el::cl(e, "OpVectorIsNull", [fv]), fv, inner)], own, "borrow_tail_copy_104");
     }
     bl.operators[-1] = copy_in;
     if result is TyOptional && !((bl.result[0] ?? ir::TyVoid) is TyOptional) {
@@ -1836,7 +1840,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   if one >= 0 && !(result is TyOptional) && starts_with(el_vars::name_of(vars, one), "__vdb_") {
     rename_onto(e, vars, rb, one);
     bl.result = [el_types::without_deps(el_types::base(result))];
-    bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: one }]), bl.operators[0]] };
+    bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: one }]), bl.operators[0]] };
     return ir::NdBlock { block: [bl] };
   }
   // Read before the tail is rewritten: `tail` views the statement the delivery replaces.
@@ -1867,7 +1871,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   }
   bl.result = [if result is TyOptional { ir::TyOptional { inner: answered } } else { answered }];
   if null_head {
-    bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: dbuf }]), bl.operators[0]] };
+    bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: dbuf }]), bl.operators[0]] };
   }
   ir::NdBlock { block: [bl] }
 }
@@ -2586,7 +2590,7 @@ pub fn syntax_arm(e: el::El, n: integer) -> boolean {
 fn null_arms_as_sentinel(e: el::El, n: ir::Node) -> ir::Node {
   match n {
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: null_arms_as_sentinel(e, t), f: null_arms_as_sentinel(e, f) },
-    NdNull => el_ir::cl(e, "OpNullRefSentinel", []),
+    NdNull => el::cl(e, "OpNullRefSentinel", []),
     _ => n
   }
 }
@@ -2630,9 +2634,9 @@ fn deliver_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, r
         db = el_types::deps(bl.result[0] ?? ir::TyVoid)[0] ?? -1;
         b = ir::NdVar { n: rb };
         bl.operators[-1] = ir::NdInsert { items: [
-          el_ir::cl(e, "OpClearVector", [b]),
-          el_ir::cl(e, "OpAppendVector", [b, bl.operators[-1]!, ir::NdInt { n: rec }]),
-          el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: db }]),
+          el::cl(e, "OpClearVector", [b]),
+          el::cl(e, "OpAppendVector", [b, bl.operators[-1]!, ir::NdInt { n: rec }]),
+          el::cl(e, "OpFreeRef", [ir::NdVar { n: db }]),
           b
         ] };
         return ir::NdBlock { block: [bl] };
@@ -2672,13 +2676,13 @@ fn deliver_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, r
       cap_read = el::def(e, def_nr).name == "OpGetDbRef" && e.closure_var >= 0 && len(args) == 2 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var };
       if projection_op(el::def(e, def_nr).name) || cap_read || el::def(e, def_nr).name == "OpConstRef" {
         b = ir::NdVar { n: rb };
-        return ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, n, ir::NdInt { n: rec }]), b] };
+        return ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, n, ir::NdInt { n: rec }]), b] };
       }
       n
     },
     NdTupleGet { var: _ } => {
       b = ir::NdVar { n: rb };
-      ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, n, ir::NdInt { n: rec }]), b] }
+      ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, n, ir::NdInt { n: rec }]), b] }
     },
     // A parameter an arm answers is copied into the buffer; it keeps its own store.  A local of
     // the body (`Bind` beside the renamed one) is copied in too, and the literal store it was
@@ -2693,16 +2697,16 @@ fn deliver_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, r
         for fd in el_types::deps(el_vars::tp(vars, av)) {
           fnm = el_vars::name_of(vars, fd);
           if fd != rb && !vars.vars[fd].argument && (starts_with(fnm, "__vdb_") || starts_with(fnm, "__ref_")) {
-            frees += [el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: fd }])];
+            frees += [el::cl(e, "OpFreeRef", [ir::NdVar { n: fd }])];
           }
         }
       }
       lcopy = ir::NdInsert { items: [
-        el_ir::cl(e, "OpClearVector", [ir::NdVar { n: rb }]),
-        el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: rb }, n, ir::NdInt { n: rec }])
+        el::cl(e, "OpClearVector", [ir::NdVar { n: rb }]),
+        el::cl(e, "OpAppendVector", [ir::NdVar { n: rb }, n, ir::NdInt { n: rec }])
       ] + frees + [ir::NdVar { n: rb }] };
       // (A nullable local is copied where present: null answers the sentinel.)
-      if el_vars::tp(vars, av) is TyOptional { el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [n]), el_ir::cl(e, "OpNullRefSentinel", []), lcopy) } else { lcopy }
+      if el_vars::tp(vars, av) is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [n]), el::cl(e, "OpNullRefSentinel", []), lcopy) } else { lcopy }
     },
     _ => n
   }
@@ -3071,7 +3075,7 @@ pub fn grown_tail(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
     kept = [for ra in el_types::deps(gdef.returned[0] ?? ir::TyVoid) if ra >= 0 && ra < len(gdef.attributes) && (gdef.attributes[ra]!.hidden || gv_deps.contains(el_vars::var(vars, gdef.attributes[ra]!.name))) { ra }];
     e.b.data.definitions[e.context].returned = [el_types::with_deps(gdef.returned[0] ?? ir::TyVoid, kept)];
   }
-  bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: gv }]), bl.operators[0]] };
+  bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: gv }]), bl.operators[0]] };
   ir::NdBlock { block: [bl] }
 }
 
@@ -3306,7 +3310,7 @@ fn deliver_opt_vector_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integ
       b = deliver_opt_vector_arm(e, vars, f, rb, nrow);
       if a == null || b == null { null } else { ir::NdIf { cond: cond, t: a!, f: b! } }
     },
-    NdNull => el_ir::cl(e, "OpNullRefSentinel", []),
+    NdNull => el::cl(e, "OpNullRefSentinel", []),
     NdVar { n: av } => if av >= 0 && av < len(vars.vars) && !vars.vars[av].argument && el_types::base(el_vars::tp(vars, av)) is TyVector {
       av_bk = -1;
       for avd in el_types::deps(el_vars::tp(vars, av)) {
@@ -3315,9 +3319,9 @@ fn deliver_opt_vector_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integ
         }
       }
       vb = ir::NdVar { n: rb };
-      vitems: vector<ir::Node> = [el_ir::cl(e, "OpClearVector", [vb]), el_ir::cl(e, "OpAppendVector", [vb, ir::NdVar { n: av }, ir::NdInt { n: nrow }])];
+      vitems: vector<ir::Node> = [el::cl(e, "OpClearVector", [vb]), el::cl(e, "OpAppendVector", [vb, ir::NdVar { n: av }, ir::NdInt { n: nrow }])];
       if av_bk >= 0 {
-        vitems += [el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: av_bk }])];
+        vitems += [el::cl(e, "OpFreeRef", [ir::NdVar { n: av_bk }])];
       }
       vitems += [vb];
       ir::NdInsert { items: vitems }
@@ -3356,8 +3360,8 @@ fn deliver_opt_vector_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integ
         return null;
       }
       b = ir::NdVar { n: rb };
-      cp = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, ir::NdVar { n: av }, ir::NdInt { n: nrow }]), b] };
-      ab.operators[-1] = el_ir::respan(ab.operators[-1]!, el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [ir::NdVar { n: av }]), el_ir::cl(e, "OpNullRefSentinel", []), cp));
+      cp = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, ir::NdVar { n: av }, ir::NdInt { n: nrow }]), b] };
+      ab.operators[-1] = el_ir::respan(ab.operators[-1]!, el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: av }]), el::cl(e, "OpNullRefSentinel", []), cp));
       ir::NdBlock { block: [ab] }
     },
     _ => null
@@ -3498,8 +3502,8 @@ fn rewrite_forwarder_bind(e: el::El, n: ir::Node, v: integer, fwd: integer, rec_
     NdSet { var, inner } => if mints_into_buffer(e, v, var, inner) {
       el_ir::v_block([
         el_ir::v_set(fwd, inner),
-        el_ir::cl(e, "OpClearVector", [ir::NdVar { n: v }]),
-        el_ir::cl(e, "OpAdoptVector", [ir::NdVar { n: v }, ir::NdVar { n: fwd }, ir::NdInt { n: rec_tp }])
+        el::cl(e, "OpClearVector", [ir::NdVar { n: v }]),
+        el::cl(e, "OpAdoptVector", [ir::NdVar { n: v }, ir::NdVar { n: fwd }, ir::NdInt { n: rec_tp }])
       ], ir::TyVoid, "fwd_bind_409")
     } else {
       ir::NdSet { var: var, inner: rewrite_forwarder_bind(e, inner, v, fwd, rec_tp) }
@@ -3597,7 +3601,7 @@ pub fn capture_tail_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   kt = ir::NdInt { n: el::def(e, td).known_type };
   b = ir::NdVar { n: rb };
   owned = ir::TyReference { n: td, dep: [rb] };
-  copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return");
+  copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return");
   // (`ref_return`'s tail work ref — `SkipInnerRef` on the first pass, `Bind { substitute }` on
   // the second — is minted and retired unless `rb` itself is that grown work ref.)
   tw = el_vars::work_ref(vars, ir::TyReference { n: td, dep: [] });
@@ -3605,7 +3609,7 @@ pub fn capture_tail_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
     el_trace::retpromo(e, vars, tw, "Bind");
     el_vars::unregister_work_ref(vars, tw);
   }
-  bl.operators[-1] = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [tail]), el_ir::cl(e, "OpNullRefSentinel", []), copy);
+  bl.operators[-1] = el_ir::v_if(el::cl(e, "OpRefIsNull", [tail]), el::cl(e, "OpNullRefSentinel", []), copy);
   d = e.context;
   ba = attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
   ret = el::def(e, d).returned[0];
@@ -3637,8 +3641,8 @@ pub fn ncc_capture_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: inte
   owned = el_types::with_deps(el_types::without_deps(el_vars::tp(vars, rb)), [rb]);
   match el_ir::unspan(nb.operators[-1]!) {
     NdIf { cond, t, f } => {
-      ct = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [t, b, kt]), b], owned, "materialized_view_return");
-      cf = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [f, b, kt]), b], owned, "materialized_view_return");
+      ct = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [t, b, kt]), b], owned, "materialized_view_return");
+      cf = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [f, b, kt]), b], owned, "materialized_view_return");
       nb.operators[-1] = el_ir::v_if(cond, ct, cf);
     },
     _ => { return null; }
@@ -3694,8 +3698,8 @@ pub fn capture_if_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
         cap = closure_rooted(e, al);
         sentinel = match al { NdCall { def_nr, args } => len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel", _ => false };
         if cap {
-          copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [al, b, kt]), b], owned, "materialized_view_return");
-          ab.operators[-1] = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [al]), el_ir::cl(e, "OpNullRefSentinel", []), copy);
+          copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [al, b, kt]), b], owned, "materialized_view_return");
+          ab.operators[-1] = el_ir::v_if(el::cl(e, "OpRefIsNull", [al]), el::cl(e, "OpNullRefSentinel", []), copy);
           if el_types::base(ab.result[0] ?? ir::TyVoid) is TyReference {
             ab.result = [owned];
           }
@@ -3707,7 +3711,7 @@ pub fn capture_if_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
           }
           arms += [ir::NdBlock { block: [ab] }];
         } else if heap_def(ab.result[0] ?? ir::TyVoid) == td && len(el_types::deps(ab.result[0] ?? ir::TyVoid)) == 0 {
-          arms += [el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [arm, b, kt]), b], owned, "materialized_view_return")];
+          arms += [el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [arm, b, kt]), b], owned, "materialized_view_return")];
         } else {
           return null;
         }
@@ -3965,7 +3969,7 @@ pub fn object_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, rb: integ
     match y {
       NdCall { def_nr, args } => {
         if el::def(e, def_nr).name == "OpDatabase" {
-          live = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [r]), ir::NdBoolean { b: false }, el_ir::cl(e, "OpConvBoolFromRef", [r]));
+          live = el_ir::v_if(el::cl(e, "OpRefIsNull", [r]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [r]));
           y = el_ir::v_if(live, ir::NdNull, y);
         }
       },

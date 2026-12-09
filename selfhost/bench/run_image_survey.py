@@ -275,7 +275,7 @@ def main():
         # exhausted`), so it is a development build — a measurement, not what ships.
         # `LOFT_RUNNER_BIN`: a runner already built from this tree (the build is minutes).
         prebuilt = os.environ.get("LOFT_RUNNER_BIN")
-        libs = (os.path.join(root, "selfhost", "src"), os.path.join(root, "selfhost", "crt", "src"))
+        libs = scratch.selfhost_lib_dirs(root)
         if prebuilt:
             runner = prebuilt
         elif o.front:

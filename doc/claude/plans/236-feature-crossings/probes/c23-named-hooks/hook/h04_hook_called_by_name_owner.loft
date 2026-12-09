@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// the hook is callable by name; on an owner the run stops at its second run.
+// TODAY: error: a value was released twice
+struct H { id: integer }
+fn OpDrop(self: H) { println("drop {self.id}"); }
+fn close(h: H) { h.OpDrop(); }
+fn main() { h = H { id: 7 }; close(h); println("end"); }

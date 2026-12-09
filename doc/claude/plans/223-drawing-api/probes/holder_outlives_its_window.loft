@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // A holder returned out of the block its owner lives in.
-// Today: "close win 4 after 0 draws" BEFORE "after the window ended: 1" — the holder draws on
-// a closed window.  Wanted: the window lives as long as the holder, or a refusal.
+// Holds when: "after the window ended: 1" BEFORE "close win 4 after 1 draws" — the window lives
+// as long as the holder (loft#2859: before it, the window closed first, with 0 draws).
 
 struct Kept { depth: boolean, blend: integer }
 struct Win { handle: integer, draws: integer, kept: Kept }

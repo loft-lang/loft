@@ -610,16 +610,22 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
               _ => -1
             };
           }
-          if sd >= 0 && el::def(e, sd).source != el::STD_SOURCE {
-            if element_is_link_word(e, sd) {
-              el_t = ir::TyOptional { inner: ir::TyReference { n: sd, dep: [] } };
-            } else {
-              close = args[0];
-              match e.p.nodes[args[0]] { STy { at: ia } => { close = ia; }, _ => {} }
-              while close < len(e.p.src) && !(e.p.src[close] is Gt || e.p.src[close] is GtGlued) {
-                close += 1;
+          // `@FR-N-Shape`: a generic instance is registered under source 0 whatever its template's
+          // source, so check the template's source when `instance_of` is set.
+          if sd >= 0 {
+            sd_def = el::def(e, sd);
+            sd_origin = if sd_def.instance_of != el::NONE && sd_def.instance_of >= 0 && env_variable("LOFT_NO_INSTANCE_ELEM_ORIGIN") == null { el::def(e, sd_def.instance_of).source } else { sd_def.source };
+            if sd_origin != el::STD_SOURCE {
+              if element_is_link_word(e, sd) {
+                el_t = ir::TyOptional { inner: ir::TyReference { n: sd, dep: [] } };
+              } else {
+                close = args[0];
+                match e.p.nodes[args[0]] { STy { at: ia } => { close = ia; }, _ => {} }
+                while close < len(e.p.src) && !(e.p.src[close] is Gt || e.p.src[close] is GtGlued) {
+                  close += 1;
+                }
+                el_t = ir::TyEnum { n: nullable_enum_for(e, sd, el::pos_at(e, close + 1)), is_ref: true, dep: [] };
               }
-              el_t = ir::TyEnum { n: nullable_enum_for(e, sd, el::pos_at(e, close + 1)), is_ref: true, dep: [] };
             }
           }
         }
@@ -697,9 +703,20 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         c = if name == "trie" { ir::TyTrie { n: sub, key: keys[0], dep: [] } } else { ir::TyRadix { n: sub, names: names, dep: [] } };
         return if nullable { ir::TyOptional { inner: c } } else { c };
       }
-      // `sub_type`'s iterator arm: a generator's `iterator<T>`, carried for a plain scalar, a text
-      // or a record `T`.
-      if name == "iterator" && member == "" && len(args) == 1 && !elem_null && len(keys) == 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" && !nullable {
+      // `sub_type`'s iterator arm: a generator's or cursor's `iterator<T>` / `iterator<T[#count, ...]>`.
+      if name == "iterator" && member == "" && len(args) == 1 && !elem_null && len(dl) == 0 && limit == null && !not_null && assoc == "" && !nullable {
+        keeps = 0;
+        for k in keys {
+          bit = if k == "#count" { 1 } else if k == "#last" { 2 } else if k == "#break" { 4 } else if k == "#remove" { 8 } else if k == "#index" { 16 } else { 0 };
+          if bit == 0 {
+            if !e.first_pass {
+              written = if k != "" { "`{k}` " } else { "" };
+              el::diag_error(e, at, "{written}is not an attribute a cursor keeps — write `#count`, `#index`, `#last`, `#remove` or `#break` between the brackets");
+            }
+          } else {
+            keeps = keeps | bit;
+          }
+        }
         step = parse_type(e, args[0]);
         if step == null {
           return null;
@@ -715,7 +732,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
             return null;
           }
         }
-        return ir::TyIterator { step: step!, inner: ir::TyNull };
+        return ir::TyIterator { step: step!, inner: ir::TyNull, keeps: keeps };
       }
       // `sub_type`'s `reference` arm: a record `T` — in a struct field the POINTER (#328), the
       // marker dep selecting its 12-byte `DbRef` layout; anywhere else the record itself.
