@@ -406,17 +406,21 @@ fn admit(
     // in this pass; the next pass binds it again, from the copy, before reading it.  A user
     // local keeps the whole question: it may hold an element from before the switch.
     let switched = facts.order.switched_at(site);
-    let (through_switch, viewers): (HashSet<u16>, HashSet<u16>) =
-        viewers.into_iter().partition(|&w| {
-            switched.contains(&w)
-                || (!switched.is_empty()
-                    && func.is_compiler_generated(w)
-                    && !reaches_avoiding(func, w, local, &switched))
-        });
-    let later: HashSet<u16> = through_switch
-        .into_iter()
-        .filter(|w| !switched.contains(w))
-        .collect();
+    let (viewers, later) = if switched.is_empty() {
+        (viewers, HashSet::new())
+    } else {
+        let (through_switch, viewers): (HashSet<u16>, HashSet<u16>) =
+            viewers.into_iter().partition(|&w| {
+                switched.contains(&w)
+                    || (func.is_compiler_generated(w)
+                        && !reaches_avoiding(func, w, local, &switched))
+            });
+        let later: HashSet<u16> = through_switch
+            .into_iter()
+            .filter(|w| !switched.contains(w))
+            .collect();
+        (viewers, later)
+    };
     if facts.order.read_across(site, &viewers) || facts.order.read_after(site, &later) {
         return Err("a view of the local is read across the call");
     }
