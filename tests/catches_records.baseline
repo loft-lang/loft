@@ -69,3 +69,5 @@ rules/rewrites/R-DeferredCopy/a-reference-derived-from-a-deferred-copy-moves-wit
 rules/rewrites/R-RefillText/a-kept-elements-text-write-blocks-the-mint-hoist-and-reads-stay-right.loft	LOFT_NO_WORK_BUFFER_POOL	MISS
 rules/types/N-Join/2478-an-inferred-local-bound-from-a-function-declared-below-joins-its-null.loft	LOFT_NO_LATE_CALL_JOIN	MISS
 rules/types/N-Shape/a-nullable-element-of-a-generic-instance-holds-absence.loft	LOFT_NO_INSTANCE_ELEM_ORIGIN	MISS
+rules/calls/F-ParamRebind/a-plain-keyed-parameter-handed-to-a-callee-that-writes-it-whole-keeps-the-callers-collection.loft	LOFT_NO_PARAM_HANDOFF_COPY	MISS
+rules/calls/F-ParamRebind/2858-a-plain-vector-parameter-handed-to-a-callee-that-writes-it-whole-keeps-the-callers-vector.loft	LOFT_NO_PARAM_HANDOFF_COPY	MISS
