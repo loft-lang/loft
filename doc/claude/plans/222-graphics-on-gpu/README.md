@@ -13,10 +13,10 @@ the 23 steps with their code references, and one comment per result; this file i
 **Steps 1–16 SHIPPED 2026-11-20** as `graphics` 0.14.0, `stage` 0.21.0, `gpu` 0.4.1 and
 `gpu_gl` 0.3.2.  Steps 6c, 6d, 6f, 18–21 and 23 are built in loft-libs-graphics#120
 (`graphics` 0.14.1, `stage` 0.21.1, `gpu` 0.4.2, `gpu_gl` 0.3.3, `gpu_vulkan` and `gpu_metal`
-0.2.2).  **Open: step 22** (the browser, which @PLN223 routed here as its C2), a Metal source
-for graphics' one shader of its own (the wipe: a clear inside a scissor; painting and sprites
-carry Metal through `gpu_paint` since @PLN223 B2), and the timings T1–T7 below.  Step 17 moved
-to [@PLN223](../223-drawing-api/README.md) B2, done there.
+0.2.2).  Step 22 (the browser, which @PLN223 routed here as its C2) and a Metal source for
+graphics' one shader of its own (the wipe: a clear inside a scissor) are built in
+loft-libs-graphics#142 (`graphics` 0.16.1, `gpu_gl` 0.3.9).  **Open: the timings T1–T7 below.**
+Step 17 moved to [@PLN223](../223-drawing-api/README.md) B2, done there.
 
 ## Goal
 
@@ -37,8 +37,8 @@ the hardware.
 | 1–3 | Probes: a shader's loose uniforms into one block; window switches as pipeline state; cost per draw | done; the cost on a real GPU's OpenGL is unmeasured (T1 below) |
 | 4–6 (A) | `gpu` 0.4.0: `DEPTH_WRITE`, which a clear inside a scissor needs | shipped |
 | 6b | A checked build of `gpu_gl` (`GPU_GL_CHECKED`): KHR_debug, an error read per call, a handle register, freed pipelines poisoned | shipped, `gpu_gl` 0.3.1 |
-| 6c | An AddressSanitizer leg: `asan/` (a compiler wrapper, a runner, a self-test that must see a use after free) and `.github/workflows/sanitize.yml` | built, #120; the workflow has not run on GitHub |
-| 6d | The handle register as `gpu/c/gpu_register.h`; `GPU_VULKAN_CHECKED`, and a Metal twin | built, #120; Metal never built on a Mac |
+| 6c | An AddressSanitizer leg: `asan/` (a compiler wrapper, a runner, a self-test that must see a use after free) and `.github/workflows/sanitize.yml` | built, #120; runs green on GitHub (#142's run) |
+| 6d | The handle register as `gpu/c/gpu_register.h`; `GPU_VULKAN_CHECKED`, and a Metal twin | built, #120; the Metal twin runs on a Mac since #142 (`gpu_metal/tests/host.loft` under `GPU_METAL_CHECKED`) |
 | 6e | A device keeps its backend, and so does what it makes | shipped, `gpu` 0.4.1 |
 | 6f | 300 windows opened in a row fail some runs under load: an X server starts over when its last client leaves and drops the connection that arrives meanwhile; the retry missed EPIPE and a clean end of file | fixed in gpu_gl and gpu_vulkan, #120: 4 of 8 passing became 8 of 8 |
 | 7–12 (B) | `shader_rewrite.loft`, `on_gpu.loft`: uniforms by name onto a block, kept state onto pipelines, a frame as passes | shipped |
@@ -47,7 +47,7 @@ the hardware.
 | 18 | graphics on `gpu_record` with no display: `open_window_on(table, …)`, every shader carrying a source for the recorder, `tests/recorded.loft` | built, #120 |
 | 19, 20 | `open_window_native`, `shader_of(vertex, fragment, sources)`, `GPU_HOST`; `gpu_vulkan/spirv.py` writing a graphics shader's SPIR-V through the library's own rewrite | built, #120: graphics' tests on Vulkan 157 of 157, the same pixels |
 | 21 | `stage` on Vulkan | built, #120: 166 of 166 under the validation layer.  `text2d` draws on a canvas and has no shader |
-| 22 | The browser | **open.**  `gpu_gl` builds for a page only with loft#2601.  With it `graphics/browser/check.loft` runs in headless Chrome: 11 of 12 drawing checks pass; a clear in a framebuffer does not show (a `gpu` pass cleared into a target does: the fault is in graphics' clear there, which is a quad).  Nothing in the library CI runs `browser/check.sh` |
+| 22 | The browser | built, #142.  A page's `gpu_gl` table claimed version 2, which refuses a depth write without a test, so graphics' clear (a quad that writes depth) was refused, silently; the page now has `depthFunc` and claims `GPU_BACKEND_WRITES_DEPTH`, and a refused clear leaves a line in `refused`.  `graphics/browser/check.loft` passes all of its checks in headless Chrome, and `.github/workflows/browser.yml` runs it.  A page still has no `polygonOffset`, so a depth bias stays refused there |
 | 23 | The repository README as the stack map, its table written from the manifests (`./packages.py`) | built, #120 |
 | T1–T7 | Timings, from @PLN223 (the list is in [its issue](https://github.com/loft-lang/plans/issues/223)): a draw with a uniform block on each backend, finding the pipeline, a whole `stage` frame, the consumers' frames, alternating materials, a cold native build, opening a window | **open.**  Needs a real GPU's OpenGL and the shipped build, under a fresh `LOFT_HOME`, beside the software renderers; T1 and T3 first |
 
@@ -85,7 +85,8 @@ Found by running graphics' tests on Vulkan; `graphics/README.md` § Other backen
 - `graphics/README.md` § Moving from 0.13 (in loft-libs-graphics) — every call that changes.
 - [LIBRARY_DEPENDENCIES.md](../../LIBRARY_DEPENDENCIES.md) — the release chain a change to
   `gpu`'s records needs, written from `gpu` 0.4.1.
-- When 17–23 ship: `gpu_host`'s README and `graphics`' § Native code and targets.
+- `gpu_host`'s README (which backend answers where, a page included) and `graphics`' § Native
+  code and targets (the browser check and its workflow) — done in loft-libs-graphics#142.
 
 ## See also
 
