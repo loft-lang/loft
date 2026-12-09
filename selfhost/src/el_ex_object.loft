@@ -4376,7 +4376,7 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
       return -1;
     }
   }
-  if free < 0 && len(el::possible(e, name)) > 0 {
+  if free < 0 && e.source == el::STD_SOURCE && len(el::possible(e, name)) > 0 {
     el::refuse(e, "a call that falls back to a builtin operator");
   }
   free
