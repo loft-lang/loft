@@ -132,6 +132,18 @@ pub struct LoopColl {
   pub db_tp: integer = -1
 }
 
+pub struct LoopSourcePlace {
+  pub lv: integer,
+  pub place: ir::Node
+}
+
+pub struct PendingLoopWrite {
+  pub at: integer,
+  pub what: text,
+  pub innermost: boolean,
+  pub block_depth: integer
+}
+
 pub struct Vars {
   pub name: text,
   pub file: text,
@@ -253,6 +265,8 @@ pub struct Vars {
   pub key_loops: vector<KeyLoop> = [],
   pub loop_lasts: vector<LoopLast> = [],
   pub loop_colls: vector<LoopColl> = [],
+  pub loop_source_places: vector<LoopSourcePlace> = [],
+  pub pending_loop_write: vector<PendingLoopWrite> = [],
   pub unlink_word: boolean = false,
   // The locals this pass assigned a vector's length (`n = len(v)`), with that vector
   pub len_locals: vector<LenLocal>,
@@ -1166,6 +1180,8 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.key_loops = [];
   v.loop_lasts = [];
   v.loop_colls = [];
+  v.loop_source_places = [];
+  v.pending_loop_write = [];
   v.unlink_word = false;
   v.len_locals = [];
   v.loop_binds = [];
@@ -1683,6 +1699,7 @@ pub fn pop_loop(v: Vars) -> integer {
   }
   v.loop_lasts = [for ll in v.loop_lasts if ll.lv != lv { ll }];
   v.loop_colls = [for lc in v.loop_colls if lc.lv != lv { lc }];
+  v.loop_source_places = [for lsp in v.loop_source_places if lsp.lv != lv { lsp }];
   for c in v.loop_counts {
     if c.lv == lv {
       v.loop_counts = [for k in v.loop_counts if k.lv != lv { k }];
@@ -1690,6 +1707,25 @@ pub fn pop_loop(v: Vars) -> integer {
     }
   }
   -1
+}
+
+// `Function::written_name`: author's variable name with any `#<digits>` split suffix stripped.
+pub fn written_name_of(v: Vars, nr: integer) -> text {
+  nm = name_of(v, nr);
+  h = nm.rfind("#");
+  if h == null {
+    return nm;
+  }
+  tail = nm[h! + 1..];
+  if len(tail) == 0 {
+    return nm;
+  }
+  for ch in tail {
+    if ch < '0' || ch > '9' {
+      return nm;
+    }
+  }
+  nm[0..h!]
 }
 
 // `Variables::ensure_loop_step_var` (`@FR-I-Item`): mint or reuse `{lv}`'s loop-step view.

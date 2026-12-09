@@ -122,6 +122,44 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
     return;
   }
 
+  // `S { ..base, field: val }` — `..base` followed by a comma and another entry inside `{ … }`.
+  di = 0;
+  while di < len(p.src) {
+    if (p.line[di] ?? 0) == ln && (p.src[di]! is DotDot) && (di == 0 || (tok_at(p, di - 1) is LBrace || tok_at(p, di - 1) is Comma)) {
+      bdepth = 0;
+      pdepth = 0;
+      kdepth = 0;
+      dj = di + 1;
+      while dj < len(p.src) {
+        tk = p.src[dj]!;
+        if tk is LBrace { bdepth += 1; }
+        else if tk is RBrace {
+          if bdepth == 0 { break; }
+          bdepth -= 1;
+        }
+        else if tk is LParen { pdepth += 1; }
+        else if tk is RParen { if pdepth > 0 { pdepth -= 1; } }
+        else if tk is LBracket { kdepth += 1; }
+        else if tk is RBracket { if kdepth > 0 { kdepth -= 1; } }
+        else if bdepth == 0 && pdepth == 0 && kdepth == 0 && (tk is Comma) && !(tok_at(p, dj + 1) is RBrace) {
+          c_ln = p.line[dj] ?? ln;
+          c_cl = p.col[dj] ?? cl;
+          diagnostics::add_at(
+            d,
+            diagnostics::DG_ERROR,
+            "`..base` is the last entry of the literal — write the named fields before it",
+            target_file,
+            c_ln,
+            c_cl
+          );
+          return;
+        }
+        dj += 1;
+      }
+    }
+    di += 1;
+  }
+
   // `return` followed by an invalid token or unexpected terminator.
   if prev is KwReturn {
     diagnostics::add_at(d, diagnostics::DG_ERROR, "Expect expression after return", target_file, ln, cl);

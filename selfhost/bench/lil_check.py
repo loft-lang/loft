@@ -990,7 +990,7 @@ def _prewarm_non_plain_chunk(chunk, run_cwd, cenv_base, loft, elab_exe, mid_exe,
                 need_elab.append((f, libs))
         if need_elab:
             m1_path = os.path.join(chunk_dir, "m1.tsv")
-            btimeout = max(timeout, 30 * len(need_elab))
+            btimeout = max(timeout, 5 * len(need_elab))
             rc_el, _, _ = _proc(
                 [elab_exe, "--batch-tests", chunk_dir, m1_path, std, *(f for f, _ in need_elab)],
                 cenv, btimeout, cwd=run_cwd,
@@ -1340,8 +1340,13 @@ def main():
             sys.exit("the empty program wrote no image")
         target_paths = {n: (explicit_paths.get(n) or os.path.abspath(path_of(n, suite))) for n in names}
         if not pre_cgen:
+            prewarm_targets = [
+                target_paths[n]
+                for n in names
+                if "timeout" not in " ".join(known_fails.get(n, ()))
+            ]
             _prewarm_batches(
-                [target_paths[n] for n in names], o.loft, stages, std, tmp, env,
+                prewarm_targets, o.loft, stages, std, tmp, env,
                 o.timeout, suite, o.jobs, o.skip_cgen_on_hold,
             )
         results = {}
@@ -1349,7 +1354,9 @@ def main():
             futs = {
                 ex.submit(
                     check, target_paths[n],
-                    o.loft, runner, cgen, std, tmp, env, o.timeout, suite=suite,
+                    o.loft, runner, cgen, std, tmp, env,
+                    min(o.timeout, 15) if "timeout" in " ".join(known_fails.get(n, ())) else o.timeout,
+                    suite=suite,
                     cacheable_cgen=not pre_cgen, skip_cgen_on_hold=o.skip_cgen_on_hold,
                     stages=stages,
                 ): n

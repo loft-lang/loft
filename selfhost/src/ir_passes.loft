@@ -72,12 +72,19 @@ fn refresh_live(b: ir::Bundle, upto: integer, sops: scope::Ops, before: vector<t
     }
     cur = "{len(d.variables.variables)}:{d.code[0]!}";
     if i >= len(before) || cur != (before[i] ?? "") {
+      prev_iv = if i < len(ivs) { ivs[i]! } else { scope::intervals(ir::NdNull, d.variables, sops) };
+      ps = prev_iv.loop_scope;
+      pst = prev_iv.loop_start;
+      pen = prev_iv.loop_end;
       if seeded && i < len(pre_nodes) && !((pre_nodes[i] ?? ir::NdNull) is NdNull) {
-        piv = scope::intervals(pre_nodes[i]!, d.variables, sops);
-        ivs[i] = scope::intervals_seeded(d.code[0]!, d.variables, sops, piv.loop_scope, piv.loop_start, piv.loop_end);
-      } else {
-        ivs[i] = scope::intervals(d.code[0]!, d.variables, sops);
+        piv = scope::intervals_seeded(pre_nodes[i]!, d.variables, sops, ps, pst, pen);
+        ps = piv.loop_scope;
+        pst = piv.loop_start;
+        pen = piv.loop_end;
       }
+      niv = scope::intervals_seeded(d.code[0]!, d.variables, sops, ps, pst, pen);
+      ivs[i] = niv;
+      scope::assign_slots(d.variables, niv, scope::range_aliases(d.code[0]!, d.variables, sops), scope::local_start(d.variables));
     }
   }
 }

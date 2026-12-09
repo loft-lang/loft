@@ -270,6 +270,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // (An empty `{ }` returns before `parse_block_inner`'s loop, which is what moves the line on
   // to the `}`: a statement after it on that line still takes its marker.)
   if len(stmts) == 0 {
+    settle_loop_write(e, vars, -1);
     return ex(el_ir::v_block([], ir::TyVoid, "empty block"), ir::TyVoid);
   }
   t = ir::TyVoid;
@@ -297,6 +298,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         if se == null {
           continue;
         }
+        settle_loop_write(e, vars, se!);
         if el_trace::on() {
           el_trace::state(e, vars, "stmt", at, se!);
         }
@@ -409,6 +411,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   if match e.p.nodes[stmts[-1]] { SStmt { semi } => semi, _ => true } {
     close_line(e, n);
   }
+  settle_loop_write(e, vars, -1);
   for bai in rev(ba_mark..len(vars.block_aliases)) {
     bal = vars.block_aliases[bai]!;
     el_vars::restore_name(vars, bal.name, bal.nr);
@@ -1054,6 +1057,10 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   // (`bind_foreign_value`'s `first_bind`: the bind that declares the local.)
   fb_known = match e.p.nodes[target] { SName { name: fbn, member: fbm } => if fbm == "" { el_vars::var(vars, fbn) } else { -2 }, _ => -2 };
   first_bind = fb_known == -1 || (fb_known >= 0 && !el_vars::was_defined(vars, fb_known) && !vars.vars[fb_known].argument);
+  if !e.first_pass && !first_bind && fb_known >= 0 {
+    lsw_tp = if !vars.vars[fb_known].argument && vars.store_links.contains(fb_known) { ir::TyText { dep: [] } } else { el_vars::tp(vars, fb_known) };
+    check_loop_source_write(e, vars, at, ir::NdVar { n: fb_known }, op, lsw_tp);
+  }
   r = assignment_inner(e, vars, at, fixed, op, target, rhs);
   // loft#1540 — a whole-variable bind that VIEWS a value-const value makes the variable
   // read-only too (`mark_const_view`), asked of the value the statement finally binds
@@ -1655,7 +1662,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           bv = if bn == "" { -1 } else { el_vars::var(vars, bn) };
           ud = el::def_nr(e, un);
           fresh = tn != "" && tn != bn && (known < 0 || (!el_vars::was_defined(vars, known) && !vars.vars[known].argument));
-          if fresh && bv >= 0 && ud >= 0 && (el::def(e, ud).def_type == el::DT_STRUCT || (el::def(e, ud).def_type == el::DT_ENUM_VALUE && len(el::def(e, ud).attributes) > 0)) && struct_ref(e, el_types::base(el_vars::tp(vars, bv))) == ud && !(el_vars::tp(vars, bv) is TyOptional) {
+          if fresh && bv >= 0 && !(el_vars::tp(vars, bv) is TyRefVar) && !vars.amp_places.contains(bv) && ud >= 0 && (el::def(e, ud).def_type == el::DT_STRUCT || (el::def(e, ud).def_type == el::DT_ENUM_VALUE && len(el::def(e, ud).attributes) > 0)) && struct_ref(e, el_types::base(el_vars::tp(vars, bv))) == ud && !(el_vars::tp(vars, bv) is TyOptional) {
             bound = assignment(e, vars, at, fixed, op, target, ub!);
             dv = el_vars::var(vars, tn);
             if dv < 0 {
@@ -3692,9 +3699,13 @@ fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_ve
     if el_vars::tp(vars, v) is TyOptional {
       items += [el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
     }
-    match app.code {
-      NdInsert { items: its } => { items += its; },
-      _ => { items += [app.code]; }
+    if is_refvar_vec && vars.vars[v].argument {
+      items += [app.code];
+    } else {
+      match app.code {
+        NdInsert { items: its } => { items += its; },
+        _ => { items += [app.code]; }
+      }
     }
     return ex(ir::NdInsert { items: items }, ir::TyVoid);
   }

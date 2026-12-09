@@ -533,85 +533,19 @@ pub fn literal_def(e: el::El, d: integer) -> boolean {
 // `__ref_p2_N` — minted, the base's record copied in (`OpCopyRecord`), then each named field
 // written in the literal's order ("Object").  A base of another type is refused by name.
 pub fn update_value(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, base: integer) -> Ex {
-  is_var = d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0;
-  if d < 0 || (el::def(e, d).def_type != el::DT_STRUCT && !is_var) {
-    el::refuse(e, "an update of something other than a plain struct");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-  }
-  b = el_ex_assign::expression(e, vars, base);
-  if e.first_pass {
-    el_ex_pattern::first_pass_fields(e, vars, d, fields);
-    return ex(ir::NdNull, ir::TyReference { n: d, dep: [] });
-  }
-  bd = match el_types::base(b.tp) { TyReference { n: bn } => bn, _ => -1 };
-  if bd != d || b.tp is TyOptional {
-    refuse_known(e, b.tp, "an update over a base of another type: {display_type_name(e, b.tp)}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-  }
-  wt = if is_var { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
-  w = el_vars::work_ref_p2(vars, wt);
-  kt = ir::NdInt { n: el::def(e, d).known_type };
-  wr = ir::NdVar { n: w };
-  writes = update_writes(e, vars, wr, d, fields);
-  if writes == null {
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-  }
-  ops = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [wr, kt]), el::cl(e, "OpCopyRecord", [b.code, wr, kt])] + writes! + [wr];
-  tp = ir::TyReference { n: d, dep: [w] };
-  ex(el_ir::v_block(ops, tp, "Object"), tp)
+  el_ex_into::update_value(e, vars, d, fields, base)
 }
 
-// An update's named fields written into the record at `r`, in the literal's order: a scalar
-// through its field's write op, a text replaced (`OpSetTextReplace`).  Any other field type is
-// refused by name.
 pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fields: vector<integer>) -> vector<ir::Node>? {
-  out: vector<ir::Node> = [];
-  def = el::def(e, d);
-  for fi in fields {
-    match e.p.nodes[fi] {
-      SFieldInit { name: fname, e: fe } => {
-        a = attr_nr(def, fname);
-        if a < 0 || fe == null {
-          el::refuse(e, "a field the struct does not declare: `{fname}` of `{def.name}`");
-          return null;
-        }
-        at = def.attributes[a]!.typedef[0] ?? ir::TyVoid;
-        x = el_ex_assign::expression(e, vars, fe!);
-        if el_types::base(at) is TyText {
-          c = stored(e, vars, x, at);
-          if c == null {
-            refuse_known(e, x.tp, "an update field value its type converts: {display_type_name(e, x.tp)} to {display_type_name(e, at)}");
-            return null;
-          }
-          out += [el::cl(e, "OpSetTextReplace", [r, ir::NdInt { n: field_position(e, d, fname) }, c!])];
-        } else if el_convert::plain_scalar(at) || el_convert::plain_enum(at) {
-          c = stored(e, vars, x, at);
-          if c == null {
-            refuse_known(e, x.tp, "an update field value its type converts: {display_type_name(e, x.tp)} to {display_type_name(e, at)}");
-            return null;
-          }
-          out += [set_field(e, d, a, r, c!)];
-        } else {
-          el::refuse(e, "an update of a field of this type: {display_type_name(e, at)}");
-          return null;
-        }
-      },
-      _ => {
-        el::refuse(e, "a field initialiser of this form in an update");
-        return null;
-      }
-    }
-  }
-  out
+  el_ex_into::update_writes(e, vars, r, d, fields)
 }
 
 // port: objects.rs literal_instance
 // A literal of a generic struct, or of a generic enum's variant (`Grid { cells: [m], w: 1 }`),
 // names the instance its field values bind: each type variable, in header order, takes the
 // first field whose declared type mentions it and whose value resolves it (`resolve_type_var`),
-// and the instance is minted (`instance_def`).  Register, then refuse: the literal itself is
-// refused by the caller.  Not ported: the expected instance a declaration or a parameter gives.
-pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, expected: ir::TypeT = ir::TyUnknown { n: 0 }) -> integer {
+// and the instance is minted (`instance_def`).
+pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, expected: ir::TypeT = ir::TyUnknown { n: 0 }, base: integer? = null) -> integer {
   if d < 0 {
     return -1;
   }
@@ -619,9 +553,6 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   if template < 0 || len(el::def(e, template).type_params) == 0 {
     return -1;
   }
-  // The position's own instance of this template (`w: TBox<u8> = TBox { … }`) is the literal's:
-  // nothing is read off the values (`literal_instance`'s `expected`; an open one only inside a
-  // template).
   xp = expected;
   if el_types::is_unknown(xp) && vars.expect_node >= 0 {
     same = match e.p.nodes[vars.expect_node] { SStructLit { fields: xf } => xf == fields, _ => false };
@@ -633,13 +564,14 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   if ei >= 0 && el::def(e, ei).instance_of == template && el_types::is_open_instance(e, ei) && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC) {
     return -1;
   }
-  // The values' types, read in a scratch copy of `vars` as Rust's discovery reads them.
   probe_vars = el_vars::Vars { ..vars };
   probe_vars.expect_node = -1;
   probe_vars.expect = ir::TyUnknown { n: 0 };
   ref_len = len(e.refused);
   ref_at_len = len(e.refused_at);
   ref_in_len = len(e.refused_in);
+  diag_len = len(e.diags.entries);
+  diag_max = e.diags.max_level;
   lroots = e.lambda_roots;
   lnext = e.lambda_next;
   got: vector<Binding> = [];
@@ -659,13 +591,38 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
       _ => {}
     }
   }
+  from_base = -1;
+  if base != null {
+    btp = el_types::peel_link(el_ex_assign::expression(e, probe_vars, base!).tp);
+    match el_types::base(btp) {
+      TyReference { n: bdn } => {
+        if el::def(e, bdn).instance_of == template {
+          from_base = bdn;
+        } else if el::def(e, bdn).def_type == el::DT_ENUM_VALUE && el::def(e, bdn).parent >= 0 && el::def(e, el::def(e, bdn).parent).instance_of == template {
+          from_base = el::def(e, bdn).parent;
+        }
+      },
+      TyEnum { n: ben } => {
+        if el::def(e, ben).instance_of == template {
+          from_base = ben;
+        }
+      },
+      _ => {}
+    }
+  }
   e.refused = e.refused[..ref_len];
   e.refused_at = e.refused_at[..ref_at_len];
   e.refused_in = e.refused_in[..ref_in_len];
+  kept_diags = e.diags.entries[..diag_len];
+  e.diags.entries = kept_diags;
+  e.diags.max_level = diag_max;
   e.lambda_roots = lroots;
   e.lambda_next = lnext;
   if ei >= 0 && el::def(e, ei).instance_of == template {
     return if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, ei, el::def(e, d).name) } else { ei };
+  }
+  if from_base >= 0 && !(el_types::is_open_instance(e, from_base) && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC)) {
+    return if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, from_base, el::def(e, d).name) } else { from_base };
   }
   args: vector<ir::TypeT> = [];
   for v in el::def(e, template).type_params {
@@ -730,8 +687,12 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
   qv = el_ex_place::qualified_variant(e, name0, member0);
   name = if qv != "" { qv } else { name0 };
   member = if qv != "" { "" } else { member0 };
-  if member == "" && base != null {
-    return update_value(e, vars, el::def_nr(e, name), fields, base!);
+  if base != null && (member == "" || el::use_exists(e, name)) {
+    ud0 = el::qualified_def(e, name, member);
+    if ud0 < 0 && member == "" && vars.enum_hint >= 0 {
+      ud0 = el::variant_of(e, vars.enum_hint, name);
+    }
+    return el_ex_into::update_value(e, vars, ud0, fields, base!);
   }
   if (member != "" && !el::use_exists(e, name)) || base != null {
     el::refuse(e, "a qualified struct literal or an update");
@@ -4851,9 +4812,15 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         }
         return "";
       }
+      if bl.name == "yield_copy" {
+        ysrc = el_ex_tuple::tuple_member_copy_source(e, n);
+        if ysrc != null {
+          return instance_carried(e, ysrc!, h, row, tv, flags: flags);
+        }
+      }
       // (`lowers`: the instance lowers a null check and a default of the variable itself.)
-      lowered = bl.name == "tvnull" || bl.name == "tvfield" || bl.name == "tvfieldset" || bl.name == "tvobject" || bl.name == "tvobjectfield" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
-      if !lowered && bl.name.starts_with("tv") || bl.name == "yield_copy" || bl.name == "tuple_member_copy" || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {
+      lowered = bl.name == "tvnull" || bl.name == "tvfield" || bl.name == "tvfieldset" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
+      if (!lowered && bl.name.starts_with("tv")) || bl.name == "tuple_member_copy" || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {
         return "a `{bl.name}` block";
       }
       if !bare_over(bl.result[0] ?? ir::TyVoid, h) {

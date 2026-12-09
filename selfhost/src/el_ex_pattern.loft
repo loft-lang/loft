@@ -2058,7 +2058,9 @@ pub struct RangeWalk {
   pub empty: boolean,
   // The walk's type, `in_type`: a start of a declared narrow width (`u8`) where the walk stays
   // inside it, else the count type.
-  pub elem: ir::TypeT
+  pub elem: ir::TypeT,
+  pub lo_raw: ir::Node = ir::NdNull,
+  pub hi_raw: ir::Node = ir::NdNull
 }
 
 // `parse_in_range_body` for `lo..hi` with a literal start of zero or more and an exclusive end:
@@ -2234,7 +2236,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     }
     rls += [if enum_d >= 0 { el::cl(e, "OpCastEnumFromInt", [i]) } else { i }];
     rend = match el_ir::unspan(h.code) { NdVar { n } => if incl { -1 } else { n }, _ => -1 };
-    return RangeWalk { lo: lc, end_var: rend, prelude: prelude, steps: rls, counter: rcounter, next_init: rnext, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t };
+    return RangeWalk { lo: lc, end_var: rend, prelude: prelude, steps: rls, counter: rcounter, next_init: rnext, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code };
   }
   // `plain_init`: only an `i32` literal start (`Value::Int`) seeds the counter at `lo - 1`; a
   // 64-bit literal takes the `next` counter, as a computed start does.
@@ -2262,7 +2264,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   }
   ls += [if enum_d >= 0 { el::cl(e, "OpCastEnumFromInt", [i]) } else { i }];
   end_var = match el_ir::unspan(h.code) { NdVar { n } => if incl { -1 } else { n }, _ => -1 };
-  RangeWalk { lo: lc, end_var: end_var, prelude: prelude, steps: ls, counter: counter, next_init: if next_init == null { [] } else { [next_init!] }, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t }
+  RangeWalk { lo: lc, end_var: end_var, prelude: prelude, steps: ls, counter: counter, next_init: if next_init == null { [] } else { [next_init!] }, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code }
 }
 
 // The statements that start a range walk: the hoisted bounds, `_next_N`'s first value, the index.
@@ -2288,6 +2290,8 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   lv = loop_var(vars, h.src_id, h.id, int_t);
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
+  record_loop_source_places(e, vars, rw.lo_raw);
+  record_loop_source_places(e, vars, rw.hi_raw);
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::range_steps_last(e, rw.steps));
   fc = loop_filter(e, vars, h.filter);
   facts = el_ex_proof::assume_range(vars, rw.lo, rw.end_var, lv);
@@ -2499,6 +2503,8 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
   vars.reversed += [lv];
+  record_loop_source_places(e, vars, rw.lo_raw);
+  record_loop_source_places(e, vars, rw.hi_raw);
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::range_steps_last(e, rw.steps));
   fc = loop_filter(e, vars, h.filter);
   facts = el_ex_proof::assume_range(vars, rw.lo, rw.end_var, lv);

@@ -2092,6 +2092,9 @@ fn copy_instance_field(e: el::El, d: integer, field: ir::Attribute, bindings: ve
 // variable mints an OPEN instance.  Not carried: `refused_type_templates` (`D-Regular`) and
 // the catch-up of an open instance minted while its template is still read.
 pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> integer {
+  if e.refused_type_templates.contains(template) {
+    return -1;
+  }
   params = el::def(e, template).type_params;
   if len(params) != len(args) || any_unresolved(args) {
     return -1;
@@ -2282,7 +2285,7 @@ pub fn catch_up_open_instance(e: el::El, template: integer, d: integer, bindings
 }
 
 pub fn refresh_instances(e: el::El, template: integer) {
-  if template < 0 || template >= len(e.b.data.definitions) {
+  if template < 0 || template >= len(e.b.data.definitions) || e.refused_type_templates.contains(template) {
     return;
   }
   params = el::def(e, template).type_params;
