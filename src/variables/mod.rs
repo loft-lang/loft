@@ -3452,6 +3452,7 @@ impl Function {
         // known enum keeps pass 1's type, which the arm refines (`Pt?` over the field's
         // `__nullable<Pt>` layout).
         if (name == "elm"
+            || name == "discard"
             || name == "vec"
             || name == "_vplace"
             || (name.starts_with("mv_")

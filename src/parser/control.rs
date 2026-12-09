@@ -1668,7 +1668,28 @@ impl Parser {
                 _ => true,
             } && (self.lexer.peek_token(";") || *result == Type::Void)
             {
-                l.push(Value::Drop(Box::new(n)));
+                // `@FR-H-Drop` — a value no structure owns dies at the end of the statement
+                // that discarded it (loft#2861).  Left to the scope pass it lived to the end of
+                // the enclosing block (a lifted call, a literal's work ref), or nothing released
+                // it at all (a `vector` a call answered, an `if` choosing between two calls), so
+                // `w.pass_into(t, c);` kept its pass open for the rest of the function.  It is
+                // bound to a hidden local in a block of its own — `{ _discard_N = value; }`,
+                // exactly the user's `{ q = value; }` — so the bind's own release runs at the
+                // statement's end on every shape.  It is marked as a name the user wrote, so it
+                // is `{ _q = value; }` to the passes after this one: a compiler temp is homed at
+                // the function's scope inside an `if` arm and its vector is never released
+                // there.  Only a type that owns a droppable: a store's free has no observable
+                // moment.  `LOFT_NO_DISCARD_SCOPE=1` keeps the `drop`.
+                if self.data.type_owns_droppable_anywhere(&t)
+                    && discards_a_fresh_value(&n, &self.data)
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_DISCARD_SCOPE").is_some())
+                {
+                    let held = self.create_unique("discard", &t);
+                    self.vars.mark_user_named(held);
+                    l.push(v_block(vec![v_set(held, n)], Type::Void, "discard"));
+                } else {
+                    l.push(Value::Drop(Box::new(n)));
+                }
                 // A DROPPED value is not the block's value.  Every statement but the LAST
                 // reaches the `t = Type::Void` at the foot of this loop, so only a tail
                 // could keep a type here — and a tail is dropped exactly when the enclosing
@@ -18377,4 +18398,40 @@ fn ncc_present_subject(tail: &Value, tests: &PresenceTests) -> Option<u16> {
 /// bisect step for a generic return that reads freed or foreign data.
 pub(crate) fn view_return_copy_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_VIEW_RETURN_COPY").is_some())
+}
+
+/// Does a discarded statement value hold a FRESH value on every path — `(H-Move)`'s first
+/// position: a call result, a constructor, a literal — so binding it moves nothing the function
+/// already holds?  A variable, a parameter or a member read (`x;`, `p;`, `w.d;`, `v[0];`) is
+/// not: bound, the first would MOVE and be spent, the second COPY and be refused, the rest
+/// stay views that release nothing — and none of them dies at this statement anyway, its owner
+/// does.  So a shape not named here answers no, and keeps the plain `drop` (loft#2861).
+fn discards_a_fresh_value(v: &Value, data: &crate::data::Data) -> bool {
+    match v.unspan() {
+        Value::Call(d, _) => !crate::use_analysis::is_projection_op(data, *d),
+        Value::Block(bl) if bl.name == "Object" => true,
+        // `a ?? b`: the subject's bind heads the block, the fallback is the else of its tail.
+        Value::Block(bl) if bl.name == "ncc" => {
+            let subject = bl.operators.iter().find_map(|op| match op.unspan() {
+                Value::Set(_, x) => Some(x),
+                _ => None,
+            });
+            let fallback = match bl.operators.last().map(Value::unspan) {
+                Some(Value::If(_, _, other)) => Some(other),
+                _ => None,
+            };
+            subject.is_some_and(|x| discards_a_fresh_value(x, data))
+                && fallback.is_some_and(|x| discards_a_fresh_value(x, data))
+        }
+        Value::Block(bl) => bl
+            .operators
+            .last()
+            .is_some_and(|tail| discards_a_fresh_value(tail, data)),
+        Value::Insert(ops) => ops.last().is_some_and(|tail| discards_a_fresh_value(tail, data)),
+        Value::If(_, then, other) => {
+            discards_a_fresh_value(then, data)
+                && (matches!(other.unspan(), Value::Null) || discards_a_fresh_value(other, data))
+        }
+        _ => false,
+    }
 }
