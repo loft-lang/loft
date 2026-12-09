@@ -383,7 +383,7 @@ pub fn split_loop_item_view(
   pib = el_types::base(el_types::peel_link(in_type));
   user_iter = match pib { TyIterator { inner: s } => !(el_types::base(s) is TyNull), _ => false };
   existing = el_vars::take_loop_step_var(vars, for_var);
-  if e.first_pass || for_var < 0 || is_coro || heap_def(el_types::base(var_tp)) < 0 || el_types::base(el_vars::tp(vars, for_var)) is TyRefVar || user_iter {
+  if e.first_pass || for_var < 0 || is_coro || el_types::type_var(e, el_types::base(var_tp)) >= 0 || heap_def(el_types::base(var_tp)) < 0 || el_types::base(el_vars::tp(vars, for_var)) is TyRefVar || user_iter {
     return for_var;
   }
   if existing >= 0 {
@@ -412,7 +412,7 @@ pub fn split_loop_item_view_unconditional(
 ) -> integer {
   pib = el_types::base(el_types::peel_link(in_type));
   user_iter = match pib { TyIterator { inner: s } => !(el_types::base(s) is TyNull), _ => false };
-  if e.first_pass || for_var < 0 || heap_def(el_types::base(var_tp)) < 0 || el_types::base(el_vars::tp(vars, for_var)) is TyRefVar || user_iter {
+  if e.first_pass || for_var < 0 || el_types::type_var(e, el_types::base(var_tp)) >= 0 || heap_def(el_types::base(var_tp)) < 0 || el_types::base(el_vars::tp(vars, for_var)) is TyRefVar || user_iter {
     return for_var;
   }
   mint_loop_step_var(vars, for_var, pos)

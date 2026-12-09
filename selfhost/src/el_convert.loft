@@ -860,7 +860,7 @@ fn int_alias_name(tp: ir::TypeT) -> text {
   }
 }
 
-fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
+pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
   match tp {
     TyInteger { spec: _ } => int_alias_name(tp),
     TyBoolean => "boolean",
@@ -872,8 +872,21 @@ fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
     TyNull => "null",
     TyOptional { inner } => "{source_type_name(e, inner)}?",
     TyRefVar { inner } => "&{source_type_name(e, inner)}",
+    TyRewritten { inner } => source_type_name(e, inner),
     TyVector { inner, dep: _ } => "vector<{source_type_name(e, inner)}>",
-    TyIterator { step } => "iterator<{source_type_name(e, step)}>",
+    TyIterator { step, keeps } => {
+      ks: vector<text> = [];
+      if (keeps & 1) != 0 { ks += ["#count"]; }
+      if (keeps & 16) != 0 { ks += ["#index"]; }
+      if (keeps & 2) != 0 { ks += ["#last"]; }
+      if (keeps & 4) != 0 { ks += ["#break"]; }
+      if (keeps & 8) != 0 { ks += ["#remove"]; }
+      if len(ks) == 0 {
+        "iterator<{source_type_name(e, step)}>"
+      } else {
+        "iterator<{source_type_name(e, step)}[{ks.join(", ")}]>"
+      }
+    },
     TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "reference" },
     TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "enum" },
     TyHash { n, names } => {
@@ -1168,6 +1181,12 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   if plain_enum(src) {
     return convert(e, vars, code, src, should, false);
   }
+  if el_types::base(src) is TyIterator && el_types::base(should) is TyIterator {
+    if !el_types::is_equal(e, src, should) {
+      return null;
+    }
+    return convert_cursor_keeps(e, code, src, should);
+  }
   if !plain_scalar(src) || !plain_scalar(should) {
     return if el_types::is_equal(e, src, should) { code } else { null };
   }
@@ -1233,4 +1252,72 @@ pub fn convert_admitting(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir
     _ => {}
   }
   convert_store(e, vars, code, src, should, quiet: true)
+}
+
+// `@FR-I-Keep` — a cursor arriving where its type is asked to keep more than it does
+// (`src/parser/convert.rs:1068-1132`).
+pub fn convert_cursor_keeps(e: el::El, code: ir::Node, is_type: ir::TypeT, should: ir::TypeT) -> ir::Node {
+  have = match el_types::base(el_types::peel_link(is_type)) {
+    TyIterator { keeps: hk } => hk,
+    _ => return code
+  };
+  want = match el_types::base(el_types::peel_link(should)) {
+    TyIterator { keeps: wk } => wk,
+    _ => return code
+  };
+  // `CursorKeeps::missing_for`: `COUNT (1) | REMOVE (8) | INDEX (16) = 25`.
+  missing = want & (31 - (have & 31)) & 25;
+  if missing == 0 {
+    return code;
+  }
+  if (missing & 8) != 0 {
+    if !e.first_pass {
+      tp = source_type_name(e, is_type);
+      asked = source_type_name(e, should);
+      el::diag_error(
+        e,
+        e.at,
+        "`{asked}` asks for `#remove`, which only a cursor made by `as` over a mutable collection supports — `{tp}` cannot remove from a collection"
+      );
+    }
+    return code;
+  }
+  fresh_positioned = match el_ir::unspan(code) {
+    NdCall { def_nr } => def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).def_type == el::DT_FUNCTION && (
+      el::def(e, def_nr).name.contains("___cursor_vector")
+      || el::def(e, def_nr).name.contains("___cursor_slice")
+      || el::def(e, def_nr).name.contains("___cursor_text")
+    ),
+    _ => false
+  };
+  if (missing & 16) != 0 && !fresh_positioned {
+    if !e.first_pass {
+      tp = source_type_name(e, is_type);
+      asked = source_type_name(e, should);
+      el::diag_error(
+        e,
+        e.at,
+        "`{asked}` asks for `#index`, which only a cursor made by `as` over a vector, slice, or text keeps — `{tp}` keeps no source position"
+      );
+    }
+    return code;
+  }
+  fresh = match el_ir::unspan(code) {
+    NdCall { def_nr } => def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).def_type == el::DT_FUNCTION && (el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid) is TyIterator),
+    _ => false
+  };
+  if fresh {
+    if (missing & 1) != 0 {
+      return el::cl(e, "OpCursorKeepCount", [code]);
+    }
+  } else if !e.first_pass {
+    tp = source_type_name(e, is_type);
+    asked = source_type_name(e, should);
+    el::diag_error(
+      e,
+      e.at,
+      "`{asked}` is asked of a `{tp}`, and a count cannot be made up for the items already taken — keep it where the cursor is made: on the generator's return type, or `gen() as {asked}`"
+    );
+  }
+  code
 }

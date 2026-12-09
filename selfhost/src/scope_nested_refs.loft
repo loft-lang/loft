@@ -1,0 +1,819 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@C184`, `@C185`, `@C186`, `@FR-F-ParamRef`, `@FR-L-CapHeap`, `@FR-L-CapOwn`, `@FR-Col-Assign` —
+// `src/scopes/nested_ref_args.rs` transcribed:
+// 1. Two `&` arguments, one place strictly inside the other, handed to a callee that writes the
+//    outer parameter whole (`@C184`).
+// 2. A closure-captured record local handed to a `&` record parameter the callee swaps or installs
+//    into a nullable slot (`@C185`).
+// 3. A link to an element of a keyed collection (`e = &h[k]`) handed to a `&` record parameter the
+//    callee writes whole (`@C186`).
+
+use ir;
+use scope_fn;
+use scope_param_handoff;
+
+const WHOLE_NONE = 0;
+const WHOLE_INTO = 1;
+const WHOLE_SWAP = 2;
+
+const STEP_FIELD = 1;
+const STEP_ELEM = 2;
+const STEP_CHILD = 3;
+
+struct NStep {
+  kind: integer,
+  off: integer
+}
+
+struct NPath {
+  valid: boolean,
+  root: integer,
+  steps: vector<NStep>
+}
+
+struct WholeEntry {
+  key: text,
+  whole: integer
+}
+
+struct WholeEdge {
+  caller: integer,
+  p: integer,
+  callee: integer,
+  idx: integer
+}
+
+struct BindRow {
+  v: integer,
+  count: integer,
+  rhs: ir::Node
+}
+
+struct CapBuild {
+  v: integer,
+  pos: integer,
+  loops: vector<integer>
+}
+
+struct CallSpan {
+  start_pos: integer,
+  end_pos: integer,
+  loops: vector<integer>
+}
+
+struct ParamInfo {
+  tp: ir::TypeT,
+  name: text
+}
+
+fn enabled() -> boolean {
+  (env_variable("LOFT_NO_NESTED_REF_ARGS") ?? "") == ""
+}
+
+fn op_name(b: ir::Bundle, d: integer) -> text {
+  if d >= 0 && d < len(b.data.definitions) {
+    b.data.definitions[d]!.name
+  } else {
+    ""
+  }
+}
+
+fn peel_opt_rewritten(tp: ir::TypeT) -> ir::TypeT {
+  cur = tp;
+  for _ in 0..8 {
+    match cur {
+      TyOptional { inner } => { cur = inner; },
+      TyRewritten { inner } => { cur = inner; },
+      _ => { return cur; }
+    }
+  }
+  cur
+}
+
+fn has_heap_def(tp: ir::TypeT) -> boolean {
+  match peel_opt_rewritten(tp) {
+    TyReference { n: _ } => true,
+    TyEnum { is_ref } => is_ref,
+    _ => false
+  }
+}
+
+fn record_link_param(tp: ir::TypeT) -> boolean {
+  match scope_fn::base(tp) {
+    TyRefVar { inner } => has_heap_def(inner),
+    _ => false
+  }
+}
+
+fn passed_param(b: ir::Bundle, f: ir::Function, arg: ir::Node) -> integer {
+  match scope_fn::unspan(arg) {
+    NdVar { n: v } => if scope_fn::is_argument(f, v) { v } else { -1 },
+    NdCall { def_nr, args } => {
+      nm = op_name(b, def_nr);
+      if (nm == "OpCreateStack" || nm == "OpVarRef") && len(args) == 1 {
+        passed_param(b, f, args[0]!)
+      } else {
+        -1
+      }
+    },
+    _ => -1
+  }
+}
+
+fn is_repoint(b: ir::Bundle, rhs: ir::Node) -> boolean {
+  match scope_fn::unspan(rhs) {
+    NdCall { def_nr } => {
+      nm = op_name(b, def_nr);
+      nm == "OpCreateStack" || nm == "OpVarRef"
+    },
+    NdBlock { block } => len(block) > 0 && block[0]!.name == "param_install",
+    _ => false
+  }
+}
+
+fn whole_key(d: integer, p: integer) -> text {
+  "{d}:{p}"
+}
+
+fn whole_get(rows: hash<WholeEntry[key]>, d: integer, p: integer) -> integer {
+  e = rows[whole_key(d, p)];
+  if e == null { WHOLE_NONE } else { e!.whole }
+}
+
+fn whole_note(rows: &hash<WholeEntry[key]>, d: integer, p: integer, w: integer) -> boolean {
+  k = whole_key(d, p);
+  old = rows[k];
+  if old != null && old!.whole >= w {
+    return false;
+  }
+  if old != null {
+    rows[k] = null;
+  }
+  rows += [WholeEntry { key: k, whole: w }];
+  true
+}
+
+fn collect_whole_in_node(
+  b: ir::Bundle,
+  d_nr: integer,
+  f: ir::Function,
+  node: ir::Node,
+  rows: &hash<WholeEntry[key]>,
+  edges: &vector<WholeEdge>
+) {
+  u = scope_fn::unspan(node);
+  match u {
+    NdSet { var: p, inner: rhs } => {
+      if scope_fn::is_argument(f, p) && record_link_param(scope_fn::tp(f, p)) && !is_repoint(b, rhs) {
+        _ = whole_note(rows, d_nr, p, WHOLE_SWAP);
+      }
+    },
+    NdCall { def_nr: c, args } => {
+      if op_name(b, c) == "OpCopyRecord" && len(args) >= 2 {
+        match scope_fn::unspan(args[1]!) {
+          NdVar { n: p } => {
+            if scope_fn::is_argument(f, p) && record_link_param(scope_fn::tp(f, p)) {
+              _ = whole_note(rows, d_nr, p, WHOLE_INTO);
+            }
+          },
+          _ => {}
+        }
+      } else if c >= 0 && c < len(b.data.definitions) {
+        for a in args {
+          p = passed_param(b, f, a);
+          if p >= 0 && record_link_param(scope_fn::tp(f, p)) {
+            edges += [WholeEdge { caller: d_nr, p: p, callee: c, idx: a#index }];
+          }
+        }
+      }
+    },
+    NdCallRef { args } => {
+      for a in args {
+        p = passed_param(b, f, a);
+        if p >= 0 && record_link_param(scope_fn::tp(f, p)) {
+          _ = whole_note(rows, d_nr, p, WHOLE_SWAP);
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    collect_whole_in_node(b, d_nr, f, ch, rows, edges);
+  }
+}
+
+fn whole_written_ref_params(b: ir::Bundle) -> hash<WholeEntry[key]> {
+  rows: hash<WholeEntry[key]> = [];
+  edges: vector<WholeEdge> = [];
+  for def in b.data.definitions {
+    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    collect_whole_in_node(b, def#index, def.variables, def.code[0]!, rows, edges);
+  }
+  changed = true;
+  while changed {
+    changed = false;
+    for ed in edges {
+      w = whole_get(rows, ed.callee, ed.idx);
+      if w != WHOLE_NONE && whole_note(rows, ed.caller, ed.p, w) {
+        changed = true;
+      }
+    }
+  }
+  rows
+}
+
+fn is_link_local(f: ir::Function, v: integer) -> boolean {
+  if v < 0 || v >= scope_fn::count(f) || scope_fn::is_argument(f, v) {
+    return false;
+  }
+  f.variables[v]!.amp_link || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
+}
+
+fn collect_single_binds_walk(f: ir::Function, node: ir::Node, rows: &vector<BindRow>) {
+  u = scope_fn::unspan(node);
+  match u {
+    NdSet { var, inner } => {
+      if (scope_fn::is_compiler_generated(f, var) || is_link_local(f, var)) && !(scope_fn::unspan(inner) is NdNull) {
+        found = false;
+        for r in rows {
+          if r.v == var {
+            rows[r#index]!.count = r.count + 1;
+            found = true;
+            break;
+          }
+        }
+        if !found {
+          rows += [BindRow { v: var, count: 1, rhs: inner }];
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    collect_single_binds_walk(f, ch, rows);
+  }
+}
+
+fn find_env_bind(env: vector<BindRow>, v: integer) -> ir::Node? {
+  for r in env {
+    if r.v == v && r.count == 1 {
+      return r.rhs;
+    }
+  }
+  null
+}
+
+fn upsert_local_bind(env: vector<BindRow>, v: integer, rhs: ir::Node) -> vector<BindRow> {
+  out: vector<BindRow> = [];
+  replaced = false;
+  for r in env {
+    if r.v == v {
+      out += [BindRow { v: v, count: 1, rhs: rhs }];
+      replaced = true;
+    } else {
+      out += [r];
+    }
+  }
+  if !replaced {
+    out += [BindRow { v: v, count: 1, rhs: rhs }];
+  }
+  out
+}
+
+fn is_narrow_get_op(name: text) -> boolean {
+  name == "OpGetByte" || name == "OpGetShort" || name == "OpGetUShort" || name == "OpGetUInt" || name == "OpGetSByte"
+}
+
+fn no_path() -> NPath {
+  NPath { valid: false, root: -1, steps: [] }
+}
+
+fn place_path(b: ir::Bundle, f: ir::Function, value: ir::Node, env: vector<BindRow>, depth: integer) -> NPath {
+  if depth > 32 {
+    return no_path();
+  }
+  u = scope_fn::unspan(value);
+  match u {
+    NdVar { n: var } => {
+      if scope_fn::is_compiler_generated(f, var) {
+        rhs = find_env_bind(env, var);
+        return if rhs == null { no_path() } else { place_path(b, f, rhs!, env, depth + 1) };
+      }
+      if is_link_local(f, var) {
+        rhs = find_env_bind(env, var);
+        if rhs != null {
+          return place_path(b, f, rhs!, env, depth + 1);
+        }
+      }
+      return NPath { valid: true, root: var, steps: [] };
+    },
+    NdInsert { items } => {
+      if len(items) == 0 {
+        return no_path();
+      }
+      return place_path(b, f, items[-1]!, env, depth + 1);
+    },
+    NdBlock { block } => {
+      if len(block) == 0 || len(block[0]!.operators) == 0 {
+        return no_path();
+      }
+      loc = env;
+      for op in block[0]!.operators {
+        match scope_fn::unspan(op) {
+          NdSet { var, inner } => {
+            if scope_fn::is_compiler_generated(f, var) {
+              loc = upsert_local_bind(loc, var, inner);
+            }
+          },
+          _ => {}
+        }
+      }
+      return place_path(b, f, block[0]!.operators[-1]!, loc, depth + 1);
+    },
+    NdIf { t, f: absent } => {
+      au = scope_fn::unspan(absent);
+      is_null_arm = (au is NdNull) || match au { NdCall { def_nr } => op_name(b, def_nr) == "OpNullRefSentinel", _ => false };
+      if is_null_arm {
+        return place_path(b, f, t, env, depth + 1);
+      }
+      return no_path();
+    },
+    NdCall { def_nr, args } => {
+      if len(args) == 0 {
+        return no_path();
+      }
+      nm = op_name(b, def_nr);
+      if nm == "OpCreateStack" || nm == "OpVarRef" || nm == "OpSlotTag" || nm == "OpGetStackRef" {
+        return place_path(b, f, args[0]!, env, depth + 1);
+      }
+      if nm == "OpRefFromChildRec" {
+        sub = place_path(b, f, args[0]!, env, depth + 1);
+        if !sub.valid { return no_path(); }
+        sub.steps += [NStep { kind: STEP_CHILD, off: 0 }];
+        return sub;
+      }
+      if nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetVectorNullable" {
+        sub = place_path(b, f, args[0]!, env, depth + 1);
+        if !sub.valid { return no_path(); }
+        sub.steps += [NStep { kind: STEP_ELEM, off: 0 }];
+        return sub;
+      }
+      if nm == "OpGetField" || (nm.starts_with("OpGet") && len(args) == 2) || is_narrow_get_op(nm) {
+        if len(args) < 2 {
+          return no_path();
+        }
+        off = match scope_fn::unspan(args[1]!) { NdInt { n } => n, _ => -999999 };
+        if off == -999999 {
+          return no_path();
+        }
+        sub = place_path(b, f, args[0]!, env, depth + 1);
+        if !sub.valid { return no_path(); }
+        sub.steps += [NStep { kind: STEP_FIELD, off: off }];
+        return sub;
+      }
+      return no_path();
+    },
+    _ => no_path()
+  }
+}
+
+fn strictly_inside(outer: NPath, inner: NPath) -> boolean {
+  if !outer.valid || !inner.valid || outer.root != inner.root || len(outer.steps) >= len(inner.steps) {
+    return false;
+  }
+  for os in outer.steps {
+    is0 = inner.steps[os#index]!;
+    if os.kind != is0.kind || os.off != is0.off {
+      return false;
+    }
+  }
+  true
+}
+
+fn suffix_has_elem_or_child(outer: NPath, inner: NPath) -> boolean {
+  for idx in len(outer.steps)..len(inner.steps) {
+    k = inner.steps[idx]!.kind;
+    if k == STEP_ELEM || k == STEP_CHILD {
+      return true;
+    }
+  }
+  false
+}
+
+fn collect_keyed_link_vars(b: ir::Bundle, f: ir::Function, node: ir::Node, out: &vector<integer>) {
+  u = scope_fn::unspan(node);
+  match u {
+    NdSet { var, inner } => {
+      if var >= 0 && var < scope_fn::count(f) && f.variables[var]!.amp_link {
+        is_keyed = match scope_fn::unspan(inner) {
+          NdCall { def_nr } => op_name(b, def_nr) == "OpGetRecord",
+          _ => false
+        };
+        if is_keyed && !out.contains(var) {
+          out += [var];
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    collect_keyed_link_vars(b, f, ch, out);
+  }
+}
+
+fn walk_capture_builds(
+  b: ir::Bundle,
+  node: ir::Node,
+  loops: vector<integer>,
+  pos: &integer,
+  builds: &vector<CapBuild>,
+  calls: &vector<CallSpan>
+) {
+  here = pos;
+  pos += 1;
+  u = scope_fn::unspan(node);
+  call_slot = -1;
+  if u is NdCall || u is NdCallRef {
+    call_slot = len(calls);
+    calls += [CallSpan { start_pos: here, end_pos: here, loops: [for l in loops { l }] }];
+  }
+  match u {
+    NdBlock { block } => {
+      if len(block) > 0 && block[0]!.name == "fn_ref_with_closure" {
+        for op in block[0]!.operators {
+          match scope_fn::unspan(op) {
+            NdCall { def_nr, args } => {
+              if op_name(b, def_nr) == "OpSetDbRef" && len(args) >= 3 {
+                match scope_fn::unspan(args[2]!) {
+                  NdVar { n: x } => {
+                    builds += [CapBuild { v: x, pos: here, loops: [for l in loops { l }] }];
+                  },
+                  _ => {}
+                }
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  child_loops = if u is NdLoop { loops + [here] } else { loops };
+  for ch in scope_fn::children(u) {
+    walk_capture_builds(b, ch, child_loops, pos, builds, calls);
+  }
+  if call_slot >= 0 {
+    calls[call_slot]!.end_pos = pos - 1;
+  }
+}
+
+fn capture_shared_at(builds: vector<CapBuild>, calls: vector<CallSpan>, x: integer, call_idx: integer) -> boolean {
+  any_x = false;
+  for cb in builds {
+    if cb.v == x {
+      any_x = true;
+      if call_idx < 0 || call_idx >= len(calls) {
+        return true;
+      }
+      cs = calls[call_idx]!;
+      if cb.pos <= cs.end_pos {
+        return true;
+      }
+      for l in cb.loops {
+        if cs.loops.contains(l) {
+          return true;
+        }
+      }
+    }
+  }
+  any_x && (call_idx < 0 || call_idx >= len(calls))
+}
+
+fn orig_fn_name(def: ir::Definition) -> text {
+  nm = def.name;
+  if nm.starts_with("n_") {
+    return nm[2..nm.size()];
+  }
+  if nm.starts_with("t_") {
+    us = nm.find("_");
+    if us != null {
+      rest = nm[us! + 1..nm.size()];
+      us2 = rest.find("_");
+      if us2 != null {
+        return rest[us2! + 1..rest.size()];
+      }
+    }
+  }
+  nm
+}
+
+fn param_words_to(b: ir::Bundle, callee: integer, pname: text) -> text {
+  if callee >= 0 {
+    fnm = orig_fn_name(b.data.definitions[callee]!);
+    "the `&` parameter `{pname}` of `{fnm}`"
+  } else {
+    "a `&` parameter of a function value"
+  }
+}
+
+fn param_words_who(b: ir::Bundle, callee: integer) -> text {
+  if callee >= 0 {
+    fnm = orig_fn_name(b.data.definitions[callee]!);
+    "`{fnm}`"
+  } else {
+    "the function it holds"
+  }
+}
+
+fn param_words_it(callee: integer, pname: text) -> text {
+  if callee >= 0 { "`{pname}`" } else { "that parameter" }
+}
+
+fn keyed_link_refusal(
+  b: ir::Bundle,
+  f: ir::Function,
+  callee: integer,
+  param: ParamInfo,
+  arg: ir::Node,
+  written: hash<WholeEntry[key]>,
+  k: integer,
+  keyed_links: vector<integer>
+) -> text {
+  if !record_link_param(param.tp) || (env_variable("LOFT_NO_KEYED_LINK_WRITE") ?? "") != "" {
+    return "";
+  }
+  root = match scope_fn::unspan(arg) {
+    NdVar { n: v } => v,
+    NdCall { def_nr, args } => {
+      nm = op_name(b, def_nr);
+      if (nm == "OpCreateStack" || nm == "OpVarRef") && len(args) == 1 {
+        match scope_fn::unspan(args[0]!) { NdVar { n: v } => v, _ => -1 }
+      } else {
+        -1
+      }
+    },
+    _ => -1
+  };
+  if root < 0 || !keyed_links.contains(root) {
+    return "";
+  }
+  if callee >= 0 && whole_get(written, callee, k) == WHOLE_NONE {
+    return "";
+  }
+  name = scope_fn::name(f, root);
+  to = param_words_to(b, callee, param.name);
+  who = param_words_who(b, callee);
+  it = param_words_it(callee, param.name);
+  "cannot pass `{name}` to {to} — `{name}` names an element of a keyed collection, and {who} may write {it} whole, key fields included, so the collection would hold a record its key no longer finds. Write the record through `{name}` here, which keeps its key, or store it with `collection[key] = …`"
+}
+
+fn captured_local_refusal(
+  b: ir::Bundle,
+  f: ir::Function,
+  callee: integer,
+  param: ParamInfo,
+  arg: ir::Node,
+  written: hash<WholeEntry[key]>,
+  env: vector<BindRow>,
+  k: integer,
+  builds: vector<CapBuild>,
+  calls: vector<CallSpan>,
+  call_idx: integer
+) -> text {
+  if (env_variable("LOFT_NO_CAPTURED_REF_REFUSAL") ?? "") != "" {
+    return "";
+  }
+  inner = match scope_fn::base(param.tp) {
+    TyRefVar { inner: in0 } => in0,
+    _ => return ""
+  };
+  nullable = inner is TyOptional;
+  if !(peel_opt_rewritten(inner) is TyReference) {
+    return "";
+  }
+  pp = place_path(b, f, arg, env, 0);
+  if !pp.valid || len(pp.steps) > 0 || scope_fn::is_argument(f, pp.root) || !capture_shared_at(builds, calls, pp.root, call_idx) {
+    return "";
+  }
+  whole = if callee < 0 { WHOLE_SWAP } else { whole_get(written, callee, k) };
+  if whole == WHOLE_NONE || (whole == WHOLE_INTO && !nullable) {
+    return "";
+  }
+  name = scope_fn::name(f, pp.root);
+  to = param_words_to(b, callee, param.name);
+  who = param_words_who(b, callee);
+  it = param_words_it(callee, param.name);
+  "cannot pass `{name}` to {to} — a closure captures `{name}`, and {who} may give {it} a new record: the closure goes on sharing the record `{name}` held when it was built, and nothing releases the new one once. Build the closure after the call, or keep the value in a field of a struct the closure captures"
+}
+
+fn nested_refusal_message(b: ir::Bundle, callee: integer, root: text, outer: text, inner: text) -> text {
+  if callee >= 0 {
+    fname = orig_fn_name(b.data.definitions[callee]!);
+    "cannot pass `{fname}` a place inside `{root}` and a place inside that one — `{fname}` writes `{outer}` whole, which ends the place `{inner}` names, so a write through `{inner}` after it would be lost. Pass the inner place in a call of its own"
+  } else {
+    "cannot pass a function value a place inside `{root}` and a place inside that one — the function it holds may write its {outer} whole, which ends the place its {inner} names. Call the function by name, or pass the inner place in a call of its own"
+  }
+}
+
+fn check_call_site(
+  b: ir::Bundle,
+  f: ir::Function,
+  file: text,
+  line: integer,
+  node: ir::Node,
+  call_idx: integer,
+  written: hash<WholeEntry[key]>,
+  env: vector<BindRow>,
+  keyed_links: vector<integer>,
+  builds: vector<CapBuild>,
+  calls: vector<CallSpan>,
+  out: &vector<scope_param_handoff::HandoffRefusal>
+) {
+  callee = -1;
+  params: vector<ParamInfo> = [];
+  args: vector<ir::Node> = [];
+  match node {
+    NdCall { def_nr, args: ca } => {
+      if def_nr < 0 || def_nr >= len(b.data.definitions) || b.data.definitions[def_nr]!.def_type != 1 {
+        return;
+      }
+      callee = def_nr;
+      args = ca;
+      for a in b.data.definitions[def_nr]!.attributes {
+        params += [ParamInfo { tp: a.typedef[0] ?? ir::TyVoid, name: a.name }];
+      }
+    },
+    NdCallRef { var: fv, args: ca } => {
+      args = ca;
+      match scope_fn::base(scope_fn::tp(f, fv)) {
+        TyFunction { args: ptypes } => {
+          for pt in ptypes {
+            params += [ParamInfo { tp: pt, name: "parameter {pt#index + 1}" }];
+          }
+        },
+        _ => return
+      }
+    },
+    _ => return
+  }
+  lim = if len(args) < len(params) { len(args) } else { len(params) };
+  refs: vector<integer> = [];
+  for i in 0..lim {
+    if scope_fn::base(params[i]!.tp) is TyRefVar {
+      refs += [i];
+    }
+  }
+  for k in refs {
+    km = keyed_link_refusal(b, f, callee, params[k]!, args[k]!, written, k, keyed_links);
+    if km != "" {
+      out += [scope_param_handoff::HandoffRefusal { file: file, line: line, message: km }];
+      return;
+    }
+    cm = captured_local_refusal(b, f, callee, params[k]!, args[k]!, written, env, k, builds, calls, call_idx);
+    if cm != "" {
+      out += [scope_param_handoff::HandoffRefusal { file: file, line: line, message: cm }];
+      return;
+    }
+  }
+  if len(refs) < 2 {
+    return;
+  }
+  paths: vector<NPath> = [for r in refs { place_path(b, f, args[r]!, env, 0) }];
+  for a_idx in 0..len(refs) {
+    k = refs[a_idx]!;
+    outer = paths[a_idx]!;
+    if !outer.valid || !record_link_param(params[k]!.tp) {
+      continue;
+    }
+    whole = if callee < 0 { WHOLE_SWAP } else { whole_get(written, callee, k) };
+    if whole == WHOLE_NONE {
+      continue;
+    }
+    for b_idx in 0..len(refs) {
+      if b_idx == a_idx {
+        continue;
+      }
+      inner = paths[b_idx]!;
+      if strictly_inside(outer, inner) && (whole == WHOLE_SWAP || suffix_has_elem_or_child(outer, inner)) {
+        j = refs[b_idx]!;
+        root_nm = scope_fn::name(f, outer.root);
+        out += [scope_param_handoff::HandoffRefusal {
+          file: file,
+          line: line,
+          message: nested_refusal_message(b, callee, root_nm, params[k]!.name, params[j]!.name)
+        }];
+        return;
+      }
+    }
+  }
+}
+
+fn walk_lined_calls(
+  b: ir::Bundle,
+  f: ir::Function,
+  file: text,
+  node: ir::Node,
+  line: integer,
+  call_idx: &integer,
+  written: hash<WholeEntry[key]>,
+  env: vector<BindRow>,
+  keyed_links: vector<integer>,
+  builds: vector<CapBuild>,
+  calls: vector<CallSpan>,
+  out: &vector<scope_param_handoff::HandoffRefusal>
+) {
+  cur_line = line;
+  match node {
+    NdSpan { pos, inner } => {
+      if pos.line > 0 {
+        cur_line = pos.line;
+      }
+      walk_lined_calls(b, f, file, inner, cur_line, call_idx, written, env, keyed_links, builds, calls, out);
+      return;
+    },
+    _ => {}
+  }
+  u = scope_fn::unspan(node);
+  if u is NdCall || u is NdCallRef {
+    my_idx = call_idx;
+    call_idx += 1;
+    check_call_site(b, f, file, cur_line, u, my_idx, written, env, keyed_links, builds, calls, out);
+  }
+  match u {
+    NdBlock { block } => {
+      if len(block) > 0 {
+        cl = cur_line;
+        for s in block[0]!.operators {
+          match scope_fn::unspan(s) {
+            NdLine { n } => { cl = n; },
+            _ => {}
+          }
+          walk_lined_calls(b, f, file, s, cl, call_idx, written, env, keyed_links, builds, calls, out);
+        }
+      }
+      return;
+    },
+    NdLoop { block } => {
+      if len(block) > 0 {
+        cl = cur_line;
+        for s in block[0]!.operators {
+          match scope_fn::unspan(s) {
+            NdLine { n } => { cl = n; },
+            _ => {}
+          }
+          walk_lined_calls(b, f, file, s, cl, call_idx, written, env, keyed_links, builds, calls, out);
+        }
+      }
+      return;
+    },
+    NdInsert { items } => {
+      cl = cur_line;
+      for s in items {
+        match scope_fn::unspan(s) {
+          NdLine { n } => { cl = n; },
+          _ => {}
+        }
+        walk_lined_calls(b, f, file, s, cl, call_idx, written, env, keyed_links, builds, calls, out);
+      }
+      return;
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    walk_lined_calls(b, f, file, ch, cur_line, call_idx, written, env, keyed_links, builds, calls, out);
+  }
+}
+
+pub fn nested_ref_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_param_handoff::HandoffRefusal> {
+  out: vector<scope_param_handoff::HandoffRefusal> = [];
+  if !enabled() {
+    return out;
+  }
+  written = whole_written_ref_params(b);
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    f = def.variables;
+    code = def.code[0]!;
+    env: vector<BindRow> = [];
+    collect_single_binds_walk(f, code, env);
+    keyed_links: vector<integer> = [];
+    collect_keyed_link_vars(b, f, code, keyed_links);
+    loops: vector<integer> = [];
+    pos = 0;
+    builds: vector<CapBuild> = [];
+    calls: vector<CallSpan> = [];
+    walk_capture_builds(b, code, loops, pos, builds, calls);
+    call_idx = 0;
+    walk_lined_calls(b, f, def.position.file, code, def.position.line, call_idx, written, env, keyed_links, builds, calls, out);
+  }
+  out
+}

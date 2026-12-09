@@ -14,6 +14,7 @@ use el_types;
 use binds;
 use diagnostics;
 use scope_param_handoff;
+use scope_nested_refs;
 
 struct VarMove {
   name: text,
@@ -1119,6 +1120,9 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   }
   for hr in scope_param_handoff::handoff_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", hr.message, hr.file, hr.line, 1);
+  }
+  for nr in scope_nested_refs::nested_ref_refusals(b, std_end) {
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", nr.message, nr.file, nr.line, 1);
   }
   if diagnostics::has_errors(e.diags) {
     return;
