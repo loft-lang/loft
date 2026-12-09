@@ -139,6 +139,19 @@ in that corpus, and were taken out again.  The other misses are the variant work
 answering a parameter) and P3's (a field of an owned local).  Cell:
 `rules/ownership/O-Buffer/a-call-answering-its-live-buffer-or-null-…`.
 
+*Probe (2026-12-09) — do (L)'s answers decide the lift witnesses?  No.*  A `__lift_N` is the
+temporary that owns an inline call's result where the call is itself an argument or a read
+(`scopes/scan.rs` `new_lift_var`), not a snapshot around a `&` argument.  Over `tests/scripts`,
+`tests/docs` and `examples`, after S2c and S1b: 127 lift guards, none handed to a `&` parameter
+(the detector finds the 45 `&` calls of the q5 cell, which has no lift guard of its own).  77
+guard a lift only read (`OpGetInt`, `OpGetField`, `OpGetEnum`) against the lift's own call
+buffer, and most of the 50 handed on by value do too: that is S1's live-buffer family, kept for
+S1's miss reasons (an exit answering another store, an unguarded mint, a buffer not live).  18
+guard the lift against the outer call's answer; the callee's return type may answer that
+argument in 14 (`fn id2(p: S) -> S["p"]`), which the per-use borrowing body (D2, S3/S5) decides,
+and in 2 it cannot.  So the lifts are P4's, not P3 S5's: inventory.md's attribution by name
+counted them there.
+
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
 slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
