@@ -315,8 +315,20 @@ not zeroed, so a reset arm is admitted too.  Admitted: `inplace/s01`, `s03`, `s0
 `s06`; guards `loft-suite/rules/rewrites/R-Rebind/a-rebind-whose-callee-updates-its-parameter-writes-the-fields-in-place`,
 `…/a-rebind-whose-callee-resets-a-vector-field-empties-it`.  A text value, a child
 exchange, a vector built from the parameter and a value with an effect keep the copy, as
-do `s02` (an exit answering the parameter inside an `if`; the early `return s` spelling
-is admitted), `s04` (a composition) and the tree insert `t05` (a nullable local).  What is built already is also what writes through a view, against P4-R1
+do three shapes whose cause is outside the rebind:
+
+- `s02`, a tail `if` with one arm answering the parameter and the other an update of it.
+  The join of a view and a literal is delivered through a work reference the scope pass
+  frees where the view arm ran (`__ret_N`, `OpFreeRefIfDistinct`), so the literal never
+  builds into `__retbuf`.  The same holds with a `return` in each arm.  Only
+  `if c { return s; } State { …, ..s }` builds into the buffer and is admitted.  To admit
+  the others, the promotion ladder (`classify_ret_promotion`) must give the literal arm of
+  such a join the buffer.
+- `s04`, a composition `tick(logit(s))`: the callee's buffer is promoted onto a local.
+- `t05`, the tree insert: the local is nullable, and the place is a nullable child field
+  whose value is a recursive call.
+
+Each of the three keeps its one copy and answers right.  What is built already is also what writes through a view, against P4-R1
 ([§ The whole write to a view](#the-whole-write-to-a-view--ruled-p4-r1)).
 
 ## Found on the way
