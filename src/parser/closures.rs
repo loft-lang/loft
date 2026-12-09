@@ -918,6 +918,7 @@ impl Parser {
                 &[base],
                 g_nr,
                 collection_return_views_whole_binds(&new_returned),
+                &self.data.def(d_nr).variables,
             ))
         {
             // Written directly: `set_returned` refuses a second write on purpose (a return
@@ -1021,6 +1022,7 @@ impl Parser {
             &params,
             g_nr,
             collection_return_views_whole_binds(def.returned()),
+            &def.variables,
         )
         .then_some(params)
     }
@@ -1154,7 +1156,7 @@ impl Parser {
 /// the store, and the concrete twin declares the borrow (`-> hash["x"]`); for a record it
 /// copies.  Undeclared, the caller lifted a collection answer as fresh and freed its own
 /// argument's store beside the argument.  `LOFT_NO_COLLECTION_LOCAL_VIEW=1` answers no.
-fn collection_return_views_whole_binds(ret: &Type) -> bool {
+pub(super) fn collection_return_views_whole_binds(ret: &Type) -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_COLLECTION_LOCAL_VIEW").is_some())
         && !matches!(ret.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
         && crate::data::has_lifetime_concern(ret)

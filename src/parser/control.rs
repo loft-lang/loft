@@ -8687,6 +8687,7 @@ impl Parser {
     pub(crate) fn promote_monomorph_vector_return(
         &mut self,
         d_nr: u32,
+        g_nr: u32,
         tmpl_vars: &crate::variables::Function,
         holders: &[u32],
     ) {
@@ -8758,14 +8759,27 @@ impl Parser {
                 yielded.push(param);
             }
             let rebound = self.locals_returned_from_another_store(&bl.operators);
-            if let Some(&first) = yielded.first().or(rebound.first())
-                && let Type::Vector(elm, _) = self.vars.tp(first).base().clone()
+            let views = self.owned_return_views(d_nr, g_nr, &bl.operators);
+            let first_elm =
+                yielded
+                    .first()
+                    .or(rebound.first())
+                    .and_then(|&f| match self.vars.tp(f).base() {
+                        Type::Vector(elm, _) => Some(elm.clone()),
+                        _ => None,
+                    });
+            if let Some(owned) = first_elm
+                .as_ref()
+                .map(|elm| Type::Vector(elm.clone(), Deps::none()))
+                .or_else(|| views.then(|| self.data.def(d_nr).returned().without_deps()))
             {
-                let owned = Type::Vector(elm.clone(), Deps::none());
                 let copy = self.create_unique("__ret_copy", &owned);
                 if copy != u16::MAX {
                     self.vars.defined(copy);
-                    let rec_tp = self.append_elem_tp(&elm);
+                    let rec_tp = match owned.base() {
+                        Type::Vector(elm, _) => self.append_elem_tp(elm),
+                        _ => 0,
+                    };
                     for &param in &yielded {
                         for op in &mut bl.operators {
                             self.copy_returned_var_into(op, param, copy, rec_tp, false);
@@ -8783,6 +8797,14 @@ impl Parser {
                     }
                     if let Some(last) = bl.operators.last_mut() {
                         self.copy_other_returned_locals(last, &yielded, copy, rec_tp, true);
+                    }
+                    // `@FR-F-Ret` (P4-D25) — and every leaf that VIEWS a store, a field of the
+                    // instance's own record or of a parameter, fills it too.
+                    if views {
+                        let n = bl.operators.len();
+                        for (i, op) in bl.operators.iter_mut().enumerate() {
+                            self.copy_returned_views_into(op, copy, &owned, rec_tp, i + 1 == n);
+                        }
                     }
                     bl.operators
                         .insert(0, crate::data::v_set(copy, Value::Null));
@@ -8920,6 +8942,7 @@ impl Parser {
         xs: &[u16],
         self_d: u32,
         whole_bind_views: bool,
+        vars: &crate::variables::Function,
     ) -> bool {
         let mut sets: Vec<(u16, &Value)> = Vec::new();
         for op in ops {
@@ -8946,6 +8969,7 @@ impl Parser {
             self_d,
             assumed: &[],
             whole_bind_views,
+            vars,
         };
         // (found, all) over the leaves reached: a body with no leaf answers no, and one
         // leaf that does not view `xs` refuses the whole body.
@@ -9034,6 +9058,150 @@ impl Parser {
             .enumerate()
             .any(|(i, op)| leaf(op, x, i + 1 == n))
     }
+    /// `@FR-F-Ret` (P4-D25) — does this instance's COLLECTION return hand a VIEW up where its
+    /// return is owned?  The instance declares a borrow only where every return leaf views a
+    /// parameter ([`Self::derive_monomorph_return_deps`] asks the same walk); anywhere else
+    /// its return is owned, and a leaf that projects a store — `q.a` of the instance's own
+    /// record, which its scope end frees, or `g.a` on a path beside a minted one — is copied
+    /// into the one return copy, as the concrete twin copies it into its return buffer.
+    /// Without it the caller read a freed store, or freed its own argument's.
+    fn owned_return_views(&self, d_nr: u32, g_nr: u32, ops: &[Value]) -> bool {
+        let ret = self.data.def(d_nr).returned();
+        if crate::parser::control::view_return_copy_off()
+            || !(matches!(ret.base(), Type::Vector(_, _)) || crate::parser::vectors::is_keyed(ret))
+            || !ops
+                .iter()
+                .enumerate()
+                .any(|(i, op)| self.has_view_leaf(op, i + 1 == ops.len()))
+        {
+            return false;
+        }
+        let params: Vec<u16> = self
+            .data
+            .def(d_nr)
+            .attributes()
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| !a.hidden && crate::data::has_lifetime_concern(&a.typedef))
+            .filter_map(|(i, _)| u16::try_from(i).ok())
+            .collect();
+        !Self::every_return_leaf_views_one_of_as(
+            &self.data,
+            ops,
+            &params,
+            g_nr,
+            crate::parser::closures::collection_return_views_whole_binds(ret),
+            &self.vars,
+        )
+    }
+
+    /// Is `v` a projection of a store — not a bare variable, which the copies above take —
+    /// in return position?  Its root is a variable: a call's field is a store the call minted.
+    fn is_view_leaf(&self, v: &Value) -> bool {
+        !matches!(v.unspan(), Value::Var(_))
+            && crate::use_analysis::projection_container_var(&self.data, v).is_some()
+    }
+
+    /// Does `node` hold a return leaf [`Self::is_view_leaf`] takes?  The tail when `tail`, and
+    /// a `return` anywhere; a loop's last statement is not the function's value.
+    fn has_view_leaf(&self, node: &Value, tail: bool) -> bool {
+        match node.unspan() {
+            Value::Return(inner) => self.has_view_leaf(inner, true),
+            Value::If(_, t, e) => self.has_view_leaf(t, tail) || self.has_view_leaf(e, tail),
+            Value::Block(b) => {
+                let n = b.operators.len();
+                b.operators
+                    .iter()
+                    .enumerate()
+                    .any(|(i, op)| self.has_view_leaf(op, tail && i + 1 == n))
+            }
+            Value::Loop(b) => b.operators.iter().any(|op| self.has_view_leaf(op, false)),
+            Value::Insert(ops) => {
+                let n = ops.len();
+                ops.iter()
+                    .enumerate()
+                    .any(|(i, op)| self.has_view_leaf(op, tail && i + 1 == n))
+            }
+            v => tail && self.is_view_leaf(v),
+        }
+    }
+
+    /// The copy of [`Self::owned_return_views`]: each view leaf becomes a whole copy into
+    /// `copy` — `OpReplaceVector` for a vector, `OpReplaceKeyed` for a keyed kind, the ops the
+    /// concrete spelling of the same bind emits — followed by `copy`.
+    fn copy_returned_views_into(
+        &mut self,
+        node: &mut Value,
+        copy: u16,
+        owned: &Type,
+        rec_tp: i32,
+        tail: bool,
+    ) {
+        let replace = |p: &mut Self, leaf: Value| -> Option<Value> {
+            if matches!(owned.base(), Type::Vector(_, _)) {
+                return Some(p.cl(
+                    "OpReplaceVector",
+                    &[Value::Var(copy), leaf, Value::Int(rec_tp)],
+                ));
+            }
+            let kt = p.keyed_known_type(owned)?;
+            Some(p.cl(
+                "OpReplaceKeyed",
+                &[leaf, Value::Var(copy), Value::Int(i32::from(kt))],
+            ))
+        };
+        if tail && self.is_view_leaf(node) {
+            let leaf = std::mem::replace(node, Value::Null);
+            match replace(self, leaf.clone()) {
+                Some(r) => *node = Value::Insert(vec![r, Value::Var(copy)]),
+                None => *node = leaf,
+            }
+            return;
+        }
+        match node {
+            Value::Span(b) => self.copy_returned_views_into(&mut b.1, copy, owned, rec_tp, tail),
+            Value::Return(inner) => {
+                if self.is_view_leaf(inner) {
+                    let leaf = std::mem::replace(&mut **inner, Value::Null);
+                    match replace(self, leaf.clone()) {
+                        Some(r) => {
+                            *node =
+                                Value::Insert(vec![r, Value::Return(Box::new(Value::Var(copy)))]);
+                        }
+                        None => **inner = leaf,
+                    }
+                } else {
+                    self.copy_returned_views_into(inner, copy, owned, rec_tp, true);
+                }
+            }
+            Value::If(_, t, e) => {
+                self.copy_returned_views_into(t, copy, owned, rec_tp, tail);
+                self.copy_returned_views_into(e, copy, owned, rec_tp, tail);
+            }
+            Value::Block(b) => {
+                let n = b.operators.len();
+                for (i, op) in b.operators.iter_mut().enumerate() {
+                    self.copy_returned_views_into(op, copy, owned, rec_tp, tail && i + 1 == n);
+                }
+                if tail {
+                    b.result = owned.clone();
+                }
+            }
+            Value::Loop(b) => {
+                for op in &mut b.operators {
+                    self.copy_returned_views_into(op, copy, owned, rec_tp, false);
+                }
+            }
+            Value::Insert(ops) => {
+                let n = ops.len();
+                for (i, op) in ops.iter_mut().enumerate() {
+                    self.copy_returned_views_into(op, copy, owned, rec_tp, tail && i + 1 == n);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The return half of [`Self::promote_monomorph_vector_return`]: every leaf `x` in return
     /// position — the tail when `tail`, a `return x` anywhere — becomes a copy into `copy`
     /// followed by `copy`, so what leaves the frame is a store the frame minted.
@@ -17606,9 +17774,23 @@ struct ViewWalk<'a> {
     /// A whole-variable bind (`s = x`) is a VIEW of `x`: true for a collection return, where
     /// the bind shares the store, false for a record, where it copies (`@FR-B-Copy`).
     whole_bind_views: bool,
+    /// The variable table of the body walked, so a whole bind is judged by what it binds.
+    vars: &'a crate::variables::Function,
 }
 
 impl<'a> ViewWalk<'a> {
+    /// Is local `y` a RECORD, which a whole bind copies (`@FR-B-Copy`)?  No for a collection,
+    /// for a type variable's placeholder, and for a number outside the table.
+    fn binds_record(&self, y: u16) -> bool {
+        !view_return_copy_off()
+            && (y as usize) < self.vars.count() as usize
+            && match self.vars.tp(y).base() {
+                Type::Reference(td, _) => !self.data.is_type_var_placeholder(*td),
+                Type::Enum(_, true, _) => true,
+                _ => false,
+            }
+    }
+
     fn collect_sets(v: &'a Value, out: &mut Vec<(u16, &'a Value)>) {
         match v.unspan() {
             Value::Set(y, rhs) => {
@@ -17712,6 +17894,14 @@ impl<'a> ViewWalk<'a> {
             if self.whole_bind_views
                 && let Value::Var(z) = rhs.unspan()
             {
+                // …and a RECORD local bound whole is a copy (`@FR-B-Copy`), whatever the body
+                // returns: `q = g; q.a` hands back a field of the instance's own record, which
+                // its scope end frees, so it views no parameter.  Judged by the bound local's
+                // type, not the return's.  A type variable's placeholder is no record yet, and
+                // keeps the collection answer.  `LOFT_NO_VIEW_RETURN_COPY=1` reads it as a view.
+                if self.binds_record(y) {
+                    return false;
+                }
                 if !self.local_views(*z, seen) {
                     return false;
                 }
@@ -17824,6 +18014,7 @@ impl<'a> ViewWalk<'a> {
             self_d: d,
             assumed: &assumed,
             whole_bind_views: self.whole_bind_views,
+            vars: &callee.variables,
         };
         let mut acc = (false, true);
         let n = bl.operators.len();
@@ -18094,4 +18285,11 @@ fn ncc_present_subject(tail: &Value, tests: &PresenceTests) -> Option<u16> {
     };
     let mut probe = tail.clone();
     ncc_default_arm_of_buffer(&mut probe, *x, tests).map(|_| *x)
+}
+
+/// `LOFT_NO_VIEW_RETURN_COPY=1` (`@FR-R-Switch`) — an instance's collection return reads a whole
+/// record bind as a view and hands a projection leaf up uncopied, as before P4-D25: the first
+/// bisect step for a generic return that reads freed or foreign data.
+pub(crate) fn view_return_copy_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_VIEW_RETURN_COPY").is_some())
 }

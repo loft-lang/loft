@@ -1267,7 +1267,7 @@ impl Parser {
         if !self.check_satisfaction(g_nr, &var_bindings, &bindings[var_bindings.len()..]) {
             return d_nr;
         }
-        self.fill_monomorph_body(d_nr, new_code, &tmpl_vars, &bindings);
+        self.fill_monomorph_body(d_nr, g_nr, new_code, &tmpl_vars, &bindings);
         self.derive_monomorph_return_deps(d_nr, g_nr);
         // loft#1023 — a template declared BELOW its caller has not had its pass-2 body
         // parsed yet when the call instantiates, so the monomorph above was built from the
@@ -1466,7 +1466,7 @@ impl Parser {
                 &self.data,
             );
         }
-        self.fill_monomorph_body(inst, code, &tmpl_vars, &bindings);
+        self.fill_monomorph_body(inst, d, code, &tmpl_vars, &bindings);
         // The `__closure` parameter names the TEMPLATE's record in the copied table; the
         // instance reads its own.
         if rec != u32::MAX {
@@ -2074,6 +2074,7 @@ impl Parser {
     pub(super) fn fill_monomorph_body(
         &mut self,
         d_nr: u32,
+        g_nr: u32,
         code: Value,
         tmpl_vars: &Function,
         bindings: &[(u32, Type)],
@@ -2254,7 +2255,7 @@ impl Parser {
                         && matches!(b.base(), Type::Reference(c, _) if c == td)));
             self.promote_monomorph_record_return(d_nr, from_open);
             let holders: Vec<u32> = bindings.iter().map(|(h, _)| *h).collect();
-            self.promote_monomorph_vector_return(d_nr, tmpl_vars, &holders);
+            self.promote_monomorph_vector_return(d_nr, g_nr, tmpl_vars, &holders);
             self.bind_monomorph_join_return(d_nr);
         }
         // loft#845 — a `"{v}"` on a `vector<T>` was emitted against the row the TEMPLATE
@@ -2623,7 +2624,7 @@ impl Parser {
                         &self.data,
                     );
                 }
-                self.fill_monomorph_body(d_nr, code, &tmpl_vars, &bindings);
+                self.fill_monomorph_body(d_nr, g_nr, code, &tmpl_vars, &bindings);
                 self.pass2_bodies.insert(d_nr);
                 self.derive_monomorph_return_deps(d_nr, g_nr);
                 // The body is fresh, so every call it makes to ANOTHER generic has to be
