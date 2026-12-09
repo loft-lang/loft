@@ -270,6 +270,7 @@ pub(super) fn run_scan_phase(
         // `b`'s later hand-off at the earlier reassignment and never released `mk(1)`.  A loop
         // body is the exception — see the `Value::Loop` arm of `scan_inner`.
         drop_transferred: HashSet::default(),
+        refilled_by_value: HashSet::default(),
         tuple_call_mint: HashMap::default(),
         tuple_moved: HashMap::default(),
         tuple_depth: HashMap::default(),
