@@ -3617,6 +3617,45 @@ impl State {
         self.code_put(end, (self.code_pos - end - 4) as i32);
     }
 
+    /// `OpReplaceKeyed(src, dest, tp, held…)` whose source-free spares a store one of `held`
+    /// holds after the call (`@FR-O-Move`): the answer's store is compared against each, and
+    /// the replace frees the answer only where all differ — the store-number compare
+    /// [`Self::copy_answer_freeing_unless_held`] makes for a copy bind, and the C writer's.
+    fn replace_keyed_unless_held(&mut self, stack: &mut Stack, ops: [&Value; 3], held: &[Value]) {
+        let [src, dest, tp] = ops;
+        let Value::Int(raw) = tp.unspan() else {
+            panic!("OpReplaceKeyed's type is no literal")
+        };
+        let raw = u16::try_from(*raw).expect("OpReplaceKeyed's type fits a u16");
+        self.generate(src, stack, false);
+        self.generate(dest, stack, false);
+        // Two references on the eval stack, the answer below the destination.
+        let answer_at = stack.position - 2 * stack.step(size_of::<crate::keys::DbRef>() as u16);
+        let mut keeps = Vec::with_capacity(held.len());
+        for h in held {
+            self.push_stacked_ref(stack, answer_at);
+            self.generate(h, stack, false);
+            stack.add_op("OpDistinctStore", self);
+            stack.add_op("OpGotoFalseWord", self);
+            keeps.push(self.code_pos);
+            self.code_add(0i32);
+        }
+        let level = stack.position;
+        stack.add_op("OpReplaceKeyed", self);
+        self.code_add(raw);
+        stack.add_op("OpGotoWord", self);
+        let end = self.code_pos;
+        self.code_add(0i32);
+        for k in keeps {
+            self.code_put(k, (self.code_pos - k - 4) as i32);
+        }
+        // Kept: the answer is an argument's store, so it is neither freed nor exchanged.
+        stack.position = level;
+        stack.add_op("OpReplaceKeyed", self);
+        self.code_add(raw & !0x8000);
+        self.code_put(end, (self.code_pos - end - 4) as i32);
+    }
+
     /// Free the store `v` held before its assignment, stashed on the stack, unless `v` now
     /// holds that same store — and, for a promoted return buffer, unless it is the store the
     /// caller handed in (`entry`, `@FR-O-Buffer`).
@@ -4494,6 +4533,13 @@ impl State {
              (@FR-G-Mono)",
             stack.data.def(op).name()
         );
+        if let [src, dest, tp, held @ ..] = parameters
+            && !held.is_empty()
+            && stack.data.def(op).name() == "OpReplaceKeyed"
+        {
+            self.replace_keyed_unless_held(stack, [src, dest, tp], held);
+            return Type::Void;
+        }
         if let Some(f) = fusable_int(stack, op, parameters) {
             self.emit_fused_int(stack, &f, None);
             return stack.data.def(op).returned().clone();

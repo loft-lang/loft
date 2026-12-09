@@ -641,6 +641,15 @@ The sub-steps, each gated alone:
   minting arm leaks (the compare missing a store); the caller's collection freed (a guarded
   argument the list drops, `addi([], 4)`'s buffer).  Then S6e has nothing left to remove but
   the mechanism.
+  *Built.*  The guarded variables are `OpReplaceKeyed`'s trailing operands
+  (`state::codegen::replace_keyed_unless_held`, `c::body::keyed`); the store records keep
+  what they hold.  `@FR-L-CapRebind`'s unprotect through each capture record's slot became a
+  compare against that slot: the rebind's mint has moved the local off the store the call may
+  have answered, and the record still names it.  No cell reached that compare; L-CapRebind's
+  `a-captured-local-rebound-through-a-call-that-may-answer-it-…` does, with a patch receipt.
+  IR protect calls over the suite 19 → 0.  Dropping the compare fails all four programs on
+  both backends.  `LOFT_KEYED_BRACKET_NAMES_INNER` no longer catches anything (its defect was
+  the rustc writer's scope); S6e retires it with the filter it switches.
 - **S6c — the three swaps write into the place.**  A whole write through `&keyed` replaces the
   place's contents as the vector write does; `&S?` written null ends the record the place held,
   and a sibling argument naming that record is refused (`(B-Ref-Reshape)`); a function value

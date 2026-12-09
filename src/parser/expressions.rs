@@ -9890,16 +9890,12 @@ use a separate collection or add after the loop"
             // `OpReplaceKeyed` (whose `remove_claims` clears `v`'s
             // existing store before `copy_claims`).  No parse-time
             // first-vs-reassign discriminator needed.
-            // loft#1140 — @P290 bracket, the same one `state/codegen.rs` emits around
-            // `OpCopyRecord`'s source-free.  Whether a borrowing callee hands back the
-            // argument's store or one it minted itself is a RUNTIME fact no static bit can
-            // carry, so the free is decided by marking the argument stores: `OpReplaceKeyed`
-            // refuses to free a source that is `is_free_protected`, and frees one that is
-            // not.  Without it this site had to choose statically, and either choice is
-            // wrong for one arm — free, and `fn id(x) -> hash<T[k]> { x }` takes the
-            // caller's collection; do not free, and the minting arm leaks one store per
-            // call.  `protectable_ref_args` is the same derivation the source-free gate
-            // above consults for coverage, so the marks and the licence cannot drift.
+            // loft#1140 — whether a borrowing callee hands back the argument's store or one it
+            // minted itself is a RUNTIME fact no static bit can carry, so the free compares
+            // the answer's store against each argument's, as the copy binds do: free, always,
+            // and `fn id(x) -> hash<T[k]> { x }` takes the caller's collection; never, and
+            // the minting arm leaks one store per call.  `protectable_ref_args` is the same
+            // derivation the source-free gate above consults, so the two cannot drift.
             //
             // ⚠ The elision that paragraph relies on does not happen for a KEYED local:
             // `scan_set` keeps a keyed `Set(v, Null)` on reassignment on purpose, because
@@ -9929,30 +9925,24 @@ use a separate collection or add after the loop"
             } else {
                 crate::use_analysis::bracketed_ref_args(&self.data, self.context, code)
             };
-            // This bracket is set BEFORE the value runs, so it names only stores that exist
-            // then: a block argument's root is its tail, BOUND to a value inside the value itself
-            // (`set(["c", "a"])` names the literal's `_vec_1`), and protecting that before the
-            // block ran named a variable out of scope in the Rust writer (E0425, script 0.4.0).
-            // A buffer the value only pre-initialises (`Set(__kvb_N, Null)` before its
-            // `OpDatabase`, an empty keyed literal) is declared ahead of the statement and holds
-            // its store when the bracket is set: dropping it re-freed that store (G-Mono's
-            // `addi([], 4)`).  `LOFT_KEYED_BRACKET_NAMES_INNER=1` keeps them all.
+            // The compare names no variable the value binds itself: a block argument's root is
+            // its tail, BOUND to a value inside the value (`set(["c", "a"])` names the
+            // literal's `_vec_1`), whose scope ends inside it.  A buffer the value only
+            // pre-initialises (`Set(__kvb_N, Null)` before its `OpDatabase`, an empty keyed
+            // literal) is declared ahead of the statement and stays: dropping it re-freed that
+            // store (G-Mono's `addi([], 4)`).  `LOFT_KEYED_BRACKET_NAMES_INNER=1` keeps them all.
             if !crate::env_once!(std::env::var_os("LOFT_KEYED_BRACKET_NAMES_INNER").is_some()) {
                 let mut inner = Vec::new();
                 bound_to_a_value_in(code, &mut inner);
                 guarded.retain(|v| !inner.contains(v));
             }
-            for av in &guarded {
-                seq.push(self.cl("n_protect_store_frees", &[Value::Var(*av)]));
-            }
-            seq.push(replace);
-            for av in &guarded {
-                seq.push(self.cl("n_unprotect_store_frees", &[Value::Var(*av)]));
-            }
-            // `@FR-L-CapRebind` — a mint inside the destination moved the local off the store
-            // the bracket protected, so `unprotect(v)` above reached the FRESH one.  The old
-            // store is the one a record's slot still names; left protected, its release at
-            // the local's scope exit was refused and it leaked once per pass.
+            // `@FR-O-Move` — the source-free spares a store a guarded argument holds AFTER the
+            // call: each rides on the replace as a trailing operand, read once the destination
+            // is evaluated, and both writers compare the answer's store against it.
+            let mut held: Vec<Value> = guarded.iter().map(|v| Value::Var(*v)).collect();
+            // `@FR-L-CapRebind` — a mint inside the destination moves the local off the store
+            // the call may have answered.  The records its build captured still name that
+            // store, so the compare reads each built one's slot as well.
             if mint.is_some() && guarded.contains(&var_nr) && code.reads_var(var_nr) {
                 let records = self
                     .capture_records
@@ -9962,12 +9952,22 @@ use a separate collection or add after the loop"
                 for (w, pos) in records {
                     let is_null = self.cl("OpRefIsNull", &[Value::Var(w)]);
                     let built = self.cl("OpConvBoolFromRef", &[Value::Var(w)]);
-                    let present = v_if(is_null, Value::Boolean(false), built);
                     let slot = self.cl("OpGetDbRef", &[Value::Var(w), Value::Int(i32::from(pos))]);
-                    let unprotect = self.cl("n_unprotect_store_frees", &[slot]);
-                    seq.push(v_if(present, unprotect, Value::Null));
+                    held.push(v_if(
+                        is_null,
+                        Value::Var(var_nr),
+                        v_if(built, slot, Value::Var(var_nr)),
+                    ));
                 }
             }
+            let replace = match replace {
+                Value::Call(d, mut args) => {
+                    args.extend(held);
+                    Value::Call(d, args)
+                }
+                other => other,
+            };
+            seq.push(replace);
             *code = Value::Insert(seq);
             return Type::Void;
         }

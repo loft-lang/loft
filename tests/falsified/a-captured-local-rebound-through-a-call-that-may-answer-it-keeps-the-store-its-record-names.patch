@@ -1,0 +1,13 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 32c5e013a3..055c31872b 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -9943,7 +9943,7 @@ use a separate collection or add after the loop"
+             // `@FR-L-CapRebind` — a mint inside the destination moves the local off the store
+             // the call may have answered.  The records its build captured still name that
+             // store, so the compare reads each built one's slot as well.
+-            if mint.is_some() && guarded.contains(&var_nr) && code.reads_var(var_nr) {
++            if false && mint.is_some() && guarded.contains(&var_nr) && code.reads_var(var_nr) {
+                 let records = self
+                     .capture_records
+                     .get(&(false, self.context, var_nr))

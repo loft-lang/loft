@@ -1107,15 +1107,19 @@ impl Run<'_> {
             self.args(args, st)?
         };
         // A copy that frees its source store (`COPY_FREE_SOURCE`, `OpSets::freed_source`):
-        // the source's stores end here, except one the destination names or a bracket
-        // protects, whose release the runtime declines.  A source that is no variable (a
+        // the source's stores end here, except one the destination names, one a trailing
+        // operand holds (the keyed replace's guarded arguments, compared after the call), or
+        // one a bracket protects: the runtime declines each.  A source that is no variable (a
         // join `if c { keep } else { mk() }`) frees what its value names.
         if let Some((src, dst)) = self.data.op_sets().freed_source(d, args) {
             let x = Self::first_var(args, src).or_else(|| args.get(src).and_then(Self::tail_var));
+            let params = self.data.def(d).attributes().len();
+            let held = || vals.iter().skip(params).map(|v| v.pts.clone());
             let kept: BTreeSet<SKey> = vals
                 .get(dst)
                 .map(|v| v.pts.clone())
                 .into_iter()
+                .chain(held())
                 .chain(self.protected.iter().map(|p| Self::pts(&s, *p)))
                 .flat_map(|pts| Self::stores_of(&pts))
                 .collect();
@@ -1128,6 +1132,7 @@ impl Run<'_> {
                 .get(dst)
                 .map(|v| v.pts.clone())
                 .into_iter()
+                .chain(held())
                 .chain(self.protected.iter().map(|p| Self::pts(&s, *p)))
                 .flat_map(|pts| {
                     pts.into_iter()

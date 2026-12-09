@@ -254,8 +254,9 @@ the free that ended the store (`(ended at line L by OpFreeRefIfDistinct(x))`).  
 of a block is its value is one reading shared with the C writer
 (`op_sets::is_release_statement`): a release after the value, a witness's with its reset
 included, yields none.
-A copy arm's source-free (F9c, F7-copy, R2b) releases the answer's stores except those a
-reference argument holds after the call, as both writers compare.  A callee that
+A copy arm's source-free (F9c, F7-copy, R2b) and the keyed replace's (`OpReplaceKeyed`'s
+trailing operands) release the answer's stores except those a reference argument holds after
+the call, as both writers compare.  A callee that
 writes a fresh value through a `&` argument ends the caller's old store and binds the argument to
 a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain
 parameter argument with no `n_protect_store_frees` witness reports `wrong-end`
