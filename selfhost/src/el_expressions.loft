@@ -984,7 +984,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
   }
   if rb >= 0 && !mat_tail && attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
-    delivered = if was_null_tail { null } else { var_return(e, vars, code, rb) };
+    // (`leaves_on_every_path`: a body whose last statement leaves through a `return` on every
+    // path has no tail value to deliver — its exits are judged together below,
+    // `literal_exits_into_buffer`.)
+    leaves = !was_null_tail && el_ex_deliver::leaves_on_every_path(body_tail(code));
+    delivered = if was_null_tail { null } else if leaves { code } else { var_return(e, vars, code, rb) };
     if delivered == null && !was_null_tail {
       // The branch copied whole types the body as the buffer's record (`view_answer`).
       delivered = branch_view_return(e, vars, code, rb);

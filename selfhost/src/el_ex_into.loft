@@ -2453,6 +2453,11 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     if same && xc is NdVar {
       return el::cl(e, "OpSetChildRec", [field, x.code, k]);
     }
+    // An update of the record (`left: Tree { key: 7, ..t }`) is built apart in its own work ref
+    // (`update_value`) and copied in, as `parse_object_update` answers it in Rust.
+    if same && match xc { NdBlock { block: ob } => ob[0].name == "Object", _ => false } {
+      return el::cl(e, "OpSetChildRec", [field, x.code, k]);
+    }
     // (An unwrapped local, `inner!` — the `ncr` block checking it present and answering it —
     // is set as the child as the local itself is.)
     if same && match xc { NdBlock { block: nb } => nb[0].name == "ncr" && len(nb[0].operators) > 0 && el_ir::unspan(el_ir::last(nb[0].operators)) is NdVar, _ => false } {
@@ -2603,7 +2608,7 @@ fn child_chain_of(e: el::El, vars: el_vars::Vars, field: ir::Node, val: ir::Node
 }
 
 // A literal's out-of-line field `a` of record `d` at `r`, given the value at `fe`.
-fn out_of_line_init(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, a: integer, fe: integer) -> ir::Node? {
+pub fn out_of_line_init(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, a: integer, fe: integer) -> ir::Node? {
   fk = child_field(e, d, a, r, 0);
   sd = el_schema::out_of_line_content(e, el::def(e, d).attributes[a]!.typedef[0]);
   kt = match fk[1]! { NdInt { n } => n, _ => 65535 };
