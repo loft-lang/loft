@@ -20,6 +20,11 @@
 # partly measures the previous teardown, which showed up as a 4-worker cell
 # slower than the 2-worker one.  The old fixed sleeps hid this because the pad
 # WAS the settle.  $SETTLE seconds, 1 by default.
+#
+# PID is a `timeout -k 5 N "$CHROME" …` started in the background: the kill reaches `timeout`,
+# which hands it on to the browser and waits for it.  A browser that ignores the signal keeps
+# that `wait` open, and without `-k` nothing ever ends it; with it, `timeout` kills the
+# browser 5 s later, so every gate's browser start carries `-k 5`.
 await_report() {
   local file="$1" cap=$(( $2 * ${WAIT_SCALE:-1} )) waited=0
   while [ "$waited" -lt $(( cap * 10 )) ]; do

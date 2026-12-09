@@ -68,7 +68,7 @@ python3 -m http.server "$PORT" --directory "$WORK/.loft" >/dev/null 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null; rm -rf "$WORK"' EXIT
 sleep 1
-DOM="$(timeout $(( 120 * ${WAIT_SCALE:-1} )) "$CHROME" --headless --disable-gpu --no-sandbox \
+DOM="$(timeout -k 5 $(( 120 * ${WAIT_SCALE:-1} )) "$CHROME" --headless --disable-gpu --no-sandbox \
         --virtual-time-budget=$(( 10000 * ${WAIT_SCALE:-1} )) \
         --dump-dom "http://127.0.0.1:$PORT/probe.html" 2>/dev/null)"
 
