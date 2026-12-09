@@ -169,6 +169,14 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    one parameter is immediately visible through the other in evaluation order, even
                    when the other parameter is declared `const` (`const` restricts writes through
                    that name, never aliasing through a sibling parameter).
+                   A WHOLE-VALUE write through a `&` parameter (F-ParamRef) replaces the place's
+                   contents, so a sibling parameter given the same place sees the new value, as it
+                   sees a field write — a record, an optional record, a vector, a keyed
+                   collection, at any depth of forwarding.  A sibling that names a part the write
+                   removes (an element past the new end, the record a `&R?` written null releases)
+                   is refused while it is live after the write (binding.md B-Ref-Reshape).  A
+                   `text` parameter is the argument's value at the call (F-ParamText), and does
+                   not see it.
   (F-ParamGrow)    STRUCTURAL change is mutation, not replacement, so it is visible on the same
                    terms: `p += [x]`, `p.remove(i)`, `p.clear()` and a re-key all change the
                    shared store and the CALLER SEES THEM, at every container kind (vector,
