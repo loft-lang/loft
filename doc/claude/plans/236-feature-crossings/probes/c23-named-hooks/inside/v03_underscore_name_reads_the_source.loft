@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what the language keeps in a program's namespaces (c23-internal-names.md).
+// the read side: `_e` sees a later write to the element it was bound from.
+// EXPECT: 2
+struct P { a: integer }
+fn main() { v = [P { a: 1 }, P { a: 2 }]; _e = v[1]; v[1].a = 7; println("{_e.a}"); }

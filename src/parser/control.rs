@@ -1368,11 +1368,16 @@ impl Parser {
             let walk_marked = std::mem::replace(&mut self.walk_write_mark, outer_walk_mark);
             if self.lexer.has_token("..") {
                 self.lexer.has_token("=");
+                // `@FR-I-Cursor` — `r = a..b as iterator<T>` meant the parenthesised cast.
+                let end_cast = self.range_end_casts_to_cursor();
+                if end_cast {
+                    self.refuse_range_end_cast();
+                }
                 if !self.lexer.peek_token(";") && !self.lexer.peek_token("}") {
                     let mut discard_till = Value::Null;
                     self.expression(&mut discard_till);
                 }
-                if !self.first_pass {
+                if !self.first_pass && !end_cast {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
@@ -1663,7 +1668,35 @@ impl Parser {
                 _ => true,
             } && (self.lexer.peek_token(";") || *result == Type::Void)
             {
-                l.push(Value::Drop(Box::new(n)));
+                // `@FR-H-Drop` — a value no structure owns dies at the end of the statement
+                // that discarded it (loft#2861).  Left to the scope pass it lived to the end of
+                // the enclosing block (a lifted call, a literal's work ref), or nothing released
+                // it at all (a `vector` a call answered, an `if` choosing between two calls), so
+                // `w.pass_into(t, c);` kept its pass open for the rest of the function.  It is
+                // bound to a hidden local in a block of its own — `{ _discard_N = value; }`,
+                // exactly the user's `{ q = value; }` — so the bind's own release runs at the
+                // statement's end on every shape.  It is marked as a name the user wrote, so it
+                // is `{ _q = value; }` to the passes after this one: a compiler temp is homed at
+                // the function's scope inside an `if` arm and its vector is never released
+                // there.  Only a type that owns a droppable: a store's free has no observable
+                // moment.  `LOFT_NO_DISCARD_SCOPE=1` keeps the `drop`.
+                if self.data.type_owns_droppable_anywhere(&t)
+                    && discards_a_fresh_value(&n, &self.data)
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_DISCARD_SCOPE").is_some())
+                {
+                    // A construction's deps name only its own work ref, which the bind takes
+                    // over (`construction_work_ref`): no store the hidden local views.
+                    let held_tp = if matches!(n.unspan(), Value::Block(bl) if bl.name == "Object") {
+                        t.without_deps()
+                    } else {
+                        t.clone()
+                    };
+                    let held = self.create_unique("discard", &held_tp);
+                    self.vars.mark_user_named(held);
+                    l.push(v_block(vec![v_set(held, n)], Type::Void, "discard"));
+                } else {
+                    l.push(Value::Drop(Box::new(n)));
+                }
                 // A DROPPED value is not the block's value.  Every statement but the LAST
                 // reaches the `t = Type::Void` at the foot of this loop, so only a tail
                 // could keep a type here — and a tail is dropped exactly when the enclosing
@@ -5235,6 +5268,69 @@ impl Parser {
             .collect()
     }
 
+    /// `@FR-R-Rebind`, `@FR-H-ClearRelease` — a vector field the literal leaves at its
+    /// zeroing default (`log: []`, or `log: [1, 2]`, whose elements are pushed after it) is
+    /// emptied with `OpClearVector` instead.  On a minted buffer the handle is still 0 and the
+    /// clear does nothing; on an offered record, which a rebind site hands in, the old vector
+    /// is released (the record is its store's root) and the field reads empty.  A zeroed
+    /// handle would drop the old vector without releasing what its elements own.
+    fn clear_vector_defaults(&mut self, bl: &mut crate::data::Block, buf_var: u16, td: u32) {
+        let set_int4 = self.data.def_nr("OpSetInt4");
+        let struct_tp = self.data.def(td).known_type();
+        let fields: Vec<(i32, usize)> = (0..self.data.attributes(td))
+            .filter(|&aid| matches!(self.data.attr_type(td, aid).base(), Type::Vector(_, _)))
+            .map(|aid| {
+                let name = self.data.attr_name(td, aid);
+                (i32::from(self.database.position(struct_tp, &name)), aid)
+            })
+            .collect();
+        for op in &mut bl.operators {
+            let Value::Call(d, args) = op.unspan() else {
+                continue;
+            };
+            if *d != set_int4
+                || args.len() != 3
+                || !matches!(args[0].unspan(), Value::Var(x) if *x == buf_var)
+                || !matches!(args[2].unspan(), Value::Int(0))
+            {
+                continue;
+            }
+            let Value::Int(off) = args[1].unspan() else {
+                continue;
+            };
+            let Some(&(_, aid)) = fields.iter().find(|(o, _)| o == off) else {
+                continue;
+            };
+            let field = self.get_field(td, aid, Value::Var(buf_var));
+            *op = self.cl("OpClearVector", &[field]);
+        }
+    }
+
+    /// `@FR-E-Record` — may the values of a literal built into a buffer be staged?  The rule
+    /// reduces the base first, then each value in the order written; staging moves a value
+    /// ahead of the base copy and of the values written before it.  Nothing can tell when
+    /// every value is a plain computation (`same_read::pure_or_declared`, the guarded mint
+    /// aside): a value with an effect would see, or be seen by, the reads it moved past —
+    /// `St { tick: bump(s), ..s }` must copy `s` before `bump` writes it.  Otherwise nothing
+    /// is staged, and the scope pass reads the unstaged read of the parameter as a write
+    /// that consults it and declines the rebind site (`@FR-R-Rebind`).
+    fn literal_values_are_pure(&self, bl: &crate::data::Block) -> bool {
+        let is_guarded_mint = |v: &Value| {
+            matches!(v.unspan(), Value::If(_, t, e)
+                if matches!(t.unspan(), Value::Null) || matches!(e.unspan(), Value::Null))
+        };
+        bl.operators.iter().all(|op| match op.unspan() {
+            Value::Var(_) => true,
+            Value::Set(_, e) | Value::Return(e) => {
+                crate::same_read::pure_or_declared(&self.data, e)
+            }
+            Value::Call(_, args) => args
+                .iter()
+                .all(|a| crate::same_read::pure_or_declared(&self.data, a)),
+            v => is_guarded_mint(v),
+        })
+    }
+
     /// `@FR-R-Rebind` — make an exit literal built into an OFFERED buffer correct when that
     /// buffer IS a by-value parameter's record, which is what a rebind site hands in.
     ///
@@ -5321,7 +5417,8 @@ impl Parser {
                 && matches!(args[1].unspan(), Value::Int(off) if replaced.contains(off))
                 && matches!(args[2].unspan(), Value::Int(0)))
         });
-        if self.first_pass {
+        self.clear_vector_defaults(bl, buf_var, td);
+        if self.first_pass || !self.literal_values_are_pure(bl) {
             return;
         }
         let mut staged: Vec<Value> = Vec::new();
@@ -18308,4 +18405,50 @@ fn ncc_present_subject(tail: &Value, tests: &PresenceTests) -> Option<u16> {
 /// bisect step for a generic return that reads freed or foreign data.
 pub(crate) fn view_return_copy_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_VIEW_RETURN_COPY").is_some())
+}
+
+/// Does a discarded statement value hold a FRESH value on every path — `(H-Move)`'s first
+/// position: a call result, a constructor, a literal — so binding it moves nothing the function
+/// already holds?  A variable, a parameter or a member read (`x;`, `p;`, `w.d;`, `v[0];`) is
+/// not: bound, the first would MOVE and be spent, the second COPY and be refused, the rest
+/// stay views that release nothing — and none of them dies at this statement anyway, its owner
+/// does.  A variable the value's own blocks set from a fresh value is fresh (`a ?? b` binds its
+/// subject and its fallback that way).  So a shape not named here answers no, and keeps the
+/// plain `drop` (loft#2861).
+fn discards_a_fresh_value(v: &Value, data: &crate::data::Data) -> bool {
+    fresh_on_every_path(v, data, &mut Vec::new())
+}
+
+fn fresh_on_every_path(v: &Value, data: &crate::data::Data, set_fresh: &mut Vec<u16>) -> bool {
+    match v.unspan() {
+        Value::Call(d, _) => !crate::use_analysis::is_projection_op(data, *d),
+        Value::Var(x) => set_fresh.contains(x),
+        Value::Block(bl) if bl.name == "Object" => true,
+        Value::Block(_) | Value::Insert(_) => {
+            let ops = match v.unspan() {
+                Value::Block(bl) => &bl.operators,
+                Value::Insert(ops) => ops,
+                _ => unreachable!(),
+            };
+            let Some((tail, head)) = ops.split_last() else {
+                return false;
+            };
+            for op in head {
+                if let Value::Set(x, val) = op.unspan() {
+                    if fresh_on_every_path(val, data, set_fresh) {
+                        set_fresh.push(*x);
+                    } else {
+                        set_fresh.retain(|y| y != x);
+                    }
+                }
+            }
+            fresh_on_every_path(tail, data, set_fresh)
+        }
+        Value::If(_, then, other) => {
+            fresh_on_every_path(then, data, set_fresh)
+                && (matches!(other.unspan(), Value::Null)
+                    || fresh_on_every_path(other, data, set_fresh))
+        }
+        _ => false,
+    }
 }

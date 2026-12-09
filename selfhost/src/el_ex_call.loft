@@ -162,7 +162,19 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     before_defs = len(e.b.data.definitions);
     el_types::open_instance_bindings(e, g, fb.vars, fb.types);
     if !e.first_pass && len(e.b.data.definitions) > before_defs {
-      el_schema::fill_all(e, before_defs);
+      has_enum_inst = false;
+      for od in before_defs..len(e.b.data.definitions) {
+        if el::def(e, od).def_type == el::DT_ENUM {
+          has_enum_inst = true;
+        }
+      }
+      if has_enum_inst {
+        el_schema::fill_all(e, before_defs);
+      } else {
+        for od in before_defs..len(e.b.data.definitions) {
+          el_schema::lay_out_late(e, od);
+        }
+      }
     }
   }
   why = "";
@@ -635,6 +647,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     return true;
   }
   code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = el_ex_loop::settle_parametric_yield_copies(e, d, code);
+  e.b.data.definitions[d].code = [code];
   // `push_deferred_fnref_buffers`: a call through a function value that answers a text is
   // handed its work buffers here, where the instance knows the value answers one — each a
   // `__work_cN` of the instance's own, set empty at the body's head.

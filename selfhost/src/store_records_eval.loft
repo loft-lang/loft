@@ -594,25 +594,8 @@ fn join_bound(r: Run, s: State, arm: FirstArmDec, x: integer, node: ir::Node, no
   Val { pts: npts, corr: ncorr }
 }
 
-fn pre_call_protected(r: Run, st: State, call: ir::Node) -> vector<integer>? {
-  if !env_on("LOFT_NO_PROTECT_AFTER_CALL") {
-    return null;
-  }
-  out: vector<integer> = [];
-  for av in binds::protectable_ref_args(r.b, r.defs, call).slots {
-    for sk in stores_of(state_pts(st, av)) {
-      out = iset_add(out, sk);
-    }
-  }
-  out
-}
-
-fn first_bind_bracket(r: Run, st: State, val: ir::Node, arm: FirstArmDec) -> vector<integer>? {
-  bracketed = arm.arm == "F9c";
-  if !(bracketed || env_on("LOFT_RECORDS_BRACKET_EVERY_BIND")) {
-    return null;
-  }
-  pre_call_protected(r, st, val)
+fn first_bind_bracket(_r: Run, _st: State, _val: ir::Node, _arm: FirstArmDec) -> vector<integer>? {
+  null
 }
 
 fn eval_bracketed(r: Run, val: ir::Node, val_nid: integer, st: State, pre: vector<integer>?) -> StepOut? {
@@ -637,7 +620,7 @@ fn unprotected_source_free(r: Run, st: State, call: ir::Node, value: Val, pre: v
     pre!
   } else {
     acc: vector<integer> = [];
-    for av in binds::protectable_ref_args(r.b, r.defs, call).slots {
+    for av in binds::bracketed_ref_args(r.b, r.ops.own_ops, r.d_nr, r.defs, call) {
       for sk in stores_of(state_pts(st, av)) {
         acc = iset_add(acc, sk);
       }
@@ -1027,11 +1010,7 @@ fn reassign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::
       end_var(r, st, x, "the displaced free", true);
     }
   }
-  pre_prot: vector<integer>? = if rb.arm == "R2b" || env_on("LOFT_RECORDS_BRACKET_EVERY_BIND") {
-    pre_call_protected(r, st, val)
-  } else {
-    null
-  };
+  pre_prot: vector<integer>? = null;
   ev = eval_bracketed(r, val, val_nid, st, pre_prot);
   if ev == null {
     return null;
@@ -1066,7 +1045,7 @@ fn reassign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::
       if rb.free != "stash" {
         unprotected_source_free(r, s, val, value, pre_prot);
       }
-      x_arg = own::has(binds::protectable_ref_args(r.b, r.defs, val).slots, x);
+      x_arg = own::has(binds::bracketed_ref_args(r.b, r.ops.own_ops, r.d_nr, r.defs, val), x);
       old_ks = stores_of(old);
       if rb.free == "stash"
           && rb_copies_into_fresh(rb)
@@ -1890,6 +1869,60 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         out = seq_ops(r, bl.operators, op_nids, st_in);
         r.in_field_reset -= 1;
         return out;
+      }
+      if (bl.name == "capture takeover" || bl.name == "capture takeover mint" || bl.name == "capture takeover clear") && env_variable("LOFT_RECORDS_NO_TAKEOVER") == null {
+        s = clone_state(st_in);
+        if bl.name == "capture takeover" && len(bl.operators) > 0 {
+          last_u = binds::unspan_node(bl.operators[len(bl.operators) - 1]!);
+          match last_u {
+            NdIf { f: free_arm } => {
+              free_u = match binds::unspan_node(free_arm) {
+                NdBlock { block: rb } => if rb[0]!.name == "owner release" && len(rb[0]!.operators) > 0 {
+                  binds::unspan_node(rb[0]!.operators[len(rb[0]!.operators) - 1]!)
+                } else { binds::unspan_node(free_arm) },
+                _ => binds::unspan_node(free_arm)
+              };
+              match free_u {
+                NdCall { args } => if len(args) > 0 {
+                  match binds::unspan_node(args[0]!) {
+                    NdVar { n: o } => {
+                      ov = read_var(s, o);
+                      hand_on_var(s, o, ov);
+                    },
+                    _ => {}
+                  }
+                },
+                _ => {}
+              }
+            },
+            _ => {}
+          }
+        }
+        return StepOut { st: s, val: val_null() };
+      }
+      if bl.name == "capture escape move" {
+        s = clone_state(st_in);
+        hands_over = false;
+        if len(bl.operators) > 0 {
+          match binds::unspan_node(bl.operators[0]!) {
+            NdCall { def_nr: d, args: a } => if d >= 0 && d < len(r.b.data.definitions) && r.b.data.definitions[d]!.name == "OpSetDbRef" && len(a) == 3 {
+              c0 = match binds::unspan_node(a[0]!) { NdCall { def_nr: d0 } => d0 >= 0 && d0 < len(r.b.data.definitions) && r.b.data.definitions[d0]!.name == "OpFnRefClosure", _ => false };
+              c2 = match binds::unspan_node(a[2]!) { NdCall { def_nr: d2 } => d2 >= 0 && d2 < len(r.b.data.definitions) && r.b.data.definitions[d2]!.name == "OpGetDbRef", _ => false };
+              hands_over = c0 && c2;
+            },
+            _ => {}
+          }
+        }
+        if hands_over && len(bl.operators) > 0 {
+          match binds::unspan_node(bl.operators[len(bl.operators) - 1]!) {
+            NdSet { var: o } => {
+              ov = read_var(s, o);
+              hand_on_var(s, o, ov);
+            },
+            _ => {}
+          }
+        }
+        return seq_ops(r, bl.operators, op_nids, s);
       }
       out = seq_ops(r, bl.operators, op_nids, st_in);
       if out == null {

@@ -749,12 +749,18 @@ fn settle_amp_link_sets(e: el::El, vars: el_vars::Vars, n: ir::Node, amp_vars: v
       dep_free = ir::TyVector { inner: elm, dep: [] };
       tmp = el_vars::create_unique(vars, "_refvec_rhs", dep_free);
       el_vars::set_defined(vars, tmp);
-      return ir::NdInsert { items: [
+      write = ir::NdInsert { items: [
         el_ir::v_set(tmp, ir::NdNull),
         el::cl(e, "OpReplaceVector", [ir::NdVar { n: tmp }, rhs, ir::NdInt { n: rec_tp }]),
         el::cl(e, "OpClearVector", [ir::NdVar { n: lhs }]),
         el::cl(e, "OpAppendVector", [ir::NdVar { n: lhs }, ir::NdVar { n: tmp }, ir::NdInt { n: rec_tp }])
       ] };
+      // `@FR-F-ParamRebind` — a parameter's whole write, told from a clear as its concrete twin's is.
+      if vars.vars[lhs].argument {
+        _ = vector_rows(e, elm, 0, true);
+        return el_ir::v_block([write], ir::TyVoid, "amp_vector_replace");
+      }
+      return write;
     },
     _ => {}
   }
@@ -763,14 +769,10 @@ fn settle_amp_link_sets(e: el::El, vars: el_vars::Vars, n: ir::Node, amp_vars: v
       wv = match pm[0]! { NdVar { n: wn } => wn, _ => -1 };
       view = pm[1]!;
       kt_k = el_schema::keyed_type(e, el_types::without_deps(inner));
+      // `@FR-F-ParamRef` — a whole write through a `&` keyed parameter fills the place it names.
       if vars.vars[lhs].argument && kt_k >= 0 && wv >= 0 {
-        res_tp = el_types::with_deps(el_types::without_deps(inner), [wv]);
-        return ir::NdSet { var: lhs, inner: el_ir::v_block([
-          el_ir::v_set(wv, ir::NdNull),
-          el::cl(e, "OpDatabase", [ir::NdVar { n: wv }, ir::NdInt { n: kt_k }]),
-          el::cl(e, "OpReplaceKeyed", [view, ir::NdVar { n: wv }, ir::NdInt { n: kt_k }]),
-          ir::NdVar { n: wv }
-        ], res_tp, "materialized_amp_keyed") };
+        dropped += [wv];
+        return el::cl(e, "OpReplaceKeyed", [view, ir::NdVar { n: lhs }, ir::NdInt { n: kt_k }]);
       }
       if wv >= 0 {
         dropped += [wv];

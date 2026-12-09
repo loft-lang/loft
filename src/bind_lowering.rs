@@ -589,8 +589,8 @@ impl ReBind {
             || (self.moved_in && crate::keys::moved_fresh_enabled())
     }
 
-    /// Is `v`'s OLD store protected across the copy (`n_protect_store_frees` through a stashed
-    /// reference), so the copy's source-free cannot release it?  Where `v` is one of the call's
+    /// Is `v`'s OLD store spared by the copy (compared through a stashed reference), so the
+    /// copy's source-free cannot release it?  Where `v` is one of the call's
     /// protectable reference arguments (`v_is_ref_arg`) and the value reads it: a witnessed
     /// local, and a copy into a fresh store — there the stashed free is the old store's one
     /// release (`LOFT_NO_FRESH_PROTECTS_OLD` leaves it out of the bracket).

@@ -1199,9 +1199,6 @@ struct Run<'a> {
     /// record is built inside another store (a fn field).  Such a record adopts what it
     /// captures (`@FR-L-CapOwn`); every other record only holds it.
     leaving: BTreeSet<u16>,
-    /// The variables inside an IR `n_protect_store_frees` bracket: a source-free
-    /// in it declines the stores they name.
-    protected: Vec<u16>,
     /// The compiler temporaries the function frees with a plain `OpFreeRef` (a lift, a literal's
     /// work-ref): each still owns the record it holds, wherever a reference to it is written.
     freed_temps: BTreeSet<u16>,
@@ -1649,7 +1646,6 @@ fn run_fn<'a>(
         fn_fresh_sites: BTreeSet::new(),
         fn_fresh_calls: BTreeSet::new(),
         leaving: BTreeSet::new(),
-        protected: Vec::new(),
         freed_temps: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,

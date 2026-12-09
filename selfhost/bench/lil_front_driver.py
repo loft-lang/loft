@@ -34,7 +34,7 @@ def main(argv=None):
     if args[:1] in (["--help"], ["-h"]):
         print(__doc__)
         return 0
-    elab =os.environ.get("LOFT_LIL_ELAB", "")
+    elab = os.environ.get("LOFT_LIL_ELAB", "")
     middle = os.environ.get("LOFT_LIL_MIDDLE", "")
     vm = os.environ.get("LOFT_LIL_VM", "")
     if not (elab and middle and vm):

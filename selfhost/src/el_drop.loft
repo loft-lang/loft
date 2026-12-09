@@ -356,8 +356,15 @@ fn cascade_fields(e: el::El, t: integer, h: Hook) -> vector<integer> {
     // A closure record's hidden OWNER slot (`<name>__own`) holds the capture's whole record
     // where the record owns it: its drop hooks run here as a capture's do; a copy never
     // duplicates what it owns.
-    owner_slot = ends_with(a.name, "__own") && el_ex_base::attr_nr(el::def(e, t), a.name[..len(a.name) - 5]) >= 0;
+    owner_base = if ends_with(a.name, "__own") && el_ex_base::attr_nr(el::def(e, t), a.name[..len(a.name) - 5]) >= 0 { a.name[..len(a.name) - 5] } else { "" };
+    owner_slot = owner_base != "";
     if (a.hidden && !(owner_slot && !h.forward)) || a.constant {
+      continue;
+    }
+    // A shared VECTOR parameter's owner slot (`@C180`) holds the store the caller handed over,
+    // whose root is the caller's record, not an element: its elements' hooks run via
+    // `cascade_shared_vectors`' walk over the capture, and the slot itself is only freed.
+    if owner_slot && shared_vector(e, t, owner_base) != null {
       continue;
     }
     // (A shared VECTOR capture wears its element's `Reference` spelling: it is walked by
@@ -645,8 +652,8 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
         if hc >= 0 {
           release += [ir::NdCall { def_nr: hc, args: [slot] }];
         }
-      } else if held >= 0 && el::def(e, held).name == "__fn_record" && len(an) > 6 && an[len(an) - 6..] == "__clos" {
-        fbase = an[..len(an) - 6];
+      } else if held >= 0 && el::def(e, held).name == "__fn_record" && ((len(an) > 6 && ends_with(an, "__clos")) || (len(an) > 5 && ends_with(an, "__own"))) {
+        fbase = if ends_with(an, "__clos") { an[..len(an) - 6] } else { an[..len(an) - 5] };
         fba = el_ex_base::attr_nr(el::def(e, t), fbase);
         doff = el_schema::field_position(e, el::def(e, t).known_type, fbase);
         if fba >= 0 && doff != el::NO_TYPE && any_closure_drop(e, h) {

@@ -1,0 +1,28 @@
+struct S { t: vector<text>, n: text }
+fn mk() -> vector<text> { ["dd", "ee"] }
+fn main() {
+  t = ["aa", "bb", "cc"];
+  a = t[1..];
+  s = S { t: ["x"], n: "y" };
+  w = [["p"], ["q"]];
+  println("1 bound      {t}");
+  println("2 literal    {["aa", "bb"]}");
+  println("3 slice      {t[1..]}");
+  println("4 bound-sl   {a}");
+  println("5 call       {mk()}");
+  println("6 field      {s.t}");
+  println("7 struct     {s}");
+  println("8 nested     {w}");
+  println("9 as-text    " + (t as text));
+  println("10 slice-tx  " + (t[1..] as text));
+  println("11 json      {t:j}");
+  println("12 iterator   {t[1..] as iterator<text>}");
+  println("18 json-sl   {t[1..]:j}");
+  ni = [1, 2, 3];
+  println("16 int-slice  {ni[1..]} / bound: {ni}");
+  c = rev(t[0..2]) as iterator<text>;
+  println("17 cursor-var {c}");
+  println("13 rev-slice {t[rev(0..2)]}");
+  println("14 element   {t[0]}");
+  println("15 for-built {[for x in t { x }]}");
+}

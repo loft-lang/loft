@@ -4742,6 +4742,11 @@ use a separate collection or add after the loop"
             self.slot_links.note(self.context, *v, self.vars.name(*v));
             let link = self.vars.name(*v).to_string();
             self.head_links.push((self.context, link, *src));
+            if matches!(self.vars.tp(*v).base(), Type::Unknown(0))
+                && matches!(self.vars.tp(*src).base(), Type::Unknown(0))
+            {
+                self.late_link_binds.push((self.context, *v, *src));
+            }
             return;
         }
         // `(F-Order)` — a field read off a node type declared below is judged once it is known.
@@ -9979,12 +9984,10 @@ use a separate collection or add after the loop"
             // literal's `_vec_1`), whose scope ends inside it.  A buffer the value only
             // pre-initialises (`Set(__kvb_N, Null)` before its `OpDatabase`, an empty keyed
             // literal) is declared ahead of the statement and stays: dropping it re-freed that
-            // store (G-Mono's `addi([], 4)`).  `LOFT_KEYED_BRACKET_NAMES_INNER=1` keeps them all.
-            if !crate::env_once!(std::env::var_os("LOFT_KEYED_BRACKET_NAMES_INNER").is_some()) {
-                let mut inner = Vec::new();
-                bound_to_a_value_in(code, &mut inner);
-                guarded.retain(|v| !inner.contains(v));
-            }
+            // store (G-Mono's `addi([], 4)`).
+            let mut inner = Vec::new();
+            bound_to_a_value_in(code, &mut inner);
+            guarded.retain(|v| !inner.contains(v));
             // `@FR-O-Move` — the source-free spares a store a guarded argument holds AFTER the
             // call: each rides on the replace as a trailing operand, read once the destination
             // is evaluated, and both writers compare the answer's store against it.

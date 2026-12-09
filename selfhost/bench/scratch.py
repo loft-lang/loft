@@ -225,15 +225,28 @@ def loft_compiler_identity(root, loft):
     return ident
 
 
+_TOOL_DIGEST_MEMO = {}
+
+
 def tool_digest(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
     """Content digest of `loft`, `default/`, `src/c/`, `selfhost/crt/`, and `src`'s `use` closure."""
     root = os.path.abspath(root)
-    h = hashlib.sha256()
     rel_src = os.path.relpath(os.path.abspath(src), root)
-    rel_libs = [os.path.relpath(os.path.abspath(d), root) for d in libs]
-    build_switches = sorted((k, v) for k, v in env.items()
-                            if (k.startswith("LOFT_NO_") and k not in INERT_CACHE_VARS) or k == "LOFT_C_SPLIT_SHIP")
-    h.update(repr((rel_src, bool(ship), bool(split_ship), rel_libs, build_switches)).encode())
+    rel_libs = tuple(os.path.relpath(os.path.abspath(d), root) for d in libs)
+    build_switches = tuple(sorted((k, v) for k, v in env.items()
+                                  if (k.startswith("LOFT_NO_") and k not in INERT_CACHE_VARS) or k == "LOFT_C_SPLIT_SHIP"))
+    try:
+        st_l = os.stat(os.path.abspath(loft))
+        loft_sig = (os.path.abspath(loft), st_l.st_size, st_l.st_mtime_ns)
+    except OSError:
+        loft_sig = (os.path.abspath(loft), 0, 0)
+    memo_key = (root, loft_sig, rel_src, bool(ship), bool(split_ship), rel_libs, build_switches)
+    with _LOFT_ID_GUARD:
+        hit = _TOOL_DIGEST_MEMO.get(memo_key)
+    if hit is not None:
+        return hit
+    h = hashlib.sha256()
+    h.update(repr((rel_src, bool(ship), bool(split_ship), list(rel_libs), list(build_switches))).encode())
     h.update(loft_compiler_identity(root, loft).encode())
     h.update(b"\0")
     for rel_manifest in (
@@ -260,7 +273,10 @@ def tool_digest(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
         h.update(os.path.relpath(full, root).encode())
         h.update(b"\0")
         _hash_file(h, full)
-    return h.hexdigest()
+    dig = h.hexdigest()
+    with _LOFT_ID_GUARD:
+        _TOOL_DIGEST_MEMO[memo_key] = dig
+    return dig
 
 
 def _prune_dot_loft_cache(src_dir):
@@ -535,7 +551,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
     digest_env = dict(benv)
     if not ship:
         benv.setdefault("LOFT_C_UNITS", "1")
-        benv.setdefault("LOFT_C_UNITS_JOBS", str(min(os.cpu_count() or 4, 4)))
+        benv.setdefault("LOFT_C_UNITS_JOBS", str(min(os.cpu_count() or 4, 12)))
     if os.environ.get("LOFT_NO_TOOL_CACHE"):
         dest = out or run_dir(f"loft-tool-{name}-")
         os.makedirs(dest, exist_ok=True)
@@ -594,6 +610,44 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
     return exe
 
 
+def is_tool_cached(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
+    """Return the cached binary path for `src` when already built, else `None`."""
+    if os.environ.get("LOFT_NO_TOOL_CACHE"):
+        return None
+    root = os.path.abspath(root)
+    name = os.path.splitext(os.path.basename(src))[0]
+    exe_suffix = ".exe" if os.name == "nt" else ""
+    benv = shared_native_env(root, loft, dict(env))
+    benv.pop("LOFT_NO_CACHE", None)
+    if split_ship:
+        benv["LOFT_C_SPLIT_SHIP"] = "1"
+    cache_base = os.environ.get("LOFT_TOOL_CACHE") or os.path.join(root, "target", "selfhost-tools")
+    digest = tool_digest(root, loft, src, benv, ship=ship, libs=libs, split_ship=split_ship)
+    exe = os.path.join(cache_base, f"{name}-{digest[:16]}", name + exe_suffix)
+    return exe if (os.path.isfile(exe) and os.access(exe, os.X_OK)) else None
+
+
+def stage_tools(root, loft, env, *, timeout=3600):
+    """Build or fetch the three decoupled self-host stage binaries `(lil_elab, lil_middle, lil_vm)`
+    in parallel, scaling `LOFT_C_UNITS_JOBS` inversely to how many stages actually miss cache."""
+    root = os.path.abspath(root)
+    libs = selfhost_lib_dirs(root)
+    tool_env = {k: v for k, v in env.items() if k not in ("LOFT_NO_TEXT_BORROW", "LOFT_NO_CACHE")}
+    tool_env["LOFT_NO_WARNINGS"] = "1"
+    elab_src = os.path.join(root, "selfhost", "bench", "lil_elab.loft")
+    mid_src = os.path.join(root, "selfhost", "bench", "lil_middle.loft")
+    vm_src = os.path.join(root, "selfhost", "bench", "lil_vm.loft")
+    misses = sum(1 for s in (elab_src, mid_src, vm_src) if not is_tool_cached(root, loft, s, tool_env, libs=libs))
+    par_env = dict(tool_env)
+    cpus = os.cpu_count() or 4
+    par_env.setdefault("LOFT_C_UNITS_JOBS", str(max(2, min(cpus // max(1, misses), 16))))
+    with cf.ThreadPoolExecutor(max_workers=3) as ex:
+        f_el = ex.submit(cached_tool, root, loft, elab_src, par_env, ship=False, libs=libs, timeout=timeout)
+        f_mid = ex.submit(cached_tool, root, loft, mid_src, par_env, ship=False, libs=libs, timeout=timeout)
+        f_vm = ex.submit(cached_tool, root, loft, vm_src, par_env, ship=False, libs=libs, timeout=timeout)
+        return f_el.result(), f_mid.result(), f_vm.result()
+
+
 def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
     """Build only the needed decoupled self-host stage binary/binaries (`lil_elab`, `lil_middle`,
     `lil_vm`) in parallel and return an executable shim for `role` (`'run_front'`, `'elab'`,
@@ -604,7 +658,6 @@ def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
     tool_env["LOFT_NO_WARNINGS"] = "1"
     elab_src = os.path.join(root, "selfhost", "bench", "lil_elab.loft")
     mid_src = os.path.join(root, "selfhost", "bench", "lil_middle.loft")
-    vm_src = os.path.join(root, "selfhost", "bench", "lil_vm.loft")
 
     def _copy_out(src_dir, exe_name):
         if out is None:
@@ -639,15 +692,7 @@ def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
         mid_exe = cached_tool(root, loft, mid_src, tool_env, ship=False, libs=libs, timeout=timeout)
         return _write_role_shim(os.path.dirname(mid_exe), mid_exe, f"--{role}")
 
-    par_env = dict(tool_env)
-    par_env.setdefault("LOFT_C_UNITS_JOBS", str(max(1, min((os.cpu_count() or 4) // 3, 2))))
-    with cf.ThreadPoolExecutor(max_workers=3) as ex:
-        f_el = ex.submit(cached_tool, root, loft, elab_src, par_env, ship=False, libs=libs, timeout=timeout)
-        f_mid = ex.submit(cached_tool, root, loft, mid_src, par_env, ship=False, libs=libs, timeout=timeout)
-        f_vm = ex.submit(cached_tool, root, loft, vm_src, par_env, ship=False, libs=libs, timeout=timeout)
-        el_exe = f_el.result()
-        mid_exe = f_mid.result()
-        vm_exe = f_vm.result()
+    el_exe, mid_exe, vm_exe = stage_tools(root, loft, env, timeout=timeout)
 
     driver_py = os.path.join(root, "selfhost", "bench", "lil_front_driver.py")
     h = hashlib.sha256()

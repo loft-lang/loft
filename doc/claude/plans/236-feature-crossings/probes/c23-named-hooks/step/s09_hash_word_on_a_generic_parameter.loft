@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
+// a `#` word on a generic parameter is resolved per concrete type (`x#fields`, @FR-G-Mono): the shape a bound's `#` step would take.
+// EXPECT: 3 1
+struct P3 { a: integer, b: integer, c: integer }
+struct P1 { a: integer }
+fn fields_of<T>(x: T) -> integer { n = 0; for f in x#fields { n += 1; } n }
+fn main() { println("{fields_of(P3 { a: 1, b: 2, c: 3 })} {fields_of(P1 { a: 1 })}"); }

@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what the language keeps in a program's namespaces (c23-internal-names.md).
+// a loop variable named as a compiler's text buffer crashes the run.
+// EXPECT: s07 6
+struct P { a: integer }
+struct R { v: vector<integer> }
+struct H { p: P, v: vector<integer> }
+enum E { A { x: integer }, B }
+fn mk(a: integer) -> P { P { a: a } }
+fn s07() { s = 0; for __work_1 in [1, 2, 3] { s += __work_1; } println("s07 {s}"); }
+fn main() { s07(); }

@@ -1,0 +1,11 @@
+// `Col? as Col` is the cast to the value's own type, which (N-Cast) and "there is NO implicit
+// τ? ⤳ τ" refuse — as `integer? as integer`, `float? as float` and `text? as text` are.  It is
+// accepted, and the non-null `Col` holds a null that an exhaustive `match` answers as `null`.
+enum Col { Red, Blue }
+fn main() {
+  n: Col? = null;
+  x = n as Col;
+  println("{x == null} {match x { Red => "r", Blue => "b" }}");
+}
+// EXPECT: error: cannot cast a possibly-null `Col?` to the non-null `Col`
+// TODAY, before (N-Cast) holds for an enum: true null

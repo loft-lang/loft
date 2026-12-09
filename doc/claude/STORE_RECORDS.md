@@ -260,7 +260,7 @@ trailing operands) release the answer's stores except those a reference argument
 the call, as both writers compare.  A callee that
 writes a fresh value through a `&` argument ends the caller's old store and binds the argument to
 a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain
-parameter argument with no `n_protect_store_frees` witness reports `wrong-end`
+parameter argument reports `wrong-end`
 (`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits that `wrong-end`, and `LOFT_NO_AMP_PARAM_WITNESS=1`
 leaves late-settled `&`-rebound parameters unwitnessed); a write inside a branch joins the written and the kept state
 (`LOFT_RECORDS_NO_CALL_WRITE_BACK=1`, `LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1`).  A read through a name
@@ -848,8 +848,16 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Open work
 
-- **Three defects owe their records and checker half** (§ Every new defect; each has its
+- **These defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
+  - *A record linked into its holder through a helper* — cell `H-RefHome/2859-a-
+    record-linked-through-a-helper-lives-as-long-as-its-holder`, cure switch
+    `LOFT_NO_HELPER_LINKS=1` (the stored-reference summaries read a parameter's variable number
+    as its argument position, and follow no `&` parameter's link).  With it the cell fails as
+    its patch receipt says, and `own_sweep.py --cell` reads **MISS** (uaf): the records follow
+    a reference the frame writes into a holder (`a.next = b`), not one a callee writes into
+    its result or an argument.  Owed: that link in a callee's summary, read at the call, and
+    `@catches:` on the cell reading CAUGHT.
   - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
     return-buffer-is-lifted-and-freed`.  `own_sweep.py --cell` reads **MISS** (leak).  Owed: a
     `LOFT_NO_*` switch on the cure (inline returns asking for the buffer by position, not by the
@@ -868,6 +876,14 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     **MISS** (wrong-free): the records run in the scope pass, before `compile`'s value-record
     pass makes the tuple.  Owed: a record of the value-record lowering (the local holds no
     store), or the records' run moved after the passes that change what a local holds.
+  - *A first-bound local that adopts its callee's answer* — cure switch
+    `LOFT_NO_ADOPT_FIRST_BIND=1` (`BOTH_BACKEND_BUFFER_SWITCHES.md`), cells
+    `H-Free/a-tail-match-answer-materialised-into-a-work-ref-is-freed-once`,
+    `H-FreeTwice/a-temporary-first-bound-in-a-loop-takes-no-store-it-moved-on` and
+    `O-Buffer/164-a-chain-of-chains-adopts-its-callees-answer`.  With the switch on, each run
+    frees a store twice; `own_sweep.py --cell` reads **MISS**, because the records do not see
+    the copy the switch restores beside the buffer's identity-guarded free.  Owed: the record of
+    that copy and of the buffer's free, and the three rows leaving `tests/catches_records.baseline`.
   - *A droppable vector's identity rebind* (`tests/scripts/239-a-droppable-vector-rebind-…`,
     cure switch `LOFT_NO_PRODUCER_OWNED=1`).  Two defects:
     - `z0`, one value dropped twice.  Read only under `LOFT_RECORDS_HOOK_TWICE=1`, which is

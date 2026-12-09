@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// The control of b10: the link read inside a larger operand, and the writer going through the link.
+// EXPECT: 15 6
+fn wi(x: &integer) -> integer { x += 100; 1 }
+fn main() { x = 7; r = &x; a = r * 2 + wi(x); y = 7; s = &y; b = s - wi(s); println("{a} {b}"); }

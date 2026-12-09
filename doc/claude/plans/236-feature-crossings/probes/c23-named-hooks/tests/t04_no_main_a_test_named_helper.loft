@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what the name `test_…` means (c23-named-hooks.md § test_).
+// a helper named test_data, called by check: three lines on the interpreter, one compiled (C23-D1).
+// TODAY (interpreter): ran test_data;ran test_data;ran check
+// TODAY (--native): ran test_data
+fn test_data() { println("ran test_data (a helper by intent)"); }
+fn check() { test_data(); println("ran check"); }

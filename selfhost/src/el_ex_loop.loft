@@ -239,6 +239,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // The iterated value hoisted into `_vector_N`, borrowing what the source named (`depending`
   // REPLACES the deps: a local source is named itself), and typed so on the second pass.
   in_type = el_types::base(x.tp);
+  orig_x_code = x.code;
   match x.code {
     NdVar { n } => { in_type = el_types::with_deps(in_type, [n]); },
     _ => {}
@@ -310,6 +311,9 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   vars.active_loops += [lv];
   vars.active_values += [x.code];
   vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: vec }];
+  if par == null && is_loop_source_place(e, orig_x_code) {
+    record_loop_source_places(e, vars, orig_x_code);
+  }
   el_ex_iter_attr::push_last_expr(vars, lv, filter != null, if vec >= 0 { el_ex_iter_attr::vector_last_expr(e, ir::NdVar { n: vec }, idx, rev) } else { ir::NdNull });
   if rev {
     vars.reversed += [lv];
@@ -473,7 +477,7 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
       return ex(ir::NdNull, ir::TyVoid);
     }
   }
-  _ = el_ex_pattern::loop_index(e, vars, if h.src_id == "_" { "_" } else { h.id });
+  _ = el_ex_pattern::loop_index(e, vars, if h.src_id == "_" { "_" } else { h.id }, named: true);
   lv = loop_var(vars, h.src_id, h.id, step);
   vars.active_loops += [lv];
   vars.active_values += [x.code];
@@ -534,7 +538,7 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
   step = match nrt { TyOptional { inner } => inner, _ => nrt };
   // (`parse_for_iter_setup` mints `x#index` on both passes; when the source is an unelaborated
   // pass-1 placeholder or an inline `Object` literal, `step` is unknown on pass 1.)
-  _ = el_ex_pattern::loop_index(e, vars, h.id);
+  _ = el_ex_pattern::loop_index(e, vars, h.id, named: true);
   if e.first_pass && ((el_ir::unspan(x.code) is NdNull) || match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "Object", _ => false }) {
     step = ir::TyUnknown { n: 0 };
   }
@@ -1541,15 +1545,14 @@ pub fn key_range_step(e: el::El, kr: KeyRange) -> ir::Node {
 
 // `for x in s[lo..hi]`: the key range's iterator started, then each record until the sentinel.
 pub fn key_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, kr: KeyRange) -> Ex {
-  // (The first pass reads a partial-key match as any iterator, whose walk counts: `x#index`
-  // stands before the loop variable.)
-  if e.first_pass && kr.partial {
-    pidx = el_vars::add_variable(vars, "{h.id}#index", count_type(e));
-    el_vars::set_defined(vars, pidx);
-  }
+  // (`parse_for_iter_setup` mints `{id}#index` before the loop variable on both passes.)
+  _ = el_ex_pattern::loop_index(e, vars, h.id, named: true);
   lv = loop_var(vars, h.src_id, h.id, kr.elem);
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
+  if is_loop_source_place(e, kr.coll) {
+    record_loop_source_places(e, vars, kr.coll);
+  }
   kl_cv = match kr.coll { NdVar { n: kcv } => kcv, _ => -1 };
   vars.key_loops += [el_vars::KeyLoop { lv: lv, iter: kr.iter, cv: kl_cv, fie: kr.fie, on: kr.on, rm_tp: kr.rm_tp }];
   fc = el_ex_pattern::loop_filter(e, vars, h.filter);
@@ -1804,7 +1807,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
   }
   // A vector walk's counter is `id#index` for a `_` binding too (`_#index`).
-  idx = if ranged { rw!.idx } else if sliced { ss!.idx } else if (keyed && !kr!.whole) || gen { -1 } else { el_ex_pattern::loop_index(e, vars, if src_id == "_" { "_" } else { id }) };
+  idx = if ranged { rw!.idx } else if sliced { ss!.idx } else if gen { -1 } else { el_ex_pattern::loop_index(e, vars, if src_id == "_" { "_" } else { id }) };
   // (A held call source's `x#iter_state` is a second-pass mint, as a keyed `for`'s is.)
   if keyed && kr!.whole && (!e.first_pass || len(kr!.pre) == 0) {
     wst = el_vars::add_variable(vars, "{if src_id == "_" { el_vars::name_of(vars, idx) } else { id }}#iter_state", count_type(e));
@@ -1835,6 +1838,20 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   vars.active_loops += [lv];
   vars.active_values += [if sliced || keyed || snap { ir::NdNull } else { x.code }];
+  if ranged {
+    record_loop_source_places(e, vars, rw!.lo_raw);
+    record_loop_source_places(e, vars, rw!.hi_raw);
+  } else if sliced {
+    if is_loop_source_place(e, ss!.subj) {
+      record_loop_source_places(e, vars, ss!.subj);
+    }
+  } else if keyed {
+    if is_loop_source_place(e, kr!.coll) {
+      record_loop_source_places(e, vars, kr!.coll);
+    }
+  } else if is_loop_source_place(e, x.code) {
+    record_loop_source_places(e, vars, x.code);
+  }
   cbound = destructure_members(e, vars, binds, cmembers, if gen { -1 } else { lv });
   if destructure && len(cbound) < len(cmembers) {
     vars.active_loops = vars.active_loops[..-1];
@@ -2352,6 +2369,9 @@ pub fn text_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   };
   sliced = len(sub_args) == 3;
   raw_t = if sliced { sub_args[0]! } else { x.code };
+  if is_loop_source_place(e, raw_t) {
+    record_loop_source_places(e, vars, raw_t);
+  }
   src_tp = match el_ir::unspan(raw_t) { NdVar { n } => ir::TyText { dep: [n] }, _ => x.tp };
   tv = el_vars::create_unique(vars, "for_text", src_tp);
   from_v = if sliced { el_vars::create_unique(vars, "slice_from", ir::TyInteger { spec: i32_spec() }) } else { -1 };
@@ -2438,6 +2458,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   unordered = vars.unordered_walk;
   vars.unordered_walk = false;
   ct = el_types::base(x.tp);
+  orig_kx_code = x.code;
   // `@FR-I-For` (loft#2573): the source is evaluated once — a sorted or index source that runs
   // a call (a call answering the collection, a lookup with a computed key, a `??` discharge) is
   // held in the loop's `_vector_N` first, as a vector's is, and the walk borrows that holder
@@ -2477,7 +2498,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
       elem = el_types::with_deps(elem, [scratch]);
     }
   }
-  idx = el_ex_pattern::loop_index(e, vars, h.id);
+  idx = el_ex_pattern::loop_index(e, vars, h.id, named: true);
   base = if h.id == "_" { el_vars::name_of(vars, idx) } else { h.id };
   lv = loop_var(vars, h.src_id, h.id, elem);
   // (A source held on this pass is what the loop's variable borrows, `ref(P)["_vector_N"]`,
@@ -2507,6 +2528,9 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   vars.active_loops += [lv];
   vars.active_values += [x.code];
   vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: held_src, scratch_var: scratch, db_tp: if !e.first_pass { el_schema::keyed_type(e, ct) } else { -1 } }];
+  if is_loop_source_place(e, orig_kx_code) {
+    record_loop_source_places(e, vars, orig_kx_code);
+  }
   if rev {
     vars.reversed += [lv];
   }
@@ -3452,6 +3476,9 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   }
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
+  if sv >= 0 {
+    record_loop_source_places(e, vars, ir::NdVar { n: sv });
+  }
   fc = el_ex_pattern::loop_filter(e, vars, filter);
   state = -1;
   known_fmt = -1;
@@ -3625,5 +3652,74 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   stmts += [el_ir::v_loop([el_ir::v_set(elm, nx!), ir::NdInsert { items: [vector_past_end(e, mv, idx)] }, step], name)];
   stmts += [ir::NdVar { n: acc }];
   ex(el_ir::v_block(stmts, rt, name), rt)
+}
+
+// `@FR-G-Own` (`src/parser/generics.rs:2293-2314`): rebuild parametric `yield_copy` blocks against
+// the monomorph's concrete yielded type.
+fn rewrite_yield_copy_nodes(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_yield_copy_nodes(e, vars, inner) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "yield_copy" {
+        src = el_ex_tuple::tuple_member_copy_source(e, n);
+        if src != null {
+          tp = bl.result[0] ?? ir::TyVoid;
+          rebuilt = yield_owned_item(e, vars, src!, tp, el_types::without_deps(tp));
+          if rebuilt != null {
+            return rebuilt!;
+          }
+        }
+      }
+      bl.operators = [for o in bl.operators { rewrite_yield_copy_nodes(e, vars, o) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { rewrite_yield_copy_nodes(e, vars, o) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { rewrite_yield_copy_nodes(e, vars, a) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { rewrite_yield_copy_nodes(e, vars, a) }] },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { rewrite_yield_copy_nodes(e, vars, o) }] },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: rewrite_yield_copy_nodes(e, vars, inner) },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite_yield_copy_nodes(e, vars, inner) },
+    NdIf { cond, t, f: fa } => ir::NdIf { cond: rewrite_yield_copy_nodes(e, vars, cond), t: rewrite_yield_copy_nodes(e, vars, t), f: rewrite_yield_copy_nodes(e, vars, fa) },
+    NdDrop { inner } => ir::NdDrop { inner: rewrite_yield_copy_nodes(e, vars, inner) },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { rewrite_yield_copy_nodes(e, vars, o) }] },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: rewrite_yield_copy_nodes(e, vars, inner) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: rewrite_yield_copy_nodes(e, vars, create), next: rewrite_yield_copy_nodes(e, vars, next), init: rewrite_yield_copy_nodes(e, vars, init) },
+    NdYield { inner } => ir::NdYield { inner: rewrite_yield_copy_nodes(e, vars, inner) },
+    _ => n
+  }
+}
+
+pub fn settle_parametric_yield_copies(e: el::El, d: integer, code: ir::Node) -> ir::Node {
+  vars = el_vars::load(el::def(e, d).variables);
+  first = len(vars.vars);
+  out = rewrite_yield_copy_nodes(e, vars, code);
+  if len(vars.vars) > first {
+    heads: vector<ir::Node> = [];
+    vi = first;
+    while vi < len(vars.vars) {
+      if starts_with(el_vars::name_of(vars, vi), "__ref_p2_") {
+        vars.vars[vi].scope = 1;
+        heads += [el_ir::v_set(vi, ir::NdNull)];
+      }
+      vi += 1;
+    }
+    if len(heads) > 0 {
+      out = match out {
+        NdBlock { block } => {
+          bl = block[0]!;
+          bl.operators = heads + bl.operators;
+          ir::NdBlock { block: [bl] }
+        },
+        _ => out
+      };
+    }
+    e.b.data.definitions[d].variables = el_vars::stored(vars);
+  }
+  out
 }
 

@@ -3,7 +3,7 @@
 // @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
 // Run: loft --lib libs <probe>   (the library found through --lib)
 // naming the PRIVATE field in an update from outside is refused.
-// EXPECT: error: `Card` cannot be built outside `updlib`: its field `secret` is not `pub`
+// EXPECT: error: field `secret` of `Card` is not `pub` in `updlib`
 use updlib::*;
 fn main() {
   c = mk(3);

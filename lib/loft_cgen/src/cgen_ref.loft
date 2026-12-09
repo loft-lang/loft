@@ -1526,20 +1526,31 @@ fn ref_ops_7(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_free_scratch(cx, {as_ref(w, r)})", kind: K_VOID };
   }
-  if name == "OpReplaceKeyed" && count == 3 {
+  if name == "OpReplaceKeyed" && count >= 3 {
     raw = cgen_fn::literal(w, args[2], "type") ?? return none();
     tp = raw & 32767;
     if keyed_kind(x.b, tp) == "" {
       refuse(w, "a keyed operation on another kind of type");
       return none();
     }
-    pair = [args[0], args[1]];
-    from = as_ref(w, cgen_fn::arg(x, w, pair, 0, ind));
-    into = as_ref(w, cgen_fn::arg(x, w, pair, 1, ind));
-    // Bit 1: the element tree may move whole.
-    mode = (if raw & 32768 != 0 { 1 } else { 0 }) + (if cgen_bind::swap_safe(x.b, tp, []) { 2 } else { 0 });
     cgen_tables::copy_type(x, tp);
-    return E { code: "loft_replace_keyed(cx, loft_types, {tp}, {from}, {into}, {mode})", kind: K_VOID };
+    from = as_ref(w, cgen_fn::arg(x, w, args, 0, ind));
+    into = as_ref(w, cgen_fn::arg(x, w, args, 1, ind));
+    // Bit 1: the element tree may move whole (`@FR-H-SwapIn`).
+    swap = if cgen_bind::swap_safe(x.b, tp, []) { 2 } else { 0 };
+    keep: vector<text> = [];
+    for hi in 3..count {
+      href = as_ref(w, cgen_fn::arg(x, w, args, hi, ind));
+      keep += ["{from}.store_nr != {href}.store_nr"];
+    }
+    flags = if raw & 32768 == 0 {
+      "{swap}"
+    } else if len(keep) == 0 {
+      "{1 + swap}"
+    } else {
+      "({keep.join(" && ")}) | {swap}"
+    };
+    return E { code: "loft_replace_keyed(cx, loft_types, {tp}, {from}, {into}, {flags})", kind: K_VOID };
   }
   done = false;
   none()

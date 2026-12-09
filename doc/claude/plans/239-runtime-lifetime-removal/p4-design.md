@@ -123,6 +123,78 @@ Kept, by reason (`LOFT_LIVE_BUFFER_MISSES=1`): the buffer is not live at the cal
 that may be null keeps its guard), an unguarded mint 62, an exit that answers another store 26,
 a rebind to another store 24, other 3.  The 606 row (a call returning a parameter) is next.
 
+*S1b, the null answer, built (2026-12-09).*  The live-buffer rule's largest miss over
+`tests/scripts`, `tests/docs` and `examples` was "an exit answers another store" (51 of 115
+kept guards).  Read per callee, those exits answer a parameter, a field of a local of the
+callee's, or null.  Null is decidable for the ANSWER's guard only: `OpFreeRefIfDistinct(v, b)`
+over a null `v` frees nothing (`@FR-H-FreeNull`), while `(b, v)` frees the buffer.  So the
+summary gains a mode that admits a null exit, asked for the answer's guard
+(`LOFT_NO_NULL_ANSWER_GUARDS=1` keeps the strict one).  The null must be the exit's own value: a
+local's null init is followed by a mint into the slot (`OpDatabase`, not a `Set`), and reading
+it as a null answer dropped the free of a record the callee built — the first build leaked one
+store per call, and that mistake is the cell's falsifier.  Reach: 4 guards in 4 programs (IR M3
+519 → 514 with the 5th from a chain).  A coinductive reading of recursion (a cycle taken to
+answer as claimed) and a tail-self loop read as no exit were built beside it, reached nothing
+in that corpus, and were taken out again.  The other misses are the variant work's (a callee
+answering a parameter) and P3's (a field of an owned local).  Cell:
+`rules/ownership/O-Buffer/a-call-answering-its-live-buffer-or-null-…`.
+
+*Probe (2026-12-09) — do (L)'s answers decide the lift witnesses?  No.*  A `__lift_N` is the
+temporary that owns an inline call's result where the call is itself an argument or a read
+(`scopes/scan.rs` `new_lift_var`), not a snapshot around a `&` argument.  Over `tests/scripts`,
+`tests/docs` and `examples`, after S2c and S1b: 127 lift guards, none handed to a `&` parameter
+(the detector finds the 45 `&` calls of the q5 cell, which has no lift guard of its own).  77
+guard a lift only read (`OpGetInt`, `OpGetField`, `OpGetEnum`) against the lift's own call
+buffer, and most of the 50 handed on by value do too: that is S1's live-buffer family, kept for
+S1's miss reasons (an exit answering another store, an unguarded mint, a buffer not live).  18
+guard the lift against the outer call's answer; the callee's return type may answer that
+argument in 14 (`fn id2(p: S) -> S["p"]`), which the per-use borrowing body (D2, S3/S5) decides,
+and in 2 it cannot.  So the lifts are P4's, not P3 S5's: inventory.md's attribution by name
+counted them there.
+
+*Probe (2026-12-09) — why S3 keeps the read-only lifts.*  40 lift guards are only read and
+guarded against their own call buffer (the 77 of the probe above counted every lift not handed
+to a call, whatever its witness).  S3 reports a reason for 26: the callee answers another store
+(13), rebinds its buffer (6), mints into it without the null guard (4), frees it (3).  It never
+reaches 14, in three shapes of the walk, not of the callee: the lift bound in a loop's
+condition (`while self.peek() is Star`) — its break-arm guard has no earlier statement in its
+own list, and its body-end guard sees the break arm's guard as a second write of the lift
+(`binding_call` counts `OpFree*`); a guard in a `match` arm's exit block below the binding's
+list; the lift of `&&`'s or `||`'s second operand, bound in an arm (null on the path that skips
+the call, so its guard frees nothing there).  8 of the 14 sit on callees that fail the summary
+anyway, 6 of them on `peek` for its unguarded mint.  That refusal is wider than the runtime:
+`OpDatabase` over a live store remakes it in place on both backends (`alloc_record_at`,
+`loft_database`), so the callee still answers the caller's store — except a store a live
+generator frame holds, which gets a fresh one (`@FR-G-Arg-Rebind`).  Dropping the refusal
+decides 12 more guards (6 lifts) in 6 programs; `peek`'s other 6 also need the walk's fixes.
+
+*S1c, the unguarded mint, built (2026-12-09).*  The summary refused a callee that mints its
+buffer's record without the null guard (an element copied into the buffer,
+`fn peek(self) -> Tok { t = self.toks[self.pos] ?? End; t }`), reading the mint as a fresh
+store.  It is not: `OpDatabase` over a live store makes that store again in place on both
+backends (`alloc_record_at`, `loft_database`).  The exception is a store a live generator frame
+holds, which mints fresh (`@FR-G-Arg-Rebind`); a frame holds the stores of the arguments it is
+handed, so `remint_keeps_store` asks that neither the buffer nor any heap local assigned from it
+(the entry witness, the answer local) is handed to a call — but the buffer as a chain call's
+own buffer — a function value or an iterator.  No program found reaches that exception: the
+buffer is not nameable in source.  Reach: 12 guards (6 lifts) in 6 programs, the parser
+example's `peek` among them (`LOFT_NO_REMINT_BUFFER_GUARDS=1`).  Cell:
+`rules/ownership/O-Buffer/a-call-that-copies-into-its-live-buffer-…`, falsified on the
+interpreter by a mint that makes a fresh store while the caller keeps the old one.
+
+*S3b, the walk's three shapes, built (2026-12-09) — as one rule.*  The three shapes the list
+walk misses (a loop's condition, `||`'s right side, a `match` arm's early exit) share one
+fact, so one function-wide rule replaces three walk patches: `answer_slots` proves a slot
+only ever holds null or its buffer's store — every write of it a null or a call handed the
+live buffer (its state read at the `Set`, through a first collecting walk) whose callee answers
+its buffer or null; every write of the buffer a mint, a clear, a release, or a null among the
+body's opening statements — and every guard `OpFreeRefIfDistinct(v, b)` over such a pair goes,
+on any path and any pass.  The answer-first order only: `(b, v)` frees the buffer when `v` is
+null.  Reach: 11 pairs (6 of lifts) in 7 programs, the parser example's 6 loop-condition guards
+among them (`LOFT_NO_ANSWER_SLOT_GUARDS=1`); `n_flag_num` stays, correctly — `dec` rebinds its
+buffer.  Cell: `rules/ownership/O-Buffer/a-call-read-on-any-path-answering-only-its-buffer-…`
+(9 guards decided, a keeping twin), falsified on the interpreter by dropping the callee clause.
+
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
 slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
@@ -199,6 +271,22 @@ parameter) is the kept case.  Gate (S2 against S2b, one binary with a temporary 
 M3 −78 IR, −78 bytecode, −78 C, M2 −78 bytecode, nothing up; the emission diff in 18 of 3822
 programs is only the guard turned plain free and the save moved (and an unused struct
 declaration in 1312's C).
+
+**S2c — a parameter never rebound (XS), built (2026-12-09).**  The scope pass takes an entry
+witness for every heap parameter a release may name, and guards each release
+`if OpDistinctStore(c, w) OpFreeRefIfDistinct(c, res) else null`.  A callee that only hands its
+return buffer on (`fn chain(i) -> V { make(i) }`) never rebinds it, so the compare is false at
+every release after the entry put — the store records already answered it "same"
+(`decide.rs`), the IR still asked.  `param_rebind::fold_kept_params` folds it where
+`rebinds_slot` sees no write of `c` once those releases are taken out (`@FR-O-Buffer`'s new
+sentence; `LOFT_NO_KEPT_PARAM_GUARDS=1` keeps them).  Measured over `tests/scripts`,
+`tests/docs` and `examples`: 102 of the 123 rebind-witness guards were of this kind, and the
+IR's M2 and M3 each fall by 51 (273 → 222, 570 → 519); bytecode M2 700 → 598, M3 1351 → 1300.
+The C writer then drops the witness itself.  The other 21 parameters are rebound (a mint into
+a promoted local, a building chain) and keep the compare.  Cell:
+`rules/ownership/O-Buffer/a-callee-that-never-rebinds-its-buffer-…`, falsified on both
+backends by the fold without its rebind check (`c3`'s minted store leaks); the
+`tests/scripts` programs 1990 and 2016 catch the same patch.
 
 **S3 — read use: the caller frees its buffer unconditionally (S).** Where the call's result is
 only read (no bind, no store, no return), every G1 leg that frees the buffer unless it is the
@@ -698,6 +786,18 @@ The sub-steps, each gated alone:
   `loft_protect`/`loft_unprotect`/`loft_free_protected` and their readers in `loft_rt.h` and
   `loft_keyed.h` (S10's M8 lines), `free_displaced`'s test, the store records' `protected` set,
   `protectable_ref_args`' bracket half.  `runtime_lifetime.py --against` reads M8 at 0.
+  *Built, after the port's mirror.*  No compiler, stdlib or library emitted either native
+  after S6c, and the self-host port dropped its own brackets and its shim's `loft_crt_protect`
+  (c55d6e4ec0, which mirrors S6a–S6d), so nothing set the count, and each reader went without
+  changing an answer: `Store::free_protect_depth` and C's `loft_store_t.protect` (with the
+  layout check's row), `free_displaced`'s test, the copy's, the keyed writes' and the scratch
+  release's tests on both backends, the content swap's, the leak-site report's column, the
+  store records' `protected` set and its two filters, `frame_calls::is_store_bracket`, and the
+  `LOFT_KEYED_BRACKET_NAMES_INNER` switch (its filter now always on).  `protectable_ref_args`
+  had no bracket half left: its witnesses feed only the copy's store compare.  The two natives
+  stay DECLARED, as no-ops that pop their argument, because the port numbers natives by
+  position (`lib/loft_vm/src/native_names.loft`); nothing calls them.  `(H-Free)`'s prose states
+  the discipline the compiler enforces; the marker's text is in `formal/heap-history.md`.
 - **S6f — the rule.**  `(F-ParamHeap)` gains (L)'s sentence; the q5 cells become suite cells.
 
 Found on the way: loft#2839 — a plain parameter handed to `&` and on to a function value that

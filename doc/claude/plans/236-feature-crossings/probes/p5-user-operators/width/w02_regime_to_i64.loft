@@ -1,0 +1,7 @@
+#width 32
+// A regime file's conversion to 64 bits: `to_i64` is refused, naming `to_integer`, which w01
+// shows refused too.  (Op-Conv) gives `i64` no `to_` name; whether it should is the decision.
+struct K { ms: i64 }
+operator to_i64(self: K) -> i64 { self.ms }
+fn main() { k = K { ms: 5000000000l }; println("{k as i64}"); }
+// EXPECT: error: `operator to_i64` answers `integer`, whose conversion is `to_integer`

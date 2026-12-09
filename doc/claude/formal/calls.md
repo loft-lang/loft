@@ -169,6 +169,14 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    one parameter is immediately visible through the other in evaluation order, even
                    when the other parameter is declared `const` (`const` restricts writes through
                    that name, never aliasing through a sibling parameter).
+                   A WHOLE-VALUE write through a `&` parameter (F-ParamRef) replaces the place's
+                   contents, so a sibling parameter given the same place sees the new value, as it
+                   sees a field write — a record, an optional record, a vector, a keyed
+                   collection, at any depth of forwarding.  A sibling that names a part the write
+                   removes (an element past the new end, the record a `&R?` written null releases)
+                   is refused while it is live after the write (binding.md B-Ref-Reshape).  A
+                   `text` parameter is the argument's value at the call (F-ParamText), and does
+                   not see it.
   (F-ParamGrow)    STRUCTURAL change is mutation, not replacement, so it is visible on the same
                    terms: `p += [x]`, `p.remove(i)`, `p.clear()` and a re-key all change the
                    shared store and the CALLER SEES THEM, at every container kind (vector,
@@ -243,7 +251,7 @@ That is also where the fresh store's owner is: `ownership.md` `(O-Latest)` puts 
 LATEST assignment to a binding, and the write-back IS one. Both halves were missing — the store
 the binding stopped naming was released by the callee, which cannot see that a plain heap
 parameter's store belongs to a frame below it, and the fresh one was owned by nobody (loft#1287,
-`heap.md` H-Free's `free_protected` side condition).
+`heap.md` H-Free's fourth discipline).
 
 **A PARAMETER is not a BIND, and reading one as the other is what put the opposite claim into two
 shipped documents.** `binding.md` `(B-Copy)` says a plain bind COPIES — `c = b; c += [4]` leaves
@@ -443,7 +451,10 @@ DESIGN_DECISIONS.md @C123.
               A FIELD of a struct or of a variant is private to F; `pub` on it makes it
               readable, writable and matchable wherever its type is visible.  A literal of a
               name-only type outside F is refused, naming the cure (build it with F's
-              functions, or `pub` on the type).
+              functions, or `pub` on the type).  An UPDATE `T { f: e, ..b }` builds
+              nothing: it is the copy and the field writes it stands for (B-Copy), so it
+              is admitted wherever `d = b; d.f = e` is — the copy carries a private field,
+              and each named field is checked as the write it is.
               An ALIAS `type A = τ` of F that is name only is ABSTRACT outside F: a value of
               A is bound, handed to a parameter, variable, field or result declared A,
               compared with `==` and printed; reading τ — an operator, a member or element

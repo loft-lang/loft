@@ -94,6 +94,15 @@ impl Parser {
         }
     }
 
+    /// Pass 1 — record that `v` is handed to a `&` parameter (`@C183`): marked as linked, and
+    /// kept apart, since the callee may re-point and write the place it is handed.
+    pub(crate) fn note_handed_local(&mut self, v: u16) {
+        if self.first_pass && self.head_candidate(v) {
+            self.head_marks.push((self.context, v));
+            self.head_handed.push((self.context, v));
+        }
+    }
+
     /// Pass 1 — a call through a function value converts its arguments on pass 2 only, so a
     /// local it hands to a `&` parameter is marked here, as `convert` marks one handed by name.
     pub(crate) fn note_fn_value_hand_ons(&mut self, params: &[Type], args: &[Value]) {
@@ -101,7 +110,7 @@ impl Parser {
             if matches!(expected.base(), Type::RefVar(_))
                 && let Value::Var(v) = arg.unspan()
             {
-                self.note_linked_local(*v);
+                self.note_handed_local(*v);
             }
         }
     }
@@ -194,14 +203,17 @@ impl Parser {
             let Some(t) = head_target(&self.data, &tp) else {
                 continue;
             };
-            // A struct-enum local moves only where a link that names it is re-pointed into a
-            // field too: its link then reads `τ?`, where a frame-slot link read `τ`, and a link
-            // that never steps has one kind of place without the head node.
-            if self.data.def_type(t) == DefType::Enum
-                && !links.iter().any(|(lf, link, lv)| {
-                    *lf == f && *lv == v && self.slot_links.get(f, link).is_some_and(|x| x.field)
-                })
-            {
+            // A local moves only where its place must be a field: a link that names it is
+            // re-pointed into a field too, or (a struct) it is handed to a `&` parameter, whose
+            // callee may re-point and write it.  The link then reads `τ?`, where a frame-slot
+            // link reads `τ`, so a link that never steps keeps the frame slot and the type of
+            // the local it names (`@FR-B-Ref-Intro`): the head node is not seen in a type.
+            let stepped = links.iter().any(|(lf, link, lv)| {
+                *lf == f && *lv == v && self.slot_links.get(f, link).is_some_and(|x| x.field)
+            });
+            let handed =
+                self.data.def_type(t) != DefType::Enum && self.head_handed.contains(&(f, v));
+            if !stepped && !handed {
                 continue;
             }
             let dense = !matches!(tp, Type::Optional(_));
@@ -219,6 +231,7 @@ impl Parser {
                 .set_head_cell(v, cell, dense);
         }
         self.head_copied.clear();
+        self.head_handed.clear();
         self.late_local_sources.clear();
         for (f, link, v) in links {
             let field = self.data.definitions[f as usize].variables.head_cell(v) != u32::MAX;

@@ -63,7 +63,7 @@ a shipped build) changes no release, and stays.
 | M5 | Shared fn-ref detach (`OpFnRefDetachShared`) | whether a rebind hands the same closure back, so the displaced value releases nothing | `src/scopes/closure_keep.rs` |
 | M6 | The capture take-over (`@C180`) | whether a closure kept past its argument's owner takes that store over, tested at each release of the owner | `src/capture_takeover.rs` |
 | M7 | Thread locals | — none in the tree; the row keeps it at zero | — |
-| M8 | Call-bracket free protection, a per-store count | whether a copy's source, a keyed write's source or a displaced store is freed while a `const` argument is protected | `n_protect_store_frees` (`src/native.rs`), `loft_protect` (`src/c/loft_rt.h`), `free_displaced`, the keyed writes |
+| M8 | Call-bracket free protection, a per-store count | — none: no store carries the count and no free reads it; each case is answered by the compiler (the copy's store compare, @C188, the `B-Ref-Reshape` refusal).  The row keeps the floor at the two no-op natives the self-host port's native numbering still names | `protect_store_frees` / `unprotect_store_frees` (`default/01_code.loft`, `src/native.rs`) |
 | M9 | Generator argument holds, a count | a free deferred to the last of the caller's scope and the generator frame (`@FR-G-Arg-Rebind`) | `Store.frame_holds`, `hold_for_frame` (`src/database/allocation.rs`), `loft_hold_for_frame` |
 | M10 | Generator frame holds, a count | a generator frame and its heap locals freed by the last holder (`@FR-G-Hold`) | `OpCoroutineRetain`, `free_coroutine`, `loft_gen_free` |
 | M11 | Fn-ref return hand-up, a table and an allocation-serial test | which frame owns a store a call through a function value returned | `fnref_bufs`, `hand_up_returned` (`src/state/mod.rs`), `loft_fnref_*`, `OpFreeRefOrHandUp`, `OpFreeRefUnlessEntry` (siblings of M3: a free unless the store is the one handed up, or the entry store) |
@@ -105,7 +105,6 @@ one is removed before its PR opens, and a stream that needs one adds the case to
 |---|---|---|---|
 | `src/capture_takeover.rs` (@C180) | M6, with its M2–M5 tests | whether a kept closure takes its owner's store at the owner's end | @PLN239 P5 S9 |
 | `src/scopes/args.rs` (`&` write-back, @PLN236 P2-R1) | M2 | whether a link handed to a `&` parameter still names its source's store | @PLN239 P4 |
-| `src/c/loft_keyed.h` (re-point over a linked tagged field) | M8 ×2 | whether the source is freed while a `const` argument protects its store | @PLN239 P4 |
 
 ## The PR phase
 

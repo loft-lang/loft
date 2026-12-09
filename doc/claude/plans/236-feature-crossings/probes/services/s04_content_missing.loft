@@ -1,0 +1,7 @@
+// `content` is declared `-> text?`; a file that does not exist.  No doc line found for the
+// answer; the declared type admits null, so the EXPECT is null.
+fn main() {
+  c = file("no_such_dir_7731/x.txt").content();
+  println("{c == null}");
+}
+// EXPECT: true

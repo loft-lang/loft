@@ -471,6 +471,13 @@ pub struct Parser {
     /// `(T-Destr)` over places — the value the next `parse_assign_op` stores, read off the
     /// pattern's temp, in place of a right-hand side it would otherwise parse itself.
     pub(crate) preset_rhs: Option<(Value, Type)>,
+    /// `@FR-B-Copy` — the next `parse_object_update` stages its named fields: each
+    /// value is bound to a temporary before any field is written (`Parser::parse_object_update`).
+    pub(crate) update_staged_next: bool,
+    /// `@FR-B-Copy` — the PLACE (`v[i]`, `h.u`) the next `parse_object_update` is assigned to,
+    /// when the update is that assignment's whole value: an update whose base is the same
+    /// place is written into it (`Parser::parse_object_update`).  Taken at the update's entry.
+    pub(crate) update_place: Option<Value>,
     /// The variable whose `x: const T = …` declaration is being parsed: its own initialising
     /// bind sets the value and is not a write `const` forbids (`@FR-Const-ConstructExempt`).
     /// `u16::MAX` outside one.
@@ -1201,6 +1208,10 @@ pub struct Parser {
     /// `&` bind of the local, or the local handed to a `&` parameter.  `mint_head_cells` gives
     /// each one of a type on a size cycle its head-node record before pass 1's layout.
     head_marks: Vec<(u32, u16)>,
+    /// `@C183` — the marks of `head_marks` that hand the local to a `&` parameter: a callee
+    /// may re-point and write it, so such a local takes its head node whether or not a link
+    /// of its own steps.
+    head_handed: Vec<(u32, u16)>,
     /// C18 step 3 — the last head-node local `parse_var` read, with the field read it gave: the
     /// annotation of a declaration (`head: L? = …`) recognises its name through it.
     head_cell_last: Option<(u16, Value)>,
@@ -1229,6 +1240,10 @@ pub struct Parser {
     /// item)`: the type pass 1 could not give them, read back at its end
     /// (`Parser::late_local_type`).
     late_local_sources: Vec<(u32, u16, String)>,
+    /// `@FR-F-Order` — pass 1's first write of a link, `link = &src`, where `src` has no type
+    /// yet (an item declared below): the link is typed at the end of pass 1
+    /// (`Parser::settle_late_links`).
+    late_link_binds: Vec<(u32, u16, u16)>,
     /// `(F-Order)` — pass 2's links whose last `&` bind named a DENSE head-node local, `(function,
     /// link) → local`: a `null` written whole through one is refused as pass 1 refuses it when
     /// it typed the link `&τ` (`Parser::refuse_null_into_dense_head`).
@@ -2447,6 +2462,8 @@ impl Parser {
             rebuild_watch_hit: false,
             in_tuple_lhs: false,
             preset_rhs: None,
+            update_staged_next: false,
+            update_place: None,
             declaring_const: u16::MAX,
             in_const_decl: false,
             sandbox: crate::sandbox::SandboxConfig::default(),
@@ -2562,6 +2579,7 @@ impl Parser {
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
             head_marks: Vec::new(),
+            head_handed: Vec::new(),
             head_cell_last: None,
             head_cell_narrowed: Vec::new(),
             head_links: Vec::new(),
@@ -2569,6 +2587,7 @@ impl Parser {
             unresolved_binds: Vec::new(),
             last_forward_value: None,
             late_local_sources: Vec::new(),
+            late_link_binds: Vec::new(),
             dense_head_link: HashMap::new(),
             head_copied: Vec::new(),
             head_refused: Vec::new(),

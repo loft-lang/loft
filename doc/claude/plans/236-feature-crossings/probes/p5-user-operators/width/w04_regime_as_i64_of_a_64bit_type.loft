@@ -1,0 +1,11 @@
+#width 32
+// Run: loft --lib lib64
+// The same stamp asked for as `i64` from the regime file: the library's `to_integer` answers it,
+// all 64 bits — `to_integer` names the 64-bit integer, whichever file asks.
+use stamp;
+fn main() {
+  s = stamp::stamp(5000000000l);
+  w = s as i64;
+  println("{w}");
+}
+// EXPECT: 5000000000

@@ -1,0 +1,7 @@
+# One profile that grants nothing but arithmetic; each designated function reaches `peek`
+# (`vault#read`) through a different family's route.
+[sandbox]
+bare = ["fn:via_helper", "fn:via_operator", "fn:via_generator", "fn:via_format", "fn:via_direct"]
+
+[profile.bare]
+allow_libs = ["code"]

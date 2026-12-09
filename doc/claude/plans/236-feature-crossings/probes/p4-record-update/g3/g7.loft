@@ -1,0 +1,9 @@
+struct P { s: text, c: character }
+fn main() {
+  t = ["a\"b", "x\ny", "q'r"];
+  println("{t} | {t[0..2]}");
+  c = ['\'', 'z'];
+  println("{c} | {c[0..1]}");
+  p = P { s: "u\"v", c: '\'' };
+  println("{p}");
+}

@@ -406,11 +406,11 @@ pub(super) fn copy_rule_locals(
 }
 
 /// `@FR-B-Copy` — is `Set(v, rhs)` a plain bind the copy rule covers?  An author's `=` of a
-/// projection or a place return.  Not a `&` link, a loop variable (`@FR-I-Item`), a match
-/// capture (`@FR-P-Cap-View`) or anything the lowering bound for itself.
+/// projection or a place return, or a temporary that stands for one (`Function::author_binds`).
+/// Not a `&` link, a loop variable (`@FR-I-Item`), a match capture (`@FR-P-Cap-View`) or
+/// anything else the lowering bound for itself.
 pub(super) fn plain_bind(f: &Function, v: u16, rhs: &Value) -> bool {
-    !f.name(v).starts_with('_')
-        && !f.is_compiler_generated(v)
+    (f.author_binds.contains(&v) || !f.name(v).starts_with('_') && !f.is_compiler_generated(v))
         && !matches!(f.tp(v).base(), Type::RefVar(_))
         && !is_place_link(f, v)
         && !f.is_amp_link(v)

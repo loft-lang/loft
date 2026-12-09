@@ -557,16 +557,11 @@ impl Parser {
 
             // accept `Library::Variant` or `EnumName::Variant` qualified patterns.
             // The `::` resolves the right-hand identifier in the named scope.
-            let pattern_name = if self.lexer.has_token("::") {
-                let Some(vname) = self.lexer.has_identifier() else {
-                    if !self.first_pass {
-                        diagnostic!(self.lexer, Level::Error, "expect variant name after '::'");
-                    }
-                    break;
-                };
-                vname
-            } else {
-                first_ident.clone()
+            let Some(pattern_name) = self.pattern_path_tail(&first_ident) else {
+                if !self.first_pass {
+                    diagnostic!(self.lexer, Level::Error, "expect variant name after '::'");
+                }
+                break;
             };
 
             // A bare lowercase name at the arm root binds nothing: the catch-all that binds the
@@ -823,16 +818,11 @@ impl Parser {
                     break;
                 };
                 // accept Lib::Variant in or-patterns as well.
-                let next_name = if self.lexer.has_token("::") {
-                    let Some(vname) = self.lexer.has_identifier() else {
-                        if !self.first_pass {
-                            diagnostic!(self.lexer, Level::Error, "expect variant name after '::'");
-                        }
-                        break;
-                    };
-                    vname
-                } else {
-                    first_or.clone()
+                let Some(next_name) = self.pattern_path_tail(&first_or) else {
+                    if !self.first_pass {
+                        diagnostic!(self.lexer, Level::Error, "expect variant name after '::'");
+                    }
+                    break;
                 };
                 if self.lexer.peek_token("{") {
                     self.lexer.revert(before_or);
@@ -949,11 +939,7 @@ impl Parser {
                         }
                         break;
                     };
-                    let vname = if self.lexer.has_token("::") {
-                        self.lexer.has_identifier().unwrap_or_else(|| vid.clone())
-                    } else {
-                        vid.clone()
-                    };
+                    let vname = self.pattern_path_tail(&vid).unwrap_or_else(|| vid.clone());
                     let mut ev = self.data.variant_of(e_nr, &vname);
                     if ev == u32::MAX {
                         ev = self.data.def_nr(&vname);

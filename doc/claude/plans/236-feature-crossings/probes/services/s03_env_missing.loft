@@ -1,0 +1,8 @@
+// `env_variable` is declared `-> text`; a missing variable answers null (s09).  Ruled N: it is
+// declared `text?`, so storing it in a `text` local warns (@FR-N-Store) as any `τ?` store does.
+fn main() {
+  t: text = env_variable("LOFT_SURELY_NOT_SET_7731");
+  println("[{t ?? "unset"}]");
+}
+// EXPECT: warning: a nullable `text?` is stored into the local `t`
+// TODAY, before N is built: [unset]

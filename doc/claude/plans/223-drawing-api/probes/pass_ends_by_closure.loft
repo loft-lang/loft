@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// How a pass ends when the window brackets it around a closure — the alternative not taken.
+// Holds when: C1-C3 end the pass once, a captured local and a `return` in the body included
+//   (the `return` leaves the closure only).
+
+struct Dev { open_pass: integer, ended: integer, draws: integer, refused: vector<text> }
+struct Win { dev: Dev, next: integer }
+fn open() -> Win { Win { dev: Dev { open_pass: 0, ended: 0, draws: 0, refused: [] }, next: 0 } }
+fn begin(self: Win) -> integer {
+  if self.dev.open_pass != 0 { println("  end {self.dev.open_pass} (a later pass began)"); self.dev.ended += 1; }
+  self.next += 1; self.dev.open_pass = self.next; println("  begin {self.next}"); self.next
+}
+fn finish(self: Win, serial: integer) {
+  if self.dev.open_pass == serial { println("  end {serial}"); self.dev.ended += 1; self.dev.open_pass = 0; }
+}
+fn present(self: Win) { if self.dev.open_pass != 0 { self.dev.refused += ["present inside {self.dev.open_pass}"]; } println("  present"); }
+fn report(w: const Win) { println("ended {w.dev.ended} draws {w.dev.draws} refused {w.dev.refused}"); }
+struct Pass { win: reference<Win>, serial: integer }
+fn draw(self: Pass) { if self.win.dev.open_pass == self.serial { self.win.dev.draws += 1; } else { self.win.dev.refused += ["draw on ended {self.serial}"]; } }
+fn with_pass(self: Win, body: fn(Pass)) { s = self.begin(); body(Pass { win: self, serial: s }); self.finish(s); }
+fn c1() { w = open(); w.with_pass(|p| { p.draw(); }); w.present(); report(w); }
+fn c2() { w = open(); n = 3; w.with_pass(|p| { for _i in 0..n { p.draw(); } }); w.present(); report(w); }
+fn c3() { w = open(); w.with_pass(|p| { p.draw(); if p.serial == 1 { return; } p.draw(); }); w.present(); report(w); }
+fn main() { println("C1"); c1(); println("C2"); c2(); println("C3"); c3(); }

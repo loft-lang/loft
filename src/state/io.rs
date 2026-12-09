@@ -2517,7 +2517,6 @@ impl State {
             && !self.database.is_stack_store(src.store_nr)
             && self.database.allocations[src.store_nr as usize].live
             && !self.database.allocations[src.store_nr as usize].is_locked()
-            && !self.database.allocations[src.store_nr as usize].is_free_protected()
         {
             self.database.free(&src);
         }

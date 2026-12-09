@@ -328,6 +328,10 @@ reassignment of a local vector such a reference names into empties it in place.
 in-place reassignment stays).  It is the bisect step when a program that compiled before is
 refused, or reads a stored reference differently, and the A/B that shows what such a shape
 reads without it.
+**`LOFT_NO_HELPER_LINKS=1`** reads a callee's links without the helper
+links: a parameter's variable number read as its argument position (wrong for a helper whose
+return buffer was renamed onto a hidden parameter), and no `&` parameter's link followed.  A
+record linked into its holder through such a helper then ends at its own block.
 
 ## Instrument: the test ledger
 

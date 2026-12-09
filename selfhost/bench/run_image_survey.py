@@ -113,7 +113,7 @@ def _fast_verify_via_elab(f, loft, runner, libs, front_std, job_tmp, env, timeou
     return None
 
 
-def one(f, loft, runner, tmp, env, timeout, written=False, test=None, libargs=(), front_std=None):
+def one(f, loft, runner, tmp, env, timeout, written=False, test=None, libargs=(), front_std=None, stages=None):
     libs = ()
     if front_std and not test:
         # The front layer runs what gate E elaborated, so both front ends see the libraries gate E
@@ -134,8 +134,9 @@ def one(f, loft, runner, tmp, env, timeout, written=False, test=None, libargs=()
     job_tmp = tempfile.mkdtemp(prefix="job-", dir=tmp)
     try:
         jenv = {**env, "TMPDIR": job_tmp}
+        elab_exe, mid_exe, vm_exe = stages if stages else (None, None, None)
         if front_std and not test and verdict_cache.enabled() and verdict_cache.can_fast_verify_via_elab(ROOT_DIR, loft, env, f, libs):
-            fast = _fast_verify_via_elab(f, loft, runner, libs, front_std, job_tmp, env, timeout)
+            fast = _fast_verify_via_elab(f, loft, elab_exe or runner, libs, front_std, job_tmp, env, timeout)
             if fast is not None:
                 return f, fast[0], fast[1]
         if test:
@@ -154,6 +155,8 @@ def one(f, loft, runner, tmp, env, timeout, written=False, test=None, libargs=()
         img = f[:-5] + ".run" if test else os.path.join(job_tmp, stem + ".run")
         run_env = {**jenv, "LOFT_NATIVE_LEAK_CHECK": "1", "PWD": src_dir}
         run_cmd = [runner, img]
+        raw_sha = ""
+        closed_sha = ""
         if front_std:
             store = img[:-4] + ".store"
             if not test and verdict_cache.enabled():
@@ -181,12 +184,54 @@ def one(f, loft, runner, tmp, env, timeout, written=False, test=None, libargs=()
                 if rc != 0:
                     return f, "noimage", err.strip().splitlines()[-1:] or [""]
                 run_env["LOFT_RUN_PROGRAM"] = store
-        if front_std and not test and verdict_cache.enabled():
-            rc, want, err = verdict_cache.interpret_oracle(
-                ROOT_DIR, loft, f, libs, src_dir, (), jenv, timeout, job_tmp=job_tmp)
+        if front_std and not test and elab_exe and mid_exe and vm_exe:
+            raw_p = os.path.join(job_tmp, "p.raw.store")
+            closed_p = os.path.join(job_tmp, "p.closed.store")
+            leg_hit = verdict_cache.get_legacy_raw_artifact(ROOT_DIR, loft, env, f, libs) if verdict_cache.enabled() else None
+            if leg_hit is not None:
+                rc2, err2, rpair, raw_sha = leg_hit
+                got = ""
+                if rc2 == 0 and rpair is not None:
+                    verdict_cache.write_image_pair(raw_p, rpair)
+            else:
+                rc2, got, err2 = proc([elab_exe, "--legacy-raw", raw_p, f, store, front_std], run_env, timeout, cwd=src_dir)
+                if verdict_cache.enabled():
+                    has_r = (rc2 == 0 and os.path.isfile(raw_p))
+                    rpair = verdict_cache.read_image_pair(raw_p) if has_r else None
+                    raw_sha = verdict_cache.image_pair_sha(raw_p) if has_r else ""
+                    verdict_cache.set_legacy_raw_artifact(ROOT_DIR, loft, env, f, libs, rc2, err2, rpair, raw_sha)
+            if rc2 == 0 and os.path.isfile(raw_p):
+                if verdict_cache.enabled():
+                    if not raw_sha:
+                        raw_sha = verdict_cache.image_pair_sha(raw_p)
+                    bfv, bwhat = verdict_cache.get_legacy_by_raw(ROOT_DIR, loft, env, f, libs, raw_sha)
+                    if bfv is not None:
+                        verdict_cache.set_front_verdict(ROOT_DIR, loft, env, f, libs, bfv, bwhat)
+                        return f, bfv, bwhat
+                rc2, got, err2 = proc([mid_exe, "--close", "--legacy", raw_p, closed_p, front_std], run_env, timeout, cwd=src_dir)
+                if rc2 == 0 and os.path.isfile(closed_p):
+                    if verdict_cache.enabled():
+                        closed_sha = verdict_cache.image_pair_sha(closed_p)
+                        cfv2, cwhat2 = verdict_cache.get_legacy_by_closed(ROOT_DIR, loft, env, f, libs, closed_sha)
+                        if cfv2 is not None:
+                            verdict_cache.set_front_verdict(ROOT_DIR, loft, env, f, libs, cfv2, cwhat2)
+                            verdict_cache.set_legacy_by_raw(ROOT_DIR, loft, env, f, libs, raw_sha, cfv2, cwhat2)
+                            return f, cfv2, cwhat2
+                    rc2, got, err2 = proc([vm_exe, "--legacy-run", img, closed_p], run_env, timeout, cwd=src_dir)
+            if rc2 in (4, 5, 6):
+                rc, want, err = 0, "", ""
+            elif verdict_cache.enabled():
+                rc, want, err = verdict_cache.interpret_oracle(
+                    ROOT_DIR, loft, f, libs, src_dir, (), jenv, timeout, job_tmp=job_tmp)
+            else:
+                rc, want, err = proc([loft, *libargs, "--interpret", f], jenv, timeout, cwd=src_dir)
         else:
-            rc, want, err = proc([loft, *libargs, "--interpret", f], jenv, timeout, cwd=src_dir)
-        rc2, got, err2 = proc(run_cmd, run_env, timeout, cwd=src_dir)
+            if front_std and not test and verdict_cache.enabled():
+                rc, want, err = verdict_cache.interpret_oracle(
+                    ROOT_DIR, loft, f, libs, src_dir, (), jenv, timeout, job_tmp=job_tmp)
+            else:
+                rc, want, err = proc([loft, *libargs, "--interpret", f], jenv, timeout, cwd=src_dir)
+            rc2, got, err2 = proc(run_cmd, run_env, timeout, cwd=src_dir)
         if front_std and rc2 == 4:
             verdict, what = "refused", [(err2.strip().splitlines() or [""])[0][len("refused: "):][:100]]
         elif front_std and rc2 == 5:
@@ -222,8 +267,14 @@ def one(f, loft, runner, tmp, env, timeout, written=False, test=None, libargs=()
                     verdict, what = "leak", [f"interpreter {leaked[0]}, runner {leaked[1]}"]
                 else:
                     verdict, what = "agree", [""]
-        if front_std and not test and verdict_cache.enabled() and verdict in ("agree", "refused", "unscoped", "unpassed", "unwritten", "stopped"):
+        if front_std and not test and verdict_cache.enabled() and verdict in (
+            "agree", "refused", "unscoped", "unpassed", "unwritten", "stopped", "fault", "leak", "stores"
+        ) and what != ["timeout"]:
             verdict_cache.set_front_verdict(ROOT_DIR, loft, env, f, libs, verdict, what)
+            if raw_sha:
+                verdict_cache.set_legacy_by_raw(ROOT_DIR, loft, env, f, libs, raw_sha, verdict, what)
+            if closed_sha:
+                verdict_cache.set_legacy_by_closed(ROOT_DIR, loft, env, f, libs, closed_sha, verdict, what)
         return f, verdict, what
     finally:
         shutil.rmtree(job_tmp, ignore_errors=True)

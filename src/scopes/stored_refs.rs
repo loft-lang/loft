@@ -1298,9 +1298,12 @@ impl Walk<'_> {
                 | "OpGetVector"
                 | "OpGetVectorNullable"
                 | "OpNewRecord"
-                | "OpGetRecord"
-                // A `&` argument is spelled as a link to its place: its root is the place's.
-                | "OpCreateStack" => args.first().and_then(|a| self.root(a)),
+                | "OpGetRecord" => args.first().and_then(|a| self.root(a)),
+                // A `&` argument is spelled as a link to its place: its root is the place's
+                // (`LOFT_NO_HELPER_LINKS` leaves it unseen, as before loft#2859).
+                "OpCreateStack" if crate::keys::helper_links() => {
+                    args.first().and_then(|a| self.root(a))
+                }
                 _ => None,
             },
             Value::Block(b) => b.operators.last().and_then(|t| self.root(t)),
@@ -1469,7 +1472,12 @@ impl Walk<'_> {
     /// record is one of its variants (loft#2612).  A `&` link is the record it reaches
     /// (`@FR-B-Ref-Uniform`): `m.r = w` through a `&` parameter links as through a plain one.
     fn record_def(&self, tp: &Type) -> Option<u16> {
-        match tp.peel_link() {
+        let tp = if crate::keys::helper_links() {
+            tp.peel_link()
+        } else {
+            tp.base()
+        };
+        match tp {
             Type::Reference(d, _) | Type::Enum(d, true, _) => Some(self.data.def(*d).known_type()),
             _ => None,
         }
@@ -1808,6 +1816,10 @@ impl Walk<'_> {
     /// lists the arguments in order, and a local the parser added before a hidden parameter
     /// (a return buffer renamed onto it leaves one) numbers the variables apart from them.
     fn arg_at(&self, v: u16) -> Option<u16> {
+        // `LOFT_NO_HELPER_LINKS`: the variable number, as before loft#2859.
+        if !crate::keys::helper_links() {
+            return Some(v);
+        }
         let at = self.function.arguments().iter().position(|&a| a == v)?;
         u16::try_from(at).ok()
     }

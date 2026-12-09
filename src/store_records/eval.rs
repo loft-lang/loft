@@ -1715,8 +1715,8 @@ impl Run<'_> {
         }
     }
 
-    /// A copy's source-free (`COPY_FREE_SOURCE`) releases what the call answered unless the
-    /// copy bracket protects it: a store of the answer that no protectable argument names
+    /// A copy's source-free (`COPY_FREE_SOURCE`) releases what the call answered unless a store
+    /// compare spares it: a store of the answer that no witnessed argument names
     /// (`use_analysis::protectable_ref_args`, the code generator's own list) ends here.  The
     /// arguments are read after the call (`@FR-O-Move`: a `&` argument the callee re-points
     /// holds another store than the one it answers).

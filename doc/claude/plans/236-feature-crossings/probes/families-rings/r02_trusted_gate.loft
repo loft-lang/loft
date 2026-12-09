@@ -1,0 +1,8 @@
+// Family 20 against ring 1: a trusted program meets a capability gate only as a mark.
+// @FR-Cap-Trusted: trusted code satisfies the admission judgment vacuously, so a program's own
+// gated function and the stdlib's gated `exists` (`fs#read`) answer as ungated ones.
+fn probe() -> integer fs#read { 7 }
+fn main() {
+  println("{probe()} {exists("no_such_7731")}");
+}
+// EXPECT: 7 false

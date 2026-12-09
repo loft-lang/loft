@@ -1,0 +1,10 @@
+// A nullable scalar in a hole, the report use.  Ruled W: it warns as a `text?` hole does —
+// the type does not tell a report from data.  Today (F-Render) renders `null` and a width
+// spec pads it.
+fn count(k: text) -> integer? { if k == "a" { 3 } else { null } }
+fn main() {
+  n = count("b");
+  println("n={n} [{n:>5}]");
+}
+// EXPECT: warning: a nullable `integer?`
+// TODAY, before W is built: n=null [ null]

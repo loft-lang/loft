@@ -37,10 +37,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
   adds are the [layout.md](layout.md) contract (heap.md gives the STEP, layout.md the FORMAT).
 - **`nullref`** — `DbRef::NULL`, the reference null. It is the `E-Null` sentinel of the
   reference types (the same in-band discipline as `integer`'s `i64::MIN`).
-- **locks** — a `Store` may be `read_only` (immutable: writes and frees fault) or
-  `free_protected` (soft: frees fault, writes allowed) — set by the const store, the fn-call
-  deep-copy bracket (a caller's argument is protected-from-free for the call), and worker
-  borrows. Locks are part of the contract, not an implementation detail: a backend that
+- **locks** — a `Store` may be `read_only` (immutable: writes and frees fault) — set by the
+  const store, the author's `#lock`, and worker borrows. Locks are part of the contract, not an implementation detail: a backend that
   ignores a lock steps differently.
 
 ## Notation
@@ -752,25 +750,22 @@ guard `tests/scripts/a-reused-buffer-keeps-its-room.loft`; pricing in [heap-hist
 you free stores in reverse allocation order, because a store's lifetime is nested inside the
 stores allocated before it; (2) never the **stack** store (a `#306` bug is exactly a
 stack-record ref mistaken for an owned heap store); (3) never **twice** (a double-free), and
-never a store still reachable from a live binding (a use-after-free); (4) never a
-`free_protected` store (a caller's argument during a call). `free(nullref)` is a harmless no-op.
+never a store still reachable from a live binding (a use-after-free); (4) never a store a
+frame below the freeing one owns. `free(nullref)` is a harmless no-op.
 Unlike a read/write, a bad free is a genuine **fault**, not a null-continue — it corrupts the
 heap, so the discipline is a hard invariant, not a degradable value.
 
-**The `free_protected` side condition is the one a CALLEE cannot decide for itself, and it is
-enforced where the decision is made.** A free releases a store the *frame doing the freeing*
-believes it owns, and one construct hands that belief across a frame boundary: a `&`
-parameter's whole-value write-back installs a store the callee minted and displaces whatever
-the caller's binding named. The callee sees a `DbRef` and nothing else — not whether the
-caller OWNS that store. Where the caller's binding is a plain heap PARAMETER it does not
-(`calls.md` F-ParamHeap: the parameter aliases *its* caller's argument), so the store belongs
-to a frame two below and the free is an `H-FreeTwice` waiting for the real owner's own
-release, with every read in between a use-after-free. The call site is the only place that
-knows, so it MARKS the store for the duration of the call and `Stores::free_displaced`
-refuses it — the marker is how a static ownership fact reaches a callee compiled once for
-every caller (loft#1287, `scopes::scan_args`). Nothing widens: the mark names one store, the
-parameter's ENTRY store, so a REPEATED call still releases the fresh store the previous one
-installed, which the frame does own.
+**A callee never frees a store a frame below it owns, and nothing at run time enforces that:
+the compiler does, where the store is handed down.** One construct carries the belief "this
+store is mine to free" across a frame boundary: a `&` parameter's whole write, which displaces
+whatever the caller's binding named.  Where that binding is a plain heap PARAMETER of the
+caller, the displaced store belongs to a frame two below (`calls.md` F-ParamHeap).  So the
+forwarder copies the parameter before handing it on to a callee that writes it whole on every
+path (@C188, `scopes::param_handoff`), and refuses a hand-off to one that writes it whole on only
+some paths; a plain argument naming the record a `&R?` swap releases is refused while it is live
+(`B-Ref-Reshape`).  The callee's free then always names a store its caller owns.  The run-time
+marker that once carried this fact is in [heap-history.md](heap-history.md)
+§ H-Free: the call-bracket marker.
 
 > `(H-FreeLIFO)` is retired: a free needs no nesting order (`(H-FreeAny)`; completeness is `(H-FreeAll)`), and single
 > ownership is [ownership.md](ownership.md)'s — [heap-history.md](heap-history.md) § D-heap-LIFO.
@@ -786,7 +781,14 @@ installed, which the frame does own.
                  place, a call result, a rebind to null — after the new value has been
                  computed and before anything after the statement runs (loft#1362);
                - a CONTAINER's death for what it holds, its own hook first and then its
-                 members, through the synthesized cascade (@C111).
+                 members, through the synthesized cascade (@C111);
+               - the end of the STATEMENT that discarded it, for a fresh value (H-Move's
+                 first position) that no structure holds — `make(1);`, `D { n: 3 };`,
+                 `w.pass_into(t, c);`, an `if`, `match` or `??` choosing between fresh
+                 values — before anything after the statement runs (loft#2861).  The
+                 statement is that value's scope, as `{ _q = make(1); }` is: the compiler
+                 binds it in a block of its own.  A discarded variable or member read (`x;`,
+                 `w.d;`) is no death: its owner still holds it.
              ⚠ **A DROP HAS NO SAFE DIRECTION, and a cure discussion that assumes one is
              already wrong.**  For a FREE there is one: never free what might still be held,
              because a leak costs memory and a double free corrupts.  A drop's two failures

@@ -108,6 +108,10 @@ pub fn is_same(a: ir::TypeT, b: ir::TypeT) -> boolean {
       TyVector { inner: ib } => is_same(ia, ib),
       _ => false
     },
+    TyIterator { step: sa, inner: ia } => match b {
+      TyIterator { step: sb, inner: ib } => is_same(sa, sb) && is_same(ia, ib),
+      _ => false
+    },
     _ => false
   }
 }
@@ -157,6 +161,10 @@ pub fn is_equal(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
     // Argument by argument and the result, whatever the value carries or holds `const`.
     TyFunction { args: fa, result: ra } => match b {
       TyFunction { args: fb, result: rb } => len(fa) == len(fb) && all_equal(e, fa, fb) && is_equal(e, ra, rb),
+      _ => false
+    },
+    TyIterator { step: sa, inner: ia } => match b {
+      TyIterator { step: sb, inner: ib } => is_equal(e, sa, sb) && is_equal(e, ia, ib),
       _ => false
     },
     // A keyed collection: its content and keys, whatever stores it borrows.
@@ -570,10 +578,46 @@ fn depended(e: el::El, n: integer, deps: vector<text>) -> ir::TypeT? {
   with_deps(base!, nrs)
 }
 
+fn detach_type(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyUnknown { n } => ir::TyUnknown { n: n },
+    TyNull => ir::TyNull,
+    TyVoid => ir::TyVoid,
+    TyNever => ir::TyNever,
+    TyInteger { spec } => ir::TyInteger { spec: ir::IntegerSpec { min: spec.min, max: spec.max, not_null: spec.not_null, forced_size: spec.forced_size } },
+    TyBoolean => ir::TyBoolean,
+    TyFloat => ir::TyFloat,
+    TySingle => ir::TySingle,
+    TyCharacter => ir::TyCharacter,
+    TyText { dep } => ir::TyText { dep: [for d in dep { d }] },
+    TyKeys => ir::TyKeys,
+    TyEnum { n, is_ref, dep } => ir::TyEnum { n: n, is_ref: is_ref, dep: [for d in dep { d }] },
+    TyReference { n, dep } => ir::TyReference { n: n, dep: [for d in dep { d }] },
+    TyRefVar { inner } => ir::TyRefVar { inner: detach_type(inner) },
+    TyVector { inner, dep } => ir::TyVector { inner: detach_type(inner), dep: [for d in dep { d }] },
+    TyRoutine { n } => ir::TyRoutine { n: n },
+    TyIterator { step, inner, keeps } => ir::TyIterator { step: detach_type(step), inner: detach_type(inner), keeps: keeps },
+    TySorted { n, keys, dep } => ir::TySorted { n: n, keys: [for k in keys { ir::SortKey { name: "{k.name}", asc: k.asc } }], dep: [for d in dep { d }] },
+    TyIndex { n, keys, dep } => ir::TyIndex { n: n, keys: [for k in keys { ir::SortKey { name: "{k.name}", asc: k.asc } }], dep: [for d in dep { d }] },
+    TyRadix { n, names, dep } => ir::TyRadix { n: n, names: [for nm in names { ir::NameRef { name: "{nm.name}" } }], dep: [for d in dep { d }] },
+    TyHash { n, names, dep } => ir::TyHash { n: n, names: [for nm in names { ir::NameRef { name: "{nm.name}" } }], dep: [for d in dep { d }] },
+    TyFunction { args, result, dep, consts } => ir::TyFunction { args: [for a in args { detach_type(a) }], result: detach_type(result), dep: [for d in dep { d }], consts: consts },
+    TyRewritten { inner } => ir::TyRewritten { inner: detach_type(inner) },
+    TyTuple { elems } => ir::TyTuple { elems: [for el in elems { detach_type(el) }] },
+    TyOptional { inner } => ir::TyOptional { inner: detach_type(inner) },
+    TyTrie { n, key, dep } => ir::TyTrie { n: n, key: "{key}", dep: [for d in dep { d }] }
+  }
+}
+
 // The type node `n` resolved; `attach` false reads it with its dependency list set aside.
 fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
   match e.p.nodes[n] {
     STy { at, name, member, args, elem_null, keys, deps, limit, not_null, assoc, nullable } => {
+      if len(e.cursor_snippet) >= 2 && member == "" && len(args) == 0 && !elem_null && len(keys) == 0 && len(deps) == 0 && limit == null && !not_null && assoc == "" && !nullable {
+        if name == "__cursor_source" { return detach_type(e.cursor_snippet[0]!); }
+        if name == "__cursor_item" { return detach_type(e.cursor_snippet[1]!); }
+        if name == "__cursor_till" && len(e.cursor_snippet) >= 3 { return detach_type(e.cursor_snippet[2]!); }
+      }
       if attach && len(deps) > 0 && e.default && e.context >= 0 {
         return depended(e, n, deps);
       }
@@ -2048,6 +2092,9 @@ fn copy_instance_field(e: el::El, d: integer, field: ir::Attribute, bindings: ve
 // variable mints an OPEN instance.  Not carried: `refused_type_templates` (`D-Regular`) and
 // the catch-up of an open instance minted while its template is still read.
 pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> integer {
+  if e.refused_type_templates.contains(template) {
+    return -1;
+  }
   params = el::def(e, template).type_params;
   if len(params) != len(args) || any_unresolved(args) {
     return -1;
@@ -2238,7 +2285,7 @@ pub fn catch_up_open_instance(e: el::El, template: integer, d: integer, bindings
 }
 
 pub fn refresh_instances(e: el::El, template: integer) {
-  if template < 0 || template >= len(e.b.data.definitions) {
+  if template < 0 || template >= len(e.b.data.definitions) || e.refused_type_templates.contains(template) {
     return;
   }
   params = el::def(e, template).type_params;

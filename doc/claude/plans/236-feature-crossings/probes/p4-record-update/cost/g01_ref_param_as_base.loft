@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
-// Gap: a `&` parameter is refused as the base of an update, so the in-place function cannot be written with the update form.
-// EXPECT: error: the base after
+// Gap (closed with P4-G1): a `&` parameter as the base of an update writes the caller's record.
+// EXPECT: 8
 struct Unit { hp: integer, name: text, items: vector<integer> }
 fn up(u: &Unit) { u = Unit { hp: u.hp + 1, ..u }; }
 fn main() { u = Unit { hp: 7, name: "orc", items: [1, 2, 3] }; up(u); println("{u.hp}"); }

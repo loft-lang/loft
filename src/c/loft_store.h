@@ -255,15 +255,13 @@ typedef struct { loft_fspan span; uint8_t header[8]; uint32_t slot_rec, slot_pos
  * order and with its types (`#[repr(C)]`), so both allocators read and write one store with one
  * meaning — `tests/store_layout.rs` compares every offset; a flag is a `uint8_t` holding 0 or 1,
  * a Rust `bool`.  The fields after `hgen` are this runtime's alone.  (`known`: the type of the
- * store's root record, 0xFFFF for none; `protect`: the calls in flight that hold this store as
- * an argument.) */
+ * store's root record, 0xFFFF for none.) */
 typedef struct loft_store_t {
     uint8_t *buf;
     uint32_t size;
     uint8_t live;
     uint16_t known;
     uint8_t pinned;
-    uint32_t protect;
     /* `Store::read_only` set by the author's `#lock = true` (`@FR-H-WriteLocked`). */
     uint8_t read_only;
     uint64_t serial;

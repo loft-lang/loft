@@ -45,8 +45,8 @@ Counted from the passes' own tables ([README § P2](README.md#p2--the-validation
 | P17 closures | 1 — P17-R1 | 10 | 7 |
 
 Before the passes, the catalogue pass settled seven more (C4, C6–C11).  C16
-(removal from a list is its own word) was ruled and built on 2026-12-07.  Open as a
-recommendation, not ruled: C20 (an operator's operands are `const`).
+(removal from a list is its own word) was ruled and built on 2026-12-07.  C20 (an
+operator's operands are `const`) was ruled A on 2026-12-09 (P5-R3).
 
 ## The definition converges
 

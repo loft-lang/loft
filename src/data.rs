@@ -14700,7 +14700,7 @@ impl Data {
     }
 
     /// The `use` name a source is known by, shortest first, or `None`.
-    fn qualifier_of(&self, source: u16) -> Option<String> {
+    pub(crate) fn qualifier_of(&self, source: u16) -> Option<String> {
         self.use_names
             .iter()
             .filter(|&(_, &s)| s == source)

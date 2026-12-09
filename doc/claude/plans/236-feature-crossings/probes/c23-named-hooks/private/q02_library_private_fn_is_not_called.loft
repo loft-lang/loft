@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what a library keeps private is out of the program's namespace (c23-internal-names.md).
+// A program cannot call the library's private function: the name does not exist for it.
+// Run: loft --lib libs q02_library_private_fn_is_not_called.loft
+// EXPECT: error: Unknown function helper
+use nslib::*;
+fn main() { println("{api()} {helper()}"); }

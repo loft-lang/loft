@@ -303,7 +303,7 @@ fn find_push(ops: Ops, list: vector<ir::Node>, r: integer, depth: integer, loop_
         out += [PushAt { path: p, op: def_nr, ok: depth == 1 && loop_list && last == i, built: -1, finish_at: i, tp: 0 }];
       },
       NdLoop { block } => find_push(ops, block[0]!.operators, r, depth + 1, true, p, out),
-      NdBlock { block } => find_push(ops, block[0]!.operators, r, depth, false, p, out),
+      NdBlock { block } => find_push(ops, block[0]!.operators, r, depth, block[0]!.name == "stream walk" && loop_list && last == i, p, out),
       NdSet { var: _, inner } => {
         if ir_pass_tree::is_call(inner, ops.new_record) && ir_pass_tree::var_of(ir_pass_tree::args_of(inner)[0]!) == r {
           k = -1;
@@ -683,7 +683,8 @@ fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list: vector<ir::Node>, f
     for o in body {
       with += [o];
     }
-    new_a = sub_replace(list[a]!, path, 0, with, ps!.finish_at);
+    moved = ir::NdBlock { block: [ir::Block { name: "stream walk", operators: with, result: [ir::TyVoid], scope: lp.scope, var_size: 0 }] };
+    new_a = sub_replace(list[a]!, path, 0, [moved], ps!.finish_at);
     out: vector<ir::Node> = [];
     for o in list {
       i = o#index;

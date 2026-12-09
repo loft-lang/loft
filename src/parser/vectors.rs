@@ -1122,6 +1122,13 @@ impl Parser {
                 let mut till = Value::Null;
                 let till_tp = if open_end {
                     Type::Null
+                } else if self.range_end_casts_to_cursor() {
+                    // `@FR-I-Cursor` — `(a..b as iterator<T>)`: refused once, the end stood in
+                    // for by the start.
+                    self.refuse_range_end_cast();
+                    self.expression(&mut till);
+                    till = val.clone();
+                    t.clone()
                 } else {
                     self.expression(&mut till)
                 };

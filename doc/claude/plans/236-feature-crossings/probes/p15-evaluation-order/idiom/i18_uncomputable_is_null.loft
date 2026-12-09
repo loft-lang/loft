@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// (E-Uncomp): overflow and a zero divisor answer null and the run goes on.
+// EXPECT: null null true
+fn main() { z = 0; m = 9223372036854775807; a = m + 1; b = 5 / z; println("{a} {b} {5 % z == null}"); }

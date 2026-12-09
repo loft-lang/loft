@@ -346,16 +346,25 @@ Three stages, in order:
    the matching `selfhost/src/` modules and reads CI's `loft-in-loft-<sha>-*` shard artefacts
    rather than debugging affected corpus programs one by one
    ([scope-pass-port.md § The loft-in-loft gate](scope-pass-port.md#the-loft-in-loft-gate)).
-2. **At parity** — every loft change is also tested on loft-in-loft: its legs become a required
-   check and a release-gate leg, and a new difference is a red the change itself fixes.
+   The porter ports against a base; a difference a language change brings in while the port
+   is under way is that change's, not the porter's.  The PR that joins the change records each
+   such program in the holdout list and raises `MAX_LIL_FAILS` by exactly those rows, in a
+   commit that names the change (the list itself is rewritten by `lil_check.py --write`, so it
+   carries no comments), so the list stays complete and attributed.
+2. **In force now** (owner) — the port is no longer under way, and nothing new lands on the
+   Rust side without the matching loft-in-loft code: a change is complete only when
+   `selfhost/` (and the `lib/loft_*` libraries it consumes) answers it too, checked with
+   `lil_check.py` on the programs the change touches.  A difference the change brings in is a
+   red the change itself fixes, never a new holdout row: the holdout list only shrinks, so the
+   port resumes from where it stood, never behind.  Its legs are to become a required check and
+   a release-gate leg.
 3. **Once the tooling is ported too** — about a month after parity, because the Rust compiler
    carries much more than the compiler: the checkers, censuses, the test runner and the rest
    of loft-main's tooling are ported to loft-in-loft in that month.  Then a change is made in
    loft-in-loft FIRST and the Rust compiler catches up: the Rust writer's differences become
    the reds.
 
-The porter's report of parity starts stage 2; the CLAUDE.md and DEVELOPMENT.md rules, the
-required check and the gate leg change then.
+Stage 2's rule is in CLAUDE.md § Dogfood loop; the required check and the gate leg are still owed.
 
 ## Honest floors + costs (do not design these away)
 

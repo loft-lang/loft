@@ -79,11 +79,24 @@ impl Parser {
         }
         if !self.first_pass {
             let parent = self.data.def(dnr).name().to_string();
+            // A library's enum: the qualified spellings, which parse with or without a
+            // `use lib::*` (loft#2863).
+            let src = self.data.def(dnr).source;
+            let lib = if src == self.data.source {
+                String::new()
+            } else {
+                self.data
+                    .qualifier_of(src)
+                    .filter(|q| !q.contains("::"))
+                    .map(|q| format!("{q}::"))
+                    .unwrap_or_default()
+            };
             diagnostic!(
                 self.lexer,
                 Level::Error,
                 "`{parent}.{name}` is the variant with every field at its default, and does not \
-                 take fields — build it with `{parent}::{name} {{ … }}` or `{name} {{ … }}`"
+                 take fields — build it with `{lib}{parent}::{name} {{ … }}` or \
+                 `{lib}{name} {{ … }}`"
             );
         }
         Some(self.parse_object(variant, code))
@@ -2065,6 +2078,19 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         } else if matches!(t, Type::Text(_)) {
             let index_start = *self.lexer.peek_pos();
             let index_t = if self.lexer.peek_token("..") {
+                p = Value::Int(0);
+                self.count_type()
+            } else if self.text_rev_subscript() {
+                // `@FR-Slice-Value` — a text is not reversed (`rev` takes a range, a vector, a
+                // sorted or an index, and no rule reverses a text): `s[rev(a..b)]` is
+                // refused by what it asks, where it failed inside a call's arguments with
+                // "Expect token )".  The range is read and the subscript stands in as `s[0]`.
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a text slice is not reversed — `rev` reverses a range, a vector, a sorted or \
+                     an index; collect the characters first: `rev([for c in s[a..b] {{ c }}])`"
+                );
                 p = Value::Int(0);
                 self.count_type()
             } else {

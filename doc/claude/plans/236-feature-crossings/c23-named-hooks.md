@@ -1,6 +1,6 @@
 # C23 — A definition the compiler calls by its name
 
-**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2); open: what the step of a cursor is written as, and `test_…`.**  Measured on `main` at
+**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2, and C23-R9: the step is `c#next`, the position `#after`, in two releases); C23-R10: a test is marked `#test`, its name means nothing; C23-D1 open for the builder: the two backends run a program without `main` differently.**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The cells are in
 [probes/c23-named-hooks/](probes/c23-named-hooks/); a cell with `// EXPECT:` has one right
 answer and runs under `probes/p5-user-operators/one.sh`, a cell with `// TODAY:` records what
@@ -171,37 +171,144 @@ file's.  Every `#next` written in code on this machine, by what it is read on:
 | `tests/` | 89 | 24 | 3 | 0 | 6 | 98 |
 | the suite | 57 | 10 | 21 | 13 | 23 | 114 |
 | published libraries (`graphics` 6, `world` 4) | 10 | 8 | 0 | 0 | 0 | 10 |
-| consumer applications | 0 | 0 | 0 | 0 | 0 | 0 |
+| consumer applications (4) | 0 | 0 | 0 | 0 | 0 | 0 |
 
 228 uses, 156 of them the file position.  The step itself is called on 399 lines of the
-suite and 47 under `tests/`, and by no library, consumer, stdlib or self-hosted source.
+suite and 47 under `tests/`, and by no library, consumer, stdlib or self-hosted source (the
+consumer's four `next(…)` calls reach its own function).
 
-| | the step is written | the position word | what changes in existing code |
+**The first recommendation was A, with `#after`**: the form carries the operator's word, as
+every other operator's form names it.  It counted on three refusals to keep the rename loud —
+`#next` on a `File` and on a text loop variable has no step to mean and is refused naming
+`#after`; `f#next = pos` is refused, `seek(pos)` and `position()` staying; on a text cursor
+the word turns from an offset into the item, which a slice bound, an addition and an integer
+bind refuse — and left one hole to read: a format string.  Assumed then: that a `#` word can
+step and answer the item, and that it reads through a generic's bound.
+
+### The alternatives, re-checked (2026-12-09, `main` at `3a1ff6f65`)
+
+| | the step | the position word | existing code that changes | an old use that changes meaning without a word |
+|---|---|---|---|---|
+| A | `c#next` | `#after`, on a text and on a `File` | the 228 position uses, 10 of them in two published libraries (`graphics`, `world`), and the 446 step calls | **yes**: a text cursor's offset in a format string; one suite line (`I-Keep/a-cursor-keeps-the-position-…`: `"{tok}@{start}..{it#next}"`) would then take a step and print a character; and the two refusals in `I-Keep/a-position-cannot-be-made-up-…` (`println("{it#next}")`) would compile |
+| A in two releases | first `#after`, with `#next` refused on a text and a `File`, naming it; one release later `c#next` steps | `#after` | as A, a release apart | no: every old use is refused for one release; the step leaves the call one release later |
+| B | a new word (`c#take`) beside `operator next` | `#next`, as today | the 446 step calls | no; but the form no longer carries the operator's word |
+| B′ | `c#take`, with the operator renamed `operator take` | `#next`, as today | the 446 step calls; the 20 `operator next` bodies outside the attic (suite 13, tests and docs) and one in this repo's `lib/process`, whose `for line in c.lines()` callers do not change; the `Steps` interface | no |
+
+What each rests on, checked:
+
+- **A `#` word can lower to a call that answers a value.**  The `#` dispatch
+  (`src/parser/collections.rs`, from line 3432) sets the expression and its type for each
+  word; `#remove` already lowers to an emitted operation (`emit_cursor_remove_op`).
+  Read, not built.
+- **It works through a generic.**  The step through a bound works today, by the call
+  (`step/s08`: `4 3 | 3`, both backends), and a `#` word on a generic parameter is resolved
+  per concrete type (`x#fields`, `step/s09`: `3 1`).  A bound's `#` step would take that
+  shape; not built.
+- **`#take` is free**: no line in the stdlib, the compiler, the tests, the suite, the
+  libraries or the consumers writes it.  A program's own `fn take` (one in `loft-libs-world`,
+  three in a consumer game) stays its own beside `operator take`, as `fn plus` does beside
+  `operator plus` (`step/s03`, C23-R1).
+- **Where the silent case can be.**  Every `#next` inside a format string was listed: on a
+  `File` (most of them) and on a text loop variable, A refuses it, since neither has a step;
+  on a text cursor A compiles it.  That class has the one suite line and the two refusal
+  cells above, and no line in a library, a consumer, the stdlib or the self-hosted compiler.
+
+**Recommended then: B′** (withdrawn below, § Against other languages).  The form still carries the operator's own word, which was A's reason,
+and no existing use changes its meaning: `#next` keeps both of its meanings, so the 228
+uses and the 10 published lines stay.  What moves is the step (446 calls, which move under
+every alternative) and the name of an operator that no published library outside this repo
+defines.  A in two releases gives the same safety at the price of a release and of the
+position word's rename.  A as one change has the silent case.  Not measured: the word
+itself.  `take` reads as "take one item", C9's wording, and is the owner's to change.
+
+### Ruled — C23-R9 (owner, 2026-12-09): A, in two releases
+
+*"take A"*.  **The step of a cursor is `c#next`; the position after the item last taken is
+`#after`, on a text and on a `File`.**  For the builder: the first release adds `#after` and
+refuses `#next` on a text loop variable, a text cursor and a `File` (assignment included),
+naming `#after`; the release after gives `c#next` the step, through a generic's bound as
+`x#fields` is resolved; `next(c)` and `c.next()` stop reaching `operator next` (C23-R1).  It
+changes a documented surface: the 10 lines in `loft-libs-graphics` and `loft-libs-world` move
+to `#after` in the first release.
+
+### Against other languages (owner: *"I think next is almost in all cases the active step"*)
+
+Run on this machine (`probes/c23-named-hooks/langs/run.sh`); the rows marked *read* are from
+each language's reference, not run.
+
+| language | what `next` is | the position after the last item | a type's own `next` beside the protocol's |
 |---|---|---|---|
-| A | `c#next` | `#after`, on a text and on a `File` | the 228 uses above, 10 of them in two published libraries, and the 446 step calls |
-| B | a new word (for example `c#take`) | `#next`, as today | the 446 step calls only |
+| Python | the step: `next(it)` takes and answers an item | `f.tell()` | separate: the protocol is `__next__`, and `next(c)` reaches it while `c.next()` reaches the type's own |
+| Rust | the step: `it.next()` | `Cursor::position()` | an inherent `fn next` takes `c.next()` over; `for` and `Iterator::next(&mut c)` still reach the trait — loft's `step/s01` today |
+| Java | the step: `it.next()` | `ListIterator.nextIndex()` — "the index of the element a subsequent `next()` would return", exactly loft's text `#next` | — |
+| JavaScript | the step: `it.next()` answers `{value, done}` | — | separate: the protocol lives on the object `[Symbol.iterator]()` answers |
+| Go | the step: the `next` function `iter.Pull` hands out | `Seek(0, io.SeekCurrent)` | — |
+| Ruby | the step: `e.next`, beside `e.peek` | `pos` | — |
+| PHP | the step, answering nothing: `next()` moves, `current()` reads | `ftell` | — |
+| C++ | **not a step**: `std::next(it)` answers a copy one further on and leaves `it`; the step is `++it` | `tellg` | — |
+| Perl | — (`each`, `<$fh>`) | `tell` | — |
+| Kotlin, Swift, Scala (*read*) | the step: `next()` | — | — |
+| C#, Dart (*read*) | the step is `MoveNext()` / `moveNext()`, the item `Current` | `Position` | — |
+| Lua (*read*) | **not a cursor step**: `next(t, k)` answers the key after `k` and changes nothing | — | — |
 
-**Recommended: A, with `#after`.**  The form then carries the operator's own word
-(`operator next`, `c#next`), as every other operator's form names it, and the cost in
-published code is ten lines.  What keeps the rename from changing a meaning without a word:
+**The owner's premise holds.**  In every language run here but C++, `next` is the active
+step (PHP's answers nothing, the rest answer the item), and C# and Dart name it in a compound.
+**No language uses a bare `next` for a position.**  The position is `tell`, `position` or
+`pos`; Java names the text cursor's meaning `nextIndex`.  So loft's `#next` as a position is
+the outlier, and B′ (`operator take`, `c#take`) would put loft against all of them on the step.
+Python is the model for the namespace: the definition (`__next__`) is not a name a program
+calls, and the form (`next(it)`) reaches it whatever the type's own methods are — what
+`operator next` and a `#` form do.
 
-- On a `File` and on a text loop variable `#next` has no step to mean — a `File` declares no
-  `operator next`, a loop variable is the item — so there it is refused, naming `#after`.
-- On a text cursor the word changes from an integer to the item taken.  A slice bound, an
-  addition or an integer bind refuses the new type; only a format string (`"{it#next}"`)
-  would print an item for an offset, so the 13 suite uses are read one by one.
-- `f#next = pos` is an assignment to a step, refused the same way; `seek(pos)` and
-  `position()` stay as the named methods.
+**Recommendation revised, and ruled (C23-R9): A, in two releases.**  The step is `c#next`, as `next` is
+everywhere.  The position word becomes `#after`, which pairs with `#index`
+(`t[c#index..c#after]`).  The first release adds `#after` and refuses `#next` on a text and a
+`File`, naming `#after`, so the one silent case (a text cursor's offset in a format string)
+is refused instead; the release after gives `c#next` the step.  B′ is withdrawn.
 
-Both libraries' uses are the file position, so it is the file's word, not the text's, that
-the rename records as a change of a published surface.  Either way the generator's step moves
-with the struct cursor's, or the two kinds of cursor step differently again, which C10
-removed; and `next` becomes a name with no meaning of the language's.
+## `#index` on a `File` — ruled C23-R11, `#offset`
 
-Measured: every cell named here, on both backends; the counts (the classification reads
-how the name before `#next` is declared in its file, and left 29 uses unclassified).  Assumed, not built: that a
-`#` word can both step and answer the item (the acting words today answer nothing), and that
-it reads through a generic's bound as the call does today.
+C23-R9 moves a File's position from `#next` to `#after`.  A File has more `#` words —
+`#format` (read and written), `#read(n) as T`, `#index`, `#size`, `#exists` — and one of them
+is also a loop word: `#index`.  On a File it is where the last read started (STDLIB.md); in a
+loop body `x#index` is *"the position x was read at"* (`(I-Index)`).  No formal rule defines a
+File's words; under the services ruling E their edge is held by the base's rules, `(I-Index)`
+among them.
+
+Measured on `main` at `3a1ff6f65`, both backends
+([`probes/hash-words/`](probes/hash-words/)):
+
+- A File read inside a loop over something else answers the File's words (`h03`:
+  `513@0/2 7@2/4`).  The collision the crawler's `region_io.loft` works around — *"Loft's
+  parser treats `<expr>#<id>` inside a loop body as a loop attribute … which collides with
+  … `f#read(n)`"*, so each read sits in its own helper — no longer reproduces (`h02`); the
+  helpers can go, for that project's agent to decide.
+- **When the loop variable IS a File, `f#index` answers the File's offset** (`h04`: two files,
+  one read each, `11:0 22:0`).  `(I-Index)` gives the loop's position, `11:0 22:1`, and that
+  position cannot be reached at all.  Both answers are integers, so nothing says which was
+  meant.
+- Uses of a File's `#index`: none in working code (the self-hosted compiler, `lib/`, the
+  consumers, the published libraries); 31 in `tests/`, 2 in the suite, 1 in `default/`'s
+  docs.  The other words: `#read` 8 in the repo's sources and 38 in three consumer and
+  library files, `#format =` 3 and 5; the method twins `seek` and `position` 2 and 0.
+
+| | `f#index`, `f` a File loop variable | `f#index`, `f` a File elsewhere | Measured |
+|---|---|---|---|
+| **K** the type's word wins (today) | the File's offset; the loop's position unreachable | the File's offset | `h04`; `(I-Index)` takes an exception for one stdlib type |
+| **L** the loop word wins | the loop's position; the File's offset unreachable there | the File's offset | one spelling, two meanings by where it stands — what C23-R9 removed for `#next` |
+| **R** a File gets a word no loop has, as `#next` became `#after` | the loop's position | the File's offset, under its own word | `(I-Index)` holds unamended; 34 test and doc uses move; no working code |
+| **M** a File's offsets as methods; `#` keeps only the language's words and the capability tokens | the loop's position | `f.last_read_at()`, beside `position()` | as R for `#index`; consistent only if `#format`, `#read`, `#size` follow — 313 + 187 + 80 uses in tests and the suite, 38 in consumers |
+
+**Ruled — C23-R11 (owner, 2026-12-09): R, the File's word is `#offset`** (`f#offset`, where the
+last read started; no `#` word of that name existed).  It is C23-R9's rule applied to the last shared word: the loop words are
+the language's, and a stdlib type's words are ones no loop defines, so a `#` word has one
+meaning on every value.  M is the larger question — whether a File's I/O belongs under `#` at
+all — and nothing measured needs it answered: `#read`, `#format` and `#size` collide with no
+loop word.
+
+Measured: `h01`–`h04` on both backends, the use counts.  Assumed: the count of a File's
+`#index` finds the variables bound by `file(…)` in a file that reads with `#read` or sets
+`#format`; one bound another way is missed.
 
 ## The goal — C23-R2 (owner, 2026-12-09)
 
@@ -217,8 +324,8 @@ meaning.**  Held against the build, what else carries one today:
 | `next`, beside `operator next` | a call of it steps the cursor | answers | the step leaves the call; a `#` word (above) |
 | `parallel_…` | taken for a parallel builtin at five places in the compiler and the C backend | **a wrong answer** — below | the builtins leave the namespace ([§ helpers](#the-stdlibs-compiler-only-helpers--why-parallel_-is-special)) |
 | `len` as a method, `len` / `size` | taken for a collection's length (the trusted-index rule, a lint, the `#width 32` check) | no wrong answer found in three cells | the same |
-| `__lambda_…` | taken for a lambda the compiler made | parse errors (`names/n04`) | `__` names are the stdlib's |
-| `Op…` | an operator group of the stdlib's table | answers (`reach/r01`) | `Op…` names are the stdlib's |
+| `__lambda_…` | taken for a lambda the compiler made | parse errors (`names/n04`) | what the compiler makes is not in the program's table (C23-R4) |
+| `Op…` | an operator group of the stdlib's table | answers (`reach/r01`) | private to the stdlib, as every `Op…` function is (C23-R4) |
 | `test_…` | `loft test` runs it | answers | **not settled by the sentence** — it is a second name with a meaning, given by a tool and not by the compiler |
 | `main` | where the run starts | answers | the leftover |
 
@@ -234,6 +341,70 @@ such a function: `parallel_mine(909)` answers `915` on both backends, and the sa
 with the function named `pick_mine` answers `909` (`names/n06`, `n07`).  Nothing is said.
 The value is the worker's definition number on this build, so the cell's `909` moves when
 the stdlib gains a definition; a sweep of 0 to 5,999 found exactly that one value.
+
+## `test_…` — ruled C23-R10 (the alternatives run 2026-12-09, `main` at `3a1ff6f65`)
+
+**Ruled — C23-R10 (owner, 2026-12-09): M, a test is marked `#test` on its definition.**
+*"take M"*.  For the builder: a program may write `#test` on the line before a
+zero-parameter function; `loft --tests` and the C backend's run of a program without `main`
+pick the marked functions; a name starting `test_` means nothing.  One release in which an
+unmarked zero-parameter `test_*` is still run and says so; then the ~8,800 tests carry the
+mark (names, selectors and keys unchanged).  C23-D1 is fixed with it: both backends run the
+same functions.  `tests/t02` and `t04` then run their helpers as helpers.
+
+**What the name does today.**  Two places give `test_` a meaning: `loft --tests`
+(`src/test_runner.rs:1810`: once a file defines a `test_*`, only those run) and the C backend
+(`src/c/mod.rs:6117`: a program without `main` is compiled to run its `test_*`).  Cells in
+`probes/c23-named-hooks/tests/`, interpreter and `--native`:
+
+| program | interpreter | `--native` | `--tests` |
+|---|---|---|---|
+| no `main`; `test_one` and a helper `setup` (`t01`) | both run | `test_one` only | `test_one` |
+| `main` and a helper `test_mode` (`t02`) | `main` | `main` | `test_mode`, run as a test |
+| no `main`, no `test_` (`t03`) | every zero-parameter function | the same | the same |
+| no `main`; a helper `test_data` that `check` calls (`t04`) | `test_data`, `test_data`, `check` | `test_data` only | `test_data` |
+
+**C23-D1, a defect whatever is ruled: a program without `main` runs different functions on
+the two backends** (`t01`, `t04`).  The C backend narrows to `test_*`; the interpreter's plain
+run does not.  @C170 asks one answer.
+
+**How much uses it**: about 8,800 `test_` functions — the suite 4,817, `tests/` 1,460, the
+self-hosted compiler 118, this repo's libraries 34, the published libraries 1,367
+(`core` 206, `game` 93, `graphics` 666, `world` 402), and two consumer applications 1,051.
+Test names are also keys: `file.loft::test_x` selectors, two self-hosted baselines, three Rust
+test files.
+
+**How other languages mark a test** (run here: Rust, Go, Python, Node):
+
+| | the mark | a helper whose name looks like a test |
+|---|---|---|
+| Rust | `#[test]` on the function | `fn test_helper` is not a test |
+| Go | the name `TestXxx` **and** a `*testing.T` parameter **and** a `_test.go` file | `TestHelperData()` is not run |
+| Python `unittest` | the prefix `test` on a method of a `TestCase` | a module function `test_helper` is not run |
+| Node | a call, `test("adds", fn)` | `testHelper` is not a test |
+| Java, C#, Kotlin (*read*) | an annotation (`@Test`, `[Test]`) | not a test |
+| Zig, D, Elixir (*read*) | a form: `test "name" { … }`, `unittest { … }`, `test "name" do` | — |
+
+No language here takes a bare name prefix alone: Go adds a signature and a file, Python a
+class.
+
+**The alternatives:**
+
+| | K — keep the prefix, for the test tool only | M — a mark on the definition: `#test` | F — a form: `test "label" { … }` |
+|---|---|---|---|
+| a function's name | `test_` keeps a meaning (against C23-R2) | ordinary | ordinary; a test has no name in the namespace |
+| a helper named `test_data` (`t02`, `t04`) | still run as a test | a helper | a helper |
+| new grammar | none | a definition mark in a program; today a file-scope `#word` in a program is a file directive (`#test` is refused as one), the stdlib's `#pure`/`#impure` are not open to programs | a declaration keyword, only at file scope before a string: `test` is an identifier 80 times, among them `assert(test: boolean, …)` |
+| existing tests | unchanged | one line before each of the ~8,800; the names, selectors and keys stay | each rewritten; selectors and keys move from a name to a label |
+| C23-D1 | fixed either way | fixed either way | fixed either way |
+
+**Recommended, and ruled (C23-R10): M, `#test`.**  The name stops meaning anything, which is what C23-R2 asks, and
+a test keeps its name, so the selectors, the baselines and the reports stay.  It is the form
+Rust, Java, C# and Kotlin use.  The change to existing code is mechanical and can be given a
+release with a warning: a zero-parameter `test_*` without the mark is still run, and says so.
+F leaves no name at all, but it moves every test's identity.  K keeps a second name with a
+meaning, and the cases where a helper is run because of its spelling (`t02`, `t04`).
+Not measured: how the self-hosted front end parses a definition mark.
 
 ## The stdlib's compiler-only helpers — why `parallel_…` is special
 
@@ -267,24 +438,17 @@ a cursor constructor (`__cursor_text`, `p06`).  Nine of the 52 already carry the
 compiler uses for its own names (`__cursor_…`, `__ledger`, `__log_on`); the prefix does not
 close them today.
 
-**Pushing them out.**  The convention is there and nine helpers follow it: a stdlib function
-a program is not meant to name starts with `__`.  With the second recommendation below — a
-`__` name is the stdlib's, refused where a program's identifier is read — three things
-follow at that one place:
+**Pushing them out — by C23-R4, without a rename.**  The owner ruled out a prefix kept for
+the language: *"__ is nothing special.. we keep everything we define OUT of the namespace."*
+All 52 are already declared without `pub`.  What puts them in a program's namespace is that
+the stdlib is the one library whose private definitions a program can reach, and
+[c23-internal-names.md § The mechanisms](c23-internal-names.md#the-mechanisms--the-first-ruled-c23-r6-the-second-recommended)
+holds the mechanism that ends it: a program sees the stdlib's `pub` items, and the compiler
+asks the stdlib's own table for what it lowers to.  A program's `parallel_for`,
+`vector_sum_int` and `get_store_lock` are then its own names, and `names/n06` answers right
+because the function it names is not the stdlib's.
 
-- the 20 `parallel_…` helpers become `__parallel_…`, and the prefix the compiler finds them
-  by is one no program function can carry, so `names/n06` cannot be written;
-- the other 23 take the prefix the same way, which frees 43 names (`parallel_for`,
-  `vector_sum_int`, `get_store_lock`, …) for a program and closes 52 calls;
-- "every free function of the stdlib is `pub` or starts with `__`" is a check a guard can
-  make on `default/`, so the next helper cannot land in the program's namespace.
-
-What a program then meets in its function namespace is the stdlib's 179 `pub` names and its
-own.  Not built and not measured: the rename itself (the 191 Rust lines, the C backend's
-symbols, the stdlib's generated surface files), and whether any of the 23 is named by a
-library's native part.
-
-## Recommendation — item 1 ruled by C23-R1, items 2 and 3 not ruled
+## Recommendation — item 1 ruled by C23-R1, item 2 replaced by C23-R4, item 3 not ruled
 
 **1. What the compiler calls on its own is written `operator`, never `fn`.**
 `operator drop(self: T)`, `operator copy(self: T)`, `operator lit(self: T, s: text)` and
@@ -303,17 +467,19 @@ nothing new designed:
 
 What it changes for existing code, counted on this machine: `fn OpDrop` is in 1 published
 library (`loft-libs-graphics`), 135 suite cells and 15 files under `tests/`; `fn OpCopy` in 7
-suite cells; `fn lit` in 9 suite cells and one fixture.  No consumer application defines any
-of them.  No suite cell or fixture calls `lit` or a `hole_` method by name; one suite cell
+suite cells; `fn lit` in 9 suite cells and one fixture.  No consumer application defines a
+hook.  One (`tile-world-game`) has an ordinary `fn lit(sh: const Shades, …)` of its own for
+lighting and an ordinary `next` of its own (`marbles::next`), neither a hook nor a step:
+the two names the language also gives a meaning are names a consumer picked.  No suite cell or fixture calls `lit` or a `hole_` method by name; one suite cell
 (`H-DropOnce/a-value-released-twice-ends-the-run`) calls `OpDrop` by name on purpose and
 would turn into a refusal cell.  It is a change of a documented surface, so it is recorded as
 one, and the old spelling needs a window in which it is told and still works.
 
-**2. The compiler's own names are refused in a program at one place.**  An identifier
-starting with `__`, and a function name or call starting with `Op` and a capital, are the
-standard library's (`is_stdlib_source` is the existing test for "this file is the stdlib").
-Checked where an identifier is read, this closes every row of the second table at once and
-costs no existing program anything.
+**2. Withdrawn — ruled out by C23-R4.**  It read: an identifier starting with `__`, and a
+function name or call starting with `Op` and a capital, are the standard library's.  The
+owner: no spelling is special; what the language defines stays out of the namespace, so a
+program defines any name freely.  What takes its place is in
+[c23-internal-names.md](c23-internal-names.md#the-mechanisms--the-first-ruled-c23-r6-the-second-recommended).
 
 **3. One census keeps the class at zero.**  The compiler finds the three hooks by a string
 (`ends_with("_OpDrop")`, `ends_with("_OpCopy")`, `"lit"`, `"hole_"`), and the builtins by a

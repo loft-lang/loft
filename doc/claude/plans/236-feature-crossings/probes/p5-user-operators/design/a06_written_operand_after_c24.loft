@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md), P5-Q2 / C20.
+// today's rule (B) after C24-R1: the body's write reaches `a`, but not `a3`, whose copy C24-R1 takes because `bump` writes it (written here by hand as `k = a3`).
+// EXPECT: 11 11 1 | 11 11 11
+struct M { c: integer, log: vector<integer> }
+operator plus(self: M, o: M) -> M { self.c += o.c; self }
+fn bump(m: &M) -> M { m.log += [5]; M { c: 10, log: [] } }
+fn main() {
+  a = M { c: 1, log: [] }; b = M { c: 10, log: [] }; s = a + b;
+  a2 = M { c: 1, log: [] }; s2 = a2 + bump(a2);
+  a3 = M { c: 1, log: [] }; k = a3; s3 = k + bump(a3);
+  println("{a.c} {a2.c} {a3.c} | {s.c} {s2.c} {s3.c}");
+}

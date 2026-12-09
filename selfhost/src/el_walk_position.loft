@@ -1,0 +1,3826 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-I-Position`, `@FR-R-WalkPlain` — `src/parser/walk_position.rs` transcribed:
+// Refuse visible non-terminal vector reorders (`sort`, `sort_by`, `reverse`) under an active walk,
+// follow in-frame holder / body element moves in plain walks where sound, and register vector or
+// slice walks (`OpWalkBegin` / `OpWalkStep` / `OpWalkVec` / `OpWalkEnd`) whenever an element move,
+// opaque `CallRef`, or `yield` can reach the walk.
+
+use ir;
+use el;
+use el_ir;
+use el_types;
+use el_schema;
+use el_ex_base;
+use el_ex_walk;
+use diagnostics;
+use el_walk_places;
+
+struct WalkOpIds {
+  valid: boolean,
+  begin: integer,
+  step: integer,
+  vec_op: integer,
+  end_op: integer,
+  is_last: integer,
+  item_at: integer,
+  lt_int: integer,
+  le_int: integer,
+  len_vec: integer,
+  get_vn: integer,
+  ref_vn: integer,
+  get_v: integer,
+  ref_v: integer,
+  op_remove: integer,
+  stage_vec_rem: integer,
+  cursor_rem: integer
+}
+
+fn lookup_walk_op_ids(e: el::El) -> WalkOpIds {
+  bg = el::def_nr(e, "OpWalkBegin");
+  st = el::def_nr(e, "OpWalkStep");
+  vc = el::def_nr(e, "OpWalkVec");
+  en = el::def_nr(e, "OpWalkEnd");
+  il = el::def_nr(e, "OpWalkIsLast");
+  ia = el::def_nr(e, "OpWalkItemAt");
+  lt = el::def_nr(e, "OpLtInt");
+  le = el::def_nr(e, "OpLeInt");
+  lv = el::def_nr(e, "OpLengthVector");
+  gvn = el::def_nr(e, "OpGetVectorNullable");
+  rvn = el::def_nr(e, "OpVectorRefNullable");
+  gv = el::def_nr(e, "OpGetVector");
+  rv = el::def_nr(e, "OpVectorRef");
+  orm = el::def_nr(e, "OpRemove");
+  svr = el::def_nr(e, "OpCursorStageVecRemove");
+  crm = el::def_nr(e, "OpCursorRemove");
+  ok = bg >= 0 && st >= 0 && vc >= 0 && en >= 0 && il >= 0 && ia >= 0 && lt >= 0 && le >= 0 && lv >= 0 && gvn >= 0 && rvn >= 0 && gv >= 0 && rv >= 0 && orm >= 0;
+  WalkOpIds {
+    valid: ok,
+    begin: bg,
+    step: st,
+    vec_op: vc,
+    end_op: en,
+    is_last: il,
+    item_at: ia,
+    lt_int: lt,
+    le_int: le,
+    len_vec: lv,
+    get_vn: gvn,
+    ref_vn: rvn,
+    get_v: gv,
+    ref_v: rv,
+    op_remove: orm,
+    stage_vec_rem: svr,
+    cursor_rem: crm
+  }
+}
+
+struct EffectEntry {
+  slot: integer,
+  steps: vector<el_walk_places::PlaceStep>
+}
+
+struct FnEffects {
+  d_nr: integer,
+  entries: vector<EffectEntry>
+}
+
+struct FnLinkTable {
+  d_nr: integer,
+  entries: vector<el_walk_places::LinkEntry>
+}
+
+struct SharedKeyEntry {
+  key: text
+}
+
+struct SharedEdge {
+  need_key: text,
+  on_key: text
+}
+
+struct ParamPair {
+  i: integer,
+  j: integer
+}
+
+struct WalkDiag {
+  file: text,
+  line: integer,
+  msg: text
+}
+
+struct VecWalkKind {
+  valid: boolean,
+  is_slice: boolean,
+  vec_expr: ir::Node,
+  iter_var: integer,
+  lo_var: integer,
+  hi_var: integer,
+  rev: boolean
+}
+
+struct FnWalkEnv {
+  d_nr: integer,
+  is_coroutine: boolean,
+  is_default_file: boolean,
+  cursor_elem_db_tp: integer,
+  def_name: text,
+  file: text,
+  decl_line: integer,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  fnref_targets: vector<el_walk_places::FnRefEntry>,
+  op_ids: WalkOpIds,
+  walk_tp: ir::TypeT,
+  code_snap: ir::Node,
+  next_site: integer,
+  diags: vector<WalkDiag>
+}
+
+fn no_walk_kind() -> VecWalkKind {
+  VecWalkKind {
+    valid: false,
+    is_slice: false,
+    vec_expr: ir::NdNull,
+    iter_var: -1,
+    lo_var: -1,
+    hi_var: -1,
+    rev: false
+  }
+}
+
+fn orig_def_name(def: ir::Definition) -> text {
+  nm = def.name;
+  if nm.starts_with("n_") {
+    return nm[2..nm.size()];
+  }
+  if nm.starts_with("t_") {
+    us = nm.find("_");
+    if us != null {
+      rest = nm[us! + 1..nm.size()];
+      us2 = rest.find("_");
+      if us2 != null {
+        return rest[us2! + 1..rest.size()];
+      }
+    }
+  }
+  if nm.starts_with("i_") {
+    // `i_<LEN><spelling>_<template>`: strip `i_<LEN><spelling>_` and optional `n_` / `t_<LEN><Type>_`.
+    p = 2;
+    ln = 0;
+    while p < nm.size() && nm[p] >= '0' && nm[p] <= '9' {
+      ln = ln * 10 + ((nm[p] as integer) - ('0' as integer));
+      p += 1;
+    }
+    after = p + ln + 1;
+    if after < nm.size() {
+      tail = nm[after..nm.size()];
+      if tail.starts_with("n_") {
+        return tail[2..tail.size()];
+      }
+      if tail.starts_with("t_") {
+        tus = tail.find("_");
+        if tus != null {
+          trest = tail[tus! + 1..tail.size()];
+          tus2 = trest.find("_");
+          if tus2 != null {
+            return trest[tus2! + 1..trest.size()];
+          }
+        }
+      }
+      return tail;
+    }
+  }
+  nm
+}
+
+fn is_stdlib_sort_fn(e: el::El, d_nr: integer) -> boolean {
+  if d_nr < 0 || d_nr >= len(e.b.data.definitions) {
+    return false;
+  }
+  def = el::def(e, d_nr);
+  onm = orig_def_name(def);
+  def.def_type == el::DT_FUNCTION && def.position.file.ends_with("01_code.loft") && (onm == "sort" || onm == "sort_by")
+}
+
+fn is_stdlib_reorder_fn(e: el::El, d_nr: integer) -> boolean {
+  if d_nr < 0 || d_nr >= len(e.b.data.definitions) {
+    return false;
+  }
+  def = el::def(e, d_nr);
+  onm = orig_def_name(def);
+  (def.def_type == el::DT_FUNCTION || def.def_type == el::DT_GENERIC)
+    && def.position.file.ends_with("01_code.loft")
+    && (onm == "sort" || onm == "sort_by" || onm == "reverse")
+}
+
+fn is_def_done(e: el::El, d_nr: integer) -> boolean {
+  d_nr < e.base_def_count
+}
+
+fn prepend_stmt_once(code: ir::Node, stmt: ir::Node, guard_op: integer) -> ir::Node {
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: prepend_stmt_once(inner, stmt, guard_op) },
+    NdBlock { block } => {
+      if len(block) == 0 {
+        return code;
+      }
+      bl = block[0]!;
+      already = len(bl.operators) > 0 && match el_ir::unspan(bl.operators[0]!) {
+        NdCall { def_nr } => def_nr == guard_op,
+        _ => false
+      };
+      if !already {
+        ops: vector<ir::Node> = [stmt];
+        for o in bl.operators { ops += [o]; }
+        bl.operators = ops;
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    _ => code
+  }
+}
+
+fn inject_stdlib_sort_reorder_guards(e: el::El) {
+  op_reordered = el::def_nr(e, "OpWalkReordered");
+  if op_reordered < 0 {
+    return;
+  }
+  for d in e.b.data.definitions {
+    d_nr = d#index;
+    if !is_stdlib_sort_fn(e, d_nr) || is_def_done(e, d_nr) || len(d.code) == 0 {
+      continue;
+    }
+    args = el_walk_places::fn_arguments(d.variables);
+    if len(args) == 0 {
+      continue;
+    }
+    guard = ir::NdCall { def_nr: op_reordered, args: [ir::NdVar { n: args[0]! }] };
+    e.b.data.definitions[d_nr]!.code = [prepend_stmt_once(d.code[0]!, guard, op_reordered)];
+  }
+}
+
+fn cursor_elem_db_tp(e: el::El, d_nr: integer, is_coroutine: boolean, def_name: text) -> integer {
+  if !is_coroutine || !(def_name.contains("___cursor_vector") || def_name.contains("___cursor_slice")) {
+    return 65535;
+  }
+  def = el::def(e, d_nr);
+  args = el_walk_places::fn_arguments(def.variables);
+  if len(args) == 0 {
+    return 65535;
+  }
+  vtp = match el_types::base(el_types::peel_link(el_walk_places::fn_var_tp(def.variables, args[0]!))) {
+    TyVector { inner } => inner,
+    _ => return 65535
+  };
+  ct = el_schema::content_type(e, vtp);
+  if ct >= 0 && ct < 65535 {
+    return ct;
+  }
+  vec_tp = el_ex_base::type_def_nr(e, vtp);
+  if vec_tp < 0 { 65535 } else { el::def(e, vec_tp).known_type }
+}
+
+fn lookup_fn_links(tbl: vector<FnLinkTable>, d_nr: integer) -> vector<el_walk_places::LinkEntry> {
+  for row in tbl {
+    if row.d_nr == d_nr {
+      return row.entries;
+    }
+  }
+  []
+}
+
+fn lookup_effects(map: vector<FnEffects>, d_nr: integer) -> vector<EffectEntry> {
+  for row in map {
+    if row.d_nr == d_nr {
+      return row.entries;
+    }
+  }
+  []
+}
+
+fn record_param_or_capture_effect(
+  d_nr: integer,
+  place: el_walk_places::ReplacePlace,
+  f: ir::Function,
+  max_steps: integer,
+  out: &vector<FnEffects>
+) -> boolean {
+  if !place.valid || !el_walk_places::fn_is_arg(f, place.root) {
+    return false;
+  }
+  slot = -1;
+  rest_steps: vector<el_walk_places::PlaceStep> = [];
+  if el_walk_places::fn_var_name(f, place.root) == "__closure" {
+    if len(place.steps) == 0 || place.steps[0]!.kind != el_walk_places::STEP_FIELD {
+      return false;
+    }
+    slot = el_walk_places::CAPTURE_SLOT_BIT + place.steps[0]!.offset;
+    rest_steps = place.steps[1..len(place.steps)];
+  } else {
+    args = el_walk_places::fn_arguments(f);
+    pos = -1;
+    for a in args {
+      if a == place.root {
+        pos = a#index;
+        break;
+      }
+    }
+    if pos < 0 {
+      return false;
+    }
+    slot = pos;
+    rest_steps = [for s in place.steps { s }];
+  }
+  cut = len(rest_steps);
+  for s in rest_steps {
+    if s.kind == el_walk_places::STEP_DEEPER {
+      cut = s#index;
+      break;
+    }
+  }
+  if max_steps < cut {
+    cut = max_steps;
+  }
+  if cut < len(rest_steps) {
+    rest_steps = rest_steps[0..cut];
+    rest_steps += [el_walk_places::deeper_step()];
+  }
+  for row in out {
+    if row.d_nr == d_nr {
+      for ex in row.entries {
+        if ex.slot == slot && el_walk_places::steps_equal(ex.steps, rest_steps) {
+          return false;
+        }
+      }
+      out[row#index]!.entries += [EffectEntry { slot: slot, steps: rest_steps }];
+      return true;
+    }
+  }
+  out += [FnEffects { d_nr: d_nr, entries: [EffectEntry { slot: slot, steps: rest_steps }] }];
+  true
+}
+
+fn resolve_vec_place(
+  e: el::El,
+  f: ir::Function,
+  expr: ir::Node,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>
+) -> el_walk_places::ReplacePlace {
+  raw = el_walk_places::replace_place_of(e, f, expr);
+  if !raw.valid { el_walk_places::no_place() } else { el_walk_places::resolve_full_place(raw, links, aliases) }
+}
+
+fn resolve_op_vec_place(
+  e: el::El,
+  f: ir::Function,
+  name: text,
+  args: vector<ir::Node>,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>
+) -> el_walk_places::ReplacePlace {
+  if len(args) == 0 {
+    return el_walk_places::no_place();
+  }
+  p = resolve_vec_place(e, f, args[0]!, links, aliases);
+  if !p.valid {
+    return el_walk_places::no_place();
+  }
+  if (name == "OpNewRecord" || name == "OpNewRecordNP") && len(args) >= 3 {
+    ptp = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
+    fld = match el_ir::unspan(args[2]!) { NdInt { n } => n, _ => -1 };
+    if ptp >= 0 && ptp < 65535 && fld >= 0 && fld < 65535 {
+      owner = el_walk_places::db_key_owner(e.b, ptp);
+      off = el_walk_places::db_field_position(e.b, owner, fld);
+      if off != 65535 {
+        p.steps += [el_walk_places::field_step(owner, off)];
+      }
+    }
+  }
+  p
+}
+
+fn collect_direct_node_effects(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  reorders: &vector<el_walk_places::ReplacePlace>,
+  moves: &vector<el_walk_places::ReplacePlace>,
+  grows: &vector<el_walk_places::ReplacePlace>
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr: d, args } => {
+      if is_stdlib_reorder_fn(e, d) {
+        if len(args) > 0 {
+          p = resolve_vec_place(e, f, args[0]!, links, aliases);
+          el_walk_places::push_unique_place(reorders, p);
+          el_walk_places::push_unique_place(moves, p);
+        }
+      } else {
+        nm = el::def(e, d).name;
+        if nm == "OpSortVector" || nm == "OpReverseVector" {
+          if len(args) > 0 {
+            p = resolve_vec_place(e, f, args[0]!, links, aliases);
+            el_walk_places::push_unique_place(reorders, p);
+            el_walk_places::push_unique_place(moves, p);
+          }
+        } else if nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpClearVector" || nm == "OpClear" || nm == "OpKeepRange" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpHashRemove" || nm == "OpClearKeyed" || nm == "OpSetKeyed" {
+          if len(args) > 0 {
+            p = resolve_vec_place(e, f, args[0]!, links, aliases);
+            el_walk_places::push_unique_place(moves, p);
+            el_walk_places::push_unique_place(grows, p);
+          }
+        } else if nm == "OpRemove" {
+          if len(args) > 1 {
+            p = resolve_vec_place(e, f, args[1]!, links, aliases);
+            el_walk_places::push_unique_place(moves, p);
+            el_walk_places::push_unique_place(grows, p);
+          }
+        } else if nm == "OpNewRecord" || nm == "OpNewRecordNP" || nm == "OpAppendVector" || nm == "OpAppendCopy" || nm == "OpPreAllocVector" || nm == "OpReserveVector" || nm == "OpAppendTextBytes" || nm.starts_with("OpPush") {
+          p = resolve_op_vec_place(e, f, nm, args, links, aliases);
+          el_walk_places::push_unique_place(grows, p);
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    collect_direct_node_effects(e, f, ch, links, aliases, reorders, moves, grows);
+  }
+}
+
+fn map_callee_effects(
+  e: el::El,
+  f: ir::Function,
+  callee: integer,
+  args: vector<ir::Node>,
+  clos_var: integer,
+  clos_builds: vector<el_walk_places::ClosCapEntry>,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  effect_map: vector<FnEffects>,
+  out: &vector<el_walk_places::ReplacePlace>
+) {
+  entries = lookup_effects(effect_map, callee);
+  for en in entries {
+    if (en.slot & el_walk_places::CAPTURE_SLOT_BIT) != 0 {
+      off = en.slot - el_walk_places::CAPTURE_SLOT_BIT;
+      if clos_var != 65535 {
+        cap_base = el_walk_places::lookup_closure_cap(clos_builds, clos_var, off);
+        if cap_base.valid {
+          composed = el_walk_places::resolve_full_place(el_walk_places::with_suffix(cap_base, en.steps), links, aliases);
+          el_walk_places::push_unique_place(out, composed);
+        }
+      }
+    } else if en.slot >= 0 && en.slot < len(args) {
+      base = el_walk_places::replace_place_of(e, f, args[en.slot]!);
+      if base.valid {
+        composed = el_walk_places::resolve_full_place(el_walk_places::with_suffix(base, en.steps), links, aliases);
+        el_walk_places::push_unique_place(out, composed);
+      }
+    }
+  }
+}
+
+fn walk_call_effects(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  fnrefs: vector<el_walk_places::FnRefEntry>,
+  clos_builds: vector<el_walk_places::ClosCapEntry>,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  reorder_map: vector<FnEffects>,
+  move_map: vector<FnEffects>,
+  grow_map: vector<FnEffects>,
+  cr: &vector<el_walk_places::ReplacePlace>,
+  cm: &vector<el_walk_places::ReplacePlace>,
+  cg: &vector<el_walk_places::ReplacePlace>
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr: callee, args } => {
+      map_callee_effects(e, f, callee, args, 65535, clos_builds, links, aliases, reorder_map, cr);
+      map_callee_effects(e, f, callee, args, 65535, clos_builds, links, aliases, move_map, cm);
+      map_callee_effects(e, f, callee, args, 65535, clos_builds, links, aliases, grow_map, cg);
+    },
+    NdCallRef { var: fn_var, args } => {
+      targets = el_walk_places::lookup_fnref_targets(fnrefs, fn_var);
+      for t in targets {
+        map_callee_effects(e, f, t.d_nr, args, t.clos_var, clos_builds, links, aliases, reorder_map, cr);
+        map_callee_effects(e, f, t.d_nr, args, t.clos_var, clos_builds, links, aliases, move_map, cm);
+        map_callee_effects(e, f, t.d_nr, args, t.clos_var, clos_builds, links, aliases, grow_map, cg);
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    walk_call_effects(e, f, ch, fnrefs, clos_builds, links, aliases, reorder_map, move_map, grow_map, cr, cm, cg);
+  }
+}
+
+fn scan_max_walk_steps_in_loop(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  op_ids: WalkOpIds,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  has_walk: &boolean,
+  max_steps: &integer
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr: cd, args } => {
+      if (cd == op_ids.get_vn || cd == op_ids.ref_vn) && len(args) > 0 {
+        has_walk = true;
+        raw = el_walk_places::replace_place_of(e, f, args[0]!);
+        if raw.valid {
+          d1 = len(el_walk_places::resolve_place_links(raw, links).steps);
+          d2 = len(el_walk_places::resolve_full_place(raw, links, aliases).steps);
+          d = if d1 > d2 { d1 } else { d2 };
+          if d > max_steps {
+            max_steps = d;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    scan_max_walk_steps_in_loop(e, f, ch, op_ids, links, aliases, has_walk, max_steps);
+  }
+}
+
+fn scan_max_walk_steps(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  op_ids: WalkOpIds,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  found_any: &boolean,
+  max_steps: &integer
+) {
+  u = el_ir::unspan(node);
+  if u is NdLoop {
+    hw = false;
+    scan_max_walk_steps_in_loop(e, f, u, op_ids, links, aliases, hw, max_steps);
+    if hw {
+      found_any = true;
+      if max_steps < 0 {
+        max_steps = 0;
+      }
+    }
+  }
+  for ch in el_ir::children(u) {
+    scan_max_walk_steps(e, f, ch, op_ids, links, aliases, found_any, max_steps);
+  }
+}
+
+fn build_vector_effect_maps(
+  e: el::El,
+  op_ids: WalkOpIds,
+  reorder_map: &vector<FnEffects>,
+  move_map: &vector<FnEffects>,
+  grow_map: &vector<FnEffects>
+) {
+  fn_links: vector<FnLinkTable> = [];
+  fn_aliases: vector<FnLinkTable> = [];
+  found_any = false;
+  max_steps = -1;
+
+  for def in e.b.data.definitions {
+    d_nr = def#index;
+    if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    code = def.code[0]!;
+    links = el_walk_places::collect_local_links(e, def.variables, code);
+    aliases = el_walk_places::collect_local_source_aliases(e, def.variables, code);
+    if !is_def_done(e, d_nr) && !is_stdlib_sort_fn(e, d_nr) {
+      scan_max_walk_steps(e, def.variables, code, op_ids, links, aliases, found_any, max_steps);
+    }
+    if len(links) > 0 {
+      fn_links += [FnLinkTable { d_nr: d_nr, entries: links }];
+    }
+    if len(aliases) > 0 {
+      fn_aliases += [FnLinkTable { d_nr: d_nr, entries: aliases }];
+    }
+  }
+  if !found_any || max_steps < 0 {
+    return;
+  }
+
+  for def in e.b.data.definitions {
+    d_nr = def#index;
+    if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    code = def.code[0]!;
+    links = lookup_fn_links(fn_links, d_nr);
+    aliases = lookup_fn_links(fn_aliases, d_nr);
+    if is_stdlib_reorder_fn(e, d_nr) {
+      args = el_walk_places::fn_arguments(def.variables);
+      if len(args) > 0 {
+        pl = el_walk_places::ReplacePlace { valid: true, root: args[0]!, steps: [] };
+        _ = record_param_or_capture_effect(d_nr, pl, def.variables, max_steps, reorder_map);
+        _ = record_param_or_capture_effect(d_nr, pl, def.variables, max_steps, move_map);
+      }
+    }
+    reorders: vector<el_walk_places::ReplacePlace> = [];
+    moves: vector<el_walk_places::ReplacePlace> = [];
+    grows: vector<el_walk_places::ReplacePlace> = [];
+    collect_direct_node_effects(e, def.variables, code, links, aliases, reorders, moves, grows);
+    for p in reorders {
+      _ = record_param_or_capture_effect(d_nr, p, def.variables, max_steps, reorder_map);
+      _ = record_param_or_capture_effect(d_nr, p, def.variables, max_steps, move_map);
+    }
+    for p in moves {
+      _ = record_param_or_capture_effect(d_nr, p, def.variables, max_steps, move_map);
+    }
+    for p in grows {
+      _ = record_param_or_capture_effect(d_nr, p, def.variables, max_steps, grow_map);
+    }
+  }
+
+  changed = len(reorder_map) > 0 || len(move_map) > 0 || len(grow_map) > 0;
+  while changed {
+    changed = false;
+    for def in e.b.data.definitions {
+      d_nr = def#index;
+      if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+        continue;
+      }
+      code = def.code[0]!;
+      links = lookup_fn_links(fn_links, d_nr);
+      aliases = lookup_fn_links(fn_aliases, d_nr);
+      fnrefs = el_walk_places::collect_fnref_targets(code);
+      clos_builds = el_walk_places::collect_closure_builds(e, def.variables, code);
+      cr: vector<el_walk_places::ReplacePlace> = [];
+      cm: vector<el_walk_places::ReplacePlace> = [];
+      cg: vector<el_walk_places::ReplacePlace> = [];
+      walk_call_effects(e, def.variables, code, fnrefs, clos_builds, links, aliases, reorder_map, move_map, grow_map, cr, cm, cg);
+      for p in cr {
+        if record_param_or_capture_effect(d_nr, p, def.variables, max_steps, reorder_map) { changed = true; }
+        if record_param_or_capture_effect(d_nr, p, def.variables, max_steps, move_map) { changed = true; }
+      }
+      for p in cm {
+        if record_param_or_capture_effect(d_nr, p, def.variables, max_steps, move_map) { changed = true; }
+      }
+      for p in cg {
+        if record_param_or_capture_effect(d_nr, p, def.variables, max_steps, grow_map) { changed = true; }
+      }
+    }
+  }
+}
+
+// ── `param_pairs_shared_at_calls` (`@PLN241 P1a`) ──────────────────────────────────────────────
+
+fn shared_key(d: integer, i: integer, j: integer) -> text {
+  lo = if i < j { i } else { j };
+  hi = if i < j { j } else { i };
+  "{d}:{lo}:{hi}"
+}
+
+fn shared_add(shared: &hash<SharedKeyEntry[key]>, k: text) {
+  if shared[k] == null {
+    shared += [SharedKeyEntry { key: k }];
+  }
+}
+
+fn choice_arms(v: ir::Node, ok: &boolean) -> vector<ir::Node> {
+  no_ch = env_variable("LOFT_NO_WALK_APART_CHOICE") ?? "";
+  if no_ch != "" && no_ch != "0" {
+    ok = false;
+    return [];
+  }
+  u = el_ir::unspan(v);
+  t_arm = ir::NdNull;
+  e_arm = ir::NdNull;
+  match u {
+    NdIf { t, f } => { t_arm = t; e_arm = f; },
+    _ => { ok = false; return []; }
+  }
+  out: vector<ir::Node> = [];
+  for raw_arm in [t_arm, e_arm] {
+    arm = match el_ir::unspan(raw_arm) {
+      NdBlock { block } => {
+        if len(block) == 0 {
+          ok = false;
+          return [];
+        }
+        non_lines = [for o in block[0]!.operators if !(el_ir::unspan(o) is NdLine) { o }];
+        if len(non_lines) != 1 {
+          ok = false;
+          return [];
+        }
+        non_lines[0]!
+      },
+      _ => raw_arm
+    };
+    sub_ok = false;
+    sub = choice_arms(arm, sub_ok);
+    if sub_ok {
+      for s in sub { out += [s]; }
+    } else if el_ir::unspan(arm) is NdIf {
+      ok = false;
+      return [];
+    } else {
+      out += [arm];
+    }
+  }
+  ok = true;
+  out
+}
+
+fn store_bases(f: ir::Function, root: integer, ok: &boolean) -> vector<integer> {
+  out: vector<integer> = [];
+  todo: vector<integer> = [root];
+  seen: vector<integer> = [];
+  while len(todo) > 0 {
+    v = todo[-1]!;
+    todo = todo[..len(todo) - 1];
+    if seen.contains(v) {
+      continue;
+    }
+    seen += [v];
+    if len(seen) > 32 {
+      ok = false;
+      return [];
+    }
+    deps = el_types::deps(el_walk_places::fn_var_tp(f, v));
+    if el_walk_places::fn_is_arg(f, v) || len(deps) == 0 {
+      out += [v];
+    }
+    for d in deps {
+      if d != el_types::MARKER {
+        todo += [d];
+      }
+    }
+  }
+  ok = true;
+  out
+}
+
+fn hidden_return_buffer_attr(def: ir::Definition) -> integer {
+  for a in def.attributes {
+    if a.hidden && a.name.starts_with("__ret") && (el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRefVar) {
+      return a#index;
+    }
+  }
+  -1
+}
+
+fn result_buffer_root(
+  e: el::El,
+  f: ir::Function,
+  v: ir::Node,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>
+) -> integer {
+  no_rb = env_variable("LOFT_NO_WALK_APART_RESULT") ?? "";
+  if no_rb != "" && no_rb != "0" {
+    return -1;
+  }
+  match el_ir::unspan(v) {
+    NdCall { def_nr: d, args } => {
+      if d < 0 || d >= len(e.b.data.definitions) {
+        return -1;
+      }
+      at = hidden_return_buffer_attr(el::def(e, d));
+      if at < 0 || at >= len(args) {
+        return -1;
+      }
+      raw = el_walk_places::replace_place_of(e, f, args[at]!);
+      if !raw.valid { -1 } else { el_walk_places::resolve_full_place(raw, links, aliases).root }
+    },
+    _ => -1
+  }
+}
+
+fn node_sets_var(node: ir::Node, target: integer) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var: x } => if x == target { return true; },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    if node_sets_var(ch, target) {
+      return true;
+    }
+  }
+  false
+}
+
+fn built_value_root(
+  e: el::El,
+  f: ir::Function,
+  v: ir::Node,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>
+) -> integer {
+  no_bv = env_variable("LOFT_NO_WALK_APART_BUILT") ?? "";
+  if no_bv != "" && no_bv != "0" {
+    return -1;
+  }
+  match el_ir::unspan(v) {
+    NdBlock { block } => {
+      if len(block) == 0 || len(block[0]!.operators) == 0 {
+        return -1;
+      }
+      all_ops = block[0]!.operators;
+      tail = all_ops[-1]!;
+      ops = all_ops[..len(all_ops) - 1];
+      raw = el_walk_places::replace_place_of(e, f, tail);
+      if !raw.valid {
+        return -1;
+      }
+      root = el_walk_places::resolve_full_place(raw, links, aliases).root;
+      ok = false;
+      bases = store_bases(f, root, ok);
+      if !ok || len(bases) == 0 {
+        return -1;
+      }
+      for s in bases {
+        opened = false;
+        set_here = false;
+        for op in ops {
+          match el_ir::unspan(op) {
+            NdCall { def_nr: d, args: ca } => {
+              if el::def(e, d).name == "OpDatabase" && len(ca) > 0 {
+                match el_ir::unspan(ca[0]!) {
+                  NdVar { n: x } => if x == s { opened = true; },
+                  _ => {}
+                }
+              }
+            },
+            _ => {}
+          }
+          if node_sets_var(op, s) {
+            set_here = true;
+          }
+        }
+        if !opened && set_here {
+          return -1;
+        }
+      }
+      root
+    },
+    _ => -1
+  }
+}
+
+fn place_types_in(e: el::El, f: ir::Function, p: el_walk_places::ReplacePlace, ok: &boolean) -> vector<ir::TypeT> {
+  if !p.valid {
+    ok = false;
+    return [];
+  }
+  now: vector<ir::TypeT> = [el_walk_places::fn_var_tp(f, p.root)];
+  for step in p.steps {
+    next: vector<ir::TypeT> = [];
+    for t in now {
+      pt = el_types::peel_link(t);
+      if step.kind == el_walk_places::STEP_ELEMENT {
+        match pt {
+          TyVector { inner } => { next += [inner]; },
+          TyInteger { spec: _ } | TyBoolean | TyFloat | TySingle | TyCharacter | TyText { dep: _ } | TyReference { n: _ } | TyEnum { n: _ } => {},
+          _ => { ok = false; return []; }
+        }
+      } else if step.kind == el_walk_places::STEP_TUPLE {
+        match pt {
+          TyTuple { elems } => {
+            if step.offset < 0 || step.offset >= len(elems) {
+              ok = false;
+              return [];
+            }
+            next += [elems[step.offset]!];
+          },
+          _ => { ok = false; return []; }
+        }
+      } else if step.kind == el_walk_places::STEP_FIELD {
+        d_owner = match pt {
+          TyReference { n: dn } => dn,
+          TyEnum { n: dn, is_ref } => if is_ref { dn } else { -1 },
+          _ => -1
+        };
+        if d_owner < 0 || d_owner >= len(e.b.data.definitions) {
+          ok = false;
+          return [];
+        }
+        any_variant = step.struct_tp == 65535 || el::def(e, d_owner).known_type == step.struct_tp;
+        variants: vector<integer> = [for cd in e.b.data.definitions if cd.parent == d_owner && cd.def_type == el::DT_ENUM_VALUE { cd#index }];
+        owners: vector<integer> = [d_owner];
+        for vr in variants { owners += [vr]; }
+        for owner in owners {
+          known = el::def(e, owner).known_type;
+          if !any_variant && known != step.struct_tp {
+            continue;
+          }
+          if known < 0 || known >= len(e.b.types) || len(e.b.types[known]!.parts) == 0 {
+            if owner != d_owner || len(variants) > 0 { continue; }
+            ok = false;
+            return [];
+          }
+          fields: vector<ir::DbField> = [];
+          has_fields = false;
+          match e.b.types[known]!.parts[0]! {
+            PtStruct { fields: fs } => { fields = fs; has_fields = true; },
+            PtEnumValue { fields: fs } => { fields = fs; has_fields = true; },
+            _ => {}
+          }
+          if !has_fields {
+            if owner != d_owner || len(variants) > 0 { continue; }
+            ok = false;
+            return [];
+          }
+          fname = "";
+          for df in fields {
+            if df.position == step.offset {
+              fname = df.name;
+              break;
+            }
+          }
+          if fname == "" {
+            continue;
+          }
+          found_attr = false;
+          for oa in el::def(e, owner).attributes {
+            if oa.name == fname {
+              next += [oa.typedef[0] ?? ir::TyVoid];
+              found_attr = true;
+              break;
+            }
+          }
+          if !found_attr {
+            ok = false;
+            return [];
+          }
+        }
+      } else {
+        ok = false;
+        return [];
+      }
+    }
+    if len(next) == 0 {
+      ok = false;
+      return [];
+    }
+    now = next;
+  }
+  ok = true;
+  now
+}
+
+fn is_plain_struct(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::peel_link(t) {
+    TyReference { n: d } => {
+      if d < 0 || d >= len(e.b.data.definitions) || el::def(e, d).def_type != el::DT_STRUCT {
+        return false;
+      }
+      kt = el::def(e, d).known_type;
+      kt >= 0 && kt < len(e.b.types) && len(e.b.types[kt]!.parts) > 0 && (e.b.types[kt]!.parts[0]! is PtStruct)
+    },
+    _ => false
+  }
+}
+
+fn places_part(
+  e: el::El,
+  f: ir::Function,
+  a: ir::Node,
+  b: ir::Node,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>
+) -> boolean {
+  no_pt = env_variable("LOFT_NO_WALK_APART_PARTS") ?? "";
+  if no_pt != "" && no_pt != "0" {
+    return false;
+  }
+  raw_a = el_walk_places::replace_place_of(e, f, a);
+  raw_b = el_walk_places::replace_place_of(e, f, b);
+  if !raw_a.valid || !raw_b.valid {
+    return false;
+  }
+  wa = el_walk_places::resolve_place_links(raw_a, links);
+  wb = el_walk_places::resolve_place_links(raw_b, links);
+  pa = el_walk_places::no_place();
+  pb = el_walk_places::no_place();
+  if wa.valid && wb.valid && wa.root == wb.root {
+    pa = wa;
+    pb = wb;
+  } else {
+    fa = el_walk_places::resolve_full_place(raw_a, links, aliases);
+    fb = el_walk_places::resolve_full_place(raw_b, links, aliases);
+    if fa.valid && fb.valid && fa.root == fb.root {
+      pa = fa;
+      pb = fb;
+    } else {
+      return false;
+    }
+  }
+  k = 0;
+  lim = if len(pa.steps) < len(pb.steps) { len(pa.steps) } else { len(pb.steps) };
+  while k < lim {
+    sa0 = pa.steps[k]!;
+    sb0 = pb.steps[k]!;
+    if sa0.kind != sb0.kind || sa0.struct_tp != sb0.struct_tp || sa0.offset != sb0.offset {
+      break;
+    }
+    k += 1;
+  }
+  if k >= len(pa.steps) || k >= len(pb.steps) {
+    return false;
+  }
+  sa = pa.steps[k]!;
+  sb = pb.steps[k]!;
+  if sa.kind != el_walk_places::STEP_FIELD || sb.kind != el_walk_places::STEP_FIELD {
+    return false;
+  }
+  one_a = el_walk_places::ReplacePlace { valid: true, root: pa.root, steps: [sa] };
+  one_b = el_walk_places::ReplacePlace { valid: true, root: pa.root, steps: [sb] };
+  if el_walk_places::replaces(e.b, one_a, one_b) || el_walk_places::replaces(e.b, one_b, one_a) {
+    return false;
+  }
+  rec_place = el_walk_places::ReplacePlace { valid: true, root: pa.root, steps: pa.steps[0..k] };
+  ok = false;
+  tps = place_types_in(e, f, rec_place, ok);
+  if !ok || len(tps) == 0 {
+    return false;
+  }
+  for t in tps {
+    if !is_plain_struct(e, t) {
+      return false;
+    }
+  }
+  true
+}
+
+fn arguments_apart(
+  e: el::El,
+  caller: integer,
+  a: ir::Node,
+  b: ir::Node,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  apart_ok: &boolean,
+  rests_on: &vector<ParamPair>
+) {
+  f = el::def(e, caller).variables;
+  ch_a_ok = false;
+  arms_a = choice_arms(a, ch_a_ok);
+  if ch_a_ok {
+    for arm in arms_a {
+      sub_ok = false;
+      arguments_apart(e, caller, arm, b, links, aliases, sub_ok, rests_on);
+      if !sub_ok { apart_ok = false; return; }
+    }
+    apart_ok = true;
+    return;
+  }
+  ch_b_ok = false;
+  arms_b = choice_arms(b, ch_b_ok);
+  if ch_b_ok {
+    for arm in arms_b {
+      sub_ok = false;
+      arguments_apart(e, caller, a, arm, links, aliases, sub_ok, rests_on);
+      if !sub_ok { apart_ok = false; return; }
+    }
+    apart_ok = true;
+    return;
+  }
+  raw_a = el_walk_places::replace_place_of(e, f, a);
+  ra = if raw_a.valid { el_walk_places::resolve_full_place(raw_a, links, aliases).root } else { result_buffer_root(e, f, a, links, aliases) };
+  if ra < 0 { ra = built_value_root(e, f, a, links, aliases); }
+  raw_b = el_walk_places::replace_place_of(e, f, b);
+  rb = if raw_b.valid { el_walk_places::resolve_full_place(raw_b, links, aliases).root } else { result_buffer_root(e, f, b, links, aliases) };
+  if rb < 0 { rb = built_value_root(e, f, b, links, aliases); }
+  if ra < 0 || rb < 0 {
+    apart_ok = (el_ir::unspan(a) is NdNull) || (el_ir::unspan(b) is NdNull);
+    return;
+  }
+  ba_ok = false;
+  ba = store_bases(f, ra, ba_ok);
+  bb_ok = false;
+  bb = store_bases(f, rb, bb_ok);
+  if !ba_ok || !bb_ok {
+    apart_ok = false;
+    return;
+  }
+  check_vars: vector<integer> = [ra, rb];
+  for v in ba { check_vars += [v]; }
+  for v in bb { check_vars += [v]; }
+  for cv in check_vars {
+    if el_walk_places::type_holds_stored_ref(e, el_walk_places::fn_var_tp(f, cv)) {
+      apart_ok = false;
+      return;
+    }
+  }
+  overlap = false;
+  for va in ba {
+    if bb.contains(va) {
+      overlap = true;
+      break;
+    }
+  }
+  if overlap {
+    apart_ok = places_part(e, f, a, b, links, aliases);
+    return;
+  }
+  for pa in ba {
+    for pb in bb {
+      if el_walk_places::fn_is_arg(f, pa) && el_walk_places::fn_is_arg(f, pb) && el_walk_places::store_sharing_params(e, caller, pa).contains(pb) {
+        lo = if pa < pb { pa } else { pb };
+        hi = if pa < pb { pb } else { pa };
+        rests_on += [ParamPair { i: lo, j: hi }];
+      }
+    }
+  }
+  apart_ok = true;
+}
+
+fn pairs_of_def(e: el::El, d_nr: integer, count: integer) -> vector<ParamPair> {
+  out: vector<ParamPair> = [];
+  for i in 0..count {
+    others = el_walk_places::store_sharing_params(e, d_nr, i);
+    for j in others {
+      if j > i && j < count {
+        out += [ParamPair { i: i, j: j }];
+      }
+    }
+  }
+  out
+}
+
+fn is_user_fn_def(e: el::El, d_nr: integer) -> boolean {
+  if d_nr < 0 || d_nr >= len(e.b.data.definitions) {
+    return false;
+  }
+  def = el::def(e, d_nr);
+  def.def_type == el::DT_FUNCTION && len(def.code) > 0 && !(el_ir::unspan(def.code[0]!) is NdNull)
+}
+
+fn callable_from_outside(e: el::El, d_nr: integer) -> boolean {
+  def = el::def(e, d_nr);
+  if def.source == el::STD_SOURCE {
+    return true;
+  }
+  if def.source == el::MAIN_SOURCE {
+    return false;
+  }
+  def.pub_visible
+}
+
+fn scan_caller_shared_pairs(
+  e: el::El,
+  caller: integer,
+  node: ir::Node,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  called_defs: &vector<integer>,
+  shared: &hash<SharedKeyEntry[key]>,
+  needs: &vector<SharedEdge>
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdFnRef { def_nr: d } => {
+      if is_user_fn_def(e, d) {
+        for pr in pairs_of_def(e, d, len(el::def(e, d).attributes)) {
+          shared_add(shared, shared_key(d, pr.i, pr.j));
+        }
+      }
+    },
+    NdInt { n: d } => {
+      if is_user_fn_def(e, d) {
+        for pr in pairs_of_def(e, d, len(el::def(e, d).attributes)) {
+          shared_add(shared, shared_key(d, pr.i, pr.j));
+        }
+      }
+    },
+    NdCall { def_nr: d, args } => {
+      if !called_defs.contains(d) {
+        called_defs += [d];
+      }
+      if is_user_fn_def(e, d) {
+        for pr in pairs_of_def(e, d, len(args)) {
+          apart_ok = false;
+          rests: vector<ParamPair> = [];
+          arguments_apart(e, caller, args[pr.i]!, args[pr.j]!, links, aliases, apart_ok, rests);
+          k_callee = shared_key(d, pr.i, pr.j);
+          if !apart_ok {
+            shared_add(shared, k_callee);
+          } else {
+            for r in rests {
+              needs += [SharedEdge { need_key: k_callee, on_key: shared_key(caller, r.i, r.j) }];
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    scan_caller_shared_pairs(e, caller, ch, links, aliases, called_defs, shared, needs);
+  }
+}
+
+fn param_pairs_shared_at_calls(e: el::El) -> hash<SharedKeyEntry[key]> {
+  shared: hash<SharedKeyEntry[key]> = [];
+  needs: vector<SharedEdge> = [];
+  called_defs: vector<integer> = [];
+  for d in e.b.data.definitions {
+    d_nr = d#index;
+    if is_user_fn_def(e, d_nr) && callable_from_outside(e, d_nr) {
+      for pr in pairs_of_def(e, d_nr, len(d.attributes)) {
+        shared_add(shared, shared_key(d_nr, pr.i, pr.j));
+      }
+    }
+  }
+  for caller_def in e.b.data.definitions {
+    caller = caller_def#index;
+    if !is_user_fn_def(e, caller) {
+      continue;
+    }
+    code = caller_def.code[0]!;
+    links = el_walk_places::collect_local_links(e, caller_def.variables, code);
+    aliases = el_walk_places::collect_local_source_aliases(e, caller_def.variables, code);
+    scan_caller_shared_pairs(e, caller, code, links, aliases, called_defs, shared, needs);
+  }
+  for d in e.b.data.definitions {
+    d_nr = d#index;
+    if is_user_fn_def(e, d_nr) && !called_defs.contains(d_nr) {
+      for pr in pairs_of_def(e, d_nr, len(d.attributes)) {
+        shared_add(shared, shared_key(d_nr, pr.i, pr.j));
+      }
+    }
+  }
+  changed = true;
+  while changed {
+    changed = false;
+    for ed in needs {
+      if shared[ed.on_key] != null && shared[ed.need_key] == null {
+        shared_add(shared, ed.need_key);
+        changed = true;
+      }
+    }
+  }
+  shared
+}
+
+// ── Walk classification, reorder checking, decline, and patching ───────────────────────────────
+
+fn find_vec_in_ref_expr(expr: ir::Node, ids: WalkOpIds) -> ir::Node? {
+  u = el_ir::unspan(expr);
+  match u {
+    NdCall { def_nr: d, args } => {
+      if (d == ids.get_vn || d == ids.ref_vn) && len(args) > 0 {
+        return args[0]!;
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    found = find_vec_in_ref_expr(ch, ids);
+    if found != null {
+      return found;
+    }
+  }
+  null
+}
+
+fn node_has_block_named(node: ir::Node, target: text) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdBlock { block } => if len(block) > 0 && block[0]!.name == target { return true; },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    if node_has_block_named(ch, target) {
+      return true;
+    }
+  }
+  false
+}
+
+fn node_calls_def(node: ir::Node, target_d: integer) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr } => if def_nr == target_d { return true; },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    if node_calls_def(ch, target_d) {
+      return true;
+    }
+  }
+  false
+}
+
+fn scan_rev_init_in_stmt(node: ir::Node, iter_var: integer, len_vec_op: integer, found: &boolean, is_rev: &boolean) {
+  if found {
+    return;
+  }
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var: v, inner: rhs } => {
+      if v == iter_var {
+        found = true;
+        is_rev = node_calls_def(rhs, len_vec_op);
+        return;
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    scan_rev_init_in_stmt(ch, iter_var, len_vec_op, found, is_rev);
+  }
+}
+
+fn has_rev_init_for(iter_var: integer, preceding: vector<ir::Node>, len_vec_op: integer) -> boolean {
+  idx = len(preceding) - 1;
+  while idx >= 0 {
+    found = false;
+    is_rev = false;
+    scan_rev_init_in_stmt(preceding[idx]!, iter_var, len_vec_op, found, is_rev);
+    if found {
+      return is_rev;
+    }
+    idx -= 1;
+  }
+  false
+}
+
+fn scan_whole_walk_in_first(node: ir::Node, preceding: vector<ir::Node>, ids: WalkOpIds) -> VecWalkKind {
+  u = el_ir::unspan(node);
+  match u {
+    NdBlock { block } => {
+      if len(block) > 0 && block[0]!.name == "iter next" && len(block[0]!.operators) >= 2 {
+        ops = block[0]!.operators;
+        match el_ir::unspan(ops[0]!) {
+          NdSet { var: iter_var, inner: step_expr } => {
+            rev = node_has_block_named(step_expr, "rev step") || has_rev_init_for(iter_var, preceding, ids.len_vec);
+            vec_opt = find_vec_in_ref_expr(ops[1]!, ids);
+            if vec_opt != null {
+              return VecWalkKind {
+                valid: true,
+                is_slice: false,
+                vec_expr: vec_opt!,
+                iter_var: iter_var,
+                lo_var: -1,
+                hi_var: -1,
+                rev: rev
+              };
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    got = scan_whole_walk_in_first(ch, preceding, ids);
+    if got.valid {
+      return got;
+    }
+  }
+  no_walk_kind()
+}
+
+fn scan_slice_iter_range(node: ir::Node, lt_int_op: integer, iter_out: &integer, rev_out: &boolean) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdBlock { block } => {
+      if len(block) > 0 && block[0]!.name == "Iter range" && len(block[0]!.operators) > 0 {
+        ops = block[0]!.operators;
+        match el_ir::unspan(ops[-1]!) {
+          NdVar { n: ivar } => {
+            rev = false;
+            for s in ops {
+              match el_ir::unspan(s) {
+                NdIf { cond, t } => {
+                  if (el_ir::unspan(t) is NdBreak) && match el_ir::unspan(cond) { NdCall { def_nr } => def_nr == lt_int_op, _ => false } {
+                    rev = true;
+                  }
+                },
+                _ => {}
+              }
+            }
+            iter_out = ivar;
+            rev_out = rev;
+            return true;
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    if scan_slice_iter_range(ch, lt_int_op, iter_out, rev_out) {
+      return true;
+    }
+  }
+  false
+}
+
+fn scan_slice_bounds_in_stmt(f: ir::Function, node: ir::Node, lo_var: &integer, hi_var: &integer) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var: v } => {
+      nm = el_walk_places::fn_var_name(f, v);
+      if lo_var < 0 && nm.starts_with("_slice_lo") {
+        lo_var = v;
+      } else if hi_var < 0 && nm.starts_with("_slice_hi") {
+        hi_var = v;
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    scan_slice_bounds_in_stmt(f, ch, lo_var, hi_var);
+  }
+}
+
+fn find_slice_bounds_vars(f: ir::Function, preceding: vector<ir::Node>, lo_out: &integer, hi_out: &integer) -> boolean {
+  lo_v = -1;
+  hi_v = -1;
+  idx = len(preceding) - 1;
+  while idx >= 0 {
+    scan_slice_bounds_in_stmt(f, preceding[idx]!, lo_v, hi_v);
+    if lo_v >= 0 && hi_v >= 0 {
+      lo_out = lo_v;
+      hi_out = hi_v;
+      return true;
+    }
+    idx -= 1;
+  }
+  false
+}
+
+fn scan_slice_walk_in_first(f: ir::Function, node: ir::Node, preceding: vector<ir::Node>, ids: WalkOpIds) -> VecWalkKind {
+  u = el_ir::unspan(node);
+  match u {
+    NdBlock { block } => {
+      if len(block) > 0 && block[0]!.name == "Vector Index" && len(block[0]!.operators) > 0 {
+        op = block[0]!.operators[0]!;
+        vec_opt = find_vec_in_ref_expr(op, ids);
+        iter_v = -1;
+        rev = false;
+        lo_v = -1;
+        hi_v = -1;
+        if vec_opt != null && scan_slice_iter_range(op, ids.lt_int, iter_v, rev) && find_slice_bounds_vars(f, preceding, lo_v, hi_v) {
+          return VecWalkKind {
+            valid: true,
+            is_slice: true,
+            vec_expr: vec_opt!,
+            iter_var: iter_v,
+            lo_var: lo_v,
+            hi_var: hi_v,
+            rev: rev
+          };
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    got = scan_slice_walk_in_first(f, ch, preceding, ids);
+    if got.valid {
+      return got;
+    }
+  }
+  no_walk_kind()
+}
+
+fn classify_vec_walk_loop(f: ir::Function, stmt: ir::Node, preceding: vector<ir::Node>, ids: WalkOpIds) -> VecWalkKind {
+  lp_ops = match el_ir::unspan(stmt) { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
+  if len(lp_ops) == 0 {
+    return no_walk_kind();
+  }
+  first = lp_ops[0]!;
+  match el_ir::unspan(first) {
+    NdSet { var: lhs } => {
+      if el_walk_places::fn_var_name(f, lhs).starts_with("_slice_elm") {
+        return no_walk_kind();
+      }
+    },
+    _ => {}
+  }
+  whole = scan_whole_walk_in_first(first, preceding, ids);
+  if whole.valid {
+    return whole;
+  }
+  scan_slice_walk_in_first(f, first, preceding, ids)
+}
+
+fn alternative_places(e: el::El, f: ir::Function, expr: ir::Node, out: &vector<el_walk_places::ReplacePlace>, depth: integer) {
+  if depth > 8 {
+    return;
+  }
+  u = el_ir::unspan(expr);
+  match u {
+    NdNull => {},
+    NdIf { t: a, f: b } => {
+      alternative_places(e, f, a, out, depth + 1);
+      alternative_places(e, f, b, out, depth + 1);
+    },
+    NdBlock { block } => {
+      if len(block) == 0 {
+        return;
+      }
+      bl = block[0]!;
+      if bl.name == "Vector" {
+        return;
+      }
+      if bl.name == "ncc" && len(bl.operators) == 2 {
+        t_v = match el_ir::unspan(bl.operators[0]!) { NdSet { var } => var, _ => -1 };
+        x_v = match el_ir::unspan(bl.operators[0]!) { NdSet { inner } => inner, _ => ir::NdNull };
+        match el_ir::unspan(bl.operators[1]!) {
+          NdIf { t: a, f: dflt } => {
+            if t_v >= 0 && match el_ir::unspan(a) { NdVar { n: av } => av == t_v, _ => false } {
+              alternative_places(e, f, x_v, out, depth + 1);
+              alternative_places(e, f, dflt, out, depth + 1);
+              return;
+            }
+          },
+          _ => {}
+        }
+      }
+      if bl.name != "ncr" && len(bl.operators) > 0 {
+        alternative_places(e, f, bl.operators[-1]!, out, depth + 1);
+        return;
+      }
+      p = el_walk_places::replace_place_of(e, f, expr);
+      el_walk_places::push_unique_place(out, p);
+    },
+    _ => {
+      p = el_walk_places::replace_place_of(e, f, expr);
+      el_walk_places::push_unique_place(out, p);
+    }
+  }
+}
+
+fn walk_source_places(e: el::El, f: ir::Function, kind: VecWalkKind, env: FnWalkEnv) -> vector<el_walk_places::ReplacePlace> {
+  out: vector<el_walk_places::ReplacePlace> = [];
+  raw = el_walk_places::replace_place_of(e, f, kind.vec_expr);
+  if raw.valid {
+    el_walk_places::push_unique_place(out, el_walk_places::resolve_place_links(raw, env.links));
+    full = el_walk_places::resolve_full_place(raw, env.links, env.aliases);
+    if full.valid && len(full.steps) == 0 && !el_walk_places::fn_is_arg(f, full.root) && !el_walk_places::has_link_key(env.links, full.root) && !el_walk_places::has_link_key(env.aliases, full.root) {
+      defs = el_walk_places::definitions_of(env.code_snap, full.root);
+      if len(defs) == 1 {
+        alts: vector<el_walk_places::ReplacePlace> = [];
+        alternative_places(e, f, defs[0]!, alts, 0);
+        for p in alts {
+          el_walk_places::push_unique_place(out, el_walk_places::resolve_place_links(p, env.links));
+          el_walk_places::push_unique_place(out, el_walk_places::resolve_full_place(p, env.links, env.aliases));
+        }
+      }
+    }
+    el_walk_places::push_unique_place(out, full);
+  }
+  out
+}
+
+fn places_match_same_vec(b: ir::Bundle, p: el_walk_places::ReplacePlace, targets: vector<el_walk_places::ReplacePlace>) -> boolean {
+  if !p.valid {
+    return false;
+  }
+  for t in targets {
+    if len(p.steps) == len(t.steps) && el_walk_places::replaces(b, p, t) {
+      return true;
+    }
+  }
+  false
+}
+
+fn mp_affects_walk(b: ir::Bundle, mp: el_walk_places::ReplacePlace, src_places: vector<el_walk_places::ReplacePlace>) -> boolean {
+  for sp in src_places {
+    if el_walk_places::replaces(b, mp, sp) {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_strict_holder_prefix(b: ir::Bundle, gp: el_walk_places::ReplacePlace, src_places: vector<el_walk_places::ReplacePlace>) -> boolean {
+  for sp in src_places {
+    if len(gp.steps) < len(sp.steps) && el_walk_places::replaces(b, gp, sp) {
+      return true;
+    }
+  }
+  false
+}
+
+fn shares_a_param_store(e: el::El, d_nr: integer, p: el_walk_places::ReplacePlace, src_places: vector<el_walk_places::ReplacePlace>) -> boolean {
+  others = el_walk_places::store_sharing_params(e, d_nr, p.root);
+  if len(others) == 0 {
+    return false;
+  }
+  for sp in src_places {
+    if others.contains(sp.root) {
+      return true;
+    }
+  }
+  false
+}
+
+fn stmt_exits_walk(stmt: ir::Node, loop_depth: integer) -> boolean {
+  u = el_ir::unspan(stmt);
+  match u {
+    NdReturn { inner: _ } => true,
+    NdBreak { n } => n >= loop_depth,
+    NdBlock { block } => len(block) > 0 && suffix_exits_walk(block[0]!.operators, loop_depth, false),
+    NdInsert { items } => suffix_exits_walk(items, loop_depth, false),
+    NdIf { t, f } => stmt_exits_walk(t, loop_depth) && stmt_exits_walk(f, loop_depth),
+    _ => false
+  }
+}
+
+fn suffix_exits_walk(stmts: vector<ir::Node>, loop_depth: integer, tail_exits_walk: boolean) -> boolean {
+  for s in stmts {
+    su = el_ir::unspan(s);
+    if su is NdLine || su is NdNull {
+      continue;
+    }
+    return stmt_exits_walk(s, loop_depth);
+  }
+  tail_exits_walk
+}
+
+fn display_vec_name(f: ir::Function, root: integer) -> text {
+  if el_walk_places::fn_is_compiler_gen(f, root) {
+    for u in 0..len(f.variables) {
+      if !el_walk_places::fn_is_compiler_gen(f, u) && el_types::deps(el_walk_places::fn_var_tp(f, u)).contains(root) {
+        return el_walk_places::fn_written_name(f, u);
+      }
+    }
+  }
+  el_walk_places::fn_written_name(f, root)
+}
+
+fn stmt_reordered_places(
+  e: el::El,
+  f: ir::Function,
+  stmt: ir::Node,
+  env: FnWalkEnv,
+  reorder_map: vector<FnEffects>,
+  move_map: vector<FnEffects>,
+  grow_map: vector<FnEffects>
+) -> vector<el_walk_places::ReplacePlace> {
+  reorders: vector<el_walk_places::ReplacePlace> = [];
+  dm: vector<el_walk_places::ReplacePlace> = [];
+  dg: vector<el_walk_places::ReplacePlace> = [];
+  collect_direct_node_effects(e, f, stmt, env.links, env.aliases, reorders, dm, dg);
+  clos_builds = el_walk_places::collect_closure_builds(e, f, env.code_snap);
+  cr: vector<el_walk_places::ReplacePlace> = [];
+  cm: vector<el_walk_places::ReplacePlace> = [];
+  cg: vector<el_walk_places::ReplacePlace> = [];
+  walk_call_effects(e, f, stmt, env.fnref_targets, clos_builds, env.links, env.aliases, reorder_map, move_map, grow_map, cr, cm, cg);
+  for p in cr {
+    el_walk_places::push_unique_place(reorders, p);
+  }
+  reorders
+}
+
+fn scan_seq_reorders(
+  e: el::El,
+  f: ir::Function,
+  stmts: vector<ir::Node>,
+  loop_depth: integer,
+  tail_exits_walk: boolean,
+  start_line: integer,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  env: &FnWalkEnv,
+  reorder_map: vector<FnEffects>,
+  move_map: vector<FnEffects>,
+  grow_map: vector<FnEffects>,
+  refused: &boolean,
+  has_terminal_reorder: &boolean
+) {
+  cur_line = start_line;
+  for s in stmts {
+    idx = s#index;
+    match el_ir::unspan(s) {
+      NdLine { n } => { cur_line = n; continue; },
+      _ => {}
+    }
+    rest_exits = suffix_exits_walk(stmts[idx + 1..len(stmts)], loop_depth, tail_exits_walk);
+    scan_node_reorders(e, f, s, loop_depth, rest_exits, cur_line, src_places, env, reorder_map, move_map, grow_map, refused, has_terminal_reorder);
+  }
+}
+
+fn scan_node_reorders(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  loop_depth: integer,
+  exits_after: boolean,
+  cur_line: integer,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  env: &FnWalkEnv,
+  reorder_map: vector<FnEffects>,
+  move_map: vector<FnEffects>,
+  grow_map: vector<FnEffects>,
+  refused: &boolean,
+  has_terminal_reorder: &boolean
+) {
+  match node {
+    NdSpan { pos, inner } => {
+      ln = if pos.line > 0 { pos.line } else { cur_line };
+      scan_node_reorders(e, f, inner, loop_depth, exits_after, ln, src_places, env, reorder_map, move_map, grow_map, refused, has_terminal_reorder);
+      return;
+    },
+    NdBlock { block } => {
+      if len(block) > 0 {
+        scan_seq_reorders(e, f, block[0]!.operators, loop_depth, exits_after, cur_line, src_places, env, reorder_map, move_map, grow_map, refused, has_terminal_reorder);
+      }
+      return;
+    },
+    NdInsert { items } => {
+      scan_seq_reorders(e, f, items, loop_depth, exits_after, cur_line, src_places, env, reorder_map, move_map, grow_map, refused, has_terminal_reorder);
+      return;
+    },
+    NdLoop { block } => {
+      if len(block) > 0 {
+        scan_seq_reorders(e, f, block[0]!.operators, loop_depth + 1, false, cur_line, src_places, env, reorder_map, move_map, grow_map, refused, has_terminal_reorder);
+      }
+      return;
+    },
+    NdIf { cond, t, f: fb } => {
+      scan_node_reorders(e, f, cond, loop_depth, false, cur_line, src_places, env, reorder_map, move_map, grow_map, refused, has_terminal_reorder);
+      scan_node_reorders(e, f, t, loop_depth, exits_after, cur_line, src_places, env, reorder_map, move_map, grow_map, refused, has_terminal_reorder);
+      scan_node_reorders(e, f, fb, loop_depth, exits_after, cur_line, src_places, env, reorder_map, move_map, grow_map, refused, has_terminal_reorder);
+      return;
+    },
+    _ => {}
+  }
+  reordered = stmt_reordered_places(e, f, node, env, reorder_map, move_map, grow_map);
+  for rp in reordered {
+    if places_match_same_vec(e.b, rp, src_places) || shares_a_param_store(e, env.d_nr, rp, src_places) {
+      if exits_after {
+        has_terminal_reorder = true;
+      } else {
+        refused = true;
+        vname = display_vec_name(f, rp.root);
+        env.diags += [WalkDiag {
+          file: env.file,
+          line: cur_line,
+          msg: "cannot reorder `{vname}` (sort, sort_by or reverse) while walking it — reorder it after the loop, or `break` / `return` right after reordering"
+        }];
+      }
+    }
+  }
+}
+
+fn check_visible_reorders_in_loop(
+  e: el::El,
+  f: ir::Function,
+  loop_node: ir::Node,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  start_line: integer,
+  env: &FnWalkEnv,
+  reorder_map: vector<FnEffects>,
+  move_map: vector<FnEffects>,
+  grow_map: vector<FnEffects>,
+  has_terminal_reorder: &boolean
+) -> boolean {
+  if len(src_places) == 0 {
+    return false;
+  }
+  lp_ops = match el_ir::unspan(loop_node) { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
+  if len(lp_ops) <= 1 {
+    return false;
+  }
+  refused = false;
+  scan_seq_reorders(e, f, lp_ops[1..len(lp_ops)], 0, false, start_line, src_places, env, reorder_map, move_map, grow_map, refused, has_terminal_reorder);
+  refused
+}
+
+fn is_whole_walk_last_expr(node: ir::Node, iter_var: integer, ids: WalkOpIds) -> boolean {
+  match el_ir::unspan(node) {
+    NdIf { cond, t, f } => {
+      if !match el_ir::unspan(t) { NdBoolean { b } => b, _ => false } {
+        return false;
+      }
+      c0 = ir::NdNull;
+      ok_c = match el_ir::unspan(cond) {
+        NdCall { def_nr: cd, args: ca } => {
+          if cd == ids.lt_int && len(ca) == 2 && match el_ir::unspan(ca[1]!) { NdInt { n: zn } => zn == 0, _ => false } {
+            c0 = ca[0]!;
+            true
+          } else {
+            false
+          }
+        },
+        _ => false
+      };
+      if !ok_c {
+        return false;
+      }
+      match el_ir::unspan(f) {
+        NdCall { def_nr: ed, args: ea } => {
+          if ed != ids.le_int || len(ea) != 2 {
+            return false;
+          }
+          ok_len = match el_ir::unspan(ea[0]!) { NdCall { def_nr: ld } => ld == ids.len_vec, _ => false };
+          ok_len && el_walk_places::nodes_equal_unspanned(c0, ea[1]!) && node_reads_var(c0, iter_var)
+        },
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+fn node_reads_var(node: ir::Node, target: integer) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n: v } => if v == target { return true; },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    if node_reads_var(ch, target) {
+      return true;
+    }
+  }
+  false
+}
+
+fn any_whole_walk_last_in_node(node: ir::Node, iter_var: integer, ids: WalkOpIds) -> boolean {
+  if is_whole_walk_last_expr(node, iter_var, ids) {
+    return true;
+  }
+  for ch in el_ir::children(el_ir::unspan(node)) {
+    if any_whole_walk_last_in_node(ch, iter_var, ids) {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_slice_walk_last_expr(node: ir::Node, iter_var: integer, lo_var: integer, hi_var: integer, ids: WalkOpIds) -> boolean {
+  match el_ir::unspan(node) {
+    NdCall { def_nr: d, args } => {
+      if len(args) != 2 {
+        return false;
+      }
+      if d == ids.le_int && match el_ir::unspan(args[0]!) { NdVar { n: hv } => hv == hi_var, _ => false } {
+        return true;
+      }
+      if d == ids.lt_int && match el_ir::unspan(args[1]!) { NdVar { n: lv } => lv == lo_var, _ => false } {
+        return node_reads_var(args[0]!, iter_var) || match el_ir::unspan(args[0]!) { NdVar { n: ov } => ov != lo_var && ov != hi_var, _ => false };
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+fn has_jump_node(node: ir::Node) -> boolean {
+  u = el_ir::unspan(node);
+  if u is NdBreak || u is NdContinue {
+    return true;
+  }
+  for ch in el_ir::children(u) {
+    if has_jump_node(ch) {
+      return true;
+    }
+  }
+  false
+}
+
+fn always_leaves_node(node: ir::Node) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdReturn { inner: _ } => true,
+    NdBlock { block } => len(block) > 0 && seq_leaves_ops(block[0]!.operators),
+    NdInsert { items } => seq_leaves_ops(items),
+    NdIf { cond, t, f } => !has_jump_node(cond) && always_leaves_node(t) && always_leaves_node(f),
+    _ => false
+  }
+}
+
+fn seq_leaves_ops(ops: vector<ir::Node>) -> boolean {
+  for s in ops {
+    if always_leaves_node(s) {
+      return true;
+    }
+    if has_jump_node(s) {
+      return false;
+    }
+  }
+  false
+}
+
+fn strip_exits_ops(ops: vector<ir::Node>, changed: &boolean) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for s in ops {
+    k = s#index;
+    if !has_jump_node(s) && seq_leaves_ops(ops[k + 1..len(ops)]) {
+      out += [ir::NdNull];
+      changed = true;
+    } else {
+      out += [strip_exits_in_node(s, changed)];
+    }
+  }
+  out
+}
+
+fn strip_exits_in_node(node: ir::Node, changed: &boolean) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: strip_exits_in_node(inner, changed) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = strip_exits_ops(bl.operators, changed);
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = strip_exits_ops(bl.operators, changed);
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: strip_exits_ops(items, changed) },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: strip_exits_in_node(cond, changed),
+      t: strip_exits_in_node(t, changed),
+      f: strip_exits_in_node(f, changed)
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: strip_exits_in_node(inner, changed) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: strip_exits_in_node(inner, changed) },
+    NdReturn { inner } => ir::NdReturn { inner: strip_exits_in_node(inner, changed) },
+    NdDrop { inner } => ir::NdDrop { inner: strip_exits_in_node(inner, changed) },
+    NdYield { inner } => ir::NdYield { inner: strip_exits_in_node(inner, changed) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { strip_exits_in_node(a, changed) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { strip_exits_in_node(a, changed) }] },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { strip_exits_in_node(o, changed) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { strip_exits_in_node(o, changed) }] },
+    _ => node
+  }
+}
+
+fn body_without_exits(body: vector<ir::Node>) -> vector<ir::Node> {
+  no_ex = env_variable("LOFT_NO_WALK_EXIT") ?? "";
+  if no_ex != "" && no_ex != "0" {
+    return body;
+  }
+  changed = false;
+  stripped = strip_exits_ops(body, changed);
+  if changed { stripped } else { body }
+}
+
+fn collect_direct_node_effects_filtered(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  own_iter_var: integer,
+  is_slice: boolean,
+  stmt_has_whole_last: boolean,
+  env: FnWalkEnv,
+  moves: &vector<el_walk_places::ReplacePlace>,
+  grows: &vector<el_walk_places::ReplacePlace>
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr: d, args } => {
+      nm = el::def(e, d).name;
+      if d == env.op_ids.op_remove {
+        is_own = !is_slice && !stmt_has_whole_last && len(args) > 0 && match el_ir::unspan(args[0]!) { NdVar { n: iv } => iv == own_iter_var, _ => false };
+        if !is_own && len(args) > 1 {
+          p = resolve_vec_place(e, f, args[1]!, env.links, env.aliases);
+          el_walk_places::push_unique_place(moves, p);
+          el_walk_places::push_unique_place(grows, p);
+        }
+      } else if nm == "OpSortVector" || nm == "OpReverseVector" || is_stdlib_reorder_fn(e, d) {
+        // Reorders handled by `check_visible_reorders_in_loop`.
+      } else if nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpClearVector" || nm == "OpClear" || nm == "OpKeepRange" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpHashRemove" || nm == "OpClearKeyed" || nm == "OpSetKeyed" {
+        if len(args) > 0 {
+          p = resolve_vec_place(e, f, args[0]!, env.links, env.aliases);
+          el_walk_places::push_unique_place(moves, p);
+          el_walk_places::push_unique_place(grows, p);
+        }
+      } else if nm == "OpNewRecord" || nm == "OpNewRecordNP" || nm == "OpAppendVector" || nm == "OpAppendCopy" || nm == "OpPreAllocVector" || nm == "OpReserveVector" || nm == "OpAppendTextBytes" || nm.starts_with("OpPush") {
+        p = resolve_op_vec_place(e, f, nm, args, env.links, env.aliases);
+        el_walk_places::push_unique_place(grows, p);
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    collect_direct_node_effects_filtered(e, f, ch, own_iter_var, is_slice, stmt_has_whole_last, env, moves, grows);
+  }
+}
+
+fn scan_body_yield_callref_cursor(
+  node: ir::Node,
+  env: FnWalkEnv,
+  has_yield: &boolean,
+  has_opaque_callref: &boolean,
+  has_cursor_remove: &boolean
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdYield { inner: _ } => { has_yield = true; },
+    NdCall { def_nr: d } => {
+      if d == env.op_ids.cursor_rem && env.op_ids.cursor_rem >= 0 {
+        has_cursor_remove = true;
+      }
+    },
+    NdCallRef { var: fn_var } => {
+      if len(el_walk_places::lookup_fnref_targets(env.fnref_targets, fn_var)) == 0 {
+        has_opaque_callref = true;
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    scan_body_yield_callref_cursor(ch, env, has_yield, has_opaque_callref, has_cursor_remove);
+  }
+}
+
+fn is_scalar_or_text_base(tp: ir::TypeT) -> boolean {
+  b = el_types::base(tp);
+  b is TyInteger || b is TyBoolean || b is TyFloat || b is TySingle || b is TyCharacter || b is TyText
+}
+
+fn param_move_reason(
+  e: el::El,
+  f: ir::Function,
+  env: FnWalkEnv,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  movers: vector<el_walk_places::ReplacePlace>,
+  shared_at_calls: hash<SharedKeyEntry[key]>
+) -> text {
+  named_ok = true;
+  named_lists: vector<vector<ir::TypeT>> = [];
+  for sp in src_places {
+    ok = false;
+    tps = place_types_in(e, f, sp, ok);
+    if !ok {
+      named_ok = false;
+      break;
+    }
+    kept = [for t in tps if el_types::base(el_types::peel_link(t)) is TyVector { el_types::peel_link(t) }];
+    if len(kept) == 0 {
+      named_ok = false;
+      break;
+    }
+    named_lists += [kept];
+  }
+  walked_tps: vector<ir::TypeT> = [];
+  if named_ok && len(named_lists) > 0 {
+    first = named_lists[0]!;
+    for t in first {
+      in_all = true;
+      for nl in named_lists {
+        found = false;
+        for o in nl {
+          if el_types::is_equal(e, o, t) {
+            found = true;
+            break;
+          }
+        }
+        if !found {
+          in_all = false;
+          break;
+        }
+      }
+      if in_all {
+        walked_tps += [t];
+      }
+    }
+    if len(walked_tps) == 0 {
+      for nl in named_lists {
+        for o in nl { walked_tps += [o]; }
+      }
+    }
+  }
+
+  moved_ok = true;
+  moved_tps: vector<ir::TypeT> = [];
+  for mp in movers {
+    ok = false;
+    tps = place_types_in(e, f, mp, ok);
+    if !ok {
+      moved_ok = false;
+      break;
+    }
+    for t in tps {
+      pt = el_types::peel_link(t);
+      if !is_scalar_or_text_base(pt) {
+        moved_tps += [pt];
+      }
+    }
+  }
+  if len(moved_tps) == 0 {
+    moved_ok = false;
+  }
+
+  seen_shared = false;
+  for mp in movers {
+    for o in el_walk_places::store_sharing_params(e, env.d_nr, mp.root) {
+      in_src = false;
+      for sp in src_places {
+        if sp.root == o {
+          in_src = true;
+          break;
+        }
+      }
+      if in_src && shared_at_calls[shared_key(env.d_nr, mp.root, o)] != null {
+        seen_shared = true;
+        break;
+      }
+    }
+    if seen_shared {
+      break;
+    }
+  }
+
+  if named_ok && moved_ok {
+    any_holds = false;
+    for m in moved_tps {
+      if el_ex_walk::type_may_hold(e, m, walked_tps) {
+        any_holds = true;
+        break;
+      }
+    }
+    if !any_holds {
+      return "move_param_apart_by_type";
+    }
+  }
+  if !seen_shared {
+    return "move_param_apart_at_calls";
+  }
+  if named_ok && moved_ok {
+    return "move_param";
+  }
+  "move_param_type_unknown"
+}
+
+fn move_reason(
+  e: el::El,
+  f: ir::Function,
+  env: FnWalkEnv,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  direct_moves: vector<el_walk_places::ReplacePlace>,
+  call_moves: vector<el_walk_places::ReplacePlace>,
+  shared_at_calls: hash<SharedKeyEntry[key]>
+) -> text {
+  by_param = false;
+  by_callee = false;
+  by_body = false;
+  param_movers: vector<el_walk_places::ReplacePlace> = [];
+  for mp in direct_moves {
+    if mp_affects_walk(e.b, mp, src_places) {
+      by_body = true;
+    } else if shares_a_param_store(e, env.d_nr, mp, src_places) {
+      by_param = true;
+      param_movers += [mp];
+    }
+  }
+  for mp in call_moves {
+    if mp_affects_walk(e.b, mp, src_places) {
+      by_callee = true;
+    } else if shares_a_param_store(e, env.d_nr, mp, src_places) {
+      by_param = true;
+      param_movers += [mp];
+    }
+  }
+  if !by_param && !by_callee && !by_body {
+    return "";
+  }
+  if !by_param && !by_callee && by_body {
+    return "move_body";
+  }
+  if !by_param && by_callee && !by_body {
+    return "move_callee";
+  }
+  if !by_param && by_callee && by_body {
+    return "move_body_callee";
+  }
+  if by_param && !by_callee && !by_body {
+    why = param_move_reason(e, f, env, src_places, param_movers, shared_at_calls);
+    if why == "move_param_apart_by_type" {
+      sw = env_variable("LOFT_NO_WALK_APART") ?? "";
+      return if sw != "" && sw != "0" { why } else { "" };
+    }
+    if why == "move_param_apart_at_calls" {
+      sw = env_variable("LOFT_NO_WALK_APART_CALLS") ?? "";
+      return if sw != "" && sw != "0" { why } else { "" };
+    }
+    return why;
+  }
+  if by_param && !by_callee && by_body {
+    return "move_param_body";
+  }
+  if by_param && by_callee && !by_body {
+    return "move_param_callee";
+  }
+  "move_param_body_callee"
+}
+
+fn walk_decline_reason(
+  e: el::El,
+  f: ir::Function,
+  loop_node: ir::Node,
+  kind: VecWalkKind,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  env: FnWalkEnv,
+  reorder_map: vector<FnEffects>,
+  move_map: vector<FnEffects>,
+  grow_map: vector<FnEffects>,
+  shared_at_calls: hash<SharedKeyEntry[key]>,
+  grown: &vector<el_walk_places::ReplacePlace>
+) -> text {
+  no_plain = env_variable("LOFT_NO_WALK_PLAIN") ?? "";
+  if no_plain != "" && no_plain != "0" {
+    return "switch";
+  }
+  lp_ops = match el_ir::unspan(loop_node) { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
+  if len(lp_ops) <= 1 {
+    return "";
+  }
+  raw_body = lp_ops[1..len(lp_ops)];
+  has_yield = false;
+  has_opaque_callref = false;
+  has_cursor_remove = false;
+  for s in raw_body {
+    scan_body_yield_callref_cursor(s, env, has_yield, has_opaque_callref, has_cursor_remove);
+  }
+  if has_yield { return "yield"; }
+  if has_opaque_callref { return "call_ref"; }
+  if has_cursor_remove { return "move_cursor"; }
+  if len(src_places) == 0 { return ""; }
+
+  has_whole_last = false;
+  if !kind.is_slice {
+    for s in raw_body {
+      if any_whole_walk_last_in_node(s, kind.iter_var, env.op_ids) {
+        has_whole_last = true;
+        break;
+      }
+    }
+  }
+
+  body_stmts = body_without_exits(raw_body);
+  direct_moves: vector<el_walk_places::ReplacePlace> = [];
+  direct_grows: vector<el_walk_places::ReplacePlace> = [];
+  for s in body_stmts {
+    collect_direct_node_effects_filtered(e, f, s, kind.iter_var, kind.is_slice, has_whole_last, env, direct_moves, direct_grows);
+  }
+  clos_builds = el_walk_places::collect_closure_builds(e, f, env.code_snap);
+  call_moves: vector<el_walk_places::ReplacePlace> = [];
+  call_grows: vector<el_walk_places::ReplacePlace> = [];
+  dummy_cr: vector<el_walk_places::ReplacePlace> = [];
+  for s in body_stmts {
+    walk_call_effects(e, f, s, env.fnref_targets, clos_builds, env.links, env.aliases, reorder_map, move_map, grow_map, dummy_cr, call_moves, call_grows);
+  }
+  for gp in direct_grows {
+    if is_strict_holder_prefix(e.b, gp, src_places) {
+      el_walk_places::push_unique_place(grown, gp);
+    }
+  }
+  for gp in call_grows {
+    if is_strict_holder_prefix(e.b, gp, src_places) {
+      el_walk_places::push_unique_place(grown, gp);
+    }
+  }
+  why = move_reason(e, f, env, src_places, direct_moves, call_moves, shared_at_calls);
+  if why != "" {
+    return why;
+  }
+  if len(grown) > 0 {
+    return "holder";
+  }
+  ""
+}
+
+fn walked_chain(e: el::El, f: ir::Function, expr: ir::Node, env: FnWalkEnv, depth: integer) -> ir::Node? {
+  if depth > 16 {
+    return null;
+  }
+  u = el_ir::unspan(expr);
+  match u {
+    NdInt { n: _ } => return u,
+    NdVar { n: v } => {
+      is_vw = el_walk_places::fn_var_name(f, v).starts_with("_vector_") || el_walk_places::has_link_key(env.links, v);
+      if is_vw && !el_walk_places::fn_is_arg(f, v) {
+        defs = el_walk_places::definitions_of(env.code_snap, v);
+        if len(defs) == 1 {
+          return walked_chain(e, f, defs[0]!, env, depth + 1);
+        }
+      }
+      return ir::NdVar { n: v };
+    },
+    NdBlock { block } => {
+      if len(block) > 0 && block[0]!.name == "ncr" && len(block[0]!.operators) == 3 {
+        ops = block[0]!.operators;
+        tmp_v = match el_ir::unspan(ops[0]!) { NdSet { var } => var, _ => -1 };
+        rhs_v = match el_ir::unspan(ops[0]!) { NdSet { inner } => inner, _ => ir::NdNull };
+        if tmp_v >= 0 && match el_ir::unspan(ops[2]!) { NdVar { n: tv } => tv == tmp_v, _ => false } {
+          return walked_chain(e, f, rhs_v, env, depth + 1);
+        }
+      }
+      return null;
+    },
+    NdCall { def_nr: d, args } => {
+      if len(args) == 0 {
+        return null;
+      }
+      nm = el::def(e, d).name;
+      if nm == "OpCreateStack" || nm == "OpVarRef" {
+        return walked_chain(e, f, args[0]!, env, depth + 1);
+      }
+      if nm != "OpGetField" && nm != "OpGetVector" && nm != "OpGetVectorNullable" && nm != "OpVectorRef" && nm != "OpVectorRefNullable" {
+        return null;
+      }
+      head = walked_chain(e, f, args[0]!, env, depth + 1);
+      if head == null {
+        return null;
+      }
+      out_args: vector<ir::Node> = [head!];
+      for idx in 1..len(args) {
+        au = el_ir::unspan(args[idx]!);
+        if au is NdInt || au is NdVar {
+          out_args += [au];
+        } else {
+          return null;
+        }
+      }
+      return ir::NdCall { def_nr: d, args: out_args };
+    },
+    _ => null
+  }
+}
+
+fn names_exactly(e: el::El, f: ir::Function, mover: ir::Node, vec_expr: ir::Node, body: vector<ir::Node>, env: FnWalkEnv) -> boolean {
+  ca = walked_chain(e, f, mover, env, 0);
+  cb = walked_chain(e, f, vec_expr, env, 0);
+  if ca == null || cb == null || !el_walk_places::nodes_equal_unspanned(ca!, cb!) {
+    return false;
+  }
+  vars_in: vector<integer> = [];
+  collect_vars_in_chain(ca!, vars_in);
+  for v in vars_in {
+    for s in body {
+      if el_walk_places::node_assigns_var(s, v) {
+        return false;
+      }
+    }
+  }
+  true
+}
+
+fn collect_vars_in_chain(node: ir::Node, out: &vector<integer>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n: v } => if !out.contains(v) { out += [v]; },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    collect_vars_in_chain(ch, out);
+  }
+}
+
+fn scan_exprs_moving_walked_vec(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  rm_op: integer,
+  ins_op: integer,
+  body: vector<ir::Node>,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  vec_expr: ir::Node,
+  env: FnWalkEnv,
+  out: &vector<ir::Node>
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr: d, args } => {
+      if (d == rm_op || d == ins_op) && len(args) > 0 {
+        vec_u = el_ir::unspan(args[0]!);
+        if !el_walk_places::contains_node_unspanned(out, vec_u) {
+          p = resolve_vec_place(e, f, vec_u, env.links, env.aliases);
+          if p.valid && places_match_same_vec(e.b, p, src_places) && names_exactly(e, f, vec_u, vec_expr, body, env) {
+            out += [vec_u];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    scan_exprs_moving_walked_vec(e, f, ch, rm_op, ins_op, body, src_places, vec_expr, env, out);
+  }
+}
+
+fn exprs_moving_the_walked_vector(
+  e: el::El,
+  f: ir::Function,
+  body: vector<ir::Node>,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  vec_expr: ir::Node,
+  env: FnWalkEnv
+) -> vector<ir::Node> {
+  rm_op = el::def_nr(e, "OpRemoveVector");
+  ins_op = el::def_nr(e, "OpInsertVector");
+  out: vector<ir::Node> = [];
+  for s in body {
+    scan_exprs_moving_walked_vec(e, f, s, rm_op, ins_op, body, src_places, vec_expr, env, out);
+  }
+  out
+}
+
+fn arg_reaches_walk(
+  e: el::El,
+  f: ir::Function,
+  arg: ir::Node?,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  env: FnWalkEnv
+) -> boolean {
+  if arg == null {
+    return true;
+  }
+  p = resolve_vec_place(e, f, arg!, env.links, env.aliases);
+  !p.valid || mp_affects_walk(e.b, p, src_places)
+}
+
+fn scan_followable_body_node(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  iter_var: integer,
+  ins_op: integer,
+  rm_op: integer,
+  names: vector<ir::Node>,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  env: FnWalkEnv,
+  ok: &boolean,
+  inserts: &integer,
+  set_inserts: &integer
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { inner: rhs } => {
+      match el_ir::unspan(rhs) {
+        NdCall { def_nr: d, args } => {
+          if d == ins_op && arg_reaches_walk(e, f, if len(args) > 0 { args[0] } else { null }, src_places, env) {
+            set_inserts += 1;
+          }
+        },
+        _ => {}
+      }
+    },
+    NdCall { def_nr: d, args } => {
+      nm = el::def(e, d).name;
+      if d == env.op_ids.op_remove {
+        own = len(args) > 0 && match el_ir::unspan(args[0]!) { NdVar { n: iv } => iv == iter_var, _ => false };
+        if !own && arg_reaches_walk(e, f, if len(args) > 1 { args[1] } else { null }, src_places, env) {
+          ok = false;
+        }
+      } else if d == ins_op || d == rm_op {
+        a0 = if len(args) > 0 { args[0] } else { null };
+        if arg_reaches_walk(e, f, a0, src_places, env) {
+          if !el_walk_places::names_walked(a0, names) {
+            ok = false;
+          }
+          if d == ins_op {
+            inserts += 1;
+          }
+        }
+      } else if (nm == "OpClearVector" || nm == "OpClear" || nm == "OpKeepRange" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpHashRemove" || nm == "OpClearKeyed" || nm == "OpSetKeyed" || nm == "OpSortVector" || nm == "OpReverseVector") && arg_reaches_walk(e, f, if len(args) > 0 { args[0] } else { null }, src_places, env) {
+        ok = false;
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    scan_followable_body_node(e, f, ch, iter_var, ins_op, rm_op, names, src_places, env, ok, inserts, set_inserts);
+  }
+}
+
+fn followable_body_moves(
+  e: el::El,
+  f: ir::Function,
+  loop_node: ir::Node,
+  iter_var: integer,
+  vec_expr: ir::Node,
+  rev: boolean,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  env: FnWalkEnv
+) -> vector<ir::Node> {
+  no_fx = env_variable("LOFT_NO_WALK_FIXUP") ?? "";
+  if no_fx != "" && no_fx != "0" {
+    return [];
+  }
+  lp_ops = match el_ir::unspan(loop_node) { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
+  if len(lp_ops) <= 1 {
+    return [];
+  }
+  body = lp_ops[1..len(lp_ops)];
+  for s in body {
+    if any_whole_walk_last_in_node(s, iter_var, env.op_ids) {
+      return [];
+    }
+  }
+  if !rev && !el_walk_places::has_forward_step(lp_ops[0]!, iter_var, el::def_nr(e, "OpAddInt")) {
+    return [];
+  }
+  movers = exprs_moving_the_walked_vector(e, f, body, src_places, vec_expr, env);
+  names = el_walk_places::followable_names(e, body, movers, vec_expr);
+  if len(names) == 0 {
+    return [];
+  }
+  ins_op = el::def_nr(e, "OpInsertVector");
+  rm_op = el::def_nr(e, "OpRemoveVector");
+  ok = true;
+  inserts = 0;
+  set_inserts = 0;
+  for s in body {
+    scan_followable_body_node(e, f, s, iter_var, ins_op, rm_op, names, src_places, env, ok, inserts, set_inserts);
+  }
+  if ok && inserts == set_inserts { names } else { [] }
+}
+
+fn scan_holder_moves_node(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  iter_var: integer,
+  ins_op: integer,
+  rm_op: integer,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  env: FnWalkEnv,
+  ok: &boolean,
+  holders: &vector<integer>,
+  inserts: &integer,
+  set_inserts: &integer
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { inner: rhs } => {
+      match el_ir::unspan(rhs) {
+        NdCall { def_nr: d, args } => {
+          if d == ins_op && arg_reaches_walk(e, f, if len(args) > 0 { args[0] } else { null }, src_places, env) {
+            set_inserts += 1;
+          }
+        },
+        _ => {}
+      }
+    },
+    NdCall { def_nr: d, args } => {
+      nm = el::def(e, d).name;
+      if d == env.op_ids.op_remove {
+        own = len(args) > 0 && match el_ir::unspan(args[0]!) { NdVar { n: iv } => iv == iter_var, _ => false };
+        if !own && arg_reaches_walk(e, f, if len(args) > 1 { args[1] } else { null }, src_places, env) {
+          ok = false;
+        }
+      } else if d == ins_op || d == rm_op {
+        a0 = if len(args) > 0 { args[0] } else { null };
+        if arg_reaches_walk(e, f, a0, src_places, env) {
+          hv = if a0 != null { match el_ir::unspan(a0!) { NdVar { n: x } => x, _ => -1 } } else { -1 };
+          if hv >= 0 {
+            if !holders.contains(hv) { holders += [hv]; }
+          } else {
+            ok = false;
+          }
+          if d == ins_op {
+            inserts += 1;
+          }
+        }
+      } else if (nm == "OpClearVector" || nm == "OpClear" || nm == "OpKeepRange" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpHashRemove" || nm == "OpClearKeyed" || nm == "OpSetKeyed" || nm == "OpSortVector" || nm == "OpReverseVector") && arg_reaches_walk(e, f, if len(args) > 0 { args[0] } else { null }, src_places, env) {
+        ok = false;
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    scan_holder_moves_node(e, f, ch, iter_var, ins_op, rm_op, src_places, env, ok, holders, inserts, set_inserts);
+  }
+}
+
+fn holder_moves_only(
+  e: el::El,
+  f: ir::Function,
+  loop_node: ir::Node,
+  iter_var: integer,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  env: FnWalkEnv,
+  holder_out: &integer
+) -> el_walk_places::ReplacePlace {
+  lp_ops = match el_ir::unspan(loop_node) { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
+  if len(lp_ops) <= 1 || !node_has_block_named(lp_ops[0]!, "iter next") {
+    return el_walk_places::no_place();
+  }
+  body = lp_ops[1..len(lp_ops)];
+  for s in body {
+    if any_whole_walk_last_in_node(s, iter_var, env.op_ids) {
+      return el_walk_places::no_place();
+    }
+  }
+  ins_op = el::def_nr(e, "OpInsertVector");
+  rm_op = el::def_nr(e, "OpRemoveVector");
+  ok = true;
+  holders: vector<integer> = [];
+  inserts = 0;
+  set_inserts = 0;
+  for s in body {
+    scan_holder_moves_node(e, f, s, iter_var, ins_op, rm_op, src_places, env, ok, holders, inserts, set_inserts);
+  }
+  if !ok || len(holders) != 1 || inserts != set_inserts {
+    return el_walk_places::no_place();
+  }
+  h = holders[0]!;
+  hp = resolve_vec_place(e, f, ir::NdVar { n: h }, env.links, env.aliases);
+  if hp.valid && is_strict_holder_prefix(e.b, hp, src_places) {
+    holder_out = h;
+    hp
+  } else {
+    el_walk_places::no_place()
+  }
+}
+
+fn build_walk_begin_stmt(walk_var: integer, kind: VecWalkKind, site: integer, env: FnWalkEnv) -> ir::Node {
+  lo = if kind.is_slice { ir::NdVar { n: kind.lo_var } } else { ir::NdInt { n: 0 } };
+  hi = if kind.is_slice { ir::NdVar { n: kind.hi_var } } else { ir::NdInt { n: 0 } };
+  open_hi = !kind.is_slice;
+  flags = (if kind.rev { 1 } else { 0 }) + (if env.is_coroutine { 2 } else { 0 }) + (if open_hi { 4 } else { 0 });
+  el_ir::v_set(
+    walk_var,
+    ir::NdCall {
+      def_nr: env.op_ids.begin,
+      args: [kind.vec_expr, lo, hi, ir::NdInt { n: flags }, ir::NdInt { n: site }]
+    }
+  )
+}
+
+fn replace_vec_arg_in_read(node: ir::Node, vec_expr: ir::Node, live_vec: ir::Node, ids: WalkOpIds) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_vec_arg_in_read(inner, vec_expr, live_vec, ids) },
+    NdCall { def_nr: d, args } => {
+      if (d == ids.get_vn || d == ids.ref_vn || d == ids.get_v || d == ids.ref_v) && len(args) > 0 && el_walk_places::nodes_equal_unspanned(args[0]!, vec_expr) {
+        new_args: vector<ir::Node> = [live_vec];
+        for idx in 1..len(args) {
+          new_args += [replace_vec_arg_in_read(args[idx]!, vec_expr, live_vec, ids)];
+        }
+        return ir::NdCall { def_nr: d, args: new_args };
+      }
+      ir::NdCall { def_nr: d, args: [for a in args { replace_vec_arg_in_read(a, vec_expr, live_vec, ids) }] }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { replace_vec_arg_in_read(o, vec_expr, live_vec, ids) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: replace_vec_arg_in_read(cond, vec_expr, live_vec, ids),
+      t: replace_vec_arg_in_read(t, vec_expr, live_vec, ids),
+      f: replace_vec_arg_in_read(f, vec_expr, live_vec, ids)
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: replace_vec_arg_in_read(inner, vec_expr, live_vec, ids) },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { replace_vec_arg_in_read(o, vec_expr, live_vec, ids) }] },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { replace_vec_arg_in_read(o, vec_expr, live_vec, ids) }] },
+    _ => node
+  }
+}
+
+fn patch_whole_iter_next(
+  first_stmt: ir::Node,
+  iter_var: integer,
+  vec_expr: ir::Node,
+  live_vec: ir::Node,
+  step_call: ir::Node,
+  break_on_exhausted: ir::Node,
+  ids: WalkOpIds
+) -> ir::Node {
+  match first_stmt {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: patch_whole_iter_next(inner, iter_var, vec_expr, live_vec, step_call, break_on_exhausted, ids) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "iter next" && len(bl.operators) >= 2 {
+        ref_expr = replace_vec_arg_in_read(bl.operators[1]!, vec_expr, live_vec, ids);
+        bl.operators = [el_ir::v_set(iter_var, step_call), break_on_exhausted, ref_expr];
+        return ir::NdBlock { block: [bl] };
+      }
+      bl.operators = [for o in bl.operators { patch_whole_iter_next(o, iter_var, vec_expr, live_vec, step_call, break_on_exhausted, ids) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: patch_whole_iter_next(inner, iter_var, vec_expr, live_vec, step_call, break_on_exhausted, ids) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { patch_whole_iter_next(a, iter_var, vec_expr, live_vec, step_call, break_on_exhausted, ids) }] },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: cond,
+      t: patch_whole_iter_next(t, iter_var, vec_expr, live_vec, step_call, break_on_exhausted, ids),
+      f: patch_whole_iter_next(f, iter_var, vec_expr, live_vec, step_call, break_on_exhausted, ids)
+    },
+    _ => first_stmt
+  }
+}
+
+fn replace_iter_range_block(node: ir::Node, iter_var: integer, step_call: ir::Node, break_on_exhausted: ir::Node) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_iter_range_block(inner, iter_var, step_call, break_on_exhausted) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "Iter range" {
+        bl.operators = [el_ir::v_set(iter_var, step_call), break_on_exhausted, ir::NdVar { n: iter_var }];
+        return ir::NdBlock { block: [bl] };
+      }
+      bl.operators = [for o in bl.operators { replace_iter_range_block(o, iter_var, step_call, break_on_exhausted) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { replace_iter_range_block(a, iter_var, step_call, break_on_exhausted) }] },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { replace_iter_range_block(o, iter_var, step_call, break_on_exhausted) }] },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { replace_iter_range_block(o, iter_var, step_call, break_on_exhausted) }] },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: replace_iter_range_block(cond, iter_var, step_call, break_on_exhausted),
+      t: replace_iter_range_block(t, iter_var, step_call, break_on_exhausted),
+      f: replace_iter_range_block(f, iter_var, step_call, break_on_exhausted)
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: replace_iter_range_block(inner, iter_var, step_call, break_on_exhausted) },
+    _ => node
+  }
+}
+
+fn patch_slice_vector_index(
+  first_stmt: ir::Node,
+  iter_var: integer,
+  vec_expr: ir::Node,
+  live_vec: ir::Node,
+  step_call: ir::Node,
+  break_on_exhausted: ir::Node,
+  ids: WalkOpIds
+) -> ir::Node {
+  match first_stmt {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: patch_slice_vector_index(inner, iter_var, vec_expr, live_vec, step_call, break_on_exhausted, ids) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "Vector Index" {
+        bl.operators = [for o in bl.operators {
+          o1 = replace_vec_arg_in_read(o, vec_expr, live_vec, ids);
+          replace_iter_range_block(o1, iter_var, step_call, break_on_exhausted)
+        }];
+        return ir::NdBlock { block: [bl] };
+      }
+      bl.operators = [for o in bl.operators { patch_slice_vector_index(o, iter_var, vec_expr, live_vec, step_call, break_on_exhausted, ids) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: patch_slice_vector_index(inner, iter_var, vec_expr, live_vec, step_call, break_on_exhausted, ids) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { patch_slice_vector_index(a, iter_var, vec_expr, live_vec, step_call, break_on_exhausted, ids) }] },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: cond,
+      t: patch_slice_vector_index(t, iter_var, vec_expr, live_vec, step_call, break_on_exhausted, ids),
+      f: patch_slice_vector_index(f, iter_var, vec_expr, live_vec, step_call, break_on_exhausted, ids)
+    },
+    _ => first_stmt
+  }
+}
+
+fn is_iter_break_stmt(s: ir::Node, iter_var: integer, ids: WalkOpIds) -> boolean {
+  match el_ir::unspan(s) {
+    NdIf { cond, t, f } => {
+      if !(el_ir::unspan(f) is NdNull) {
+        return false;
+      }
+      tu = el_ir::unspan(t);
+      breaks = match tu {
+        NdBreak { n } => n == 0,
+        NdBlock { block } => len(block) > 0 && len(block[0]!.operators) == 1 && match el_ir::unspan(block[0]!.operators[0]!) { NdBreak { n } => n == 0, _ => false },
+        _ => false
+      };
+      if !breaks {
+        return false;
+      }
+      match el_ir::unspan(cond) {
+        NdCall { def_nr: d, args } => {
+          if d == ids.le_int && len(args) == 2 {
+            return match el_ir::unspan(args[0]!) { NdCall { def_nr: ld } => ld == ids.len_vec, _ => false }
+              && match el_ir::unspan(args[1]!) { NdVar { n: iv } => iv == iter_var, _ => false };
+          }
+          if d == ids.lt_int && len(args) == 2 {
+            return match el_ir::unspan(args[0]!) { NdVar { n: iv } => iv == iter_var, _ => false }
+              && match el_ir::unspan(args[1]!) { NdInt { n: zn } => zn == 0, _ => false };
+          }
+          false
+        },
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+fn strip_redundant_vec_breaks(lp_ops: vector<ir::Node>, iter_var: integer, ids: WalkOpIds) -> vector<ir::Node> {
+  if len(lp_ops) <= 1 {
+    return lp_ops;
+  }
+  out: vector<ir::Node> = [lp_ops[0]!];
+  stripping = true;
+  for idx in 1..len(lp_ops) {
+    cur = lp_ops[idx]!;
+    if !stripping {
+      out += [cur];
+      continue;
+    }
+    if is_iter_break_stmt(cur, iter_var, ids) {
+      continue;
+    }
+    match cur {
+      NdInsert { items } => {
+        kept = [for x in items if !is_iter_break_stmt(x, iter_var, ids) { x }];
+        if len(kept) == 0 {
+          continue;
+        }
+        out += [ir::NdInsert { items: kept }];
+        stripping = false;
+      },
+      _ => {
+        out += [cur];
+        stripping = false;
+      }
+    }
+  }
+  out
+}
+
+fn rewrite_walk_last_in_body(
+  node: ir::Node,
+  iter_var: integer,
+  is_slice: boolean,
+  lo_var: integer,
+  hi_var: integer,
+  last_call: ir::Node,
+  ids: WalkOpIds
+) -> ir::Node {
+  if is_whole_walk_last_expr(node, iter_var, ids) || (is_slice && is_slice_walk_last_expr(node, iter_var, lo_var, hi_var, ids)) {
+    return last_call;
+  }
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_walk_last_in_body(inner, iter_var, is_slice, lo_var, hi_var, last_call, ids) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { rewrite_walk_last_in_body(o, iter_var, is_slice, lo_var, hi_var, last_call, ids) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { rewrite_walk_last_in_body(o, iter_var, is_slice, lo_var, hi_var, last_call, ids) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { rewrite_walk_last_in_body(o, iter_var, is_slice, lo_var, hi_var, last_call, ids) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { rewrite_walk_last_in_body(o, iter_var, is_slice, lo_var, hi_var, last_call, ids) }] },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { rewrite_walk_last_in_body(o, iter_var, is_slice, lo_var, hi_var, last_call, ids) }] },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for o in args { rewrite_walk_last_in_body(o, iter_var, is_slice, lo_var, hi_var, last_call, ids) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for o in args { rewrite_walk_last_in_body(o, iter_var, is_slice, lo_var, hi_var, last_call, ids) }] },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: rewrite_walk_last_in_body(cond, iter_var, is_slice, lo_var, hi_var, last_call, ids),
+      t: rewrite_walk_last_in_body(t, iter_var, is_slice, lo_var, hi_var, last_call, ids),
+      f: rewrite_walk_last_in_body(f, iter_var, is_slice, lo_var, hi_var, last_call, ids)
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: rewrite_walk_last_in_body(inner, iter_var, is_slice, lo_var, hi_var, last_call, ids) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: rewrite_walk_last_in_body(inner, iter_var, is_slice, lo_var, hi_var, last_call, ids) },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite_walk_last_in_body(inner, iter_var, is_slice, lo_var, hi_var, last_call, ids) },
+    NdDrop { inner } => ir::NdDrop { inner: rewrite_walk_last_in_body(inner, iter_var, is_slice, lo_var, hi_var, last_call, ids) },
+    NdYield { inner } => ir::NdYield { inner: rewrite_walk_last_in_body(inner, iter_var, is_slice, lo_var, hi_var, last_call, ids) },
+    _ => node
+  }
+}
+
+fn rewrite_walk_remove_in_body(
+  f: &ir::Function,
+  node: ir::Node,
+  iter_var: integer,
+  walk_var: integer,
+  vec_expr: ir::Node,
+  live_vec: ir::Node,
+  fn_scope: integer,
+  rem_var: &integer,
+  ids: WalkOpIds
+) -> ir::Node {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr: d, args } => {
+      if d == ids.op_remove && len(args) >= 2 && match el_ir::unspan(args[0]!) { NdVar { n: iv } => iv == iter_var, _ => false } {
+        if rem_var < 0 {
+          rem_var = el_walk_places::add_unique_var(f, "walk_rem", el_walk_places::fn_var_tp(f, iter_var), fn_scope);
+        }
+        rv = rem_var;
+        cargs = [for a in args { a }];
+        cargs[0] = ir::NdVar { n: rv };
+        if el_walk_places::nodes_equal_unspanned(cargs[1]!, vec_expr) {
+          cargs[1] = live_vec;
+        }
+        new_call = ir::NdCall { def_nr: d, args: cargs };
+        item_at = ir::NdCall { def_nr: ids.item_at, args: [ir::NdVar { n: walk_var }] };
+        non_neg = ir::NdCall { def_nr: ids.le_int, args: [ir::NdInt { n: 0 }, ir::NdVar { n: rv }] };
+        return ir::NdInsert {
+          items: [
+            el_ir::v_set(rv, item_at),
+            el_ir::v_if(non_neg, el_ir::v_block([new_call], ir::TyVoid, "walk remove"), ir::NdNull)
+          ]
+        };
+      }
+    },
+    _ => {}
+  }
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_walk_remove_in_body(f, inner, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { rewrite_walk_remove_in_body(f, o, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { rewrite_walk_remove_in_body(f, o, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { rewrite_walk_remove_in_body(f, o, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { rewrite_walk_remove_in_body(f, o, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) }] },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { rewrite_walk_remove_in_body(f, o, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) }] },
+    NdIf { cond, t, f: fb } => ir::NdIf {
+      cond: rewrite_walk_remove_in_body(f, cond, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids),
+      t: rewrite_walk_remove_in_body(f, t, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids),
+      f: rewrite_walk_remove_in_body(f, fb, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids)
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: rewrite_walk_remove_in_body(f, inner, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: rewrite_walk_remove_in_body(f, inner, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite_walk_remove_in_body(f, inner, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) },
+    NdDrop { inner } => ir::NdDrop { inner: rewrite_walk_remove_in_body(f, inner, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) },
+    NdYield { inner } => ir::NdYield { inner: rewrite_walk_remove_in_body(f, inner, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) },
+    NdCall { def_nr: d, args } => {
+      cargs = [for a in args { a }];
+      if d == ids.get_v && len(cargs) >= 3 && el_walk_places::nodes_equal_unspanned(cargs[0]!, vec_expr) && match cargs[2]! { NdVar { n: iv } => iv == iter_var, _ => false } {
+        cargs[0] = live_vec;
+        cargs[2] = ir::NdCall { def_nr: ids.item_at, args: [ir::NdVar { n: walk_var }] };
+      }
+      ir::NdCall { def_nr: d, args: [for a in cargs { rewrite_walk_remove_in_body(f, a, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) }] }
+    },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { rewrite_walk_remove_in_body(f, a, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) }] },
+    _ => node
+  }
+}
+
+fn inject_vec_stage_before_yield(node: ir::Node, op_stage: integer, live_vec: ir::Node, walk_var: integer, elem_db_tp: integer) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: inject_vec_stage_before_yield(inner, op_stage, live_vec, walk_var, elem_db_tp) },
+    NdYield { inner: _ } => {
+      stage = ir::NdCall { def_nr: op_stage, args: [live_vec, ir::NdVar { n: walk_var }, ir::NdInt { n: elem_db_tp }] };
+      ir::NdInsert { items: [stage, node] }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { inject_vec_stage_before_yield(o, op_stage, live_vec, walk_var, elem_db_tp) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { inject_vec_stage_before_yield(o, op_stage, live_vec, walk_var, elem_db_tp) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { inject_vec_stage_before_yield(o, op_stage, live_vec, walk_var, elem_db_tp) }] },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: inject_vec_stage_before_yield(cond, op_stage, live_vec, walk_var, elem_db_tp),
+      t: inject_vec_stage_before_yield(t, op_stage, live_vec, walk_var, elem_db_tp),
+      f: inject_vec_stage_before_yield(f, op_stage, live_vec, walk_var, elem_db_tp)
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: inject_vec_stage_before_yield(inner, op_stage, live_vec, walk_var, elem_db_tp) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: inject_vec_stage_before_yield(inner, op_stage, live_vec, walk_var, elem_db_tp) },
+    NdReturn { inner } => ir::NdReturn { inner: inject_vec_stage_before_yield(inner, op_stage, live_vec, walk_var, elem_db_tp) },
+    NdDrop { inner } => ir::NdDrop { inner: inject_vec_stage_before_yield(inner, op_stage, live_vec, walk_var, elem_db_tp) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { inject_vec_stage_before_yield(a, op_stage, live_vec, walk_var, elem_db_tp) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { inject_vec_stage_before_yield(a, op_stage, live_vec, walk_var, elem_db_tp) }] },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { inject_vec_stage_before_yield(o, op_stage, live_vec, walk_var, elem_db_tp) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { inject_vec_stage_before_yield(o, op_stage, live_vec, walk_var, elem_db_tp) }] },
+    _ => node
+  }
+}
+
+fn insert_end_before_terminal_reorder(
+  e: el::El,
+  f: ir::Function,
+  stmts: vector<ir::Node>,
+  loop_depth: integer,
+  tail_exits_walk: boolean,
+  walk_var: integer,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  env: FnWalkEnv,
+  reorder_map: vector<FnEffects>,
+  move_map: vector<FnEffects>,
+  grow_map: vector<FnEffects>
+) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for s in stmts {
+    idx = s#index;
+    rest_exits = suffix_exits_walk(stmts[idx + 1..len(stmts)], loop_depth, tail_exits_walk);
+    out += [wrap_terminal_reorder_node(e, f, s, loop_depth, rest_exits, walk_var, src_places, env, reorder_map, move_map, grow_map)];
+  }
+  out
+}
+
+fn wrap_terminal_reorder_node(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  loop_depth: integer,
+  exits_after: boolean,
+  walk_var: integer,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  env: FnWalkEnv,
+  reorder_map: vector<FnEffects>,
+  move_map: vector<FnEffects>,
+  grow_map: vector<FnEffects>
+) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: wrap_terminal_reorder_node(e, f, inner, loop_depth, exits_after, walk_var, src_places, env, reorder_map, move_map, grow_map) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = insert_end_before_terminal_reorder(e, f, bl.operators, loop_depth, exits_after, walk_var, src_places, env, reorder_map, move_map, grow_map);
+      ir::NdBlock { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert {
+      items: insert_end_before_terminal_reorder(e, f, items, loop_depth, exits_after, walk_var, src_places, env, reorder_map, move_map, grow_map)
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = insert_end_before_terminal_reorder(e, f, bl.operators, loop_depth + 1, false, walk_var, src_places, env, reorder_map, move_map, grow_map);
+      ir::NdLoop { block: [bl] }
+    },
+    NdIf { cond, t, f: fb } => ir::NdIf {
+      cond: cond,
+      t: wrap_terminal_reorder_node(e, f, t, loop_depth, exits_after, walk_var, src_places, env, reorder_map, move_map, grow_map),
+      f: wrap_terminal_reorder_node(e, f, fb, loop_depth, exits_after, walk_var, src_places, env, reorder_map, move_map, grow_map)
+    },
+    _ => {
+      if exits_after {
+        reordered = stmt_reordered_places(e, f, node, env, reorder_map, move_map, grow_map);
+        for rp in reordered {
+          if places_match_same_vec(e.b, rp, src_places) || shares_a_param_store(e, env.d_nr, rp, src_places) {
+            end_call = ir::NdCall { def_nr: env.op_ids.end_op, args: [ir::NdVar { n: walk_var }] };
+            return ir::NdInsert { items: [end_call, node] };
+          }
+        }
+      }
+      node
+    }
+  }
+}
+
+fn patch_registered_walk_loop(
+  e: el::El,
+  f: &ir::Function,
+  loop_node: ir::Node,
+  walk_var: integer,
+  kind: VecWalkKind,
+  fn_scope: integer,
+  has_terminal_reorder: boolean,
+  src_places: vector<el_walk_places::ReplacePlace>,
+  env: FnWalkEnv,
+  reorder_map: vector<FnEffects>,
+  move_map: vector<FnEffects>,
+  grow_map: vector<FnEffects>
+) -> ir::Node {
+  match loop_node {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: patch_registered_walk_loop(e, f, inner, walk_var, kind, fn_scope, has_terminal_reorder, src_places, env, reorder_map, move_map, grow_map) },
+    _ => {}
+  }
+  lp_bl = match loop_node { NdLoop { block } => if len(block) > 0 { block[0] } else { null }, _ => null };
+  if lp_bl == null || len(lp_bl!.operators) == 0 {
+    return loop_node;
+  }
+  bl = lp_bl!;
+  live_vec = ir::NdCall { def_nr: env.op_ids.vec_op, args: [kind.vec_expr, ir::NdVar { n: walk_var }] };
+  step_call = ir::NdCall { def_nr: env.op_ids.step, args: [kind.vec_expr, ir::NdVar { n: walk_var }] };
+  break_on_exhausted = el_ir::v_if(
+    ir::NdCall { def_nr: env.op_ids.lt_int, args: [ir::NdVar { n: kind.iter_var }, ir::NdInt { n: 0 }] },
+    el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"),
+    ir::NdNull
+  );
+  first_patched = if kind.is_slice {
+    patch_slice_vector_index(bl.operators[0]!, kind.iter_var, kind.vec_expr, live_vec, step_call, break_on_exhausted, env.op_ids)
+  } else {
+    patch_whole_iter_next(bl.operators[0]!, kind.iter_var, kind.vec_expr, live_vec, step_call, break_on_exhausted, env.op_ids)
+  };
+  ops0: vector<ir::Node> = [first_patched];
+  for idx in 1..len(bl.operators) {
+    ops0 += [bl.operators[idx]!];
+  }
+  ops1 = strip_redundant_vec_breaks(ops0, kind.iter_var, env.op_ids);
+  movers = exprs_moving_the_walked_vector(e, f, ops1[1..len(ops1)], src_places, kind.vec_expr, env);
+  ops2 = el_walk_places::follow_moves_before_the_element(e, f, ops1, kind.iter_var, kind.vec_expr, movers, fn_scope);
+  last_call = ir::NdCall { def_nr: env.op_ids.is_last, args: [kind.vec_expr, ir::NdVar { n: walk_var }] };
+  rem_var = -1;
+  body_patched: vector<ir::Node> = [];
+  for idx in 1..len(ops2) {
+    st0 = rewrite_walk_last_in_body(ops2[idx]!, kind.iter_var, kind.is_slice, kind.lo_var, kind.hi_var, last_call, env.op_ids);
+    st1 = rewrite_walk_remove_in_body(f, st0, kind.iter_var, walk_var, kind.vec_expr, live_vec, fn_scope, rem_var, env.op_ids);
+    st2 = if env.cursor_elem_db_tp != 65535 && env.op_ids.stage_vec_rem >= 0 {
+      inject_vec_stage_before_yield(st1, env.op_ids.stage_vec_rem, live_vec, walk_var, env.cursor_elem_db_tp)
+    } else {
+      st1
+    };
+    body_patched += [st2];
+  }
+  if has_terminal_reorder {
+    body_patched = insert_end_before_terminal_reorder(e, f, body_patched, 0, false, walk_var, src_places, env, reorder_map, move_map, grow_map);
+  }
+  final_ops: vector<ir::Node> = [ops2[0]!];
+  for b_st in body_patched {
+    final_ops += [b_st];
+  }
+  bl.operators = final_ops;
+  ir::NdLoop { block: [bl] }
+}
+
+fn rewrite_walks_in_seq(
+  e: el::El,
+  f: &ir::Function,
+  ops: vector<ir::Node>,
+  fn_scope: integer,
+  start_line: integer,
+  env: &FnWalkEnv,
+  reorder_map: vector<FnEffects>,
+  move_map: vector<FnEffects>,
+  grow_map: vector<FnEffects>,
+  shared_at_calls: hash<SharedKeyEntry[key]>
+) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  cur_line = start_line;
+  for raw_stmt in ops {
+    match el_ir::unspan(raw_stmt) {
+      NdLine { n } => {
+        cur_line = n;
+        out += [raw_stmt];
+        continue;
+      },
+      _ => {}
+    }
+    stmt = rewrite_walks_in_value(e, f, raw_stmt, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls);
+    if el_ir::unspan(stmt) is NdLoop {
+      stmt_okr = el_walk_places::own_keyed_removal_keep(e, f, stmt, fn_scope);
+      if stmt_okr != null {
+        stmt = stmt_okr!;
+      }
+    }
+    kind = classify_vec_walk_loop(f, stmt, out, env.op_ids);
+    if !kind.valid {
+      out += [stmt];
+      continue;
+    }
+    src_places = walk_source_places(e, f, kind, env);
+    has_terminal_reorder = false;
+    if check_visible_reorders_in_loop(e, f, stmt, src_places, cur_line, env, reorder_map, move_map, grow_map, has_terminal_reorder) {
+      out += [stmt];
+      continue;
+    }
+    if !kind.is_slice {
+      stmt_obi = el_walk_places::own_removal_by_index(e, stmt, kind.iter_var);
+      if stmt_obi != null {
+        stmt = stmt_obi!;
+      }
+    }
+
+    grown: vector<el_walk_places::ReplacePlace> = [];
+    decline = walk_decline_reason(e, f, stmt, kind, src_places, env, reorder_map, move_map, grow_map, shared_at_calls, grown);
+    holder_form = false;
+    if decline == "holder" {
+      stmt_rh = el_walk_places::reread_holder_views(e, f, stmt, kind.vec_expr, env.code_snap, env.links, env.aliases, grown, holder_form);
+      if stmt_rh != null {
+        stmt = stmt_rh!;
+      }
+    }
+    body_form = false;
+    if !holder_form && decline == "move_body" && !kind.is_slice {
+      names = followable_body_moves(e, f, stmt, kind.iter_var, kind.vec_expr, kind.rev, src_places, env);
+      if len(names) > 0 {
+        holder_ok = true;
+        cand = stmt;
+        if len(grown) > 0 {
+          cand_rh = el_walk_places::reread_holder_views(e, f, cand, kind.vec_expr, env.code_snap, env.links, env.aliases, grown, holder_ok);
+          if cand_rh != null {
+            cand = cand_rh!;
+          }
+        }
+        if holder_ok {
+          init_stmts: vector<ir::Node> = [];
+          cand2 = el_walk_places::follow_moves_in_a_plain_walk(e, f, cand, kind.iter_var, kind.vec_expr, names, kind.rev, fn_scope, body_form, init_stmts);
+          if body_form && cand2 != null {
+            for ist in init_stmts { out += [ist]; }
+            stmt = cand2!;
+          }
+        }
+      }
+    }
+    holder_moves_form = false;
+    if !holder_form && !body_form && decline == "move_body" && !kind.is_slice {
+      h_var = -1;
+      hp = holder_moves_only(e, f, stmt, kind.iter_var, src_places, env, h_var);
+      if hp.valid && h_var >= 0 {
+        held = [for g in grown { g }];
+        el_walk_places::push_unique_place(held, hp);
+        init_hm: vector<ir::Node> = [];
+        cand_hm = el_walk_places::follow_holder_moves(e, f, stmt, kind.vec_expr, env.code_snap, env.links, env.aliases, held, h_var, kind.iter_var, fn_scope, holder_moves_form, init_hm);
+        if holder_moves_form && cand_hm != null {
+          for ist in init_hm { out += [ist]; }
+          stmt = cand_hm!;
+        }
+      }
+    }
+    if holder_form || body_form || holder_moves_form || decline == "" {
+      out += [stmt];
+      continue;
+    }
+
+    site = env.next_site;
+    env.next_site += 1;
+    if env.next_site <= 0 {
+      env.next_site = 1;
+    }
+    walk_var = el_walk_places::add_unique_var(f, "walk", env.walk_tp, fn_scope);
+    begin_stmt = build_walk_begin_stmt(walk_var, kind, site, env);
+    patched_loop = patch_registered_walk_loop(e, f, stmt, walk_var, kind, fn_scope, has_terminal_reorder, src_places, env, reorder_map, move_map, grow_map);
+    end_stmt = ir::NdCall { def_nr: env.op_ids.end_op, args: [ir::NdVar { n: walk_var }] };
+    out += [begin_stmt, patched_loop, end_stmt];
+  }
+  out
+}
+
+fn rewrite_walks_in_value(
+  e: el::El,
+  f: &ir::Function,
+  node: ir::Node,
+  fn_scope: integer,
+  cur_line: integer,
+  env: &FnWalkEnv,
+  reorder_map: vector<FnEffects>,
+  move_map: vector<FnEffects>,
+  grow_map: vector<FnEffects>,
+  shared_at_calls: hash<SharedKeyEntry[key]>
+) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => {
+      ln = if pos.line > 0 { pos.line } else { cur_line };
+      ir::NdSpan { pos: pos, inner: rewrite_walks_in_value(e, f, inner, fn_scope, ln, env, reorder_map, move_map, grow_map, shared_at_calls) }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = rewrite_walks_in_seq(e, f, bl.operators, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls);
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = rewrite_walks_in_seq(e, f, bl.operators, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls);
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert {
+      items: rewrite_walks_in_seq(e, f, items, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls)
+    },
+    NdIf { cond, t, f: fb } => ir::NdIf {
+      cond: rewrite_walks_in_value(e, f, cond, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls),
+      t: rewrite_walks_in_value(e, f, t, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls),
+      f: rewrite_walks_in_value(e, f, fb, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls)
+    },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite_walks_in_value(e, f, inner, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls) },
+    NdDrop { inner } => ir::NdDrop { inner: rewrite_walks_in_value(e, f, inner, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls) },
+    NdYield { inner } => ir::NdYield { inner: rewrite_walks_in_value(e, f, inner, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: rewrite_walks_in_value(e, f, inner, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: rewrite_walks_in_value(e, f, inner, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls) },
+    NdCall { def_nr, args } => ir::NdCall {
+      def_nr: def_nr,
+      args: [for a in args { rewrite_walks_in_value(e, f, a, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls) }]
+    },
+    NdCallRef { var, args } => ir::NdCallRef {
+      var: var,
+      args: [for a in args { rewrite_walks_in_value(e, f, a, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls) }]
+    },
+    NdTuple { items } => ir::NdTuple {
+      items: [for o in items { rewrite_walks_in_value(e, f, o, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls) }]
+    },
+    NdParallel { arms } => ir::NdParallel {
+      arms: [for o in arms { rewrite_walks_in_value(e, f, o, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls) }]
+    },
+    _ => node
+  }
+}
+
+pub fn register_moved_vector_walks(e: el::El) {
+  op_ids = lookup_walk_op_ids(e);
+  if !op_ids.valid {
+    return;
+  }
+  inject_stdlib_sort_reorder_guards(e);
+  reorder_map: vector<FnEffects> = [];
+  move_map: vector<FnEffects> = [];
+  grow_map: vector<FnEffects> = [];
+  build_vector_effect_maps(e, op_ids, reorder_map, move_map, grow_map);
+  shared_at_calls = param_pairs_shared_at_calls(e);
+  walk_tp = el::def(e, op_ids.begin).returned[0] ?? ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } };
+
+  all_diags: vector<WalkDiag> = [];
+  def_count = len(e.b.data.definitions);
+  for d_nr in 0..def_count {
+    def = el::def(e, d_nr);
+    if def.def_type != el::DT_FUNCTION || is_def_done(e, d_nr) || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    if is_stdlib_sort_fn(e, d_nr) {
+      continue;
+    }
+    code_snap = def.code[0]!;
+    links = el_walk_places::collect_local_links(e, def.variables, code_snap);
+    aliases = el_walk_places::collect_local_source_aliases(e, def.variables, code_snap);
+    fnref_targets = el_walk_places::collect_fnref_targets(code_snap);
+    is_coro = el_types::base(def.returned[0] ?? ir::TyVoid) is TyIterator;
+    fstr = def.position.file;
+    is_default = fstr.starts_with("default/") || fstr.starts_with("default\\") || fstr.contains("/default/") || fstr.contains("\\default\\");
+    cur_elem_tp = cursor_elem_db_tp(e, d_nr, is_coro, def.name);
+    env = FnWalkEnv {
+      d_nr: d_nr,
+      is_coroutine: is_coro,
+      is_default_file: is_default,
+      cursor_elem_db_tp: cur_elem_tp,
+      def_name: def.name,
+      file: fstr,
+      decl_line: def.position.line,
+      links: links,
+      aliases: aliases,
+      fnref_targets: fnref_targets,
+      op_ids: op_ids,
+      walk_tp: walk_tp,
+      code_snap: code_snap,
+      next_site: 1,
+      diags: []
+    };
+    fn_scope = match el_ir::unspan(code_snap) {
+      NdBlock { block } => if len(block) > 0 { block[0]!.scope } else { 0 },
+      _ => 0
+    };
+    fn_vars = def.variables;
+    rewritten = rewrite_walks_in_value(e, fn_vars, code_snap, fn_scope, env.decl_line, env, reorder_map, move_map, grow_map, shared_at_calls);
+    e.b.data.definitions[d_nr]!.variables = fn_vars;
+    e.b.data.definitions[d_nr]!.code = [rewritten];
+    for dg in env.diags {
+      all_diags += [dg];
+    }
+  }
+
+  for dg in all_diags {
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", dg.msg, dg.file, dg.line, 1);
+  }
+  check_cursor_replace_cross_args(e);
+}
+
+struct CursorVarPlaces {
+  v: integer,
+  places: vector<el_walk_places::ReplacePlace>
+}
+
+struct CursorCopyPair {
+  dst: integer,
+  src: integer
+}
+
+fn is_collection_cursor_callee(e: el::El, cd: integer) -> boolean {
+  if cd < 0 || cd >= len(e.b.data.definitions) {
+    return false;
+  }
+  cdef = el::def(e, cd);
+  if !(el_types::base(cdef.returned[0] ?? ir::TyVoid) is TyIterator) || len(cdef.attributes) == 0 {
+    return false;
+  }
+  if cdef.name.contains("___cursor_vector") || cdef.name.contains("___cursor_slice") {
+    return true;
+  }
+  if cdef.position.file == "<cursor>" {
+    p0 = el_types::base(el_types::peel_link(cdef.attributes[0]!.typedef[0] ?? ir::TyVoid));
+    return el_types::is_collection(p0);
+  }
+  false
+}
+
+fn collect_direct_replace_writes(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  out: &vector<el_walk_places::ReplacePlace>
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var, inner } => {
+      if !(el_ir::unspan(inner) is NdNull) && var >= 0 && var < len(f.variables) {
+        vtp = f.variables[var]!.type_def[0] ?? ir::TyVoid;
+        if el_types::base(vtp) is TyRefVar {
+          p0 = el_walk_places::resolve_full_place(el_walk_places::ReplacePlace { valid: true, root: var, steps: [] }, links, aliases);
+          el_walk_places::push_unique_place(out, p0);
+        }
+      }
+    },
+    NdCall { def_nr: cd, args } => {
+      if cd >= 0 && cd < len(e.b.data.definitions) {
+        nm = el::def(e, cd).name;
+        target_idx = -1;
+        if (nm == "OpReplaceVector" || nm == "OpClearVector" || nm == "OpClearKeyed") && len(args) >= 1 {
+          target_idx = 0;
+        } else if nm == "OpReplaceKeyed" && len(args) >= 2 {
+          target_idx = 1;
+        } else if nm == "OpCopyRecord" && len(args) >= 3 {
+          raw_tp = match el_ir::unspan(args[2]!) { NdInt { n: rt } => rt, _ => -1 };
+          if raw_tp >= 0 && (raw_tp & 16384) == 0 {
+            target_idx = 1;
+          }
+        }
+        if target_idx >= 0 {
+          raw = el_walk_places::replace_place_of(e, f, args[target_idx]!);
+          if raw.valid {
+            el_walk_places::push_unique_place(out, el_walk_places::resolve_full_place(raw, links, aliases));
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    collect_direct_replace_writes(e, f, ch, links, aliases, out);
+  }
+}
+
+fn walk_call_replace_effects(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  fnrefs: vector<el_walk_places::FnRefEntry>,
+  clos_builds: vector<el_walk_places::ClosCapEntry>,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  replace_map: vector<FnEffects>,
+  out: &vector<el_walk_places::ReplacePlace>
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr: callee, args } => {
+      map_callee_effects(e, f, callee, args, 65535, clos_builds, links, aliases, replace_map, out);
+    },
+    NdCallRef { var: fn_var, args } => {
+      for t in el_walk_places::lookup_fnref_targets(fnrefs, fn_var) {
+        map_callee_effects(e, f, t.d_nr, args, t.clos_var, clos_builds, links, aliases, replace_map, out);
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    walk_call_replace_effects(e, f, ch, fnrefs, clos_builds, links, aliases, replace_map, out);
+  }
+}
+
+fn upsert_cursor_var_place(map: &vector<CursorVarPlaces>, v: integer, p: el_walk_places::ReplacePlace) -> boolean {
+  if !p.valid || v < 0 {
+    return false;
+  }
+  for entry in map {
+    if entry.v == v {
+      before = len(entry.places);
+      pts = entry.places;
+      el_walk_places::push_unique_place(pts, p);
+      if len(pts) > before {
+        map[entry#index].places = pts;
+        return true;
+      }
+      return false;
+    }
+  }
+  map += [CursorVarPlaces { v: v, places: [p] }];
+  true
+}
+
+fn lookup_cursor_var_places(map: vector<CursorVarPlaces>, v: integer) -> vector<el_walk_places::ReplacePlace> {
+  for entry in map {
+    if entry.v == v {
+      return entry.places;
+    }
+  }
+  []
+}
+
+fn scan_cursor_binds(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  enclosing_lhs: integer,
+  var_map: &vector<CursorVarPlaces>,
+  copies: &vector<CursorCopyPair>,
+  has_cursor: &boolean
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var: lhs, inner: rhs } => {
+      match el_ir::unspan(rhs) {
+        NdVar { n: src } => { copies += [CursorCopyPair { dst: lhs, src: src }]; },
+        _ => {}
+      }
+      scan_cursor_binds(e, f, rhs, links, aliases, lhs, var_map, copies, has_cursor);
+      return;
+    },
+    NdCall { def_nr: cd, args } => {
+      for a in args {
+        scan_cursor_binds(e, f, a, links, aliases, enclosing_lhs, var_map, copies, has_cursor);
+      }
+      if is_collection_cursor_callee(e, cd) && len(args) >= 1 {
+        has_cursor = true;
+        if enclosing_lhs >= 0 {
+          raw = el_walk_places::replace_place_of(e, f, args[0]!);
+          if raw.valid {
+            _ = upsert_cursor_var_place(var_map, enclosing_lhs, el_walk_places::resolve_full_place(raw, links, aliases));
+          }
+        }
+      }
+      return;
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    scan_cursor_binds(e, f, ch, links, aliases, enclosing_lhs, var_map, copies, has_cursor);
+  }
+}
+
+fn collect_arg_cursor_places(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  var_map: vector<CursorVarPlaces>,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>,
+  out: &vector<el_walk_places::ReplacePlace>
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n: v } => {
+      for cp in lookup_cursor_var_places(var_map, v) {
+        el_walk_places::push_unique_place(out, cp);
+      }
+    },
+    NdCall { def_nr: cd, args } => {
+      if is_collection_cursor_callee(e, cd) && len(args) >= 1 {
+        raw = el_walk_places::replace_place_of(e, f, args[0]!);
+        if raw.valid {
+          el_walk_places::push_unique_place(out, el_walk_places::resolve_full_place(raw, links, aliases));
+        }
+        return;
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    collect_arg_cursor_places(e, f, ch, var_map, links, aliases, out);
+  }
+}
+
+fn orig_callee_name_for_diag(nm: text) -> text {
+  if nm.starts_with("n_") {
+    return nm[2..];
+  }
+  if nm.starts_with("t_") {
+    i = 2;
+    n = 0;
+    while i < len(nm) && nm[i] >= '0' && nm[i] <= '9' {
+      n = n * 10 + ((nm[i] as integer) - ('0' as integer));
+      i += 1;
+    }
+    if n > 0 && i + n < len(nm) && nm[i + n] == '_' {
+      return nm[i + n + 1..];
+    }
+  }
+  nm
+}
+
+fn written_var_name_for_diag(f: ir::Function, v: integer) -> text {
+  if v < 0 || v >= len(f.variables) {
+    return "";
+  }
+  nm = f.variables[v]!.name;
+  h = nm.rfind("#");
+  if h == null {
+    return nm;
+  }
+  tail = nm[h! + 1..];
+  if len(tail) == 0 {
+    return nm;
+  }
+  for ch in tail {
+    if ch < '0' || ch > '9' {
+      return nm;
+    }
+  }
+  nm[0..h!]
+}
+
+fn walk_cursor_replace_calls(
+  e: el::El,
+  f: ir::Function,
+  file: text,
+  node: ir::Node,
+  cur_line: integer,
+  replace_map: vector<FnEffects>,
+  var_map: vector<CursorVarPlaces>,
+  links: vector<el_walk_places::LinkEntry>,
+  aliases: vector<el_walk_places::LinkEntry>
+) {
+  u = el_ir::unspan(node);
+  match u {
+    NdBlock { block } => {
+      if len(block) > 0 {
+        ln = cur_line;
+        for op in block[0]!.operators {
+          match el_ir::unspan(op) {
+            NdLine { n: nl } => { ln = nl; },
+            _ => { walk_cursor_replace_calls(e, f, file, op, ln, replace_map, var_map, links, aliases); }
+          }
+        }
+      }
+      return;
+    },
+    NdLoop { block } => {
+      if len(block) > 0 {
+        ln = cur_line;
+        for op in block[0]!.operators {
+          match el_ir::unspan(op) {
+            NdLine { n: nl } => { ln = nl; },
+            _ => { walk_cursor_replace_calls(e, f, file, op, ln, replace_map, var_map, links, aliases); }
+          }
+        }
+      }
+      return;
+    },
+    NdInsert { items } => {
+      ln = cur_line;
+      for op in items {
+        match el_ir::unspan(op) {
+          NdLine { n: nl } => { ln = nl; },
+          _ => { walk_cursor_replace_calls(e, f, file, op, ln, replace_map, var_map, links, aliases); }
+        }
+      }
+      return;
+    },
+    NdCall { def_nr: callee, args } => {
+      entries = lookup_effects(replace_map, callee);
+      if len(entries) > 0 && callee >= 0 && callee < len(e.b.data.definitions) {
+        cdef = el::def(e, callee);
+        seen_pairs: vector<text> = [];
+        for en in entries {
+          if (en.slot & el_walk_places::CAPTURE_SLOT_BIT) != 0 || en.slot < 0 || en.slot >= len(args) {
+            continue;
+          }
+          k = en.slot;
+          c_base = el_walk_places::replace_place_of(e, f, args[k]!);
+          if !c_base.valid {
+            continue;
+          }
+          write_place = el_walk_places::resolve_full_place(el_walk_places::with_suffix(c_base, en.steps), links, aliases);
+          if !write_place.valid {
+            continue;
+          }
+          for other_arg in args {
+            j = other_arg#index;
+            pkey = "{k}:{j}";
+            if j == k || seen_pairs.contains(pkey) || j >= len(cdef.attributes) {
+              continue;
+            }
+            atp = el_types::base(el_types::peel_link(cdef.attributes[j]!.typedef[0] ?? ir::TyVoid));
+            if !(atp is TyIterator) {
+              continue;
+            }
+            cur_places: vector<el_walk_places::ReplacePlace> = [];
+            collect_arg_cursor_places(e, f, other_arg, var_map, links, aliases, cur_places);
+            hit = false;
+            for cp in cur_places {
+              if el_walk_places::replaces(e.b, write_place, cp) {
+                hit = true;
+                break;
+              }
+            }
+            if hit {
+              seen_pairs += [pkey];
+              cname = written_var_name_for_diag(f, write_place.root);
+              fname = orig_callee_name_for_diag(cdef.name);
+              cparam = if k < len(cdef.attributes) { cdef.attributes[k]!.name } else { cname };
+              vparam = cdef.attributes[j]!.name;
+              msg = "cannot pass both `{cname}` and a cursor over it to `{fname}` — `{fname}` gives `{cparam}` a new value while `{vparam}` steps it; step the cursor before replacing `{cname}`, or pass a copy";
+              diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", msg, file, cur_line, 1);
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    walk_cursor_replace_calls(e, f, file, ch, cur_line, replace_map, var_map, links, aliases);
+  }
+}
+
+fn check_cursor_replace_cross_args(e: el::El) {
+  any_cursor = false;
+  fn_links: vector<FnLinkTable> = [];
+  fn_aliases: vector<FnLinkTable> = [];
+  for def in e.b.data.definitions {
+    d_nr = def#index;
+    if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    code = def.code[0]!;
+    links = el_walk_places::collect_local_links(e, def.variables, code);
+    aliases = el_walk_places::collect_local_source_aliases(e, def.variables, code);
+    if len(links) > 0 { fn_links += [FnLinkTable { d_nr: d_nr, entries: links }]; }
+    if len(aliases) > 0 { fn_aliases += [FnLinkTable { d_nr: d_nr, entries: aliases }]; }
+    if !is_def_done(e, d_nr) {
+      vm_tmp: vector<CursorVarPlaces> = [];
+      cp_tmp: vector<CursorCopyPair> = [];
+      hc = false;
+      scan_cursor_binds(e, def.variables, code, links, aliases, -1, vm_tmp, cp_tmp, hc);
+      if hc {
+        any_cursor = true;
+      }
+    }
+  }
+  if !any_cursor {
+    return;
+  }
+  max_steps = 8;
+  replace_map: vector<FnEffects> = [];
+  for def in e.b.data.definitions {
+    d_nr = def#index;
+    if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    links = lookup_fn_links(fn_links, d_nr);
+    aliases = lookup_fn_links(fn_aliases, d_nr);
+    direct: vector<el_walk_places::ReplacePlace> = [];
+    collect_direct_replace_writes(e, def.variables, def.code[0]!, links, aliases, direct);
+    for p in direct {
+      _ = record_param_or_capture_effect(d_nr, p, def.variables, max_steps, replace_map);
+    }
+  }
+  changed = len(replace_map) > 0;
+  while changed {
+    changed = false;
+    for def in e.b.data.definitions {
+      d_nr = def#index;
+      if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+        continue;
+      }
+      code = def.code[0]!;
+      links = lookup_fn_links(fn_links, d_nr);
+      aliases = lookup_fn_links(fn_aliases, d_nr);
+      fnrefs = el_walk_places::collect_fnref_targets(code);
+      clos_builds = el_walk_places::collect_closure_builds(e, def.variables, code);
+      cw: vector<el_walk_places::ReplacePlace> = [];
+      walk_call_replace_effects(e, def.variables, code, fnrefs, clos_builds, links, aliases, replace_map, cw);
+      for p in cw {
+        if record_param_or_capture_effect(d_nr, p, def.variables, max_steps, replace_map) {
+          changed = true;
+        }
+      }
+    }
+  }
+  if len(replace_map) == 0 {
+    return;
+  }
+  for def in e.b.data.definitions {
+    d_nr = def#index;
+    if def.def_type != el::DT_FUNCTION || is_def_done(e, d_nr) || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    code = def.code[0]!;
+    links = lookup_fn_links(fn_links, d_nr);
+    aliases = lookup_fn_links(fn_aliases, d_nr);
+    var_map: vector<CursorVarPlaces> = [];
+    copies: vector<CursorCopyPair> = [];
+    hc = false;
+    scan_cursor_binds(e, def.variables, code, links, aliases, -1, var_map, copies, hc);
+    if !hc {
+      continue;
+    }
+    prop = true;
+    while prop {
+      prop = false;
+      for cp in copies {
+        for pl in lookup_cursor_var_places(var_map, cp.src) {
+          if upsert_cursor_var_place(var_map, cp.dst, pl) {
+            prop = true;
+          }
+        }
+      }
+    }
+    walk_cursor_replace_calls(e, def.variables, def.position.file, code, def.position.line, replace_map, var_map, links, aliases);
+  }
+}

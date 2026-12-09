@@ -29,6 +29,10 @@ delegated to a dogfood project's agent — a consumer reports the gap, this stre
 tests it on the library's TESTBED (its own CI run locally, declared dependencies only, no consumer
 in the loop): [LIBRARY_AUTHORING.md § The testbed](doc/claude/LIBRARY_AUTHORING.md).  The
 consumer APPLICATIONS below stay read-only.
+**Every change is also made in loft-in-loft (owner)**: nothing new lands on the Rust side
+without the matching `selfhost/` (and `lib/loft_*`) code, checked with `selfhost/bench/lil_check.py`
+on the programs it touches; the holdout list (`loft_in_loft.fails.tsv`) only shrinks
+([plans/91 § After parity](doc/claude/plans/91-self-host/README.md)).
 **Edit ONLY this repo and the libraries** — the symmetric half of the consumer's "the engine is read-only" rule.
 Read their tree freely (source, docs, `git log`, their `LOFT_HANDOFF.md`); never write to it. They
 are often working in it concurrently, so a staged test file or a `git checkout` lands in someone
@@ -87,7 +91,9 @@ up with `./scripts/idx` (`make index` first if stale; `./scripts/idx help` for q
 **A DESIGN DECISION is `@C<n>`-tagged** (@PLN175): its sites — code, doc, and at least one guard
 under `tests/` — cite it; `./scripts/idx next-decision` names a new id and `make decisions` lists
 what each entry still owes ([DESIGN_DECISIONS.md](doc/claude/DESIGN_DECISIONS.md)).  A decision no site can keep is
-reopened, not documented.
+reopened, not documented.  **`C<n>` is reserved for those entries**: a plan's own questions and
+rulings are `Q<n>`/`R<n>`/`D<n>` (`P5-Q2`), never `C<n>` or `F<n>`
+([DESIGN_DECISIONS_RULES.md](doc/claude/DESIGN_DECISIONS_RULES.md)).
 
 **A FORMAL RULE is `@FR-`-tagged** (`@FR-B-Copy`, `@FR-L-Null`) and a code site that enforces one
 CITES it, so "which sites enforce this rule?" is a grep: `scripts/rule_tags.py` (`sites <tag>` ·

@@ -1,0 +1,5 @@
+// @PLN236 C27 — a width a type reads (c27-format-width.md).
+// `#` on the built-in types is the alternate form: the radix marker (nothing without a radix), a
+// vector's spaced form, `#x` with the radix.
+fn main() { n = 42; v = [1, 2, 3]; println("[{n:#}] [{v:#}] [{255:#x}]"); }
+// EXPECT: [42] [[ 1, 2, 3 ]] [0xff]

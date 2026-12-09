@@ -1,0 +1,13 @@
+// Family 13 (iteration): a vector made a cursor (`v as iterator<T>`).  The conversion is
+// lowered through a stdlib generator (`__cursor_vector`, family 16), so a ring-1 surface rests
+// on a ring-2 mechanism.  Guards @FR-I-Cursor ("as the generator that is that `for`"): the walk sees every element once.
+fn total(it: iterator<integer>) -> integer {
+  s = 0;
+  for x in it { s += x; }
+  s
+}
+fn main() {
+  v = [3, 40, 500];
+  println("{total(v as iterator<integer>)} {total(v[1..3] as iterator<integer>)}");
+}
+// EXPECT: 543 540

@@ -103,6 +103,18 @@ fn plain_read(data: &Data, v: &Value) -> bool {
 /// Can evaluating `v` change what a plain read answers?  Every call must be a pure
 /// operator; any other node that is not a value is refused.
 pub(crate) fn pure(data: &Data, v: &Value) -> bool {
+    pure_with(data, v, false)
+}
+
+/// [`pure`], where a call to a function declared `#pure` (`Purity::Pure`: its value is its
+/// only effect, and it always returns) counts as a pure operator too: `len(v)` is still the
+/// call `t_6vector_len` while the parser builds a literal.
+pub(crate) fn pure_or_declared(data: &Data, v: &Value) -> bool {
+    pure_with(data, v, true)
+}
+
+fn pure_with(data: &Data, v: &Value, declared: bool) -> bool {
+    let pure = |data: &Data, v: &Value| pure_with(data, v, declared);
     match v {
         Value::Span(s) => pure(data, &s.1),
         Value::Var(_)
@@ -113,7 +125,11 @@ pub(crate) fn pure(data: &Data, v: &Value) -> bool {
         | Value::Single(_)
         | Value::Boolean(_)
         | Value::Null => true,
-        Value::Call(op, args) => named(data, *op, &PURE) && args.iter().all(|a| pure(data, a)),
+        Value::Call(op, args) => {
+            (named(data, *op, &PURE)
+                || (declared && data.def(*op).purity == crate::data::Purity::Pure))
+                && args.iter().all(|a| pure(data, a))
+        }
         Value::Block(_) => {
             discharge(v).is_some_and(|(_, read, _, d)| plain_read(data, read) && pure(data, d))
         }

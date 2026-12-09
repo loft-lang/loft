@@ -22,12 +22,60 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The selfhost package's own tests, on images this harness emits: S0.3's loader (a program
-/// with `fn twice` and `fn main`, and a file that is no image) and every kernel of
-/// `selfhost/kernels/`.
+// One test per file of `selfhost/tests/`: each file imports whole library packages
+// (`use loft_cgen;` loads every module of `loft_cgen`), so each compiles them before its tests
+// run.  As separate tests they share the runner's cores the way every other test does; in one
+// test, in a row they passed the duration gate, side by side they passed each file's deadline.
+macro_rules! selfhost_files {
+    ($($name:ident => $file:literal),* $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                selfhost_file_passes($file);
+            }
+        )*
+        /// Every file the tests above run.
+        const SELFHOST_FILES: &[&str] = &[$($file),*];
+    };
+}
+
+selfhost_files! {
+    the_selfhost_bodies_tests_pass => "bodies.loft",
+    the_selfhost_cgen_tail_tests_pass => "cgen_tail_test.loft",
+    the_selfhost_cgen_tidy_tests_pass => "cgen_tidy_test.loft",
+    the_selfhost_fill_tests_pass => "fill_test.loft",
+    the_selfhost_frame_tests_pass => "frame_test.loft",
+    the_selfhost_load_tests_pass => "load_test.loft",
+    the_selfhost_lower_tests_pass => "lower_test.loft",
+    the_selfhost_narrow_tests_pass => "narrow_test.loft",
+    the_selfhost_run_tests_pass => "run_test.loft",
+    the_selfhost_types_tests_pass => "types_test.loft",
+}
+
+/// A test file added to `selfhost/tests/` runs only once it has its test above.
 #[test]
-fn the_selfhost_tests_pass_on_an_emitted_image() {
-    let tmp = std::env::temp_dir().join(format!("loft_selfhost_{}", std::process::id()));
+fn every_selfhost_test_file_has_its_test() {
+    let mut files: Vec<String> = fa::read_dir(root().join("selfhost/tests"))
+        .expect("selfhost/tests")
+        .into_iter()
+        .map(|entry| entry.os_spelling())
+        .filter(|f| fa::extension(f).as_deref() == Some("loft"))
+        .filter_map(fa::file_name)
+        .collect();
+    files.sort();
+    let mut listed: Vec<String> = SELFHOST_FILES.iter().map(|f| (*f).to_string()).collect();
+    listed.sort();
+    assert_eq!(
+        files, listed,
+        "selfhost/tests and the `selfhost_files!` list in tests/selfhost.rs differ"
+    );
+}
+
+/// One file of the selfhost package's tests, on images this harness emits: S0.3's loader (a
+/// program with `fn twice` and `fn main`, and a file that is no image) and every kernel of
+/// `selfhost/kernels/`.
+fn selfhost_file_passes(file: &str) {
+    let tmp = std::env::temp_dir().join(format!("loft_selfhost_{}_{file}", std::process::id()));
     let _ = fa::remove_dir_all(&tmp);
     fa::create_dir_all(&tmp).expect("scratch");
     let program = tmp.join("prog.loft");
@@ -82,56 +130,23 @@ fn the_selfhost_tests_pass_on_an_emitted_image() {
         }
     });
 
-    // Each test file imports whole library packages (`use loft_ir;` loads every module of
-    // `loft_ir`), so each pays for compiling them; the files are independent, so they run side
-    // by side as the kernels do.  In one `loft test` they took the test past the duration gate.
-    let files: Vec<PathBuf> = fa::read_dir(root().join("selfhost/tests"))
-        .expect("selfhost/tests")
-        .into_iter()
-        .map(|entry| entry.os_spelling())
-        .filter(|f| fa::extension(f).as_deref() == Some("loft"))
-        .collect();
-    assert!(!files.is_empty(), "selfhost/tests holds no test file");
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let failures = std::sync::Mutex::new(Vec::<String>::new());
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            s.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(file) = files.get(i) else {
-                        break;
-                    };
-                    let tested = loft::platform::process::harness_command(loft())
-                        .arg("test")
-                        .args(std::env::var("LOFT_SELFHOST_BACKEND").ok())
-                        .arg(file)
-                        .current_dir(root().join("selfhost"))
-                        .env("LOFT_SELFHOST_IMAGE", &image)
-                        .env("LOFT_SELFHOST_KERNELS", &kernels)
-                        .env("LOFT_SELFHOST_NOT_AN_IMAGE", &not_an_image)
-                        .env("LOFT_TIMEOUT", "120")
-                        .output()
-                        .expect("run loft test");
-                    let out = String::from_utf8_lossy(&tested.stdout);
-                    if !(tested.status.success() && out.contains("passed") && !out.contains("FAIL"))
-                    {
-                        let err = String::from_utf8_lossy(&tested.stderr);
-                        failures
-                            .lock()
-                            .expect("failures")
-                            .push(format!("{}:\n{out}\n{err}", file.display()));
-                    }
-                }
-            });
-        }
-    });
+    let tested = loft::platform::process::harness_command(loft())
+        .arg("test")
+        .args(std::env::var("LOFT_SELFHOST_BACKEND").ok())
+        .arg(format!("tests/{file}"))
+        .current_dir(root().join("selfhost"))
+        .env("LOFT_SELFHOST_IMAGE", &image)
+        .env("LOFT_SELFHOST_KERNELS", &kernels)
+        .env("LOFT_SELFHOST_NOT_AN_IMAGE", &not_an_image)
+        .env("LOFT_TIMEOUT", "120")
+        .output()
+        .expect("run loft test");
     let _ = fa::remove_dir_all(&tmp);
-    let failures = failures.into_inner().expect("failures");
+    let out = String::from_utf8_lossy(&tested.stdout);
+    let err = String::from_utf8_lossy(&tested.stderr);
     assert!(
-        failures.is_empty(),
-        "selfhost tests:\n{}",
-        failures.join("\n")
+        tested.status.success() && out.contains("passed") && !out.contains("FAIL"),
+        "selfhost tests/{file}:\n{out}\n{err}"
     );
 }
 

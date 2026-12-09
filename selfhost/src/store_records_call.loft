@@ -814,22 +814,6 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
         st.tagged = if ord == 0 { iset_rem(st.tagged, sk) } else { iset_add(st.tagged, sk) };
       }
     }
-  } else if nm == "n_protect_store_frees" {
-    pv = first_var(args, 0);
-    if pv != null {
-      r.protected += [pv!];
-    }
-  } else if nm == "n_unprotect_store_frees" {
-    pv = first_var(args, 0);
-    if pv != null {
-      rm_at = -1;
-      for i in 0..len(r.protected) {
-        if r.protected[i]! == pv! { rm_at = i; }
-      }
-      if rm_at >= 0 {
-        r.protected = [for i in 0..len(r.protected) if i != rm_at { r.protected[i]! }];
-      }
-    }
   }
   PreCallRes { done: false, put_ref: false, out: null, st: st }
 }

@@ -1,0 +1,24 @@
+diff -ru a/src/c/loft_rt.h b/src/c/loft_rt.h
+--- a/src/c/loft_rt.h	2026-12-09 17:26:18.042544087 +0100
++++ b/src/c/loft_rt.h	2026-12-09 17:26:18.057492718 +0100
+@@ -5112,7 +5112,7 @@
+ 
+ static void loft_copy_record(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref src, loft_ref dst, int flags) {
+     int free_source = flags & 1, fresh_dest = flags & 4;
+-    if (src.store_nr == dst.store_nr && src.rec == dst.rec && src.pos == dst.pos) return;
++    if (0 && src.store_nr == dst.store_nr && src.rec == dst.rec && src.pos == dst.pos) return;
+     if (src.store_nr == 0xFFFF) {
+         /* `Stores::copy_null_into`: a fresh destination is written absent. */
+         if (fresh_dest && dst.store_nr != 0xFFFF && dst.rec != 0)
+diff -ru a/src/state/io.rs b/src/state/io.rs
+--- a/src/state/io.rs	2026-12-09 17:26:18.039544111 +0100
++++ b/src/state/io.rs	2026-12-09 17:26:18.055951378 +0100
+@@ -2052,7 +2052,7 @@
+         // any destructive op so callers that pass aliased src/dst (e.g. ref_return-promoted
+         // callees whose return aliases their hidden buffer arg) stay safe.  C's
+         // `loft_copy_record` has the same gate.
+-        if data == to {
++        if data == to && false {
+             // free_source is suppressed (data.store_nr == to.store_nr); nothing more to do.
+             let _ = free_source;
+             return;

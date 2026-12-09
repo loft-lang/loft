@@ -4081,6 +4081,29 @@ use #count instead"
             Type::Optional(inner) => *inner,
             other => other,
         };
+        // `@FR-Slice-Value`, `@FR-F-Render` — a slice is the fresh vector a bind would make of
+        // it, so it renders as that vector wherever it is written: `"{t[1..]}"` reads as
+        // `a = t[1..]; "{a}"` does, its text elements quoted and a width or `:j` spec applied
+        // to the whole.  Walked as a cursor it rendered each element bare and padded each one.
+        // The materialisation is the one every vector-typed position uses
+        // (`iterator_as_vector`); any other iterator — a format loop `"{for x in v { x }}"`
+        // among them — keeps its own rendering.
+        let slice_vec;
+        let (tp, format) = if let Type::Iterator(elm, ..) = tp.base()
+            && Self::vector_slice_marked(format)
+        {
+            let want = Type::Vector(elm.clone(), crate::data::Deps::none());
+            let mut code = format.clone();
+            match self.iterator_as_vector(&mut code, &tp, &want) {
+                Some(vt) => {
+                    slice_vec = code;
+                    (vt, &slice_vec)
+                }
+                None => (tp, format),
+            }
+        } else {
+            (tp, format)
+        };
         self.sandbox_read_whole(&tp, format);
         // `@FR-F-Render` — a tuple has no rendering, and that answer holds wherever the walk
         // REACHES one.  The refusal below is the `_` arm of the match on this type, so it

@@ -1,0 +1,6 @@
+// STDLIB.md: `json_parse` on malformed input returns `JNull`.
+fn main() {
+  v = json_parse("{{bad");
+  println("{v.kind()}");
+}
+// EXPECT: JNull

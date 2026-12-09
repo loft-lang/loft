@@ -1,0 +1,99 @@
+diff --git b/src/parser/convert.rs a/src/parser/convert.rs
+index cf13bc9456..c744547e5c 100644
+--- b/src/parser/convert.rs
++++ a/src/parser/convert.rs
+@@ -1964,7 +1964,7 @@ impl Parser {
+                 if let Some(linked) = self.slot_cell_argument(should, &orig) {
+                     *code = linked;
+                 } else if let Value::Var(v) = orig {
+-                    self.note_handed_local(v);
++                    self.note_linked_local(v);
+                     // @PLN167 decision 1 — handed to a `&` parameter, a narrow local holds its
+                     // field encoding from here on (`Variable::linked_narrow`).
+                     self.vars.set_linked_narrow(v);
+diff --git b/src/parser/head_cells.rs a/src/parser/head_cells.rs
+index e6b13bd535..704c4e13d9 100644
+--- b/src/parser/head_cells.rs
++++ a/src/parser/head_cells.rs
+@@ -94,15 +94,6 @@ impl Parser {
+         }
+     }
+ 
+-    /// Pass 1 — record that `v` is handed to a `&` parameter (`@C183`): marked as linked, and
+-    /// kept apart, since the callee may re-point and write the place it is handed.
+-    pub(crate) fn note_handed_local(&mut self, v: u16) {
+-        if self.first_pass && self.head_candidate(v) {
+-            self.head_marks.push((self.context, v));
+-            self.head_handed.push((self.context, v));
+-        }
+-    }
+-
+     /// Pass 1 — a call through a function value converts its arguments on pass 2 only, so a
+     /// local it hands to a `&` parameter is marked here, as `convert` marks one handed by name.
+     pub(crate) fn note_fn_value_hand_ons(&mut self, params: &[Type], args: &[Value]) {
+@@ -110,7 +101,7 @@ impl Parser {
+             if matches!(expected.base(), Type::RefVar(_))
+                 && let Value::Var(v) = arg.unspan()
+             {
+-                self.note_handed_local(*v);
++                self.note_linked_local(*v);
+             }
+         }
+     }
+@@ -203,17 +194,14 @@ impl Parser {
+             let Some(t) = head_target(&self.data, &tp) else {
+                 continue;
+             };
+-            // A local moves only where its place must be a field: a link that names it is
+-            // re-pointed into a field too, or (a struct) it is handed to a `&` parameter, whose
+-            // callee may re-point and write it.  The link then reads `τ?`, where a frame-slot
+-            // link reads `τ`, so a link that never steps keeps the frame slot and the type of
+-            // the local it names (`@FR-B-Ref-Intro`): the head node is not seen in a type.
+-            let stepped = links.iter().any(|(lf, link, lv)| {
+-                *lf == f && *lv == v && self.slot_links.get(f, link).is_some_and(|x| x.field)
+-            });
+-            let handed =
+-                self.data.def_type(t) != DefType::Enum && self.head_handed.contains(&(f, v));
+-            if !stepped && !handed {
++            // A struct-enum local moves only where a link that names it is re-pointed into a
++            // field too: its link then reads `τ?`, where a frame-slot link read `τ`, and a link
++            // that never steps has one kind of place without the head node.
++            if self.data.def_type(t) == DefType::Enum
++                && !links.iter().any(|(lf, link, lv)| {
++                    *lf == f && *lv == v && self.slot_links.get(f, link).is_some_and(|x| x.field)
++                })
++            {
+                 continue;
+             }
+             let dense = !matches!(tp, Type::Optional(_));
+@@ -231,7 +219,6 @@ impl Parser {
+                 .set_head_cell(v, cell, dense);
+         }
+         self.head_copied.clear();
+-        self.head_handed.clear();
+         self.late_local_sources.clear();
+         for (f, link, v) in links {
+             let field = self.data.definitions[f as usize].variables.head_cell(v) != u32::MAX;
+diff --git b/src/parser/mod.rs a/src/parser/mod.rs
+index 551054887b..1bec8556ee 100644
+--- b/src/parser/mod.rs
++++ a/src/parser/mod.rs
+@@ -1201,10 +1201,6 @@ pub struct Parser {
+     /// `&` bind of the local, or the local handed to a `&` parameter.  `mint_head_cells` gives
+     /// each one of a type on a size cycle its head-node record before pass 1's layout.
+     head_marks: Vec<(u32, u16)>,
+-    /// `@C183` — the marks of `head_marks` that hand the local to a `&` parameter: a callee
+-    /// may re-point and write it, so such a local takes its head node whether or not a link
+-    /// of its own steps.
+-    head_handed: Vec<(u32, u16)>,
+     /// C18 step 3 — the last head-node local `parse_var` read, with the field read it gave: the
+     /// annotation of a declaration (`head: L? = …`) recognises its name through it.
+     head_cell_last: Option<(u16, Value)>,
+@@ -2566,7 +2562,6 @@ impl Parser {
+             pass1_returns: Vec::new(),
+             late_call_joins: Vec::new(),
+             head_marks: Vec::new(),
+-            head_handed: Vec::new(),
+             head_cell_last: None,
+             head_cell_narrowed: Vec::new(),
+             head_links: Vec::new(),

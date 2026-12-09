@@ -1,0 +1,7 @@
+// `?` after the colon is already a FILL character (F-Spec's field-shaping front), so `{n:?}`
+// is a fill with no width: it cannot become a "render the null" spec without a collision.
+fn main() {
+  n = 3;
+  println("{n:?>5}|{n:?}");
+}
+// EXPECT: ????3|3

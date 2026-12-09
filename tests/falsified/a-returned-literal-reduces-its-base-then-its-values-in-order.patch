@@ -1,0 +1,11 @@
+--- a/src/parser/control.rs	2026-12-09 17:18:52.419186298 +0100
++++ b/src/parser/control.rs	2026-12-09 17:18:52.433186183 +0100
+@@ -5351,7 +5351,7 @@
+                 && matches!(args[1].unspan(), Value::Int(off) if replaced.contains(off))
+                 && matches!(args[2].unspan(), Value::Int(0)))
+         });
+-        if self.first_pass || !self.literal_values_are_pure(bl) {
++        if self.first_pass || (false && !self.literal_values_are_pure(bl)) {
+             return;
+         }
+         let mut staged: Vec<Value> = Vec::new();

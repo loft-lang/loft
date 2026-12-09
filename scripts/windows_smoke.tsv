@@ -31,8 +31,17 @@ doc/claude/plans/218-tanmatsu-stage-engine/kit/mkdrivers.py	--help
 doc/claude/plans/218-tanmatsu-stage-engine/kit/tlog.py	--help
 doc/claude/plans/223-drawing-api/probes/census.sh	doc/claude/plans/223-drawing-api
 doc/claude/plans/236-feature-crossings/probes/c10-shared-cursor/l1_forcopy_scan.py	--help
+doc/claude/plans/236-feature-crossings/probes/c23-named-hooks/langs/p.py	
+doc/claude/plans/236-feature-crossings/probes/c23-named-hooks/langs/run.sh	--help
+doc/claude/plans/236-feature-crossings/probes/c23-named-hooks/private/guard_private_names.py	--help
+doc/claude/plans/236-feature-crossings/probes/c27-format-width/langs/formatter.py	
+doc/claude/plans/236-feature-crossings/probes/c27-format-width/langs/run.sh	--help
 doc/claude/plans/236-feature-crossings/probes/c4-declaration-order/gen.py	--help
+doc/claude/plans/236-feature-crossings/probes/cost-layer/switch_sweep.sh	--help
 doc/claude/plans/236-feature-crossings/probes/f7-tuple-by-value/run.sh	--help
+doc/claude/plans/236-feature-crossings/probes/families-rings/fam_use.py	--help
+doc/claude/plans/236-feature-crossings/probes/p15-evaluation-order/order_matrix.py	--help
+doc/claude/plans/236-feature-crossings/probes/p15-evaluation-order/prec_matrix.py	--help
 doc/claude/plans/236-feature-crossings/probes/p17-closures/capture/capture_matrix.py	--help
 doc/claude/plans/236-feature-crossings/probes/p17-closures/generic/generic_matrix.py	--help
 doc/claude/plans/236-feature-crossings/probes/p17-closures/own/own_matrix.py	--help
@@ -53,8 +62,19 @@ doc/claude/plans/236-feature-crossings/probes/p4-record-update/enum-slice/run.sh
 doc/claude/plans/236-feature-crossings/probes/p4-record-update/generic-field-return/run.sh	--help
 doc/claude/plans/236-feature-crossings/probes/p4-record-update/view/loopvar_census.py	--help
 doc/claude/plans/236-feature-crossings/probes/p4-record-update/view/view_matrix.py	--help
+doc/claude/plans/236-feature-crossings/probes/p5-user-operators/langs/left.py	
 doc/claude/plans/236-feature-crossings/probes/p5-user-operators/one.sh	--help
 doc/claude/plans/236-feature-crossings/probes/p5-user-operators/operand/operand_matrix.py	--help
+doc/claude/plans/236-feature-crossings/probes/services/hole_census.sh	--help
+doc/claude/plans/236-feature-crossings/probes/services/langs/conv.py	
+doc/claude/plans/236-feature-crossings/probes/services/langs/conv_run.sh	--help
+doc/claude/plans/236-feature-crossings/probes/services/langs/env.py	
+doc/claude/plans/236-feature-crossings/probes/services/langs/fallback.py	
+doc/claude/plans/236-feature-crossings/probes/services/langs/fallback_run.sh	--help
+doc/claude/plans/236-feature-crossings/probes/services/langs/hole.py	
+doc/claude/plans/236-feature-crossings/probes/services/langs/hole_run.sh	--help
+doc/claude/plans/236-feature-crossings/probes/services/langs/run.sh	--help
+doc/claude/plans/236-feature-crossings/probes/services/langs/width.py	
 doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py	--help
 doc/claude/plans/238-dense-inline-hash/probes/densevar.py	--help

@@ -381,7 +381,11 @@ compile error — provide it, give it `= <variant>`, or type it `E?` (@PLN116).
 
 **A record with some fields changed is an UPDATE**: `d = Unit { hp: 0, ..u }` binds `d` to a copy
 of `u` and then writes the named fields — exactly what `d = u; d.hp = 0;` does, in one expression.
-`u` keeps its value (`(B-Copy)`, [formal/binding.md](formal/binding.md)); the named fields are
+`u` keeps its value (`(B-Copy)`, [formal/binding.md](formal/binding.md)) — except for a type
+with a scope-end hook (`OpDrop`): `d = u` MOVES such a value (`(H-Move)`), and so does the update,
+so a later read of `u` is refused (`read-after-move`, `(H-Spent)`), and an update of a parameter
+the caller still owns is refused (`copy-of-droppable`, `(H-Copy-Refuse)`,
+[formal/heap.md](formal/heap.md)).  The named fields are
 written as the assignments they stand for, so a `text` or collection field releases what the copy
 brought and a `const` field is refused; and each field reads the BASE, never the half-written
 copy (`Unit { y: u.hp, hp: u.y, ..u }` swaps).  `..base` is the last entry.  The base is a `Unit`
@@ -393,9 +397,8 @@ check runs when the program does.  A base typed as the enum (`n: Node`) may hold
 variants and is refused, naming that cast; a generic enum's variant has no type of its own, so
 there `match` on the base and build the variant from its fields.  A whole **struct-enum** is
 copied by naming the enum: `saved = Ty { ..st.expect }` copies whichever variant the base holds,
-tag and fields, and names no fields of its own (`(B-Copy)`).  It is the copy to take before a call
-that may change the place, which a plain `saved = st.expect` — a view of the place — does not
-survive.  A generic enum's copy names its instance on the binding, `t: Tr<integer> = Tr { ..h.t }`,
+tag and fields, and names no fields of its own (`(B-Copy)`).  A plain `saved = st.expect` is the
+same copy (`@C181`): it survives a later change of the place.  A generic enum's copy names its instance on the binding, `t: Tr<integer> = Tr { ..h.t }`,
 as a generic struct's does.
 
 **A nullable STRUCT-enum (`Shape?`) works** as a local, a parameter, a return, a struct FIELD and

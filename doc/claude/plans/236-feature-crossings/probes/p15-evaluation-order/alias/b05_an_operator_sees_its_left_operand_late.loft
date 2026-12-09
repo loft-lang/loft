@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// A vector and a struct as the left operand of `==` and of a program's `+`, the right operand writing it.
+// EXPECT: true true 12oldret
+// TODAY, before C24-R1 is built: false false 905oldret
+struct P { a: integer, t: text }
+operator plus(self: P, other: P) -> P { P { a: self.a + other.a, t: self.t + other.t } }
+fn wvo(v: &vector<integer>) -> vector<integer> { v[0] = 900; [1, 2, 3] }
+fn wpo(p: &P) -> P { p.a = 900; P { a: 7, t: "old" } }
+fn wpp(p: &P) -> P { p.a = 900; P { a: 5, t: "ret" } }
+fn main() { v = [1, 2, 3]; a = v == wvo(v); p = P { a: 7, t: "old" }; b = p == wpo(p); q = P { a: 7, t: "old" }; c = q + wpp(q); println("{a} {b} {c.a}{c.t}"); }

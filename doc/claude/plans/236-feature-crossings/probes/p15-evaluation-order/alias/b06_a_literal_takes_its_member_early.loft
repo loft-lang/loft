@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// The same operands in a tuple, a vector literal and a format string answer the contents as they were.
+// EXPECT: [1,2,3] [[1,2,3],[5]] [1,2,3]/1
+fn wve(v: &vector<integer>) -> integer { v[0] = 900; 1 }
+fn wvv(v: &vector<integer>) -> vector<integer> { v[0] = 900; [5] }
+fn main() { v = [1, 2, 3]; t = (v, wve(v)); v = [1, 2, 3]; l = [v, wvv(v)]; v = [1, 2, 3]; s = "{v}/{wve(v)}"; println("{t.0} {l} {s}"); }

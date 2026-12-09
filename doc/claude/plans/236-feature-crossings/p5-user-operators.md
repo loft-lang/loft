@@ -24,9 +24,9 @@ first left out and leans on no unbuilt ruling: [§ The second batch](#the-second
 - [The use cases](#the-use-cases) — 11 cells, 10 right
 - [What exists](#what-exists) — the census and the cost
 - [A value struct at a call](#a-value-struct-at-a-call--ruled-p5-r1) — **ruled (P5-R1): a value struct is a value everywhere**
-- [An operator's operands (P5-Q2)](#an-operators-operands-p5-q2) — recommended, after C17's second form
+- [An operator's operands (P5-Q2)](#an-operators-operands-p5-q2) — ruled A (P5-R3): `const`, after C17's second form
 - [A plain enum's order](#a-plain-enums-order--ruled-p5-r2) — **ruled (P5-R2): the declaration is the order**
-- [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — a feature candidate
+- [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — ruled C25-B (a built-in `self` where the other operand is a type of this source, as C#, Rust, C++ allow)
 - [The accumulator: C17's second form, widened](#the-accumulator-c17s-second-form-widened)
 - [The crossing batch](#the-crossing-batch) — 98 cells in all, 78 right on the interpreter, every miss a finding or a cell awaiting a ruling's build
 - [The claims check](#the-claims-check)
@@ -220,6 +220,13 @@ documented surface, made on purpose.
 
 ## An operator's operands (P5-Q2)
 
+**Ruled (owner, 2026-12-09): P5-R3 — A, an operator's operands are `const`** (`next`
+excepted).  *"take A"*.  A body that writes an operand is refused where it writes, as a
+`const` parameter is today (`a03`).  The order holds: the builder widens C17's form across a
+call first (a literal holding the operand whole, a bind of it written and answered, `a07`,
+`a08`), so the pure accumulator is linear before the writing one is refused.  `a01` and `a05`
+expect the refusal and keep today's answer as a `TODAY` line.
+
 An operator's operand is a parameter like any other, so on a plain struct a write
 through it reaches the caller by `(F-ParamHeap)`: `s = a + b` changes `a` (`design/a01`).
 Declared `const`, the write is refused where it is written (`a03`), and a body that
@@ -237,6 +244,40 @@ stay: `c = b + 1; d = b + 2` leaves `b` holding both points.
 ([§ The accumulator](#the-accumulator-c17s-second-form-widened)), so the pure operator
 is the fast one; then the operands `const`.  Under P5-Q1's B the rule is true of a value
 struct by P5-R1, and this question is about the plain struct only.
+
+### The alternatives, run again after C24-R1 (2026-12-09, `main` at `3a1ff6f65`)
+
+The interpreter and `--native` agree on every row; times are the loop of 16,000 steps
+alone, measured with `ticks()`.
+
+| program | A — the operands are `const` | B — a parameter like any other (today) | C — a value inside the body too, as P5-R1 gives a value struct |
+|---|---|---|---|
+| a body that writes `self` (`a01`) | refused where written: *"Cannot modify const parameter 'self'; remove 'const' or use a local copy"* | `s = a + b` changes `a` | admitted; the write lands in the operator's own copy |
+| `c = b + 1; d = b + 2` (`a05`) | `b` keeps `[]`, `c` `[1]`, `d` `[2]` (`a07`, `a08`) | `b` holds `[1,2]` | as A |
+| the accumulator `a += i`, 16,000 steps | 52–85 ms on every configuration, the square of the length, until C17's form is widened | 0–1 ms, linear | as A |
+| beside C24-R1 (`a06`) | no write to place | the write reaches `a` in `a + b`, but not in `a + bump(a)`, where C24-R1 copies `a` first | the same everywhere |
+| the same body text in an `fn` and in an `operator` | refused in one, so the text never means two things | means the same | writes the caller in the `fn`, a copy in the `operator`, silently |
+
+What each rests on, checked:
+
+- **No working operator writes an operand, `next` aside.**  A scan of every operator body
+  under loft, its worktrees, the suite, the libraries and the consumers: 714 bodies; the
+  only ones that write an operand are the 20 `operator next` bodies and P5's own design
+  cells.  The scan can fail: it finds `a01`, `a02`, `a03` and `a05`.  So A refuses no
+  program anyone has written, `next` excepted as the rule says.
+- **The refusal is built.**  `const` on an operator's operand is refused at the write
+  (`a03`), with a message that names the cure.
+- **C is not built even where it is ruled.**  P5-R1 gives a value struct C's answer;
+  `a02` still answers `11 11 99` for `11 1 20`.
+- **B stops being one rule once C24-R1 is built.**  `a06` writes C24-R1's copy by hand:
+  `a + b` leaves `a.c` at `11`, the copied `a3` keeps `1`.
+
+**Recommended, and ruled (P5-R3): A**, after C17's form is widened.  B gives an answer that
+depends on the other operand once C24-R1 is built.  C gives the answers A gives
+wherever A compiles, and differs only by admitting a body whose text writes the
+caller in an `fn` and a copy in an `operator`; A refuses that text.  Both A and C make
+the accumulator quadratic until the builder widens C17's form, which is why the order
+holds.
 
 ## A plain enum's order — ruled (P5-R2)
 
@@ -324,6 +365,98 @@ The candidate, recorded for the owner and not built: a built-in `self` is admitt
 the OTHER operand is a type of this source.  The definition stays explicit and written
 once, nothing is commuted (a matrix times a vector must not be), and the stdlib can hold
 no definition it could collide with, since the stdlib names no type of the program.
+
+### The alternatives, run (main @ `3a1ff6f65`, both backends)
+
+- **Dispatch already keys on the pair.**  Among the left type's definitions the right
+  operand's type picks one: `V2 * float` and `V2 * V2` live side by side (`design/c04`).  B
+  adds pairs whose left is a built-in; it changes no lookup.
+- **What A cannot spell.**  `k * v` has `v * k`; `k - v` and `k / v` have no operator form at
+  all and take a named function (`design/c05`: `recip(a) * 8.0`).
+- **No program asks yet.**  No consumer defines an operator; of the 47 published libraries
+  only `time` does, with no number on the left.  The graphics libraries do their vector
+  arithmetic on `vector<float>` with named functions (`scene3d`'s `times`, tile-world-game's
+  `mul`, `drawing`'s `scaled`).
+- **Other languages** (run: [`langs/`](probes/p5-user-operators/langs/), each printing
+  `2 4 9 8` for `2.0 * a` and `10.0 - a`).  Rust admits `impl Mul<V2> for f64` because `V2`
+  is local (its orphan rule); C++ a free `operator*(double, V2)`; Python asks the right
+  operand's reflected `__rmul__` when the left declines; Ruby has `Float#*` ask the right
+  operand to `coerce`.  Read, not run: C# declares `operator *(double, V2)` inside `V2` and
+  requires one parameter to be the containing type — B's rule word for word; Kotlin an
+  extension `operator fun Double.times(V2)`; Swift a static `*` in an extension of `V2`; Lua
+  looks up `__mul` on the right operand when the left has none.  None commutes a form
+  implicitly.
+
+| | `2.0 * v`, `10.0 - v` | Rules touched | Measured |
+|---|---|---|---|
+| **A** as now | refused; write `v * 2.0`, and a named function for `10.0 - v` | none | `c01`, `c02`, `c05` |
+| **B** a built-in `self` where the other operand is a type of this source | one explicit definition per form, nothing commuted | `(Op-Home)` gains the exception `(Op-Conv)` already has | the pair lookup exists (`c04`); Rust, C++, C#, Kotlin, Swift take this shape |
+| **C** commute: `k * v` runs `v * k` | `2.0 * v` only; `10.0 - v` still has none | `(Op-Left)`'s "no form is commuted" goes | wrong for any product that does not commute (a matrix), and no language measured does it |
+| **D** ask the right operand when the left has no member | as B, through a second name or a fallback order | `(Op-Left)`'s "the right operand's type is never asked" goes | Python, Ruby and Lua do this, each with a run-time protocol (`NotImplemented`, `coerce`); loft would decide it at compile time anyway, so it is B with one more name |
+
+**Ruled — C25 (owner, 2026-12-09): B.**  It is the exception the rules already make for a conversion, for the same
+reason (no two packages can claim one definition: only the source that owns the right
+operand's type may write it, and the stdlib names no program type), and it keeps
+`(Op-Left)` whole.  Nothing that runs today changes meaning: every form B admits is refused
+now.  Since no program asks for it, when to build it is the builder's pacing.
+
+Measured: `c01`–`c05` on both backends, the four languages run, the census of operator
+definitions.  Assumed: the four languages read and not run behave as their documentation
+says; a library type as `self` (not a built-in) is left out, so that two libraries' types
+need no rule about which of them owns the pair.
+
+## A conversion at 32 bits (P5-D4) — ruled C26, B+
+
+P5-D4 found that in a `#width 32` file a type's conversion to the plain integer seemed to have
+no spelling.  It has one, but not the one the rules suggest: the build names a conversion for
+the 64-bit type it answers, whichever file defines or asks for it.  Cells in
+[`probes/p5-user-operators/width/`](probes/p5-user-operators/width/), main @ `3a1ff6f65`, both
+backends:
+
+| In a `#width 32` file | Answers |
+|---|---|
+| `operator to_integer(self: K) -> integer` (the file's `integer`, an i32) | refused: *"answers a type it names"* (`w01`) |
+| `operator to_i64(self: K) -> i64` | refused: *"answers `integer`, whose conversion is `to_integer`"* (`w02`) |
+| `operator to_integer(self: K) -> i64`, then `k as i64` | `5000000000` (`w05`) |
+| the same `K`, `k as integer` | *"Unknown cast from K to i32"* (`w06`) |
+| a 64-bit library's `to_integer` (as `time`'s `DateTime`), `s as i64` / `s as integer` | `5000000000` / *"Unknown cast from Stamp to i32"* (`w04`, `w03`) |
+| `to_single -> single`, `to_float -> f64`; `k as single`, `k as f64`, `k as float` | `3 3 3`: the regime's `float` is `single` and reaches `to_single` (`w07`) |
+
+Two rules pull apart here.  `(W-Name)`: in a regime file `integer` is the i32, and *"the name
+means the same in a CAST: `x as integer` of a float … is the i32 of it, null where the number
+does not fit"*.  `(Op-Conv)`: the definition answers exactly T, and *"a narrowed integer has no
+`to_` name"*.  The build follows `(Op-Conv)` and treats the regime's i32 as a narrowed integer,
+so `to_integer` is the 64-bit integer's name everywhere.  `(W-Name)` would make it the file's.
+
+Who defines one: 1 numeric conversion in all the libraries and consumers on this machine,
+`time`'s `operator to_integer(self: DateTime) -> integer` (milliseconds since the epoch,
+past i32), and `time` makes no `width32` claim; none of the 27 libraries that claim it
+defines one.
+
+| | `to_integer` answers | `k as integer` in a regime file | `k as i64` there | What changes |
+|---|---|---|---|---|
+| **B** as built: the 64-bit type's name | the 64-bit integer; written `-> i64` in a regime file | refused (`w06`) | the conversion (`w04`, `w05`) | nothing; the refusals of `w01` and `w06` say nothing of `-> i64` or `as i64`, which is the cure |
+| **B+** B, and `as integer` narrows | as B | the conversion, then `(W-Name)`'s narrowing: `7`, or null past i32 (`w03` null) | as B | `(W-Name)`'s cast sentence covers every conversion, not only a float's; `w01`'s refusal names `-> i64`; no working program changes |
+| **N** the file's integer, as `(W-Name)` reads | the definer's `integer`: an i32 in a regime file (`w01` accepted) | the conversion; a 64-bit library's answer narrowed by `(W-Call)`, null for `time`'s milliseconds | nothing reaches it: `i64` has no `to_` name | `w04` and `w05` stop compiling (a working program broken); a regime library cannot convert to 64 bits |
+| **I** `i64` gets its own name | as N, and `to_i64` answers the 64-bit integer | as N | `to_i64` | at 64 bits `to_integer` and `to_i64` name one type: a source may define both, and `(Op-Conv)`'s "exactly T" has two answers |
+
+**Ruled — a conversion at 32 bits (C26, owner, 2026-12-09): B+.**  It keeps the one naming
+the build already has, under which one definition serves both widths and a 64-bit library's
+conversion reaches a regime program in full (`as i64`).  It completes `(W-Name)`'s cast sentence: `as integer` in a regime file is the
+conversion and then the i32 of it, as for a float, so the natural spelling answers instead of
+being refused.  N breaks `w04`/`w05` and leaves no route to 64 bits; I gives one type two
+conversion names.
+
+Measured: `w01`–`w07` on both backends, the count of definitions.  Assumed: the narrowing
+`as integer` adds is the one `(W-Name)` states for a float, with no new message beyond the
+two refusals that change.
+
+Under B+ the cells' answers become: `w01` refused naming `-> i64`; `w03` null (`5000000000`
+does not fit an i32); `w06` `7`; `w02`, `w04`, `w05`, `w07` as today.  The rule's text:
+`(W-Name)`'s cast sentence reads "`x as integer` (`as float`) of a value that is not an
+integer (a float) is the 64-bit conversion, then the i32 (the `single`) of it, null where it
+does not fit", and `(Op-Conv)` says that in a regime file the i32 and the `single` are
+reached that way, never named.
 
 ## The accumulator: C17's second form, widened
 
@@ -537,7 +670,7 @@ Not filed; each is for the builder stream.
 | P5-G5 | Gap | a value typed as a VARIANT against one typed as its enum: `==` and `!=` are refused both ways, and the enum's `to_<type>` does not reach it, where its `plus` does | `resolve/r04`; 17 matrix cells |
 | P5-D2 | Defect (silent) | a `&V` parameter, or a local link `r = &place`, given a value-struct ELEMENT or FIELD writes a copy: the place keeps its value and nothing is said; with a `&` parameter the C backend refuses the program instead (*"the C backend does not carry this program yet: main: a link to the construct Insert"*).  A local is written.  `(B-Ref-Lvalue)` names an element and a field as places | `value/v04`, `v05` |
 | P5-D3 | Defect (refusal) | a format hole with a WIDTH before a spec of the type's own that starts with `e` or `E` — `"{m:>8eur}"`, `"{m:8e}"` — is refused with *"Problem parsing float"*: the width and the letter are read as one number.  `{m:eur}`, `{m:>12date}` and `{m:*>8x}` answer.  `(F-Spec)`: the rest reaches the operator as written | `docs/k11` |
-| P5-D4 | Defect (configuration) | at `--width 32` `operator to_integer` and `operator to_float` are refused (*"answers a type it names"*; *"answers `single`, whose conversion is `to_single`"*), and `to_i32` is refused at both widths: a conversion to the plain integer has no spelling at 32 bits, and one source cannot hold both widths.  `time` defines `operator to_integer` | `cross/x18` at `--width 32` |
+| P5-D4 | Defect (configuration) | at `--width 32` `operator to_integer` and `operator to_float` are refused (*"answers a type it names"*; *"answers `single`, whose conversion is `to_single`"*), and `to_i32` is refused at both widths: a conversion to the plain integer has no spelling at 32 bits, and one source cannot hold both widths.  `time` defines `operator to_integer` | `cross/x18` at `--width 32` — a decision, not a defect: [§ A conversion at 32 bits](#a-conversion-at-32-bits-p5-d4--ruled-c26-b) (C26) |
 | P5-D1 | Defect (leak) | `for e in v { e += d; }` rebinds as P4-R1 rules and leaves one store a round unreleased (*"NEVER FREED: 2 stores"* under the store checks; the static checker reports it) | `use/u11` |
 | P5-G1 | Gap | no operator can be put on a generic struct: `operator plus<T: Addable>(self: Pair<T>, …)` and `operator plus(self: Pair<integer>, …)` are both refused with *"can only be defined where `Pair<…>` is declared"*, in the source that declares it; the first names the type `Pair<T#3>`.  A generic FUNCTION over the same struct is admitted.  `(Op-Home)` admits a type of the same source | `design/d01` |
 | P5-G3 | Gap | a `&T` parameter of a program's type cannot be a LEFT operand: `p + d`, `-p`, `p < d` and `p += d` are refused with *"No matching operator '+' on '&V2' and 'V2'"*.  As the right operand, under `as`, under `==`, and for a built-in `T` it answers; a local link (`r = &u.pos; r += d`) does too.  `(Op-Left)` asks the operand's type, and `&` is its binding | `cross/x05`, `x05b` |
@@ -576,7 +709,7 @@ builds on it can be run:
 |---|---|---|
 | P5-R1 — a value struct is a value everywhere | `value/v01`–`v03`, `design/a02`, `everywhere/e02`, `e03`, `e05b`, `e09` | a value-struct parameter, `self` and capture against the other families: a link to one inside the callee, a record update of one, a bounded generic's `T` met by one, a hook type, a library's function given this source's value struct, a coroutine that holds one; the copy left out where nothing writes, and whether `(R-ValueLocal)` drops its gate; every `&`-to-element crossing, behind P5-D2 |
 | P5-R2 — the declaration is a plain enum's order | `design/b01`, `b03`, `b07`, `b09` | the order met by `Ordered` against a nullable enum, a keyed collection's range, a library's generic, an enum of another source; the refusal's text and the cure it names |
-| C20 — an operator's operands are `const` | — (recommended, after C17's second form) | whether the pure accumulator is the fast one; which working operators the refusal reaches |
+| C20 — an operator's operands are `const` | — (ruled A, P5-R3; built after C17's second form) | whether the pure accumulator is the fast one; which working operators the refusal reaches |
 | P4-R1, C17 — the whole write to a view; the update in place | `probes/p4-record-update/view/view_matrix.py` (60 of 84 as ruled) | [p4-record-update.md](p4-record-update.md) |
 
 **When a build lands** on `main`: re-run this batch (`one.sh`, six configurations) — a

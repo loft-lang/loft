@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — the standard library's private names beside a program's (c23-internal-names.md).
+// `OpAddInt` is not `pub` in the standard library, a program cannot call it, and cannot define it either.
+// TODAY: error: `OpAddInt` is a standard-library function, and its name is reserved for it
+fn OpAddInt(a: integer, b: integer) -> integer { 99 }
+fn main() { println("{1 + 2} {OpAddInt(1, 2)}"); }

@@ -131,7 +131,7 @@ fn drop_never_free(code: &mut Value, guarded: u32, data: &Data, report: Option<&
 /// for.  Anything else answers `false`, and so does a cycle of chain calls: a `false` keeps
 /// the guard, which frees exactly as before.
 pub(crate) fn answers_live_buffer(data: &Data, d: u32, active: &mut Vec<u32>) -> bool {
-    live_buffer_verdict(data, d, active).is_ok()
+    live_buffer_verdict(data, d, active, false).is_ok()
 }
 
 /// The frees of `buf` under `if OpDistinctStore(buf, w)`, `w = OpRefAlias(buf)` bound once:
@@ -173,7 +173,17 @@ fn witnessed_frees(
 }
 
 /// [`answers_live_buffer`], with the reason for a `false` (the report mode's census).
-fn live_buffer_verdict(data: &Data, d: u32, active: &mut Vec<u32>) -> Result<(), &'static str> {
+///
+/// `nullable` also admits an exit that answers null: the summary is then "answers its live
+/// buffer or null", which decides the guard `OpFreeRefIfDistinct(v, b)` — `v` names `b`'s store
+/// and the guard declines, or `v` is null and its free is nothing (`@FR-H-FreeNull`) — but not
+/// `OpFreeRefIfDistinct(b, v)`, which over a null `v` frees the buffer.
+fn live_buffer_verdict(
+    data: &Data,
+    d: u32,
+    active: &mut Vec<u32>,
+    nullable: bool,
+) -> Result<(), &'static str> {
     if active.contains(&d) {
         return Err("cycle");
     }
@@ -238,7 +248,7 @@ fn live_buffer_verdict(data: &Data, d: u32, active: &mut Vec<u32>) -> Result<(),
     if frees != witnessed_frees {
         return Err("freed");
     }
-    if mints != guarded_mints {
+    if mints != guarded_mints && !remint_keeps_store(code, buf, data, def.variables()) {
         return Err("unguarded mint");
     }
     let Value::Block(body) = code.unspan() else {
@@ -258,11 +268,11 @@ fn live_buffer_verdict(data: &Data, d: u32, active: &mut Vec<u32>) -> Result<(),
     // buffer) leaves the slot naming the same store.
     let kept = rebinds
         .iter()
-        .all(|val| exit_answers(data, buf, &assigns, &mut seen, active, val));
+        .all(|val| exit_answers(data, buf, &assigns, &mut seen, active, val, false));
     let all = kept
         && exits
             .iter()
-            .all(|e| exit_answers(data, buf, &assigns, &mut seen, active, e));
+            .all(|e| exit_answers(data, buf, &assigns, &mut seen, active, e, nullable));
     active.pop();
     if !kept {
         return Err("rebound");
@@ -274,6 +284,64 @@ fn live_buffer_verdict(data: &Data, d: u32, active: &mut Vec<u32>) -> Result<(),
     }
 }
 
+/// Does a mint into `buf` without the null guard keep the store a live `buf` names?  A mint
+/// over a live store makes it again in place on both backends (`alloc_record_at`,
+/// `loft_database`), so the callee still answers its caller's store — unless a live generator
+/// frame holds that store, which then mints into a fresh one (`@FR-G-Arg-Rebind`).  A frame
+/// holds the stores of the arguments it is handed, so this asks that neither `buf` nor any heap
+/// local assigned from it (the closure: the entry witness, the answer local) is handed to a
+/// call — but `buf` itself as a chain call's buffer, its last argument, which [`exit_answers`]
+/// judges — to a function value, or to an iterator.
+/// `LOFT_NO_REMINT_BUFFER_GUARDS=1` refuses every unguarded mint, as before.
+fn remint_keeps_store(
+    code: &Value,
+    buf: u16,
+    data: &Data,
+    vars: &crate::variables::Function,
+) -> bool {
+    if crate::env_once!(std::env::var_os("LOFT_NO_REMINT_BUFFER_GUARDS").is_some()) {
+        return false;
+    }
+    let mut names = vec![buf];
+    loop {
+        let mut grew = false;
+        code.any_node(&mut |n| {
+            if let Value::Set(y, val) = n
+                && !names.contains(y)
+                && vars.tp(*y).base().heap_def_nr().is_some()
+                && names.iter().any(|&x| val.reads_var(x))
+            {
+                names.push(*y);
+                grew = true;
+            }
+            false
+        });
+        if !grew {
+            break;
+        }
+    }
+    let reads = |a: &Value| names.iter().any(|&x| a.reads_var(x));
+    let is_buf = |a: &Value| matches!(a.unspan(), Value::Var(x) if *x == buf);
+    !code.any_node(&mut |n| match n {
+        Value::Call(f, args) if !data.def(*f).name().starts_with("Op") => args
+            .iter()
+            .enumerate()
+            .any(|(i, a)| reads(a) && !(i + 1 == args.len() && is_buf(a))),
+        Value::CallRef(_, args) => args.iter().any(&reads),
+        Value::Iter(..) | Value::FnRef(..) | Value::TuplePut(..) => reads(n),
+        _ => false,
+    })
+}
+
+/// Is `v` a null reference, in either spelling (`null`, `OpNullRefSentinel()`)?
+fn is_null(v: &Value, data: &Data) -> bool {
+    match v.unspan() {
+        Value::Null => true,
+        Value::Call(f, args) => args.is_empty() && data.def(*f).name() == "OpNullRefSentinel",
+        _ => false,
+    }
+}
+
 /// The exit walk of [`answers_live_buffer`].
 fn exit_answers(
     data: &Data,
@@ -282,9 +350,11 @@ fn exit_answers(
     seen: &mut Vec<u16>,
     active: &mut Vec<u32>,
     v: &Value,
+    nullable: bool,
 ) -> bool {
     match v.unspan() {
         Value::Var(x) if *x == buf => true,
+        _ if is_null(v, data) => nullable,
         Value::Var(x) => {
             if seen.contains(x) {
                 return false;
@@ -293,38 +363,41 @@ fn exit_answers(
                 return false;
             };
             seen.push(*x);
-            let all = vals
-                .iter()
-                .all(|val| exit_answers(data, buf, assigns, seen, active, val));
+            // A local's `null` is its init, which a later mint into the slot (`OpDatabase(x, …)`,
+            // not a `Set`) may follow: the null an exit may answer is the exit's own value, never
+            // a local's init.
+            let all = vals.iter().all(|val| {
+                !is_null(val, data) && exit_answers(data, buf, assigns, seen, active, val, nullable)
+            });
             seen.pop();
             all
         }
-        Value::Return(e) => exit_answers(data, buf, assigns, seen, active, e),
+        Value::Return(e) => exit_answers(data, buf, assigns, seen, active, e, nullable),
         Value::Block(b) => b
             .operators
             .last()
-            .is_some_and(|last| exit_answers(data, buf, assigns, seen, active, last)),
+            .is_some_and(|last| exit_answers(data, buf, assigns, seen, active, last, nullable)),
         Value::Insert(ls) => ls
             .last()
-            .is_some_and(|last| exit_answers(data, buf, assigns, seen, active, last)),
+            .is_some_and(|last| exit_answers(data, buf, assigns, seen, active, last, nullable)),
         Value::If(_, then, other) => {
-            exit_answers(data, buf, assigns, seen, active, then)
-                && exit_answers(data, buf, assigns, seen, active, other)
+            exit_answers(data, buf, assigns, seen, active, then, nullable)
+                && exit_answers(data, buf, assigns, seen, active, other, nullable)
         }
         Value::Call(f, args) => {
             let def = data.def(*f);
             if def.name() == "OpGetField" {
                 matches!(args.get(1).map(Value::unspan), Some(Value::Int(0)))
-                    && args
-                        .first()
-                        .is_some_and(|a| exit_answers(data, buf, assigns, seen, active, a))
+                    && args.first().is_some_and(|a| {
+                        exit_answers(data, buf, assigns, seen, active, a, nullable)
+                    })
             } else if def.name().starts_with("n_") {
                 let Some((last, rest)) = args.split_last() else {
                     return false;
                 };
                 matches!(last.unspan(), Value::Var(x) if *x == buf)
                     && !rest.iter().any(|a| a.reads_var(buf))
-                    && answers_live_buffer(data, *f, active)
+                    && live_buffer_verdict(data, *f, active, nullable).is_ok()
             } else {
                 false
             }
@@ -494,6 +567,11 @@ struct Walk<'d> {
     wide: bool,
     /// The buffers some call in the function is handed: the slots a loop's writes are read for.
     buffers: Vec<u16>,
+    /// Set on the collecting walk: it decides nothing and lists every call binding a slot
+    /// to what its callee answers with a buffer, for [`answer_slots`].
+    bindings: Option<std::cell::RefCell<Vec<Binding>>>,
+    /// The deciding walk's [`answer_slots`].
+    answer_slots: Vec<(u16, u16)>,
 }
 
 /// The live-buffer guards (@PLN239 P4 S1, widened by S3): a guard `OpFreeRefIfDistinct(v, b)`
@@ -521,21 +599,117 @@ fn drop_live_buffer(code: &mut Value, guarded: u32, data: &Data, d: u32, mode: L
         }
         false
     });
-    let w = Walk {
+    let mut w = Walk {
         data,
         d,
         guarded,
         mode,
         wide,
         buffers,
+        bindings: Some(std::cell::RefCell::new(Vec::new())),
+        answer_slots: Vec::new(),
     };
+    if wide && !crate::keys::env_set("LOFT_NO_ANSWER_SLOT_GUARDS") {
+        walk_guards(code, None, &w);
+        let bindings = w
+            .bindings
+            .take()
+            .map(std::cell::RefCell::into_inner)
+            .unwrap_or_default();
+        w.answer_slots = answer_slots(code, &bindings, data, guarded);
+    }
+    w.bindings = None;
     walk_guards(code, None, &w)
+}
+
+/// A call binding `v` to what `f` answers with buffer `b`, as the collecting walk meets it:
+/// whether `b` is live where the call runs ([`state_at`] read from the `Set` itself).
+struct Binding {
+    v: u16,
+    b: u16,
+    f: u32,
+    live: bool,
+}
+
+/// The pairs `(v, b)` whose slot `v` only ever holds null or `b`'s store (@PLN239 P4 S3b):
+/// every write of `v` is a null or a call handed `b` while `b` is live, whose callee answers
+/// its buffer or null ([`live_buffer_verdict`]); every write of `b` makes its store again in
+/// place (`OpDatabase`, `OpClear`), releases it (`OpFreeRef`), or is a null set among the
+/// function body's first statements, before any of those calls.  A store `b` held is then
+/// released through `b`, so the guard `OpFreeRefIfDistinct(v, b)` frees nothing on any path —
+/// a call in one arm of an `||`, a loop's condition, a `match` arm's early exit — where the
+/// list walk needs the binding in reach.  `LOFT_NO_ANSWER_SLOT_GUARDS=1` keeps those guards.
+fn answer_slots(code: &Value, bindings: &[Binding], data: &Data, guarded: u32) -> Vec<(u16, u16)> {
+    let database = data.def_nr("OpDatabase");
+    let clear = data.def_nr("OpClear");
+    let free = data.def_nr("OpFreeRef");
+    let top: &[Value] = match code.unspan() {
+        Value::Block(bl) => &bl.operators,
+        _ => &[],
+    };
+    let mut pairs: Vec<(u16, u16)> = Vec::new();
+    for bd in bindings {
+        if pairs.contains(&(bd.v, bd.b)) {
+            continue;
+        }
+        let mine: Vec<&Binding> = bindings.iter().filter(|o| o.v == bd.v).collect();
+        if mine.iter().any(|o| o.b != bd.b || !o.live)
+            || mine
+                .iter()
+                .any(|o| live_buffer_verdict(data, o.f, &mut Vec::new(), true).is_err())
+        {
+            continue;
+        }
+        let (v, b) = (bd.v, bd.b);
+        let binds = |n: &Value| {
+            matches!(n, Value::Set(x, val) if *x == v
+                && matches!(tail(val), Value::Call(_, a)
+                    if matches!(a.last().map(Value::unspan), Some(Value::Var(y)) if *y == b)))
+        };
+        let v_ok = !code.any_node(&mut |n| {
+            writes_slot_here(n, v, data, false)
+                && !(matches!(n, Value::Set(x, val) if *x == v && is_null(val, data))
+                    || binds(n)
+                    || is_guard(n, guarded, v, b))
+        });
+        let first_bind = top.iter().position(|st| st.any_node(&mut |n| binds(n)));
+        let opening_null = |n: &Value| {
+            first_bind.is_some_and(|fb| top[..fb].iter().any(|st| std::ptr::eq(st.unspan(), n)))
+        };
+        let b_ok = !code.any_node(&mut |n| {
+            writes_slot_here(n, b, data, false)
+                && !(matches!(n, Value::Call(op, a) if (*op == database || *op == clear || *op == free)
+                        && matches!(a.first().map(Value::unspan), Some(Value::Var(y)) if *y == b))
+                    || matches!(n, Value::Set(x, val) if *x == b && is_null(val, data)
+                        && opening_null(n)))
+        });
+        if v_ok && b_ok {
+            pairs.push((v, b));
+        }
+    }
+    pairs
 }
 
 /// The recursion of [`drop_live_buffer`]: decide this node's list, then descend with each
 /// child's [`Frame`].
 fn walk_guards(n: &mut Value, up: Option<&Ctx<'_>>, walk: &Walk<'_>) -> usize {
     let mut total = 0;
+    if let Some(found) = &walk.bindings
+        && let Value::Set(v, val) = &*n
+        && let Value::Call(f, args) = tail(val)
+        && let Some(Value::Var(b)) = args.last().map(Value::unspan)
+        && b != v
+        && !args[..args.len() - 1].iter().any(|a| a.reads_var(*b))
+        && !walk.data.def(*f).name().starts_with("Op")
+    {
+        let live = state_at(&[], 0, None, up, *b, walk.data, walk.wide) == BufState::Live;
+        found.borrow_mut().push(Binding {
+            v: *v,
+            b: *b,
+            f: *f,
+            live,
+        });
+    }
     // A `Loop` is re-entered: the buffers its body writes anywhere.
     let loop_writes: Option<Vec<u16>> = match &*n {
         Value::Loop(bl) => Some(
@@ -554,7 +728,9 @@ fn walk_guards(n: &mut Value, up: Option<&Ctx<'_>>, walk: &Walk<'_>) -> usize {
     match n {
         Value::Span(b) => total += walk_guards(&mut b.1, up, walk),
         Value::Block(bl) | Value::Loop(bl) => {
-            total += decide_list(&mut bl.operators, loop_writes.as_deref(), up, walk);
+            if walk.bindings.is_none() {
+                total += decide_list(&mut bl.operators, loop_writes.as_deref(), up, walk);
+            }
             for i in 0..bl.operators.len() {
                 let (before, rest) = bl.operators.split_at_mut(i);
                 let cx = Ctx {
@@ -706,6 +882,22 @@ fn decide_list(
             continue;
         }
         let (x, y) = (*x, *y);
+        if walk.answer_slots.contains(&(x, y)) {
+            if matches!(walk.mode, Live::Report | Live::Trace) {
+                eprintln!(
+                    "buffer-guard\t{name}\t{}\t{}\tonly null or the buffer",
+                    vars.name(x),
+                    vars.name(y)
+                );
+            }
+            if matches!(walk.mode, Live::Rewrite | Live::Trace) {
+                gone.push(gi);
+            }
+            if walk.mode != Live::Misses {
+                total += 1;
+            }
+            continue;
+        }
         // Which of the two is the answer: the one a call handed the other binds.
         let found = [(x, y), (y, x)].into_iter().find_map(|(v, b)| {
             let at = ops[..gi].iter().rposition(|st| {
@@ -721,7 +913,13 @@ fn decide_list(
             continue;
         };
         let decided = match state_at(ops, at, loop_writes, up, b, data, walk.wide) {
-            BufState::Live => match live_buffer_verdict(data, callee, &mut Vec::new()) {
+            // The answer's own guard reads null as nothing freed; the buffer's does not.
+            BufState::Live => match live_buffer_verdict(
+                data,
+                callee,
+                &mut Vec::new(),
+                x == v && nullable_answers(),
+            ) {
                 Ok(()) if !crate::keys::env_set("LOFT_NO_LIVE_BUFFER_GUARDS") => {
                     Ok("the live buffer")
                 }
@@ -795,6 +993,12 @@ fn live_buffer_misses(data: &Data, guarded: u32) {
         let mut code = data.def(d).code().clone();
         drop_live_buffer(&mut code, guarded, data, d, Live::Misses);
     }
+}
+
+/// The null exit admitted for an answer's guard ([`live_buffer_verdict`]);
+/// `LOFT_NO_NULL_ANSWER_GUARDS=1` keeps the strict summary there too.
+fn nullable_answers() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_NULL_ANSWER_GUARDS").is_some())
 }
 
 /// Is `op` the guard `OpFreeRefIfDistinct(x, y)`?

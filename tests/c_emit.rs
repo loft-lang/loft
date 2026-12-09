@@ -270,6 +270,10 @@ fn every_stdlib_native_has_a_c_arm_or_a_named_refusal() {
     let refused: &[&str] = &[
         // A retired panic stub: the parser lowers a `par` loop to the queue natives.
         "n_parallel_for",
+        // No-ops no compiler emits, declared only so the self-host port's native numbering
+        // stays put (@PLN239 P4 S6e); they go with the port's own call brackets.
+        "n_protect_store_frees",
+        "n_unprotect_store_frees",
     ];
     let mut want: Vec<String> = refused.iter().map(|s| (*s).to_string()).collect();
     want.sort();

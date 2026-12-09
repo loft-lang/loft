@@ -498,7 +498,8 @@ back, until C18 step 6); guards: the `loft-suite` cells
 ## C183 — A linked local of a recursive type lives in a head node
 
 **Decision.** A local whose type is `τ` or `τ?` for a struct `τ` on a size cycle, and which a
-`&` link names (`cur = &head`) or which is handed to a `&` parameter, is stored as the field `f`
+`&` link names that is also re-pointed into a field (`cur = &head; cur = &cur.next`) or which is
+handed to a `&` parameter, is stored as the field `f`
 of a record of its own, `__head<τ> { f: τ? }`, made at function entry with `f` absent.  Every
 use of the name is that field's use.  So every place a link to a list or tree node can name is a
 field, a re-point from the local to a child (`cur = &cur.next`) changes no kind, writes nothing,
@@ -514,8 +515,9 @@ parameter), one copied whole (`x = head` copies where `x = h.f` views), and one 
 captures.  A link that names such a local AND a field is refused at the bind of the local, the
 way a text link that names two kinds of place is.  A struct-enum `τ` on a size cycle holds its
 own type out of line too (`Neg { e: Expr }`), and its local takes the head node where a link
-that names it is also re-pointed into a variant's child: its link then reads `τ?` as a struct
-local's does, so a link that never steps keeps the frame slot and the type it had.  **Why.** A link that started at a frame slot
+that names it is also re-pointed into a variant's child.  Such a link reads `τ?`; a link that
+never steps keeps the frame slot and reads the local's own type (`(B-Ref-Intro)`), so the head
+node is not seen in a type.  **Why.** A link that started at a frame slot
 and stepped into a child field had to change its kind on the way, which the run-time slot tag
 did (`SLOT_FIELD_BIT`) or which wrote the local (P3-D1).  The head node is what a programmer
 writes by hand for the same walk, and it is right in every cell of the head-node matrix

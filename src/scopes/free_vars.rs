@@ -1055,7 +1055,7 @@ impl Scopes<'_> {
             // place)` is a bare `DbRef` copy, which is why the hoist adds no
             // ownership.  A CALL tail already delivers through its hidden
             // buffer, and hoisting one instead engaged the store-transfer
-            // machinery (`protect_store_frees` + `CopyRefOrNull`) around a
+            // machinery (a call bracket + `CopyRefOrNull`) around a
             // borrowed argument, which over-froze the caller's store
             // ("Delete on locked store", `return-borrow-of-mutated-arg`).  A
             // bare `Var` is excluded because the fast path above already

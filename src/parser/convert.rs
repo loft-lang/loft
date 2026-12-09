@@ -311,6 +311,24 @@ impl Parser {
         }
     }
 
+    /// Is every VALUE position of `code` a VECTOR SLICE, recognised by the step block its
+    /// builder names (`"Vector Index"`, `parse_vector_index` and a match's rest capture)?
+    /// [`Parser::slice_shaped`] answers the node shape, and a format hole's loop
+    /// (`"{for x in v { x }}"`) has that shape too: its step is an `"Iter For"` block, which
+    /// the format renders element by element (`(F-Render)`, the format loop), never as a
+    /// materialised vector.  Any leaf another builder made answers no, so its own rendering
+    /// stays.
+    pub(crate) fn vector_slice_marked(code: &Value) -> bool {
+        match code.unspan() {
+            Value::Iter(_, _, n, _) => {
+                matches!(n.as_ref(), Value::Block(bl) if bl.name == "Vector Index")
+            }
+            Value::If(_, a, b) => Self::vector_slice_marked(a) && Self::vector_slice_marked(b),
+            Value::Block(bl) => bl.operators.last().is_some_and(Self::vector_slice_marked),
+            _ => false,
+        }
+    }
+
     /// Materialise each slice leaf of `code` (see [`Parser::slice_shaped`]) into a hidden
     /// local read in its place, and retype the blocks and `if`s on the way as the vector.
     ///
@@ -945,17 +963,23 @@ impl Parser {
             want.clone()
         } else {
             if !self.first_pass {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "Cannot form a range cursor over `{}`",
-                    spec.from_tp.source_name(&self.data)
-                );
+                // `@FR-I-Range`, `@FR-I-Enum` — the loop's answer for the same start.
+                let why = self.range_start_refusal(&spec.from_tp).unwrap_or_else(|| {
+                    format!(
+                        "Cannot form a range cursor over `{}`",
+                        spec.from_tp.source_name(&self.data)
+                    )
+                });
+                diagnostic!(self.lexer, Level::Error, "{why}");
             }
             *code = Value::Null;
             return Some(false);
         };
-        let snippet = if spec.open_end {
+        let snippet = if spec.open_end && spec.rev {
+            // Only a plain enum's reversed open range gets here (`@FR-I-Enum`); over integers
+            // the parse refused it.
+            "(a: __cursor_source) -> iterator<__cursor_item> { for e in rev(a..) { yield e; } }"
+        } else if spec.open_end {
             "(a: __cursor_source) -> iterator<__cursor_item> { for e in a.. { yield e; } }"
         } else if spec.rev && spec.inclusive {
             "(a: __cursor_source, b: __cursor_till) -> iterator<__cursor_item> { for e in rev(a..=b) { yield e; } }"
@@ -1940,7 +1964,7 @@ impl Parser {
                 if let Some(linked) = self.slot_cell_argument(should, &orig) {
                     *code = linked;
                 } else if let Value::Var(v) = orig {
-                    self.note_linked_local(v);
+                    self.note_handed_local(v);
                     // @PLN167 decision 1 — handed to a `&` parameter, a narrow local holds its
                     // field encoding from here on (`Variable::linked_narrow`).
                     self.vars.set_linked_narrow(v);

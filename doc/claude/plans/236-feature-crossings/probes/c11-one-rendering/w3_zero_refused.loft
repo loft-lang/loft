@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C11 probe — a width on a type with its own to_text: (F-Spec), the field-shaping front pads, the rest reaches the operator (c11-one-rendering.md).
+// a to_text(self) owns no spec: a zero pad is refused.
+// EXPECT: error: Zero-padding has no effect on M
+struct M { a: integer }
+operator to_text(self: M) -> text { "M{self.a}" }
+fn main() { m = M { a: 1 }; println("[{m:05}]"); }

@@ -797,7 +797,9 @@ impl Parser {
         // nothing, the recorded span covering `dem` instead).
         let mut call_pos = *name_pos;
         let qualified = self.lexer.has_token("::");
-        let nm = if qualified {
+        // `lib::Enum::Variant`: the enum a library qualifier names, when a second `::` follows.
+        let mut lib_enum = u32::MAX;
+        let mut nm = if qualified {
             source = self.data.get_source(name);
             // A package qualifying a call with its OWN name means "in this file".
             // `use_names` never holds the main file, so the lookup above misses and
@@ -826,11 +828,36 @@ impl Parser {
         } else {
             name.to_string()
         };
+        // `lib::Enum::Variant` reaches what `Enum::Variant` does after `use lib::*`
+        // (`@FR-F-Surface`: a library's surface by either spelling, loft#2863).  The enum's own
+        // reach was asked above; its variants are part of it.
+        if source != u16::MAX && self.lexer.peek_token("::") {
+            let e = self.data.source_nr(source, &nm);
+            let is_enum = e != u32::MAX
+                && (self.data.def_type(e) == DefType::Enum
+                    || self.data.def_type(e) == DefType::TypeTemplate);
+            if is_enum {
+                self.lexer.has_token("::");
+                if let Some((variant, variant_pos)) = self.lexer.has_identifier_pos() {
+                    call_pos = variant_pos;
+                    lib_enum = e;
+                    nm = variant;
+                } else {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "Expecting a variant of {nm} after ::"
+                    );
+                }
+            }
+        }
         // @PLN22 Phase 1 — for a qualified `Enum::Variant` (the qualifier is a
         // local enum, not a library), the variant is resolved WITHIN that enum
         // via the variant_of chokepoint inside parse_constant_value, so it keeps
         // working once variants are no longer globally keyed (step 4).
-        let qualifier_enum = if qualified && source == u16::MAX {
+        let qualifier_enum = if lib_enum != u32::MAX {
+            lib_enum
+        } else if qualified && source == u16::MAX {
             let q = self.data.def_nr(name);
             // A GENERIC enum's template qualifies its variants too (`Tree.Leaf`): the instance
             // the variant belongs to comes from the target, in `parse_constant_value`
@@ -5198,6 +5225,17 @@ impl Parser {
         in_type: Type,
         reverse: bool,
     ) -> Type {
+        // `@FR-I-Range`, `@FR-I-For` — `x` is the VALUE, and a range's bounds are values taken
+        // once: a bound held behind a `&` (a `&integer` parameter) types the range by what it
+        // refers to.  Typed `&integer`, the hidden start, the counter and `x` were references
+        // to the caller's variable, so each step wrote it: `a..=5` answered `null` and left the
+        // caller's `4` at `6`, `a..6` never ended, and the C backend refused the program.
+        let in_type = match in_type {
+            Type::RefVar(pointee) => *pointee,
+            // A `τ?` start keeps its `?`: the bound's absence is `(I-RangeNull)`'s to judge.
+            nullable @ Type::Optional(_) => nullable,
+            other => other,
+        };
         let mut incl = self.lexer.has_token("=");
         // A range over no subject (`a..b`), as against a slice (`v[a..b]`): read before the
         // subject is named below.
@@ -5277,19 +5315,14 @@ impl Parser {
                 open_end_tp = Some(in_type.base().clone());
             }
         }
-        // `@FR-I-RangeFrom` — `rev(a..)` over integers or characters has no last value to
-        // start from, so it is refused, in the words the cursor spelling uses.  Read as an
-        // expression, the `)` closing the `rev(` gave a null end and a misleading "a range bound
-        // is `null`".  An enum's open range ends at its last variant, and a slice's at the
-        // subject's length: neither is refused here.
-        if reverse
-            && *data == Value::Null
-            && !incl
-            && !open_end
-            && self.lexer.peek_token(")")
-            && !matches!(in_type.base(), Type::Enum(..))
-        {
-            if !self.first_pass {
+        // `rev(a..)`: the `)` closing the `rev(` ends the range, so its end is OPEN — read as
+        // an expression, that `)` gave a null end.  `@FR-I-Enum` — a plain enum's open end is
+        // its last variant, so `rev(Gr..)` walks down from it (the enum lowering below sets the
+        // end).  `@FR-I-RangeFrom` — over integers or characters there is no last value to
+        // start from, so it is refused, in the words the cursor spelling uses.  A slice's open
+        // end is the subject's length, read below.
+        if reverse && *data == Value::Null && !incl && !open_end && self.lexer.peek_token(")") {
+            if !self.first_pass && !matches!(in_type.base(), Type::Enum(..)) {
                 diagnostic!(self.lexer, Level::Error, "{REV_OPEN_RANGE}");
             }
             open_end = true;
@@ -5318,8 +5351,39 @@ impl Parser {
             in_type.clone()
         } else {
             till_at = Some(*self.lexer.peek_pos());
-            self.expression(&mut till)
+            if self.range_end_casts_to_cursor() {
+                // `@FR-I-Cursor` — refused once; the end is read and then stood in for by the
+                // start, so the cursor it became is not compared with the counter.
+                self.refuse_range_end_cast();
+                self.expression(&mut till);
+                till = expr.clone();
+                in_type.clone()
+            } else {
+                self.expression(&mut till)
+            }
         };
+        // `@FR-I-Range`, `@FR-I-Enum` — a range walks integers, characters or a plain enum's
+        // variants.  Any other start is refused here, once, before the lowering below builds the
+        // counter's `+ 1` and its compare with the end, whose operator errors were all a reader
+        // got for `Ci { r: 1 }..`, `"a".."c"` or `true..false`; a `float` start ran on the
+        // interpreter and was refused by the C backend.  The start then stands in at `0`, so
+        // nothing cascades from it.
+        till_tp = match till_tp {
+            Type::RefVar(pointee) => *pointee,
+            // A `τ?` end keeps its `?`, as the start does.
+            nullable @ Type::Optional(_) => nullable,
+            other => other,
+        };
+        let mut in_type = in_type;
+        if *data == Value::Null
+            && let Some(why) = self.range_start_refusal(&in_type)
+        {
+            diagnostic!(self.lexer, Level::Error, "{why}");
+            *expr = Value::Int(0);
+            till = Value::Int(0);
+            in_type = crate::data::I64.clone();
+            till_tp = crate::data::I64.clone();
+        }
         // `@FR-I-Enum` — a range of a plain enum's variants (`Red..=Blue`, `Green..`) walks
         // them in declaration order: the range runs over their ordinals `1..=n`, and only the
         // value the loop binds is the variant again (below).  An open end is the last variant.
@@ -5968,12 +6032,22 @@ impl Parser {
             let mut till = Value::Null;
             let till_tp = if open_end {
                 Type::Null
+            } else if self.range_end_casts_to_cursor() {
+                // `@FR-I-Cursor` — `rev(a..b as iterator<T>)`: refused once, the end stood in
+                // for by the start.
+                self.refuse_range_end_cast();
+                self.expression(&mut till);
+                till = val.clone();
+                tp.clone()
             } else {
                 self.expression(&mut till)
             };
             self.reverse_iterator = outer_rev;
             self.lexer.token(")");
-            if open_end {
+            // `@FR-I-Enum` — a plain enum's open end is its last variant, so its reversed
+            // cursor walks down from it; over integers or characters it is refused
+            // (`@FR-I-RangeFrom`).
+            if open_end && !matches!(tp.base(), Type::Enum(..)) {
                 if !self.first_pass {
                     diagnostic!(self.lexer, Level::Error, "{REV_OPEN_RANGE}");
                 }
@@ -5987,7 +6061,7 @@ impl Parser {
                 till,
                 till_tp,
                 inclusive: incl,
-                open_end: false,
+                open_end,
                 rev: true,
                 whole_enum: None,
             });
@@ -6004,6 +6078,55 @@ impl Parser {
             self.rev_cursor_pending = true;
         }
         tp
+    }
+
+    /// `@FR-I-Range`, `@FR-I-RangeFrom`, `@FR-I-Enum` — why a range cannot start at a value of
+    /// `tp`, or `None` when it can.  A range walks integers, characters and the variants of an
+    /// enum without fields; a fielded enum or one of its variants gets `(I-Enum)`'s refusal.
+    /// Only the value kinds no range rule names are refused: an unresolved type (`Unknown`, the
+    /// first pass), the poison `Never`, a `null` start (`(I-RangeNull)` refuses it in its own
+    /// words) and any kind not listed here are left to the lowering.
+    pub(crate) fn range_start_refusal(&self, tp: &Type) -> Option<String> {
+        let tp = tp.peel_link();
+        let fielded = match tp {
+            Type::Enum(e, true, _) => Some(*e),
+            Type::Reference(..) => match self.variant_parent_enum(tp) {
+                Some(Type::Enum(e, _, _)) => Some(e),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(e) = fielded {
+            return Some(format!(
+                "`for` walks the variants of an enum without fields, and `{}`'s variants carry \
+                 fields — `type_of(x).variants` lists their names",
+                self.data.def(e).name
+            ));
+        }
+        matches!(
+            tp,
+            Type::Boolean
+                | Type::Float
+                | Type::Single
+                | Type::Text(_)
+                | Type::Reference(..)
+                | Type::Vector(..)
+                | Type::Iterator(..)
+                | Type::Sorted(..)
+                | Type::Index(..)
+                | Type::Radix(..)
+                | Type::Trie(..)
+                | Type::Hash(..)
+                | Type::Function(..)
+                | Type::Tuple(_)
+        )
+        .then(|| {
+            format!(
+                "a range walks integers, characters or the variants of an enum without fields, \
+                 and this one starts at a `{}`",
+                tp.source_name(&self.data)
+            )
+        })
     }
 
     pub(crate) fn parse_in_range(
@@ -7804,8 +7927,13 @@ impl Parser {
         } else {
             "literal"
         };
-        self.check_visibility(built, td_nr, usize::MAX);
-        self.refuse_building_a_name_only_type(td_nr);
+        // `@FR-F-Visible` — an update is the copy and the field writes it stands for
+        // (`@FR-B-Copy`), so it is admitted where they are: it builds nothing the base did not
+        // hold, and each named field is checked as the write it is (`parse_object_update`).
+        if !self.literal_is_update() {
+            self.check_visibility(built, td_nr, usize::MAX);
+            self.refuse_building_a_name_only_type(td_nr);
+        }
         // @PLN25 single-payload: a `__nullable<S>::Some` variant's body uses S's field names,
         // which live in the inline `payload` field — not `Some`'s direct fields {enum, payload}.
         // Allocate the `Some` record, set the discriminant present, and parse the body as a
@@ -7894,6 +8022,16 @@ impl Parser {
             }
             _ => None,
         };
+        // `@FR-B-Copy` — the PLACE an update is assigned to (`v[i] = U { …, ..v[i] }`), when
+        // the literal is the assignment's whole value: an update whose base is that place is
+        // written into it (`Parser::parse_object_update`).  Pass 2, as the literal's own
+        // in-place road below.
+        let update_place = (!self.first_pass
+            && hint_is_the_whole_value
+            && matches!(code.unspan(), Value::Call(..))
+            && crate::use_analysis::projection_root_field_place(&self.data, code)
+                .is_some_and(|place| !self.vars.is_compiler_generated(place.0)))
+        .then(|| code.clone());
         // `@FR-B-Copy` — `E { ..base }` on a struct-enum is the whole-value copy, the update
         // road with no named fields (loft#2728).
         if self.data.def_type(td_nr) == DefType::Enum {
@@ -7909,6 +8047,7 @@ impl Parser {
                 .contains(&(self.context, literal_pos.line, literal_pos.pos))
         {
             self.lexer.revert(link);
+            self.update_place = update_place;
             return self.parse_object_update(td_nr, code, update_dest, &literal_pos);
         }
         // A literal written into a PROJECTION place (`o.f = S { … }`) builds THERE — the field
@@ -8238,6 +8377,7 @@ impl Parser {
                     .insert((self.context, literal_pos.line, literal_pos.pos));
                 self.lexer.revert(link);
                 self.abandon_work_refs(work, work_p2);
+                self.update_place = update_place;
                 return self.parse_object_update(td_nr, code, update_dest, &literal_pos);
             }
             if !self.parse_object_field(
@@ -8745,6 +8885,81 @@ impl Parser {
     /// wanted — a base typed as the ENUM is refused, naming the checked cast
     /// (`..(n as V)` inside `if n is V`) that names the variant statically.  A whole
     /// struct-enum `E { ..base }` is this road with no named fields (loft#2728).
+    /// `@FR-B-Copy` — may evaluating `value` run a function value: call one, through a local or
+    /// a field (`g()`, `h.f()`), or hand one on (`call(g)`)?  A function value writes what it
+    /// captured, and `find_written_vars` reads only the `&` parameters of a call through one,
+    /// so such a value may write a record no walk of it names
+    /// (`g = fn() { u.name = "elf"; 1 }; u = U { hp: call(g), ..u }`).  A variable whose type
+    /// pass 1 does not know yet answers no there; pass 2 asks again.
+    fn runs_a_function_value(&self, value: &Value) -> bool {
+        value.any_node(&mut |n| match n {
+            Value::CallRef(..) | Value::FnRef(..) | Value::FnRefDnr(_) => true,
+            Value::Var(v) => {
+                *v < self.vars.count() && matches!(self.vars.tp(*v).base(), Type::Function(..))
+            }
+            _ => false,
+        })
+    }
+
+    /// `@FR-B-Copy` — must a staged update keep the copy after all?  Yes where evaluating a value
+    /// may WRITE one of `roots` (the destination, or every variable a place names) or a
+    /// variable viewing its store: the copy reads the base before any
+    /// value runs.  A value read from the base needs nothing here — its temporary is an
+    /// author's bind (`Function::author_binds`), so where a field write would change what it
+    /// views (an exchange of two children) the copy rule copies it, as it copies `s = u.j`.
+    /// Each stage is walked whole, the bind of its temporary included: the temporaries
+    /// (`temps`) are not watched, so their own writes answer nothing.  `find_written_vars`
+    /// follows a call into its callee's writes of the parameter it is handed; a function value,
+    /// called or handed on, counts as a write, since what it captured is out of that walk's
+    /// sight: a copy is never wrong, only slower.
+    fn stages_need_the_copy(&self, stages: &[Value], temps: &[u16], roots: &[u16]) -> bool {
+        // A temporary bound to a read of the base views its store, so it is one of the base's
+        // viewers; its own bind is no write of the base.
+        let mut watched: Vec<u16> = roots.to_vec();
+        for root in roots {
+            watched.extend(
+                self.vars
+                    .store_viewers(*root)
+                    .into_iter()
+                    .filter(|v| !temps.contains(v)),
+            );
+        }
+        let mut written = crate::fxhash::FxHashSet::default();
+        let mut cache = crate::fxhash::FxHashMap::default();
+        for stage in stages {
+            if self.runs_a_function_value(stage) {
+                return true;
+            }
+            crate::parser::find_written_vars(
+                stage,
+                &self.data,
+                &self.vars,
+                &mut written,
+                &mut cache,
+            );
+        }
+        watched.iter().any(|w| written.contains(w))
+    }
+
+    /// Is the literal at the lexer's `{` one pass 1 recorded as an update (`S { …, ..base }`)?
+    /// Keyed as `parse_object_inner` keys it, by the position after the brace; looked at, not
+    /// consumed.  Pass 1 answers no: it has not met the `..` yet.
+    fn literal_is_update(&mut self) -> bool {
+        // Answered without a link where it can be: a link records a token, and most literals
+        // are no update.
+        if self.first_pass || self.update_literals.is_empty() || !self.lexer.peek_token("{") {
+            return false;
+        }
+        let link = self.lexer.link();
+        let is_update = self.lexer.has_token("{") && {
+            let pos = *self.lexer.pos();
+            self.update_literals
+                .contains(&(self.context, pos.line, pos.pos))
+        };
+        self.lexer.revert(link);
+        is_update
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one road: the destination, the named fields as assignments, the base and its four refusals, the bind"
@@ -8756,6 +8971,17 @@ impl Parser {
         dest: Option<u16>,
         literal_pos: &crate::lexer::Position,
     ) -> Type {
+        // This parse stages its named fields (`update_staged_next`, set by the retry
+        // below); taken at once, so an update nested in a field value parses as its own.
+        let staged = std::mem::take(&mut self.update_staged_next);
+        // The place this update is assigned to, if any (`update_place`): staged, its named
+        // fields are written into it.
+        let place = std::mem::take(&mut self.update_place);
+        let place_root = place
+            .as_ref()
+            .and_then(|p| crate::use_analysis::projection_root_field_place(&self.data, p))
+            .map(|p| p.0);
+        let place_mode = staged && place_root.is_some();
         let link = self.lexer.link();
         let work = self.vars.work_ref();
         let work_p2 = self.vars.work_ref_p2();
@@ -8791,18 +9017,27 @@ impl Parser {
             self.data.def(td_nr).returned().clone()
         };
         self.data.set_referenced(td_nr, self.context, Value::Null);
-        let (dest, fresh) = match dest {
-            Some(v) => (v, false),
-            None => (self.vars.work_refs_p2(&ret, &mut self.lexer), true),
+        // In place mode the destination is the place's root variable, and the fields are
+        // written through the place itself (`receiver`).
+        let (dest, fresh) = match (dest, place_root) {
+            (Some(v), _) => (v, false),
+            (None, Some(root)) if place_mode => (root, false),
+            (None, _) => (self.vars.work_refs_p2(&ret, &mut self.lexer), true),
+        };
+        let receiver = match &place {
+            Some(p) if place_mode => p.clone(),
+            _ => Value::Var(dest),
         };
         // A whole-enum copy types its destination as the enum in both passes: a pass-1 bind
         // from a variant base would type it as the variant.
-        if (!self.first_pass || whole_enum) && self.vars.tp(dest).is_unknown() {
+        if !place_mode && (!self.first_pass || whole_enum) && self.vars.tp(dest).is_unknown() {
             self.change_var_type(dest, &ret);
         }
         let parent_tp = Type::Reference(td_nr, crate::data::Deps::none()).depending(dest);
-        // The named fields, each as the assignment `dest.f = e`.
+        // The named fields, each as the assignment `dest.f = e`; staged, each value bound first.
         let mut writes: Vec<Value> = Vec::new();
+        let mut staged_values: Vec<Value> = Vec::new();
+        let mut stage_temps: Vec<u16> = Vec::new();
         let mut reads_dest = false;
         loop {
             if self.lexer.peek_token("..") {
@@ -8860,19 +9095,70 @@ impl Parser {
                     let mut discard = Value::Null;
                     self.expression(&mut discard);
                 }
+            } else if !self.data.def(td_nr).attributes()[nr].mutable {
+                // `@FR-B-Copy` — an update is `d = base; d.f = e;`, so a key field named in it
+                // is a key write; its cure is not the bare write's "create a record" (the
+                // update IS one) but the literal that names every field.
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "an update keeps its base's key field {name}.{field} — to place a \
+                         record under another key, name every field: `{name} {{ {field}: …, … }}`"
+                    );
+                }
+                // The value is still read (a shorthand reads the local of the field's name).
+                if shorthand {
+                    self.lexer.revert(field_link);
+                }
+                let mut discard = Value::Null;
+                self.expression(&mut discard);
             } else {
                 if shorthand {
                     self.lexer.revert(field_link);
                 }
-                self.check_visibility("literal-field", td_nr, nr);
+                // The write `d.f = e` the update stands for (`@FR-F-Visible`).
+                self.check_visibility("field", td_nr, nr);
                 let f_type = self.data.attr_type(td_nr, nr);
-                let to = self.get_field(td_nr, nr, Value::Var(dest));
+                let to = self.get_field(td_nr, nr, receiver.clone());
                 let mut target = to.clone();
                 // A value that names the destination reads what it HELD (the field values are
                 // computed before the update stores, `(E-Asgn)`), but in place the bind and
                 // the earlier writes have already replaced it: watch for it, as a rebuilt
                 // literal's collection member does (`Parser::rebuild_watch`).
-                let outer_watch = (!fresh).then(|| self.arm_rebuild_watch(dest));
+                let outer_watch = (!fresh && !staged).then(|| self.arm_rebuild_watch(dest));
+                if staged {
+                    // Staged: the value is bound first, `s = e` — a bind copies (`(B-Copy)`),
+                    // so it holds what the base held — and the field is written from it once
+                    // every value is bound.  Named for its site, so pass 2 may stage a literal
+                    // pass 1 did not (`Function::site_temp`).
+                    let site = {
+                        let p = self.lexer.peek_pos();
+                        (p.line, p.pos)
+                    };
+                    let tmp = self.vars.site_temp(
+                        ("upd_stage", "upd_stage_late"),
+                        site,
+                        self.first_pass,
+                        &f_type,
+                        &mut self.lexer,
+                    );
+                    self.vars.defined(tmp);
+                    self.vars.author_binds.insert(tmp);
+                    stage_temps.push(tmp);
+                    let mut stage = Value::Var(tmp);
+                    self.parse_assign_op(
+                        &mut stage,
+                        "=",
+                        &f_type,
+                        &Value::Var(tmp),
+                        Type::Null,
+                        tmp,
+                        false,
+                    );
+                    staged_values.push(stage);
+                    self.preset_rhs = Some((Value::Var(tmp), self.vars.tp(tmp).clone()));
+                }
                 self.parse_assign_op(
                     &mut target,
                     "=",
@@ -8882,6 +9168,11 @@ impl Parser {
                     u16::MAX,
                     false,
                 );
+                self.preset_rhs = None;
+                // A value that runs a function value may write the base without naming it
+                // (`hp: call(g)`, `g` writing its captured `u`): it is staged, and the stage
+                // keeps the copy (`Parser::stages_need_the_copy`).
+                reads_dest |= !fresh && !staged && self.runs_a_function_value(&target);
                 if let Some((w, hit)) = outer_watch {
                     reads_dest |= self.rebuild_watch_hit;
                     self.rebuild_watch = w;
@@ -8947,6 +9238,50 @@ impl Parser {
         // parameter view a record that lives elsewhere; written over in place, the update
         // wrote the element or the matched subject, and a parameter read null after it.  So
         // the copy is built apart and the name bound to it, as a literal or a call is.
+        // `@FR-B-Copy`, `(E-Asgn)` — an update assigned to a place whose base is that same
+        // place (`v[i] = U { hp: v[i].hp + 1, ..v[i] }`, `h.u = U { …, ..h.u }`) is written into
+        // it, each value bound first, as a local's self-update is: the fields not named are the
+        // place's already.  Built apart, it copied the place out and the result back.  The
+        // place must be spelled with reads only (`fit::same_place`: locals, constants,
+        // `OpGet…`), so writing through it again names the same record.
+        if fresh
+            && !staged
+            && ends_here
+            && let Some(p) = place.as_ref()
+            && place_root.is_some()
+            && crate::parser::fit::same_place(&self.data, &base, p)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_STAGE").is_some())
+        {
+            self.lexer.revert(link);
+            self.abandon_work_refs(work, work_p2);
+            self.update_staged_next = true;
+            self.update_place = place;
+            return self.parse_object_update(td_nr, code, None, literal_pos);
+        }
+        if place_mode {
+            // Every variable the place names — the container, an index — must stay as it is
+            // while the values run, or the writes would land elsewhere.
+            let mut roots = Vec::new();
+            if let Some(p) = place.as_ref() {
+                p.walk(&mut |n| {
+                    if let Value::Var(v) = n
+                        && !roots.contains(v)
+                    {
+                        roots.push(*v);
+                    }
+                });
+            }
+            if !crate::parser::fit::same_place(&self.data, &base, &receiver)
+                || self.stages_need_the_copy(&staged_values, &stage_temps, &roots)
+            {
+                self.lexer.revert(link);
+                self.abandon_work_refs(work, work_p2);
+                return self.parse_object_update(td_nr, code, None, literal_pos);
+            }
+            staged_values.append(&mut writes);
+            *code = Value::Insert(staged_values);
+            return Type::Rewritten(Box::new(Type::Reference(td_nr, crate::data::Deps::none())));
+        }
         if !fresh && self.rebinds_its_view(dest) {
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
@@ -8964,6 +9299,35 @@ impl Parser {
             && self.vars.is_argument(dest)
             && matches!(self.vars.tp(dest).base(), Type::RefVar(_))
             && !self.is_hidden_param(dest);
+        // `@FR-B-Copy`, `(E-Asgn)` — an update of a local from itself whose named fields read it
+        // (`u = U { hp: u.hp + 1, ..u }`) is written in place when each value is bound first:
+        // the fields not named are the base's already, and every value reads what the base
+        // held.  Built apart instead, it paid a copy in and a copy back.  A value that may WRITE
+        // the base (`hp: bump(u)`, a call handed it, a closure call) keeps the copy, which reads
+        // the base before any value runs (`Parser::stages_need_the_copy`).
+        // `LOFT_NO_UPDATE_STAGE=1` builds every such update apart.
+        let self_update = matches!(base.unspan(), Value::Var(v) if *v == dest);
+        if !fresh
+            && !staged
+            && reads_dest
+            && ends_here
+            && !into_caller
+            && self_update
+            && !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_STAGE").is_some())
+        {
+            self.lexer.revert(link);
+            self.abandon_work_refs(work, work_p2);
+            self.update_staged_next = true;
+            return self.parse_object_update(td_nr, code, Some(dest), literal_pos);
+        }
+        if staged
+            && !self.first_pass
+            && self.stages_need_the_copy(&staged_values, &stage_temps, &[dest])
+        {
+            self.lexer.revert(link);
+            self.abandon_work_refs(work, work_p2);
+            return self.parse_object_update(td_nr, code, None, literal_pos);
+        }
         if !fresh && (!ends_here || reads_dest || into_caller) {
             self.lexer.revert(link);
             self.abandon_work_refs(work, work_p2);
@@ -9079,6 +9443,7 @@ impl Parser {
             }
             ops.push(bind);
         }
+        ops.append(&mut staged_values);
         ops.append(&mut writes);
         // The literal's value is the record it names: a struct or a variant, or a whole enum.
         let value_tp = |deps| {

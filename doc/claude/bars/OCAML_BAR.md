@@ -55,7 +55,7 @@ it.
 | C8 head/tail pattern | **PASS** | as written: `[]` with `[x, ..rest]` covers every length, `(M-Total)`'s vector clause (loft-lang/plans#202 P4; suite `matching/M-Total`).  The probe's `fn sum` still collides with the reserved stdlib name — spell it `total` |
 | D1 generic return smuggles null | FAIL — a DECIDED edge | `formal/types.md` (N-Index) trusts a constant index by contract (@C80) |
 | D2 empty-stub default | **PASS (warns)** | emits `warning[empty-body-return]` (denied under `LOFT_DENY_WARNINGS=1`), steering stubs to `{ 0.0 }` while keeping `@C80` default semantics |
-| E1, E2 structural sharing | not measured | `memory_used()` does not exist; a recursive enum links nodes bound to locals (A5b), so the probes need a new design before they measure sharing |
+| E1, E2 structural sharing | WONTFIX — by design | a kept old version is a copy (`@FR-B-Copy`): 200 nodes put in front of a kept list of 100,000 take 804 ms (829 native), and 0 ms where the old list is given up.  Sharing is the by-index form, nodes in one vector and a version an index: 4,000 inserts keeping every version take 11 ms (2 native), against 2,766 (2,262) for the update form keeping one.  [§ Tier E](#tier-e--structural-sharing--design-negotiable-as-a-tier) |
 | F1 missing combination named | changed | a definition over a plain-enum VALUE is refused at the declaration (*"'Rock' is a value of the plain enum 'Hand', not a type … take a 'Hand' and 'match' on its value"*) |
 | F2 enum-level fallback | **PASS** | `match (a, b) { (Rock, Scissors) => true, …, _ => false }` over the plain enum |
 | H1 functional record update | **PASS** | `Unit { hp: 0, ..u }` as written: a copy of `u` with `hp` written, `u` kept, lowered to `d = u; d.hp = 0;` (loft-lang/plans#202 P2; suite `binding/B-Copy`).  A variant updates the same way when the base's static type IS that variant (`c: Circle`, or `..(s as Circle)` inside `if s is Circle`); an enum-typed base is refused |
@@ -714,6 +714,15 @@ whether *some* opt-in mechanism (a refcounted immutable node type, a
 asymptotic cost. If the answer is "no, by design", record it and mark the tier
 WONTFIX. These probes use the memory diagnostics (`stdlib-memory-diagnostics`);
 adapt the metric call to whatever it exposes.
+
+**Verdict: WONTFIX, by design.**  An update copies its base (`@FR-B-Copy`); where the base
+ends at the update the copy is left out (@PLN236 C17), but a kept old version is a copy,
+so E1's cons and E2's insert cost O(n) when the old structure stays.  What gives O(path)
+with every version kept is the by-index form: the nodes in one vector, a node's links and
+a version's root are indices, and an insert appends the copied path.  The timings, by
+`probes/p4-record-update/cost/t09`, `t12` and `e12` under
+[plans/236-feature-crossings](../plans/236-feature-crossings/p4-record-update.md), are in
+the evaluation row.
 
 ### E1_persistent_cons_is_O1
 

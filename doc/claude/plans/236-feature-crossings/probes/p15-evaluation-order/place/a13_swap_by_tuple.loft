@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// A tuple assignment reads both right sides before it writes.
+// EXPECT: 2 1
+struct P { a: integer, t: text }
+fn wi(x: &integer) -> integer { x += 1; 1 }
+fn nxt(x: &integer) -> integer { x += 1; x - 1 }
+fn main() { a = 1; b = 2; (a, b) = (b, a); println("{a} {b}"); }

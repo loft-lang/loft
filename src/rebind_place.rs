@@ -29,7 +29,8 @@
 //! every exit answers the parameter that receives x or is a literal built into the
 //! unpromoted `__retbuf` whose writes consult the parameter only through the staged temps
 //! that precede them or the self-view replace of the same vector field, and no vector
-//! field keeps a zeroing default.  A chain exit, a text or reference field read off the
+//! field keeps a zeroing default.  An update of that parameter, `S { f: e, ..p }`, is such a
+//! literal: its base copy, ahead of every write, is a record copied onto itself here.  A chain exit, a text or reference field read off the
 //! parameter, a vector read at another of its fields and a promoted buffer each decline.
 //!
 //! `LOFT_NO_REBIND_PLACE=1` keeps every copy (the switch, read by the parser too);
@@ -692,6 +693,21 @@ impl Cx<'_> {
                 }
                 Value::Call(def_nr, args) => {
                     let name = self.data.def(*def_nr).name();
+                    // An update of the parameter, `S { f: e, ..p }` (@PLN236 C17 U4): its base
+                    // copy into the buffer, ahead of every write.  At a rebind site the buffer
+                    // IS p's record, and a record copied onto itself is left as it is
+                    // (`State::do_copy_record`'s alias gate, `loft_copy_record`'s), so the
+                    // named fields are written into x's record; elsewhere it is the copy it
+                    // always was.  After a write it would undo that write at one site and not
+                    // the other, so there it falls to the arms below.
+                    if name == "OpCopyRecord"
+                        && !seen_write
+                        && args.len() == 3
+                        && matches!(args[0].unspan(), Value::Var(x) if *x == self.p_var)
+                        && matches!(args[1].unspan(), Value::Var(x) if *x == self.buf_var)
+                    {
+                        continue;
+                    }
                     if name == "OpDatabase" {
                         return Err("the literal mints unguarded");
                     }

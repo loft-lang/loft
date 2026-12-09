@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// (E-Asgn): the right side assigns the vector variable; the write is lost, nothing is said.
+// EXPECT: [5,9]
+struct P { a: integer, t: text }
+fn wi(x: &integer) -> integer { x += 1; 1 }
+fn nxt(x: &integer) -> integer { x += 1; x - 1 }
+fn main() { v = [1, 2, 3]; v[0] = { v = [9, 9]; 5 }; println("{v}"); }

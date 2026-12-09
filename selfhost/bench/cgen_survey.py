@@ -271,16 +271,22 @@ def run_one(f, loft, generator, tmp, env, timeout, bench=False, cacheable_gen=Fa
         iout = unreported(iout.encode()).decode(errors="replace")
         nout = unreported(nout.encode()).decode(errors="replace")
         if nrc != 0 and ("error:" in nerr and ".c:" in nerr):
-            return f, "nobuild", same + " " + next((l for l in nerr.splitlines() if "error:" in l), "")[:150]
+            nb_what = same + " " + next((l for l in nerr.splitlines() if "error:" in l), "")[:150]
+            if use_stage:
+                verdict_cache.set_cgen_run_verdict(ROOT_DIR, loft, env, f, "nobuild", nb_what)
+            return f, "nobuild", nb_what
         if irc == 0 and nrc == 0 and iout == nout:
             if use_stage:
                 verdict_cache.set_cgen_run_verdict(ROOT_DIR, loft, env, f, "pass", same)
             return f, "pass", same
         a, b = iout.splitlines(), nout.splitlines()
         k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
-        return f, "fail", (f"{same} exit {irc}/{nrc} line {k}\n    interpreter: {(a[k] if k < len(a) else '(end)')[:150]}"
-                           f"\n    loft unit:   {(b[k] if k < len(b) else '(end)')[:150]}"
-                           + (f"\n    stderr: {last(nerr)}" if nrc != 0 else ""))
+        fail_what = (f"{same} exit {irc}/{nrc} line {k}\n    interpreter: {(a[k] if k < len(a) else '(end)')[:150]}"
+                     f"\n    loft unit:   {(b[k] if k < len(b) else '(end)')[:150]}"
+                     + (f"\n    stderr: {last(nerr)}" if nrc != 0 else ""))
+        if use_stage and irc != -9 and nrc != -9:
+            verdict_cache.set_cgen_run_verdict(ROOT_DIR, loft, env, f, "fail", fail_what)
+        return f, "fail", fail_what
     finally:
         for p in (want, got):
             if os.path.exists(p):

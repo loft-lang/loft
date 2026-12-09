@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what a library keeps private is out of the program's namespace (c23-internal-names.md).
+// A program declares its own `Hidden` beside the library's private type of that name.
+// Run: loft --lib libs q03_library_private_type_leaves_the_name.loft
+// EXPECT: 15 5 x
+use nslib::*;
+fn helper() -> integer { 5 }
+struct Hidden { b: text }
+fn main() { h = Hidden { b: "x" }; println("{api()} {helper()} {h.b}"); }

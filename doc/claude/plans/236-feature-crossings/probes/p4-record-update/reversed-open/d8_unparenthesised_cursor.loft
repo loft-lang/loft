@@ -1,0 +1,2 @@
+// @PLN236 P4-D27 probe — an unparenthesised range cast is refused (`@FR-I-Cursor`); the message names an operator.
+fn main() { s = ""; for c in 1.. as iterator<integer> { s += "{c} "; break; } println("[{s}]"); }

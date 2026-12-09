@@ -1,0 +1,12 @@
+#width 32
+// Run: loft --lib lib64
+// A 64-bit library's `to_integer`, asked for as the regime file's `integer` (the i32): no
+// conversion is found — the conversions are keyed by the 64-bit type, and the i32 has none.
+use stamp;
+fn main() {
+  s = stamp::stamp(5000000000l);
+  n = s as integer;
+  println("{n == null}");
+}
+// EXPECT: true
+// TODAY, before C26-B+ is built: error: Unknown cast from Stamp to i32

@@ -93,7 +93,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   }
   extras: vector<ir::Node> = [];
   extra_tps: vector<ir::TypeT> = [];
-  ret = if d < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 } };
+  ret = if d < 0 { ir::TyUnknown { n: if e.first_pass { 4294967295 } else { 0 } } } else { el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 } };
   if destr {
     user_vals: vector<ir::Node> = [];
     user_tps: vector<ir::TypeT> = [];
@@ -230,6 +230,10 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   if !e.first_pass && !defer && (ln.queue == "" || es < 0) {
     el::refuse(e, if ln.queue == "" { "a `par` worker answering this type: {el_ex_base::type_kind(ret)}" } else { "a `par` loop over this element: {el_ex_base::type_kind(elem)}" });
     return void;
+  }
+  if ln.queue == "" {
+    pr = el_vars::create_unique(vars, "par_results", ir::TyReference { n: el::def_nr(e, "reference"), dep: [] });
+    el_vars::set_defined(vars, pr);
   }
   int_t = el_ex_base::count_type(e);
   idx = el_vars::add_variable(vars, "{result}#index", int_t);

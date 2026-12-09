@@ -1,0 +1,5 @@
+// @PLN236 P4-D27 probe — a range start no rule walks, or a cast after a range end, is refused by the rule (`@FR-I-Range`, `@FR-I-Cursor`).
+enum Sh { Ci { r: integer }, Bo { w: integer } }
+struct P { x: integer }
+enum C { Ra, Gr, Bl }
+fn main() { n = 0; for c in 1.5..3.5 { n += 1; } println("{n}"); }

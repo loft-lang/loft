@@ -1,0 +1,10 @@
+// @PLN236 C27 — a width a type reads (c27-format-width.md).
+// A type with `operator to_text(self, spec: text)` owns its spec (F-Spec): `#`, a word, reach it
+// as written; the front (an alignment, a width) pads what it answers.
+struct Row { k: text }
+struct Table { rows: vector<Row> }
+operator to_text(self: Table, spec: text) -> text {
+  if spec == "#" { "{len(self.rows)} rows" } else if spec == "" { "table" } else { "[{spec}]" }
+}
+fn main() { t = Table { rows: [Row { k: "a" }, Row { k: "b" }, Row { k: "c" }] }; println("{t} | {t:#} | {t:>10#} | {t:size}"); }
+// EXPECT: table | 3 rows |     3 rows | [size]
