@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what a program reaches by a word after `#` (c23-internal-names.md).
+// The jump of d04 written with an index of the program's own.
+// EXPECT: 10 40 50
+fn main() { v = [10, 20, 30, 40, 50]; s = ""; i = 0; while i < len(v) { s += "{v[i] ?? 0} "; if i == 0 { i = 2; } i += 1; } println("{s}"); }

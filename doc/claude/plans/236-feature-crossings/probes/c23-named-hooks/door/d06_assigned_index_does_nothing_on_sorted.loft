@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what a program reaches by a word after `#` (c23-internal-names.md).
+// On a sorted collection, a hash, a slice and a text the same assignment is accepted and changes nothing.
+// TODAY: 10 20 30 40 50
+struct E { k: integer, t: text } struct D { s: sorted<E[k]> } fn main() { d = D { s: [] }; for i in 1..6 { d.s += [E { k: i * 10, t: "x" }]; } s = ""; for e in d.s { s += "{e.k} "; if e#index == 0 { e#index = 2; } } println("{s}"); }

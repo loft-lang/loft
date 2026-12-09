@@ -200,14 +200,54 @@ reach and which would stay; that nothing outside this machine calls one of the 5
 functions that leave; and that the 15 lookups by name are all of them — a name built in two
 steps was not searched for.
 
-## Open with the owner
+## Open with the owner — may a program assign a loop word?
 
-**May a program assign a loop word?**  `x#index = 2` and `x#count = 7` are accepted on both
-backends (`door/d02`, `d03`).  Reading them is documented; assigning is not, and it writes
-the compiler's own loop state.  The simple rule is that a loop word is read-only and the
-assignment is refused; `f#next = pos` on a file, which is documented, is the one assignment
-through `#` that means something, and [c23-named-hooks.md](c23-named-hooks.md) already
+Reading `x#index`, `x#count`, `x#first` and `x#last` is documented.  Assigning one is not,
+and is accepted.  What it does today, the same on both backends:
+
+| a program writes | today | cell |
+|---|---|---|
+| `x#index = 2` in a loop over a vector, a range, `rev(v)` or a filtered loop | a jump: the next round takes the element after it (`10 40 50`) | `door/d04` |
+| `x#index = 7; n: integer = v[x#index]` on three elements | **`n` is null in a plain `integer`**, nothing is said | `door/d05` |
+| `x#index = 2` on a sorted collection, a hash, a slice or a text | accepted, changes nothing | `door/d06` |
+| `c#next = 2` on a text, a byte inside a character | the rest of the text is never visited (`aé`, no `z`) | `door/d07` |
+| `x#index = -1` | the loop starts again, without end | — |
+| `x#count = 10` | the counter goes on from 10 | `door/d03` |
+| `x#first = false`, `x#last = true` | refused, by a message that names `OpEqInt`, or a `??` nobody wrote | `door/d08` |
+
+The second row is the one that matters.  The compiler lets `v[x#index]` go without a `??`
+because the loop keeps the index in range.  An assignment takes it out of range, and the
+promise of a plain `integer` does not hold.  The loop rewrites rest on the same fact: the
+forward walk's rule declines a loop whose index is assigned.
+
+No program assigns one: none in the libraries, the consumers, the suite, `tests/` or the
+self-hosted compiler; every match is a comment that describes the compiler's own lowering.
+
+| | A — a loop word is read-only | B — the jump is the language's | C — as today |
+|---|---|---|---|
+| `x#index = 2` on a vector | refused at compile time | `10 40 50`, a rule to write | `10 40 50`, by accident |
+| `v[x#index]` without `??` | holds, as documented | holds only in a loop that assigns no index: the trust is taken per loop | null in a plain `integer` |
+| sorted, hash, slice, text | refused | refused | accepted, changes nothing |
+| `c#next = n` inside a character | refused | needs a rule of its own | loses the rest of the text |
+| a negative or too large index | refused | needs a rule | restarts, or ends |
+| `x#count = n` | refused | a second decision | accepted |
+| existing programs that change | none | none | none |
+| what a jump is written as | `while` with the program's own index (`door/d09`, the same `10 40 50`) | `x#index = n` | `x#index = n` |
+
+**Recommended: A, stated as "a loop word is a value, not a place".**  The position of a loop
+is the compiler's, which is C23-R3 applied to a variable.  The rule has to be about the
+place and not about the `=` sign, because a program reaches the same write three ways, each
+the same jump on both backends: the assignment (`door/d04`), a `&` parameter
+(`bump(x#index)`, `door/d10`) and a `&` bind (`i = &x#index`, `door/d11`).  A value that is
+no place refuses all three with the message a `&` to a temporary already gets.  B makes the
+loop's state a place a program writes, and then the trusted index and every loop rewrite
+have to ask, per loop, whether it was written — through a callee too; it buys a spelling
+for what `while` already says, for no program that wants it.  A file's `f#next = pos` is not
+this case: it is documented and in use, and [c23-named-hooks.md](c23-named-hooks.md)
 recommends it move to `seek`.
+
+Measured: every row of the first table and the three routes on both backends, the count of
+existing use, the `while` form.  Not searched: a fourth route.
 
 ## Not probed
 

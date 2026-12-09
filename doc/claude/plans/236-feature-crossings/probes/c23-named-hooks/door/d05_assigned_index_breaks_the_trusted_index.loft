@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what a program reaches by a word after `#` (c23-internal-names.md).
+// `v[x#index]` needs no `??` because the loop keeps the index in range; an assignment takes it out, and a plain `integer` holds null.
+// TODAY: null true
+fn main() { v = [10, 20, 30]; t = 0; for x in v { if x#index == 0 { x#index = 7; n: integer = v[x#index]; t = n; } } println("{t} {t == null}"); }

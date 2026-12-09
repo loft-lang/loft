@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what a program reaches by a word after `#` (c23-internal-names.md).
+// A loop word passed to a `&` parameter is written by the callee: the same jump as d04.
+// TODAY: 10 40 50
+fn bump(n: &integer) { n = 2; }
+fn main() { v = [10, 20, 30, 40, 50]; s = ""; for x in v { s += "{x} "; if x#index == 0 { bump(x#index); } } println("{s}"); }
