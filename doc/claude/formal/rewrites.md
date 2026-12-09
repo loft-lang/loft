@@ -6113,7 +6113,8 @@ to bisect to.
   whose runtime self-test is `(H-CopySelf)` and whose clear releases (`(H-ClearRelease)`,
   `Stores::vector_replace`), and its zeroing default is dropped; a SCALAR field expression
   that reads a by-value parameter of the buffer's type is staged into a temp ahead of the
-  first write (native's value-record tuple emits those temps ahead of the tuple); and a body whose LAST statement is an explicit `return` takes the buffer road as well as a bare tail.  `return <by-value
+  first write, when every value the literal writes is a plain computation (`(E-Record)`:
+  a value with an effect keeps its place after the base, and the site declines) (native's value-record tuple emits those temps ahead of the tuple); and a body whose LAST statement is an explicit `return` takes the buffer road as well as a bare tail.  `return <by-value
   parameter>` is admitted as an exit beside the literals.  The scope pass
   (`src/rebind_place.rs`, after `place_result`): at `x = f(x, …)` the hidden buffer
   argument becomes `x` — the one IR change; the `Set` stays, since the bind's identity
