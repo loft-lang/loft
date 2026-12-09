@@ -12,7 +12,7 @@ family has had.  It is what the owner's directive asks for
 ([STABILITY_ROADMAP.md § The owner's directive](../../STABILITY_ROADMAP.md)): a family is
 locked when its crossing set has been crossed with nothing left open, and the base language is
 a list of families.  Which families ARE the base is the owner's call; § The rings is a
-proposal.
+proposal, with its grounds checked and G recommended.
 
 ## How it was built
 
@@ -138,6 +138,69 @@ inside the pass and does not reopen what was crossed before it.
 | **1 — the base** | 1–15 and 18 | what any program writes: values, absence, records, binding, ownership, calls, closures, generics, operators, expressions, matching, iteration, collections, text, and how files become a program.  515 of the 668 rules are surface; these hold 431, ring 2 holds 76 |
 | **2 — locked after the base** | 16 generators, 17 `par`, 19 stored data | each rests on ring 1 (a generator's frame, a worker's stores, a record's layout) and is used by fewer programs; `par` and stored data are also the two thinnest under the walk |
 | **outside** | 20 capabilities; the cost layer; the tools; the services until they have rules | the capability chapter calls itself aspirational; a rewrite is crossed with the family it acts on (P12) and promises speed, not meaning; a tool is a CLI surface |
+
+### The proposal's two grounds, checked
+
+Ring 2's row gives two grounds: each family *rests on ring 1*, and each is *used by fewer
+programs*.  Both were measured against the code (main @ `3a1ff6f65`).
+
+**Use.**  A family counts as used by a project when a non-test source of it writes the
+family's marker: `yield` or `iterator<` for generators, `par(` for `par`, `operator` for
+operators, `fn f<` / `struct S<` / `interface` for generics.  Units: the three consumer
+projects with loft source (crawler, moros, tile-world-game; 76,274 lines) and the 47
+published libraries (52,497 lines).  Script:
+[`probes/families-rings/fam_use.py`](probes/families-rings/fam_use.py).
+
+| Family | Ring proposed | Consumers writing it (of 3) | Libraries writing it (of 47) | Reached without writing it |
+|---|---|---:|---:|---|
+| 9 generics | 1 | 0 | 0 | all 3 consumers and 8 libraries call a stdlib generic (`sort`, `contains`, `map`, `sum`, …) |
+| 10 operators | 1 | 0 | 1 (`time`) | no consumer uses `time` |
+| 8 closures | 1 | 2 | 6 | — |
+| 16 generators | 2 | 1 | 3 (`regex`, `script`, `time`) | every `x as iterator<T>` (below) |
+| 17 `par` | 2 | 0 | 0 | — |
+| 19 stored data (`reference<`) | 2 | 0 | 0 | — |
+
+The use ground holds for `par` and stored data and fails for generators: more projects write a
+generator than write an operator on their own type.
+
+**Layering.**  The ground fails for generators the other way round: a ring-1 family rests on
+them.  `(I-Cursor)` in `formal/iteration.md` defines `x as iterator<T>` as stepping *"the same
+items in the same order, as the generator that is that `for`"*, and the compiler lowers it so
+(`src/parser/convert.rs`, the stdlib's `__cursor_vector`, `__cursor_text`, `__cursor_steps`,
+each a function that yields).  Cell
+[`probes/families-rings/r01_vector_as_iterator.loft`](probes/families-rings/r01_vector_as_iterator.loft)
+passes on both backends, and its bytecode calls the generator.  So family 13 cannot be locked
+while family 16 is not: the cursor's answers are a generator's.  The same holds for operators
+and iteration: a program's own type is stepped by `operator next` (C23-R9; cell
+`c23-named-hooks/step/s08`), so family 10 cannot leave the base while 13 is in it.
+
+`par` and stored data rest on ring 1 and nothing in ring 1 rests on them, as far as one reading
+of `allocator.md` shows: *"No VALUE a program computes depends on these choices."*  Whether a
+ring-1 rule is defined through `concurrency.md` was not checked rule by rule.
+
+**A wording gap.**  § A family's crossing set asks for a cell with *"each other family of its
+ring"*.  Read as written, a ring-2 family is never crossed with ring 1, though a generator
+beside a closure is its first neighbour.
+
+### The alternatives
+
+| | Ring 1 | Ring 2 | Pairs to lock ring 1 | What the measurement says |
+|---|---|---|---:|---|
+| **P** the proposal | 1–15, 18 | 16, 17, 19 | 120 | both grounds fail for 16: used more than 10, and 13 rests on it |
+| **U** by use | 1–9, 11–15, 18 | 10, 16, 17, 19 | 105 | fewest pairs, but 13 rests on 10 (`operator next`) and on 16 |
+| **G** the base closed under "rests on" | 1–16, 18 | 17, 19 | 136 | every ring-1 family's rules are defined by ring-1 rules; both grounds hold for 17 and 19 |
+| **F** flat | 1–19 | — | 171 | nothing locks until every pair is crossed |
+
+**Recommended: G.**  A lock is a claim that a family's answers are settled.  A family whose
+rule is written in terms of another family's answer is settled only when that one is, so the
+base must contain what its members are defined by.  Use decides only among families nothing
+rests on, and there it agrees: no project writes `par` or a stored-data `reference<`.  G costs
+16 pairs more than P, and the pass it needs is already queued (P18).  With it, § A family's
+crossing set reads *"each other family of its ring and of every ring inside it"*.
+
+Measured: the use counts, the `(I-Cursor)` text, the lowering and cell `r01` on both backends,
+cell `s08`.  Assumed: the markers find a family's use (a regex over source, not a parse), and
+no ring-1 rule is defined through `par`.
 
 A suggested order inside ring 1, by where the neighbours are missing and the surface is
 oldest: 1 types and conversion, 11 expressions, 4 tuples, 8 closures, then the families
