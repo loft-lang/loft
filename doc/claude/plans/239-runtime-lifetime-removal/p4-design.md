@@ -182,6 +182,19 @@ example's `peek` among them (`LOFT_NO_REMINT_BUFFER_GUARDS=1`).  Cell:
 `rules/ownership/O-Buffer/a-call-that-copies-into-its-live-buffer-…`, falsified on the
 interpreter by a mint that makes a fresh store while the caller keeps the old one.
 
+*S3b, the walk's three shapes, built (2026-12-09) — as one rule.*  The three shapes the list
+walk misses (a loop's condition, `||`'s right side, a `match` arm's early exit) share one
+fact, so one function-wide rule replaces three walk patches: `answer_slots` proves a slot
+only ever holds null or its buffer's store — every write of it a null or a call handed the
+live buffer (its state read at the `Set`, through a first collecting walk) whose callee answers
+its buffer or null; every write of the buffer a mint, a clear, a release, or a null among the
+body's opening statements — and every guard `OpFreeRefIfDistinct(v, b)` over such a pair goes,
+on any path and any pass.  The answer-first order only: `(b, v)` frees the buffer when `v` is
+null.  Reach: 11 pairs (6 of lifts) in 7 programs, the parser example's 6 loop-condition guards
+among them (`LOFT_NO_ANSWER_SLOT_GUARDS=1`); `n_flag_num` stays, correctly — `dec` rebinds its
+buffer.  Cell: `rules/ownership/O-Buffer/a-call-read-on-any-path-answering-only-its-buffer-…`
+(9 guards decided, a keeping twin), falsified on the interpreter by dropping the callee clause.
+
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
 slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
