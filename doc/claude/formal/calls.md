@@ -443,7 +443,10 @@ DESIGN_DECISIONS.md @C123.
               A FIELD of a struct or of a variant is private to F; `pub` on it makes it
               readable, writable and matchable wherever its type is visible.  A literal of a
               name-only type outside F is refused, naming the cure (build it with F's
-              functions, or `pub` on the type).
+              functions, or `pub` on the type).  An UPDATE `T { f: e, ..b }` builds
+              nothing: it is the copy and the field writes it stands for (B-Copy), so it
+              is admitted wherever `d = b; d.f = e` is — the copy carries a private field,
+              and each named field is checked as the write it is.
               An ALIAS `type A = τ` of F that is name only is ABSTRACT outside F: a value of
               A is bound, handed to a parameter, variable, field or result declared A,
               compared with `==` and printed; reading τ — an operator, a member or element
