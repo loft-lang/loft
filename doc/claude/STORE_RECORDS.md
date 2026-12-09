@@ -848,8 +848,16 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Open work
 
-- **Three defects owe their records and checker half** (§ Every new defect; each has its
+- **These defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
+  - *A record linked into its holder through a helper* (loft#2859) — cell `H-RefHome/2859-a-
+    record-linked-through-a-helper-lives-as-long-as-its-holder`, cure switch
+    `LOFT_NO_HELPER_LINKS=1` (the stored-reference summaries read a parameter's variable number
+    as its argument position, and follow no `&` parameter's link).  With it the cell fails as
+    its patch receipt says, and `own_sweep.py --cell` reads **MISS** (uaf): the records follow
+    a reference the frame writes into a holder (`a.next = b`), not one a callee writes into
+    its result or an argument.  Owed: that link in a callee's summary, read at the call, and
+    `@catches:` on the cell reading CAUGHT.
   - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
     return-buffer-is-lifted-and-freed`.  `own_sweep.py --cell` reads **MISS** (leak).  Owed: a
     `LOFT_NO_*` switch on the cure (inline returns asking for the buffer by position, not by the

@@ -4269,6 +4269,16 @@ pub fn fresh_protects_old_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_FRESH_PROTECTS_OLD"))
 }
 
+/// `LOFT_NO_HELPER_LINKS=1` — the stored-reference summaries see a link a callee makes as they did
+/// before loft#2859 (`scopes::stored_refs`): a parameter's VARIABLE number read as its argument
+/// position, and a `&` parameter's link not followed, so a record linked into a holder through a
+/// helper ends at its own block while the holder still uses it.
+#[must_use]
+pub fn helper_links() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_HELPER_LINKS"))
+}
+
 /// `LOFT_NO_STASH_FRESH=1` — the interpreter's reassignment copy with a stashed displaced free
 /// writes into the old store when the value cannot alias the local, as it did before
 /// (`Codegen::generate_set_inner`, arm R2b): a null answer then frees that store twice.
