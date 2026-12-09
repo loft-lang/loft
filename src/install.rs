@@ -1378,6 +1378,33 @@ pub struct AutoInstallFailure {
 /// `line`: the API line `constraint` must stay in when it is a published library's range
 /// (@C166, [`registry_index::find_in_api_line`]) — the parser's call, which knows who
 /// declared it; `None` for a project's own declaration.
+/// The versions a published library's declared ranges resolve to TOGETHER (@C166): the
+/// library at exactly `version`, then each of its dependencies as `loft install` resolves them
+/// for it, a release in a held API line passed over where it needs past what the set keeps.
+///
+/// The library's own declarations alone decide it — no project lock and no project ranges —
+/// because a `use` inside the library has to land where its sibling `use`s did: resolved one by
+/// one, `use gpu` was held on gpu 0.5 while `use gpu_gl` took the newest gpu_gl, which needs
+/// gpu 0.6 (loft#2866).  `Err` when the index cannot be read or the ranges do not resolve; the
+/// caller then resolves the `use` on its own, as before.
+pub fn declared_set(
+    package: &str,
+    version: &str,
+    opts: &InstallOptions,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let alone = InstallOptions {
+        lock_path: None,
+        skip_lockfile: true,
+        ..opts.clone()
+    };
+    let index = load_index(&alone)?;
+    let graph = resolve_named(&index, package, Some(version), &alone, false, None)?;
+    Ok(graph
+        .into_iter()
+        .map(|r| (r.name, r.version.semver))
+        .collect())
+}
+
 pub fn auto_install_if_in_catalog(
     name: &str,
     constraint: Option<&str>,
