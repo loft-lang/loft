@@ -8,4 +8,5 @@ fn main() {
   n = s as integer;
   println("{n == null}");
 }
-// EXPECT: error: Unknown cast from Stamp to i32
+// EXPECT: true
+// TODAY, before C26-B+ is built: error: Unknown cast from Stamp to i32

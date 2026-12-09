@@ -405,7 +405,7 @@ definitions.  Assumed: the four languages read and not run behave as their docum
 says; a library type as `self` (not a built-in) is left out, so that two libraries' types
 need no rule about which of them owns the pair.
 
-## A conversion at 32 bits (P5-D4)
+## A conversion at 32 bits (P5-D4) — ruled C26, B+
 
 P5-D4 found that in a `#width 32` file a type's conversion to the plain integer seemed to have
 no spelling.  It has one, but not the one the rules suggest: the build names a conversion for
@@ -440,9 +440,9 @@ defines one.
 | **N** the file's integer, as `(W-Name)` reads | the definer's `integer`: an i32 in a regime file (`w01` accepted) | the conversion; a 64-bit library's answer narrowed by `(W-Call)`, null for `time`'s milliseconds | nothing reaches it: `i64` has no `to_` name | `w04` and `w05` stop compiling (a working program broken); a regime library cannot convert to 64 bits |
 | **I** `i64` gets its own name | as N, and `to_i64` answers the 64-bit integer | as N | `to_i64` | at 64 bits `to_integer` and `to_i64` name one type: a source may define both, and `(Op-Conv)`'s "exactly T" has two answers |
 
-**Recommended: B+.**  It keeps the one naming the build already has, under which one definition
-serves both widths and a 64-bit library's conversion reaches a regime program in full
-(`as i64`).  It completes `(W-Name)`'s cast sentence: `as integer` in a regime file is the
+**Ruled — a conversion at 32 bits (C26, owner, 2026-12-09): B+.**  It keeps the one naming
+the build already has, under which one definition serves both widths and a 64-bit library's
+conversion reaches a regime program in full (`as i64`).  It completes `(W-Name)`'s cast sentence: `as integer` in a regime file is the
 conversion and then the i32 of it, as for a float, so the natural spelling answers instead of
 being refused.  N breaks `w04`/`w05` and leaves no route to 64 bits; I gives one type two
 conversion names.
@@ -450,6 +450,13 @@ conversion names.
 Measured: `w01`–`w07` on both backends, the count of definitions.  Assumed: the narrowing
 `as integer` adds is the one `(W-Name)` states for a float, with no new message beyond the
 two refusals that change.
+
+Under B+ the cells' answers become: `w01` refused naming `-> i64`; `w03` null (`5000000000`
+does not fit an i32); `w06` `7`; `w02`, `w04`, `w05`, `w07` as today.  The rule's text:
+`(W-Name)`'s cast sentence reads "`x as integer` (`as float`) of a value that is not an
+integer (a float) is the 64-bit conversion, then the i32 (the `single`) of it, null where it
+does not fit", and `(Op-Conv)` says that in a regime file the i32 and the `single` are
+reached that way, never named.
 
 ## The accumulator: C17's second form, widened
 
@@ -663,7 +670,7 @@ Not filed; each is for the builder stream.
 | P5-G5 | Gap | a value typed as a VARIANT against one typed as its enum: `==` and `!=` are refused both ways, and the enum's `to_<type>` does not reach it, where its `plus` does | `resolve/r04`; 17 matrix cells |
 | P5-D2 | Defect (silent) | a `&V` parameter, or a local link `r = &place`, given a value-struct ELEMENT or FIELD writes a copy: the place keeps its value and nothing is said; with a `&` parameter the C backend refuses the program instead (*"the C backend does not carry this program yet: main: a link to the construct Insert"*).  A local is written.  `(B-Ref-Lvalue)` names an element and a field as places | `value/v04`, `v05` |
 | P5-D3 | Defect (refusal) | a format hole with a WIDTH before a spec of the type's own that starts with `e` or `E` — `"{m:>8eur}"`, `"{m:8e}"` — is refused with *"Problem parsing float"*: the width and the letter are read as one number.  `{m:eur}`, `{m:>12date}` and `{m:*>8x}` answer.  `(F-Spec)`: the rest reaches the operator as written | `docs/k11` |
-| P5-D4 | Defect (configuration) | at `--width 32` `operator to_integer` and `operator to_float` are refused (*"answers a type it names"*; *"answers `single`, whose conversion is `to_single`"*), and `to_i32` is refused at both widths: a conversion to the plain integer has no spelling at 32 bits, and one source cannot hold both widths.  `time` defines `operator to_integer` | `cross/x18` at `--width 32` — a decision, not a defect: [§ A conversion at 32 bits](#a-conversion-at-32-bits-p5-d4) (C26) |
+| P5-D4 | Defect (configuration) | at `--width 32` `operator to_integer` and `operator to_float` are refused (*"answers a type it names"*; *"answers `single`, whose conversion is `to_single`"*), and `to_i32` is refused at both widths: a conversion to the plain integer has no spelling at 32 bits, and one source cannot hold both widths.  `time` defines `operator to_integer` | `cross/x18` at `--width 32` — a decision, not a defect: [§ A conversion at 32 bits](#a-conversion-at-32-bits-p5-d4--ruled-c26-b) (C26) |
 | P5-D1 | Defect (leak) | `for e in v { e += d; }` rebinds as P4-R1 rules and leaves one store a round unreleased (*"NEVER FREED: 2 stores"* under the store checks; the static checker reports it) | `use/u11` |
 | P5-G1 | Gap | no operator can be put on a generic struct: `operator plus<T: Addable>(self: Pair<T>, …)` and `operator plus(self: Pair<integer>, …)` are both refused with *"can only be defined where `Pair<…>` is declared"*, in the source that declares it; the first names the type `Pair<T#3>`.  A generic FUNCTION over the same struct is admitted.  `(Op-Home)` admits a type of the same source | `design/d01` |
 | P5-G3 | Gap | a `&T` parameter of a program's type cannot be a LEFT operand: `p + d`, `-p`, `p < d` and `p += d` are refused with *"No matching operator '+' on '&V2' and 'V2'"*.  As the right operand, under `as`, under `==`, and for a built-in `T` it answers; a local link (`r = &u.pos; r += d`) does too.  `(Op-Left)` asks the operand's type, and `&` is its binding | `cross/x05`, `x05b` |

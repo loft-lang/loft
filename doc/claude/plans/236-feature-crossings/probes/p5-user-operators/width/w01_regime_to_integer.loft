@@ -5,4 +5,5 @@
 struct K { d: integer }
 operator to_integer(self: K) -> integer { self.d }
 fn main() { k = K { d: 300 }; println("{k as integer}"); }
-// EXPECT: error: `operator to_integer` answers a type it names
+// EXPECT: error: `operator to_integer` answers
+// TODAY, before C26-B+ is built: error: `operator to_integer` answers a type it names

@@ -4,4 +4,5 @@
 struct K { ms: i64 }
 operator to_integer(self: K) -> i64 { self.ms }
 fn main() { k = K { ms: 7l }; n = k as integer; println("{n}"); }
-// EXPECT: error: Unknown cast from K to i32
+// EXPECT: 7
+// TODAY, before C26-B+ is built: error: Unknown cast from K to i32
