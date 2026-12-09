@@ -1,0 +1,2 @@
+struct R { k: integer }
+fn main() { w = [R { k: 11 }, R { k: 22 }, R { k: 33 }]; c = ""; for r in w[rev(1..)] { c += "{r.k},"; } a = w[rev(1..)]; println("{c} {len(a)} {a[0].k}"); }

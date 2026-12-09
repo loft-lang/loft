@@ -5279,7 +5279,12 @@ impl Parser {
             tp
         } else if till != Value::Null {
             crate::data::I64.clone()
-        } else if self.lexer.peek_token("]") {
+        } else if self.lexer.peek_token("]")
+            || (reverse && *data != Value::Null && self.lexer.peek_token(")"))
+        {
+            // `@FR-Slice-Value` — an end that is not WRITTEN is the subject's length.  A
+            // reversed slice closes its range with the `rev(`'s `)` (`v[rev(1..)]`), not with
+            // the `]`; read as an expression, that `)` gave a null end and an empty slice.
             slice_open_end = *data != Value::Null;
             till = if *data == Value::Null {
                 Value::Int(i32::MAX)

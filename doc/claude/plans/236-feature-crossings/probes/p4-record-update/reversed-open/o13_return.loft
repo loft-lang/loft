@@ -1,0 +1,2 @@
+fn r(v: vector<integer>) -> vector<integer> { v[rev(1..)] }
+fn main() { println("{r([11, 22, 33, 44])}"); }

@@ -1,0 +1,3 @@
+struct G<T> { a: vector<T>, n: integer }
+fn gen<T>(g: G<T>) -> vector<T> { q = g; q.a = q.a[rev(1..)]; q.a }
+fn main() { g = G { a: [11, 22, 33, 44], n: 1 }; println("{gen(g)}"); }

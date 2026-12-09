@@ -1,0 +1,1 @@
+fn main() { c = 0; for i in rev(1..) { c += i; if c > 5 { break; } } println("{c}"); }
