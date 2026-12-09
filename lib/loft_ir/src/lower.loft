@@ -170,7 +170,7 @@ pub enum Code {
   FreeRefUnlessEntry,
   BindOrCopy,
   CopyRefOrNull,
-  Protect,
+  PickRef,
   // `OpVectorIsNull`, `OpDistinctStore`, `OpAppendCopy` (S3: `a` the element type).
   VecAbsent,
   DistinctStore,
@@ -940,7 +940,7 @@ fn effect(code: Code, b: integer) -> integer {
     FreeRefUnlessEntry => -3,
     BindOrCopy => -2,
     CopyRefOrNull => -1,
-    Protect => -1,
+    PickRef => 1,
     _ => -1,
   }
 }
@@ -1002,8 +1002,6 @@ pub fn native_index(name: text) -> integer? {
     "t_4File_lines" => 40,
     "n_write_text_raw" => 41,
     "n_list_dir" => 42,
-    "n_protect_store_frees" => 43,
-    "n_unprotect_store_frees" => 44,
     "n_get_store_lock" => 45,
     "n_store_reclaim" => 47,
     "n_arguments" => 48,
@@ -1806,6 +1804,7 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
   } else if name == "OpReplaceKeyed" {
     // A keyed local rebound from a call (`h = f()`): `dest` filled again from `src`.  Bit 0 is
     // the operator's own flag, bit 1 whether the element tree may move whole (`Cx::swap_safe`).
+    // Trailing operands (`args[3..]`) are compared by store against `src` before giving it up.
     value(l, b, args[0]!, KRef);
     value(l, b, args[1]!, KRef);
     raw = literal(l, args[2]!);
@@ -1813,8 +1812,32 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     if !types::is_keyed(b.types, tp) {
       refuse(l, "a keyed replace of a type that is not a keyed collection");
     } else {
-      flags = (if raw & 32768 != 0 { 1 } else { 0 }) + (if types::swap_safe(b.types, tp) { 2 } else { 0 });
-      emit(l, ReplaceKeyed, KRef, tp, flags);
+      swap = if types::swap_safe(b.types, tp) { 2 } else { 0 };
+      frees = raw & 32768 != 0;
+      if !frees || len(args) <= 3 {
+        flags = (if frees { 1 } else { 0 }) + swap;
+        emit(l, ReplaceKeyed, KRef, tp, flags);
+      } else {
+        keeps: vector<integer> = [];
+        for hi in 3..len(args) {
+          emit(l, PickRef, KRef, 6, 0);
+          value(l, b, args[hi]!, KRef);
+          emit(l, DistinctStore, KInt, 0, 0);
+          k = len(l.ops);
+          emit(l, JumpIfFalse, KInt, 0, 0);
+          keeps += [k];
+        }
+        at_rep = l.depth;
+        emit(l, ReplaceKeyed, KRef, tp, 1 + swap);
+        end = len(l.ops);
+        emit(l, Jump, KInt, 0, 0);
+        for k in keeps {
+          l.ops[k].a = len(l.ops);
+        }
+        l.depth = at_rep;
+        emit(l, ReplaceKeyed, KRef, tp, swap);
+        l.ops[end].a = len(l.ops);
+      }
     }
   } else if name == "OpAppendCopy" {
     value(l, b, args[0]!, KRef);
@@ -2878,11 +2901,51 @@ fn opaque_call_destination(b: ir::Bundle, d: integer, f: ir::Function, var: inte
   !fvar(b, d, var).argument || (binds::is_promoted_return_buffer(b, d, f, var) && entry_w != null)
 }
 
-// R2b — the call copy (`generate_set_inner`'s `ReArm::CallCopy`): the reference arguments
-// protected over the call, the answer deep-copied into `v`'s store — a fresh one where
-// `copies_into_fresh` says so — and the caller's hidden buffers released.  `v`'s OLD store is
-// protected through a stashed copy of its reference where the value reads it on the fresh path
-// (`ReBind::protects_old`).
+// `@FR-H-Free`, @PLN239 P4 S6b' — bind the call answer on top of `ints` into `slot`
+// (`CopyRefOrNull`), giving up the answer's store only where it differs from every reference
+// argument in `ref_args` (and the stashed old value of `v` right below the answer when
+// `has_stashed_old`).
+fn copy_answer_freeing_unless_held(l: Lowering, b: ir::Bundle, slot: integer, tp: integer, frees: boolean, ref_args: vector<integer>, has_stashed_old: boolean) {
+  if !frees {
+    emit(l, CopyRefOrNull, KRef, slot, copy_operand(b, tp));
+    return;
+  }
+  keeps: vector<integer> = [];
+  for a in ref_args {
+    emit(l, PickRef, KRef, 3, 0);
+    emit(l, Load, KRef, slot_of(l, a), 0);
+    emit(l, DistinctStore, KInt, 0, 0);
+    k = len(l.ops);
+    emit(l, JumpIfFalse, KInt, 0, 0);
+    keeps += [k];
+  }
+  if has_stashed_old {
+    emit(l, PickRef, KRef, 3, 0);
+    emit(l, PickRef, KRef, 9, 0);
+    emit(l, DistinctStore, KInt, 0, 0);
+    k = len(l.ops);
+    emit(l, JumpIfFalse, KInt, 0, 0);
+    keeps += [k];
+  }
+  at_copy = l.depth;
+  emit(l, CopyRefOrNull, KRef, slot, copy_operand(b, tp + 32768));
+  if len(keeps) == 0 {
+    return;
+  }
+  end = len(l.ops);
+  emit(l, Jump, KInt, 0, 0);
+  for k in keeps {
+    l.ops[k].a = len(l.ops);
+  }
+  l.depth = at_copy;
+  emit(l, CopyRefOrNull, KRef, slot, copy_operand(b, tp));
+  l.ops[end].a = len(l.ops);
+}
+
+// R2b — the call copy (`generate_set_inner`'s `ReArm::CallCopy`): the answer deep-copied into
+// `v`'s store — a fresh one where `copies_into_fresh` says so — freeing the answer only where its
+// store is none of `ref_args` (nor `v`'s stashed old store when `protects_old`), and the caller's
+// hidden buffers released.
 fn rebind_call_copy(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node, hd: integer, rb: ReBind) {
   slot = slot_of(l, var);
   tp = known_type(b, hd);
@@ -2891,9 +2954,9 @@ fn rebind_call_copy(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node, hd: i
     init_ref(l, slot);
     emit(l, Database, KRef, slot, tp);
   }
-  raw = if binds::call_return_frees_source(b, l.own_ops, l.def_nr, l.defs, x) { tp + 32768 } else { tp };
+  frees = binds::call_return_frees_source(b, l.own_ops, l.def_nr, l.defs, x);
   fresh_path = copies_into_fresh(rb);
-  all_args = binds::protectable_ref_args(b, l.defs, x).slots;
+  all_args = binds::bracketed_ref_args(b, l.own_ops, l.def_nr, l.defs, x);
   v_is_ref_arg = false;
   ref_args: vector<integer> = [];
   for a in all_args {
@@ -2908,12 +2971,6 @@ fn rebind_call_copy(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node, hd: i
   hidden = caller_hidden_args(b, l.def_nr, var, unspan(x));
   if protects_old {
     emit(l, Load, KRef, slot, 0);
-    emit(l, Load, KRef, slot, 0);
-    emit(l, Protect, KRef, 0, 1);
-  }
-  for a in ref_args {
-    emit(l, Load, KRef, slot_of(l, a), 0);
-    emit(l, Protect, KRef, 0, 1);
   }
   value(l, b, x, KRef);
   if fresh_path {
@@ -2921,13 +2978,9 @@ fn rebind_call_copy(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node, hd: i
   }
   emit(l, Database, KRef, slot, tp);
   note(l, "R2b");
-  emit(l, CopyRefOrNull, KRef, slot, copy_operand(b, raw));
-  for a in ref_args {
-    emit(l, Load, KRef, slot_of(l, a), 0);
-    emit(l, Protect, KRef, 0, 0);
-  }
+  copy_answer_freeing_unless_held(l, b, slot, tp, frees, ref_args, protects_old);
   if protects_old {
-    emit(l, Protect, KRef, 0, 0);
+    emit(l, Pop, KRef, 0, 0);
   }
   for a in hidden {
     release_caller_hidden_arg(l, b, a);
@@ -3244,27 +3297,19 @@ fn elem_copy(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node, d: integer, 
   emit(l, CopyRefOrNull, KRef, slot, copy_operand(b, t));
 }
 
-// F9c (`gen_set_first_ref_call_copy`, `codegen.rs:4392`): `v` gets a record, the reference
-// arguments are protected over the call, the result is copied in (its source freed when the
-// call hands back a temporary), and the caller's hidden buffers are released.
+// F9c (`gen_set_first_ref_call_copy`, `codegen.rs:4336`): `v` gets a record, the result is
+// copied in (its source freed when the call hands back a temporary whose store is none of
+// `ref_args`), and the caller's hidden buffers are released.
 fn call_copy(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node, d: integer) {
   slot = slot_of(l, var);
   t = known_type(b, d);
   init_ref(l, slot);
   emit(l, Database, KRef, slot, t);
-  ref_args = binds::protectable_ref_args(b, l.defs, x).slots;
+  ref_args = binds::bracketed_ref_args(b, l.own_ops, l.def_nr, l.defs, x);
   hidden = caller_hidden_args(b, l.def_nr, var, unspan(x));
-  for a in ref_args {
-    emit(l, Load, KRef, slot_of(l, a), 0);
-    emit(l, Protect, KRef, 0, 1);
-  }
-  raw = if binds::call_return_frees_source(b, l.own_ops, l.def_nr, l.defs, x) { t + 32768 } else { t };
+  frees = binds::call_return_frees_source(b, l.own_ops, l.def_nr, l.defs, x);
   value(l, b, x, KRef);
-  emit(l, CopyRefOrNull, KRef, slot, copy_operand(b, raw));
-  for a in ref_args {
-    emit(l, Load, KRef, slot_of(l, a), 0);
-    emit(l, Protect, KRef, 0, 0);
-  }
+  copy_answer_freeing_unless_held(l, b, slot, t, frees, ref_args, false);
   for a in hidden {
     release_caller_hidden_arg(l, b, a);
   }

@@ -1491,6 +1491,155 @@ fn may_return_a_borrow(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean 
   own::returns_borrowed_view(def(b, fn_nr)) || may_hand_back_a_caller_store(b, ops, fn_nr)
 }
 
+// `@FR-O-Move`, @PLN239 P4 S6a — `src/use_analysis.rs::never_mints`: does `fn_nr` answer, on
+// every path, a store its caller holds — never one it made (`Own::Borrowed` of a visible
+// parameter)?
+fn writes_slot_in_tree(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
+  u = unspan_node(n);
+  match u {
+    NdSet { var, inner: _ } => if var == v { return true; },
+    NdCallRef { var: _, args } => {
+      for a in args {
+        if reads_var(a, v) { return true; }
+      }
+    },
+    NdCall { def_nr, args } => {
+      nm = own::def_name(b, def_nr);
+      if (nm == "OpDatabase" || nm == "OpInitRef" || nm == "OpInitRefSentinel" || nm == "OpFreeRef"
+          || nm == "OpFreeRefIfDistinct" || nm == "OpCreateStack" || nm == "OpPutRef") && len(args) > 0 {
+        if var_named_here(unspan_node(args[0]!)) == v {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in children(u) {
+    if writes_slot_in_tree(b, ch, v) {
+      return true;
+    }
+  }
+  false
+}
+
+fn untouched_visible_arg(b: ir::Bundle, d: ir::Definition, v: integer) -> boolean {
+  f = d.variables;
+  if v < 0 || v >= len(f.variables) || !own::is_argument(f, v) || is_compiler_generated(f, v) {
+    return false;
+  }
+  if len(d.code) > 0 && writes_slot_in_tree(b, d.code[0]!, v) {
+    return false;
+  }
+  true
+}
+
+fn all_binds_answer_param(b: ir::Bundle, d: ir::Definition, n: ir::Node, target: integer, depth: integer, any_hit: &boolean) -> boolean {
+  u = unspan_node(n);
+  match u {
+    NdSet { var, inner } => {
+      if var == target {
+        any_hit = true;
+        if !answers_a_parameter(b, d, inner, depth + 1) {
+          return false;
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in children(u) {
+    if !all_binds_answer_param(b, d, ch, target, depth, any_hit) {
+      return false;
+    }
+  }
+  true
+}
+
+fn answers_a_parameter(b: ir::Bundle, d: ir::Definition, x: ir::Node, depth: integer) -> boolean {
+  if depth > 8 {
+    return false;
+  }
+  f = d.variables;
+  u = unspan_node(x);
+  match u {
+    NdNull => true,
+    NdReturn { inner: _ } => true,
+    NdBreak { n: _ } => true,
+    NdContinue { n: _ } => true,
+    NdCall { def_nr, args } => {
+      if len(args) == 0 && own::def_name(b, def_nr) == "OpNullRefSentinel" {
+        return true;
+      }
+      roots: vector<integer> = [];
+      own::view_root_slots(b, u, roots) && len(roots) == 1 && untouched_visible_arg(b, d, roots[0]!)
+    },
+    NdVar { n: v } => {
+      if own::is_argument(f, v) {
+        return untouched_visible_arg(b, d, v);
+      }
+      deps = own::tp_depend(f, v);
+      if len(deps) == 0 || len(d.code) == 0 {
+        return false;
+      }
+      for dv in deps {
+        if dv == own::MAX || !untouched_visible_arg(b, d, dv) {
+          return false;
+        }
+      }
+      any_hit = false;
+      all_ok = all_binds_answer_param(b, d, d.code[0]!, v, depth, any_hit);
+      any_hit && all_ok
+    },
+    NdIf { cond: _, t, f: e } => answers_a_parameter(b, d, t, depth + 1) && answers_a_parameter(b, d, e, depth + 1),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      len(ops) == 0 || answers_a_parameter(b, d, ops[len(ops) - 1]!, depth + 1)
+    },
+    NdInsert { items } => len(items) == 0 || answers_a_parameter(b, d, items[len(items) - 1]!, depth + 1),
+    _ => {
+      roots: vector<integer> = [];
+      own::view_root_slots(b, u, roots) && len(roots) == 1 && untouched_visible_arg(b, d, roots[0]!)
+    }
+  }
+}
+
+fn all_returns_answer_param(b: ir::Bundle, d: ir::Definition, n: ir::Node) -> boolean {
+  u = unspan_node(n);
+  match u {
+    NdReturn { inner } => {
+      if !answers_a_parameter(b, d, inner, 0) {
+        return false;
+      }
+    },
+    _ => {}
+  }
+  for ch in children(u) {
+    if !all_returns_answer_param(b, d, ch) {
+      return false;
+    }
+  }
+  true
+}
+
+pub fn never_mints(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean {
+  sw = env_variable("LOFT_NO_STATIC_SOURCE_FREE") ?? "";
+  if sw != "" && sw != "0" {
+    return false;
+  }
+  base = own::borrowed_base(own::return_ownership_of(b, ops, fn_nr));
+  if base == null {
+    return false;
+  }
+  d = def(b, fn_nr);
+  attrs = d.attributes;
+  if base! != own::MAX && (base! < 0 || base! >= len(attrs) || attrs[base!]!.hidden) {
+    return false;
+  }
+  if !is_loft_defined(d) || len(d.code) == 0 || (unspan_node(d.code[0]!) is NdNull) {
+    return true;
+  }
+  all_returns_answer_param(b, d, d.code[0]!) && answers_a_parameter(b, d, d.code[0]!, 0)
+}
+
 // src/use_analysis.rs:3764 fn call_return_frees_source — may this call site set
 // `OpCopyRecord`'s `0x8000` source-free bit on the store the call returned?  `d` is the calling
 // function, `defs` its `own::function_defs`.
@@ -1505,7 +1654,26 @@ pub fn call_return_frees_source(b: ir::Bundle, ops: own::Ops, d: integer, defs: 
   if callref_captures(b, d, call) && capture_can_be_returned(b, defs, call) {
     return false;
   }
-  !may_return_a_borrow(b, ops, fn_nr) || protectable_ref_args(b, defs, call).covers_all
+  if never_mints(b, ops, fn_nr!) {
+    return false;
+  }
+  !may_return_a_borrow(b, ops, fn_nr!) || protectable_ref_args(b, defs, call).covers_all
+}
+
+// @PLN239 P4 S6a — `src/use_analysis.rs::bracketed_ref_args`: the reference arguments whose stores
+// a copied call answer's source-free must spare.
+pub fn bracketed_ref_args(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::Defs, call: ir::Node) -> vector<integer> {
+  sw = env_variable("LOFT_NO_STATIC_SOURCE_FREE") ?? "";
+  if sw == "" || sw == "0" {
+    if !call_return_frees_source(b, ops, d, defs, call) {
+      return [];
+    }
+    fn_nr = callee_of(b, defs, call);
+    if fn_nr != null && !may_return_a_borrow(b, ops, fn_nr!) {
+      return [];
+    }
+  }
+  protectable_ref_args(b, defs, call).slots
 }
 
 // ── the first bind's adopt (src/use_analysis.rs) ──

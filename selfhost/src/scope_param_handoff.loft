@@ -9,6 +9,7 @@
 
 use ir;
 use own;
+use binds;
 use opt_length;
 use scope_fn;
 
@@ -132,9 +133,150 @@ fn handed_var(arg: ir::Node, b: ir::Bundle) -> integer {
 
 fn record_link(tp: ir::TypeT) -> boolean {
   match peel_base(tp) {
-    TyRefVar { inner } => own::heap_def_nr(inner) != null,
+    TyRefVar { inner } => own::heap_def_nr(inner) != null || binds::is_keyed(inner) || (peel_base(inner) is TyVector),
     _ => false
   }
+}
+
+fn is_repoint_rhs(b: ir::Bundle, rhs: ir::Node) -> boolean {
+  match scope_fn::unspan(rhs) {
+    NdCall { def_nr } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) {
+        nm = b.data.definitions[def_nr]!.name;
+        nm == "OpCreateStack" || nm == "OpVarRef"
+      } else {
+        false
+      }
+    },
+    NdBlock { block } => len(block) > 0 && block[0]!.name == "param_install",
+    _ => false
+  }
+}
+
+fn node_has_clear_vec(n: ir::Node, p: integer, b: ir::Bundle) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => {
+      if d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.name == "OpClearVector" && len(args) > 0 && is_var(args[0]!, p) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if node_has_clear_vec(c, p, b) {
+      return true;
+    }
+  }
+  false
+}
+
+fn vector_replace(op: ir::Node, p: integer, b: ir::Bundle) -> boolean {
+  match scope_fn::unspan(op) {
+    NdBlock { block } => len(block) > 0 && block[0]!.name == "amp_vector_replace" && node_has_clear_vec(op, p, b),
+    _ => false
+  }
+}
+
+fn whole_write_op(op: ir::Node, p: integer, b: ir::Bundle) -> ir::Node? {
+  if vector_replace(op, p, b) {
+    return op;
+  }
+  u = scope_fn::unspan(op);
+  match u {
+    NdSet { var: x, inner: rhs } => {
+      if x == p && !is_repoint_rhs(b, rhs) {
+        return rhs;
+      }
+      null
+    },
+    NdCall { def_nr: d, args } => {
+      if d < 0 || d >= len(b.data.definitions) {
+        return null;
+      }
+      nm = b.data.definitions[d]!.name;
+      fits = (nm == "OpCopyRecord" && len(args) == 3) || (nm == "OpReplaceKeyed" && len(args) >= 3);
+      if fits && is_var(args[1]!, p) { args[0]! } else { null }
+    },
+    _ => null
+  }
+}
+
+fn hands_to_value(op: ir::Node, p: integer, b: ir::Bundle, f: ir::Function) -> boolean {
+  match scope_fn::unspan(op) {
+    NdCallRef { var: fv, args } => {
+      match peel_base(scope_fn::tp(f, fv)) {
+        TyFunction { args: params } => {
+          lim = if len(args) < len(params) { len(args) } else { len(params) };
+          for k in 0..lim {
+            if handed_var(args[k]!, b) == p && record_link(params[k]!) {
+              return true;
+            }
+          }
+          false
+        },
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+fn collect_hands_on_to_value(n: ir::Node, p: integer, b: ir::Bundle, f: ir::Function, on: &vector<integer>) -> boolean {
+  u = scope_fn::unspan(n);
+  if hands_to_value(u, p, b, f) {
+    return true;
+  }
+  match u {
+    NdCall { def_nr: d, args } => {
+      if d >= 0 && d < len(b.data.definitions) {
+        cdef = b.data.definitions[d]!;
+        if !is_operator_def(cdef) && cdef.def_type == 1 {
+          for a in args {
+            if handed_var(a, b) == p {
+              on += [d * 65536 + a#index];
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if collect_hands_on_to_value(c, p, b, f, on) {
+      return true;
+    }
+  }
+  false
+}
+
+fn hands_on_to_value(b: ir::Bundle, callee: integer, i: integer, seen: &vector<integer>) -> boolean {
+  if i < 0 || callee < 0 || callee >= len(b.data.definitions) {
+    return false;
+  }
+  key = callee * 65536 + i;
+  if scope_fn::has(seen, key) {
+    return false;
+  }
+  seen += [key];
+  def = b.data.definitions[callee]!;
+  if i >= len(def.attributes) || len(def.code) == 0 {
+    return false;
+  }
+  p = scope_fn::var(def.variables, def.attributes[i]!.name);
+  if p < 0 {
+    return false;
+  }
+  on: vector<integer> = [];
+  if collect_hands_on_to_value(def.code[0]!, p, b, def.variables, on) {
+    return true;
+  }
+  for ho in on {
+    if hands_on_to_value(b, ho / 65536, ho % 65536, seen) {
+      return true;
+    }
+  }
+  false
 }
 
 fn reaches_out(f: ir::Function, x: integer) -> boolean {
@@ -226,6 +368,17 @@ fn writes_through(v: ir::Node, p: integer, b: ir::Bundle) -> boolean {
 
 // -1 = not a whole write, 0 = Some(false), 1 = Some(true)
 fn whole_write(op: ir::Node, p: integer, dirty: boolean, b: ir::Bundle, f: ir::Function, m: Memo) -> integer {
+  if hands_to_value(op, p, b, f) {
+    return 0;
+  }
+  if vector_replace(op, p, b) {
+    return if !dirty { 1 } else { 0 };
+  }
+  wsrc = whole_write_op(op, p, b);
+  if wsrc != null {
+    ok = (!mentions(wsrc!, p) || !dirty) && !writes_through(wsrc!, p, b);
+    return if ok { 1 } else { 0 };
+  }
   u = scope_fn::unspan(op);
   match u {
     NdCall { def_nr: d, args } => {
@@ -233,11 +386,6 @@ fn whole_write(op: ir::Node, p: integer, dirty: boolean, b: ir::Bundle, f: ir::F
         return -1;
       }
       def = b.data.definitions[d]!;
-      if def.name == "OpCopyRecord" && len(args) == 3 && is_var(args[1]!, p) {
-        src = args[0]!;
-        ok = (!mentions(src, p) || !dirty) && !writes_through(src, p, b);
-        return if ok { 1 } else { 0 };
-      }
       if is_operator_def(def) || def.def_type != 1 {
         return -1;
       }
@@ -271,15 +419,14 @@ fn whole_write(op: ir::Node, p: integer, dirty: boolean, b: ir::Bundle, f: ir::F
   }
 }
 
-fn any_writes_whole_node(n: ir::Node, b: ir::Bundle, callee: integer, p: integer) -> boolean {
+fn any_writes_whole_node(n: ir::Node, b: ir::Bundle, callee: integer, f: ir::Function, p: integer) -> boolean {
+  if hands_to_value(n, p, b, f) || whole_write_op(n, p, b) != null {
+    return true;
+  }
   match n {
     NdCall { def_nr: d, args } => if d >= 0 && d < len(b.data.definitions) {
       cdef = b.data.definitions[d]!;
-      if cdef.name == "OpCopyRecord" {
-        if len(args) > 1 && is_var(args[1]!, p) {
-          return true;
-        }
-      } else if !is_operator_def(cdef) && cdef.def_type == 1 && d != callee {
+      if !is_operator_def(cdef) && cdef.def_type == 1 && d != callee {
         for a in args {
           j = a#index;
           if handed_var(a, b) == p && j < len(cdef.attributes) && record_link(cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
@@ -291,7 +438,7 @@ fn any_writes_whole_node(n: ir::Node, b: ir::Bundle, callee: integer, p: integer
     _ => {}
   }
   for c in scope_fn::children(n) {
-    if any_writes_whole_node(c, b, callee, p) {
+    if any_writes_whole_node(c, b, callee, f, p) {
       return true;
     }
   }
@@ -299,14 +446,13 @@ fn any_writes_whole_node(n: ir::Node, b: ir::Bundle, callee: integer, p: integer
 }
 
 fn collect_into_somewhere(n: ir::Node, b: ir::Bundle, callee: integer, p: integer, hand_ons: &vector<integer>) -> boolean {
+  if whole_write_op(n, p, b) != null {
+    return true;
+  }
   match n {
     NdCall { def_nr: d, args } => if d >= 0 && d < len(b.data.definitions) {
       cdef = b.data.definitions[d]!;
-      if cdef.name == "OpCopyRecord" {
-        if len(args) > 1 && is_var(args[1]!, p) {
-          return true;
-        }
-      } else if !is_operator_def(cdef) && cdef.def_type == 1 && d != callee {
+      if !is_operator_def(cdef) && cdef.def_type == 1 && d != callee {
         for a in args {
           j = a#index;
           if handed_var(a, b) == p && j < len(cdef.attributes) && record_link(cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
@@ -361,7 +507,7 @@ fn into_first(b: ir::Bundle, callee: integer, i: integer, m: Memo) -> integer {
   }
   f = def.variables;
   p = scope_fn::var(f, def.attributes[i]!.name);
-  if p < 0 || !any_writes_whole_node(def.code[0]!, b, callee, p) {
+  if p < 0 || !any_writes_whole_node(def.code[0]!, b, callee, f, p) {
     memo_put(m, callee, i, MEMO_NONE);
     return MEMO_NONE;
   }
@@ -426,8 +572,7 @@ fn plain_heap_param(arg: ir::Node, b: ir::Bundle, d_nr: integer) -> integer {
   if scope_fn::is_argument(f, p)
     && !scope_fn::is_compiler_generated(f, p)
     && !(pb is TyRefVar)
-    && is_rec_or_enum
-    && own::heap_def_nr(pt) != null {
+    && ((is_rec_or_enum && own::heap_def_nr(pt) != null) || binds::is_keyed(pt) || (pb is TyVector)) {
     p
   } else {
     -1
@@ -730,18 +875,189 @@ fn renumber_node(n: ir::Node, from: integer, to: integer) -> ir::Node {
   }
 }
 
-fn copy_at(b: ir::Bundle, d_nr: integer, p: integer, at: integer) {
+fn find_handed_call(n: ir::Node, p: integer, b: ir::Bundle, found: &integer) {
+  if found >= 0 {
+    return;
+  }
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: c, args } => {
+      if c >= 0 && c < len(b.data.definitions) {
+        cdef = b.data.definitions[c]!;
+        for a in args {
+          j = a#index;
+          if handed_var(a, b) == p && j < len(cdef.attributes) && record_link(cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
+            found = c * 65536 + j;
+            return;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    find_handed_call(ch, p, b, found);
+  }
+}
+
+fn find_written_keyed_in_node(n: ir::Node, p: integer, b: ir::Bundle, found: &integer, hand_ons: &vector<integer>) {
+  if found >= 0 {
+    return;
+  }
+  u = scope_fn::unspan(n);
+  if whole_write_op(u, p, b) != null {
+    match u {
+      NdCall { args } => {
+        if len(args) >= 3 {
+          match scope_fn::unspan(args[2]!) {
+            NdInt { n: tp } => {
+              found = tp & 32767;
+              return;
+            },
+            _ => {}
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  match u {
+    NdCall { def_nr: c, args } => {
+      if c >= 0 && c < len(b.data.definitions) {
+        cdef = b.data.definitions[c]!;
+        for a in args {
+          j = a#index;
+          if handed_var(a, b) == p && j < len(cdef.attributes) && record_link(cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
+            hand_ons += [c * 65536 + j];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    find_written_keyed_in_node(ch, p, b, found, hand_ons);
+  }
+}
+
+fn written_keyed_tp(b: ir::Bundle, callee: integer, i: integer, seen: &vector<integer>) -> integer {
+  key = callee * 65536 + i;
+  if scope_fn::has(seen, key) || callee < 0 || callee >= len(b.data.definitions) {
+    return -1;
+  }
+  seen += [key];
+  def = b.data.definitions[callee]!;
+  if i < 0 || i >= len(def.attributes) || len(def.code) == 0 {
+    return -1;
+  }
+  p = scope_fn::var(def.variables, def.attributes[i]!.name);
+  if p < 0 {
+    return -1;
+  }
+  found = -1;
+  hand_ons: vector<integer> = [];
+  find_written_keyed_in_node(def.code[0]!, p, b, found, hand_ons);
+  if found >= 0 {
+    return found;
+  }
+  for ho in hand_ons {
+    r = written_keyed_tp(b, ho / 65536, ho % 65536, seen);
+    if r >= 0 {
+      return r;
+    }
+  }
+  -1
+}
+
+fn handed_keyed_tp(b: ir::Bundle, d_nr: integer, p: integer, at: integer) -> integer {
+  code = b.data.definitions[d_nr]!.code[0]!;
+  match scope_fn::unspan(code) {
+    NdBlock { block } => {
+      if at < 0 || at >= len(block[0]!.operators) {
+        return -1;
+      }
+      handed = -1;
+      find_handed_call(block[0]!.operators[at]!, p, b, handed);
+      if handed < 0 {
+        return -1;
+      }
+      seen: vector<integer> = [];
+      written_keyed_tp(b, handed / 65536, handed % 65536, seen)
+    },
+    _ => -1
+  }
+}
+
+fn vec_elem_name_for_hoc(b: ir::Bundle, elm: ir::TypeT) -> text {
+  match elm {
+    TyRewritten { inner } => vec_elem_name_for_hoc(b, inner),
+    TyOptional { inner } => {
+      inm = vec_elem_name_for_hoc(b, inner);
+      if inm == "" { "" } else { "{inm}?" }
+    },
+    TyInteger { spec } => {
+      if (spec.forced_size == 4 && spec.min == -2147483647 && spec.max == 2147483647) || (spec.forced_size == 0 && spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295)) {
+        "integer"
+      } else {
+        "integer({spec.min}, {spec.max})"
+      }
+    },
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyText => "text",
+    TyReference { n } => if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.name } else { "" },
+    TyEnum { n } => if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.name } else { "" },
+    TyVector { inner } => {
+      inm = vec_elem_name_for_hoc(b, inner);
+      if inm == "" { "" } else { "vector<{inm}>" }
+    },
+    _ => ""
+  }
+}
+
+fn vec_elem_db_tp(b: ir::Bundle, elm: ir::TypeT) -> integer {
+  d = match peel_base(elm) {
+    TyInteger => scope_fn::def_nr(b, "integer"),
+    TyBoolean => scope_fn::def_nr(b, "boolean"),
+    TyFloat => scope_fn::def_nr(b, "float"),
+    TySingle => scope_fn::def_nr(b, "single"),
+    TyCharacter => scope_fn::def_nr(b, "character"),
+    TyText => scope_fn::def_nr(b, "text"),
+    TyVector => scope_fn::def_nr(b, "vector"),
+    TySorted => scope_fn::def_nr(b, "sorted"),
+    TyIndex => scope_fn::def_nr(b, "index"),
+    TyHash => scope_fn::def_nr(b, "hash"),
+    TyRadix => scope_fn::def_nr(b, "spatial"),
+    TyTrie => scope_fn::def_nr(b, "trie"),
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    _ => -1
+  };
+  if d >= 0 && d < len(b.data.definitions) { b.data.definitions[d]!.known_type } else { -1 }
+}
+
+fn copy_vector_at(b: ir::Bundle, d_nr: integer, p: integer, at: integer, elm: ir::TypeT) {
+  enm = vec_elem_name_for_hoc(b, elm);
+  if enm == "" {
+    return;
+  }
+  wrapper = scope_fn::def_nr(b, "main_vector<{enm}>");
+  field_d = scope_fn::def_nr(b, "vector<{enm}>");
+  elem_kt = vec_elem_db_tp(b, elm);
+  if wrapper < 0 || field_d < 0 || elem_kt < 0 {
+    return;
+  }
+  wrapper_kt = b.data.definitions[wrapper]!.known_type;
+  field_kt = b.data.definitions[field_d]!.known_type;
   f = &b.data.definitions[d_nr].variables;
   if f == null {
     return;
   }
-  tp = scope_fn::without_deps(scope_fn::tp(f!, p));
-  hd = own::heap_def_nr(tp);
-  if hd == null || hd! < 0 || hd! >= len(b.data.definitions) {
-    return;
-  }
-  kt = b.data.definitions[hd!]!.known_type;
-  h = scope_fn::add_temp_var(f!, "__hoc_{scope_fn::name(f!, p)}", tp);
+  pnm = scope_fn::name(f!, p);
+  db = scope_fn::add_temp_var(f!, "__hoc_vdb_{pnm}", ir::TyReference { n: wrapper, dep: [] });
+  h = scope_fn::add_temp_var(f!, "__hoc_{pnm}", ir::TyVector { inner: elm, dep: [db] });
   code = b.data.definitions[d_nr]!.code[0]!;
   match scope_fn::unspan(code) {
     NdBlock { block } => {
@@ -749,10 +1065,64 @@ fn copy_at(b: ir::Bundle, d_nr: integer, p: integer, at: integer) {
       head: vector<ir::Node> = bl.operators[..at];
       tail: vector<ir::Node> = [for op in bl.operators[at..] { renumber_node(op, p, h) }];
       inserted: vector<ir::Node> = [
-        scope_fn::v_set(h, ir::NdNull),
-        scope_fn::op(b, "OpDatabase", [ir::NdVar { n: h }, ir::NdInt { n: kt }]),
-        scope_fn::op(b, "OpCopyRecord", [ir::NdVar { n: p }, ir::NdVar { n: h }, ir::NdInt { n: kt }])
+        scope_fn::v_set(db, ir::NdNull),
+        scope_fn::op(b, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: wrapper_kt }]),
+        scope_fn::v_set(h, scope_fn::op(b, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: field_kt }])),
+        scope_fn::op(b, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+        scope_fn::op(b, "OpAppendVector", [ir::NdVar { n: h }, ir::NdVar { n: p }, ir::NdInt { n: elem_kt }])
       ];
+      bl.operators = head + inserted + tail;
+      b.data.definitions[d_nr].code = [ir::NdBlock { block: [bl] }];
+    },
+    _ => {}
+  }
+}
+
+fn copy_at(b: ir::Bundle, d_nr: integer, p: integer, at: integer) {
+  f = &b.data.definitions[d_nr].variables;
+  if f == null {
+    return;
+  }
+  tp = scope_fn::without_deps(scope_fn::tp(f!, p));
+  match peel_base(tp) {
+    TyVector { inner: elm } => {
+      copy_vector_at(b, d_nr, p, at, elm);
+      return;
+    },
+    _ => {}
+  }
+  is_k = binds::is_keyed(tp);
+  kt = -1;
+  copy_op_nm = "OpCopyRecord";
+  if is_k {
+    kt = handed_keyed_tp(b, d_nr, p, at);
+    if kt < 0 {
+      return;
+    }
+    copy_op_nm = "OpReplaceKeyed";
+  } else {
+    hd = own::heap_def_nr(tp);
+    if hd == null || hd! < 0 || hd! >= len(b.data.definitions) {
+      return;
+    }
+    kt = b.data.definitions[hd!]!.known_type;
+  }
+  h = scope_fn::add_temp_var(f!, "__hoc_{scope_fn::name(f!, p)}", tp);
+  code = b.data.definitions[d_nr]!.code[0]!;
+  match scope_fn::unspan(code) {
+    NdBlock { block } => {
+      bl = block[0];
+      head: vector<ir::Node> = bl.operators[..at];
+      tail: vector<ir::Node> = [for op in bl.operators[at..] { renumber_node(op, p, h) }];
+      copy_ops: vector<ir::Node> = [
+        scope_fn::op(b, "OpDatabase", [ir::NdVar { n: h }, ir::NdInt { n: kt }]),
+        scope_fn::op(b, copy_op_nm, [ir::NdVar { n: p }, ir::NdVar { n: h }, ir::NdInt { n: kt }])
+      ];
+      if tp is TyOptional {
+        present = scope_fn::op(b, "OpConvBoolFromRef", [ir::NdVar { n: p }]);
+        copy_ops = [ir::NdIf { cond: present, t: ir::NdInsert { items: copy_ops }, f: ir::NdNull }];
+      }
+      inserted: vector<ir::Node> = [scope_fn::v_set(h, ir::NdNull)] + copy_ops;
       bl.operators = head + inserted + tail;
       b.data.definitions[d_nr].code = [ir::NdBlock { block: [bl] }];
     },
@@ -849,12 +1219,21 @@ fn walk_lined_refusals(
       continue;
     }
     match cur_node {
-      NdCall { def_nr: c } => {
+      NdCall { def_nr: c, args: ca } => {
         nm = scope_fn::name(f, h.param);
         callee = source_name_of_key(b.data.definitions[c]!.name);
+        i_at = -1;
+        for a in ca {
+          if i_at < 0 && handed_var(a, b) == h.param {
+            i_at = a#index;
+          }
+        }
+        seen_val: vector<integer> = [];
         msg = if h.first {
           reported += [h.param];
           "cannot hand `{nm}` to `{callee}` here: `{nm}` is not `&`, so from this call on it is this function's own copy, and a later use of it on a path that skips the call would read or write that copy instead of the caller's record. Declare `{nm}` `&`, or hand `{callee}` a copy (`c = {nm}; {callee}(c)`)"
+        } else if hands_on_to_value(b, c, i_at, seen_val) {
+          "cannot hand `{nm}` to `{callee}`, which hands it on to a function value that may write it whole: `{nm}` is not `&`, so a whole write stays in this function while any other write through it reaches the caller, and which of the two the function value makes is not known here. Declare `{nm}` `&` so the caller sees every write, or hand `{callee}` a copy (`c = {nm}; {callee}(c)`)"
         } else {
           "cannot hand `{nm}` to `{callee}`, which writes it whole only on some paths or after other work on it: `{nm}` is not `&`, so its whole write stays in this function while any other write through it reaches the caller. Declare `{nm}` `&` so the caller sees every write, or hand `{callee}` a copy (`c = {nm}; {callee}(c)`)"
         };
