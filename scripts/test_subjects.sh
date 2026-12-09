@@ -277,6 +277,14 @@ changed_filter() {
         for b in selfhost crt_bodies doc_hygiene; do
           [[ "$seen" == *" $b "* ]] || { seen="$seen$b "; parts+=("binary($b)"); }
         done ;;
+      src/c/*.h)
+        # The self-host port's C shim (`selfhost/crt/shim/crt.c`) compiles the shared C runtime,
+        # and its own code still calls into it (the protect count it raises): a runtime header
+        # change reaches the port, which only `selfhost` and `crt_bodies` run.  The header's own
+        # subject is still selected below.
+        for b in selfhost crt_bodies; do
+          [[ "$seen" == *" $b "* ]] || { seen="$seen$b "; parts+=("binary($b)"); }
+        done ;;
       tests/*.rs)
         b=$(basename "$p" .rs)
         if [[ -f "tests/$b.rs" && "$seen" != *" $b "* ]]; then
