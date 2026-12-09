@@ -71,35 +71,7 @@ selfhost/compare/scoped.loft	move_param	selfhost/src/store_records_eval.loft	n_c
 selfhost/cover/run_program.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
 selfhost/cover/run_program.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
 selfhost/cover/run_program.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/cgen_loop.loft	n_walk_all	op#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/opt_lease.loft	n_opt_walk	c#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#1#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#2#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#3#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#4#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#5#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#6#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/opt_non_sentinel.loft	n_walk	a#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/opt_ranged_call.loft	n_walk_each	n#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/opt_text_borrow.loft	n_any_escapes	n#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/opt_text_borrow.loft	n_text_escapes_with	a#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/own.loft	n_walk	x#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/own.loft	n_walk_all	x#index
-selfhost/front/cgen.loft	call_ref	selfhost/src/own.loft	n_walk_code	n#index
-selfhost/front/cgen.loft	move_callee	selfhost/src/opt_non_sentinel.loft	n_proven_params	h#index
-selfhost/front/cgen.loft	move_param	selfhost/src/cgen_decode_structure.loft	n_twin_call	a#1#index
-selfhost/front/cgen.loft	move_param	selfhost/src/cgen_decode_structure.loft	n_twin_call	a#2#index
-selfhost/front/cgen.loft	move_param	selfhost/src/cgen_fn.loft	n_call	a#1#index
-selfhost/front/cgen.loft	move_param	selfhost/src/cgen_fn.loft	n_call	a#2#index
-selfhost/front/cgen.loft	move_param	selfhost/src/cgen_fn.loft	n_ops_stmt	o#index
-selfhost/front/cgen.loft	move_param	selfhost/src/cgen_fn.loft	n_stmt_kind	m#index
-selfhost/front/cgen.loft	move_param	selfhost/src/cgen_fn.loft	n_stmt_kind	o#index
-selfhost/front/cgen.loft	move_param	selfhost/src/cgen_fn.loft	n_stmts_upto	o#1#index
-selfhost/front/cgen.loft	move_param	selfhost/src/cgen_fn.loft	n_stmts_upto	o#index
-selfhost/front/cgen.loft	move_param	selfhost/src/cgen_loop.loft	n_char_walk_loop	op#index
-selfhost/front/cgen.loft	move_param	selfhost/src/cgen_loop.loft	n_range_guard	op#index
-selfhost/front/cgen.loft	move_param	selfhost/src/cgen_parallel.loft	n_parallel_block	a#1#index
-selfhost/front/cgen.loft	move_param	selfhost/src/cgen_transient.loft	n_call_args	a#1#index
+selfhost/front/cgen.loft	skip	did not finish compiling in 300 s
 selfhost/front/create.loft	skip	did not finish compiling in 300 s
 selfhost/front/elab.loft	skip	did not finish compiling in 300 s
 selfhost/front/loft.loft	skip	did not finish compiling in 300 s

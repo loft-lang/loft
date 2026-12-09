@@ -168,7 +168,7 @@ run() {  # $1 = server script, $2 = port, $3 = page, $4 = seconds to wait
   python3 "$1" "$2" "$WORK" "$REPORT" >/dev/null 2>&1 &
   local srv=$!
   sleep 1
-  timeout $(( 60 * ${WAIT_SCALE:-1} )) "$CHROME" --headless=new --no-sandbox --disable-gpu \
+  timeout -k 5 $(( 60 * ${WAIT_SCALE:-1} )) "$CHROME" --headless=new --no-sandbox --disable-gpu \
     "http://127.0.0.1:$2/driver.html?page=$3" >/dev/null 2>&1 &
   local ch=$!
   await_report "$REPORT" "$4"
