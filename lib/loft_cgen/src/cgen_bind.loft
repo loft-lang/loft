@@ -517,7 +517,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     if binds::reads_var(value, var) {
       keeps += ["{r}.store_nr != {held}.store_nr"];
     }
-    for a in binds::protectable_ref_args(b, w.defs, value).slots {
+    for a in binds::bracketed_ref_args(b, x.ops, d, w.defs, value) {
       // `@FR-R-Transient`: an argument held in the arena has no store for the result to share.
       if a != var && cgen_transient::tr_is(w, a) {
         continue;

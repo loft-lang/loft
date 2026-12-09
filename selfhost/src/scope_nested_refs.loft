@@ -108,6 +108,34 @@ fn record_link_param(tp: ir::TypeT) -> boolean {
   }
 }
 
+fn value_whole(tp: ir::TypeT) -> integer {
+  if (tp is TyOptional) {
+    return WHOLE_SWAP;
+  }
+  match scope_fn::base(tp) {
+    TyRefVar { inner } => if (inner is TyOptional) { WHOLE_SWAP } else { WHOLE_INTO },
+    _ => WHOLE_INTO
+  }
+}
+
+fn is_rebindable_plain_heap(tp: ir::TypeT) -> boolean {
+  b0 = scope_fn::base(tp);
+  if b0 is TyRefVar {
+    return false;
+  }
+  match peel_opt_rewritten(tp) {
+    TyReference => true,
+    TyEnum { is_ref } => is_ref,
+    TyVector => true,
+    TySorted => true,
+    TyIndex => true,
+    TyHash => true,
+    TyRadix => true,
+    TyTrie => true,
+    _ => false
+  }
+}
+
 fn passed_param(b: ir::Bundle, f: ir::Function, arg: ir::Node) -> integer {
   match scope_fn::unspan(arg) {
     NdVar { n: v } => if scope_fn::is_argument(f, v) { v } else { -1 },
@@ -194,7 +222,7 @@ fn collect_whole_in_node(
       for a in args {
         p = passed_param(b, f, a);
         if p >= 0 && record_link_param(scope_fn::tp(f, p)) {
-          _ = whole_note(rows, d_nr, p, WHOLE_SWAP);
+          _ = whole_note(rows, d_nr, p, value_whole(scope_fn::tp(f, p)));
         }
       }
     },
@@ -601,7 +629,7 @@ fn captured_local_refusal(
   if !pp.valid || len(pp.steps) > 0 || scope_fn::is_argument(f, pp.root) || !capture_shared_at(builds, calls, pp.root, call_idx) {
     return "";
   }
-  whole = if callee < 0 { WHOLE_SWAP } else { whole_get(written, callee, k) };
+  whole = if callee < 0 { value_whole(param.tp) } else { whole_get(written, callee, k) };
   if whole == WHOLE_NONE || (whole == WHOLE_INTO && !nullable) {
     return "";
   }
@@ -610,6 +638,156 @@ fn captured_local_refusal(
   who = param_words_who(b, callee);
   it = param_words_it(callee, param.name);
   "cannot pass `{name}` to {to} — a closure captures `{name}`, and {who} may give {it} a new record: the closure goes on sharing the record `{name}` held when it was built, and nothing releases the new one once. Build the closure after the call, or keep the value in a field of a struct the closure captures"
+}
+
+fn node_touches_swap_param(b: ir::Bundle, f: ir::Function, n: ir::Node, pk: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: x, inner: rhs } => {
+      if x == pk && !is_repoint(b, rhs) {
+        return true;
+      }
+    },
+    NdCall { args } => {
+      for a in args {
+        if passed_param(b, f, a) == pk {
+          return true;
+        }
+      }
+    },
+    NdCallRef { args } => {
+      for a in args {
+        if passed_param(b, f, a) == pk {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    if node_touches_swap_param(b, f, ch, pk) {
+      return true;
+    }
+  }
+  false
+}
+
+fn node_reads_param(n: ir::Node, pj: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdVar { n: x } => if x == pj { return true; },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    if node_reads_param(ch, pj) {
+      return true;
+    }
+  }
+  false
+}
+
+fn dead_at_swap(b: ir::Bundle, callee: integer, k: integer, j: integer) -> boolean {
+  if callee < 0 || callee >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[callee]!;
+  if k < 0 || j < 0 || k >= len(def.attributes) || j >= len(def.attributes) || len(def.code) == 0 {
+    return false;
+  }
+  pk = scope_fn::var(def.variables, def.attributes[k]!.name);
+  pj = scope_fn::var(def.variables, def.attributes[j]!.name);
+  if pk < 0 || pj < 0 {
+    return false;
+  }
+  match scope_fn::unspan(def.code[0]!) {
+    NdBlock { block } => {
+      if len(block) == 0 {
+        return false;
+      }
+      ops = block[0]!.operators;
+      at = -1;
+      for op in ops {
+        if at < 0 {
+          match scope_fn::unspan(op) {
+            NdSet { var: x, inner: rhs } => {
+              if x == pk && !is_repoint(b, rhs) {
+                at = op#index;
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+      if at < 0 {
+        return false;
+      }
+      for pre_idx in 0..at {
+        if node_touches_swap_param(b, def.variables, ops[pre_idx]!, pk) {
+          return false;
+        }
+      }
+      for post_idx in at + 1..len(ops) {
+        if node_reads_param(ops[post_idx]!, pj) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+fn path_starts_with(inner: NPath, outer: NPath) -> boolean {
+  if !inner.valid || !outer.valid || inner.root != outer.root || len(inner.steps) < len(outer.steps) {
+    return false;
+  }
+  for i in 0..len(outer.steps) {
+    if inner.steps[i]!.kind != outer.steps[i]!.kind || inner.steps[i]!.off != outer.steps[i]!.off {
+      return false;
+    }
+  }
+  true
+}
+
+fn released_sibling_refusal(
+  b: ir::Bundle,
+  f: ir::Function,
+  callee: integer,
+  params: vector<ParamInfo>,
+  args: vector<ir::Node>,
+  refs: vector<integer>,
+  written: hash<WholeEntry[key]>,
+  env: vector<BindRow>
+) -> text {
+  lim = if len(args) < len(params) { len(args) } else { len(params) };
+  for k in refs {
+    if !record_link_param(params[k]!.tp) {
+      continue;
+    }
+    whole = if callee < 0 { value_whole(params[k]!.tp) } else { whole_get(written, callee, k) };
+    if whole != WHOLE_SWAP {
+      continue;
+    }
+    outer = place_path(b, f, args[k]!, env, 0);
+    if !outer.valid {
+      continue;
+    }
+    for j in 0..lim {
+      if j == k || !is_rebindable_plain_heap(params[j]!.tp) {
+        continue;
+      }
+      inner = place_path(b, f, args[j]!, env, 0);
+      if path_starts_with(inner, outer) && !(callee >= 0 && dead_at_swap(b, callee, k, j)) {
+        name = scope_fn::name(f, outer.root);
+        to = param_words_to(b, callee, params[k]!.name);
+        who = param_words_who(b, callee);
+        it = param_words_it(callee, params[k]!.name);
+        other = params[j]!.name;
+        return "cannot pass `{name}` to {to} and, in the same call, to `{other}` — {who} may write {it} null or point it at another record, which releases the record `{other}` reads. Bind a copy before the call (`d = {name};`) and pass `d` for `{other}`";
+      }
+    }
+  }
+  ""
 }
 
 fn nested_refusal_message(b: ir::Bundle, callee: integer, root: text, outer: text, inner: text) -> text {
@@ -681,6 +859,11 @@ fn check_call_site(
       return;
     }
   }
+  sm = released_sibling_refusal(b, f, callee, params, args, refs, written, env);
+  if sm != "" {
+    out += [scope_param_handoff::HandoffRefusal { file: file, line: line, message: sm }];
+    return;
+  }
   if len(refs) < 2 {
     return;
   }
@@ -691,7 +874,7 @@ fn check_call_site(
     if !outer.valid || !record_link_param(params[k]!.tp) {
       continue;
     }
-    whole = if callee < 0 { WHOLE_SWAP } else { whole_get(written, callee, k) };
+    whole = if callee < 0 { value_whole(params[k]!.tp) } else { whole_get(written, callee, k) };
     if whole == WHOLE_NONE {
       continue;
     }

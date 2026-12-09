@@ -3119,12 +3119,14 @@ fn patch_registered_walk_loop(
   rem_var = -1;
   body_patched: vector<ir::Node> = [];
   for idx in 1..len(ops2) {
-    st = rewrite_walk_last_in_body(ops2[idx]!, kind.iter_var, kind.is_slice, kind.lo_var, kind.hi_var, last_call, env.op_ids);
-    st = rewrite_walk_remove_in_body(f, st, kind.iter_var, walk_var, kind.vec_expr, live_vec, fn_scope, rem_var, env.op_ids);
-    if env.cursor_elem_db_tp != 65535 && env.op_ids.stage_vec_rem >= 0 {
-      st = inject_vec_stage_before_yield(st, env.op_ids.stage_vec_rem, live_vec, walk_var, env.cursor_elem_db_tp);
-    }
-    body_patched += [st];
+    st0 = rewrite_walk_last_in_body(ops2[idx]!, kind.iter_var, kind.is_slice, kind.lo_var, kind.hi_var, last_call, env.op_ids);
+    st1 = rewrite_walk_remove_in_body(f, st0, kind.iter_var, walk_var, kind.vec_expr, live_vec, fn_scope, rem_var, env.op_ids);
+    st2 = if env.cursor_elem_db_tp != 65535 && env.op_ids.stage_vec_rem >= 0 {
+      inject_vec_stage_before_yield(st1, env.op_ids.stage_vec_rem, live_vec, walk_var, env.cursor_elem_db_tp)
+    } else {
+      st1
+    };
+    body_patched += [st2];
   }
   if has_terminal_reorder {
     body_patched = insert_end_before_terminal_reorder(e, f, body_patched, 0, false, walk_var, src_places, env, reorder_map, move_map, grow_map);
@@ -3161,7 +3163,12 @@ fn rewrite_walks_in_seq(
       _ => {}
     }
     stmt = rewrite_walks_in_value(e, f, raw_stmt, fn_scope, cur_line, env, reorder_map, move_map, grow_map, shared_at_calls);
-    stmt = el_walk_places::own_keyed_removal_keep(e, f, stmt, fn_scope);
+    if el_ir::unspan(stmt) is NdLoop {
+      stmt_okr = el_walk_places::own_keyed_removal_keep(e, f, stmt, fn_scope);
+      if stmt_okr != null {
+        stmt = stmt_okr!;
+      }
+    }
     kind = classify_vec_walk_loop(f, stmt, out, env.op_ids);
     if !kind.valid {
       out += [stmt];
@@ -3174,14 +3181,20 @@ fn rewrite_walks_in_seq(
       continue;
     }
     if !kind.is_slice {
-      stmt = el_walk_places::own_removal_by_index(e, stmt, kind.iter_var);
+      stmt_obi = el_walk_places::own_removal_by_index(e, stmt, kind.iter_var);
+      if stmt_obi != null {
+        stmt = stmt_obi!;
+      }
     }
 
     grown: vector<el_walk_places::ReplacePlace> = [];
     decline = walk_decline_reason(e, f, stmt, kind, src_places, env, reorder_map, move_map, grow_map, shared_at_calls, grown);
     holder_form = false;
     if decline == "holder" {
-      stmt = el_walk_places::reread_holder_views(e, f, stmt, kind.vec_expr, env.code_snap, env.links, env.aliases, grown, holder_form);
+      stmt_rh = el_walk_places::reread_holder_views(e, f, stmt, kind.vec_expr, env.code_snap, env.links, env.aliases, grown, holder_form);
+      if stmt_rh != null {
+        stmt = stmt_rh!;
+      }
     }
     body_form = false;
     if !holder_form && decline == "move_body" && !kind.is_slice {
@@ -3190,14 +3203,17 @@ fn rewrite_walks_in_seq(
         holder_ok = true;
         cand = stmt;
         if len(grown) > 0 {
-          cand = el_walk_places::reread_holder_views(e, f, cand, kind.vec_expr, env.code_snap, env.links, env.aliases, grown, holder_ok);
+          cand_rh = el_walk_places::reread_holder_views(e, f, cand, kind.vec_expr, env.code_snap, env.links, env.aliases, grown, holder_ok);
+          if cand_rh != null {
+            cand = cand_rh!;
+          }
         }
         if holder_ok {
           init_stmts: vector<ir::Node> = [];
           cand2 = el_walk_places::follow_moves_in_a_plain_walk(e, f, cand, kind.iter_var, kind.vec_expr, names, kind.rev, fn_scope, body_form, init_stmts);
-          if body_form {
+          if body_form && cand2 != null {
             for ist in init_stmts { out += [ist]; }
-            stmt = cand2;
+            stmt = cand2!;
           }
         }
       }
@@ -3211,9 +3227,9 @@ fn rewrite_walks_in_seq(
         el_walk_places::push_unique_place(held, hp);
         init_hm: vector<ir::Node> = [];
         cand_hm = el_walk_places::follow_holder_moves(e, f, stmt, kind.vec_expr, env.code_snap, env.links, env.aliases, held, h_var, kind.iter_var, fn_scope, holder_moves_form, init_hm);
-        if holder_moves_form {
+        if holder_moves_form && cand_hm != null {
           for ist in init_hm { out += [ist]; }
-          stmt = cand_hm;
+          stmt = cand_hm!;
         }
       }
     }

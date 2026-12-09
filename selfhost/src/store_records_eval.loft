@@ -594,25 +594,8 @@ fn join_bound(r: Run, s: State, arm: FirstArmDec, x: integer, node: ir::Node, no
   Val { pts: npts, corr: ncorr }
 }
 
-fn pre_call_protected(r: Run, st: State, call: ir::Node) -> vector<integer>? {
-  if !env_on("LOFT_NO_PROTECT_AFTER_CALL") {
-    return null;
-  }
-  out: vector<integer> = [];
-  for av in binds::protectable_ref_args(r.b, r.defs, call).slots {
-    for sk in stores_of(state_pts(st, av)) {
-      out = iset_add(out, sk);
-    }
-  }
-  out
-}
-
-fn first_bind_bracket(r: Run, st: State, val: ir::Node, arm: FirstArmDec) -> vector<integer>? {
-  bracketed = arm.arm == "F9c";
-  if !(bracketed || env_on("LOFT_RECORDS_BRACKET_EVERY_BIND")) {
-    return null;
-  }
-  pre_call_protected(r, st, val)
+fn first_bind_bracket(_r: Run, _st: State, _val: ir::Node, _arm: FirstArmDec) -> vector<integer>? {
+  null
 }
 
 fn eval_bracketed(r: Run, val: ir::Node, val_nid: integer, st: State, pre: vector<integer>?) -> StepOut? {
@@ -637,7 +620,7 @@ fn unprotected_source_free(r: Run, st: State, call: ir::Node, value: Val, pre: v
     pre!
   } else {
     acc: vector<integer> = [];
-    for av in binds::protectable_ref_args(r.b, r.defs, call).slots {
+    for av in binds::bracketed_ref_args(r.b, r.ops.own_ops, r.d_nr, r.defs, call) {
       for sk in stores_of(state_pts(st, av)) {
         acc = iset_add(acc, sk);
       }
@@ -1027,11 +1010,7 @@ fn reassign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::
       end_var(r, st, x, "the displaced free", true);
     }
   }
-  pre_prot: vector<integer>? = if rb.arm == "R2b" || env_on("LOFT_RECORDS_BRACKET_EVERY_BIND") {
-    pre_call_protected(r, st, val)
-  } else {
-    null
-  };
+  pre_prot: vector<integer>? = null;
   ev = eval_bracketed(r, val, val_nid, st, pre_prot);
   if ev == null {
     return null;
@@ -1066,7 +1045,7 @@ fn reassign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::
       if rb.free != "stash" {
         unprotected_source_free(r, s, val, value, pre_prot);
       }
-      x_arg = own::has(binds::protectable_ref_args(r.b, r.defs, val).slots, x);
+      x_arg = own::has(binds::bracketed_ref_args(r.b, r.ops.own_ops, r.d_nr, r.defs, val), x);
       old_ks = stores_of(old);
       if rb.free == "stash"
           && rb_copies_into_fresh(rb)

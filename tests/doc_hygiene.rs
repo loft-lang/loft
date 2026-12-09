@@ -4498,10 +4498,15 @@ fn vector_shift_sites_notify_active_walks() {
 #[test]
 fn loft_in_loft_fails_tsv_only_shrinks() {
 <<<<<<< HEAD
+<<<<<<< HEAD
     const MAX_LIL_FAILS: usize = 772;
 =======
     const MAX_LIL_FAILS: usize = 644;
 >>>>>>> d390bb5577 (selfhost: port L-CapOwn capture takeover and align introspect lowering (@PLN91, @PLN242))
+=======
+    // 642 - 11 newly passing holdouts + 43 attributed cells joined from #2845..#2862 = 674.
+    const MAX_LIL_FAILS: usize = 674;
+>>>>>>> c55d6e4ec0 (selfhost: drop protect-count brackets and port S6a-S6d + S6e' (@PLN239, @PLN91, @PLN242))
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let tsv = root.join("selfhost/bench/loft_in_loft.fails.tsv");

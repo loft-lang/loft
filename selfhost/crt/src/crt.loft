@@ -155,9 +155,6 @@ fn c_database_wrapper(out: vector<integer>, bytes: integer, tp: integer) -> inte
 fn c_free_displaced(d_store: integer, d_rec: integer, d_pos: integer, w_store: integer, w_rec: integer, w_pos: integer);
 #c "loft_crt_free_displaced" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 
-fn c_protect(store: integer, rec: integer, pos: integer, on: boolean);
-#c "loft_crt_protect" "void(int64_t, int64_t, int64_t, int64_t)"
-
 fn c_stack_new(out: vector<integer>, bytes: integer) -> integer;
 #c "loft_crt_stack_new" "int64_t(int64_t*, int64_t, int64_t)"
 
@@ -456,15 +453,9 @@ pub fn database_wrapper(io: vector<integer>, bytes: integer, tp: integer) {
 }
 
 // `OpFreeRefIfDistinct(d, w)` of two values (`Stores::free_displaced`): `d`'s store goes unless
-// it is `w`'s, absent, or protected by a call in flight.
+// it is `w`'s or absent.
 pub fn free_displaced(d_store: integer, d_rec: integer, d_pos: integer, w_store: integer, w_rec: integer, w_pos: integer) {
   c_free_displaced(d_store, d_rec, d_pos, w_store, w_rec, w_pos);
-}
-
-// `n_protect_store_frees` (`on`) and `n_unprotect_store_frees`: the bracket a call puts around a
-// reference argument, so a displaced free inside the callee leaves the caller's store alone.
-pub fn protect(store: integer, rec: integer, pos: integer, on: boolean) {
-  c_protect(store, rec, pos, on);
 }
 
 // `OpFreeRef` of the variable in `io`: its store goes and the variable reads null afterwards.
@@ -2486,8 +2477,7 @@ fn c_add_arg(v: text, bytes: integer);
 fn c_arguments(out: vector<integer>) -> integer;
 #c "loft_crt_arguments" "int64_t(int64_t*, int64_t)"
 
-// `protect_store_frees` (0), `unprotect_store_frees` (1), `get_store_lock` (2), `set_store_lock`
-// (3, `arg` the lock), `store_reclaim` (4): the C runtime's own.
+// `get_store_lock` (2), `set_store_lock` (3, `arg` the lock), `store_reclaim` (4): the C runtime's own.
 pub fn store_native(which: integer, store: integer, rec: integer, pos: integer, arg: integer) -> integer {
   c_store_native(which, store, rec, pos, arg)
 }

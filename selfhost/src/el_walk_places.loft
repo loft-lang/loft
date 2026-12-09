@@ -1004,21 +1004,22 @@ pub fn reread_holder_views(
   aliases: vector<LinkEntry>,
   grown: vector<ReplacePlace>,
   applied: &boolean
-) -> ir::Node {
+) -> ir::Node? {
   no_holder = env_variable("LOFT_NO_WALK_HOLDER") ?? "";
   if no_holder != "" && no_holder != "0" {
     applied = false;
-    return loop_node;
+    return null;
   }
   ok = false;
   subs = holder_chains(e, f, loop_node, vec_expr, fn_code, links, aliases, grown, ok);
   if !ok {
     applied = false;
-    return loop_node;
+    return null;
   }
   cur = loop_node;
   for s in subs {
-    cur = replace_var_with_expr(cur, s.v, s.expr);
+    nxt_cur = replace_var_with_expr(cur, s.v, s.expr);
+    cur = nxt_cur;
   }
   applied = true;
   cur
@@ -1818,23 +1819,24 @@ pub fn follow_moves_in_a_plain_walk(
   scope: integer,
   applied: &boolean,
   init_out: &vector<ir::Node>
-) -> ir::Node {
+) -> ir::Node? {
   ids = follow_ids_of(e);
   if !ids.valid {
     applied = false;
-    return loop_node;
+    return null;
   }
   lp_ops = match el_ir::unspan(loop_node) { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
   if len(lp_ops) == 0 || (!rev && !has_forward_step(lp_ops[0]!, index_var, ids.add)) {
     applied = false;
-    return loop_node;
+    return null;
   }
   lv = compute_loop_views(e, f, lp_ops, vec_expr, vectors, ids, scope);
   stay_var = -1;
   header = lp_ops[0]!;
   if !rev {
     stay_var = add_unique_var(f, "walk_stay", ir::TyBoolean, scope);
-    header = rewrite_stay_step(header, index_var, stay_var, ids.add, fn_var_tp(f, index_var));
+    nxt_hdr = rewrite_stay_step(header, index_var, stay_var, ids.add, fn_var_tp(f, index_var));
+    header = nxt_hdr;
     init_out = [el_ir::v_set(stay_var, ir::NdBoolean { b: false })];
   } else {
     init_out = [];
@@ -1925,22 +1927,22 @@ pub fn follow_holder_moves(
   fn_scope: integer,
   applied: &boolean,
   init_out: &vector<ir::Node>
-) -> ir::Node {
+) -> ir::Node? {
   no_hm = env_variable("LOFT_NO_WALK_HOLDER_MOVES") ?? "";
   if no_hm != "" && no_hm != "0" {
     applied = false;
-    return loop_node;
+    return null;
   }
   ids = follow_ids_of(e);
   if !ids.valid {
     applied = false;
-    return loop_node;
+    return null;
   }
   ok = false;
   subs = holder_chains(e, f, loop_node, vec_expr, fn_code, links, aliases, grown, ok);
   if !ok {
     applied = false;
-    return loop_node;
+    return null;
   }
   found: vector<ir::Node> = [];
   for s in subs {
@@ -1948,12 +1950,12 @@ pub fn follow_holder_moves(
   }
   if len(found) != 1 {
     applied = false;
-    return loop_node;
+    return null;
   }
   lp_ops = match el_ir::unspan(loop_node) { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
   if len(lp_ops) == 0 || !has_iter_next_block(lp_ops[0]!) {
     applied = false;
-    return loop_node;
+    return null;
   }
   k_init = found[0]!;
   at_var = add_unique_var(f, "walk_holder_at", fn_var_tp(f, index_var), fn_scope);
@@ -1973,7 +1975,8 @@ pub fn follow_holder_moves(
   }
   rewritten = replace_loop_operators(loop_node, new_ops);
   for s in swapped_subs {
-    rewritten = replace_var_with_expr(rewritten, s.v, s.expr);
+    nxt_rw = replace_var_with_expr(rewritten, s.v, s.expr);
+    rewritten = nxt_rw;
   }
   init_out = [el_ir::v_set(at_var, k_init), el_ir::v_set(gone_var, ir::NdBoolean { b: false })];
   applied = true;
@@ -2045,22 +2048,22 @@ fn respell_own_vec_remove(node: ir::Node, op_remove: integer, by_index: integer,
   }
 }
 
-pub fn own_removal_by_index(e: el::El, loop_node: ir::Node, index_var: integer) -> ir::Node {
+pub fn own_removal_by_index(e: el::El, loop_node: ir::Node, index_var: integer) -> ir::Node? {
   if (env_variable("LOFT_NO_OWN_REMOVAL_BY_INDEX") ?? "") != "" {
-    return loop_node;
+    return null;
   }
   op_remove = el::def_nr(e, "OpRemove");
   by_index = el::def_nr(e, "OpRemoveVector");
   if op_remove < 0 || by_index < 0 {
-    return loop_node;
+    return null;
   }
   lp_ops = match loop_node { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
   if len(lp_ops) == 0 {
-    return loop_node;
+    return null;
   }
   cur = match el_ir::unspan(lp_ops[0]!) { NdSet { var } => var, _ => -1 };
   if cur < 0 {
-    return loop_node;
+    return null;
   }
   views: vector<integer> = [];
   for idx in 1..len(lp_ops) {
@@ -2075,7 +2078,7 @@ pub fn own_removal_by_index(e: el::El, loop_node: ir::Node, index_var: integer) 
     scan_own_vec_remove(lp_ops[idx]!, op_remove, index_var, views, removed, read_after);
   }
   if !read_after {
-    return loop_node;
+    return null;
   }
   new_ops: vector<ir::Node> = [lp_ops[0]!];
   for idx in 1..len(lp_ops) {
@@ -2187,19 +2190,19 @@ fn wrap_own_keyed_remove(
   }
 }
 
-pub fn own_keyed_removal_keep(e: el::El, f: &ir::Function, loop_node: ir::Node, scope: integer) -> ir::Node {
+pub fn own_keyed_removal_keep(e: el::El, f: &ir::Function, loop_node: ir::Node, scope: integer) -> ir::Node? {
   if (env_variable("LOFT_NO_OWN_KEYED_REMOVAL_KEEP") ?? "") != "" {
-    return loop_node;
+    return null;
   }
   hash_remove = el::def_nr(e, "OpHashRemove");
   op_remove = el::def_nr(e, "OpRemove");
   lp_ops = match el_ir::unspan(loop_node) { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
   if len(lp_ops) == 0 {
-    return loop_node;
+    return null;
   }
   cur = match el_ir::unspan(lp_ops[0]!) { NdSet { var } => var, _ => -1 };
   if cur < 0 {
-    return loop_node;
+    return null;
   }
   views: vector<integer> = [];
   for idx in 1..len(lp_ops) {
@@ -2209,7 +2212,7 @@ pub fn own_keyed_removal_keep(e: el::El, f: &ir::Function, loop_node: ir::Node, 
     }
   }
   if len(views) == 0 {
-    return loop_node;
+    return null;
   }
   step_hdr = lp_ops[0]!;
   removed = false;
@@ -2223,7 +2226,7 @@ pub fn own_keyed_removal_keep(e: el::El, f: &ir::Function, loop_node: ir::Node, 
     scan_own_keyed_remove(lp_ops[idx]!, is_bind, hash_remove, op_remove, cur, step_hdr, views, removed, read_after, rebound);
   }
   if !read_after || rebound {
-    return loop_node;
+    return null;
   }
   keep_tp = el_types::without_deps(fn_var_tp(f, views[0]!));
   kt_val = match el_types::base(keep_tp) {
@@ -2232,7 +2235,7 @@ pub fn own_keyed_removal_keep(e: el::El, f: &ir::Function, loop_node: ir::Node, 
     _ => -1
   };
   if kt_val < 0 {
-    return loop_node;
+    return null;
   }
   keep = add_unique_var(f, "walk_keep", keep_tp, scope);
   kv = ir::NdVar { n: keep };

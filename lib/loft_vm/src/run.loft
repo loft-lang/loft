@@ -1026,7 +1026,7 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
           sp_int -= 3;
           put_int(ints, sp_int, if crt::write_text_raw(ints[sp_int] ?? NULL_STORE, ints[sp_int + 1] ?? 0, ints[sp_int + 2] ?? 0, texts[sp_text]) { 1 } else { 0 });
           sp_int += 1;
-        } else if op.a >= 43 && op.a <= 47 {
+        } else if op.a >= 45 && op.a <= 47 {
           // The store natives: the C runtime's own, on the store the reference names.
           // (46, the store lock's setter, is gone with `#lock`.)
           sp_int -= 3;
@@ -1455,10 +1455,13 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
           crt::copy_record(ints[sp_int] ?? NULL_STORE, ints[sp_int + 1] ?? 0, ints[sp_int + 2] ?? 0, io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, op.b % 65536, op.b / 65536);
         }
       }
-      // `n_protect_store_frees` (`b` 1) and `n_unprotect_store_frees` (`b` 0) of a reference.
-      Protect => {
-        sp_int -= 3;
-        crt::protect(ints[sp_int] ?? NULL_STORE, ints[sp_int + 1] ?? 0, ints[sp_int + 2] ?? 0, op.b == 1);
+      // Duplicate the 3-word reference at `sp_int - op.a` onto the top of `ints`.
+      PickRef => {
+        from = sp_int - op.a;
+        put_int(ints, sp_int, ints[from] ?? NULL_STORE);
+        put_int(ints, sp_int + 1, ints[from + 1] ?? 0);
+        put_int(ints, sp_int + 2, ints[from + 2] ?? 0);
+        sp_int += 3;
       }
       GetInt => {
         sp_int -= 3;

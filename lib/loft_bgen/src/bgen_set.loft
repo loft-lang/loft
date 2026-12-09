@@ -337,8 +337,8 @@ fn call_copy(g: bgen::Gen, v: integer, value: ir::Node, rb: binds::ReBind, stash
     bgen::put_u16(g.o, at);
     bgen::put_u16(g.o, known);
   }
-  raw = if binds::call_return_frees_source(g.b, g.ops, g.d, g.defs, value) { known | 32768 } else { known };
-  all = binds::protectable_ref_args(g.b, g.defs, value).slots;
+  frees = binds::call_return_frees_source(g.b, g.ops, g.d, g.defs, value);
+  all = binds::bracketed_ref_args(g.b, g.ops, g.d, g.defs, value);
   protects_old = rb.reads_v && own::has(all, v) && (rb.witnessed || rb.fresh);
   ref_args: vector<integer> = [];
   for a in all {
@@ -347,14 +347,12 @@ fn call_copy(g: bgen::Gen, v: integer, value: ir::Node, rb: binds::ReBind, stash
     }
   }
   hidden = bgen::caller_hidden_args(g, v, value);
+  prot_stash = -1;
   if protects_old {
+    prot_stash = g.position;
     bgen::init_slot(g, v, "OpVarRef");
-    bgen::protect(g, v, true);
   }
   bgen::generate(g, value, false);
-  for av in ref_args {
-    bgen::protect(g, av, true);
-  }
   if rb.fresh {
     bgen::init_slot(g, v, "OpInitRef");
   }
@@ -362,26 +360,11 @@ fn call_copy(g: bgen::Gen, v: integer, value: ir::Node, rb: binds::ReBind, stash
   bgen::add_op(g, "OpDatabase");
   bgen::put_u16(g.o, at);
   bgen::put_u16(g.o, known);
-  bgen::add_op(g, "OpCopyRefOrNull");
-  bgen::put_u16(g.o, bgen::var_pos(g, v));
-  bgen::put_u16(g.o, raw);
-  for av in ref_args {
-    bgen::protect(g, av, false);
-  }
+  bgen::copy_answer_freeing_unless_held(g, v, known, frees, ref_args, prot_stash);
   if protects_old {
-    // `unprotect_stashed`: the protection lifted from the reference stashed on the stack.
-    lib = -1;
-    for n in g.natives {
-      if n == "n_unprotect_store_frees" {
-        lib = n#index;
-      }
-    }
-    if lib < 0 {
-      bgen::stop(g, "the image holds no store-free protection");
-      return;
-    }
-    bgen::add_op(g, "OpStaticCall");
-    bgen::put_u16(g.o, lib);
+    bgen::add_op(g, "OpFreeStack");
+    bgen::put_u16(g.o, 0);
+    bgen::put_u16(g.o, 16);
     g.position -= 16;
   }
   for av in hidden {
