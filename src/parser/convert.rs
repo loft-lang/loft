@@ -311,6 +311,24 @@ impl Parser {
         }
     }
 
+    /// Is every VALUE position of `code` a VECTOR SLICE, recognised by the step block its
+    /// builder names (`"Vector Index"`, `parse_vector_index` and a match's rest capture)?
+    /// [`Parser::slice_shaped`] answers the node shape, and a format hole's loop
+    /// (`"{for x in v { x }}"`) has that shape too: its step is an `"Iter For"` block, which
+    /// the format renders element by element (`(F-Render)`, the format loop), never as a
+    /// materialised vector.  Any leaf another builder made answers no, so its own rendering
+    /// stays.
+    pub(crate) fn vector_slice_marked(code: &Value) -> bool {
+        match code.unspan() {
+            Value::Iter(_, _, n, _) => {
+                matches!(n.as_ref(), Value::Block(bl) if bl.name == "Vector Index")
+            }
+            Value::If(_, a, b) => Self::vector_slice_marked(a) && Self::vector_slice_marked(b),
+            Value::Block(bl) => bl.operators.last().is_some_and(Self::vector_slice_marked),
+            _ => false,
+        }
+    }
+
     /// Materialise each slice leaf of `code` (see [`Parser::slice_shaped`]) into a hidden
     /// local read in its place, and retype the blocks and `if`s on the way as the vector.
     ///
