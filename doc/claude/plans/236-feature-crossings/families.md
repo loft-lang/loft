@@ -137,9 +137,9 @@ inside the pass and does not reopen what was crossed before it.
 
 | Ring | Families | Why |
 |---|---|---|
-| **1 — the base** | 1–16 and 18 | what any program writes: values, absence, records, binding, ownership, calls, closures, generics, operators, expressions, matching, iteration, collections, text, generators, and how files become a program.  515 of the 668 rules are surface; these hold 444, ring 2 holds 63 |
-| **2 — locked after the base** | 17 `par`, 19 stored data | each rests on ring 1 (a worker's stores, a record's layout), nothing in ring 1 rests on it, and no project writes it; the two thinnest under the walk |
-| **outside** | 20 capabilities; the cost layer; the tools; what a service does (its edge is held by ring 1's rules and locks with it, § The services) | the capability chapter calls itself aspirational; a rewrite is crossed with the family it acts on (P12) and promises speed, not meaning; a tool is a CLI surface |
+| **1 — the base** | 1–16 and 18 | what any program writes: values, absence, records, binding, ownership, calls, closures, generics, operators, expressions, matching, iteration, collections, text, generators, and how files become a program.  515 of the 668 rules are surface; these hold 444, ring 2 holds 71 |
+| **2 — locked after the base** | 17 `par`, 19 stored data, 20 capabilities | each rests on ring 1 (a worker's stores, a record's layout, a call's gate), nothing in ring 1 rests on it, and no project writes it; `par` and stored data are the two thinnest under the walk, capabilities binds only designated code (§ Capabilities) |
+| **outside** | the cost layer; the tools; what a service does (its edge is held by ring 1's rules and locks with it, § The services) | a rewrite is crossed with the family it acts on (P12) and promises speed, not meaning; a tool is a CLI surface |
 
 ### The proposal's two grounds, checked
 
@@ -259,7 +259,7 @@ the type's default (`""`, `0`) where a missing value means empty.
 Measured: cells `s01`–`s08` on both backends, the use counts, the declarations in
 `default/*.loft`.  Assumed: these four are all; the guard E asks for is what would show it.
 
-## Capabilities — which ring
+## Capabilities — ruled R2
 
 The rings put family 20 outside, on the ground that *"the capability chapter calls itself
 aspirational"*.  The chapter's own header now says *"Was aspirational, now BUILT"* (the call
@@ -299,7 +299,7 @@ Main @ `3a1ff6f65`, both backends.
 | **R1** ring 1 | locked with the base | fails G's test: no ring-1 rule is defined through it (`r02`) |
 | **T** its own track | crossed only with the families that can reach a host function (calls, closures, generics, operators, records' fields, formatting, generators, `par`) | about 8 neighbours instead of 19, but an exception to the crossing set ruled with G |
 
-**Recommended: R2.**  G's test places it there without an exception: built, layered on the
+**Ruled — capabilities (owner, 2026-12-09): R2.**  G's test places it there without an exception: built, layered on the
 base, used by no program yet.  Its crossing pass then asks every route a mod can take — the
 five probed here are the start of it, and all five already hold.
 
