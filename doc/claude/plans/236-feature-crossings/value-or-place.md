@@ -7,8 +7,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 **Status: analysis with the owner's direction of 2026-12-10, on `tuxedo-loft2` at
 `8328a3f2`; the cells of point 2 on `a3d38b08`.  The direction is not yet a numbered ruling
-and nothing here is built.**  Points 1 and 2 are ruled and point 4 closed with them; two
-points are still the owner's ([§ Still open](#still-open)), two gaps have to close before
+and nothing here is built.**  Points 1, 2 and 3 are ruled and point 4 closed with them; one
+point is still the owner's ([§ Still open](#still-open)), two gaps have to close before
 the rule can be built ([§ What must be built first](#what-must-be-built-first)), and four
 defects are for the builder stream ([§ Found on the way](#found-on-the-way)).  The
 interpreter and `--native` agree on every measured answer below.
@@ -222,7 +222,7 @@ So: appending through a parameter is common, assigning to one is rare outside th
 | `(F-ParamHeap)` — a parameter shares the caller's store | derives | a shared binding |
 | `(F-ParamRebind)`, P4-R1 — a whole write to a view rebinds | **withdrawn** | a rebind is the change of binding the rule refuses.  Its sentence *"replace is the one thing `&` adds"* stays |
 | P5-R1 — a value struct is a value everywhere | derives | a value type; unbuilt |
-| C24-R1 — an operator's operand is a value, a call keeps `(F-ParamHeap)` | an exception by form, unless a `const` binding is a value | [§ Still open](#still-open), point 5 |
+| C24-R1 — an operator's operand is a value, a call keeps `(F-ParamHeap)` | an exception by form, unless a `const` parameter's argument is its contents at the call | [§ Still open](#still-open), point 5 |
 | C20 — an operator's operands are `const` | consistent | it gives an operator's parameters the fourth binding |
 | P17-R1 — a written capture is a link | consistent | decided once for the name, from the whole body |
 
@@ -306,7 +306,10 @@ Each is the owner's; the first two decide how far the rule reaches.
    variable is; T would make the loop variable the exception to that sentence.  P is one
    sentence — *only a local or a link is the target of `=`* — it closes point 4, and it
    costs the two non-test sites of the seven.
-3. **`(I-Item)`'s disturbance clause.**  As written, the variable is a view until the
+3. **`(I-Item)`'s disturbance clause.**  **Ruled (owner, 2026-12-10): W** — a loop
+   variable the body disturbs is bound read only, and a write through it is refused.
+   Read here as covering the last row of the first table too: a write after the
+   variable's own element was removed is refused on that path.  As written, the variable is a view until the
    collection is disturbed and a value of its own after: a write before lands, a write
    after does not.  That is a binding that changes in the body.  The build does something
    else, by the route (`d01`–`d12`, both backends):
@@ -343,20 +346,50 @@ Each is the owner's; the first two decide how far the rule reaches.
    restated (VP-D5).  The third row is a question of its own: after `v.remove(u#index)` the
    variable names no element, on that path only.
 
-   **Recommended: W**, and for the third row the same refusal on the path after the
-   removal.  D is the stricter reading of *"not as a by effect"* and costs the reading
+   **Recommended: W**, and for the last row of the first table the same refusal on the
+   path after the removal.  D is the stricter reading of *"not as a by effect"* and costs the reading
    bodies, which are not counted.
 4. **A generic body.**  In `fn f<T>(p: T) { p = … }` the parameter is refused under the
    rule whatever `T` is, and so is a loop variable over `vector<T>` under point 2's
    ruling: closed.
-5. **Is a `const` binding a value?**  A `const` name cannot be written through, so the
-   only program that tells *shares* from *holds the contents it was handed* is one where
-   another route writes the place during the call (program 3).  If it holds the contents,
-   C24-R1 follows from C20 and an operator means what a function with `const` parameters
-   means: `1 901 1 true` for program 3.  If it shares — `(F-ParamHeap)` as written, *"even
-   when the other parameter is declared `const`"* — C24-R1 stays an exception by form:
-   `1 901 901 true`.  A copy is made only where a later argument writes the place, as
-   C24-R1 already asks.  **Recommended: a value**, ruled before C24-R1 is built.
+5. **Is a `const` binding a value?**  A `const` name cannot be written through (the
+   write, and handing it to a parameter that is not `const`, are refused), so what tells
+   *shares* from *holds the contents it was handed* is a write by another route.  There
+   are two kinds of route, and the cells keep them apart (`c01`–`c07`, both backends):
+
+   | The other route | The program | Today |
+   |---|---|---|
+   | a later ARGUMENT of the same call writes the place, before the body runs | `add_const(p, nudge(p))`, program 3 | `901`: the position after the nudge |
+   | the BODY writes it through a sibling parameter | `both(p, p)`, `both(a: const Pos, b: Pos) { b.x = 9; a.x }` (`c01`); a part and its holder (`c02`) | `9`, as `(F-ParamHeap)` says: *"even when the other parameter is declared `const`"* |
+   | the same, where the call cannot see that the two are one record | `outer(m, n) { both(m, n) }`, called `outer(p, p)` (`c03`) | `9` |
+
+   A text argument is its value at the call on both routes already (`(F-ParamText)`;
+   `c05`: `ar`).  Three answers:
+
+   | | A later argument writes it | The body writes it through a sibling | What it takes |
+   |---|---|---|---|
+   | S — it shares, as written | `901` | `9` | nothing; C24-R1 stays an exception by form: an operator differs from a function of its signature |
+   | V1 — the ARGUMENT is its contents at the call | `1`, what a bind in front gives today (`c06`: `1 true`) | `9` | C24-R1's copy at every `const` parameter and not only at an operator's: where a later argument can write the place, decided at compile time.  An operator's operands are `const` (C20), so C24-R1 follows and an operator means what a function of its signature means |
+   | V2 — the BINDING holds its contents for the whole call | `1` | `1`, what a bind in front gives today (`c04`: `1 9 \| 1 9`) | a copy wherever a writable sibling may reach the same store.  `c03` shows the call cannot always see that, so the copy is taken on a type test, or a call the compiler can see through is refused and `c03` stays `9` |
+
+   The first version of this point said program 3 was the only program that tells the two
+   apart, and recommended *"a value"* at the cost of V1.  `c01`–`c03` are others: V1 does
+   not make a `const` binding a value, it makes the ARGUMENT one — a sentence of
+   `(E-Left)` about a call's arguments, and no change to the rule's table, where a `const`
+   name stays *what it was handed, read only*.  An operator's body has no sibling that can
+   write (both operands are `const`), so for an operator V1 and V2 answer the same.
+
+   **Recommended: V1**, ruled before C24-R1 is built: it removes the one thing that would
+   stand apart from every other language and changes nothing inside a body.  V2 is the
+   only one under which `const` means *does not change while I hold it*; its copies are
+   not counted, and `c03` says a static refusal cannot give it.
+
+   Beside the question: a `const` parameter is assignable today (`c07`: `7 1`), which the
+   rule refuses as it does for a plain one.  And a parameter has one `const`, before the
+   type; a field has two (LOFT.md § const axes: before the name freezes the slot, before
+   the type the contents).  Under the rule a plain parameter is a field's `const v: T`,
+   a `const` one its `const v: const T`, and `&` its `v: T`: the binding the rule adds to
+   a variable's type is the axis a field already has.
 
 ## What other languages do
 
@@ -403,9 +436,11 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
 - **Measured, point 2**: `b01`–`b11` on the interpreter and `--native`, on
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
 - **Measured, point 3**: `d01`–`d12`, the same build and backends.
+- **Measured, point 5**: `c01`–`c07`, the same build and backends.
 - **Counted, as upper bounds**: the census rows, as said above them.
-- **Assumed**: every *under the rule* answer that is not marked run; the cost of point 5,
-  which rests on C24-R1's own reading of `writes_vector`; the other languages' rows.
+- **Assumed**: every *under the rule* answer that is not marked run; the cost of V1 in
+  point 5, which rests on C24-R1's own reading of `writes_vector`; that an operator's
+  body reaches its operands by no route but its two parameters; the other languages' rows.
 - **Not crossed**: a removal the compiler proves lies after the variable's position
   (@C190) and a move the variable follows (C13); how many bodies read a disturbed loop
   variable; a whole capture at the arm root, a loop variable in a generic body, a
