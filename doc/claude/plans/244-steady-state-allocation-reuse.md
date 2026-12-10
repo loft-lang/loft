@@ -125,34 +125,49 @@ measuring `(count(n=6) - count(n=2)) / 4` establishes two groups:
    call once warm — the routine claims nothing, or recycled `loft_store_t` slots keep `s->buf` /
    `claims.bits` and `tp_blocks` recycles `<= 4 KiB` texts.
 2. **None — repeated OS heap churn (`43 / 229`, `18.8%`: `22` core, `21` library):** hits OS
-   `malloc`/`realloc` on **every** steady-state invocation due to five specific mechanisms:
-   - **M1 — `loft_text.h`'s 4 KiB pool cliff (`14` routines):**
-     [`loft_tp_class`](../../../src/c/loft_text.h) pools freed texts only up to `4,096` bytes; any
-     text `> 4 KiB` calls `free(p)` on drop and re-climbs `16 → 32 → … → N` via repeated
-     `malloc`+`memcpy`+`free` every call (`07_string_build` `10` `malloc`s / `8.38 MB`;
-     `html/escape_html_blob` `48` / `6.29 MB`; `markdown/{render,extract_headings}` `659` & `48`;
-     `17_consumer/map_json` `4,159` / `6.12 MB` [`2.12×` `OVER`]; `zttext/flow_layout_full` `121` /
-     `8.06 MB` [`2.62×` `OVER`]; `text2d/wrap`; `13_stdlib_text/{format_num,replace,join}`).
-   - **M2 — `par` tearing down worker contexts (`loft_cx_end`) and `cx->no_park` (`6` routines):**
-     [`loft_par_job_init` / `loft_cx_end`](../../../src/c/loft_keyed.h) `calloc`s `j->table`,
-     spawns OS threads, allocates `64 KiB` `ta_base` arenas, and `free()`s them plus every worker's
-     `tp_blocks` pool at every join (`11_par/par` [`2.37×` `OVER`] and
-     `19_stdlib_par/par_{map_float,reduce,records}` = `6` `malloc`s / `0.85–1.65 MB` per loop;
-     `par_small` = `1,536` `malloc`s / `12.66 MB`; `par_text` = `99,951` `malloc`s / `12.85 MB`
-     because workers set `cx->no_park = 1`).
-   - **M3 — Repeated `text.split()` materialisation in line parsers (`3+` routines):**
-     [`split`](../../../default/02_files.loft) materialises a `vector<text>` costing `6` OS allocs
-     per call (whereas `split_walk` costs `0`), and `hex_form::form_read` (`91,117` `realloc`s /
-     `23.33 MB`) plus `hex_body::rig_read` (`36,240` `realloc`s / `12.73 MB`) re-split each line up
-     to `10` times via `nth_word` / `word_count` / `word_int`.
-   - **M4 — `#c` `text` NUL-copy `malloc(len + 1)` + `free` per call (`4+` routines):**
-     [`c_binding`](../../../src/c/mod.rs) heap-allocates a NUL-terminated copy on every `#c` call
-     taking a `text` (`crypto/sha256_small` = `50,000` `malloc`s/op; `crypto/base64_to_bytes` =
-     `2,000`; `crypto/sha256_1m` = `4` / `4.19 MB`; `pluginabi/req_state_b64` = `64`).
-   - **M5 — Keyed C side-tables freed on reset (`3+` routines):** recycled `loft_store_t` slots
-     keep `s->buf` and `claims.bits`, but keyed C hash/radix bucket tables still `free()` and
-     re-`malloc` across churn (`16_consumer_shapes/catalog_churn` `16` `malloc`s / `1.05 MB`;
-     `15_stdlib_keyed/hash_walk` `3` / `895 KB`; `reload_and_record` `29` / `2.36 MB`).
+   `malloc`/`realloc` on **every** steady-state invocation.
+
+### The complete picture: every steady-state call, by the runtime path it takes
+
+`alloc_steady.py --libs --sites 99 --sites-tsv FILE` lists every steady-state site of the `41`
+routines the tool reads as **none** — `120` sites — each with its loft line, its size per call
+and the chain of runtime routines the call went through.  Grouped by that chain, they are twelve
+families.  This table replaces the five mechanisms the plan first named: three of those were
+attributed to the wrong path (`markdown/render`, `map_json` and `zttext/flow_layout_full` are
+not the text pool's 4 KiB limit; `crypto/base64_to_bytes` is), and five families were not on
+the list at all.
+
+| # | Family (runtime path) | Calls/op | MB/op | Routines | What takes the memory |
+|---|---|---:|---:|---:|---|
+| F1 | Split table index — `loft_stab_fill` | `128,051` | `36.1` | `7` | A `text.split(c)` read by index or length is a table local to the function ([`loft_rt.h`](../../../src/c/loft_rt.h)); its index (`16` slices, `256 B`) is `realloc`ed on the first fill of every call.  `hex_form/form_read` (`89,117`, in `nth_word`), `hex_body/rig_read` (`36,160`), `markdown/render` (`650`), `markdown/extract_headings`, `13_stdlib_text/split`, `arguments/parse` |
+| F2 | Small text that outlives its pool — `loft_tp_take`, `<= 4 KiB` | `99,965` | `3.1` | `2` | `19_stdlib_par/par_text`: each element's text (`32 B`) is made in a worker and handed to the caller, so it never returns to the worker's pool.  `22_expr/expr_render`: more texts alive at once than the pool keeps |
+| F3 | C string for a native call — `loft_cstr_own` | `50,001` | `4.2` | `2` | A `#c` call that takes a `text` copies it with a NUL (`crypto/sha256_small`, `65 B` each; `sha256_1m`, `1 MiB`) |
+| F4 | Parser frame stack — `loft_pr_struct` | `4,159` | `6.0` | `1` | Parsing a struct from text takes its stack of `8` frames (`1,472 B`) from the heap per struct ([`loft_parse.h`](../../../src/c/loft_parse.h)): `map_json` |
+| F5 | Text past the pool's limit — `loft_tp_take`, `> 4 KiB` | `2,177` | `38.4` | `17` | A text that grows past `4 KiB` climbs by doubling and is freed on drop.  `crypto/base64_to_bytes` (`2,000`), `html/escape_html_blob`, `07_string_build`, `glb/save_*`, `13_stdlib_text/{format_num,replace,join}`, `text2d/wrap`, `zttext/{seg,patch}` and others |
+| F6 | `par` setup — `loft_par_job_init`, `loft_par_run`, `loft_par_push*` | `1,566` | `26.5` | `6` | Each `par` loop builds its jobs, store tables, thread ids and result buffers and frees them at the join: `par_small` (`1,536`), the other five (`6` each) |
+| F7 | Prepend scratch — `loft_vec_prepend` | `299` | `0.0` | `1` | A prepend rotates the vector through a heap copy of the moved bytes (`53 B`): `zttext/invert` |
+| F8 | Transient arena spill — `loft_ta_alloc` | `135` | `8.7` | `3` | A transient value past the arena's `64 KiB` base takes a spill block per use, freed at the mark: `zttext/flow_layout_full` (`119`), `16_consumer_shapes/catalog_churn` (`16`) |
+| F9 | File path resolution — `loft_normalize`, `loft_case_clash`, `loft_file_map` | `89` | `0.0` | `5` | Every file operation builds its resolved path (and a case-clash probe) on the heap: `hex_field/doc_read`, `glb/save_*`, `18_consumer_crawler/binary_{read,map}` |
+| F10 | Ordered hash walk — `loft_hash_sorted_inline` | `21` | `3.5` | `4` | Walking a hash in key order builds its sorted pairs per walk: `reload_and_record`, `15_stdlib_keyed/hash_walk`, `mapfile_to_painted`, `gridmesh/collect_dirty_inputs` |
+| F11 | Growable array outside a store — `loft_apr_push` | `19` | `0.5` | `2` | `reload_and_record`, `truncate_to` |
+| F12 | Store growth — `loft_resize_store`, `loft_bits_grow` | `1.4` | `0.2` | `2` | A fraction of a call per op: a store that still grows on some ops (`gridmesh/collect_dirty_inputs`, `hex_field/stencil_rotate`) |
+
+The counts, sizes and paths are measured.  The last column's reason is read from the runtime
+source at that path; for F2 and F12 it is the likeliest reading and has not been probed.
+
+How the families divide, which decides the kind of cure each one asks for:
+
+- **A fixed small scratch per call** (F1, F3 for short texts, F4, F7): the size is known and
+  small at the call; the memory is dead when the call returns.
+- **A buffer whose settled size is known only after a run** (F5, F8, F10, F11): the routine
+  climbs to the same size on every op and gives it back.
+- **A value that crosses an owner** (F2): made by one context, released by another.
+- **A structure rebuilt per loop** (F6).
+- **An operation that is a system call anyway** (F9), and **real growth** (F12): candidates for
+  an annotation with its mitigation rather than a cure.
+
+The sub-arcs **A1–A4** below were cut from the first five mechanisms; they are to be redefined
+from this table — the rewrite rules and runtime changes per family are not decided yet.
 
 ## Two-phase Near-NASA measurement, `0–100` score, and PR anti-raise gate
 
