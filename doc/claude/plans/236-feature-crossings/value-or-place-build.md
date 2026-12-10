@@ -49,6 +49,12 @@ No link form for a loop variable is added (point 10).
   selfhost counterpart is named in each row.
 - **A refusal names a spelling that compiles.**  Each new message is checked by running
   the cure it names.
+- **Meaning, not mechanism.**  A rule's text and a message say what the program
+  expresses and what is refused, never how a value is passed, copied or reached
+  ([value-or-place.md § What `&` expresses](value-or-place.md#what--expresses)).  The
+  sites in the steps below name the mechanism because that is what a builder edits; none
+  of their words goes into a rule or a diagnostic.  The messages VP-M2 lists are reworded
+  by the step that touches each.
 - **A switch.**  Each step that changes an answer or adds a refusal has a `LOFT_NO_*`
   switch as its first bisect step ([NATIVE_SWITCHES.md](../../NATIVE_SWITCHES.md),
   [BOTH_BACKEND_SWITCHES.md](../../BOTH_BACKEND_SWITCHES.md)).
