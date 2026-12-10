@@ -109,7 +109,10 @@ def build(pkg_dir, bench, a, out):
         links, lto = stats.shims_as_sources(text, links, out)
         links.append("-ldl")
     p = subprocess.run([a.cc, "-std=gnu11", "-O3", "-g", "-no-pie", *lto, "-o", exe, unit, PROBE,
-                        *links, WRAP, "-lm", "-pthread"], capture_output=True, text=True)
+                        *links, WRAP, "-lm", "-pthread"], capture_output=True, text=True,
+                       # Where `loft` ran: the unit names its loft files relative to it, and
+                       # the debug information resolves them against the compiler's directory.
+                       cwd=pkg_dir or os.path.join(BENCH, bench))
     if p.returncode != 0:
         err = next((l for l in p.stderr.splitlines() if "error" in l), p.stderr[-300:])
         raise Skip(f"{a.cc}: {err}")
@@ -212,10 +215,13 @@ def sites(exe, name, r2, r6, top, warm, src_dir):
 
 def shown(at, src_dir):
     """`file:line` with the file as a reader would name it: from the repository root, or
-    from the directory that holds the library checkouts.  The unit names the bench's own
-    file as it was given to `loft`, relative to `src_dir`."""
+    from the directory that holds the library checkouts.  The unit names a file as `loft`
+    knew it — the bench's own relative to `src_dir`, where both `loft` and the compiler ran,
+    and the standard library's relative to the repository."""
     path, _, line = at.rpartition(":")
-    path = os.path.normpath(os.path.join(src_dir, path))
+    rel = os.path.relpath(os.path.normpath(os.path.join(src_dir, path)), src_dir)
+    path = next((c for c in (os.path.join(src_dir, rel), os.path.join(ROOT, rel))
+                 if os.path.exists(c)), os.path.join(src_dir, rel))
     for base in (ROOT, os.path.dirname(ROOT)):
         if path.startswith(base + os.sep):
             path = os.path.relpath(path, base)
