@@ -23,6 +23,7 @@ use el_tret;
 use el_drop;
 use el_upgrade;
 use el_walk_position;
+use el_walk_replace;
 use el_refhome;
 use ir;
 use load;
@@ -243,6 +244,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
+  el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
   el_refhome::check_stored_reference_homes(e);
   el_refhome::check_later_fresh_binds(e);
@@ -339,7 +341,6 @@ pub fn discover_tests_mode(b: ir::Bundle, has_user_args: boolean, sel: lil_test_
 
 pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::Selector) -> vector<integer> {
   raw: vector<integer> = [];
-  has_test_prefix = false;
   for d in b.data.definitions {
     if d.def_type != 1 || d.source != el::MAIN_SOURCE {
       continue;
@@ -363,9 +364,6 @@ pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::
       continue;
     }
     raw += [d#index];
-    if user_name.starts_with("test_") {
-      has_test_prefix = true;
-    }
   }
   if sel.has_filter {
     filtered: vector<integer> = [];
@@ -377,16 +375,7 @@ pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::
     }
     return filtered;
   }
-  if !has_test_prefix {
-    return raw;
-  }
-  tests: vector<integer> = [];
-  for d in raw {
-    if b.data.definitions[d]!.name.starts_with("n_test_") {
-      tests += [d];
-    }
-  }
-  tests
+  ir::narrow_to_tests(b.data, raw)
 }
 
 fn env_store_limit() -> integer {

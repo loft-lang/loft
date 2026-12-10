@@ -28,6 +28,7 @@ fn walk(t: trie<EWord[w]>) -> text {
   s
 }
 
+#test
 fn test_a_whole_load_converts_every_key() {
   nt: text = null;
   t: trie<EWord[w]> = [];
@@ -38,6 +39,7 @@ fn test_a_whole_load_converts_every_key() {
   assert(store_verify(t), "the converted trie verifies");
 }
 
+#test
 fn test_a_paged_read_answers_as_written() {
   nt: text = null;
   got = "";

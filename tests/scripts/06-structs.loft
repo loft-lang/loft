@@ -197,6 +197,7 @@ fn obj() -> PObj {
   PObj { a: 12, bb: "hi", ccc: false }
 }
 
+#test
 fn test_print_object() {
   o = obj();
   o.bb += '!';
@@ -223,6 +224,7 @@ fn sum_sobj(o: SObj) -> integer {
   r
 }
 
+#test
 fn test_special_fields() {
   o = SObj { a: [1, 4, 3], b: Fluid };
   o.a += [sum_sobj(o)];
@@ -239,6 +241,7 @@ fn value(self: CPoint) -> integer {
   self.r * 0x10000 + self.g * 0x100 + self.b
 }
 
+#test
 fn test_colours() {
   points = [
     CPoint { r: 128, b: 128 },
@@ -264,6 +267,7 @@ fn m_add(r: &MData = null, val: integer) {
   r.values += [val];
 }
 
+#test
 fn test_mutable_reference() {
   v = MData { num: 1 };
   m_add(v, 2);
@@ -275,6 +279,7 @@ fn vec_add(r: &vector<integer> = [], val: integer) {
   r += [val];
 }
 
+#test
 fn test_mutable_vector() {
   v = [1];
   vec_add(v, 2);
@@ -298,6 +303,7 @@ fn rt_data(n: text) -> text {
   res.name
 }
 
+#test
 fn test_return_text() {
   assert(rt_data("test") == "test", "return text");
 }
@@ -306,6 +312,7 @@ struct ATObj {
   a: text,
 }
 
+#test
 fn test_assign_text() {
   o = ATObj { a: "a" };
   o.a = "b";
@@ -319,6 +326,7 @@ struct IST {
   name: text,
 }
 
+#test
 fn test_independent_strings() {
   a = IST { name: "hello" };
   b = a;
@@ -335,6 +343,7 @@ fn dist2(self: MCPt) -> integer {
   self.x * self.x + self.y * self.y
 }
 
+#test
 fn test_method_on_constructor() {
   assert(MCPt { x: 3, y: 4 }.dist2() == 25, "method on constructor");
 }
@@ -352,6 +361,7 @@ struct DepContainer {
   extra: vector<integer>,
 }
 
+#test
 fn test_loop_dep_above_tos() {
   c = DepContainer {};
   c.items += [

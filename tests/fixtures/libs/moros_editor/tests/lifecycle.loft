@@ -3,6 +3,7 @@ use moros_editor::*;
 
 // ── Stencil capture ──────────────────────────────────────────────
 
+#test
 fn test_stencil_save_captures_painted_region() {
   m = map_empty();
   map_paint_material(m, 2, 2, 0, 10);
@@ -16,6 +17,7 @@ fn test_stencil_save_captures_painted_region() {
   assert(st.sd_hexes[1].sh_material == 20, "hex1 mat {st.sd_hexes[1].sh_material}");
 }
 
+#test
 fn test_stencil_save_then_stamp() {
   m = map_empty();
   map_paint_material(m, 0, 0, 0, 42);
@@ -29,6 +31,7 @@ fn test_stencil_save_then_stamp() {
   assert(h.h_height == 7, "stamped height {h.h_height}");
 }
 
+#test
 fn test_stencil_save_multi_row() {
   m = map_empty();
   for q in 0..3 {
@@ -45,6 +48,7 @@ fn test_stencil_save_multi_row() {
 
 // ── Stencil JSON round-trip ──────────────────────────────────────
 
+#test
 fn test_stencil_json_roundtrip() {
   st = stencil_house_small();
   j = stencil_to_json(st);
@@ -56,6 +60,7 @@ fn test_stencil_json_roundtrip() {
   assert(st2.sd_hexes[0].sh_material == 2, "centre mat rt");
 }
 
+#test
 fn test_stencil_json_roundtrip_spiral() {
   st = stencil_spiral_stair();
   j = stencil_to_json(st);
@@ -66,6 +71,7 @@ fn test_stencil_json_roundtrip_spiral() {
   assert(st2.sd_hexes[2].sh_height == 6, "step2 height");
 }
 
+#test
 fn test_stencil_save_json_roundtrip() {
   m = map_empty();
   map_paint_material(m, 1, 1, 0, 99);
@@ -79,6 +85,7 @@ fn test_stencil_save_json_roundtrip() {
 
 // ── Editor lifecycle ─────────────────────────────────────────────
 
+#test
 fn test_editor_save_and_init() {
   m = map_empty();
   map_paint_material(m, 3, 3, 0, 77);
@@ -89,6 +96,7 @@ fn test_editor_save_and_init() {
   assert(h.h_material == 77, "material round-tripped {h.h_material}");
 }
 
+#test
 fn test_editor_init_empty_string() {
   m = editor_init("");
   assert(spawn_count(m) == 0, "empty map from empty string");
@@ -96,6 +104,7 @@ fn test_editor_init_empty_string() {
 
 // ── Built-in stencils ────────────────────────────────────────────
 
+#test
 fn test_spiral_stair_stamp() {
   m = map_empty();
   st = stencil_spiral_stair();

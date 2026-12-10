@@ -40,11 +40,13 @@ fn deep(n: integer) -> integer {
   r + wide(n)
 }
 
+#test
 fn test_a_tall_expression_at_the_top_of_a_deep_recursion() {
   assert(wide(1) == 5500, "wide {wide(1)}");
   assert(deep(1500) == 120675000, "deep {deep(1500)}");
 }
 
+#test
 fn test_a_par_worker_evaluates_it_in_its_own_stack() {
   v = [1, 2, 3, 4, 5, 6];
   t = 0;

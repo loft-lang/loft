@@ -15,6 +15,7 @@ fn items_of(c: Container) -> vector<Inner> {
   c.items                       // view (vector field)
 }
 
+#test
 fn test_variant_12_inline_in_for() {
   c = Container { items: [Inner { n: 1 }, Inner { n: 2 }, Inner { n: 3 }] };
   sum = 0;

@@ -59,6 +59,7 @@ fn below(k: integer) -> integer {
 
 fn maybe_below(k: integer) -> Ex? { if k > 2 { Ex { n: k * 2 } } else { null } }
 
+#test
 fn test_a_nested_write_and_a_bind_after_the_block() {
   assert(unwrapped(3) == 163, "unwrapped(3): {unwrapped(3)}");
   assert(unwrapped(7) == 386, "unwrapped(7): {unwrapped(7)}");

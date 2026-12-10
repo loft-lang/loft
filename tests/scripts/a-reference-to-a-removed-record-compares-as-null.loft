@@ -22,6 +22,7 @@ struct Keyed6 { items: hash<P6[k]> }
 struct Holder6 { r: reference<P6>? }
 struct Outer6 { tag: integer, h: Holder6 }
 
+#test
 fn test_a_removed_reference_equals_null() {
   b = Bag6 { items: [P6 { k: 1, v: 11 }, P6 { k: 2, v: 22 }, P6 { k: 3, v: 33 }] };
   gone = Holder6 { r: b.items[1] };
@@ -32,6 +33,7 @@ fn test_a_removed_reference_equals_null() {
   assert(none == gone, "null == removed");
 }
 
+#test
 fn test_two_removed_references_are_equal() {
   b = Bag6 { items: [P6 { k: 1, v: 11 }, P6 { k: 2, v: 22 }, P6 { k: 3, v: 33 }] };
   g1 = Holder6 { r: b.items[1] };
@@ -41,6 +43,7 @@ fn test_two_removed_references_are_equal() {
   assert(g1 == g2, "two removed records, both null");
 }
 
+#test
 fn test_a_removed_reference_differs_from_a_live_one() {
   b = Bag6 { items: [P6 { k: 1, v: 11 }, P6 { k: 2, v: 22 }] };
   gone = Holder6 { r: b.items[1] };
@@ -50,6 +53,7 @@ fn test_a_removed_reference_differs_from_a_live_one() {
   assert(!(live == gone), "live != removed");
 }
 
+#test
 fn test_a_hash_removal_compares_as_null() {
   m = Keyed6 { items: [P6 { k: 5, v: 55 }, P6 { k: 6, v: 66 }] };
   gone = Holder6 { r: m.items[6] };
@@ -57,6 +61,7 @@ fn test_a_hash_removal_compares_as_null() {
   assert(gone == Holder6 { r: null }, "hash: removed == null");
 }
 
+#test
 fn test_the_holder_as_a_field_and_as_elements() {
   b = Bag6 { items: [P6 { k: 1, v: 11 }, P6 { k: 2, v: 22 }] };
   o1 = Outer6 { tag: 7, h: Holder6 { r: b.items[1] } };
@@ -68,6 +73,7 @@ fn test_the_holder_as_a_field_and_as_elements() {
   assert(vs1 == vs2, "elements: removed == null, live == live");
 }
 
+#test
 fn test_a_live_reference_compares_by_value() {
   b = Bag6 { items: [P6 { k: 1, v: 11 }, P6 { k: 2, v: 11 }] };
   h1 = Holder6 { r: b.items[0] };

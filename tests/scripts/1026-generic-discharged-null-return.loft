@@ -47,6 +47,7 @@ pub fn gm1026<T>(x: T, k: integer) -> text {
   match k { 0 => "zero", 1 => "one", _ => "many" }
 }
 
+#test
 fn test_a_discharged_generic_return_delivers_its_value() {
   assert(g1026("q", "z") == "z", "T = text delivers the supplied text");
   assert(len(g1026("q", "z")) == 1, "and its LENGTH is right — a stale buffer is not");
@@ -55,6 +56,7 @@ fn test_a_discharged_generic_return_delivers_its_value() {
   assert(g1026(P1026 { x: 1 }, P1026 { x: 2 }).x == 2, "T = P is the record control");
 }
 
+#test
 fn test_the_discharge_still_falls_back_to_the_zero() {
   assert(g1026("q", null) == "", "an explicit null discharges to the empty text");
   assert(g1026(7, null) == 0, "and to 0 at T = integer");
@@ -66,12 +68,14 @@ fn test_the_discharge_still_falls_back_to_the_zero() {
   assert(rec.x == 3, "and to the record's own field default");
 }
 
+#test
 fn test_the_earlier_parameter_may_be_a_collection() {
   assert(gv1026(["p"], "z") == "z", "a vector<T> earlier parameter delivers the same");
   assert(len(gv1026(["p"], "z")) == 1, "with the right length");
   assert(gv1026([1], 9) == 9, "T = integer control");
 }
 
+#test
 fn test_the_arguments_may_be_variables_rather_than_literals() {
   // Cell U of the report: the fault was never literal-specific, and a variable argument
   // is the shape a real caller writes.
@@ -81,6 +85,7 @@ fn test_the_arguments_may_be_variables_rather_than_literals() {
   assert(len(g1026(p, q)) == 2, "with the right length");
 }
 
+#test
 fn test_a_discarded_result_is_still_well_formed() {
   // Cell J: the callee's work happens whether or not the caller keeps the answer, and the
   // orphan it left was one per CALL — a loop is where that stops being 8 bytes.
@@ -90,12 +95,14 @@ fn test_a_discarded_result_is_still_well_formed() {
   assert(g1026("q", "z") == "z", "the run after eight discarded calls still answers");
 }
 
+#test
 fn test_a_nullable_generic_return_keeps_both_answers() {
   assert((gq1026("q", "z") ?? "NONE") == "z", "a supplied text arrives through `-> T?`");
   assert((gq1026("q", null) ?? "NONE") == "", "and the discharge is the zero, not null");
   assert((gq1026(7, 9) ?? -1) == 9, "T = integer control");
 }
 
+#test
 fn test_a_match_tail_on_a_monomorph_delivers_each_arm() {
   assert(gm1026("s", 0) == "zero", "the first arm");
   assert(gm1026("s", 1) == "one", "the second arm");
@@ -103,6 +110,7 @@ fn test_a_match_tail_on_a_monomorph_delivers_each_arm() {
   assert(gm1026(7, 0) == "zero", "and the same at T = integer");
 }
 
+#test
 fn test_a_generic_declared_below_its_caller_lowers_the_same() {
   // The monomorph is first built from the template's PASS-1 body and re-derived once the
   // file is through (loft#1023), so the promotion has to survive being run twice.
@@ -130,6 +138,7 @@ pub fn guard2_1026<T>(x: T, a: T?, c: boolean) -> T {
   x
 }
 
+#test
 fn test_a_discharge_behind_an_early_return_delivers_too() {
   assert(guard1026("q", "z") == "z", "the guard arm delivers the discharge");
   assert(len(guard1026("q", "z")) == 1, "with the right length");
@@ -139,6 +148,7 @@ fn test_a_discharge_behind_an_early_return_delivers_too() {
   assert(guard1026(P1026 { x: 1 }, P1026 { x: 2 }).x == 2, "T = P control");
 }
 
+#test
 fn test_a_nested_guard_compiles_and_delivers_on_both_backends() {
   assert(guard2_1026("q", "z", true) == "z", "the inner then-arm");
   assert(guard2_1026("q", null, true) == "q", "the inner else-arm returns x");

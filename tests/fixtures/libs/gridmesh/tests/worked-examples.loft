@@ -34,6 +34,7 @@ fn wex_owner_count(inputs: vector<ChunkInput>, ix: integer) -> integer {
 // work-list, and `clear_dirty` must be called AFTER the consumer has rebuilt them —
 // forget it and every later edit re-collects the same chunks forever, which is the
 // one way to turn this O(dirty) API back into O(N).  This SEQUENCE is the API.
+#test
 fn test_dirty_rebuild_cycle() {
   xs: vector<integer> = [1, 2];
   ys: vector<integer> = [3, 3];
@@ -65,6 +66,7 @@ fn test_dirty_rebuild_cycle() {
 // neighbours needs them) but never emit for them — the chunk that owns them will,
 // and emitting twice is how a border grows doubled geometry.  The partition below is
 // the invariant that makes that safe: across all inputs, every cell is owned once.
+#test
 fn test_owned_versus_halo() {
   xs: vector<integer> = [0, 7, 8, 15];   // x=7 and x=8 are adjacent ACROSS the border
   ys: vector<integer> = [0, 0, 0, 0];
@@ -94,6 +96,7 @@ fn test_owned_versus_halo() {
 // keeps meaning the same cell.  The removed coord is simply gone from the spatial
 // index (`idx_at` → -1), and re-painting it allocates a FRESH index — never the old
 // one — so a stale reference can't be resurrected as a different cell.
+#test
 fn test_indices_survive_a_removal() {
   xs: vector<integer> = [1, 2, 3];
   ys: vector<integer> = [3, 3, 3];
@@ -118,6 +121,7 @@ fn test_indices_survive_a_removal() {
 // hands back the clean neighbours too — the consumer copies their CACHED meshes
 // (`seg_mesh_append`) and only re-runs the rule for the chunks that are actually
 // dirty.  Reading this list as "the chunks to rebuild" rebuilds the whole group.
+#test
 fn test_dirty_group_lists_clean_members() {
   xs: vector<integer> = [3, 11];         // chunk(0,0) and chunk(1,0), one group at G=2
   ys: vector<integer> = [3, 3];
@@ -142,6 +146,7 @@ fn test_dirty_group_lists_clean_members() {
 // SAME (x, y) — mixing a stepped x with an unstepped y walks off the axis.  The
 // lookup then answers a cell INDEX or -1; it is not nullable, so guard it with
 // `>= 0` and never with a null test.
+#test
 fn test_axis_walk_and_miss() {
   xs: vector<integer> = [1, 2, 3];
   ys: vector<integer> = [3, 3, 3];

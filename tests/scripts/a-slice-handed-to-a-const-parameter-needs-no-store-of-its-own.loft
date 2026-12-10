@@ -47,6 +47,7 @@ fn nested(b: vector<u8>, n: integer) -> text {
 }
 
 // c1: one site run 500 times — "hello" and "world" in turn: 250 × 5 + 250 × 5 = 2500 bytes
+#test
 fn test_one_site_run_again_and_again() {
   b = frame();
   size = 0;
@@ -61,6 +62,7 @@ fn test_one_site_run_again_and_again() {
 
 // c2: slices nested 20 deep, past the pool's 16 — the frame is 11 bytes, so levels 1–11 read
 //     its bytes and levels 12–20 slice past its end and read "": "hello world"
+#test
 fn test_nested_past_the_pool() {
   b = frame();
   got = nested(b, 20);
@@ -69,6 +71,7 @@ fn test_nested_past_the_pool() {
 }
 
 // c3: a user callee — 104 + 101 + 108 + 108 + 111 = 532
+#test
 fn test_a_user_callee() {
   b = frame();
   t = total(b[0..5]);
@@ -76,6 +79,7 @@ fn test_a_user_callee() {
 }
 
 // c4: two slices in one call — "hello+world"
+#test
 fn test_two_slices_in_one_call() {
   b = frame();
   got = joined(b[0..5], b[6..11]);
@@ -84,6 +88,7 @@ fn test_two_slices_in_one_call() {
 
 // c5: a callee that answers a copy of its argument, read after another slice was handed on —
 //     [108, 108] stays, the later "wor" does not disturb it
+#test
 fn test_a_kept_copy() {
   b = frame();
   k = keep(b[2..4]);
@@ -93,6 +98,7 @@ fn test_a_kept_copy() {
 }
 
 // c6: empty and clamped bounds — "" for 3..3, "ld" for 9..40, "" for 20..30
+#test
 fn test_empty_and_clamped_bounds() {
   b = frame();
   e = text_from_bytes(b[3..3]);
@@ -102,6 +108,7 @@ fn test_empty_and_clamped_bounds() {
 }
 
 // c7: 8-byte elements — 20 + 30 + 40 = 90
+#test
 fn test_eight_byte_elements() {
   v: vector<integer> = [10, 20, 30, 40, 50];
   t = total8(v[1..4]);
@@ -109,6 +116,7 @@ fn test_eight_byte_elements() {
 }
 
 // c8: a parameter that is not `const` takes the slice as before — 4
+#test
 fn test_a_plain_parameter() {
   b = frame();
   n = plain_len(b[1..5]);

@@ -142,6 +142,10 @@ impl Parser {
         if op == "=" && nr == self.declaring_const {
             return false;
         }
+        // `@FR-I-LoopWord` — a loop word is a look at the loop's state: no write reaches it.
+        if self.vars.is_loop_word(nr) {
+            return true;
+        }
         let binding = self.vars.is_const_binding(nr);
         let value = self.vars.is_value_const(nr);
         if !binding && !value {
@@ -185,6 +189,10 @@ impl Parser {
     /// the author wrote `const` on that, not on the view, and "const variable 'f'" would point at
     /// a declaration that does not exist.
     pub(crate) fn report_const_write(&mut self, nr: u16) {
+        if self.vars.is_loop_word(nr) {
+            self.refuse_loop_word_write(nr);
+            return;
+        }
         // `@FR-Const-Foreign` — a binding of foreign data, or a view of one: the author wrote no
         // `const`, so this is asked before the view wording below.
         if self.foreign_bound.contains(&(self.context, nr)) {
@@ -219,6 +227,41 @@ impl Parser {
             self.const_noun(report),
             self.vars.name(report)
         );
+    }
+
+    /// `@FR-I-LoopWord` — the refusal of a write to a loop word, by `=`, a `&` argument or a `&`
+    /// bind: the word is a value the loop answers, not a place the program holds.
+    pub(crate) fn refuse_loop_word_write(&mut self, nr: u16) {
+        let word = self.loop_word_spelling(nr);
+        self.refuse_loop_word(&word);
+    }
+
+    /// The one wording of `@FR-I-LoopWord`'s refusal, for the loop word `word` as written.
+    pub(crate) fn refuse_loop_word(&mut self, word: &str) {
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "`{word}` is the loop's own state, read and never written: it takes no `=`, no `&` \
+             argument and no `&` link — copy it into a local of your own (`i = {word}`); to jump \
+             through a vector, walk it with `while` and an index you keep"
+        );
+    }
+
+    /// The loop word behind `nr` as a program writes it: the binding number of a second loop of
+    /// one name is dropped (`i#1#index` → `i#index`), and a text loop's position, whose local
+    /// keeps its older name, reads `#after`.
+    pub(crate) fn loop_word_spelling(&self, nr: u16) -> String {
+        let name = self.vars.name(nr);
+        let (base, word) = name.rsplit_once('#').unwrap_or((name, ""));
+        let base = base.rsplit_once('#').map_or(base, |(b, n)| {
+            if n.bytes().all(|c| c.is_ascii_digit()) {
+                b
+            } else {
+                base
+            }
+        });
+        let word = if word == "next" { "after" } else { word };
+        format!("{base}#{word}")
     }
 
     /// The appends a text compound `place += code` makes on its work text `var_nr` — the
@@ -2467,6 +2510,10 @@ impl Parser {
 
     /// The operand of an expression: a prefix `&<place>` or whatever [`Self::parse_part`]
     /// reads: what every binary operator stands between.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per prefix form of an operand, read in the order the grammar tries them"
+    )]
     fn parse_primary(&mut self, var_tp: &Type, code: &mut Value, parent_tp: &mut Type) -> Type {
         // @C81 — `&` stays one token; its position decides reference or bitwise-and.
         // @PLN87 B-Ref-AnnotationOnly — the FIRST primary of a binding RHS (or of a
@@ -2573,6 +2620,13 @@ impl Parser {
                              parameter WITHOUT `&` (`f(x)`, the reference comes from the \
                              parameter type); do not use `&` in an argument or sub-expression"
                     );
+                    self.amp_pending = false;
+                } else if let Value::Var(v) = code.unspan()
+                    && self.vars.is_loop_word(*v)
+                {
+                    // `@FR-I-LoopWord` — a link to a loop word is a write past it.
+                    let v = *v;
+                    self.refuse_loop_word_write(v);
                     self.amp_pending = false;
                 } else if let Some((want, got)) = self.amp_annotation_mismatch(var_tp, &t) {
                     // loft#1639 — `(B-Ref-Intro)` gives the bound variable `&(typeof a)`, so

@@ -75,36 +75,44 @@ fn i987_rows() -> vector<integer> {
 // One test per return shape.  The loop is the last statement of its function because a
 // `par` loop is what is under test, not what follows it.
 
+#test
 fn test_987_discard_scalar() {
   for a in i987_rows() par(b = i987_scalar(a), 2) { }
 }
 
+#test
 fn test_987_discard_float() {
   for a in i987_rows() par(b = i987_float(a), 2) { }
 }
 
+#test
 fn test_987_discard_text() {
   for a in i987_rows() par(b = i987_text(a), 2) { }
 }
 
+#test
 fn test_987_discard_text_input() {
   words = ["p", "q", "r"];
   for a in words par(b = i987_text_in(a), 2) { }
 }
 
+#test
 fn test_987_discard_struct() {
   for a in i987_rows() par(b = i987_struct(a), 2) { }
 }
 
+#test
 fn test_987_discard_vector() {
   for a in i987_rows() par(b = i987_vector(a), 2) { }
 }
 
+#test
 fn test_987_discard_boolean() {
   for a in i987_rows() par(b = i987_bool(a), 2) { }
 }
 
 /// An empty input takes the route with nothing to dispatch — no workers, no panic.
+#test
 fn test_987_discard_empty() {
   none: vector<integer> = [];
   for a in none par(b = i987_scalar(a), 2) { }
@@ -123,6 +131,7 @@ fn i987_tuple(p: const(integer, integer)) -> text {
 // This was the first thing the in-worker assertions caught once loft#1053 made them
 // capable of failing at all — which is precisely what this file's header had claimed they
 // already did.  It stayed here live and `@EXPECT_FAIL` until #1055 was fixed.
+#test
 fn test_987_discard_tuple_row() {
   pairs: vector<(integer, integer)> = [(1, 10), (2, 20), (3, 30)];
   for a in pairs par(b = i987_tuple(a), 2) { }
@@ -136,6 +145,7 @@ fn i987_triple(p: const(integer, integer, integer)) -> text {
   "t{p.0}"
 }
 
+#test
 fn test_987_discard_triple_row() {
   rows: vector<(integer, integer, integer)> = [(1, 10, 100), (2, 20, 200), (3, 30, 300)];
   for a in rows par(b = i987_triple(a), 2) { }
@@ -151,6 +161,7 @@ fn i987_cell(p: const text) -> I987Cell {
   I987Cell { v: p }
 }
 
+#test
 fn test_987_queue_text_into_struct_worker() {
   names: vector<text> = ["aa", "bb", "cc"];
   seen = 0;
@@ -172,6 +183,7 @@ fn i987_named(p: const(text, integer)) -> text {
   "n{p.0}"
 }
 
+#test
 fn test_987_discard_text_tuple_row() {
   rows: vector<(text, integer)> = [("a", 10), ("b", 20), ("c", 30)];
   for a in rows par(b = i987_named(a), 2) { }
@@ -183,6 +195,7 @@ fn i987_named_len(p: const(text, integer)) -> integer {
   len(p.0) + p.1
 }
 
+#test
 fn test_987_queue_text_tuple_row() {
   rows: vector<(text, integer)> = [("a", 10), ("b", 20), ("c", 30)];
   total = 0;
@@ -196,6 +209,7 @@ fn i987_pair_out(p: const(integer, integer)) -> vector<integer> {
   [p.0, p.1]
 }
 
+#test
 fn test_987_queue_tuple_into_vector_worker() {
   pairs: vector<(integer, integer)> = [(1, 10), (2, 20), (3, 30)];
   total = 0;
@@ -209,6 +223,7 @@ fn test_987_queue_tuple_into_vector_worker() {
 /// the Queue family instead, so the same workers can be checked for count and value.
 /// If the discard tests above ever went vacuous (workers not running at all), this is
 /// what still pins that the workers themselves answer what the asserts assume.
+#test
 fn test_987_queue_control() {
   total = 0;
   seen = 0;

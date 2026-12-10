@@ -10,6 +10,7 @@ fn first_inner(c: Container) -> Inner {
   c.items[0]
 }
 
+#test
 fn test_variant_01c_inline_only() {
   h = Holder { c: Container { items: [Inner { n: 1 }] } };
   // ONLY the inline-lift call — no pre-baseline, no sibling check.

@@ -42,6 +42,7 @@ fn oge<T: Ordered>(a: T, b: T) -> boolean { a >= b }
 fn ptext<T: Printable>(a: T) -> text { a as text }
 
 // The two operators `Numeric` actually declares, at the arity it declares them.
+#test
 fn test_1274_numeric_keeps_what_it_declares() {
   assert(nmul(9, 4) == 36, "integer *: got {nmul(9, 4)}");
   assert(nmul(1.5, 2.0) == 3.0, "float *: got {nmul(1.5, 2.0)}");
@@ -52,6 +53,7 @@ fn test_1274_numeric_keeps_what_it_declares() {
 }
 
 // `Addable` is `+` only, and `+` still resolves.
+#test
 fn test_1274_addable_keeps_its_one_operator() {
   assert(aadd(9, 4) == 13, "integer +: got {aadd(9, 4)}");
   assert(aadd(1.5, 2.25) == 3.75, "float +: got {aadd(1.5, 2.25)}");
@@ -61,6 +63,7 @@ fn test_1274_addable_keeps_its_one_operator() {
 
 // The DERIVED operators, which no interface declares — the sharpest control for an arity
 // test, because they are resolved through a different operator's stub.
+#test
 fn test_1274_the_derived_operators_still_resolve() {
   assert(eeq(3, 3), "== true");
   assert(!eeq(3, 4), "== false");
@@ -75,12 +78,14 @@ fn test_1274_the_derived_operators_still_resolve() {
 
 // A bound whose requirement is a plain METHOD, not an operator — the `arity: None` side of
 // the same predicate, which must keep matching on the name alone.
+#test
 fn test_1274_a_method_bound_is_unaffected() {
   assert(ptext(42) == "42", "Printable on integer: got {ptext(42)}");
   assert(ptext(true) == "true", "Printable on boolean: got {ptext(true)}");
 }
 
 // Subtraction on a CONCRETE type was never in question and must stay exact.
+#test
 fn test_1274_concrete_subtraction_is_unchanged() {
   a = 9; b = 4;
   assert(a - b == 5, "integer -: got {a - b}");

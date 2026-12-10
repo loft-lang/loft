@@ -33,6 +33,7 @@ fn canon(f: Fm) -> Fm {
   Fm { h0: f.h0 + 10, lens: [len(f.lens)] }
 }
 
+#test
 fn test_copied_answer() {
   e = mk(1, [1, 2]);
   r = canon(e);
@@ -42,6 +43,7 @@ fn test_copied_answer() {
   assert(sm(e) == 103 && len(e.lens) == 2, "c1 e: {sm(e)}");
 }
 
+#test
 fn test_fresh_answer() {
   e = mk(2, [1, 2, 3]);
   r = canon(e);
@@ -49,6 +51,7 @@ fn test_fresh_answer() {
   assert(sm(r) == 1303 && sm(e) == 206, "c2: {sm(r)} {sm(e)}");
 }
 
+#test
 fn test_loop_then_read() {
   e = mk(1, [4]);
   total = 0;
@@ -66,17 +69,20 @@ fn via_param(p: Fm) -> integer {
   sm(r) * 1000 + sm(p)
 }
 
+#test
 fn test_parameter_argument() {
   v = via_param(mk(1, [2]));
   assert(v == 502102, "c4: {v}");
 }
 
+#test
 fn test_temporary_argument() {
   r = canon(mk(1, [3, 3]));
   r.h0 = 4;
   assert(sm(r) == 406, "c5: {sm(r)}");
 }
 
+#test
 fn test_kept_answer() {
   hold = mk(0, []);
   e = mk(1, [1]);

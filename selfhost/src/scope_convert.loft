@@ -288,12 +288,17 @@ pub fn fnref_bound(s: scope_scan::Scopes, v: integer) -> boolean {
 // may hold a call's closure (loft#1609, loft#2155): the displaced value is copied aside before the
 // statement and released after it, unless it shares its closure with the new value.  Fills
 // `pre` and `post`; leaves both empty where it is not such a rebind.
-fn fnref_call_rebind(s: scope_scan::Scopes, _b: ir::Bundle, stmt: ir::Node, f: ir::Function, pre: vector<ir::Node>, post: vector<ir::Node>) {
+fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function, pre: vector<ir::Node>, post: vector<ir::Node>) {
   ov = match scope_fn::unspan(stmt) { NdSet { var } => var, _ => -1 };
   if ov < 0 {
     return;
   }
   v = scope_scan::mapped(s, ov);
+  // `rhs_moves`: a call to a MOVED variant handed the local owns the closure it held.
+  match scope_fn::unspan(stmt) {
+    NdSet { inner: rhs } => if binds::moves_in(b, rhs, ov) || binds::moves_in(b, rhs, v) { return; },
+    _ => {}
+  }
   if !(scope_fn::base(scope_fn::tp(f, v)) is TyFunction) || !fnref_bound(s, v) || !scope_scan::in_scope(s, v)
     || scope_fn::is_argument(f, v) || binds::is_captured(f, v) || scope_fn::is_compiler_generated(f, v)
     || scope_fn::is_skip_free(f, v) {

@@ -16,6 +16,7 @@ fn first_inner(c: Container) -> Inner {
   c.items[0]
 }
 
+#test
 fn test_variant_01b_control() {
   h = Holder {
     c: Container { items: [Inner { n: 1 }] },

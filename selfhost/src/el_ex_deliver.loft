@@ -3818,6 +3818,20 @@ fn branch_literals_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, rb: 
   }
 }
 
+// `Parser::leaves_on_every_path`: does `v` leave the function through a `return` on every path —
+// a `return`, a branch both of whose arms leave (`if c { return s; } else { return S { … }; }`),
+// or a block one of whose statements leaves (what follows it never runs)?  A record literal's own
+// block never does: its value is the exit's.
+pub fn leaves_on_every_path(v: ir::Node) -> boolean {
+  match v {
+    NdReturn { inner: _ } => true,
+    NdSpan { pos: _, inner } => leaves_on_every_path(inner),
+    NdIf { cond: _, t, f } => leaves_on_every_path(t) && leaves_on_every_path(f),
+    NdBlock { block } => block[0].name != "Object" && block[0].name != "EnumUnitLit" && len([for o in block[0].operators if leaves_on_every_path(o) { 1 }]) > 0,
+    _ => false
+  }
+}
+
 // Every `return` value of `n`, in source order.
 fn returns_of(n: ir::Node, out: vector<ir::Node>) {
   match n {

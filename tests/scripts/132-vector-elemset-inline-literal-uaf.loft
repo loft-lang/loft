@@ -33,6 +33,7 @@ fn mkc(n: integer) -> Cont {
 }
 
 // The bug: inline struct literal as the whole-element-set RHS.
+#test
 fn test_p313_inline_literal_elem_set() {
   xs: vector<Cont> = [];
   for i in 0..4 { xs += [
@@ -50,6 +51,7 @@ fn test_p313_inline_literal_elem_set() {
 
 // Struct-returning CALL element-set — keeps its 0x8000 (unowned temporary);
 // must stay correct AND leak-free after the fix.
+#test
 fn test_p313_struct_call_elem_set() {
   xs: vector<Cont> = [];
   for i in 0..5 { xs += [
@@ -63,6 +65,7 @@ fn test_p313_struct_call_elem_set() {
 
 // Baselines that already worked (in-place build paths) — guard against
 // regressing them: field-of-element set + append, both with inline literals.
+#test
 fn test_p313_field_and_append_unaffected() {
   xs: vector<Cont> = [];
   for i in 0..3 { xs += [

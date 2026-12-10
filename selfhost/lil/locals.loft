@@ -17,15 +17,24 @@ fn sel(n: integer) -> integer { r = match n { 0 => 10, 1 => 20, _ => 30 }; r + 1
 fn both(n: integer) -> integer { t = 0; if n > 2 { k = n * 3; t = k; } else { k = n; t = k + 1; } t }
 
 // 0 + 1·(0) + 2·(0+1) + 3·(0+1+2) + 4·(0+1+2+3) = 0 + 2 + 9 + 24 = 35.
+#test
 fn test_nested_loops() -> boolean { nested(5) == 35 && nested(0) == 0 }
+#test
 fn test_inclusive_range() -> boolean { incl(10) == 55 && incl(1) == 1 }
+#test
 fn test_while() -> boolean { wh(5) == 10 && wh(0) == 0 }
 // The loop stops after i = 5: 0 + 1 + … + 5.
+#test
 fn test_break() -> boolean { brk(10) == 15 && brk(3) == 3 }
+#test
 fn test_after_a_loop() -> boolean { after(4) == 8 }
+#test
 fn test_narrow_types() -> boolean { narrow(5) == 7 && narrow(2) == 0 }
+#test
 fn test_reassignment() -> boolean { reassign(3) == 7 }
+#test
 fn test_match() -> boolean { sel(0) == 11 && sel(1) == 21 && sel(9) == 31 }
+#test
 fn test_both_arms() -> boolean { both(3) == 9 && both(1) == 2 }
 
 fn main() { }

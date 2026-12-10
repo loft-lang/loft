@@ -22,6 +22,7 @@ use fwdlib::*;
 
 fn takes(s: fwdlib::FwdPubS) -> integer { s.v }
 
+#test
 fn test_qualified_reach() {
   assert(takes(fwdlib::FwdPubS { v: 10 }) == 10, "a pub struct a private fn names first");
   assert("{fwdlib::FwdPubE.FpBlue}" == "FpBlue", "a pub enum a private fn names first");
@@ -30,11 +31,13 @@ fn test_qualified_reach() {
   assert(fwdlib::FwdFieldS { v: 13 }.v == 13, "a pub struct a private struct's field names first");
 }
 
+#test
 fn test_glob_reach() {
   assert(FwdPubS { v: 20 }.v + FwdFieldS { v: 1 }.v == 21, "pub structs through use fwdlib::*");
   assert("{FwdPubE.FpRed}" == "FpRed", "a pub enum through use fwdlib::*");
 }
 
+#test
 fn test_library_reaches_its_private_half() {
   // 1 + 2 + 4 + 5 + 6 + 7
   assert(fwdlib::fwd_total() == 25, "the library's own code reaches every item");

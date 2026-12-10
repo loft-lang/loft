@@ -207,6 +207,12 @@ pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
   x.name.starts_with("_") && !x.user_named
 }
 
+// port: variables/mod.rs fn is_place_temp — a hoisted write place (`__place_N`), the address
+// `@FR-E-Asgn-Compound` binds once and writes through: never a value a bind may copy.
+pub fn is_place_temp(f: ir::Function, v: integer) -> boolean {
+  is_compiler_generated(f, v) && name(f, v).starts_with("__place_")
+}
+
 // port: variables/mod.rs fn rebind_orig — `None` as -1.
 pub fn rebind_orig(f: ir::Function, v: integer) -> integer {
   x = f.variables[v];

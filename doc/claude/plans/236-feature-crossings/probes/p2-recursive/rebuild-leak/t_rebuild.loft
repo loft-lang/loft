@@ -5,4 +5,5 @@
 enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
 fn ev(x: Expr) -> integer { match x { Num { v } => v, Add { l, r } => ev(l) + ev(r), Neg { e } => 0 - ev(e) } }
 fn dbl(x: Expr) -> Expr { match x { Num { v } => Num { v: v * 2 }, Add { l, r } => Add { l: dbl(l), r: dbl(r) }, Neg { e } => Neg { e: dbl(e) } } }
+#test
 fn test_rebuild() { x = Neg { e: Num { v: 3 } }; y = dbl(x); assert(ev(y) == -6 && ev(x) == -3, "values"); }

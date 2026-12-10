@@ -118,7 +118,7 @@ pub fn close(self: DuckRows) {
   self.h = 0;
 }
 
-fn OpDrop(self: DuckRows) { self.close(); }
+operator drop(self: DuckRows) { self.close(); }
 
 // The handle has been carried into a container; do not release it here.
 //

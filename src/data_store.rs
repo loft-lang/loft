@@ -388,6 +388,8 @@ pub(crate) const DEF_VALUE_STRUCT: u32 = 217; // @PLN91 a `value struct` (`Data:
 pub(crate) const DEF_CONST_LINKED: u32 = 218;
 /// `@FR-B-RefType-Return` — `Definition::returned_ref`: declared `-> &T`, returning a caller place.
 pub(crate) const DEF_RETURNED_REF: u32 = 219;
+/// `@FR-F-Test` (C23-R10) — `Definition::test_mark`: written `#test`.
+pub(crate) const DEF_TEST_MARK: u32 = 220;
 /// @PLN91 `Function::ref_evacuations` (`@FR-H-RefHome`), flattened: holder, field, owner, type.
 pub(crate) const DEF_REF_EVACUATIONS: u32 = 200;
 /// @PLN237 `Definition::store_facts`: each store's facts, one line per store (`[state]`).
@@ -1888,6 +1890,7 @@ mod tests {
         assert_eq!(pos(ids.definition, "ref_evacuations"), DEF_REF_EVACUATIONS);
         assert_eq!(pos(ids.definition, "const_linked"), DEF_CONST_LINKED);
         assert_eq!(pos(ids.definition, "returned_ref"), DEF_RETURNED_REF);
+        assert_eq!(pos(ids.definition, "test_mark"), DEF_TEST_MARK);
         assert_eq!(pos(ids.definition, "store_facts"), DEF_STORE_FACTS);
 
         // Data record (root).

@@ -23,6 +23,7 @@ use el_trace;
 use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_link;
+use el_walk_replace;
 use el_ir;
 
 
@@ -72,6 +73,9 @@ pub fn elab_file(e: el::El, file: integer) {
         if item_public(e, it) {
           publish(e, it, before);
         }
+      }
+      if !e.first_pass && !e.default {
+        test_by_name_advice(e, items);
       }
     },
     _ => {}
@@ -126,6 +130,47 @@ pub fn record_deferred_lambda_fields(e: el::El) {
   e.deferred_lambda_fields = kept;
 }
 
+// @FR-F-Test (C23-R10), `Parser::test_by_name_advice` — in a file that marks no test, a
+// zero-parameter `test_*` still runs as one in this release: advice on each, at its name.
+fn test_by_name_advice(e: el::El, items: vector<integer>) {
+  for it in items {
+    if e.p.nodes[it] is SFn { test } {
+      if test {
+        return;
+      }
+    }
+  }
+  for it in items {
+    match e.p.nodes[it] {
+      SFn { at, is_op, name, params } => {
+        d = if is_op || len(params) > 0 || !name.starts_with("test_") { -1 } else { el::def_nr(e, "n_{name}") };
+        if d >= 0 && len(e.b.data.definitions[d]!.attributes) == 0 && !returns_iterator(e, d) {
+          el::diag_advice(e, "test-by-name", name_token(e, at, name), "`{name}` runs as a test because of its name: mark it `#test` on the line above — from the next release only a marked function is a test");
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+fn returns_iterator(e: el::El, d: integer) -> boolean {
+  rt = e.b.data.definitions[d]!.returned;
+  len(rt) > 0 && (match el_types::base(rt[0]!) { TyIterator { step: _, inner: _ } => true, _ => false })
+}
+
+// The token of a function's name, from where its declaration starts (`pub`, `fn`).
+fn name_token(e: el::El, at: integer, name: text) -> integer {
+  for i in at..at + 3 {
+    if i < len(e.p.src) {
+      match e.p.src[i] {
+        Ident { name: n } => { if n == name { return i; } },
+        _ => {}
+      }
+    }
+  }
+  at
+}
+
 fn top_item(e: el::El, it: integer) {
   // The declaration's own line, for a refusal met outside any statement.
   dat = match e.p.nodes[it] {
@@ -154,15 +199,27 @@ fn top_item(e: el::El, it: integer) {
       if name == "width" && arg != "64" && arg != "32" {
         el::refuse(e, "a `#width {arg}` file");
       }
+      // @FR-F-Test — `#test` before what is not a function
+      if name == "test" {
+        el::diag_error(e, at, "`#test` marks a function: write it on the line before `fn name() {{ … }}`");
+      }
     },
     SUse { at } => {},
     SCapability { at } => {},
     SAlias { at, name, tp, size } => { parse_typedef(e, at, name, tp, size); },
     SEnum { at, name, tvars, variants } => { parse_enum(e, at, name, tvars, variants); },
     SInterface { at, name, supers, members, end } => { parse_interface(e, at, name, supers, members, end); },
-    SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, body, annots } => {
+    SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, body, annots, test } => {
       key = parse_function(e, at, name, params, ret, body, is_op, tvars, ret_const, annots, ret_amp: ret_amp);
       e.type_vars = [];
+      // @FR-F-Test (C23-R10) — `#test` marks a zero-parameter function as a test
+      if test && key != "" && el::def_nr(e, key) >= 0 {
+        if is_op || len(params) > 0 {
+          el::diag_error(e, at, "`#test` marks a function the test runner calls with nothing: `{name}` takes parameters, so it cannot be a test");
+        } else {
+          e.b.data.definitions[el::def_nr(e, key)].test_mark = true;
+        }
+      }
       if e.first_pass && (key == "" || el::def_nr(e, key) < 0) {
         e.declined += [name];
       }
@@ -2947,6 +3004,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
       e.step_over += [el::StepOver { d: tmpl_nr, name: el_vars::name_of(vars, s.nr), site: s.site }];
     }
   }
+  el_walk_replace::store(e, vars, tmpl_nr);
   e.b.data.definitions[tmpl_nr].variables = el_vars::stored(vars);
   el::body_end(e, tmpl_nr);
   e.type_vars = saved_tvs;
@@ -3087,6 +3145,33 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
   }
   lit = sole_literal_node(e, body);
   lit >= 0 && el_ex_deliver::constant_literal(e, lit)
+}
+
+// `Parser::legacy_hook_form` (`@FR-Op-Hook`, C23-R1): the form an old-spelling hook stands
+// for, "" for any other function.  Any shape but the hook's is an ordinary method.
+fn legacy_hook_form(name: text, arguments: vector<Argument>) -> text {
+  visible: vector<Argument> = [];
+  for a in arguments {
+    if !a.name.starts_with("__") {
+      visible += [a];
+    }
+  }
+  if len(visible) == 0 || visible[0].name != "self" {
+    return "";
+  }
+  if name == "OpDrop" {
+    return "drop";
+  }
+  if name == "OpCopy" {
+    return "copy";
+  }
+  if name == "lit" && len(visible) == 2 && el_types::base(visible[1].typedef) is TyText {
+    return "lit";
+  }
+  if name.starts_with("hole_") && len(visible) == 2 {
+    return name;
+  }
+  ""
 }
 
 // `fn name(params) (-> type)? (; / block)`                    Parser::parse_function
@@ -3272,6 +3357,18 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   }
   // A standard-library operator (`OpAddInt`) is registered under its own name (`Data::add_op`),
   // not keyed as a function: the operator table (`possible`) finds it by that name.
+  // `@FR-Op-Hook` (C23-R1), `Parser::legacy_hook_form`: a hook in its old spelling (`fn OpDrop`,
+  // `fn OpCopy`, `fn lit(self: T, s: text)`, `fn hole_<kind>(self: T, v: τ)`) is keyed as its
+  // operator and told what to write.
+  legacy = if !is_op && !e.default { legacy_hook_form(name, arguments) } else { "" };
+  if legacy != "" {
+    name = el::op_key(legacy);
+    vars.name = name;
+    if !e.first_pass {
+      old = if legacy == "drop" { "OpDrop" } else if legacy == "copy" { "OpCopy" } else { legacy };
+      el::diag_advice(e, "hook-written-as-fn", at, "`fn {old}` is a hook the compiler calls on its own: write `operator {legacy}`, which no program calls by name — `fn {old}` stops being a hook in the next release");
+    }
+  }
   std_op = e.default && op_name(name);
   key = if std_op { name } else { fn_key(e, name, arguments) };
   if key == "" {
@@ -3336,11 +3433,13 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     if len(e.type_vars) > 0 && e.context >= 0 {
       e.b.data.definitions[e.context].def_type = el::DT_GENERIC;
     }
-    if is_op && e.context >= 0 {
+    if (is_op || legacy != "") && e.context >= 0 {
       e.b.data.definitions[e.context].operator_form = true;
     }
   } else {
-    e.context = el::def_nr(e, key);
+    // (The definition pass 1 registered under this source's own key — `@FR-F-Std`: a program's
+    // function named like a private standard-library item is its own.)
+    e.context = el::written_nr(e, key);
   }
   if e.context < 0 {
     return "";
@@ -3733,6 +3832,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if el_trace::on() {
     el_trace::fn_end(e, vars, e.context);
   }
+  el_walk_replace::store(e, vars, e.context);
   e.b.data.definitions[e.context].variables = el_vars::stored(vars);
   el::body_end(e, e.context);
   if len(annots) > 0 && !apply_annotations(e, e.context, annots) {

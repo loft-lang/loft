@@ -14993,6 +14993,13 @@ use a separate collection or add after the loop"
         {
             return;
         }
+        // `@FR-I-LoopWord` — a link to a loop word is refused where it is made; it is no view.
+        if let (_, Some(root)) = self.const_view_root(source, bare_var_views)
+            && self.vars.exists(root)
+            && self.vars.is_loop_word(root)
+        {
+            return;
+        }
         let Some(place) = self.const_view_place(source, bare_var_views) else {
             return;
         };
@@ -15042,6 +15049,16 @@ use a separate collection or add after the loop"
     /// reads none — see [`Self::mark_const_view`] for which shapes count.
     pub(crate) fn const_view_place(&self, source: &Value, bare_var_views: bool) -> Option<String> {
         let (node, root) = self.const_view_root(source, bare_var_views);
+        // `@FR-I-LoopWord` — a loop word handed to a `&` parameter or linked is a write too.
+        if let Some(root) = root
+            && self.vars.exists(root)
+            && self.vars.is_loop_word(root)
+        {
+            return Some(format!(
+                "`{}` (the loop's own state)",
+                self.loop_word_spelling(root)
+            ));
+        }
         // `@FR-Const-Foreign` — data the program does not own: the author wrote no `const`.
         if let Some(root) = root
             && self.foreign_bound.contains(&(self.context, root))

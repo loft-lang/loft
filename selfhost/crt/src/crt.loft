@@ -2837,10 +2837,12 @@ pub fn test_arm(on: boolean) {
   c_test_arm(on);
 }
 
+#test
 pub fn test_faulted() -> boolean {
   c_test_faulted_now() != 0
 }
 
+#test
 pub fn test_fault_msg() -> text {
   buf = room(256);
   n = c_test_fault_msg(buf);

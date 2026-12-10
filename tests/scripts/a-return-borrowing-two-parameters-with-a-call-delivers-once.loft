@@ -82,6 +82,7 @@ fn nd_kind(v: Nd) -> integer {
   }
 }
 
+#test
 fn test_struct_enum_two_borrows_and_recursive_call() {
   b_then = NdBlock { block: [Blk { name: "then", operators: [NdVar { n: 0 }], result: [TyInt], scope: 1 }] };
   b_else = NdBlock { block: [Blk { name: "else", operators: [NdVar { n: 1 }], result: [TyInt], scope: 1 }] };
@@ -160,6 +161,7 @@ fn pick_rec(k: integer, a: Bag, b: Rec) -> Rec {
   }
 }
 
+#test
 fn test_plain_struct_two_borrows_and_call() {
   bag = Bag { items: [Rec { tag: "from-a", vals: [3, 6] }] };
   other = Rec { tag: "from-b", vals: [9, 12, 15] };
@@ -198,6 +200,7 @@ fn pick_rec_opt(k: integer, a: Bag, b: Rec) -> Rec? {
   }
 }
 
+#test
 fn test_nullable_record_two_borrows_call_and_null() {
   bag = Bag { items: [Rec { tag: "opt-a", vals: [11] }] };
   other = Rec { tag: "opt-b", vals: [22, 33] };
@@ -232,6 +235,7 @@ fn pick_with_early(early: boolean, k: integer, a: Bag, b: Rec) -> Rec {
   }
 }
 
+#test
 fn test_early_return_keeps_its_borrow() {
   bag = Bag { items: [Rec { tag: "keep-a", vals: [7, 8] }] };
   other = Rec { tag: "keep-b", vals: [17, 18] };

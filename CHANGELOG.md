@@ -26,6 +26,46 @@ variable, a `match` capture, a parameter and a closure's capture are unchanged: 
 the place they were given.  A program that read a write through a plain binding now reads the
 value at the bind; the `lost-write` warning names a copy that is written and then dropped.
 
+**The position after an item is `#after`; a File's offset is `#offset`.**  In a text loop and on a
+text cursor, `c#next` is now `c#after` — the byte offset past the character last taken
+(`t[c#index..c#after]`); on a `File`, `f#next` is `f#after`, and `f#after = pos` seeks.  `#next`
+is refused on all three with a message naming `#after`: the word is kept for a cursor's step.
+Where a File's last read started, `f#index`, is now `f#offset`, so `f#index` on a File that a
+loop walks is the loop's position, as on every other loop variable.  `f.position()` and
+`f.seek(pos)` answer the same on this release and earlier ones.
+
+**The standard library's private names are yours.**  A name the standard library keeps
+without `pub` — its operator functions (`OpAddInt`), the operator table's group names
+(`OpAdd`), and what the compiler lowers to (`struct_to_json`, `get_store_lock`,
+`parallel_for`) — is no longer in your program's namespace.  You may define a function under
+any of those names and your calls reach it; a `+`, a `:j` format, a write's `else` arm and a
+`par` loop keep using the standard library's.  A call such as `OpAdd(1, 2)` or
+`get_store_lock(x)` is now an unknown function: write `1 + 2`, or the write's `else` arm.
+A function of yours whose name starts with `parallel_` is no longer taken for a parallel
+builtin.
+
+**A test is marked `#test`.**  Write `#test` on the line before a zero-parameter function to
+make it a test; its name means nothing, so a helper named `test_data` stays a helper.
+`loft --tests` runs the marked functions, and a program without `main` runs the same functions
+on the interpreter and in a compiled build — before, a compiled build could run fewer.  A file
+that marks no test still runs its `test_*` functions in this release, each with advice that
+`loft fix --apply` turns into the mark; from the next release only a marked function is a test.
+`loft new` writes its smoke test with the mark.
+
+**A hook is an `operator`.**  The three definitions the compiler calls on its own are written
+`operator drop(self: T)`, `operator copy(self: T)` and `operator lit(self: T, s: text)` /
+`operator hole_<kind>(self: T, v: τ)`.  None is called by name — `t.drop()`, `t.OpDrop()` and
+`q.lit("x")` are refused, saying what the hook is — and `drop`, `copy` and `lit` stay free as
+names of your own.  `fn OpDrop`, `fn OpCopy` and a method `fn lit` / `fn hole_<kind>` still
+work in this release, with advice naming the `operator` to write; they stop being hooks in the
+next.  A statement built piece by piece calls an ordinary method of its own that the operator
+calls too.
+
+**A loop word is read, never written.**  `x#index = 2`, `x#count += 1`, `x#first = false`, a
+loop word passed to a `&` parameter and `i = &x#index` no longer build: they are the loop's own
+state.  Copy the word into a local of your own (`i = x#index`); to jump through a vector, walk
+it with `while` and an index you keep.
+
 **`#lock` is removed.**  `x#lock = true` and reading `x#lock` no longer build; the message says
 what to write instead: declare the value `const` (a parameter `p: const T`, a local `const x =
 …`), and every write through it is refused when the program is built — wherever it would have

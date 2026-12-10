@@ -269,6 +269,16 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       _ => {}
     }
   }
+  // (A struct literal tail under a result that is an instance of a generic struct or enum —
+  // `fn f<T>(…) -> Pair<T> { Pair { n: 1, ..o } }` — takes its instance from the result, as
+  // Rust's `expected` hands it: `literal_instance` reads it.)
+  if ttail >= 0 && e.p.nodes[ttail] is SStructLit {
+    rin = match el_types::base(result) { TyReference { n: rn0 } => rn0, TyEnum { n: re0, is_ref } => if is_ref { re0 } else { -1 }, _ => -1 };
+    if rin >= 0 && el::def(e, rin).instance_of >= 0 {
+      vars.expect_node = ttail;
+      vars.expect = el_types::without_deps(result);
+    }
+  }
   b = el_ex_assign::parse_block(e, vars, body, "return from block", result);
   vars.expect_node = kept_node;
   vars.expect = kept_tp.tp;
@@ -984,7 +994,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
   }
   if rb >= 0 && !mat_tail && attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
-    delivered = if was_null_tail { null } else { var_return(e, vars, code, rb) };
+    // (`leaves_on_every_path`: a body whose last statement leaves through a `return` on every
+    // path has no tail value to deliver — its exits are judged together below,
+    // `literal_exits_into_buffer`.)
+    leaves = !was_null_tail && el_ex_deliver::leaves_on_every_path(body_tail(code));
+    delivered = if was_null_tail { null } else if leaves { code } else { var_return(e, vars, code, rb) };
     if delivered == null && !was_null_tail {
       // The branch copied whole types the body as the buffer's record (`view_answer`).
       delivered = branch_view_return(e, vars, code, rb);
@@ -1112,9 +1126,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           _ => {}
         }
       }
-      mtail_refs = match body_tail(code) {
-        NdBlock { block: mtb } => if (mtb[0].name == "scalar_match" || mtb[0].name == "match") && len(mtb[0].operators) > 0 { el_ir::unspan(mtb[0].operators[-1]!) } else { body_tail(code) },
-        _ => body_tail(code)
+      // (Through a plain block the program wrote around it, `{ match … }`: Rust's `tail` reads
+      // the last statement of a block recursively.)
+      mtail_at = user_block_tail(body_tail(code));
+      mtail_refs = match mtail_at {
+        NdBlock { block: mtb } => if (mtb[0].name == "scalar_match" || mtb[0].name == "match") && len(mtb[0].operators) > 0 { el_ir::unspan(mtb[0].operators[-1]!) } else { mtail_at },
+        _ => mtail_at
       };
       if built == null && mtail_refs is NdIf && match_arms_diverge(mtail_refs) {
         built = code;
@@ -2529,6 +2546,14 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
     return;
   }
   tail = body_tail(code);
+  // (A match or a call the program wrapped in a plain block, `{ match … }`, `{ mk(n) }`, is the
+  // tail all the same: Rust's `tail` reads a block's last statement recursively, and a call's
+  // hidden `__ref_N` is renamed as at the bare tail.  A block ending in a local of its own stays:
+  // `nested_block_local_tail`.)
+  inner_tail = user_block_tail(tail);
+  if inner_tail is NdIf || inner_tail is NdCall || match inner_tail { NdBlock { block: ib } => ib[0].name == "scalar_match" || ib[0].name == "match", _ => false } {
+    tail = inner_tail;
+  }
   // The first pass keeps a record match's arms in a `scalar_match` block around the chain.
   was_match = false;
   match_deps: vector<integer> = [];
@@ -3064,6 +3089,15 @@ fn materialize_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, kt:
     _ => {}
   }
   null
+}
+
+// The last statement of the plain blocks the program wrote around `n` (`{ { x } }` → `x`),
+// unspanned; `n` itself when it is no such block.
+fn user_block_tail(n: ir::Node) -> ir::Node {
+  match n {
+    NdBlock { block } => if block[0].name == "block" && len(block[0].operators) > 0 { user_block_tail(el_ir::unspan(el_ir::last(block[0].operators))) } else { n },
+    _ => n
+  }
 }
 
 // The last statement of a body block, unspanned; null for an empty body or no block.

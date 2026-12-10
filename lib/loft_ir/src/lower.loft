@@ -2405,6 +2405,8 @@ fn scalar_element(b: ir::Bundle, tp: integer) -> boolean {
     PtShortRaw { start: _, nullable: _ } => true,
     PtInt { start: _, nullable: _ } => true,
     PtIntRaw { start: _, nullable: _ } => true,
+    // A plain enum, one byte with no record (`@FR-Slice-Value`): no value names a record.
+    PtEnum { values } => len([for pv in values if pv.nr != 65535 { 1 }]) == 0,
     _ => false,
   }
 }
@@ -3711,7 +3713,7 @@ pub fn is_free(b: ir::Bundle, n: ir::Node) -> boolean {
       name = b.data.definitions[def_nr]!.name;
       name.starts_with("OpFree")
         || name == "OpDropFnRef"
-        || (name.starts_with("t_") && (name.ends_with("_OpDrop") || name.ends_with("_OpDropAll")))
+        || (name.starts_with("t_") && (name.ends_with("_#drop") || name.ends_with("_OpDropAll")))
         || name == "n_set_store_lock"
     },
     NdInsert { items } => {

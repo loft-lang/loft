@@ -1283,7 +1283,7 @@ That counts BYTES, and the offset still snaps to a character boundary — so it 
 
 === Iterating over characters
 
-A 'for' loop over a text value visits one character at a time, even when characters span multiple bytes. Two loop helpers give you position information without any extra code: 'c\#index' is the byte offset where the current character starts. 'c\#next' is the byte offset immediately after the current character ends. This makes it easy to build a byte-offset map or to collect characters starting from a specific position.
+A 'for' loop over a text value visits one character at a time, even when characters span multiple bytes. Two loop helpers give you position information without any extra code: 'c\#index' is the byte offset where the current character starts. 'c\#after' is the byte offset immediately after the current character ends. This makes it easy to build a byte-offset map or to collect characters starting from a specific position.
 
 ```rust
   result = "";
@@ -1291,7 +1291,7 @@ A 'for' loop over a text value visits one character at a time, even when charact
   nexts = [];
   for c in "Hi 😊!" {
     positions += [c#index];
-    nexts += [c#next];
+    nexts += [c#after];
     if c#index >= 3 { result += c; }
   }
   assert(result == "😊!", "Character iteration was {result}");
@@ -3510,7 +3510,7 @@ Text is written as raw UTF-8 bytes with no length prefix.
 
 === Reading Back What You Wrote
 
-When you open an existing file the default format is TextFile. Set `f\#format` to match the format used when writing before you read any bytes. `f\#read(n) as T` reads exactly n bytes and interprets them as type T. `f\#index` is the byte offset where the last read started. `f\#next` is the current read position; assign to it to seek anywhere.
+When you open an existing file the default format is TextFile. Set `f\#format` to match the format used when writing before you read any bytes. `f\#read(n) as T` reads exactly n bytes and interprets them as type T. `f\#offset` is the byte offset where the last read started. `f\#after` is the current read position; assign to it to seek anywhere.
 
 ```rust
  {f = file("test2.bin");
@@ -3523,18 +3523,18 @@ The file was written as BigEndian, so reading the same 4 bytes as LittleEndian p
 ```rust
   v = f#read(4) as i32;
   assert(v == 0x3020100, "BigEndian bytes 0..3 read as LittleEndian i32.");
-  assert(f#index == 0, "Last read started at byte 0.");
-  assert(f#next == 4, "Next read starts at byte 4.");
+  assert(f#offset == 0, "Last read started at byte 0.");
+  assert(f#after == 4, "Next read starts at byte 4.");
 ```
 
 Seek to byte 20 to skip past the integers and read the text directly. (The u8+u8+u16+integer+integer header is 1+1+2+8+8 = 20 bytes, so the text starts there.)
 
 ```rust
-  f#next = 20;
+  f#after = 20;
   s = f#read(5) as text;
   assert(s == "Hello", "Partial text read from offset 20.");
-  assert(f#index == 20, "Last read started at byte 20.");
-  assert(f#next == 25, "Next position after 5-byte text read.");
+  assert(f#offset == 20, "Last read started at byte 20.");
+  assert(f#after == 25, "Next position after 5-byte text read.");
 ```
 
 Requesting more bytes than remain simply returns whatever is left.
@@ -3542,13 +3542,13 @@ Requesting more bytes than remain simply returns whatever is left.
 ```rust
   rest = f#read(100) as text;
   assert(rest == " world!", "Read continues to end of file.");
-  assert(f#next == f#size, "Position should be at end of file.");
+  assert(f#after == f#size, "Position should be at end of file.");
 ```
 
 You can seek back to any position and re-read.
 
 ```rust
-  f#next = 0;
+  f#after = 0;
   assert(f#read(4) as i32 == 0x3020100, "Seek-and-reread matches original.");
  }
   assert(delete("test2.bin").ok(), "Could not remove the test file.");
@@ -3577,7 +3577,7 @@ Growing works the same way, and the bytes you gain are zero.
 
 ```rust
   f#size = 24;
-  f#next = 16;
+  f#after = 16;
   assert(f#read(8) as integer == 0, "The extension reads as zero bytes.");
  }
   assert(delete("buffer.bin").ok(), "Could not remove buffer.bin after vector write test.");
@@ -4956,7 +4956,7 @@ Indexing and slicing take BYTE offsets, and an offset landing inside a multi-byt
   assert(mixed[1..2] == mixed[1..3], "two byte ranges, one character, one answer");
 ```
 
-Mitigation: Use `for c in text` to iterate by character. Use `c\#index` and `c\#next` to get the byte boundaries of each character.
+Mitigation: Use `for c in text` to iterate by character. Use `c\#index` and `c\#after` to get the byte boundaries of each character.
 
 === `\#index` means different things on text and vectors
 
@@ -5464,6 +5464,7 @@ fn identity<T>(x: T) -> T { x }
 No special syntax at the call site — the compiler infers T from the arguments' types and creates a specialised copy automatically.
 
 ```rust
+#test
 fn test_identity() {
   assert(identity(42) == 42, "identity integer");
   assert(identity(3.14) == 3.14, "identity float");
@@ -5481,6 +5482,7 @@ fn pick_second<T>(gen_a: T, gen_b: T) -> T {
   _x = gen_a;
   gen_b
 }
+#test
 fn test_pick_second() {
   assert(pick_second(1, 99) == 99, "pick second int");
   assert(pick_second("a", "b") == "b", "pick second text");
@@ -5503,6 +5505,7 @@ A computed index `gen\_v.len() - 1` is not provably in-bounds, so the read is nu
 fn last_element<T>(gen_v: vector<T>) -> T? {
   gen_v[gen_v.len() - 1]
 }
+#test
 fn test_vector_generics() {
   ints = [10, 20, 30];
   assert(first_element(ints) == 10, "first int");
@@ -5562,6 +5565,7 @@ fn same<T: Equatable>(gen_x: T, gen_y: T) -> boolean {
 fn described<T: Printable>(gen_x: T) -> text {
   gen_x as text
 }
+#test
 fn test_bounded() {
   assert(gen_max(3, 7) == 7, "max int");
   assert(gen_max(2.5, 1.5) == 2.5, "max float");
@@ -5585,6 +5589,7 @@ fn clamped_add<T: Ordered + Addable>(gen_a: T, gen_b: T, gen_hi: T) -> T {
   result = gen_a + gen_b;
   if result > gen_hi { gen_hi } else { result }
 }
+#test
 fn test_combined_bounds() {
   assert(clamped_add(3, 4, 10) == 7, "under limit");
   assert(clamped_add(8, 5, 10) == 10, "clamped to limit");
@@ -5621,6 +5626,7 @@ operator minus(self: Money, other: Money) -> Money { Money { cents: self.cents -
 operator negate(self: Money) -> Money { Money { cents: 0 - self.cents } }
 operator times(self: Money, other: Money) -> Money { Money { cents: self.cents * other.cents } }
 operator to_text(self: Money) -> text { "{self.cents}c" }
+#test
 fn test_user_type_bounds() {
   cheap = Money { cents: 300 };
   dear = Money { cents: 700 };
@@ -5638,6 +5644,7 @@ fn test_user_type_bounds() {
 }
 struct Crate { label: text, kids: vector<Crate> }
 fn children(self: Crate) -> vector<Crate> { self.kids }
+#test
 fn test_walkable() {
 ```
 
@@ -5687,6 +5694,7 @@ fn field_names<T>(x: T) -> text {
   for f in x#fields { out += "{f.name},"; }
   out
 }
+#test
 fn test_default_interface_methods() {
   note = Note { body: "buy milk" };
   head = Headline { body: "shipped" };
@@ -5707,6 +5715,7 @@ A struct may declare type variables: `struct Box\<T\> { v: T }`.  `Box\<integer\
 struct Box<T> { v: T }
 struct Stack<T> { items: vector<T>, name: text }
 fn twice(b: Box<integer>) -> integer { b.v * 2 }
+#test
 fn test_generic_struct() {
   b = Box { v: 21 };
   t = Box { v: "hi" };
@@ -5732,6 +5741,7 @@ fn map_grid<T, U>(g: Grid<T>, f: fn(T) -> U) -> Grid<U> {
 }
 fn show<T: Printable>(g: Grid<T>) -> text { r = ""; for c in g.cells { r += "[{c}]"; } r }
 fn show(g: Grid<Tile>) -> text { "tiles:{len(g.cells)}" }
+#test
 fn test_two_variables() {
   tiles = Grid { w: 2, cells: [Tile { height: 3, name: "a" }, Tile { height: 5, name: "b" }] };
   heights = map_grid(tiles, |t| { t.height });
@@ -6803,17 +6813,17 @@ struct Query {
 `lit` gets the bytes you wrote in the source file.
 
 ```rust
-fn lit(self: Query, s: text) { self.parts += [s]; }
+operator lit(self: Query, s: text) { self.parts += [s]; }
 ```
 
 `hole\_text` gets an interpolated value. It is never added to `parts`.
 
 ```rust
-fn hole_text(self: Query, v: text?) { self.values += [v ?? ""]; }
+operator hole_text(self: Query, v: text?) { self.values += [v ?? ""]; }
 ```
 
 ```rust
-fn hole_int(self: Query, v: integer) { self.values += ["{v}"]; }
+operator hole_int(self: Query, v: integer) { self.values += ["{v}"]; }
 ```
 
 Show the two lists separately, so you can see what went where.
@@ -7330,7 +7340,7 @@ The catalogue is generated from the `loft-lang/features` issue tracker, which is
 - \*\*\@F55\*\* — Package management (`loft install`, `loft.toml`, lockfile)
 - \*\*\@F56\*\* — Live code reload — patch a running program
 - \*\*\@F88\*\* — Stack traces (stack\_trace)
-- \*\*\@F89\*\* — Test runner (fn test\_\*, loft --tests / loft test)
+- \*\*\@F89\*\* — Test runner (\#test, loft --tests / loft test)
 - \*\*\@F92\*\* — Direct C binding — `\#c "symbol" "signature"`, no rustc and no glue crate
 - \*\*\@F93\*\* — Paged & remote store loading — read part of a dataset over HTTP range
 - \*\*\@F94\*\* — Type-directed interpolation — a type receives the literal/hole boundary
@@ -7353,7 +7363,7 @@ The catalogue is generated from the `loft-lang/features` issue tracker, which is
 - \*\*\@F111\*\* — `for f in s\#fields` — a compile-time loop over a struct's scalar fields
 - \*\*\@F113\*\* — Associated types — an interface names a companion type
 - \*\*\@F114\*\* — A library type reads an element through a named method — `\[…\]` is the built-in collections'
-- \*\*\@F115\*\* — `OpDrop` — a type runs code when its scope lets it die
+- \*\*\@F115\*\* — `operator drop` — a type runs code when its scope lets it die
 - \*\*\@F118\*\* — Time (now / ticks)
 - \*\*\@F120\*\* — Lexer in loft (lib/lexer.loft) — part of the loft-in-loft front end, not a user library yet
 - \*\*\@F121\*\* — Parser in loft (lib/parser.loft) — part of the loft-in-loft front end, not a user library yet
@@ -7550,17 +7560,18 @@ A program is just a file with a `main` function in it, like this one. Everything
 
 = Testing your code
 
-A test is a function that checks your code still does what you meant. You do not install anything to write one, and there is no special syntax.
+A test is a function that checks your code still does what you meant. You do not install anything to write one.
 
 === Write a test
 
-Give a function a name starting with 'test\_' and put an 'assert' in it. That is all a test is:
+Write '\#test' on the line before a function that takes no parameters, and put an 'assert' in it. That is all a test is:
 
 ```
   fn double(n: integer) -> integer { n * 2 }
 ```
 
 ```
+  #test
   fn test_double_doubles() {
     assert(double(4) == 8, "double(4) should be 8");
   }
@@ -7578,11 +7589,11 @@ Point loft at the file:
   test result: ok. 2 passed; 1 file
 ```
 
-It finds every function whose name starts with 'test\_', runs it, and names the file and the functions it found. That result line does not end where it does above — there is a bracket after it, which the last section on this page is about.
+It finds every function marked '\#test', runs it, and names the file and the functions it found. That result line does not end where it does above — there is a bracket after it, which the last section on this page is about.
 
-The underscore is part of the rule. 'test\_double' is a test; 'testify', or a function called exactly 'test', is not — and nothing will tell you, because the run says ok having never called it. (A camel-case 'testDouble' cannot catch you out: loft refuses that as a function name.)
+The name does not matter: 'test\_double\_doubles' could as well be called 'doubles'. A function without the mark is a helper, whatever it is called. (Older code names its tests 'test\_…' and has no marks. This release still runs those, and tells you to mark them; 'loft fix --apply' writes the marks.)
 
-There is one exception, and it is what makes a plain script runnable. If a file names NO 'test\_' function at all, loft treats every function in it that takes no parameters as something to run. That is how the pages of this reference are checked: they have a 'main' and no tests. Once one 'test\_' appears in a file, it and its siblings are the whole set, and the helpers beside them go back to being helpers.
+There is one exception, and it is what makes a plain script runnable. If a file has no test at all, loft treats every function in it that takes no parameters as something to run. That is how the pages of this reference are checked: they have a 'main' and no tests. Once one '\#test' appears in a file, the marked functions are the whole set, and the helpers beside them go back to being helpers.
 
 Give it a directory instead of a file and it looks in every '.loft' file underneath. Give it nothing and it starts from where you are:
 
@@ -8745,6 +8756,12 @@ pub operator compare(self: character, other: character) -> Ordering
 Where `self` stands against `other`, by code point, in the order `\<` uses.
 
 ```rust
+pub type reference size(12)
+```
+
+A reference to a stored record: `reference\<T\>` points at a `T` record, and assigning it re-points it.
+
+```rust
 pub fn split(self: text, separator: character) -> vector<text>
 ```
 
@@ -8815,7 +8832,17 @@ Returns a copy of self with every occurrence of value replaced by with.
 
 == Collections
 
+```rust
+pub type vector size(4)
+```
+
 Operations on vector\<T\> — the primary ordered collection type. Vectors are grown by appending with += and elements are accessed by index. A vector or struct passed to a function is passed by reference: the callee's appends and element writes reach the caller.  Binding one to a new local (`w = v`) copies it.
+
+```rust
+pub type sorted size(4)
+```
+
+A vector kept sorted on key fields: `sorted\<T\[field\]\>`, where a `-` before a field sorts on it descending.
 
 ```rust
 pub fn len(self: const vector) -> integer
@@ -8834,6 +8861,18 @@ pub fn clear(self: vector)
 ```
 
 Remove all elements from the vector, setting its length to 0.
+
+```rust
+pub type hash size(4)
+```
+
+A collection of records found by key: `hash\<T\[field1, field2\]\>` looks a `T` up by the values of its key fields.
+
+```rust
+pub type index size(4)
+```
+
+A B-tree index of records on key fields: `index\<T\[field1, -field2\]\>`, walked in key order, ascending, or descending on a field with a `-`.
 
 ```rust
 pub fn len(self: const hash) -> integer
@@ -8922,6 +8961,30 @@ pub fn eprintln(v1: text) io#append
 Writes v followed by a newline to standard ERROR.
 
 ```rust
+pub type iterator
+```
+
+A sequence produced one value at a time: `iterator\<T\>` is what a function that `yield`s returns, and what a `for` loop walks.
+
+```rust
+pub type radix
+```
+
+A name kept for the standard library's keyed collections: a program cannot declare a type of this name.
+
+```rust
+pub type spatial
+```
+
+A collection of records keyed on one to three coordinate fields: `spatial\<T\[x, y\]\>` or `spatial\<T\[x, y, z\]\>`.
+
+```rust
+pub type trie
+```
+
+A collection keyed on one text field: `trie\<T\[field\]\>` finds a record by its exact key, or walks the records whose key starts with a prefix, in key order.
+
+```rust
 pub fn len(self: const spatial) -> integer
 ```
 
@@ -8944,6 +9007,12 @@ pub fn size(self: const trie) -> integer
 ```
 
 The byte footprint of a trie: its tree's node array, room included. Allocation-local, as `size` of a hash: the element records are not counted.  0 for an empty (unallocated) one.
+
+```rust
+pub fn yield_frame()
+```
+
+Ends the current frame and hands control back to the host's frame loop: in the browser the next animation frame, under the interpreter the loop that resumes the program.  A frame-driven program — an animation, a game loop — calls it once per frame, so it runs and is tested without a graphics backend; `gl\_swap\_buffers` ends a frame the same way. A `--native` build has no host loop to return to: there the call returns at once and the program runs straight through.
 
 == Vector aggregates
 
@@ -9353,15 +9422,15 @@ pub fn seek(self: File, pos: integer) -> boolean fs#update
 ```
 
 Moves the read/write position to `pos` bytes from the start, for random access into a binary file: read an index, jump to the record it names, read that.
-Equivalent to `self\#next = pos`, the operator form.
+Equivalent to `self\#after = pos`, the operator form.
 Returns false — a no-op — when there is nothing to seek in: a directory, an absent file, or a negative `pos`.  A seek before the first read or write is remembered and applies to it.  Seeking PAST the end is allowed: the position is remembered and a following write extends the file, which is how a free-list or an update-in-place walk lands.
 
 ```rust
 pub fn position(self: const File) -> i64
 ```
 
-The current read/write position in bytes, i.e. where the next read or write will land.  The read side of \[seek\]; `self\#next` is the operator form.
-Distinct from `self\#index`, which is where the LAST read STARTED — after `x = f\#read as i32` on a fresh file, `position` is 4 and `f\#index` is 0.
+The current read/write position in bytes, i.e. where the next read or write will land.  The read side of \[seek\]; `self\#after` is the operator form.
+Distinct from `self\#offset`, which is where the LAST read STARTED — after `x = f\#read as i32` on a fresh file, `position` is 4 and `f\#offset` is 0.
 A file this process has not read from or written to yet has no position, and reports null rather than 0 — 0 is a legitimate position, so returning it would make "not opened" indistinguishable from "at the start".  Discharge with `?? 0` when the distinction does not matter.
 
 ```rust
@@ -10083,27 +10152,6 @@ pub fn json_object(fields: const vector<JsonField>) -> JsonValue
 
 Build a JsonValue set to the `JObject` variant carrying the supplied fields.  Each field's value deep-copies via the same `dbref\_to\_parsed` walker as `json\_array`, so a JObject can carry captured-subtree JArray / JObject values.  Empty input produces a real empty JObject.
 
-== JSON: the struct bridge
-
-```rust
-pub fn struct_from_jsonvalue(v: const JsonValue, struct_kt: integer) -> JsonValue
-```
-
-Internal walker — populate a struct of the given `struct\_kt` (known-type number) from a JsonValue.  Compile-time codegen for `Struct.parse(JsonValue)` emits exactly one call to this function regardless of struct shape; the runtime walker uses `stores.types\[struct\_kt\].parts` to dispatch on each field's declared type (primitive, nested struct, JsonValue passthrough, or vector). Path-qualified schema-side diagnostics on type mismatches go to `json\_errors()`.  Users should not call this directly — write `MyStruct.parse(value)` instead.
-Return type is declared as `JsonValue` here purely because it shares the same DbRef byte layout as the actual `reference\[T\]` the walker produces — the compile-time codegen at `parse\_type\_parse` overrides the type to `reference\[T\]` for the caller while the stack accounting remains correct.
-
-```rust
-pub fn struct_to_json(self_ref: const JsonValue, struct_kt: integer) -> text
-```
-
-Serialise any user struct to canonical JSON (RFC 8259) — what `instance.to\_json()` calls.  Text fields are escaped (`"` / `\\` / control bytes); nested structs and vectors recurse; a `JsonValue`-typed field renders its subtree as it is.
-
-```rust
-pub fn struct_to_json_pretty(self_ref: const JsonValue, struct_kt: integer) -> text
-```
-
-As `struct\_to\_json` but produces a pretty (2-space-indent, one element per line) form.  Same field-type matrix.
-
 == Type reflection
 
 ```rust
@@ -10279,28 +10327,6 @@ One field's VALUE, read out of a record at the position reflection reported.
 `kind` says which payload carries the answer, so a caller matches it once rather than asking a different question per type:
 | `kind` | read | |---|---| | `IntegerKind` · `LongKind` | `i` | | `BooleanKind` | `i` — 1 or 0 | | `CharacterKind` | `i` — the code point | | `FloatKind` · `SingleKind` | `f` | | `TextKind` | `t` | | `RecordKind` · `VectorKind` · `KeyedKind` · `RefKind` | nothing — no scalar reading | | `OtherKind` | nothing — see `field\_value` |
 A boolean and a character ride in `i` for the reason a bound SQL value does: one integer path is one thing to get right, and the `kind` beside it is what keeps them apart.
-
-```rust
-pub fn reflect_field(value: const TypeInfo, position: integer, kt: integer) -> ValueInfo
-```
-
-The value `value` holds at byte `position` — the VALUE half of reflection.
-`type\_of` says a record has a `text` at byte 16; this reads it. Together they are what a generic serialiser, an ORM write or a diff needs, and neither half is enough alone:
-```loft t = type\_of(row); for f in t.fields { v = field\_value(row, f.position); if v.is\_null { println("{f.name}=null") } else { println("{f.name}={v.t}") } } ```
-\*\*The position is CHECKED against the type's own descriptor, never trusted.\*\* A number that does not begin a field — a hand-made offset, a stale one, a position from a different type — answers `OtherKind`. A field whose type has no scalar reading (a nested record, a vector, a keyed collection, a stored reference) answers its own kind with no payload. So there is no offset a caller can pass that reads bytes belonging to something else, which is what makes this ordinary loft rather than a pointer.
-`kind` is the DESCRIPTOR's answer, not the caller's: passing the position of an `integer` field does not make the reading an integer, it makes it whatever that field is. That is why the kind is reported rather than requested.
-\*\*Inside a generic it reads the concrete type.\*\* Inside `fn f\<T\>(v: T, …)`, both `field\_value(v, pos)` and `field\_value(v, path)` read the layout of the type `T` is at each call; a call that makes `T` a type with no fields (`f(5)`) is a compile error naming it ("field\_value needs a record — integer has no fields to read").
-
-```rust
-pub fn reflect_field_path(value: const TypeInfo, path: const vector<integer>, kt: integer) -> ValueInfo
-```
-
-The value at the end of a PATH of positions — `field\_value(x, \[8, 0\])`.
-`type\_of` reports a nested record's fields at positions relative to THAT record, so one number cannot name `origin.x` — and reflection hands back no handle to a nested record to call `field\_value` on again. A path closes that: each element is a position in the record the previous element landed in.
-\*\*The offsets must not be added up by the caller.\*\* `field\_value(doc, 8 + 0)` asks for a field BEGINNING at byte 8 of `Doc`, which is `origin` itself — the check that makes this ordinary loft rather than a pointer is that a position must begin a field of the type it is read against. So the walk happens inside, one descriptor step per element, each checked the same way.
-```loft // Doc.origin \@8, Point.y \@8 v = field\_value(doc, \[8, 8\]);   // doc.origin.y ```
-Every step but the last must land on an INLINE record. A step onto a scalar, a vector, a keyed collection or a stored reference answers `OtherKind` and reads nothing: a stored reference names a record with its own identity, and following it would be a pointer chase rather than a field read. An empty path answers `OtherKind` for the same reason a bad position does — nothing names a field there.
-A one-element path is the single-position form, and answers identically.
 
 = Roadmap
 

@@ -34,12 +34,14 @@ fn variant(v: const vector<u8>, a: integer, b: integer) -> Val { VB { b: v[a..b]
 fn vlen(x: Val) -> integer { match x { VB { b } => len(b) * 1000 + total(b), VN { n } => n } }
 
 // s1: in range: 7 10 13 (elements 2..5)
+#test
 fn test_in_range() {
   c = chunk(src(), 2, 5);
   assert(len(c.bytes) == 3 && total(c.bytes) == 30 && (c.bytes[0] ?? 0) == 7 as u8, "s1 {len(c.bytes)} {total(c.bytes)}");
 }
 
 // s2: an empty range and a reversed one answer no elements
+#test
 fn test_empty_ranges() {
   e = chunk(src(), 4, 4);
   r = chunk(src(), 6, 3);
@@ -47,24 +49,28 @@ fn test_empty_ranges() {
 }
 
 // s3: past the end is clamped: 25 28 (8..10 of 10)
+#test
 fn test_past_the_end() {
   c = chunk(src(), 8, 40);
   assert(len(c.bytes) == 2 && total(c.bytes) == 53, "s3 {len(c.bytes)} {total(c.bytes)}");
 }
 
 // s4: a negative bound counts from the end: -3.. is 22 25 28
+#test
 fn test_a_negative_bound() {
   c = chunk(src(), -3, 10);
   assert(len(c.bytes) == 3 && total(c.bytes) == 75, "s4 {len(c.bytes)} {total(c.bytes)}");
 }
 
 // s1b: in a variant's field: 10 13 16 19 (3..7), and clamped 19 22 25 28 (6..99)
+#test
 fn test_in_a_variant() {
   assert(vlen(variant(src(), 3, 7)) == 4058, "s1b {vlen(variant(src(), 3, 7))}");
   assert(vlen(variant(src(), 6, 99)) == 4094, "s1c {vlen(variant(src(), 6, 99))}");
 }
 
 // s5: appended onto a place that already holds elements: 99, then 1 4 7
+#test
 fn test_onto_existing_elements() {
   v = src();
   out: vector<u8> = [99 as u8];
@@ -73,6 +79,7 @@ fn test_onto_existing_elements() {
 }
 
 // s6: the place IS the source: 1 4 7 10 13 16 19 22 25 28, then 13 16 19
+#test
 fn test_the_place_is_the_source() {
   v = src();
   v += v[4..7];
@@ -80,6 +87,7 @@ fn test_the_place_is_the_source() {
 }
 
 // s7: a foreign (file-mapped) source into a field: a copy of bytes 1..4
+#test
 fn test_a_foreign_source() {
   fp = "loft_slice_into_{now()}_{ticks()}.tmp";
   assert(write_bytes(fp, src()), "write");
@@ -91,6 +99,7 @@ fn test_a_foreign_source() {
 }
 
 // s8: a field place IS the source: 1 4 … 28 (145), then 13 16 19 (48) read before the append
+#test
 fn test_a_field_is_its_own_source() {
   c = Chunk { bytes: src(), tag: 8 };
   c.bytes += c.bytes[4..7];
@@ -98,6 +107,7 @@ fn test_a_field_is_its_own_source() {
 }
 
 // s9: appended onto a field that already holds elements: 99, then 1 4 7
+#test
 fn test_onto_a_field_with_elements() {
   v = src();
   c = Chunk { bytes: [99 as u8], tag: 9 };
@@ -108,6 +118,7 @@ fn test_onto_a_field_with_elements() {
 // s10: a bound with an effect runs once, before the append: lo 2, hi 3 + 3 = 6, so 7 10 13 16
 struct Counter { n: integer }
 fn bump(k: Counter) -> integer { k.n += 1; k.n }
+#test
 fn test_a_bound_with_an_effect() {
   v = src();
   k = Counter { n: 1 };
@@ -119,6 +130,7 @@ fn test_a_bound_with_an_effect() {
 // s11: four-byte elements into a field: -50 50 150 (0..3 of -50 50 150 250 350 450)
 struct Wide { xs: vector<i32> }
 fn wide(v: const vector<i32>, a: integer, b: integer) -> Wide { Wide { xs: v[a..b] } }
+#test
 fn test_wider_elements() {
   v: vector<i32> = [];
   for i in 0..6 { v += [(i * 100 - 50) as i32]; }

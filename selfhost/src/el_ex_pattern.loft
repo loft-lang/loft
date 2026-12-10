@@ -2081,6 +2081,30 @@ pub fn plain_enum_source(e: el::El, vars: el_vars::Vars, source: integer) -> int
   }
 }
 
+// `@FR-I-Enum` — a `for` over an enum type whose variants carry fields: `parse_in_range_body`'s
+// refusal ("…carry fields"), raised once, or false where `source` names no such enum.
+pub fn fielded_enum_source(e: el::El, vars: el_vars::Vars, source: integer) -> boolean {
+  match e.p.nodes[source] {
+    SName { at, name: nm, member: mb } => {
+      if mb != "" || el_vars::var(vars, nm) >= 0 {
+        return false;
+      }
+      d = el::def_nr(e, nm);
+      if d < 0 || el::def(e, d).def_type != el::DT_ENUM || !(match el::def(e, d).returned[0] ?? ir::TyVoid { TyEnum { is_ref } => is_ref, _ => false }) {
+        return false;
+      }
+      if !e.first_pass {
+        el::diag_error(e, at, "`for` walks the variants of an enum without fields, and `{nm}`'s variants carry fields — `type_of(x).variants` lists their names");
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+// port: objects.rs REV_OPEN_RANGE (`@FR-I-RangeFrom`), the loop's and the cursor's words alike.
+pub REV_OPEN_RANGE = "rev(a..) has no start — give the range an end bound (`rev(a..b)` or `rev(a..=b)`)";
+
 pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev: boolean = false) -> RangeWalk? {
   whole_enum = plain_enum_source(e, vars, source);
   lo_n: integer? = null;
@@ -2101,6 +2125,14 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     el::refuse(e, "a range that is open, inclusive or starts at no literal");
     return null;
   }
+  // `@FR-I-RangeNull` — a bound that is `null` where it is WRITTEN can never yield a round: the
+  // loop it spells never runs, so it is refused (judged on the second pass, as Rust's is).
+  if (lo_n != null && e.p.nodes[lo_n!] is SNull) || (hi_n != null && e.p.nodes[hi_n!] is SNull) {
+    if !e.first_pass {
+      el::diag_error(e, e.p.nodes[source].at, "a range bound is `null`, so this loop never runs");
+    }
+    return null;
+  }
   if open {
     incl = true;
   }
@@ -2111,6 +2143,30 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   } else {
     el_ex_assign::expression(e, vars, lo_n!)
   };
+  // A start that is a `&` parameter walks the value it holds when the loop starts
+  // (`@FR-I-Range`): the parameter reads as that value.
+  match l.tp {
+    TyRefVar { inner: lri } => { l = ex(l.code, lri); },
+    _ => {}
+  }
+  // `rev(a..)` (`@FR-I-RangeFrom`): over integers or characters there is no last value to start
+  // from, so it is refused, in the words the cursor spelling uses; a plain enum's open end is its
+  // last variant (`@FR-I-Enum`).
+  if rev && hi_n == null && whole_enum < 0 && !(match el_types::base(l.tp) { TyEnum { is_ref } => !is_ref, _ => false }) {
+    if !e.first_pass {
+      el::diag_error(e, e.p.nodes[source].at, REV_OPEN_RANGE);
+    }
+    return null;
+  }
+  // A range of characters walks their code points and yields each as a character (`@FR-I-Range`).
+  char_r = el_types::base(l.tp) is TyCharacter;
+  if char_r {
+    if hi_n == null {
+      el::refuse(e, "an open range of characters");
+      return null;
+    }
+    l = ex(el::cl(e, "OpConvIntFromCharacter", [l.code]), if l.tp is TyOptional { ir::TyOptional { inner: int_t } } else { int_t });
+  }
   enum_d = if whole_enum >= 0 {
     whole_enum
   } else {
@@ -2129,7 +2185,15 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     ex(ir::NdInt { n: variants }, int_t)
   } else if enum_d >= 0 {
     eh = el_ex_assign::expression(e, vars, hi_n!);
+    // (Which enum, not only "an enum": any two enums share the shape.)
+    ehd = match el_types::base(el_types::peel_link(eh.tp)) { TyEnum { n: hd } => hd, _ => -1 };
+    if !e.first_pass && !el_types::is_unknown(eh.tp) && ehd != enum_d {
+      el::diag_error(e, e.p.nodes[source].at, "a range of `{el::def(e, enum_d).name}` ends at a `{el_dispatch::source_type_name(e, el_types::base(eh.tp))}`: both ends are variants of one enum");
+    }
     ex(el::cl(e, "OpConvIntFromEnum", [eh.code]), wide_t)
+  } else if char_r {
+    ch = el_ex_assign::expression(e, vars, hi_n!);
+    ex(el::cl(e, "OpConvIntFromCharacter", [ch.code]), int_t)
   } else if open && narrow_spec != null {
     ex(ir::NdLong { n: narrow_spec!.max }, el_types::without_deps(el_types::base(l.tp)))
   } else if open {
@@ -2138,6 +2202,13 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     el_ex_assign::expression(e, vars, hi_n!)
   };
   if (!el_types::is_unknown(l.tp) && !(el_types::base(l.tp) is TyInteger)) || (!el_types::is_unknown(h.tp) && !(el_types::base(h.tp) is TyInteger)) {
+    why = range_start_refusal(e, l.tp);
+    if why != null {
+      if !e.first_pass {
+        el::diag_error(e, e.p.nodes[source].at, why!);
+      }
+      return null;
+    }
     el::refuse(e, "a range over this type: {type_kind(l.tp)}");
     return null;
   }
@@ -2163,6 +2234,9 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   }
   if enum_d >= 0 {
     elem_t = ir::TyEnum { n: enum_d, is_ref: false, dep: [] };
+  }
+  if char_r {
+    elem_t = ir::TyCharacter;
   }
   // (An open range from a computed start holds its end too, `_range_end_N = i64::MAX`.)
   if open && lc == null && enum_d < 0 {
@@ -2233,7 +2307,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
       rls += [el_ir::v_set(idx, el::cl(e, "OpMinInt", [i, ir::NdInt { n: 1 }]))];
       rls += [el_ir::v_if(el::cl(e, "OpLtInt", [i, lo_node]), ir::NdBreak { n: 0 }, ir::NdNull)];
     }
-    rls += [if enum_d >= 0 { el::cl(e, "OpCastEnumFromInt", [i]) } else { i }];
+    rls += [range_item(e, i, enum_d, char_r)];
     rend = match el_ir::unspan(h.code) { NdVar { n } => if incl { -1 } else { n }, _ => -1 };
     return RangeWalk { lo: lc, end_var: rend, prelude: prelude, steps: rls, counter: rcounter, next_init: rnext, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code };
   }
@@ -2261,9 +2335,91 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     ls += [el_ir::v_if(el::cl(e, cmp, [hi_node, n_v]), ir::NdBreak { n: 0 }, ir::NdNull)];
     ls += [el_ir::v_set(idx, n_v), el_ir::v_set(nx, el::cl(e, "OpAddInt", [n_v, ir::NdInt { n: 1 }]))];
   }
-  ls += [if enum_d >= 0 { el::cl(e, "OpCastEnumFromInt", [i]) } else { i }];
+  ls += [range_item(e, i, enum_d, char_r)];
   end_var = match el_ir::unspan(h.code) { NdVar { n } => if incl { -1 } else { n }, _ => -1 };
   RangeWalk { lo: lc, end_var: end_var, prelude: prelude, steps: ls, counter: counter, next_init: if next_init == null { [] } else { [next_init!] }, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code }
+}
+
+// `@FR-I-Range`, `@FR-I-RangeFrom`, `@FR-I-Enum` — why a range cannot start at a value of `tp`,
+// or null when it can.  A range walks integers, characters and the variants of an enum without
+// fields; a fielded enum or one of its variants gets `(I-Enum)`'s refusal.  Only the value kinds
+// no range rule names are refused here; the rest are left to the lowering.
+pub fn range_start_refusal(e: el::El, tp: ir::TypeT) -> text? {
+  t = tp;
+  while true {
+    match t {
+      TyRefVar { inner } => { t = inner; },
+      TyRewritten { inner } => { t = inner; },
+      _ => { break; }
+    }
+  }
+  fielded = match t {
+    TyEnum { n: fe, is_ref } => if is_ref { fe } else { -1 },
+    TyReference { n: rd } => if el::def(e, rd).def_type == el::DT_ENUM_VALUE { el::def(e, rd).parent } else { -1 },
+    _ => -1
+  };
+  if fielded >= 0 {
+    return "`for` walks the variants of an enum without fields, and `{el::def(e, fielded).name}`'s variants carry fields — `type_of(x).variants` lists their names";
+  }
+  listed = match t {
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyText => true,
+    TyReference => true,
+    TyVector => true,
+    TyIterator => true,
+    TySorted => true,
+    TyIndex => true,
+    TyRadix => true,
+    TyTrie => true,
+    TyHash => true,
+    TyFunction => true,
+    TyTuple => true,
+    _ => false
+  };
+  if listed {
+    return "a range walks integers, characters or the variants of an enum without fields, and this one starts at a `{el_dispatch::source_type_name(e, t)}`";
+  }
+  null
+}
+
+// `@FR-Slice-Value` — `s[rev(a..b)]` of a text: `rev` reverses a range, a vector, a sorted or an
+// index, never a text slice.  True when `n` is such a slice, after its diagnostic.  The base is
+// read without elaborating it (a named local or a literal), so nothing is elaborated twice.
+pub fn rev_text_slice(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  inner = match e.p.nodes[n] { SIterWrap { kind: wk, e: wi } => if wk == "rev" { wi } else { null }, _ => null };
+  if inner == null {
+    return false;
+  }
+  base = match e.p.nodes[inner!] { SIndex { e: ib, range } => if range { ib } else { null }, _ => null };
+  if base == null {
+    return false;
+  }
+  is_text = match e.p.nodes[base!] {
+    SString => true,
+    SText => true,
+    SName { name: bn, member: bm } => bm == "" && el_vars::var(vars, bn) >= 0 && (el_types::base(el_vars::tp(vars, el_vars::var(vars, bn))) is TyText),
+    _ => false
+  };
+  if !is_text {
+    return false;
+  }
+  if !e.first_pass {
+    el::diag_error(e, e.p.nodes[n].at, "a text slice is not reversed — `rev` reverses a range, a vector, a sorted or an index; collect the characters first: `rev([for c in s[a..b] {{ c }}])`");
+  }
+  true
+}
+
+// The value a range walk yields from its counter: the variant, the character, or the integer.
+fn range_item(e: el::El, i: ir::Node, enum_d: integer, char_r: boolean) -> ir::Node {
+  if enum_d >= 0 {
+    el::cl(e, "OpCastEnumFromInt", [i])
+  } else if char_r {
+    el::cl(e, "OpConvCharacterFromInt", [i])
+  } else {
+    i
+  }
 }
 
 // The statements that start a range walk: the hoisted bounds, `_next_N`'s first value, the index.
@@ -4738,43 +4894,6 @@ pub fn hands_to_writer(e: el::El, n: ir::Node, v: integer) -> boolean {
       false
     }
   }
-}
-
-// `Parser::parse_parallel` (`@F33`): each arm an expression, a null arm dropped, the block
-// `Parallel(arms)` typed void.  An arm runs in a worker of its own: it may read an enclosing
-// local (copied in), but writing one — a local defined at the opening brace — or naming a
-// parameter is Rust's error (`reject_unsound_parallel_captures`), refused here by name.
-pub fn parallel_expr(e: el::El, vars: el_vars::Vars, items: vector<integer>) -> el_ex_base::Ex {
-  outer: vector<integer> = [];
-  for vi in 0..len(vars.vars) {
-    if vars.defined[vi] ?? false {
-      outer += [vi];
-    }
-  }
-  arms: vector<ir::Node> = [];
-  for it in items {
-    a = el_ex_assign::expression(e, vars, it).code;
-    if !(a is NdNull) {
-      arms += [a];
-    }
-  }
-  if !e.first_pass {
-    for a in arms {
-      for vi in 0..len(vars.vars) {
-        if vars.vars[vi].argument && el_ir::reads_var(a, vi) {
-          el::refuse(e, "a parallel arm naming a parameter");
-          return el_ex_base::ex(ir::NdNull, ir::TyUnknown { n: 0 });
-        }
-      }
-      for vi in outer {
-        if el_ir::sets_var(a, vi) {
-          el::refuse(e, "a parallel arm writing an enclosing local");
-          return el_ex_base::ex(ir::NdNull, ir::TyUnknown { n: 0 });
-        }
-      }
-    }
-  }
-  el_ex_base::ex(ir::NdParallel { arms: arms }, ir::TyVoid)
 }
 
 // `stage_append_fields` for the pushes of an appended item's vector-literal field (each field's

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @NAME: Texts
 // @TITLE: Text handling and functions
-// @FR-I-Text: a text walk yields codepoints, `#index` the byte offset, `#next` past it.
+// @FR-I-Text: a text walk yields codepoints, `#index` the byte offset, `#after` past it.
 // @FR-Slice-Value: a text slice counts bytes, open at either end, negative from the end.
 // @FR-F-Spec: width and `<` `>` alignment of a text hole.
 // @FR-F-Escape: `{{` and `}}` in a template are literal braces.
@@ -80,7 +80,7 @@ fn main() {
   // even when characters span multiple bytes. Two loop helpers give you
   // position information without any extra code:
   // 'c#index' is the byte offset where the current character starts.
-  // 'c#next' is the byte offset immediately after the current character ends.
+  // 'c#after' is the byte offset immediately after the current character ends.
   // This makes it easy to build a byte-offset map or to collect characters
   // starting from a specific position.
   result = "";
@@ -88,7 +88,7 @@ fn main() {
   nexts = [];
   for c in "Hi 😊!" {
     positions += [c#index];
-    nexts += [c#next];
+    nexts += [c#after];
     if c#index >= 3 { result += c; }
   }
   assert(result == "😊!", "Character iteration was {result}");

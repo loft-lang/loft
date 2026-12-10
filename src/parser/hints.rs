@@ -637,7 +637,7 @@ impl Parser {
         if self.data.def_type(*d_nr) != DefType::Struct {
             return u32::MAX;
         }
-        if self.type_method(*d_nr, "lit") == u32::MAX {
+        if self.type_method(*d_nr, crate::data::Data::LIT_KEY) == u32::MAX {
             return u32::MAX;
         }
         *d_nr

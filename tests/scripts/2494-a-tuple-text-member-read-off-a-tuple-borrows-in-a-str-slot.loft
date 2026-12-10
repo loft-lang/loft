@@ -25,6 +25,7 @@ fn has(v: vector<(integer, integer, text)>, t: (integer, integer, text)) -> bool
 }
 fn side(k: integer) -> text { if k > 0 { "N" } else { "W" } }
 
+#test
 fn test_a_field_member_into_a_borrowing_call() {
   doors: vector<(integer, integer, text)> = [(1, 2, "N")];
   nbs = [(0, -1, "N"), (-1, 0, "W"), (5, 5, "N")];
@@ -35,6 +36,7 @@ fn test_a_field_member_into_a_borrowing_call() {
   assert("{a} {b} {len(doors)} {doors[0].2}" == "2 20 1 N", "{a} {b}");
 }
 
+#test
 fn test_other_member_sources_and_consumers() {
   doors: vector<(integer, integer, text)> = [(1, 2, "N")];
   nbs = [(0, -1, "N"), (-1, 0, "W"), (5, 5, "N")];

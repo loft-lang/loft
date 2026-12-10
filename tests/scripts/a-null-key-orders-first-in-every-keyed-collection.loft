@@ -40,6 +40,7 @@ fn absent_integer() -> integer {
 }
 
 // @EXPECT_WARNING: is stored into the local `n`
+#test
 fn test_a_null_text_key_orders_before_the_empty_text() {
   n: text = null;
   t = Texts {
@@ -54,6 +55,7 @@ fn test_a_null_text_key_orders_before_the_empty_text() {
 }
 
 // @EXPECT_WARNING: is stored into the local `n`
+#test
 fn test_a_null_text_key_orders_first_in_an_index() {
   n: text = null;
   t = Texts { st: [], it: [KT { k: "q", v: 1 }, KT { k: n, v: 2 }, KT { k: "", v: 3 }] };
@@ -63,6 +65,7 @@ fn test_a_null_text_key_orders_first_in_an_index() {
   assert(t.it[n].v == 2 && t.it[""].v == 3 && t.it["q"].v == 1, "index text lookups");
 }
 
+#test
 fn test_a_null_float_key_orders_first() {
   n = absent_float();
   f = Floats { sf: [KF { k: 2.5, v: 1 }, KF { k: n, v: 2 }, KF { k: -1.0, v: 3 }], ix: [] };
@@ -72,6 +75,7 @@ fn test_a_null_float_key_orders_first() {
   assert(f.sf[n].v == 2 && f.sf[-1.0].v == 3, "sorted float lookups");
 }
 
+#test
 fn test_a_descending_key_puts_its_null_last() {
   n = absent_float();
   d = Down { sd: [KF { k: 2.5, v: 1 }, KF { k: n, v: 2 }, KF { k: -1.0, v: 3 }] };
@@ -81,6 +85,7 @@ fn test_a_descending_key_puts_its_null_last() {
   assert(d.sd[n].v == 2, "descending null lookup");
 }
 
+#test
 fn test_a_large_float_index_keeps_its_null_first() {
   // 300 keys (i * 37 mod 300) - 150.5, every one distinct, then the null: the walk starts at
   // the null and ascends; -0.5 is i = 150 (37 * 150 = 5550 = 18 * 300 + 150).
@@ -107,6 +112,7 @@ fn test_a_large_float_index_keeps_its_null_first() {
 }
 
 // @EXPECT_WARNING: is stored into the local `n`
+#test
 fn test_a_hash_walks_its_null_text_key_first() {
   n: text = null;
   h: hash<KT[k]> = [KT { k: "b", v: 1 }, KT { k: n, v: 2 }, KT { k: "", v: 3 }, KT { k: "a", v: 4 }];
@@ -116,6 +122,7 @@ fn test_a_hash_walks_its_null_text_key_first() {
   assert(h[n].v == 2 && h[""].v == 3, "hash text lookups");
 }
 
+#test
 fn test_a_hash_walks_its_null_float_key_first() {
   n = absent_float();
   h: hash<KF[k]> = [KF { k: 2.5, v: 1 }, KF { k: n, v: 2 }, KF { k: -1.0, v: 3 }];
@@ -125,6 +132,7 @@ fn test_a_hash_walks_its_null_float_key_first() {
   assert(h[n].v == 2, "hash float lookup");
 }
 
+#test
 fn test_an_integer_key_already_ordered_its_null_first() {
   n = absent_integer();
   i = Ints { si: [KI { k: 5, v: 1 }, KI { k: n, v: 2 }, KI { k: -3, v: 3 }] };

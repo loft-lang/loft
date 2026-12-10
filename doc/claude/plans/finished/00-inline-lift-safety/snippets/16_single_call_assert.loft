@@ -16,6 +16,7 @@ fn first_or_empty(c: Container, idx: integer) -> Inner {
   Inner { n: 0 }
 }
 
+#test
 fn test_variant_16_single_call_in_assert() {
   h = Holder {
     c: Container { items: [Inner { n: 1 }] },

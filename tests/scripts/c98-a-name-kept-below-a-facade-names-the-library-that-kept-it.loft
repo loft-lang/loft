@@ -19,6 +19,7 @@
 use c98_outer::*;
 
 // @EXPECT_ERROR: `c98_private` uses it from `c98_math` but does not pass it on
+#test
 fn test_a_name_kept_below_a_facade() {
   assert(c98_unit() == 1, "unreached");
 }

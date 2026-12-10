@@ -3,6 +3,7 @@ use moros_map::*;
 
 // ── MO.1a: HexAddress ────────────────────────────────────────────────
 
+#test
 fn test_hex_address() {
   addr = HexAddress { ha_q: 10, ha_r: 20, ha_cy: 0 };
   assert(addr.ha_q == 10, "addr q");
@@ -10,6 +11,7 @@ fn test_hex_address() {
   assert(addr.ha_cy == 0, "addr cy");
 }
 
+#test
 fn test_hex_address_negative() {
   addr = HexAddress { ha_q: -5, ha_r: -3, ha_cy: 2 };
   assert(addr.ha_q == -5, "negative q");
@@ -18,6 +20,7 @@ fn test_hex_address_negative() {
 
 // ── MO.1a: Hex ───────────────────────────────────────────────────────
 
+#test
 fn test_hex_default() {
   h = Hex {};
   assert(h.h_height == 0, "default height");
@@ -29,6 +32,7 @@ fn test_hex_default() {
   assert(h.h_wall_se == 0, "default wall_se");
 }
 
+#test
 fn test_hex_fields() {
   h = Hex {
     h_height: 100,
@@ -48,6 +52,7 @@ fn test_hex_fields() {
   assert(h.h_wall_se == 3, "wall_se");
 }
 
+#test
 fn test_hex_rotation_extract() {
   // rotation 7, spawn_flag set (bit 5), no waypoint
   h = Hex { h_item_rotation: 7 | (1 << 5) };
@@ -56,6 +61,7 @@ fn test_hex_rotation_extract() {
   assert(hex_waypoint_flag(h) == false, "waypoint flag clear");
 }
 
+#test
 fn test_hex_waypoint_flag() {
   // rotation 23, no spawn, waypoint set (bit 6)
   h2 = Hex { h_item_rotation: 23 | (1 << 6) };
@@ -64,6 +70,7 @@ fn test_hex_waypoint_flag() {
   assert(hex_waypoint_flag(h2) == true, "waypoint set");
 }
 
+#test
 fn test_hex_all_flags() {
   // rotation 15, both flags set
   h3 = Hex { h_item_rotation: 15 | (1 << 5) | (1 << 6) };
@@ -74,6 +81,7 @@ fn test_hex_all_flags() {
 
 // ── MO.1a: Chunk ─────────────────────────────────────────────────────
 
+#test
 fn test_chunk_empty() {
   c = Chunk { ck_cx: 1, ck_cy: 0, ck_cz: 2, ck_hexes: [] };
   assert(c.ck_cx == 1, "chunk cx");
@@ -82,6 +90,7 @@ fn test_chunk_empty() {
   assert(len(c.ck_hexes) == 0, "chunk empty");
 }
 
+#test
 fn test_chunk_with_hexes() {
   hexes: vector<Hex> = [];
   for ch_i in 0..3 {
@@ -96,6 +105,7 @@ fn test_chunk_with_hexes() {
 
 // ── MO.1a: Map + map_empty ───────────────────────────────────────────
 
+#test
 fn test_map_empty() {
   m = map_empty();
   assert(m.m_name == "untitled", "empty map name");
@@ -109,6 +119,7 @@ fn test_map_empty() {
 
 // ── MO.1b: MaterialDef ───────────────────────────────────────────────
 
+#test
 fn test_material_def() {
   md = MaterialDef {
     md_name: "grass",
@@ -127,6 +138,7 @@ fn test_material_def() {
 
 // ── MO.1b: WallDef ───────────────────────────────────────────────────
 
+#test
 fn test_wall_def() {
   wd = WallDef {
     wd_name: "stone_wall",
@@ -142,6 +154,7 @@ fn test_wall_def() {
   assert(wd.wd_tint_r == 128, "wall grey");
 }
 
+#test
 fn test_wall_thick() {
   tw = WallDef {
     wd_name: "thick_wood",
@@ -156,6 +169,7 @@ fn test_wall_thick() {
 
 // ── MO.1b: ItemDef ───────────────────────────────────────────────────
 
+#test
 fn test_item_def() {
   id = ItemDef {
     id_name: "oak_tree",
@@ -171,6 +185,7 @@ fn test_item_def() {
 
 // ── MO.1b: palettes in Map ──────────────────────────────────────────
 
+#test
 fn test_map_with_palettes() {
   m = map_empty();
   m.m_material_palette += [MaterialDef {

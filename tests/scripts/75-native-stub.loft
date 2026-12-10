@@ -9,6 +9,7 @@ fn my_native_add(a: integer, b: integer) -> integer;
 #native
 
 // @EXPECT_FAIL: native function not loaded
+#test
 fn test_native_stub_panics() {
   result = my_native_add(1, 2);
   assert(result == 3, "should not reach here");

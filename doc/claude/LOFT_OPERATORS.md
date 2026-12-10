@@ -94,6 +94,7 @@ A type gets `<`, `<=`, `>` and `>=` from one method written with `operator` in p
 value struct Date { ms: integer }
 pub operator compare(self: Date, other: Date) -> Ordering { self.ms <=> other.ms }
 
+#test
 fn test_a_date_is_ordered_by_its_operator_compare() {
   d1 = Date { ms: 1 };
   d2 = Date { ms: 2 };

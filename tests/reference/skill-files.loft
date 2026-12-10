@@ -4,6 +4,7 @@
 // @PAGE: loft-write skill § Text files and § Binary files — a text file written and read back,
 // and a binary file written and read field by field.
 
+#test
 fn test_a_text_file_round_trip() {
   out = file("{temp_dir()}/loft-reference-output.txt");
   out.write("one\ntwo\n");
@@ -22,6 +23,7 @@ fn test_a_text_file_round_trip() {
   assert(names.contains("loft-reference-output.txt"), "the directory lists it");
 }
 
+#test
 fn test_a_binary_file_written_then_read() {
   json_len = 0;
   my_float_vector: vector<single> = [1.0f, 2.0f];
@@ -47,7 +49,7 @@ fn test_a_binary_file_written_then_read() {
     version = f#read as i32;
     space   = f#read as u8;
     // Seek past the header + JSON data to a later chunk:
-    f#next = (9 + json_len) as integer;
+    f#after = (9 + json_len) as integer;
     text_len = 13;
     assert(magic == 0x46546C67 and version == 2 and space == 32, "the header fields read back");
     assert(f.size == 4 + 4 + 1 + text_len + 8, "and the file is exactly the bytes written");

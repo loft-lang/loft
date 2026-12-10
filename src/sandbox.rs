@@ -737,7 +737,11 @@ fn display_name(data: &Data, def_nr: u32) -> String {
     if n == "OpParallelBegin" {
         return "parallel { … }".to_string();
     }
-    if n.starts_with("n_parallel_") && !data.def(def_nr).cap().is_empty() {
+    // C23-R2: the stdlib's parallel builtin, not a program's `parallel_…` (`@FR-F-Std`).
+    if n.starts_with("n_parallel_")
+        && data.def(def_nr).is_stdlib()
+        && !data.def(def_nr).cap().is_empty()
+    {
         return "for … par(…)".to_string();
     }
     n.strip_prefix("n_").unwrap_or(n).to_string()

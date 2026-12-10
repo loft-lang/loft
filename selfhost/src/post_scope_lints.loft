@@ -15,6 +15,7 @@ use binds;
 use diagnostics;
 use scope_param_handoff;
 use scope_nested_refs;
+use scope_reshape_refusals;
 
 struct VarMove {
   name: text,
@@ -197,8 +198,8 @@ pub fn type_refuses_copy(b: ir::Bundle, tp: ir::TypeT) -> boolean {
         return false;
       }
       tlen = len(tnm);
-      has_drop = def_exists_named(b, "t_{tlen}{tnm}_OpDrop") || def_exists_named(b, "t_{tlen}{tnm}_OpDropAll");
-      has_copy = def_exists_named(b, "t_{tlen}{tnm}_OpCopy") || def_exists_named(b, "t_{tlen}{tnm}_OpCopyAll");
+      has_drop = def_exists_named(b, "t_{tlen}{tnm}_#drop") || def_exists_named(b, "t_{tlen}{tnm}_OpDropAll");
+      has_copy = def_exists_named(b, "t_{tlen}{tnm}_#copy") || def_exists_named(b, "t_{tlen}{tnm}_OpCopyAll");
       if has_copy {
         return false;
       }
@@ -218,8 +219,8 @@ pub fn type_refuses_copy(b: ir::Bundle, tp: ir::TypeT) -> boolean {
       }
       tnm = b.data.definitions[n]!.name;
       tlen = len(tnm);
-      has_drop = def_exists_named(b, "t_{tlen}{tnm}_OpDrop") || def_exists_named(b, "t_{tlen}{tnm}_OpDropAll");
-      has_copy = def_exists_named(b, "t_{tlen}{tnm}_OpCopy") || def_exists_named(b, "t_{tlen}{tnm}_OpCopyAll");
+      has_drop = def_exists_named(b, "t_{tlen}{tnm}_#drop") || def_exists_named(b, "t_{tlen}{tnm}_OpDropAll");
+      has_copy = def_exists_named(b, "t_{tlen}{tnm}_#copy") || def_exists_named(b, "t_{tlen}{tnm}_OpCopyAll");
       return has_drop && !has_copy;
     }
     _ => { return false; }
@@ -662,6 +663,164 @@ fn merge_moved_into(dst: &vector<VarMove>, arm: vector<VarMove>) {
   }
 }
 
+// The names a loop body rebinds on every pass: an unconditional `name = …` among the body's own
+// statements.  A name moved in the pass is refilled before the next pass reads it — `@FR-H-Spent`
+// is read per path, a loop to its fixed point, as the Rust lease pass does.  A `continue` in the
+// body may jump past the refill, so a body holding one answers none.
+fn loop_refills(p: syntax::Syntax, body: integer) -> vector<text> {
+  res: vector<text> = [];
+  if body < 0 || body >= len(p.nodes) {
+    return res;
+  }
+  match p.nodes[body]! {
+    SBlock { at: bat, stmts, end: bend } => {
+      for nd in p.nodes {
+        match nd {
+          SJump { at: jat, kind } => {
+            if kind == "continue" && jat >= bat && jat <= bend {
+              return res;
+            }
+          }
+          _ => {}
+        }
+      }
+      for s in stmts {
+        tn = refilled_name(p, s);
+        if tn != "" && !res.contains(tn) {
+          res += [tn];
+        }
+      }
+    }
+    _ => {}
+  }
+  res
+}
+
+// The variable statement `s` rebinds as a whole (`name = …`), or `""`.
+fn refilled_name(p: syntax::Syntax, s: integer) -> text {
+  se = match p.nodes[s]! { SStmt { e } => e ?? -1, _ => -1 };
+  if se < 0 {
+    return "";
+  }
+  match p.nodes[se]! {
+    SAssign { op, target } => if op != "=" {
+      ""
+    } else {
+      match p.nodes[target]! { SName { name, member } => if member == "" { name } else { "" }, _ => "" }
+    },
+    _ => ""
+  }
+}
+
+fn add_loop_refills(p: syntax::Syntax, body: integer?, loop_defined: &vector<text>) {
+  if body != null {
+    for rn in loop_refills(p, body!) {
+      if !loop_defined.contains(rn) {
+        loop_defined += [rn];
+      }
+    }
+  }
+}
+
+// The value variable `lname` is bound to (`x = …`), read on its own (binding.md D-bind-16).
+// `@FR-H-Copy-Refuse`: a MEMBER chosen by an arm of a join and bound to a variable is not a
+// copy.  An `if` or `match` arm that names one makes the variable a view of its container
+// (B-View, `x = s.h`), so placing the variable later is judged as placing the member.  An
+// operand of `??` (`lifted`) is read into a temp of its own, which the variable borrows, so it
+// leaves no view behind.  A member of a call's result has no container to view and stays a
+// copy; every other value is judged as the bound value itself.
+fn check_bind_slot(
+  e: el::El,
+  b: ir::Bundle,
+  def: ir::Definition,
+  view_owners: &vector<VarMove>,
+  loop_vars: vector<text>,
+  loop_defined: vector<text>,
+  at: integer,
+  expr_idx: integer,
+  in_loop: boolean,
+  lname: text,
+  lifted: boolean,
+  moved_vars: &vector<VarMove>
+) {
+  p = e.p;
+  if expr_idx < 0 || expr_idx >= len(p.nodes) {
+    return;
+  }
+  root = bound_member_root(p, expr_idx);
+  if root != "" {
+    if !lifted {
+      upsert_view_owner(view_owners, lname, resolve_view_owner(view_owners, root));
+    }
+    return;
+  }
+  match p.nodes[expr_idx]! {
+    SParen { e: pe } => {
+      if pe != null {
+        check_bind_slot(e, b, def, view_owners, loop_vars, loop_defined, at, pe!, in_loop, lname, lifted, moved_vars);
+      }
+    }
+    SBlock { stmts } => {
+      te = block_tail_expr(p, stmts);
+      if te >= 0 {
+        check_bind_slot(e, b, def, view_owners, loop_vars, loop_defined, at, te, in_loop, lname, lifted, moved_vars);
+      }
+    }
+    SIf { then, other } => {
+      m_then: vector<VarMove> = [for mv in moved_vars { mv }];
+      check_bind_slot(e, b, def, view_owners, loop_vars, loop_defined, at, then, in_loop, lname, lifted, m_then);
+      if other != null {
+        m_else: vector<VarMove> = [for mv in moved_vars { mv }];
+        check_bind_slot(e, b, def, view_owners, loop_vars, loop_defined, at, other!, in_loop, lname, lifted, m_else);
+        merge_moved_into(moved_vars, m_else);
+      }
+      merge_moved_into(moved_vars, m_then);
+    }
+    SMatch { arms } => {
+      base_mv: vector<VarMove> = [for mv in moved_vars { mv }];
+      for a in arms {
+        ab = match p.nodes[a]! { SArm { body } => body ?? -1, _ => -1 };
+        if ab >= 0 {
+          m_arm: vector<VarMove> = [for mv in base_mv { mv }];
+          check_bind_slot(e, b, def, view_owners, loop_vars, loop_defined, at, ab, in_loop, lname, lifted, m_arm);
+          merge_moved_into(moved_vars, m_arm);
+        }
+      }
+    }
+    SBin { op, l, r } => {
+      if op == "??" {
+        m_l: vector<VarMove> = [for mv in moved_vars { mv }];
+        m_r: vector<VarMove> = [for mv in moved_vars { mv }];
+        check_bind_slot(e, b, def, view_owners, loop_vars, loop_defined, at, l, in_loop, lname, true, m_l);
+        check_bind_slot(e, b, def, view_owners, loop_vars, loop_defined, at, r, in_loop, lname, true, m_r);
+        merge_moved_into(moved_vars, m_l);
+        merge_moved_into(moved_vars, m_r);
+      } else {
+        check_structure_slot(e, b, def, view_owners, loop_vars, loop_defined, at, expr_idx, true, in_loop, moved_vars);
+      }
+    }
+    _ => {
+      check_structure_slot(e, b, def, view_owners, loop_vars, loop_defined, at, expr_idx, true, in_loop, moved_vars);
+    }
+  }
+}
+
+// The variable a projection `idx` reads a member of (`s` of `s.h`, `v[i]`, `t.0`), or `""` for
+// any other node and for a member of a call's result.
+fn bound_member_root(p: syntax::Syntax, idx: integer) -> text {
+  is_member = match p.nodes[idx]! {
+    SMember { call } => !call,
+    SIndex { range } => !range,
+    STupleGet => true,
+    _ => false
+  };
+  if !is_member {
+    return "";
+  }
+  pr = proj_recv_idx(p, idx);
+  if pr < 0 { "" } else { syn_root_var(p, pr) }
+}
+
 fn check_structure_slot(
   e: el::El,
   b: ir::Bundle,
@@ -854,6 +1013,7 @@ fn walk_fn_lints(
       for bn in fbinds {
         loop_vars += [bn];
       }
+      add_loop_refills(cx.p, body, loop_defined);
       if filter != null {
         walk_fn_lints(cx, b, def, filter!, true, false, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
       }
@@ -871,6 +1031,7 @@ fn walk_fn_lints(
     SWhile { cond, body } => {
       check_reads_of_spent(cx, cond, moved_vars, "");
       saved_def_len = len(loop_defined);
+      add_loop_refills(cx.p, body, loop_defined);
       if body != null {
         walk_fn_lints(cx, b, def, body!, true, false, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
       }
@@ -931,7 +1092,7 @@ fn walk_fn_lints(
             }
           } else {
             remove_view_owner(view_owners, lname);
-            check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, at, rhs!, true, in_loop, moved_vars);
+            check_bind_slot(cx, b, def, view_owners, loop_vars, loop_defined, at, rhs!, in_loop, lname, false, moved_vars);
           }
           walk_expr_structures(cx, b, def, rhs!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
         }
@@ -1014,7 +1175,7 @@ fn walk_fn_lints(
               }
             } else {
               remove_view_owner(view_owners, rebind_var);
-              check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, at, rhs!, true, in_loop, moved_vars);
+              check_bind_slot(cx, b, def, view_owners, loop_vars, loop_defined, at, rhs!, in_loop, rebind_var, false, moved_vars);
             }
           } else if op == "=" && !assign_target_is_pointer(b, cx.p, def, target) {
             check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, at, rhs!, true, in_loop, moved_vars);
@@ -1184,6 +1345,10 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   }
   for hr in scope_param_handoff::handoff_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", hr.message, hr.file, hr.line, 1);
+  }
+  // `@FR-B-Ref-Reshape` — a call handed both a container and a reference into it.
+  for rr in scope_reshape_refusals::call_refusals(b, std_end) {
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", rr.message, rr.file, rr.line, 1);
   }
   for nr in scope_nested_refs::nested_ref_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", nr.message, nr.file, nr.line, 1);

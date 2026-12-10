@@ -981,6 +981,12 @@ pub struct Parser {
     /// must resolve the same file, and re-deciding gives them two chances not to.
     #[cfg(feature = "registry")]
     auto_installed: std::collections::HashMap<String, Option<String>>,
+    /// Per published library (`name@version`), the versions its declared ranges resolve to
+    /// together (`install::declared_set`), or `None` where they did not: every `use` inside
+    /// the library lands on that one set (@C166, loft#2866).
+    #[cfg(feature = "registry")]
+    declared_sets:
+        std::collections::HashMap<String, Option<std::collections::BTreeMap<String, String>>>,
     /// Packages already told about in the "this pin has fallen behind" notice (@PLN143
     /// arc E), for the same reason `undeclared_reported` exists: both parse passes walk
     /// the resolution path, and one pin reported twice reads as two.
@@ -1271,6 +1277,10 @@ pub struct Parser {
     pub(crate) late_lambda_returns: Vec<(u32, String, bool)>,
     /// The scratch buffer `parse_call` builds a callee's definition name in on pass 1.
     call_def_name: String,
+    /// `@FR-F-Std` (C23-R6) — the next `call` is of a name the PROGRAM wrote (`parse_call`
+    /// sets it), not one the compiler lowers to: only such a name is held to the standard
+    /// library's `pub` items.  `call` takes it on entry, so a call it builds itself is clear.
+    written_call: bool,
     /// loft#945 — every short `|x|` lambda whose return type is to be read off its own
     /// BODY, because nothing else names it: no `-> τ` (the short form forbids one) and no
     /// return in the hint that placed it (`map`'s callback, whose `U` is free).
@@ -1539,6 +1549,8 @@ pub struct Parser {
     /// The use region consumed a `pub` that opens a definition rather than a `pub use`;
     /// the definitions loop takes it.  Cleared when the lexer switches files.
     pub_taken: bool,
+    /// C23-R10 — the definition being parsed was marked `#test`; `parse_function` takes it.
+    test_mark: bool,
     /// every (for_source, lib_source, ImportSpec) pair that
     /// `apply_pending_imports` applied during this parse pass.  Retained so
     /// that `resolve_deferred_unknowns` can re-apply them with overwrite
@@ -2596,6 +2608,7 @@ impl Parser {
             pending_reduce_fwd_init: None,
             late_lambda_returns: Vec::new(),
             call_def_name: String::new(),
+            written_call: false,
             infer_ret_defs: std::collections::HashSet::new(),
             adopted_ret_defs: std::collections::HashSet::new(),
             ref_linked_tuple_locals: std::collections::HashSet::new(),
@@ -2677,6 +2690,8 @@ impl Parser {
             #[cfg(feature = "registry")]
             auto_installed: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]
+            declared_sets: std::collections::HashMap::new(),
+            #[cfg(feature = "registry")]
             pin_behind_reported: std::collections::HashSet::new(),
             governed: false,
             #[cfg(feature = "registry")]
@@ -2703,6 +2718,7 @@ impl Parser {
             pending_imports: Vec::new(),
             use_public: false,
             pub_taken: false,
+            test_mark: false,
             applied_imports: Vec::new(),
             width_decided: std::collections::BTreeSet::new(),
             machine_types: false,
@@ -3044,8 +3060,17 @@ impl Parser {
     pub(super) fn parse_file_directives(&mut self, entry: bool) {
         let src = self.data.source;
         self.width_header();
-        while self.lexer.has_token("#") {
+        loop {
+            let at = self.lexer.link();
+            if !self.lexer.has_token("#") {
+                break;
+            }
             match self.lexer.has_identifier().as_deref() {
+                // C23-R10: `#test` marks the definition below it, so the directives end there.
+                Some("test") => {
+                    self.lexer.revert(at);
+                    break;
+                }
                 Some("width") => self.width_directive(src),
                 Some("package") => {
                     let file = self.lexer.pos().file;
@@ -3088,6 +3113,73 @@ impl Parser {
                 }
             }
         }
+    }
+
+    /// @FR-F-Test (C23-R10) — in a file that marks no test, a zero-parameter `test_*` still
+    /// runs as one in this release: advice on each, with the mark as its edit.  The edit
+    /// keeps what runs, so it is mechanical; a helper the name made a test is renamed instead.
+    fn test_by_name_advice(&mut self) {
+        let src = self.data.source;
+        let own = |d: &crate::data::Definition| {
+            d.source == src && matches!(d.def_type, DefType::Function) && d.name.starts_with("n_")
+        };
+        if (0..self.data.definitions()).any(|d| own(self.data.def(d)) && self.data.def(d).test_mark)
+        {
+            return;
+        }
+        let named: Vec<(String, crate::lexer::Position)> = (0..self.data.definitions())
+            .filter(|&d| {
+                let def = self.data.def(d);
+                own(def)
+                    && def.name.starts_with("n_test_")
+                    && !def.is_compiler_written_fn()
+                    && def.attributes.is_empty()
+                    && !matches!(def.returned.base(), Type::Iterator(..))
+            })
+            .map(|d| {
+                let def = self.data.def(d);
+                let at = self.fn_name_at.get(&d).copied().unwrap_or(def.position);
+                (def.name[2..].to_string(), at)
+            })
+            .collect();
+        for (name, at) in named {
+            diagnostic_at!(
+                self.lexer,
+                &at,
+                Level::Advice,
+                code = "test-by-name",
+                "`{name}` runs as a test because of its name: mark it `#test` on the line above — \
+                 from the next release only a marked function is a test"
+            );
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Mechanical,
+                title: format!("mark `{name}` `#test`"),
+                condition: None,
+                edit: Some(crate::diagnostics::Edit {
+                    line: at.line,
+                    col: 1,
+                    len: 0,
+                    text: "#test\n".to_string(),
+                }),
+                concept: "tests",
+                concept_ref: "@F89",
+            });
+        }
+    }
+
+    /// C23-R10 — `#test` before a definition: consumed and answered `true`; anything else is
+    /// left where it is.
+    fn has_test_mark(&mut self) -> bool {
+        if !self.lexer.peek_token("#") {
+            return false;
+        }
+        let at = self.lexer.link();
+        self.lexer.has_token("#");
+        if self.lexer.has_identifier().as_deref() == Some("test") {
+            return true;
+        }
+        self.lexer.revert(at);
+        false
     }
 
     /// Parse the lexer's file ([`Self::parse_file_body`]).  loft#665 piece 3 — a panic inside
@@ -3595,7 +3687,10 @@ impl Parser {
         self.file += 1;
         self.line = 0;
         loop {
+            let mark_at = *self.lexer.peek_pos();
+            let marked = self.has_test_mark();
             let is_pub = std::mem::take(&mut self.pub_taken) || self.lexer.has_token("pub");
+            self.test_mark = marked || self.has_test_mark();
             let before = self.data.definitions();
             let adopted_before = self.data.adopted_stub_count();
             if self.lexer.diagnostics().level() == Level::Fatal
@@ -3608,6 +3703,15 @@ impl Parser {
                     && !self.parse_constant())
             {
                 break;
+            }
+            // C23-R10 — `parse_function` took the mark; one still here marked something else.
+            if std::mem::take(&mut self.test_mark) {
+                diagnostic_at!(
+                    self.lexer,
+                    &mark_at,
+                    Level::Error,
+                    "`#test` marks a function: write it on the line before `fn name() {{ … }}`"
+                );
             }
             // @FR-F-Surface: what is `pub` is what a declaration DECLARES, never where the
             // item was first named.  A type named above its declaration is a stub created
@@ -3625,6 +3729,9 @@ impl Parser {
             for d_nr in self.data.adopted_since(adopted_before).to_vec() {
                 self.data.def_mut(d_nr).pub_visible = is_pub;
             }
+        }
+        if !self.first_pass && !self.default {
+            self.test_by_name_advice();
         }
         let res = self.lexer.peek().clone();
         if res.has != LexItem::None && self.lexer.diagnostics().level() != Level::Fatal {

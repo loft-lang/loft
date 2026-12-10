@@ -8,8 +8,8 @@ The package test suite, `loft build`, `loft install`, the build pipeline and the
 ## Package test suite
 
 Tests live in `tests/` alongside `src/` in the package root; each
-`.loft` file is a test module.  Zero-parameter functions named
-`test_*` (plus `main`) are discovered and run in isolation with a
+`.loft` file is a test module.  Zero-parameter functions marked
+`#test` are discovered and run in isolation with a
 fresh `State` — same rules as `loft --tests` on the main project.
 The runner adds `src/` to the import path so `use graphics;` works,
 sets cwd to the package root for fixture paths, and honours
@@ -91,8 +91,9 @@ compression may vary across libraries.
 
 | Pattern | Discovered? |
 |---------|-------------|
-| `fn test_foo()` | yes (zero-param, `test_` prefix) |
-| `fn main()` | yes (always an entry point) |
+| `#test` before `fn foo()` | yes (zero-param, marked) |
+| `fn test_foo()`, unmarked | this release only, in a file that marks no test — with `test-by-name` advice |
+| `fn main()` | only in a file with no test at all (then every zero-param function is an entry point) |
 | `fn helper(x: integer)` | no — has parameters |
 | `fn count() -> iterator<integer>` | no — returns an iterator |
 | `fn _internal()` | no — leading `_` marks private helper |

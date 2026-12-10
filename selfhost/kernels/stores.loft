@@ -7,11 +7,12 @@ struct Counter {
   val: integer,
 }
 
-// `get_store_lock` on a fresh record, which no program can make read-only (`#lock` is
-// removed, @C179): locked(3) = 3 * 100 + 0 = 300.
+// A write's `else` arm, which runs when the record's store is locked, on a fresh record that
+// no program can make read-only (`#lock` is removed, @C179): locked(3) = 3 * 100 + 0 = 300.
 fn locked(n: integer) -> integer {
   e = Counter { val: n };
-  a = if get_store_lock(e) { 1 } else { 0 };
+  a = 0;
+  e.val = n else { a = 1 };
   e.val * 100 + a
 }
 

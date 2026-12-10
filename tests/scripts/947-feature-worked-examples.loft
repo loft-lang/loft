@@ -27,6 +27,7 @@
 //
 // So: `tail%` ranks candidates, it does not size the return.  Treat a reading
 // near 11% as "nothing to get back" rather than "a little to get back".
+#test
 fn test_store_reclaim_leaves_a_growth_reserve_the_report_does_not_show() {
   // Labels long enough to be most of the store: the half dropped is then a tail well above
   // the reserve, whatever room the table itself takes.
@@ -85,6 +86,7 @@ fn test_store_reclaim_leaves_a_growth_reserve_the_report_does_not_show() {
 // record says the space is there and will stay unusable for anything bigger
 // than one hole.  What reclaim itself adds is the TAIL give-back, which is why
 // the contiguous drop still returns more bytes.
+#test
 fn test_what_reclaim_gives_back_depends_on_where_you_dropped() {
   // Both tables are sized before they fill, so the records follow their table in the
   // order they were added and the last half dropped is the store's tail.  A table that
@@ -204,6 +206,7 @@ fn field947(report: text, type_name: text, field: text) -> text {
 // not that bind, so it writes through.  Both are asserted below, because the pair
 // is the whole distinction.
 // @EXPECT_WARNING: only slows it down here
+#test
 fn test_a_parameter_is_a_link_unless_it_is_a_scalar() {
   // A SCALAR is a copy: the callee's arithmetic has to be RETURNED to reach you.
   n947 = 11;
@@ -273,6 +276,7 @@ fn test_a_parameter_is_a_link_unless_it_is_a_scalar() {
 //
 // The scalar half is the one the catalogue's example shows, and it is what this
 // test pins beside the other: same syntax, opposite sharing.
+#test
 fn test_a_capture_shares_a_store_and_snapshots_a_scalar() {
   // A SCALAR is taken at definition time — a later reassignment is not seen.
   sc947 = 10;
@@ -366,6 +370,7 @@ fn run947(f: fn()) { f(); }
 // only because a zero-length vector makes the numerator zero too — the division
 // really is `0.0 / 0.0`.  One component away from that shape, the same line guards
 // nothing.
+#test
 fn test_arithmetic_safety_answers_null_for_integers_and_infinity_for_floats() {
   // Integers: every failing form answers null, and `??` supplies the fallback.
   iz947 = 0;
@@ -430,6 +435,7 @@ fn can_divide947(cd_a: float, cd_b: float) -> boolean { cd_b != 0.0 }
 // out-of-range write does is loft#984's to decide, so it is described above and not
 // asserted here.
 // @EXPECT_WARNING: `not null` is deprecated and has no effect
+#test
 fn test_which_field_modifiers_constrain() {
   // `= default` fills an omitted field; a field without one takes its type's zero.
   acct = Acct947 { id: 7 };
@@ -483,6 +489,7 @@ struct Acct947 {
 // — so the rule to carry is "an enum field needs a chosen variant", not "a struct
 // needs field defaults".  The difference matters at the call site: the first is one
 // declaration away from working, the second would make `?` unusable on most records.
+#test
 fn test_what_the_default_fallback_falls_back_to() {
   // The scalar defaults, one per type.
   ni947: integer? = null;
@@ -537,6 +544,7 @@ struct Cfg947 { retries: integer = 3, name: text = "unnamed" }
 // `@EXPECT_WARNING` below — the advice is the feature, so the file asserts it
 // instead of silencing it.
 // @EXPECT_WARNING: `sum_of` is superseded
+#test
 fn test_a_superseded_spelling_still_answers_what_its_successor_does() {
   nums947 = [3, 1, 4, 1, 5];
   assert(sum_of(nums947) == 14, "the superseded form still answers, got {sum_of(nums947)}");
@@ -573,6 +581,7 @@ fn test_a_superseded_spelling_still_answers_what_its_successor_does() {
 // because the diagnostic is exactly what a test run does not get; the `never-read`
 // half is asserted, since that one does arrive.
 // @EXPECT_WARNING: Variable dropped947 is never read
+#test
 fn test_a_write_into_a_copy_is_lost_and_the_lint_says_so() {
   canvas947 = Canvas947 { data: [0, 0, 0] };
   paint947(canvas947, 1, 9);
@@ -623,6 +632,7 @@ fn paint947(c: Canvas947, at: integer, colour: integer) {
 //   - it is evaluated at the CALL, once per call, and skipped when the argument is
 //     supplied (so a call-valued default has its side effect only when it is used);
 //   - naming is by parameter, so the order at the call site is the caller's choice.
+#test
 fn test_the_dot_spelling_and_the_free_spelling_take_the_same_arguments() {
   r947 = Report947 { rows: 3 };
 
@@ -687,6 +697,7 @@ fn seq947(c: Counter947, at: integer = bump947(c)) -> integer { at }
 //     The entry's example only ever `+=`s a fresh key ("Cy"), so a reader learns
 //     `+=` as "add" and gets an upsert.
 // A miss is null all the way down, and reading one mints nothing.
+#test
 fn test_two_keyed_fields_over_one_type_are_one_record_set() {
   // Constructed the way LOFT.md spells a keyed group: each member `[]`.  (An
   // EMPTY literal `Dir947 { }` cannot be written here at all — a struct declared
@@ -755,6 +766,7 @@ struct Board947 { cells: hash<Tile947[x, y]> }
 // `**` is right-associative, `+` binds tighter than `<<`, `and` tighter than `or`,
 // integer division and `%` truncate toward zero, and `>>` is arithmetic.
 // @EXPECT_WARNING: `-x ** y` parses as `(-x) ** y`
+#test
 fn test_the_sign_is_the_one_operator_that_reads_the_other_way() {
   x947: integer = 3;
 
@@ -806,6 +818,7 @@ fn test_the_sign_is_the_one_operator_that_reads_the_other_way() {
 // negative integer IS null, so the one value a program cannot distinguish from
 // "absent" is a value of the domain.
 // @EXPECT_WARNING: a nullable `text?` is stored into the return value
+#test
 fn test_exhaustiveness_is_an_error_for_enums_and_a_type_for_everything_else() {
   // The open domain: every arm is a value, and 7 is covered by none of them.
   assert(open947(1) == "one", "a covered value answers its arm");
@@ -883,6 +896,7 @@ fn grade947(score: integer) -> text {
 // The speed claim holds and is worth a number: eight equal items on this machine ran
 // ~2.0x faster at 2 workers, ~3.2x at 4 and ~4.7x at 8 (measured twice each way,
 // because a first run after an edit times the compile, not the loop).
+#test
 fn test_par_delivers_in_source_order_and_captures_only_scalars() {
   // Reversed completion: item 1 burns the most, item 8 the least.
   ordered947: vector<integer> = [];
@@ -970,6 +984,7 @@ fn name947(v: integer) -> text { "n{v}" }
 // so the dedent served a shader and silently stopped serving a template.  Both are gone;
 // the cells now assert the rule that replaced them.  One edge survives, and it is still
 // silent: a TAB-indented line is never dedented, because a tab is not a space.
+#test
 fn test_a_literal_brace_is_doubled_and_a_backtick_block_dedents() {
   // `{{` and `}}` are the escapes the entry does not mention.  The expected value
   // is built from code points rather than written out: a bare `"{ }"` on the other
@@ -1085,6 +1100,7 @@ fn nl947() -> text { "\n" }
 //
 // The other end of the range is a count: a `#c` binding covers 0..=32 C arguments, and
 // the 33rd is `error[c-binding-not-interpretable]`.
+#test
 fn test_c_binding_crosses_by_register_class_not_by_width() {
   assert(c_abs947(-7) == 7, "an integer in and an integer out cross, got {c_abs947(-7)}");
   assert(c_abs947(7) == 7, "and the answer is C's, not loft's");
@@ -1135,6 +1151,7 @@ fn c_atof947(s: text) -> float;       #c "atof" "double(const char*)"
 // And the pin only applies where a lockfile is FOUND.  A project that has none resolves
 // through the lockfile of whatever directory `loft` was invoked from — loft#991, where the
 // same project built against three different versions from three working directories.
+#test
 fn test_lockfile_pins_an_artifact_and_never_the_loft_that_reads_it() {
   quote947 = "\"";
   // Verbatim, line by line so the backticks in the second comment survive into loft.
@@ -1218,6 +1235,7 @@ fn test_lockfile_pins_an_artifact_and_never_the_loft_that_reads_it() {
 // position with a `return` in any arm frees the function's locals before the arms run,
 // so a drop fires early and then a second time (loft#992).  Every shape below keeps a
 // statement after any match, which is that bug's verified workaround.
+#test
 fn test_a_drop_runs_where_the_value_dies_and_a_struct_literal_stops_the_sharing() {
   tmp947 = temp_dir();
   assert(tmp947 != null, "temp_dir is where this test's log goes");
@@ -1257,7 +1275,7 @@ fn test_a_drop_runs_where_the_value_dies_and_a_struct_literal_stops_the_sharing(
 
 struct Lease947 { id: integer, path: text }
 struct Hold947 { log: vector<integer> }
-fn OpDrop(self: Lease947) { note947(self.path, "{self.id} "); }
+operator drop(self: Lease947) { note947(self.path, "{self.id} "); }
 fn note947(p: text, m: text) { old = file(p).content() ?? ""; f = file(p); f.write(old + m); }
 fn lease947(p: text, id: integer) -> Lease947 { return Lease947 { id: id, path: p }; }
 fn log947(p: text) -> text { return file(p).content() ?? ""; }
@@ -1297,6 +1315,7 @@ struct Widget947z { const code: text, weight: integer }
 // Binding before the source exists is deliberate and is what makes the sequence testable:
 // a missing file takes no pin, so the file appearing later is not "drift" and one binding
 // carries the whole run from unreachable to serving.
+#test
 fn test_lazy_faults_are_sticky_until_acknowledged_and_keep_the_first_reason() {
   tmp947z = temp_dir();
   assert(tmp947z != null, "temp_dir is where this test's store goes");
@@ -1401,6 +1420,7 @@ fn pos947t(t: TypeInfo, name: text) -> integer {
 // What this test pins instead is the GROUND TRUTH the flag is meant to carry — that the
 // two spellings really do differ — so the fact stays guarded while the reporting of it
 // is broken.
+#test
 fn test_a_reflected_position_is_checked_against_the_descriptor_not_trusted() {
   doc947t = Doc947t { id: 7, leaf: Leaf947t { p: 30, q: 40 },
                       label: "", note: null, tags: [9, 8] };
@@ -1524,6 +1544,7 @@ struct Pin947p  { const x: integer, const y: integer }
 // Tiling has no catastrophic orientation and is the best of the three for the
 // square-ish boxes a real viewport uses. This is asserted only as far as a count can
 // see it; the page numbers above are the reason the note exists.
+#test
 fn test_a_paged_read_pays_for_the_walk_it_takes_not_for_the_rest() {
   tmp947p = temp_dir();
   assert(tmp947p != null, "temp_dir is where this test's stores go");

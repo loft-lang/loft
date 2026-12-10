@@ -76,18 +76,22 @@ fn broken2219() -> text {
   s
 }
 
+#test
 fn test_a_skipped_pass_and_a_kept_one_alternate() {
   assert(skipped2219() == "0q0 2q2 4q4 ", "continue: {skipped2219()}");
 }
 
+#test
 fn test_a_nested_hash_survives_every_pass() {
   assert(returned2219() == "w0:2 w1:2 w2:2 ", "return: {returned2219()}");
 }
 
+#test
 fn test_a_break_arm_that_is_never_taken() {
   assert(broken2219() == "q0 q2 q4 q6 q8 ", "break: {broken2219()}");
 }
 
+#test
 fn test_a_written_record_reads_back_each_pass() {
   s = "";
   for i in 0..6 {
@@ -99,6 +103,7 @@ fn test_a_written_record_reads_back_each_pass() {
   assert(s == "100q0! 102q2! 104q4! ", "write: {s}");
 }
 
+#test
 fn test_a_pushed_copy_keeps_each_record() {
   v: vector<Q2219> = [];
   for i in 0..6 {
@@ -110,6 +115,7 @@ fn test_a_pushed_copy_keeps_each_record() {
   assert(len(v) == 3 && s == "0q0 2q2 4q4 ", "push: {len(v)} {s}");
 }
 
+#test
 fn test_a_kept_record_outlives_its_pass() {
   last = Q2219 { a: -1, t: "none" };
   for i in 0..6 {
@@ -119,6 +125,7 @@ fn test_a_kept_record_outlives_its_pass() {
   assert(last.a == 4 && last.t == "q4", "kept: {last.a} {last.t}");
 }
 
+#test
 fn test_one_unwrap_outside_a_loop() {
   q = mq2219(4) ?? return;
   w = mw2219(1) ?? return;
@@ -130,6 +137,7 @@ fn once2219(i: integer) -> integer {
   len(w.hs)
 }
 
+#test
 fn test_a_function_that_unwraps_once_per_call() {
   s = 0;
   for i in 0..4 { s += once2219(i); }

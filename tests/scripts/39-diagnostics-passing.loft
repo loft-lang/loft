@@ -5,12 +5,14 @@
 
 // @PLN9: cwd-relative paths — this test does cwd-relative file I/O.
 #cwd
+#test
 fn test_remove_from_iterated_allowed() {
   v = [1, 2, 3];
   for e in v if e > 1 { e#remove; }
   assert(v.len() == 1, "len");
 }
 
+#test
 fn test_unused_loop_var_underscore_suppressed() {
   items = [1, 2, 3];
   total = 0;
@@ -18,6 +20,7 @@ fn test_unused_loop_var_underscore_suppressed() {
   assert(total == 3, "t");
 }
 
+#test
 fn test_unused_loop_var_used_is_silent() {
   items = [1, 2, 3];
   total = 0;
@@ -30,6 +33,7 @@ fn pe_branch_compute(x: integer) -> integer {
   0
 }
 
+#test
 fn test_no_unreachable_after_branch_return() {
   assert(pe_branch_compute(5) == 5, "ok");
 }
@@ -38,6 +42,7 @@ fn pe_classify_int(n: integer) -> integer {
   if n > 0 { return 1 } else { return -1 }
 }
 
+#test
 fn test_all_paths_return_if_else() {
   assert(pe_classify_int(5) == 1, "ok");
 }
@@ -46,6 +51,7 @@ fn pe_always() -> integer {
   return 42;
 }
 
+#test
 fn test_direct_return_not_null() {
   assert(pe_always() == 42, "ok");
 }
@@ -54,10 +60,12 @@ fn pe_dbl(n: integer) -> integer {
   n * 2
 }
 
+#test
 fn test_implicit_return_not_null() {
   assert(pe_dbl(3) == 6, "ok");
 }
 
+#test
 fn test_shadow_same_type_renamed_loop_var() {
   // C61.local: same-type shadow of an outer local is rejected at parse.
   // Rename the loop variable (documented fix) — the outer `x` survives
@@ -69,11 +77,13 @@ fn test_shadow_same_type_renamed_loop_var() {
   println("{x} {total}");
 }
 
+#test
 fn test_if_expr_with_else_ok() {
   x = if true { 42 } else { 0 };
   assert(x == 42, "ok");
 }
 
+#test
 fn test_if_statement_without_else_ok() {
   x = 10;
   if x > 5 { println("{x}"); }
@@ -87,6 +97,7 @@ struct PEOuter {
   y: integer,
 }
 
+#test
 fn test_non_cyclic_nested_struct_ok() {
   o = PEOuter {
     i: PEInner { x: 1 },
@@ -97,16 +108,19 @@ fn test_non_cyclic_nested_struct_ok() {
 
 // --- File operations ---
 
+#test
 fn test_file_exists_true() {
   f = file("tests/scripts/19-files.loft");
   assert(f#exists, "expected exists");
 }
 
+#test
 fn test_file_exists_false() {
   f = file("tests/scripts/no-such-file.loft");
   assert(!f#exists, "expected not exists");
 }
 
+#test
 fn test_file_write_error_does_not_panic() {
   f = file("/no_such_dir/output.txt");
   f += "hello";
@@ -120,6 +134,7 @@ struct DPWord {
   count: integer,
 }
 
+#test
 fn test_text_type_works() {
   w = DPWord { wkey: "hello", count: 1 };
   assert(w.wkey == "hello", "key");
@@ -128,6 +143,7 @@ fn test_text_type_works() {
 
 // --- Issue 89: optional & text param ---
 
+#test
 fn test_optional_ref_text_param() {
   d = directory("sub");
   assert(d.len() >= 0, "directory returned something");

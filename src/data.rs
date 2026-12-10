@@ -4974,6 +4974,9 @@ pub struct Definition {
     /// name, as the bare call always has.  A marker on the declaration, never a name test.
     /// Persisted through the IR store (`DEF_BUILTIN`), mirrored in `selfhost/src/ir.loft`.
     pub builtin: bool,
+    /// @FR-F-Test (C23-R10) — written `#test`: a zero-parameter function the test runner and a
+    /// program without `main` run as a test.  Persisted through the IR store (`DEF_TEST_MARK`).
+    pub test_mark: bool,
     /// @PLN182 — written `operator` in place of `fn`: a call of this method is what an
     /// operator form on its `self` type reaches (`a < b` → `compare`).  A plain `fn` of the
     /// same name is an ordinary method.  Persisted through the IR store (`DEF_OPERATOR_FORM`), so
@@ -8132,6 +8135,7 @@ impl Data {
             instance_of: u32::MAX,
             instance_args: Vec::new(),
             builtin: false,
+            test_mark: false,
             operator_form: false,
             returned_const: false,
             returned_ref: false,
@@ -8648,8 +8652,38 @@ impl Data {
     pub fn is_operator_form_name(name: &str) -> bool {
         matches!(
             name,
-            "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder" | "negate" | "next"
+            "compare"
+                | "plus"
+                | "minus"
+                | "times"
+                | "divided_by"
+                | "remainder"
+                | "negate"
+                | "next"
+                | "drop"
+                | "copy"
+                | "lit"
         ) || name.starts_with("to_")
+            || name.starts_with("hole_")
+    }
+
+    /// `@FR-Op-Hook` (C23-R1) — the three hooks the compiler calls on its own, `operator drop`,
+    /// `operator copy` and `operator lit` / `hole_<kind>`, keyed by their form as every
+    /// operator is ([`Self::op_key`]): `t_<n><Type>_#drop`, never a name a program calls.
+    pub const DROP_KEY: &'static str = "#drop";
+    /// The method-name suffix of a type's `operator drop`.
+    pub const DROP_SUFFIX: &'static str = "_#drop";
+    /// `operator copy`'s key, see [`Self::DROP_KEY`].
+    pub const COPY_KEY: &'static str = "#copy";
+    /// The method-name suffix of a type's `operator copy`.
+    pub const COPY_SUFFIX: &'static str = "_#copy";
+    /// `operator lit`'s key, see [`Self::DROP_KEY`].
+    pub const LIT_KEY: &'static str = "#lit";
+
+    /// The key of a format target's `operator hole_<kind>`.
+    #[must_use]
+    pub fn hole_key(kind: &str) -> String {
+        format!("#hole_{kind}")
     }
 
     #[must_use]
@@ -11100,11 +11134,13 @@ impl Data {
         // redefinition.  The stdlib (STD_SOURCE) and the user's MAIN program keep the global-scope
         // check (a MAIN top-level def that a stdlib method would silently shadow is a @C95 error).
         let scoped = self.source != STD_SOURCE && self.source != MAIN_SOURCE;
+        // `@FR-F-Std` (C23-R6): the stdlib's private items are not in the MAIN program's
+        // namespace, so a program's definition under one of their names collides with nothing.
         let own = |data: &Self, nm: &str| -> u32 {
             if scoped {
                 data.source_nr(data.source, nm)
             } else {
-                data.def_nr(nm)
+                data.written_nr(nm)
             }
         };
         let o_nr = own(self, fn_name);
@@ -11738,7 +11774,9 @@ impl Data {
                 d_nr
             }
         } else {
-            let d_nr = self.def_nr(&format!("n_{fn_name}"));
+            // The definition being declared: the source's own first (`@FR-F-Std` — a program's
+            // `fn` under a private stdlib name is its own, not the stdlib's).
+            let d_nr = self.own_or_std(&format!("n_{fn_name}"));
             if d_nr != u32::MAX {
                 return d_nr;
             }
@@ -13647,11 +13685,99 @@ impl Data {
 
     /// Get the corresponding number from a definition on name.
     /// This will test both the own source file or the standard library data.
+    /// @FR-F-Test (C23-R10) — the functions a program without `main` runs, the same on every
+    /// backend (C23-D1): the program's own zero-parameter functions, narrowed to its tests
+    /// ([`Self::narrow_to_tests`]).  A `#native` import has no loft body, and an iterator
+    /// is a generator, not a run.
+    #[must_use]
+    pub fn program_tests(&self) -> Vec<u32> {
+        let mut fns: Vec<u32> = (0..self.definitions())
+            .filter(|&d| {
+                let def = self.def(d);
+                matches!(def.def_type, DefType::Function)
+                    && def.source == MAIN_SOURCE
+                    && def.name.starts_with("n_")
+                    && !def.is_compiler_written_fn()
+                    && def.native.is_empty()
+                    && def.attributes.is_empty()
+                    && !matches!(def.returned.base(), Type::Iterator(..))
+            })
+            .collect();
+        self.narrow_to_tests(&mut fns);
+        fns
+    }
+
+    /// @FR-F-Test (C23-R10) — of a file's runnable functions, the tests: the ones marked
+    /// `#test` when it marks any.  A file that marks none narrows to its zero-parameter
+    /// `test_*` functions, each drawing `test-by-name` advice; with neither, every function
+    /// stays — a script run through its functions.
+    pub fn narrow_to_tests(&self, fns: &mut Vec<u32>) {
+        if fns.iter().any(|&d| self.def(d).test_mark) {
+            fns.retain(|&d| self.def(d).test_mark);
+        } else if fns.iter().any(|&d| self.def(d).name.starts_with("n_test_")) {
+            fns.retain(|&d| self.def(d).name.starts_with("n_test_"));
+        }
+    }
+
     #[must_use]
     pub fn def_nr(&self, name: &str) -> u32 {
+        let d = self
+            .def_names
+            .get_or_std(name, self.source)
+            .unwrap_or(u32::MAX);
+        // `@FR-F-Std` (C23-R6) — a stdlib item that is not `pub` is the compiler's: a program
+        // or library may define the same name for itself ([`Self::written_nr`] reaches that),
+        // and the compiler's lookup still answers the stdlib's.
+        if d != u32::MAX
+            && self.definitions[d as usize].source != STD_SOURCE
+            && let Some(s) = self.def_names.get(name, STD_SOURCE)
+            && !self.definitions[s as usize].pub_visible
+        {
+            return s;
+        }
+        d
+    }
+
+    /// The current source's own binding of `name`, else the standard library's — what
+    /// [`Self::def_nr`] answered before a private stdlib item became the compiler's.
+    #[must_use]
+    pub fn own_or_std(&self, name: &str) -> u32 {
         self.def_names
             .get_or_std(name, self.source)
             .unwrap_or(u32::MAX)
+    }
+
+    /// `@FR-F-Std` (C23-R6) — the definition a name a PROGRAM wrote reaches: the current
+    /// source's own first, then the standard library's only when it is `pub`.  The stdlib's
+    /// private items (its operator functions, the targets the compiler lowers to) are not in a
+    /// program's namespace, so a program's own definition of such a name is what it calls,
+    /// and with none the name is unknown.  [`Self::def_nr`] stays the compiler's lookup.
+    #[must_use]
+    pub fn written_nr(&self, name: &str) -> u32 {
+        if self.source == STD_SOURCE {
+            return self.def_nr(name);
+        }
+        if let Some(own) = self.def_names.get(name, self.source) {
+            return own;
+        }
+        match self.def_names.get(name, STD_SOURCE) {
+            Some(s) if self.definitions[s as usize].pub_visible => s,
+            _ => u32::MAX,
+        }
+    }
+
+    /// `@FR-F-Std` — `d` as a name a program wrote may reach it: `d` itself, or — when `d` is
+    /// a stdlib item that is not `pub` — the current source's own definition of `key`.
+    #[must_use]
+    pub fn written_or_own(&self, d: u32, key: &str) -> u32 {
+        if d == u32::MAX
+            || self.source == STD_SOURCE
+            || self.definitions[d as usize].source != STD_SOURCE
+            || self.definitions[d as usize].pub_visible
+        {
+            return d;
+        }
+        self.def_names.get(key, self.source).unwrap_or(u32::MAX)
     }
 
     /// @PLN125 arc B — the scope-end hook declared for a type, or `u32::MAX` when it has
@@ -13676,7 +13802,7 @@ impl Data {
             return u32::MAX;
         }
         let def = self.def(type_def);
-        let key = Self::mangle_method(&def.name, "OpDrop");
+        let key = Self::mangle_method(&def.name, Self::DROP_KEY);
         let nr = self.source_nr(def.source, &key);
         if nr != u32::MAX {
             return nr;
@@ -13695,7 +13821,7 @@ impl Data {
         }
         let def = self.def(d_nr);
         def.def_type == DefType::Function
-            && ["_OpDrop", "_OpDropAll", "_OpDropAllExcept"]
+            && [Self::DROP_SUFFIX, "_OpDropAll", "_OpDropAllExcept"]
                 .iter()
                 .any(|m| def.name.ends_with(m))
     }
@@ -13710,7 +13836,7 @@ impl Data {
     pub fn any_drop_hook(&self) -> bool {
         self.definitions
             .iter()
-            .any(|d| d.def_type == DefType::Function && d.name.ends_with("_OpDrop"))
+            .any(|d| d.def_type == DefType::Function && d.name.ends_with(Self::DROP_SUFFIX))
     }
 
     /// @PLN139 — the function that releases everything a value of this type owns: the

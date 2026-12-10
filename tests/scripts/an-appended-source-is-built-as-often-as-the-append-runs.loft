@@ -37,6 +37,7 @@
 
 struct AoBag { c: vector<integer> }
 
+#test
 fn test_a_loop_appends_once_per_turn() {
   d = AoBag { c: [1] };
   s: vector<integer> = [7, 8];
@@ -51,6 +52,7 @@ fn test_a_loop_appends_once_per_turn() {
 // The count must MOVE with the iteration count.  Held at one count, the broken build answered
 // 3 for two turns and 3 for three turns alike, so a single-count cell reads as one wrong
 // number rather than as a run-count that was never consulted.
+#test
 fn test_the_appended_length_follows_the_iteration_count() {
   d = AoBag { c: [1] };
   s: vector<integer> = [7, 8];
@@ -60,6 +62,7 @@ fn test_the_appended_length_follows_the_iteration_count() {
   assert((d.c[6] ?? 0) == 8, "three turns [6]: {d.c}");
 }
 
+#test
 fn test_a_while_loop_appends_once_per_turn() {
   d = AoBag { c: [1] };
   s: vector<integer> = [7, 8];
@@ -71,6 +74,7 @@ fn test_a_while_loop_appends_once_per_turn() {
 
 // A branch INSIDE a loop: the append runs on a subset of the turns, so neither "once" nor
 // "once per turn" is the right count.
+#test
 fn test_a_branch_inside_a_loop_appends_on_its_own_turns() {
   d = AoBag { c: [1] };
   s: vector<integer> = [7, 8];
@@ -81,6 +85,7 @@ fn test_a_branch_inside_a_loop_appends_on_its_own_turns() {
 
 // The ZERO direction, which no loop cell reaches: the append does not run, so nothing may be
 // appended.  This is the shape that answered furthest from the program as written.
+#test
 fn test_a_branch_not_taken_appends_nothing() {
   d = AoBag { c: [1] };
   s: vector<integer> = [7, 8];
@@ -89,6 +94,7 @@ fn test_a_branch_not_taken_appends_nothing() {
   assert((d.c[0] ?? 0) == 1, "branch not taken [0]: {d.c}");
 }
 
+#test
 fn test_a_branch_taken_appends_once() {
   d = AoBag { c: [1] };
   s: vector<integer> = [7, 8];
@@ -99,6 +105,7 @@ fn test_a_branch_taken_appends_once() {
 
 // A NULLABLE source takes the same path — the `@PLN120 A` assertion that surfaced this fires
 // only on this subset, which is why the shape was first read as a nullability question.
+#test
 fn test_a_nullable_source_follows_the_same_count() {
   d = AoBag { c: [1] };
   s: vector<integer>? = [7, 8];
@@ -109,6 +116,7 @@ fn test_a_nullable_source_follows_the_same_count() {
 
 // CONTROL: declared beside the append, nothing between — the move must still be taken, and the
 // answer is the one append that was written.
+#test
 fn test_the_straight_line_append_still_elides() {
   d = AoBag { c: [1] };
   s: vector<integer> = [7, 8];
@@ -120,6 +128,7 @@ fn test_the_straight_line_append_still_elides() {
 
 // CONTROL: the source declared INSIDE the loop is built and appended on the same turn, so the
 // fold stays legal there — the guard must decline the cross-region case, not every loop.
+#test
 fn test_a_source_built_inside_the_loop_still_elides() {
   d = AoBag { c: [1] };
   for _i in 0..2 {

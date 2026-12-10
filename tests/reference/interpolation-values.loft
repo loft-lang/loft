@@ -10,9 +10,9 @@ struct Query {
   const values: vector<text>,     // what was interpolated
 }
 
-fn lit(self: Query, s: text) { self.parts += [s] }        // author bytes
-fn hole_text(self: Query, v: text?) { self.values += [v ?? ""] }
-fn hole_int(self: Query, v: integer) { self.values += ["{v}"] }
+operator lit(self: Query, s: text) { self.parts += [s] }        // author bytes
+operator hole_text(self: Query, v: text?) { self.values += [v ?? ""] }
+operator hole_int(self: Query, v: integer) { self.values += ["{v}"] }
 
 fn where_name(name: text) -> Query { "SELECT * FROM t WHERE name = {name}" }
 
@@ -28,10 +28,11 @@ struct SqlText {
   const values: vector<text>,
   const idents: vector<text>,
 }
-fn lit(self: SqlText, s: text) { self.parts += [s] }
-fn hole_text(self: SqlText, v: text?) { self.values += [v ?? ""] }
-fn hole_sql_ident(self: SqlText, v: SqlIdent?) { self.idents += [v.name ?? ""] }
+operator lit(self: SqlText, s: text) { self.parts += [s] }
+operator hole_text(self: SqlText, v: text?) { self.values += [v ?? ""] }
+operator hole_sql_ident(self: SqlText, v: SqlIdent?) { self.idents += [v.name ?? ""] }
 
+#test
 fn test_a_hole_of_the_builders_own_type_takes_only_that_type() {
   n = "ada";
   tbl = ident("orders");                              // null if it is not a name
@@ -41,6 +42,7 @@ fn test_a_hole_of_the_builders_own_type_takes_only_that_type() {
   assert(ident("or ders") == null, "a non-name is null, so it can never become syntax");
 }
 
+#test
 fn test_a_format_string_builds_the_type_it_is_assigned_to() {
   name = "ada";
   q: Query = "SELECT * FROM t WHERE name = {name}";

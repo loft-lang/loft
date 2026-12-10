@@ -78,6 +78,7 @@ fn run_early_concrete(x: Counter) -> integer {
   x.n
 }
 
+#test
 fn test_basic_and_repeated_amp_self_rebind() {
   c = Counter { n: 7 };
   got = run_it(c);
@@ -90,6 +91,7 @@ fn test_basic_and_repeated_amp_self_rebind() {
   assert(c2.n == 7, "caller c2.n={c2.n}, want 7");
 }
 
+#test
 fn test_conditional_and_returned_amp_self_rebind() {
   c1 = Counter { n: 7 };
   c2 = Counter { n: 8 };
@@ -106,6 +108,7 @@ fn test_conditional_and_returned_amp_self_rebind() {
   assert(a.n == 42 && b.n == 9 && c3.n == 9, "ret: {a.n} {b.n} {c3.n}");
 }
 
+#test
 fn test_second_param_and_declaration_order() {
   s = Counter { n: 5 };
   d = Counter { n: 9 };

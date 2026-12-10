@@ -24,6 +24,7 @@ enum Plain { P, Q }
 struct Peeker { t: T }
 fn peek(self: Peeker) -> T { self.t }
 
+#test
 fn test_a_block_body() {
   t: T = A;
   hit = 0;
@@ -31,6 +32,7 @@ fn test_a_block_body() {
   assert(hit == 1, "the block after a unit-variant test ran: {hit}");
 }
 
+#test
 fn test_a_block_starting_with_a_name() {
   t: T = A;
   v = 7;
@@ -38,6 +40,7 @@ fn test_a_block_starting_with_a_name() {
   assert(r == 7, "`{{ v }}` after `is A` is the block, reading the local: {r}");
 }
 
+#test
 fn test_a_while_over_two_tests() {
   t: T = A;
   n = 0;
@@ -45,6 +48,7 @@ fn test_a_while_over_two_tests() {
   assert(n == 2, "two rounds: {n}");
 }
 
+#test
 fn test_a_method_receiver() {
   p = Peeker { t: A };
   hit = 0;
@@ -52,6 +56,7 @@ fn test_a_method_receiver() {
   assert(hit == 1, "a call's result tested: {hit}");
 }
 
+#test
 fn test_a_payload_capture() {
   t: T = B { x: 3 };
   got = 0;
@@ -59,6 +64,7 @@ fn test_a_payload_capture() {
   assert(got == 3, "the capture list binds the field: {got}");
 }
 
+#test
 fn test_a_plain_enum() {
   p: Plain = Q;
   hit = 0;

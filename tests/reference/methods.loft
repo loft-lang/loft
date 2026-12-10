@@ -11,6 +11,7 @@ pub fn exists(self: Doc) -> boolean {
   self.format != "missing"
 }
 
+#test
 fn test_a_self_function_has_both_call_spellings() {
   f = Doc { format: "text" };
   // Can be called as:
@@ -27,6 +28,7 @@ enum Shape {
 fn describe(self: Circle) -> text { "r={self.radius}" }
 fn describe(self: Rect)   -> text { "{self.width}x{self.height}" }
 
+#test
 fn test_one_name_per_variant_dispatches_on_the_variant() {
   c = Circle { radius: 1.5 };
   r = Rect { width: 2.0, height: 3.0 };
@@ -38,6 +40,7 @@ enum Mark { Dot { size: float }, Cross { size: float } }
 fn name(self: Dot) -> text { "" }   // explicit default stub: answers "", no warning
 fn name(self: Cross) -> text { "cross" }
 
+#test
 fn test_an_empty_body_is_a_stub_that_answers_the_default() {
   d = Dot { size: 1.0 };
   assert(d.name() == "", "a stub answers the type's default");

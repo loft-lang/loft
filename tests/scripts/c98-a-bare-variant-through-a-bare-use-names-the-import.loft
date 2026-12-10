@@ -22,6 +22,7 @@
 use enumlib;
 
 // @EXPECT_ERROR: bare variant 'Yay' has no type here; its enum Status — it is in `enumlib`, and a bare `use enumlib;` brings in only the `enumlib::` qualifier
+#test
 fn test_a_bare_variant_of_an_unimported_enum_names_the_import() {
   n = 0;
   for s in [Yay, Boo] {

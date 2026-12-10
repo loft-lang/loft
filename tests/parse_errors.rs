@@ -2149,7 +2149,7 @@ fn assigning_through_op_index_is_refused() {
     );
 }
 
-/// @PLN125 arc B: `OpDrop` cannot return.
+/// @PLN125 arc B: `operator drop` cannot return.
 ///
 /// It runs at a closing brace with no caller left to tell, and loft has no
 /// runtime errors (C80), so a result would go nowhere. That is a real semantic
@@ -2160,16 +2160,16 @@ fn assigning_through_op_index_is_refused() {
 fn op_drop_cannot_return() {
     code!(
         "struct Tx { t: text }
-         fn OpDrop(self: Tx) -> boolean { self.t != \"\" }
+         operator drop(self: Tx) -> boolean { self.t != \"\" }
          fn test() { x = Tx { t: \"a\" }; }"
     )
     .error(
-        "`OpDrop` cannot return — it runs at scope end with no caller to answer; \
-         anything whose failure matters stays an explicit call at op_drop_cannot_return:2:32",
+        "`operator drop` cannot return — it runs at scope end with no caller to answer; \
+         anything whose failure matters stays an explicit call at op_drop_cannot_return:2:36",
     );
 }
 
-/// @PLN125 arc B: `OpDrop` takes only the receiver — the compiler calls it, so a
+/// @PLN125 arc B: `operator drop` takes only the receiver — the compiler calls it, so a
 /// second argument has nowhere to come from.
 ///
 /// The POSITION is part of the promise. Both checks run after the whole body is
@@ -2179,33 +2179,33 @@ fn op_drop_cannot_return() {
 fn op_drop_takes_only_self() {
     code!(
         "struct Tx { t: text }
-         fn OpDrop(self: Tx, extra: integer) { assert(extra > 0, self.t) }
+         operator drop(self: Tx, extra: integer) { assert(extra > 0, self.t) }
          fn test() { x = Tx { t: \"a\" }; }"
     )
     .error(
-        "`OpDrop` takes only `self` — the compiler calls it, so a second argument has \
-         nowhere to come from at op_drop_takes_only_self:2:47",
+        "`operator drop` takes only `self` — the compiler calls it, so a second argument has \
+         nowhere to come from at op_drop_takes_only_self:2:51",
     );
 }
 
-/// `(H-Copy-Lease)`: `OpCopy` runs on the new structure a copy makes, called by the compiler
-/// like `OpDrop`, so it answers nothing and takes nothing but `self`.
+/// `(H-Copy-Lease)`: `operator copy` runs on the new structure a copy makes, called by the compiler
+/// like `operator drop`, so it answers nothing and takes nothing but `self`.
 #[test]
 fn op_copy_takes_only_self_and_cannot_return() {
     code!(
         "struct Tx { t: text }
-         fn OpDrop(self: Tx) { assert(self.t != \"\", \"t\") }
-         fn OpCopy(self: Tx, extra: integer) -> boolean { extra > 0 && self.t != \"\" }
+         operator drop(self: Tx) { assert(self.t != \"\", \"t\") }
+         operator copy(self: Tx, extra: integer) -> boolean { extra > 0 && self.t != \"\" }
          fn test() { x = Tx { t: \"a\" }; }"
     )
     .error(
-        "`OpCopy` cannot return — it runs on the new copy with no caller to answer; \
+        "`operator copy` cannot return — it runs on the new copy with no caller to answer; \
          anything whose failure matters stays an explicit call \
-         at op_copy_takes_only_self_and_cannot_return:3:48",
+         at op_copy_takes_only_self_and_cannot_return:3:52",
     )
     .error(
-        "`OpCopy` takes only `self` — the compiler calls it, so a second argument has \
-         nowhere to come from at op_copy_takes_only_self_and_cannot_return:3:48",
+        "`operator copy` takes only `self` — the compiler calls it, so a second argument has \
+         nowhere to come from at op_copy_takes_only_self_and_cannot_return:3:52",
     );
 }
 
@@ -3825,7 +3825,7 @@ fn b_ref_reshape_reassignment_of_a_container_link_base_is_error() {
 fn h_view_drop_growth_under_a_plain_droppable_view_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn test() { b = Bag { v: [H { id: 1 }], tag: 0 }; \
            e = b.v[0]; b.v += [H { id: 2 }]; print(\"{e.id}\\n\"); }"
@@ -3843,7 +3843,7 @@ fn h_view_drop_growth_under_a_plain_droppable_view_is_error() {
 fn h_view_drop_removal_under_a_plain_droppable_view_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn test() { b = Bag { v: [H { id: 1 }, H { id: 2 }], tag: 0 }; \
            e = b.v[1]; b.v.remove(0); print(\"{e.id}\\n\"); }"
@@ -3862,7 +3862,7 @@ fn h_view_drop_removal_under_a_plain_droppable_view_is_error() {
 fn h_view_drop_reassigned_base_under_a_plain_droppable_view_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn test() { b = Bag { v: [H { id: 1 }], tag: 0 }; \
            e = b.v[0]; b = Bag { v: [], tag: 9 }; print(\"{e.id}\\n\"); }"
@@ -3882,7 +3882,7 @@ fn h_view_drop_reassigned_base_under_a_plain_droppable_view_is_error() {
 fn h_view_drop_growth_under_a_nested_droppable_view_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Inner { h: H } \
          struct Holder { inners: vector<Inner>, tag: integer } \
          fn test() { o = Holder { inners: [Inner { h: H { id: 1 } }], tag: 0 }; \
@@ -3903,7 +3903,7 @@ fn h_view_drop_growth_under_a_nested_droppable_view_is_error() {
 fn b_ref_reshape_callee_growth_under_an_amp_link_follows_the_element() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          fn vgrow(v: &vector<H>, n: integer) { v += [H { id: n }]; } \
          fn test() -> integer { v: vector<H> = [H { id: 1 }]; \
            e = &v[0]; vgrow(v, 2); e.id = 7; v[0].id * 10 + len(v) }"
@@ -3918,7 +3918,7 @@ fn b_ref_reshape_callee_growth_under_an_amp_link_follows_the_element() {
 fn b_ref_reshape_callee_growth_under_a_droppable_view_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn grow(b: Bag, n: integer) { b.v += [H { id: n }]; } \
          fn test() { b = Bag { v: [H { id: 1 }], tag: 0 }; \
@@ -3941,7 +3941,7 @@ fn b_ref_reshape_callee_growth_under_a_droppable_view_is_error() {
 fn b_ref_reshape_callee_growth_two_frames_down_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn inner(b: Bag, n: integer) { b.v += [H { id: n }]; } \
          fn outer(b: Bag, n: integer) { inner(b, n); } \
@@ -3968,7 +3968,7 @@ fn b_ref_reshape_callee_growth_two_frames_down_is_error() {
 fn b_ref_reshape_callee_removal_from_a_field_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn shrink(b: Bag) { b.v.remove(0); } \
          fn test() { b = Bag { v: [H { id: 1 }, H { id: 2 }], tag: 0 }; \
@@ -3991,7 +3991,7 @@ fn b_ref_reshape_callee_removal_from_a_field_is_error() {
 fn b_ref_reshape_callee_growth_in_a_loop_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn grow(b: Bag, n: integer) { b.v += [H { id: n }]; } \
          fn test() { b = Bag { v: [H { id: 1 }], tag: 0 }; \
@@ -4016,7 +4016,7 @@ fn b_ref_reshape_callee_growth_in_a_loop_is_error() {
 fn b_ref_reshape_callee_keyed_growth_is_error() {
     code!(
         "struct H { id: integer, k: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct HBag { h: hash<H[k]>, tag: integer } \
          fn hgrow(b: HBag, n: integer) { b.h += [H { id: n, k: n }]; } \
          fn test() { b = HBag { h: [H { id: 1, k: 1 }], tag: 0 }; \
@@ -6065,7 +6065,7 @@ fn a_refused_cast_names_the_whole_target_type() {
 #[test]
 fn an_unknown_loop_attribute_is_named_as_written() {
     code!("fn test() { s = \"\"; for x in [1, 2] { l = x#size; s += \"{l}\"; } }")
-        .error("Unknown loop attribute 'x#size'; use #index, #count, #first, #last, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
+        .error("Unknown loop attribute 'x#size'; use #index, #count, #first, #last, #after, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
 }
 
 /// `@FR-Op-Name`, @C176 — an `operator` definition is reached only through its form: a call of
@@ -6512,8 +6512,8 @@ fn b_ref_reshape_1hop_scalar_and_text_place_return_links_are_refused() {
         "struct Row { cells: vector<integer>, labels: vector<text> }
 fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
 fn label_mut(self: Row, c: integer) -> &text { self.labels[c] }
-fn test_scalar() { r = Row { cells: [10, 20], labels: [] }; p = &r.cell_mut(0); r.cells += [40]; p += 1; }
-fn test_text() { r = Row { cells: [], labels: [\"a\", \"b\"] }; p = &r.label_mut(0); r.labels += [\"c\"]; p += \"!\"; }"
+fn grow_scalar() { r = Row { cells: [10, 20], labels: [] }; p = &r.cell_mut(0); r.cells += [40]; p += 1; }
+fn grow_text() { r = Row { cells: [], labels: [\"a\", \"b\"] }; p = &r.label_mut(0); r.labels += [\"c\"]; p += \"!\"; }"
     )
     .error(
         "cannot grow `r` while `p` references a place inside it — a container that outgrows its \
@@ -6714,14 +6714,14 @@ fn test() { o: Odd = KB { m: 1, n: 2 }; x = &o.n; x = 9; }"
     );
 }
 
-// `@FR-H-Drop` — a value whose type runs an `OpDrop` hook is read by that hook when the next
+// `@FR-H-Drop` — a value whose type runs an `operator drop` hook is read by that hook when the next
 // write displaces it or its scope ends, so a write to it is never a dead assignment: deleting
 // `x = make(7)` or a block's `p = make(1)` deletes a hook's run (a graphics pass held for its
 // begin and end is this shape).  A plain local keeps the warning.
 #[test]
 fn a_droppable_write_is_never_a_dead_assignment() {
     code!(
-        "struct D { n: integer }\nfn OpDrop(self: D) { print(\"d{self.n} \"); }\nfn make(n: integer) -> D { D { n: n } }\nfn test() {\n  x = make(7);\n  x = make(8);\n  { p = make(1); }\n  { p = make(2); }\n  y = 1;\n  y = 2;\n  assert(y == 2 && x.n == 8);\n}"
+        "struct D { n: integer }\noperator drop(self: D) { print(\"d{self.n} \"); }\nfn make(n: integer) -> D { D { n: n } }\nfn test() {\n  x = make(7);\n  x = make(8);\n  { p = make(1); }\n  { p = make(2); }\n  y = 1;\n  y = 2;\n  assert(y == 2 && x.n == 8);\n}"
     )
     .warning("Dead assignment — 'y' is overwritten before being read at a_droppable_write_is_never_a_dead_assignment:9:9");
 }

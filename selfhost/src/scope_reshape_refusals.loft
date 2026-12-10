@@ -1,0 +1,874 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Ref-Reshape`, `@FR-B-Disturb`, `@FR-H-View-Drop` — `src/scopes/reshape_refusals.rs`
+// (`def_reshape_hazards`), both producers:
+// (1) a `&` link this frame holds, or a plain view of a member that owns a droppable, still used
+//     where its container is disturbed: the walk's answer (`scope_view_walk::view_ends`), worded
+//     by the disturbance that ended the view;
+// (2) a call handed both a container and a reference into it, where the callee disturbs the
+//     container while the reference names an element of it.  Checked at the call site, the only
+//     place the two arguments are known to name one store.
+//
+// A call through a FUNCTION VALUE (`CallRef`, `@C187`) is the same call: where one definition is
+// all the value can hold, that definition's places answer, its captures included; where it may
+// hold any, every heap value it is handed may be grown or removed from.
+//
+// Where the port differs from Rust:
+// - producer (1) runs the copy rule's walk not at all: a droppable plain bind written through,
+//   or read after its place is written (`its plain bind gives it its own copy`), is not refused;
+// - producer (1)'s walk is `scope_view_walk`'s, which spares less than Rust's (that file's
+//   header): a sparing it lacks shows as a program the port refuses and Rust compiles;
+// - the image does not carry `is_amp_container_link`, so a `&` container link counts as a plain
+//   variable: producer (1) does not refuse it, and handed to a function value nothing is known
+//   of it is a copy;
+// - the places are `opt_vr_disturb::params_map`'s alone.  Rust also unions `removed_params_map`,
+//   the removals through a bare `&vector` parameter, which the disturbance map carries too
+//   while `LOFT_NO_CALLEE_DISTURB` is unset;
+// - `param_dead_at_disturbance` is `scope_view_walk::param_dead`, on the same walk;
+// - no growth hazards are kept for `by_index`, which the port does not have.
+
+use ir;
+use scope_fn;
+use own;
+use opt_vr_disturb;
+use opt_vr_fnvalue;
+use opt_vr_leaves;
+use scope_view_walk;
+use scope_param_handoff;
+use cgen_names;
+
+const ANY = 4294967295;
+
+fn enabled() -> boolean {
+  env_variable("LOFT_NO_CALLEE_DISTURB") == null
+}
+
+fn op_name(b: ir::Bundle, d: integer) -> text {
+  if d >= 0 && d < len(b.data.definitions) { b.data.definitions[d]!.name } else { "" }
+}
+
+// port: data.rs fn Value::tail — the last statement of a block or a list, `Line` markers skipped.
+fn tail(n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { inner } => tail(inner),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      for i in 0..len(ops) {
+        o = ops[len(ops) - 1 - i]!;
+        if !(scope_fn::unspan(o) is NdLine) {
+          return tail(o);
+        }
+      }
+      n
+    },
+    NdInsert { items } => {
+      for i in 0..len(items) {
+        o = items[len(items) - 1 - i]!;
+        if !(scope_fn::unspan(o) is NdLine) {
+          return tail(o);
+        }
+      }
+      n
+    },
+    _ => n
+  }
+}
+
+fn is_stack_wrap(b: ir::Bundle, d: integer) -> boolean {
+  nm = op_name(b, d);
+  nm == "OpCreateStack" || nm == "OpVarRef"
+}
+
+// port: reshape_refusals.rs fn arg_target — the value an argument ultimately passes: the tail of
+// any lifting preamble, with the `OpCreateStack` or `OpVarRef` wrapper a `&` parameter adds peeled.
+fn arg_target(b: ir::Bundle, arg: ir::Node) -> ir::Node {
+  inner = scope_fn::unspan(tail(arg));
+  match inner {
+    NdCall { def_nr: gf, args: gargs } => {
+      if op_name(b, gf) == "OpGetField" && len(gargs) > 1 && (match scope_fn::unspan(gargs[1]!) { NdInt { n } => n == 0, _ => false }) {
+        cand = scope_fn::unspan(tail(gargs[0]!));
+        match cand {
+          NdCall { def_nr: cs } => if is_stack_wrap(b, cs) { inner = cand; },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  match inner {
+    NdCall { def_nr: cs, args: cargs } => if is_stack_wrap(b, cs) && len(cargs) > 0 {
+      return scope_fn::unspan(tail(cargs[0]!));
+    },
+    _ => {}
+  }
+  inner
+}
+
+fn target_var(b: ir::Bundle, arg: ir::Node) -> integer {
+  match arg_target(b, arg) {
+    NdVar { n } => n,
+    _ => -1
+  }
+}
+
+// Every `Set` in `n` (pre-order, `n` itself included): `[var, index into rhs]` as two lists.
+struct Sets {
+  vars: vector<integer>,
+  rhs: vector<ir::Node>
+}
+
+fn collect_sets(n: ir::Node, out: Sets) {
+  match n {
+    NdSet { var, inner } => {
+      out.vars += [var];
+      out.rhs += [inner];
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    collect_sets(c, out);
+  }
+}
+
+fn sets_of(n: ir::Node) -> Sets {
+  s = Sets { vars: [], rhs: [] };
+  collect_sets(n, s);
+  s
+}
+
+fn same_place(av: integer, af: integer, bv: integer, bf: integer) -> boolean {
+  av == bv && (af == bf || af == ANY || bf == ANY)
+}
+
+fn depends_on(f: ir::Function, v: integer, on: integer) -> boolean {
+  scope_fn::has(own::tp_depend(f, v), on)
+}
+
+fn is_ref_var(f: ir::Function, v: integer) -> boolean {
+  scope_fn::base(scope_fn::tp(f, v)) is TyRefVar
+}
+
+// port: reshape_refusals.rs fn names_element_in — does `value` name an ELEMENT inside the place?
+fn names_element_in(b: ir::Bundle, value: ir::Node, pv: integer, pf: integer, f: ir::Function) -> boolean {
+  vs = scope_view_walk::view_source_place_depth(b, value);
+  if vs != null && vs!.depth == 0 {
+    return false;
+  }
+  for p in scope_view_walk::value_view_places_depth(b, value, f) {
+    if same_place(p.v, p.f, pv, pf) {
+      return true;
+    }
+  }
+  false
+}
+
+// The verdicts `arg_references_element_in`'s trace threads through.
+struct Trace {
+  queue: vector<integer>,
+  seen: vector<integer>,
+  names: boolean,
+  resolved: boolean
+}
+
+// port: reshape_refusals.rs fn enqueue_borrowed_var
+fn enqueue(f: ir::Function, next: integer, pv: integer, tr: Trace) {
+  if next == pv {
+    tr.resolved = false;
+    return;
+  }
+  if !is_ref_var(f, next) && !depends_on(f, next, pv) {
+    return;
+  }
+  if scope_fn::has(tr.seen, next) {
+    return;
+  }
+  if len(tr.seen) < 16 {
+    tr.seen += [next];
+    tr.queue += [next];
+  } else {
+    tr.resolved = false;
+  }
+}
+
+fn unresolved_views(b: ir::Bundle, value: ir::Node, pv: integer, f: ir::Function) -> boolean {
+  places = scope_view_walk::value_view_places_depth(b, value, f);
+  if len(places) == 0 {
+    return true;
+  }
+  for p in places {
+    if p.v == pv && p.depth == 0 {
+      return true;
+    }
+  }
+  false
+}
+
+// port: reshape_refusals.rs fn trace_plain_call_borrow
+fn trace_plain_call(b: ir::Bundle, d: integer, cargs: vector<ir::Node>, pv: integer, pf: integer, f: ir::Function, tr: Trace) {
+  cdef = b.data.definitions[d]!;
+  attrs = cdef.attributes;
+  for dep in scope_fn::depend(cdef.returned[0] ?? ir::TyVoid) {
+    if dep == 65535 || dep < 0 {
+      continue;
+    }
+    if dep < len(attrs) && attrs[dep]!.hidden {
+      continue;
+    }
+    if dep >= len(cargs) {
+      tr.resolved = false;
+      continue;
+    }
+    carg = cargs[dep]!;
+    next = target_var(b, carg);
+    if next >= 0 {
+      lifted = false;
+      ls = sets_of(carg);
+      for x in ls.vars {
+        if x == next {
+          lifted = true;
+          lrhs = ls.rhs[x#index]!;
+          if names_element_in(b, lrhs, pv, pf, f) {
+            tr.names = true;
+          } else if unresolved_views(b, lrhs, pv, f) {
+            tr.resolved = false;
+          }
+        }
+      }
+      if !lifted {
+        enqueue(f, next, pv, tr);
+      }
+    } else if names_element_in(b, carg, pv, pf, f) {
+      tr.names = true;
+    } else if unresolved_views(b, carg, pv, f) {
+      tr.resolved = false;
+    }
+  }
+}
+
+// port: reshape_refusals.rs fn trace_set_rhs_borrow — true when the binding is accounted for.
+fn trace_set_rhs(b: ir::Bundle, rhs: ir::Node, pv: integer, pf: integer, f: ir::Function, tr: Trace) -> boolean {
+  u = scope_fn::unspan(rhs);
+  forwarded = match u {
+    NdVar { n } => n,
+    NdCall { def_nr: d, args: cargs } => if is_stack_wrap(b, d) && len(cargs) > 0 {
+      match scope_fn::unspan(cargs[0]!) { NdVar { n } => n, _ => -1 }
+    } else { -1 },
+    _ => -1
+  };
+  if forwarded >= 0 {
+    enqueue(f, forwarded, pv, tr);
+    return true;
+  }
+  match u {
+    NdCall { def_nr: d, args: cargs } => if d >= 0 && d < len(b.data.definitions) && !b.data.definitions[d]!.returned_ref && !b.data.definitions[d]!.name.starts_with("Op") {
+      trace_plain_call(b, d, cargs, pv, pf, f, tr);
+      return true;
+    },
+    _ => {}
+  }
+  match scope_fn::unspan(tail(rhs)) {
+    NdVar { n: w } => if scope_fn::is_compiler_generated(f, w) && !depends_on(f, w, pv) && !is_ref_var(f, w) {
+      return true;
+    },
+    _ => {}
+  }
+  false
+}
+
+// port: reshape_refusals.rs fn arg_references_element_in — does argument `arg` name an ELEMENT
+// inside the place the callee disturbs: bound earlier, written into the call (lifted into a
+// temporary), or not a variable at all?
+fn arg_references_element_in(b: ir::Bundle, arg: ir::Node, pv: integer, pf: integer, body: ir::Node, f: ir::Function) -> boolean {
+  t = target_var(b, arg);
+  if t < 0 {
+    whole = match scope_fn::unspan(arg) {
+      NdCall { def_nr: cs, args: cargs } => if is_stack_wrap(b, cs) && len(cargs) > 0 { cargs[0]! } else { arg },
+      _ => arg
+    };
+    return names_element_in(b, whole, pv, pf, f);
+  }
+  if t == pv {
+    return false;
+  }
+  // A lifting preamble inside the argument binds the temp it passes.
+  la = sets_of(arg);
+  for x in la.vars {
+    if x == t && names_element_in(b, la.rhs[x#index]!, pv, pf, f) {
+      return true;
+    }
+  }
+  place_link_temp = !scope_fn::is_argument(f, t) && is_ref_var(f, t);
+  if !place_link_temp && !depends_on(f, t, pv) {
+    return false;
+  }
+  if pf == ANY && !place_link_temp {
+    return true;
+  }
+  all = sets_of(body);
+  tr = Trace { queue: [t], seen: [t], names: false, resolved: !place_link_temp };
+  for _ in 0..100000 {
+    if len(tr.queue) == 0 {
+      break;
+    }
+    cur = tr.queue[len(tr.queue) - 1]!;
+    tr.queue = [for q in tr.queue[0..len(tr.queue) - 1] { q }];
+    for s in all.vars {
+      rhs = all.rhs[s#index]!;
+      if s != cur || (scope_fn::unspan(rhs) is NdNull) {
+        continue;
+      }
+      tr.resolved = true;
+      if trace_set_rhs(b, rhs, pv, pf, f, tr) {
+        continue;
+      }
+      if names_element_in(b, rhs, pv, pf, f) {
+        tr.names = true;
+      } else if !place_link_temp && len(scope_view_walk::value_view_places_depth(b, rhs, f)) == 0 {
+        tr.resolved = false;
+      }
+    }
+  }
+  tr.names || !tr.resolved
+}
+
+// port: reshape_refusals.rs fn names_only_the_record — every place the argument views is the
+// overwritten place itself, at the depth its record sits.
+fn names_only_the_record(b: ir::Bundle, arg: ir::Node, pv: integer, pf: integer, depth: integer, f: ir::Function) -> boolean {
+  views = scope_view_walk::value_view_places_depth(b, arg_target(b, arg), f);
+  if pf == ANY || len(views) == 0 {
+    return false;
+  }
+  for p in views {
+    if p.v != pv || p.f != pf || p.depth != depth {
+      return false;
+    }
+  }
+  true
+}
+
+// port: reshape_refusals.rs fn arg_element_depth — the root and element reads of the place an
+// argument reads itself; `v` -1 none.
+fn arg_element_depth(b: ir::Bundle, arg: ir::Node) -> opt_vr_disturb::Place {
+  t = target_var(b, arg);
+  if t < 0 {
+    return opt_vr_disturb::named_place(b, tail(arg));
+  }
+  found = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
+  la = sets_of(arg);
+  for x in la.vars {
+    if x == t {
+      found = opt_vr_disturb::named_place(b, la.rhs[x#index]!);
+    }
+  }
+  found
+}
+
+// port: data.rs fn is_store_text_arg — a text handed as a place in a store.
+fn is_store_text_arg(b: ir::Bundle, arg: ir::Node) -> boolean {
+  match scope_fn::unspan(arg) {
+    NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name != "OpCreateStack" && (scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyReference),
+    _ => false
+  }
+}
+
+fn is_scalar(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyInteger => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyBoolean => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
+  }
+}
+
+// `@C187`, `@FR-B-Copy` — the plain binds that hold their own copy: every bind is a plain bind
+// and something writes through it, so the copy rule copies it at the bind.
+fn own_copies(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+  written = scope_view_walk::copy_rule_locals(b, code, f);
+  if written == null {
+    return [];
+  }
+  seen: vector<integer> = [];
+  plain: vector<boolean> = [];
+  s = sets_of(code);
+  for v in s.vars {
+    if !scope_fn::has(written!, v) {
+      continue;
+    }
+    p = scope_view_walk::is_plain_bind(f, v, s.rhs[v#index]!);
+    k = -1;
+    for x in seen {
+      if x == v {
+        k = x#index;
+      }
+    }
+    if k < 0 {
+      seen += [v];
+      plain += [p];
+    } else {
+      plain[k] = plain[k]! && p;
+    }
+  }
+  [for x in seen if plain[x#index]! { x }]
+}
+
+// One disturbed place of a callee the call arm checks.
+struct CPlace {
+  slot: integer,
+  f: integer,
+  cause: integer,
+  depth: integer,
+  deepest: integer
+}
+
+fn cplace_before(a: CPlace, c: CPlace) -> boolean {
+  ar = if a.cause == opt_vr_disturb::REMOVED { 0 } else { 1 };
+  cr = if c.cause == opt_vr_disturb::REMOVED { 0 } else { 1 };
+  a.slot < c.slot || (a.slot == c.slot && (a.f < c.f || (a.f == c.f && ar < cr)))
+}
+
+struct Ctx {
+  b: ir::Bundle,
+  dmap: vector<opt_vr_disturb::DPlace>,
+  d_nr: integer,
+  f: ir::Function,
+  file: text,
+  body: ir::Node,
+  copies: vector<integer>,
+  // `collect_fnref_targets` and `collect_fnref_captures` of the body (`own::function_defs`).
+  defs: own::Defs
+}
+
+// The definition a function value holds, or -1 (none known, or two).
+fn fn_value_target(cx: Ctx, fv: integer) -> integer {
+  t = own::fnref_target(cx.defs, fv);
+  if t == null || t < 0 || t >= len(cx.b.data.definitions) { -1 } else { t }
+}
+
+// port: reshape_refusals.rs fn def_reshape_hazards, producer (2): a call handed a container and a
+// reference into it.  `via` is the function value a `CallRef` calls through, -1 for a direct call;
+// `callee` is -1 where that value's definition is not known.
+fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, via: integer, out: vector<scope_param_handoff::HandoffRefusal>) {
+  b = cx.b;
+  f = cx.f;
+  known = callee >= 0 && callee < len(b.data.definitions);
+  if !known && via < 0 {
+    return;
+  }
+  cdef = if known { b.data.definitions[callee]! } else { b.data.definitions[cx.d_nr]! };
+  // The parameter types the call hands its arguments to: the definition's, or the function
+  // value's own type where the definition is not known.
+  unknown_params: vector<ir::TypeT> = if !known { opt_vr_fnvalue::fn_params(f.variables[via]!.type_def[0] ?? ir::TyVoid) } else { [] };
+  places: vector<CPlace> = [];
+  opaque: vector<integer> = [];
+  if known {
+    for e in cx.dmap {
+      if e.d != callee {
+        continue;
+      }
+      // A container inside an element of the parameter is left to the materialise; only a
+      // removal keeps the reach it had when the map named the whole parameter.
+      if e.depth == 0 || e.cause == opt_vr_disturb::REMOVED || e.cause == opt_vr_disturb::RELEASED {
+        places += [CPlace { slot: e.slot, f: e.f, cause: e.cause, depth: e.depth, deepest: e.deepest }];
+      }
+      if e.opaque {
+        opaque += [e.slot, e.f];
+      }
+    }
+  } else {
+    // Nothing is known of the callee: every heap value it is handed may be grown or removed
+    // from, the removal being the one the author can act on.
+    for pt in unknown_params {
+      if opt_vr_fnvalue::may_be_disturbed(b, pt) {
+        places += [CPlace { slot: pt#index, f: ANY, cause: opt_vr_disturb::REMOVED, depth: 0, deepest: 0 }];
+      }
+    }
+  }
+  if len(places) == 0 {
+    return;
+  }
+  // The places in a fixed order, a removal first where one place is both.
+  for i in 1..len(places) {
+    j = i;
+    while j > 0 && cplace_before(places[j]!, places[j - 1]!) {
+      tmp = places[j]!;
+      places[j] = places[j - 1]!;
+      places[j - 1] = tmp;
+      j -= 1;
+    }
+  }
+  reported: vector<integer> = [];
+  for pl in places {
+    k = pl.slot;
+    captured = k >= opt_vr_fnvalue::CAPTURE;
+    // The place the callee disturbs, as the caller names it: an argument, or a local the
+    // closure captured.
+    base = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
+    if !captured {
+      if k < 0 || k >= len(args) {
+        continue;
+      }
+      base = opt_vr_disturb::call_arg_place(b, args[k]!);
+    } else if via >= 0 {
+      off = (k - opt_vr_fnvalue::CAPTURE) * 4;
+      for c in cx.defs.cap_fn {
+        if c == via && (cx.defs.cap_off[c#index] ?? -1) == off {
+          base = opt_vr_disturb::Place { v: cx.defs.cap_var[c#index] ?? -1, f: ANY, depth: 0 };
+        }
+      }
+    }
+    if base.v < 0 {
+      continue;
+    }
+    // `compose_param_at`: once the base crossed an element read, the inner field offsets the
+    // element record, not the root's.
+    pv = base.v;
+    pf = if base.depth == 0 { opt_vr_disturb::add_offset(base.f, pl.f) } else { base.f };
+    at_depth = base.depth + pl.depth;
+    at_deepest = base.depth + pl.deepest;
+    for arg in args {
+      j = arg#index;
+      if j == k || scope_fn::has(reported, k * 65536 + j) {
+        continue;
+      }
+      // Only a parameter that can NAME an element is a hazard; a scalar `&` parameter links to
+      // the element itself (@FR-B-Ref-Lvalue), and a `&text` one handed a text place too.
+      if known && j >= len(cdef.attributes) || !known && j >= len(unknown_params) {
+        continue;
+      }
+      ptype = if known { cdef.attributes[j]!.typedef[0] ?? ir::TyVoid } else { unknown_params[j]! };
+      ref_inner = match scope_fn::base(ptype) { TyRefVar { inner } => inner, _ => ir::TyVoid };
+      is_link = scope_fn::base(ptype) is TyRefVar;
+      text_place_link = is_link && (scope_fn::base(ref_inner) is TyText) && is_store_text_arg(b, arg);
+      scalar_link = text_place_link || (is_link && is_scalar(ref_inner));
+      ptp = if is_link { ref_inner } else { ptype };
+      if own::heap_def_nr(ptp) == null && !scalar_link {
+        continue;
+      }
+      // `@FR-B-Disturb` — the overwritten place itself does not end.
+      if pl.cause == opt_vr_disturb::OVERWRITTEN && names_only_the_record(b, arg, pv, pf, at_depth, f) {
+        continue;
+      }
+      tv = target_var(b, arg);
+      // @C187 — an unknown callee is answered for the reference the CALL names: a projection,
+      // or a `&` link.  A plain variable is a copy wherever a write can reach it.
+      if !known && tv >= 0 && !(f.variables[tv]!.amp_link || is_place_link(f, tv)) {
+        continue;
+      }
+      if tv >= 0 && scope_fn::has(cx.copies, tv) {
+        continue;
+      }
+      if !arg_references_element_in(b, arg, pv, pf, cx.body, f) {
+        continue;
+      }
+      // @C189 — a growth moves its container's elements only: an element read further below
+      // lies in a collection one of them holds, which keeps its record.
+      if pl.cause == opt_vr_disturb::GROWN && env_variable("LOFT_NO_GROWTH_REACH") == null {
+        ed = arg_element_depth(b, arg);
+        if ed.v >= 0 && ed.v == pv && ed.depth > at_deepest + 1 {
+          continue;
+        }
+      }
+      if known && param_dead(cx, callee, k, j, pl.f) {
+        continue;
+      }
+      reported += [k * 65536 + j];
+      out += [scope_param_handoff::HandoffRefusal { file: cx.file, line: line, message: message(cx, known, cdef, via, pl, k, j, pv, opaque) }];
+    }
+  }
+}
+
+// `view_walk::is_place_link`: a local `&` link to a scalar or text place.
+fn is_place_link(f: ir::Function, v: integer) -> boolean {
+  !f.variables[v]!.argument && (scope_fn::base(f.variables[v]!.type_def[0] ?? ir::TyVoid) is TyRefVar)
+}
+
+// `param_dead_at_disturbance`: is parameter `j` of the callee dead wherever it disturbs place
+// `(k, fld)`?  A captured place is a variable of the closure's capture view.
+fn param_dead(cx: Ctx, callee: integer, k: integer, j: integer, fld: integer) -> boolean {
+  cdef = cx.b.data.definitions[callee]!;
+  if len(cdef.code) == 0 || (scope_fn::unspan(cdef.code[0]!) is NdNull) {
+    return false;
+  }
+  if k < opt_vr_fnvalue::CAPTURE {
+    return scope_view_walk::param_dead(cx.b, cdef.code[0]!, cdef.variables, cx.dmap, j, k, fld);
+  }
+  cv = opt_vr_fnvalue::capture_view(cx.b, callee);
+  if cv == null {
+    return false;
+  }
+  c = opt_vr_fnvalue::var_of_slot(cv!, k);
+  c >= 0 && scope_view_walk::param_dead(cx.b, cv!.code, cv!.vars, cx.dmap, j, c, fld)
+}
+
+fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPlace, k: integer, j: integer, pv: integer, opaque: vector<integer>) -> text {
+  cname = scope_fn::name(cx.f, pv);
+  captured = k >= opt_vr_fnvalue::CAPTURE;
+  // The callee as the call names it, and its parameters as the reason names them.
+  to = "";
+  fname = "";
+  if via < 0 {
+    to = "`{cgen_names::original_name(cdef)}`";
+    fname = to;
+  } else {
+    g = scope_fn::name(cx.f, via);
+    to = "`{g}`";
+    fname = if !known { to } else if cdef.name.starts_with("n___lambda_") { "the lambda `{g}` holds" } else { "`{cgen_names::original_name(cdef)}`, which `{g}` holds," };
+  }
+  cparam = if known && !captured && k < len(cdef.attributes) { "`{cdef.attributes[k]!.name}`" } else { "`{cname}`" };
+  vparam = if known && j < len(cdef.attributes) { "`{cdef.attributes[j]!.name}`" } else { "the reference" };
+  head = if captured { "cannot pass a reference into `{cname}`, which {to} captures, to {to}" } else { "cannot pass both `{cname}` and a reference into it to {to}" };
+  is_opaque = false;
+  for o in opaque {
+    if o#index % 2 == 0 && o == pl.slot && opaque[o#index + 1]! == pl.f {
+      is_opaque = true;
+    }
+  }
+  // An overwrite moves no element: it releases the old value's records, so the cure is a value
+  // that does not live inside the container.
+  reason = if !known {
+    "{fname} holds a function this call cannot see into, which may grow or remove from `{cname}` while the reference names an element of it, so a write through the reference would be lost. Pass the INDEX instead and read the element again after the call"
+  } else if is_opaque {
+    cp = if pl.f == ANY { cparam } else { "a part of {cparam}" };
+    "{fname} hands {cp} to a function value it cannot see into, which may grow or remove from it while {vparam} still references an element of it, so a write through {vparam} would be lost. Pass the INDEX instead and read the element again after the call"
+  } else if pl.cause == opt_vr_disturb::RELEASED {
+    "{fname} writes null into a slot of {cparam}, which frees the record that slot held while {vparam} still references it, so {vparam} would read a freed record. Pass a value that does not live inside `{cname}` instead"
+  } else if pl.cause == opt_vr_disturb::OVERWRITTEN {
+    "{fname} gives a part of {cparam} a whole new value, which releases what the old value owned while {vparam} still references part of it, so {vparam} would name a released record. Pass a value that does not live inside `{cname}` instead"
+  } else if pl.cause == opt_vr_disturb::GROWN {
+    "{fname} grows {cparam}, and a container that outgrows its allocation moves every element while {vparam} still references one, so a write through {vparam} would be lost. Pass the INDEX instead and read the element again after the growth"
+  } else {
+    "{fname} removes from {cparam}, which renumbers the remaining elements while {vparam} still references one, so a write through {vparam} would be lost. Pass the INDEX instead and read the element again after the removal"
+  };
+  "{head} — {reason}"
+}
+
+// port: reshape_refusals.rs fn walk_lined — every node with the source line in effect for it:
+// a block, loop or list re-reads it per statement from its `Line` markers.
+fn walk_lined(cx: Ctx, n: ir::Node, line: integer, out: vector<scope_param_handoff::HandoffRefusal>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr, args } => check_call(cx, def_nr, args, line, -1, out),
+    NdCallRef { var, args } => {
+      if env_variable("LOFT_NO_FN_VALUE_RESHAPE") == null {
+        check_call(cx, fn_value_target(cx, var), args, line, var, out);
+      }
+    },
+    _ => {}
+  }
+  stmts: vector<ir::Node> = match u {
+    NdBlock { block } => block[0]!.operators,
+    NdLoop { block } => block[0]!.operators,
+    NdInsert { items } => items,
+    _ => {
+      for c in scope_fn::children(u) {
+        walk_lined(cx, c, line, out);
+      }
+      return;
+    }
+  };
+  cur = line;
+  for s in stmts {
+    match scope_fn::unspan(s) {
+      NdLine { n: l } => { cur = l; },
+      _ => {}
+    }
+    walk_lined(cx, s, cur, out);
+  }
+}
+
+fn has_fn_var(f: ir::Function) -> boolean {
+  for x in f.variables {
+    if opt_vr_fnvalue::is_fn_type(x.type_def[0] ?? ir::TyVoid) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Data::display_type_name`, for the types a view can have: a struct or enum by the name its
+// author wrote, a collection by its element.
+fn type_display(b: ir::Bundle, t: ir::TypeT) -> text {
+  match scope_fn::base(t) {
+    TyReference { n } => def_display(b, n),
+    TyEnum { n } => def_display(b, n),
+    TyVector { inner } => "vector<{type_display(b, inner)}>",
+    TySorted { n } => "sorted<{def_display(b, n)}>",
+    TyIndex { n } => "index<{def_display(b, n)}>",
+    TyHash { n } => "hash<{def_display(b, n)}>",
+    TyRadix { n } => "spatial<{def_display(b, n)}>",
+    TyTrie { n } => "trie<{def_display(b, n)}>",
+    _ => "the value"
+  }
+}
+
+fn def_display(b: ir::Bundle, n: integer) -> text {
+  if n < 0 || n >= len(b.data.definitions) { "the value" } else { cgen_names::original_name(b.data.definitions[n]!) }
+}
+
+// port: reshape_refusals.rs fn record_without_collection — a record type no collection lives in,
+// anywhere below it: a removal there replaces a whole record, which reads as an overwrite.
+fn record_without_collection(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  bt = scope_fn::base(t);
+  ((bt is TyReference) || match bt { TyEnum { is_ref } => is_ref, _ => false }) && no_collection(b, t, [])
+}
+
+fn no_collection(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolean {
+  bt = scope_fn::base(opt_vr_fnvalue::peeled(t));
+  d = match bt {
+    TyVector => return false,
+    TySorted => return false,
+    TyIndex => return false,
+    TyRadix => return false,
+    TyTrie => return false,
+    TyHash => return false,
+    TyIterator => return false,
+    TyReference { n } => n,
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  };
+  if d < 0 || d >= len(b.data.definitions) {
+    return true;
+  }
+  if scope_fn::has(seen, d) {
+    return true;
+  }
+  seen += [d];
+  defs: vector<integer> = [d];
+  if b.data.definitions[d]!.def_type == 3 {
+    for c in b.data.definitions {
+      if c.parent == d && c.def_type == 4 {
+        defs += [c#index];
+      }
+    }
+  }
+  for x in defs {
+    for a in b.data.definitions[x]!.attributes {
+      if !no_collection(b, a.typedef[0] ?? ir::TyVoid, seen) {
+        return false;
+      }
+    }
+  }
+  true
+}
+
+// port: reshape_refusals.rs fn def_reshape_hazards, part (1): a `&` link this frame holds, or a
+// plain view of a member that owns a droppable (`@FR-H-View-Drop`), still used where its container
+// is disturbed (`@FR-B-Ref-Reshape`).  The walk is `scope_view_walk::view_ends`; the copy rule's
+// second walk (the copy events of a droppable plain bind) is not ported.
+fn view_refusals(cx: Ctx, line: integer, out: vector<scope_param_handoff::HandoffRefusal>) {
+  b = cx.b;
+  f = cx.f;
+  ends = scope_view_walk::view_ends(b, cx.body, f, cx.dmap, cx.defs, line);
+  // In line order, then by view.
+  for i in 1..len(ends) {
+    j = i;
+    while j > 0 && (ends[j]!.d.line < ends[j - 1]!.d.line || (ends[j]!.d.line == ends[j - 1]!.d.line && ends[j]!.view < ends[j - 1]!.view)) {
+      tmp = ends[j]!;
+      ends[j] = ends[j - 1]!;
+      ends[j - 1] = tmp;
+      j -= 1;
+    }
+  }
+  for e in ends {
+    view = e.view;
+    d = e.d;
+    nm = scope_fn::name(f, view);
+    amp = !nm.starts_with("_plink") && !nm.starts_with("__vplace") && (f.variables[view]!.amp_link || is_place_link(f, view));
+    vt = f.variables[view]!.type_def[0] ?? ir::TyVoid;
+    drops = opt_vr_leaves::owns_droppable(b, vt);
+    copy_event = d.cause == scope_view_walk::WRITTEN || d.cause == scope_view_walk::WRITTEN_THROUGH;
+    if (!amp && !drops) || (amp && copy_event) || copy_event {
+      continue;
+    }
+    container = scope_fn::name(f, d.container);
+    ct = opt_vr_fnvalue::peeled(f.variables[d.container]!.type_def[0] ?? ir::TyVoid);
+    record_per_element = match scope_fn::base(ct) { TyHash => true, TyIndex => true, TyRadix => true, TyTrie => true, _ => false };
+    cause = if d.rebuilt || (record_without_collection(b, ct) && d.cause == scope_view_walk::RESHAPED) { scope_view_walk::OVERWRITTEN } else { d.cause };
+    what = "";
+    why = "";
+    if cause == scope_view_walk::RESHAPED && d.opaque {
+      what = "hand `{container}` to a function value it cannot see into";
+      why = "such a function may grow or remove from it, so a write through `{nm}` would no longer reach the element it names";
+    } else if cause == scope_view_walk::RESHAPED && record_per_element {
+      what = "remove from `{container}`";
+      why = "a removal frees the record its key names, and a later insert can reuse it, so a write through `{nm}` may land on a different element than the one it names";
+    } else if cause == scope_view_walk::RESHAPED {
+      what = "remove from `{container}`";
+      why = "a removal renumbers the remaining elements, so a write through `{nm}` would no longer reach the element it names";
+    } else if cause == scope_view_walk::GROWN && d.replaced {
+      what = "give `{container}` a new value";
+      why = "`{nm}` names an element of the value `{container}` held before, so a write through `{nm}` would no longer reach `{container}`";
+    } else if cause == scope_view_walk::GROWN {
+      what = "grow `{container}`";
+      why = "a container that outgrows its allocation moves every element, so a write through `{nm}` would no longer reach the element it names";
+    } else if cause == scope_view_walk::REASSIGNED {
+      what = "give `{container}` a new value";
+      why = "`{nm}` names a place inside `{container}`, and replacing `{container}` leaves that place with nothing to point at";
+    } else if cause == scope_view_walk::RELEASED {
+      what = "write a value that may be null into a field of `{container}`";
+      why = "writing null releases the record `{nm}` names, so a write through `{nm}` would no longer reach `{container}`";
+    } else {
+      what = "overwrite the part of `{container}` that holds `{nm}`";
+      why = "the write releases what the old value owned, so a write through `{nm}` would no longer reach `{container}`";
+    }
+    tp = type_display(b, vt);
+    if !amp {
+      why = "`{nm}` would be given its own copy of `{tp}`, and a copy of a value that owns a resource is a second structure releasing that resource a second time";
+    }
+    cure = if amp { "or bind without `&` to work on a copy" } else { "or read `{tp}` where it lives" };
+    joiner = if amp { "and" } else { "so" };
+    message = if d.via >= 0 && d.via < len(b.data.definitions) {
+      callee = cgen_names::original_name(b.data.definitions[d.via]!);
+      "cannot call `{callee}` while `{nm}` references a place inside `{container}` — `{callee}` would {what}, {joiner} {why}. Move the call after the last use of `{nm}`, {cure}"
+    } else {
+      "cannot {what} while `{nm}` references a place inside it — {why}. Move it after the last use of `{nm}`, {cure}"
+    };
+    out += [scope_param_handoff::HandoffRefusal { file: cx.file, line: d.line, message: message }];
+  }
+}
+
+// The call-site refusals of `@FR-B-Ref-Reshape` for every definition from `std_end` on, sorted
+// by line and message, duplicates dropped.
+pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_param_handoff::HandoffRefusal> {
+  out: vector<scope_param_handoff::HandoffRefusal> = [];
+  if !enabled() {
+    return out;
+  }
+  dmap = opt_vr_disturb::params_map(b);
+  ops = own::ops_of(b);
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    code = def.code[0]!;
+    defs = if has_fn_var(def.variables) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
+    cx = Ctx { b: b, dmap: dmap, d_nr: d_nr, f: def.variables, file: def.position.file, body: code, copies: own_copies(b, code, def.variables), defs: defs };
+    mine: vector<scope_param_handoff::HandoffRefusal> = [];
+    view_refusals(cx, def.position.line, mine);
+    walk_lined(cx, code, def.position.line, mine);
+    // Sorted by line, then message; a repeat dropped.
+    for i in 1..len(mine) {
+      j = i;
+      while j > 0 && (mine[j]!.line < mine[j - 1]!.line || (mine[j]!.line == mine[j - 1]!.line && mine[j]!.message < mine[j - 1]!.message)) {
+        tmp = mine[j]!;
+        mine[j] = mine[j - 1]!;
+        mine[j - 1] = tmp;
+        j -= 1;
+      }
+    }
+    for r in mine {
+      i = r#index;
+      if i > 0 && mine[i - 1]!.line == r.line && mine[i - 1]!.message == r.message {
+        continue;
+      }
+      out += [r];
+    }
+  }
+  out
+}

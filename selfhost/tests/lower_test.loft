@@ -22,6 +22,7 @@ fn render(ops: vector<lower::Op>) -> text {
   out
 }
 
+#test
 fn test_fib_lowers_to_a_flat_stack_program() {
   b = kernel("fib");
   fib = lower::find(b, "n_fib");

@@ -13,6 +13,12 @@ backend and running on the C runtime (`src/c/`), with no rustc dependency at all
 runtime is the one part that is not loft.  **Self-hosting is the first objective, so 1a
 goes first again:** the lexer and the parser in loft, now; 1b's open items wait behind them.
 
+**What to port next:** [holdout-worklist.md](holdout-worklist.md), the work order over every
+program `lil_check.py` still holds (`selfhost/bench/loft_in_loft.fails.tsv`): wrong answers and
+lifetime defects first, then the refusal topics, the diagnostics the port does not give, and
+the single-program refusals, each with its port or Rust site.  It is generated:
+`python3 selfhost/bench/holdout_worklist.py` after each `lil_check.py --write`.
+
 The path, in order, with the gate each stage passes before the next starts, is
 [§ The path](#the-path--stages-and-gates); the plan that takes it to a `loft` built with no
 Rust in its path, phase by phase from where each part stands, is [main-switch.md](main-switch.md).  **Where it stands:** 1a's lexer and parser pass

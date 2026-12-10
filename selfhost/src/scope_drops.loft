@@ -82,7 +82,7 @@ pub fn scope_hook_var(s: scope_scan::Scopes, b: ir::Bundle, op: ir::Node) -> int
           hook_ok = if cascade_only {
             hd.name.ends_with("_OpDropAll")
           } else {
-            hd.def_type == 1 && (hd.name.ends_with("_OpDrop") || hd.name.ends_with("_OpDropAll") || hd.name.ends_with("_OpDropAllExcept"))
+            hd.def_type == 1 && (hd.name.ends_with("_#drop") || hd.name.ends_with("_OpDropAll") || hd.name.ends_with("_OpDropAllExcept"))
           };
           if hook_ok { w } else { -1 }
         },

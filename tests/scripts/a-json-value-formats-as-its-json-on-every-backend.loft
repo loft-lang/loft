@@ -17,6 +17,7 @@
 
 struct Wj { tag: text, body: JsonValue }
 
+#test
 fn test_a_json_value_in_a_json_format_is_its_json() {
   o = json_parse(`{{"n":null,"t":true,"f":false,"x":1.5,"e":"ab","ea":[],"eo":{{}},"d":{{"a":[{{"b":[[1]]}}]}}}}`);
   assert("{o:j}" == `{{"n":null,"t":true,"f":false,"x":1.5,"e":"ab","ea":[],"eo":{{}},"d":{{"a":[{{"b":[[1]]}}]}}}}`, "compact: {o:j}");
@@ -24,12 +25,14 @@ fn test_a_json_value_in_a_json_format_is_its_json() {
   assert("{a:j}" == `[1,"two",null]`, "array: {a:j}");
 }
 
+#test
 fn test_a_json_value_field_is_its_json_inside_the_record() {
   w = Wj { tag: "t", body: json_parse(`{{"key":1,"v":[1,2]}}`) };
   assert("{w:j}" == `{{"tag":"t","body":{{"key":1,"v":[1,2]}}}}`, "nested: {w:j}");
   assert("{w:#j}" == "{{\n  \"tag\": \"t\",\n  \"body\": {{\n    \"key\": 1,\n    \"v\": [\n      1,\n      2\n    ]\n  }}\n}}", "pretty: {w:#j}");
 }
 
+#test
 fn test_a_json_value_renders_plainly_as_an_enum() {
   a = json_parse(`[1,"two"]`);
   assert("{a}" == `JArray {{items:[JInteger {{value:1}},JString {{value:"two"}}]}}`, "plain: {a}");

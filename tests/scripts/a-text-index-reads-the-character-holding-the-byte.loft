@@ -15,6 +15,7 @@
 //   CHANNEL: an assertion.
 
 // x1: the ASCII characters of a mixed text, and of an all-ASCII one.
+#test
 fn test_ascii_bytes() {
   t = "aé€😀";
   assert(t[0] == 'a', "x1 0 {t[0]}");
@@ -23,6 +24,7 @@ fn test_ascii_bytes() {
 }
 
 // x2: every byte of each wider character reads that character.
+#test
 fn test_wide_characters_from_any_of_their_bytes() {
   t = "aé€😀";
   assert(t[1] == 'é' && t[2] == 'é', "x2 é {t[1]} {t[2]}");
@@ -31,6 +33,7 @@ fn test_wide_characters_from_any_of_their_bytes() {
 }
 
 // x3: negative positions count from the end, and a byte outside reads the default.
+#test
 fn test_from_the_end_and_outside() {
   t = "aé€😀";
   assert(t[-1] == '😀' && t[-4] == '😀' && t[-5] == '€' && t[-10] == 'a', "x3 negative");

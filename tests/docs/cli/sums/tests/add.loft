@@ -1,4 +1,5 @@
 use sums::*;
+#test
 fn test_add_adds() {
   assert(add(2, 3) == 5, "add sums its two arguments");
 }

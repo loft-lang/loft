@@ -627,6 +627,12 @@ def is_tool_cached(root, loft, src, env, *, ship=False, libs=(), split_ship=Fals
     return exe if (os.path.isfile(exe) and os.access(exe, os.X_OK)) else None
 
 
+def _stage_ship():
+    """`LOFT_LIL_STAGE_TOOL_BUILD=ship` builds the stage tools at the shipped tier (`-O3`, lean
+    frames) instead of the semantics tier: a longer build, a faster run."""
+    return os.environ.get("LOFT_LIL_STAGE_TOOL_BUILD") == "ship"
+
+
 def stage_tools(root, loft, env, *, timeout=3600):
     """Build or fetch the three decoupled self-host stage binaries `(lil_elab, lil_middle, lil_vm)`
     in parallel, scaling `LOFT_C_UNITS_JOBS` inversely to how many stages actually miss cache."""
@@ -637,14 +643,14 @@ def stage_tools(root, loft, env, *, timeout=3600):
     elab_src = os.path.join(root, "selfhost", "bench", "lil_elab.loft")
     mid_src = os.path.join(root, "selfhost", "bench", "lil_middle.loft")
     vm_src = os.path.join(root, "selfhost", "bench", "lil_vm.loft")
-    misses = sum(1 for s in (elab_src, mid_src, vm_src) if not is_tool_cached(root, loft, s, tool_env, libs=libs))
+    misses = sum(1 for s in (elab_src, mid_src, vm_src) if not is_tool_cached(root, loft, s, tool_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs))
     par_env = dict(tool_env)
     cpus = os.cpu_count() or 4
     par_env.setdefault("LOFT_C_UNITS_JOBS", str(max(2, min(cpus // max(1, misses), 16))))
     with cf.ThreadPoolExecutor(max_workers=3) as ex:
-        f_el = ex.submit(cached_tool, root, loft, elab_src, par_env, ship=False, libs=libs, timeout=timeout)
-        f_mid = ex.submit(cached_tool, root, loft, mid_src, par_env, ship=False, libs=libs, timeout=timeout)
-        f_vm = ex.submit(cached_tool, root, loft, vm_src, par_env, ship=False, libs=libs, timeout=timeout)
+        f_el = ex.submit(cached_tool, root, loft, elab_src, par_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
+        f_mid = ex.submit(cached_tool, root, loft, mid_src, par_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
+        f_vm = ex.submit(cached_tool, root, loft, vm_src, par_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
         return f_el.result(), f_mid.result(), f_vm.result()
 
 
@@ -686,10 +692,10 @@ def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
         return _copy_out(entry_dir, shim_name)
 
     if role == "elab":
-        el_exe = cached_tool(root, loft, elab_src, tool_env, ship=False, libs=libs, timeout=timeout)
+        el_exe = cached_tool(root, loft, elab_src, tool_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
         return _write_role_shim(os.path.dirname(el_exe), el_exe, "--elab")
     if role in ("defs", "scoped", "passed"):
-        mid_exe = cached_tool(root, loft, mid_src, tool_env, ship=False, libs=libs, timeout=timeout)
+        mid_exe = cached_tool(root, loft, mid_src, tool_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
         return _write_role_shim(os.path.dirname(mid_exe), mid_exe, f"--{role}")
 
     el_exe, mid_exe, vm_exe = stage_tools(root, loft, env, timeout=timeout)

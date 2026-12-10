@@ -85,7 +85,7 @@ fn the_lease_errors_refuse_a_double_move_first() {
 /// The shared preamble: a droppable that announces every release, and a container.
 const PRELUDE: &str = "\
 struct H { id: integer }
-fn OpDrop(self: H) { println(\"DROP:{self.id}\"); }
+operator drop(self: H) { println(\"DROP:{self.id}\"); }
 fn mk(id: integer) -> H { return H { id: id }; }
 struct S { h: H }
 struct Nest { s: S }
@@ -317,7 +317,7 @@ fn m13_conditional_second_handoff() {
 //
 // The source container keeps owning the member and its cascade releases it, while the
 // destination releases its copy — so the FIRST copy is already the double.  The owner's call
-// (2026-09-15) is a warning, not runtime bookkeeping: `OpDrop` is meant for a clear lifetime,
+// (2026-09-15) is a warning, not runtime bookkeeping: `operator drop` is meant for a clear lifetime,
 // and this shape is the author's to restructure.  Releases are pinned beside the verdict as
 // everywhere in this file: the lint reports, it never changes what the program does.
 

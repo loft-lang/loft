@@ -6,6 +6,7 @@
 
 struct Entry { key: integer, value: integer }
 
+#test
 fn test_a_collection_is_written_and_read_back() {
   path = "{temp_dir()}/loft-reference-world.store";
   h: hash<Entry[key]> = [];

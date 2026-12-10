@@ -2181,7 +2181,10 @@ impl Parser {
         if let Some(mut wr) = self.vars.walk_replace.take() {
             wr.resolve_open_fields(&mut |open, f_nr| {
                 let d = self.bound_instance(open);
-                if d == open {
+                // An instance still bound to a type variable (`Grid<A>` while a template
+                // instantiates another, `map_grid(g, f)` inside `twice_map<A, B>`) is never
+                // laid out: its field stays deferred until a concrete monomorph binds it.
+                if d == open || self.data.is_open_instance(d) {
                     return None;
                 }
                 let name = self.data.attr_name(d, usize::from(f_nr));

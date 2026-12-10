@@ -1006,7 +1006,7 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
               crt::vec_append(io, bs, br, bp, 4);
               crt::set_text(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, 0, if lprev_cr { lc[lfrom..lend - 1] } else { lc[lfrom..lend] });
               crt::vec_finish(bs, br, bp);
-              lfrom = lch#next;
+              lfrom = lch#after;
             }
             lprev_cr = lch == '\r';
           }
@@ -1616,8 +1616,8 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
         put_int(ints, sp_int, if cp == 0 { null } else { cp });
         sp_int += 1;
       }
-      // `OpTextWalkStep` (`State::text_walk_step`): `#index` takes `#next`; the loop variable the
-      // character there, null past the end; `#next` moves by its width, at least by one.
+      // `OpTextWalkStep` (`State::text_walk_step`): `#index` takes `#after`; the loop variable the
+      // character there, null past the end; `#after` moves by its width, at least by one.
       TextWalkStep => {
         ws = prog.walk_slots[op.b]!;
         wat = slot_int(stk, base + ws.next, 0) ?? 0;

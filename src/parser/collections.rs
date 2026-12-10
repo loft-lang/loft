@@ -2799,6 +2799,19 @@ impl Parser {
             if self.assign_target_discounted == *nr {
                 self.assign_target_taken = true;
             }
+            // @C194 for a COMPOUND write: `e += d` on a loop variable composes `e + d`, a record
+            // of its own the variable is rebound to, so it is built apart as `e = e + d` is —
+            // bound directly, the operator's fresh store was dropped every round (@PLN236 P5-D1,
+            // `@FR-I-Item`).
+            if op != "="
+                && matches!(
+                    composed.base(),
+                    Type::Reference(..) | Type::Enum(_, true, _)
+                )
+            {
+                let mut rebound = composed.clone();
+                self.rebind_loop_var_apart(*nr, &mut code, &mut rebound);
+            }
             v_set(*nr, code)
         } else {
             if !self.first_pass {
@@ -3095,15 +3108,47 @@ impl Parser {
             *code = self.cl("OpEqInt", &[Value::Var(count), Value::Int(0)]);
             *t = Type::Boolean;
         } else {
+            self.vars.mark_loop_word(count);
             *code = Value::Var(count);
             *t = self.count_type();
         }
+        // `@FR-I-LoopWord` — `x#first = …` has no local to mark; refused by the same wording.
+        if is_first && self.lexer.peek_token("=") {
+            self.take_loop_word_assignment(code, t, &format!("{name}#first"));
+        }
+    }
+
+    /// `@FR-I-LoopWord` — `x#first = e` and `x#last = e` have no local to write: refuse the
+    /// assignment here and take it, so the one mistake gives one error.
+    fn take_loop_word_assignment(&mut self, code: &mut Value, t: &mut Type, word: &str) {
+        if !self.first_pass {
+            self.refuse_loop_word(word);
+        }
+        self.lexer.has_token("=");
+        let mut dropped = Value::Null;
+        let _ = self.expression(&mut dropped);
+        *code = Value::Null;
+        *t = Type::Void;
+    }
+
+    /// Is the word after `name#` a loop word that `name`, a File, answers as a loop variable?
+    /// `#break` and `#continue` always are; `#index`, `#count`, `#first`, `#last` and `#remove`
+    /// when `name` is the variable of a loop.
+    fn file_loop_word(&self, name: &str) -> bool {
+        if self.lexer.peek_token("break") || self.lexer.peek_token("continue") {
+            return true;
+        }
+        matches!(self.lexer.peek().has, LexItem::Identifier(ref s)
+            if matches!(s.as_str(), "index" | "count" | "first" | "last" | "remove"))
+            && self.vars.loop_nr(name).is_some()
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn iter_op(&mut self, code: &mut Value, name: &str, t: &mut Type, index_var: u16) {
         // File variables handle their own # operations before iterator operations.
-        if self.is_file_var(index_var) {
+        // `@FR-I-Index` (C23-R11) — a loop word on a File that is the loop's own variable is
+        // the loop's; every other word after a File is the File's own (`#offset`, `#after`, …).
+        if self.is_file_var(index_var) && !self.file_loop_word(name) {
             self.file_op(code, t, index_var);
             return;
         }
@@ -3223,6 +3268,7 @@ use #count instead"
                 let i_name = &format!("{base}#index");
                 if self.vars.name_exists(i_name) {
                     let v = self.vars.var(i_name);
+                    self.vars.mark_loop_word(v);
                     *t = self.vars.tp(v).clone();
                     *code = Value::Var(v);
                 } else {
@@ -3235,11 +3281,29 @@ use #count instead"
                     *t = Type::Unknown(0);
                 }
             }
-        } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "next")
+        } else if self.lexer.peek_token("next")
+            || matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "next")
+        {
+            // `@FR-I-After` — the position after the item last taken is `#after`; `#next` is kept
+            // for the step of a cursor, so a program that still reads it as the position is
+            // refused rather than handed a step.
+            self.lexer.has_keyword("next");
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{name}#next` is no longer a position: the byte offset after the item last \
+                     taken is `{name}#after` (`t[{name}#index..{name}#after]`); `#next` is kept for \
+                     the step of a cursor"
+                );
+            }
+            *code = Value::Int(0);
+            *t = self.count_type();
+        } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "after")
             && let Some(cursor) = self.break_cursor(name)
         {
-            // `@FR-I-Keep`, `@FR-I-Text` — `it#next` on a text cursor (`iterator<character[#index]>`).
-            self.lexer.has_keyword("next");
+            // `@FR-I-Keep`, `@FR-I-Text` — `it#after` on a text cursor (`iterator<character[#index]>`).
+            self.lexer.has_keyword("after");
             *t = self.count_type();
             match self.vars.tp(cursor).peel_link().base() {
                 Type::Iterator(inner, _, keeps)
@@ -3254,7 +3318,7 @@ use #count instead"
                         diagnostic!(
                             self.lexer,
                             Level::Error,
-                            "`{name}#next` is the byte offset past a text codepoint, and `{tp}` \
+                            "`{name}#after` is the byte offset past a text codepoint, and `{tp}` \
                              is not a text cursor (`iterator<character[#index]>`)"
                         );
                     }
@@ -3266,7 +3330,7 @@ use #count instead"
                         diagnostic!(
                             self.lexer,
                             Level::Error,
-                            "`{name}#next` reads the byte offset past the codepoint `{name}` gave \
+                            "`{name}#after` reads the byte offset past the codepoint `{name}` gave \
                              last, and `{tp}` keeps no position — make it `iterator<character[#index]>`"
                         );
                     }
@@ -3278,14 +3342,16 @@ use #count instead"
                         diagnostic!(
                             self.lexer,
                             Level::Error,
-                            "`{name}#next` is only valid on a text loop variable or text cursor, \
+                            "`{name}#after` is only valid on a text loop variable or text cursor, \
                              not `{tp}`"
                         );
                     }
                     *code = Value::Int(0);
                 }
             }
-        } else if self.lexer.has_keyword("next") {
+        } else if self.lexer.has_keyword("after") {
+            // `@FR-I-Text` — a text loop's `x#after`: the byte offset after the character `x`.
+            // Its local keeps the name `{base}#next` the loop lowerings give it.
             let loop_cur = self.vars.loop_cursor_of_var(index_var);
             let n_name = format!("{base}#next");
             if loop_cur != u16::MAX
@@ -3300,13 +3366,14 @@ use #count instead"
                 *code = self.cl("OpCursorNextPos", &[Value::Var(loop_cur)]);
             } else if self.vars.name_exists(&n_name) {
                 let v = self.vars.var(&n_name);
+                self.vars.mark_loop_word(v);
                 *t = self.vars.tp(v).clone();
                 *code = Value::Var(v);
             } else {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "Incorrect #next variable on {} (only valid in text loops)",
+                    "Incorrect #after variable on {} (only valid in text loops)",
                     name
                 );
                 *t = Type::Unknown(0);
@@ -3408,6 +3475,10 @@ use #count instead"
             // `@FR-I-Last` — the loop's end test with its position stepped once more,
             // computed where it is read.
             *t = Type::Boolean;
+            if self.lexer.peek_token("=") {
+                self.take_loop_word_assignment(code, t, &format!("{name}#last"));
+                return;
+            }
             match self
                 .loop_lasts
                 .iter()
@@ -3666,8 +3737,8 @@ use #count instead"
             diagnostic!(
                 self.lexer,
                 Level::Error,
-                "Unknown loop attribute '{name}#{attr}'; use #index, #count, #first, #last, #remove, or \
-                 #break"
+                "Unknown loop attribute '{name}#{attr}'; use #index, #count, #first, #last, #after, \
+                 #remove, or #break"
             );
             *t = Type::Unknown(0);
         }
@@ -3758,25 +3829,49 @@ use #count instead"
     /// stands BEFORE the call, so the user function does not run at all; the subject is read
     /// once — a non-repeatable one (a call result) is bound to a local first.  Null is the
     /// handle's store-number sentinel or a `rec` of 0 (`nullref`, `DbRef::or_null`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the hole's list, start text, subject, format, type, call and output state are each read and none follows from another"
+    )]
     fn append_user_text_unless_null(
         &mut self,
         list: &mut Vec<Value>,
         start: &str,
         var: Value,
         format: &Value,
+        subject_tp: &Type,
         mut text_call: Value,
         state: OutputState,
     ) {
         let subject = if Self::is_repeatable_place(&self.data, format) {
             format.clone()
         } else {
-            let tp = self.data.attr_type(
+            // `@FR-O-Borrow-Final`: the holder takes the subject's borrows, as a match
+            // subject's temp does.  `"{v[0]!}"` views `v`'s record; typed by the operator's
+            // parameter alone the holder carried no dep, read as the record's owner and freed
+            // it at the end of the statement, so `v` went on naming a store the next
+            // collection was built in (P5-D7).  A subject that is a fresh store (`"{mk()}"`)
+            // has no borrow to adopt, and its holder still owns it.  Nor does a value struct's
+            // holder borrow: binding one copies it (`@FR-B-Copy`, P5-R1), the holder owns that
+            // copy, and the copy pass roots its source at the subject (`vs_source_temp`).
+            let param = self.data.attr_type(
                 match text_call.unspan() {
                     Value::Call(stub, _) => *stub,
                     _ => unreachable!("try_bound_to_text_call answers a call"),
                 },
                 0,
             );
+            let copies =
+                matches!(param.base(), Type::Reference(d, _) if self.data.is_value_struct(*d));
+            // `LOFT_NO_HOLE_SUBJECT_BORROWS=1` (BOTH_BACKEND_SWITCHES.md): the parameter's type
+            // alone, the holder an owner, as before P5-D7.
+            let tp = if copies
+                || crate::env_once!(std::env::var_os("LOFT_NO_HOLE_SUBJECT_BORROWS").is_some())
+            {
+                param
+            } else {
+                param.with_deps_of(subject_tp)
+            };
             // Named for the hole's site, not by a counter: pass 1 mints no subject for a hole
             // whose type it does not know yet (a struct literal, a call to a function declared
             // lower), so a counter handed the NEXT hole's pass-1 name and type to this one — a
@@ -4415,7 +4510,9 @@ use #count instead"
                 if state.radix >= 0
                     && let Some(text_call) = self.try_bound_to_text_call(d_nr, format, state.spec)
                 {
-                    self.append_user_text_unless_null(list, start, var, format, text_call, state);
+                    self.append_user_text_unless_null(
+                        list, start, var, format, &tp, text_call, state,
+                    );
                 } else if self.data.is_type_var_placeholder(d_nr) {
                     // loft#845 — the same fault P242 fixed for a BOUND type variable, for
                     // an unbounded one, where there is no `to_text` to route through.
@@ -4467,7 +4564,7 @@ use #count instead"
                     && let Some(text_call) =
                         self.try_bound_to_text_call(d_nr, format, state.spec) =>
             {
-                self.append_user_text_unless_null(list, start, var, format, text_call, state);
+                self.append_user_text_unless_null(list, start, var, format, &tp, text_call, state);
             }
             Type::Enum(d_nr, is_ref, _) => {
                 let fmt = format.clone();

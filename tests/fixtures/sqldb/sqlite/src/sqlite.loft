@@ -92,7 +92,7 @@ pub fn close(self: SqliteRows) {
 
 // The scope end releases a cursor a caller stopped reading. Private: nothing
 // calls it by name, and a `pub` hook would only widen the surface.
-fn OpDrop(self: SqliteRows) { self.close(); }
+operator drop(self: SqliteRows) { self.close(); }
 
 // The handle has been carried into a container; do not release it here.
 //

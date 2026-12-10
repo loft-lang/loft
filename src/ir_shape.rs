@@ -5,9 +5,11 @@
 //! Small readers of the IR's call shapes, asked by the parser and the native generator
 //! alike: a call to a definition by name, a bare variable or integer operand, a standard-
 //! library function whose whole body is one op (`one_op_wrapper`), and a `split` with a
-//! constant separator into a hidden buffer (`split_call`).  Pure functions of `Data`, so
-//! they sit in the core layer with it (@PLN191).
-use crate::data::{Data, Type, Value};
+//! constant separator into a hidden buffer (`split_call`), and the two facts
+//! `@FR-R-LoopRecord` reads of a local — the record it may keep and the type its mint names,
+//! which the variant pass asks before the IR phase.  Pure functions of `Data`, so they sit in
+//! the core layer with it (@PLN191).
+use crate::data::{Data, DefType, Type, Value};
 
 pub(crate) fn call_named<'v>(stmt: &'v Value, data: &Data, name: &str) -> Option<&'v [Value]> {
     if let Value::Call(d, args) = stmt.unspan()
@@ -221,4 +223,57 @@ pub(crate) fn names_var(n: &Value, v: u16) -> bool {
         | Value::Parallel(_)
         | Value::RawExpr(_) => false,
     }
+}
+
+/// The type `buf`'s mint names in `def_nr` — the first `OpDatabase(buf, tp)` found.
+pub fn mint_type_of(data: &Data, def_nr: u32, buf: u16) -> Option<u16> {
+    let mut tp = None;
+    data.def(def_nr).code().any_node(&mut |n| {
+        if let Some([b, Value::Int(t)]) = call_named(n, data, "OpDatabase")
+            && matches!(b.unspan(), Value::Var(x) if *x == buf)
+        {
+            tp = u16::try_from(*t).ok();
+        }
+        tp.is_some()
+    });
+    tp
+}
+
+/// `@FR-R-LoopRecord`'s candidate, by what the local is: an author's dense, uncaptured
+/// struct local — its struct's definition, or none.  [`loop_records`] asks it of each local a
+/// loop declares; the variant pass asks it before any declaration is placed
+/// (`variants::loop_kept`), so a record the loop may keep is left to it.
+pub(crate) fn record_candidate(
+    data: &Data,
+    vars: &crate::variables::Function,
+    v: u16,
+) -> Option<u32> {
+    if vars.name(v).starts_with("__")
+        || vars.is_captured(v)
+        || matches!(vars.tp(v), Type::Optional(_))
+    {
+        return None;
+    }
+    match vars.tp(v).peel_link() {
+        Type::Reference(d, _) if data.def_type(*d) == DefType::Struct => Some(*d),
+        _ => None,
+    }
+}
+
+/// The hidden RETURN-BUFFER attribute of a record-returning function — the parameter
+/// `ref_return` appends, a `Reference` or struct-enum marked hidden — by position, or
+/// `None` for a function that has none.  ONE predicate for the four sites that drop it:
+/// its NAME is `__retbuf` when the parser minted the buffer and the promoted LOCAL's own
+/// name (`__ref_3`, `p`) when the buffer IS that local, so a name test sees half of them
+/// (measured: `half_chord`'s buffer is `__ref_3`, and the call site kept passing it to a
+/// signature that had dropped it).
+#[must_use]
+pub fn ret_buffer_attr(def: &crate::data::Definition) -> Option<usize> {
+    def.attributes().iter().rposition(|a| {
+        a.hidden
+            && matches!(
+                a.typedef.base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+    })
 }

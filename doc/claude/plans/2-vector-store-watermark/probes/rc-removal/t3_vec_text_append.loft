@@ -1,2 +1,3 @@
 // vector<text> grown with += (each text element a heap store).
+#test
 fn test_t3() { v: vector<text> = []; for i in 0..5 { v += ["item{i}"]; } assert(len(v) == 5, "vec text append"); }

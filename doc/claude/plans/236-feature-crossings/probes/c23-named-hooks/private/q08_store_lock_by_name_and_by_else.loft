@@ -3,6 +3,7 @@
 // @PLN236 C23 probe — the self-hosted compiler's private stdlib names, and the pub surface that answers the same (c23-internal-names.md).
 // get_store_lock called by name against a write's else arm, which the compiler lowers to it: the same 300.
 // EXPECT: error:
+// AFTER C23-R6: error: Unknown function get_store_lock
 // TODAY, before C23-R6 is built: 300 300
 struct Counter { val: integer }
 fn locked_by_name(n: integer) -> integer { e = Counter { val: n }; a = if get_store_lock(e) { 1 } else { 0 }; e.val * 100 + a }

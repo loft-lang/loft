@@ -21,6 +21,7 @@ fn refused(c: Command, want: text, what: text) {
   assert(argv(c) == want, "{what}: {argv(c)} for {want}");
 }
 
+#test
 fn test_words_and_holes() {
   n = 3;
   fmt = "%H %s";
@@ -32,6 +33,7 @@ fn test_words_and_holes() {
   ok("sleep {0.5} {true}", "[\"sleep\",\"0.5\",\"true\"]", "float and boolean holes");
 }
 
+#test
 fn test_quoted_spans() {
   ok("git commit -m 'two words'", "[\"git\",\"commit\",\"-m\",\"two words\"]", "single quotes");
   ok("echo \"a b\"", "[\"echo\",\"a b\"]", "double quotes");
@@ -40,6 +42,7 @@ fn test_quoted_spans() {
   ok("echo 'a {v} b'", "[\"echo\",\"a x y b\"]", "a hole inside a quoted span");
 }
 
+#test
 fn test_null_holes() {
   author: text? = null;
   ok("git log {author} -n 1", "[\"git\",\"log\",\"-n\",\"1\"]", "a null hole drops its word");
@@ -49,6 +52,7 @@ fn test_null_holes() {
   ok("git log --author={named}", "[\"git\",\"log\",\"--author=ada\"]", "a non-null optional is a value");
 }
 
+#test
 fn test_options_are_syntax() {
   f = "-rf";
   refused("rm {f}", "[\"rm\"]", "a value starting a word with '-'");
@@ -59,6 +63,7 @@ fn test_options_are_syntax() {
   ok("git {flag("--no-pager")} log", "[\"git\",\"--no-pager\",\"log\"]", "flag vouches for an option");
 }
 
+#test
 fn test_lists() {
   ps = ["a", "b c"];
   ok("git add -- {args(ps)}", "[\"git\",\"add\",\"--\",\"a\",\"b c\"]", "args splices words");
@@ -73,6 +78,7 @@ fn test_lists() {
 // stays one word, a `-` value is refused, a null hole drops its word — never a text built
 // first and parsed as a record (@PLN179 finding 016, which held once and was re-measured
 // closed; this is what remembers it).
+#test
 fn test_the_cast_spelling_takes_the_hook() {
   w = "a b";
   ok(("printf %s|{w}|" as Command), "[\"printf\",\"%s|a b|\"]", "cast: a hole with spaces is one word");

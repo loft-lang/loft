@@ -48,6 +48,7 @@ fn through(t: N?, k: integer) -> N? {
 fn mk(k: integer) -> N { N { k: k } }
 fn reb(t: N?, k: integer) -> N? { if t == null { return N { k: k }; } t = mk(k); t }
 
+#test
 fn test_static() {
   // s1: 5 3 8 1 4 -> 21; 1..100 in the order (i * 37) % 101 -> 5050
   a: N? = null;
@@ -63,6 +64,7 @@ fn test_static() {
   assert(c.left.k == 3 && c.left.left.k == 1, "s2 {c.left.k} {c.left.left.k ?? -1}");
 }
 
+#test
 fn test_kept() {
   // k1: the host is null, the write does nothing, three times
   for i in 0..3 {

@@ -14,6 +14,7 @@
 
 fn make() -> fn() -> integer { n = 0; fn() -> integer { n = n + 1; n } }
 
+#test
 fn test_13() {
   f1 = make();
   a1 = f1();            // 1

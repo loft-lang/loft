@@ -509,7 +509,7 @@ bytes served from a 4 KB buffer that a miss refills with one `fread`, and the po
 back on every exit — the loop's end, a `break` or `continue` past it, a `return` (loft has no
 exception, so these are all of them; Rust's guard does the same by its drop).  The stream's
 own position is recorded as it stands, so a read through the record afterwards seeks to its
-`#next`.  An unheld read of up to 15 bytes lands in a stack buffer.  `LOFT_NO_FILE_HOLD=1`
+`#after`.  An unheld read of up to 15 bytes lands in a stack buffer.  `LOFT_NO_FILE_HOLD=1`
 reads every value through the record, as on native.
 
 **Text walks.**  Four native rewrites, each read from the analysis native uses.  A

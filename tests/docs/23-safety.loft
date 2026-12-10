@@ -165,7 +165,7 @@ fn main() {
   assert(mixed[0..2] == "aé", "the end rounds forward: three bytes come back, not two");
   assert(mixed[1..2] == mixed[1..3], "two byte ranges, one character, one answer");
   // Mitigation: Use `for c in text` to iterate by character. Use
-  // `c#index` and `c#next` to get the byte boundaries of each character.
+  // `c#index` and `c#after` to get the byte boundaries of each character.
 
   // ## `#index` means different things on text and vectors
   // On a text loop, `c#index` is the byte offset of the current character.

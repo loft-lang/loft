@@ -38,6 +38,7 @@ fn make(n: integer) -> text {
 }
 
 // `s = s + s` — the destination is BOTH operands.
+#test
 fn test_self_append_by_addition() {
   half = make(256);
   n = size(half);
@@ -50,6 +51,7 @@ fn test_self_append_by_addition() {
 }
 
 // `s += s` — the same aliasing through the compound-assign op.
+#test
 fn test_self_append_by_compound_assign() {
   half = make(256);
   n = size(half);
@@ -62,6 +64,7 @@ fn test_self_append_by_compound_assign() {
 
 // The control: the same operands with a DIFFERENT destination were always correct, so a
 // fix that quietly changed ordinary appends would show up here.
+#test
 fn test_unaliased_append_is_unchanged() {
   a = make(128);
   b = make(128);

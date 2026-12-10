@@ -1487,7 +1487,7 @@ fn may_hand_back_a_caller_store(b: ir::Bundle, ops: own::Ops, fn_nr: integer) ->
 
 // src/use_analysis.rs:3826 fn may_return_a_borrow — the return dep (the proxy) or the oracle
 // says borrow.
-fn may_return_a_borrow(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean {
+pub fn may_return_a_borrow(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean {
   own::returns_borrowed_view(def(b, fn_nr)) || may_hand_back_a_caller_store(b, ops, fn_nr)
 }
 
@@ -2115,6 +2115,45 @@ fn peel_base(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+// `Definition::moved_params`: the mask a moved variant's name (`<key>@mv<mask>`) carries; 0 none.
+pub fn moved_params(d: ir::Definition) -> integer {
+  nm = d.name;
+  at = -1;
+  for i in 0..nm.size() - 2 {
+    if nm[i..i + 3] == "@mv" {
+      at = i;
+    }
+  }
+  if at < 0 { 0 } else { nm[at + 3..nm.size()] as integer ?? 0 }
+}
+
+// port: bind_lowering.rs fn moves_in — `@PLN239` P4 S4: does `value` call a moved variant that
+// is handed `v` at a moved parameter?  The callee then owns the store `v` held.
+pub fn moves_in(b: ir::Bundle, value: ir::Node, v: integer) -> boolean {
+  match unspan_node(value) {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || def_nr >= len(b.data.definitions) {
+        return false;
+      }
+      mask = moved_params(b.data.definitions[def_nr]!);
+      if mask <= 0 {
+        return false;
+      }
+      for a in args {
+        i = a#index;
+        if i <= 62 && (mask & (1 << i)) != 0 {
+          match unspan_node(a) {
+            NdVar { n: x } => if x == v { return true; },
+            _ => {}
+          }
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
 pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
   f = b.data.definitions[d]!.variables;
   var = f.variables[v]!;
@@ -2134,7 +2173,9 @@ pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   temp_null_reset = is_compiler_generated(f, v) && is_null_value(b, value);
   free = "none";
   pre_witness = -1;
-  if temp_null_reset {
+  // @PLN239 P4 S4 — the call MOVES `v` in: the callee owns the store `v` held and frees it on
+  // every exit that does not answer it, so this assignment displaces nothing.
+  if temp_null_reset || moves_in(b, value, v) {
     free = "none";
   } else if owned_r && (reads_v || new_record || nullable_loc || rhs_reads_a_view_of(f, value, v)) {
     free = "stash";

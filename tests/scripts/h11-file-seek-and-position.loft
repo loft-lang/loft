@@ -10,7 +10,7 @@
 // the limitation.
 //
 // The capability was there the whole time, 22 lines lower in the same document, as
-// the operator form `f#next = pos`, with `f#next` as the position getter the same
+// the operator form `f#after = pos`, with `f#after` as the position getter the same
 // report called absent.  So the defect was one doc row pointing at a name that did
 // not exist: it stopped the reader at the method table, and a missing method reads as
 // a missing feature.
@@ -43,7 +43,7 @@ fn main() {
   // `position` is where the NEXT read lands; `f#index` is where the LAST one began.
   // Asserting both pins the distinction the report got wrong.
   assert(g.position() == 4, "position after one 4-byte read: {g.position()}");
-  assert(g#index == 0, "index after one read is the read's START: {g#index}");
+  assert(g#offset == 0, "index after one read is the read's START: {g#offset}");
   assert(g#size == 12, "size: {g#size}");
 
   // Forward seek, then a BACKWARD one — a format that only ever moved forward could
@@ -59,7 +59,7 @@ fn main() {
 
   // The method agrees with the operator form it wraps — if these ever diverge, one of
   // the two documented spellings is lying.
-  g#next = 8;
+  g#after = 8;
   assert(g.position() == 8, "operator seek is visible to position(): {g.position()}");
   d = g#read as i32;
   assert(d == 33, "operator-seeked read: {d}");

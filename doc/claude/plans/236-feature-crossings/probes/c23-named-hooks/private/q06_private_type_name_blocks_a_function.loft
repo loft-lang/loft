@@ -3,5 +3,6 @@
 // @PLN236 C23 probe — the standard library's private names beside a program's (c23-internal-names.md).
 // `keys_definition` is a private type of the standard library; a program's function cannot take the name.
 // TODAY: error: Cannot redefine 'keys_definition'
+// AFTER C23-R6: 3
 fn keys_definition() -> integer { 3 }
 fn main() { println("{keys_definition()}"); }

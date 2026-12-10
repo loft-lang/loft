@@ -3474,7 +3474,7 @@ impl Parser {
                 let elm_ty = (**elm).clone();
                 self.deliver_mid_vector_returns(&elm_ty, l, buf_var);
             } else if crate::keys::rebind_place_enabled()
-                && matches!(l.last().map(Value::unspan), Some(Value::Return(_)))
+                && l.last().is_some_and(Self::leaves_on_every_path)
                 && self
                     .data
                     .def(self.context)
@@ -3484,8 +3484,9 @@ impl Parser {
                     .is_some()
             {
                 // `@FR-R-Rebind`, `@FR-R-Place`'s callee clause — a body whose LAST statement
-                // is an explicit `return` reached no tail delivery at all (the block's value
-                // is the return's, never a tail expression), so every `return S { … }` in it
+                // is an explicit `return`, or a branch each arm of which ends in one, reached no
+                // tail delivery at all (the block's value is the return's, never a tail
+                // expression), so every `return S { … }` in it
                 // minted a store of its own and the caller copied it over: the shape the
                 // libraries write (`return Doc { buf: d.buf, pieces: np };`).  Such a body
                 // takes the same pass a bare tail's mid-body exits take.
@@ -5486,11 +5487,32 @@ impl Parser {
         let params = self.same_type_by_value_params(td);
         let mut work_refs: Vec<u16> = Vec::new();
         let mut all_literal = true;
+        // `@FR-F-Ret` — the bare tail is an exit as a `return` is: a branch tail whose every
+        // arm answers a literal, a parameter or the buffer builds its literals into the buffer
+        // as `if c { return s; } S { … }` does, so the three spellings of one exit answer one
+        // store.  A tail of any other shape keeps the delivery it was given.
+        let tail_arms = match l.last().map(Value::unspan) {
+            Some(tail @ (Value::If(..) | Value::Block(_))) if !matches!(tail, Value::Block(bl) if Self::is_record_literal(bl)) =>
+            {
+                let mut arms = Vec::new();
+                Self::exit_arms(tail, &params, buf_var, &mut arms).then_some(arms)
+            }
+            _ => None,
+        };
+        for w in tail_arms.iter().flatten() {
+            if *w != buf_var
+                && self.vars.is_compiler_generated(*w)
+                && self.vars.tp(*w).base().heap_def_nr() == Some(td)
+                && !work_refs.contains(w)
+            {
+                work_refs.push(*w);
+            }
+        }
         for op in l.iter() {
             op.walk(&mut |n| {
                 if let Value::Return(inner) = n {
                     let mut arms = Vec::new();
-                    if Self::exit_literal_workrefs(inner, &mut arms) {
+                    if Self::exit_arms(inner, &params, buf_var, &mut arms) {
                         for w in arms {
                             if w == buf_var {
                                 continue;
@@ -5507,13 +5529,7 @@ impl Parser {
                         }
                         return;
                     }
-                    match inner.unspan() {
-                        // A chain exit answers what its callee wrote into this same buffer.
-                        _ if Self::returns_through_chain(inner, buf_var) => {}
-                        _ if crate::keys::rebind_place_enabled()
-                            && matches!(inner.unspan(), Value::Var(p) if params.contains(p)) => {}
-                        _ => all_literal = false,
-                    }
+                    all_literal = false;
                 }
             });
         }
@@ -5531,6 +5547,11 @@ impl Parser {
                 self.build_exit_arms(ret, &work_refs, buf_var);
             });
         }
+        if tail_arms.is_some()
+            && let Some(tail) = l.last_mut()
+        {
+            self.build_exit_arms(tail, &work_refs, buf_var);
+        }
         if crate::keys::trace_ret_promotion() {
             eprintln!(
                 "[retpromo] literal-exits fn={} {} mid-body exit(s) built into `{}`",
@@ -5541,28 +5562,38 @@ impl Parser {
         }
     }
 
-    /// The work refs of an exit whose value is a fresh literal — or a branch every arm of which
-    /// ends in one (`return if c { Add { … } } else { Mul { … } }`, the tail of a function whose
-    /// arms build different variants): each arm answers ONE literal, so each builds into the
-    /// buffer as a lone literal exit does.  `false` when some arm ends in anything else.
-    fn exit_literal_workrefs(inner: &Value, out: &mut Vec<u16>) -> bool {
+    /// The work refs of an exit's literal arms, when every arm answers one store the caller
+    /// can be handed: a fresh literal of the buffer's type (`return if c { Add { … } } else {
+    /// Mul { … } }`, each arm ONE literal, built into the buffer as a lone literal exit is), a
+    /// chain over the buffer (it answers what its callee wrote there), or a by-value parameter of the buffer's type (`@FR-R-Rebind`: at a rebind site the caller
+    /// hands that parameter's record in AS the buffer, elsewhere it is a view of the argument
+    /// the call site copies; such an arm writes nothing, so it neither needs the buffer nor
+    /// forbids the literal arms beside it).  An arm that leaves through a `return` of its own
+    /// is that exit's to judge.  `false` when some arm answers anything else: a local, a
+    /// call, a projection — each a store of its own, which the decline leaves where it is.
+    fn exit_arms(inner: &Value, params: &[u16], buf_var: u16, out: &mut Vec<u16>) -> bool {
         if let Some(w) = Self::tail_fresh_object_workref(inner) {
             out.push(w);
             return true;
         }
+        if Self::returns_through_chain(inner, buf_var) {
+            return true;
+        }
         match inner.unspan() {
+            Value::Var(v) => crate::keys::rebind_place_enabled() && params.contains(v),
+            Value::Return(r) => Self::exit_arms(r, params, buf_var, out),
             Value::If(_, t, e) => {
-                Self::exit_literal_workrefs(t, out) && Self::exit_literal_workrefs(e, out)
+                Self::exit_arms(t, params, buf_var, out) && Self::exit_arms(e, params, buf_var, out)
             }
             Value::Block(bl) if !Self::is_record_literal(bl) => bl
                 .operators
                 .last()
-                .is_some_and(|x| Self::exit_literal_workrefs(x, out)),
+                .is_some_and(|x| Self::exit_arms(x, params, buf_var, out)),
             _ => false,
         }
     }
 
-    /// Build every literal arm of an admitted exit (`exit_literal_workrefs`) into `buf_var`.
+    /// Build every literal arm of an admitted exit (`exit_arms`) into `buf_var`.
     fn build_exit_arms(&mut self, v: &mut Value, work_refs: &[u16], buf_var: u16) {
         if let Some(w) = Self::tail_fresh_object_workref(v) {
             if work_refs.contains(&w) {
@@ -5659,6 +5690,21 @@ impl Parser {
                 op.for_each_child(&mut |c| found = found || Self::names_outside_a_chain(c, v));
                 found
             }
+        }
+    }
+
+    /// Does `v` leave the function through a `return` on every path — a `return`, a branch
+    /// both of whose arms leave (`if c { return s; } else { return S { … }; }`), or a block one
+    /// of whose statements leaves (what follows it, the `null` an arm closes on, never runs)?
+    /// A body whose last statement does is a body with no tail value: every exit is a `return`.
+    fn leaves_on_every_path(v: &Value) -> bool {
+        match v.unspan() {
+            Value::Return(_) => true,
+            Value::If(_, t, e) => Self::leaves_on_every_path(t) && Self::leaves_on_every_path(e),
+            Value::Block(bl) if !Self::is_record_literal(bl) => {
+                bl.operators.iter().any(Self::leaves_on_every_path)
+            }
+            _ => false,
         }
     }
 
@@ -15840,6 +15886,17 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Std` (C23-R6) — the definition a name the source WROTE reaches: in the standard
+    /// library any of its own, elsewhere the source's own and then the stdlib's `pub` items
+    /// ([`crate::data::Data::written_nr`]).  The compiler's own lookups stay `def_nr`.
+    pub(crate) fn written_def(&self, key: &str) -> u32 {
+        if self.default {
+            self.data.def_nr(key)
+        } else {
+            self.data.written_nr(key)
+        }
+    }
+
     pub(crate) fn parse_call(
         &mut self,
         val: &mut Value,
@@ -15944,11 +16001,12 @@ impl Parser {
                 def.clear();
                 def.push_str("n_");
                 def.push_str(name);
-                let d = self.data.def_nr(&def);
+                let d = self.written_def(&def);
                 self.last_forward_call = (d == u32::MAX).then(|| def.clone());
                 self.last_forward_value = self.forward_value(d, &def);
                 self.call_def_name = def;
             }
+            self.written_call = true;
             return self.call(val, source, name, &list, &Vec::new(), &[], &[], name_pos);
         }
         // The callee as the call names it: a qualified `pkg::f(…)` is `pkg`'s `f`, not a
@@ -15956,7 +16014,12 @@ impl Parser {
         let fn_def_nr = if self.first_pass {
             None
         } else {
-            let d_nr = self.data.source_nr(source, &format!("n_{name}"));
+            let key = format!("n_{name}");
+            let d_nr = if source == u16::MAX {
+                self.written_def(&key)
+            } else {
+                self.data.source_nr(source, &key)
+            };
             (d_nr != u32::MAX).then_some(d_nr)
         };
         let mut arg_idx = 0usize;
@@ -16186,7 +16249,7 @@ impl Parser {
             def.clear();
             def.push_str("n_");
             def.push_str(name);
-            named = self.data.def_nr(&def);
+            named = self.written_def(&def);
             self.last_forward_call = (named == u32::MAX).then(|| def.clone());
             self.last_forward_value = self.forward_value(named, &def);
             self.call_def_name = def;
@@ -16771,6 +16834,7 @@ impl Parser {
             tps.push(Type::Text(Deps::none()));
             args.push(Value::Int(call_pos.line as i32));
             tps.push(Type::Integer(IntegerSpec::wide()));
+            self.written_call = true;
             return self.call(
                 val, source, name, &args, &tps, named_args, arg_pos, name_pos,
             );
@@ -16778,6 +16842,7 @@ impl Parser {
         if let Some(tp) = self.try_fn_ref_call(val, name, list, types, name_pos) {
             return tp;
         }
+        self.written_call = true;
         self.call(
             val, source, name, list, types, named_args, arg_pos, name_pos,
         )

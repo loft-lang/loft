@@ -4,6 +4,7 @@
 // so a run pointed at the fixture root stays green.
 fn double(n: integer) -> integer { n * 2 }
 
+#test
 fn test_double_of_two() {
   assert(double(2) == 5, "double(2) should be 5");
 }

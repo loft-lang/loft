@@ -31,11 +31,11 @@ pub struct Hook {
 }
 
 pub fn drop_hook() -> Hook {
-  Hook { own: "OpDrop", all: "OpDropAll", forward: false }
+  Hook { own: "#drop", all: "OpDropAll", forward: false }
 }
 
 pub fn copy_hook() -> Hook {
-  Hook { own: "OpCopy", all: "OpCopyAll", forward: true }
+  Hook { own: "#copy", all: "OpCopyAll", forward: true }
 }
 
 pub fn synth_drop_cascades(e: el::El) {

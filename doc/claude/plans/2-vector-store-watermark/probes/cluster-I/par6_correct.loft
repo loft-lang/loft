@@ -10,4 +10,5 @@ fn f(n: integer) -> integer {
   }
   p + q
 }
+#test
 fn test_par6() { assert(f(5) == 10, "parallel arms read confined vector"); }

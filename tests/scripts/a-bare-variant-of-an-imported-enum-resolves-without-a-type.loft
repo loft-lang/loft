@@ -19,6 +19,7 @@
 //   HOLDS: values, leak and panic — the control never runs, so only the exit can move.
 use enumlib::*;
 
+#test
 fn test_a_vector_of_bare_variants_takes_their_enum() {
   n = 0;
   for s in [Yay, Boo] {
@@ -27,11 +28,13 @@ fn test_a_vector_of_bare_variants_takes_their_enum() {
   assert(n == 1, "one Boo in [Yay, Boo]: {n}");
 }
 
+#test
 fn test_a_bound_bare_variant_takes_its_enum() {
   s = Pending;
   assert(s == Status.Pending, "Pending is Status's");
 }
 
+#test
 fn test_the_arms_of_an_if_and_a_match_take_their_enum() {
   k = 1;
   a = if k == 0 { Yay } else { Boo };

@@ -42,7 +42,7 @@ pub fn new_child_rec(self: state::State, field: state::DbRef, tp: integer) -> st
 // released ends the run (`@FR-H-DropOnce`).
 pub fn drop_enter(self: state::State, r: state::DbRef, tp: integer) {
   if own_root(r, tp) && crt::drop_released(r.store_nr) {
-    self.stop("a value was released twice: its OpDrop ran again on record {r.rec} of store #{r.store_nr} — by a call of `OpDrop` in the program, or by a defect in the loft compiler (please report it)");
+    self.stop("a value was released twice: its `operator drop` ran again on record {r.rec} of store #{r.store_nr} — a defect in the loft compiler (please report it)");
   }
 }
 
