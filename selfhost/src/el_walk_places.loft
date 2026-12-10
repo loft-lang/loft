@@ -443,7 +443,10 @@ fn walk_source_aliases(e: el::El, f: ir::Function, node: ir::Node, entries: &vec
   u = el_ir::unspan(node);
   match u {
     NdSet { var: lhs, inner: rhs } => {
-      if !fn_is_arg(f, lhs) && !(el_ir::unspan(rhs) is NdNull) {
+      // (`is_walk_copy`, `@FR-I-Replace`: the walk's own copy, `__walk_cp_N`, which a `walk
+      // switch` rebinds the view to, is no place the view aliases.)
+      walk_copy = match el_ir::unspan(rhs) { NdVar { n: wc } => fn_var_name(f, wc).starts_with("__walk_cp_"), _ => false };
+      if !fn_is_arg(f, lhs) && !(el_ir::unspan(rhs) is NdNull) && !walk_copy {
         tp = replace_place_of(e, f, rhs);
         target = if tp.valid && tp.root != lhs { tp } else { no_place() };
         upsert_link_entry(entries, lhs, target);

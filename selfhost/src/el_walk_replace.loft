@@ -24,6 +24,7 @@ use el_schema;
 use el_ex_base;
 use el_ex_name;
 use el_ex_vector;
+use el_ex_object;
 use el_walk_places;
 use el_walk_rec::*;
 
@@ -342,11 +343,20 @@ pub fn copy_to_instance(e: el::El, g: integer, d: integer, h: integer, bound: ir
     src_places: [for p in ws.src_places { resolve_open(e, p, h, bound) }],
     direct_writes: [for p in ws.direct_writes { resolve_open(e, p, h, bound) }],
     inserts: [for p in ws.inserts { resolve_open(e, p, h, bound) }],
-    rewrite: ws.rewrite
+    rewrite: instance_rewrite(e, ws.rewrite, h, bound)
   } }];
   put(e, w);
 }
 
+// `WalkReplaceFn::substitute_types`: the walked collection's type as the instance has it.
+fn instance_rewrite(e: el::El, rw: WalkRewrite, h: integer, bound: ir::TypeT) -> WalkRewrite {
+  r = rw;
+  r.coll_tp = el_types::close_open(e, el_ex_object::substitute_var(rw.coll_tp, h, bound), [el_types::TypeBinding { holder: h, bound: bound }]);
+  r
+}
+
+// (A field of an instance still open — bound to another type variable — stays the open step:
+// `resolve_open_fields` passes it over as an unbound one.)
 fn resolve_open(e: el::El, p: ReplacePlace, h: integer, bound: ir::TypeT) -> ReplacePlace {
   if !p.valid {
     return p;
@@ -1205,7 +1215,7 @@ struct Minted {
 // port: parser/walk_replace.rs fn mint_walk_vector — a vector store of the walk's own, empty:
 // `__walk_cp_N` in a fresh store `__walk_vdb_N`.
 fn mint_walk_vector(e: el::El, f: &ir::Function, tag: integer, base_tp: ir::TypeT, elm_tp: ir::TypeT) -> Minted? {
-  rows = el_ex_base::vector_rows(e, el_types::without_deps(base_tp), 0, true);
+  rows = el_ex_base::vector_rows(e, el_types::without_deps(elm_tp), 0, true);
   if rows == null || rows!.main_def < 0 {
     return null;
   }
