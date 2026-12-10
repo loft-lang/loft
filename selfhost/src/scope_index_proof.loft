@@ -1,0 +1,345 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// port: src/scopes/index_proof.rs, its followed-move half (`followed_moves`, `spared_by`) —
+// `@FR-I-Item`, `@FR-B-Disturb`: a move the elaborator FOLLOWED (a removal inside its `walk
+// follow remove` block, an insert whose next statement is its `walk follow insert` fix-up) had
+// the walk's loop variables re-aimed beside it, so it moves nothing they name and they keep
+// the state they had.  Recognised by the builder's block names, not by shape.  Rust keys a
+// followed move by its node's address; a node here has none, so a move is keyed by the
+// variable its `Set` writes (`_walk_removed_N`, the insert's own target), which the builder
+// makes unique per move.  The other half of `index_proof.rs`, a removal proved by an `ix < k`
+// fact (`Prover`), is not here: such a removal still copies the loop variable.
+
+use ir;
+use scope_fn;
+use scope_args;
+use opt_vr_disturb;
+use opt_vr_shape;
+
+// The loop variables that hold the element a walk read at index `ix`.
+struct LoopView {
+  ix: integer,
+  v: integer
+}
+
+// One function's followed moves: `set_ix[x]` the walk index the move written into `x` is
+// followed for (-1 none), `walked_v` / `walked_depth` the place each walk index's walk walks
+// (-1 none), `views` the loop variables per walk index.
+pub struct Proven {
+  set_ix: vector<integer>,
+  walked_v: vector<integer>,
+  walked_depth: vector<integer>,
+  views: vector<LoopView>
+}
+
+fn none(n: integer) -> Proven {
+  Proven {
+    set_ix: [for _ in 0..n { -1 }],
+    walked_v: [for _ in 0..n { -1 }],
+    walked_depth: [for _ in 0..n { -1 }],
+    views: []
+  }
+}
+
+// `element_read_index_at`: the argument position of the index in a read of a vector's
+// element, in line (`OpGetVector…(v, size, i)`) or linked (`OpVectorRef…(v, i)`); -1 otherwise.
+fn element_read_index_at(b: ir::Bundle, d: integer) -> integer {
+  nm = scope_args::def_name(b, d);
+  if nm == "OpGetVectorNullable" || nm == "OpGetVector" {
+    2
+  } else if nm == "OpVectorRefNullable" || nm == "OpVectorRef" {
+    1
+  } else {
+    -1
+  }
+}
+
+fn var_of(n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => v,
+    _ => -1
+  }
+}
+
+// The index variable an element read `n` reads at, -1 when `n` is no element read by a variable.
+fn read_index(b: ir::Bundle, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => {
+      at = element_read_index_at(b, def_nr);
+      if at < 0 || at >= len(args) { -1 } else { var_of(args[at]!) }
+    },
+    _ => -1
+  }
+}
+
+// `plain_read_vector`: the vector variable an element read at `ix` somewhere in `n` reads from.
+fn plain_read_vector(b: ir::Bundle, n: ir::Node, ix: integer) -> integer {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { args } => if read_index(b, u) == ix && len(args) > 0 {
+      vv = var_of(args[0]!);
+      if vv >= 0 {
+        return vv;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    r = plain_read_vector(b, c, ix);
+    if r >= 0 {
+      return r;
+    }
+  }
+  -1
+}
+
+fn is_named_block(n: ir::Node, name: text) -> boolean {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => len(block) > 0 && block[0]!.name == name,
+    _ => false
+  }
+}
+
+fn block_ops(n: ir::Node) -> vector<ir::Node> {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => if len(block) > 0 { block[0]!.operators } else { [] },
+    _ => []
+  }
+}
+
+// The walk a re-aim serves: the index its element read takes, read off the `walk follow
+// reaim` block that is a direct statement of `ops`.
+fn reaim_ix(b: ir::Bundle, ops: vector<ir::Node>, p: Proven) -> integer {
+  for o in ops {
+    if is_named_block(o, "walk follow reaim") {
+      return first_walk_read(b, o, p);
+    }
+  }
+  -1
+}
+
+fn first_walk_read(b: ir::Bundle, n: ir::Node, p: Proven) -> integer {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { inner } => {
+      i = read_index(b, inner);
+      if i >= 0 && i < len(p.walked_v) && p.walked_v[i]! >= 0 {
+        return i;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    r = first_walk_read(b, c, p);
+    if r >= 0 {
+      return r;
+    }
+  }
+  -1
+}
+
+// The places, cursors and copies `of` collects in one pass.
+struct Seen {
+  steps_ix: vector<integer>,
+  steps_vec: vector<integer>,
+  src: vector<ir::Node?>,
+  cursors: vector<LoopView>,
+  copies: vector<LoopView>
+}
+
+fn collect(b: ir::Bundle, n: ir::Node, s: Seen) {
+  u = scope_fn::unspan(n);
+  if is_named_block(u, "iter next") {
+    ops = block_ops(u);
+    if len(ops) > 0 {
+      ix = match scope_fn::unspan(ops[0]!) { NdSet { var } => var, _ => -1 };
+      if ix >= 0 {
+        vec = plain_read_vector(b, ops[len(ops) - 1]!, ix);
+        if vec >= 0 {
+          s.steps_ix += [ix];
+          s.steps_vec += [vec];
+          return;
+        }
+      }
+    }
+  }
+  match u {
+    NdSet { var: v, inner } => {
+      t = scope_fn::unspan(opt_vr_shape::tail(inner));
+      ri = read_index(b, t);
+      tv = var_of(t);
+      if ri >= 0 {
+        s.cursors += [LoopView { ix: ri, v: v }];
+      } else if tv >= 0 {
+        s.copies += [LoopView { ix: tv, v: v }];
+        if v < len(s.src) { s.src[v] = t; }
+      } else if v < len(s.src) {
+        s.src[v] = t;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    collect(b, c, s);
+  }
+}
+
+fn is_move_name(nm: text) -> boolean {
+  nm == "OpRemove" || nm == "OpRemoveVector" || nm == "OpInsertVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpHashRemove" || nm == "OpClearVector"
+}
+
+fn set_call_name(b: ir::Bundle, n: ir::Node) -> text {
+  match scope_fn::unspan(n) {
+    NdSet { inner } => match scope_fn::unspan(inner) { NdCall { def_nr } => scope_args::def_name(b, def_nr), _ => "" },
+    _ => ""
+  }
+}
+
+fn set_var(n: ir::Node) -> integer {
+  match scope_fn::unspan(n) { NdSet { var } => var, _ => -1 }
+}
+
+// `followed_moves`: key each followed removal and insert to its walk index.
+fn followed(b: ir::Bundle, n: ir::Node, p: Proven) {
+  u = scope_fn::unspan(n);
+  if is_named_block(u, "walk follow remove") {
+    ix = reaim_ix(b, block_ops(u), p);
+    if ix >= 0 {
+      mark_removals(b, u, ix, p);
+    }
+  }
+  ops: vector<ir::Node> = match u {
+    NdBlock { block } => if len(block) > 0 { block[0]!.operators } else { [] },
+    NdInsert { items } => items,
+    NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] },
+    _ => []
+  };
+  for i in 1..len(ops) {
+    if set_call_name(b, ops[i - 1]!) == "OpInsertVector" {
+      match scope_fn::unspan(ops[i]!) {
+        NdIf { t } => if is_named_block(t, "walk follow insert") {
+          ix = reaim_ix(b, block_ops(t), p);
+          x = set_var(ops[i - 1]!);
+          if ix >= 0 && x >= 0 && x < len(p.set_ix) {
+            p.set_ix[x] = ix;
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  for c in scope_fn::children(u) {
+    followed(b, c, p);
+  }
+}
+
+fn mark_removals(b: ir::Bundle, n: ir::Node, ix: integer, p: Proven) {
+  u = scope_fn::unspan(n);
+  if set_call_name(b, u) == "OpRemoveVector" {
+    x = set_var(u);
+    if x >= 0 && x < len(p.set_ix) {
+      p.set_ix[x] = ix;
+    }
+  }
+  for c in scope_fn::children(u) {
+    mark_removals(b, c, ix, p);
+  }
+}
+
+// port: index_proof.rs fn ProvenRemovals::of — read `code` once; empty for a function without
+// a walk (`LOFT_NO_INDEX_PROOF=1` empties it too).
+pub fn of(b: ir::Bundle, code: ir::Node, f: ir::Function) -> Proven {
+  n = scope_fn::count(f);
+  p = none(n);
+  if (env_variable("LOFT_NO_INDEX_PROOF") ?? "") != "" {
+    return p;
+  }
+  s = Seen { steps_ix: [], steps_vec: [], src: [for _ in 0..n { null }], cursors: [], copies: [] };
+  collect(b, code, s);
+  if len(s.steps_ix) == 0 {
+    return p;
+  }
+  for k in 0..len(s.steps_ix) {
+    ix = s.steps_ix[k]!;
+    vec = s.steps_vec[k]!;
+    if vec < len(s.src) && ix < n {
+      src = s.src[vec];
+      if src != null {
+        pl = opt_vr_disturb::named_place(b, src!);
+        if pl.v >= 0 {
+          p.walked_v[ix] = pl.v;
+          p.walked_depth[ix] = pl.depth;
+        }
+      }
+    }
+  }
+  for c in s.cursors {
+    if c.ix < n && p.walked_v[c.ix]! >= 0 {
+      p.views += [LoopView { ix: c.ix, v: c.v }];
+      for cp in s.copies {
+        if cp.ix == c.v {
+          p.views += [LoopView { ix: c.ix, v: cp.v }];
+        }
+      }
+    }
+  }
+  if len(p.views) == 0 {
+    return p;
+  }
+  followed(b, code, p);
+  p
+}
+
+// The walk index every move in `n` is followed for: -1 none seen yet, -2 a move not followed
+// (or followed for another walk, or on another vector).
+fn moves_ix(b: ir::Bundle, p: Proven, n: ir::Node, acc: integer) -> integer {
+  if acc == -2 {
+    return acc;
+  }
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: x, inner } => {
+      match scope_fn::unspan(inner) {
+        NdCall { def_nr, args } => if is_move_name(scope_args::def_name(b, def_nr)) {
+          ix = if x >= 0 && x < len(p.set_ix) { p.set_ix[x]! } else { -1 };
+          if ix < 0 || (acc >= 0 && acc != ix) || len(args) == 0 {
+            return -2;
+          }
+          pl = opt_vr_disturb::named_place(b, args[0]!);
+          if pl.v < 0 || pl.depth != 0 || pl.v != p.walked_v[ix]! || p.walked_depth[ix]! != 0 {
+            return -2;
+          }
+          r = ix;
+          for a in args {
+            r = moves_ix(b, p, a, r);
+          }
+          return r;
+        },
+        _ => {}
+      }
+    },
+    NdCall { def_nr } => if is_move_name(scope_args::def_name(b, def_nr)) {
+      return -2;
+    },
+    _ => {}
+  }
+  r = acc;
+  for c in scope_fn::children(u) {
+    r = moves_ix(b, p, c, r);
+  }
+  r
+}
+
+// port: index_proof.rs fn spared_by — the loop variables `stmt`'s moves do not move: every move
+// in it is followed for one walk index, on the vector that walk walks.  Empty where any is not.
+pub fn spared(b: ir::Bundle, p: Proven, stmt: ir::Node) -> vector<integer> {
+  if len(p.views) == 0 {
+    return [];
+  }
+  ix = moves_ix(b, p, stmt, -1);
+  if ix < 0 {
+    return [];
+  }
+  [for lv in p.views if lv.ix == ix { lv.v }]
+}
