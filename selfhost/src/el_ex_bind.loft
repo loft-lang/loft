@@ -37,6 +37,8 @@ use el_ex_closure;
 use el_ex_tuple;
 use el_ex_name;
 use el_ex_into;
+use el_ex_iter_attr;
+use el_ex_link;
 
 // `collection_bind_source`'s copy verdicts for a vector source: a bare variable, or a one-level
 // field read off a record local that owns its store.
@@ -818,6 +820,22 @@ pub fn empty_cast_bind(e: el::El, vars: el_vars::Vars, n: integer, op: text, tar
   ""
 }
 
+// Does the syntax under `n` unwrap a nullable (`x!`)?  The unwrap is an `ncr` block holding its
+// test, the panic call and the bind of its subject: addressing that has effects, which Rust's
+// F2 hoist binds once (`addressing_has_effects`).
+pub fn unwraps(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SPostfix { op } => { if op == "!" { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if unwraps(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
 // Does the syntax under `n` run a call, or discharge a nullable (`x?`)?
 pub fn runs_a_call(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {
@@ -883,4 +901,156 @@ pub fn place_through_discharge(e: el::El, vars: el_vars::Vars, op: text, target:
     }
   }
   ex(ir::NdInsert { items: [el_ir::v_set(pl, s.code), w.code] }, ir::TyVoid)
+}
+
+// port: objects.rs rebind_loop_var_apart — @C194 (`@FR-I-Item`, `@FR-B-Copy`): a whole write
+// to the variable of a `for` being parsed gives the name a record of its own, BUILT APART: copied
+// into a `__ref_p2_N` work reference the function owns, frees once at its end and claims again on
+// every evaluation (`OpDatabase` reuses the store its slot holds).  The variable keeps the view's
+// deps, so the loop frees nothing through it; bound to a call's answer or another variable
+// directly, it read as an owner and the loop's free released the walked store.  A literal and an
+// update (`Object`) are their own record already; `null` binds as it is.  A value that may be
+// absent is copied under a null guard (`rebind_loop_var_guarded`); a variable walking a
+// `vector<S?>` takes a tagged record of its own (`rebind_loop_var_tagged`, `@FR-L-Null-Tag`).
+// `LOFT_NO_LOOP_REBIND_APART=1` binds the value directly; `LOFT_NO_LOOP_REBIND_ABSENT=1` only
+// the absent and tagged forms.
+pub fn rebind_loop_var_apart(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, amp: boolean) -> Ex {
+  if amp || v < 0 || vars.vars[v].argument || !el_vars::is_active_loop_var(vars, v) || env_variable("LOFT_NO_LOOP_REBIND_APART") != null {
+    return x;
+  }
+  absent_apart = env_variable("LOFT_NO_LOOP_REBIND_ABSENT") == null;
+  vt = el_vars::tp(vars, v);
+  // Pass 1 builds nothing (a pass-1 mint would shift every later work reference); it types the
+  // tagged rebind as the variable's own, as pass 2's record is.
+  if e.first_pass {
+    if absent_apart {
+      match el_types::base(vt) {
+        TyEnum { n: syn, is_ref } => {
+          if is_ref {
+            pl = el_ex_iter_attr::nullable_payload_struct(e, syn);
+            if pl >= 0 && struct_ref(e, el_types::base(x.tp)) == pl {
+              return ex(x.code, ir::TyEnum { n: syn, is_ref: true, dep: [] });
+            }
+          }
+        },
+        _ => {}
+      }
+    }
+    return x;
+  }
+  if vt is TyOptional {
+    return x;
+  }
+  td = -1;
+  whole_enum = false;
+  match vt {
+    TyReference { n } => { td = n; },
+    TyEnum { n, is_ref } => { if is_ref { td = n; whole_enum = true; } },
+    _ => {}
+  }
+  if td < 0 {
+    return x;
+  }
+  xc = el_ir::unspan(x.code);
+  if xc is NdNull || match xc { NdBlock { block } => block[0].name == "Object", _ => false } {
+    return x;
+  }
+  if absent_apart && whole_enum {
+    pl = el_ex_iter_attr::nullable_payload_struct(e, td);
+    if pl >= 0 && struct_ref(e, el_types::base(x.tp)) == pl {
+      return rebind_loop_var_tagged(e, vars, td, pl, x);
+    }
+  }
+  if absent_apart && !whole_enum && x.tp is TyOptional && struct_ref(e, el_types::base(x.tp)) == td {
+    return rebind_loop_var_guarded(e, vars, td, x);
+  }
+  xb = el_types::base(x.tp);
+  if x.tp is TyOptional || !(xb is TyReference || match xb { TyEnum { is_ref } => is_ref, _ => false }) {
+    return x;
+  }
+  owned = if whole_enum { ir::TyEnum { n: td, is_ref: true, dep: [] } } else { ir::TyReference { n: td, dep: [] } };
+  w = el_vars::work_ref_p2(vars, owned);
+  kt = el::def(e, td).known_type;
+  bit = if xc is NdCall && el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 };
+  tp = el_types::with_deps(owned, [w]);
+  code = el_ir::v_block([
+    el_ir::v_set(w, ir::NdNull),
+    el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }]),
+    el::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: w }, ir::NdInt { n: kt + bit }]),
+    ir::NdVar { n: w }
+  ], tp, "loop_rebind_apart");
+  ex(code, tp)
+}
+
+// port: objects.rs rebind_stash — the rebind's value held once in a reference of the payload
+// struct, so a test and a copy can both read it: a variable as it is, anything else stashed in a
+// `__ref_p2_N` that borrows what the value borrows (`stash_views`, `@FR-B-View`).  Answers the
+// stash's statements and the variable holding the value.
+fn rebind_stash(e: el::El, vars: el_vars::Vars, payload: integer, x: Ex, steps: &vector<ir::Node>) -> integer {
+  match el_ir::unspan(x.code) {
+    NdVar { n } => { return n; },
+    _ => {}
+  }
+  src = el_vars::work_ref_p2(vars, ir::TyReference { n: payload, dep: [] });
+  root = place_root(e, el_ir::unspan(x.code));
+  if root >= 0 && root < len(vars.vars) {
+    el_vars::depend(vars, src, root);
+  } else {
+    match el_ir::unspan(x.code) {
+      NdBlock { block } => {
+        if block[0].name == "nullable_slot_read" {
+          sd = el_types::deps(block[0].result[0] ?? ir::TyVoid);
+          match el_ir::unspan(block[0].operators[0] ?? ir::NdNull) {
+            NdSet { var } => { sd += [var]; },
+            _ => {}
+          }
+          for d0 in sd {
+            if d0 < len(vars.vars) {
+              el_vars::depend(vars, src, d0);
+            }
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  for d1 in el_types::deps(x.tp) {
+    if d1 < len(vars.vars) {
+      el_vars::depend(vars, src, d1);
+    }
+  }
+  steps += [el_ir::v_set(src, x.code)];
+  src
+}
+
+// port: objects.rs rebind_loop_var_tagged — a variable over a `vector<S?>` (the element's tagged
+// `__nullable<S>`, `syn`) rebound to a dense `S` or a pointer `S?` takes a tagged record of its
+// own, written present or absent by the slot write (`@FR-L-Null-Tag`); the element is not written.
+fn rebind_loop_var_tagged(e: el::El, vars: el_vars::Vars, syn: integer, payload: integer, x: Ex) -> Ex {
+  w = el_vars::work_ref_p2(vars, ir::TyEnum { n: syn, is_ref: true, dep: [] });
+  kt = el::def(e, syn).known_type;
+  steps: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }])];
+  src = rebind_stash(e, vars, payload, x, steps);
+  steps += [el_ex_into::nullable_slot_write_from(e, syn, ir::NdVar { n: w }, src, true), ir::NdVar { n: w }];
+  tp = ir::TyEnum { n: syn, is_ref: true, dep: [w] };
+  ex(el_ir::v_block(steps, tp, "loop_rebind_apart"), tp)
+}
+
+// port: objects.rs rebind_loop_var_guarded — a value that may be absent (`S?`) rebound to an `S`
+// loop variable: the copy is guarded by the null, so an absent value binds the variable null
+// (`@FR-L-Null`'s sentinel) and a present one a copy; the element is not written.
+fn rebind_loop_var_guarded(e: el::El, vars: el_vars::Vars, td: integer, x: Ex) -> Ex {
+  w = el_vars::work_ref_p2(vars, ir::TyReference { n: td, dep: [] });
+  kt = el::def(e, td).known_type;
+  steps: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull)];
+  src = rebind_stash(e, vars, td, x, steps);
+  tp = ir::TyReference { n: td, dep: [w] };
+  present = el_ir::v_block([
+    el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }]),
+    el::cl(e, "OpCopyRecord", [ir::NdVar { n: src }, ir::NdVar { n: w }, ir::NdInt { n: kt + 16384 }]),
+    ir::NdVar { n: w }
+  ], tp, "loop_rebind_present");
+  not_null = el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [ir::NdVar { n: src }])]);
+  steps += [el_ir::v_if(not_null, present, el::cl(e, "OpNullRefSentinel", []))];
+  ex(el_ir::v_block(steps, tp, "loop_rebind_apart"), tp)
 }

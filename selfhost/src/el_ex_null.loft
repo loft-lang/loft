@@ -3682,6 +3682,34 @@ pub fn arm_projects_call(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// The variable an `ncr` unwrap block's projection is rooted at (`{ _ncr_N = h.rs[k]; test;
+// _ncr_N }` → `h`), or -1 where `x` is no such block or its temp is bound from anything but a
+// projection (a call's answer, a local).
+fn ncr_projection_root(e: el::El, x: ir::Node) -> integer {
+  match x {
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if block[0].name != "ncr" || len(ops) < 2 {
+        return -1;
+      }
+      t = match el_ir::unspan(el_ir::last(ops)) { NdVar { n } => n, _ => -1 };
+      for op in ops {
+        match el_ir::unspan(op) {
+          NdSet { var: sv, inner } => {
+            if sv == t {
+              src = el_ir::unspan(inner);
+              return if src is NdCall { place_root(e, src) } else { -1 };
+            }
+          },
+          _ => {}
+        }
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
 pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -> Ex {
   rb = el_vars::var(vars, "__retbuf");
   if rb < 0 {
@@ -3913,8 +3941,14 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   // A field or an element of a visible parameter is handed back as that view (`MergeAttr`):
   // the result borrows the parameter, nothing is delivered into the buffer.
+  // (Its unwrap, `return h.rs[k]!`, is the same view behind the `ncr` block's test: the block's
+  // `_ncr_N` is bound to the projection, `ncr_projection_root`.)
   proot = place_root(e, x);
-  if w < 0 && x is NdCall && proot >= 0 && vars.vars[proot].argument && !(e.ret_site_unsettled && rb >= 0) {
+  ncr_root = ncr_projection_root(e, x);
+  if ncr_root >= 0 {
+    proot = ncr_root;
+  }
+  if w < 0 && (x is NdCall || ncr_root >= 0) && proot >= 0 && vars.vars[proot].argument && !(e.ret_site_unsettled && rb >= 0) {
     pa = attr_nr(el::def(e, d), el_vars::name_of(vars, proot));
     if pa >= 0 && !el::def(e, d).attributes[pa].hidden {
       ret = el::def(e, d).returned[0];
@@ -3994,6 +4028,25 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   if branch_value(x) && owned_arms(e, vars, x) {
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
+  // `@FR-F-Ret`, `exit_arms`: a branch whose every arm answers a visible by-value parameter of
+  // the result's record, a fresh literal or `null` (`return if c { s } else { S { …, ..s } }`) is
+  // handed up as it stands, each parameter merged into the result's borrows as a lone `return s`
+  // is; its literal arms are built into the buffer once every exit is judged
+  // (`literal_exits_into_buffer`).
+  if branch_value(x) && !(e.ret_site_unsettled && rb >= 0) {
+    pas: vector<integer> = [];
+    if param_or_literal_arms(e, vars, x, heap_def(el::def(e, d).returned[0] ?? result), pas) {
+      ret = el::def(e, d).returned[0];
+      dep = el_types::deps(ret);
+      for pa in pas {
+        if !dep.contains(pa) {
+          dep += [pa];
+        }
+      }
+      e.b.data.definitions[d].returned = [el_types::with_deps(ret, dep)];
+      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
+  }
   refuse_known(e, v.tp, "a `return` of a record that is not a literal: {el_ex_copy::tail_kind(e, vars, el_ir::v_block([v.code], v.tp, ""))}");
   ex(ir::NdNull, ir::TyNever)
 }
@@ -4021,6 +4074,35 @@ pub fn owned_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
     // (A `null` arm answers the sentinel and owns nothing: `return if c { d } else { null }`.)
     NdNull => true,
     NdCall { def_nr, args } => (len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel") || (!returns_argument_view(el::def(e, def_nr)) && hidden_ref_arg(vars, args) >= 0),
+    _ => false
+  }
+}
+
+// `exit_arms` (`@FR-F-Ret`) over a branch: true when every arm ends in a visible by-value
+// parameter whose record is `td` (its attribute added to `out`), a fresh literal or `null`.  An
+// arm of any other kind — a local, a call, a projection, each a store of its own — answers false,
+// and the exit keeps the delivery the other roads give it.
+pub fn param_or_literal_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, td: integer, out: vector<integer>) -> boolean {
+  if el_ex_deliver::fresh_literal_ref(n) >= 0 {
+    return true;
+  }
+  match n {
+    NdSpan { inner } => param_or_literal_arms(e, vars, inner, td, out),
+    NdReturn { inner } => param_or_literal_arms(e, vars, inner, td, out),
+    NdIf { cond: _, t, f } => param_or_literal_arms(e, vars, t, td, out) && param_or_literal_arms(e, vars, f, td, out),
+    NdBlock { block } => len(block[0].operators) > 0 && param_or_literal_arms(e, vars, block[0].operators[-1]!, td, out),
+    NdVar { n: pv } => {
+      pa = if vars.vars[pv].argument && !hidden_param(e, vars, pv) && td >= 0 && heap_def(el_vars::tp(vars, pv)) == td { attr_nr(el::def(e, e.context), el_vars::name_of(vars, pv)) } else { -1 };
+      if pa < 0 {
+        return false;
+      }
+      if !out.contains(pa) {
+        out += [pa];
+      }
+      true
+    },
+    NdNull => true,
+    NdCall { def_nr, args } => len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel",
     _ => false
   }
 }

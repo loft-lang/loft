@@ -963,6 +963,9 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
       TyCharacter => true,
       TyText { dep: _ } => true,
       TyReference { n: rn } => rn > 0 && e.b.data.definitions[rn].def_type == el::DT_STRUCT,
+      // A struct enum's handle (`is_dbref`'s `Enum(_, true)`), the tagged `__nullable<S>` a walk
+      // of a `vector<S?>` binds among them: `for x in v { x = null; }`.
+      TyEnum { is_ref } => is_ref,
       _ => false
     };
     if widen {
@@ -1558,6 +1561,13 @@ pub fn work_ref_p2(v: Vars, t: ir::TypeT) -> integer {
     } else if !(v.vars[e.nr].argument && el_types::without_deps(tp(v, e.nr)) != el_types::without_deps(t)) {
       nr = e.nr;
       set_type(v, nr, t);
+      // (The site claims its flags here, as `work_ref` does for `__ref_N`: the two passes
+      // number this sequence in different orders, so a `skip_free` the first pass set for the
+      // site that held this name would leave this site's store unfreed.  A return buffer this
+      // sequence re-finds is an argument: its flags are the caller's.)
+      if !v.vars[nr].argument {
+        v.vars[nr].skip_free = false;
+      }
     }
   }
   v.work_refs = sorted_in(v.work_refs, nr);

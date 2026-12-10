@@ -24,7 +24,7 @@ day (P4-R1) — and adds two conditions to C17's rule.
 - [The literal that reads its target](#the-literal-that-reads-its-target-p4-d2) — a silent wrong answer on `main`
 - [What of the in-place form is built](#what-of-the-in-place-form-is-built)
 - [Found on the way](#found-on-the-way)
-- [The re-run on the build of P4-R1](#the-re-run-on-the-build-of-p4-r1) — 140 of 144 cells, the view matrix 68 of 84
+- [The re-run on the build](#the-re-run-on-the-build) — 148 of 148 cells, the view matrix 84 of 84
 - [Not crossed](#not-crossed)
 
 ## The reading
@@ -311,12 +311,35 @@ the callee's buffer, and an exit that updates the parameter (`State { tick: s.ti
 ..s }`) copies that record onto itself, which leaves it as it is, then writes the named
 fields.  `cost/t04`: 8000 steps over 10000 integers take 1 ms (12 with
 `LOFT_NO_REBIND_PLACE`).  A fresh exit's empty vector field is cleared in the record,
-not zeroed, so a reset arm is admitted too.  Admitted: `inplace/s01`, `s03`, `s05`,
-`s06`; guards `loft-suite/rules/rewrites/R-Rebind/a-rebind-whose-callee-updates-its-parameter-writes-the-fields-in-place`,
-`…/a-rebind-whose-callee-resets-a-vector-field-empties-it`.  A text value, a child
+not zeroed, so a reset arm is admitted too.  An exit that answers the parameter on one
+arm and an update of it on the other is admitted however it is spelled: a tail `if`,
+`return if …`, a `return` in each arm, an early `return s`.  The literal arm builds into the
+buffer as a lone literal exit does (`literal_exits_into_buffer` reads the bare tail as an
+exit, arm by arm).  `cost/t13`: 4000 steps over 10000 integers take 0 ms in every spelling
+(5 to 6 with `LOFT_NO_REBIND_PLACE`), on both backends.  A composition, `both(s) =
+tick(score(s))`, hands the inner call the buffer the outer one was given, at every call
+(the composition clause), so `tick` updates in place what `score` filled; at `s = both(s)`
+that buffer is `s`'s record.  `cost/t14`: 4000 rebinds take 0 ms (9 to 14 with
+`LOFT_NO_REBIND_PLACE`).  The persistent tree insert `t = ins(t, k)` (`t05`) hands a
+nullable `t` too (null: the callee mints), and `ins` hands its recursive call the child of
+its buffer at the field the result goes to (the child clause, at every call), so at the
+rebind each level's child is the parameter's and the path is written in place:
+`cost/t05` at 4000 keys takes 1 ms native and 15 ms interpreted (2385 and 2868 with
+`LOFT_NO_REBIND_PLACE`; the hand-written `&Tree?` form 1 and 6).  Admitted: `inplace/s01`, `s02`, `s03`, `s05`, `s06`; guards `loft-suite/rules/rewrites/R-Rebind/a-rebind-whose-callee-updates-its-parameter-writes-the-fields-in-place`,
+`…/a-rebind-whose-callee-resets-a-vector-field-empties-it`,
+`…/a-rebind-whose-callee-answers-its-parameter-or-an-update-of-it-writes-in-place`,
+`…/a-composition-of-updates-builds-the-inner-one-in-the-outer-buffer`,
+`…/a-persistent-tree-insert-writes-the-path-in-place`.  A text value, a child
 exchange, a vector built from the parameter and a value with an effect keep the copy, as
-do `s02` (an exit answering the parameter inside an `if`; the early `return s` spelling
-is admitted), `s04` (a composition) and the tree insert `t05` (a nullable local).  What is built already is also what writes through a view, against P4-R1
+does one shape whose cause is outside the rebind:
+
+- `s04` as written, `tick(logit(s))`: `logit`'s vector field is built from the parameter
+  (`log: app(s.log, s.tick)`) into its place, after the base copy, so at a rebind it would
+  read the field it is replacing, and the rebind declines.  The composition still holds:
+  one copy of the record where there were two (`cost/t14` `both_log`: within noise, the
+  vector `app` builds is the cost).
+
+It keeps its copy and answers right.  What is built already is also what writes through a view, against P4-R1
 ([§ The whole write to a view](#the-whole-write-to-a-view--ruled-p4-r1)).
 
 ## Found on the way
@@ -367,6 +390,7 @@ is admitted), `s04` (a composition) and the tree insert `t05` (a nullable local)
 | P4-L2 | Docs — **fixed** | LOFT_DATA.md § Structs said a plain `saved = st.expect` is "a view of the place" that does not survive a change of the place; under `@C181` the bind is a copy and survives (`A3a I A3a` on both backends).  The sentence now says the plain bind is the same copy | `docs/k07` | LOFT_DATA.md § Structs |
 | P4-N3 | Cost — **built for a local** | an exchange of two children copies them in every spelling loft has; the in-place form is a move between slots.  The update now costs what the hand temporary costs: each staged temporary is an author's bind (`Function::author_binds`), so the copy rule copies the child a field write would change, and the base is not copied | `inplace/t01`: 221/186 ms against 128/111 at 64000 nodes; now 195 against 195 on the interpreter, 174 against 145 natively; 232 with `LOFT_NO_UPDATE_STAGE` | the builder; guard as P4-N1's |
 | P4-W1 | Defect (links, not the update) — **fixed** | a link to a local of a recursive record type (`t = &a`, `a: Tree`) was typed `Tree?`, so `k = t.key` was a nullable store: a warning at 64 bits and an error under `--width 32`, where the same link to a frame-slot local (`LOFT_NO_HEAD_CELL=1`) is `&Tree` and clean.  The head node (@C183) showed in a type.  A local now takes its head node only where a link re-points from it into a field or it is handed to a `&` parameter, as a struct-enum local already did; a link that never steps reads the local's own type (`(B-Ref-Intro)`) | `struct Tree { key: integer, left: Tree?, right: Tree? }` `fn main() { a = Tree { key: 4 }; t = &a; k = t.key; println("{k}"); }`; `loft-suite/rules/binding/B-OutOfLine/a-link-that-never-steps-reads-its-locals-own-type.loft` | @C183's choice of which locals |
+| P4-D30 | Defect (a leak; `main` too, both backends) — **fixed** — found by the re-run | an update exit one of whose fields is an update itself, `Tree { right: Tree { key: 9, ..t }, ..t }`, never released the inner literal's store: the two passes number the `__ref_p2_N` work-refs in different orders, and pass 1's never-free mark for the outer literal (built in the caller's buffer) landed on the inner one.  `work_refs_p2` clears the mark at the mint, as `work_refs` does | `inplace/i03` (a rotation), `rotm/` (23 cells, scratch, in the guard); the records checker reports it on `main` | the builder; guard `loft-suite/rules/ownership/O-Derived/an-update-nested-in-an-update-exit-releases-its-own-store` |
 | P4-N2 | The bar — **recorded**: E1 and E2 read WONTFIX by design with the timings | OCAML_BAR E1 and E2 read "not measured": measured here — the kept old list and the kept old tree are copied whole; the by-index form shares | `cost/t09`, `t12`, `e12` | the tier's verdict is C17's |
 
 Noted, not examined: under `LOFT_STRICT_STORES=1` alone the reducer over an 80 KB state
@@ -374,20 +398,19 @@ stops at the 1 GiB store limit after 13,413 steps (13,413 stores of the state co
 use), where the plain interpreter runs 20,000 inside the same limit; `t04` is sized to
 fit the mode.
 
-## The re-run on the build of P4-R1
+## The re-run on the build
 
-On `main` at `dc17c73ce` (2026-12-08), which carries the builder's work on this pass.
+On `tuxedo-loft2` at the receipt of P4-D30, which carries every fix and build of this pass
+(`main` once it is merged; the first re-run, on `main` at `dc17c73ce` on 2026-12-08, read
+140 of 144 cells and 68 of 84).
 
-- **The cells**: 144 in this pass's directories, **140 right** on the interpreter with
-  the store checks on and on `--native`, alike.  The four: `cost/d01` and `d02` (P4-D1),
-  `cross/c06` (P4-G2), `library/l02` (P4-V1).
-- **The view matrix**: **68 of 84 as ruled** on both backends, where it read 60.  The
-  16: a loop variable assigned a variable or a call's result frees a store twice (12,
-  P4-D4), and a `&` parameter as the base of an update is refused (4, P4-G1).
-- **Confirmed fixed**: P4-D2 (the eight `literal/` cells answer), P4-D3, P4-D5, and
-  P4-L3 — built as `dead-assignment`, so `view/r03` now expects that name.
-- **Open**: P4-D1, P4-D4, P4-G1, P4-G2, P4-V1; the costs P4-N1 and P4-N3; the two
-  sentences of LOFT_DATA.md (P4-L1, P4-L2); the message of P4-K1.
+- **The cells**: 148 in this pass's directories (`pair/`, `cross/`, `library/`,
+  `inplace/`, `docs/`, `literal/`, `cost/`, `view/`), **148 right** on the interpreter
+  with the store checks on (`LOFT_STRICT_STORES`, `LOFT_POISON`) and on `--native`, the
+  store records clean on every one.  The re-run found P4-D30 (`inplace/i03`, a leak).
+- **The view matrix**: **84 of 84 as ruled** on both backends — 56 rebind, 28 write.
+- **Open**: nothing of this pass.  What stays a cost is written above (`s04` as written
+  keeps its copy); what was left out is the next section.
 
 ## Not crossed
 

@@ -1211,6 +1211,61 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
   el_par::par_for(e, vars, el_par::Walk { src_id: h.src_id, id: h.id, x: mx, vec: mat, elem: elem, var_tp: el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, [vdep]), loop_nr: loop_nr }, par, h.body)
 }
 
+// `@FR-I-Comp` into a KEYED destination (`(Col-Insert)`): a literal takes its destination's
+// type, and a comprehension is a literal — but it cannot know a record's key before its body
+// has run, so it never builds THROUGH the keyed collection.  It builds a `vector<E>` of its own
+// (`out`, released by its scope) and files each record by its key with `OpFillKeyed`; `clear`
+// (what an `=` releases) runs after the build, so a body reading the destination reads what it
+// held.  `parent` / `parent_kt` / `field` name the destination as `OpFillKeyed` does: a local,
+// a `&` parameter or a capture is the collection itself (`parent_kt < 0`, field 65535).
+pub fn comprehension_filed(e: el::El, vars: el_vars::Vars, n: integer, keyed: ir::TypeT, clear: vector<ir::Node>, parent: ir::Node, parent_kt: integer = -1, field: integer = 65535) -> Ex {
+  kt = el_types::without_deps(el_types::base(el_types::peel_link(el_types::base(keyed))));
+  kd = el_types::keyed_elem(kt);
+  elem = ir::TyReference { n: if kd < 0 { 0 } else { kd }, dep: [] };
+  cat = match e.p.nodes[n] { SComprehension { at } => at, _ => 0 };
+  nm = if kd < 0 { "" } else { el_types::elem_name(e, elem) };
+  if nm != "" && cat > 0 && el_schema::wants_vector_def(e, nm) {
+    el_schema::make_vector_def(e, elem, nm, el::pos_at(e, cat - 1), true);
+  }
+  out = el_vars::create_unique(vars, "vec", ir::TyVector { inner: elem, dep: [] });
+  built = comprehension_into(e, vars, out, n, declared: elem);
+  if e.first_pass || kd < 0 {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  knr = el_schema::keyed_type(e, kt);
+  fill = el::cl(e, "OpFillKeyed", [parent, ir::NdVar { n: out }, ir::NdInt { n: knr }, ir::NdInt { n: if parent_kt < 0 { knr } else { parent_kt } }, ir::NdInt { n: field }]);
+  ex(ir::NdInsert { items: [built.code] + clear + [fill] }, ir::TyVoid)
+}
+
+// A comprehension in a position that expects a keyed collection — a function's tail under a
+// keyed result, a value read against a keyed type — answers that collection: an accumulator of
+// its own (`_kvb_N`, nulled at the head as a work reference, as `keyed_literal`'s is) filed by
+// `comprehension_filed`.  Null where the position expects no dense keyed collection.
+pub fn comprehension_keyed_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex? {
+  result = if e.context >= 0 { el::def(e, e.context).returned[0] ?? ir::TyVoid } else { ir::TyVoid };
+  ct = if vars.expect_node == n && keyed_kind(el_types::base(vars.expect)) && !(vars.expect is TyOptional) {
+    el_types::without_deps(el_types::base(vars.expect))
+  } else if keyed_kind(el_types::base(result)) && !(result is TyOptional) && el_ex_deliver::tail_syntax(e, vars.body) == n {
+    el_types::without_deps(el_types::base(result))
+  } else {
+    ir::TyVoid
+  };
+  if ct is TyVoid || ct is TyVector {
+    return null;
+  }
+  kvb = el_vars::create_unique(vars, "_kvb", ct);
+  if !e.first_pass {
+    el_vars::register_work_ref(vars, kvb);
+  }
+  f = comprehension_filed(e, vars, n, ct, [], ir::NdVar { n: kvb });
+  if e.first_pass {
+    return ex(ir::NdNull, ct);
+  }
+  items = match f.code { NdInsert { items: fi } => fi, _ => [] };
+  ops = [el_ir::v_set(kvb, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: kvb }, ir::NdInt { n: el_schema::keyed_type(e, ct) }])] + items + [ir::NdVar { n: kvb }];
+  ex(el_ir::v_block(ops, ct, "Vector"), ct)
+}
+
 pub fn comprehension_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   declared = if vars.expect_node == n { match el_types::base(vars.expect) { TyVector { inner: dei } => dei, _ => ir::TyUnknown { n: 0 } } } else { ir::TyUnknown { n: 0 } };
   v = el_vars::create_unique(vars, "vec", ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] });

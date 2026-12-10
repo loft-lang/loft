@@ -895,7 +895,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       el_ex_into::defer_forward_literal_fields(e, vars, name, fields);
       ex(ir::NdNull, ir::TyUnknown { n: 0 })
     } else {
-      el_ex_object::object_expr(e, vars, name, member, fields, base)
+      el_ex_object::object_expr(e, vars, name, member, fields, base, lit_at: sla, lit_node: n)
     },
     SFor { at: _ } => el_ex_loop::for_expr(e, vars, n),
     SWhile { cond, body } => el_ex_pattern::while_expr(e, vars, cond, body),
@@ -957,7 +957,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if kl != null { kl! } else if len(items) == 0 { ex(ir::NdInsert { items: [ir::NdNull] }, ir::TyUnknown { n: 0 }) } else if !el_types::is_unknown(tail_elem) { el_ex_pattern::vector_value(e, vars, n, elem: tail_elem).x } else { el_ex_pattern::vector_value(e, vars, n, hinted: vars.bare_literal != n).x }
     },
     SYield { from, e: ye } => el_ex_loop::yield_expr(e, vars, from, ye),
-    SComprehension { at: _ } => el_ex_loop::comprehension_value(e, vars, n),
+    SComprehension { at: _ } => el_ex_loop::comprehension_keyed_value(e, vars, n) ?? el_ex_loop::comprehension_value(e, vars, n),
     SAs { at, e: ae, tp: at_tp, checked } => {
       // (Whether the cast is a bind's value, read into its destination: `cast_bind_read`.)
       vars.cast_bind_read = n == vars.read_into && vars.bind_rhs;
@@ -1699,7 +1699,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         // through that.
         // (On the second pass only, as Rust binds it: a first-pass mint would number the
         // function's later variables one off.)
-        if !e.first_pass && !call && cme != null && el_ex_bind::runs_a_call(e, cme!) {
+        // (So is one reached through an unwrap, `t.left!.v += [7]`: its `ncr` block runs a test
+        // and a panic.)
+        if !e.first_pass && !call && cme != null && (el_ex_bind::runs_a_call(e, cme!) || el_ex_bind::unwraps(e, cme!)) {
           return el_ex_bind::place_through_discharge(e, vars, op, target, cme!, rhs!);
         }
       },
@@ -2680,6 +2682,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   if e.p.nodes[rhs!] is SVecLit {
     return el_ex_pattern::vector_into(e, vars, v, rhs!, ir::TyUnknown { n: 0 });
   }
+  // (A keyed local is filed record by record from a vector of its own, `comprehension_filed`,
+  // its old store released after the build reads it.)
+  kcur0 = el_vars::tp(vars, v);
+  if e.p.nodes[rhs!] is SComprehension && keyed_kind(el_types::base(kcur0)) && !(el_types::base(kcur0) is TyVector) && !(kcur0 is TyOptional) && !vars.vars[v].argument {
+    el_vars::drop_use(vars, v);
+    return el_ex_loop::comprehension_filed(e, vars, rhs!, kcur0, [el_ir::v_set(v, ir::NdNull)], ir::NdVar { n: v });
+  }
   if e.p.nodes[rhs!] is SComprehension {
     return el_ex_loop::comprehension_into(e, vars, v, rhs!);
   }
@@ -3264,6 +3273,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       },
       _ => {}
     }
+  }
+  // @C194 — a loop variable rebound to a record of its own: built apart.
+  if op == "=" {
+    x = el_ex_bind::rebind_loop_var_apart(e, vars, v, x, rhs != null && match e.p.nodes[rhs!] { SUnary { op: ao } => ao == "&", _ => false });
   }
   // `Parser::change_var`: a record local never borrows itself — `d = step(d, k)` answers a
   // borrow of `d`, and that dep is left out of `d`'s own type.

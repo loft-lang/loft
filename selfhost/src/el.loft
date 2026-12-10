@@ -170,6 +170,9 @@ pub struct El {
   // The functions whose return buffer the first pass renamed onto a `MaterializeView` work ref
   // (`view_tail`) rather than a call's own buffer: a mid-body literal there keeps its work ref.
   pub view_renamed: vector<integer>,
+  // The type variable the last generic literal's fields left unbound (`literal_instance`), or
+  // -1: the variable its "cannot tell what T is" error names.
+  pub lit_unbound: integer,
   // The function the second pass is reading hands one of its parameters back from a tail (a
   // bare name in a tail or an arm): Rust's first pass gave its result that borrow, so a call of
   // it inside its own body gives no store away (`call_gives_away_its_store`).
@@ -385,6 +388,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     owed_buffer: [],
     p1_untyped_tail: [],
     view_renamed: [],
+    lit_unbound: -1,
     lambda_roots: [],
     declared_lambdas: [],
     lambda_next: [],

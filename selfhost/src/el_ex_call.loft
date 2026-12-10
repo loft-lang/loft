@@ -474,6 +474,23 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
         wrap_rows += [el::def(e, wd).known_type, el::def(e, wmd).known_type];
       }
     }
+    // A record of a generic struct over the variable (`q: Bag<T>`) is the closed instance's
+    // record (`Bag<integer>`): a row the template baked for it (a materialised copy's
+    // `OpDatabase` / `OpCopyRecord`) names the instance's row.
+    // (A `&` parameter, `p: &Pair<T>`, by the record it links.)
+    gst = el_types::base(el_types::peel_link(el_types::base(v.type_def[0] ?? ir::TyVoid)));
+    gsd = match gst { TyReference { n: gn } => gn, _ => -1 };
+    gcd = match el_types::base(el_types::peel_link(el_types::base(t))) { TyReference { n: gc } => gc, _ => -1 };
+    if gsd >= 0 && gcd >= 0 && gsd != gcd && el_types::type_mentions(e, gst, h) {
+      if el::def(e, gcd).known_type == el_schema::NO_TYPE {
+        el_schema::lay_out_late(e, gcd);
+      }
+      gsk = el::def(e, gsd).known_type;
+      gck = el::def(e, gcd).known_type;
+      if gsk != el::NO_TYPE && gck != el::NO_TYPE && gsk != gck && !wrap_rows.contains(gsk) {
+        wrap_rows += [gsk, gck];
+      }
+    }
     c = v;
     c.type_def = [t];
     f.variables += [c];
@@ -1823,8 +1840,8 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
 // body hands back (`yields_var`) into one `___ret_copy_N` of the instance's own,
 // `OpReplaceVector(copy, p, <the append's element row>)` where it is answered, and of each other
 // vector local answered there; the tail blocks typed as the owned vector.  The borrowed-parameter
-// verdict (`return_ownership`) and the rebind of a `T`-typed local (`rewrite_generic_vector_binds`)
-// are not carried.
+// verdict (`return_ownership`), the rebind of a `T`-typed local (`rewrite_generic_vector_binds`)
+// and the copy of a returned view (`owned_return_views`) are not carried.
 pub fn promote_monomorph_vector_return(e: el::El, d: integer) {
   code = el::def(e, d).code[0] ?? ir::NdNull;
   bl = match code {
@@ -1841,10 +1858,12 @@ pub fn promote_monomorph_vector_return(e: el::El, d: integer) {
       yielded += [ai];
     }
   }
-  if len(yielded) == 0 {
+  rebound = locals_returned_from_another_store(e, vars, bl.operators);
+  if len(yielded) == 0 && len(rebound) == 0 {
     return;
   }
-  elm = match el_types::base(el_vars::tp(vars, yielded[0]!)) { TyVector { inner } => inner, _ => ir::TyVoid };
+  first = if len(yielded) > 0 { yielded[0]! } else { rebound[0]! };
+  elm = match el_types::base(el_vars::tp(vars, first)) { TyVector { inner } => inner, _ => ir::TyVoid };
   owned = ir::TyVector { inner: elm, dep: [] };
   ctx = e.context;
   e.context = d;
@@ -1861,6 +1880,69 @@ pub fn promote_monomorph_vector_return(e: el::El, d: integer) {
   e.context = ctx;
   e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
   e.b.data.definitions[d].variables = el_vars::stored(vars);
+}
+
+// port: control.rs locals_returned_from_another_store — `@FR-H-Read`: a vector local the body
+// answers whose binds put it in more than one store, or in a store its deps do not name
+// (`r = []; for x in v { r = [x] + r; } r` holds the first bind's store when the loop ran no
+// round), is handed up as a copy, every store it held freed as any local's is.
+fn locals_returned_from_another_store(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> vector<integer> {
+  out: vector<integer> = [];
+  for y in 0..len(vars.vars) {
+    if !vars.vars[y].argument && el_types::base(el_vars::tp(vars, y)) is TyVector && yields_var(ops, y) {
+      stores: vector<integer> = [];
+      for o in ops {
+        bound_stores(e, o, y, stores);
+      }
+      deps: vector<integer> = [];
+      for dp in el_types::deps(el_vars::tp(vars, y)) {
+        if !deps.contains(dp) {
+          deps += [dp];
+        }
+      }
+      if len(stores) > 0 && !same_set(stores, deps) {
+        out += [y];
+      }
+    }
+  }
+  out
+}
+
+fn same_set(a: vector<integer>, b: vector<integer>) -> boolean {
+  len(a) == len(b) && len([for x in a if !b.contains(x) { 1 }]) == 0
+}
+
+// port: control.rs bound_stores — the `s` of each `x = OpGetField(s, …)`, the shape a whole
+// write of a vector local lowers to.  (A bind of any other shape, a call's answer, is not
+// counted: an empty answer means "not known here" and leaves the return alone.)
+fn bound_stores(e: el::El, n: ir::Node, x: integer, out: &vector<integer>) {
+  match n {
+    NdSpan { inner } => bound_stores(e, inner, x, out),
+    NdSet { var, inner } => {
+      if var == x {
+        match el_ir::unspan(inner) {
+          NdCall { def_nr, args } => {
+            if el::def(e, def_nr).name == "OpGetField" && len(args) > 0 {
+              match el_ir::unspan(args[0]!) {
+                NdVar { n: s } => { if !out.contains(s) { out += [s]; } },
+                _ => {}
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+      bound_stores(e, inner, x, out);
+    },
+    NdCall { args } => { for a in args { bound_stores(e, a, x, out); } },
+    NdInsert { items } => { for a in items { bound_stores(e, a, x, out); } },
+    NdBlock { block } => { for a in block[0].operators { bound_stores(e, a, x, out); } },
+    NdLoop { block } => { for a in block[0].operators { bound_stores(e, a, x, out); } },
+    NdReturn { inner } => bound_stores(e, inner, x, out),
+    NdDrop { inner } => bound_stores(e, inner, x, out),
+    NdIf { cond, t, f } => { bound_stores(e, cond, x, out); bound_stores(e, t, x, out); bound_stores(e, f, x, out); },
+    _ => {}
+  }
 }
 
 // One pass over the body's ops (each not at the tail), then the last op again as the tail.
