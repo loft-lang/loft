@@ -964,7 +964,7 @@ impl Summary {
             }
             (Buf(b), Args(m)) | (Args(m), Buf(b))
                 if buf_arg_summary()
-                    && bit(b).is_some_and(|y| m & y != 0 && (m & !y).count_ones() == 1) =>
+                    && bit(b).is_some_and(|y| m & y != 0 && (m & !y).is_power_of_two()) =>
             {
                 let rest = m & !bit(b).unwrap_or(0);
                 BufArg(b, rest.trailing_zeros() as u16)
