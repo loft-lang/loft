@@ -37,6 +37,22 @@ pub fn name(f: ir::Function, v: integer) -> text {
   if x == null { "??" } else { x.name }
 }
 
+// port: variables/mod.rs fn written_name — the name as the author wrote it, without the
+// `#<n>` a split binding carries (`e#900028` is the author's `e`).
+pub fn written_name(f: ir::Function, v: integer) -> text {
+  nm = name(f, v);
+  h = nm.rfind("#");
+  if h == null || h! == 0 || h! + 1 >= len(nm) {
+    return nm;
+  }
+  for ch in nm[h! + 1..] {
+    if ch < '0' || ch > '9' {
+      return nm;
+    }
+  }
+  nm[0..h!]
+}
+
 // port: variables/mod.rs fn is_argument
 pub fn is_argument(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
@@ -59,6 +75,12 @@ pub fn is_captured(f: ir::Function, v: integer) -> boolean {
 pub fn was_loop_var(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
   if x == null { false } else { x.was_loop_var }
+}
+
+// port: `Function::pattern_captures` (`@FR-P-Cap-View`) — is `v` a pattern's capture?
+pub fn is_pattern_capture(f: ir::Function, v: integer) -> boolean {
+  x = f.variables[v];
+  if x == null { false } else { x.pattern_capture }
 }
 
 // port: variables/mod.rs fn is_ref_home — `@FR-H-RefHome`, a store a stored reference names.
@@ -518,6 +540,7 @@ pub fn copy_var(v: ir::Variable) -> ir::Variable {
   n.scope = v.scope;
   n.arm_consumed = v.arm_consumed;
   n.was_loop_var = v.was_loop_var;
+  n.pattern_capture = v.pattern_capture;
   n.place_buffer = v.place_buffer;
   n.ref_home = v.ref_home;
   n.viewed = [for d in v.viewed { d }];

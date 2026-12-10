@@ -324,6 +324,9 @@ pub(crate) const VAR_AMP_LINK: u32 = 77;
 /// `Function::is_materialised`, per variable: the copy arms of both backends and the scope
 /// pass's owner witness read it.
 pub(crate) const VAR_MATERIALISED: u32 = 78;
+/// `Function::pattern_captures`, per variable (`@FR-P-Cap-View`): a pattern's capture is a view,
+/// never a plain bind, so the copy rule leaves it out; the loft port's scope pass reads it.
+pub(crate) const VAR_PATTERN_CAPTURE: u32 = 79;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in
 /// `Definition`, never stored in a vector).
@@ -1818,6 +1821,7 @@ mod tests {
         assert_eq!(pos(ids.variable, "walk_scratch"), VAR_WALK_SCRATCH);
         assert_eq!(pos(ids.variable, "amp_link"), VAR_AMP_LINK);
         assert_eq!(pos(ids.variable, "materialised"), VAR_MATERIALISED);
+        assert_eq!(pos(ids.variable, "pattern_capture"), VAR_PATTERN_CAPTURE);
         assert_eq!(pos(ids.variable, "viewed"), VAR_VIEWED);
         assert_eq!(pos(ids.variable, "join_owners"), VAR_JOIN_OWNERS);
 

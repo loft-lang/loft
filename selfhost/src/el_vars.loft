@@ -212,6 +212,9 @@ pub struct Vars {
   pub active_loops: vector<integer>,
   // `Variable::was_loop_var`: every variable that has served as a loop's, kept across passes.
   pub loop_vars: vector<integer>,
+  // `Function::pattern_captures` (`@FR-P-Cap-View`): a pattern's captures, views the copy rule
+  // leaves out; kept across passes.
+  pub pattern_captures: vector<integer>,
   // The `x#count` counter a body asked of an open loop (`Function::loop_count_of`), by its loop
   // variable.
   pub loop_counts: vector<LoopCounter>,
@@ -1675,6 +1678,11 @@ pub fn stored(v: Vars) -> ir::Function {
   for l in v.loop_vars {
     if l >= 0 && l < len(f.variables) {
       f.variables[l].was_loop_var = true;
+    }
+  }
+  for c in v.pattern_captures {
+    if c >= 0 && c < len(f.variables) {
+      f.variables[c].pattern_capture = true;
     }
   }
   for n in v.names {

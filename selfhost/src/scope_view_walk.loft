@@ -195,8 +195,8 @@ pub struct ViewEnd {
 // port: reshape_refusals.rs fn def_reshape_hazards, the walk of part (1): every view used after a
 // disturbance of its container, the copy rule off, with the body's function-value facts and the
 // definition's first line.
-pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, defs: own::Defs, line: integer) -> vector<ViewEnd> {
-  w = new_walk(b, code, f, dmap, false);
+pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, defs: own::Defs, line: integer, copy_on: boolean) -> vector<ViewEnd> {
+  w = new_walk(b, code, f, dmap, copy_on);
   w.defs = defs;
   w.line = line;
   walk_block(w, b, [code]);
@@ -2229,7 +2229,7 @@ pub fn is_plain_bind(f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
   }
   nm = scope_fn::name(f, v);
   vr = f.variables[v]!;
-  if nm.starts_with("_") || scope_fn::is_compiler_generated(f, v) || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) || is_place_link(f, v) || vr.amp_link || scope_fn::was_loop_var(f, v) || nm.contains("#") {
+  if nm.starts_with("_") || scope_fn::is_compiler_generated(f, v) || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) || is_place_link(f, v) || vr.amp_link || scope_fn::was_loop_var(f, v) || scope_fn::is_pattern_capture(f, v) {
     return false;
   }
   // Keyed view / `&` container link (`h2 = &h` keeps deps, whereas plain `h2 = h` copies with no deps).

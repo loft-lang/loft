@@ -239,6 +239,9 @@ pub struct Variable {
   // `@FR-B-Copy` — the view walk materialised it: its projection binds copy
   // (`Function::is_materialised`): read by both backends' copy arms and the owner witness
   pub materialised: boolean,
+  // `@FR-P-Cap-View` — a pattern's capture (`Function::pattern_captures`): a view, never a plain
+  // bind, so the copy rule leaves it out; read by the scope pass
+  pub pattern_capture: boolean,
   // @PLN91 — the deps each earlier bind of it ended with (`Variable::viewed`, the parse's
   // record of what a rebind on one path leaves live on another): read by the scope pass
   pub viewed: vector<integer>,
