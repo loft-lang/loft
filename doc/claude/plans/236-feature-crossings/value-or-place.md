@@ -471,14 +471,30 @@ Each is the owner's; the first two decide how far the rule reaches.
    | LR — refused by every route | refused | refused | refused | the rule's sentence is about the NAME and not about one statement: a link to a binder name is not written whole and is not handed to a `&` parameter, and a closure does not assign one.  `l04` stays, with a new reason |
    | LP — the route writes what the name stands for | `9 9`: the caller's record is replaced | `3 1`, as today | `9 9` both | `(B-Ref-Write)` as written, with the rule's table: a link to a shared name links the place.  A function replaces its caller's record with no `&` in its signature, and `n = 3` is one `&` away |
 
-   The cures under LR compile today and answer as computed by hand: the forwarding
+   **LF — the link itself is refused** (the owner's question, 2026-12-10: *"a & indicates
+   that we override the origin directly.  Should we forbid the & on there directly?"*).
+   A parameter, a loop variable or a capture that is not itself a link is not the source
+   of a `&`: not of a bind (`l = &p`), not as the argument of a `&` parameter (`set(p)`),
+   not as the receiver of a method whose `self` is a link (`p.reset()`, which cuts today
+   with no `&` written at the call: `l14`, `9 1`).  Against LR:
+
+   | | LR | LF |
+   |---|---|---|
+   | decided from | whether the link is written whole, so for a call from the callee's BODY, as @C186 is | the line itself and the callee's signature |
+   | `l = &p` that is only read or written by field | allowed | refused; it says nothing `p` does not |
+   | `inc(n)` with `inc(q: &integer) { q += 1; }` on a scalar parameter | open: is that a whole write? | refused; a local is the working value (`l11`) |
+   | what stays | — | a link to a PART of the name (`l = &p.inner`, `l12`: `9 9 \| 9 9`) and a `&` parameter handed on or linked (`l13`: `9 9 \| 9 9`) |
+
+   The cures compile today and answer as computed by hand: the forwarding
    function says `&` itself (`l09`: `9 9`), the element is linked by its place
    (`l10`: `9 9`), a local is the working value (`l11`: `3 1 \| 9 1`).
 
-   **Recommended: LR.**  Point 1 already lets `⊕=` replace a record through a plain name;
+   **Recommended: LF.**  Point 1 already lets `⊕=` replace a record through a plain name;
    LP would add `=` by one more token and leave the refusal of `p = …` a matter of
-   spelling.  Under LR what a signature without `&` promises is still: no `=` reaches the
-   caller's record.  Not crossed: a pattern capture on the three routes, a capture in a
+   spelling.  LR and LF both keep what a signature without `&` promises — no `=` reaches
+   the caller's record — and LF does it without reading a callee's body, in one sentence:
+   *a link is made of a local, of a part, or of a link.*  How many calls hand a plain
+   parameter or a loop variable to a `&` parameter is not counted.  Not crossed: a pattern capture on the three routes, a capture in a
    closure of a loop variable, and a link to a PART of a binder name (`l = &p.inner`),
    which names a place of the caller's and is not this question.
 
@@ -531,7 +547,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
 - **Measured, point 3**: `d01`–`d12`, the same build and backends.
 - **Measured, point 5**: `c01`–`c07`, the same build and backends.
-- **Measured, point 8**: `l01`–`l11`, the same build and backends.
+- **Measured, point 8**: `l01`–`l14`, the same build and backends.
 - **Measured, point 7**: `k01`–`k07`, the same build and backends.
 - **Measured, point 6**: `t01`–`t03` and `r01`, the same build and backends.
 - **Counted, as upper bounds**: the census rows, as said above them.
