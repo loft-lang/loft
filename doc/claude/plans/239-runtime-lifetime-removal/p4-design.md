@@ -836,11 +836,28 @@ that does not weigh what it displaces; every answer hash is unchanged.
   runtime lines — under clang the new unit is as fast or faster); `text2d/*` +18 % on the ship
   lane only, the checked lane unchanged (gcc shape, unconfirmed).
 
-**S5c — a variant takes a site only where it costs less than what it displaces (S).**  The copy
-variant leaves a stored-back rebind whose call hands the rebound local as its own buffer; the
-moved variant leaves a local `loop_records` keeps across passes (a loop-declared record minted
-by a literal).  *Cells:* the two routines' shapes, timed on `--ship` against the switches.
-*Red if wrong:* `delete_range` and `forms_upto` back within 15 % of the 12-05 row, no answer moved.
+**S5c — a variant takes a site only where it costs less than what it displaces (S) — BUILT.**
+Both rewrites a variant displaced are decided after it, on the settled IR, so the variant pass
+asks each one's own admission in the form the parser's bodies already answer:
+- *`@FR-R-Rebind`:* `decide` answers a stored-back rebind into a callee that fills a plain
+  `__retbuf` as R-Rebind's site BEFORE its ownership questions.  On the parser's body a local
+  first bound from a call that may answer its argument (`do_d = delete_range(d, 0, 0)`) still
+  names that argument, so `owns_store` declined the site and handed it to `decide_copy`.
+- *`@FR-R-LoopRecord`:* `decide_bound` leaves a record the loop keeps (`variants::loop_kept`):
+  an author's dense struct local (`loop_records::record_candidate`, the clause loop_records
+  asks too) mentioned only inside one outermost loop, minted there by a literal or bound once
+  from a constructor `@FR-R-CtorLiteral` turns into its literal.  `ctor_literal::is_constructor`
+  answers on the parser's body: a scalar leaf's call in a field value is the `Inline` block
+  `@FR-R-InlineLeaf` makes of it (`leaf_inline::is_scalar_leaf`), and the rewrite's own gate
+  (`runs`: not under the test runner, not an open world) holds.  A record bound from any other
+  call is the callee's to build every pass, and the move stays.
+*Cells:* `tests/scripts/239-a-variant-leaves-a-rebind-and-a-loop-record.loft`, its decisions
+pinned by `answer_guards::a_variant_leaves_a_rebind_and_a_loop_record` (falsified at
+5eaddd59b3, each half); S5's own pin moved for m2/m4/m5, whose `fm_new` loop records are kept
+when the program compiles whole.  *Measured* (`--ship`, gcc, 2026-12-10): `forms_upto` 250k ns,
+6 % under the 12-05 row; `delete_range` 714k, under the no-copy-variant build (778k) and 26 %
+over the 12-05 row — the residue that build already showed, gcc code shape (clang +2 %).  No
+answer moved.
 
 **S7 — function values answer their buffer by type (S).** A function value's code pointer names
 a body whose every exit answers an owned value in the caller's buffer (the copy body, made for

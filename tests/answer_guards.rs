@@ -598,7 +598,7 @@ fn bc_section<'a>(listing: &'a str, name: &str) -> &'a str {
 /// whole record into a buffer of its own on every call), while the first bind, a join, takes
 /// the copy variant.  `cf = canon(ef)` with `ef` built afresh on every pass of a loop does not
 /// hand `ef` to the moved variant, which would free the record `@FR-R-LoopRecord` keeps.
-/// @falsified-at: 4995930310 — each half switched off FAILS: the rebind ahead of the ownership
+/// @falsified-at: 5eaddd59b3 — each half switched off FAILS: the rebind ahead of the ownership
 ///   questions (edits' rebind calls `cut@cp1`) and the loop record left to its loop (upto calls
 ///   `canon@mv1`).  CHANNEL: the bytecode listing.  HOLDS: the program's own asserts.
 #[test]
