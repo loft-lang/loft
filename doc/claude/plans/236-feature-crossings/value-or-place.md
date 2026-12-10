@@ -7,8 +7,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 **Status: analysis with the owner's direction of 2026-12-10, on `tuxedo-loft2` at
 `8328a3f2`; the cells of point 2 on `a3d38b08`.  The direction is not yet a numbered ruling
-and nothing here is built.**  The five points first put and points 6 and 7 are ruled or closed; one the
-cells raised, point 8, is still the owner's ([§ Still open](#still-open)), two gaps have to close before
+and nothing here is built.**  The five points first put and points 6, 7 and 8 are ruled or closed; none
+is open ([§ Still open](#still-open)), two gaps have to close before
 the rule can be built ([§ What must be built first](#what-must-be-built-first)), and four
 defects are for the builder stream ([§ Found on the way](#found-on-the-way)).  The
 interpreter and `--native` agree on every measured answer below.
@@ -450,7 +450,11 @@ Each is the owner's; the first two decide how far the rule reaches.
    (2026-09-28, loft#1716), it needs no knowledge the callee lacks, and it leaves the
    usual operator working.  What it gives up is said in its row.
 
-8. **A whole write that reaches a binder name by another route.**  The rule refuses
+8. **A whole write that reaches a binder name by another route.**  **Ruled (owner,
+   2026-12-10): LF** — *"we have a slightly different meaning on & than most languages.
+   This is not a pointer, it is the syntax that allows to override the original
+   parameter."*  So a name that may not be overridden is not the source of a `&`; read
+   here as covering a link receiver too (`l14`).  The rule refuses
    `p = …` on a parameter, a loop variable and a capture.  Three routes reach the same
    name without that statement: a link bound to it (`l = &p; l = …`), a `&` parameter it
    is handed to (`set(p)`), and a closure that captures it.  Today (`l01`–`l08`, both
