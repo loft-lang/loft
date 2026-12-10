@@ -435,7 +435,7 @@ static void loft_show_refs(loft_cx *cx, loft_text *s, const loft_ref *e, uint32_
         }
         /* `@FR-F-Render-Ref` — a keyed element's segment is its POSITION in this list. */
         loft_rr_push_index(cx, i);
-        f(cx, s, e[i], fmt, ind + 1);
+        loft_show_nested(cx, s, f, e[i], fmt, ind + 1);
         loft_rr_pop(cx);
     }
     if (pretty) loft_push_char(cx, s, ' ');

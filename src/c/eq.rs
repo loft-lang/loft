@@ -153,11 +153,25 @@ impl Cx<'_> {
                     );
                 }
                 Parts::Vector(elem) | Parts::Sorted(elem, _) => {
+                    // `@FR-F-Render-Child` — an element that can nest is compared from the
+                    // loop (`Stores::eq_element`).
+                    let nest = *elem > 6
+                        && !matches!(
+                            self.stores.types[*elem as usize].parts,
+                            Parts::Byte(..)
+                                | Parts::Short(..)
+                                | Parts::ShortRaw(..)
+                                | Parts::Int(..)
+                                | Parts::IntRaw(..)
+                                | Parts::DbRef
+                                | Parts::Base
+                        );
                     let _ = writeln!(
                         out,
-                        "    return loft_eq_vector(cx, a, b, {}, {});",
+                        "    return loft_eq_vector(cx, a, b, {}, {}, {});",
                         self.stores.size(*elem),
-                        Self::eq_fn(*elem)
+                        Self::eq_fn(*elem),
+                        i32::from(nest)
                     );
                 }
                 Parts::ChildRec(elem) => {

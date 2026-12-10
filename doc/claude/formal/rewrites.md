@@ -5191,8 +5191,10 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  `LOFT_NO_MOVE_CHILD=1`; guard
                  `loft-suite/rules/binding/B-OutOfLine/an-unlink-moves-and-a-literal-is-built-in-its-child.loft`.
 
-  (R-NoThreads)  a C unit that runs no `par` loop on threads (`loft_par_run`) and reaches no
-                 engine kernel — the two ways loft code runs on a second thread — is
+  (R-NoThreads)  a C unit that runs no `par` loop on threads (`loft_par_run`), reaches no
+                 engine kernel, and renders or typed-reads no type that nests (a deep walk
+                 continues on a fresh thread stack, `loft_deep_call`) — the three ways loft
+                 code runs on a second thread — is
                  compiled with `LOFT_NO_THREADS`: it starts no thread and links no thread
                  library (`LOFT_THREADS` stays undefined, `loft_cc.h`).  Its loft code runs on
                  one thread either way, so nothing observable changes.  Switch

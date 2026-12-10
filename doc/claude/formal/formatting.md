@@ -196,9 +196,14 @@ two forms are the same text.  Inside a record or a vector a null of every type i
 ```
   (F-Render-Child) an out-of-line field (layout.md `L-OutOfLine`) renders as the value it
               holds — the nested record or variant, or `null` — in every mode, and the text
-              parse reads that form back into a fresh child.  No walk is deeper than the data's
-              nesting: a record's LAST field's child is rendered, copied, compared and released
-              as a loop, so a list of any length takes no stack per link.
+              parse reads that form back into a fresh child.  Data of any depth is read,
+              rendered, copied, compared and released, whatever it nests through: a record's
+              LAST field's child is walked as a loop, so a list of any length takes no stack per
+              link, and so are a collection's elements when == or a copy meets them; a render
+              and a typed read, which go one call deeper per other level, take no more of one
+              stack than a bounded number of levels — past it the interpreter walks again on a
+              stack sized to the data, and C continues on a fresh stack every segment.  The
+              depth of a document read is the input's to choose, so no depth is refused.
 ```
 
 ### A reference renders as a pointer to its target

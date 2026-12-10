@@ -958,6 +958,27 @@ static int loft_rd_value_wrapper(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs
     return 1;
 }
 
+/* One array element read one level deeper: `@FR-F-Render-Child` — every nesting a typed read
+ * recurses through passes an array, so this is where it moves to a fresh stack
+ * (`loft_deep_call`). */
+typedef struct {
+    loft_cx *cx;
+    loft_pw *w;
+    loft_jp *p;
+    loft_werrs *errs;
+    size_t next, at;
+    uint16_t content;
+    loft_ref res;
+    loft_jfault *f;
+    int ok;
+} loft_pr_nest;
+static void loft_pr_nest_run(void *a) {
+    loft_pr_nest *n = (loft_pr_nest *) a;
+    n->cx->deep_level++;
+    n->ok = loft_pr_into(n->cx, n->w, n->p, n->errs, n->next, n->content, n->content, 0xFFFF, n->res, n->at, n->f);
+    n->cx->deep_level--;
+}
+
 /* `read_array`: the `[` is at the cursor. */
 static int loft_pr_array(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, uint16_t tp, uint16_t content, uint16_t rec_tp,
                          uint16_t field, loft_ref to, size_t at, loft_jfault *f) {
@@ -971,7 +992,20 @@ static int loft_pr_array(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, 
         size_t seen = errs->n;
         /* `@FR-F-Read-Ref` — an element's position is its segment of the path. */
         loft_rd_push_index(cx, idx);
-        if (!loft_pr_into(cx, w, p, errs, next, content, content, 0xFFFF, res, at, f)) return 0;
+        loft_pr_nest n;
+        n.cx = cx;
+        n.w = w;
+        n.p = p;
+        n.errs = errs;
+        n.next = next;
+        n.at = at;
+        n.content = content;
+        n.res = res;
+        n.f = f;
+        n.ok = 0;
+        if (loft_deep_turn(cx)) loft_deep_call(loft_pr_nest_run, &n);
+        else loft_pr_nest_run(&n);
+        if (!n.ok) return 0;
         loft_rd_pop(cx);
         /* The element itself did not fit when an error's path is still empty. */
         int misfit = 0;
