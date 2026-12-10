@@ -582,6 +582,29 @@ fn bc_section<'a>(listing: &'a str, name: &str) -> &'a str {
     &rest[..end]
 }
 
+/// @PLN239 P4 S5c (`@FR-R-Rebind`, `@FR-R-LoopRecord`, `@FR-O-Move`): a variant takes a call
+/// only where it costs less than what it displaces.  `dd = cut(dd, …)` stored back into a
+/// local first bound from a call that may answer its argument stays the shared callee's,
+/// which `@FR-R-Rebind` hands `dd`'s own record as its buffer (the copy variant would copy the
+/// whole record into a buffer of its own on every call), while the first bind, a join, takes
+/// the copy variant.  `cf = canon(ef)` with `ef` built afresh on every pass of a loop does not
+/// hand `ef` to the moved variant, which would free the record `@FR-R-LoopRecord` keeps.
+/// @falsified-at: 0000000000 — CHANNEL: the bytecode listing.  HOLDS: the program's own asserts.
+#[test]
+fn a_variant_leaves_a_rebind_and_a_loop_record() {
+    let on = introspect("239-a-variant-leaves-a-rebind-and-a-loop-record.loft", &[]);
+    let e = bc_section(&on, "n_edits");
+    assert!(
+        e.matches("fn=n_cut@cp1)").count() == 1 && e.matches("fn=n_cut)").count() == 1,
+        "edits' first bind calls cut@cp1 and its rebind the shared cut\n{e}"
+    );
+    let u = bc_section(&on, "n_upto");
+    assert!(
+        !u.contains("fn=n_canon@mv"),
+        "upto hands no loop record to canon's moved variant\n{u}"
+    );
+}
+
 /// @PLN239 P4 S6b (`@FR-O-Move`, `@FR-B-Copy`): a bind that copied its call's answer at run
 /// time (a store compare guarding the copy's source-free) — one of several parameters, or a field or checked element of one, else a record the
 /// callee made, also in an arm of a value `if` — calls the callee's copy variant and adopts its

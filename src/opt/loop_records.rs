@@ -882,6 +882,23 @@ pub(crate) fn loop_record_zeros(
 /// another local, a rebind), a `return` of it, a capture, a native op taking it otherwise, a
 /// declaration outside any loop, and — as for the loop buffers — a body with `yield` or `par`.
 /// The fallback is "not a loop record", which costs the reuse and never a value.
+/// `@FR-R-LoopRecord`'s candidate, by what the local is: an author's dense, uncaptured
+/// struct local — its struct's definition, or none.  [`loop_records`] asks it of each local a
+/// loop declares; the variant pass asks it before any declaration is placed
+/// (`variants::loop_kept`), so a record the loop may keep is left to it.
+pub(crate) fn record_candidate(data: &Data, vars: &crate::variables::Function, v: u16) -> Option<u32> {
+    if vars.name(v).starts_with("__")
+        || vars.is_captured(v)
+        || matches!(vars.tp(v), Type::Optional(_))
+    {
+        return None;
+    }
+    match vars.tp(v).peel_link() {
+        Type::Reference(d, _) if data.def_type(*d) == DefType::Struct => Some(*d),
+        _ => None,
+    }
+}
+
 #[must_use]
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
@@ -931,16 +948,12 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
         if let Value::Set(v, rhs) = n
             && matches!(rhs.unspan(), Value::Null)
             && let (Some(loop_scope), Some(decl_block)) = (ls, bs)
-            && !vars.name(*v).starts_with("__")
-            && !vars.is_captured(*v)
-            && !matches!(vars.tp(*v), Type::Optional(_))
-            && let Type::Reference(d, _) = vars.tp(*v).peel_link()
-            && data.def_type(*d) == DefType::Struct
+            && let Some(d) = record_candidate(data, vars, *v)
         {
             decls.entry(*v).or_insert(LoopRecord {
                 loop_scope,
                 decl_block,
-                refill: !all_scalar_record(data, *d),
+                refill: !all_scalar_record(data, d),
             });
         }
     });
