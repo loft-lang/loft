@@ -7,8 +7,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 **Status: analysis with the owner's direction of 2026-12-10, on `tuxedo-loft2` at
 `8328a3f2`; the cells of point 2 on `a3d38b08`.  The direction is not yet a numbered ruling
-and nothing here is built.**  Points 1, 2 and 3 are ruled and point 4 closed with them; one
-point is still the owner's ([§ Still open](#still-open)), two gaps have to close before
+and nothing here is built.**  The five points first put are ruled or closed; one the cells raised, point 6,
+is still the owner's ([§ Still open](#still-open)), two gaps have to close before
 the rule can be built ([§ What must be built first](#what-must-be-built-first)), and four
 defects are for the builder stream ([§ Found on the way](#found-on-the-way)).  The
 interpreter and `--native` agree on every measured answer below.
@@ -352,7 +352,9 @@ Each is the owner's; the first two decide how far the rule reaches.
 4. **A generic body.**  In `fn f<T>(p: T) { p = … }` the parameter is refused under the
    rule whatever `T` is, and so is a loop variable over `vector<T>` under point 2's
    ruling: closed.
-5. **Is a `const` binding a value?**  A `const` name cannot be written through (the
+5. **Is a `const` binding a value?**  **Ruled (owner, 2026-12-10): V1** — the argument
+   handed to a `const` parameter is its contents at the call; inside the body the name
+   shares, as `(F-ParamHeap)` says.  A `const` name cannot be written through (the
    write, and handing it to a parameter that is not `const`, are refused), so what tells
    *shares* from *holds the contents it was handed* is a write by another route.  There
    are two kinds of route, and the cells keep them apart (`c01`–`c07`, both backends):
@@ -391,6 +393,34 @@ Each is the owner's; the first two decide how far the rule reaches.
    a `const` one its `const v: const T`, and `&` its `v: T`: the binding the rule adds to
    a variable's type is the axis a field already has.
 
+6. **A text on a capture: a value, or a view?**  The rule's table lists text as a value
+   type.  LOFT_CONTROL.md § match says a text capture is a view of the subject, as a
+   vector capture is.  The build does neither (`b04`, `b05`, `t01`–`t03`, both backends):
+
+   | A text, bound as | A write through the name | The place written by its own path, the name read after |
+   |---|---|---|
+   | a parameter | the callee's own (`b04`) | the text as handed (`(F-ParamText)`, `c05`) |
+   | a loop variable over `vector<text>` | its own (`b04`) | — |
+   | a capture of a struct's field | its own: the subject keeps `a` (`b05`) | the text as captured: `a` after the subject became `ay` (`t01`) |
+   | a capture of an enum variant's payload | **reaches the subject**: `ay` (`b05`; nested, by the innermost holder, `t02`) | the text as captured: `a` after the subject became `ay` (`t01`) |
+
+   So the enum variant's capture is written through and not read through: no reading of
+   *view* or of *value* gives that pair.  Two answers:
+
+   | | The one row that changes | The texts |
+   |---|---|---|
+   | TV — a text is a value on every binder | the enum variant's write stays in the arm: `ay` becomes `a`, and nothing says so unless a lint is added | the rule's table as written; LOFT_CONTROL.md's sentence goes |
+   | TW — a text capture is a view | three cells change: the struct's write reaches the subject, and both reads after a write give `ay` | the table gains an exception: a text is a value on a parameter and a loop variable, a view on a capture |
+
+   The spellings that write the subject's text compile today and answer as computed by
+   hand: its own path inside the arm (`e.items += "y"`, `t01`), a `&text` parameter and a
+   `&` bind of the field (`t03`: `a!`).
+
+   **Recommended: TV.**  Seven of the eight cells already say value, a text is a value on
+   the two other binders, and under the rulings above `s += "!"` on a capture then means
+   what `n += 1` does.  What it costs is a change no diagnostic announces; the programs
+   that write an enum variant's text through its capture are not counted.
+
 ## What other languages do
 
 From the languages' definitions, not from a run.
@@ -423,7 +453,8 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
 | VP-D1 | Defect (silent) | a whole write to a vector parameter or loop variable whose right side is a `+` with a vector on its left writes the place, against P4-R1 and against the warning on the same line | `e04` |
 | VP-D2 | Defect (port) | `fresh_through` removes from its `set_fresh` parameter with a whole write where the Rust original calls `retain` on a `&mut Vec`: after a removal the caller keeps the removed variable and loses every later add.  Read, not run: no failing program was built | `selfhost/src/el_ex_assign.loft:4036`; `e02` is its shape |
 | VP-D3 | Defect (store) | a compound write to a by-value record parameter through the program's operator ends with *"a store was freed twice"* on the interpreter under the store checks; `--native` answers.  P5-D1's cure covers the loop variable only | `e05` |
-| VP-D4 | Defect or rule | a text capture is a value of its own from a struct's field and a view from an enum variant's payload; LOFT_CONTROL.md § match states the view for both | `b05` |
+| VP-D4 | Defect or rule | a text capture is a value of its own from a struct's field; from an enum variant's payload it is written through and not read through; LOFT_CONTROL.md § match states the view for both — [§ Still open](#still-open), point 6 | `b05`, `t01`, `t02` |
+| VP-D6 | Doc | LOFT_DECLARATIONS.md says a plain bind of a `-> &T` call views the record and warns that changing `-> T` to `-> &T` turns callers' binds into views; the bind copies (@C181), as the rule's table needs | `r01` |
 | VP-D5 | Rule text | `(I-Item)` says a write made before the disturbance reaches the collection; that holds only where the variable is not used after it (`d10`).  Where it is, the variable is a copy from its bind and that write is lost too, as `(H-Materialise)` says | `d02`, `d03`, `d10` |
 | VP-M1 | Message | *"a parameter's assignment stays in this function"* is printed on the two shapes of VP-D1, where it does not | `e04` |
 
@@ -437,6 +468,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
 - **Measured, point 3**: `d01`–`d12`, the same build and backends.
 - **Measured, point 5**: `c01`–`c07`, the same build and backends.
+- **Measured, point 6**: `t01`–`t03` and `r01`, the same build and backends.
 - **Counted, as upper bounds**: the census rows, as said above them.
 - **Assumed**: every *under the rule* answer that is not marked run; the cost of V1 in
   point 5, which rests on C24-R1's own reading of `writes_vector`; that an operator's
