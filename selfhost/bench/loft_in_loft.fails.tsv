@@ -16,7 +16,6 @@ loft-suite/rules/binding/B-Disturb/a-growth-ends-the-places-one-element-read-bel
 loft-suite/rules/binding/B-Disturb/a-growth-leaves-a-place-inside-a-collection-an-element-holds.loft	fault FAIL test_a_link_into_an_inner_vector_across_an_outer_append  —  assertion failed: the wri	fault test_a_link_into_an_inner_vector_across_an_outer_append: error: assertion failed: the write lands: got one:1 two:2 three:3, want one:1 tw
 loft-suite/rules/binding/B-Disturb/a-link-below-a-field-written-through-a-whole-variable-link-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Disturb/a-nullable-local-written-null-ends-a-link-into-it.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-Disturb/a-whole-write-through-a-ref-parameter-ends-what-the-record-owned-for-a-view-beside-it.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Disturb/growing-or-emptying-a-vector-ends-the-places-inside-it.loft	fault FAIL test_growing_a_container_ends_the_places_inside_it  —  assertion failed: the write la	fault test_growing_a_container_ends_the_places_inside_it: FAIL test_growing_a_container_ends_the_places_inside_it
 loft-suite/rules/binding/B-OutOfLine/a-call-handed-a-holder-and-the-payload-it-nulls-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-OutOfLine/a-link-any-depth-below-a-field-written-whole-is-refused.loft	fault exit 1	refused (exit 1)
@@ -53,8 +52,6 @@ loft-suite/rules/binding/B-Ref-Reshape/a-link-into-what-an-overwrite-releases-is
 loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
 loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
-loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-vector-to-a-callee-that-reshapes-it-and-replaces-the-element-is-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-Ref-Reshape/an-element-of-a-ref-record-handed-beside-it-to-a-callee-that-replaces-the-record-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-StoredRef/2166-a-link-into-an-inline-record-field-is-refused.loft	refused a record place given a value of another type: TyRefVar	refused (refused a record place given a value of another type: TyRefVar)
 loft-suite/rules/binding/B-Ref-StoredRef/a-prefix-link-is-legal-only-into-a-reference-field-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Uniform/1673-a-tuple-link-is-read-and-written-whole-like-a-tuple.loft	refused an argument converted to its parameter: TyRefVar to TyTuple	refused (refused an argument converted to its parameter: TyRefVar to TyTuple)

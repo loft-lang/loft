@@ -793,10 +793,29 @@ The sub-steps, each gated alone:
   deepest depth and opaque bit, merged as `ParamDisturbance::merge` does.  It prints the same
   `LOFT_TRACE_DISTURB` lines as Rust on 8 of the 12 B-Ref-Reshape refusal cells.  The other 4
   miss only Rust's lines through a function value, an opaque callee or a closure capture.
-  Next: stage 2, the arm for direct calls (`def_reshape_hazards`).  Then stage 3, those
-  three routes.  Then a faithful seeded walk for `param_dead_at_disturbance`.  The port's
-  `scope_view_walk` is a superset walk, so it can stand in for a materialise but not for a
-  refusal.
+  Stage 2 is built: `scope_reshape_refusals::call_refusals`, the direct-call arm of
+  `def_reshape_hazards`.  It runs beside the nested-reference refusals in
+  `post_scope_lints`.  Its `param_dead_at_disturbance` is `scope_view_walk::param_dead`: the
+  port's walk seeded with the parameter as Rust's is.  That walk spares less than Rust's, so
+  its answer is checked against the programs Rust spares.  On the corpus, Rust spares 13 calls
+  in 6 programs (11 direct ones, in 4); every one of those programs still compiles on the
+  port.  Of the 13 cells, one already passed and 3 now refuse as Rust does.  The other 9 need
+  one of:
+  - producer 1, the in-frame `&` link (2 cells);
+  - stage 3's `CallRef` arm, a call through a function value (1 cell);
+  - a route missing from the disturbance map (4 cells);
+  - a fix for the port's front end, which refuses "a `&` argument that is not a local" before
+    the arm runs (2 cells).
+
+  The map is missing four routes:
+  - a callee that calls a function value;
+  - a callee that hands a place to a function value it cannot see into (opaque);
+  - a closure capture;
+  - a null written into a tagged slot whose payload has a home (`cleared_tagged_slots`).
+
+  The last one needs a fact the bundle does not carry: which payload has a home
+  (`payload_has_home`, known only to the elaborator).
+  Next: stage 3, the four map routes and the `CallRef` arm; then producer 1.
 - **S6d — text (q14, q16): settled by `(F-ParamText)`, built.**  A `text` parameter is the
   argument's value at the call, so q14 answers `old+fresh` and q16 `[old]` — the (V) column.
   The q5 analysis's sentence "a `const text` that may share a `&text` place reads through the

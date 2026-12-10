@@ -121,6 +121,72 @@ pub fn disturbed_params(b: ir::Bundle) -> vector<opt_vr_disturb::DPlace> {
 // used, -1 otherwise (`scope_scan::get` / `put` format).
 pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>) -> vector<integer> {
   n = scope_fn::count(f);
+  w = new_walk(b, code, f, dmap, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "");
+  walk_block(w, b, [code]);
+  res: vector<integer> = [for _ in 0..n { -1 }];
+  for o in w.out {
+    v = o#index;
+    nm = scope_fn::name(f, v);
+    if o >= 0 && !nm.starts_with("_plink") && !nm.starts_with("__vplace") && !nm.starts_with("__ref_") {
+      res[v] = w.out_c[v]!;
+    }
+  }
+  res
+}
+
+// port: view_walk.rs fn copy_rule_locals — the locals `@FR-B-Copy` copies at a plain bind:
+// written through, written by a closure, reached by a link's write, or compared by identity.
+fn copy_rule_set(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+  wt = written_through_locals(b, code, cw_done, cw_mask);
+  if env_variable("LOFT_NO_CLOSURE_WRITE_THROUGH") == null {
+    closure_written_captures(b, code, cw_done, cw_mask, wt);
+  }
+  links_reach_their_places(f, wt);
+  identity_compared_locals(b, code, wt);
+  wt
+}
+
+// `copy_rule_locals` for a caller outside the walk: null where the copy rule is off.
+pub fn copy_rule_locals(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer>? {
+  if (env_variable("LOFT_NO_COPY_RULE") ?? "") != "" {
+    return null;
+  }
+  nd = len(b.data.definitions);
+  copy_rule_set(b, code, f, [for _ in 0..nd { false }], [for _ in 0..nd { 0 }])
+}
+
+// port: reshape_refusals.rs fn param_dead_at_disturbance's two walks — is parameter `param`,
+// opened as a view into `(c, fld)`, dead where the body disturbs that place?  Dead only when
+// the seeded walk saw the disturbance reach `param`, never used it after, and condemned no
+// view the plain walk does not.  This walk spares less than Rust's (see the header), which
+// moves all three tests, so its answer can differ from Rust's either way: the refusal cells
+// and the programs Rust spares are the check.
+pub fn param_dead(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, param: integer, c: integer, fld: integer) -> boolean {
+  if param < 0 || param >= scope_fn::count(f) {
+    return false;
+  }
+  plain = new_walk(b, code, f, dmap, false);
+  walk_block(plain, b, [code]);
+  seeded = new_walk(b, code, f, dmap, false);
+  seeded.open += [Entry { frame: 0, view: param, c: c, f: fld }];
+  seeded.bound_at[param] = 0;
+  seeded.view_depth[param] = 1;
+  walk_block(seeded, b, [code]);
+  if !(seeded.shaken[param]! >= 0 || seeded.out[param]! >= 0) || seeded.out[param]! >= 0 {
+    return false;
+  }
+  for o in seeded.out {
+    if o >= 0 && plain.out[o#index]! < 0 {
+      return false;
+    }
+  }
+  true
+}
+
+// port: view_walk.rs fn ViewWalk::start — the walk's state before its first statement, with
+// the copy rule on or off.
+fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, copy_on: boolean) -> VW {
+  n = scope_fn::count(f);
   dhas: vector<boolean> = [for _ in 0..len(b.data.definitions) { false }];
   for e in dmap {
     if e.d >= 0 && e.d < len(dhas) {
@@ -128,24 +194,17 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
     }
   }
   nd = len(b.data.definitions);
-  copy_on = (env_variable("LOFT_NO_COPY_RULE") ?? "") == "";
   cw_done: vector<boolean> = [for _ in 0..nd { false }];
   cw_mask: vector<integer> = [for _ in 0..nd { 0 }];
   crule: vector<boolean> = [for _ in 0..n { false }];
   if copy_on {
-    wt = written_through_locals(b, code, cw_done, cw_mask);
-    if env_variable("LOFT_NO_CLOSURE_WRITE_THROUGH") == null {
-      closure_written_captures(b, code, cw_done, cw_mask, wt);
-    }
-    links_reach_their_places(f, wt);
-    identity_compared_locals(b, code, wt);
-    for v in wt {
+    for v in copy_rule_set(b, code, f, cw_done, cw_mask) {
       if v >= 0 && v < n {
         crule[v] = true;
       }
     }
   }
-  w = VW {
+  VW {
     f: f,
     nframes: 1,
     open: [],
@@ -169,17 +228,7 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
     cw_mask: cw_mask,
     steps: loop_step_view_places(b, code, f),
     proven: scope_index_proof::of(b, code, f)
-  };
-  walk_block(w, b, [code]);
-  res: vector<integer> = [for _ in 0..n { -1 }];
-  for o in w.out {
-    v = o#index;
-    nm = scope_fn::name(f, v);
-    if o >= 0 && !nm.starts_with("_plink") && !nm.starts_with("__vplace") && !nm.starts_with("__ref_") {
-      res[v] = w.out_c[v]!;
-    }
   }
-  res
 }
 
 fn in_range(w: VW, v: integer) -> boolean {
@@ -1846,7 +1895,7 @@ fn holds_dbref_tp(t: ir::TypeT) -> boolean {
 }
 
 // `@FR-B-Copy` — is `Set(v, rhs)` a plain bind the copy rule covers?
-fn is_plain_bind(f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
+pub fn is_plain_bind(f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
   if v < 0 || v >= scope_fn::count(f) {
     return false;
   }
