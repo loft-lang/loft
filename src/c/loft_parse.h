@@ -1244,8 +1244,9 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
                 fr->seen = seen;
                 fr->hit = hit;
                 if (depth == cap) {
-                    st = (loft_pr_frame *) loft_scratch_grow(st, room, cap * sizeof *st, 2 * cap * sizeof *st);
-                    cap *= 2;
+                    size_t got;
+                    st = (loft_pr_frame *) loft_scratch_grow(cx, st, room, cap * sizeof *st, 2 * cap * sizeof *st, &got);
+                    cap = got / sizeof *st;
                 }
                 loft_pr_frame_open(cx, w, &st[depth], p, body_tp, 0xFFFF, 0xFFFF, ch, wrap);
                 st[depth].wrap_start = wrap_start;
@@ -1272,7 +1273,7 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
         fr->more = r;
     }
     while (depth > 0) loft_pr_frame_close(cx, &st[--depth]);
-    loft_scratch_end(st, room);
+    loft_scratch_end(cx, st, room, cap * sizeof *st);
     return ok;
 }
 

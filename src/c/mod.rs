@@ -4642,7 +4642,7 @@ fn c_binding(cx: &Cx, d: u32) -> Result<(String, String), String> {
                     "    char r{i}[512];\n    char *s{i} = loft_cstr_in(cx, a{i}, r{i}, sizeof r{i});"
                 );
                 args.push(format!("s{i}"));
-                frees.push(format!("    loft_scratch_end(s{i}, r{i});"));
+                frees.push(format!("    loft_cstr_end(cx, s{i}, r{i}, a{i});"));
             }
             // A vector crosses as its element pointer, and a count where the C signature has
             // one (@C107), exactly as the interpreter's `c_call` hands them.

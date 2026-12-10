@@ -931,8 +931,10 @@ static size_t loft_apr_push(loft_cx *cx, loft_text *v, uint32_t esize) {
     if (need > v->cap) {
         size_t c = v->cap ? v->cap * 2 : 256;
         while (c < need) c *= 2;
-        char *p = (char *) realloc(v->p, c);
-        if (!p) { fputs("loft: out of memory\n", stderr); abort(); }
+        /* Through the text pool, which keeps the frame's array between its calls (plans/244 C2). */
+        char *p = loft_tp_take(cx, c, &c);
+        if (at) memcpy(p, v->p, at);
+        if (v->p && v->cap) loft_tp_give(cx, v->p, v->cap);
         v->p = p;
         v->cap = c;
     }
@@ -2110,6 +2112,7 @@ static void loft_cx_end(loft_cx *cx) {
     /* The pool last: the texts above went back into it. */
     for (int c = 0; c < LOFT_TP_CLASSES; c++)
         while (cx->tp_n[c]) free(cx->tp_blocks[c][--cx->tp_n[c]]);
+    loft_keep_end(cx);
     loft_cx_fresh(cx);
 }
 

@@ -2202,11 +2202,11 @@ static inline void *loft_ta_alloc(loft_cx *cx, size_t n) {
         return p;
     }
     if (!cx->ta_spill || cx->ta_spill->top + n > cx->ta_spill->cap) {
-        size_t cap = n > LOFT_TA_BASE ? n : LOFT_TA_BASE;
-        loft_ta_blk *b = (loft_ta_blk *) malloc(sizeof(loft_ta_blk) + cap);
-        if (!b) { fputs("loft: out of memory\n", stderr); abort(); }
+        /* A spill block given back at its mark is kept (plans/244 C2), and taken again whole. */
+        size_t got;
+        loft_ta_blk *b = (loft_ta_blk *) loft_keep_take(cx, sizeof(loft_ta_blk) + (n > LOFT_TA_BASE ? n : LOFT_TA_BASE), &got);
         b->prev = cx->ta_spill;
-        b->cap = cap;
+        b->cap = got - sizeof(loft_ta_blk);
         b->top = 0;
         cx->ta_spill = b;
     }
@@ -2221,7 +2221,7 @@ static inline void loft_ta_back(loft_cx *cx, loft_ta_mark_t m) {
     while (cx->ta_spill && cx->ta_spill != m.spill) {
         loft_ta_blk *b = cx->ta_spill;
         cx->ta_spill = b->prev;
-        free(b);
+        loft_keep_give(cx, b, sizeof(loft_ta_blk) + b->cap);
     }
     if (cx->ta_spill) cx->ta_spill->top = m.spill_top;
     cx->ta_top = m.top;
@@ -6116,11 +6116,11 @@ static uint8_t loft_vec_prepend(loft_cx *cx, const loft_tdesc *T, uint16_t tp, l
     size_t size = T[tp].size, moved = (size_t) (after - before) * size, total = (size_t) after * size;
     uint8_t *e = loft_at(cx, loft_store_of(cx, v), loft_collection_rec(cx, loft_store_of(cx, v), v.rec, v.pos), 8);
     uint8_t room[256];
-    uint8_t *tmp = (uint8_t *) loft_scratch(room, sizeof room, moved);
+    uint8_t *tmp = (uint8_t *) loft_scratch(cx, room, sizeof room, moved);
     memcpy(tmp, e + total - moved, moved);
     memmove(e + moved, e, total - moved);
     memcpy(e, tmp, moved);
-    loft_scratch_end(tmp, room);
+    loft_scratch_end(cx, tmp, room, moved);
     loft_walk_inserted(cx, v, 0, after - before, (uint32_t) size);
     return 1;
 }
@@ -7918,10 +7918,10 @@ static void loft_stab_fill(loft_cx *cx, loft_stab *t, loft_str s, uint32_t sep) 
         if (t->n == (t->at ? t->cap : LOFT_STAB_ROOM)) {
             /* The table does not move, but it is declared by value: `at` is null rather than
              * pointing into the table, so nothing depends on where it sits. */
-            size_t cap = t->n * 2;
-            t->at = (loft_str *) loft_scratch_grow(t->at ? (void *) t->at : (void *) t->room, t->room,
-                                                   t->n * sizeof *t->at, cap * sizeof *t->at);
-            t->cap = cap;
+            size_t got;
+            t->at = (loft_str *) loft_scratch_grow(cx, t->at ? (void *) t->at : (void *) t->room, t->room,
+                                                   t->n * sizeof *t->at, t->n * 2 * sizeof *t->at, &got);
+            t->cap = got / sizeof *t->at;
         }
         (t->at ? t->at : t->room)[t->n++] = piece;
     }
@@ -7943,7 +7943,7 @@ static loft_str loft_stab_get_at(loft_cx *cx, const loft_stab *t, int64_t from, 
 
 static void loft_stab_free(loft_cx *cx, loft_stab *t) {
     loft_text_free(cx, &t->src);
-    free(t->at);
+    if (t->at) loft_keep_give(cx, t->at, t->cap * sizeof *t->at);
     t->at = 0;
     t->n = 0;
     t->cap = 0;
