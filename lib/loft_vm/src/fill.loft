@@ -771,9 +771,11 @@ pub fn op_append_character(s: state::State) {
   s.append_character();
 }
 
+// A word that is no Unicode scalar value — one read from a file — is null, as '\0' is
+// (`char::from_u32` in the interpreter's `conv_int_from_character`; `@FR-R-TypedRead`).
 pub fn op_conv_int_from_character(s: state::State) {
   v1 = s.get_stack_char();
-  new_value: integer? = if v1 == 0 { null } else { v1 };
+  new_value: integer? = if v1 <= 0 || v1 > 1114111 || (v1 >= 55296 && v1 <= 57343) { null } else { v1 };
   s.put_stack_i64(new_value);
 }
 

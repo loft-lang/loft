@@ -580,7 +580,7 @@ pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rh
 // width (an alias's `size(n)`, else the type's packed size) — into a fresh `_read_N` set to the
 // type's null, by the row a write of the type takes (`OpReadFile(f, OpCreateStack(_read_N), n,
 // row)`, a "reading file" block answering the local).  A text needs the explicit size; a read
-// with no cast, a record and a vector are refused by name.
+// with no cast, and one of a type with no byte layout, are refused by name.
 pub fn file_read(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, tp: integer) -> Ex {
   rt0 = el_types::parse_type(e, tp);
   if rt0 == null {
@@ -618,7 +618,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
         }
         el_schema::make_vector_def(e, inner, nm, el::pos_at(e, ci + 1), true, narrow_early: false);
       }
-      if arg == null || !(el_convert::plain_scalar(inner) || struct_ref(e, inner) >= 0) || el_convert::plain_enum(inner) || nm == "" {
+      if arg == null || !(el_convert::plain_scalar(inner) || el_convert::plain_enum(inner) || struct_ref(e, inner) >= 0) || nm == "" {
         el::refuse(e, "a file read of a vector with no size, or of this element type: {type_kind(inner)}");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -656,7 +656,8 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
     read_rec = el::cl(e, "OpReadFile", [ir::NdVar { n: fv }, el::cl(e, "OpCreateStack", [ir::NdVar { n: tmp_rec }]), n_rec, ir::NdInt { n: db_tp }]);
     return ex(el_ir::v_block([el_ir::v_set(tmp_rec, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: tmp_rec }, ir::NdInt { n: db_tp }]), read_rec, ir::NdVar { n: tmp_rec }], rt, "reading file"), rt);
   }
-  if !el_convert::plain_scalar(rt) && !(rt is TyText) || el_convert::plain_enum(rt) {
+  // A plain enum is read as its byte (`@FR-R-TypedRead`).
+  if !el_convert::plain_scalar(rt) && !(rt is TyText) && !el_convert::plain_enum(rt) {
     el::refuse(e, "a file read of this type: {type_kind(rt)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }

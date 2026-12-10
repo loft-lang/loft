@@ -1007,7 +1007,9 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     v = cgen_fn::expr(x, w, args[0], ind);
     t = temp(w, "enum");
     line(w, ind, "{t} = {as_enum(w, v)};");
-    return E { code: "({t} == 0 || {t} == 255 ? loft_null_text(cx) : loft_lit(cx, {names}[{t}], strlen({names}[{t}])))", kind: K_VIEW };
+    // A byte past the last variant (one read from a file or an image) has no name: it renders
+    // as null, as the interpreter's `enum_val` answers.
+    return E { code: "({t} == 0 || {t} >= sizeof {names} / sizeof *{names} ? loft_null_text(cx) : loft_lit(cx, {names}[{t}], strlen({names}[{t}])))", kind: K_VIEW };
   }
   if name == "OpCastEnumFromText" && count == 2 {
     tp = cgen_fn::literal(w, args[1], "type") ?? return none();
@@ -2013,6 +2015,7 @@ fn read_file(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
   name = w.names[var]!;
   narrow = narrow_width(x.b, tp);
   plain_enum = tp >= 0 && tp < len(x.b.types) && (match x.b.types[tp].parts[0] { PtEnum { values: _ } => true, _ => false });
+  variants = if plain_enum { match x.b.types[tp].parts[0] { PtEnum { values } => len(values), _ => 0 } } else { 0 };
   set = "";
   if is_text {
     if !((w.shapes[var] ?? "") == "text" && text_held(w, var)) {
@@ -2029,7 +2032,8 @@ fn read_file(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
   } else if tp == 4 {
     set = "{name} = loft_d[0];";
   } else if tp == 6 {
-    set = "{name} = (uint32_t) loft_take(cx, loft_d, 4, loft_le);";
+    // A character is a Unicode scalar value; any other word reads as null (`write_data`).
+    set = "{name} = loft_char_of(cx, (int64_t) loft_take(cx, loft_d, 4, loft_le));";
   } else if narrow > 0 {
     bits = narrow * 8;
     if narrow_signed(x.b, tp) {
@@ -2038,7 +2042,8 @@ fn read_file(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
       set = "{name} = (int64_t) loft_take(cx, loft_d, {narrow}, loft_le);";
     }
   } else if plain_enum {
-    set = "{name} = loft_d[0];";
+    // A byte that names no variant reads as null (`write_data`).
+    set = "{name} = loft_d[0] <= {variants} ? loft_d[0] : 0;";
   } else {
     why = cgen_ser::ser_type(x, tp);
     if why != "" {
