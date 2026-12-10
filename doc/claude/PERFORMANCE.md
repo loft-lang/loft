@@ -175,6 +175,34 @@ Both backends, in this order.  Each step's detail lives where it points; the ord
    rewrites' switches, and re-derive the remaining analysis from the CURRENT emitted code — an
    analysis written before the fixes describes a program the fixes have replaced.
 
+### Reuse allocations from a sensible default; grow only at a new high-water mark
+
+Loft's surface syntax keeps dynamic growth effortless (`v += [x]`, `s += part`, comprehensions),
+so the language never imposes NASA/JPL Rule 3's strict ban on post-initialisation allocation.
+Underneath that surface, however, every hot routine targets the pragmatic **near-NASA steady
+state**: **start working buffers and stores with a sensible default capacity, reuse those
+allocations across iterations and calls of the algorithm, and claim more memory only on the rare
+step that crosses a new high-water mark**:
+
+- **Speed consistency (tail latency, not just mean throughput):** releasing and re-claiming OS
+  buffers inside an algorithmic loop creates `malloc`/`realloc` spikes, free-tree churn, and
+  scattered cache lines that a mean benchmark hides; retaining the high-water buffer makes
+  steady-state runs zero-allocation after warm-up.
+- **Safety in the store model:** growing a store or vector (`realloc` of `s->buf`) is the single
+  runtime event that relocates records and invalidates live element views mid-walk; starting at a
+  good default and keeping the high-water buffer retires repeated reallocation and mid-walk
+  invalidation together.
+- **How the two layers meet it:**
+  - *Compiler and runtime:* hoist `__retbuf` and scratch stores out of loops, reuse parked work
+    texts (`loft_wpark_take`) and pooled text buffers, retain backing capacity across store and
+    bitset `clear` (`loft_store.h`), unbox non-escaping records (`(R-ValueRecord)`, `(R-Escape)`),
+    and build `par` worker contexts on the initiator before workers start (`@FR-C-Own`,
+    [THREADING.md](THREADING.md#each-threads-own-state)) — judged by `0` steady-state OS
+    `malloc`/`realloc` calls per iteration once the high-water mark is reached.
+  - *Library and runtime algorithms:* size output and scratch buffers from a sensible default at
+    entry and reuse state across ticks or calls, so the inner loop runs over settled memory and
+    grows only when a workload genuinely exceeds prior capacity.
+
 ---
 
 ## Profiling a run
