@@ -49,7 +49,7 @@ pub fn rebound_vars(b: ir::Bundle, d: ir::Definition, lp: ir::Block) -> vector<b
         name = def_name(b, def_nr);
         if (name == "OpDatabase" || name == "OpDatabaseNP") && len(args) > 0 {
           buf = loop_shape::var_of(loop_shape::unspan(args[0]));
-          if buf >= 0 && buf < count && d.variables.variables[buf]!.name.starts_with("__ref_p2_") {
+          if buf >= 0 && buf < count && own::label_of(d.variables.variables[buf]!).starts_with("__ref_p2_") {
             rebound[buf] = true;
           }
         }
@@ -177,7 +177,7 @@ pub fn owned_local(d: ir::Definition, r: integer) -> boolean {
     return false;
   }
   for dep in own::tp_depend(d.variables, r) {
-    if dep < 0 || dep >= len(d.variables.variables) || !d.variables.variables[dep]!.name.starts_with("__vdb") {
+    if dep < 0 || dep >= len(d.variables.variables) || !own::label_of(d.variables.variables[dep]!).starts_with("__vdb") {
       return false;
     }
   }

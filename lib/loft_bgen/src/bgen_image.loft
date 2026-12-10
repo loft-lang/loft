@@ -393,7 +393,7 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
   }
   args = "";
   for a in def.attributes {
-    if a.name.starts_with("__") || a.name.starts_with("#") {
+    if own::attr_label(a).starts_with("__") || a.name.starts_with("#") {
       continue;
     }
     ch = c_slot_letter(a.typedef[0] ?? ir::TyVoid, false);
@@ -630,7 +630,7 @@ pub fn gens(b: ir::Bundle) -> vector<ir::RunGen> {
 fn visible_params(d: ir::Definition) -> integer {
   n = 0;
   for a in d.attributes {
-    if !a.hidden && a.name != "__closure" {
+    if !a.hidden && own::attr_label(a) != "__closure" {
       n += 1;
     }
   }

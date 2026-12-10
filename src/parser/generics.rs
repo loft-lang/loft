@@ -708,7 +708,7 @@ impl Parser {
                 .enumerate()
                 .filter(|(i, a)| {
                     !a.hidden
-                        && !a.name.starts_with("__")
+                        && !a.label().starts_with("__")
                         && types.get(*i).is_some_and(|t| {
                             matches!(
                                 t.base(),
@@ -1151,6 +1151,7 @@ impl Parser {
                 // position belongs to the template's own source, not this synthetic copy.
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
+                name_made: a.name_made,
             })
             .collect();
         // Which parameters are HIDDEN (a record return's `__retbuf`, a text return's buffer):
@@ -1500,7 +1501,7 @@ impl Parser {
         loop {
             let def = &self.data.definitions[d as usize];
             let n = def.attributes.len();
-            let Some(ci) = def.attributes.iter().position(|a| a.name == "__closure") else {
+            let Some(ci) = def.attributes.iter().position(|a| a.label() == "__closure") else {
                 return;
             };
             if ci + 1 >= n {
@@ -2035,7 +2036,7 @@ impl Parser {
         let params = self.vars.count();
         for p in 0..params {
             if !self.vars.is_argument(p)
-                || self.vars.name(p).starts_with("__")
+                || self.vars.label(p).starts_with("__")
                 || !matches!(self.vars.tp(p).base(), Type::Text(_))
             {
                 continue;
@@ -2115,7 +2116,7 @@ impl Parser {
         // `Function::is_overwritten_view` reads — and the template's `mv_field_origin` is gone
         // by now (it is per pass, cleared when the parse hands the table back).
         for v in 0..vars.count() {
-            if vars.name(v).starts_with("_mv_")
+            if vars.label(v).starts_with("_mv_")
                 && matches!(vars.tp(v).base(), Type::Text(_))
                 && vars.is_skip_free(v)
             {

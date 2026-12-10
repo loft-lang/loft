@@ -1002,7 +1002,7 @@ impl Parser {
                     if self.vars.tp(v_nr).is_unknown()
                         && !self.vars.is_argument(v_nr)
                         && self.vars.is_defined(v_nr)
-                        && !self.vars.name(v_nr).starts_with('_')
+                        && !self.vars.label(v_nr).starts_with('_')
                     {
                         diagnostic!(
                             self.lexer,
@@ -1300,7 +1300,7 @@ impl Parser {
         let buf = args.iter().rev().find_map(|a| match a.unspan() {
             Value::Var(w)
                 if self.vars.is_caller_hidden_buf(*w)
-                    && self.vars.name(*w).starts_with("__ref_") =>
+                    && self.vars.label(*w).starts_with("__ref_") =>
             {
                 Some(*w)
             }
@@ -2969,7 +2969,7 @@ use a separate collection or add after the loop"
                         if let Some(b) = args.iter().find_map(|a| match a.unspan() {
                             Value::Var(b)
                                 if self.vars.is_compiler_generated(*b)
-                                    && self.vars.name(*b).starts_with("__ref_")
+                                    && self.vars.label(*b).starts_with("__ref_")
                                     && matches!(self.vars.tp(*b).base(), Type::Vector(_, _)) =>
                             {
                                 Some(*b)
@@ -8039,7 +8039,7 @@ use a separate collection or add after the loop"
             )
             && !matches!(code.unspan(), Value::Block(bl) if bl.name != "reduce")
             && self.vars.tp(var_nr).depend().iter().any(|&d| {
-                let nm = self.vars.name(d);
+                let nm = self.vars.label(d);
                 nm.starts_with("__vdb_") || nm.starts_with("__ref_")
             }) {
             Some((**elm).clone())
@@ -9107,7 +9107,7 @@ use a separate collection or add after the loop"
                 .tp(v_nr)
                 .depend()
                 .into_iter()
-                .filter(|&d| self.vars.name(d).starts_with("__vdb_"))
+                .filter(|&d| self.vars.label(d).starts_with("__vdb_"))
                 .collect();
             let cleared = self
                 .vars
@@ -15526,7 +15526,7 @@ use a separate collection or add after the loop"
             return false;
         }
         let deps = self.vars.tp(var).depend();
-        deps.len() == 1 && self.vars.name(deps[0]).starts_with("__vdb_")
+        deps.len() == 1 && self.vars.label(deps[0]).starts_with("__vdb_")
     }
 
     /// Append one element `src` to the vector `var_nr` as a fresh record `elm_var`: the

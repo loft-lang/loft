@@ -465,7 +465,7 @@ pub(super) fn rest_store_oracle(
 ) {
     let mut any = false;
     for vdb in 0..vars.count() {
-        if !vars.name(vdb).starts_with("__vdb") {
+        if !vars.label(vdb).starts_with("__vdb") {
             continue;
         }
         // Backers: every var whose dep carries this store.
@@ -478,12 +478,12 @@ pub(super) fn rest_store_oracle(
         let user_backers: Vec<u16> = backers
             .iter()
             .copied()
-            .filter(|&v| !vars.name(v).starts_with('_'))
+            .filter(|&v| !vars.label(v).starts_with('_'))
             .collect();
         let temp_backers: Vec<u16> = backers
             .iter()
             .copied()
-            .filter(|&v| vars.name(v).starts_with('_'))
+            .filter(|&v| vars.label(v).starts_with('_'))
             .collect();
         let arg_cap = backers
             .iter()
@@ -654,7 +654,7 @@ pub(super) fn store_confinement(
     let recover = crate::env_once!(std::env::var("LOFT_NO_CONF_RECOVER").is_err());
     let mut out: BTreeMap<u16, (u16, u16)> = BTreeMap::new();
     for vdb in 0..vars.count() {
-        if !vars.name(vdb).starts_with("__vdb") {
+        if !vars.label(vdb).starts_with("__vdb") {
             continue;
         }
         // A caller-provided return buffer arrives as a PARAMETER, so it is not this
@@ -752,7 +752,7 @@ pub(super) fn store_confinement(
             // skip them rather than false-positive.
             && !(0..vars.count()).any(|w| {
                 w != local
-                    && !vars.name(w).starts_with('_')
+                    && !vars.label(w).starts_with('_')
                     && vars.tp(w).depend().contains(&local)
                     && {
                         let mut wst: Vec<(u16, bool)> = Vec::new();

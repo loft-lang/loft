@@ -171,7 +171,7 @@ pub fn report(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, end
     cbuf = if cba >= 0 { el_vars::var(vars, el::def(e, e.context).attributes[cba]!.name) } else { -1 };
     holds_buffer = cbuf >= 0 && tls.contains(cbuf);
     for c in tls {
-      if !holds_buffer && vars.vars[c].argument && !starts_with(el_vars::name_of(vars, c), "__") {
+      if !holds_buffer && vars.vars[c].argument && !starts_with(el_vars::label(vars, c), "__") {
         return;
       }
     }
@@ -266,11 +266,11 @@ fn return_candidates(e: el::El, vars: el_vars::Vars, ctx: Ctx, rv: integer, inne
           own += [w];
         }
       }
-      site = [for w in own if starts_with(el_vars::name_of(vars, w), "__ref_") || starts_with(el_vars::name_of(vars, w), "__rref_") { w }];
+      site = [for w in own if starts_with(el_vars::label(vars, w), "__ref_") || starts_with(el_vars::label(vars, w), "__rref_") { w }];
       if len(site) > 0 {
         return site;
       }
-      return if len(own) > 0 && len([for w in own if vars.vars[w].argument && !starts_with(el_vars::name_of(vars, w), "__") { w }]) == len(own) { own } else { [] };
+      return if len(own) > 0 && len([for w in own if vars.vars[w].argument && !starts_with(el_vars::label(vars, w), "__") { w }]) == len(own) { own } else { [] };
     }
     // (A record: the deps, or — where the type names none — the call's work refs.  A struct
     // enum's return offers its deps alone: `parse_return`'s enum leg never adds the call's
@@ -296,7 +296,7 @@ fn return_candidates(e: el::El, vars: el_vars::Vars, ctx: Ctx, rv: integer, inne
   // (A vector's field or element of a parameter — `return s.vals` — borrows that parameter.)
   if el_types::base(ctx.ret) is TyVector && (e.p.nodes[rv] is SMember || e.p.nodes[rv] is SIndex) {
     pr = syn_root_local(e, vars, rv);
-    return if pr >= 0 && pr < len(vars.vars) && vars.vars[pr].argument && !starts_with(el_vars::name_of(vars, pr), "__") { [pr] } else { [] };
+    return if pr >= 0 && pr < len(vars.vars) && vars.vars[pr].argument && !starts_with(el_vars::label(vars, pr), "__") { [pr] } else { [] };
   }
   v = match e.p.nodes[rv] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
   if v < 0 || v >= len(vars.vars) {
@@ -305,7 +305,7 @@ fn return_candidates(e: el::El, vars: el_vars::Vars, ctx: Ctx, rv: integer, inne
   // (A parameter as Rust sees it at this site: an attribute under its current name — a local the
   // port's lowering already renamed onto the buffer is still `__retbuf` to the ladder.)
   if el_types::base(ctx.ret) is TyVector {
-    return if vars.vars[v].argument && !starts_with(el_vars::name_of(vars, v), "__") && name_index(ctx.names, el_vars::name_of(vars, v)) >= 0 { [v] } else { [] };
+    return if vars.vars[v].argument && !starts_with(el_vars::label(vars, v), "__") && name_index(ctx.names, el_vars::name_of(vars, v)) >= 0 { [v] } else { [] };
   }
   if el_ex_copy::views_a_local(vars, v) {
     return [];
@@ -423,6 +423,8 @@ fn b(x: boolean) -> text {
 // `classify_ret_promotion_inner`, rung by rung in Rust's order (the order is load-bearing).
 pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, transitive: boolean, dep: vector<integer>, ctx: Ctx) -> Verdict {
   n = el_vars::name_of(vars, v);
+  // (`@FR-B-Name`: a compiler prefix is asked of the label; lookups and messages read `n`.)
+  ln = el_vars::label(vars, v);
   // (`jo_arm_skip`: a marked vector borrow the join pre-pass delivers into the buffer itself.)
   if jo_delivered(e, vars, v, ctx) {
     return says("SkipDelivered", -1);
@@ -440,10 +442,10 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   // (`jo_arm_skip`, the join pre-pass's delivered bindings — `SkipDelivered` — is not carried.)
   // (`work_ref_of_another_record` — `SkipInnerRef` for a record of another type — not carried.)
   // A constant's anchor is copied into the buffer, never renamed onto it.
-  if starts_with(n, "_const_view_") && buf_attr >= 0 {
+  if starts_with(ln, "_const_view_") && buf_attr >= 0 {
     return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: false }}", buf_attr);
   }
-  is_work_ref = starts_with(n, "__ref_") || starts_with(n, "__rref_");
+  is_work_ref = starts_with(ln, "__ref_") || starts_with(ln, "__rref_");
   // An attribute has nothing left to place: the return borrows it.
   a = name_index(ctx.names, n);
   if a >= 0 {
@@ -486,11 +488,11 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   }));
   views_local = vector_ret && (el_ex_copy::views_a_local(vars, v) || defined_by_projection(e, vars, code, ctx, v, n));
   views_argument = el_ex_copy::views_an_argument(vars, v) && !el_ex_deliver::marked_vector_borrow(vars, v);
-  literal_backing = starts_with(n, "__vdb_");
+  literal_backing = starts_with(ln, "__vdb_");
   vt = el_types::base(el_vars::tp(vars, v));
   wrong_shape = heap_return(el_types::base(ctx.ret)) && !literal_backing && !el_types::is_unknown(vt) && !el_types::is_equal(e, vt, el_types::without_deps(el_types::base(ctx.ret)));
   declared_in_loop = !is_work_ref && el_ex_null::made_in_loop(e, vars, v);
-  nullable_vector_local = !is_work_ref && vector_ret && (el_vars::tp(vars, v) is TyOptional || starts_with(n, "__ncc_"));
+  nullable_vector_local = !is_work_ref && vector_ret && (el_vars::tp(vars, v) is TyOptional || starts_with(ln, "__ncc_"));
   allow_rename = !(bound_already || nullable_vector_local || wrong_shape || reassigned || declared_in_loop || returns_own_field || bound_to_vector_join || views_local || views_argument || (ctx.site == MID_RETURN && vector_ret));
   lambda_reserved = !ctx.is_plain_fn && heap_return(el_types::base(ctx.ret)) && name_index(ctx.names, "__retbuf") >= 0 && el_vars::var(vars, "__retbuf", el_vars::Made) >= 0;
   rb = name_index(ctx.names, "__retbuf");
@@ -722,7 +724,7 @@ pub fn call_rebound_nested(e: el::El, vars: el_vars::Vars, op: ir::Node, v: inte
         NdCall { args } => {
           for a in args {
             match el_ir::unspan(a) {
-              NdVar { n: bv } => { if bv >= 0 && bv < len(vars.vars) && el_types::base(el_vars::tp(vars, bv)) is TyVector && starts_with(el_vars::name_of(vars, bv), "__ref_") { return true; } },
+              NdVar { n: bv } => { if bv >= 0 && bv < len(vars.vars) && el_types::base(el_vars::tp(vars, bv)) is TyVector && starts_with(el_vars::label(vars, bv), "__ref_") { return true; } },
               _ => {}
             }
           }
@@ -754,7 +756,7 @@ pub fn bound_from_fresh_call(e: el::El, vars: el_vars::Vars, op: ir::Node, v: in
           }
           for a in args {
             match el_ir::unspan(a) {
-              NdVar { n: bv } => { if bv >= 0 && bv < len(vars.vars) && starts_with(el_vars::name_of(vars, bv), "__ref_") { return false; } },
+              NdVar { n: bv } => { if bv >= 0 && bv < len(vars.vars) && starts_with(el_vars::label(vars, bv), "__ref_") { return false; } },
               _ => {}
             }
           }
@@ -1060,7 +1062,7 @@ fn record_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, en
     t = el_ir::unspan(tail!);
     c = call_of(t) ?? ir::NdNull;
     v = match t { NdVar { n } => n, _ => -1 };
-    if v >= 0 && v < len(vars.vars) && starts_with(el_vars::name_of(vars, v), "___ret_join_") {
+    if v >= 0 && v < len(vars.vars) && starts_with(el_vars::label(vars, v), "___ret_join_") {
       // A branch this port holds in a join temp: Rust's `ls` is the branch's own deps, the
       // locals its arms answer — each renamed onto the buffer (`Rename(a,b)`).
       ws = el_types::deps(el_vars::tp(vars, v));
@@ -1203,7 +1205,7 @@ fn literal_work_ref(vars: el_vars::Vars, n: ir::Node) -> integer {
     NdBlock { block } => {
       for o in block[0].operators {
         match el_ir::unspan(o) {
-          NdSet { var } => { if var >= 0 && var < len(vars.vars) && starts_with(el_vars::name_of(vars, var), "__ref_") { return var; } },
+          NdSet { var } => { if var >= 0 && var < len(vars.vars) && starts_with(el_vars::label(vars, var), "__ref_") { return var; } },
           _ => {}
         }
       }
@@ -1245,7 +1247,7 @@ fn record_def(e: el::El, t: ir::TypeT) -> integer {
 pub fn work_ref_of_another_record(e: el::El, vars: el_vars::Vars, v: integer, ret: ir::TypeT) -> boolean {
   vd = record_def(e, el_vars::tp(vars, v));
   rd = record_def(e, ret);
-  vd >= 0 && rd >= 0 && vd != rd && starts_with(el_vars::name_of(vars, v), "__ref_") && !vars.vars[v].argument && len(env_variable("LOFT_NO_RET_TYPE_MATCH")) == 0
+  vd >= 0 && rd >= 0 && vd != rd && starts_with(el_vars::label(vars, v), "__ref_") && !vars.vars[v].argument && len(env_variable("LOFT_NO_RET_TYPE_MATCH")) == 0
 }
 
 // `return_field_base_var` of the site's value: the local whose field (or tuple member) the tail
@@ -1334,7 +1336,7 @@ fn borrows_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
         return false;
       }
       match el_ir::unspan(args[0] ?? ir::NdNull) {
-        NdVar { n: bv } => bv >= 0 && bv < len(vars.vars) && !vars.vars[bv].argument && !starts_with(el_vars::name_of(vars, bv), "__vdb_"),
+        NdVar { n: bv } => bv >= 0 && bv < len(vars.vars) && !vars.vars[bv].argument && !starts_with(el_vars::label(vars, bv), "__vdb_"),
         NdCall { def_nr: bd } => if bd == gf || bd == gv { borrows_local(e, vars, args[0]!) } else { true },
         _ => false
       }
@@ -1449,7 +1451,7 @@ pub fn syn_bound_from_fresh_call(e: el::El, n: integer, name: text) -> boolean {
 fn last_literal_ref(vars: el_vars::Vars) -> integer {
   r = -1;
   for x in vars.vars {
-    if starts_with(el_vars::name_of(vars, x#index), "__ref_p2_") {
+    if starts_with(el_vars::label(vars, x#index), "__ref_p2_") {
       r = x#index;
     }
   }
@@ -1619,7 +1621,7 @@ fn last_work_ref_of(e: el::El, vars: el_vars::Vars, ret: ir::TypeT) -> integer {
   rd = record_def(e, ret);
   r = -1;
   for x in vars.vars {
-    n = el_vars::name_of(vars, x#index);
+    n = el_vars::label(vars, x#index);
     if starts_with(n, "__ref_") && !starts_with(n, "__ref_p") && record_def(e, el_vars::tp(vars, x#index)) == rd {
       r = x#index;
     }

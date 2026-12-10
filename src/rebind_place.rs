@@ -486,7 +486,7 @@ fn admit_callee(
     let Value::Var(buf) = args[buf_idx].unspan() else {
         return Err("the buffer argument is not the caller's work-ref");
     };
-    if !func.is_compiler_generated(*buf) || !func.name(*buf).starts_with("__ref_") {
+    if !func.is_compiler_generated(*buf) || !func.label(*buf).starts_with("__ref_") {
         return Err("the buffer argument is not the caller's work-ref");
     }
     Ok(buf_idx)
@@ -667,9 +667,7 @@ const MAX_CHAIN_DEPTH: u8 = 4;
 /// are not exits.
 fn buffer_var(data: &Data, f: u32) -> Option<u16> {
     let def = data.def(f);
-    let name = def.attributes()[def.hidden_return_buffer_attr()?]
-        .name
-        .as_str();
+    let name = def.attributes()[def.hidden_return_buffer_attr()?].label();
     if name != "__retbuf" && (!name.starts_with("__ref_") || name.starts_with("__ref_p2_")) {
         return None;
     }
@@ -813,7 +811,7 @@ fn compose_at(
         || !vars.is_compiler_generated(*inner)
         || !vars.is_compiler_generated(work)
         || vars.is_argument(work)
-        || !vars.name(work).starts_with("__ref_")
+        || !vars.label(work).starts_with("__ref_")
     {
         return Ok(None);
     }
@@ -991,8 +989,8 @@ fn hand_at(
     let fail = |reason| Err((*g, reason));
     if !vars.is_compiler_generated(work)
         || vars.is_argument(work)
-        || !vars.name(work).starts_with("__ref_")
-        || vars.name(work).starts_with("__ref_p2_")
+        || !vars.label(work).starts_with("__ref_")
+        || vars.label(work).starts_with("__ref_p2_")
     {
         return fail("the call's buffer is not a work-ref");
     }

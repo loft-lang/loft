@@ -1296,6 +1296,20 @@ impl Run<'_> {
             || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
     }
 
+    /// `@FR-B-Name` — the label of the variable [`Self::var_name`] names (a followed tuple
+    /// member's holder for a member key): what a test of a compiler prefix reads, empty for a
+    /// name the program wrote and for the placeholder keys.
+    fn var_label(&self, v: u16) -> &str {
+        let vars = &self.data.def(self.d_nr).variables;
+        if v == FREED_NAME || v == FREED_NAME - 1 {
+            ""
+        } else if v >= MEMBER_BASE {
+            vars.label((v & !MEMBER_BASE) >> 4)
+        } else {
+            vars.label(v)
+        }
+    }
+
     fn var_name(&self, v: u16) -> String {
         if v == FREED_NAME {
             return "a freed name".to_string();
@@ -1622,7 +1636,7 @@ fn run_fn<'a>(
         st.vars.insert(p, [Pt::Param(p)].into());
     }
     st.records = (0..def.variables.count())
-        .filter(|&v| def.variables.name(v).starts_with("___clos_"))
+        .filter(|&v| def.variables.label(v).starts_with("___clos_"))
         .collect();
     let plain_records = crate::scopes::closure_classes(data, &def.variables, &def.code)
         .into_iter()
@@ -1793,7 +1807,7 @@ fn released_records(
             && *op == free_op
             && let Some(Value::Var(v)) = a.first().map(Value::unspan)
             && *v < vars.count()
-            && vars.name(*v).starts_with("___clos_")
+            && vars.label(*v).starts_with("___clos_")
         {
             out.insert(*v);
         }
@@ -1825,7 +1839,7 @@ fn standdown_drops(
             && let Some(Value::Call(cl, b)) = a.first().map(Value::unspan)
             && *cl == closure
             && let Some(Value::Var(f)) = b.first().map(Value::unspan)
-            && !(keep_drop_cascade() && *f < vars.count() && vars.name(*f).starts_with("__fkeep_"))
+            && !(keep_drop_cascade() && *f < vars.count() && vars.label(*f).starts_with("__fkeep_"))
         {
             Some(*f)
         } else {
@@ -1865,7 +1879,7 @@ fn closure_records(
     let child_rec = data.def_nr("OpChildRec");
     body.walk(&mut |n| {
         if let Value::Set(g, rhs) = n {
-            if vars.name(*g).starts_with("___clos_")
+            if vars.label(*g).starts_with("___clos_")
                 && matches!(rhs.unspan(), Value::Call(d, _) if *d == child_rec)
             {
                 leaving.insert(*g);

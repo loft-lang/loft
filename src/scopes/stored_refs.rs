@@ -931,7 +931,7 @@ impl Walk<'_> {
                         // begins at the call, once per pass in a loop.
                         for a in args {
                             if let Value::Var(w) = a.unspan()
-                                && self.function.name(*w).starts_with("__ref")
+                                && self.function.label(*w).starts_with("__ref")
                             {
                                 self.assigned(*w);
                             }
@@ -1349,7 +1349,7 @@ impl Walk<'_> {
         match value.unspan() {
             Value::Call(d, args) if !self.data.def(*d).name().starts_with("Op") => {
                 args.iter().rev().find_map(|a| match a.unspan() {
-                    Value::Var(w) if self.function.name(*w).starts_with("__ref") => Some(*w),
+                    Value::Var(w) if self.function.label(*w).starts_with("__ref") => Some(*w),
                     _ => None,
                 })
             }
@@ -2133,7 +2133,7 @@ impl Walk<'_> {
     }
 
     fn hidden(&self, v: u16) -> bool {
-        let name = self.function.name(v);
+        let name = self.function.label(v);
         name.starts_with("__") || name.starts_with("_elm")
     }
 }

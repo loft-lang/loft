@@ -520,7 +520,7 @@ fn fills_plain_retbuf(b: ir::Bundle, f: ir::Function, v: integer, g: integer) ->
   }
   def = b.data.definitions[g]!;
   i = ir_vr_shape::hidden_return_buffer_attr(def);
-  i >= 0 && def.attributes[i]!.name == "__retbuf"
+  i >= 0 && own::attr_label(def.attributes[i]!) == "__retbuf"
 }
 
 // port: variants.rs fn owns_store — an owner, read as the emitted bind will read it.
@@ -536,7 +536,7 @@ fn owns_store(f: ir::Function, v: integer, fn_ref: boolean) -> boolean {
 // port: variants.rs fn fnref_shared — can a name other than `v` hold the closure `v` holds?
 fn fnref_shared(f: ir::Function, v: integer) -> boolean {
   for u in 0..scope_fn::count(f) {
-    if u != v && (scope_fn::name(f, u).starts_with("___clos_") || (is_fn_ref(tp(f, u)) && contains(depend(tp(f, u)), v))) {
+    if u != v && (scope_fn::fn_label(f, u).starts_with("___clos_") || (is_fn_ref(tp(f, u)) && contains(depend(tp(f, u)), v))) {
       return true;
     }
   }
@@ -964,7 +964,7 @@ fn peel_link(t: ir::TypeT) -> ir::TypeT {
 // port: loop_records.rs fn record_candidate — a record local `@FR-R-LoopRecord` may keep: not a
 // compiler name, not captured, not nullable, a struct.
 fn record_candidate(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
-  if scope_fn::name(f, v).starts_with("__") || scope_fn::is_captured(f, v) || tp(f, v) is TyOptional {
+  if scope_fn::fn_label(f, v).starts_with("__") || scope_fn::is_captured(f, v) || tp(f, v) is TyOptional {
     return false;
   }
   match peel_link(tp(f, v)) {

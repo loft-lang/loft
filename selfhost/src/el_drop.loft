@@ -74,10 +74,10 @@ pub fn synth_copy_cascades(e: el::El) {
     it = el::def(e, el::def_nr(e, "integer")).returned[0] ?? ir::TyVoid;
     e.b.data.definitions[c].attributes += [el::attribute("self", st), el::attribute("n", it)];
     vars = el_vars::new_vars(nm, d.position.file);
-    sv = el_vars::add_variable(vars, "self", st);
+    sv = el_vars::add_variable(vars, "self", st, el_vars::Written);
     el_vars::become_argument(vars, sv);
     el_vars::set_defined(vars, sv);
-    nv = el_vars::add_variable(vars, "n", it);
+    nv = el_vars::add_variable(vars, "n", it, el_vars::Written);
     el_vars::become_argument(vars, nv);
     el_vars::set_defined(vars, nv);
     me = ir::NdVar { n: sv };
@@ -507,7 +507,7 @@ fn variant_number(e: el::El, t: integer, v: integer) -> integer {
 // `fill_drop_cascade` / `fill_copy_cascade`: cascade `c` of type `t`.
 fn fill(e: el::El, t: integer, c: integer, h: Hook) {
   vars = el_vars::new_vars(cascade_name(e, t, h), el::def(e, t).position.file);
-  sv = el_vars::add_variable(vars, "self", self_type(e, t));
+  sv = el_vars::add_variable(vars, "self", self_type(e, t), el_vars::Written);
   el_vars::become_argument(vars, sv);
   el_vars::set_defined(vars, sv);
   me = ir::NdVar { n: sv };
@@ -766,7 +766,7 @@ fn elements_loop(e: el::El, vars: el_vars::Vars, field: ir::Node, idx: integer, 
 // `fill_keyed_frames` (loft#1601): walk `self` and release the generator frames its records hold.
 fn fill_keyed_frames(e: el::El, w: integer, tp: ir::TypeT) {
   vars = el_vars::new_vars(el::def(e, w).name, el::def(e, w).position.file);
-  sv = el_vars::add_variable(vars, "self", tp);
+  sv = el_vars::add_variable(vars, "self", tp, el_vars::Written);
   el_vars::become_argument(vars, sv);
   el_vars::set_defined(vars, sv);
   ops: vector<ir::Node> = [];

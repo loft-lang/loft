@@ -473,7 +473,7 @@ pub fn store_confinement(code: ir::Node, f: ir::Function, free_ref: integer, get
   out: vector<Confined> = [];
   count = scope_fn::count(f);
   for vdb in 0..count {
-    if !scope_fn::name(f, vdb).starts_with("__vdb") || scope_fn::is_argument(f, vdb) {
+    if !scope_fn::fn_label(f, vdb).starts_with("__vdb") || scope_fn::is_argument(f, vdb) {
       continue;
     }
     backed = -1;
@@ -529,7 +529,7 @@ pub fn store_confinement(code: ir::Node, f: ir::Function, free_ref: integer, get
     }
     outlived = false;
     for w in 0..count {
-      if w == local || scope_fn::name(f, w).starts_with("_") || !scope_fn::has(scope_fn::deps(f, w), local) {
+      if w == local || scope_fn::fn_label(f, w).starts_with("_") || !scope_fn::has(scope_fn::deps(f, w), local) {
         continue;
       }
       wl = refs_lca(code, w, free_ref);

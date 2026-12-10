@@ -138,7 +138,7 @@ pub fn host_import(data: &Data, d_nr: u32, reachable: &HashSet<u32>) -> Option<H
         Type::Vector(_, _) | Type::Reference(_, _)
     );
     let heap_arg = def.attributes().iter().any(|a| {
-        !a.name.starts_with("__")
+        !a.label().starts_with("__")
             && a.typedef.heap_dep().is_some()
             && !matches!(a.typedef.base(), Type::Vector(_, _))
     });
@@ -153,7 +153,7 @@ pub fn host_import(data: &Data, d_nr: u32, reachable: &HashSet<u32>) -> Option<H
     let args = def
         .attributes()
         .iter()
-        .filter(|a| !a.name.starts_with("__"))
+        .filter(|a| !a.label().starts_with("__"))
         .map(|a| {
             let arg = match a.typedef.base() {
                 Type::Text(_) => Arg::Text,

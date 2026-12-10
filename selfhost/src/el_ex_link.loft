@@ -48,7 +48,7 @@ pub fn chain_buffer(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> in
   }
   for a in def.attributes {
     if a.hidden && el_types::base(a.typedef[0]) is TyReference {
-      if !starts_with(a.name, "__ref_") || starts_with(a.name, "__ref_p2_") || has_nullable_field(e, heap_def(a.typedef[0])) {
+      if !starts_with(own::attr_label(a), "__ref_") || starts_with(own::attr_label(a), "__ref_p2_") || has_nullable_field(e, heap_def(a.typedef[0])) {
         return -1;
       }
       w = el_vars::var(vars, a.name);
@@ -532,7 +532,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
         // (`null_backing_home`: only a single `__ref_N` vector backing is pointed into first;
         // any other backed local is linked as it is.)
         nbd = el_types::deps(vt);
-        if len(nbd) == 1 && starts_with(el_vars::name_of(vars, nbd[0]!), "__ref_") && el_types::base(el_vars::tp(vars, nbd[0]!)) is TyVector {
+        if len(nbd) == 1 && starts_with(el_vars::label(vars, nbd[0]!), "__ref_") && el_types::base(el_vars::tp(vars, nbd[0]!)) is TyVector {
           el::refuse(e, "a nullable vector local backed by a call's buffer handed to a `&` parameter");
           return null;
         }
@@ -864,7 +864,7 @@ pub fn settle_parametric_amp_links(e: el::El, d: integer, tmpl_vars: ir::Functio
     code = unbox_tuple_amp_reads(e, vars, code, tvars, tdefs, dropped);
   }
   code = settle_amp_link_sets(e, vars, code, amp_vars, tvars, tdefs, dropped);
-  new_wrefs = [for wi in first_var..len(vars.vars) if starts_with(el_vars::name_of(vars, wi), "__ref_") { wi }];
+  new_wrefs = [for wi in first_var..len(vars.vars) if starts_with(el_vars::label(vars, wi), "__ref_") { wi }];
   if len(dropped) > 0 || len(new_wrefs) > 0 {
     code = match code {
       NdBlock { block } => {

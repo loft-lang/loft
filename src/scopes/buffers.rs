@@ -584,7 +584,7 @@ pub(super) fn lazy_buffer_mints(code: &mut Value, function: &mut Function, data:
             || function.is_argument(av)
             || function.is_inline_ref(av)
             || function.is_skip_free(av)
-            || !function.name(av).starts_with("__ref_")
+            || !function.label(av).starts_with("__ref_")
         {
             continue;
         }

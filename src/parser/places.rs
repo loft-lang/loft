@@ -46,11 +46,8 @@ impl Parser {
         if self.context == u32::MAX {
             return u16::MAX;
         }
-        self.vars.loop_variable(
-            crate::variables::VarName::written(name),
-            var_type,
-            &mut self.lexer,
-        )
+        let name = self.vars.loop_name(name);
+        self.vars.loop_variable(name, var_type, &mut self.lexer)
     }
 
     pub(super) fn var_usages(&mut self, vnr: u16, plus: bool) {
@@ -473,7 +470,7 @@ impl Parser {
             // every fused for-par site with output the user can't
             // act on.  Names starting with `_` are unique-counter
             // generated; user-typed bindings never start with `_`.
-            if var_name.starts_with('_') {
+            if self.vars.label(v).starts_with('_') {
                 continue;
             }
             if streaming == 0 && other == 0 {
@@ -830,7 +827,7 @@ impl Parser {
         // p += 1; }; }` reported both "Cannot modify const parameter 'p' from a closure" and
         // "'p' is const but is never modified".
         for name in self.data.def(self.context).scalars_to_box() {
-            let v = self.vars.var(crate::variables::VarName::spelled(name));
+            let v = self.vars.var(crate::variables::VarName::written(name));
             if v != u16::MAX {
                 written.insert(v);
             }

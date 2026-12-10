@@ -592,7 +592,7 @@ fn escape_moves(
                     // A stash of the closure a rebind displaces (`__fkeep_N`, `__fdisp_N`) is
                     // the keep's own bookkeeping, not an escape.
                     let stash = {
-                        let n = self.vars.name(*g);
+                        let n = self.vars.label(*g);
                         n.starts_with("__fkeep_") || n.starts_with("__fdisp_")
                     };
                     if let Value::Var(h) = v.unspan()

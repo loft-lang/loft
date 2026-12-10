@@ -587,7 +587,7 @@ fn count_sets(b: ir::Bundle, n: ir::Node, f: ir::Function, counts: vector<intege
         NdNull => true,
         NdCall { def_nr, args } => {
           w = arg_var(args, 0);
-          def_name(b, def_nr) == "OpGetField" && w >= 0 && w < len(f.variables) && f.variables[w]!.name.starts_with("__vdb")
+          def_name(b, def_nr) == "OpGetField" && w >= 0 && w < len(f.variables) && own::label_of(f.variables[w]!).starts_with("__vdb")
         },
         _ => false,
       };
@@ -920,7 +920,7 @@ fn pairs_in(b: ir::Bundle, cx: Cx, ops: vector<ir::Node>, out_map: ElemFirstMap)
     da = call_named(b, ops[j]!, "OpDatabase");
     if da != null {
       vdb = arg_var(da!, 0);
-      if vdb >= 0 && f.variables[vdb]!.name.starts_with("__vdb") && k + 2 < len(ci) {
+      if vdb >= 0 && own::label_of(f.variables[vdb]!).starts_with("__vdb") && k + 2 < len(ci) {
         match scope_fn::unspan(ops[ci[k + 1]!]!) {
           NdSet { var, inner } => {
             ga = call_named(b, inner, "OpGetField");
@@ -1236,7 +1236,7 @@ fn comprehension_block(b: ir::Bundle, f: ir::Function, value: ir::Node) -> RowBl
   }
   dargs = call_named(b, code[di]!, "OpDatabase") ?? call_named(b, code[di]!, "OpDatabaseNP") ?? return null;
   vdb = arg_var(dargs, 0);
-  if vdb < 0 || !f.variables[vdb]!.name.starts_with("__vdb") || di + 1 >= len(code) {
+  if vdb < 0 || !own::label_of(f.variables[vdb]!).starts_with("__vdb") || di + 1 >= len(code) {
     return null;
   }
   vtp = -1;

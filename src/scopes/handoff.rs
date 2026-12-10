@@ -93,7 +93,7 @@ pub(crate) fn copy_moves_drop_from(
 /// does ([`copy_moves_drop_from`]).
 pub(super) fn promoted_ret_buffer(data: &Data, d_nr: u32, function: &Function, v: u16) -> bool {
     let n = function.name(v);
-    n != "__retbuf"
+    function.label(v) != "__retbuf"
         && d_nr != u32::MAX
         && data
             .def(d_nr)
@@ -243,7 +243,7 @@ fn collection_copy_handoff(
     }
     let dst_deps = function.tp(*dst).depend();
     let backing = function.tp(*src).depend().iter().copied().find(|&b| {
-        let name = function.name(b);
+        let name = function.label(b);
         (name.starts_with("__vdb_") || name.starts_with("__ref_"))
             && !dst_deps.contains(&b)
             && b != *dst
@@ -273,7 +273,7 @@ fn collection_copy_ends(
     }
     if d_nr == data.def_nr("OpCopyRecord")
         && let (Value::Var(src), Value::Var(dst)) = (args.first()?.unspan(), args.get(1)?.unspan())
-        && function.name(*dst).starts_with("_elm_")
+        && function.label(*dst).starts_with("_elm_")
         && matches!(function.tp(*dst).base(), Type::Vector(_, _))
     {
         return Some((*dst, *src));
@@ -463,7 +463,7 @@ pub(super) fn caller_record_locals(
     });
     let candidate = |v: u16| {
         (v as usize) < function.count() as usize
-            && !function.name(v).starts_with("__")
+            && !function.label(v).starts_with("__")
             && !function.is_argument(v)
             && !function.is_captured(v)
             && !function.was_loop_var(v)
@@ -486,7 +486,7 @@ pub(super) fn caller_record_locals(
             }
             let all_caller = srcs.iter().all(|&s| {
                 (s as usize) < function.count() as usize
-                    && !function.name(s).starts_with("__")
+                    && !function.label(s).starts_with("__")
                     && (function.is_argument(s) || marked.contains(&s))
                     && copy_carries_drop(function, data, t, function.tp(s))
             });
@@ -516,7 +516,7 @@ pub(super) fn local_copy_pairs(
             && dst != src
             && (*dst as usize) < function.count() as usize
             && (*src as usize) < function.count() as usize
-            && !function.name(*dst).starts_with("__")
+            && !function.label(*dst).starts_with("__")
             && !function.is_argument(*dst)
             && !function.is_captured(*dst)
             && !function.was_loop_var(*dst)
@@ -697,8 +697,8 @@ fn copy_record_handoff(args: &[Value], function: &Function, data: &Data) -> Opti
     // (@PLN163: a leased capture copy returned from a lambda was released twice).
     if let Some(src) = drop_bearing_source(&args[0], function)
         && let Value::Var(dst) = args[1].unspan()
-        && (function.name(*dst).starts_with("__ref")
-            || function.name(*dst) == "__retbuf"
+        && (function.label(*dst).starts_with("__ref")
+            || function.label(*dst) == "__retbuf"
             // A local PROMOTED onto the return buffer is that buffer under its own name, so
             // a copy into it moves the release the same way (loft#1934: `return b` of a
             // `-> S?` whose other local took the buffer copied `b` into it and still ran
@@ -708,7 +708,7 @@ fn copy_record_handoff(args: &[Value], function: &Function, data: &Data) -> Opti
         let src = match function.tp(src).depend().as_slice() {
             [w] if *w != src
                 && !function.is_argument(src)
-                && function.name(*w).starts_with("__ref_") =>
+                && function.label(*w).starts_with("__ref_") =>
             {
                 *w
             }
@@ -876,7 +876,7 @@ pub(crate) fn appends_to_element(dest: &Value, function: &Function, data: &Data)
     let Value::Var(dv) = dest.unspan() else {
         return false;
     };
-    if !function.name(*dv).starts_with("_elm_") {
+    if !function.label(*dv).starts_with("_elm_") {
         return false;
     }
     match function.tp(*dv).base() {

@@ -1156,7 +1156,7 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
       rest = ir::NdInsert { items: releases };
       any_earlier = false;
       for kv in vars.vars {
-        if kv#index != w && starts_with(kv.name, "___clos_") && match el_types::base(kv.type_def[0] ?? ir::TyVoid) { TyReference { n: kr } => kr == rd, _ => false } {
+        if kv#index != w && starts_with(own::label_of(kv), "___clos_") && match el_types::base(kv.type_def[0] ?? ir::TyVoid) { TyReference { n: kr } => kr == rd, _ => false } {
           rest = el_ir::v_if(el::cl(e, "OpEqRef", [old, ir::NdVar { n: kv#index }]), el_ir::v_set(kv#index, el::cl(e, "OpNullRefSentinel", [])), rest);
           any_earlier = true;
         }
@@ -2185,7 +2185,7 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
       el::refuse(e, "a binding the first pass did not see");
       return -1;
     }
-    v = el_vars::add_variable(vars, name, ir::TyUnknown { n: 0 });
+    v = el_vars::add_variable(vars, name, ir::TyUnknown { n: 0 }, el_vars::Written);
     el_vars::mark_user_named(vars, v, "parse_var_inner");
     return v;
   }
@@ -2437,7 +2437,7 @@ pub fn fnref_text_buffers(e: el::El, params: integer, ret: ir::TypeT) -> integer
     // `fnref_visible_params`: neither a hidden parameter nor the closure record.
     visible = 0;
     for a in d.attributes {
-      if !a.hidden && a.name != "__closure" {
+      if !a.hidden && own::attr_label(a) != "__closure" {
         visible += 1;
       }
     }
@@ -2648,7 +2648,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     for cc in e.captures {
       // (Made by the call's lookup, not a read: not user-named.)
       if cc.name == name && el_types::base(cc.tp) is TyFunction && el_vars::var(vars, name) < 0 {
-        cph1 = el_vars::add_variable(vars, cc.name, el_types::without_deps(cc.tp));
+        cph1 = el_vars::add_variable(vars, cc.name, el_types::without_deps(cc.tp), el_vars::Written);
         el_vars::in_use(vars, cph1, true);
       }
     }

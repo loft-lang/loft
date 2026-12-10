@@ -1073,7 +1073,7 @@ impl Run<'_> {
         let viewed: Vec<usize> = deps
             .iter()
             .map(|&p| usize::from(p))
-            .filter(|&i| i < def.attributes.len() && !def.attributes[i].name.starts_with("__"))
+            .filter(|&i| i < def.attributes.len() && !def.attributes[i].label().starts_with("__"))
             .collect();
         if viewed.is_empty() {
             // Only a PUBLIC declaration none of whose parameters holds a store: a native handed a

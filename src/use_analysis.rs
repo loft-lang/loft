@@ -190,7 +190,7 @@ impl<'a> AccessCx<'a> {
             copy_record: data.def_nr("OpCopyRecord"),
             database: data.def_nr("OpDatabase"),
             value_struct_copies: (0..func.count())
-                .filter_map(|v| func.name(v).strip_prefix("__vs_src_")?.parse::<u16>().ok())
+                .filter_map(|v| func.label(v).strip_prefix("__vs_src_")?.parse::<u16>().ok())
                 .collect(),
         }
     }
@@ -1198,7 +1198,7 @@ fn caller_stores_stable(
                 continue;
             }
             if function.is_argument(d)
-                && !function.name(d).starts_with("__")
+                && !function.label(d).starts_with("__")
                 && !hidden.contains(&d)
             {
                 return true;
@@ -1209,7 +1209,7 @@ fn caller_stores_stable(
     };
     !(0..function.next_var()).any(|v| {
         if function.is_argument(v) {
-            !function.name(v).starts_with("__")
+            !function.label(v).starts_with("__")
                 && !hidden.contains(&v)
                 && !crate::data::is_scalar(function.tp(v).base())
                 && written.contains(&v)
@@ -3020,7 +3020,7 @@ impl<'a> Ownership<'a> {
         // the attribute space `caller_arg_base` indexes into: measured on the closure this
         // fix is about, `__closure` is variable 3 and attribute 2, so an attr-indexed test
         // reads out of range and answers "not the closure" for the one case it exists for.
-        if self.data.def(callee_d).variables().name(callee_base) != "__closure" {
+        if self.data.def(callee_d).variables().label(callee_base) != "__closure" {
             return u16::MAX;
         }
         let Some(captures) = defs.fnref_captures.get(&fn_var) else {
@@ -3299,7 +3299,7 @@ pub(crate) fn structural_arg_base<'a>(
     if callee_base == u16::MAX || (callee_base as usize) >= attrs.len() {
         return Ok(u16::MAX);
     }
-    if attrs[callee_base as usize].hidden && !is_synth_buffer(&attrs[callee_base as usize].name) {
+    if attrs[callee_base as usize].hidden && !is_synth_buffer(attrs[callee_base as usize].label()) {
         return Ok(u16::MAX);
     }
     // The caller's args align with the callee's VISIBLE params, in order.
@@ -5447,7 +5447,7 @@ pub fn binds_the_callees_minted_store(
     // The compiler's BUFFER names.  An inline container's `__ref_p2_N` shares the prefix and
     // is not one: it is the plain owner of the call's result (`Parser::bind_inline_container`),
     // and declined here it kept no pairing, so nothing released the store it adopted.
-    let name = function.name(v);
+    let name = function.label(v);
     let buffer_name = (name.starts_with("__ref_") && !name.starts_with("__ref_p2_"))
         || name.starts_with("__rref_")
         || name.starts_with("__retbuf");
@@ -5670,7 +5670,7 @@ pub fn capture_return_offsets(data: &Data, callee_d: u32) -> Vec<i32> {
         let (Value::Var(base), Value::Int(off)) = (args[0].unspan(), args[1].unspan()) else {
             return None;
         };
-        (vars.name(*base) == "__closure").then_some(*off)
+        (vars.label(*base) == "__closure").then_some(*off)
     };
     fn walk(
         node: &Value,
@@ -5729,7 +5729,7 @@ pub fn callref_capture_blocks(data: &Data, d_nr: u32, call: &Value) -> bool {
     let closure_attr = def
         .attributes()
         .iter()
-        .position(|a| a.name == "__closure")
+        .position(|a| a.label() == "__closure")
         .map_or(u16::MAX, |i| i as u16);
     if !def.returned().depend().contains(&closure_attr) {
         return false;
@@ -5768,7 +5768,7 @@ pub fn capture_can_be_returned(data: &Data, d_nr: u32, call: &Value) -> bool {
     let closure_attr = def
         .attributes()
         .iter()
-        .position(|a| a.name == "__closure")
+        .position(|a| a.label() == "__closure")
         .map_or(u16::MAX, |i| i as u16);
     def.returned().depend().contains(&closure_attr)
 }
@@ -5912,7 +5912,7 @@ pub fn heap_return_delivery(data: &Data, d_nr: u32) -> HeapDelivery {
     let vars = &def.variables;
     if deps
         .iter()
-        .any(|&d| d != u16::MAX && is_synth_buffer(vars.name(d)))
+        .any(|&d| d != u16::MAX && is_synth_buffer(vars.label(d)))
     {
         HeapDelivery::RetBuf
     } else {
@@ -6265,7 +6265,7 @@ pub(crate) fn ownership_evidence_with(
         OwnEvidence::Minted
     } else if data.def(d_nr).variables.is_argument(v) {
         OwnEvidence::Parameter
-    } else if is_synth_buffer(data.def(d_nr).variables.name(v)) {
+    } else if is_synth_buffer(data.def(d_nr).variables.label(v)) {
         // Asked AFTER the parameter test on purpose: a promoted `__retbuf` is an argument and
         // the caller owns that store, so the parameter answer must win.  Only a frame-local
         // delivery buffer reaches here.
@@ -6510,7 +6510,7 @@ pub fn render_own(own: Own, func: &Function, v: u16) -> String {
         Own::Owned => "Owned".to_string(),
         Own::Unknown => "Unknown".to_string(),
         Own::Borrowed { base: b } if b == v => "Borrowed(caller-arg)".to_string(),
-        Own::Borrowed { base: b } if b != u16::MAX && is_synth_buffer(func.name(b)) => {
+        Own::Borrowed { base: b } if b != u16::MAX && is_synth_buffer(func.label(b)) => {
             format!("Owned (backing={})", name(b))
         }
         Own::Borrowed { base: b } => format!("Borrowed(base={})", name(b)),
@@ -7179,14 +7179,15 @@ impl Census<'_> {
                 let (kind, into) = match args[1].unspan() {
                     Value::Var(v) => {
                         let name = self.func.name(*v);
+                        let label = self.func.label(*v);
                         // `__disp_N` is the scope pass's snapshot of a record a reassignment
                         // displaces (`Scopes::displaced_drop`): a copy made so the hook can run
                         // after the statement, not one the author's program asks for.
-                        let kind = if name.starts_with("__disp_") {
+                        let kind = if label.starts_with("__disp_") {
                             "snapshot"
-                        } else if name.starts_with("__ref") {
+                        } else if label.starts_with("__ref") {
                             "buffer"
-                        } else if name.starts_with("_elm_") {
+                        } else if label.starts_with("_elm_") {
                             "element"
                         } else {
                             "record"
@@ -7323,7 +7324,7 @@ impl Census<'_> {
                 let into = self.func.name(*v).to_string();
                 let tp = self.data.display_type_name(self.func.tp(*v));
                 let dest_deps = self.func.tp(*v).depend();
-                let placement = if into.starts_with("__ret_") {
+                let placement = if self.func.label(*v).starts_with("__ret_") {
                     Placement::Return
                 } else {
                     self.placement
@@ -7495,7 +7496,7 @@ impl Census<'_> {
             || from.is_empty()
             || from
                 .iter()
-                .all(|&v| self.func.name(v).starts_with("__lift_"));
+                .all(|&v| self.func.label(v).starts_with("__lift_"));
         if matches!(lease, Some(crate::lease::Lease::Move)) && !fresh {
             let unleased =
                 |d: u32| crate::lease::leases_whole(self.data, d) && !self.data.owns_droppable(d);
@@ -7890,7 +7891,7 @@ impl VariantWatch<'_> {
                 // table that records which field each one projects (`mv_field_origin`) is
                 // cleared when the two passes are joined, so the name is the fact that
                 // survives to here — the same one `Variables::is_overwritten_view` reads.
-                if self.function.name(*v).starts_with("_mv_") {
+                if self.function.label(*v).starts_with("_mv_") {
                     // Re-bound after the overwrite: it names the new variant's payload, which
                     // is what the program asked for.
                     self.bound.insert(*v);
@@ -8315,6 +8316,7 @@ pub fn warn_dead_stores(
         for i in 0..n {
             let v = i as u16;
             let name = func.name(v);
+            // C23-R12 — a `_` name is unused on purpose; the lint reads the spelling.
             if name.starts_with('_')
                 || name.contains('#')
                 || func.is_argument(v)
@@ -8391,7 +8393,7 @@ pub fn warn_dead_stores(
                     Own::Borrowed { base } | Own::Join { base } => {
                         base == v
                             || (base != u16::MAX
-                                && is_synth_buffer(func.name(base))
+                                && is_synth_buffer(func.label(base))
                                 && !is_shared_backing(data, d_nr, func, v, base))
                             || copies_a_parameter(func, v, base)
                     }
@@ -8615,7 +8617,7 @@ fn report_writes_dead_after(
         def.code.walk(&mut |n| {
             if let Value::Set(to, rhs) = n
                 && !group.contains(to)
-                && !func.name(*to).starts_with("__own_")
+                && !func.label(*to).starts_with("__own_")
                 // `@FR-B-Copy` — a projection bind the scope pass materialised is a copy of
                 // its own: a write through it never reaches `v`.
                 && !(func.is_materialised(*to) && place_root(rhs, data).is_some())
@@ -8972,7 +8974,7 @@ impl PathLive<'_> {
             Value::Break(n) => Self::jump(&self.breaks, *n),
             Value::Continue(n) => Self::jump(&self.continues, *n),
             Value::Return(val) => self.stmt(val, false, false),
-            Value::Set(to, _) if self.func.name(*to).starts_with("__own_") => out,
+            Value::Set(to, _) if self.func.label(*to).starts_with("__own_") => out,
             Value::Iter(..) | Value::Parallel(_) | Value::Yield(_) => {
                 out || mentions_any(node, self.group)
             }
@@ -9242,7 +9244,7 @@ fn binds_a_returned_place(data: &Data, func: &Function, code: &Value, v: u16) ->
 /// (`w = u`, `(B-Copy)`), or a call that returns a projection of an argument the caller named
 /// ([`copies_a_reachable_place`], `(F-Ret)`).
 fn copies_a_place(data: &Data, func: &Function, rhs: &Value, v: u16) -> bool {
-    matches!(rhs.unspan(), Value::Var(x) if *x != v && !func.name(*x).starts_with('_') && !func.is_loop_step_view(*x))
+    matches!(rhs.unspan(), Value::Var(x) if *x != v && !func.label(*x).starts_with('_') && !func.is_loop_step_view(*x))
         || copies_a_reachable_place(data, func, rhs)
 }
 
@@ -9631,7 +9633,7 @@ impl DoubleMove<'_> {
         }
         if let (Value::Var(src), Value::Var(dst)) = (args[0].unspan(), args[1].unspan())
             && (*dst as usize) < self.func.count() as usize
-            && self.func.name(*dst).starts_with("__disp_")
+            && self.func.label(*dst).starts_with("__disp_")
         {
             self.report_projection(*src);
             return;
@@ -9668,7 +9670,7 @@ impl DoubleMove<'_> {
             && ((self.func.is_argument(v) && !self.ret_bufs.contains(&v))
                 || self.func.holds_caller_record(v))
             && !self.func.is_captured(v)
-            && !self.func.name(v).starts_with('_')
+            && !self.func.label(v).starts_with('_')
             && !self.func.name(v).contains('#')
     }
 
@@ -9736,7 +9738,7 @@ impl DoubleMove<'_> {
             }
         }
         if (root as usize) >= self.func.count() as usize
-            || !self.func.name(root).starts_with("__tp_")
+            || !self.func.label(root).starts_with("__tp_")
         {
             return root;
         }
@@ -9771,7 +9773,7 @@ impl DoubleMove<'_> {
                 || crate::scopes::appends_to_element(&args[1], self.func, self.data))
             && (root as usize) < self.func.count() as usize
             && !self.func.is_captured(root)
-            && !self.func.name(root).starts_with('_')
+            && !self.func.label(root).starts_with('_')
             && !self.func.name(root).contains('#')
             && copied_record_releases(self.data, &args[2])
             && self.member_released_elsewhere(root, 0)
@@ -9787,7 +9789,7 @@ impl DoubleMove<'_> {
         // A whole-value copy into a compiler buffer (a materialised branch arm, a return
         // buffer) moves the drop the way `t = s` does — the same arm the collector reads.
         if let (Value::Var(src), Value::Var(dst)) = (args[0].unspan(), args[1].unspan())
-            && self.func.name(*dst).starts_with("__ref")
+            && self.func.label(*dst).starts_with("__ref")
             && crate::scopes::copy_moves_drop_from(self.func, self.data, *dst, *src, true)
                 == Some(*src)
         {
@@ -9812,8 +9814,7 @@ impl DoubleMove<'_> {
         // Only a variable the AUTHOR wrote can be acted on. A compiler temp handed off twice
         // (`__lift_N`, `__ref_N`, `_elm_N`) is either impossible or our own bug, and either
         // way names nothing the reader can edit.
-        let name = self.func.name(src);
-        if name.starts_with('_') || name.contains('#') {
+        if self.func.label(src).starts_with('_') || self.func.name(src).contains('#') {
             return;
         }
         let Some(at) = self.cur else { return };
@@ -10534,7 +10535,7 @@ fn lambda_written_fields(
         return w.clone();
     }
     let def = data.def(d_nr);
-    let Some(cp) = (0..def.variables.count()).find(|v| def.variables.name(*v) == "__closure")
+    let Some(cp) = (0..def.variables.count()).find(|v| def.variables.label(*v) == "__closure")
     else {
         return HashSet::default();
     };
@@ -10870,7 +10871,7 @@ fn write_through_params(data: &Data, callee: u32) -> HashSet<u16> {
     written.retain(|&v| {
         func.is_argument(v)
             && !matches!(func.tp(v), Type::RefVar(_))
-            && !func.name(v).starts_with("__")
+            && !func.label(v).starts_with("__")
             && (func.rebind_orig(v).is_none()
                 || written_before_rebind(&def.code, data, v, &mut false))
     });
@@ -10984,9 +10985,9 @@ fn copied_place_callee(data: &Data, func: &Function, arg: &Value) -> Option<u32>
     // variant's return names none of the parameters it answers a copy of: its mask does.
     let copied = data.twins.copied_params(*fn_nr);
     let author_arg = |j: usize| {
-        inner_args
-            .get(j)
-            .is_some_and(|a| matches!(a.unspan(), Value::Var(v) if !func.name(*v).starts_with('_')))
+        inner_args.get(j).is_some_and(
+            |a| matches!(a.unspan(), Value::Var(v) if !func.label(*v).starts_with('_')),
+        )
     };
     (def.returned()
         .depend()
@@ -11018,7 +11019,7 @@ fn lifted_call_results(
         } else if let Value::Set(v, rhs) = n
             // `__place_N` is a compound assignment's place, bound once (`s.first().hp -= 10`):
             // bound to a call, it is that call's result as a `__lift_N` is.
-            && (func.name(*v).starts_with("__lift_") || func.name(*v).starts_with("__place_"))
+            && (func.label(*v).starts_with("__lift_") || func.label(*v).starts_with("__place_"))
             && let Value::Call(d, _) = rhs.unspan()
             && !data.def(*d).name().starts_with("Op")
         {
@@ -12287,7 +12288,7 @@ fn work_ref_args(rhs: &Value, vars: &Function, out: &mut Vec<u16>) {
             _ => continue,
         };
         if av < vars.count() {
-            let n = vars.name(av);
+            let n = vars.label(av);
             if n.starts_with("__ref_") || n.starts_with("__rref_") {
                 out.push(av);
             }

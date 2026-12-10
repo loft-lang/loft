@@ -102,7 +102,7 @@ impl Parser {
             .attributes
             .iter()
             .filter_map(|a| {
-                if a.name.starts_with('_') || a.name.starts_with('#') {
+                if a.label().starts_with('_') || a.name.starts_with('#') {
                     None
                 } else {
                     Some(a.name.as_str())

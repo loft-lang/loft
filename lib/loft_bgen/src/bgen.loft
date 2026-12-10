@@ -1245,7 +1245,7 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
   }
   if name == "OpFreeRefIfDistinct" && len(args) == 2 && first >= 0 {
     w = plain_var(args[1]!);
-    if var_of(g, first).name.starts_with("__lift_") || own::has(g.owned_reassigned, first) {
+    if own::label_of(var_of(g, first)).starts_with("__lift_") || own::has(g.owned_reassigned, first) {
       // A lifted call's temp: released unless it is the buffer's store, and reset either way.
       at = var_pos(g, first);
       generate(g, args[0]!, false);
@@ -2107,7 +2107,7 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
       TyEnum { n: _, is_ref: _, dep } => len(dep),
       _ => 0,
     };
-    plain = deps == 0 && !(var.name.starts_with("__vdb") || binds::is_inline_ref(f, v) || (g.skip_free[v] ?? var.skip_free));
+    plain = deps == 0 && !(own::label_of(var).starts_with("__vdb") || binds::is_inline_ref(f, v) || (g.skip_free[v] ?? var.skip_free));
     init_slot(g, v, if plain { "OpInitRef" } else { "OpInitRefSentinel" });
     return;
   }
@@ -3575,7 +3575,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
     // starts as the sentinel null; a narrow by-value argument a link names arrives as the
     // caller's 8-byte value and is re-encoded in place once (`@PLN167` decision 1).
     for v in def.variables.variables {
-      if !v.argument && v.name.starts_with("__vdb") && v.stack_pos != 65535 {
+      if !v.argument && own::label_of(v).starts_with("__vdb") && v.stack_pos != 65535 {
         at = var_pos(g, v#index);
         add_op(g, "OpInitRefSentinel");
         put_u16(g.o, at);

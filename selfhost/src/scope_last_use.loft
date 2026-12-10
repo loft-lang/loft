@@ -292,7 +292,7 @@ fn transitive_depers(f: ir::Function, st: integer) -> vector<integer> {
 // port: last_use.rs fn reclaim_safe — store `st` may be freed early, relocated, and lose its
 // scope-exit free.
 fn reclaim_safe(code: ir::Node, f: ir::Function, st: integer) -> boolean {
-  if !scope_fn::name(f, st).starts_with("__vdb") {
+  if !scope_fn::fn_label(f, st).starts_with("__vdb") {
     return false;
   }
   if scope_fn::is_skip_free(f, st) || scope_fn::is_captured(f, st) || scope_fn::tp(f, st) is TyRefVar {
@@ -321,7 +321,7 @@ fn reclaim_safe(code: ir::Node, f: ir::Function, st: integer) -> boolean {
     if scope_fn::is_argument(f, v) || scope_fn::is_captured(f, v) || scope_fn::is_skip_free(f, v) || scope_fn::tp(f, v) is TyRefVar || scope_confinement::guard_escapes(code, v) {
       return false;
     }
-    if !scope_fn::name(f, v).starts_with("_") {
+    if !scope_fn::fn_label(f, v).starts_with("_") {
       user_locals += 1;
       if len(scope_fn::deps(f, v)) != 1 && !scope_confinement::confine_reassign_safe(code, v) {
         return false;
@@ -331,7 +331,7 @@ fn reclaim_safe(code: ir::Node, f: ir::Function, st: integer) -> boolean {
   if user_locals > 1 {
     return false;
   }
-  holders: vector<integer> = [for v in depers if !scope_fn::name(f, v).starts_with("_") { v }];
+  holders: vector<integer> = [for v in depers if !scope_fn::fn_label(f, v).starts_with("_") { v }];
   holders += [st];
   !holder_retained(code, holders)
 }

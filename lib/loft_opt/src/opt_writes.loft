@@ -10,6 +10,7 @@
 // verdict turns on (`@FR-R-InPlace`, `@FR-R-Push`, `@FR-R-Mint`) are not asked here yet.
 
 use ir;
+use own;
 use binds;
 use loop_shape;
 use types;
@@ -174,7 +175,7 @@ fn discharge_buffer(b: ir::Bundle, d: ir::Definition, args: vector<ir::Node>) ->
     return -1;
   }
   v = first_var(args);
-  if v < 0 || v >= len(d.variables.variables) || !d.variables.variables[v]!.name.starts_with("__ref_p2_") {
+  if v < 0 || v >= len(d.variables.variables) || !own::label_of(d.variables.variables[v]!).starts_with("__ref_p2_") {
     return -1;
   }
   if plain_record(b, d.variables.variables[v]!.type_def[0]!) { v } else { -1 }
@@ -264,7 +265,7 @@ fn call_blocks(b: ir::Bundle, w: Writes, vd: integer, callee: integer, args: vec
     // The mint of the frame's OWN hidden return buffer claims a fresh store.
     if name == "OpDatabase" || name == "OpDatabaseNP" {
       v = first_var(args);
-      if v >= 0 && v < len(d.variables.variables) && d.variables.variables[v]!.argument && (d.variables.variables[v]!.name == "__retbuf" || d.variables.variables[v]!.name.starts_with("__ref_")) {
+      if v >= 0 && v < len(d.variables.variables) && d.variables.variables[v]!.argument && (own::label_of(d.variables.variables[v]!) == "__retbuf" || own::label_of(d.variables.variables[v]!).starts_with("__ref_")) {
         return false;
       }
     }
@@ -615,7 +616,7 @@ fn in_place_native(b: ir::Bundle, def: ir::Definition, name: text, args: vector<
     own = first_var(args);
     if own >= 0 && own < len(def.variables.variables) {
       buffer = def.variables.variables[own]!;
-      if buffer.argument && (buffer.name == "__retbuf" || buffer.name.starts_with("__ref_")) {
+      if buffer.argument && buffer.made && (buffer.name == "__retbuf" || buffer.name.starts_with("__ref_")) {
         return true;
       }
     }

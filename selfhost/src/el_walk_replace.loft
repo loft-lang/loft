@@ -27,6 +27,7 @@ use el_ex_vector;
 use el_ex_object;
 use el_walk_places;
 use el_walk_rec::*;
+use own;
 
 pub fn no_rewrite() -> WalkRewrite {
   WalkRewrite { kind: RW_NONE, var: -1, sub_expr: ir::NdNull, coll_tp: ir::TyVoid, for_var: -1, step_var: -1 }
@@ -552,7 +553,7 @@ fn record_param_or_capture_replace(e: el::El, d: integer, place: ReplacePlace, f
   }
   slot = -1;
   rest: vector<PlaceStep> = [];
-  if el_walk_places::fn_var_name(f, place.root) == "__closure" {
+  if own::var_label(f, place.root) == "__closure" {
     if len(place.steps) == 0 || place.steps[0]!.kind != el_walk_places::STEP_FIELD {
       return false;
     }
@@ -734,7 +735,7 @@ fn upsert(entries: &vector<el_walk_places::LinkEntry>, lhs: integer, target: Rep
 // a view aliases.
 pub fn is_walk_copy(f: ir::Function, rhs: ir::Node) -> boolean {
   match el_ir::unspan(rhs) {
-    NdVar { n: c } => el_walk_places::fn_var_name(f, c).starts_with("__walk_cp_"),
+    NdVar { n: c } => own::var_label(f, c).starts_with("__walk_cp_"),
     _ => false
   }
 }
@@ -1208,7 +1209,9 @@ fn add_temp(f: &ir::Function, name: text, t: ir::TypeT) -> integer {
   }
   v = len(f.variables);
   f.names += [ir::NameNr { name: name, nr: v, made: true }];
-  f.variables += [el_vars::fresh_variable(name, t)];
+  tv = el_vars::fresh_variable(name, t);
+  tv.made = true;
+  f.variables += [tv];
   v
 }
 

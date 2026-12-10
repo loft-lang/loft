@@ -377,7 +377,7 @@ pub fn value_shape(c: Ctx, node: ir::Node) -> integer {
         return -1;
       }
       v = c.b.data.definitions[c.d]!.variables.variables[n]!;
-      if v.name.starts_with("__lift_") {
+      if own::label_of(v).starts_with("__lift_") {
         return -1;
       }
       if (!v.argument && !own::is_skip_free(c.b.data.definitions[c.d]!.variables, n)) || rebind_orig(c, n) {

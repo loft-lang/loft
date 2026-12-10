@@ -683,7 +683,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               NdCall { def_nr: wid, args: wia } => {
                 if starts_with(el::def(e, wid).name, "OpSet") && len(wia) >= 3 {
                   wel = match el_ir::unspan(wia[0]!) { NdVar { n: wvn } => wvn, _ => -1 };
-                  wel_rec = wel >= 0 && starts_with(el_vars::name_of(vars, wel), "_elm_") && match el_types::base(el_vars::tp(vars, wel)) { TyReference { n: wrn } => wrn > 0, _ => false };
+                  wel_rec = wel >= 0 && starts_with(el_vars::label(vars, wel), "_elm_") && match el_types::base(el_vars::tp(vars, wel)) { TyReference { n: wrn } => wrn > 0, _ => false };
                   wreads = false;
                   for wvw in wviewers {
                     if el_ir::reads_var(wia[-1]!, wvw) {
@@ -2882,7 +2882,7 @@ fn fresh_vector_arms(vars: el_vars::Vars, code: ir::Node) -> boolean {
     NdBlock { block } => {
       if block[0].name == "Vector" {
         ds = el_types::deps(block[0].result[0] ?? ir::TyVoid);
-        return len(ds) == 1 && starts_with(el_vars::name_of(vars, ds[0]!), "__vdb_");
+        return len(ds) == 1 && starts_with(el_vars::label(vars, ds[0]!), "__vdb_");
       }
       len(block[0].operators) == 1 && fresh_vector_arms(vars, block[0].operators[0]!)
     },

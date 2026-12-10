@@ -429,7 +429,7 @@ fn owning_local(f: ir::Function, v: integer) -> boolean {
     return false;
   }
   for dv in own::depend_of(t) {
-    if dv != v && !(dv >= 0 && dv < len(f.variables) && f.variables[dv]!.name.starts_with("__vdb")) {
+    if dv != v && !(dv >= 0 && dv < len(f.variables) && own::label_of(f.variables[dv]!).starts_with("__vdb")) {
       return false;
     }
   }

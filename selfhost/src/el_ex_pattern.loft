@@ -1048,7 +1048,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
               if id == bname {
                 id = el_vars::loop_binding(vars, bname);
               }
-              bv = el_vars::loop_variable(vars, id, ft);
+              bv = el_vars::loop_variable(vars, id, ft, el_vars::Written);
               if !e.first_pass {
                 el_vars::set_var_type(vars, bv, ft);
               }
@@ -2453,7 +2453,7 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   // (A `for _` statement over a range also declares the named counter `_#index` it never
   // reads: one more variable, seen where a variable's number is printed.)
   if h.id == "_" && rwo != null {
-    el_vars::add_variable(vars, "_#index", count_type(e));
+    el_vars::add_variable(vars, "_#index", count_type(e), el_vars::Written);
   }
   if rwo == null {
     return ex(ir::NdNull, ir::TyVoid);
@@ -2536,7 +2536,7 @@ pub fn unroll_fields_blocks(e: el::El, vars: el_vars::Vars, sd: integer, lv: int
   fv_enum = el::def_nr(e, "FieldValue");
   owned: vector<integer> = [];
   for t in set_targets(body_code) {
-    if !owned.contains(t) && el_vars::name_of(vars, t).starts_with("_mv_") && el_types::base(el_vars::tp(vars, t)) is TyText && len(el_types::deps(el_vars::tp(vars, t))) == 0 && !vars.vars[t].argument {
+    if !owned.contains(t) && el_vars::label(vars, t).starts_with("_mv_") && el_types::base(el_vars::tp(vars, t)) is TyText && len(el_types::deps(el_vars::tp(vars, t))) == 0 && !vars.vars[t].argument {
       owned += [t];
     }
   }
@@ -2665,7 +2665,7 @@ pub fn object_ops(e: el::El, vars: el_vars::Vars, d: integer, values: vector<ir:
 pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer) -> Ex {
   rwo = range_walk(e, vars, h.id, source, rev: true);
   if h.id == "_" && rwo != null {
-    el_vars::add_variable(vars, "_#index", count_type(e));
+    el_vars::add_variable(vars, "_#index", count_type(e), el_vars::Written);
   }
   if rwo == null {
     return ex(ir::NdNull, ir::TyVoid);
@@ -2701,7 +2701,7 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
 // A loop's index: `id#index`, or a fresh `_index_N` for a `_` binding unless `named`.
 pub fn loop_index(e: el::El, vars: el_vars::Vars, id: text, named: boolean = false, tp: ir::TypeT = ir::TyVoid) -> integer {
   int_t = if tp is TyVoid { count_type(e) } else { tp };
-  idx = if id == "_" && !named { el_vars::create_unique(vars, "index", int_t) } else { el_vars::add_variable(vars, "{id}#index", int_t) };
+  idx = if id == "_" && !named { el_vars::create_unique(vars, "index", int_t) } else { el_vars::add_variable(vars, "{id}#index", int_t, el_vars::Written) };
   el_vars::set_defined(vars, idx);
   idx
 }

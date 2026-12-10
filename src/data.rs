@@ -4245,7 +4245,7 @@ pub fn is_null_sentinel_detach(
     // A local whose one bind adopts its callee's record (`deferred_first_bind`) is let go the
     // same way: `@FR-R-HostStore`'s result clause detaches a result once a field adopted it
     // (`host_result::adopt_and_release`), and the store lives on for the answer.
-    let name = function.name(var);
+    let name = function.label(var);
     (crate::variables::owns_literal_backing_store(name)
         || name.starts_with("__ref_")
         || name.starts_with("__rref_")
@@ -4374,6 +4374,18 @@ pub struct Argument {
     /// when there is none.  The `&` field's twin, for `needless-const-parameter`, and
     /// captured separately because one parameter can carry both.
     pub const_pos: (u32, u32),
+    /// C23-R7 — the compiler made this parameter (a dispatcher's, a hidden buffer's copy), so
+    /// its attribute's [`Attribute::label`] is its name; false for one the program declared.
+    pub name_made: bool,
+}
+
+impl Argument {
+    /// `@FR-B-Name` — what a test of a compiler prefix reads: the name when the compiler made
+    /// this parameter, empty when the program declared it ([`Attribute::label`]).
+    #[must_use]
+    pub fn label(&self) -> &str {
+        if self.name_made { &self.name } else { "" }
+    }
 }
 
 /// @PLN187 (@C140) — where a declared type names a user `type` alias, by position: the alias
@@ -4676,6 +4688,14 @@ impl Attribute {
         } else {
             crate::variables::NameKind::Written
         }
+    }
+
+    /// `@FR-B-Name` — what the compiler asks of this parameter's name: its label when the
+    /// compiler made the parameter (a hidden buffer, a dispatcher's), empty when the program
+    /// wrote it (C23-R12).  Every test of a compiler prefix reads this; a message reads `name`.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        if self.name_made { &self.name } else { "" }
     }
 }
 
@@ -5133,7 +5153,7 @@ impl Definition {
         if self
             .attributes
             .iter()
-            .any(|a| !a.name.starts_with("__work_") && !a.name.starts_with("__ref_"))
+            .any(|a| !a.label().starts_with("__work_") && !a.label().starts_with("__ref_"))
         {
             return false;
         }
@@ -5339,7 +5359,7 @@ impl Definition {
     pub fn fnref_visible_params(&self) -> usize {
         self.attributes
             .iter()
-            .filter(|a| !a.hidden && a.name != "__closure")
+            .filter(|a| !a.hidden && a.label() != "__closure")
             .count()
     }
 
@@ -8939,6 +8959,17 @@ impl Data {
         }
     }
 
+    /// `@FR-B-Name` — parameter `a_nr`'s label ([`Attribute::label`]): what a test of a
+    /// compiler prefix reads, empty for a parameter the program named.
+    #[must_use]
+    pub fn attr_label(&self, d_nr: u32, a_nr: usize) -> &str {
+        if a_nr == usize::MAX {
+            ""
+        } else {
+            self.def(d_nr).attributes[a_nr].label()
+        }
+    }
+
     #[must_use]
     pub fn attr_type(&self, d_nr: u32, a_nr: usize) -> Type {
         if a_nr == usize::MAX {
@@ -9326,7 +9357,7 @@ impl Data {
             _ => return None,
         };
         match tail.unspan() {
-            Value::Var(b) if *b < vars.count() && vars.name(*b).starts_with("__ref_p2_") => {
+            Value::Var(b) if *b < vars.count() && vars.label(*b).starts_with("__ref_p2_") => {
                 Some(*b)
             }
             _ => None,
@@ -9433,7 +9464,7 @@ impl Data {
             .enumerate()
             .filter(|(_, a)| {
                 !a.hidden
-                    && !a.name.starts_with("__")
+                    && !a.label().starts_with("__")
                     && matches!(
                         a.typedef.base(),
                         Type::RefVar(_)
@@ -11602,6 +11633,7 @@ impl Data {
         for a in arguments {
             let a_nr = self.add_attribute(lexer, d_nr, &a.name, a.typedef.clone());
             self.set_attr_value(d_nr, a_nr, a.default.clone());
+            self.definitions[d_nr as usize].attributes[a_nr].name_made = a.name_made;
             // C124 — the `const` of a parameter is also a fact about the SIGNATURE, read at every
             // call: a value-const value reaches only a `const` parameter.  Carried on
             // `value_const`, never on `mutable`/`constant` (the note below), because a native
@@ -12194,6 +12226,7 @@ impl Data {
             let a_nr = self.add_attribute(lexer, d_nr, &a.name, a.typedef.clone());
             self.definitions[d_nr as usize].attributes[a_nr].mutable = !a.constant;
             self.definitions[d_nr as usize].attributes[a_nr].constant = a.constant;
+            self.definitions[d_nr as usize].attributes[a_nr].name_made = a.name_made;
             self.set_attr_value(d_nr, a_nr, a.default.clone());
         }
         if self.def(d_nr).is_operator() {

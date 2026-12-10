@@ -119,7 +119,7 @@ fn fold_backing(member: &mut Value, function: &Function) {
     else {
         return;
     };
-    if w != r || !function.name(*w).starts_with("__tuple_fn") {
+    if w != r || !function.label(*w).starts_with("__tuple_fn") {
         return;
     }
     let src = (**src).clone();

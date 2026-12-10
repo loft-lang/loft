@@ -427,8 +427,7 @@ pub fn entry_witness(f: ir::Function, v: integer) -> integer? {
 
 // src/variables/mod.rs:5720 fn is_compiler_generated — indexes unguarded, as the Rust does.
 pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
-  x = f.variables[v]!;
-  x.name.starts_with("_") && !x.user_named
+  own::label_of(f.variables[v]!).starts_with("_")
 }
 
 // src/variables/mod.rs:6312 fn owns_literal_backing_store.
@@ -451,7 +450,7 @@ fn deps_are_guarded_backings(f: ir::Function, v: integer) -> boolean {
       return false;
     }
     x = f.variables[d]!;
-    if !x.skip_free || !is_inline_ref(f, d) || !x.name.starts_with("__vdb") {
+    if !x.skip_free || !is_inline_ref(f, d) || !own::label_of(x).starts_with("__vdb") {
       return false;
     }
   }
@@ -773,7 +772,7 @@ fn any_reads_var(ns: vector<ir::Node>, v: integer) -> boolean {
 // (`deferred_first_bind`), let go once a field adopted it (`@FR-R-HostStore`'s result clause,
 // `host_result::adopt_and_release`): the store lives on for the answer.
 fn is_null_sentinel_detach(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> boolean {
-  nm = own::var_name(f, v);
+  nm = own::var_label(f, v);
   deferred = v >= 0 && v < len(f.variables) && f.variables[v]!.deferred_first_bind;
   (owns_literal_backing_store(nm)
     || nm.starts_with("__ref_")
@@ -853,13 +852,13 @@ pub fn nullable_local(f: ir::Function, v: integer) -> boolean {
 // under a local's name (`RetPromotion::Rename`).  `d` is the function being lowered.
 fn is_promoted_return_buffer(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> boolean {
   nm = own::var_name(f, v);
-  nm != "__retbuf" && names_hidden_attr(def(b, d), nm)
+  own::var_label(f, v) != "__retbuf" && names_hidden_attr(def(b, d), nm)
 }
 
 // src/state/codegen.rs:7444 fn is_return_temp_owning_its_arms — a `__ret_N` temp whose deps name
 // only the function's hidden return buffer (loft#2021).
 fn is_return_temp_owning_its_arms(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> boolean {
-  if !own::var_name(f, v).starts_with("__ret_") {
+  if !own::var_label(f, v).starts_with("__ret_") {
     return false;
   }
   deps = own::tp_depend(f, v);
@@ -872,7 +871,7 @@ fn is_return_temp_owning_its_arms(b: ir::Bundle, d: integer, f: ir::Function, v:
       return false;
     }
     n = own::var_name(f, x);
-    if n != "__retbuf" && !names_hidden_attr(dd, n) {
+    if own::var_label(f, x) != "__retbuf" && !names_hidden_attr(dd, n) {
       return false;
     }
   }
@@ -1257,11 +1256,11 @@ pub fn choice_var_arm(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function,
         // runs again and at the exit: a whole variable here too.
         // A `?? return` chain's temp (`_ncr_N`) that took an OWNED answer moves to the binding
         // (`@FR-O-Move`, loft#2552); one that views a projection keeps its deps and copies.
-        && (!own::var_name(f, w).starts_with("_ncr_")
+        && (!own::var_label(f, w).starts_with("_ncr_")
           || len(own::tp_depend(f, w)) > 0
           || env_variable("LOFT_NO_NCR_ARM_MOVE") != null)
-        && (!own::var_name(f, w).starts_with("__")
-          || (own::var_name(f, w).starts_with("__ncc_") && !ncc_choice_join_off())) {
+        && (!own::var_label(f, w).starts_with("__")
+          || (own::var_label(f, w).starts_with("__ncc_") && !ncc_choice_join_off())) {
       if var != null && var! != w {
         return null;
       }
@@ -1272,7 +1271,7 @@ pub fn choice_var_arm(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function,
       continue;
     }
     // A construction's work-ref, or a call that answers a store of its own.
-    if w >= 0 && own::var_name(f, w).starts_with("__ref_") {
+    if w >= 0 && own::var_label(f, w).starts_with("__ref_") {
       continue;
     }
     if w < 0 && own::ownership_of(b, ops, d, a) is Owned {
@@ -1445,10 +1444,10 @@ pub fn callee_of(b: ir::Bundle, defs: own::Defs, value: ir::Node) -> integer? {
   }
 }
 
-// `def.attributes().iter().position(|a| a.name == "__closure")`, `u16::MAX` for none.
+// `def.attributes().iter().position(|a| a.label() == "__closure")`, `u16::MAX` for none.
 fn closure_attr(d: ir::Definition) -> integer {
   for a in d.attributes {
-    if a.name == "__closure" {
+    if own::attr_label(a) == "__closure" {
       return a#index;
     }
   }
@@ -1760,7 +1759,7 @@ fn binds_the_minted_store_of_call(b: ir::Bundle, ops: own::Ops, f: ir::Function,
   if own::is_argument(f, v) || is_caller_hidden_buf(f, v) || own::is_skip_free(f, v) {
     return false;
   }
-  nm = own::var_name(f, v);
+  nm = own::var_label(f, v);
   buffer_name = (nm.starts_with("__ref_") && !nm.starts_with("__ref_p2_"))
     || nm.starts_with("__rref_")
     || nm.starts_with("__retbuf");
@@ -1835,7 +1834,7 @@ pub fn keyed_null_mints(f: ir::Function, v: integer) -> boolean {
 // src/variables/mod.rs fn is_overwritten_view — a skip-free `_mv_` capture or `__ncc_` hold.
 pub fn is_overwritten_view(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v]!;
-  x.skip_free && (x.name.starts_with("_mv_") || x.name.starts_with("__ncc_"))
+  x.skip_free && (own::label_of(x).starts_with("_mv_") || own::label_of(x).starts_with("__ncc_"))
 }
 
 // src/bind_lowering.rs fn only_null_or_borrowed — is every value function `d` binds to `v` a

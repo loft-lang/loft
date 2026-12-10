@@ -227,7 +227,7 @@ pub fn no_pre_post() -> PrePost {
 // renamed onto the function's hidden return buffer.
 pub fn is_promoted_ret_buffer(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   nm = scope_fn::name(f, v);
-  if nm == "__retbuf" {
+  if scope_fn::fn_label(f, v) == "__retbuf" {
     return false;
   }
   d = b.data.definitions[s.d_nr]!;
@@ -260,7 +260,7 @@ pub fn rebuild_releases_displaced(b: ir::Bundle, f: ir::Function, v: integer) ->
   if d == null || opt_names::drop_cascade_nr(b, d!) == opt_names::NONE {
     return false;
   }
-  !scope_fn::name(f, v).starts_with("___clos_") || closure_cascade_has_hooks(b, d!)
+  !scope_fn::fn_label(f, v).starts_with("___clos_") || closure_cascade_has_hooks(b, d!)
 }
 
 fn runs_hooks(n: ir::Node, release_only: vector<integer>) -> boolean {
@@ -297,7 +297,7 @@ pub fn displaced_drop(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs_owne
   }
   // `rebuild_releases_displaced`: a closure record's displaced store is released only where its
   // cascade runs a hook.
-  if scope_fn::name(f, v).starts_with("___clos_") && !closure_cascade_has_hooks(b, d!) {
+  if scope_fn::fn_label(f, v).starts_with("___clos_") && !closure_cascade_has_hooks(b, d!) {
     return no_pre_post();
   }
   kt = b.data.definitions[d!]!.known_type;
@@ -310,7 +310,7 @@ pub fn displaced_drop(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs_owne
   // A CLOSURE record's snapshot is homed at the FUNCTION body (1), its null-init hoisted there
   // (`lift_vars`): the record is rebuilt inside its lambda's `fn_ref_with_closure` block, whose
   // value is the `FnRef` it ends in (loft#1606).  Every other snapshot keeps its statement's scope.
-  closure_record = scope_fn::name(f, v).starts_with("___clos_");
+  closure_record = scope_fn::fn_label(f, v).starts_with("___clos_");
   scope_scan::set_scope_of(s, disp, if closure_record { 1 } else { s.scope });
   s.var_order += [disp];
   if closure_record {
@@ -404,7 +404,7 @@ fn vector_cascade_nr(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: i
 // port: drops.rs fn delivered_binding — the one vector local whose type borrows return buffer
 // `buffer` (`__ref…`), -1 unless there is exactly one.
 pub fn delivered_binding(f: ir::Function, buffer: integer) -> integer {
-  if !scope_fn::name(f, buffer).starts_with("__ref") {
+  if !scope_fn::fn_label(f, buffer).starts_with("__ref") {
     return -1;
   }
   found = -1;
@@ -485,7 +485,7 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
   want = "{scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, v)))}";
   buffers: vector<integer> = [];
   for x in 0..scope_fn::count(f) {
-    if scope_fn::name(f, x).starts_with("__ref_") && scope_scan::in_scope(s, x) && "{scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, x)))}" == want {
+    if scope_fn::fn_label(f, x).starts_with("__ref_") && scope_scan::in_scope(s, x) && "{scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, x)))}" == want {
       buffers += [x];
     }
   }

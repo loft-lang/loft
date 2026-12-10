@@ -441,7 +441,7 @@ impl Run<'_> {
                     self.data
                         .def(self.d_nr)
                         .variables
-                        .name(x)
+                        .label(x)
                         .starts_with("__own_")
                 });
                 let owner_slot = owner_src

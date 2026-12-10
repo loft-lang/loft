@@ -90,7 +90,7 @@ impl Parser {
         let attr = def.attributes.get(f_nr);
         // A METHOD is stored as a `Routine` member: its visibility is its function's `pub`.
         if attr.is_some_and(|a| {
-            a.name.starts_with("__") || a.hidden || matches!(a.typedef.base(), Type::Routine(_))
+            a.label().starts_with("__") || a.hidden || matches!(a.typedef.base(), Type::Routine(_))
         }) {
             return;
         }
@@ -132,7 +132,7 @@ impl Parser {
                 let Some(private) = def.attributes.iter().find(|a| {
                     !a.pub_field
                         && !a.hidden
-                        && !a.name.starts_with("__")
+                        && !a.label().starts_with("__")
                         && a.name != "enum"
                         && !matches!(a.typedef.base(), Type::Routine(_))
                 }) else {

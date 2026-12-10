@@ -406,7 +406,7 @@ pub fn hold_slot(r: Run, st: State, w: integer, off: integer?, value: Val, src: 
   }
   at = off ?? -2147483648;
   vars = r.b.data.definitions[r.d_nr]!.variables.variables;
-  owner_src = src != null && src! >= 0 && src! < len(vars) && vars[src!]!.name.starts_with("__own_");
+  owner_src = src != null && src! >= 0 && src! < len(vars) && own::label_of(vars[src!]!).starts_with("__own_");
   for rk in recs {
     st.slot_src = slot_srcs_put(st.slot_src, rk, at, if strong { src } else { null });
     if strong {

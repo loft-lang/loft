@@ -177,7 +177,7 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
   res: vector<integer> = [for _ in 0..n { -1 }];
   for o in w.out {
     v = o#index;
-    nm = scope_fn::name(f, v);
+    nm = scope_fn::fn_label(f, v);
     if o >= 0 && !nm.starts_with("_plink") && !nm.starts_with("__vplace") && !nm.starts_with("__ref_") {
       res[v] = w.dists[w.out_c[v]!]!.container;
     }
@@ -529,7 +529,7 @@ fn len_open(w: VW) -> integer {
 
 fn payload_sets(f: ir::Function, n: ir::Node, out: vector<integer>) {
   match n {
-    NdSet { var } => if scope_fn::name(f, var).starts_with("_mv_") { out += [var]; },
+    NdSet { var } => if scope_fn::fn_label(f, var).starts_with("_mv_") { out += [var]; },
     _ => {}
   }
   for c in scope_fn::children(n) {
@@ -1576,10 +1576,10 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   }
   // A binding the loop ITERATES is not materialised (`Function::is_iteration_source`): the
   // parser mints it as `_vector_N` at the three loop-source sites and nowhere else.
-  if !viewish || w.f.variables[var]!.iteration_source || (scope_fn::is_compiler_generated(w.f, var) && scope_fn::name(w.f, var).starts_with("_vector_")) {
+  if !viewish || w.f.variables[var]!.iteration_source || (scope_fn::is_compiler_generated(w.f, var) && scope_fn::fn_label(w.f, var).starts_with("_vector_")) {
     return;
   }
-  if scope_fn::name(w.f, var).starts_with("_mv_") {
+  if scope_fn::fn_label(w.f, var).starts_with("_mv_") {
     vp = view_source_place_depth(b, rhs);
     if vp != null && vp!.depth == 0 {
       w.wc_c[var] = vp!.v;
@@ -2007,7 +2007,7 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
   // places are the source's.
   match inner {
     NdIf { t, f: el } => match scope_fn::unspan(el) {
-      NdVar { n: cp } => if scope_fn::name(f, cp).starts_with("__walk_cp_") {
+      NdVar { n: cp } => if scope_fn::fn_label(f, cp).starts_with("__walk_cp_") {
         inner = scope_fn::unspan(t);
       },
       _ => {}
@@ -2026,7 +2026,7 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
   match inner {
     NdVar { n: held } => if held >= 0 && held < len(f.variables) && f.variables[held]!.iteration_source {
       src = first_set_of(code, held);
-      from_copy = match scope_fn::unspan(src) { NdVar { n: cv } => scope_fn::name(f, cv).starts_with("__walk_cp_"), _ => false };
+      from_copy = match scope_fn::unspan(src) { NdVar { n: cv } => scope_fn::fn_label(f, cv).starts_with("__walk_cp_"), _ => false };
       if !(src is NdNull) && !from_copy {
         add_step_place(b, f, code, src, step, out);
       }
@@ -2243,7 +2243,7 @@ pub fn is_plain_bind(f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
   }
   nm = scope_fn::name(f, v);
   vr = f.variables[v]!;
-  if nm.starts_with("_") || scope_fn::is_compiler_generated(f, v) || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) || is_place_link(f, v) || vr.amp_link || scope_fn::was_loop_var(f, v) || scope_fn::is_pattern_capture(f, v) {
+  if scope_fn::fn_label(f, v).starts_with("_") || scope_fn::is_compiler_generated(f, v) || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) || is_place_link(f, v) || vr.amp_link || scope_fn::was_loop_var(f, v) || scope_fn::is_pattern_capture(f, v) {
     return false;
   }
   // Keyed view / `&` container link (`h2 = &h` keeps deps, whereas plain `h2 = h` copies with no deps).
@@ -2435,7 +2435,7 @@ fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boolean>,
   links_reach_their_places(func, written);
   mask = 0;
   for v in written {
-    if v >= 0 && v < 60 && scope_fn::is_argument(func, v) && !(scope_fn::tp(func, v) is TyRefVar) && !scope_fn::name(func, v).starts_with("__") {
+    if v >= 0 && v < 60 && scope_fn::is_argument(func, v) && !(scope_fn::tp(func, v) is TyRefVar) && !scope_fn::fn_label(func, v).starts_with("__") {
       mask = mask | (1 << v);
     }
   }
@@ -2830,7 +2830,14 @@ fn lambda_written_fields(b: ir::Bundle, d_nr: integer, cw_done: vector<boolean>,
   if len(def.code) == 0 {
     return [];
   }
-  cp = scope_fn::var(def.variables, "__closure");
+  // The variable LABELLED `__closure` (`@FR-B-Name`): a program's own `__closure` is not it.
+  cp = -1;
+  for x in def.variables.variables {
+    if own::label_of(x) == "__closure" {
+      cp = x#index;
+      break;
+    }
+  }
   if cp < 0 {
     return [];
   }

@@ -3918,6 +3918,41 @@ fn b_ref_reshape_callee_growth_under_an_amp_link_follows_the_element() {
     .result(Value::Int(72));
 }
 
+/// `@FR-B-Ref-Reshape` (@C187) — a function-value parameter handed only named readers answers
+/// with them, whatever integer constant the program writes in a branch.  A function value is
+/// spelled as its definition's number, so a constant equal to `walk`'s number used to mark
+/// `walk` as taken as a value: its `visit` could then hold any function and `named` was
+/// refused.  The number is read from the compiler, so the guard holds when definitions are
+/// renumbered.  Refused on main @ 2026.12.20261209 (`k` = 914); 14 * 1000 + 101 here.
+#[test]
+fn b_ref_reshape_a_constant_equal_to_a_definitions_number_takes_nothing() {
+    let prog = |k: &str| {
+        format!(
+            "struct El {{ v: integer, t: text }} \
+             struct Hold {{ els: vector<El> }} \
+             fn count(h: Hold, k: integer) -> integer {{ len(h.els) + k }} \
+             fn first(h: Hold, k: integer) -> integer {{ h.els[0].v * 10 + k }} \
+             fn walk(h: Hold, k: integer, visit: fn(Hold, integer) -> integer) -> integer {{ \
+               if k > 0 {{ walk(h, k - 1, visit) }} else {{ visit(h, 1) }} }} \
+             fn named(e: El, h: Hold) -> integer {{ \
+               r = walk(h, 2, count) + walk(h, 0, first); e.v += 100; r }} \
+             fn test() -> integer {{ \
+               a = Hold {{ els: [El {{ v: 1, t: \"one\" }}, El {{ v: 2, t: \"two\" }}] }}; \
+               k = if len(a.els) > 1 {{ {k} }} else {{ 2 }}; \
+               named(a.els[0], a) * 1000 + a.els[0].v + k - {k} }}"
+        )
+    };
+    // The stdlib as `code!` loads it (tests/common `cached_default`), so the numbers agree.
+    let mut p = loft::parser::Parser::new();
+    if !loft::startup_cache::warm_load_stdlib(&mut p, "default") {
+        p.parse_dir("default", true, false).unwrap();
+    }
+    p.parse_str(&prog("0"), "walk_number", false);
+    let walk = p.data.def_nr("n_walk");
+    assert_ne!(walk, u32::MAX, "the probe defines `walk`");
+    code!(&prog(&walk.to_string())).result(Value::Int(14101));
+}
+
 /// D-bind-48 (b) — the same growth one frame down, under a PLAIN view of a droppable.  This is
 /// `(H-View-Drop)`'s population reached through the same walk, and it gets its own reason: the
 /// copy itself is the fault, not a lost write.

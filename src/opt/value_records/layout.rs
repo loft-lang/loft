@@ -579,7 +579,7 @@ pub(crate) fn owning_local(vars: &crate::variables::Function, v: u16) -> bool {
             .tp(v)
             .depend()
             .iter()
-            .all(|d| *d == v || vars.name(*d).starts_with("__vdb"))
+            .all(|d| *d == v || vars.label(*d).starts_with("__vdb"))
 }
 
 /// A function's hidden return-buffer variable, when it has one: the record the frame is

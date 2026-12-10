@@ -553,7 +553,7 @@ fn per_iteration_frees(data: &Data, def: &crate::data::Definition) -> Vec<(Strin
         let f = data.def(d);
         f.attributes()
             .last()
-            .is_some_and(|a| a.name.starts_with("__retbuf"))
+            .is_some_and(|a| a.label().starts_with("__retbuf"))
     }
 
     #[allow(clippy::too_many_arguments)]

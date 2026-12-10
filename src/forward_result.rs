@@ -229,7 +229,7 @@ fn admit(
             callee.name(),
         )));
     }
-    if !vars.name(h).starts_with("__ref_") {
+    if !vars.label(h).starts_with("__ref_") {
         return Err(Some(crate::rewrite_census::Refusal::about(
             "the buffer is not a hidden one",
             name(h),

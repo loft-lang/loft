@@ -95,7 +95,11 @@ use sha2::{Digest, Sha256};
 /// 21 — `TyIterator` carries `keeps` (byte 8, `inner` moved 8 → 16): a warm load read an
 /// iterator's inner type from where its attributes now are, and dropped `#break` from a
 /// signature its callers are compiled against.
-const CACHE_FORMAT_VERSION: u8 = 21;
+///
+/// 22 — `NameNr`, `Attribute` and `Variable` carry whether the compiler made the name (C23-R7:
+/// `made` at byte 12, `name_made` at byte 54, `made` at byte 79, strides unchanged): a warm load
+/// without them read every compiler variable back as the program's, and its label empty.
+const CACHE_FORMAT_VERSION: u8 = 22;
 
 /// Loft crate version — a release bump invalidates every cache.
 const LOFT_VERSION: &str = env!("CARGO_PKG_VERSION");

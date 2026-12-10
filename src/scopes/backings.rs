@@ -156,7 +156,7 @@ pub(super) fn call_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
     args.iter().find_map(|a| match a.unspan() {
         Value::Var(b)
             if (*b as usize) < function.count() as usize
-                && function.name(*b).starts_with("__ref_")
+                && function.label(*b).starts_with("__ref_")
                 && matches!(function.tp(*b).base(), Type::Vector(_, _)) =>
         {
             Some(*b)
@@ -195,7 +195,7 @@ pub(super) fn literal_backing_of(rhs: &Value, function: &Function, data: &Data) 
     let Some(Value::Var(b)) = args.first().map(Value::unspan) else {
         return None;
     };
-    ((*b as usize) < function.count() as usize && function.name(*b).starts_with("__vdb_"))
+    ((*b as usize) < function.count() as usize && function.label(*b).starts_with("__vdb_"))
         .then_some(*b)
 }
 
@@ -217,7 +217,7 @@ pub(super) fn construction_work_ref(rhs: &Value, function: &Function) -> Option<
     match rhs.unspan() {
         Value::Block(_) | Value::Insert(_) => {
             let v = block_tail_var(rhs)?;
-            let n = function.name(v);
+            let n = function.label(v);
             (n.starts_with("__ref_") || n.starts_with("__rref_")).then_some(v)
         }
         _ => None,
@@ -256,7 +256,7 @@ pub(super) fn outer_collection_backing(
 /// Is `b` a hidden backing a vector local's elements live in — its `__vdb_N`, or the `__ref_N`
 /// buffer a call delivered it through?  Both are minted at the function's head.
 fn is_backing_name(function: &Function, b: u16) -> bool {
-    let n = function.name(b);
+    let n = function.label(b);
     n.starts_with("__vdb_") || n.starts_with("__ref_")
 }
 
@@ -285,7 +285,7 @@ pub(super) fn member_backing(function: &Function, member: &Type) -> Option<u16> 
     if b >= function.count() {
         return None;
     }
-    let n = function.name(b);
+    let n = function.label(b);
     if n.starts_with("__vdb_") || n.starts_with("__ref_") {
         return Some(b);
     }
@@ -293,7 +293,7 @@ pub(super) fn member_backing(function: &Function, member: &Type) -> Option<u16> 
         let [inner] = function.tp(b).depend()[..] else {
             return None;
         };
-        let n = function.name(inner);
+        let n = function.label(inner);
         return (n.starts_with("__vdb_") || n.starts_with("__ref_")).then_some(inner);
     }
     None
@@ -316,7 +316,7 @@ pub(super) fn delivered_work_ref(rhs: &Value, function: &Function, data: &Data) 
         // The argument is the construction itself while the scan reads it — its block, whose
         // tail is the work-ref — or, once lifted, that work-ref by name.
         if let Value::Var(w) = arg.unspan() {
-            let n = function.name(*w);
+            let n = function.label(*w);
             return (n.starts_with("__ref_") || n.starts_with("__rref_")).then_some(*w);
         }
         construction_work_ref(arg, function)
@@ -345,7 +345,7 @@ pub(super) fn delivered_lift(rhs: &Value, function: &Function, data: &Data, v: u
     let Value::Var(l) = handed_back_arg(rhs, data)?.unspan() else {
         return None;
     };
-    (*l != v && function.name(*l).starts_with("__lift_")).then_some(*l)
+    (*l != v && function.label(*l).starts_with("__lift_")).then_some(*l)
 }
 
 /// The tail call of a value — through the blocks and the preamble `Insert`s a lift leaves.

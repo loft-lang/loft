@@ -1586,7 +1586,7 @@ fn local_blocker<F: RangeFacts + ?Sized>(
         .collect();
     if !steps.is_empty() {
         let name = vars.name(nr);
-        if name.contains("#index") || name.starts_with("_index") {
+        if name.contains("#index") || vars.label(nr).starts_with("_index") {
             return "a counter whose range has an unranged end";
         }
         // A step by literals only (`n += 1`) is bounded by its loop's trips; a step by

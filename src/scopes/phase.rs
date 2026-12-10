@@ -341,7 +341,7 @@ pub(super) fn run_scan_phase(
     // too (`LOFT_NO_ADOPT_BUFFER_REUSE`): a rebind frees what it displaces only through this
     // witness (`bind_lowering`, @PLN220), so without it the store a rebind displaced leaked.
     if let Some(buf) = hidden_return_buffer_var(d_nr, &function, data)
-        && function.name(buf) != "__retbuf"
+        && function.label(buf) != "__retbuf"
         && let Some(record) = function.tp(buf).heap_def_nr()
     {
         let name = Function::entry_witness_name(function.name(buf));

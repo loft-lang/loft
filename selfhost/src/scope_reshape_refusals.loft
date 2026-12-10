@@ -802,7 +802,7 @@ fn view_refusals(cx: Ctx, line: integer, out: vector<scope_param_handoff::Handof
     view = e.view;
     d = e.d;
     nm = scope_fn::name(f, view);
-    amp = !nm.starts_with("_plink") && !nm.starts_with("__vplace") && (f.variables[view]!.amp_link || is_place_link(f, view));
+    amp = !scope_fn::fn_label(f, view).starts_with("_plink") && !scope_fn::fn_label(f, view).starts_with("__vplace") && (f.variables[view]!.amp_link || is_place_link(f, view));
     nm = scope_fn::written_name(f, view);
     vt = f.variables[view]!.type_def[0] ?? ir::TyVoid;
     drops = opt_vr_leaves::owns_droppable(b, vt);

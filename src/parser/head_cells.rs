@@ -120,7 +120,7 @@ impl Parser {
     /// local keeps its frame slot (`head_copied`).
     pub(crate) fn note_captured_head_candidates(&mut self, closure_rec: u32) {
         for a in 0..self.data.attributes(closure_rec) {
-            let v = self.vars.var(crate::variables::VarName::spelled(
+            let v = self.vars.var(crate::variables::VarName::written(
                 &self.data.attr_name(closure_rec, a),
             ));
             if v != u16::MAX && self.head_candidate(v) {

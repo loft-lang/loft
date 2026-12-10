@@ -868,6 +868,10 @@ fn write_attribute(out: &mut String, a: &Attribute) {
         a.work_buffer,
         a.pub_field
     );
+    // C23-R7 — written only when set, so a table of the program's parameters reads as before.
+    if a.name_made {
+        out.push_str(",\"name_made\":true");
+    }
     out.push_str(",\"value\":");
     write_value(out, &a.value);
     out.push_str(",\"check\":");
@@ -919,7 +923,10 @@ fn attribute_from_parsed(p: &Parsed) -> Result<Attribute, TypeDecodeError> {
         nullable: as_bool(field(p, "nullable")?)?,
         primary: as_bool(field(p, "primary")?)?,
         hidden: as_bool(field(p, "hidden")?)?,
-        name_made: false,
+        name_made: match field(p, "name_made") {
+            Ok(f) => as_bool(f)?,
+            Err(_) => false,
+        },
         // `@FR-R-WorkBuffer` — tolerant of older JSON without the field.
         work_buffer: match field(p, "work_buffer") {
             Ok(f) => as_bool(f)?,
@@ -1169,6 +1176,10 @@ fn write_variables(out: &mut String, f: &crate::variables::Function) {
         write_str(out, v.name);
         out.push_str(",\"type_def\":");
         write_type(out, v.type_def);
+        // C23-R7 — written only when set, so a program's table reads as before.
+        if v.made {
+            out.push_str(",\"made\":true");
+        }
         let _ = write!(
             out,
             ",\"stack_pos\":{},\"uses\":{},\"argument\":{},\"stack_allocated\":{},\"skip_free\":{},\"captured\":{},\"caller_hidden_buf\":{},\"view_elided\":{},\"lazy_buffer\":{},\"deferred_first_bind\":{},\"linked_narrow\":{},\"store_text_link\":{},\"user_named\":{},\"user_appended\":{},\"copy_bound\":{},\"buffer_witnessed\":{},\"value_const\":{},\"owner_witness\":{},\"rebind_orig\":{},\"scope\":{}}}",
@@ -1347,6 +1358,11 @@ fn variables_from_parsed(
             linked_narrow: as_bool(field(it, "linked_narrow")?)?,
             store_text_link: as_bool(field(it, "store_text_link")?)?,
             user_named: as_bool(field(it, "user_named")?)?,
+            // C23-R7 — written only when set.
+            made: match field(it, "made") {
+                Ok(f) => as_bool(f)?,
+                Err(_) => false,
+            },
             user_appended: as_bool(field(it, "user_appended")?)?,
             copy_bound: as_bool(field(it, "copy_bound")?)?,
             buffer_witnessed: as_bool(field(it, "buffer_witnessed")?)?,

@@ -274,7 +274,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
     for v in 0..scope_fn::count(f) {
       if scope_fn::is_argument(f, v) && !scope_fn::has(sources, v) && !scope_fn::has(null_arm, v) && joins_as_record(scope_fn::tp(f, v)) {
         nm = scope_fn::name(f, v);
-        if nm != "__retbuf" && !collection_return && hidden_attr_named(def, nm) {
+        if scope_fn::fn_label(f, v) != "__retbuf" && !collection_return && hidden_attr_named(def, nm) {
           null_arm += [v];
         }
       }
@@ -646,7 +646,7 @@ fn cond_lifts(expr: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(expr) {
     NdIf { cond } => match scope_fn::unspan(cond) {
       NdInsert { items } => len(items) > 0 && match items[0]! {
-        NdSet { var } => scope_fn::name(f, var).starts_with("__lift_"),
+        NdSet { var } => scope_fn::fn_label(f, var).starts_with("__lift_"),
         _ => false
       },
       _ => false
@@ -811,7 +811,7 @@ fn names_var0(args: vector<ir::Node>, w: integer) -> boolean {
 // port: free_vars.rs fn return_borrows_closure
 fn return_borrows_closure(d: ir::Definition) -> boolean {
   for a in d.attributes {
-    if a.name == "__closure" {
+    if own::attr_label(a) == "__closure" {
       return scope_fn::has(scope_fn::depend(d.returned[0] ?? ir::TyVoid), a#index);
     }
   }
@@ -1607,7 +1607,7 @@ fn free_copied_text_sources(s: scope_scan::Scopes, result: vector<ir::Node>, exp
     if freed {
       continue;
     }
-    n = scope_fn::name(f, w);
+    n = scope_fn::fn_label(f, w);
     if n.starts_with("__work_") || (n.starts_with("__ncc_") && scope_fn::is_skip_free(f, w)) || (!scope_fn::is_skip_free(f, w) && !(scope_fn::tp(f, w) is TyRefVar)) {
       result += [free_text(s, w)];
     }

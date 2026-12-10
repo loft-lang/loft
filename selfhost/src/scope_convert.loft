@@ -124,7 +124,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     s.pending_fkeep = -1;
     if len(rebind_pre) > 0 {
       match rebind_pre[0]! {
-        NdSet { var: fk } => if scope_fn::name(f, fk).starts_with("__fkeep_") {
+        NdSet { var: fk } => if scope_fn::fn_label(f, fk).starts_with("__fkeep_") {
           s.pending_fkeep = fk;
         },
         _ => {}
@@ -344,7 +344,7 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
 
 // port: capture_builds.rs fn is_record_local — a frame's own closure record `___clos_N`.
 pub fn is_record_local(f: ir::Function, w: integer) -> boolean {
-  !scope_fn::is_argument(f, w) && scope_fn::name(f, w).starts_with("___clos_")
+  !scope_fn::is_argument(f, w) && scope_fn::fn_label(f, w).starts_with("___clos_")
 }
 
 // `stmt`'s outer span around `n`, where `stmt` had one.
@@ -500,7 +500,7 @@ fn repointed_literal_accumulator(n: ir::Node, f: ir::Function) -> integer {
       if k > 0 {
         match scope_fn::unspan(ops[k - 1]!) {
           NdVar { n: acc } => {
-            nm = scope_fn::name(f, acc);
+            nm = scope_fn::fn_label(f, acc);
             if nm.starts_with("__vdb") || nm.starts_with("__kvb") {
               for op in ops {
                 match scope_fn::unspan(op) {
@@ -532,7 +532,7 @@ fn is_staged_text_temp(f: ir::Function, v: integer) -> boolean {
   if !scope_fn::is_skip_free(f, v) || !scope_fn::is_text(scope_fn::tp(f, v)) {
     return false;
   }
-  n = scope_fn::name(f, v);
+  n = scope_fn::fn_label(f, v);
   n.starts_with("__ncc_") || n.starts_with("__ret_")
 }
 
@@ -573,7 +573,7 @@ fn collect_consumed_ncc_text(n: ir::Node, f: ir::Function, under_arm: boolean, v
           match scope_fn::unspan(op) {
             NdSet { var, inner } => {
               iv = scope_fn::unspan(inner);
-              if is_staged_text_temp(f, var) && scope_fn::name(f, var).starts_with("__ncc_") && !(iv is NdText) && !(iv is NdNull) {
+              if is_staged_text_temp(f, var) && scope_fn::fn_label(f, var).starts_with("__ncc_") && !(iv is NdText) && !(iv is NdNull) {
                 vs += [var];
                 arms += [under_arm];
               }
@@ -640,7 +640,7 @@ fn contains_parallel(n: ir::Node) -> boolean {
 fn arm_work(n: ir::Node, f: ir::Function, work: vector<integer>) {
   w = -1;
   match n {
-    NdVar { n: x } => if scope_fn::name(f, x).starts_with("__work_") { w = x; },
+    NdVar { n: x } => if scope_fn::fn_label(f, x).starts_with("__work_") { w = x; },
     NdSet { var } => { w = var; },
     _ => {}
   }
@@ -789,7 +789,7 @@ fn tuple_member_moves(s: scope_scan::Scopes, b: ir::Bundle, v: ir::Node, f: ir::
         if moved >= 0 {
           scope_scan::set_add(s.drop_transferred, moved);
         }
-        to_ref = match scope_fn::unspan(args[1]!) { NdVar { n: dst } => scope_fn::name(f, dst).starts_with("__ref"), _ => false };
+        to_ref = match scope_fn::unspan(args[1]!) { NdVar { n: dst } => scope_fn::fn_label(f, dst).starts_with("__ref"), _ => false };
         if claim == -1 && (to_ref || scope_join_rewrite::copy_hands_off(b, args[1]!, f)) {
           sole_moved += [member];
         }
@@ -821,7 +821,7 @@ fn call_minted_member_handoff(s: scope_scan::Scopes, b: ir::Bundle, buf: integer
     return -1;
   }
   match scope_fn::unspan(dest) {
-    NdVar { n: target } => if scope_fn::name(f, target).starts_with("__ref") {
+    NdVar { n: target } => if scope_fn::fn_label(f, target).starts_with("__ref") {
       return scope_handoff::copy_moves_drop_from(s, b, f, target, buf, true);
     },
     _ => {}
@@ -835,7 +835,7 @@ fn call_minted_member_handoff(s: scope_scan::Scopes, b: ir::Bundle, buf: integer
 fn remints_literal_backing(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(stmt) {
     NdCall { def_nr, args } => def_nr == s.ops.database && len(args) > 0 && match scope_fn::unspan(args[0]!) {
-      NdVar { n } => n < scope_fn::count(f) && scope_fn::name(f, n).starts_with("__vdb_"),
+      NdVar { n } => n < scope_fn::count(f) && scope_fn::fn_label(f, n).starts_with("__vdb_"),
       _ => false
     },
     _ => false

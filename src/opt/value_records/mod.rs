@@ -1017,7 +1017,7 @@ pub(crate) fn value_shape(node: &Value, ctx: &ShapeCtx) -> Option<u16> {
             // un-minted bind as Borrowed of its source — the one answer a leaf must not
             // rest on: read as a view, the store the lowering mints is nobody's, one
             // leaked record per call (t15).  A lift is a leaf only as a VALUE LOCAL, above.
-            if vars.name(*var).starts_with("__lift_") {
+            if vars.label(*var).starts_with("__lift_") {
                 return None;
             }
             let tp = vars.tp(*var);

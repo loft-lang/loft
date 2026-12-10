@@ -416,7 +416,7 @@ impl Flow<'_> {
         node.walk(&mut |n| match n.unspan() {
             Value::Call(d, args) if *d == self.copy_d && args.len() >= 3 => {
                 let placement = match args[1].unspan() {
-                    Value::Var(w) if self.func.name(*w).starts_with("__disp_") => return,
+                    Value::Var(w) if self.func.label(*w).starts_with("__disp_") => return,
                     Value::Var(w) if self.frame.is_buffer(*w) => Placement::Return,
                     _ => Placement::Structure,
                 };

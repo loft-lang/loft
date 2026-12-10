@@ -17,6 +17,7 @@ use el;
 use el_ir;
 use el_types;
 use el_vars;
+use own;
 use el_ex_walk;
 
 pub const CAPTURE_SLOT_BIT = 16384;
@@ -247,8 +248,7 @@ pub fn fn_is_compiler_gen(f: ir::Function, v: integer) -> boolean {
   if v < 0 || v >= len(f.variables) {
     return false;
   }
-  vr = f.variables[v]!;
-  !vr.user_named && vr.name.starts_with("_")
+  own::var_label(f, v).starts_with("_")
 }
 
 pub fn fn_arguments(f: ir::Function) -> vector<integer> {
@@ -264,6 +264,7 @@ pub fn fn_arguments(f: ir::Function) -> vector<integer> {
 pub fn add_unique_var(f: &ir::Function, prefix: text, tp: ir::TypeT, scope: integer) -> integer {
   v = len(f.variables);
   vr = el_vars::fresh_variable("_{prefix}_{v}", tp);
+  vr.made = true;
   vr.scope = scope;
   f.variables += [vr];
   v
@@ -445,7 +446,7 @@ fn walk_source_aliases(e: el::El, f: ir::Function, node: ir::Node, entries: &vec
     NdSet { var: lhs, inner: rhs } => {
       // (`is_walk_copy`, `@FR-I-Replace`: the walk's own copy, `__walk_cp_N`, which a `walk
       // switch` rebinds the view to, is no place the view aliases.)
-      walk_copy = match el_ir::unspan(rhs) { NdVar { n: wc } => fn_var_name(f, wc).starts_with("__walk_cp_"), _ => false };
+      walk_copy = match el_ir::unspan(rhs) { NdVar { n: wc } => own::var_label(f, wc).starts_with("__walk_cp_"), _ => false };
       if !fn_is_arg(f, lhs) && !(el_ir::unspan(rhs) is NdNull) && !walk_copy {
         tp = replace_place_of(e, f, rhs);
         target = if tp.valid && tp.root != lhs { tp } else { no_place() };

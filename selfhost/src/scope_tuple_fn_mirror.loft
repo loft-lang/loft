@@ -136,7 +136,7 @@ fn fold_backing(member: ir::Node, f: ir::Function) -> ir::Node {
       }
       match scope_fn::unspan(bl.operators[0]!) {
         NdSet { var: w, inner: src } => match scope_fn::unspan(bl.operators[1]!) {
-          NdVar { n: r } => if w == r && scope_fn::name(f, w).starts_with("__tuple_fn") {
+          NdVar { n: r } => if w == r && scope_fn::fn_label(f, w).starts_with("__tuple_fn") {
             return respan(member, src);
           },
           _ => {}

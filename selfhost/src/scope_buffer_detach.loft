@@ -68,7 +68,7 @@ fn owner_takes_buffer(b: ir::Bundle, n: ir::Node, f: ir::Function) -> integer {
           }
           bv = match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
           zero = match scope_fn::unspan(args[1]!) { NdInt { n } => n == 0, _ => false };
-          if bv < 0 || !zero || w == bv || !scope_fn::name(f, bv).starts_with("__vdb") || scope_fn::name(f, w).starts_with("__")
+          if bv < 0 || !zero || w == bv || !scope_fn::fn_label(f, bv).starts_with("__vdb") || scope_fn::fn_label(f, w).starts_with("__")
             || scope_fn::is_argument(f, w) || scope_fn::has(scope_fn::deps(f, w), bv) {
             return -1;
           }

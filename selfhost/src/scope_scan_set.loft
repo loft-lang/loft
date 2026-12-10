@@ -265,7 +265,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   // `@FR-O-Buffer`, loft#2673 — not where the hoist was promoted onto the return buffer: the
   // rebind's own free, guarded by the entry witness, is the one home for the displaced store.
   // `LOFT_NO_NCC_ENTRY_GUARD=1` takes the plain free again.
-  if transition_free == null && was_in_scope && scope_fn::name(f, v).starts_with("__ncc_") && scope_fn::is_record(t) && scope_fn::proxy_says_owned(f, v)
+  if transition_free == null && was_in_scope && scope_fn::fn_label(f, v).starts_with("__ncc_") && scope_fn::is_record(t) && scope_fn::proxy_says_owned(f, v)
     && (binds::entry_witness(f, v) == null || env_variable("LOFT_NO_NCC_ENTRY_GUARD") != null) {
     transition_free = scope_drops::free_ref(s, v);
   }
@@ -495,7 +495,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
             if av < 0 {
               continue;
             }
-            nm = scope_fn::name(f, av);
+            nm = scope_fn::fn_label(f, av);
             if !(nm.starts_with("__ref_") || nm.starts_with("__rref_")) || av == v {
               continue;
             }
@@ -564,7 +564,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
           for arg in args {
             av = match arg { NdVar { n } => n, NdSet { var } => var, _ => -1 };
             if av >= 0 {
-              nm = scope_fn::name(f, av);
+              nm = scope_fn::fn_label(f, av);
               if nm.starts_with("__ref_") || nm.starts_with("__rref_") {
                 scope_scan::put_if_absent(s.paired_witness, av, ov);
               }
@@ -690,7 +690,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   s.value_hoists = outer_hoists;
   if ends_in_if(value) {
     for tv in branch_tail_vars(value) {
-      if tv != v && scope_fn::name(f, tv).starts_with("_ncr_") && scope_scan::in_scope(s, tv) && !scope_fn::has(viewed, tv) {
+      if tv != v && scope_fn::fn_label(f, tv).starts_with("_ncr_") && scope_scan::in_scope(s, tv) && !scope_fn::has(viewed, tv) {
         viewed += [tv];
       }
     }
@@ -698,7 +698,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   match unspanned {
     NdBlock { block } => if block[0].name == "nullable_slot_read" {
       for d in scope_fn::depend(block[0].result[0] ?? ir::TyVoid) {
-        if d != v && scope_fn::name(f, d).starts_with("__ref_") && !scope_fn::has(viewed, d) {
+        if d != v && scope_fn::fn_label(f, d).starts_with("__ref_") && !scope_fn::has(viewed, d) {
           viewed += [d];
         }
       }
@@ -1034,11 +1034,11 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   if !scope_fn::has(s.multi_assigned, ov) && len(scope_fn::deps(f, v)) == 0 && scope_fn::is_dbref(scope_fn::base(t)) {
     root = lifted_view_root(b, set_value);
   }
-  if root >= 0 && root != v && root < scope_fn::count(f) && scope_fn::name(f, root).starts_with("__lift_") {
+  if root >= 0 && root != v && root < scope_fn::count(f) && scope_fn::fn_label(f, root).starts_with("__lift_") {
     set_deps(f, v, [root]);
   } else if scope_fn::has(s.multi_assigned, ov) && scope_fn::is_dbref(scope_fn::base(t)) {
     r2 = call_view_root(b, set_value);
-    if r2 >= 0 && r2 != v && r2 < scope_fn::count(f) && scope_fn::name(f, r2).starts_with("__lift_") {
+    if r2 >= 0 && r2 != v && r2 < scope_fn::count(f) && scope_fn::fn_label(f, r2).starts_with("__lift_") {
       note_lift_viewers(s, v, [r2]);
     }
   }
@@ -1669,7 +1669,7 @@ fn borrow_arm_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Fun
         Unknown => { st[1] = true; },
         _ => {
           base = own::base_of(o) ?? scope_fn::NONE;
-          if base != scope_fn::NONE && base != own::MAX && base < scope_fn::count(f) && !binds::owns_literal_backing_store(scope_fn::name(f, base)) {
+          if base != scope_fn::NONE && base != own::MAX && base < scope_fn::count(f) && !binds::owns_literal_backing_store(scope_fn::fn_label(f, base)) {
             st[0] = true;
           }
         }
@@ -1713,7 +1713,7 @@ fn pair_call_buffers(s: scope_scan::Scopes, f: ir::Function, v: integer, value: 
         if av < 0 {
           continue;
         }
-        nm = scope_fn::name(f, av);
+        nm = scope_fn::fn_label(f, av);
         if !(nm.starts_with("__ref_") || nm.starts_with("__rref_")) {
           continue;
         }
@@ -1846,7 +1846,7 @@ fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
         return -1;
       }
       for dep in scope_fn::depend(d.returned[0] ?? ir::TyVoid) {
-        if dep >= len(args) || dep >= len(d.attributes) || d.attributes[dep]!.name.starts_with("__") {
+        if dep >= len(args) || dep >= len(d.attributes) || own::attr_label(d.attributes[dep]!).starts_with("__") {
           continue;
         }
         r = match scope_fn::unspan(args[dep]!) { NdVar { n } => n, _ => lifted_view_root(b, args[dep]!) };

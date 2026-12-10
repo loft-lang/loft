@@ -267,13 +267,13 @@ fn patch_callers(e: el::El, promoted: vector<integer>, after_decls: boolean = fa
         lead = 0;
         if after_decls {
           for o in bl.operators {
-            if lead == o#index && match o { NdSet { var: dv, inner: di } => el_ir::is_null(di) && starts_with(el_vars::name_of(vars, dv), "__"), _ => false } {
+            if lead == o#index && match o { NdSet { var: dv, inner: di } => el_ir::is_null(di) && starts_with(el_vars::label(vars, dv), "__"), _ => false } {
               lead += 1;
             }
           }
         }
         for x in vars.vars {
-          if x#index >= before && starts_with(x.name, "__work_c") {
+          if x#index >= before && starts_with(own::label_of(x), "__work_c") {
             bl.operators = bl.operators[0..lead] + [el_ir::v_set(x#index, ir::NdText { s: "" })] + bl.operators[lead..];
           }
         }

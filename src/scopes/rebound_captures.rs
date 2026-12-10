@@ -62,8 +62,8 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
                     args.first().map(Value::unspan),
                     args.get(1).map(Value::unspan),
                     args.get(2).map(Value::unspan),
-                ) && vars.name(*w).starts_with("___clos_")
-                    && let Some(cap) = vars.name(*x).strip_prefix("__own_")
+                ) && vars.label(*w).starts_with("___clos_")
+                    && let Some(cap) = vars.label(*x).strip_prefix("__own_")
                     && let Some(c) = rebound.iter().find(|c| vars.name(**c) == cap)
                 {
                     owners.insert((*w, *c), *off);
@@ -73,7 +73,7 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
                     args.get(1).map(Value::unspan),
                     args.get(2).map(Value::unspan),
                 ) && rebound.contains(c)
-                    && vars.name(*w).starts_with("___clos_")
+                    && vars.label(*w).starts_with("___clos_")
                 {
                     let s = Slot {
                         record: *w,
@@ -631,7 +631,7 @@ fn leaving_records(code: &Value, vars: &Function, data: &Data) -> HashSet<u16> {
     let mut returned: HashSet<u16> = HashSet::default();
     code.any_node(&mut |n| {
         match n.unspan() {
-            Value::Set(w, rhs) if vars.name(*w).starts_with("___clos_") => {
+            Value::Set(w, rhs) if vars.label(*w).starts_with("___clos_") => {
                 if let Value::Call(d, args) = rhs.unspan()
                     && *d == child_rec
                     && let Some(Value::Call(g, gargs)) = args.first().map(Value::unspan)
@@ -645,7 +645,7 @@ fn leaving_records(code: &Value, vars: &Function, data: &Data) -> HashSet<u16> {
                 rhs.any_node(&mut |m| {
                     if let Value::FnRef(_, w, _) = m.unspan()
                         && *w != u16::MAX
-                        && vars.name(*w).starts_with("___clos_")
+                        && vars.label(*w).starts_with("___clos_")
                     {
                         holder.insert(*w, *g);
                     }

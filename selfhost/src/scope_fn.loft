@@ -229,17 +229,19 @@ pub fn names_var(n: ir::Node, v: integer) -> boolean {
 
 // port: variables/mod.rs fn is_compiler_generated
 pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
-  x = f.variables[v];
-  if x == null {
-    return false;
-  }
-  x.name.starts_with("_") && !x.user_named
+  fn_label(f, v).starts_with("_")
+}
+
+// port: variables/mod.rs fn label (`@FR-B-Name`) — the name when the compiler made it, empty
+// for one the program wrote.
+pub fn fn_label(f: ir::Function, v: integer) -> text {
+  own::var_label(f, v)
 }
 
 // port: variables/mod.rs fn is_place_temp — a hoisted write place (`__place_N`), the address
 // `@FR-E-Asgn-Compound` binds once and writes through: never a value a bind may copy.
 pub fn is_place_temp(f: ir::Function, v: integer) -> boolean {
-  is_compiler_generated(f, v) && name(f, v).starts_with("__place_")
+  is_compiler_generated(f, v) && fn_label(f, v).starts_with("__place_")
 }
 
 // port: variables/mod.rs fn rebind_orig — `None` as -1.
@@ -292,7 +294,7 @@ fn deps_are_guarded_backings(f: ir::Function, v: integer) -> boolean {
   }
   for d in ds {
     x = f.variables[d];
-    if x == null || !x.skip_free || !has(f.inline_refs, d) || !x.name.starts_with("__vdb") {
+    if x == null || !x.skip_free || !has(f.inline_refs, d) || !fn_label(f, d).starts_with("__vdb") {
       return false;
     }
   }
@@ -411,7 +413,7 @@ pub fn add_temp_var(f: ir::Function, nm: text, t: ir::TypeT) -> integer {
     if n.name == nm && n.made {
       nr = n.nr;
       existing = tp(f, nr);
-      if existing is TyUnknown || (nm.starts_with("__") && !(t is TyUnknown) && "{existing}" != "{t}") {
+      if existing is TyUnknown || (fn_label(f, nr).starts_with("__") && !(t is TyUnknown) && "{existing}" != "{t}") {
         f.variables[nr].type_def = [t];
       }
       return nr;
@@ -429,6 +431,7 @@ pub fn copy_variable(f: ir::Function, v: integer) -> integer {
   n = temp_variable(o.name, o.type_def[0] ?? ir::TyUnknown { n: 0 });
   n.uses = o.uses;
   n.user_named = o.user_named;
+  n.made = o.made;
   n.value_const = o.value_const;
   n.linked_narrow = o.linked_narrow;
   n.store_text_link = o.store_text_link;
@@ -502,6 +505,8 @@ pub fn temp_variable(nm: text, t: ir::TypeT) -> ir::Variable {
     amp_link: false,
     materialised: false,
     place_argument_link: false,
+    // `add_temp_var` / `add_unique`: a temp the pass makes is the compiler's (C23-R7)
+    made: true,
     owner_witness: 65535,
     rebind_orig: 65535,
     scope: 65535
@@ -544,6 +549,7 @@ pub fn copy_var(v: ir::Variable) -> ir::Variable {
   n.amp_link = v.amp_link;
   n.materialised = v.materialised;
   n.place_argument_link = v.place_argument_link;
+  n.made = v.made;
   n.owner_witness = v.owner_witness;
   n.rebind_orig = v.rebind_orig;
   n.scope = v.scope;
@@ -629,10 +635,10 @@ pub fn reads_var(n: ir::Node, v: integer) -> boolean {
 // port: variables/mod.rs fn promoted_from — the argument a shadow local stands for, -1 for none.
 // The image does not carry the field: the parser names every shadow it promotes `__tp_<arg>`
 // (a text or tuple parameter) or `__bx_<arg>` (a boxed scalar a closure mutates), so the
-// argument is read off the name.
+// argument is read off the label (a program's own `__tp_x` is no shadow).
 pub fn promoted_from(f: ir::Function, v: integer) -> integer {
   nm = name(f, v);
-  if !nm.starts_with("__tp_") && !nm.starts_with("__bx_") {
+  if !fn_label(f, v).starts_with("__tp_") && !fn_label(f, v).starts_with("__bx_") {
     return -1;
   }
   // By the argument's own name: the name map answers the shadow once the parser remapped it.

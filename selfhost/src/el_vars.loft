@@ -536,6 +536,12 @@ pub struct Vars {
   // Compiler temporaries the port reads through a syntax name of its own making
   // (`place_through_discharge`'s `__place_N`): no mention of them is a user's.
   pub compiler_named: vector<integer> = [],
+  // C23-R7 — the variables whose `made` follows `user_named`, as Rust's `made_var` asks it
+  // live (`sync_made`): every `Made` one, and a `Spelled` one starting with `_`.
+  pub spelled: vector<integer> = [],
+  // C23-R7 — `Function::made_loop_labels`: the loop variables' names the compiler minted (a
+  // destructuring `for`'s `__destructure_t_<line>_<pos>`), so `loop_kind` gives them their kind.
+  pub made_loop_labels: vector<text> = [],
   // The receiver literal (`recv_literal`) is subscripted directly (`[..][i]`): no inline mark.
   pub recv_subscripted: boolean = false,
   // A `__place_N` holding an element reached through an effectful index whose COLLECTION field
@@ -633,8 +639,32 @@ fn in_made(kind: NameKind) -> boolean {
   }
 }
 
-fn kind_of(made: boolean) -> NameKind {
+pub fn kind_of(made: boolean) -> NameKind {
   if made { NameKind::Made } else { NameKind::Written }
+}
+
+// C23-R7 — `Function::name_kind`: whose name variable `nr` has, to bind a name derived from it
+// (`rebind_own`) in the same kind.
+pub fn var_kind(v: Vars, nr: integer) -> NameKind {
+  kind_of(made(v, nr))
+}
+
+// `Function::destructure_label`: the name a destructuring `for` gives the loop's own variable,
+// from where its pattern stands — the compiler's (C23-R7), so `loop_kind` answers `Made`.
+pub fn destructure_label(v: Vars, line: integer, pos: integer) -> text {
+  lb = "__destructure_t_{line}_{pos}";
+  if !v.made_loop_labels.contains(lb) {
+    v.made_loop_labels += [lb];
+  }
+  lb
+}
+
+// `Function::loop_name`: the kind a loop binding (`#`-suffixed or not) is bound as — the
+// compiler's when `destructure_label` minted it, the program's otherwise.
+pub fn loop_kind(v: Vars, name: text) -> NameKind {
+  h = name.find("#");
+  base = if h != null { name[0..h!] } else { name };
+  if v.made_loop_labels.contains(base) { NameKind::Made } else { NameKind::Written }
 }
 
 // `@FR-B-Name` — `Function::find`: the variable `name` names in its kind's table; a `Spelled`
@@ -689,6 +719,21 @@ fn unbind(v: Vars, name: text, kind: NameKind) {
   }
 }
 
+// `@FR-L-CapScalar` / `@FR-L-CapHeap`, `@FR-B-Name` — the capture context
+// (`Function::program_names_and_types`, looked up `VarName::written`): the variable a name a
+// lambda's body writes reaches in the enclosing body — a binding of the program's name table,
+// so the compiler's buffers are no capture.  The variable it names may be one the compiler made
+// for it (a boxed parameter's `__bx_n` cell, which the program's `n` names).  -1 for none.
+pub fn program_var(v: Vars, name: text) -> integer {
+  find(v, name, NameKind::Written)
+}
+
+// C23-R7 — the kind a name node looks its variable up with: the compiler's when the elaborator
+// wrote the node for a variable it made, the program's otherwise.
+pub fn node_kind(made: boolean) -> NameKind {
+  if made { NameKind::Made } else { NameKind::Written }
+}
+
 // `Function::var`: the variable `name` names, or -1 (`u16::MAX`).
 pub fn var(v: Vars, name: text, kind: NameKind = NameKind::Spelled) -> integer {
   find(v, name, kind)
@@ -704,7 +749,12 @@ pub fn new_var(v: Vars, name: text, tp: ir::TypeT, kind: NameKind = NameKind::Sp
   if find(v, name, kind) < 0 {
     bind(v, name, kind, nr);
   }
-  v.vars += [fresh_variable(name, tp)];
+  x = fresh_variable(name, tp);
+  x.made = made_kind(name, kind, false);
+  if x.made {
+    v.spelled += [nr];
+  }
+  v.vars += [x];
   v.defined += [false];
   v.pass1_deps += [[]];
   v.viewed += [[]];
@@ -719,10 +769,56 @@ pub fn new_var(v: Vars, name: text, tp: ir::TypeT, kind: NameKind = NameKind::Sp
 pub fn copy_variable(v: Vars, nr: integer) -> integer {
   c = len(v.vars);
   v.vars += [v.vars[nr]!];
+  if v.spelled.contains(nr) {
+    v.spelled += [c];
+  }
   v.defined += [v.defined[nr] ?? false];
   v.pass1_deps += [v.pass1_deps[nr] ?? []];
   v.viewed += [[]];
   c
+}
+
+// C23-R7 — `Function::made_var`: did the compiler make a variable of `name` and `kind`?  Its
+// kind says; a `Spelled` one is read from its `_` and from `user_named`, and a made one a mark
+// names is the program's.
+fn made_kind(name: text, kind: NameKind, user_named: boolean) -> boolean {
+  match kind {
+    Written => false,
+    Made => !user_named,
+    Spelled => starts_with(name, "_") && !user_named
+  }
+}
+
+// A made variable's `made` asked again after its `user_named` changed.
+fn sync_made(v: Vars, nr: integer) {
+  if v.spelled.contains(nr) {
+    v.vars[nr].made = !v.vars[nr].user_named;
+  }
+}
+
+// `@FR-B-Name` — `Function::label`: what the compiler asks of variable `nr`'s name — the name
+// when the compiler made it, empty when the program wrote it (C23-R7, C23-R12).  Every test of
+// a compiler prefix or a compiler name reads this; a message reads `name_of`.
+pub fn label(v: Vars, nr: integer) -> text {
+  x = v.vars[nr];
+  if x == null || !x.made { "" } else { x.name }
+}
+
+// C23-R7 — `Function::made`: did the compiler make variable `nr`?  What a parameter copied from
+// it carries as `Attribute::name_made`.
+pub fn made(v: Vars, nr: integer) -> boolean {
+  x = v.vars[nr];
+  x != null && x.made
+}
+
+// `Function::rename_binding`'s kind: variable `nr` now has a name of the kind `made` says, which
+// its spelling no longer decides.
+pub fn set_made(v: Vars, nr: integer, made: boolean) {
+  v.spelled = [for x in v.spelled if x != nr { x }];
+  if made {
+    v.spelled += [nr];
+  }
+  v.vars[nr].made = made && !v.vars[nr].user_named;
 }
 
 // A new variable's record: used once, no slot, no flags (`Variable::new`).
@@ -766,7 +862,8 @@ pub fn add_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKind
     // wins (`add_variable(reuse)`), and so it does for a discharge hoist (`is_discharge_hoist_name`:
     // `__ncc_N`, `_ncr_N`), whose holder a pass-2-only `??` site mints.  (Rust's other `__`
     // families come through paths of their own.)
-    if is_unknown(tp(v, nr)) || ((starts_with(name, "__ref_") || starts_with(name, "__kvb_") || starts_with(name, "__ncc_") || starts_with(name, "_ncr_")) && !is_unknown(t) && tp(v, nr) != t) {
+    lb = label(v, nr);
+    if is_unknown(tp(v, nr)) || ((starts_with(lb, "__ref_") || starts_with(lb, "__kvb_") || starts_with(lb, "__ncc_") || starts_with(lb, "_ncr_")) && !is_unknown(t) && tp(v, nr) != t) {
       v.vars[nr].type_def = [t];
     }
     return nr;
@@ -979,12 +1076,15 @@ pub fn mark_user_named(v: Vars, nr: integer, why: text) {
   }
   trace_flag(v, "user_named", nr, why);
   v.vars[nr].user_named = true;
+  // `made_var`: a made variable a mark names is the program's to every pass after (the
+  // discard `{ _q = value; }`, C23-R7).
+  sync_made(v, nr);
 }
 
 // `Function::is_compiler_generated`: a local the parser made (`__ref_p2_1`, `_elm_1`), which the
-// program cannot name and so cannot read.
+// program cannot name and so cannot read — its label starts with `_` (`@FR-B-Name`).
 pub fn is_compiler_generated(v: Vars, nr: integer) -> boolean {
-  name_of(v, nr).starts_with("_") && !v.vars[nr].user_named
+  label(v, nr).starts_with("_")
 }
 
 // `Function::change_var_type`, the cases a plain binding meets: a local still untyped takes the
@@ -1268,7 +1368,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.promoted_params = [];
   v.promoted_shadows = [];
   for sh in v.vars {
-    if starts_with(sh.name, "__tp_") {
+    if starts_with(label(v, sh#index), "__tp_") {
       for orig in v.vars {
         if orig.argument && orig.name == sh.name[5..] {
           v.promoted_params += [orig#index];
@@ -1734,7 +1834,8 @@ pub fn load(f: ir::Function) -> Vars {
       if k > v.work_text {
         v.work_text = k;
       }
-      if !v.work_texts.contains(n.nr) {
+      // (Only the compiler's own `__work_N`: a program's local of that spelling is no buffer.)
+      if n.made && !v.work_texts.contains(n.nr) {
         v.work_texts += [n.nr];
       }
     }
@@ -2018,7 +2119,7 @@ pub fn binding_loop(v: Vars, nr: integer) -> integer {
 // `Parser::binding_ended`: did the binding `nr` last received end with a block this point is no
 // longer inside?  Parameters and the compiler's own locals are bound for the whole function.
 pub fn binding_ended(v: Vars, nr: integer) -> boolean {
-  if nr < 0 || v.vars[nr].argument || starts_with(name_of(v, nr), "__") {
+  if nr < 0 || v.vars[nr].argument || starts_with(label(v, nr), "__") {
     return false;
   }
   for x in v.bound_in {
@@ -2084,6 +2185,7 @@ pub fn retire_capture_placeholders(v: Vars, code: ir::Node, caps: vector<text>) 
     if v.vars[p].user_named {
       trace_flag(v, "-user_named", p, "retire_capture_placeholders");
       v.vars[p].user_named = false;
+      sync_made(v, p);
     }
     if v.vars[p].user_appended {
       trace_flag(v, "-user_appended", p, "retire_capture_placeholders");
@@ -2102,7 +2204,7 @@ pub fn retire_capture_placeholders(v: Vars, code: ir::Node, caps: vector<text>) 
 // backing (`Function::clear_skip_free`, untraced as Rust's is).
 pub fn release_guarded_backings(v: Vars, local: integer) {
   for d in el_types::deps(tp(v, local)) {
-    if d >= 0 && d < len(v.vars) && v.vars[d].skip_free && v.inline_refs.contains(d) && starts_with(v.vars[d].name, "__vdb") {
+    if d >= 0 && d < len(v.vars) && v.vars[d].skip_free && v.inline_refs.contains(d) && starts_with(label(v, d), "__vdb") {
       v.vars[d].skip_free = false;
     }
   }

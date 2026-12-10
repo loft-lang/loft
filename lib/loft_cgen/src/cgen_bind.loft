@@ -205,7 +205,7 @@ pub fn link_rebind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
       };
       match sw_tail {
         NdVar { n: sb } => {
-          if sb >= 0 && sb < len(f.variables) && own::var_name(f, sb).starts_with("__ref_p2_") {
+          if sb >= 0 && sb < len(f.variables) && own::var_label(f, sb).starts_with("__ref_p2_") {
             line(w, ind, "{w.names[sb]!} = loft_ref_null(cx);");
           }
         },
