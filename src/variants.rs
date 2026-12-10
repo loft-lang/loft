@@ -130,10 +130,10 @@ struct Moved {
 /// One decision per `Set` node, in the order [`retarget`] meets them: the callee and the mask
 /// of the parameter moved, or none.
 /// `@FR-R-LoopRecord`'s candidates on the parser's body, before the scope pass declares
-/// anything: each record local (`loop_records::record_candidate`) every mention of which lies
-/// inside one outermost loop, minted in place by a record literal (`loop_records::
+/// anything: each record local (`ir_shape::record_candidate`) every mention of which lies
+/// inside one outermost loop, minted in place by a record literal (`ir_shape::
 /// mint_type_of`) or bound once from a constructor `@FR-R-CtorLiteral` turns into its literal
-/// (`ctor_literal::is_constructor`) — the mint the loop's refill keeps.  A record bound from any
+/// (`ctor_shape::is_constructor`) — the mint the loop's refill keeps.  A record bound from any
 /// other call is the callee's to build every pass, and the move stays the cheaper form there.
 /// A body that yields or runs `par` keeps nothing.
 fn loop_kept(data: &Data, caller: u32) -> HashSet<u16> {
@@ -177,13 +177,13 @@ fn loop_kept(data: &Data, caller: u32) -> HashSet<u16> {
         }
     });
     for (v, outer) in at {
-        if outer.is_none() || crate::opt::loop_records::record_candidate(data, vars, v).is_none() {
+        if outer.is_none() || crate::ir_shape::record_candidate(data, vars, v).is_none() {
             continue;
         }
         let built = match binds.get(&v).map(Vec::as_slice) {
-            Some([d]) => crate::ctor_literal::is_constructor(data, *d),
+            Some([d]) => crate::ctor_shape::is_constructor(data, *d),
             Some(_) => false,
-            None => crate::opt::loop_records::mint_type_of(data, caller, v).is_some(),
+            None => crate::ir_shape::mint_type_of(data, caller, v).is_some(),
         };
         if built {
             kept.insert(v);

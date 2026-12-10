@@ -61,9 +61,10 @@ pub use crate::opt::writes::{
     keep_range_path, mint_path, mint_target, pre_alloc_path, push_operands, vector_path,
 };
 
+pub use crate::ir_shape::mint_type_of;
 pub(crate) use crate::opt::loop_records::is_var;
 pub use crate::opt::loop_records::{
-    IN_PLACE_SET_OPS, LoopRecord, LoopRecords, SCALAR_GETTERS, loop_records, mint_type_of,
+    IN_PLACE_SET_OPS, LoopRecord, LoopRecords, SCALAR_GETTERS, loop_records,
 };
 
 pub use crate::opt::header::hoistable_vectors;
