@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN236 — the value or the place: the build
 
-**Status: steps written (sixteen), nothing built.**  The rulings are in
+**Status: steps written (seventeen), nothing built.**  The rulings are in
 [value-or-place.md](value-or-place.md) (owner, 2026-12-10); this file turns them into steps
 for the builder stream.  The sites below were located by a read of `tuxedo-loft2` at
 `a3d38b08` and are pointers, not a verified diff: each step starts by opening them.
