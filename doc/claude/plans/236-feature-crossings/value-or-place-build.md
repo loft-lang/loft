@@ -105,8 +105,10 @@ makes it true — and `12` is last.
 - [ ] LOFT_CONTROL.md § match — a text capture is a value (VP-D4); the loop variable
   section: no `=`, the two spellings that replace an element, the read-only variable.
 - [ ] LOFT_LITERALS.md § Closures — what a closure may write of a captured name.
-- [ ] [DIAGNOSTICS.md](../../DIAGNOSTICS.md) § Diagnostic tiers — a signature that
-  promises more than its body uses counts as a wrong result for the tier (step 10a).
+- [ ] [DIAGNOSTICS.md](../../DIAGNOSTICS.md) § Diagnostic tiers — the test gains its
+  second half (owner): a diagnostic gates where ignoring it can give a wrong result, or
+  where the code tells its reader something the program does not mean (step 10a).  The
+  existing advices are re-read against it when that sentence lands.
 - [ ] [DIAGNOSTICS.md](../../DIAGNOSTICS.md) — each new refusal's code and switch;
   `view-copied` and `lost-write` where step 6 replaces them; `dead-assignment` for a loop
   variable gone.  [WARNING_FIXES.md](../../WARNING_FIXES.md) for the cures.

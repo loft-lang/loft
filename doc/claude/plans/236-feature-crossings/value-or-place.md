@@ -603,7 +603,11 @@ Each is the owner's; the first two decide how far the rule reaches.
    here in our code"*): a plain run prints it and runs, and a library's checks and this
    repository's own, which run with `LOFT_DENY_WARNINGS=1`, fail on it.  DIAGNOSTICS.md
    keeps `warning` for what can give a wrong result; the reading here is that a signature
-   is what a library promises its callers, and a `&` nothing uses is a wrong promise.  `&` is *the syntax that
+   is what a library promises its callers, and a `&` nothing uses is a wrong promise.
+   The owner's ground: *"I want to have warnings that can push libraries in the correct
+   direction.  When I would read that library's code it would set me on the wrong
+   foot."*  So the tier's test has a second half: a diagnostic also gates where the code
+   tells its READER something the program does not mean.  `&` is *the syntax that
    allows to override the original*.  What a signature with `&` says of a body that never
    does (`a01`–`a06`, both backends):
 
