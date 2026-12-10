@@ -557,7 +557,10 @@ fn record_param_or_capture_replace(e: el::El, d: integer, place: ReplacePlace, f
       return false;
     }
     slot = el_walk_places::CAPTURE_SLOT_BIT + place.steps[0]!.offset;
-    rest = place.steps[1..];
+    // Each step copied out: the entry outlives the place it is read from.
+    for st in place.steps[1..] {
+      rest += [PlaceStep { kind: st.kind, struct_tp: st.struct_tp, offset: st.offset }];
+    }
   } else {
     args = el_walk_places::fn_arguments(f);
     pos = -1;
@@ -574,7 +577,9 @@ fn record_param_or_capture_replace(e: el::El, d: integer, place: ReplacePlace, f
       return false;
     }
     slot = pos;
-    rest = place.steps;
+    for st in place.steps {
+      rest += [PlaceStep { kind: st.kind, struct_tp: st.struct_tp, offset: st.offset }];
+    }
   }
   if len(rest) > max_steps {
     return false;
