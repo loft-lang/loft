@@ -343,11 +343,13 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_PAYLOAD_VIEW_FRAME=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) closes a `match`
   payload binding's view with its arm, so a bind of an element read through it
   (`bl = match code { V { block } => block[0], … }`) names no root of its own.
-- **`LOFT_NO_RETURN_VIEW_WALK=1`** (`@FR-B-Disturb`, `@FR-I-Replace`, scope pass, BOTH backends)
-  reads a `return` whose value is an `if`, a `match` or a block as one step, so the views its
-  arms bind are never opened: an arm of a record-returning `return match` that hands its payload
-  to a callee replacing the payload's holder passes it uncopied, and the callee's walk follows the
-  replacement.
+- **`LOFT_NO_LEADING_VALUE_WALK=1`** (`@FR-B-Copy`, `@FR-B-Disturb`, `@FR-I-Replace`, scope
+  pass, BOTH backends) reads a statement whose operands hold a value `if`, `match` or block as
+  one step, so the views bound inside that value are never opened: a projection bound in an arm
+  and written through (`keep(match n { V { block } => { bl = block[0]!; bl.ops = …; bl } })`)
+  takes no copy and the write lands in the caller's record, and an arm of a `return match`
+  handing its payload to a callee that replaces the payload's holder passes it uncopied, so the
+  callee's walk follows the replacement.
 - **`LOFT_NO_TEMP_VIEW_PLACE=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) leaves a read rooted
   at a compiler temp naming no place, where it otherwise views what the temp's bind views — the
   tag read of a linked `__nullable<S>` child (`@C182`) and a `match` payload binding.  The two

@@ -36,6 +36,7 @@ use opt_names;
 use own;
 use cgen_types;
 use scope_value_struct;
+use ir_same_read;
 
 const ANY = 4294967295;
 const MAXD = 255;
@@ -294,7 +295,7 @@ fn walk_stmt(w: VW, b: ir::Bundle, stmt: ir::Node) {
     NdIf { cond, t, f } => walk_if(w, b, cond, t, f),
     NdSet { inner } => {
       ru = scope_fn::unspan(inner);
-      if (ru is NdIf) || (ru is NdBlock) || (ru is NdInsert) {
+      if carries_statements(ru) {
         note_binding_depth(w, u);
         // A `match` payload binding bound in an arm of this value belongs to the block that
         // holds the statement (`LOFT_NO_PAYLOAD_VIEW_FRAME`).
@@ -309,21 +310,72 @@ fn walk_stmt(w: VW, b: ir::Bundle, stmt: ir::Node) {
         disturb(w, b, u);
         record_target(w, b, u);
       } else {
-        leaf(w, b, u);
+        leading_then_leaf(w, b, u);
       }
     },
-    // A `return` whose value carries statements is the `Set` above without a target: the
-    // value is walked, in its order (`@FR-B-Disturb`, `@FR-I-Replace`).
-    NdReturn { inner: rv } => {
-      rvu = scope_fn::unspan(rv);
-      if (rvu is NdIf) || (rvu is NdBlock) || (rvu is NdInsert) {
-        walk_stmt(w, b, rvu);
-      } else {
-        leaf(w, b, u);
-      }
-    },
-    _ => leaf(w, b, u)
+    // Any other statement evaluates its operands first, in their order, and a value among them
+    // that carries statements runs them then: walked first wherever nothing with an effect is
+    // evaluated before it, for the binds it makes; the statement is then one step as written
+    // (`@FR-B-Copy`: `keep(match n { V { block } => { bl = block[0]!; bl.ops = …; bl } })`).
+    _ => leading_then_leaf(w, b, u)
   }
+}
+
+fn leading_then_leaf(w: VW, b: ir::Bundle, u: ir::Node) {
+  if (env_variable("LOFT_NO_LEADING_VALUE_WALK") ?? "") == "" && holds_carrier(u) {
+    walk_leading_values(w, b, u);
+    leaf(w, b, u);
+  } else {
+    leaf(w, b, u);
+  }
+}
+
+fn holds_carrier(n: ir::Node) -> boolean {
+  if carries_statements(scope_fn::unspan(n)) {
+    return true;
+  }
+  for c in scope_fn::children(scope_fn::unspan(n)) {
+    if holds_carrier(c) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: view_walk.rs fn walk_leading_values — the statement-carrying values `v` evaluates before
+// anything with an effect, walked in evaluation order.  Answers whether evaluating `v` has no
+// effect besides those values' own statements.
+fn walk_leading_values(w: VW, b: ir::Bundle, v: ir::Node) -> boolean {
+  vu = scope_fn::unspan(v);
+  if carries_statements(vu) {
+    walk_stmt(w, b, vu);
+    return true;
+  }
+  match vu {
+    NdCall { def_nr: cd, args: cargs } => {
+      for a in cargs {
+        if !walk_leading_values(w, b, a) {
+          return false;
+        }
+      }
+      ir_same_read::pure(b, ir::NdCall { def_nr: cd, args: [] })
+    },
+    NdSet { inner: si } => {
+      walk_leading_values(w, b, si);
+      false
+    },
+    NdReturn { inner: ri } => walk_leading_values(w, b, ri),
+    NdDrop { inner: di } => walk_leading_values(w, b, di),
+    NdText => true,
+    NdEnum => true,
+    _ => ir_same_read::pure(b, vu)
+  }
+}
+
+// Does evaluating `n` run statements of its own — a value `if` or `match`, a block, a spliced
+// insert?  `walk_stmt` walks such a value in its order wherever a statement evaluates it first.
+fn carries_statements(n: ir::Node) -> boolean {
+  (n is NdIf) || (n is NdBlock) || (n is NdInsert)
 }
 
 // `self.open.len()`: the frames open, the function's own included.

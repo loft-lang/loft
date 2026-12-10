@@ -674,6 +674,10 @@ pub(super) struct ViewWalk<'a> {
     pending_backs: HashMap<u16, PendingBack>,
     written_back: HashMap<u16, u16>,
     backs_here: HashSet<u16>,
+    /// Above zero while [`Self::walk_leading_values`] walks the values a statement evaluates
+    /// first: the write-back judges a statement whole, which that statement's own `leaf` then
+    /// gives it.
+    leading: u32,
     /// The tail projections a `Set` binds to its target (`write_back::note_tail_binds`), by
     /// node identity: the tree is not changed while it is walked.
     tail_binds: HashSet<*const Value>,
@@ -860,6 +864,7 @@ impl ViewWalk<'_> {
             pending_backs: HashMap::default(),
             written_back: HashMap::default(),
             backs_here: HashSet::default(),
+            leading: 0,
             tail_binds: HashSet::default(),
             slots_set: HashSet::default(),
             proven: super::index_proof::ProvenRemovals::of(code, data),
@@ -1032,12 +1037,7 @@ impl ViewWalk<'_> {
             // doc calls that coarseness deliberate in both directions, and it is — for a
             // form whose internal order is unknown.  A `Set`'s is not: the value first, the
             // target after.
-            Value::Set(target, rhs)
-                if matches!(
-                    rhs.unspan(),
-                    Value::If(_, _, _) | Value::Block(_) | Value::Insert(_)
-                ) =>
-            {
+            Value::Set(target, rhs) if carries_statements(rhs) => {
                 if let Some(r) = self.reaim.as_mut() {
                     r.at_statement(stmt);
                 }
@@ -1074,24 +1074,60 @@ impl ViewWalk<'_> {
                 self.record_target(stmt);
                 self.reaim_after(stmt);
             }
-            // A `return` whose VALUE carries statements is the `Set` above without a target:
-            // the value's statements run first, in their order.  A function returning a record
-            // ends in `return match …`, and read whole by `leaf`, the views its arms bind were
-            // never opened, so an arm handing a payload view to a callee that replaces the
-            // view's holder passed it uncopied, and the callee's walk over it followed the
-            // replacement (`@FR-B-Disturb`, `@FR-I-Replace`).  `LOFT_NO_RETURN_VIEW_WALK=1`
-            // reads it whole again.
-            Value::Return(value)
-                if matches!(
-                    value.unspan(),
-                    Value::If(_, _, _) | Value::Block(_) | Value::Insert(_)
-                ) && !crate::env_once!(
-                    std::env::var_os("LOFT_NO_RETURN_VIEW_WALK").is_some()
-                ) =>
+            // Any other statement evaluates its operands first, in their order, and a value
+            // among them that carries statements — a value `if` or `match`, a block — runs
+            // them then.  Read whole by `leaf`, a projection bound inside one (`bl =
+            // block[0]!` in an arm) was never opened, so a write through it (`bl.ops = …`)
+            // took no copy and landed in the caller's record (`@FR-B-Copy`): a match handed
+            // to a call (`keep(match n { … })`), copied into a function's return buffer
+            // (`OpCopyRecord(match …, __retbuf, …)`), appended (`v += [match …]`) or returned
+            // (`return match …`, where an arm handing a payload view to a callee that replaces
+            // its holder passed it uncopied, and the callee's walk followed the replacement:
+            // `@FR-B-Disturb`, `@FR-I-Replace`).  Such a value is walked first, for the binds
+            // it makes, wherever nothing with an effect is evaluated before it
+            // ([`Self::walk_leading_values`]); the statement is then one step as written, so
+            // what it hands a callee and what it reads by another route are judged as before.
+            // `LOFT_NO_LEADING_VALUE_WALK=1` reads it whole again.
+            other
+                if !crate::env_once!(std::env::var_os("LOFT_NO_LEADING_VALUE_WALK").is_some())
+                    && other.any_node(&mut |n| carries_statements(n)) =>
             {
-                self.walk_stmt(value);
+                self.walk_leading_values(other);
+                self.leaf(other);
             }
             other => self.leaf(other),
+        }
+    }
+
+    /// Walk the statement-carrying values `v` evaluates before anything with an effect, in
+    /// evaluation order (a call's arguments left to right, then the call).  Answers whether
+    /// evaluating `v` has no effect besides those values' own statements, so a value after it
+    /// may still be walked first: a later value walked ahead of an effect would be read before
+    /// a disturbance that precedes it.
+    fn walk_leading_values(&mut self, v: &Value) -> bool {
+        if carries_statements(v) {
+            self.leading += 1;
+            self.walk_stmt(v);
+            self.leading -= 1;
+            return true;
+        }
+        match v.unspan() {
+            Value::Call(d, args) => {
+                let d = *d;
+                for a in args {
+                    if !self.walk_leading_values(a) {
+                        return false;
+                    }
+                }
+                crate::same_read::pure(self.data, &Value::Call(d, Vec::new()))
+            }
+            Value::Set(_, rhs) => {
+                self.walk_leading_values(rhs);
+                false
+            }
+            Value::Return(value) | Value::Drop(value) => self.walk_leading_values(value),
+            Value::Text(_) | Value::Enum(_, _) => true,
+            other => crate::same_read::pure(self.data, other),
         }
     }
 
@@ -3209,6 +3245,16 @@ impl ViewWalk<'_> {
             }
         }
     }
+}
+
+/// Does evaluating `value` run statements of its own — a value `if` or `match`, a block, a
+/// spliced insert?  [`ViewWalk::walk_stmt`] walks such a value in its order rather than as one
+/// step, wherever it is the first thing a statement evaluates.
+fn carries_statements(value: &Value) -> bool {
+    matches!(
+        value.unspan(),
+        Value::If(_, _, _) | Value::Block(_) | Value::Insert(_)
+    )
 }
 
 /// loft#2349 — can argument `i` of a call to `d` hand the callee anything that names a

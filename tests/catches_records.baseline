@@ -2,6 +2,7 @@
 # <cell>\t<switch>\t<verdict>.  Written by scripts/catches_records.py --update; it only
 # shrinks (a cure whose defect is a stale value, not a store's lifetime, stays here).
 rules/binding/B-Copy/a-bind-written-back-into-its-place-answers-as-its-copy.loft	LOFT_NO_COPY_RULE	MISS
+rules/binding/B-Copy/a-bind-written-inside-a-match-a-statement-hands-on-is-a-copy.loft	LOFT_NO_LEADING_VALUE_WALK	MISS
 rules/binding/B-Copy/a-body-local-bound-in-two-loops-copies-in-each.loft	LOFT_NO_OTHER_BIND_DEP	MISS
 rules/binding/B-Copy/a-record-reassigned-from-a-value-branch-copies-the-chosen-arm.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/binding/B-Copy/an-update-whose-base-is-a-link-reads-and-writes-the-record-it-links.loft	LOFT_NO_UPDATE_THROUGH_LINK	CLEAN
@@ -64,7 +65,7 @@ rules/iteration/I-Item/a-loop-variable-over-a-vector-of-optional-records-takes-a
 rules/iteration/I-Item/a-loop-variable-over-a-vector-of-optional-records-takes-a-dense-record.loft	LOFT_NO_LOOP_REBIND_APART	MISS
 rules/iteration/I-Position/a-record-walk-follows-its-elements-when-a-call-moves-them.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/iteration/I-Position/a-walk-follows-a-removal-through-a-function-value-that-may-hold-any-function.loft	LOFT_NO_CALLEE_DISTURB	MISS
-rules/iteration/I-Replace/a-walk-over-a-payload-a-record-returning-match-handed-down-keeps-its-vector.loft	LOFT_NO_RETURN_VIEW_WALK	MISS
+rules/iteration/I-Replace/a-walk-over-a-payload-a-record-returning-match-handed-down-keeps-its-vector.loft	LOFT_NO_LEADING_VALUE_WALK	MISS
 rules/iteration/I-Write/2733-a-removal-through-another-name-for-the-walked-vector-keeps-the-item.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/operational/E-Record/an-update-in-a-generic-function-copies-its-base-in-every-instance.loft	LOFT_NO_UPDATE_THROUGH_LINK	MISS
 rules/operational/E-Record/an-update-whose-fields-name-no-type-variable-takes-its-bases-instance.loft	LOFT_NO_UPDATE_THROUGH_LINK	MISS
