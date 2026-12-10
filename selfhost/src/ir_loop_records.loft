@@ -1044,6 +1044,17 @@ fn call_bind_owns_store(b: ir::Bundle, f: ir::Function, sets: Counts, dst: integ
 fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check) {
   n = scope_fn::unspan(node);
   v = c.v;
+  // A MOVED parameter (`@PLN239` P4 S4/S5, `<key>@mv<mask>`) is the third way a callee keeps a
+  // caller's record: it owns the store from the call on, so the record does not outlive the
+  // pass to be refilled.
+  moved_call = match n {
+    NdSet { inner: rhs } => rhs,
+    _ => n
+  };
+  if binds::moves_in(b, moved_call, v) {
+    c.declined = true;
+    return;
+  }
   match n {
     NdVar { n: w } => if w == v {
       c.declined = true;

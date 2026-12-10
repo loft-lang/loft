@@ -1192,6 +1192,14 @@ fn bind_return_temp(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, expr: ir
         }
       }
     },
+    // @PLN239 P4 S4 — in a moved variant the answer may be the moved parameter's owned local,
+    // which this exit does not free: the temporary takes its store by alias (`@FR-O-Proxy`),
+    // where bound as the local itself it is a record copy and the store had no release here.
+    NdVar { n: x } => {
+      if binds::moved_params(b.data.definitions[s.d_nr]!) != 0 && !scope_fn::is_argument(f, x) && len(scope_fn::deps(f, x)) == 0 && own::heap_def_nr(scope_fn::tp(f, x)) != null {
+        return [scope_fn::v_set(tmp, scope_fn::op(b, "OpRefAlias", [ir::NdVar { n: x }]))];
+      }
+    },
     _ => {}
   }
   [scope_fn::v_set(tmp, expr)]

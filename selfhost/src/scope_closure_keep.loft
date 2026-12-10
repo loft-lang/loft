@@ -1480,6 +1480,11 @@ pub fn closure_keep_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node,
     || !scope_scan::is_fnref_bound(s, v) || scope_fn::is_captured(f, v) || scope_fn::is_skip_free(f, v) {
     return scope_drops::no_pre_post();
   }
+  // `rhs_moves`: a call to a MOVED variant handed `v` owns the closure `v` held (@PLN239 P4 S4).
+  match scope_fn::unspan(stmt) {
+    NdSet { inner: rhs } => if binds::moves_in(b, rhs, v) { return scope_drops::no_pre_post(); },
+    _ => {}
+  }
   holders = closure_keep_live(s, []);
   records = [for r in s.closure_keep.records { r }];
   kl = closure_keep_links(s, f);
