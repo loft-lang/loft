@@ -23,6 +23,7 @@ use own;
 use el_ex_assign;
 use el_ex_place;
 use el_ex_call;
+use el_ex_format;
 use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
@@ -2397,7 +2398,7 @@ pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::
       vars.bare_literal = node;
     }
     hpt = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) { el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
-    if el_ex_call::interpolation_target(e, hpt) >= 0 || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch || e.p.nodes[node] is SComprehension) && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) {
+    if el_ex_format::interpolation_target(e, hpt) >= 0 || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch || e.p.nodes[node] is SComprehension) && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) {
       outer_en = vars.expect_node;
       outer_ex = ex(ir::NdNull, vars.expect);
       vars.expect_node = node;
@@ -3105,8 +3106,8 @@ pub fn reverse_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>)
 pub fn own_reserve(e: el::El, t: ir::TypeT) -> boolean {
   rt = el_types::base(match t { TyRefVar { inner } => inner, _ => t });
   match rt {
-    TyReference { n } => el_ex_call::type_method(e, n, "reserve") >= 0,
-    TyEnum { n, is_ref } => is_ref && el_ex_call::type_method(e, n, "reserve") >= 0,
+    TyReference { n } => el_ex_format::type_method(e, n, "reserve") >= 0,
+    TyEnum { n, is_ref } => is_ref && el_ex_format::type_method(e, n, "reserve") >= 0,
     _ => false
   }
 }
@@ -3894,7 +3895,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   if d < 0 {
     if !e.first_pass {
-      hook_msg = el_ex_call::hook_called_by_name(e, name, x.tp);
+      hook_msg = el_ex_format::hook_called_by_name(e, name, x.tp);
       if hook_msg != "" {
         el::diag_error(e, at, hook_msg);
       } else {

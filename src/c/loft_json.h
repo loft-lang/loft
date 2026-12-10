@@ -335,7 +335,10 @@ static loft_jtok loft_jl_token(loft_cx *cx, const uint8_t *b, size_t len, size_t
             }
             fl = 1;
         }
-        if (j < len && (b[j] == 'e' || b[j] == 'E')) {
+        /* An `e` is an exponent only where a digit follows it, after an optional sign: the
+           lexer's `exponent` (P5-D3).  Otherwise the number ends before it. */
+        size_t ed = j + 1 < len && (b[j + 1] == '+' || b[j + 1] == '-') ? j + 2 : j + 1;
+        if (j < len && (b[j] == 'e' || b[j] == 'E') && ed < len && b[ed] >= '0' && b[ed] <= '9') {
             j++;
             if (j < len && (b[j] == '+' || b[j] == '-')) j++;
             size_t e0 = j;

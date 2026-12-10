@@ -24,6 +24,7 @@ use el_trace;
 use own;
 use el_ex_assign;
 use el_ex_call;
+use el_ex_format;
 use el_ex_null;
 use el_ex_pattern;
 use el_ex_vector;
@@ -129,7 +130,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   }
   // `@FR-Op-Conv` (`operators.rs:6437-6455`): identity `text as text` / `text as text?` skips `format_as_text`.
   if !(x.tp is TyOptional && !(to is TyOptional)) && (el_types::base(el_types::peel_link(x.tp)) is TyText) && (el_types::base(to) is TyText) {
-    ux_id = el_ex_call::un_ref(e, vars, x);
+    ux_id = el_ex_format::un_ref(e, vars, x);
     ut_id = el_types::peel_link(ux_id.tp);
     return ex(ux_id.code, if to is TyOptional { ir::TyOptional { inner: el_types::base(ut_id) } } else { el_types::base(ut_id) });
   }
@@ -466,7 +467,7 @@ pub fn dn4_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex {
 
 // `@FR-Op-Conv` — `x as text` IS `"{x}"` (@PLN236 C6, `src/parser/objects.rs:4160-4171`).
 pub fn format_as_text(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
-  ux = el_ex_call::un_ref(e, vars, x);
+  ux = el_ex_format::un_ref(e, vars, x);
   utp = el_types::peel_link(ux.tp);
   w = el_vars::work_text(vars);
   wt = ir::TyText { dep: [w] };
@@ -474,7 +475,7 @@ pub fn format_as_text(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
     return ex(ir::NdNull, wt);
   }
   ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdText { s: "" })];
-  el_ex_call::append_data(e, vars, ops, w, ux.code, utp);
+  el_ex_format::append_data(e, vars, ops, w, ux.code, utp);
   ops += [ir::NdVar { n: w }];
   ex(el_ir::v_block(ops, wt, "Formatted string"), wt)
 }
@@ -483,7 +484,7 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex 
   if el_types::base(to) is TyText {
     fb = el_types::base(el_types::peel_link(x.tp));
     if fb is TyText && !(x.tp is TyOptional && !(to is TyOptional)) {
-      ux = el_ex_call::un_ref(e, vars, x);
+      ux = el_ex_format::un_ref(e, vars, x);
       ut = el_types::peel_link(ux.tp);
       return ex(ux.code, if to is TyOptional { ir::TyOptional { inner: el_types::base(ut) } } else { el_types::base(ut) });
     }

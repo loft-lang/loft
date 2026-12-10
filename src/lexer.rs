@@ -2637,7 +2637,22 @@ impl Lexer {
         // JSON/IEEE form (`1E5`, `1e+5`).  Harmless for normal loft (no `<digit>E`
         // literal exists today; hex `0x1E` is consumed in get_number before here).
         // The `val` string is normalised to lowercase `e` for the f64/f32 parse.
-        if let Some('e' | 'E') = self.iter.peek() {
+        // An `e` is an exponent only where a digit follows it, after an optional sign: any
+        // other `e` is no part of the number.  A hole's spec is text the type's `operator
+        // to_text` reads (`@FR-F-Spec`), so `{m:>8eur}` is a width and `eur`, where reading
+        // `8e` as an exponent refused it (@PLN236 P5-D3); in code a glued `e` is still refused,
+        // as the suffix or the token after the number.
+        let exponent = {
+            let mut ahead = self.iter.rest();
+            matches!(ahead.next(), Some('e' | 'E')) && {
+                let mut c = ahead.next();
+                if matches!(c, Some('-' | '+')) {
+                    c = ahead.next();
+                }
+                c.is_some_and(|d| d.is_ascii_digit())
+            }
+        };
+        if exponent {
             f = true;
             val.push('e');
             self.next_char();
@@ -4219,7 +4234,11 @@ mod test {
     #[test]
     fn lexer_errors() {
         error("12. ", "[\"Error: Problem parsing float at error:1:4\"]");
-        error("1.12ea", "[\"Error: Problem parsing float at error:1:6\"]");
+        // An `e` with no digit after it is no exponent: the letters are a suffix, refused as one.
+        error(
+            "1.12ea",
+            "[\"Error: `ea` is not a numeric suffix; write `f` for a `single` literal (`1.5f`) or `d` for a `float` (`1.5d`) — a bare decimal literal is a `float`, and a `single` in a `#width 32` file at error:1:7\"]",
+        );
         error(
             "123456789012345678901",
             "[\"Error: Problem parsing number at error:1:22\"]",
