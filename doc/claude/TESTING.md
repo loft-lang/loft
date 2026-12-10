@@ -932,6 +932,15 @@ carried from an earlier run, filled this run, or ran, and the key field that mov
 (`--cache-report-tsv FILE`: one line per program and stage).  `--cache-audit N` re-checks every
 Nth cached answer with the cache off; any difference fails the run.
 
+**Where a run's time goes.**  An uncached program spends most of its time in the two stage
+tools, `lil_elab --batch-tests` and `lil_middle --batch-close`; Rust's own runs are a small
+share.  Any edit under `selfhost/` or `lib/loft_*` changes those tools, so the next run is
+uncached: iterate on the cells a change is about (`lil_check.py <file.loft>…`, `--changed
+[BASE]`, `--shard K/N`), and run the whole corpus once, at the end, with `--write`.  The tools
+build at the semantics tier (`-O1`, named frames); `LOFT_LIL_STAGE_TOOL_BUILD=ship` builds them
+at the shipped tier (`-O3`), which takes several times longer to build and runs a shard well
+over a third faster.  It pays for a whole-corpus run, not for a handful of cells.
+
 ### Known language quirks affecting test authoring
 
 The following behaviours differ from what one might naively expect:

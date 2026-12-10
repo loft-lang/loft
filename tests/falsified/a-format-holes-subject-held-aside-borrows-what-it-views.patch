@@ -1,0 +1,17 @@
+--- a/src/parser/collections.rs
++++ b/src/parser/collections.rs
+@@ -3848,13 +3848,7 @@
+                 matches!(param.base(), Type::Reference(d, _) if self.data.is_value_struct(*d));
+             // `LOFT_NO_HOLE_SUBJECT_BORROWS=1` (BOTH_BACKEND_SWITCHES.md): the parameter's type
+             // alone, the holder an owner, as before P5-D7.
+-            let tp = if copies
+-                || crate::env_once!(std::env::var_os("LOFT_NO_HOLE_SUBJECT_BORROWS").is_some())
+-            {
+-                param
+-            } else {
+-                param.with_deps_of(subject_tp)
+-            };
++            let tp = param;
+             // Named for the hole's site, not by a counter: pass 1 mints no subject for a hole
+             // whose type it does not know yet (a struct literal, a call to a function declared
+             // lower), so a counter handed the NEXT hole's pass-1 name and type to this one — a

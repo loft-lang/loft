@@ -1,0 +1,111 @@
+diff --git a/src/rebind_place.rs b/src/rebind_place.rs
+index 453a3a48d1..37e4d34583 100644
+--- a/src/rebind_place.rs
++++ b/src/rebind_place.rs
+@@ -648,13 +648,7 @@ fn callee_safe(
+             err = Some(r);
+         }
+     });
+-    if let Some(r) = err {
+-        return Err(r);
+-    }
+-    if p_var != u16::MAX {
+-        cx.whole_writes_ok(callee.code())?;
+-    }
+-    Ok(())
++    err.map_or(Ok(()), Err)
+ }
+ 
+ /// How many chain callees deep `callee_safe` follows before it declines.
+@@ -1156,72 +1150,6 @@ impl Cx<'_> {
+         )
+     }
+ 
+-    /// Handed its parameter's record as its buffer, the callee may write that record whole only
+-    /// inside a literal `object_ok` judged, or through the guarded mint, which does nothing
+-    /// there.  Any other mint, clear or whole copy — a view materialised into the buffer behind
+-    /// a bare `OpDatabase(buf)`, then `OpCopyRecord(<a read of the parameter>, buf)` — empties the
+-    /// record before the value that reads it is computed.  (A copy of the parameter itself onto
+-    /// the buffer is no write: `whole_write`.)
+-    fn whole_writes_ok(&self, code: &Value) -> Result<(), &'static str> {
+-        let (mut all, mut judged) = (0usize, 0usize);
+-        code.walk(&mut |n| {
+-            if self.whole_write(n) {
+-                all += 1;
+-            }
+-            if self.guarded_mint(n) {
+-                judged += 1;
+-            }
+-            if let Value::Block(bl) = n
+-                && bl.name == "Object"
+-                && self.yields_buffer(bl)
+-            {
+-                // (Its guarded mint, a statement of its own, is counted where the walk meets it.)
+-                for op in bl.operators.iter().filter(|op| !self.guarded_mint(op)) {
+-                    op.walk(&mut |m| {
+-                        if self.whole_write(m) {
+-                            judged += 1;
+-                        }
+-                    });
+-                }
+-            }
+-        });
+-        if all > judged {
+-            return Err("the buffer is written whole outside a literal that yields it");
+-        }
+-        Ok(())
+-    }
+-
+-    /// The buffer's guarded mint, `if <present> { null } else { OpDatabase(buf, …) }` (either
+-    /// arm order): it mints only where no record was handed in, so at a rebind site, where the
+-    /// buffer IS the parameter's record, it does nothing.
+-    fn guarded_mint(&self, v: &Value) -> bool {
+-        let Value::If(_, then_arm, else_arm) = v.unspan() else {
+-            return false;
+-        };
+-        let is_mint = |v: &Value| {
+-            matches!(v.unspan(), Value::Call(d, args)
+-                if self.data.def(*d).name() == "OpDatabase"
+-                && matches!(args.first().map(Value::unspan), Some(Value::Var(w)) if *w == self.buf_var))
+-        };
+-        (is_mint(else_arm) && matches!(then_arm.unspan(), Value::Null))
+-            || (is_mint(then_arm) && matches!(else_arm.unspan(), Value::Null))
+-    }
+-
+-    /// A write that replaces the buffer's whole record where the buffer may be the parameter's:
+-    /// a mint (`OpDatabase(buf, …)`), a clear, or a whole copy into it from anything but the
+-    /// parameter itself — a copy of the record onto itself is `@FR-H-CopySelf`'s no-op.
+-    fn whole_write(&self, n: &Value) -> bool {
+-        let Value::Call(d, args) = n else {
+-            return false;
+-        };
+-        let is_var = |i: usize, x: u16| matches!(args.get(i).map(Value::unspan), Some(Value::Var(v)) if *v == x);
+-        match self.data.def(*d).name() {
+-            "OpDatabase" | "OpClear" => is_var(0, self.buf_var),
+-            "OpCopyRecord" => is_var(1, self.buf_var) && !is_var(0, self.p_var),
+-            _ => false,
+-        }
+-    }
+-
+     fn yields_buffer(&self, bl: &Block) -> bool {
+         match bl.operators.last().map(Value::unspan) {
+             Some(Value::Var(v)) => *v == self.buf_var,
+@@ -1358,8 +1286,16 @@ impl Cx<'_> {
+         let mut seen_write = false;
+         for op in ops {
+             match op.unspan() {
+-                Value::If(..) => {
+-                    if !self.guarded_mint(op) {
++                Value::If(_, then_arm, else_arm) => {
++                    let is_mint = |v: &Value| {
++                        matches!(v.unspan(), Value::Call(d, args)
++                            if self.data.def(*d).name() == "OpDatabase"
++                            && matches!(args.first().map(Value::unspan), Some(Value::Var(w)) if *w == self.buf_var))
++                    };
++                    let guarded_mint = (is_mint(else_arm)
++                        && matches!(then_arm.unspan(), Value::Null))
++                        || (is_mint(then_arm) && matches!(else_arm.unspan(), Value::Null));
++                    if !guarded_mint {
+                         return Err("a branch in the literal that is not the guarded mint");
+                     }
+                 }

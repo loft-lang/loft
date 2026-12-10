@@ -197,12 +197,16 @@ pub struct DPlace {
   pub deepest: integer,
   pub cause: integer,
   pub opaque: boolean,
+  // For a whole record written into the place (`OVERWRITTEN`), the bytes it covers: the views it
+  // ends sit at any slot inside them, not only at the place's offset (`ParamDisturbance::span`);
+  // -1 for every other event.
+  pub span: integer,
 }
 
 // `record_param`: fold `(slot, f)` for `d` into `out` as `ParamDisturbance::merge` does — the
 // shallower depth, the deeper deepest (past `DEEPEST_BOUND` unbounded), a removal over any
 // other cause, an opaque hand-over sticking; true when anything changed.
-fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean) -> boolean {
+fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer) -> boolean {
   for e in out {
     if e.d == d && e.slot == slot && e.f == f {
       ndepth = if depth < e.depth { depth } else { e.depth };
@@ -212,17 +216,19 @@ fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: int
       }
       ncause = if cause == REMOVED { REMOVED } else { e.cause };
       nopaque = e.opaque || opaque;
-      if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque {
+      nspan = if span > e.span { span } else { e.span };
+      if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque && nspan == e.span {
         return false;
       }
       out[e#index].depth = ndepth;
       out[e#index].deepest = ndeep;
       out[e#index].cause = ncause;
       out[e#index].opaque = nopaque;
+      out[e#index].span = nspan;
       return true;
     }
   }
-  out += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque }];
+  out += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span }];
   true
 }
 
@@ -258,7 +264,7 @@ fn type_def_nr(t: ir::TypeT) -> integer {
   }
 }
 
-// The producers of one body (`disturbed_param_places`), into `out` as `[v, f, depth, …]`.
+// The producers of one body (`disturbed_param_places`), into `out` as `[v, f, depth, cause, span]`.
 fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer>) {
   u = loop_shape::unspan(n);
   match u {
@@ -318,7 +324,7 @@ fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer
         if (vb is NdBlock) || (vb is NdInsert) {
           p2 = named_place(b, args[0]!);
           if p2.v >= 0 {
-            add(out, Place { v: p2.v, f: p2.f, depth: if p2.depth < 255 { p2.depth + 1 } else { 255 } }, OVERWRITTEN);
+            add_span(out, Place { v: p2.v, f: p2.f, depth: if p2.depth < 255 { p2.depth + 1 } else { 255 } }, OVERWRITTEN, 4);
           }
         } else {
           add(out, named_place(b, args[0]!), REMOVED);
@@ -328,13 +334,14 @@ fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer
       if nm == "OpCopyRecord" && len(args) == 3 {
         raw = int_of(args[2]!);
         if raw != null && raw >= 0 && raw <= 65535 && raw & 16384 == 0 {
-          add(out, named_place(b, args[1]!), OVERWRITTEN);
+          tpn = raw & 16383;
+          add_span(out, named_place(b, args[1]!), OVERWRITTEN, if tpn < len(b.types) { b.types[tpn].size } else { -1 });
         }
       }
       if nm == "OpChildRecInPlace" && len(args) == 2 {
         p3 = named_place(b, args[0]!);
         if p3.v >= 0 {
-          add(out, Place { v: p3.v, f: p3.f, depth: if p3.depth < 255 { p3.depth + 1 } else { 255 } }, OVERWRITTEN);
+          add_span(out, Place { v: p3.v, f: p3.f, depth: if p3.depth < 255 { p3.depth + 1 } else { 255 } }, OVERWRITTEN, 4);
         }
       }
     },
@@ -366,8 +373,12 @@ fn el_kids(n: ir::Node) -> vector<ir::Node> {
 }
 
 fn add(out: vector<integer>, p: Place, cause: integer) {
+  add_span(out, p, cause, -1);
+}
+
+fn add_span(out: vector<integer>, p: Place, cause: integer, span: integer) {
   if p.v >= 0 {
-    out += [p.v, p.f, p.depth, cause];
+    out += [p.v, p.f, p.depth, cause, span];
   }
 }
 
@@ -407,9 +418,9 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
       // a place two events reach keeps the first one's cause unless the other is a removal.
       for cause in [GROWN, REMOVED, OVERWRITTEN, RELEASED] {
         for r in raw {
-          if r#index % 4 == 0 && raw[r#index + 3]! == cause && visible(def, r) {
+          if r#index % 5 == 0 && raw[r#index + 3]! == cause && visible(def, r) {
             dp = raw[r#index + 2]!;
-            if record(out, d, r, raw[r#index + 1]!, dp, dp, cause, false) {
+            if record(out, d, r, raw[r#index + 1]!, dp, dp, cause, false, raw[r#index + 4]!) {
               work += [d, r, raw[r#index + 1]!];
             }
           }
@@ -441,12 +452,14 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
     deepest = 0;
     cause = REMOVED;
     opaque = false;
+    span = -1;
     for e in out {
       if e.d == callee && e.slot == slot && e.f == inner {
         depth = e.depth;
         deepest = e.deepest;
         cause = e.cause;
         opaque = e.opaque;
+        span = e.span;
       }
     }
     if depth < 0 {
@@ -458,7 +471,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
         base = Place { v: fwd[x#index + 3]!, f: fwd[x#index + 4]!, depth: fwd[x#index + 5]! };
         p = compose(base, inner, depth);
         deep = base.depth + deepest;
-        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, cause, opaque) {
+        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, cause, opaque, span) {
           work += [caller, p.v, p.f];
         }
       }
@@ -553,7 +566,7 @@ fn released_slots(b: ir::Bundle, n: ir::Node, value_write: boolean, raw: vector<
           p = named_place(b, args[0]!);
           pos = homed_payload_pos(b, kt);
           if p.v >= 0 && pos >= 0 && p.f != ANY {
-            raw += [p.v, p.f + pos, p.depth, RELEASED];
+            raw += [p.v, p.f + pos, p.depth, RELEASED, -1];
           }
         }
       }
@@ -600,11 +613,11 @@ fn capture_places(b: ir::Bundle, d: integer, out: vector<DPlace>, work: vector<i
   producers(b, cv.vars, cv.code, raw);
   for cause in [GROWN, REMOVED, OVERWRITTEN, RELEASED] {
     for r in raw {
-      if r#index % 4 == 0 && raw[r#index + 3]! == cause {
+      if r#index % 5 == 0 && raw[r#index + 3]! == cause {
         slot = opt_vr_fnvalue::slot_of(cv, r);
         if slot >= 0 {
           dp = raw[r#index + 2]!;
-          if record(out, d, slot, raw[r#index + 1]!, dp, dp, cause, false) {
+          if record(out, d, slot, raw[r#index + 1]!, dp, dp, cause, false, raw[r#index + 4]!) {
             work += [d, slot, raw[r#index + 1]!];
           }
         }
@@ -690,7 +703,7 @@ fn fv_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, defs: ow
           p = call_arg_place(b, a);
           if is_param(f, p.v) {
             pc = compose(p, ANY, 0);
-            if record(out, d, pc.v, pc.f, pc.depth, pc.depth, REMOVED, true) {
+            if record(out, d, pc.v, pc.f, pc.depth, pc.depth, REMOVED, true, -1) {
               work += [d, pc.v, pc.f];
             }
           }

@@ -1129,7 +1129,12 @@ fn shake_callee(w: VW, b: ir::Bundle, d: integer, args: vector<ir::Node>, fv: in
     w.cause = if e.cause == opt_vr_disturb::GROWN { GROWN } else if e.cause == opt_vr_disturb::RELEASED { RELEASED } else if e.cause == opt_vr_disturb::OVERWRITTEN { OVERWRITTEN } else { RESHAPED };
     w.via = d;
     w.opaque = e.opaque;
-    shake_deeper(w, base.v, cf, if cd > MAXD { MAXD } else { cd }, true);
+    // A whole record the callee writes ends the views at every slot inside it, not only at the
+    // place's offset (`overwritten_slots` over the fact's span).
+    slots: vector<integer> = if e.span >= 0 && base.depth == 0 { overwritten_slots(w, base.v, cf, e.span) } else { [cf] };
+    for sl in slots {
+      shake_deeper(w, base.v, sl, if cd > MAXD { MAXD } else { cd }, true);
+    }
     w.via = -1;
     w.opaque = false;
     for vw in saved_v {

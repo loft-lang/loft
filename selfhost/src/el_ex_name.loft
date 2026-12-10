@@ -25,6 +25,7 @@ use el_trace;
 use own;
 use binds;
 use el_ex_place;
+use scope_pure;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
@@ -641,12 +642,53 @@ pub fn repeatable_place(e: el::El, n: ir::Node) -> boolean {
         if !el_ex_base::projection_op(el::def(e, def_nr).name) || len(args) == 0 {
           return false;
         }
+        // The base must be a place, and every other operand — the index, a field's position —
+        // free to compute again: `v[step(c)]` calls `step` and reads another element each time
+        // (`(E-Once)`, P5-D6).
+        for a in args {
+          if a#index > 0 && !reads_only_value(e, a) {
+            return false;
+          }
+        }
         at = el_ir::unspan(args[0]!);
       },
       _ => { return false; }
     }
   }
   true
+}
+
+// `Parser::reads_only_value`: computing `n` again gives the same value and changes nothing — no
+// `Set`, no user function, no call through a fn-ref, only the operators that read
+// (`scope_pure::reads_only`).  Every leaf, a literal or a variable, reads the same twice.
+pub fn reads_only_value(e: el::El, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var: _ } => false,
+    NdCallRef { var: _ } => false,
+    NdYield { inner: _ } => false,
+    NdParallel { arms: _ } => false,
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if !nm.starts_with("Op") || !scope_pure::reads_only(nm) {
+        return false;
+      }
+      for a in args {
+        if !reads_only_value(e, a) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => {
+      for c in el_ir::children(u) {
+        if !reads_only_value(e, c) {
+          return false;
+        }
+      }
+      true
+    }
+  }
 }
 
 // A name that is no local, as a value (`parse_var`'s global arms): an enum's value, a constant,

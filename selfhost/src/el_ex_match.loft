@@ -127,26 +127,38 @@ fn replace_block_null(n: ir::Node, nl: ir::Node, tp: ir::TypeT) -> ir::Node {
   }
 }
 
-// `Function::match_subject` (@FR-M-Match, loft#2520): the temp a `match` reads its subject into,
-// named for its SITE — the first pass's number for the site on both passes; a site the first
-// pass did not mint at (its subject typed only on the second) takes `_match_subj_late_N`.
-pub fn match_subject(e: el::El, vars: el_vars::Vars, t: ir::TypeT) -> integer {
-  key = e.context * 1048576 + vars.match_site;
+// `Function::site_temp` (loft#2520): a compiler temp of `family` named for its SITE, a syntax
+// node — the first pass's number for the site on both passes.  -1 on the second pass for a site
+// the first did not mint at (its value typed only there), which the caller names `_<late>_N`:
+// numbered by the family's counter instead, it took the NEXT site's first-pass name and type.
+pub fn site_temp(e: el::El, vars: el_vars::Vars, family: text, site: integer, t: ir::TypeT) -> integer {
+  key = e.context * 1048576 + site;
   if e.first_pass {
-    v = el_vars::create_unique(vars, "match_subj", t);
-    if vars.match_site >= 0 && !e.subject_sites.contains(key) {
+    v = el_vars::create_unique(vars, family, t);
+    if site >= 0 && !e.subject_sites.contains(key) {
       e.subject_sites += [key];
       e.subject_names += [el_vars::name_of(vars, v)];
     }
     return v;
   }
   for k in e.subject_sites {
-    if k == key && vars.match_site >= 0 {
-      // port: variables/mod.rs match_subject_var (`@FR-O-Borrow-Final`: adopt pass 2's borrows at same shape)
+    if k == key && site >= 0 && (e.subject_names[k#index] ?? "").starts_with("_{family}_") {
+      // port: variables/mod.rs site_temp (`@FR-O-Borrow-Final`: adopt pass 2's borrows at same shape)
       full = e.subject_names[k#index] ?? "";
       el_vars::adopt_remint_deps(vars, full, t);
       return el_vars::add_variable(vars, full, t);
     }
+  }
+  -1
+}
+
+// `Function::match_subject` (@FR-M-Match, loft#2520): the temp a `match` reads its subject into,
+// named for its SITE — the first pass's number for the site on both passes; a site the first
+// pass did not mint at (its subject typed only on the second) takes `_match_subj_late_N`.
+pub fn match_subject(e: el::El, vars: el_vars::Vars, t: ir::TypeT) -> integer {
+  v = site_temp(e, vars, "match_subj", vars.match_site, t);
+  if v >= 0 {
+    return v;
   }
   // Rust's first pass reads such a match's arms all the same, minting their temporaries; this
   // port's first pass skips an untyped match, so the arms' work texts number otherwise — not

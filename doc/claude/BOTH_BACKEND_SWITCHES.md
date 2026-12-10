@@ -902,6 +902,13 @@ reads the slot through its tag in the callee, which refuses every such exit as a
 never null
 (`loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-of-a-struct-enum-slot-fills-and-empties-it.loft`).
 
+**A format hole's subject held aside borrows what it views (`@FR-O-Borrow-Final`, default-ON,
+parse time, both backends)**: `"{v[0]!}"` over a type with its own `operator to_text` holds its
+subject in a temp typed with the subject's borrows, so the temp releases nothing of `v`.
+**`LOFT_NO_HOLE_SUBJECT_BORROWS=1`** types it by the operator's parameter alone: the temp frees
+`v`'s store at the end of the statement
+(`loft-suite/rules/ownership/O-Borrow-Final/a-format-holes-subject-held-aside-borrows-what-it-views.loft`).
+
 **A nullable field of a type on a size cycle is out of line wherever it sits (`@FR-L-OutOfLine`,
 @PLN236 C18 step 5, default-ON, layout, both backends)**: `h.u: Tree?` in a `Holder` that lies
 on no cycle is a child record, so a link, a `-> &Tree?` place return and a link of one fill and
