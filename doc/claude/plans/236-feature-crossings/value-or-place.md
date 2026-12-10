@@ -549,6 +549,19 @@ shares the caller's record, so the place outlives the call (`s01`).  Under the r
 sentence covers all three: a place-returning body returns a `&` parameter (`s10`: `9`) or
 a part of a parameter, never a plain parameter whole.
 
+**Ruled the same day:** *"we disallow linking to a local copy of a structure.  That
+structure is out of scope in my opinion too.  We can withdraw `-> const &T` and we can
+refuse the `&` on storing."*  So:
+
+- a place return roots in nothing of the callee's frame: not a local, and not a local
+  that holds a copy of a part (`s11`, refused today as *"rooted in local 'q'"*) — read
+  here as a sentence about what a function may return a place of, and not as a refusal
+  of a link to a whole local inside its own function (`b = &a`);
+- `-> const &T` is withdrawn: `-> T` is the read, and whether it copies is the
+  compiler's;
+- the `&` at a store into a `reference<T>` field is refused, and
+  `(B-Ref-AnnotationOnly)` has no exception.
+
 A re-pointed `&` PARAMETER (`s07`) is the owner's to place: it is the re-point the owner
 accepts for a local, and it is also a parameter that stops standing for what it was
 handed, which point 2's argument calls a change of type.
@@ -602,7 +615,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
 - **Measured, point 3**: `d01`–`d12`, the same build and backends.
 - **Measured, point 5**: `c01`–`c07`, the same build and backends.
-- **Measured, the other uses of the link**: `s01`–`s10`, the same build and backends.
+- **Measured, the other uses of the link**: `s01`–`s11`, the same build and backends.
 - **Measured, point 8**: `l01`–`l14`, the same build and backends.
 - **Measured, point 7**: `k01`–`k07`, the same build and backends.
 - **Measured, point 6**: `t01`–`t03` and `r01`, the same build and backends.
