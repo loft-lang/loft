@@ -3764,19 +3764,35 @@ use #count instead"
         start: &str,
         var: Value,
         format: &Value,
+        subject_tp: &Type,
         mut text_call: Value,
         state: OutputState,
     ) {
         let subject = if Self::is_repeatable_place(&self.data, format) {
             format.clone()
         } else {
-            let tp = self.data.attr_type(
+            // `@FR-O-Borrow-Final`: the holder takes the subject's borrows, as a match
+            // subject's temp does.  `"{v[0]!}"` views `v`'s record; typed by the operator's
+            // parameter alone the holder carried no dep, read as the record's owner and freed
+            // it at the end of the statement, so `v` went on naming a store the next
+            // collection was built in (P5-D7).  A subject that is a fresh store (`"{mk()}"`)
+            // has no borrow to adopt, and its holder still owns it.  Nor does a value struct's
+            // holder borrow: binding one copies it (`@FR-B-Copy`, P5-R1), the holder owns that
+            // copy, and the copy pass roots its source at the subject (`vs_source_temp`).
+            let param = self.data.attr_type(
                 match text_call.unspan() {
                     Value::Call(stub, _) => *stub,
                     _ => unreachable!("try_bound_to_text_call answers a call"),
                 },
                 0,
             );
+            let copies =
+                matches!(param.base(), Type::Reference(d, _) if self.data.is_value_struct(*d));
+            let tp = if copies {
+                param
+            } else {
+                param.with_deps_of(subject_tp)
+            };
             // Named for the hole's site, not by a counter: pass 1 mints no subject for a hole
             // whose type it does not know yet (a struct literal, a call to a function declared
             // lower), so a counter handed the NEXT hole's pass-1 name and type to this one — a
@@ -4415,7 +4431,9 @@ use #count instead"
                 if state.radix >= 0
                     && let Some(text_call) = self.try_bound_to_text_call(d_nr, format, state.spec)
                 {
-                    self.append_user_text_unless_null(list, start, var, format, text_call, state);
+                    self.append_user_text_unless_null(
+                        list, start, var, format, &tp, text_call, state,
+                    );
                 } else if self.data.is_type_var_placeholder(d_nr) {
                     // loft#845 — the same fault P242 fixed for a BOUND type variable, for
                     // an unbounded one, where there is no `to_text` to route through.
@@ -4467,7 +4485,7 @@ use #count instead"
                     && let Some(text_call) =
                         self.try_bound_to_text_call(d_nr, format, state.spec) =>
             {
-                self.append_user_text_unless_null(list, start, var, format, text_call, state);
+                self.append_user_text_unless_null(list, start, var, format, &tp, text_call, state);
             }
             Type::Enum(d_nr, is_ref, _) => {
                 let fmt = format.clone();
