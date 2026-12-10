@@ -6892,6 +6892,14 @@ impl Function {
         var.name.starts_with('_') && !var.user_named
     }
 
+    /// A hoisted write PLACE (`__place_N`): the address `@FR-E-Asgn-Compound` binds ONCE and
+    /// reads and writes through, or a local's place borrowing its holder.  It names the record
+    /// the write lands in, so it is never a value a bind may copy.
+    #[must_use]
+    pub fn is_place_temp(&self, v: u16) -> bool {
+        self.is_compiler_generated(v) && self.name(v).starts_with("__place_")
+    }
+
     /// `@FR-T-Record` — does tuple variable `v`'s frame slot OWN its `text` members — each the
     /// tuple's own `String`, as a text local is?  A tuple the AUTHOR named and that is not a
     /// parameter does (`data::TUPLE_LOCAL_TEXT_OWNED`).  A by-value parameter borrows its

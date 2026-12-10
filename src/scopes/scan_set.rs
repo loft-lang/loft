@@ -1834,7 +1834,12 @@ impl Scopes<'_> {
         };
         // The arm bind reads whether this is the binding's first assignment (`first_set`).
         self.first_set = if was_in_scope { u16::MAX } else { v };
-        let lift = (Self::is_value_branch(value) || local_tail)
+        // A write PLACE is the record the write lands in (`@FR-E-Asgn-Compound`, step 5: the
+        // write goes through the SAME temp): its arms are never lifted into copies.  Lifted, the
+        // `!` unwrap's whole-local arm (`u!.key -= 1` binds `__place_N = { test; u }`) was
+        // copied, and the write landed in the copy.
+        let lift = !function.is_place_temp(v)
+            && (Self::is_value_branch(value) || local_tail)
             && self.arm_tails_need_binding(value, v, data, function);
         let value: &Value = if lift {
             let mut rw = value.clone();
@@ -1913,8 +1918,7 @@ impl Scopes<'_> {
         // loft#2578 — the `_place` temp a compound write binds its place to once (`(E-Asgn-
         // Compound)`, `vi[f(1)] += 3`) reads and writes through that place: the element call it
         // binds addresses the live vector, as the write's own place does.
-        self.place_operand =
-            function.name(v).starts_with("__place_") && matches!(value.unspan(), Value::Call(..));
+        self.place_operand = function.is_place_temp(v) && matches!(value.unspan(), Value::Call(..));
         let scanned = self.scan(value, function, data);
         self.place_operand = false;
         // `@FR-H-FreeTwice` — an arm of the value that reads a projection out of a lifted call
