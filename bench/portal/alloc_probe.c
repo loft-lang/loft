@@ -24,10 +24,29 @@
 #include <string.h>
 #include <time.h>
 
+// Two ways to stand before libc.  `--wrap` renames the calls the UNIT makes, so it counts the
+// program's own and is the same on every machine.  With `PROBE_WHOLE_PROCESS` the probe is the
+// process's `malloc` itself (glibc only), which also counts the calls libc and a shared
+// library make on the program's behalf; those differ between libc versions.
+#ifdef PROBE_WHOLE_PROCESS
+void *__libc_malloc(size_t n);
+void *__libc_calloc(size_t a, size_t b);
+void *__libc_realloc(void *p, size_t n);
+void __libc_free(void *p);
+#define __real_malloc __libc_malloc
+#define __real_calloc __libc_calloc
+#define __real_realloc __libc_realloc
+#define __real_free __libc_free
+#define __wrap_malloc malloc
+#define __wrap_calloc calloc
+#define __wrap_realloc realloc
+#define __wrap_free free
+#else
 void *__real_malloc(size_t n);
 void *__real_calloc(size_t a, size_t b);
 void *__real_realloc(void *p, size_t n);
 void __real_free(void *p);
+#endif
 int __real_clock_gettime(clockid_t c, struct timespec *t);
 
 #define MAX_INTERVALS 4096
