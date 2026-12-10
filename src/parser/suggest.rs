@@ -65,9 +65,11 @@ impl Parser {
             .iter()
             .filter_map(|&d_nr| {
                 // `@FR-F-Std` — a private standard-library function is no name the program
-                // can call, so it is never offered as the one it meant.
+                // can call, so it is never offered as the one it meant.  The stdlib is told by
+                // the definition's FILE: a REPL session's input and a `parse_str` program share
+                // the stdlib's source id, and their own functions are offered.
                 if !self.default
-                    && self.data.def(d_nr).source == crate::data::STD_SOURCE
+                    && self.data.def(d_nr).is_stdlib()
                     && !self.data.def(d_nr).pub_visible
                 {
                     return None;
