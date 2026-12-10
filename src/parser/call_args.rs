@@ -190,8 +190,8 @@ impl Parser {
             // string record in a store, and a `&text` parameter today reaches only a text
             // variable, so `convert` would hand the callee a work copy and drop its write.
             // `(B-Ref-Reshape)`: refuse a link that cannot be honoured rather than downgrade it
-            // to a copy.  A temporary (a literal, a computed text) keeps its work copy: nothing
-            // names it, so nothing can miss the write.
+            // to a copy.  A text that is no place (a literal, a computed text, a constant's) is
+            // refused below, as any other `&` argument that is no place is (loft#2876).
             // @PLN167 C3 — the parameter links that place: the argument is the slot's `DbRef`
             // (the place a `&` bind of it takes), and after pass 2 the call is pointed at the
             // callee's STORE instance, whose parameter reads and writes through the field ops
@@ -244,8 +244,14 @@ impl Parser {
             }
             let callref_place = matches!(&actual_code.unspan(), Value::CallRef(v, _)
                 if self.vars.tp(*v).function_consts().is_some_and(crate::data::ConstParams::ret_ref));
+            // `@FR-F-ParamRef`, `@FR-H-WriteLocked-Static` — a `&` argument is a place of the
+            // caller, a text one too: a text literal, a call's text and a constant's text are
+            // refused, never handed a work copy whose write nobody reads (loft#2876).  A text
+            // place — a field or element read off one, a store-text link, a tuple local's
+            // member — is linked (`is_amp_place`, the `&` bind's own test).
             if let Type::RefVar(inner) = &tp
-                && !matches!(inner.as_ref(), Type::Text(_))
+                && !(matches!(inner.as_ref(), Type::Text(_))
+                    && Self::is_amp_place(&actual_code, &self.data))
                 && !matches!(&actual_code, Value::Var(_))
                 && !scalar_place
                 && !callref_place

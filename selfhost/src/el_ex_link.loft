@@ -346,14 +346,16 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
     // argument is a PLACE of the caller — a variable or what one reads into.  A literal, a
     // call's answer, a projection off either, a branch and a constant or its element or field
     // are not: the callee's write would land in a temporary, or in the read-only constant
-    // store.  A text argument keeps its work copy, as Rust's arm does; a tuple parameter is
-    // refused by its own arm below.
+    // store.  A text is no exception (loft#2876): a text field or element read off a place is
+    // one, and a text literal, a call's text and a constant's text are refused.  A tuple
+    // parameter is refused by its own arm below.
     tuple_param = match el_types::base(inner) { TyTuple => true, TyReference { n: tpn } => starts_with(el::def(e, tpn).name, "__tuple<"), _ => false };
     // (A scalar field or element — `p.x`, a narrow one included — is a place when what it is
     // read off is one: `is_amp_place`'s getter arm.)
     get_base = match place { NdCall { def_nr: gbd, args: gba } => if starts_with(el::def(e, gbd).name, "OpGet") && len(gba) > 0 { el_ir::unspan(gba[0]!) } else { ir::NdNull }, _ => ir::NdNull };
-    on_place = !(get_base is NdNull) && (is_place_read(e, get_base) || place_root(e, get_base) >= 0);
-    if !(el_types::base(inner) is TyText) && !tuple_param && !on_place && !is_place_read(e, place) && place_root(e, place) < 0 && !calls(e, place, "OpRefFromChildRec") {
+    // (A store-kind text link's mention, `OpGetText(OpVarRef(l), 0)`, names the field `l` links.)
+    on_place = !(get_base is NdNull) && (is_place_read(e, get_base) || place_root(e, get_base) >= 0 || calls(e, get_base, "OpVarRef"));
+    if !tuple_param && !on_place && !is_place_read(e, place) && place_root(e, place) < 0 && !calls(e, place, "OpRefFromChildRec") {
       if !e.first_pass {
         el::diag_error(e, -1, "Cannot pass a literal or expression to a '&' parameter — assign to a variable first");
       }

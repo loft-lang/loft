@@ -192,6 +192,7 @@ operand must be **addressable** (a variable, struct field, or vector element —
 | `a = &(1 + 2)`, `a = &f()` (`f` is `-> T`) | ❌ error | operand is a temporary, not addressable. |
 | `f(&x)`, `&x + 1`, `[&a]`, `return &x` | ❌ error | `&` used as a general operator / sub-expression. |
 | `f(x)` where the param is `&T` | ✅ | the reference comes from the parameter's TYPE — call without `&`. |
+| `f(1)`, `f("lit")`, `f(g())`, `f(C)` (`C` a constant), `f(g().field)` where the param is `&T` | ❌ error | the argument is a temporary or a constant, not a place of the caller — a `&text` one included; assign it to a variable first (`@FR-F-ParamRef`). |
 | `&a = 4` (`&` on the assignment TARGET) | ❌ error | `&` is a bind-site marker, not an lvalue. |
 
 So a `&` parameter is called by passing the variable directly (`f(x)`), a `&` return writes the
