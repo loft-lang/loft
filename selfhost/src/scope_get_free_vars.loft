@@ -816,6 +816,17 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
       }
       ls += [scope_drops::lift_viewer_guard(s, v, free)];
     }
+  } else if scope_capture_builds::lift_viewed_capture(b, f, s.capture_build_backing, s.lift_viewers, v) >= 0 {
+    // loft#2756 — a temp a captured local views on one path: the closure record adopting the
+    // local releases that store from its build on, so the temp is let go with a null right after
+    // the build (`insert_lift_let_go`) and every exit releases it plainly — the store before the
+    // build, nothing after it (`@FR-H-FreeTwice`).
+    s.lift_let_go += [v, scope_capture_builds::lift_viewed_capture(b, f, s.capture_build_backing, s.lift_viewers, v)];
+    hook = scope_free_vars::unless_moved(s, b, delivered, v, scope_drops::scope_end_hook(s, b, f, v, delivered.arm_dropped));
+    if hook != null {
+      ls += [hook!];
+    }
+    ls += [scope_drops::free_ref(s, v)];
   } else if scope_capture_builds::join_capture_witness(b, f, s.capture_build_backing, v) >= 0 {
     // loft#1721 — one arm of a join a closure record adopted: released unless the capture holds
     // this store.

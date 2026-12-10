@@ -217,6 +217,9 @@ pub struct Scopes {
   pub consumed_lifts: vector<integer>,
   // `@FR-H-FreeTwice` — the lift temps whose store a local may name.
   pub lift_viewers: vector<VarList>,
+  // loft#2756 — the `(temp, captured local)` pairs, flattened, whose temp is let go with a null
+  // right after the build that adopts the local (`capture_builds::insert_lift_let_go`).
+  pub lift_let_go: vector<integer>,
   // `@FR-H-FreeTwice` — per local, the frame temporaries its assignments view
   // (`phase::view_temps_in`).
   pub view_temps: vector<VarList>,

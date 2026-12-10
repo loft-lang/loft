@@ -524,6 +524,170 @@ pub fn join_capture_witness(b: ir::Bundle, f: ir::Function, builds: CaptureBuild
   -1
 }
 
+// port: capture_builds.rs fn lift_viewed_capture — the captured local that VIEWS `v` on some path
+// (`lift_viewers`, keyed by viewer) when its closure record adopts the store it names: `v`'s
+// scope-exit release then stands down by store identity against that capture (loft#2756,
+// `@FR-H-FreeTwice`).  The lowest such local, -1 for none.
+pub fn lift_viewed_capture(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, lift_viewers: vector<scope_scan::VarList>, v: integer) -> integer {
+  if env_variable("LOFT_NO_LIFT_VIEW_CAPTURE") != null {
+    return -1;
+  }
+  best = -1;
+  for e in lift_viewers {
+    c = e.v;
+    if c != v && scope_fn::has(e.items, v) && (best < 0 || c < best) && scope_fn::is_captured(f, c)
+      && !scope_fn::has(builds.rebuilt_in_loop, c) && !scope_fn::has(builds.reassigned_after_build, c)
+      && capture_is_adopted(b, f, builds, c) {
+      best = c;
+    }
+  }
+  best
+}
+
+// port: capture_builds.rs fn insert_lift_let_go — for each `(temp, captured local)` pair, let the
+// temp go with a null right after the build stores the local into the closure record adopting
+// it: the record releases that store from there on (loft#2756, `@FR-H-FreeTwice`).
+pub fn insert_lift_let_go(b: ir::Bundle, code: ir::Node, f: ir::Function, pairs: vector<integer>) -> ir::Node {
+  set_dbref = scope_fn::def_nr(b, "OpSetDbRef");
+  null_op = scope_fn::def_nr(b, "OpNullRefSentinel");
+  out = code;
+  i = 0;
+  while i + 1 < len(pairs) {
+    v = pairs[i]!;
+    c = pairs[i + 1]!;
+    i += 2;
+    w = adopting_record(b, f, c);
+    if w < 0 {
+      continue;
+    }
+    let_go = scope_fn::v_set(v, ir::NdCall { def_nr: null_op, args: [] });
+    out = place_after(out, set_dbref, w, c, let_go).node;
+  }
+  out
+}
+
+// port: capture_builds.rs fn adopting_record — the closure-record local whose type holds `c` as a
+// capture, -1 for none.
+fn adopting_record(b: ir::Bundle, f: ir::Function, c: integer) -> integer {
+  nm = scope_fn::name(f, c);
+  for w in 0..scope_fn::count(f) {
+    if !is_record_local(f, w) {
+      continue;
+    }
+    record = match scope_fn::tp(f, w) {
+      TyReference { n } => n,
+      _ => -1
+    };
+    if record < 0 || !b.data.definitions[record]!.name.starts_with("__closure_") {
+      continue;
+    }
+    for at in b.data.definitions[record]!.attributes {
+      if capture_name(b, record, at#index) == nm {
+        return w;
+      }
+    }
+  }
+  -1
+}
+
+// Does `n` hold the build's store of capture `c` into record `w` (`OpSetDbRef(w, _, c)`)?
+fn holds_build(n: ir::Node, set_dbref: integer, w: integer, c: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => if def_nr == set_dbref && len(args) > 2
+      && var_of(args[0]) == w && var_of(args[2]) == c {
+      return true;
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    if holds_build(ch, set_dbref, w, c) {
+      return true;
+    }
+  }
+  false
+}
+
+struct Placed {
+  node: ir::Node,
+  done: boolean
+}
+
+// port: capture_builds.rs fn place_after — insert `stmt` after the first statement holding the
+// build, in the innermost statement list holding it.
+fn place_after(n: ir::Node, set_dbref: integer, w: integer, c: integer, stmt: ir::Node) -> Placed {
+  match n {
+    NdBlock { block } => {
+      bl = block[0]!;
+      ops = place_in_list(bl.operators, set_dbref, w, c, stmt);
+      if ops != null {
+        return Placed { node: ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops!)] }, done: true };
+      }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      ops = place_in_list(bl.operators, set_dbref, w, c, stmt);
+      if ops != null {
+        return Placed { node: ir::NdLoop { block: [ir_pass_tree::with_operators(bl, ops!)] }, done: true };
+      }
+    },
+    NdInsert { items } => {
+      ops = place_in_list(items, set_dbref, w, c, stmt);
+      if ops != null {
+        return Placed { node: ir::NdInsert { items: ops! }, done: true };
+      }
+    },
+    NdIf { cond, t, f: e } => {
+      pt = place_after(t, set_dbref, w, c, stmt);
+      if pt.done {
+        return Placed { node: ir::NdIf { cond: cond, t: pt.node, f: e }, done: true };
+      }
+      pf = place_after(e, set_dbref, w, c, stmt);
+      if pf.done {
+        return Placed { node: ir::NdIf { cond: cond, t: t, f: pf.node }, done: true };
+      }
+    },
+    NdSet { var, inner } => {
+      pi = place_after(inner, set_dbref, w, c, stmt);
+      if pi.done {
+        return Placed { node: ir::NdSet { var: var, inner: pi.node }, done: true };
+      }
+    },
+    NdSpan { pos, inner } => {
+      pi = place_after(inner, set_dbref, w, c, stmt);
+      if pi.done {
+        return Placed { node: ir::NdSpan { pos: pos, inner: pi.node }, done: true };
+      }
+    },
+    _ => {}
+  }
+  Placed { node: n, done: false }
+}
+
+// The statement list with `stmt` placed after its first statement holding the build, null when
+// none holds it.
+fn place_in_list(ops: vector<ir::Node>, set_dbref: integer, w: integer, c: integer, stmt: ir::Node) -> vector<ir::Node>? {
+  for op in ops {
+    if !holds_build(op, set_dbref, w, c) {
+      continue;
+    }
+    i = op#index;
+    inner = place_after(op, set_dbref, w, c, stmt);
+    out: vector<ir::Node> = [];
+    for o in ops {
+      if o#index == i {
+        out += [if inner.done { inner.node } else { o }];
+        if !inner.done {
+          out += [stmt];
+        }
+      } else {
+        out += [o];
+      }
+    }
+    return out;
+  }
+  null
+}
+
 // port: capture_builds.rs fn reassigned_join_capture_slot — `join_capture_witness` for a capture
 // REASSIGNED after its build, witnessed by the one leaving record's capture slot: `record local *
 // 65536 + slot position`, -1 for none (loft#1725).

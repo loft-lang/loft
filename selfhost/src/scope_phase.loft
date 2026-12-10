@@ -102,6 +102,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     pending_extra_witnesses: [],
     consumed_lifts: [],
     lift_viewers: [],
+    lift_let_go: [],
     view_temps: view_temps_in(orig_code, orig_vars, ops),
     construction_temps: construction_temps_in(orig_code, orig_vars),
     literal_moves: [],
@@ -478,6 +479,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   }
   code = scope_buffers::reuse_record_buffers(s, b, code, function);
   code = scope_buffers::lazy_buffer_mints(s, b, code, function);
+  code = scope_capture_builds::insert_lift_let_go(b, code, function, s.lift_let_go);
   // Skipped by a sweep as a view, and an owner by the end of the scan: a later bind stripped its
   // deps.
   late_now: vector<integer> = [];
