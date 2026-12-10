@@ -19,8 +19,10 @@ invariants, internal phase numbers)?  See
 **Two closures over one value no longer travel in one tuple.**  `(fn() { v += [1]; },
 fn() -> integer { len(v) })`, and the same tuple built from fn locals or from calls that
 answer closures over `v`, is refused: the tuple's members are released separately, and the
-program freed `v` twice.  Return one closure that takes a selector argument, or a struct
-that holds `v` with plain methods.  Closures over different values, or over scalars, are
+program freed `v` twice.  Two closure fields of one struct are refused the same way,
+whether the struct literal fills both or they are assigned one after the other.  Return one
+closure that takes a selector argument, or a struct that holds `v` with plain methods.
+Closures over different values, or over scalars, and two separate structs over `v`, are
 unchanged.
 
 **A closure in a variable no longer goes into a collection or a struct field.**  `g = mkf();

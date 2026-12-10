@@ -2208,6 +2208,7 @@ impl Parser {
                     // record leaves this frame with it and adopts its captures, as it does for
                     // a struct this function returns (`claimed_into_delivered`).
                 }
+                self.refuse_shared_capture_in_fields(d_nr, f_nr, &ref_code, &val_code);
                 emit_fn_ref_field_write(self, d_nr, f_nr, ref_code, pos_val, &val_code)
             }
             Type::Tuple(ref elems) => {

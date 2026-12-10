@@ -180,6 +180,16 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  each record (L-CapScalar) and is not shared.  The cures the refusal names: one
                  closure that takes a selector argument, or a struct that holds the value with
                  plain methods.
+  (L-CapFields)  two closure FIELDS of one struct that capture one shared value are REFUSED,
+                 for the reason (L-CapTuple) gives: the fields are released apart — an
+                 overwrite of one field releases that field's record alone — so no one of them
+                 can own the value.  Every write into a closure field of one host local counts,
+                 a struct literal and a field assignment alike, in sequence or in a loop, so a
+                 literal followed by an assignment is judged as one host.  One field written
+                 twice is a single field.  Two STRUCTS over one value are two records that
+                 coexist in the frame, and (L-CapOne) picks their owner.  The cures: one
+                 closure field that takes a selector argument, or the value held in a field
+                 beside plain methods.
   (L-CapRef)     capturing a `&T` parameter (calls.md F-ParamRef) captures its POINTEE: the
                  `&` is a channel to the CALLER's slot, so the share-or-copy question is asked
                  of what it points at.  A `&S` / `&vector<τ>` is then SHARED by (L-CapHeap) —

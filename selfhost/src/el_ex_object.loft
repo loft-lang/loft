@@ -8,6 +8,7 @@ use syntax::*;
 use lex;
 use el;
 use el_ir;
+use scope_fn;
 use fold;
 use el_vars;
 use el_types;
@@ -917,6 +918,76 @@ pub fn fn_ref_source_captures(e: el::El, vars: el_vars::Vars, code: ir::Node) ->
   }
 }
 
+// The closure record a capturing lambda's value names: its `NdFnRef`'s var, -1 for none.
+fn closure_record_in(n: ir::Node) -> integer {
+  match n {
+    NdFnRef { var: w } => if w >= 0 && w != el::NO_TYPE { return w; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    w = closure_record_in(c);
+    if w >= 0 {
+      return w;
+    }
+  }
+  -1
+}
+
+// port: vectors.rs is_shared_capture — a scalar or a text is copied into each record.
+fn is_shared_capture(vars: el_vars::Vars, v: integer) -> boolean {
+  if v < 0 || v >= len(vars.vars) {
+    return false;
+  }
+  match el_types::base(el_vars::tp(vars, v)) {
+    TyInteger => false,
+    TyFloat => false,
+    TySingle => false,
+    TyBoolean => false,
+    TyCharacter => false,
+    TyText => false,
+    TyEnum { is_ref } => is_ref,
+    _ => true
+  }
+}
+
+// port: vectors.rs refuse_shared_capture_in_fields (`@FR-L-CapFields`) — false after refusing
+// a closure written into field `fname` of host local `r` when another closure field of that
+// host captured one of the same shared values.
+fn refuse_shared_capture_in_fields(e: el::El, vars: el_vars::Vars, r: ir::Node, fname: text, val: ir::Node) -> boolean {
+  host = match el_ir::unspan(r) { NdVar { n: h } => h, _ => -1 };
+  w = closure_record_in(val);
+  if host < 0 || w < 0 {
+    return true;
+  }
+  caps: vector<integer> = [];
+  for cw in vars.cap_of_w {
+    cv = vars.cap_of_v[cw#index] ?? -1;
+    if cw == w && is_shared_capture(vars, cv) && !scope_fn::has(caps, cv) {
+      caps += [cv];
+    }
+  }
+  clash_field = "";
+  clash_var = -1;
+  for fh in vars.fcap_host {
+    i = fh#index;
+    if fh == host && clash_var < 0 && (vars.fcap_field[i] ?? "") != fname && scope_fn::has(caps, vars.fcap_var[i] ?? -1) {
+      clash_field = vars.fcap_field[i] ?? "";
+      clash_var = vars.fcap_var[i] ?? -1;
+    }
+  }
+  for c in caps {
+    vars.fcap_host += [host];
+    vars.fcap_field += [fname];
+    vars.fcap_var += [c];
+  }
+  if clash_var < 0 {
+    return true;
+  }
+  nm = vars.vars[clash_var].name;
+  el::diag_error(e, -1, "the closures in fields `{clash_field}` and `{fname}` both capture `{nm}`: a struct's closure fields are released separately, so they cannot share it — keep one closure field that takes a selector argument, or hold `{nm}` in a field with plain methods");
+  false
+}
+
 // port: closures.rs FN_FIELD_CURE (`@FR-L-Escape`)
 pub const FN_FIELD_CURE = "write the lambda inline in the struct literal or the field assignment, or keep the state it needs in a field beside a plain fn";
 
@@ -1026,6 +1097,9 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
   a = attr_nr(el::def(e, hd), fname);
   if a < 0 || ld < 0 {
     return null;
+  }
+  if !e.first_pass && !refuse_shared_capture_in_fields(e, vars, r, fname, val) {
+    return ir::NdNull;
   }
   if e.first_pass {
     prev = el::def(e, hd).attributes[a]!.assigned_lambda_d_nr;
@@ -4295,7 +4369,7 @@ pub fn stubs_resolve(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> bo
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
+  for c in scope_fn::children(n) {
     if !stubs_resolve(e, c, h, bound) {
       return false;
     }
@@ -4751,7 +4825,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
     NdParallel { arms: _ } => { return "a parallel block"; },
     _ => {}
   }
-  for c in el_ir::children(n) {
+  for c in scope_fn::children(n) {
     w = instance_carried(e, c, h, row, tv, flags: flags);
     if w != "" {
       return w;

@@ -189,7 +189,9 @@ tuple is returned or kept: a tuple's members are released one by one, so neither
 closure can be the one that frees the shared value (`@FR-L-CapTuple`).  Return one
 closure that takes a selector argument, or a struct that holds the value with plain
 methods.  Closures over different values, or over scalars (each closure keeps its own
-copy), are allowed.
+copy), are allowed.  Two closure fields of one struct follow the same rule
+(`@FR-L-CapFields`): `H { f: fn() { … v … }, g: fn() { … v … } }`, or the same two
+fields assigned one after the other, is refused; two separate structs over `v` are not.
 
 **Who frees a shared capture (#682).**  A struct-reference or collection capture
 travels as a DbRef, so exactly one owner must reclaim the store.  Which one depends

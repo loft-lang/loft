@@ -7789,20 +7789,90 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 }
             }),
         }
-        out.retain(|v| {
-            *v < self.vars.count()
-                && !matches!(
-                    self.vars.tp(*v).base(),
-                    Type::Integer(..)
-                        | Type::Float
-                        | Type::Single
-                        | Type::Boolean
-                        | Type::Character
-                        | Type::Text(_)
-                        | Type::Enum(_, false, _)
-                )
-        });
+        out.retain(|v| self.is_shared_capture(*v));
         out
+    }
+
+    /// `@FR-L-CapTuple`, `@FR-L-CapFields` — is captured local `v` SHARED between the records
+    /// that capture it?  A scalar or a text is copied into each record (`@FR-L-CapScalar`).
+    fn is_shared_capture(&self, v: u16) -> bool {
+        v < self.vars.count()
+            && !matches!(
+                self.vars.tp(v).base(),
+                Type::Integer(..)
+                    | Type::Float
+                    | Type::Single
+                    | Type::Boolean
+                    | Type::Character
+                    | Type::Text(_)
+                    | Type::Enum(_, false, _)
+            )
+    }
+
+    /// `@FR-L-CapFields` — refuse a closure written into field `f_nr` of host local `ref_code`
+    /// when another closure field of that host captured one of the same shared values: a
+    /// struct's closure fields are released apart, an overwrite of one field releasing its
+    /// record alone, so no one of them can own the value.  Every write counts, in a literal and
+    /// by assignment, so the fields' records are judged together however they were filled.
+    pub(crate) fn refuse_shared_capture_in_fields(
+        &mut self,
+        d_nr: u32,
+        f_nr: usize,
+        ref_code: &Value,
+        val_code: &Value,
+    ) {
+        if self.first_pass || f_nr == usize::MAX {
+            return;
+        }
+        let Value::Var(host) = ref_code.unspan() else {
+            return;
+        };
+        let Some((_, w)) = super::find_capturing_fn_ref(&self.data, val_code) else {
+            return;
+        };
+        let caps: Vec<u16> = self
+            .closure_captures
+            .get(&(false, self.context, w))
+            .map(|cs| {
+                cs.iter()
+                    .copied()
+                    .filter(|v| self.is_shared_capture(*v))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if caps.is_empty() {
+            return;
+        }
+        let key = (self.context, *host);
+        let fields = self.field_closure_captures.entry(key).or_default();
+        let clash = fields
+            .iter()
+            .filter(|(f, _)| *f != f_nr)
+            .find_map(|(f, cs)| caps.iter().find(|c| cs.contains(c)).map(|c| (*f, *c)));
+        match fields.iter_mut().find(|(f, _)| *f == f_nr) {
+            Some((_, cs)) => {
+                for c in &caps {
+                    if !cs.contains(c) {
+                        cs.push(*c);
+                    }
+                }
+            }
+            None => fields.push((f_nr, caps)),
+        }
+        if let Some((other, shared)) = clash {
+            let name = self.vars.name(shared).to_string();
+            let (a, b) = (
+                self.data.attr_name(d_nr, other).clone(),
+                self.data.attr_name(d_nr, f_nr).clone(),
+            );
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "the closures in fields `{a}` and `{b}` both capture `{name}`: a struct's closure \
+                 fields are released separately, so they cannot share it — keep one closure field \
+                 that takes a selector argument, or hold `{name}` in a field with plain methods"
+            );
+        }
     }
 
     /// `@FR-L-CapTuple` — refuse a tuple literal two of whose members are closures sharing one
