@@ -31,6 +31,7 @@ use scope_fn;
 use scope_args;
 use binds;
 use opt_vr_disturb;
+use opt_vr_fnvalue;
 use opt_vr_shape;
 use opt_names;
 use own;
@@ -41,6 +42,30 @@ use scope_index_proof;
 
 const ANY = 4294967295;
 const MAXD = 255;
+
+// `ViewCause`, the act that ended a view (`disturbance.rs`).
+pub const RESHAPED = 0;
+pub const GROWN = 1;
+pub const REASSIGNED = 2;
+pub const OVERWRITTEN = 3;
+pub const WRITTEN = 4;
+pub const WRITTEN_THROUGH = 5;
+pub const RELEASED = 6;
+
+// port: disturbance.rs struct Disturbance — one recorded end of a view: the act, the line of the
+// statement, the callee that did it (-1 this frame's own statement), the container the view
+// names, and the three sentence flags (`replaced`, `rebuilt_part`, `opaque`).  `prov` is the
+// loop level of a loop-head record, 0 confirmed.
+pub struct Dist {
+  pub cause: integer,
+  pub line: integer,
+  pub via: integer,
+  pub container: integer,
+  pub replaced: boolean,
+  pub rebuilt: boolean,
+  pub opaque: boolean,
+  pub prov: integer
+}
 
 struct Entry {
   frame: integer,
@@ -69,14 +94,24 @@ struct VW {
   wc_c: vector<integer>,
   wc_f: vector<integer>,
   // Per variable: -1 not shaken, else the provisional loop level of its record (0 confirmed),
-  // and `shaken_by` the container variable that shook it (`Disturbance::container`).
+  // and `shaken_by` its record in `dists`.
   shaken: vector<integer>,
   shaken_by: vector<integer>,
   // The variables that are an open view on one path and not on another (`maybe_own`).
   maybe_own: vector<boolean>,
-  // Per variable: -1 not condemned, else its provisional level, and `out_c` its container.
+  // Per variable: -1 not condemned, else its provisional level, and `out_c` its record in `dists`.
   out: vector<integer>,
   out_c: vector<integer>,
+  // Every disturbance recorded, which `shaken_by` and `out_c` index; the act the walk is
+  // shaking views for now (`cause`, `via` and `opaque` of `shake_places_keyed`), the source
+  // line in effect, and the collection variable the current statement gives a new value
+  // (`rebound`, -1 none).
+  dists: vector<Dist>,
+  cause: integer,
+  via: integer,
+  opaque: boolean,
+  line: integer,
+  rebound: integer,
   loop_level: integer,
   loop_edge: integer,
   dmap: vector<opt_vr_disturb::DPlace>,
@@ -87,6 +122,9 @@ struct VW {
   cw_done: vector<boolean>,
   cw_mask: vector<integer>,
   steps: vector<StepPlace>,
+  // The body's function-value facts (`fnref_targets`, `fnref_captures`): empty where the caller
+  // has none to hand, and then a call through a function value disturbs nothing here.
+  defs: own::Defs,
   // `@C190` — the moves followed beside a walk's re-aim (`index_proof.rs`).
   proven: scope_index_proof::Proven
 }
@@ -128,7 +166,31 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
     v = o#index;
     nm = scope_fn::name(f, v);
     if o >= 0 && !nm.starts_with("_plink") && !nm.starts_with("__vplace") && !nm.starts_with("__ref_") {
-      res[v] = w.out_c[v]!;
+      res[v] = w.dists[w.out_c[v]!]!.container;
+    }
+  }
+  res
+}
+
+// One view the walk condemned, with the disturbance that ended it (`ViewWalk::run_seeded`'s
+// answer, as `def_reshape_hazards` part (1) reads it).
+pub struct ViewEnd {
+  pub view: integer,
+  pub d: Dist
+}
+
+// port: reshape_refusals.rs fn def_reshape_hazards, the walk of part (1): every view used after a
+// disturbance of its container, the copy rule off, with the body's function-value facts and the
+// definition's first line.
+pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, defs: own::Defs, line: integer) -> vector<ViewEnd> {
+  w = new_walk(b, code, f, dmap, false);
+  w.defs = defs;
+  w.line = line;
+  walk_block(w, b, [code]);
+  res: vector<ViewEnd> = [];
+  for o in w.out {
+    if o >= 0 {
+      res += [ViewEnd { view: o#index, d: w.dists[w.out_c[o#index]!]! }];
     }
   }
   res
@@ -217,6 +279,12 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     maybe_own: [for _ in 0..n { false }],
     out: [for _ in 0..n { -1 }],
     out_c: [for _ in 0..n { -1 }],
+    dists: [],
+    cause: RESHAPED,
+    via: -1,
+    opaque: false,
+    line: 0,
+    rebound: -1,
     loop_level: 0,
     loop_edge: 0,
     dmap: dmap,
@@ -227,6 +295,7 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     cw_done: cw_done,
     cw_mask: cw_mask,
     steps: loop_step_view_places(b, code, f),
+    defs: own::new_defs(),
     proven: scope_index_proof::of(b, code, f)
   }
 }
@@ -325,6 +394,13 @@ fn merge(a: Snap, b: Snap) -> Snap {
 
 fn walk_block(w: VW, b: ir::Bundle, stmts: vector<ir::Node>) {
   for s in stmts {
+    match scope_fn::unspan(s) {
+      NdLine { n } => {
+        w.line = n;
+        w.rebound = -1;
+      },
+      _ => {}
+    }
     walk_stmt(w, b, s);
   }
 }
@@ -567,21 +643,83 @@ fn shake_at(w: VW, c: integer, f: integer, min: integer, reassigned: boolean) {
       continue;
     }
     if e.c == c && (e.f == f || e.f == ANY || f == ANY) && vdepth(w, e.view) >= min {
-      record(w.shaken, w.shaken_by, e.view, c, w.loop_edge);
+      shake_view(w, e.view, c, min);
     }
   }
 }
 
-// `record_cause`'s provisional order: a confirmed record (0) is never demoted, and an outer
-// loop's record outlives an inner one's.
-fn record(map: vector<integer>, by: vector<integer>, v: integer, c: integer, prov: integer) {
+// `shake_places_keyed_here`'s record of one hit view: the disturbance the walk is shaking for,
+// at the current line; it also confirms a provisional condemnation of the same cause.
+fn shake_view(w: VW, view: integer, c: integer, min: integer) {
+  d = Dist {
+    cause: w.cause,
+    line: w.line,
+    via: w.via,
+    container: c,
+    replaced: w.cause == GROWN && w.via < 0 && w.rebound == c,
+    rebuilt: w.cause == REASSIGNED && min > 0,
+    opaque: w.opaque && w.via >= 0,
+    prov: w.loop_edge
+  };
+  id = new_dist(w, d);
+  record(w, w.shaken, w.shaken_by, view, id);
+  if in_range(w, view) && w.out[view]! > 0 && d.prov == 0 && w.dists[w.out_c[view]!]!.cause == d.cause {
+    w.out[view] = 0;
+    w.out_c[view] = id;
+  }
+}
+
+fn new_dist(w: VW, d: Dist) -> integer {
+  w.dists += [d];
+  len(w.dists) - 1
+}
+
+// A copy-rule event of `container` at the current line (`copy_disturbance`).
+fn copy_dist(w: VW, cause: integer, container: integer) -> integer {
+  new_dist(w, Dist { cause: cause, line: w.line, via: -1, container: container, replaced: false, rebuilt: false, opaque: false, prov: w.loop_edge })
+}
+
+fn is_copy_cause(c: integer) -> boolean {
+  c == WRITTEN || c == WRITTEN_THROUGH
+}
+
+// port: view_walk.rs fn record_cause — record disturbance `id` for view `v` in `map` (its
+// provisional level) and `by` (its record): a confirmed copy-rule event is kept and wins over a
+// disturbance, a loop-head record is confirmed by the statement that disturbs, a confirmed
+// record is never demoted, an outer loop's record outlives an inner one's, and at one level a
+// removal replaces what was there.
+fn record(w: VW, map: vector<integer>, by: vector<integer>, v: integer, id: integer) {
   if v < 0 || v >= len(map) {
     return;
   }
+  d = w.dists[id]!;
   cur = map[v]!;
-  if cur < 0 || prov < cur {
-    map[v] = prov;
-    by[v] = c;
+  if cur < 0 {
+    map[v] = d.prov;
+    by[v] = id;
+    return;
+  }
+  slot = w.dists[by[v]!]!;
+  p = cur;
+  q = d.prov;
+  replace = if q == 0 && is_copy_cause(d.cause) && !is_copy_cause(slot.cause) {
+    true
+  } else if p == 0 && is_copy_cause(slot.cause) {
+    false
+  } else if p > 0 && q == 0 {
+    true
+  } else if p == 0 && q > 0 {
+    false
+  } else if p != q && p > 0 && q > p {
+    false
+  } else if p != q && p > 0 {
+    true
+  } else {
+    d.cause == RESHAPED
+  };
+  if replace {
+    map[v] = q;
+    by[v] = id;
   }
 }
 
@@ -681,6 +819,20 @@ fn disturb(w: VW, b: ir::Bundle, stmt: ir::Node) {
   kept_by: vector<integer> = [for v in spared { if in_range(w, v) { w.shaken_by[v]! } else { -1 } }];
   kept_out: vector<integer> = [for v in spared { if in_range(w, v) { w.out[v]! } else { -1 } }];
   kept_c: vector<integer> = [for v in spared { if in_range(w, v) { w.out_c[v]! } else { -1 } }];
+  // `disturb_parts`: a statement that gives a collection local a new value names it, so the
+  // growth that refills it reads as a new value (`Disturbance::replaced`).
+  match scope_fn::unspan(stmt) {
+    NdSet { var } => {
+      if !scope_fn::is_compiler_generated(w.f, var) {
+        t = opt_names::peel_link(scope_fn::tp(w.f, var));
+        coll = match t { TyVector => true, TyHash => true, TySorted => true, TyIndex => true, TyRadix => true, TyTrie => true, _ => false };
+        w.rebound = if coll { var } else { -1 };
+      }
+    },
+    _ => {}
+  }
+  w.via = -1;
+  w.opaque = false;
   producers(w, b, stmt);
   for v in spared {
     if in_range(w, v) {
@@ -706,10 +858,13 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
     NdCall { def_nr, args } => {
       nm = scope_args::def_name(b, def_nr);
       p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
+      w.cause = RESHAPED;
       if nm == "OpRemove" {
         p = arg_place(b, args, 1);
       } else if nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpMoveChildRec" || nm == "OpClearVector" {
         p = arg_place(b, args, 0);
+        // `released_children` (a moved child record) and the `OpClearVector` rebuild.
+        w.cause = if nm == "OpMoveChildRec" { RELEASED } else if nm == "OpClearVector" { REASSIGNED } else { RESHAPED };
       } else if nm == "OpHashRemove" {
         q = arg_place(b, args, 0);
         if q.v >= 0 && q.f == ANY && q.depth == 0 && scope_fn::is_keyed(scope_fn::tp(w.f, q.v)) {
@@ -718,8 +873,11 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
       } else if nm == "OpSetChildRec" && len(args) == 3 {
         p = arg_place(b, args, 0);
         vb = scope_fn::unspan(args[1]!);
+        // A child slot given a value releases the record it held (`released_children`).
+        w.cause = RELEASED;
         if p.v >= 0 && ((vb is NdBlock) || (vb is NdInsert)) {
           // An overwrite of the child slot (4 bytes), one level in.
+          w.cause = OVERWRITTEN;
           for sl in overwritten_slots(w, p.v, p.f, 4) {
             shake_deeper(w, p.v, sl, p.depth + 1, true);
           }
@@ -730,6 +888,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         if raw != null && raw! >= 0 && raw! <= 65535 && (raw! & 16384) == 0 {
           // The record's size is the store's (`COPY_TP_MASK`): not read here, the whole place.
           q = arg_place(b, args, 1);
+          w.cause = OVERWRITTEN;
           if q.v >= 0 {
             for sl in overwritten_slots(w, q.v, q.f, -1) {
               shake_deeper(w, q.v, sl, q.depth, false);
@@ -738,6 +897,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         }
       } else if nm == "OpChildRecInPlace" && len(args) == 2 {
         q = arg_place(b, args, 0);
+        w.cause = OVERWRITTEN;
         if q.v >= 0 {
           for sl in overwritten_slots(w, q.v, q.f, 4) {
             shake_deeper(w, q.v, sl, q.depth + 1, true);
@@ -749,6 +909,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         // size and whether a value write follows (`value_write_clears`, which shakes one level
         // deeper) are not read: the whole place, at the slot's depth.
         q = arg_place(b, args, 0);
+        w.cause = RELEASED;
         if q.v >= 0 {
           shake_at(w, q.v, ANY, q.depth, false);
           r = resolve(w, q.v, ANY);
@@ -758,8 +919,10 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         }
       } else if nm.starts_with("OpPush") || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" {
         p = arg_place(b, args, 0);
+        w.cause = GROWN;
       } else if nm == "OpNewRecord" {
         p = arg_place(b, args, 0);
+        w.cause = GROWN;
         fld = int_arg(args, 2);
         if p.v >= 0 && fld != null && fld! != 65535 {
           // The grown field's offset needs the record's type; unknown, the whole variable.
@@ -785,6 +948,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
               is_stack = match scope_fn::unspan(items[1]!) { NdCall { def_nr: cs } => scope_args::def_name(b, cs) == "OpCreateStack", _ => false };
               if is_stack {
                 q = opt_vr_disturb::named_place(b, args[0]!);
+                w.cause = RELEASED;
                 if q.v >= 0 {
                   shake_deeper(w, q.v, q.f, q.depth, true);
                 }
@@ -846,6 +1010,8 @@ fn note_established(w: VW, v: integer) {
   coll = match t { TyVector => true, TyHash => true, TySorted => true, TyIndex => true, TyRadix => true, TyTrie => true, _ => false };
   if rec || coll {
     // `shake` — every open view of the variable, at any depth (`Reassigned`).
+    w.cause = REASSIGNED;
+    w.via = -1;
     shake_at(w, v, ANY, 0, true);
   }
 }
@@ -910,6 +1076,82 @@ fn peel_stack_ref(b: ir::Bundle, arg: ir::Node) -> ir::Node {
   }
 }
 
+// `disturb_via_calls`, one call: the places callee `d` disturbs through its parameters, at the
+// arguments the call hands it; a place a closure captured (`CAPTURE` slot) at the variable the
+// function value `fv` captured.  A whole-container binding keeps the state it had.
+fn shake_callee(w: VW, b: ir::Bundle, d: integer, args: vector<ir::Node>, fv: integer) {
+  if d < 0 || d >= len(w.dhas) || !w.dhas[d]! {
+    return;
+  }
+  for e in w.dmap {
+    if e.d != d {
+      continue;
+    }
+    base = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
+    if e.slot >= opt_vr_fnvalue::CAPTURE {
+      off = (e.slot - opt_vr_fnvalue::CAPTURE) * 4;
+      for c in w.defs.cap_fn {
+        if c == fv && (w.defs.cap_off[c#index] ?? -1) == off {
+          base = opt_vr_disturb::Place { v: w.defs.cap_var[c#index] ?? -1, f: ANY, depth: 0 };
+        }
+      }
+    } else if e.slot < len(args) {
+      base = opt_vr_disturb::call_arg_place(b, args[e.slot]!);
+    }
+    if base.v < 0 {
+      continue;
+    }
+    cf = if base.depth == 0 { opt_vr_disturb::add_offset(base.f, e.f) } else { base.f };
+    cd = base.depth + e.depth;
+    saved_sh: vector<integer> = [];
+    saved_by: vector<integer> = [];
+    saved_v: vector<integer> = [];
+    for wc in w.wc_c {
+      if wc >= 0 {
+        vw = wc#index;
+        saved_v += [vw];
+        saved_sh += [w.shaken[vw]!];
+        saved_by += [w.shaken_by[vw]!];
+      }
+    }
+    w.cause = if e.cause == opt_vr_disturb::GROWN { GROWN } else if e.cause == opt_vr_disturb::RELEASED { RELEASED } else if e.cause == opt_vr_disturb::OVERWRITTEN { OVERWRITTEN } else { RESHAPED };
+    w.via = d;
+    w.opaque = e.opaque;
+    shake_deeper(w, base.v, cf, if cd > MAXD { MAXD } else { cd }, true);
+    w.via = -1;
+    w.opaque = false;
+    for vw in saved_v {
+      w.shaken[vw] = saved_sh[vw#index]!;
+      w.shaken_by[vw] = saved_by[vw#index]!;
+    }
+  }
+}
+
+// `disturb_via_calls` of a call through a function value: the places of the one definition it
+// can hold, or, where nothing is known of it, every heap value it is handed may be removed from
+// (`@C187`).  Only where the walk was handed the body's function-value facts (`w.defs`).
+fn shake_fn_value_call(w: VW, b: ir::Bundle, fv: integer, args: vector<ir::Node>) {
+  if len(w.defs.fnref_var) == 0 && len(w.defs.cap_fn) == 0 {
+    return;
+  }
+  t = own::fnref_target(w.defs, fv);
+  if t != null && t! >= 0 && t! < len(b.data.definitions) {
+    shake_callee(w, b, t!, args, fv);
+    return;
+  }
+  for pt in opt_vr_fnvalue::fn_params(scope_fn::tp(w.f, fv)) {
+    i = pt#index;
+    if holds_dbref_tp(pt) && i < len(args) {
+      base = opt_vr_disturb::call_arg_place(b, args[i]!);
+      if base.v >= 0 {
+        w.cause = RESHAPED;
+        w.via = -1;
+        shake_deeper(w, base.v, base.f, if base.depth > MAXD { MAXD } else { base.depth }, true);
+      }
+    }
+  }
+}
+
 // port: view_walk.rs fn disturb_callees — the places a callee disturbs through its parameters
 // (`disturb_via_calls`), and a `&` argument it reassigns (`established_stores`'s
 // `Establish::Callees`).
@@ -917,33 +1159,7 @@ fn callees(w: VW, b: ir::Bundle, n: ir::Node) {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr, args } => {
-      if def_nr >= 0 && def_nr < len(w.dhas) && w.dhas[def_nr]! {
-        for e in w.dmap {
-          if e.d == def_nr && e.slot < len(args) {
-            base = opt_vr_disturb::call_arg_place(b, args[e.slot]!);
-            if base.v >= 0 {
-              cf = if base.depth == 0 { opt_vr_disturb::add_offset(base.f, e.f) } else { base.f };
-              cd = base.depth + e.depth;
-              saved_sh: vector<integer> = [];
-              saved_by: vector<integer> = [];
-              saved_v: vector<integer> = [];
-              for wc in w.wc_c {
-                if wc >= 0 {
-                  vw = wc#index;
-                  saved_v += [vw];
-                  saved_sh += [w.shaken[vw]!];
-                  saved_by += [w.shaken_by[vw]!];
-                }
-              }
-              shake_deeper(w, base.v, cf, if cd > MAXD { MAXD } else { cd }, true);
-              for vw in saved_v {
-                w.shaken[vw] = saved_sh[vw#index]!;
-                w.shaken_by[vw] = saved_by[vw#index]!;
-              }
-            }
-          }
-        }
-      }
+      shake_callee(w, b, def_nr, args, -1);
       d = b.data.definitions[def_nr];
       if d != null && binds::is_loft_defined(d!) {
         for i in reassigned_ref_params(d!) {
@@ -954,6 +1170,11 @@ fn callees(w: VW, b: ir::Bundle, n: ir::Node) {
             }
           }
         }
+      }
+    },
+    NdCallRef { var, args } => {
+      if env_variable("LOFT_NO_FN_VALUE_RESHAPE") == null {
+        shake_fn_value_call(w, b, var, args);
       }
     },
     _ => {}
@@ -1175,7 +1396,7 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
     if x >= 0 {
       any = true;
       if scope_fn::is_captured(w.f, x#index) {
-        record(w.out, w.out_c, x#index, w.shaken_by[x#index]!, x);
+        record(w, w.out, w.out_c, x#index, w.shaken_by[x#index]!);
       }
     }
   }
@@ -1206,7 +1427,7 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
   used += extra;
   for v in used {
     if in_range(w, v) && w.shaken[v]! >= 0 {
-      record(w.out, w.out_c, v, w.shaken_by[v]!, w.shaken[v]!);
+      record(w, w.out, w.out_c, v, w.shaken_by[v]!);
     }
   }
 }
@@ -1938,7 +2159,7 @@ fn note_plain_bind(w: VW, v: integer, rhs: ir::Node) {
   container = w.open[k]!.c;
   w.plain_binds[v] = true;
   if w.copy_rule[v]! {
-    record(w.out, w.out_c, v, container, w.loop_edge);
+    record(w, w.out, w.out_c, v, copy_dist(w, WRITTEN_THROUGH, container));
   }
 }
 
@@ -2273,7 +2494,7 @@ fn shake_written_by_calls(w: VW, b: ir::Bundle, stmt: ir::Node) {
   }
   for e in w.open {
     if in_range(w, e.view) && w.plain_binds[e.view]! && !scope_fn::has(roots, e.view) && scope_fn::has(containers, e.c) {
-      record(w.shaken, w.shaken_by, e.view, e.c, w.loop_edge);
+      record(w, w.shaken, w.shaken_by, e.view, copy_dist(w, WRITTEN, e.c));
     }
   }
 }
@@ -2308,7 +2529,7 @@ fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
         r = resolve(w, p.v, p.f);
         for e in w.open {
           if in_range(w, e.view) && w.plain_binds[e.view]! && p.v != e.view && e.c == r.c && (e.f == r.f || e.f == ANY || r.f == ANY) {
-            record(w.shaken, w.shaken_by, e.view, r.c, w.loop_edge);
+            record(w, w.shaken, w.shaken_by, e.view, copy_dist(w, WRITTEN, r.c));
           }
         }
       }
