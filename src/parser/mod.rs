@@ -3123,7 +3123,8 @@ impl Parser {
         let own = |d: &crate::data::Definition| {
             d.source == src && matches!(d.def_type, DefType::Function) && d.name.starts_with("n_")
         };
-        if (0..self.data.definitions()).any(|d| own(self.data.def(d)) && self.data.def(d).test_mark) {
+        if (0..self.data.definitions()).any(|d| own(self.data.def(d)) && self.data.def(d).test_mark)
+        {
             return;
         }
         let named: Vec<(String, crate::lexer::Position)> = (0..self.data.definitions())
@@ -3137,7 +3138,11 @@ impl Parser {
             })
             .map(|d| {
                 let def = self.data.def(d);
-                let at = self.fn_name_at.get(&d).cloned().unwrap_or_else(|| def.position.clone());
+                let at = self
+                    .fn_name_at
+                    .get(&d)
+                    .cloned()
+                    .unwrap_or_else(|| def.position.clone());
                 (def.name[2..].to_string(), at)
             })
             .collect();

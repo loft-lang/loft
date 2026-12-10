@@ -5,9 +5,10 @@
 //! `@FR-R-LoopRecord` — the record locals a loop builds afresh on every pass, which a rewrite
 //! may build once and refill: asked by the IR pass `ctor_literal` and by the native generator.
 
-use crate::data::{Data, DefType, Type, Value};
+use crate::data::{Data, Type, Value};
 use crate::database::Stores;
 use crate::ir_shape::call_named;
+use crate::ir_shape::{mint_type_of, record_candidate};
 use std::collections::{HashMap, HashSet};
 
 /// The scalar in-place setters (@PLN157 P4a): each writes one fixed-width value through
@@ -677,20 +678,6 @@ pub(crate) fn refillable_plain(stores: &Stores, tp: u16) -> bool {
         })
 }
 
-/// The type `buf`'s mint names in `def_nr` — the first `OpDatabase(buf, tp)` found.
-pub fn mint_type_of(data: &Data, def_nr: u32, buf: u16) -> Option<u16> {
-    let mut tp = None;
-    data.def(def_nr).code().any_node(&mut |n| {
-        if let Some([b, Value::Int(t)]) = call_named(n, data, "OpDatabase")
-            && is_var(b, buf)
-        {
-            tp = u16::try_from(*t).ok();
-        }
-        tp.is_some()
-    });
-    tp
-}
-
 pub(crate) fn is_var(v: &Value, var: u16) -> bool {
     matches!(v.unspan(), Value::Var(x) if *x == var)
 }
@@ -882,27 +869,6 @@ pub(crate) fn loop_record_zeros(
 /// another local, a rebind), a `return` of it, a capture, a native op taking it otherwise, a
 /// declaration outside any loop, and — as for the loop buffers — a body with `yield` or `par`.
 /// The fallback is "not a loop record", which costs the reuse and never a value.
-/// `@FR-R-LoopRecord`'s candidate, by what the local is: an author's dense, uncaptured
-/// struct local — its struct's definition, or none.  [`loop_records`] asks it of each local a
-/// loop declares; the variant pass asks it before any declaration is placed
-/// (`variants::loop_kept`), so a record the loop may keep is left to it.
-pub(crate) fn record_candidate(
-    data: &Data,
-    vars: &crate::variables::Function,
-    v: u16,
-) -> Option<u32> {
-    if vars.name(v).starts_with("__")
-        || vars.is_captured(v)
-        || matches!(vars.tp(v), Type::Optional(_))
-    {
-        return None;
-    }
-    match vars.tp(v).peel_link() {
-        Type::Reference(d, _) if data.def_type(*d) == DefType::Struct => Some(*d),
-        _ => None,
-    }
-}
-
 #[must_use]
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
