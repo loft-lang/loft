@@ -598,9 +598,12 @@ Each is the owner's; the first two decide how far the rule reaches.
    is one — would the program mean the same without the `&`? — and it is said of `a01`,
    `a02` and `a03` alike, in words of meaning.  An implementation of an interface method
    whose receiver is `&Self` does not pass that test (`a06`: without the `&` it does not
-   satisfy the interface), so nothing is said of `a05` and it compiles.  The owner said
-   *warning*; by DIAGNOSTICS.md's two tiers a diagnostic that no wrong answer follows
-   from is *advice*, which never gates — the tier is the owner's to confirm.  `&` is *the syntax that
+   satisfy the interface), so nothing is said of `a05` and it compiles.  Its tier is
+   **`warning`** (owner: *"still strict for libraries, I do not like the semantic problems
+   here in our code"*): a plain run prints it and runs, and a library's checks and this
+   repository's own, which run with `LOFT_DENY_WARNINGS=1`, fail on it.  DIAGNOSTICS.md
+   keeps `warning` for what can give a wrong result; the reading here is that a signature
+   is what a library promises its callers, and a `&` nothing uses is a wrong promise.  `&` is *the syntax that
    allows to override the original*.  What a signature with `&` says of a body that never
    does (`a01`–`a06`, both backends):
 
