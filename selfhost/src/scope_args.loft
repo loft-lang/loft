@@ -1419,6 +1419,46 @@ fn operand_value_type(b: ir::Bundle, operand: ir::Node, f: ir::Function) -> ir::
   null
 }
 
+// port: args.rs fn built_operand_view_type — `@FR-E-Left` for a record operand that is no
+// place (a literal or an update built in its work-ref, an `if`, a `match`, a block, a `??`):
+// bound ahead of a later operand's hoisted call, typed as a VIEW of what it answers, so it is
+// never freed (@PLN236 P5-D5).  A variable or a projection is a place: null.
+fn built_operand_view_type(b: ir::Bundle, operand: ir::Node, f: ir::Function) -> ir::TypeT? {
+  tp = ir::TyVoid;
+  match scope_fn::unspan(operand) {
+    NdBlock { block } => { tp = block[0].result[0] ?? ir::TyVoid; },
+    NdIf { t } => {
+      rt = operand_raw_type(b, t, f);
+      if rt == null {
+        return null;
+      }
+      tp = rt!;
+    },
+    _ => { return null; }
+  }
+  if !scope_fn::is_dbref(scope_fn::base(tp)) {
+    return null;
+  }
+  deps = lift_view_deps(b, operand);
+  if deps == null {
+    return null;
+  }
+  scope_inline_returns::with_deps(tp, deps!)
+}
+
+// port: args.rs fn operand_raw_type — the type an operand answers, before asking whether a temp
+// can hold it.
+fn operand_raw_type(b: ir::Bundle, operand: ir::Node, f: ir::Function) -> ir::TypeT? {
+  match scope_fn::unspan(operand) {
+    NdCall { def_nr } => b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid,
+    NdVar { n } => scope_fn::tp(f, n),
+    NdBlock { block } => block[0].result[0] ?? ir::TyVoid,
+    NdIf { t } => operand_raw_type(b, t, f),
+    NdInsert { items } => if len(items) == 0 { null } else { operand_raw_type(b, items[len(items) - 1]!, f) },
+    _ => null
+  }
+}
+
 // Runs a call of a loft function or through a fn-ref.
 fn runs_a_call(b: ir::Bundle, n0: ir::Node) -> boolean {
   n = scope_fn::unspan(n0);
@@ -1496,6 +1536,9 @@ fn keep_operand_order(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir:
         }
         kept[j] = true;
         tp = operand_value_type(b, ls[j]!, f);
+        if tp == null {
+          tp = built_operand_view_type(b, ls[j]!, f);
+        }
         if tp == null {
           r = lift_place_indices(s, b, ls[j]!, preamble, f);
           ls[j] = r;
