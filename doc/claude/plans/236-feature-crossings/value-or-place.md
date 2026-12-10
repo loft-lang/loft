@@ -5,13 +5,14 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN236 — the value or the place: one rule under eight rulings
 
-**Status: analysis with the owner's direction of 2026-12-10, on `tuxedo-loft2` at
-`8328a3f2`; the cells of point 2 on `a3d38b08`.  The direction is not yet a numbered ruling
-and nothing here is built.**  The five points first put and points 6 to 10 are ruled or closed; one the
-cells raised, point 11, is still the owner's ([§ Still open](#still-open)), two gaps have to close before
-the rule can be built ([§ What must be built first](#what-must-be-built-first)), and four
-defects are for the builder stream ([§ Found on the way](#found-on-the-way)).  The
-interpreter and `--native` agree on every measured answer below.
+**Status: ruled in eleven points (owner, 2026-12-10); nothing here is built, and the
+steps to build it are in [value-or-place-build.md](value-or-place-build.md).**  Measured
+on `tuxedo-loft2`: the six programs at `8328a3f2`, every later cell at `a3d38b08`.  The
+rulings are not yet numbered decisions ([§ Still open](#still-open) holds each with its
+cells), two gaps have to close before the rule can be built
+([§ What must be built first](#what-must-be-built-first)), and eleven findings are for the
+builder stream ([§ Found on the way](#found-on-the-way)).  The interpreter and `--native`
+agree on every measured answer below but `f09`, which answers on neither.
 
 - [Why this doc](#why-this-doc)
 - [The rule](#the-rule)
@@ -565,7 +566,8 @@ Each is the owner's; the first two decide how far the rule reaches.
    and a second kind of loop variable is a complexity the owner has not asked for.  FL
    is the answer if the parameter's three forms are to hold for every binder name.
 
-11. **A link to a WHOLE local, `b = &a`.**  Point 8's sentence admits it: *a link is
+11. **A link to a WHOLE local, `b = &a`.**  **Ruled (owner, 2026-12-10): WK** — it
+   stays.  Point 8's sentence admits it: *a link is
    made of a local, of a part, or of a link.*  The owner accepts its re-point (*"first we
    overrode 'a' and now 'b' is valid"*), and asked that a place of the callee's frame
    never be returned.  What is left is whether the form itself stays.  It is written five
