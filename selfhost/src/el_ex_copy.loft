@@ -692,7 +692,9 @@ fn if_tail_params_in(e: el::El, vars: el_vars::Vars, spanned: ir::Node, sets: ve
   code = el_ir::unspan(spanned);
   // A body's block is read at its tail; a record literal's block is the arm itself, and so is a
   // call arm's home (`join-arm-owner`), which a `match` arm is without a block around it.
-  tail = match code { NdBlock { block } => if block[0].name == "Object" || block[0].name == "join-arm-owner" { code } else { el_ir::unspan(el_ir::last(block[0].operators)) }, _ => code };
+  // (So is a dying local arm the parser copied into a work ref of its own behind its null test,
+  // `if OpRefIsNull(t) { null } else { materialized_view_return }`: Rust's `materialize_view_arms`.)
+  tail = match code { NdBlock { block } => if block[0].name == "Object" || block[0].name == "join-arm-owner" || block[0].name == "materialized_view_return" { code } else { el_ir::unspan(el_ir::last(block[0].operators)) }, _ => code };
   inner_sets: vector<ir::Node> = [for s0 in sets { s0 }];
   match code {
     NdBlock { block: cb } => {
@@ -775,8 +777,9 @@ fn if_tail_params_in(e: el::El, vars: el_vars::Vars, spanned: ir::Node, sets: ve
       if block[0].name == "Object" {
         return [];
       }
-      // A call arm given a home in this frame (`own_joined_call_arms`) borrows nothing.
-      if block[0].name == "join-arm-owner" {
+      // A call arm given a home in this frame (`own_joined_call_arms`) borrows nothing, and
+      // neither does a dying local arm copied into a work ref of its own.
+      if block[0].name == "join-arm-owner" || block[0].name == "materialized_view_return" {
         return [];
       }
       // (…a plain enum's `match` alike, past its `_match_subj_N` bind; a struct enum's arms are
