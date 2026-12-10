@@ -1469,7 +1469,8 @@ fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: intege
   el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: tv }]), acc ?? ir::NdBoolean { b: true }, ir::NdBoolean { b: false })
 }
 
-pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex) -> Ex {
+// `spelled`: the operator as written, which a refusal names (`+=` for a compound step).
+pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled: text = "") -> Ex {
   // `@FR-Op-Back`: on a program's own type `a ⊕ b` is one call of the left operand's
   // `operator` method, its type the method's (`arith_through_operator`).
   m = operator_member(e, arith_form(op), a.tp, b.tp);
@@ -1654,13 +1655,14 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex) -> Ex 
       return order_through_compare(e, vars, op, cmp, a, b);
     }
   }
+  // (The swap is a resolution detail: a refusal names the operator the author wrote.)
   if op == ">" {
-    return compare_or_call(e, vars, "<", [b.code, a.code], [b.tp, a.tp]);
+    return compare_or_call(e, vars, "<", [b.code, a.code], [b.tp, a.tp], spelled: ">");
   }
   if op == ">=" {
-    return compare_or_call(e, vars, "<=", [b.code, a.code], [b.tp, a.tp]);
+    return compare_or_call(e, vars, "<=", [b.code, a.code], [b.tp, a.tp], spelled: ">=");
   }
-  compare_or_call(e, vars, op, [a.code, b.code], [a.tp, b.tp])
+  compare_or_call(e, vars, op, [a.code, b.code], [a.tp, b.tp], spelled: spelled)
 }
 
 // `call_op_as`'s first question: two tuples compare element by element (`tuple_compare`),
@@ -1756,14 +1758,14 @@ fn plain_number(t: ir::TypeT) -> boolean {
   el_types::base(t) is TyInteger || el_types::base(t) is TyFloat || el_types::base(t) is TySingle
 }
 
-fn compare_or_call(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
+fn compare_or_call(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>, types: vector<ir::TypeT>, spelled: text = "") -> Ex {
   for t in types {
     if el_types::is_unknown(t) {
-      return call_op(e, vars, op, list, types);
+      return call_op(e, vars, op, list, types, spelled: spelled);
     }
   }
   tc = el_compare::tuple_compare(e, vars, op, list, types);
-  tc ?? call_op(e, vars, op, list, types)
+  tc ?? call_op(e, vars, op, list, types, spelled: spelled)
 }
 
 // `Parser::is_tuple_shape`: a stack tuple, or a stored `__tuple<…>` record.

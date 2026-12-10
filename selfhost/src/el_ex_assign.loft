@@ -1980,7 +1980,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           }
         }
         if op != "=" && el_convert::plain_scalar(mt) {
-          cx = call_op(e, vars, op[..-1], [ir::NdTupleGet { var: tvar, idx: tix }, tx.code], [mt, tx.tp]);
+          cx = call_op(e, vars, op[..-1], [ir::NdTupleGet { var: tvar, idx: tix }, tx.code], [mt, tx.tp], spelled: op);
           if !el_types::is_unknown(cx.tp) {
             // (`guard_declared_range`: a narrow member takes its default outside its range.)
             return ex(ir::NdTuplePut { var: tvar, idx: tix, inner: el_convert::guard_range(e, cx.code, mt, ir::TyInteger { spec: i32_spec() }, false) }, ir::TyVoid);

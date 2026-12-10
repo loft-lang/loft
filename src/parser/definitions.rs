@@ -2422,6 +2422,20 @@ impl Parser {
         if self.default {
             return;
         }
+        // `@FR-Op-Shape` — `self` is the operand itself.  A `&` link to a type of the program's
+        // own is no built-in type, so it gets its own cure rather than `Op-Home`'s.
+        if let Type::RefVar(linked) = first.typedef.base()
+            && matches!(linked.base(), Type::Reference(..) | Type::Enum(..))
+        {
+            let plain = linked.source_name(&self.data);
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`operator {fn_name}` takes `self` as the operand itself, not a `&` link to it: \
+                 write `self: {plain}` — `operator {fn_name}(self: {plain}, …)`"
+            );
+            return;
+        }
         let own = match first.typedef.base() {
             Type::Reference(d, _) | Type::Enum(d, _, _) => Some(*d),
             _ => None,
@@ -3540,9 +3554,14 @@ impl Parser {
         if wide_binding && self.context != u32::MAX {
             self.data.mark_wide_instance(self.context);
         }
+        // A refused `operator` definition's parameters are not linted: the refusal names what
+        // to write (`self: T` for a `&self`), and "remove the &" would say it twice.
+        let mut operator_refused = false;
         if is_operator && !self.first_pass {
             let written = written_name.as_deref().unwrap_or(&fn_name);
+            let before = self.lexer.diagnostics().error_count();
             self.check_operator_definition(written, &arguments, &result);
+            operator_refused = self.lexer.diagnostics().error_count() > before;
         }
         if let Some(form) = &legacy_hook {
             if !self.first_pass {
@@ -4005,7 +4024,7 @@ impl Parser {
             self.last_closure_work_var = u16::MAX;
             if !self.first_pass {
                 let body_had_errors = self.lexer.diagnostics().error_count() > errors_before_body;
-                self.check_ref_mutations(&arguments, body_had_errors);
+                self.check_ref_mutations(&arguments, body_had_errors || operator_refused);
                 self.warn_empty_body_return(self.context, body_had_errors);
                 self.warn_api_per_call_work();
                 // Plan-06 PRIORITY.md spine step 5 — analyse each

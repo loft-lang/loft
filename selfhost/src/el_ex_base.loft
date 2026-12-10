@@ -16,6 +16,7 @@ use narrow;
 use el_convert;
 use el_definitions;
 use el_trace;
+use diagnostics;
 use binds;
 use types;
 
@@ -3717,7 +3718,9 @@ pub fn has_bound_for_method(e: el::El, method: text, holder: integer, arity: int
 
 // `Parser::call_op_as`, the builtin-operator path: the first `Op<name>…` candidate whose
 // parameters take these arguments.
-pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
+// `spelled` (`Parser::call_op_as`): the operator as the program wrote it, which a refusal names —
+// `+=` for a compound step that resolves `+`; empty for `op` itself.
+pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>, types: vector<ir::TypeT>, spelled: text = "") -> Ex {
   // An untyped operand is a callee the first pass has not met, or — on the second pass — a
   // construct already refused by name, which this refusal would only count again.
   for t in types {
@@ -3779,12 +3782,88 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
   if e.first_pass && len([for t in types if el_types::has_unknown(t) { 1 }]) > 0 {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  written = if spelled == "" { op } else { spelled };
+  // `@FR-Op-Back` — a form on the program's own type is a call of its `operator` definition
+  // wherever that is written, and the first pass has not met the ones written further down;
+  // `@FR-Op-Def` checks a definition on the second pass.  So such a use is judged on the second
+  // pass, which knows every definition (`Parser::call_op_as`).
+  if e.first_pass && len(types) > 0 && programs_own_type(e, types[0]!) >= 0 {
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  // An operand poisoned by a reported error: the error named the cause, and this would name a
+  // second one that is not there.
+  if len([for t in types if el_types::has_unknown(t) { 1 }]) > 0 && diagnostics::error_count(e.diags) > 0 {
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if len(types) == 2 || len(types) == 1 {
+    // `a > b` and `a >= b` are resolved as `b < a` and `b <= a`: the refusal names the
+    // operands in the order the author wrote them.
+    wt = if (written == ">" || written == ">=") && op != written && len(types) == 2 { [types[1]!, types[0]!] } else { types };
+    cure = operator_cure(e, written, wt);
+    on = if len(wt) == 2 { "'{el_convert::source_type_name(e, wt[0]!)}' and '{el_convert::source_type_name(e, wt[1]!)}'" } else { "'{el_convert::source_type_name(e, wt[0]!)}'" };
+    el::diag_error(e, -1, "No matching operator '{written}' on {on}{cure}");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   kinds = "";
   for t in types {
     kinds += if t#index > 0 { ", {type_kind(t)}" } else { type_kind(t) };
   }
   el::refuse(e, "an operator with no builtin candidate: {op} on {kinds}");
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
+}
+
+// The form an operator spelled `spelled` on `n` operands backs (`@FR-Op-Back`); empty for none.
+fn operator_form_of(spelled: text, n: integer) -> text {
+  if n == 1 {
+    return if spelled == "-" { "negate" } else { "" };
+  }
+  if n != 2 {
+    return "";
+  }
+  match spelled {
+    "<" => "compare", "<=" => "compare", ">" => "compare", ">=" => "compare", "<=>" => "compare",
+    "+" => "plus", "+=" => "plus",
+    "-" => "minus", "-=" => "minus",
+    "*" => "times", "*=" => "times",
+    "/" => "divided_by", "/=" => "divided_by",
+    "%" => "remainder", "%=" => "remainder",
+    _ => ""
+  }
+}
+
+// A program's own type an operand names (a struct or an enum outside the standard library and
+// not a type variable's placeholder); -1 for any other.
+pub fn programs_own_type(e: el::El, t: ir::TypeT) -> integer {
+  d = match el_types::base(t) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+  if d < 0 || el::def(e, d).source == el::STD_SOURCE || el_types::is_type_var_placeholder(e, d) {
+    return -1;
+  }
+  d
+}
+
+// `Parser::operator_cure` (C132): what a program writes to give its own type the operator
+// `spelled`; empty when the left operand is not a program's type.
+fn operator_cure(e: el::El, spelled: text, types: vector<ir::TypeT>) -> text {
+  if len(types) == 0 || programs_own_type(e, types[0]!) < 0 {
+    return "";
+  }
+  t = el_convert::source_type_name(e, el_types::base(types[0]!));
+  u = if len(types) > 1 { el_convert::source_type_name(e, el_types::base(types[1]!)) } else { t };
+  form = operator_form_of(spelled, len(types));
+  if form == "compare" && spelled != "<=>" {
+    return "; declare `operator compare(self: {t}, other: {u}) -> Ordering`";
+  }
+  if form == "negate" {
+    return "; declare `operator negate(self: {t}) -> …`";
+  }
+  if form != "" && form != "compare" {
+    return "; declare `operator {form}(self: {t}, other: {u}) -> …`";
+  }
+  // The reserved forms (@PLN182 Q10): a type will define these, and cannot yet.
+  if (len(types) == 2 && (spelled == "**" || spelled == "&" || spelled == "|" || spelled == "^" || spelled == "<<" || spelled == ">>")) || (len(types) == 1 && spelled == "~") {
+    return "; `{t}` cannot define '{spelled}' yet — call a named method";
+  }
+  ""
 }
 
 // `Parser::call_nr` for an operator candidate (`process_call_args` without a report): each
