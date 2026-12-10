@@ -138,6 +138,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C148](DESIGN_DECISIONS_FAILURE.md#c148--a-parsed-value-carries-its-own-parse-errors-wherever-the-whole-value-goes) — A parsed value carries its own parse errors, wherever the whole value goes
 - [C142](DESIGN_DECISIONS_FAILURE.md#c142--a-null-inside-a--hole-renders-plain-null-never-the-reason-it-is-null) — A null inside a `{…}` hole renders plain `null`, never the reason it is null
 - [C155](DESIGN_DECISIONS_FAILURE.md#c155--a-tail-self-call-the-frame-cannot-jump-stays-a-call-with-a-warning-never-silently) — A tail self-call the frame cannot jump stays a call with a warning, never silently
+- [C196](DESIGN_DECISIONS_FAILURE.md#c196--a-fault-that-abandons-a-call-releases-what-that-call-made-at-the-calls-end-teardown-not-a-decision-about-an-owner) — A fault that abandons a call releases what that call made, at the call's end: teardown, not a decision about an owner
 
 ## Backends, execution and libraries — [DESIGN_DECISIONS_PLATFORM.md](DESIGN_DECISIONS_PLATFORM.md)
 
