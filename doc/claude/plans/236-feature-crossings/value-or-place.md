@@ -564,7 +564,13 @@ refuse the `&` on storing."*  So:
 
 A re-pointed `&` PARAMETER (`s07`) is the owner's to place: it is the re-point the owner
 accepts for a local, and it is also a parameter that stops standing for what it was
-handed, which point 2's argument calls a change of type.
+handed, which point 2's argument calls a change of type.  The cells: written, re-pointed
+to its sibling and written again, one parameter name replaces both arguments in turn
+(`s12`: `5 10`); re-pointed to a local of the callee, its later write stays in the callee
+(`s13`: `1 9`).  A local link re-pointed over the two parameters does the first without
+touching either parameter (`s14`: `5 10`).  **Recommended: a `&` parameter is not
+re-pointed** — it stands for its argument for the whole function, and the local link is
+the spelling for a name that moves.
 
 ## What other languages do
 
@@ -615,7 +621,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
 - **Measured, point 3**: `d01`–`d12`, the same build and backends.
 - **Measured, point 5**: `c01`–`c07`, the same build and backends.
-- **Measured, the other uses of the link**: `s01`–`s11`, the same build and backends.
+- **Measured, the other uses of the link**: `s01`–`s14`, the same build and backends.
 - **Measured, point 8**: `l01`–`l14`, the same build and backends.
 - **Measured, point 7**: `k01`–`k07`, the same build and backends.
 - **Measured, point 6**: `t01`–`t03` and `r01`, the same build and backends.
