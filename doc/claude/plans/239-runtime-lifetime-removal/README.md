@@ -205,7 +205,9 @@ recursion moves its subtree in and out and costs 145 µs against 142 µs for its
     shares the captures and both are released once.
 
   Open: loft#2869, a tuple bound whole from a call keeps its closure member with nothing to
-  release it.  Its checker half is owed in STORE_RECORDS.md § Open work.
+  release it.  Its checker half is owed in STORE_RECORDS.md § Open work.  In the port, gate E
+  differs on the L-CapOwn and L-CapKeep cells: the elaborator declares no except cascade
+  (`synth_drop_excepts`, `t_<T>_OpDropAllExcept`) for a struct whose fn field holds a closure.
 
 ## Documentation
 
