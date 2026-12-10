@@ -43,6 +43,9 @@ use el_ex_bind;
 use el_ex_into;
 use el_ex_proof;
 use el_ex_iter_attr;
+use el_walk_replace;
+use el_diag;
+use el_ex_parallel;
 
 // `Deps::callee_frame1`'s tag: a dep naming a slot of the callee's frame, not the caller's.
 pub CALLEE_FRAME = 32768;
@@ -303,7 +306,11 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           el_trace::state(e, vars, "stmt", at, se!);
         }
         tail_mark = e.unsettled_calls;
+        outer_walk_mark = vars.walk_write_mark;
+        vars.walk_write_mark = false;
         x = el_ex_object::statement(e, vars, se ?? 0, orelse);
+        walk_marked = vars.walk_write_mark;
+        vars.walk_write_mark = outer_walk_mark;
         // The `if` after an armed step has been read: where its condition took the fit temp,
         // the step is split — the checked cast binds the temp, and the step's range guard reads
         // it (`parse_block`'s fit rewrite).  Values are unchanged by construction.
@@ -344,6 +351,13 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           el_trace::vars(e, vars, at);
         }
         el_ex_proof::statement_proofs(e, vars, x.code);
+        // `@FR-I-Replace` — a statement that may replace an enclosing walk's source is bracketed
+        // by two empty `walk replace` blocks, where the isolation puts the walk's copy; its own
+        // statements stay where they are, in this block's scope.
+        bracket_walk_write = walk_marked && !(el_ir::unspan(x.code) is NdNull) && match el_ir::unspan(x.code) { NdInsert { items: bwi } => len(bwi) > 0, _ => true };
+        if bracket_walk_write {
+          l += [el_ir::v_block([], ir::TyVoid, "walk replace")];
+        }
         // `@FR-E-Uncomp-Seen`: a compound step into a dense narrow local (its guard's default a
         // value, not the null) followed by `if !local` fuses with that test (`fuse_fit_test`):
         // armed here, the step's place in `l` kept for the rewrite after the `if`.
@@ -369,6 +383,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
             }
             if s#index < len(stmts) - 1 && !(t is TyNever) {
               t = ir::TyVoid;
+            }
+            if bracket_walk_write {
+              l += [el_ir::v_block([], ir::TyVoid, "walk replace end")];
             }
             continue;
           },
@@ -399,6 +416,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           }
         } else {
           l += [x.code];
+        }
+        if bracket_walk_write {
+          l += [el_ir::v_block([], ir::TyVoid, "walk replace end")];
         }
         // loft#1496 — a branch another statement follows is a statement: an arm that dropped
         // its tail stops claiming the dropped value's type (`void_dropped_statement_arms`).
@@ -973,7 +993,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SIs { e: ie, variant, caps, has_caps, negated, arms } => el_ex_name::is_expr(e, vars, ie, variant, caps, has_caps, negated: negated, arms: arms),
     SLambda { at: _ } => el_ex_closure::lambda_expr(e, vars, n),
     SDestructure { places, e: de } => el_ex_object::destructure_assign(e, vars, places, de),
-    SParallel { items } => el_ex_pattern::parallel_expr(e, vars, items),
+    SParallel { items } => el_ex_parallel::parallel_expr(e, vars, items),
     // port: objects.rs parse_vector_parse (`vector<T>.parse(text)`)
     SVectorParse { at: vpa, elem: vpe, args: vpargs } => {
       vpxs: vector<Ex> = [];
@@ -1010,6 +1030,17 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         el_schema::make_vector_def(e, vpt, vpn, el::pos_at(e, el::past_call(e, vpa)), true);
       }
       ex(vpcode, vpvec)
+    },
+    // `@FR-I-Cursor` — a range written where a value goes (`r = 0..20;`, `r = (0..20);`) is no
+    // value: Rust's `parse_block` / `parse_parenthesised` refusal.
+    // (A range whose end is cast to a cursor, `a..b as iterator<T>`, is refused once, by the
+    // parentheses message, as Rust's `range_end_casts_to_cursor` has it.)
+    SRange { at: rat, hi: rhi } => {
+      end_cast = rhi != null && match e.p.nodes[rhi!] { SAs { tp: ctp } => el_diag::is_iterator_syn_type(e.p, ctp), _ => false };
+      if !e.first_pass && !end_cast {
+        el::diag_error(e, rat, "a range is not a value — iterate it in a `for` loop or cast it to a cursor with `(a..b) as iterator<integer>`");
+      }
+      ex(ir::NdNull, ir::TyNever)
     },
     // `$` in a struct's own declaration — a field's computed value or default — is the record
     // (`parse_var`: `Var(0)`, a reference to the struct).
@@ -1745,6 +1776,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           el_schema::vector_type(e, el::def(e, kel).known_type);
         }
       }
+      // (`record_replace_write` of the `+=`: a same-key insert may replace a walked element.)
+      if !e.first_pass {
+        kftp = el::def(e, kfd).attributes[kfo]!.typedef[0] ?? ir::TyVoid;
+        kpos = el_ex_base::field_position(e, kfd, el::def(e, kfd).attributes[kfo]!.name);
+        el_walk_replace::record_write(e, vars, el::cl(e, "OpGetField", [ir::NdVar { n: kfrv }, ir::NdInt { n: kpos }, ir::NdInt { n: 0 }]), "+=", kftp);
+      }
       kops = el_ex_vector::keyed_items(e, vars, kfrv, rhs!, fd: kfd, fnr: kfo, link: via_link);
       if kops == null {
         return ex(ir::NdNull, ir::TyVoid);
@@ -2083,9 +2120,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el::refuse(e, "an assignment to a place that is not a plain local");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if !declaring && el_ex_place::replaces_walked_source(e, vars, v) {
-    el::refuse(e, "a write that replaces a vector a loop walks (the walk takes a copy)");
-    return ex(ir::NdNull, ir::TyVoid);
+  // `record_replace_write` (`@FR-I-Replace`): a whole `=` of a walked local marks its statement.
+  if !e.first_pass {
+    el_walk_replace::record_write(e, vars, ir::NdVar { n: v }, op, el_vars::tp(vars, v));
   }
   // `@FR-H-RefHome`, `@FR-H-Removed` (`referenced_locals`): a local collection a stored reference
   // names into is emptied in place when reassigned, then refilled through `+=`.

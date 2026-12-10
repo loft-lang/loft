@@ -1,0 +1,78 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-I-Replace`, `@FR-I-Position` — the records of `src/variables/walk_replace.rs`: a place as
+// a root and its steps, and what the second pass keeps per body about its walks and writes
+// (`WalkReplaceFn`).  A module of records alone, so `el` and `el_vars` can hold them.
+
+use ir;
+
+pub struct PlaceStep {
+  pub kind: integer,
+  pub struct_tp: integer,
+  pub offset: integer
+}
+
+pub struct ReplacePlace {
+  pub valid: boolean,
+  pub root: integer,
+  pub steps: vector<PlaceStep>
+}
+
+pub const RW_NONE = 0;
+pub const RW_HELD = 1;
+pub const RW_SNAPSHOT = 2;
+pub const RW_DIRECT = 3;
+
+// port: variables/walk_replace.rs enum WalkRewrite — `var` is the held, scratch or anchor variable.
+pub struct WalkRewrite {
+  pub kind: integer,
+  pub var: integer,
+  pub sub_expr: ir::Node,
+  pub coll_tp: ir::TypeT,
+  pub for_var: integer,
+  pub step_var: integer
+}
+
+// port: variables/walk_replace.rs struct WalkSite
+pub struct WalkSite {
+  pub src_places: vector<ReplacePlace>,
+  pub direct_writes: vector<ReplacePlace>,
+  pub inserts: vector<ReplacePlace>,
+  pub rewrite: WalkRewrite
+}
+
+// port: variables/walk_replace.rs struct ActiveWalk
+pub struct ActiveWalk {
+  pub src: vector<ReplacePlace>,
+  pub writes: vector<ReplacePlace>,
+  pub inserts: vector<ReplacePlace>
+}
+
+// port: variables/walk_replace.rs struct MarkedWrite — `keyed` with the key-bearing struct and its
+// key field names for a keyed insert.
+pub struct MarkedWrite {
+  pub place: ReplacePlace,
+  pub keyed: boolean,
+  pub key_def: integer,
+  pub keys: vector<text>
+}
+
+// port: variables/walk_replace.rs struct WriteEvent
+pub struct WriteEvent {
+  pub seq: integer,
+  pub loop_nr: integer,
+  pub place: ReplacePlace
+}
+
+// port: variables/walk_replace.rs struct WalkReplaceFn — `d` the definition it belongs to.
+pub struct WalkReplaceFn {
+  pub d: integer,
+  pub next_seq: integer,
+  pub active: vector<ActiveWalk>,
+  pub writes: vector<WriteEvent>,
+  pub marks: vector<MarkedWrite>,
+  pub walks: vector<WalkSite>
+}
+

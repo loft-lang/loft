@@ -23,6 +23,7 @@ use el_trace;
 use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_link;
+use el_walk_replace;
 use el_ir;
 
 
@@ -2947,6 +2948,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
       e.step_over += [el::StepOver { d: tmpl_nr, name: el_vars::name_of(vars, s.nr), site: s.site }];
     }
   }
+  el_walk_replace::store(e, vars, tmpl_nr);
   e.b.data.definitions[tmpl_nr].variables = el_vars::stored(vars);
   el::body_end(e, tmpl_nr);
   e.type_vars = saved_tvs;
@@ -3733,6 +3735,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if el_trace::on() {
     el_trace::fn_end(e, vars, e.context);
   }
+  el_walk_replace::store(e, vars, e.context);
   e.b.data.definitions[e.context].variables = el_vars::stored(vars);
   el::body_end(e, e.context);
   if len(annots) > 0 && !apply_annotations(e, e.context, annots) {

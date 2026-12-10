@@ -158,7 +158,7 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
   }
 }
 
-fn is_iterator_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
+pub fn is_iterator_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
   if tp_idx == null {
     return false;
   }
@@ -823,12 +823,14 @@ fn walk_fn_syn_diags(
         return;
       }
       is_file_or_cur = st.index_ok_vars.contains(var);
-      if !is_file_or_cur && def != null {
+      is_cursor = false;
+      if def != null {
         for v in def!.variables.variables {
           if v.name == var && len(v.type_def) > 0 {
-            bt = el_types::base(v.type_def[0]!);
+            bt = el_types::base(el_types::peel_link(v.type_def[0]!));
             if bt is TyIterator {
               is_file_or_cur = true;
+              is_cursor = true;
             } else if bt is TyReference { n } {
               if n >= 0 && n < len(b.data.definitions) && b.data.definitions[n]!.name == "File" {
                 is_file_or_cur = true;
@@ -839,7 +841,7 @@ fn walk_fn_syn_diags(
       }
       if attr == "index" && !st.loop_vars.contains(var) && !is_file_or_cur {
         el::diag_error(cx, at, "`{var}#index` is only available on an active `for` loop variable");
-      } else if (attr == "count" || attr == "first") && !st.loop_vars.contains(var) {
+      } else if (attr == "count" || attr == "first") && !st.loop_vars.contains(var) && !(attr == "count" && is_cursor) {
         el::diag_error(cx, at, "`{var}#{attr}` is only available on an active `for` loop variable");
       } else if attr == "remove" && !st.loop_vars.contains(var) && !st.amp_vars.contains(var) {
         el::diag_error(cx, at, "`{var}#remove` is only available on an active `for` loop variable");

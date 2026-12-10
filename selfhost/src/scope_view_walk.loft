@@ -36,6 +36,7 @@ use opt_names;
 use own;
 use cgen_types;
 use scope_value_struct;
+use ir_same_read;
 
 const ANY = 4294967295;
 const MAXD = 255;
@@ -45,6 +46,15 @@ struct Entry {
   view: integer,
   c: integer,
   f: integer
+}
+
+// `Function::loop_step_views` (`register_loop_step_view`, collections.rs): a loop's step
+// variable `__cur_x#@l:c` with a container place it reads its element out of, one row per place.
+pub struct StepPlace {
+  pub var: integer,
+  pub v: integer,
+  pub f: integer,
+  pub depth: integer,
 }
 
 struct VW {
@@ -74,7 +84,8 @@ struct VW {
   copy_rule: vector<boolean>,
   plain_binds: vector<boolean>,
   cw_done: vector<boolean>,
-  cw_mask: vector<integer>
+  cw_mask: vector<integer>,
+  steps: vector<StepPlace>
 }
 
 // The state an `if` arm or a loop's second walk starts from and leaves.
@@ -152,7 +163,8 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
     copy_rule: crule,
     plain_binds: [for _ in 0..n { false }],
     cw_done: cw_done,
-    cw_mask: cw_mask
+    cw_mask: cw_mask,
+    steps: loop_step_view_places(b, code, f)
   };
   walk_block(w, b, [code]);
   res: vector<integer> = [for _ in 0..n { -1 }];
@@ -283,7 +295,7 @@ fn walk_stmt(w: VW, b: ir::Bundle, stmt: ir::Node) {
     NdIf { cond, t, f } => walk_if(w, b, cond, t, f),
     NdSet { inner } => {
       ru = scope_fn::unspan(inner);
-      if (ru is NdIf) || (ru is NdBlock) || (ru is NdInsert) {
+      if carries_statements(ru) {
         note_binding_depth(w, u);
         // A `match` payload binding bound in an arm of this value belongs to the block that
         // holds the statement (`LOFT_NO_PAYLOAD_VIEW_FRAME`).
@@ -298,11 +310,72 @@ fn walk_stmt(w: VW, b: ir::Bundle, stmt: ir::Node) {
         disturb(w, b, u);
         record_target(w, b, u);
       } else {
-        leaf(w, b, u);
+        leading_then_leaf(w, b, u);
       }
     },
-    _ => leaf(w, b, u)
+    // Any other statement evaluates its operands first, in their order, and a value among them
+    // that carries statements runs them then: walked first wherever nothing with an effect is
+    // evaluated before it, for the binds it makes; the statement is then one step as written
+    // (`@FR-B-Copy`: `keep(match n { V { block } => { bl = block[0]!; bl.ops = …; bl } })`).
+    _ => leading_then_leaf(w, b, u)
   }
+}
+
+fn leading_then_leaf(w: VW, b: ir::Bundle, u: ir::Node) {
+  if (env_variable("LOFT_NO_LEADING_VALUE_WALK") ?? "") == "" && holds_carrier(u) {
+    walk_leading_values(w, b, u);
+    leaf(w, b, u);
+  } else {
+    leaf(w, b, u);
+  }
+}
+
+fn holds_carrier(n: ir::Node) -> boolean {
+  if carries_statements(scope_fn::unspan(n)) {
+    return true;
+  }
+  for c in scope_fn::children(scope_fn::unspan(n)) {
+    if holds_carrier(c) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: view_walk.rs fn walk_leading_values — the statement-carrying values `v` evaluates before
+// anything with an effect, walked in evaluation order.  Answers whether evaluating `v` has no
+// effect besides those values' own statements.
+fn walk_leading_values(w: VW, b: ir::Bundle, v: ir::Node) -> boolean {
+  vu = scope_fn::unspan(v);
+  if carries_statements(vu) {
+    walk_stmt(w, b, vu);
+    return true;
+  }
+  match vu {
+    NdCall { def_nr: cd, args: cargs } => {
+      for a in cargs {
+        if !walk_leading_values(w, b, a) {
+          return false;
+        }
+      }
+      ir_same_read::pure(b, ir::NdCall { def_nr: cd, args: [] })
+    },
+    NdSet { inner: si } => {
+      walk_leading_values(w, b, si);
+      false
+    },
+    NdReturn { inner: ri } => walk_leading_values(w, b, ri),
+    NdDrop { inner: di } => walk_leading_values(w, b, di),
+    NdText => true,
+    NdEnum => true,
+    _ => ir_same_read::pure(b, vu)
+  }
+}
+
+// Does evaluating `n` run statements of its own — a value `if` or `match`, a block, a spliced
+// insert?  `walk_stmt` walks such a value in its order wherever a statement evaluates it first.
+fn carries_statements(n: ir::Node) -> boolean {
+  (n is NdIf) || (n is NdBlock) || (n is NdInsert)
 }
 
 // `self.open.len()`: the frames open, the function's own included.
@@ -1124,7 +1197,8 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
     idx = 0;
   }
   deepest = -1;
-  places = value_view_places_depth(b, rhs, w.f);
+  places: vector<VPlace> = [];
+  view_place_in(b, rhs, w.f, Env { vars: [], vals: [], steps: w.steps }, 0, places);
   if len(places) == 0 {
     inherit_linked_view(w, b, var, idx, rhs);
   }
@@ -1321,7 +1395,7 @@ fn collect_callee_param_vplaces(b: ir::Bundle, code: ir::Node, param_var: intege
   if call_depth > 8 {
     return;
   }
-  env = Env { vars: [], vals: [] };
+  env = Env { vars: [], vals: [], steps: [] };
   match scope_fn::unspan(code) {
     NdBlock { block } => {
       ops = block[0]!.operators;
@@ -1368,7 +1442,7 @@ fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, e
     },
     NdBlock { block } => {
       ops = block[0]!.operators;
-      inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }] };
+      inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }], steps: env.steps };
       for op in ops {
         match scope_fn::unspan(op) {
           NdSet { var: sv, inner: rhs } => { inner.vars += [sv]; inner.vals += [rhs]; },
@@ -1384,7 +1458,7 @@ fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, e
       }
     },
     NdInsert { items } => {
-      inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }] };
+      inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }], steps: env.steps };
       for op in items {
         match scope_fn::unspan(op) {
           NdSet { var: sv, inner: rhs } => { inner.vars += [sv]; inner.vals += [rhs]; },
@@ -1465,13 +1539,127 @@ fn discharged_variable(v: ir::Node) -> ir::Node {
 struct Env {
   vars: vector<integer>,
   vals: vector<ir::Node>,
+  steps: vector<StepPlace>,
+}
+
+
+// port: collections.rs fn register_loop_step_view — `@FR-I-Item`, `@FR-B-View`: the places each
+// step variable reads out of, one element read below the collection its `OpStep` /
+// `OpStepKey` steps or its nullable element read indexes.  Read off the step's `Set`, where
+// the parser registers it while it builds that `Set`.
+fn loop_step_view_places(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<StepPlace> {
+  out: vector<StepPlace> = [];
+  step_sets_in(b, code, f, code, out);
+  out
+}
+
+fn step_sets_in(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
+  match scope_fn::unspan(n) {
+    NdSet { var, inner } => if own::is_loop_step_view(f, var) {
+      step_reads_in(b, f, code, inner, var, out);
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    step_sets_in(b, c, f, code, out);
+  }
+}
+
+// The value a held loop source `_vector_N` is first bound to: the loop's source expression
+// (`src_exprs`), which the parser hands `register_loop_step_view` beside the step's own reads.
+fn first_set_of(n: ir::Node, v: integer) -> ir::Node {
+  match scope_fn::unspan(n) {
+    NdSet { var, inner } => if var == v {
+      return inner;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    r = first_set_of(c, v);
+    if !(r is NdNull) {
+      return r;
+    }
+  }
+  ir::NdNull
+}
+
+fn step_reads_in(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, step: integer, out: vector<StepPlace>) {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => {
+      name = scope_args::def_name(b, def_nr);
+      if (name == "OpGetVectorNullable" || name == "OpVectorRefNullable") && len(args) > 0 {
+        add_step_place(b, f, code, args[0]!, step, out);
+      } else if (name == "OpStep" || name == "OpStepKey") && len(args) >= 2 {
+        add_step_place(b, f, code, args[1]!, step, out);
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    step_reads_in(b, f, code, c, step, out);
+  }
+}
+
+// `add_expr`: a sorted, hash, spatial or trie range reads its collection argument; the place is
+// `named_place_depth`'s (a bare variable is the whole of it, `OpWalkVec` peeled) one element
+// read deeper.
+fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, step: integer, out: vector<StepPlace>) {
+  inner = scope_fn::unspan(e);
+  // The parser registers the places before `isolate_replaced_walk_sources` (walk_replace.rs)
+  // steps the walk through `if __walk_rep_N == 0 { source } else { __walk_cp_N }`: the
+  // places are the source's.
+  match inner {
+    NdIf { t, f: el } => match scope_fn::unspan(el) {
+      NdVar { n: cp } => if scope_fn::name(f, cp).starts_with("__walk_cp_") {
+        inner = scope_fn::unspan(t);
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+  match inner {
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      if len(args) > 0 && (nm == "n_hash_sorted" || nm == "n_hash_unsorted" || nm == "n_spatial_range" || nm == "n_trie_prefix" || nm == "OpWalkVec") {
+        inner = scope_fn::unspan(args[0]!);
+      }
+    },
+    _ => {}
+  }
+  match inner {
+    NdVar { n: held } => if held >= 0 && held < len(f.variables) && f.variables[held]!.iteration_source {
+      src = first_set_of(code, held);
+      from_copy = match scope_fn::unspan(src) { NdVar { n: cv } => scope_fn::name(f, cv).starts_with("__walk_cp_"), _ => false };
+      if !(src is NdNull) && !from_copy {
+        add_step_place(b, f, code, src, step, out);
+      }
+    },
+    _ => {}
+  }
+  p: VPlace? = match inner {
+    NdVar { n: c } => VPlace { v: c, f: ANY, depth: 0 },
+    _ => view_source_place_depth(b, inner)
+  };
+  if p == null {
+    return;
+  }
+  elems = p!.depth + 1;
+  for o in out {
+    if o.var == step && o.v == p!.v && o.f == p!.f {
+      if elems > o.depth {
+        out[o#index].depth = elems;
+      }
+      return;
+    }
+  }
+  out += [StepPlace { var: step, v: p!.v, f: p!.f, depth: elems }];
 }
 
 // port: places.rs fn value_view_places_depth — every place the value of a `Set` views (the twin
 // of `ir_elem_pairs`', whose place type is private there).
 pub fn value_view_places_depth(b: ir::Bundle, value: ir::Node, f: ir::Function) -> vector<VPlace> {
   out: vector<VPlace> = [];
-  view_place_in(b, value, f, Env { vars: [], vals: [] }, 0, out);
+  view_place_in(b, value, f, Env { vars: [], vals: [], steps: [] }, 0, out);
   out
 }
 
@@ -1495,6 +1683,28 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
       return;
     },
     NdVar { n: x } => {
+      // A loop's step variable views the places its step reads (`loop_step_view_places`).
+      stepped = false;
+      for sp in env.steps {
+        if sp.var == x {
+          stepped = true;
+          merged = false;
+          for o in out {
+            if o.v == sp.v && o.f == sp.f {
+              if sp.depth > o.depth {
+                out[o#index].depth = sp.depth;
+              }
+              merged = true;
+            }
+          }
+          if !merged {
+            out += [VPlace { v: sp.v, f: sp.f, depth: sp.depth }];
+          }
+        }
+      }
+      if stepped {
+        return;
+      }
       k = len(env.vars) - 1;
       while k >= 0 {
         if env.vars[k]! == x {
@@ -1534,7 +1744,7 @@ fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: 
   if k < 0 {
     return;
   }
-  inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }] };
+  inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }], steps: env.steps };
   for o in ops {
     match scope_fn::unspan(o) {
       NdSet { var, inner: val } => {
@@ -1764,7 +1974,7 @@ fn collect_seq_arg_roots(b: ir::Bundle, items: vector<ir::Node>, is_ins: boolean
     return;
   }
   last = items[len(items) - 1]!;
-  inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }] };
+  inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }], steps: env.steps };
   for it in items[0..len(items) - 1] {
     match scope_fn::unspan(it) {
       NdSet { var, inner: val } => {
@@ -1791,7 +2001,7 @@ fn collect_seq_arg_roots(b: ir::Bundle, items: vector<ir::Node>, is_ins: boolean
 
 fn arg_roots(b: ir::Bundle, arg: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
-  collect_arg_roots(b, arg, Env { vars: [], vals: [] }, 0, out);
+  collect_arg_roots(b, arg, Env { vars: [], vals: [], steps: [] }, 0, out);
   out
 }
 

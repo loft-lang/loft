@@ -15,7 +15,6 @@ use graphics::*;
 fn main() {
   f = load_font("fonts/LiberationSansNarrow-Bold.ttf") ?? return assert(false, "no font");
   w = open_window(320, 480, "b3_text") ?? return assert(false, "no window");
-  p = w.painter() ?? return assert(false, "no painter");
   img = w.load_texture("images/rgb3x3.png") ?? return assert(false, "no image");
   t = w.text_texture(f, "AV", 48.0, rgb(255, 255, 255));
   tw = f.measure("AV", 48.0) as integer + 5;
@@ -23,9 +22,11 @@ fn main() {
   println("font {tw} x {th}");
   for frame in 0..3 {
     w.poll();
-    w.clear(rgb(0, 0, 0));
-    p.image(w, img, 0.0, 0.0, 93.0, 93.0);
-    p.image(w, t, 120.0, 0.0, tw as float, th as float);
+    {
+      p = w.pass(rgb(0, 0, 0));
+      p.image(img, 0.0, 0.0, 93.0, 93.0);
+      p.image(t, 120.0, 0.0, tw as float, th as float);
+    }
     if frame == 2 {
       c = w.capture();
       for row in 0..3 {
@@ -40,6 +41,6 @@ fn main() {
       }
       println("text lit {lit > 100}");
     }
-    w.swap();
+    w.present();
   }
 }

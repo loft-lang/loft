@@ -703,6 +703,22 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
         ae_src = wi!;
       }
     },
+    // (`rev(Dir)` reads as a call where its operand is no range: with no `rev` of the program's
+    // own, an enum type's name is the reversed walk of its variants.)
+    SCall { f: cf, args: cargs } => {
+      if cf != null && len(cargs) == 1 && el::def_nr(e, "n_rev") < 0 && match e.p.nodes[cf!] { SName { name: cn, member: cm } => cn == "rev" && cm == "", _ => false } {
+        match e.p.nodes[cargs[0]!] {
+          SName { name: rn, member: rm } => {
+            rd = if rm == "" && el_vars::var(vars, rn) < 0 { el::def_nr(e, rn) } else { -1 };
+            if rd >= 0 && el::def(e, rd).def_type == el::DT_ENUM {
+              rev_pending = true;
+              ae_src = cargs[0]!;
+            }
+          },
+          _ => {}
+        }
+      }
+    },
     _ => {}
   }
   // Whole-enum cursor (`Dir as iterator<Dir>`, `rev(Dir) as iterator<Dir>`).
@@ -817,7 +833,9 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
           }
         }
       }
-      rsnip = if open_end {
+      rsnip = if open_end && rev_pending {
+        "(a: __cursor_source) -> iterator<__cursor_item> {{ for e in rev(a..) {{ yield e; }} }}"
+      } else if open_end {
         "(a: __cursor_source) -> iterator<__cursor_item> {{ for e in a.. {{ yield e; }} }}"
       } else if rev_pending && rinc {
         "(a: __cursor_source, b: __cursor_till) -> iterator<__cursor_item> {{ for e in rev(a..=b) {{ yield e; }} }}"
