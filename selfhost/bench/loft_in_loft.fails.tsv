@@ -339,7 +339,6 @@ loft-suite/rules/iteration/I-Cursor/a-slice-is-a-cursor-wherever-a-cursor-goes.l
 loft-suite/rules/iteration/I-Cursor/every-source-a-for-walks-is-a-cursor-by-as-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/iteration/I-Cursor/every-source-a-for-walks-is-a-cursor-by-as.loft	refused a variable attribute: #break	refused (refused a variable attribute: #break)
 loft-suite/rules/iteration/I-Empty/2676-a-write-before-a-loop-is-read-when-the-body-runs-zero-times.loft	refused a call that is not of a function by its bare name: a local of type TyUnknown	refused (refused a call that is not of a function by its bare name: a local of type TyUnknown)
-loft-suite/rules/iteration/I-Enum/a-reversed-open-enum-range-walks-down-from-the-last-variant.loft	refused a call with defaulted or hidden parameters: i_4text_n_assert_eq	refused (refused a call with defaulted or hidden parameters: i_4text_n_assert_eq)
 loft-suite/rules/iteration/I-For/a-for-ends-where-its-source-ends-and-a-format-for-walks-what-a-statement-walks.loft	refused a formatted value of this type: TyVoid	refused (refused a formatted value of this type: TyVoid)
 loft-suite/rules/iteration/I-For/an-append-to-a-link-parameter-during-its-walk-is-refused.loft	fault exit 1	refused (exit 1)
 # joined: loft-suite@013d6b0 I-Index: a walk follows a record leaving its linked group through a keyed member (loft#2851) and a move through its keyed lookup (loft#2852)
