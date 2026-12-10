@@ -388,6 +388,9 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
       wv = el_vars::work_ref(vars, if senum_opt_slot { el_types::base(at) } else { at });
       if !e.first_pass {
         el_vars::set_skip_free(vars, wv, reason);
+        // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's bind copies, this
+        // one does not (P5-D2).
+        el_vars::set_place_argument_link(vars, wv);
       }
       return ir::NdInsert { items: [el_ir::v_set(wv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv }])] };
     }

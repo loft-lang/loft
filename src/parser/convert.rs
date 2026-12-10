@@ -2026,6 +2026,9 @@ impl Parser {
                     let wv = self.vars.work_refs(is_type, &mut self.lexer);
                     if !self.first_pass {
                         self.vars.set_skip_free(wv);
+                        // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's
+                        // bind copies, this one does not (P5-D2).
+                        self.vars.set_place_argument_link(wv);
                     }
                     *code = Value::Insert(vec![
                         v_set(wv, orig),
