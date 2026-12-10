@@ -1343,6 +1343,14 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
     elem = match fb { TyVector { inner } => inner, _ => ir::TyVoid };
     row = el_ex_vector::append_row(e, elem);
     vclears = el_ex_into::clear_vector_at(e, vars, el_ir::unspan(read), ft);
+    // A value that reads the record it is written into (`b.items = b.items[1..]`) is built
+    // into a vector of its own before the field is cleared, as `vector_field_bind` stages a
+    // concrete write: the value is the field's OLD content (`@FR-E-Asgn`).
+    vroot = place_root(e, el_ir::unspan(recv));
+    if vroot < 0 || el_ir::reads_var(val, vroot) {
+      vtmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: elem, dep: [] });
+      return ir::NdInsert { items: [el_ir::v_set(vtmp, ir::NdNull), el::cl(e, "OpAppendVector", [ir::NdVar { n: vtmp }, val, ir::NdInt { n: row }])] + vclears + [el::cl(e, "OpAppendVector", [el_ir::unspan(read), ir::NdVar { n: vtmp }, ir::NdInt { n: row }])] };
+    }
     return ir::NdInsert { items: vclears + [el::cl(e, "OpAppendVector", [el_ir::unspan(read), val, ir::NdInt { n: row }])] };
   }
   if (fb is TyReference && !el_types::is_pointer(ft)) || el_types::struct_enum_def(fb) >= 0 {
