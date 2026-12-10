@@ -17,6 +17,8 @@ use el_ex_base;
 use el_ex_walk;
 use diagnostics;
 use el_walk_places;
+use el_walk_rec;
+use el_walk_replace;
 
 struct WalkOpIds {
   valid: boolean,
@@ -79,7 +81,7 @@ fn lookup_walk_op_ids(e: el::El) -> WalkOpIds {
 
 struct EffectEntry {
   slot: integer,
-  steps: vector<el_walk_places::PlaceStep>
+  steps: vector<el_walk_rec::PlaceStep>
 }
 
 struct FnEffects {
@@ -304,7 +306,7 @@ fn lookup_effects(map: vector<FnEffects>, d_nr: integer) -> vector<EffectEntry> 
 
 fn record_param_or_capture_effect(
   d_nr: integer,
-  place: el_walk_places::ReplacePlace,
+  place: el_walk_rec::ReplacePlace,
   f: ir::Function,
   max_steps: integer,
   out: &vector<FnEffects>
@@ -313,7 +315,7 @@ fn record_param_or_capture_effect(
     return false;
   }
   slot = -1;
-  rest_steps: vector<el_walk_places::PlaceStep> = [];
+  rest_steps: vector<el_walk_rec::PlaceStep> = [];
   if el_walk_places::fn_var_name(f, place.root) == "__closure" {
     if len(place.steps) == 0 || place.steps[0]!.kind != el_walk_places::STEP_FIELD {
       return false;
@@ -370,7 +372,7 @@ fn resolve_vec_place(
   expr: ir::Node,
   links: vector<el_walk_places::LinkEntry>,
   aliases: vector<el_walk_places::LinkEntry>
-) -> el_walk_places::ReplacePlace {
+) -> el_walk_rec::ReplacePlace {
   raw = el_walk_places::replace_place_of(e, f, expr);
   if !raw.valid { el_walk_places::no_place() } else { el_walk_places::resolve_full_place(raw, links, aliases) }
 }
@@ -382,7 +384,7 @@ fn resolve_op_vec_place(
   args: vector<ir::Node>,
   links: vector<el_walk_places::LinkEntry>,
   aliases: vector<el_walk_places::LinkEntry>
-) -> el_walk_places::ReplacePlace {
+) -> el_walk_rec::ReplacePlace {
   if len(args) == 0 {
     return el_walk_places::no_place();
   }
@@ -410,9 +412,9 @@ fn collect_direct_node_effects(
   node: ir::Node,
   links: vector<el_walk_places::LinkEntry>,
   aliases: vector<el_walk_places::LinkEntry>,
-  reorders: &vector<el_walk_places::ReplacePlace>,
-  moves: &vector<el_walk_places::ReplacePlace>,
-  grows: &vector<el_walk_places::ReplacePlace>
+  reorders: &vector<el_walk_rec::ReplacePlace>,
+  moves: &vector<el_walk_rec::ReplacePlace>,
+  grows: &vector<el_walk_rec::ReplacePlace>
 ) {
   u = el_ir::unspan(node);
   match u {
@@ -466,7 +468,7 @@ fn map_callee_effects(
   links: vector<el_walk_places::LinkEntry>,
   aliases: vector<el_walk_places::LinkEntry>,
   effect_map: vector<FnEffects>,
-  out: &vector<el_walk_places::ReplacePlace>
+  out: &vector<el_walk_rec::ReplacePlace>
 ) {
   entries = lookup_effects(effect_map, callee);
   for en in entries {
@@ -500,9 +502,9 @@ fn walk_call_effects(
   reorder_map: vector<FnEffects>,
   move_map: vector<FnEffects>,
   grow_map: vector<FnEffects>,
-  cr: &vector<el_walk_places::ReplacePlace>,
-  cm: &vector<el_walk_places::ReplacePlace>,
-  cg: &vector<el_walk_places::ReplacePlace>
+  cr: &vector<el_walk_rec::ReplacePlace>,
+  cm: &vector<el_walk_rec::ReplacePlace>,
+  cg: &vector<el_walk_rec::ReplacePlace>
 ) {
   u = el_ir::unspan(node);
   match u {
@@ -630,14 +632,14 @@ fn build_vector_effect_maps(
     if is_stdlib_reorder_fn(e, d_nr) {
       args = el_walk_places::fn_arguments(def.variables);
       if len(args) > 0 {
-        pl = el_walk_places::ReplacePlace { valid: true, root: args[0]!, steps: [] };
+        pl = el_walk_rec::ReplacePlace { valid: true, root: args[0]!, steps: [] };
         _ = record_param_or_capture_effect(d_nr, pl, def.variables, max_steps, reorder_map);
         _ = record_param_or_capture_effect(d_nr, pl, def.variables, max_steps, move_map);
       }
     }
-    reorders: vector<el_walk_places::ReplacePlace> = [];
-    moves: vector<el_walk_places::ReplacePlace> = [];
-    grows: vector<el_walk_places::ReplacePlace> = [];
+    reorders: vector<el_walk_rec::ReplacePlace> = [];
+    moves: vector<el_walk_rec::ReplacePlace> = [];
+    grows: vector<el_walk_rec::ReplacePlace> = [];
     collect_direct_node_effects(e, def.variables, code, links, aliases, reorders, moves, grows);
     for p in reorders {
       _ = record_param_or_capture_effect(d_nr, p, def.variables, max_steps, reorder_map);
@@ -664,9 +666,9 @@ fn build_vector_effect_maps(
       aliases = lookup_fn_links(fn_aliases, d_nr);
       fnrefs = el_walk_places::collect_fnref_targets(code);
       clos_builds = el_walk_places::collect_closure_builds(e, def.variables, code);
-      cr: vector<el_walk_places::ReplacePlace> = [];
-      cm: vector<el_walk_places::ReplacePlace> = [];
-      cg: vector<el_walk_places::ReplacePlace> = [];
+      cr: vector<el_walk_rec::ReplacePlace> = [];
+      cm: vector<el_walk_rec::ReplacePlace> = [];
+      cg: vector<el_walk_rec::ReplacePlace> = [];
       walk_call_effects(e, def.variables, code, fnrefs, clos_builds, links, aliases, reorder_map, move_map, grow_map, cr, cm, cg);
       for p in cr {
         if record_param_or_capture_effect(d_nr, p, def.variables, max_steps, reorder_map) { changed = true; }
@@ -878,7 +880,7 @@ fn built_value_root(
   }
 }
 
-fn place_types_in(e: el::El, f: ir::Function, p: el_walk_places::ReplacePlace, ok: &boolean) -> vector<ir::TypeT> {
+fn place_types_in(e: el::El, f: ir::Function, p: el_walk_rec::ReplacePlace, ok: &boolean) -> vector<ir::TypeT> {
   if !p.valid {
     ok = false;
     return [];
@@ -1044,12 +1046,12 @@ fn places_part(
   if sa.kind != el_walk_places::STEP_FIELD || sb.kind != el_walk_places::STEP_FIELD {
     return false;
   }
-  one_a = el_walk_places::ReplacePlace { valid: true, root: pa.root, steps: [sa] };
-  one_b = el_walk_places::ReplacePlace { valid: true, root: pa.root, steps: [sb] };
+  one_a = el_walk_rec::ReplacePlace { valid: true, root: pa.root, steps: [sa] };
+  one_b = el_walk_rec::ReplacePlace { valid: true, root: pa.root, steps: [sb] };
   if el_walk_places::replaces(e.b, one_a, one_b) || el_walk_places::replaces(e.b, one_b, one_a) {
     return false;
   }
-  rec_place = el_walk_places::ReplacePlace { valid: true, root: pa.root, steps: pa.steps[0..k] };
+  rec_place = el_walk_rec::ReplacePlace { valid: true, root: pa.root, steps: pa.steps[0..k] };
   ok = false;
   tps = place_types_in(e, f, rec_place, ok);
   if !ok || len(tps) == 0 {
@@ -1521,7 +1523,7 @@ fn classify_vec_walk_loop(f: ir::Function, stmt: ir::Node, preceding: vector<ir:
   scan_slice_walk_in_first(f, first, preceding, ids)
 }
 
-fn alternative_places(e: el::El, f: ir::Function, expr: ir::Node, out: &vector<el_walk_places::ReplacePlace>, depth: integer) {
+fn alternative_places(e: el::El, f: ir::Function, expr: ir::Node, out: &vector<el_walk_rec::ReplacePlace>, depth: integer) {
   if depth > 8 {
     return;
   }
@@ -1568,8 +1570,8 @@ fn alternative_places(e: el::El, f: ir::Function, expr: ir::Node, out: &vector<e
   }
 }
 
-fn walk_source_places(e: el::El, f: ir::Function, kind: VecWalkKind, env: FnWalkEnv) -> vector<el_walk_places::ReplacePlace> {
-  out: vector<el_walk_places::ReplacePlace> = [];
+fn walk_source_places(e: el::El, f: ir::Function, kind: VecWalkKind, env: FnWalkEnv) -> vector<el_walk_rec::ReplacePlace> {
+  out: vector<el_walk_rec::ReplacePlace> = [];
   raw = el_walk_places::replace_place_of(e, f, kind.vec_expr);
   if raw.valid {
     el_walk_places::push_unique_place(out, el_walk_places::resolve_place_links(raw, env.links));
@@ -1577,7 +1579,7 @@ fn walk_source_places(e: el::El, f: ir::Function, kind: VecWalkKind, env: FnWalk
     if full.valid && len(full.steps) == 0 && !el_walk_places::fn_is_arg(f, full.root) && !el_walk_places::has_link_key(env.links, full.root) && !el_walk_places::has_link_key(env.aliases, full.root) {
       defs = el_walk_places::definitions_of(env.code_snap, full.root);
       if len(defs) == 1 {
-        alts: vector<el_walk_places::ReplacePlace> = [];
+        alts: vector<el_walk_rec::ReplacePlace> = [];
         alternative_places(e, f, defs[0]!, alts, 0);
         for p in alts {
           el_walk_places::push_unique_place(out, el_walk_places::resolve_place_links(p, env.links));
@@ -1590,7 +1592,7 @@ fn walk_source_places(e: el::El, f: ir::Function, kind: VecWalkKind, env: FnWalk
   out
 }
 
-fn places_match_same_vec(b: ir::Bundle, p: el_walk_places::ReplacePlace, targets: vector<el_walk_places::ReplacePlace>) -> boolean {
+fn places_match_same_vec(b: ir::Bundle, p: el_walk_rec::ReplacePlace, targets: vector<el_walk_rec::ReplacePlace>) -> boolean {
   if !p.valid {
     return false;
   }
@@ -1602,7 +1604,7 @@ fn places_match_same_vec(b: ir::Bundle, p: el_walk_places::ReplacePlace, targets
   false
 }
 
-fn mp_affects_walk(b: ir::Bundle, mp: el_walk_places::ReplacePlace, src_places: vector<el_walk_places::ReplacePlace>) -> boolean {
+fn mp_affects_walk(b: ir::Bundle, mp: el_walk_rec::ReplacePlace, src_places: vector<el_walk_rec::ReplacePlace>) -> boolean {
   for sp in src_places {
     if el_walk_places::replaces(b, mp, sp) {
       return true;
@@ -1611,7 +1613,7 @@ fn mp_affects_walk(b: ir::Bundle, mp: el_walk_places::ReplacePlace, src_places: 
   false
 }
 
-fn is_strict_holder_prefix(b: ir::Bundle, gp: el_walk_places::ReplacePlace, src_places: vector<el_walk_places::ReplacePlace>) -> boolean {
+fn is_strict_holder_prefix(b: ir::Bundle, gp: el_walk_rec::ReplacePlace, src_places: vector<el_walk_rec::ReplacePlace>) -> boolean {
   for sp in src_places {
     if len(gp.steps) < len(sp.steps) && el_walk_places::replaces(b, gp, sp) {
       return true;
@@ -1620,7 +1622,7 @@ fn is_strict_holder_prefix(b: ir::Bundle, gp: el_walk_places::ReplacePlace, src_
   false
 }
 
-fn shares_a_param_store(e: el::El, d_nr: integer, p: el_walk_places::ReplacePlace, src_places: vector<el_walk_places::ReplacePlace>) -> boolean {
+fn shares_a_param_store(e: el::El, d_nr: integer, p: el_walk_rec::ReplacePlace, src_places: vector<el_walk_rec::ReplacePlace>) -> boolean {
   others = el_walk_places::store_sharing_params(e, d_nr, p.root);
   if len(others) == 0 {
     return false;
@@ -1675,15 +1677,15 @@ fn stmt_reordered_places(
   reorder_map: vector<FnEffects>,
   move_map: vector<FnEffects>,
   grow_map: vector<FnEffects>
-) -> vector<el_walk_places::ReplacePlace> {
-  reorders: vector<el_walk_places::ReplacePlace> = [];
-  dm: vector<el_walk_places::ReplacePlace> = [];
-  dg: vector<el_walk_places::ReplacePlace> = [];
+) -> vector<el_walk_rec::ReplacePlace> {
+  reorders: vector<el_walk_rec::ReplacePlace> = [];
+  dm: vector<el_walk_rec::ReplacePlace> = [];
+  dg: vector<el_walk_rec::ReplacePlace> = [];
   collect_direct_node_effects(e, f, stmt, env.links, env.aliases, reorders, dm, dg);
   clos_builds = el_walk_places::collect_closure_builds(e, f, env.code_snap);
-  cr: vector<el_walk_places::ReplacePlace> = [];
-  cm: vector<el_walk_places::ReplacePlace> = [];
-  cg: vector<el_walk_places::ReplacePlace> = [];
+  cr: vector<el_walk_rec::ReplacePlace> = [];
+  cm: vector<el_walk_rec::ReplacePlace> = [];
+  cg: vector<el_walk_rec::ReplacePlace> = [];
   walk_call_effects(e, f, stmt, env.fnref_targets, clos_builds, env.links, env.aliases, reorder_map, move_map, grow_map, cr, cm, cg);
   for p in cr {
     el_walk_places::push_unique_place(reorders, p);
@@ -1698,7 +1700,7 @@ fn scan_seq_reorders(
   loop_depth: integer,
   tail_exits_walk: boolean,
   start_line: integer,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   env: &FnWalkEnv,
   reorder_map: vector<FnEffects>,
   move_map: vector<FnEffects>,
@@ -1725,7 +1727,7 @@ fn scan_node_reorders(
   loop_depth: integer,
   exits_after: boolean,
   cur_line: integer,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   env: &FnWalkEnv,
   reorder_map: vector<FnEffects>,
   move_map: vector<FnEffects>,
@@ -1785,7 +1787,7 @@ fn check_visible_reorders_in_loop(
   e: el::El,
   f: ir::Function,
   loop_node: ir::Node,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   start_line: integer,
   env: &FnWalkEnv,
   reorder_map: vector<FnEffects>,
@@ -1985,8 +1987,8 @@ fn collect_direct_node_effects_filtered(
   is_slice: boolean,
   stmt_has_whole_last: boolean,
   env: FnWalkEnv,
-  moves: &vector<el_walk_places::ReplacePlace>,
-  grows: &vector<el_walk_places::ReplacePlace>
+  moves: &vector<el_walk_rec::ReplacePlace>,
+  grows: &vector<el_walk_rec::ReplacePlace>
 ) {
   u = el_ir::unspan(node);
   match u {
@@ -2055,8 +2057,8 @@ fn param_move_reason(
   e: el::El,
   f: ir::Function,
   env: FnWalkEnv,
-  src_places: vector<el_walk_places::ReplacePlace>,
-  movers: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
+  movers: vector<el_walk_rec::ReplacePlace>,
   shared_at_calls: hash<SharedKeyEntry[key]>
 ) -> text {
   named_ok = true;
@@ -2169,15 +2171,15 @@ fn move_reason(
   e: el::El,
   f: ir::Function,
   env: FnWalkEnv,
-  src_places: vector<el_walk_places::ReplacePlace>,
-  direct_moves: vector<el_walk_places::ReplacePlace>,
-  call_moves: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
+  direct_moves: vector<el_walk_rec::ReplacePlace>,
+  call_moves: vector<el_walk_rec::ReplacePlace>,
   shared_at_calls: hash<SharedKeyEntry[key]>
 ) -> text {
   by_param = false;
   by_callee = false;
   by_body = false;
-  param_movers: vector<el_walk_places::ReplacePlace> = [];
+  param_movers: vector<el_walk_rec::ReplacePlace> = [];
   for mp in direct_moves {
     if mp_affects_walk(e.b, mp, src_places) {
       by_body = true;
@@ -2232,13 +2234,13 @@ fn walk_decline_reason(
   f: ir::Function,
   loop_node: ir::Node,
   kind: VecWalkKind,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   env: FnWalkEnv,
   reorder_map: vector<FnEffects>,
   move_map: vector<FnEffects>,
   grow_map: vector<FnEffects>,
   shared_at_calls: hash<SharedKeyEntry[key]>,
-  grown: &vector<el_walk_places::ReplacePlace>
+  grown: &vector<el_walk_rec::ReplacePlace>
 ) -> text {
   no_plain = env_variable("LOFT_NO_WALK_PLAIN") ?? "";
   if no_plain != "" && no_plain != "0" {
@@ -2271,15 +2273,15 @@ fn walk_decline_reason(
   }
 
   body_stmts = body_without_exits(raw_body);
-  direct_moves: vector<el_walk_places::ReplacePlace> = [];
-  direct_grows: vector<el_walk_places::ReplacePlace> = [];
+  direct_moves: vector<el_walk_rec::ReplacePlace> = [];
+  direct_grows: vector<el_walk_rec::ReplacePlace> = [];
   for s in body_stmts {
     collect_direct_node_effects_filtered(e, f, s, kind.iter_var, kind.is_slice, has_whole_last, env, direct_moves, direct_grows);
   }
   clos_builds = el_walk_places::collect_closure_builds(e, f, env.code_snap);
-  call_moves: vector<el_walk_places::ReplacePlace> = [];
-  call_grows: vector<el_walk_places::ReplacePlace> = [];
-  dummy_cr: vector<el_walk_places::ReplacePlace> = [];
+  call_moves: vector<el_walk_rec::ReplacePlace> = [];
+  call_grows: vector<el_walk_rec::ReplacePlace> = [];
+  dummy_cr: vector<el_walk_rec::ReplacePlace> = [];
   for s in body_stmts {
     walk_call_effects(e, f, s, env.fnref_targets, clos_builds, env.links, env.aliases, reorder_map, move_map, grow_map, dummy_cr, call_moves, call_grows);
   }
@@ -2397,7 +2399,7 @@ fn scan_exprs_moving_walked_vec(
   rm_op: integer,
   ins_op: integer,
   body: vector<ir::Node>,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   vec_expr: ir::Node,
   env: FnWalkEnv,
   out: &vector<ir::Node>
@@ -2426,7 +2428,7 @@ fn exprs_moving_the_walked_vector(
   e: el::El,
   f: ir::Function,
   body: vector<ir::Node>,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   vec_expr: ir::Node,
   env: FnWalkEnv
 ) -> vector<ir::Node> {
@@ -2443,7 +2445,7 @@ fn arg_reaches_walk(
   e: el::El,
   f: ir::Function,
   arg: ir::Node?,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   env: FnWalkEnv
 ) -> boolean {
   if arg == null {
@@ -2461,7 +2463,7 @@ fn scan_followable_body_node(
   ins_op: integer,
   rm_op: integer,
   names: vector<ir::Node>,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   env: FnWalkEnv,
   ok: &boolean,
   inserts: &integer,
@@ -2514,7 +2516,7 @@ fn followable_body_moves(
   iter_var: integer,
   vec_expr: ir::Node,
   rev: boolean,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   env: FnWalkEnv
 ) -> vector<ir::Node> {
   no_fx = env_variable("LOFT_NO_WALK_FIXUP") ?? "";
@@ -2557,7 +2559,7 @@ fn scan_holder_moves_node(
   iter_var: integer,
   ins_op: integer,
   rm_op: integer,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   env: FnWalkEnv,
   ok: &boolean,
   holders: &vector<integer>,
@@ -2612,10 +2614,10 @@ fn holder_moves_only(
   f: ir::Function,
   loop_node: ir::Node,
   iter_var: integer,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   env: FnWalkEnv,
   holder_out: &integer
-) -> el_walk_places::ReplacePlace {
+) -> el_walk_rec::ReplacePlace {
   lp_ops = match el_ir::unspan(loop_node) { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
   if len(lp_ops) <= 1 || !node_has_block_named(lp_ops[0]!, "iter next") {
     return el_walk_places::no_place();
@@ -3010,7 +3012,7 @@ fn insert_end_before_terminal_reorder(
   loop_depth: integer,
   tail_exits_walk: boolean,
   walk_var: integer,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   env: FnWalkEnv,
   reorder_map: vector<FnEffects>,
   move_map: vector<FnEffects>,
@@ -3032,7 +3034,7 @@ fn wrap_terminal_reorder_node(
   loop_depth: integer,
   exits_after: boolean,
   walk_var: integer,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   env: FnWalkEnv,
   reorder_map: vector<FnEffects>,
   move_map: vector<FnEffects>,
@@ -3081,7 +3083,7 @@ fn patch_registered_walk_loop(
   kind: VecWalkKind,
   fn_scope: integer,
   has_terminal_reorder: boolean,
-  src_places: vector<el_walk_places::ReplacePlace>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
   env: FnWalkEnv,
   reorder_map: vector<FnEffects>,
   move_map: vector<FnEffects>,
@@ -3187,8 +3189,50 @@ fn rewrite_walks_in_seq(
       }
     }
 
-    grown: vector<el_walk_places::ReplacePlace> = [];
+    // `@FR-I-Replace` — a walk whose view a marked replace rebinds to its own copy (`walk
+    // switch`, `isolate_at_the_replace`): the replace is not a move of the vector the walk
+    // follows, so its statements are parked while the walk's moves are read.  Any other move
+    // puts the walk on the table, whose slot the switch then moves onto the copy.
+    view = match el_ir::unspan(kind.vec_expr) { NdVar { n } => n, _ => -1 };
+    parked: vector<el_walk_replace::ParkedPart> = [];
+    if view >= 0 {
+      stmt = el_walk_replace::park_switched_writes(stmt, view, parked);
+    }
+    if len(parked) > 0 {
+      stmt = match stmt {
+        NdLoop { block: pkb } => {
+          pkl = pkb[0]!;
+          pkl.operators = [for po in pkl.operators { if po#index == 0 { po } else { el_walk_replace::spell_vector_clears(e, po) } }];
+          ir::NdLoop { block: [pkl] }
+        },
+        _ => stmt
+      };
+    }
+    grown: vector<el_walk_rec::ReplacePlace> = [];
     decline = walk_decline_reason(e, f, stmt, kind, src_places, env, reorder_map, move_map, grow_map, shared_at_calls, grown);
+    if len(parked) > 0 {
+      unpark_at = 0;
+      if decline == "" {
+        out += [el_walk_replace::unpark_switched_writes(stmt, parked, unpark_at)];
+        continue;
+      }
+      site_p = env.next_site;
+      env.next_site += 1;
+      if env.next_site <= 0 {
+        env.next_site = 1;
+      }
+      walk_var_p = el_walk_places::add_unique_var(f, "walk", env.walk_tp, fn_scope);
+      begin_p = build_walk_begin_stmt(walk_var_p, kind, site_p, env);
+      patched_p = patch_registered_walk_loop(e, f, stmt, walk_var_p, kind, fn_scope, has_terminal_reorder, src_places, env, reorder_map, move_map, grow_map);
+      patched_p = el_walk_replace::unpark_switched_writes(patched_p, parked, unpark_at);
+      flag = el_walk_replace::switch_flag(patched_p, view);
+      if flag >= 0 {
+        patched_p = el_walk_replace::switch_onto_the_copy(e, patched_p, view, walk_var_p, env.op_ids.vec_op, el::def_nr(e, "OpWalkOnto"));
+        patched_p = el_walk_replace::guard_index_fixups(e, patched_p, kind.iter_var, flag);
+      }
+      out += [begin_p, patched_p, ir::NdCall { def_nr: env.op_ids.end_op, args: [ir::NdVar { n: walk_var_p }] }];
+      continue;
+    }
     holder_form = false;
     if decline == "holder" {
       stmt_rh = el_walk_places::reread_holder_views(e, f, stmt, kind.vec_expr, env.code_snap, env.links, env.aliases, grown, holder_form);
@@ -3379,7 +3423,7 @@ pub fn register_moved_vector_walks(e: el::El) {
 
 struct CursorVarPlaces {
   v: integer,
-  places: vector<el_walk_places::ReplacePlace>
+  places: vector<el_walk_rec::ReplacePlace>
 }
 
 struct CursorCopyPair {
@@ -3411,7 +3455,7 @@ fn collect_direct_replace_writes(
   node: ir::Node,
   links: vector<el_walk_places::LinkEntry>,
   aliases: vector<el_walk_places::LinkEntry>,
-  out: &vector<el_walk_places::ReplacePlace>
+  out: &vector<el_walk_rec::ReplacePlace>
 ) {
   u = el_ir::unspan(node);
   match u {
@@ -3419,7 +3463,7 @@ fn collect_direct_replace_writes(
       if !(el_ir::unspan(inner) is NdNull) && var >= 0 && var < len(f.variables) {
         vtp = f.variables[var]!.type_def[0] ?? ir::TyVoid;
         if el_types::base(vtp) is TyRefVar {
-          p0 = el_walk_places::resolve_full_place(el_walk_places::ReplacePlace { valid: true, root: var, steps: [] }, links, aliases);
+          p0 = el_walk_places::resolve_full_place(el_walk_rec::ReplacePlace { valid: true, root: var, steps: [] }, links, aliases);
           el_walk_places::push_unique_place(out, p0);
         }
       }
@@ -3462,7 +3506,7 @@ fn walk_call_replace_effects(
   links: vector<el_walk_places::LinkEntry>,
   aliases: vector<el_walk_places::LinkEntry>,
   replace_map: vector<FnEffects>,
-  out: &vector<el_walk_places::ReplacePlace>
+  out: &vector<el_walk_rec::ReplacePlace>
 ) {
   u = el_ir::unspan(node);
   match u {
@@ -3481,7 +3525,7 @@ fn walk_call_replace_effects(
   }
 }
 
-fn upsert_cursor_var_place(map: &vector<CursorVarPlaces>, v: integer, p: el_walk_places::ReplacePlace) -> boolean {
+fn upsert_cursor_var_place(map: &vector<CursorVarPlaces>, v: integer, p: el_walk_rec::ReplacePlace) -> boolean {
   if !p.valid || v < 0 {
     return false;
   }
@@ -3501,7 +3545,7 @@ fn upsert_cursor_var_place(map: &vector<CursorVarPlaces>, v: integer, p: el_walk
   true
 }
 
-fn lookup_cursor_var_places(map: vector<CursorVarPlaces>, v: integer) -> vector<el_walk_places::ReplacePlace> {
+fn lookup_cursor_var_places(map: vector<CursorVarPlaces>, v: integer) -> vector<el_walk_rec::ReplacePlace> {
   for entry in map {
     if entry.v == v {
       return entry.places;
@@ -3560,7 +3604,7 @@ fn collect_arg_cursor_places(
   var_map: vector<CursorVarPlaces>,
   links: vector<el_walk_places::LinkEntry>,
   aliases: vector<el_walk_places::LinkEntry>,
-  out: &vector<el_walk_places::ReplacePlace>
+  out: &vector<el_walk_rec::ReplacePlace>
 ) {
   u = el_ir::unspan(node);
   match u {
@@ -3699,7 +3743,7 @@ fn walk_cursor_replace_calls(
             if !(atp is TyIterator) {
               continue;
             }
-            cur_places: vector<el_walk_places::ReplacePlace> = [];
+            cur_places: vector<el_walk_rec::ReplacePlace> = [];
             collect_arg_cursor_places(e, f, other_arg, var_map, links, aliases, cur_places);
             hit = false;
             for cp in cur_places {
@@ -3764,7 +3808,7 @@ fn check_cursor_replace_cross_args(e: el::El) {
     }
     links = lookup_fn_links(fn_links, d_nr);
     aliases = lookup_fn_links(fn_aliases, d_nr);
-    direct: vector<el_walk_places::ReplacePlace> = [];
+    direct: vector<el_walk_rec::ReplacePlace> = [];
     collect_direct_replace_writes(e, def.variables, def.code[0]!, links, aliases, direct);
     for p in direct {
       _ = record_param_or_capture_effect(d_nr, p, def.variables, max_steps, replace_map);
@@ -3783,7 +3827,7 @@ fn check_cursor_replace_cross_args(e: el::El) {
       aliases = lookup_fn_links(fn_aliases, d_nr);
       fnrefs = el_walk_places::collect_fnref_targets(code);
       clos_builds = el_walk_places::collect_closure_builds(e, def.variables, code);
-      cw: vector<el_walk_places::ReplacePlace> = [];
+      cw: vector<el_walk_rec::ReplacePlace> = [];
       walk_call_replace_effects(e, def.variables, code, fnrefs, clos_builds, links, aliases, replace_map, cw);
       for p in cw {
         if record_param_or_capture_effect(d_nr, p, def.variables, max_steps, replace_map) {

@@ -34,6 +34,7 @@ use el_ex_link;
 use el_ex_name;
 use el_ex_proof;
 use el_ex_iter_attr;
+use el_walk_replace;
 
 // `Parser::write_to_file` (`f += value`): the value bound to a fresh `_wf_N` that borrows what it
 // borrows, then `OpWriteFile(f, OpCreateStack(_wf_N), row)` with the value's store row
@@ -281,18 +282,6 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
   held = -1;
   held_at: vector<ir::Node> = [];
   ssubj = sliced_subject(e, x, vec_lit: vec_lit);
-  if !e.first_pass && vars.slice_node >= 0 && place {
-    sroot = place_root(e, el_ir::unspan(x.code));
-    if sroot >= 0 && e.loop_sources_replaced.contains("{e.context}:{el_vars::name_of(vars, sroot)}") {
-      param = el_types::without_deps(el_types::base(x.tp));
-      cp_tmp = el_vars::create_unique(vars, "_walk_cp", param);
-      el_vars::set_defined(vars, cp_tmp);
-      cb = el_ex_bind::vec_copy_bind(e, vars, cp_tmp, ex(x.code, param), owned_field: true);
-      held_at = [cb.code];
-      sv = cp_tmp;
-      place = false;
-    }
-  }
   if sv < 0 && !place && !(x.tp is TyOptional) && el_ex_assign::minting_call(e, x.code) {
     cw = el_vars::work_ref_p2(vars, x.tp);
     el_vars::mark_inline(vars, cw, "bind_inline_container");
@@ -567,8 +556,12 @@ pub fn slice_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
     record_loop_source_places(e, vars, st.subj);
   }
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::slice_last_expr(e, vars, st, rev));
+  // `@FR-I-Replace` (`begin_walk_replace`, `extract_walk_source`): the slice's subject is the
+  // walk's source; its index the anchor a copy at the walk's start retargets.
+  walk_active = el_walk_replace::begin(e, vars, st.subj);
   fc = el_ex_pattern::loop_filter(e, vars, h.filter);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  el_walk_replace::finish(e, vars, walk_active, el_walk_replace::direct(st.idx, st.subj, ir::TyVector { inner: st.elem, dep: [] }, lv, -1));
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
   if e.first_pass {

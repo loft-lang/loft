@@ -12,6 +12,7 @@
 //   `follow_moves_before_the_element`, `follow_moves_in_a_plain_walk`)
 
 use ir;
+use el_walk_rec::*;
 use el;
 use el_ir;
 use el_types;
@@ -24,18 +25,9 @@ pub const STEP_FIELD = 1;
 pub const STEP_ELEMENT = 2;
 pub const STEP_TUPLE = 3;
 pub const STEP_DEEPER = 4;
-
-pub struct PlaceStep {
-  pub kind: integer,
-  pub struct_tp: integer,
-  pub offset: integer
-}
-
-pub struct ReplacePlace {
-  pub valid: boolean,
-  pub root: integer,
-  pub steps: vector<PlaceStep>
-}
+// `PlaceStep::OpenField { open, f_nr }`: a field of an OPEN instance as a generic body spells it
+// (`tvfield`), `struct_tp` the open definition and `offset` the field's number.
+pub const STEP_OPEN = 5;
 
 pub struct LinkEntry {
   pub v: integer,
@@ -73,6 +65,10 @@ pub fn elem_step() -> PlaceStep {
 
 pub fn tuple_step(idx: integer) -> PlaceStep {
   PlaceStep { kind: STEP_TUPLE, struct_tp: 65535, offset: idx }
+}
+
+pub fn open_step(open: integer, f_nr: integer) -> PlaceStep {
+  PlaceStep { kind: STEP_OPEN, struct_tp: open, offset: f_nr }
 }
 
 pub fn deeper_step() -> PlaceStep {
@@ -207,6 +203,9 @@ fn step_matches(b: ir::Bundle, w: PlaceStep, r: PlaceStep) -> boolean {
   if w.kind == STEP_TUPLE && r.kind == STEP_TUPLE {
     return w.offset == r.offset;
   }
+  if w.kind == STEP_OPEN && r.kind == STEP_OPEN {
+    return w.struct_tp == r.struct_tp && w.offset == r.offset;
+  }
   false
 }
 
@@ -270,7 +269,7 @@ pub fn add_unique_var(f: &ir::Function, prefix: text, tp: ir::TypeT, scope: inte
   v
 }
 
-fn through_null_arm(e: el::El, node: ir::Node) -> ir::Node {
+pub fn through_null_arm(e: el::El, node: ir::Node) -> ir::Node {
   cur = el_ir::unspan(node);
   for _ in 0..8 {
     match cur {
@@ -332,6 +331,19 @@ pub fn replace_place_of(e: el::El, f: ir::Function, node: ir::Node) -> ReplacePl
         if ok_if && ok_tail {
           return replace_place_of(e, f, rhs_v);
         }
+      }
+      // A field of an OPEN instance (`Parser::TV_FIELD`): the other spelling of `OpGetField`,
+      // so a generic body's walk over `q.items` and its write to `q.items` are one place.
+      if len(block) > 0 && block[0]!.name == "tvfield" && len(block[0]!.operators) == 3 {
+        top = block[0]!.operators;
+        open = match el_ir::unspan(top[0]!) { NdInt { n } => n, _ => -1 };
+        fnr = match el_ir::unspan(top[1]!) { NdInt { n } => n, _ => -1 };
+        tp = replace_place_of(e, f, top[2]!);
+        if !tp.valid || open < 0 || fnr < 0 {
+          return no_place();
+        }
+        tp.steps += [open_step(open, fnr)];
+        return tp;
       }
       return no_place();
     },
@@ -781,6 +793,16 @@ pub fn type_holds_stored_ref(e: el::El, from: ir::TypeT) -> boolean {
 
 pub fn collect_definitions_of(code: ir::Node, v: integer, out: &vector<ir::Node>) {
   u = el_ir::unspan(code);
+  // A `walk switch` rebinds a walk's view to the walk's own copy at a replace (`@FR-I-Replace`):
+  // the view still names the vector it was bound to, so the switch is no definition of it.
+  match u {
+    NdBlock { block: sb } => {
+      if sb[0]!.name == "walk switch" {
+        return;
+      }
+    },
+    _ => {}
+  }
   match u {
     NdSet { var: x, inner: rhs } => {
       if x == v && !(el_ir::unspan(rhs) is NdNull) {
