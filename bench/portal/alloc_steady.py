@@ -52,6 +52,7 @@ itself) is reported and skipped; so is one the C backend does not carry.
 """
 import argparse
 import collections
+import concurrent.futures
 import os
 import re
 import shlex
@@ -65,8 +66,10 @@ BENCH = os.path.dirname(HERE)
 ROOT = os.path.dirname(BENCH)
 PROBE = os.path.join(HERE, "alloc_probe.c")
 TSV = os.path.join(HERE, "alloc_steady.tsv")
-WRAP = "-Wl," + ",".join(f"--wrap={f}" for f in
-                         ("malloc", "calloc", "realloc", "free", "clock_gettime"))
+WRAP = ["-Wl," + ",".join(f"--wrap={f}" for f in
+                          ("malloc", "calloc", "realloc", "free", "clock_gettime"))]
+# `--whole-process`: the probe is the process's `malloc`, so only the clock is wrapped.
+WHOLE = ["-DPROBE_WHOLE_PROCESS", "-Wl,--wrap=clock_gettime", "-rdynamic"]
 sys.path.insert(0, BENCH)
 import stats  # noqa: E402
 from portal import library_packages  # noqa: E402
@@ -80,6 +83,7 @@ RUNTIME = re.compile(r"^(loft_|__wrap_|record$|_?_?(m|c|re)alloc|\?\?)")
 OWN_TEXT = 1 << 40
 CLONE = re.compile(r"(__fr)?(\.(constprop|isra|part|cold|lto_priv)(\.\d+)?)*$")
 HEADER = "lane\troutine\tI\tS\tW\tkB_op\tL\tverdict"
+RAISED = os.path.join(HERE, "alloc_steady.raised.tsv")
 
 
 class Skip(Exception):
@@ -109,7 +113,7 @@ def build(pkg_dir, bench, a, out):
         links, lto = stats.shims_as_sources(text, links, out)
         links.append("-ldl")
     p = subprocess.run([a.cc, "-std=gnu11", "-O3", "-g", "-no-pie", *lto, "-o", exe, unit, PROBE,
-                        *links, WRAP, "-lm", "-pthread"], capture_output=True, text=True,
+                        *links, *(WHOLE if a.whole_process else WRAP), "-lm", "-pthread"], capture_output=True, text=True,
                        # Where `loft` ran: the unit names its loft files relative to it, and
                        # the debug information resolves them against the compiler's directory.
                        cwd=pkg_dir or os.path.join(BENCH, bench))
@@ -274,6 +278,74 @@ def measure(pkg_dir, bench, a):
             shutil.rmtree(out, ignore_errors=True)
 
 
+def table_rows(text):
+    """{(lane, routine): (S, L, verdict)} of a table's text."""
+    rows = {}
+    for line in text.splitlines():
+        w = line.split("\t")
+        if len(w) == 8 and not line.startswith("#") and line != HEADER:
+            rows[(w[0], w[1])] = (float(w[3]), int(w[6]), w[7])
+    return rows
+
+
+def raised(path):
+    """The rows a reader has accepted as worse than their base, each with its reason:
+    {(lane, routine): (S, L)} from `lane, routine, S, L, reason` lines."""
+    rows = {}
+    if os.path.exists(path):
+        with open(path) as f:
+            for line in f:
+                w = line.rstrip("\n").split("\t")
+                if len(w) == 5 and not line.startswith("#") and w[4].strip():
+                    rows[(w[0], w[1])] = (float(w[2]), int(w[3]))
+    return rows
+
+
+def worse(now, base, accepted):
+    """The rows of `now` that ask more of the OS heap than `base` allows, as messages: a
+    routine `base` knows whose steady-state calls or left-behind blocks rose, and one it does
+    not know that is not clean.  A row `accepted` names passes up to the figures given there."""
+    out = []
+    for key, (s, leak, verdict) in sorted(now.items()):
+        was = base.get(key)
+        if (verdict == "clean" if was is None else s <= was[0] and leak <= was[1]):
+            continue
+        ok = accepted.get(key)
+        if ok and s <= ok[0] and leak <= ok[1]:
+            continue
+        what = (f"S {fmt(was[0])} -> {fmt(s)}, L {was[1]} -> {leak}" if was
+                else f"new, with S {fmt(s)} and L {leak}")
+        out.append(f"{key[0]}/{key[1]}: {what}")
+    return out
+
+
+def self_test():
+    """The gate's own cases: what must pass it and what must not."""
+    base = {("a", "quiet"): (0.0, 0, "clean"), ("a", "busy"): (6.0, 0, "none"),
+            ("a", "leaky"): (0.0, 3, "none")}
+    passes = [{("a", "quiet"): (0.0, 0, "clean")},                 # unchanged
+              {("a", "busy"): (5.5, 0, "none")},                   # tighter
+              {("a", "leaky"): (0.0, 0, "clean")},                 # cured
+              {("b", "fresh"): (0.0, 0, "clean")},                 # new and clean
+              {}]                                                  # a routine removed
+    fails = [{("a", "quiet"): (1.0, 0, "none")},                   # a call per op appeared
+             {("a", "busy"): (6.25, 0, "none")},                   # more calls per op
+             {("a", "leaky"): (0.0, 4, "none")},                   # more blocks left behind
+             {("a", "busy"): (5.0, 1, "none")},                    # fewer calls, but a leak
+             {("b", "fresh"): (2.0, 0, "none")},                   # new and not clean
+             {("a", "renamed"): (6.0, 0, "none")}]                 # a known row under a new name
+    bad = [f"passes, wrongly: {c}" for c in fails if not worse(c, base, {})]
+    bad += [f"fails, wrongly: {c}" for c in passes if worse(c, base, {})]
+    ok = {("a", "busy"): (7.0, 0)}
+    if worse({("a", "busy"): (7.0, 0, "none")}, base, ok):
+        bad.append("an accepted row fails")
+    if not worse({("a", "busy"): (7.5, 0, "none")}, base, ok):
+        bad.append("a row above its accepted figure passes")
+    for line in bad:
+        print(line)
+    sys.exit(1 if bad else 0)
+
+
 def tsv_line(r):
     return "\t".join([r["lane"], r["routine"], fmt(r["I"]), fmt(r["S"]), fmt(r["W"]),
                       f"{r['kb']:.1f}", str(r["L"]), r["verdict"]])
@@ -290,6 +362,9 @@ def main():
     ap.add_argument("--no-suite", action="store_true", help="measure no in-repo bench")
     ap.add_argument("--no-lines", action="store_true",
                     help="emit the unit without loft line markers: sites name functions only")
+    ap.add_argument("--whole-process", action="store_true",
+                    help="count the calls libc and shared libraries make too (glibc only; "
+                         "a report, not the table --check and --bless keep)")
     ap.add_argument("--routine", help="only these routines, comma-separated")
     ap.add_argument("--sites", type=int, default=3)
     ap.add_argument("--sites-tsv", type=argparse.FileType("w"), metavar="FILE",
@@ -299,11 +374,25 @@ def main():
                     help="also list the N functions that claim most while warming")
     ap.add_argument("--bless", action="store_true", help=f"rewrite {os.path.relpath(TSV, ROOT)}")
     ap.add_argument("--check", action="store_true", help="fail when the table differs from it")
+    ap.add_argument("--ratchet-vs", metavar="REF",
+                    help="fail when a row of that file asks more of the OS heap than the same "
+                         "row at git REF — steady-state calls or blocks left behind rose, or a "
+                         "new routine is not clean — unless "
+                         f"{os.path.basename(RAISED)} gives the row and a reason")
+    ap.add_argument("--against", metavar="DIR[=NAME]",
+                    help="with one --package: fail when it asks more than the same package "
+                         "at DIR (its base checkout) does, unless the package's "
+                         "bench/alloc_raised.tsv gives the row and a reason")
+    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2),
+                    help="benches measured at once (the counts do not depend on load)")
     ap.add_argument("--loft", default=os.environ.get("LOFT_BIN",
                                                      os.path.join(ROOT, "target/release/loft")))
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))
     ap.add_argument("--keep", action="store_true", help="keep each unit, binary and trace")
+    ap.add_argument("--self-test", action="store_true", help="check the gate's own cases")
     a = ap.parse_args()
+    if a.self_test:
+        self_test()
     a.routine = set(a.routine.split(",")) if a.routine else None
     only = a.only.split(",") if a.only else None
     benches = sorted(b for b in os.listdir(BENCH) if b[:2].isdigit()
@@ -316,11 +405,26 @@ def main():
     for spec in a.package + held:
         pkg_dir, _, name = spec.partition("=")
         units.append((os.path.abspath(pkg_dir), name or os.path.basename(pkg_dir.rstrip("/"))))
-    rows, skipped = [], []
-    print(f"{'lane':<26}{'routine':<22}{'I':>8}{'S':>10}{'W':>7}{'kB/op':>10}{'L':>5}  verdict")
-    for pkg_dir, bench in units:
+    base_rows, against_lane = None, None
+    if a.against:
+        if len(a.package) != 1 or not a.no_suite or a.libs:
+            ap.error("--against compares one --package, with --no-suite")
+        base_dir, _, base_name = a.against.partition("=")
+        against_lane = units[0][1]
         try:
-            got = measure(pkg_dir, bench, a)
+            base_rows = measure(os.path.abspath(base_dir), base_name or against_lane, a)
+        except (Skip, subprocess.TimeoutExpired) as e:
+            # A base without a bench, or one this compiler no longer builds, allows nothing
+            # but clean routines.
+            print(f"base not measured ({e}): every routine must be clean")
+            base_rows = []
+    rows, skipped = [], []
+    pool = concurrent.futures.ThreadPoolExecutor(a.jobs)
+    pending = [pool.submit(measure, pkg_dir, bench, a) for pkg_dir, bench in units]
+    print(f"{'lane':<26}{'routine':<22}{'I':>8}{'S':>10}{'W':>7}{'kB/op':>10}{'L':>5}  verdict")
+    for (pkg_dir, bench), job in zip(units, pending):
+        try:
+            got = job.result()
         except (Skip, subprocess.TimeoutExpired) as e:
             skipped.append((bench, str(e)))
             continue
@@ -342,6 +446,9 @@ def main():
     for bench, why in skipped:
         print(f"skipped {bench}: {why}")
     table = [HEADER] + [tsv_line(r) for r in rows]
+    if a.whole_process and (a.bless or a.check):
+        ap.error("--whole-process is a report: the table is the program's own calls")
+    failed = False
     if a.bless:
         with open(TSV, "w") as f:
             f.write("# GENERATED by bench/portal/alloc_steady.py --bless — never edited.\n")
@@ -358,8 +465,35 @@ def main():
         lost = [bench for bench, _ in skipped if any(k[0] == bench for k in known)]
         for bench in lost:
             print(f"{os.path.relpath(TSV, ROOT)} has rows for {bench}, which was skipped")
-        if bad or lost:
-            sys.exit(1)
+        failed = bool(bad or lost)
+    if a.ratchet_vs:
+        rel = os.path.relpath(TSV, ROOT)
+        base = subprocess.run(["git", "show", f"{a.ratchet_vs}:{rel}"], cwd=ROOT,
+                              capture_output=True, text=True)
+        # A base without the table gates nothing: this is the change that adds it.
+        if base.returncode == 0:
+            with open(TSV) as f:
+                bad = worse(table_rows(f.read()), table_rows(base.stdout), raised(RAISED))
+            for line in bad:
+                print(f"asks more of the OS heap than at {a.ratchet_vs}: {line}")
+            if bad:
+                print(f"cure the routine, or give its row and the reason in "
+                      f"{os.path.relpath(RAISED, ROOT)}")
+            failed = failed or bool(bad)
+    if base_rows is not None:
+        key = lambda r: (against_lane, r["routine"])  # noqa: E731
+        fig = lambda rs: {key(r): (r["S"], r["L"], r["verdict"]) for r in rs}  # noqa: E731
+        bad = worse(fig(rows), fig(base_rows),
+                    raised(os.path.join(units[0][0], "bench", "alloc_raised.tsv")))
+        bad += [f"{bench}: not measured ({why})" for bench, why in skipped if base_rows]
+        for line in bad:
+            print(f"asks more of the OS heap than its base: {line}")
+        if bad:
+            print("cure the routine, or give its row and the reason in bench/alloc_raised.tsv "
+                  "(lane, routine, S, L, reason; tab-separated)")
+        failed = failed or bool(bad)
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
