@@ -408,7 +408,11 @@ fn vs_copy_walk(b: ir::Bundle, n: ir::Node, d_nr: integer, ops: VsOps, tainted: 
       rhs = vs_copy_walk(b, inner, d_nr, ops, tainted, cleared, body, defs, w);
       f = b.data.definitions[d_nr].variables;
       p = match scope_fn::tp(f, vv) { TyReference { n: x } => x, _ => -1 };
-      if p < 0 || !b.data.definitions[p]!.value_struct {
+      // A `&` link names the place it is given — a local spelled `r = &v[0]`, or the carrier of
+      // a place handed to a `&` parameter — so its bind copies nothing (`@FR-B-Ref-Intro`,
+      // `@FR-B-Ref-Lvalue`, P5-D2).
+      links_the_place = vv >= 0 && vv < scope_fn::count(f) && (f.variables[vv]!.amp_link || f.variables[vv]!.place_argument_link);
+      if p < 0 || !b.data.definitions[p]!.value_struct || links_the_place {
         return ir::NdSet { var: vv, inner: rhs };
       }
       if reaches_blocked(b, rhs, ops.blocked) {

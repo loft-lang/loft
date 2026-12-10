@@ -275,7 +275,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
       fv = ir::NdVar { n: f };
       return ex(ir::NdInsert { items: [el_ir::v_set(f, cur.code), el::cl(e, "OpAppendText", [fv, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, fv])] }, ir::TyVoid);
     }
-    r = call_op(e, vars, bin, [cur.code, x.code], [vt, x.tp]);
+    r = call_op(e, vars, bin, [cur.code, x.code], [vt, x.tp], spelled: op);
     if el_types::is_unknown(r.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }

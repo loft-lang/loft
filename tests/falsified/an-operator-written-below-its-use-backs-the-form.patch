@@ -1,0 +1,21 @@
+diff --git a/src/parser/compare.rs b/src/parser/compare.rs
+index b6da07a..1670919 100644
+--- a/src/parser/compare.rs
++++ b/src/parser/compare.rs
+@@ -889,16 +889,6 @@ impl Parser {
+                         return tp;
+                     }
+                 }
+-                // `@FR-Op-Back` — a form on the program's own type is a call of its `operator`
+-                // definition wherever that is written, and the first pass has not met the ones
+-                // written further down; `@FR-Op-Def` checks a definition on the second pass.
+-                // So a use on the program's own type is judged on the second pass, which knows
+-                // every definition: refused here, it ended the compile with an error naming a
+-                // declaration the source held, or before the check that names what is wrong
+-                // with it (P5-M1).
+-                if self.first_pass && self.programs_own_left(types) {
+-                    return Type::Unknown(0);
+-                }
+             }
+         }
+         // @PLN25 E2 — `!nullable` (a `__nullable<S>` value in boolean position)

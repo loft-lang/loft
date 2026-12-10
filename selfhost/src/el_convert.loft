@@ -874,6 +874,7 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
     TyRefVar { inner } => "&{source_type_name(e, inner)}",
     TyRewritten { inner } => source_type_name(e, inner),
     TyVector { inner, dep: _ } => "vector<{source_type_name(e, inner)}>",
+    TyTuple { elems } => "({[for x in elems { source_type_name(e, x) }].join(", ")})",
     TyIterator { step, keeps } => {
       ks: vector<text> = [];
       if (keeps & 1) != 0 { ks += ["#count"]; }

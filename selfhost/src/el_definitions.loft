@@ -17,6 +17,7 @@ use el_ex_object;
 use el_ex_base;
 use el_ex_assign;
 use el_dispatch;
+use el_op_def;
 use el_schema;
 use el_cell;
 use el_trace;
@@ -3179,7 +3180,10 @@ fn legacy_hook_form(name: text, arguments: vector<Argument>) -> text {
 // A first `self` parameter makes it a method, keyed by its receiver (`Data::fn_key`).  Answers
 // the definition's key, or "" where the declaration was refused before one was known.
 pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = []) -> text {
-  name = if is_op { el::op_key(name_in) } else { name_in };
+  // `@FR-Op-Def` — an `operator` whose name backs no form is refused on the second pass by the
+  // name as written; its definition takes a private name so that it collides with nothing first
+  // (`operator index(…)` met the stdlib's `index`).
+  name = if is_op && !e.default && el_op_def::backs_no_form(name_in) { "__refused_operator_{name_in}" } else if is_op { el::op_key(name_in) } else { name_in };
   // A capability (`fs#read`) and a `-> const` result are checks at the call and the return; the
   // definition's image is the plain one, so both are read past.  An `operator` form is the
   // method of its name, marked (`operator_form`) so the form it backs reaches it.
@@ -3454,12 +3458,14 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   }
   // The result type is read once the function exists (`parse_function` reads `->` after
   // `add_fn`), so a definition it makes — a tuple's record, a vector's — follows the function's.
+  declared: ir::TypeT = ir::TyVoid;
   if ret != null {
     t = el_types::parse_type(e, ret ?? 0);
     if t == null {
       e.context = -1;
       return "";
     }
+    declared = t!;
     if ret_amp {
       // @FR-B-RefType-Return — scalar/text returns wrap in `TyRefVar`; tuple returns box.
       rb0 = el_types::base(t!);
@@ -3486,6 +3492,10 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     } else {
       rt = boxed_tuple_return(e, t!);
     }
+  }
+  // `@FR-Op-Def` — checked where it is written, once the result type is read.
+  if is_op && !e.first_pass {
+    el_op_def::check_operator_definition(e, after, name_in, arguments, declared);
   }
   el_vars::take_over(vars, el::def(e, e.context).variables);
   if !e.first_pass {
@@ -4485,12 +4495,9 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
   }
   td = el::def(e, tn);
   // port: data.rs key_type_name — a variant keys on its own name, as any type does.  An
-  // instance keys on its template, and its member slot is the template's (`method_family`):
-  // not carried, refused by name.
+  // instance keys on its template, `t_4Grid_at`, and its member slot is the template's
+  // (`method_family`).
   if td.instance_of >= 0 {
-    // Refused, but keyed as Rust keys it — on the template, `t_4Grid_at` — so the method and
-    // its instances register as Rust's do (register, then refuse).
-    el::refuse(e, "a method receiver that is a generic instance");
     td = el::def(e, td.instance_of);
   }
   // The standard library's types come with the image, their members included; a library's
@@ -4559,6 +4566,14 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
           new_nullable = el_types::unlink(t) is TyOptional;
           if slot >= 0 && slot_nullable != new_nullable {
             take_slot = if new_nullable { -1 } else { a#index };
+            tn = -1;
+            break;
+          }
+          // `@FR-Op-Name` — an operator is reached by its form, which can back only one
+          // definition per type; named as written, never by its key.  Reported, and the
+          // definition takes no slot on the type, so the rest of it parses (`Data::add_fn`).
+          if slot >= 0 && el::def(e, slot).source == el::STD_SOURCE && name.starts_with("#") {
+            el::diag_error(e, -1, "`{name[1..]}` is a stdlib operator on `{el::def(e, tn).name}` — the form it backs can't be two things; drop yours (the stdlib already provides it)");
             tn = -1;
             break;
           }

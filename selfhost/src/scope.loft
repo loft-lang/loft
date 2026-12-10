@@ -1367,6 +1367,7 @@ fn temp_variable(name: text, tp: ir::TypeT, scope: integer) -> ir::Variable {
     walk_scratch: false,
     amp_link: false,
     materialised: false,
+    place_argument_link: false,
     owner_witness: 65535,
     rebind_orig: 65535,
     scope: scope

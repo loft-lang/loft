@@ -1,0 +1,34 @@
+diff --git a/src/parser/convert.rs b/src/parser/convert.rs
+index d887ea1312..cf13bc9456 100644
+--- a/src/parser/convert.rs
++++ b/src/parser/convert.rs
+@@ -2026,9 +2026,6 @@ impl Parser {
+                     let wv = self.vars.work_refs(is_type, &mut self.lexer);
+                     if !self.first_pass {
+                         self.vars.set_skip_free(wv);
+-                        // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's
+-                        // bind copies, this one does not (P5-D2).
+-                        self.vars.set_place_argument_link(wv);
+                     }
+                     *code = Value::Insert(vec![
+                         v_set(wv, orig),
+diff --git a/src/scopes/value_struct.rs b/src/scopes/value_struct.rs
+index 2cea01f050..dbe85fd2d5 100644
+--- a/src/scopes/value_struct.rs
++++ b/src/scopes/value_struct.rs
+@@ -356,15 +356,8 @@ fn vs_copy_walk(
+         Value::Set(v, rhs) => {
+             let vv = *v;
+             vs_copy_walk(rhs, data, d_nr, ops, tainted, cleared, body);
+-            // A `&` link names the place it is given — a local spelled `r = &v[0]`, or the
+-            // carrier of a place handed to a `&` parameter — so its bind copies nothing
+-            // (`@FR-B-Ref-Intro`, `@FR-B-Ref-Lvalue`); copied, the writes through it went to
+-            // the copy and the place kept its value (P5-D2).
+-            let links_the_place = data.def(d_nr).variables.is_amp_link(vv)
+-                || data.def(d_nr).variables.is_place_argument_link(vv);
+             if let Type::Reference(p, _) = *data.def(d_nr).variables.tp(vv)
+                 && data.is_value_struct(p)
+-                && !links_the_place
+                 && matches!(
+                     crate::use_analysis::ownership_of(data, d_nr, rhs),
+                     crate::use_analysis::Own::Borrowed { .. }

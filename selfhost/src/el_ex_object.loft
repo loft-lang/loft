@@ -4074,9 +4074,11 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   }
   if td.instance_of >= 0 {
     tpl = el::def(e, td.instance_of);
-    if look(e, source, "t_{len(tpl.name)}{tpl.name}_{name}") >= 0 || look(e, source, "t_{len(tpl.name) + 1}{tpl.name}?_{name}") >= 0 {
-      el::refuse(e, "a method receiver that is a generic instance");
-      return -1;
+    for sp in [tpl.name, "{tpl.name}?"] {
+      m = look(e, source, "t_{len(sp)}{sp}_{name}");
+      if m >= 0 {
+        return m;
+      }
     }
     return free;
   }

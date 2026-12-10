@@ -937,13 +937,16 @@ pub fn format_fp(e: el::El, op: text, w: ir::Node, val: ir::Node, f: Fmt) -> ir:
 fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text, w: ir::Node, val: ir::Node, tp: ir::TypeT, n: integer, f: Fmt) -> boolean {
   o = if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { el::def(e, n).parent } else { n };
   od = el::def(e, o);
-  tts0 = el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text");
-  tts = if f.radix < 0 { -1 } else if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(od.name)}{od.name}_to_text") };
+  // (An instance of a generic struct keys its members on the template, `method_family`, P5-G1.)
+  fam = el::method_family(e, o);
+  kn = el::def(e, fam).name;
+  tts0 = el::def_nr(e, "t_{len(kn)}{kn}_#to_text");
+  tts = if f.radix < 0 { -1 } else if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(kn)}{kn}_to_text") };
   if tts < 0 {
     return false;
   }
   ttd = el::def(e, tts);
-  names_self = match ttd.attributes[0] ?? el::attribute("", ir::TyVoid) { _ => match (ttd.attributes[0] ?? el::attribute("", ir::TyVoid)).typedef[0] ?? ir::TyVoid { TyReference { n: sn } => sn == o, TyEnum { n: sn } => sn == o, _ => false } };
+  names_self = match ttd.attributes[0] ?? el::attribute("", ir::TyVoid) { _ => match (ttd.attributes[0] ?? el::attribute("", ir::TyVoid)).typedef[0] ?? ir::TyVoid { TyReference { n: sn } => el::method_family(e, sn) == fam, TyEnum { n: sn } => el::method_family(e, sn) == fam, _ => false } };
   if !names_self || !ttd.operator_form {
     if od.def_type != el::DT_STRUCT {
       // An enum's plain `to_text` is not its rendering (`render_override`): the built-in one is.
@@ -951,6 +954,23 @@ fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text
     }
     el::refuse(e, "a formatted record whose `to_text` is no operator of its own");
     return true;
+  }
+  // `@FR-Op-Back`: a generic struct's `operator to_text<T>(self: Pair<T>)` is a template, called
+  // as its instance for this type (`operator_instance`); the first pass, before the instance can
+  // be made, takes the built-in rendering.
+  if ttd.def_type == el::DT_GENERIC {
+    if e.first_pass {
+      return false;
+    }
+    ity: vector<ir::TypeT> = [ir::TyReference { n: o, dep: [] }];
+    if len([for va in ttd.attributes if !va.hidden { 1 }]) == 2 {
+      ity += [ir::TyText { dep: [] }];
+    }
+    tts = el_ex_call::instance_for(e, tts, ity);
+    if tts < 0 {
+      return true;
+    }
+    ttd = el::def(e, tts);
   }
   targs: vector<ir::Node> = [val];
   for ta in ttd.attributes {

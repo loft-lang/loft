@@ -968,7 +968,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       el::refuse(e, "a compound assignment to a text place");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    c = call_op(e, vars, op[..-1], [el_ir::unspan(p.code), x.code], [pt, x.tp]);
+    c = call_op(e, vars, op[..-1], [el_ir::unspan(p.code), x.code], [pt, x.tp], spelled: op);
     c = el_ex_call::width32_op(e, op[..-1], pt, x.tp, c);
     x = c;
   }
@@ -2961,15 +2961,31 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   };
   // A record local is composed through its `operator` member and bound the result
   // (`b = t_1V_minus(b, 1, __ref_N)`).
-  if !(vt is TyOptional) && !(vt is TyRefVar) && (struct_ref(e, vt) >= 0 || el_convert::struct_enum(vt)) && el_ex_null::operator_member(e, el_ex_null::arith_form(bin), el_types::base(vt), x.tp) >= 0 {
+  // (`@FR-Op-Back`: a member written further down is met on the second pass, which answers or
+  // names what is missing; so the program's own type takes this road on either pass.)
+  lk = el_types::unlink(vt);
+  // `@FR-Op-Left` (P5-G3): a `&` link is how the local is BOUND, not what it holds, so a link to
+  // a record composes through that record's `operator` as the record itself does.  A link to a
+  // PLACE (`r = &u.pos`, `set_amp_link`) is written INTO, as `=` writes it (`copy_ref`,
+  // loft#1376); a `&` parameter is bound the composed record (`Set`, written back through the
+  // link).
+  amp_place = vars.amp_places.contains(v) && !(vt is TyRefVar);
+  if !(lk is TyOptional) && (struct_ref(e, lk) >= 0 || el_convert::struct_enum(lk)) && (el_ex_null::operator_member(e, el_ex_null::arith_form(bin), el_types::base(lk), x.tp) >= 0 || el_ex_base::programs_own_type(e, vt) >= 0) {
     el_vars::drop_use(vars, v);
     // (Not on the first pass beside a struct-literal operand, as at a record place.)
     if e.first_pass && e.p.nodes[rhs] is SStructLit {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    rc = el_ex_null::builtin_op(e, vars, bin, ex(ir::NdVar { n: v }, vt), x);
+    rc = el_ex_null::builtin_op(e, vars, bin, ex(ir::NdVar { n: v }, vt), x, spelled: op);
     if e.first_pass || el_types::is_unknown(rc.tp) {
       return ex(ir::NdNull, ir::TyVoid);
+    }
+    if amp_place && struct_ref(e, lk) >= 0 && struct_ref(e, el_types::base(rc.tp)) == struct_ref(e, lk) {
+      kt = el::def(e, struct_ref(e, lk)).known_type;
+      return ex(el::cl(e, "OpCopyRecord", [rc.code, ir::NdVar { n: v }, ir::NdInt { n: kt + (if el_ex_link::gives_away_its_store(e, rc.code) { 32768 } else { 0 }) }]), ir::TyVoid);
+    }
+    if vt is TyRefVar {
+      return ex(el_ir::v_set(v, rc.code), ir::TyVoid);
     }
     // @C194 for a compound write: a loop variable rebound to the operator's answer gets a
     // record of its own, built apart as for `e = e + d` (@PLN236 P5-D1, `@FR-I-Item`).
@@ -2993,7 +3009,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     el::refuse(e, "a compound assignment to a local of this type: {type_kind(sv)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  r = call_op(e, vars, bin, [ir::NdVar { n: v }, x.code], [sv, x.tp]);
+  r = call_op(e, vars, bin, [ir::NdVar { n: v }, x.code], [sv, x.tp], spelled: op);
   r = el_ex_call::width32_op(e, bin, sv, x.tp, r);
   el_vars::drop_use(vars, v);
   // `(N-Join)`: an inferred local stepped by a value that may be null (`s += a / b`) is `τ?`, as

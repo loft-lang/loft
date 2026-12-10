@@ -435,7 +435,8 @@ fn cross_type_eq_bool_float() {
 #[test]
 fn cross_type_eq_enum_int() {
     code!("enum Color { Red, Green, Blue }\nfn test() { c = Color.Green; b = c == 1; }")
-        .error("No matching operator '==' on 'Color' and 'integer' at cross_type_eq_enum_int:2:40");
+        .error("No matching operator '==' on 'Color' and 'integer' at cross_type_eq_enum_int:2:40")
+        .warning("Variable b is never read at cross_type_eq_enum_int:2:33");
 }
 
 #[test]
@@ -741,7 +742,11 @@ fn an_operator_no_overload_takes_is_refused() {
         "struct V { x: integer }\noperator minus(self: V, o: V) -> V { V { x: self.x - o.x } }\noperator minus(self: V, o: integer) -> V { V { x: self.x - o } }\nstruct W { x: integer }\noperator minus(self: W, o: integer) -> W { W { x: self.x - o } }\noperator minus(self: W, o: W) -> W { W { x: self.x - o.x } }\nfn test() { a = V { x: 1 }; b = a - \"t\"; c = W { x: 1 }; d = c - \"t\"; }"
     )
     .error("No matching operator '-' on 'V' and 'text'; declare `operator minus(self: V, other: text) -> …` at an_operator_no_overload_takes_is_refused:7:40")
-    .error("No matching operator '-' on 'W' and 'text'; declare `operator minus(self: W, other: text) -> …` at an_operator_no_overload_takes_is_refused:7:69");
+    .error("No matching operator '-' on 'W' and 'text'; declare `operator minus(self: W, other: text) -> …` at an_operator_no_overload_takes_is_refused:7:69")
+    // (A use on the program's own type is judged on the second pass, `@FR-Op-Back`, whose lints
+    // stand beside its errors.)
+    .warning("Variable b is never read at an_operator_no_overload_takes_is_refused:7:32")
+    .warning("Variable d is never read at an_operator_no_overload_takes_is_refused:7:61");
 }
 
 #[test]
@@ -753,7 +758,9 @@ fn an_operator_at_an_arity_its_type_lacks_is_refused() {
         "struct Un { x: integer }\nfn minus(self: Un) -> Un { Un { x: 0 - self.x } }\nstruct Bi { x: integer }\noperator minus(self: Bi, o: Bi) -> Bi { Bi { x: self.x - o.x } }\nfn test() { a = Un { x: 3 }; b = Un { x: 1 }; d = a - b; c = Bi { x: 2 }; e = -c; }"
     )
     .error("No matching operator '-' on 'Un' and 'Un'; declare `operator minus(self: Un, other: Un) -> …` at an_operator_at_an_arity_its_type_lacks_is_refused:5:56")
-    .error("No matching operator '-' on 'Bi'; declare `operator negate(self: Bi) -> …` at an_operator_at_an_arity_its_type_lacks_is_refused:5:81");
+    .error("No matching operator '-' on 'Bi'; declare `operator negate(self: Bi) -> …` at an_operator_at_an_arity_its_type_lacks_is_refused:5:81")
+    .warning("Variable d is never read at an_operator_at_an_arity_its_type_lacks_is_refused:5:50")
+    .warning("Variable e is never read at an_operator_at_an_arity_its_type_lacks_is_refused:5:78");
 }
 
 #[test]

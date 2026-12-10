@@ -356,8 +356,15 @@ fn vs_copy_walk(
         Value::Set(v, rhs) => {
             let vv = *v;
             vs_copy_walk(rhs, data, d_nr, ops, tainted, cleared, body);
+            // A `&` link names the place it is given — a local spelled `r = &v[0]`, or the
+            // carrier of a place handed to a `&` parameter — so its bind copies nothing
+            // (`@FR-B-Ref-Intro`, `@FR-B-Ref-Lvalue`); copied, the writes through it went to
+            // the copy and the place kept its value (P5-D2).
+            let links_the_place = data.def(d_nr).variables.is_amp_link(vv)
+                || data.def(d_nr).variables.is_place_argument_link(vv);
             if let Type::Reference(p, _) = *data.def(d_nr).variables.tp(vv)
                 && data.is_value_struct(p)
+                && !links_the_place
                 && matches!(
                     crate::use_analysis::ownership_of(data, d_nr, rhs),
                     crate::use_analysis::Own::Borrowed { .. }

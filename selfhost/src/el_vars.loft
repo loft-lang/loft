@@ -651,6 +651,7 @@ pub fn fresh_variable(name: text, tp: ir::TypeT) -> ir::Variable {
     iteration_source: false,
     walk_scratch: false,
     amp_link: false,
+    place_argument_link: false,
     owner_witness: 65535,
     rebind_orig: 65535,
     scope: 65535
@@ -1366,6 +1367,14 @@ pub fn set_iteration_source(v: Vars, nr: integer) {
 pub fn set_walk_scratch(v: Vars, nr: integer) {
   if nr >= 0 && nr < len(v.vars) {
     v.vars[nr].walk_scratch = true;
+  }
+}
+
+// `set_place_argument_link`: work-ref `nr` carries a place handed to a `&` parameter, so its
+// bind links the place (`@FR-B-Ref-Lvalue`); the value-struct copy pass leaves it a view.
+pub fn set_place_argument_link(v: Vars, nr: integer) {
+  if nr >= 0 && nr < len(v.vars) {
+    v.vars[nr].place_argument_link = true;
   }
 }
 

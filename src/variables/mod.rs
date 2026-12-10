@@ -343,6 +343,13 @@ pub struct Variable {
     /// indirection parameters use, slowing every access to carry a compile-time fact.
     /// See loft#779 / `formal/binding.md` D-bind-8.
     amp_link: bool,
+    /// This work-ref carries a PLACE handed to a `&` parameter (`bump(v[0])`, `bump(s.h)`):
+    /// it holds the place's reference for the call, and the parameter links to it
+    /// (`@FR-B-Ref-Lvalue`).  Its bind names the place, so it is no bind that copies: the
+    /// value-struct copy pass leaves it a view, as it leaves a `&` local (`amp_link`).  Set on
+    /// the second pass only, where `skip_free` is, for the same reason: the carrier's
+    /// name is counter-numbered per pass, so a pass-1 mark could land on another temp.
+    place_argument_link: bool,
     /// Does a `&` name this narrow integer local — a `&` bind, a `&` argument or a re-point?
     ///
     /// Such a local holds its type's FIELD encoding (`data::NarrowSlot`, @PLN167 decision 1),
@@ -1264,6 +1271,7 @@ impl Function {
                 const_binding: false,
                 loop_word: false,
                 amp_link: false,
+                place_argument_link: false,
                 amp_linked_by: u16::MAX,
                 amp_linked_many: false,
                 amp_container_link: false,
@@ -3684,6 +3692,7 @@ impl Function {
             lazy_buffer: false,
             deferred_first_bind: false,
             amp_link: false,
+            place_argument_link: false,
             linked_narrow: false,
             store_text_link: false,
             amp_linked_by: u16::MAX,
@@ -3759,6 +3768,7 @@ impl Function {
             lazy_buffer: false,
             deferred_first_bind: false,
             amp_link: self.variables[var as usize].amp_link,
+            place_argument_link: self.variables[var as usize].place_argument_link,
             linked_narrow: self.variables[var as usize].linked_narrow,
             store_text_link: self.variables[var as usize].store_text_link,
             amp_container_link: self.variables[var as usize].amp_container_link,
@@ -3825,6 +3835,7 @@ impl Function {
             lazy_buffer: false,
             deferred_first_bind: false,
             amp_link: false,
+            place_argument_link: false,
             linked_narrow: false,
             store_text_link: false,
             amp_linked_by: u16::MAX,
@@ -3887,6 +3898,7 @@ impl Function {
             lazy_buffer: false,
             deferred_first_bind: false,
             amp_link: false,
+            place_argument_link: false,
             linked_narrow: false,
             store_text_link: false,
             amp_linked_by: u16::MAX,
@@ -5227,6 +5239,19 @@ impl Function {
 
     pub fn set_amp_link(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].amp_link = true;
+    }
+
+    /// Record that work-ref `var_nr` carries a place handed to a `&` parameter
+    /// (`Variable::place_argument_link`).
+    pub fn set_place_argument_link(&mut self, var_nr: u16) {
+        self.variables[var_nr as usize].place_argument_link = true;
+    }
+
+    /// Whether work-ref `var_nr` carries a place handed to a `&` parameter: its bind links the
+    /// place and copies nothing (`@FR-B-Ref-Lvalue`).
+    pub fn is_place_argument_link(&self, var_nr: u16) -> bool {
+        (var_nr as usize) < self.variables.len()
+            && self.variables[var_nr as usize].place_argument_link
     }
 
     /// Whether `var_nr` was spelled `&` at a struct-typed projection.  The `&` is
