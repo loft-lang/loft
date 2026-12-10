@@ -354,7 +354,7 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
           borrows = (env_variable("LOFT_NO_CALL_BUFFER_REBIND_DETACH") != null || rotated_through_buffers(code, ops, c))
             && scope_fn::has(builds.rebound_in_loop, c)
             && assigned_from_call_buffer(code, f, c)
-            && bk >= 0 && (scope_fn::name(f, bk).starts_with("__ref_") || scope_fn::name(f, bk).starts_with("__vdb_"))
+            && bk >= 0 && (scope_fn::fn_label(f, bk).starts_with("__ref_") || scope_fn::fn_label(f, bk).starts_with("__vdb_"))
             && !scope_capture_builds::capture_adoption_owns_free(b, f, builds, bk);
         }
         if borrows {
@@ -1571,7 +1571,7 @@ fn returned_closure_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   returned_walk(s, body, sources, out);
   hoisted: vector<integer> = [];
   for t in sources {
-    if t < scope_fn::count(f) && scope_fn::name(f, t).starts_with("__ret_") {
+    if t < scope_fn::count(f) && scope_fn::fn_label(f, t).starts_with("__ret_") {
       hoisted += [t];
     }
   }
@@ -1857,7 +1857,7 @@ pub fn owner_slot_takes(b: ir::Bundle, f: ir::Function, builds: scope_capture_bu
 pub fn join_arm_holders(f: ir::Function, builds: scope_capture_builds::CaptureBuilds, c: integer) -> vector<integer> {
   out: vector<integer> = [];
   for h in scope_scan::list_of(builds.join_arms_at_build, c) {
-    if h < scope_fn::count(f) && h != c && scope_fn::name(f, h).starts_with("__") && !scope_fn::is_argument(f, h)
+    if h < scope_fn::count(f) && h != c && scope_fn::fn_label(f, h).starts_with("__") && !scope_fn::is_argument(f, h)
       && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, h))) != null && frame_owns_capture_store(f, h) {
       out += [h];
     }

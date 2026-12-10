@@ -72,7 +72,7 @@ fn make_cwalk(b: ir::Bundle, f: ir::Function) -> CWalk {
     zeros_r += [0];
     zeros_ret += [0];
     zeros_w += [0];
-    n = scope_fn::name(f, v);
+    n = scope_fn::fn_label(f, v);
     if n.starts_with("__fkeep_") || n.starts_with("__fklink_") || (n.starts_with("__fdisp_") && env_variable("LOFT_NO_FDISP_KEEP_TEMP") == null) {
       keep += [v];
     }
@@ -122,7 +122,7 @@ fn settle_cwalk(b: ir::Bundle, w: CWalk, f: ir::Function) -> vector<integer> {
 pub fn pass_confined_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
   any = false;
   for v in 0..scope_fn::count(f) {
-    if scope_fn::base(scope_fn::tp(f, v)) is TyFunction || scope_fn::name(f, v).starts_with("___clos_") {
+    if scope_fn::base(scope_fn::tp(f, v)) is TyFunction || scope_fn::fn_label(f, v).starts_with("___clos_") {
       any = true;
     }
   }
@@ -151,7 +151,7 @@ fn tail_var(v: ir::Node) -> integer {
 pub fn closure_build_lines(b: ir::Bundle, f: ir::Function, code: ir::Node) -> text {
   has_clos = false;
   for v in 0..scope_fn::count(f) {
-    if scope_fn::name(f, v).starts_with("___clos_") {
+    if scope_fn::fn_label(f, v).starts_with("___clos_") {
       has_clos = true;
     }
   }
@@ -266,7 +266,7 @@ pub fn closure_build_lines(b: ir::Bundle, f: ir::Function, code: ir::Node) -> te
     }
   }
   for se in w.sets {
-    if scope_fn::name(f, se.v).starts_with("___clos_") && !scope_fn::has(out_rec, se.v) {
+    if scope_fn::fn_label(f, se.v).starts_with("___clos_") && !scope_fn::has(out_rec, se.v) {
       scope_scan::set_add(rest, se.v);
     }
   }
@@ -314,7 +314,7 @@ pub fn one_holder_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vec
   out: vector<integer> = [];
   for v in 0..scope_fn::count(f) {
     nm = scope_fn::name(f, v);
-    if nm.starts_with("___clos_") {
+    if scope_fn::fn_label(f, v).starts_with("___clos_") {
       if lines.contains("  build {nm} class=Confined") || lines.contains("  build {nm} class=OneHolder") {
         out += [v];
       }
@@ -756,7 +756,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
     }
     match t {
       TyFunction => if !scope_fn::is_compiler_generated(f, v) { out.holders += [v]; },
-      TyReference { n: r } => if scope_fn::name(f, v).starts_with("___clos_") {
+      TyReference { n: r } => if scope_fn::fn_label(f, v).starts_with("___clos_") {
         if scope_fn::has(confined, r) {
           out.confined_records += [v];
         } else {
@@ -1068,7 +1068,7 @@ pub fn closure_keep_detach(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Functio
         continue;
       }
       bk = scope_scan::get(s.capture_build_backing.backing, k.capture_locals[ci]!);
-      if bk >= 0 && scope_fn::name(f, bk).starts_with("__vdb_") {
+      if bk >= 0 && scope_fn::fn_label(f, bk).starts_with("__vdb_") {
         captured = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: r }, k.capture_offsets[ci]!] };
         detach += [ir::NdIf {
           cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: bk }, captured] },
@@ -1187,7 +1187,7 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
           continue;
         }
         bk = scope_scan::get(s.capture_build_backing.backing, s.closure_keep.capture_locals[ci]!);
-        if bk >= 0 && scope_fn::name(f, bk).starts_with("__vdb_") {
+        if bk >= 0 && scope_fn::fn_label(f, bk).starts_with("__vdb_") {
           captured = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: r }, s.closure_keep.capture_offsets[ci]!] };
           release += [ir::NdIf {
             cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: bk }, captured] },
@@ -1283,7 +1283,7 @@ pub fn closure_keep_backing(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Functi
     },
     _ => return []
   }
-  if bk < 0 || !scope_fn::name(f, bk).starts_with("__vdb_") {
+  if bk < 0 || !scope_fn::fn_label(f, bk).starts_with("__vdb_") {
     return [];
   }
   out: vector<ir::Node> = [];
@@ -1537,8 +1537,8 @@ fn walk_owner_slots(n: ir::Node, f: ir::Function, set_dbref: integer, sc: SlotCo
       w = ir_pass_tree::var_of(args[0]!);
       off = ir_pass_tree::int_of(args[1]!);
       x = ir_pass_tree::var_of(args[2]!);
-      if w != null && off != null && x != null && scope_fn::name(f, w!).starts_with("___clos_") {
-        xnm = scope_fn::name(f, x!);
+      if w != null && off != null && x != null && scope_fn::fn_label(f, w!).starts_with("___clos_") {
+        xnm = scope_fn::fn_label(f, x!);
         if xnm.starts_with("__own_") {
           cap = xnm[6..];
           found = false;
@@ -1739,7 +1739,7 @@ fn walk_adopted_detach(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n:
         holders: vector<integer> = [];
         bk = scope_scan::get(s.capture_build_backing.backing, x);
         if bk >= 0 {
-          if scope_fn::name(f, bk).starts_with("__vdb_") && scope_fn::has(scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, bk), rec) {
+          if scope_fn::fn_label(f, bk).starts_with("__vdb_") && scope_fn::has(scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, bk), rec) {
             holders = [bk];
           }
         } else if scope_fn::has(scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, x), rec) {

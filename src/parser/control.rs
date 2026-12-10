@@ -2569,7 +2569,7 @@ impl Parser {
         }
         let name = self.vars.name(x);
         let def = self.data.def(self.context);
-        name != "__retbuf"
+        self.vars.label(x) != "__retbuf"
             && def
                 .attr_names
                 .get(name)
@@ -3780,7 +3780,7 @@ impl Parser {
                     .enumerate()
                     .filter(|(_, a)| {
                         !a.hidden
-                            && !a.name.starts_with("__")
+                            && !a.label().starts_with("__")
                             && Self::param_can_root_place(&a.typedef)
                     })
                     .map(|(i, _)| i as u16)
@@ -4118,7 +4118,7 @@ impl Parser {
                             let fn_name = self.data.def(self.context).original_name();
                             let vname = self.vars.written_name(v).to_string();
                             let is_cap = v == self.closure_param
-                                || self.vars.name(v) == "__closure"
+                                || self.vars.label(v) == "__closure"
                                 || self.captured_names.iter().any(|(n, _)| n == &vname);
                             if is_cap {
                                 self.lexer.pos_diagnostic(
@@ -4195,7 +4195,7 @@ impl Parser {
                                         && self.data.def(*d).returned_ref
                             )
                     });
-                if self.vars.is_argument(*v) && !self.vars.name(*v).starts_with("__") {
+                if self.vars.is_argument(*v) && !self.vars.label(*v).starts_with("__") {
                     PlaceRoot::Param(*v)
                 } else if !user_owned_local
                     && let Some((_, rhs)) = env
@@ -5095,7 +5095,7 @@ impl Parser {
         v < self.vars.count()
             && matches!((self.vars.tp(v).heap_def_nr(), ret.heap_def_nr()),
                 (Some(vd), Some(rd)) if is_record(vd) && is_record(rd) && record_of(vd) != record_of(rd))
-            && self.vars.name(v).starts_with("__ref_")
+            && self.vars.label(v).starts_with("__ref_")
             && !self.vars.is_argument(v)
             && !crate::env_once!(std::env::var_os("LOFT_NO_RET_TYPE_MATCH").is_some())
     }
@@ -5165,7 +5165,7 @@ impl Parser {
         }
         let def = self.data.def(self.context);
         let a_idx = def.hidden_return_buffer_attr()?;
-        if def.attributes()[a_idx].name != "__retbuf" {
+        if def.attributes()[a_idx].label() != "__retbuf" {
             return None;
         }
         let buf_def = def.attributes()[a_idx].typedef.heap_def_nr()?;
@@ -5640,7 +5640,7 @@ impl Parser {
         }
         let def = self.data.def(self.context);
         let a_idx = def.hidden_return_buffer_attr()?;
-        let name = def.attributes()[a_idx].name.as_str();
+        let name = def.attributes()[a_idx].label();
         if !name.starts_with("__ref_") || name.starts_with("__ref_p2_") {
             return None;
         }
@@ -6023,7 +6023,7 @@ impl Parser {
         // let the existing scope analysis handle the tail.
         let first = *terms.first()?;
         let all_work_refs = terms.iter().all(|&v| {
-            let n = self.vars.name(v);
+            let n = self.vars.label(v);
             n.starts_with("__ref_") || n.starts_with("__rref_")
         });
         if !all_work_refs {
@@ -6343,7 +6343,7 @@ impl Parser {
         if Self::args_read_var(args, i, cv) {
             return;
         }
-        let nm = self.vars.name(work_ref);
+        let nm = self.vars.label(work_ref);
         if !nm.starts_with("__ref_") && !nm.starts_with("__rref_") {
             return;
         }
@@ -6415,7 +6415,7 @@ impl Parser {
             if ework_ref == cv {
                 continue;
             }
-            let enm = self.vars.name(ework_ref);
+            let enm = self.vars.label(ework_ref);
             if !enm.starts_with("__ref_") && !enm.starts_with("__rref_") {
                 break;
             }
@@ -6664,7 +6664,7 @@ impl Parser {
         if work_ref == cv {
             return None;
         }
-        let nm = self.vars.name(work_ref);
+        let nm = self.vars.label(work_ref);
         (nm.starts_with("__ref_") || nm.starts_with("__rref_")).then_some(work_ref)
     }
 
@@ -6827,7 +6827,7 @@ impl Parser {
         let takes_buffer = def
             .attributes()
             .last()
-            .is_some_and(|a| a.hidden && a.name == "__retbuf")
+            .is_some_and(|a| a.hidden && a.label() == "__retbuf")
             && args.len() == def.attributes().len();
         if !takes_buffer
             || def.returns_borrowed_view()
@@ -8232,7 +8232,7 @@ impl Parser {
                         // the deps-based exclusion that wrongly dropped returned params.
                         self.data.definitions[self.context as usize].attributes[a].hidden = true;
                         self.data.definitions[self.context as usize].attributes[a].name_made =
-                            self.vars.name_kind(*v) == crate::variables::NameKind::Made;
+                            self.vars.made(*v);
                         self.vars.become_argument(*v);
                         self.vars.mark_nullable_text_buffer(*v);
                         dep.push(a as u16);
@@ -8737,7 +8737,7 @@ impl Parser {
                 // return position stands under its presence guard (the return type is dense),
                 // so it is copied like a dense one.  `LOFT_NO_NULLABLE_PARAM_RETURN_COPY=1`.
                 p.vars.is_argument(*x)
-                    && !p.vars.name(*x).starts_with("__")
+                    && !p.vars.label(*x).starts_with("__")
                     && (!nullable
                         || !crate::env_once!(
                             std::env::var_os("LOFT_NO_NULLABLE_PARAM_RETURN_COPY").is_some()
@@ -10162,7 +10162,7 @@ impl Parser {
                 return false;
             };
             let vector = matches!(this.vars.tp(*b).base(), Type::Vector(_, _));
-            vector && this.vars.name(*b).starts_with("__ref_")
+            vector && this.vars.label(*b).starts_with("__ref_")
         }
         fn walk(op: &Value, v: u16, nested: bool, this: &Parser) -> bool {
             match op.unspan() {
@@ -10254,7 +10254,7 @@ impl Parser {
                         && matches!(def.returned().base(), Type::Vector(_, _))
                         && !args.iter().any(|a| {
                             matches!(a.unspan(), Value::Var(b)
-                                if this.vars.name(*b).starts_with("__ref_"))
+                                if this.vars.label(*b).starts_with("__ref_"))
                         })
                 }
                 _ => false,
@@ -10618,7 +10618,7 @@ impl Parser {
                     .tp(v)
                     .depend()
                     .iter()
-                    .any(|&d| d < self.vars.count() && self.vars.name(d) == "__closure")
+                    .any(|&d| d < self.vars.count() && self.vars.label(d) == "__closure")
         };
         if named(v) || from_closure(v) {
             return true;
@@ -10693,7 +10693,7 @@ impl Parser {
                     return matches!(
                         args.first().map(Value::unspan),
                         Some(Value::Var(v)) if *v < self.vars.count()
-                            && self.vars.name(*v) == "__closure"
+                            && self.vars.label(*v) == "__closure"
                     );
                 }
                 _ => return false,
@@ -10714,7 +10714,7 @@ impl Parser {
         // `__closure` in the value's own deps, with no local in between to ask.
         if ls
             .iter()
-            .any(|&d| d < self.vars.count() && self.vars.name(d) == "__closure")
+            .any(|&d| d < self.vars.count() && self.vars.label(d) == "__closure")
         {
             return true;
         }
@@ -12006,11 +12006,10 @@ impl Parser {
     /// is minted as `___tret_<n>` (`vars::unique` prefixes `_` and suffixes the
     /// dedup counter onto `__tret`), and a def carries at most one.
     fn def_has_tret_attr(&self) -> bool {
-        self.data
-            .def(self.context)
-            .attr_names
-            .keys()
-            .any(|k| k.starts_with("___tret"))
+        let def = self.data.def(self.context);
+        def.attr_names
+            .values()
+            .any(|&a| def.attributes()[a].label().starts_with("___tret"))
     }
 
     /// The `__acc` twin of [`Self::def_has_tret_attr`] — did PASS 1 promote this function's
@@ -12018,11 +12017,10 @@ impl Parser {
     /// (loft#1099): the accumulator changes the signature, so pass 2 must not reach a
     /// different answer than the one pass 1 already published to every caller.
     fn def_has_acc_attr(&self) -> bool {
-        self.data
-            .def(self.context)
-            .attr_names
-            .keys()
-            .any(|k| k.starts_with("___acc"))
+        let def = self.data.def(self.context);
+        def.attr_names
+            .values()
+            .any(|&a| def.attributes()[a].label().starts_with("___acc"))
     }
 
     fn tret_bind_ok(&self, tail: &Value, block: &[Value]) -> bool {
@@ -13475,7 +13473,7 @@ impl Parser {
                 !deps.is_empty()
                     && deps
                         .iter()
-                        .all(|&d| self.vars.exists(d) && self.vars.name(d).starts_with("__vdb"))
+                        .all(|&d| self.vars.exists(d) && self.vars.label(d).starts_with("__vdb"))
             }
         };
         let may_be_buffer = src.is_some_and(|s| s != w && !single_literal_backing(s));
@@ -13840,11 +13838,12 @@ impl Parser {
             return RetPromotion::SkipInnerRef;
         }
         let n = self.vars.name(v);
+        let label = self.vars.label(v);
         // loft#1936 — a CONSTANT's anchor (`_const_view_N`, minted at the constant's use site):
         // the value is a view of the write-locked constant store, never assigned to the
         // anchor, so the return must deliver a COPY into the buffer.  Renamed into the buffer
         // it would hand the constant itself to the caller, whose first write reaches the lock.
-        if n.starts_with("_const_view_")
+        if label.starts_with("_const_view_")
             && let Some((buf_attr, buf_var)) = self.return_buffer()
         {
             return RetPromotion::Bind {
@@ -13853,7 +13852,7 @@ impl Parser {
                 substitute: false,
             };
         }
-        let is_work_ref = n.starts_with("__ref_") || n.starts_with("__rref_");
+        let is_work_ref = label.starts_with("__ref_") || label.starts_with("__rref_");
         // A1b (@PLN90 W1, gated) — the tail borrows a temporary subject the fn
         // constructs. For the SITE-VALUE work-ref (g's buffer) suppress the Rename
         // and materialise into `__retbuf` (an owned copy); for the SUBJECT work-ref
@@ -14068,7 +14067,7 @@ impl Parser {
         // that nobody owned: ten calls, ten records, caught by `1200-a-nullable-record-local-\
         // frees-what-it-displaces`.  `owns_literal_backing_store` is the one home for which
         // names those are.
-        let is_literal_backing = crate::variables::owns_literal_backing_store(self.vars.name(v));
+        let is_literal_backing = crate::variables::owns_literal_backing_store(self.vars.label(v));
         // loft#1515 shape 2 — the rule this rung cites carries no VECTOR qualifier, and the
         // condition opened on one.  A RECORD return reaches it identically: `fn f(c) -> CfH
         // { src = mk_two(); return if c { src.h } else { … } }` renamed the `Two` local onto
@@ -14112,7 +14111,7 @@ impl Parser {
         // (loft#2233).  Unrenamed it takes the same `Bind` copy as `r = f(s); r ?? d`.
         let nullable_vector_local = !is_work_ref
             && matches!(ctx.ret.ret_promo_base(), Type::Vector(_, _))
-            && (self.vars.tp(v).peel_optional().1 || n.starts_with("__ncc_"));
+            && (self.vars.tp(v).peel_optional().1 || label.starts_with("__ncc_"));
         // A local renamed onto the buffer on PASS 2 for the first time, whose value lives in a
         // `__vdb` backing of its own (loft#2623: `w = v; w` in a function declared above the
         // struct its result names, so pass 1 could not resolve the return and never got here).
@@ -14130,7 +14129,7 @@ impl Parser {
                 .tp(v)
                 .depend()
                 .iter()
-                .any(|&d| d < self.vars.count() && self.vars.name(d).starts_with("__vdb_"));
+                .any(|&d| d < self.vars.count() && self.vars.label(d).starts_with("__vdb_"));
         let allow_rename = !(bound_already
             || renamed_too_late
             || nullable_vector_local
@@ -14356,7 +14355,7 @@ impl Parser {
             .filter(|&w| {
                 w < self.vars.count()
                     && self.vars.is_argument(w)
-                    && !self.vars.name(w).starts_with("__")
+                    && !self.vars.label(w).starts_with("__")
             })
             .collect();
         (params.len() == ls.len() && !params.is_empty()).then_some(params)
@@ -14617,7 +14616,7 @@ impl Parser {
                         chain_site,
                     } => {
                         let n = self.vars.name(*v);
-                        let made = self.vars.name_kind(*v) == crate::variables::NameKind::Made;
+                        let made = self.vars.made(*v);
                         let def = &mut self.data.definitions[self.context as usize];
                         def.attributes[buf_attr].name = n.to_string();
                         def.attributes[buf_attr].name_made = made;
@@ -14655,7 +14654,7 @@ impl Parser {
                     } => {
                         // loft#2673 — pass 1 renamed the buffer onto a local the body still
                         // assigns (a `??` temp): a copy into it may read the buffer itself.
-                        let assigned = self.vars.name(buf_var) != "__retbuf"
+                        let assigned = self.vars.label(buf_var) != "__retbuf"
                             && body.iter().any(|op| assigns_var(op, buf_var));
                         if substitute {
                             for op in body.iter_mut() {
@@ -14882,7 +14881,7 @@ impl Parser {
                         // mark as hidden return-mechanism parameter
                         self.data.definitions[self.context as usize].attributes[a].hidden = true;
                         self.data.definitions[self.context as usize].attributes[a].name_made =
-                            self.vars.name_kind(*v) == crate::variables::NameKind::Made;
+                            self.vars.made(*v);
                         self.vars.become_argument(*v);
                         dep.push(a as u16);
                         // Growth here is lambda-only (asserted in the classify
@@ -15460,7 +15459,7 @@ impl Parser {
                         .iter()
                         .copied()
                         .filter(|w| {
-                            let nm = self.vars.name(*w);
+                            let nm = self.vars.label(*w);
                             nm.starts_with("__ref_") || nm.starts_with("__rref_")
                         })
                         .collect();
@@ -15570,7 +15569,7 @@ impl Parser {
                                         // A vector's own backing (`__vdb_N`) and a
                                         // call's work ref are records too, and the local
                                         // that depends on one OWNS the vector.
-                                        let own = self.vars.name(d);
+                                        let own = self.vars.label(d);
                                         d != bv
                                             && !self.vars.is_argument(d)
                                             && !own.starts_with("__vdb_")
@@ -15594,7 +15593,7 @@ impl Parser {
                                 // through a tail temporary) has a fresh-store signature, under
                                 // which the raw literal is right and the caller frees it.
                                 || (!dep.is_empty()
-                                    && dep.iter().all(|&d| self.vars.name(d).starts_with("__vdb_"))
+                                    && dep.iter().all(|&d| self.vars.label(d).starts_with("__vdb_"))
                                     && r_type.deps_ref().is_some_and(|d| !d.is_empty()))
                                 // A top-level CONSTANT's view (`return NUMS`): the write-locked
                                 // constant store, which `(F-Ret)` must not hand out — a caller
@@ -17247,7 +17246,7 @@ impl Parser {
                 let mut block: Vec<Value> = vec![val.clone()];
                 for aid in 0..n_attrs {
                     let cap_name = self.data.attr_name(closure_rec_d, aid).clone();
-                    let outer_v = self.vars.var(crate::variables::VarName::spelled(&cap_name));
+                    let outer_v = self.vars.var(crate::variables::VarName::written(&cap_name));
                     // Plan-22 phase 02d-iii.e + @P319 — skip the
                     // write-back for ALL shared-reference captures,
                     // i.e. those stored in the closure record via the

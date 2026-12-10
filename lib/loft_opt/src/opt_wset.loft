@@ -6,6 +6,7 @@
 // types it may write, at which offsets — that `@FR-R-Scalar` evicts its held scalars by.
 
 use ir;
+use own;
 use binds;
 use loop_shape;
 use opt_names;
@@ -315,7 +316,7 @@ fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: intege
   mint = name == "OpDatabase" || name == "OpDatabaseNP";
   in_frame = first >= 0 && first < len(d.variables.variables);
   // `null_buffer_alloc` / `discharge_buffer_set`: the discharge buffer is the body's own.
-  if (mint || name.starts_with("OpSet")) && (env_variable("LOFT_NO_NULL_BUFFER_HOIST") ?? "0") == "0" && in_frame && d.variables.variables[first]!.name.starts_with("__ref_p2_") {
+  if (mint || name.starts_with("OpSet")) && (env_variable("LOFT_NO_NULL_BUFFER_HOIST") ?? "0") == "0" && in_frame && own::label_of(d.variables.variables[first]!).starts_with("__ref_p2_") {
     tp = plain_tp(b, var_tp(d, first));
     if tp >= 0 {
       set.own += [tp];

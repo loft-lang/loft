@@ -222,7 +222,7 @@ fn admit(stmts: vector<ir::Node>, at: integer, whole: ir::Node, f: ir::Function,
   dst = sh!.mint.local;
   tp = sh!.mint.tp;
   src = sh!.src;
-  if !scope_fn::name(f, wit).starts_with("__vdb_") || src == dst {
+  if !scope_fn::fn_label(f, wit).starts_with("__vdb_") || src == dst {
     return null;
   }
   // `y` owns its store through its own witness, minted earlier in this list.
@@ -231,7 +231,7 @@ fn admit(stmts: vector<ir::Node>, at: integer, whole: ir::Node, f: ir::Function,
     return null;
   }
   wy = dy[0]!;
-  if wy == wit || !scope_fn::name(f, wy).starts_with("__vdb_") {
+  if wy == wit || !scope_fn::fn_label(f, wy).starts_with("__vdb_") {
     return null;
   }
   mint_at = -1;

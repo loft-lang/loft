@@ -252,7 +252,7 @@ impl Parser {
         let fn_ref = matches!(tp.base(), Type::Function(..))
             && !crate::env_once!(std::env::var_os("LOFT_NO_MATCH_ARM_RECORD_DEP").is_some());
         kept.retain(|v| {
-            !minted.contains(v) || (fn_ref && self.vars.name(*v).starts_with("___clos_"))
+            !minted.contains(v) || (fn_ref && self.vars.label(*v).starts_with("___clos_"))
         });
         if kept.len() == deps.len() {
             return tp.clone();

@@ -236,7 +236,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   }
   // @PLN164 B1b / `@FR-O-Buffer` — the promoted buffer's ENTRY WITNESS: a self-dep, so no site
   // frees the snapshot on its own.
-  if buf >= 0 && scope_fn::name(function, buf) != "__retbuf" {
+  if buf >= 0 && scope_fn::fn_label(function, buf) != "__retbuf" {
     rec = own::heap_def_nr(scope_fn::tp(function, buf));
     if rec != null {
       w = scope_fn::add_temp_var(function, "__rbw_{scope_fn::name(function, buf)}", ir::TyReference { n: rec!, dep: [] });
@@ -539,7 +539,7 @@ fn whole_value_hoists_in(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vect
 fn hoist_binds(b: ir::Bundle, n: ir::Node, f: ir::Function, whole: vector<integer>, collect: boolean) {
   match scope_fn::unspan(n) {
     NdSet { var: v, inner } => {
-      nm = scope_fn::name(f, v);
+      nm = scope_fn::fn_label(f, v);
       if collect && (nm.starts_with("__ncc_") || nm.starts_with("_ncr_")) && hoist_tails(b, inner, f) == 1 && !scope_fn::has(whole, v) {
         whole += [v];
       }
@@ -665,7 +665,7 @@ fn pre_scan_refusals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir
       if scope_fn::is_keyed(scope_fn::tp(f, v)) {
         scope_scan::refuse(s, "view_walk::collect_views_to_materialise: a keyed collection view (keyed_payload_view)");
       }
-      if scope_fn::name(f, v).starts_with("_mv_") && (scope_fn::base(scope_fn::tp(f, v)) is TyVector) && has_group_write_for(b, code, f, v) {
+      if scope_fn::fn_label(f, v).starts_with("_mv_") && (scope_fn::base(scope_fn::tp(f, v)) is TyVector) && has_group_write_for(b, code, f, v) {
         scope_scan::refuse(s, "scan::respelled_group_write: a materialised group-member vector view");
       }
     }
@@ -785,11 +785,11 @@ fn captures_record_fnref(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean
       big = match scope_fn::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 };
       match scope_fn::unspan(args[2]!) {
         NdCall { def_nr: c, args: inner } => if big >= 0 && len(inner) > 0 && b.data.definitions[c]!.name == "OpFnRefClosure"
-          && scope_fn::name(f, big).starts_with("___clos_") {
+          && scope_fn::fn_label(f, big).starts_with("___clos_") {
           h = match scope_fn::unspan(inner[0]!) { NdVar { n: x } => x, _ => -1 };
           if h >= 0 {
             for r in scope_fn::deps(f, h) {
-              if r != big && r < scope_fn::count(f) && scope_fn::name(f, r).starts_with("___clos_") {
+              if r != big && r < scope_fn::count(f) && scope_fn::fn_label(f, r).starts_with("___clos_") {
                 return true;
               }
             }

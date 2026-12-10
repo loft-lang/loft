@@ -1120,7 +1120,7 @@ fn walker_copy(
         // A compiler local's copy stays a compiler local (`__`-named: no user can name it, and
         // codegen's store-span check exempts it as it exempts the original).
         let name = callee.name(x);
-        let prefix = if name.starts_with("__") {
+        let prefix = if callee.label(x).starts_with("__") {
             format!("_iw{name}")
         } else {
             format!("iw_{name}")

@@ -55,7 +55,7 @@ pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> 
       _ => {}
     }
   }
-  d = if plain && el_vars::var(vars, name) < 0 { el::def_nr(e, name) } else { -1 };
+  d = if plain && el_vars::var(vars, name, el_vars::Written) < 0 { el::def_nr(e, name) } else { -1 };
   if d < 0 || el::def(e, d).def_type != el::DT_STRUCT || el::def(e, d).forced_size != 0 {
     el::refuse(e, "a `{kind}` of a value or of a type that is no plain struct");
     return ex(ir::NdNull, int_t);
@@ -72,7 +72,7 @@ pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> 
 fn assoc_field_type(e: el::El, vars: el_vars::Vars, st: integer) -> ir::TypeT? {
   nm = match e.p.nodes[st] { STy { name: an, member: am, args: aa, assoc } => if assoc != "" && am == "" && len(aa) == 0 { an } else { "" }, _ => "" };
   fld = match e.p.nodes[st] { STy { assoc } => assoc, _ => "" };
-  if nm == "" || el_vars::var(vars, nm) < 0 {
+  if nm == "" || el_vars::var(vars, nm, el_vars::Written) < 0 {
     return null;
   }
   nt = name_expression(e, vars, nm, "", false).tp;
@@ -793,7 +793,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
     // is a constant or a type variable it does not carry, which Rust resolves.)
     type_spelled = looks_like_a_type(name) || (starts_uppercase(name) && site_followed_by_dot(e, vars));
     if d < 0 && !type_spelled && len(name) > 0 && name[0..1] == name[0..1].to_lowercase() {
-      uv = el_vars::add_variable(vars, name, ir::TyUnknown { n: 0 });
+      uv = el_vars::add_variable(vars, name, ir::TyUnknown { n: 0 }, el_vars::Written);
       el_vars::mark_user_named(vars, uv, "parse_var_inner");
     }
     // (A type's spelling — a variant written above its enum, `Two`, or a `.`-qualified enum name
@@ -839,7 +839,7 @@ pub fn via_enum(e: el::El, lib: text, via: text, member: text) -> integer {
 }
 
 // A name as a value: the variable it names (`Parser::parse_var`, the local case).
-pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text, into: boolean, copy_into: integer = -1, via: text = "") -> Ex {
+pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text, into: boolean, copy_into: integer = -1, via: text = "", made: boolean = false) -> Ex {
   // `lib::Enum::V` (`@FR-F-Surface`, loft#2863): the variant of the library's enum, read as
   // `lib::V` with that enum preferred — as Rust's `qualifier_enum`.
   if via != "" && member != "" {
@@ -880,7 +880,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     }
     return global_name(e, vars, el::get_source(e, name), member);
   }
-  v = el_vars::var(vars, name);
+  v = el_vars::var(vars, name, el_vars::node_kind(made));
   // (The first pass's variable for a name it could not resolve — a function or a constant
   // declared further down — never bound and never typed: the second pass resolves the name.)
   if v >= 0 && !e.first_pass && el_types::is_unknown(el_vars::tp(vars, v)) && !el_vars::was_defined(vars, v) && !vars.vars[v].argument && (el_ex_object::look(e, -1, name) >= 0 || el_ex_object::look(e, -1, "n_{name}") >= 0) {
@@ -1016,7 +1016,7 @@ pub fn keyed_arm_local(n: ir::Node) -> integer {
 // with no deps (a loop over it gives a bare element, which pass 2's `loop_variable` re-types).
 pub fn make_capture_placeholder(vars: el_vars::Vars, c: el::Capture) -> integer {
   ctp = el_types::without_deps(c.tp);
-  pv = el_vars::add_variable(vars, c.name, ctp);
+  pv = el_vars::add_variable(vars, c.name, ctp, el_vars::Written);
   el_vars::mark_user_named(vars, pv, "parse_var_inner");
   el_vars::in_use(vars, pv, true);
   pv
@@ -1029,8 +1029,8 @@ pub fn capture_target_placeholder(e: el::El, vars: el_vars::Vars, target: intege
     return;
   }
   match e.p.nodes[target] {
-    SName { name, member } => {
-      if member == "" && el_vars::var(vars, name) < 0 {
+    SName { name, member, made: nmade } => {
+      if member == "" && el_vars::var(vars, name, el_vars::node_kind(nmade)) < 0 {
         for c in e.captures {
           if c.name == name {
             make_capture_placeholder(vars, c);

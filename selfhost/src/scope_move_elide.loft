@@ -315,7 +315,7 @@ fn collect_move_dest(n: ir::Node, mo: MoveOps, f: ir::Function, sources: vector<
             } else {
               bd = order_of(order_v, order_i, base);
               sd = order_of(order_v, order_i, s);
-              scope_fn::has(bad, base) || scope_fn::name(f, base).starts_with("_") || bd < 0 || sd < 0 || bd >= sd
+              scope_fn::has(bad, base) || scope_fn::fn_label(f, base).starts_with("_") || bd < 0 || sd < 0 || bd >= sd
             }
           }
         };

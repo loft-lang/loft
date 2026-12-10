@@ -25,6 +25,7 @@ use el_ex_tuple;
 use el_ex_link;
 use el_walk_replace;
 use el_ir;
+use own;
 
 
 // `Parser::parse_file`'s definition loop, over the file's items in order.
@@ -2038,7 +2039,7 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
 fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<Argument> = [], fn_nm: text = "__default") -> ir::Node? {
   vars = el_vars::new_vars(fn_nm, e.file);
   for ea in arguments {
-    ev = el_vars::add_variable(vars, ea.name, ea.typedef);
+    ev = el_vars::add_variable(vars, ea.name, ea.typedef, el_vars::kind_of(ea.name_made));
     el_vars::become_argument(vars, ev);
   }
   base_vars = len(vars.vars);
@@ -2780,7 +2781,9 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
               an = el::add_def(e, alias, el::pos_at(e, mend), el::DT_FUNCTION);
               plain: vector<ir::Attribute> = [];
               for a in sig {
-                plain += [el::attribute(a.name, a.typedef[0] ?? ir::TyVoid)];
+                pa = el::attribute(a.name, a.typedef[0] ?? ir::TyVoid);
+                pa.name_made = a.name_made;
+                plain += [pa];
               }
               e.b.data.definitions[an].attributes = plain;
               e.b.data.definitions[an].parent = d;
@@ -2886,6 +2889,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
     e.b.data.definitions[tmpl_nr].bounds = [iface_nr];
     for a in arguments {
       ma = el::attribute(a.name, a.typedef);
+      ma.name_made = a.name_made;
       ma.value_const = a.constant;
       ma.value = [a.dflt];
       e.b.data.definitions[tmpl_nr].attributes += [ma];
@@ -2939,7 +2943,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
   }
   for a in arguments {
     if e.first_pass {
-      v = el_vars::add_variable(vars, a.name, a.typedef);
+      v = el_vars::add_variable(vars, a.name, a.typedef, el_vars::kind_of(a.name_made));
       el_vars::become_argument(vars, v);
       el_vars::mark_user_named(vars, v, "mark_declared_parameters");
       if vars.vars[v].uses > 0 {
@@ -2964,6 +2968,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
   if e.first_pass && !ret_amp && takes_ret_buffer(e, rp) && !mentions_type_var(e, rt) {
     ra = el::attribute("__retbuf", el_types::without_deps(rp));
     ra.hidden = true;
+    ra.name_made = true;
     e.b.data.definitions[tmpl_nr].attributes += [ra];
     rb = el_vars::add_variable(vars, "__retbuf", el_types::without_deps(rp), el_vars::Made);
     el_vars::become_argument(vars, rb);
@@ -3035,7 +3040,10 @@ pub struct Argument {
   pub typedef: ir::TypeT,
   pub constant: boolean,
   // the declared `= default`, converted to the parameter's type; NdNull for none
-  pub dflt: ir::Node = ir::NdNull
+  pub dflt: ir::Node = ir::NdNull,
+  // C23-R7 — the compiler made this parameter (a dispatcher's, a hidden buffer's copy): its
+  // attribute's `name_made` (`Argument::name_made`)
+  pub name_made: boolean = false
 }
 
 // A block whose one statement is a vector literal.
@@ -3097,7 +3105,7 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
     if !a.hidden {
       return false;
     }
-    if a.name == "__retbuf" {
+    if own::attr_label(a) == "__retbuf" {
       buffered = true;
     }
   }
@@ -3152,7 +3160,7 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
 fn legacy_hook_form(name: text, arguments: vector<Argument>) -> text {
   visible: vector<Argument> = [];
   for a in arguments {
-    if !a.name.starts_with("__") {
+    if !(a.name_made && a.name.starts_with("__")) {
       visible += [a];
     }
   }
@@ -3276,7 +3284,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
               pvars = el_vars::new_vars(name, e.file);
               pvars.boxed_tuple_at = match e.p.nodes[init!] { SCall { at: pca } => pca, _ => -1 };
               for ea in arguments {
-                pv = el_vars::add_variable(pvars, ea.name, ea.typedef);
+                pv = el_vars::add_variable(pvars, ea.name, ea.typedef, el_vars::kind_of(ea.name_made));
                 el_vars::become_argument(pvars, pv);
               }
               _ = el_ex_assign::expression(e, pvars, init!);
@@ -3294,7 +3302,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
               if md >= 0 {
                 for ha in el::def(e, md).attributes {
                   if !ha.hidden {
-                    used_args += [Argument { name: ha.name, typedef: ha.typedef[0] ?? ir::TyVoid, constant: ha.value_const, dflt: ir::NdNull }];
+                    used_args += [Argument { name: ha.name, typedef: ha.typedef[0] ?? ir::TyVoid, constant: ha.value_const, dflt: ir::NdNull, name_made: ha.name_made }];
                     ai = -1;
                     for ea in arguments {
                       if ea.name == ha.name {
@@ -3308,7 +3316,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             } else {
               for ea in arguments {
                 if names_any(e, init!, [ea.name]) {
-                  used_args += [Argument { name: ea.name, typedef: ea.typedef, constant: ea.constant, dflt: ir::NdNull }];
+                  used_args += [Argument { name: ea.name, typedef: ea.typedef, constant: ea.constant, dflt: ir::NdNull, name_made: ea.name_made }];
                   call_args += [ir::NdVar { n: ea#index }];
                 }
               }
@@ -3544,7 +3552,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     for a in arguments {
       lam_site = if starts_with(name, "__lambda_") { if len(short_names) > 0 || short { "parse_lambda_short_body" } else { "parse_lambda_body" } } else { "parse_function" };
       if e.first_pass {
-        v = el_vars::add_variable(vars, a.name, a.typedef);
+        v = el_vars::add_variable(vars, a.name, a.typedef, el_vars::kind_of(a.name_made));
         el_vars::become_argument(vars, v);
         // (`mark_declared_parameters`: a parameter the signature declares is named by the user,
         // whether or not the body mentions it — a function's and a lambda's alike, loft#2614.)
@@ -3606,6 +3614,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       d = e.context;
       a = el::attribute("__retbuf", el_types::without_deps(rp));
       a.hidden = true;
+      a.name_made = true;
       e.b.data.definitions[d].attributes += [a];
       rb = el_vars::add_variable(vars, "__retbuf", el_types::without_deps(rp), el_vars::Made);
       el_vars::become_argument(vars, rb);
@@ -3616,12 +3625,14 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       ct = ir::TyReference { n: e.closure_rec, dep: [] };
       has = false;
       for a in el::def(e, e.context).attributes {
-        if a.name == "__closure" {
+        if own::attr_label(a) == "__closure" {
           has = true;
         }
       }
       if !has {
-        e.b.data.definitions[e.context].attributes += [el::attribute("__closure", ct)];
+        ca = el::attribute("__closure", ct);
+        ca.name_made = true;
+        e.b.data.definitions[e.context].attributes += [ca];
       }
       cv = el_vars::add_variable(vars, "__closure", ct, el_vars::Made);
       el_vars::become_argument(vars, cv);
@@ -4137,6 +4148,7 @@ fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
       for a in c.attributes {
         na = el::attribute(a.name, el_ex_base::substitute(a.typedef[0] ?? ir::TyVoid, self_nr, href));
         na.value_const = a.value_const;
+        na.name_made = a.name_made;
         na.value = a.value;
         e.b.data.definitions[sd].attributes += [na];
       }
@@ -4147,10 +4159,12 @@ fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
       if !c.returned_ref && rb is TyText {
         wb = el::attribute("__work_1", ir::TyRefVar { inner: ir::TyText { dep: [] } });
         wb.hidden = true;
+        wb.name_made = true;
         e.b.data.definitions[sd].attributes += [wb];
       }
       if !c.returned_ref && heap {
         rbuf = el::attribute("__retbuf", el_types::without_deps(rb));
+        rbuf.name_made = true;
         rbuf.hidden = true;
         e.b.data.definitions[sd].attributes += [rbuf];
         // (A `-> Self?` answer borrows the buffer the same way, behind its `?`.)
@@ -4375,7 +4389,7 @@ fn finalize_place_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rt: ir:
     cand: vector<integer> = [];
     for a in el::def(e, e.context).attributes {
       ab = el_types::base(a.typedef[0] ?? ir::TyVoid);
-      ok = !a.hidden && !starts_with(a.name, "__") && (ab is TyRefVar || ab is TyReference || ab is TyVector || keyed(ab) || match ab { TyEnum { is_ref } => is_ref, _ => false });
+      ok = !a.hidden && !starts_with(own::attr_label(a), "__") && (ab is TyRefVar || ab is TyReference || ab is TyVector || keyed(ab) || match ab { TyEnum { is_ref } => is_ref, _ => false });
       if ok { cand += [a#index]; }
     }
     if len(cand) == 1 { marks[0] = cand[0]!; } else { marks[1] = 1; }
@@ -4447,6 +4461,7 @@ pub fn reserve_late_return_buffers(e: el::El) {
     }
     a = el::attribute("__retbuf", rt);
     a.hidden = true;
+    a.name_made = true;
     e.b.data.definitions[d#index].attributes += [a];
     vars = el_vars::load(d.variables);
     v = el_vars::add_variable(vars, "__retbuf", rt, el_vars::Made);
@@ -4517,6 +4532,7 @@ fn add_op(e: el::El, name: text, arguments: vector<Argument>, pos: ir::Position)
   d = el::add_def(e, name, pos, el::DT_FUNCTION);
   for a in arguments {
     at = el::attribute(a.name, a.typedef);
+    at.name_made = a.name_made;
     at.mutable = !a.constant;
     at.constant = a.constant;
     at.value = [a.dflt];
@@ -4581,6 +4597,7 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
     e.b.data.definitions[d].attributes += [el::attribute(a.name, a.typedef)];
     e.b.data.definitions[d].attributes[a#index].value_const = a.constant;
     e.b.data.definitions[d].attributes[a#index].value = [a.dflt];
+    e.b.data.definitions[d].attributes[a#index].name_made = a.name_made;
   }
   if tn >= 0 {
     m = el::attribute(name, ir::TyRoutine { n: d });
@@ -4669,11 +4686,14 @@ fn withdraw_written_text_buffers(e: el::El, vars: el_vars::Vars, d: integer) {
     }
     nn = "__tret_w_{sb.name}";
     e.b.data.definitions[d].attributes[a].name = nn;
+    e.b.data.definitions[d].attributes[a].name_made = true;
+    // (`rename_binding` gives the variable the new name's kind: the compiler's.)
     vars.vars[v].name = nn;
-    el_vars::set_name(vars, nn, v);
+    el_vars::set_made(vars, v, true);
+    el_vars::set_name(vars, nn, v, el_vars::Made);
     // (`rename_binding` drops the old name first: the local is a new slot, not the buffer's.)
-    local = el_vars::new_var(vars, sb.name, ir::TyText { dep: [] });
-    el_vars::set_name(vars, sb.name, local);
+    local = el_vars::new_var(vars, sb.name, ir::TyText { dep: [] }, el_vars::Written);
+    el_vars::set_name(vars, sb.name, local, el_vars::Written);
     el_vars::in_use(vars, local, true);
   }
 }

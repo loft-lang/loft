@@ -95,7 +95,7 @@ pub(crate) fn input_kind_for_first_arg(def: &crate::data::Definition) -> InputKi
 pub(crate) fn worker_extra_kinds(def: &crate::data::Definition) -> Vec<InputKind> {
     def.attributes
         .iter()
-        .filter(|a| !a.name.starts_with("__") && !a.hidden)
+        .filter(|a| !a.label().starts_with("__") && !a.hidden)
         .skip(1)
         .map(|a| input_kind_for_type(&a.typedef))
         .collect()

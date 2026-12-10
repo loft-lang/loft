@@ -2510,7 +2510,7 @@ fn is_hash(ts: vector<ir::TypeT>) -> boolean {
 // Is `v` an overwritten view (`Function::is_overwritten_view`): a never-freed match binding or
 // `??` subject that a bind fills by viewing, never by copying?
 fn is_overwritten_view(v: ir::Variable) -> boolean {
-  v.skip_free && (v.name.starts_with("_mv_") || v.name.starts_with("__ncc_"))
+  v.skip_free && (own::label_of(v).starts_with("_mv_") || own::label_of(v).starts_with("__ncc_"))
 }
 
 // Is variable `var` of definition `d` one the compiler builds in place (`inline_ref_vars`)?

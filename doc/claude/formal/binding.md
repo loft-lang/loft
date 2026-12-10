@@ -653,17 +653,23 @@ checks).
                  temporary).  A name the program writes binds and reads in the program's
                  namespace only, whatever its spelling: a program's `__work_1` or `__ref_1`
                  is its own local, and the compiler's buffer of that label stays the
-                 compiler's (C23-R7).
+                 compiler's (C23-R7).  Nor does its spelling give it a meaning: a local or
+                 parameter named `_e`, `_elm_1` or `__ref_1` is bound, copied, captured and
+                 freed as one named `e`.  The one thing a leading `_` says is "unused on
+                 purpose": a local, loop variable or parameter so named draws no
+                 `never-read` (C23-R12).
 ```
 
 **In words.** The compiler names what it makes, and those names are spelled like identifiers,
-so the namespace they live in is what keeps them apart, not their spelling. A program may
-call a local anything an identifier allows, and it answers as it would under any other name.
-The kind of a name lives in the compiler's types (`VarName`, `NameKind` in
-`src/variables/mod.rs`); a site still placed by its spelling is `NameKind::Spelled`, the
-debt counted in [plans/236 c23-internal-names.md](../plans/236-feature-crossings/c23-internal-names.md).
-A name with a leading `_` still reads as the compiler's to the readers of that prefix, which
-the plan's next phase moves onto the kind.
+so the namespace they live in is what keeps them apart, not their spelling.  Every question
+the compiler asks of a name — is this an element temporary, a return buffer, one of mine —
+reads the variable's label (`Function::label`, `Attribute::label`), which is empty for a name
+the program wrote.  A program may call a local anything an identifier allows, and it
+answers as it would under any other name.  The kind of a name lives in the compiler's types
+(`VarName`, `NameKind` in `src/variables/mod.rs`) and in the image (`NameNr::made`,
+`Attribute::name_made`, `Variable::made`), so a function read back from a cache keeps it.
+The names of the compiler's own definitions (`__lambda_…`, `__tuple<…>`) are the next part
+of [plans/236 c23-internal-names.md](../plans/236-feature-crossings/c23-internal-names.md).
 
 ---
 

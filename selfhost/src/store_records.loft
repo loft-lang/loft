@@ -366,7 +366,7 @@ fn terms_of(b: ir::Bundle, d_nr: integer) -> Terms {
       continue;
     }
     nm = f.variables[t]!.name;
-    if nm.starts_with("__own_") {
+    if own::label_of(f.variables[t]!).starts_with("__own_") {
       x = nm[6..len(nm)];
       temps = terms_add(temps, f, t, 0, "`{x}`");
       continue;
@@ -673,7 +673,7 @@ fn walk_body_prescan(r: Run, n: ir::Node, nid: integer, ps: PrescanState) {
       if (op == r.ops.free_ref || op == r.ops.free_if_distinct) && xv != null {
         x = xv!;
         if iset_has(ps.owned_reassigned, x)
-            || (x >= 0 && x < len(f.variables) && f.variables[x]!.name.starts_with("__lift_"))
+            || (x >= 0 && x < len(f.variables) && own::label_of(f.variables[x]!).starts_with("__lift_"))
             || (op == r.ops.free_ref && !env_on("LOFT_NO_FREE_RESET")) {
           r.resets[nid] = true;
           if op == r.ops.free_ref && binds::is_compiler_generated(f, x) {
@@ -752,7 +752,7 @@ fn standdown_guard_var(r: Run, f: ir::Function, c: ir::Node) -> integer? {
             fv = first_var(ba, 0);
             if cl == r.ops.fnref_closure && fv != null {
               v = fv!;
-              if !(keep_drop_cascade() && v >= 0 && v < len(f.variables) && f.variables[v]!.name.starts_with("__fkeep_")) {
+              if !(keep_drop_cascade() && v >= 0 && v < len(f.variables) && own::label_of(f.variables[v]!).starts_with("__fkeep_")) {
                 return v;
               }
             }
@@ -844,7 +844,7 @@ fn walk_released_records(r: Run, f: ir::Function, n: ir::Node) {
     NdCall { def_nr: op, args: a } => {
       vv = first_var(a, 0);
       if op == r.ops.free_ref && vv != null && vv! >= 0 && vv! < len(f.variables)
-          && f.variables[vv!]!.name.starts_with("___clos_") {
+          && own::label_of(f.variables[vv!]!).starts_with("___clos_") {
         r.released_records = iset_add(r.released_records, vv!);
       }
       for x in a { walk_released_records(r, f, x); }
@@ -914,7 +914,7 @@ fn walk_closure_records(r: Run, f: ir::Function, child_rec_op: integer, n: ir::N
   match n {
     NdSpan { pos: _, inner } => { walk_closure_records(r, f, child_rec_op, inner); }
     NdSet { var: g, inner: rhs } => {
-      if g >= 0 && g < len(f.variables) && f.variables[g]!.name.starts_with("___clos_") {
+      if g >= 0 && g < len(f.variables) && own::label_of(f.variables[g]!).starts_with("___clos_") {
         match binds::unspan_node(rhs) {
           NdCall { def_nr: d, args: _ } => {
             if d == child_rec_op {
@@ -989,7 +989,7 @@ fn run_fn(
     if vr.argument {
       params += [vr#index];
     }
-    if vr.name.starts_with("___clos_") {
+    if own::label_of(vr).starts_with("___clos_") {
       records = iset_add(records, vr#index);
     }
   }

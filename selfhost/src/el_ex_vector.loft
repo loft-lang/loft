@@ -163,7 +163,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   x = ex(x.code, linked_vector(x.tp));
   // (A by-value text parameter's copy, `__tp_<param>`, is sliced as the parameter it stands
   // for: it borrows nothing — not the `__work_N` the copy was built in.)
-  if x.tp is TyText && match el_ir::unspan(x.code) { NdVar { n: tpv } => starts_with(el_vars::name_of(vars, tpv), "__tp_"), _ => false } {
+  if x.tp is TyText && match el_ir::unspan(x.code) { NdVar { n: tpv } => starts_with(el_vars::label(vars, tpv), "__tp_"), _ => false } {
     x = ex(x.code, el_types::without_deps(x.tp));
   }
   if x.tp is TyTrie || x.tp is TyRadix {
@@ -470,8 +470,8 @@ pub fn slice_start(e: el::El, vars: el_vars::Vars, x: Ex, id: text) -> SliceStar
     TyVector { inner: _ } => { match el_ir::unspan(subj) { NdVar { n: sv } => { elem = el_types::with_deps(elem, [sv]); }, _ => {} } },
     // (…as is a struct enum's and a local's text.)
     TyEnum { is_ref: er } => { if er { match el_ir::unspan(subj) { NdVar { n: sv } => { elem = el_types::with_deps(elem, [sv]); }, _ => {} } } },
-    TyText { dep: _ } => { match el_ir::unspan(subj) { NdVar { n: sv } => { if !starts_with(el_vars::name_of(vars, sv), "__ref_") { elem = el_types::with_deps(elem, [sv]); } }, _ => {} } },
-    TyOptional { inner: oi } => { if oi is TyText { match el_ir::unspan(subj) { NdVar { n: sv } => { if !starts_with(el_vars::name_of(vars, sv), "__ref_") { elem = el_types::with_deps(elem, [sv]); } }, _ => {} } } },
+    TyText { dep: _ } => { match el_ir::unspan(subj) { NdVar { n: sv } => { if !starts_with(el_vars::label(vars, sv), "__ref_") { elem = el_types::with_deps(elem, [sv]); } }, _ => {} } },
+    TyOptional { inner: oi } => { if oi is TyText { match el_ir::unspan(subj) { NdVar { n: sv } => { if !starts_with(el_vars::label(vars, sv), "__ref_") { elem = el_types::with_deps(elem, [sv]); } }, _ => {} } } },
     _ => {}
   }
   SliceStart { init: rename_var(init, walk, idx), subj: subj, idx: idx, elem: elem }
@@ -489,9 +489,9 @@ pub fn slice_read(e: el::El, vars: el_vars::Vars, st: SliceStart, rev: boolean =
       for x in items {
         match x {
           NdSet { var } => {
-            if starts_with(el_vars::name_of(vars, var), "_slice_hi") { hiv = var; }
-            if starts_with(el_vars::name_of(vars, var), "_next") { nxt = var; }
-            if starts_with(el_vars::name_of(vars, var), "_slice_lo") { lov = var; }
+            if starts_with(el_vars::label(vars, var), "_slice_hi") { hiv = var; }
+            if starts_with(el_vars::label(vars, var), "_next") { nxt = var; }
+            if starts_with(el_vars::label(vars, var), "_slice_lo") { lov = var; }
           },
           _ => {}
         }
@@ -656,7 +656,7 @@ pub fn slice_null_flag(vars: el_vars::Vars, x: Ex) -> integer {
     NdIter { init: ii } => match ii {
       NdInsert { items } => {
         for st in items {
-          match st { NdSet { var } => { if starts_with(el_vars::name_of(vars, var), "_slice_null") { return var; } }, _ => {} }
+          match st { NdSet { var } => { if starts_with(el_vars::label(vars, var), "_slice_null") { return var; } }, _ => {} }
         }
       },
       _ => {}
@@ -699,8 +699,8 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
       for st in items {
         match st {
           NdSet { var } => {
-            if starts_with(el_vars::name_of(vars, var), "_slice_lo") { lov = var; }
-            if starts_with(el_vars::name_of(vars, var), "_slice_hi") { hiv = var; }
+            if starts_with(el_vars::label(vars, var), "_slice_lo") { lov = var; }
+            if starts_with(el_vars::label(vars, var), "_slice_hi") { hiv = var; }
           },
           _ => {}
         }
@@ -737,7 +737,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   se = el_vars::create_unique(vars, "slice_elm", elem);
   // (`owns_vdb_backing`: a store that holds nothing but this vector may be a view of the source.)
   if rebind {
-    owns = len(vdeps) == 1 && starts_with(el_vars::name_of(vars, vdeps[0]), "__vdb_");
+    owns = len(vdeps) == 1 && starts_with(el_vars::label(vars, vdeps[0]), "__vdb_");
     return ir::NdInsert { items: [
       el::cl(e, "OpClearVector", [ir::NdVar { n: v }]),
       init,
@@ -760,7 +760,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     match init {
       NdInsert { items } => {
         for st in items {
-          match st { NdSet { var } => { if starts_with(el_vars::name_of(vars, var), "_index") { idx = var; } }, _ => {} }
+          match st { NdSet { var } => { if starts_with(el_vars::label(vars, var), "_index") { idx = var; } }, _ => {} }
         }
       },
       _ => {}
@@ -810,7 +810,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     el_vars::set_defined(vars, se);
     // (`materialize_iterator` adds `db` to `v`'s own type: pass 2 stripped a bound local's
     // pass-1 element borrows, while a pass-2 `__iter_vec` temp keeps its element's borrow.)
-    vin = if starts_with(el_vars::name_of(vars, v), "___iter_vec_") || starts_with(el_vars::name_of(vars, v), "___p287_tmp_") { viewed } else { el_types::without_deps(elem) };
+    vin = if starts_with(el_vars::label(vars, v), "___iter_vec_") || starts_with(el_vars::label(vars, v), "___p287_tmp_") { viewed } else { el_types::without_deps(elem) };
     vbt: ir::TypeT = ir::TyVector { inner: vin, dep: [db] };
     el_vars::set_var_type(vars, v, if nflag >= 0 { ir::TyOptional { inner: vbt } } else { vbt });
     // (A text element's temp keeps the type it was minted with — the placeholder, or a pass-1
@@ -1144,7 +1144,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
     if fd >= 0 && !bare_field && link < 0 {
       el_vars::set_skip_free(vars, elm, "parse_vector_inner");
     }
-    if starts_with(el_vars::name_of(vars, v), "__kvb_") || !(dest is NdNull) {
+    if starts_with(el_vars::label(vars, v), "__kvb_") || !(dest is NdNull) {
       el_vars::mark_inline(vars, elm, "unique_elm_var");
     }
   }

@@ -362,7 +362,7 @@ fn placeable_bind(b: ir::Bundle, f: ir::Function, v: integer, fn_nr: integer) ->
   if scope_fn::is_ref_home(f, v) {
     return false;
   }
-  !scope_fn::name(f, v).starts_with("__")
+  !scope_fn::fn_label(f, v).starts_with("__")
 }
 
 // The call's buffer argument and the variables its other arguments name (`admit`'s and
@@ -386,7 +386,7 @@ fn call_head(b: ir::Bundle, bs: Bodies, f: ir::Function, v: integer, fn_nr: inte
     h.why = "the buffer argument is not a variable";
     return h;
   }
-  if !scope_fn::name(f, buf).starts_with("__ref_") {
+  if !scope_fn::fn_label(f, buf).starts_with("__ref_") {
     h.why = "the buffer argument is not a caller work-ref";
     return h;
   }
@@ -519,7 +519,8 @@ fn chain_writes_buffer_inner(b: ir::Bundle, bs: Bodies, fn_nr: integer, buf_idx:
     return false;
   }
   nm = attr!.name;
-  if nm != "__retbuf" && !nm.starts_with("__ref_") {
+  lbl = own::attr_label(attr!);
+  if lbl != "__retbuf" && !lbl.starts_with("__ref_") {
     return false;
   }
   vars = vars_of(b, bs, fn_nr);
@@ -914,7 +915,7 @@ fn put_host(keys: vector<integer>, hosts: vector<integer>, w: integer, host: int
 fn new_record_host(cx_f: ir::Function, ops: Ops, w: integer, val: ir::Node) -> integer {
   match scope_fn::unspan(val) {
     NdCall { def_nr, args } => {
-      if def_nr == ops.new_record && scope_fn::is_compiler_generated(cx_f, w) && scope_fn::name(cx_f, w).starts_with("_elm_") && len(args) > 0 {
+      if def_nr == ops.new_record && scope_fn::is_compiler_generated(cx_f, w) && scope_fn::fn_label(cx_f, w).starts_with("_elm_") && len(args) > 0 {
         return var_of(args[0]!);
       }
     },
@@ -1684,7 +1685,7 @@ fn host_ok(cx: LoopCx, x: integer) -> boolean {
     return !nullable(t) && (t is TyReference || t is TyVector);
   }
   deps = scope_fn::depend(t);
-  len(deps) == 1 && scope_fn::name(cx.f, deps[0]!).starts_with("__vdb_")
+  len(deps) == 1 && scope_fn::fn_label(cx.f, deps[0]!).starts_with("__vdb_")
 }
 
 // port: place_result.rs fn LoopCx::note_element

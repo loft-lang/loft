@@ -466,7 +466,7 @@ impl Parser {
         if !self.first_pass {
             let n_params = (0..self.data.attributes(d_nr))
                 .filter(|&a| {
-                    !self.data.attr_name(d_nr, a).starts_with("__")
+                    !self.data.attr_label(d_nr, a).starts_with("__")
                         && !self.data.def(d_nr).attributes()[a].hidden
                 })
                 .count();
@@ -488,7 +488,7 @@ impl Parser {
         if !self.first_pass {
             let real_params: Vec<usize> = (0..self.data.attributes(d_nr))
                 .filter(|&a| {
-                    !self.data.attr_name(d_nr, a).starts_with("__")
+                    !self.data.attr_label(d_nr, a).starts_with("__")
                         && !self.data.def(d_nr).attributes()[a].hidden
                 })
                 .collect();

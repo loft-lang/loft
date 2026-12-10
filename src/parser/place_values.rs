@@ -66,7 +66,7 @@ impl Parser {
                 self.data.definitions[t_nr as usize].attributes[a].hidden = true;
             }
             self.data.definitions[t_nr as usize].attributes[a].name_made =
-                *kind == crate::variables::NameKind::Made;
+                crate::variables::VarName::new(pname, *kind).is_made();
             let kind = *kind;
             let v = tvars.add_variable(
                 crate::variables::VarName::new(pname, kind),

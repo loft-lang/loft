@@ -176,6 +176,7 @@ pub struct Attribute {
   pub value_const: boolean, // C124 — a value-const field, or a `const` parameter read at every call
   pub work_buffer: boolean, // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
   pub pub_field: boolean, // @PLN187 — a field declared `pub`
+  pub name_made: boolean, // C23-R7 — the compiler made this parameter (`Attribute::label`)
   pub value: vector<Node>,
   pub check: vector<Node>,
   pub check_message: vector<Node>,
@@ -241,6 +242,8 @@ pub struct Variable {
   // `@FR-B-Copy` — the view walk materialised it: its projection binds copy
   // (`Function::is_materialised`): read by both backends' copy arms and the owner witness
   pub materialised: boolean,
+  // C23-R7 — the compiler made it (`Function::made`): a variable read back keeps its kind
+  pub made: boolean,
   // @PLN91 — the deps each earlier bind of it ended with (`Variable::viewed`, the parse's
   // record of what a rebind on one path leaves live on another): read by the scope pass
   pub viewed: vector<integer>,

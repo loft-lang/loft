@@ -490,7 +490,7 @@ fn fills_plain_retbuf(data: &Data, function: &Function, v: u16, f: u32) -> bool 
         && data
             .def(f)
             .hidden_return_buffer_attr()
-            .is_some_and(|b| attrs[b].name == "__retbuf")
+            .is_some_and(|b| attrs[b].label() == "__retbuf")
 }
 
 /// An owner, read as the emitted bind will read it (`Function::owns_its_binding`): its deps
@@ -1528,7 +1528,7 @@ fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
 fn fnref_shared(function: &Function, v: u16) -> bool {
     (0..function.count()).any(|u| {
         u != v
-            && (function.name(u).starts_with("___clos_")
+            && (function.label(u).starts_with("___clos_")
                 || (is_fn_ref(function.tp(u)) && function.tp(u).depend().contains(&v)))
     })
 }

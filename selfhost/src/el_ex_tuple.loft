@@ -553,7 +553,7 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
   pre: vector<ir::Node> = [];
   if mt is TyText {
     held = match el_vars::tp(vars, w) { TyTuple { elems } => elems[tix] ?? mt, _ => mt };
-    borrows = len([for d in el_types::deps(held) if d < len(vars.vars) && !vars.vars[d].argument && !vars.vars[d].name.starts_with("__work_") { d }]) > 0;
+    borrows = len([for d in el_types::deps(held) if d < len(vars.vars) && !vars.vars[d].argument && !el_vars::label(vars, d).starts_with("__work_") { d }]) > 0;
     if borrows {
       wt = el_vars::work_text_p2(vars);
       pre += [el_ir::v_set(wt, val)];
@@ -674,7 +674,7 @@ pub fn member_owned_copy(e: el::El, vars: el_vars::Vars, base: integer, m: ir::N
     return ex(m, t);
   }
   if b is TyText {
-    borrows = len([for d in el_types::deps(t) if d < len(vars.vars) && !vars.vars[d].argument && !vars.vars[d].name.starts_with("__work_") { d }]) > 0;
+    borrows = len([for d in el_types::deps(t) if d < len(vars.vars) && !vars.vars[d].argument && !el_vars::label(vars, d).starts_with("__work_") { d }]) > 0;
     if !borrows {
       return ex(m, t);
     }
@@ -1472,7 +1472,7 @@ pub fn tuple_member_copy_source(e: el::El, val: ir::Node) -> ir::Node? {
 
 fn compound_answers_place(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {
   match el_ir::unspan(v) {
-    NdVar { n: x } => x >= 0 && x < len(vars.vars) && !starts_with(el_vars::name_of(vars, x), "_"),
+    NdVar { n: x } => x >= 0 && x < len(vars.vars) && !starts_with(el_vars::label(vars, x), "_"),
     NdTupleGet { var: b } => b >= 0 && b < len(vars.vars),
     NdCall { def_nr: d } => projection_op(el::def(e, d).name),
     NdIf { t, f } => compound_answers_place(e, vars, t) || compound_answers_place(e, vars, f),

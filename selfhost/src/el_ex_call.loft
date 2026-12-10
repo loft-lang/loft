@@ -237,6 +237,7 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_object::Binding, nm: text)
     }
     at = el_types::close_open(e, at, tbinds);
     na = el::attribute(a.name, at);
+    na.name_made = a.name_made;
     na.value = a.value;
     na.value_const = a.value_const;
     na.hidden = a.hidden;
@@ -506,7 +507,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // A match payload binding a `T` field was decided a view of the subject; bound to `text` it
   // is the owned copy its twin's is.
   for v in f.variables {
-    if (v.name.starts_with("_mv_") || v.name.starts_with("mv_")) && el_types::base(v.type_def[0] ?? ir::TyVoid) is TyText && v.skip_free {
+    if (own::label_of(v).starts_with("_mv_") || own::label_of(v).starts_with("mv_")) && el_types::base(v.type_def[0] ?? ir::TyVoid) is TyText && v.skip_free {
       f.variables[v#index].skip_free = false;
       f.variables[v#index].type_def = [el_types::without_deps(v.type_def[0] ?? ir::TyVoid)];
     }
@@ -711,13 +712,15 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       jc = el::def(e, d).code[0] ?? ir::NdNull;
       jk = 1;
       for v in jf.variables {
-        if v.name.starts_with("___ret_join_") {
+        if own::label_of(v).starts_with("___ret_join_") {
           jk += 1;
         }
       }
       jtmp = len(jf.variables);
       e.b.data.definitions[d].returned = [el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyVoid)];
-      jf.variables += [el_vars::fresh_variable("___ret_join_{jk}", el::def(e, d).returned[0] ?? ir::TyVoid)];
+      jv = el_vars::fresh_variable("___ret_join_{jk}", el::def(e, d).returned[0] ?? ir::TyVoid);
+      jv.made = true;
+      jf.variables += [jv];
       jf.names += [ir::NameNr { name: "___ret_join_{jk}", nr: jtmp, made: true }];
       match jc {
         NdBlock { block } => {
@@ -788,7 +791,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       NdBlock { block: sb } => {
         sbl = sb[0]!;
         for sx in f3.variables {
-          if sx#index >= sbefore && starts_with(sx.name, "__work_c") {
+          if sx#index >= sbefore && starts_with(own::label_of(sx), "__work_c") {
             sbl.operators = [el_ir::v_set(sx#index, ir::NdText { s: "" })] + sbl.operators;
           }
         }
@@ -2098,7 +2101,7 @@ pub fn text_work_buffers(d: ir::Definition) -> integer {
 pub fn view_root(e: el::El, f: ir::Function, n: ir::Node) -> integer {
   match n {
     NdSpan { inner } => view_root(e, f, inner),
-    NdVar { n: v } => if f.variables[v]!.argument && !f.variables[v]!.name.starts_with("__") { v } else { -1 },
+    NdVar { n: v } => if f.variables[v]!.argument && !own::var_label(f, v).starts_with("__") { v } else { -1 },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       // The chain's subject is its first argument.
@@ -2227,7 +2230,7 @@ pub fn answer_borrows(e: el::El, f: ir::Function, code: ir::Node, selfs: vector<
   params: vector<integer> = [];
   for v in f.variables {
     t = el_types::base(v.type_def[0] ?? ir::TyVoid);
-    if v.argument && !v.name.starts_with("__") && (t is TyText || el_ex_assign::dbref_type(t)) {
+    if v.argument && !own::label_of(v).starts_with("__") && (t is TyText || el_ex_assign::dbref_type(t)) {
       params += [v#index];
     }
   }
@@ -2677,7 +2680,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   last_t = if n > 0 { def.attributes[-1].typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
   // `add_defaults` hands a fresh work ref to a left-out record, struct-enum or vector parameter
   // with no default that is hidden or compiler-named (`__…`, a dispatcher's forwarded buffer).
-  promoted = n > 0 && (def.attributes[-1].hidden || (starts_with(def.attributes[-1].name, "__") && el_ir::is_null(def.attributes[-1].value[0] ?? ir::NdNull)));
+  promoted = n > 0 && (def.attributes[-1].hidden || (starts_with(own::attr_label(def.attributes[-1]!), "__") && el_ir::is_null(def.attributes[-1].value[0] ?? ir::NdNull)));
   retbuf = n == len(given) + 1 && promoted && (last_t is TyReference || el_types::struct_enum_def(last_t) >= 0 || (last_t is TyVector && !(def.attributes[-1].work_buffer)));
 
   // `add_defaults`' `&text` arm: each trailing hidden text buffer is a fresh `__work_cN` of
@@ -2992,7 +2995,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // answer is copied out of the buffer, `ref_return`'s D-own-2 — so its call lends nothing
     // through them.  One that only views its parameters keeps them, as Rust does.)
     rdeps = el_types::deps(rp);
-    hidden_dep = len([for hd in rdeps if hd < len(def.attributes) && def.attributes[hd].hidden && !starts_with(def.attributes[hd].name, "__") { 1 }]) > 0;
+    hidden_dep = len([for hd in rdeps if hd < len(def.attributes) && def.attributes[hd].hidden && !starts_with(own::attr_label(def.attributes[hd]!), "__") { 1 }]) > 0;
     visible_dep = len([for vd in rdeps if vd < len(def.attributes) && !def.attributes[vd].hidden { 1 }]) > 0;
     refused_callee = hidden_dep && visible_dep && len([for ri in e.refused_in if ri.fname == def.name { 1 }]) > 0;
     // An argument that is a variable is borrowed itself; any other value lends what its own
@@ -3015,7 +3018,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           NdBlock { block: lb } => {
             if !(lb[0].name == "Object" || lb[0].name == "EnumUnitLit") {
               for x in el_types::deps(types[i] ?? ir::TyVoid) {
-                if !ds.contains(x) && (!(ret is TyOptional) || !starts_with(el_vars::name_of(vars, x), "__")) {
+                if !ds.contains(x) && (!(ret is TyOptional) || !starts_with(el_vars::label(vars, x), "__")) {
                   ds += [x];
                 }
               }
@@ -3023,7 +3026,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           },
           _ => {
             for x in el_types::deps(types[i] ?? ir::TyVoid) {
-              if !ds.contains(x) && (!(ret is TyOptional) || !starts_with(el_vars::name_of(vars, x), "__")) {
+              if !ds.contains(x) && (!(ret is TyOptional) || !starts_with(el_vars::label(vars, x), "__")) {
                 ds += [x];
               }
             }
@@ -3629,7 +3632,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // `build_null_coalesce_default_inner` decides that buffer's flags on this pass all the same.)
   if e.first_pass && el_types::base(x.tp) is TyVector && el_ex_place::vec_lit_len(e, r) > 0 {
     for lv in vars.vars {
-      if lv#index >= first_new && starts_with(lv.name, "_vec_") {
+      if lv#index >= first_new && starts_with(own::label_of(lv), "_vec_") {
         register_default_literal(e, vars, el_ir::v_block([ir::NdVar { n: lv#index }], el_vars::tp(vars, lv#index), "Vector"), if x.code is NdVar { x.tp } else { el_types::base(x.tp) }, borrows: callee_result_borrows(e, x.code));
         break;
       }

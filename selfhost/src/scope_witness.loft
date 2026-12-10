@@ -162,7 +162,7 @@ fn view_walk(b: ir::Bundle, n: ir::Node, projections: vector<integer>, out: vect
 
 fn witness_candidate(f: ir::Function, t: integer) -> boolean {
   t < scope_fn::count(f)
-    && !scope_fn::name(f, t).starts_with("__")
+    && !scope_fn::fn_label(f, t).starts_with("__")
     && !scope_fn::is_argument(f, t)
     && !scope_fn::was_loop_var(f, t)
     && !(scope_fn::tp(f, t) is TyRefVar)
@@ -220,7 +220,7 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
     set_in_loops(code, false, in_loops);
     for v in scope_closure_keep::kept_captures(s.closure_keep) {
       if v < scope_fn::count(f) && !scope_fn::has(in_loops, v) && scope_fn::is_captured(f, v) && scope_capture_builds::has_owner_slot(b, f, v)
-        && !scope_fn::is_argument(f, v) && !scope_fn::name(f, v).starts_with("__") && !scope_fn::was_loop_var(f, v)
+        && !scope_fn::is_argument(f, v) && !scope_fn::fn_label(f, v).starts_with("__") && !scope_fn::was_loop_var(f, v)
         && !(scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null
         && (mat_cap_ok || scope_scan::get(s.views_to_materialise, v) < 0) {
         scope_scan::set_add(cap_witnesses, v);
@@ -229,7 +229,7 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
   }
   if env_variable("LOFT_NO_NCC_WITNESS_HANDOVER") == null {
     for v in loop_coalesce_locals(code, f) {
-      if !scope_fn::is_argument(f, v) && !scope_fn::name(f, v).starts_with("__") && !scope_fn::is_captured(f, v)
+      if !scope_fn::is_argument(f, v) && !scope_fn::fn_label(f, v).starts_with("__") && !scope_fn::is_captured(f, v)
         && !scope_fn::was_loop_var(f, v) && !(scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
         && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null && scope_scan::get(s.views_to_materialise, v) < 0 {
         scope_scan::set_add(minted, v);
@@ -244,7 +244,7 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
         backs = true;
       }
     }
-    if (scope_fn::is_captured(f, v) || backs) && !scope_fn::is_argument(f, v) && !scope_fn::name(f, v).starts_with("__")
+    if (scope_fn::is_captured(f, v) || backs) && !scope_fn::is_argument(f, v) && !scope_fn::fn_label(f, v).starts_with("__")
       && !scope_fn::was_loop_var(f, v) && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null
       && (mat_cap_ok || scope_scan::get(s.views_to_materialise, v) < 0) {
       scope_scan::set_add(cap_witnesses, v);
@@ -259,7 +259,7 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
     branch_bound_locals(code, bbl);
     for v in bbl {
       if scope_scan::get(s.views_to_materialise, v) >= 0 && scope_fn::has(multi, v)
-        && !scope_fn::is_argument(f, v) && !scope_fn::name(f, v).starts_with("__") && !scope_fn::was_loop_var(f, v)
+        && !scope_fn::is_argument(f, v) && !scope_fn::fn_label(f, v).starts_with("__") && !scope_fn::was_loop_var(f, v)
         && (!scope_fn::is_captured(f, v) || scope_capture_builds::has_owner_slot(b, f, v))
         && !(scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
         && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null {
@@ -297,7 +297,7 @@ pub fn coalesce_subject_temp(value: ir::Node, f: ir::Function) -> integer {
     NdVar { n } => n,
     _ => return -1
   };
-  if !scope_fn::name(f, tv).starts_with("__ncc_") {
+  if !scope_fn::fn_label(f, tv).starts_with("__ncc_") {
     return -1;
   }
   for op in ops {
@@ -540,7 +540,7 @@ pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v
     NdBlock { block } => {
       k = len(block[0].operators);
       into_work_ref = k > 0 && match scope_fn::unspan(block[0].operators[k - 1]!) {
-        NdVar { n: r } => r < scope_fn::count(f) && (scope_fn::name(f, r).starts_with("__ref_") || scope_fn::name(f, r).starts_with("__rref_")),
+        NdVar { n: r } => r < scope_fn::count(f) && (scope_fn::fn_label(f, r).starts_with("__ref_") || scope_fn::fn_label(f, r).starts_with("__rref_")),
         _ => false
       };
       !into_work_ref && owned(s, b, u)
@@ -693,7 +693,7 @@ fn held_by_compiler_temp(b: ir::Bundle, value: ir::Node, f: ir::Function) -> boo
       if r >= scope_fn::count(f) || !scope_fn::is_compiler_generated(f, r) {
         return false;
       }
-      nm = scope_fn::name(f, r);
+      nm = scope_fn::fn_label(f, r);
       if nm.starts_with("__ref_") || nm.starts_with("__rref_") || nm.starts_with("__vdb_") || nm.starts_with("__ncc_") {
         return true;
       }
@@ -816,7 +816,7 @@ fn choice_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, calls: vector<intege
       buf = -1;
       for a in args {
         match scope_fn::unspan(a) {
-          NdVar { n: w } => if buf < 0 && w < scope_fn::count(f) && scope_fn::is_compiler_generated(f, w) && !scope_fn::is_argument(f, w) && scope_fn::name(f, w).starts_with("__ref_") {
+          NdVar { n: w } => if buf < 0 && w < scope_fn::count(f) && scope_fn::is_compiler_generated(f, w) && !scope_fn::is_argument(f, w) && scope_fn::fn_label(f, w).starts_with("__ref_") {
             buf = w;
           },
           _ => {}

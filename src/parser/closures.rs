@@ -30,7 +30,7 @@ fn own_build_keeps_its_captures(
     let earlier: Vec<u16> = (0..p.vars.count())
         .filter(|&k| {
             k != w_var
-                && p.vars.name(k).starts_with("___clos_")
+                && p.vars.label(k).starts_with("___clos_")
                 && matches!(p.vars.tp(k).base(), Type::Reference(r, _) if *r == record)
         })
         .collect();

@@ -94,7 +94,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
         continue;
       }
       hook = scope_drops::scope_end_drop(s, b, f, backing);
-      if scope_fn::base(scope_fn::tp(f, backing)) is TyVector || scope_fn::name(f, backing).starts_with("__vdb_") {
+      if scope_fn::base(scope_fn::tp(f, backing)) is TyVector || scope_fn::fn_label(f, backing).starts_with("__vdb_") {
         if hook != null || scope_fn::has(s.drop_transferred, backing) {
           if hook != null {
             ls += [hook!];
@@ -464,7 +464,7 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   adopted = scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, v);
   // `@FR-H-FreeTwice` — the return being swept releases this fn-ref's local records inside its
   // arms (`free_record_in_omitting_arms`).  `LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN=1`.
-  local_records = [for r in carried if r < scope_fn::count(f) && scope_fn::name(f, r).starts_with("___clos_") { r }];
+  local_records = [for r in carried if r < scope_fn::count(f) && scope_fn::fn_label(f, r).starts_with("___clos_") { r }];
   arm_released = len(local_records) > 0 && env_variable("LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN") == null;
   for r in local_records {
     if !scope_fn::has(s.arm_released_records, r) {
@@ -529,7 +529,7 @@ fn fnref_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: v
     v = rel.v;
     records: vector<integer> = [];
     for r in rel.items {
-      if r != v && r < scope_fn::count(f) && scope_fn::name(f, r).starts_with("___clos_") && find_release(ls, s.ops.free_ref, r) >= 0 {
+      if r != v && r < scope_fn::count(f) && scope_fn::fn_label(f, r).starts_with("___clos_") && find_release(ls, s.ops.free_ref, r) >= 0 {
         records += [r];
       }
     }
@@ -649,7 +649,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     || (scope_fn::has(link_delivered, v) && !scope_closure_keep::decides_link(s.closure_keep, v))
     || promoted_holds_v && !promoted_by_identity
     || scope_capture_adoption::closure_record_leaves_frame(s, b, f, v)) && !gated_record;
-  nm = scope_fn::name(f, v);
+  nm = scope_fn::fn_label(f, v);
   // A KEYED work-ref's null init mints a store of its own: a record work-ref is not one.
   // …or a KEYED work-ref, whose null init mints a store of its own (`keyed_null_mints`).
   keyed_owner = binds::owns_keyed_store(scope_fn::tp(f, v)) && binds::keyed_null_mints(f, v) && env_variable("LOFT_NO_KEYED_WORK_REF_OWNS") == null;
@@ -1064,11 +1064,11 @@ fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   }
   adopted: vector<AdoptedRec> = [];
   for fs in sets {
-    if !scope_fn::name(f, fs.big).starts_with("___clos_") {
+    if !scope_fn::fn_label(f, fs.big).starts_with("___clos_") {
       continue;
     }
     for r in scope_fn::deps(f, fs.h) {
-      if r != fs.big && r >= 0 && r < scope_fn::count(f) && scope_fn::name(f, r).starts_with("___clos_") {
+      if r != fs.big && r >= 0 && r < scope_fn::count(f) && scope_fn::fn_label(f, r).starts_with("___clos_") {
         dup = false;
         for ad in adopted {
           if ad.big == fs.big && ad.off == fs.off && ad.r == r {

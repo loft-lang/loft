@@ -307,7 +307,7 @@ fn handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out: vector<int
     NdCall { def_nr, args } => {
       attrs = b.data.definitions[def_nr]!.attributes;
       for a in args {
-        if a#index < len(attrs) && attrs[a#index]!.name.starts_with("__retbuf") {
+        if a#index < len(attrs) && own::attr_label(attrs[a#index]!).starts_with("__retbuf") {
           v = loop_shape::var_of(loop_shape::unspan(a));
           if v >= 0 && handed_temp(f, v) {
             out += [v];

@@ -766,7 +766,7 @@ pub fn register_binding(s: Scopes, v: integer, f: ir::Function) {
     _ => {}
   }
   for d in backings {
-    nm = scope_fn::name(f, d);
+    nm = scope_fn::fn_label(f, d);
     at = position(s.var_order, d);
     if fn_ref && nm.starts_with("___clos_") && at >= 0 {
       remove_at(s.var_order, at);
@@ -1296,7 +1296,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       lift_preamble = match scanned {
         NdInsert { items } => {
           first_lift = match items[0] ?? ir::NdNull {
-            NdSet { var } => scope_fn::name(f, var).starts_with("__lift_"),
+            NdSet { var } => scope_fn::fn_label(f, var).starts_with("__lift_"),
             _ => false
           };
           first_lift || scope_args::is_null_init_preamble(items, f)
@@ -1507,7 +1507,7 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
       // A capture with an owner witness and no owner-slot hand-off: clear the witness once
       // the closure record takes its store.
       cw = get(s.owner_witness, mapped(s, c));
-      if scope_fn::name(f, mapped(s, rec)).starts_with("___clos_") && cw >= 0 {
+      if scope_fn::fn_label(f, mapped(s, rec)).starts_with("___clos_") && cw >= 0 {
         ops: vector<ir::Node> = [];
         ls: vector<ir::Node> = [];
         post: vector<ir::Node> = [];
@@ -1560,7 +1560,7 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
     match scope_fn::unspan(args[2] ?? ir::NdNull) {
       NdInt { n: tp } => if (tp / 32768) % 2 == 1 {
         w = drop_bearing_source(s, args[0] ?? ir::NdNull, f);
-        if w >= 0 && scope_fn::name(f, w).starts_with("__ref_") && !scope_fn::has(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, w)) {
+        if w >= 0 && scope_fn::fn_label(f, w).starts_with("__ref_") && !scope_fn::has(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, w)) {
           set_add(s.drop_transferred, mapped(s, w));
         }
       },
@@ -1841,7 +1841,7 @@ fn ncc_statement_scope(s: Scopes, bl: ir::Block, f: ir::Function) {
       return;
     }
   }
-  if !scope_fn::name(f, t).starts_with("__ncc_") || !(scope_fn::base(scope_fn::tp(f, t)) is TyReference) || scope_fn::is_skip_free(f, t) {
+  if !scope_fn::fn_label(f, t).starts_with("__ncc_") || !(scope_fn::base(scope_fn::tp(f, t)) is TyReference) || scope_fn::is_skip_free(f, t) {
     return;
   }
   for u in 0..scope_fn::count(f) {
@@ -1851,7 +1851,7 @@ fn ncc_statement_scope(s: Scopes, bl: ir::Block, f: ir::Function) {
   }
   holders: vector<integer> = [t];
   for h in scope_inline_returns::ncc_fallback_holders(bl.operators) {
-    if scope_fn::name(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) && !scope_fn::has(holders, h) {
+    if scope_fn::fn_label(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) && !scope_fn::has(holders, h) {
       holders += [h];
     }
   }
@@ -1934,7 +1934,7 @@ fn ncc_turn_block(bl: ir::Block, f: ir::Function, out: vector<integer>) {
   }
   out += [t];
   for h in scope_inline_returns::ncc_fallback_holders(bl.operators) {
-    if scope_fn::name(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) {
+    if scope_fn::fn_label(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) {
       out += [h];
     }
   }
@@ -2076,7 +2076,7 @@ fn record_field_pos(s: Scopes, b: ir::Bundle, f: ir::Function, rec: integer, fie
 pub fn owner_slot_handoff(s: Scopes, b: ir::Bundle, f: ir::Function, rec: integer, c0: integer) -> OwnerHolders? {
   rec_v = mapped(s, rec);
   c = mapped(s, c0);
-  if !scope_fn::name(f, rec_v).starts_with("___clos_") {
+  if !scope_fn::fn_label(f, rec_v).starts_with("___clos_") {
     return null;
   }
   record = match scope_fn::base(scope_fn::tp(f, rec_v)) {

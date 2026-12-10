@@ -306,7 +306,7 @@ fn admit(data: &Data, d_nr: u32, ops: &Ops) -> Result<Shape, &'static str> {
         {
             binds += 1;
             let w = args.get(buf_at).and_then(var_of);
-            if !w.is_some_and(|w| w != buf && vars.name(w).starts_with("__ref_")) {
+            if !w.is_some_and(|w| w != buf && vars.label(w).starts_with("__ref_")) {
                 bad_bind = true;
             }
             if *l != buf && vars.is_argument(*l) {
@@ -360,7 +360,7 @@ fn admit(data: &Data, d_nr: u32, ops: &Ops) -> Result<Shape, &'static str> {
             && !tracked.contains(&r)
         {
             // `__ret_N = <answer>; …; return __ret_N`
-            if !vars.name(r).starts_with("__ret_") {
+            if !vars.label(r).starts_with("__ret_") {
                 return Err("an answer is a local that is not a result");
             }
             code.walk(&mut |n| {
@@ -383,7 +383,7 @@ fn admit(data: &Data, d_nr: u32, ops: &Ops) -> Result<Shape, &'static str> {
             Value::Call(f, _) if data.def(*f).name() == "OpNullRefSentinel" => {}
             v => {
                 if let Some(w) = literal_ref(v, ops) {
-                    if !vars.name(w).starts_with("__ref_") {
+                    if !vars.label(w).starts_with("__ref_") {
                         return Err("a literal built into a named local");
                     }
                     if !minted.contains(&w) {

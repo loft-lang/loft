@@ -89,7 +89,7 @@ pub(super) fn mixed_ownership_locals(
                     // buffer carrying a view of the callee's argument, or a named local.
                     if base != u16::MAX
                         && (base as usize) < function.count() as usize
-                        && !crate::variables::owns_literal_backing_store(function.name(base))
+                        && !crate::variables::owns_literal_backing_store(function.label(base))
                     {
                         viewed.insert(*t);
                     }
@@ -343,7 +343,7 @@ pub(super) fn owner_witness_locals(
     ) {
         if let Value::Set(t, val) = node.unspan()
             && (*t as usize) < function.count() as usize
-            && !function.name(*t).starts_with("__")
+            && !function.label(*t).starts_with("__")
             && !function.is_argument(*t)
             // loft#2131 — a captured local whose record carries an OWNER slot is witnessed
             // like any other: the build hands the witness to that slot.
@@ -452,7 +452,7 @@ pub(super) fn owner_witness_locals(
                 && function.is_captured(v)
                 && has_owner_slot(data, function, v)
                 && !function.is_argument(v)
-                && !function.name(v).starts_with("__")
+                && !function.label(v).starts_with("__")
                 && !function.was_loop_var(v)
                 && !matches!(function.tp(v).base(), Type::RefVar(_))
                 && function.tp(v).base().heap_def_nr().is_some()
@@ -467,7 +467,7 @@ pub(super) fn owner_witness_locals(
     if crate::keys::ncc_witness_handover() {
         for v in loop_coalesce_locals(code, function) {
             if !function.is_argument(v)
-                && !function.name(v).starts_with("__")
+                && !function.label(v).starts_with("__")
                 && !function.is_captured(v)
                 && !function.was_loop_var(v)
                 && !matches!(function.tp(v).base(), Type::RefVar(_))
@@ -499,7 +499,7 @@ pub(super) fn owner_witness_locals(
                 && function.is_captured(v)
                 && has_owner_slot(data, function, v)
                 && !function.is_argument(v)
-                && !function.name(v).starts_with("__")
+                && !function.label(v).starts_with("__")
                 && !function.was_loop_var(v)
                 && !matches!(function.tp(v).base(), Type::RefVar(_))
                 && function.tp(v).base().heap_def_nr().is_some()
@@ -526,7 +526,7 @@ pub(super) fn owner_witness_locals(
                 && function.is_captured(v)
                 && has_owner_slot(data, function, v)
                 && !function.is_argument(v)
-                && !function.name(v).starts_with("__")
+                && !function.label(v).starts_with("__")
                 && !function.was_loop_var(v)
                 && !matches!(function.tp(v).base(), Type::RefVar(_))
                 && function.tp(v).base().heap_def_nr().is_some()
@@ -547,7 +547,7 @@ pub(super) fn owner_witness_locals(
         // right, on `--native` alone.
         if (function.is_captured(v) || builds.backing.values().any(|b| *b == v))
             && !function.is_argument(v)
-            && !function.name(v).starts_with("__")
+            && !function.label(v).starts_with("__")
             && !function.was_loop_var(v)
             // RECORD kinds only, and that boundary is measured rather than assumed.  A vector
             // witness was built — a `Vector`-typed `__own_` handle, admitted here and released
@@ -581,7 +581,7 @@ pub(super) fn owner_witness_locals(
                     materialised_views.contains_key(v)
                         && multi.contains(v)
                         && !function.is_argument(*v)
-                        && !function.name(*v).starts_with("__")
+                        && !function.label(*v).starts_with("__")
                         && !function.was_loop_var(*v)
                         && (!function.is_captured(*v) || has_owner_slot(data, function, *v))
                         && !matches!(function.tp(*v).base(), Type::RefVar(_))
@@ -719,7 +719,7 @@ fn choice_delivering_temps(value: &Value, function: &Function, data: &Data) -> O
                         if (*w as usize) < f.count() as usize
                             && f.is_compiler_generated(*w)
                             && !f.is_argument(*w)
-                            && f.name(*w).starts_with("__ref_") =>
+                            && f.label(*w).starts_with("__ref_") =>
                     {
                         Some(*w)
                     }
@@ -859,8 +859,8 @@ pub(super) fn witness_set_kind(
             let into_work_ref = b.operators.last().is_some_and(|last| {
                 matches!(last.unspan(), Value::Var(r)
                     if (*r as usize) < function.count() as usize
-                        && (function.name(*r).starts_with("__ref_")
-                            || function.name(*r).starts_with("__rref_")))
+                        && (function.label(*r).starts_with("__ref_")
+                            || function.label(*r).starts_with("__rref_")))
             });
             !into_work_ref
                 && matches!(
@@ -925,7 +925,7 @@ pub(super) fn held_by_compiler_temp(value: &Value, function: &Function, data: &D
                     // The `!` unwrap's lift (`{ __lift_N = t; __lift_N }`) holds the store it
                     // took and frees it at its own scope exit, unless it is marked never-free.
                     // `LOFT_NO_LIFT_TEMP_VIEW=1` reads a bind of it as a mint again.
-                    || (function.name(*r).starts_with("__lift_")
+                    || (function.label(*r).starts_with("__lift_")
                         && !function.is_skip_free(*r)
                         && !crate::keys::lift_temp_view_off())
                     // The `!` unwrap's other spelling: a discharged PROJECTION
@@ -934,7 +934,7 @@ pub(super) fn held_by_compiler_temp(value: &Value, function: &Function, data: &D
                     // inline container's `__ref_N`).  It is held where that temporary is; an
                     // `_ncr_N` that took an owned value names no such dep and stays a mint.
                     // `LOFT_NO_NCR_TEMP_VIEW=1` reads a bind of it as a mint again.
-                    || (function.name(*r).starts_with("_ncr_")
+                    || (function.label(*r).starts_with("_ncr_")
                         && !crate::keys::ncr_temp_view_off()
                         && function.tp(*r).depend().iter().any(|&d| {
                             d != *r && held_by_compiler_temp(&Value::Var(d), function, data)
@@ -1198,7 +1198,7 @@ pub(super) fn coalesce_subject_temp(value: &Value, function: &Function) -> Optio
     let Value::Var(t) = present.unspan() else {
         return None;
     };
-    (function.name(*t).starts_with("__ncc_")
+    (function.label(*t).starts_with("__ncc_")
         && b.operators
             .iter()
             .any(|op| matches!(op.unspan(), Value::Set(x, _) if x == t)))

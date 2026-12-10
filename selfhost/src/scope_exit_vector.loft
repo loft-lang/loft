@@ -203,7 +203,7 @@ fn mint_at(b: ir::Bundle, f: ir::Function, stmts: vector<ir::Node>, i: integer, 
     },
     _ => return null
   }
-  if !scope_fn::name(f, vdb).starts_with("__vdb_") || wtp < 0 || wtp > 65535 {
+  if !scope_fn::fn_label(f, vdb).starts_with("__vdb_") || wtp < 0 || wtp > 65535 {
     return null;
   }
   next = stmts[i + 1];
@@ -246,7 +246,7 @@ fn wrapper_holds(b: ir::Bundle, f: ir::Function, vdb: integer, v: integer) -> bo
   if td < 0 || td >= len(b.data.definitions) {
     return false;
   }
-  fields = [for a in b.data.definitions[td]!.attributes if !a.name.starts_with("__") { a }];
+  fields = [for a in b.data.definitions[td]!.attributes if !own::attr_label(a).starts_with("__") { a }];
   if len(fields) != 1 {
     return false;
   }

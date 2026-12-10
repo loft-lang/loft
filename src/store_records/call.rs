@@ -423,8 +423,8 @@ impl Run<'_> {
                         && p.contains(&Pt::Store(k))
                         && !is_link(r)
                         && (record || (keyed && self.keyed_remint_container(x, r)))
-                        && (!self.var_name(r).starts_with("__")
-                            || self.var_name(r).starts_with("___ret_join_"))
+                        && (!self.var_label(r).starts_with("__")
+                            || self.var_label(r).starts_with("___ret_join_"))
                     {
                         gone.push(r);
                     }
@@ -1272,7 +1272,7 @@ impl Run<'_> {
                             && !self.fn_borrowed.get(&v).is_some_and(|b| b.contains(k))
                             && (v >= function.count()
                                 || self.released_records.contains(&v)
-                                || !(super::decide::is_record_name(function.name(v))
+                                || !(super::decide::is_record_name(function.label(v))
                                     || matches!(
                                         function.tp(v).base(),
                                         crate::data::Type::RefVar(_)
@@ -1723,7 +1723,7 @@ impl Run<'_> {
                 let relayed = Self::first_var(args, 0).filter(|&w| {
                     let frame = &self.data.def(self.d_nr).variables;
                     frame.is_argument(w)
-                        && (if frame.name(w) == "__closure" {
+                        && (if frame.label(w) == "__closure" {
                             !crate::env_once!(
                                 std::env::var_os("LOFT_RECORDS_NO_CLOSURE_SLOT_PARAM").is_some()
                             )
@@ -1741,7 +1741,7 @@ impl Run<'_> {
                     // captures are relayed; another holder's slot names a record of its own.
                     let frame = &self.data.def(self.d_nr).variables;
                     let pt = match Self::const_offset(args.get(1)) {
-                        Some(off) if frame.name(w) != "__closure" => Pt::Slot(w, off),
+                        Some(off) if frame.label(w) != "__closure" => Pt::Slot(w, off),
                         _ => Pt::Param(w),
                     };
                     Val {
@@ -2063,7 +2063,7 @@ impl Run<'_> {
         let buffers: BTreeSet<SKey> = args
             .iter()
             .filter_map(|a| match a.unspan() {
-                Value::Var(b) if function.name(*b).starts_with("__ref_") => Some(*b),
+                Value::Var(b) if function.label(*b).starts_with("__ref_") => Some(*b),
                 _ => None,
             })
             .flat_map(|b| Self::stores_of(&Self::pts(&s, b)))

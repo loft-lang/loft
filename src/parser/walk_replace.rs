@@ -1683,7 +1683,7 @@ pub(crate) fn collect_local_links(
 /// the replace (`walk switch`): not a place the view aliases, so an alias collector skips it,
 /// and the view keeps naming the vector it was bound to before.
 pub(crate) fn is_walk_copy(rhs: &Value, vars: &Function) -> bool {
-    matches!(rhs.unspan(), Value::Var(c) if vars.name(*c).starts_with("__walk_cp_"))
+    matches!(rhs.unspan(), Value::Var(c) if vars.label(*c).starts_with("__walk_cp_"))
 }
 
 fn collect_local_view_aliases(
@@ -1773,7 +1773,7 @@ fn record_param_or_capture_replace(
     if !vars.is_argument(place.root) {
         return false;
     }
-    let (slot, rest_steps) = if vars.name(place.root) == "__closure" {
+    let (slot, rest_steps) = if vars.label(place.root) == "__closure" {
         let Some(PlaceStep::Field { offset, .. }) = place.steps.first() else {
             return false;
         };

@@ -10,6 +10,7 @@
 
 use ir;
 use scope_fn;
+use own;
 use ir_pass_tree;
 use ir_same_read;
 
@@ -113,7 +114,7 @@ fn rewrite_in(b: ir::Bundle, f: ir::Function, u: Uses, node: ir::Node, c: Count)
       _ => {}
     }
     // The name and capture tests first: only a comprehension temporary is a candidate.
-    if tmp < 0 || !scope_fn::name(f, tmp).starts_with("_comp_") || scope_fn::is_captured(f, tmp) {
+    if tmp < 0 || !scope_fn::fn_label(f, tmp).starts_with("_comp_") || scope_fn::is_captured(f, tmp) {
       at += 1;
       continue;
     }
@@ -155,7 +156,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     }
     comp = false;
     for v in f.variables {
-      if v.name.starts_with("_comp_") {
+      if own::label_of(v).starts_with("_comp_") {
         comp = true;
       }
     }

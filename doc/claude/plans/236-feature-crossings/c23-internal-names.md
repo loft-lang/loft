@@ -8,6 +8,14 @@ type (C23-R7), after its first form (not entered) was found not to hold.  Built:
 their name; the cells are in [probes/c23-named-hooks/](probes/c23-named-hooks/) (`inside/`,
 `helpers/`, `names/`, `reach/`, `private/`, `door/`).
 
+**What "a release" means for the steps held here (owner, 2026-12-10).**  A daily release counts
+([RELEASE.md § Release cadence](../../RELEASE.md#release-cadence)): a step held "for the release
+after" or "until a release carries it" may go once a daily build carries the step before it.  The PR of 2026-12-10 is that daily
+build for C23: after it the libraries' direction is settled, and the held steps continue on
+2026-12-11 —
+the lower-case exemption for a program's `fn Op…` (C23-R6), which goes with
+C23-R1's old hook spelling.
+
 ## The question, and the goal it serves
 
 The owner (2026-12-09): *"evaluate what we can push out of the namespace that is only used
@@ -301,6 +309,39 @@ an image — and the self-hosted front end's table between its two passes — ke
 self-hosted front end a `Spelled` name lives in the program's table (most of its sites are
 still `Spelled`, and most of those name a program's variable), and every literal compiler
 label it binds or looks up is `Made`.  `inside/v06` belongs with `v02`–`v04` (phase 2).
+
+**Ruled — C23-R12 (owner, 2026-12-10): a leading `_` has one meaning a program can reach.**
+*"The only logic effect for a _e parameter is that we do not warn about it not being used."*
+*"the _ in front of any identifier means that it should not create a warning"*.  A local,
+loop variable or parameter the program names `_x` draws no `never-read`; every other reading
+of a `_` or `__` a program wrote goes — such a name is bound, copied, captured and freed as
+any other.
+
+Phase 2's form: a variable's **label** is its name when the compiler made it and empty when
+the program wrote it (`Function::label`, a parameter's `Attribute::label`).  Every test of a
+compiler prefix or a compiler name reads the label; messages and the C backend's local names
+read the name.  A test that reads the name where it meant the label answers as before for
+every program the corpus holds, so the gate is the corpus diff (each file whose output moves
+must spell a `_` name in its source) and the probes, one per compiler family's label written
+as a program's variable.
+
+Phase 2 built 2026-12-10.  About 400 Rust readers moved onto the label; a destructuring
+`for`'s loop variable is the compiler's (`Function::destructure_label`); a lambda's capture
+context offers only the program's names (`program_names_and_types`), which retired the
+`Spelled` capture lookups; the image stores each kind (`Attribute::name_made` at byte 54,
+`Variable::made` at byte 79, cache format 22), since a parameter or variable read back from
+a cache was otherwise judged by its spelling again.  The probe matrix — 35 compiler
+families written as a program's name, 9 positions each (an element and a field bind, its
+read after a write, a text and a vector local, a loop variable, parameters, a closure
+capture, a record beside a call) — answers as the `qx` control on both backends; before
+phase 2 every family failed the three bind positions and two the capture.  The corpus: 6
+of 3283 files change (IR), 5 (C), each spelling a `_` name, each passing as before on both
+backends; 0 crossings under `LOFT_NAME_KIND=1`.  The `Spelled` sites outside `el_vars` and
+`variables/mod.rs`: 0.  A made variable the compiler marks as the program's (`mark_user_named`:
+the discard `{ _q = value; }`) is the program's to every pass after, as `is_compiler_generated`
+read it before — it stays in the made table, so no written name reaches it.  Loft-in-loft:
+2333 of 2918 programs pass both halves, 0 unexpected (585 on the holdout list).  Graduated to `rules/binding/B-Name/`, two cells:
+`a-leading-underscore-gives-a-name-no-meaning` and `an-underscore-name-is-unused-on-purpose`.
 
 ### What keeps it so
 

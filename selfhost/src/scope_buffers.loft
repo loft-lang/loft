@@ -781,7 +781,7 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
   frees = free_ops(b);
   for x in f.variables {
     av = x#index;
-    if !x.caller_hidden_buf || x.argument || scope_fn::has(f.inline_refs, av) || x.skip_free || !x.name.starts_with("__ref_") {
+    if !x.caller_hidden_buf || x.argument || scope_fn::has(f.inline_refs, av) || x.skip_free || !own::label_of(x).starts_with("__ref_") {
       continue;
     }
     t = scope_fn::tp(f, av);

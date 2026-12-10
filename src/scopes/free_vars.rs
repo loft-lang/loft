@@ -73,7 +73,11 @@ impl Scopes<'_> {
             return false;
         }
         let def = data.def(d_nr);
-        let Some(idx) = def.attributes().iter().position(|a| a.name == "__closure") else {
+        let Some(idx) = def
+            .attributes()
+            .iter()
+            .position(|a| a.label() == "__closure")
+        else {
             return false;
         };
         u16::try_from(idx).is_ok_and(|i| def.returned.depend().contains(&i))
@@ -536,7 +540,7 @@ impl Scopes<'_> {
                     && joins_as_record(function.tp(v))
                 {
                     let n = function.name(v);
-                    if n != "__retbuf"
+                    if function.label(v) != "__retbuf"
                         && !collection_return
                         && let Some(&a) = data.def(self.d_nr).attr_names.get(n)
                         && data.def(self.d_nr).attributes()[a].hidden
@@ -1268,7 +1272,7 @@ impl Scopes<'_> {
             && matches!(expr.unspan(), Value::If(c, _, _)
                 if matches!(c.unspan(), Value::Insert(ops)
                     if ops.first().is_some_and(|o| matches!(o,
-                        Value::Set(v, _) if function.name(*v).starts_with("__lift_")))))
+                        Value::Set(v, _) if function.label(*v).starts_with("__lift_")))))
         {
             // @P378(b) — a heap-returning tail `If` whose CONDITION lifted a
             // ref-temp (`__lift_N = call()`; the branches were not unified to a

@@ -978,7 +978,7 @@ impl Parser {
             let attrs = self.data.attributes(d);
             let harmful = before.iter().any(|&j| {
                 (j as usize) < attrs
-                    && !self.data.attr_name(d, j as usize).starts_with("__")
+                    && !self.data.attr_label(d, j as usize).starts_with("__")
                     && !after.contains(&j)
             });
             let def = self.data.def(d);
@@ -1300,7 +1300,7 @@ impl Parser {
                 continue;
             }
             let name = vars.name(v).to_string();
-            let name_made = vars.name_kind(v) == crate::variables::NameKind::Made;
+            let name_made = vars.made(v);
             if def.attr_names.contains_key(&name) {
                 continue;
             }
@@ -1657,6 +1657,7 @@ impl Parser {
             if c2 > c1 {
                 for a in c1..c2 {
                     let n = self.data.attr_name(d as u32, a);
+                    let label = self.data.attr_label(d as u32, a);
                     // A heap RETURN buffer is NOT on this list, and #675 is why it does
                     // not need to be: `__ref_N` / `__retbuf` growth in pass 2 was a real
                     // divergence (`glb`'s `-> Vec3` is `Unknown` at pass-1 signature time,
@@ -1665,7 +1666,7 @@ impl Parser {
                     // the passes, where every type IS resolved.  This assert stayed strict
                     // through that fix, which is what proves the fix rather than a hole.
                     assert!(
-                        n == "__closure" || n.starts_with("__work_"),
+                        label == "__closure" || label.starts_with("__work_"),
                         "H5 two-pass contract: def `{}` (#{d}) grew a pass-2-only \
                          attribute `{n}` (pass1={c1}, pass2={c2}) that is not a \
                          documented lazy append — a real cross-pass divergence",
@@ -1680,7 +1681,7 @@ impl Parser {
                     // caller is already lowered iff it is this def itself or a def
                     // parsed before it, so that is the condition to reject.
                     assert!(
-                        !n.starts_with("__work_") || !self.h5_has_lowered_caller(d as u32),
+                        !label.starts_with("__work_") || !self.h5_has_lowered_caller(d as u32),
                         "H5 two-pass contract: def `{}` (#{d}) grew a pass-2-only \
                          work buffer `{n}` (pass1={c1}, pass2={c2}) AFTER a call to it \
                          had already been lowered — the call now passes {c1} arguments \

@@ -178,9 +178,11 @@ impl<'a> FnParamTargets<'a> {
 /// return, a tuple item, a branch's answer — and a capturing one as `FnRef(d, …)`.  An integer
 /// is left out only in a slot whose type says it is no function: an argument of a parameter
 /// that is not one (every operator's integer operand), a bind to a variable that is not one,
-/// a return from a function that does not answer one.  Anywhere else it counts, so a literal
-/// that happens to equal a definition's number makes that definition opaque, never the other
-/// way round.  (`FnRefDnr` names a VARIABLE holding a fn-ref, not a definition.)
+/// a return from a function that does not answer one — and a branch's answer or a block's last
+/// value in such a slot, since they stand in it.  Anywhere else it counts, so a literal that
+/// happens to equal a definition's number makes that definition opaque, never the other way
+/// round; the slot is carried through a branch so that a constant a program writes there does
+/// not make a program it does not touch refused.  (`FnRefDnr` names a VARIABLE holding a fn-ref, not a definition.)
 fn note_taken(data: &Data, d_nr: u32, code: &Value, returns_fn: bool, taken: &mut HashSet<u32>) {
     fn visit(
         data: &Data,
@@ -222,6 +224,20 @@ fn note_taken(data: &Data, d_nr: u32, code: &Value, returns_fn: bool, taken: &mu
                 visit(data, d_nr, rhs, slot, returns_fn, taken);
             }
             Value::Return(x) => visit(data, d_nr, x, Some(returns_fn), returns_fn, taken),
+            // A branch's answer and a block's last value stand in the slot the `if` or the
+            // block stands in; a condition is a boolean.
+            Value::If(c, t, e) => {
+                visit(data, d_nr, c, Some(false), returns_fn, taken);
+                visit(data, d_nr, t, fn_slot, returns_fn, taken);
+                visit(data, d_nr, e, fn_slot, returns_fn, taken);
+            }
+            Value::Block(bl) => {
+                let last = bl.operators.len().saturating_sub(1);
+                for (i, op) in bl.operators.iter().enumerate() {
+                    let slot = if i == last { fn_slot } else { None };
+                    visit(data, d_nr, op, slot, returns_fn, taken);
+                }
+            }
             _ => n.for_each_child(&mut |c| visit(data, d_nr, c, None, returns_fn, taken)),
         }
     }

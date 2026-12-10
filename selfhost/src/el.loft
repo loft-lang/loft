@@ -13,6 +13,7 @@ use lex::*;
 use syntax::*;
 use diagnostics;
 use el_walk_rec;
+use own;
 
 // One `(source, name)` key of the definition table (`Data::def_names`).
 pub struct DefName {
@@ -1285,6 +1286,16 @@ pub fn possible(el: El, prefix: text) -> vector<integer> {
     }
   }
   r
+}
+
+// `@FR-B-Name` — `Data::attr_label`: parameter `a` of definition `d`'s label — its name when the
+// compiler made it, empty for one the program declared (and out of range).
+pub fn param_label(e: El, d: integer, a: integer) -> text {
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return "";
+  }
+  x = e.b.data.definitions[d].attributes[a];
+  if x == null { "" } else { own::attr_label(x!) }
 }
 
 // `Data::add_attribute`'s new attribute: mutable and nullable, everything else off.

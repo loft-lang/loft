@@ -957,7 +957,7 @@ fn decl_walk(b: ir::Bundle, f: ir::Function, v: ir::Node, ls: integer, bs: integ
             seen = true;
           }
         }
-        if !seen && !x.name.starts_with("__") && !x.captured && !(t is TyOptional) && rd >= 0 && b.data.definitions[rd]!.def_type == 5 {
+        if !seen && !own::label_of(x).starts_with("__") && !x.captured && !(t is TyOptional) && rd >= 0 && b.data.definitions[rd]!.def_type == 5 {
           out.recs += [LoopRecord { v: var, loop_scope: ls, decl_block: bs, refill: !opt_writes::all_scalar_record(b, rd) }];
         }
       }

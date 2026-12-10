@@ -1760,11 +1760,11 @@ impl Parser {
         // refused as it is outside, and a write binds a local of the lambda's own.  Offered, a
         // loop body's local was shared with the closure after the loop (loft#2523).
         let mut ctx: Vec<(String, Type)> = outer_vars
-            .all_names_and_types()
+            .program_names_and_types()
             .into_iter()
             .filter(|(n, _)| !self.first_bind_targets.contains(n))
             .filter(|(n, _)| {
-                let v = outer_vars.var(crate::variables::VarName::spelled(n));
+                let v = outer_vars.var(crate::variables::VarName::written(n));
                 v == u16::MAX
                     || crate::keys::ended_capture_scope_off()
                     || !self.binding_ended_in(outer_vars, outer_context, v)
@@ -1802,7 +1802,7 @@ impl Parser {
             // closure's mutation is found (`Cannot modify const parameter 'p' from a closure`).
             .filter(|(_, tp)| Self::names_callers_value(tp))
             .filter(|(name, _)| {
-                let v = outer_vars.var(crate::variables::VarName::spelled(name));
+                let v = outer_vars.var(crate::variables::VarName::written(name));
                 if v == u16::MAX {
                     self.capture_const.contains(name)
                 } else {
@@ -1819,7 +1819,7 @@ impl Parser {
             if !matches!(tp.base(), Type::Function(..)) {
                 continue;
             }
-            let v = outer_vars.var(crate::variables::VarName::spelled(name));
+            let v = outer_vars.var(crate::variables::VarName::written(name));
             if v == u16::MAX {
                 continue;
             }
@@ -1866,7 +1866,7 @@ impl Parser {
             return;
         };
         for name in names {
-            let v_nr = self.vars.var(crate::variables::VarName::spelled(&name));
+            let v_nr = self.vars.var(crate::variables::VarName::written(&name));
             if v_nr == u16::MAX || !self.vars.is_argument(v_nr) {
                 continue;
             }
@@ -1907,7 +1907,7 @@ or build a local and use that."
     /// a name the inner lambda declared, or one that is a local here, relays nothing.
     fn relay_nested_captures(&mut self, inner: &[(String, Type)]) {
         for (name, _) in inner {
-            if self.vars.var(crate::variables::VarName::spelled(name)) != u16::MAX {
+            if self.vars.var(crate::variables::VarName::written(name)) != u16::MAX {
                 continue;
             }
             let Some((_, ctype)) = self
@@ -2260,6 +2260,7 @@ or build a local and use that."
                     constant: false,
                     ref_pos: (0, 0),
                     const_pos: (0, 0),
+                    name_made: false,
                 });
                 if !self.lexer.has_token(",") {
                     break;
@@ -2384,6 +2385,7 @@ or build a local and use that."
                 constant: hint_consts.is(i),
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
+                name_made: false,
             })
             .collect();
 
@@ -2764,7 +2766,7 @@ or build a local and use that."
             // Build fn_type for fn_ref_var: visible params (excluding __closure) + ret.
             let n_all_attrs = self.data.attributes(d_nr);
             let has_closure_attr =
-                n_all_attrs > 0 && self.data.attr_name(d_nr, n_all_attrs - 1) == "__closure";
+                n_all_attrs > 0 && self.data.attr_label(d_nr, n_all_attrs - 1) == "__closure";
             let n_visible = if has_closure_attr {
                 n_all_attrs - 1
             } else {
@@ -2839,7 +2841,7 @@ or build a local and use that."
                     .strip_suffix("__clos")
                     .filter(|base| self.data.attr(closure_rec_d, base) != usize::MAX)
                     .map(str::to_string);
-                let v_nr = self.vars.var(crate::variables::VarName::spelled(
+                let v_nr = self.vars.var(crate::variables::VarName::written(
                     fn_ref_half.as_deref().unwrap_or(&cap_name),
                 ));
                 if v_nr != u16::MAX {
@@ -3015,7 +3017,7 @@ or build a local and use that."
                 .def(d_nr)
                 .attributes()
                 .iter()
-                .filter(|a| !a.hidden && a.name != "__closure")
+                .filter(|a| !a.hidden && a.label() != "__closure")
                 .map(|a| a.typedef.clone())
                 .collect();
             let ret = self.data.def(d_nr).returned().clone();
@@ -3097,7 +3099,7 @@ or build a local and use that."
         let mark =
             |p: &mut Self, at: Value| p.cl("OpSetInt4", &[at, Value::Int(0), Value::Int(slot)]);
         match home_tp.base().clone() {
-            Type::Vector(elm, _) if self.vars.name(home).starts_with("__ref_") => {
+            Type::Vector(elm, _) if self.vars.label(home).starts_with("__ref_") => {
                 // Spelled as a PROJECTION of the buffer, not a bare read of it: the slot is the
                 // same, and a projection is what `@FR-O-Latest`'s walk records as the store the
                 // local names (a bare local read is the `(B-Copy)` shape and records none).
@@ -3336,7 +3338,7 @@ or build a local and use that."
         // has no indirection of its own to reuse.
         let names = self.data.def(self.context).scalars_to_box().to_vec();
         for name in &names {
-            let mut v_nr = self.vars.var(crate::variables::VarName::spelled(name));
+            let mut v_nr = self.vars.var(crate::variables::VarName::written(name));
             if v_nr == u16::MAX {
                 continue;
             }
@@ -3522,7 +3524,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // after `test_used` would otherwise have flagged it unused.
         self.vars.mark_used(arg);
         self.vars
-            .remap_name(crate::variables::VarName::spelled(name), shadow);
+            .remap_name(crate::variables::VarName::written(name), shadow);
         Some(shadow)
     }
 
@@ -3578,7 +3580,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             return;
         };
         for name in self.data.def(parent_d).scalars_to_box().to_vec() {
-            let v_nr = self.vars.var(crate::variables::VarName::spelled(&name));
+            let v_nr = self.vars.var(crate::variables::VarName::written(&name));
             // `RefVar` is the fact: this binding already carries its own indirection.
             if v_nr == u16::MAX || !matches!(self.vars.tp(v_nr), Type::RefVar(_)) {
                 continue;
@@ -3624,7 +3626,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if self.data.attr(rec, base) == usize::MAX {
                     continue;
                 }
-                let v_nr = self.vars.var(crate::variables::VarName::spelled(base));
+                let v_nr = self.vars.var(crate::variables::VarName::written(base));
                 if v_nr != u16::MAX && self.vars.fn_lambda_of(v_nr).is_none() {
                     let fn_rec = self.fn_record_def();
                     self.data.retype_capture_attr(
@@ -3666,7 +3668,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.vars
             .rename_binding(v_nr, crate::variables::VarName::made(&new_name));
         let local = self.vars.add_variable(
-            crate::variables::VarName::spelled(name),
+            crate::variables::VarName::written(name),
             &Type::Text(Deps::none()),
             &mut self.lexer,
         );
@@ -3719,7 +3721,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if matches!(self.data.attr_type(rec, a).base(), Type::Function(..))
                     && !name.starts_with("__")
                     && self.data.attr(rec, &format!("{name}__clos")) != usize::MAX
-                    && let v = self.vars.var(crate::variables::VarName::spelled(&name))
+                    && let v = self.vars.var(crate::variables::VarName::written(&name))
                     && v != u16::MAX
                     && self.vars.is_argument(v)
                 {
@@ -3733,7 +3735,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if name.starts_with("__") {
                     continue;
                 }
-                let v = self.vars.var(crate::variables::VarName::spelled(&name));
+                let v = self.vars.var(crate::variables::VarName::written(&name));
                 if v == u16::MAX {
                     continue;
                 }
@@ -3823,7 +3825,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         for name in &scalars {
             // The same exemption `finalize_capture_storage` applies: a binding that already
             // carries its own indirection (a hidden `&text` out-parameter) must stay inline.
-            let v_nr = self.vars.var(crate::variables::VarName::spelled(name));
+            let v_nr = self.vars.var(crate::variables::VarName::written(name));
             if v_nr != u16::MAX && matches!(self.vars.tp(v_nr), Type::RefVar(_)) {
                 continue;
             }
@@ -4199,7 +4201,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         let src_id = if destructure_names.is_some() {
             let pos = self.lexer.peek().position;
-            format!("__destructure_t_{}_{}", pos.line, pos.pos)
+            self.vars.destructure_label(pos.line, pos.pos)
         } else if let Some(id) = self.lexer.has_identifier() {
             id
         } else {
@@ -6281,7 +6283,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         {
             return true;
         }
-        if self.vars.name(vec).starts_with("__vplace") {
+        if self.vars.label(vec).starts_with("__vplace") {
             let deps = self.vars.tp(vec).depend();
             return if deps.is_empty() {
                 self.ir_has_user_call(val)
@@ -7859,7 +7861,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             && !matches!(
                 args.first().map(Value::unspan),
                 Some(Value::Var(v)) if *v == self.closure_param
-                    || (*v < self.vars.count() && self.vars.name(*v) == "__closure")
+                    || (*v < self.vars.count() && self.vars.label(*v) == "__closure")
             )
     }
 
@@ -7885,7 +7887,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         *o == self.data.def_nr("OpGetDbRef")
             && matches!(
                 args.first().map(Value::unspan),
-                Some(Value::Var(v)) if *v < self.vars.count() && self.vars.name(*v) == "__closure"
+                Some(Value::Var(v)) if *v < self.vars.count() && self.vars.label(*v) == "__closure"
             )
     }
 
@@ -9046,7 +9048,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// member of a tuple local, or a record projection.  `@FR-T-Cons`.
     fn compound_answers_place(&self, v: &Value) -> bool {
         match v.unspan() {
-            Value::Var(x) => *x < self.vars.count() && !self.vars.name(*x).starts_with('_'),
+            Value::Var(x) => *x < self.vars.count() && !self.vars.label(*x).starts_with('_'),
             Value::TupleGet(b, _) => *b < self.vars.count(),
             Value::Call(d, _) => crate::use_analysis::is_projection_op(&self.data, *d),
             Value::If(_, t, e) => self.compound_answers_place(t) || self.compound_answers_place(e),
@@ -9693,7 +9695,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 let guarded = |vars: &crate::variables::Function, d: u16| {
                     vars.is_skip_free(d)
                         && vars.is_inline_ref(d)
-                        && vars.name(d).starts_with("__vdb")
+                        && vars.label(d).starts_with("__vdb")
                 };
                 // Borrowed first: `vector_db_init` runs at every vector write.
                 let any = self
@@ -10524,7 +10526,7 @@ fn collect_mutated_captures(
     // closure record (`captured_names[fld_idx]`).
     let mut closure_param: Option<u16> = None;
     for v in 0..variables.count() {
-        if variables.name(v) == "__closure" {
+        if variables.label(v) == "__closure" {
             closure_param = Some(v);
             break;
         }
@@ -12234,6 +12236,6 @@ fn object_work_ref(v: &Value, vars: &crate::variables::Function) -> Option<u16> 
     let Value::Var(w) = bl.operators.last()?.unspan() else {
         return None;
     };
-    let n = vars.name(*w);
+    let n = vars.label(*w);
     (n.starts_with("__ref_") || n.starts_with("__rref_")).then_some(*w)
 }

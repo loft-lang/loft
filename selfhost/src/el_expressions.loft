@@ -66,7 +66,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       if !e.first_pass {
         cdef0 = el::def(e, cd0);
         cattrs0 = cdef0.attributes;
-        takes_buf0 = len(cattrs0) > 0 && cattrs0[-1]!.hidden && cattrs0[-1]!.name == "__retbuf" && len(ca0) == len(cattrs0);
+        takes_buf0 = len(cattrs0) > 0 && cattrs0[-1]!.hidden && own::attr_label(cattrs0[-1]!) == "__retbuf" && len(ca0) == len(cattrs0);
         cret0 = cdef0.returned[0] ?? ir::TyVoid;
         rtd0 = match el_types::base(cret0) { TyReference { n: rtdn } => if starts_with(el::def(e, rtdn).name, "__tuple<") { rtdn } else { -1 }, _ => -1 };
         borrowed0 = len([for rd0 in el_types::deps(cret0) if rd0 >= 0 && rd0 < len(cattrs0) && !cattrs0[rd0]!.hidden { rd0 }]) > 0;
@@ -88,7 +88,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
             NdCall { def_nr: cd, args: ca } => {
               cdef = el::def(e, cd);
               cattrs = cdef.attributes;
-              takes_buf = len(cattrs) > 0 && cattrs[-1]!.hidden && cattrs[-1]!.name == "__retbuf" && len(ca) == len(cattrs);
+              takes_buf = len(cattrs) > 0 && cattrs[-1]!.hidden && own::attr_label(cattrs[-1]!) == "__retbuf" && len(ca) == len(cattrs);
               cret = cdef.returned[0] ?? ir::TyVoid;
               same_td = match el_types::base(cret) { TyReference { n: rtd } => rtd == td, _ => false };
               borrowed = len([for rd in el_types::deps(cret) if rd >= 0 && rd < len(cattrs) && !cattrs[rd]!.hidden { rd }]) > 0;
@@ -393,7 +393,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // `text_return` below makes the hidden `&text` buffer.  On both passes, so pass 2 reaches the
   // answer pass 1 published (the attribute it minted).  A lambda's text buffer is not carried.
   tret_made = false;
-  match b.code { NdBlock { block } => { tret_made = len(block[0].operators) > 0 && match el_ir::unspan(el_ir::last(block[0].operators)) { NdVar { n } => starts_with(el_vars::name_of(vars, n), "___tret_"), _ => false }; }, _ => {} }
+  match b.code { NdBlock { block } => { tret_made = len(block[0].operators) > 0 && match el_ir::unspan(el_ir::last(block[0].operators)) { NdVar { n } => starts_with(el_vars::label(vars, n), "___tret_"), _ => false }; }, _ => {} }
   dd = el::def(e, e.context);
   if !place_ret && !tret_made && el_types::base(result) is TyText && dd.def_type != el::DT_GENERIC && (e.first_pass || def_has_attr_prefix(dd, "___acc")) {
     match b.code {
@@ -595,6 +595,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           }
         }
         ga = el::attribute(el_vars::name_of(vars, tv), el_types::without_deps(el_types::base(result)));
+        ga.name_made = el_vars::made(vars, tv);
         ga.hidden = true;
         e.b.data.definitions[e.context].attributes += [ga];
         el_vars::become_argument(vars, tv);
@@ -978,7 +979,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   if rb >= 0 && !mat_tail && !renamed_now && attr_nr(el::def(e, e.context), "__retbuf") < 0 {
     cbuf = el_ex_null::return_buffer(e, vars);
     cbl = match code { NdBlock { block: cbb } => cbb[0], _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
-    if cbuf >= 0 && starts_with(el_vars::name_of(vars, cbuf), "__ref_") && len(cbl.operators) > 0 {
+    if cbuf >= 0 && starts_with(el_vars::label(vars, cbuf), "__ref_") && len(cbl.operators) > 0 {
       match el_ir::unspan(cbl.operators[-1]) {
         NdCall { def_nr: ctd, args: cta } => {
           cw = el_ex_base::hidden_ref_arg(vars, cta);
@@ -1331,9 +1332,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
                 // (`RetPromotion::Bind` for a named local: it keeps its own store and is copied
                 // into the buffer at the return — one that views a local, and one that owns
                 // its record, alike.  A parameter at the tail merges its borrow: not carried.)
-                ret_join_tv = starts_with(el_vars::name_of(vars, tv), "___ret_join_");
+                ret_join_tv = starts_with(el_vars::label(vars, tv), "___ret_join_");
                 is_mv = !ret_join_tv && el_ex_copy::views_local(vars, tv) && expr_tail && el_ex_copy::record_result(result);
-                may_alias = !is_mv && el_vars::name_of(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
+                may_alias = !is_mv && el_vars::label(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
                 copy = if !vars.vars[tv].argument { el_ex_null::copy_into_buffer(e, vars, el_ir::last(bl.operators), tv, buf, result, may_alias: may_alias) } else { null };
                 if copy != null && ret_join_tv {
                   el_trace::retpromo(e, vars, rb, "Bind");
@@ -1366,7 +1367,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             NdIf { cond: _, t: _, f: _ } => {
               rtd = struct_ref(e, el_types::base(result));
               if rtd >= 0 && branch_locals(e, vars, el_ir::last(bl.operators), buf) > 0 {
-                bmay_alias = el_vars::name_of(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
+                bmay_alias = el_vars::label(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
                 barms = el_ex_copy::copy_arms(e, vars, el_ir::last(bl.operators), buf, rtd, el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]), may_alias: bmay_alias);
                 if barms != null {
                   bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), barms!);
@@ -1742,7 +1743,7 @@ fn coalesce_view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body_tp: i
 // was copied into; on the first, where this port has typed no borrow yet, the syntax says so.
 fn reads_call_temp(e: el::El, vars: el_vars::Vars, ts: integer, body_tp: ir::TypeT) -> boolean {
   for d in el_types::deps(body_tp) {
-    if d >= 0 && d < len(vars.vars) && !vars.vars[d].argument && starts_with(el_vars::name_of(vars, d), "__ref_") {
+    if d >= 0 && d < len(vars.vars) && !vars.vars[d].argument && starts_with(el_vars::label(vars, d), "__ref_") {
       return true;
     }
   }
@@ -1763,7 +1764,7 @@ fn enum_view_local_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, result: 
     return false;
   }
   match el_ir::unspan(raw_tail(code)) {
-    NdVar { n: v } => !vars.vars[v].argument && !starts_with(el_vars::name_of(vars, v), "___ret_join_") && ls_views_local(e, vars, [v]),
+    NdVar { n: v } => !vars.vars[v].argument && !starts_with(el_vars::label(vars, v), "___ret_join_") && ls_views_local(e, vars, [v]),
     _ => false
   }
 }
@@ -1780,7 +1781,7 @@ fn coalesce_bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body_tp: i
   block = match el_ir::unspan(raw_tail(code)) { NdBlock { block: nb } => nb[0].name == "ncc", _ => false };
   local = false;
   for d in el_types::deps(body_tp) {
-    if d >= 0 && d < len(vars.vars) && !vars.vars[d].argument && !(starts_with(el_vars::name_of(vars, d), "__ncc_") && len(el_types::deps(el_vars::tp(vars, d))) == 0) {
+    if d >= 0 && d < len(vars.vars) && !vars.vars[d].argument && !(starts_with(el_vars::label(vars, d), "__ncc_") && len(el_types::deps(el_vars::tp(vars, d))) == 0) {
       local = true;
     }
   }
@@ -2155,7 +2156,7 @@ pub fn work_buffer_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node) -> 
   }
   authored = false;
   for a in d.attributes {
-    if !starts_with(a.name, "__work_") && !starts_with(a.name, "__ref_") {
+    if !starts_with(own::attr_label(a), "__work_") && !starts_with(own::attr_label(a), "__ref_") {
       authored = true;
     }
   }
@@ -2163,12 +2164,12 @@ pub fn work_buffer_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node) -> 
     return false;
   }
   for v in vars.vars {
-    if v.argument || starts_with(v.name, "_") {
+    if v.argument || starts_with(own::label_of(v), "_") {
       continue;
     }
     match v.type_def[0] {
       TyVector { inner, dep } => {
-        if len(dep) == 1 && is_scalar(inner) && starts_with(el_vars::name_of(vars, dep[0]), "__vdb_") && work_buffer_admits(e, code, v#index, dep[0]) {
+        if len(dep) == 1 && is_scalar(inner) && starts_with(el_vars::label(vars, dep[0]), "__vdb_") && work_buffer_admits(e, code, v#index, dep[0]) {
           return true;
         }
       },
@@ -2331,22 +2332,23 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       if el_vars::was_loop_var(vars, v) && !vars.vars[v].argument {
         continue;
       }
-      if !e.first_pass && !starts_with(nm, "_") {
+      if !e.first_pass && !starts_with(el_vars::label(vars, v), "_") {
         continue;
       }
       // (loft#2286, loft#1616: on the second pass a pooled `__work_N` is promoted only where the
       // first pass promoted it — its number follows the pool, not the role — and another
       // compiler temp only where the first pass published no hidden text buffer.)
-      if !e.first_pass && !starts_with(el::def(e, d).name, "i_") && (starts_with(nm, "__work_") || len([for pa in el::def(e, d).attributes if pa.hidden && ((pa.typedef[0] ?? ir::TyVoid) is TyRefVar) { pa }]) > 0) {
+      if !e.first_pass && !starts_with(el::def(e, d).name, "i_") && (starts_with(el_vars::label(vars, v), "__work_") || len([for pa in el::def(e, d).attributes if pa.hidden && ((pa.typedef[0] ?? ir::TyVoid) is TyRefVar) { pa }]) > 0) {
         continue;
       }
       // (…and a lambda's compiler temp on the first pass too, once the lambda holds a hidden text
       // buffer — its `__work_ret`, or a local a `return` promoted: the temp is copied into it.)
-      if e.first_pass && starts_with(el::def(e, d).name, "n___lambda_") && starts_with(nm, "_") && len([for pa2 in el::def(e, d).attributes if pa2.hidden && ((pa2.typedef[0] ?? ir::TyVoid) is TyRefVar) { pa2 }]) > 0 {
+      if e.first_pass && starts_with(el::def(e, d).name, "n___lambda_") && starts_with(el_vars::label(vars, v), "_") && len([for pa2 in el::def(e, d).attributes if pa2.hidden && ((pa2.typedef[0] ?? ir::TyVoid) is TyRefVar) { pa2 }]) > 0 {
         continue;
       }
       na = el::attribute(nm, stack);
       na.hidden = true;
+      na.name_made = el_vars::made(vars, v);
       e.b.data.definitions[d].attributes += [na];
       el_vars::become_argument(vars, v);
       dep += [len(el::def(e, d).attributes) - 1];
@@ -2362,7 +2364,7 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
   if starts_with(el::def(e, d).name, "n___lambda_") {
     held = false;
     for ha in el::def(e, d).attributes {
-      if ha.hidden && (ha.typedef[0]) is TyRefVar && ha.name != "__work_ret" {
+      if ha.hidden && (ha.typedef[0]) is TyRefVar && own::attr_label(ha) != "__work_ret" {
         held = true;
       }
     }
@@ -2370,6 +2372,7 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
     if e.first_pass && !held && wa < 0 {
       na = el::attribute("__work_ret", stack);
       na.hidden = true;
+      na.name_made = true;
       e.b.data.definitions[d].attributes += [na];
       wa = len(el::def(e, d).attributes) - 1;
       // (The result names the buffer from the pass that made it: a spelled lambda keeps that
@@ -2391,7 +2394,7 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
 // Has this definition an attribute whose name starts with `prefix` (`def_has_acc_attr`)?
 pub fn def_has_attr_prefix(def: ir::Definition, prefix: text) -> boolean {
   for a in def.attributes {
-    if starts_with(a.name, prefix) {
+    if starts_with(own::attr_label(a), prefix) {
       return true;
     }
   }
@@ -2460,7 +2463,7 @@ pub fn arm_yields_text(n: ir::Node) -> boolean {
 // `def_has_tret_attr`: did pass 1 bind this function's tail to a `___tret` buffer?
 pub fn def_has_tret_attr(def: ir::Definition) -> boolean {
   for a in def.attributes {
-    if starts_with(a.name, "___tret") {
+    if starts_with(own::attr_label(a), "___tret") {
       return true;
     }
   }
@@ -2570,7 +2573,7 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   // first pass `ls` is `[__ncc_N]`, which `classify_ret_promotion` renames onto the return buffer.
   if e.first_pass && v == -1 && (tail is NdNull) && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 1 {
     nd0 = el_types::deps(vars.tail_tp[0]!)[0]!;
-    if nd0 >= 0 && nd0 < len(vars.vars) && !vars.vars[nd0].argument && starts_with(el_vars::name_of(vars, nd0), "__ncc_") && len(el_types::deps(el_vars::tp(vars, nd0))) == 0 && !el_ex_null::made_in_loop(e, vars, nd0) {
+    if nd0 >= 0 && nd0 < len(vars.vars) && !vars.vars[nd0].argument && starts_with(el_vars::label(vars, nd0), "__ncc_") && len(el_types::deps(el_vars::tp(vars, nd0))) == 0 && !el_ex_null::made_in_loop(e, vars, nd0) {
       v = nd0;
     }
   }
@@ -2587,7 +2590,7 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   if was_match && v < 0 && len(mps) > 0 && len(match_deps) > 1 {
     mnon: vector<integer> = [for md in match_deps if md >= 0 && md < len(vars.vars) && !vars.vars[md].argument && len(el_types::deps(el_vars::tp(vars, md))) == 0 && !el_ex_null::made_in_loop(e, vars, md) { md }];
     if len(mnon) == 1 {
-      if starts_with(el_vars::name_of(vars, mnon[0]!), "__ncc_") {
+      if starts_with(el_vars::label(vars, mnon[0]!), "__ncc_") {
         v = mnon[0]!;
       } else if !work_ref(vars, mnon[0]!) {
         v = rename_candidate(e, vars, code, ir::NdVar { n: mnon[0]! });
@@ -2597,7 +2600,7 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   // (Several, every one a call's work ref (`["__ref_1", "__ref_2"]`): the first, ascending, is
   // renamed onto the buffer and the others stay their own — the buffer is bound by then
   // (`SkipJoinArm`).)
-  if was_match && v == -1 && len(mps) == 0 && len(match_deps) > 1 && len([for md in match_deps if md >= len(vars.vars) || !starts_with(el_vars::name_of(vars, md), "__ref_") { 1 }]) == 0 {
+  if was_match && v == -1 && len(mps) == 0 && len(match_deps) > 1 && len([for md in match_deps if md >= len(vars.vars) || !starts_with(el_vars::label(vars, md), "__ref_") { 1 }]) == 0 {
     v = match_deps[0]!;
     for md in match_deps {
       if md < v {
@@ -2612,7 +2615,7 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   if v >= 0 && match el_types::base(el_vars::tp(vars, v)) { TyReference { n: vd } => el::def(e, vd).def_type == el::DT_ENUM_VALUE && el_types::struct_enum_def(el::def(e, e.context).returned[0] ?? ir::TyVoid) >= 0, _ => false } {
     v = -1;
   }
-  if v >= 0 && !starts_with(el_vars::name_of(vars, v), "__vdb_") && !el_types::is_unknown(el_types::base(el_vars::tp(vars, v))) && !el_types::is_equal(e, el_types::base(el_vars::tp(vars, v)), el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid)) {
+  if v >= 0 && !starts_with(el_vars::label(vars, v), "__vdb_") && !el_types::is_unknown(el_types::base(el_vars::tp(vars, v))) && !el_types::is_equal(e, el_types::base(el_vars::tp(vars, v)), el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid)) {
     v = -1;
   }
   if v >= 0 {
@@ -2680,7 +2683,7 @@ pub fn arms_rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, n: 
     // call's buffer (measured: `proof` in O-Buffer against `fresh_or_param` in R-TailSelf).)
     // A parameter handed back is `MergeAttr`, classified apart from the other arms' candidates:
     // it takes no buffer and leaves the rename to them (`if c { w } else { fresh }`).
-    NdVar { n: pv } => if vars.vars[pv].argument && attr_nr(el::def(e, e.context), el_vars::name_of(vars, pv)) >= 0 { -3 } else if !vars.vars[pv].argument && !starts_with(el_vars::name_of(vars, pv), "_") && !ls_views_local(e, vars, [pv]) && el_ex_copy::views_an_argument(vars, pv) { -4 } else { rename_candidate(e, vars, code, n) },
+    NdVar { n: pv } => if vars.vars[pv].argument && attr_nr(el::def(e, e.context), el_vars::name_of(vars, pv)) >= 0 { -3 } else if !vars.vars[pv].argument && !starts_with(el_vars::label(vars, pv), "_") && !ls_views_local(e, vars, [pv]) && el_ex_copy::views_an_argument(vars, pv) { -4 } else { rename_candidate(e, vars, code, n) },
     _ => rename_candidate(e, vars, code, n)
   }
 }
@@ -2736,7 +2739,7 @@ pub fn rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, x: ir::N
   };
   match x0 {
     NdVar { n } => {
-      if !vars.vars[n].argument && !starts_with(el_vars::name_of(vars, n), "_") && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 {
+      if !vars.vars[n].argument && !starts_with(el_vars::label(vars, n), "_") && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 {
         return n;
       }
     },
@@ -2871,7 +2874,7 @@ fn arm_hands_back(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
     },
     // (A `??` or `!` holder viewing a parameter hands that parameter back — `["h"]`; a user
     // local viewing one is its own value, copied.)
-    NdVar { n: v } => (vars.vars[v].argument && !hidden_param(e, vars, v)) || ((starts_with(el_vars::name_of(vars, v), "__ncc_") || starts_with(el_vars::name_of(vars, v), "_ncr_")) && len([for hd in el_types::deps(el_vars::tp(vars, v)) if hd < len(vars.vars) && vars.vars[hd].argument && !hidden_param(e, vars, hd) { hd }]) > 0),
+    NdVar { n: v } => (vars.vars[v].argument && !hidden_param(e, vars, v)) || ((starts_with(el_vars::label(vars, v), "__ncc_") || starts_with(el_vars::label(vars, v), "_ncr_")) && len([for hd in el_types::deps(el_vars::tp(vars, v)) if hd < len(vars.vars) && vars.vars[hd].argument && !hidden_param(e, vars, hd) { hd }]) > 0),
     NdCall { def_nr, args: _ } => {
       nm = el::def(e, def_nr).name;
       if starts_with(nm, "n_") || starts_with(nm, "t_") {
@@ -3109,7 +3112,7 @@ pub fn body_tail(code: ir::Node) -> ir::Node {
 }
 
 pub fn work_ref(vars: el_vars::Vars, v: integer) -> boolean {
-  starts_with(el_vars::name_of(vars, v), "__ref_")
+  starts_with(el_vars::label(vars, v), "__ref_")
 }
 
 // An `if` tail whose every arm builds its record into a call's hidden `__ref_N` buffer — the
@@ -3301,7 +3304,7 @@ pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -
   // The `___ret_join_N` a borrowing branch tail was bound to (`tail_is_borrowing_branch`): the
   // result borrows the parameters its arms answer (`MergeAttr`); each arm is copied through its
   // own temp by the scope pass's join-arm lift, not here.
-  if starts_with(el_vars::name_of(vars, v), "___ret_join_") {
+  if starts_with(el_vars::label(vars, v), "___ret_join_") {
     for x in el_types::deps(el_vars::tp(vars, v)) {
       pa = if vars.vars[x].argument { attr_nr(el::def(e, d), el_vars::name_of(vars, x)) } else { -1 };
       if pa >= 0 && !dep.contains(pa) {
@@ -3736,7 +3739,7 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   if e.first_pass {
     for bv1 in el_ex_deliver::branch_arms(el_ir::unspan(el_ir::last(bl.operators)), []) {
       if match el_ir::unspan(join_leaf(bv1)) {
-        NdVar { n: bvv1 } => bvv1 >= 0 && bvv1 < len(vars.vars) && !vars.vars[bvv1].argument && !starts_with(el_vars::name_of(vars, bvv1), "__ref_") && !starts_with(el_vars::name_of(vars, bvv1), "__rref_"),
+        NdVar { n: bvv1 } => bvv1 >= 0 && bvv1 < len(vars.vars) && !vars.vars[bvv1].argument && !starts_with(el_vars::label(vars, bvv1), "__ref_") && !starts_with(el_vars::label(vars, bvv1), "__rref_"),
         _ => false
       } {
         bvv1_nr = match el_ir::unspan(join_leaf(bv1)) { NdVar { n: bvv1a } => bvv1a, _ => -1 };
@@ -3769,7 +3772,7 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   }
   for bv2 in el_ex_deliver::branch_arms(el_ir::unspan(el_ir::last(bl.operators)), []) {
     if match el_ir::unspan(join_leaf(bv2)) {
-      NdVar { n: bvv2 } => bvv2 >= 0 && bvv2 < len(vars.vars) && !vars.vars[bvv2].argument && !starts_with(el_vars::name_of(vars, bvv2), "__ref_") && !starts_with(el_vars::name_of(vars, bvv2), "__rref_"),
+      NdVar { n: bvv2 } => bvv2 >= 0 && bvv2 < len(vars.vars) && !vars.vars[bvv2].argument && !starts_with(el_vars::label(vars, bvv2), "__ref_") && !starts_with(el_vars::label(vars, bvv2), "__rref_"),
       _ => false
     } {
       bvv2_nr = match el_ir::unspan(join_leaf(bv2)) { NdVar { n: bvv2a } => bvv2a, _ => -1 };
@@ -3927,7 +3930,7 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
       // answer.
       if !e.first_pass {
         for ev in vars.vars {
-          if starts_with(ev.name, "_elm_") {
+          if starts_with(own::label_of(ev), "_elm_") {
             el_vars::mark_inline(vars, ev#index, "unique_elm_var");
           }
         }
@@ -3942,11 +3945,11 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
       elm_ws: vector<integer> = [];
       for wr in vars.work_refs {
         wt = el_vars::tp(vars, wr);
-        borrows = len(el_types::deps(wt)) > 0 && !vars.vars[wr].caller_hidden_buf && !starts_with(vars.vars[wr].name, "__ncc_");
+        borrows = len(el_types::deps(wt)) > 0 && !vars.vars[wr].caller_hidden_buf && !starts_with(el_vars::label(vars, wr), "__ncc_");
         if vars.vars[wr].argument || vars.inline_refs.contains(wr) || borrows || rot_partner(vars, wr) {
           continue;
         }
-        if starts_with(vars.vars[wr].name, "_elm_") {
+        if starts_with(el_vars::label(vars, wr), "_elm_") {
           elm_ws += [wr];
           continue;
         }
@@ -4082,7 +4085,7 @@ fn rot_partner(vars: el_vars::Vars, v: integer) -> boolean {
 // Does the tree read a member of a by-value tuple parameter's shadow (`__tp_p.0`)?
 fn reads_tuple_shadow(vars: el_vars::Vars, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdTupleGet { var, idx: _ } => starts_with(el_vars::name_of(vars, var), "__tp_"),
+    NdTupleGet { var, idx: _ } => starts_with(el_vars::label(vars, var), "__tp_"),
     _ => {
       for ch in el_ir::children(el_ir::unspan(n)) {
         if reads_tuple_shadow(vars, ch) {
@@ -4098,7 +4101,7 @@ fn reads_tuple_shadow(vars: el_vars::Vars, n: ir::Node) -> boolean {
 fn shadow_views_local(vars: el_vars::Vars, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdTupleGet { var, idx: _ } => {
-      if !starts_with(el_vars::name_of(vars, var), "__tp_") {
+      if !starts_with(el_vars::label(vars, var), "__tp_") {
         return false;
       }
       for d in el_types::deps(el_vars::tp(vars, var)) {

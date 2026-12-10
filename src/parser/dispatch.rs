@@ -1243,6 +1243,7 @@ impl Parser {
             constant: false,
             ref_pos: (0, 0),
             const_pos: (0, 0),
+            name_made: true,
         };
         // A dynamic position is declared at the ENUM type whichever spelling the call held it
         // in, so the tag read is on an enum-typed variable as @F20's is; the other positions
@@ -1578,7 +1579,7 @@ impl Parser {
         let mut routed: Vec<Type> = def
             .attributes
             .iter()
-            .filter(|a| !a.hidden && !a.name.starts_with("__"))
+            .filter(|a| !a.hidden && !a.label().starts_with("__"))
             .map(|a| a.typedef.clone())
             .collect();
         let bare = full.strip_prefix("n_")?;

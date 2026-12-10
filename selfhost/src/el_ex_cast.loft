@@ -351,12 +351,13 @@ fn variant_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, ae: intege
   }
   if !proven {
     sn = match e.p.nodes[ae] { SName { name: an, member: am } => if am == "" { an } else { "" }, _ => "" };
+    smade = match e.p.nodes[ae] { SName { made: amade } => amade, _ => false };
     vn = match e.p.nodes[tn] { STy { name: tyn } => tyn, _ => "" };
     if sn != "" && vn != "" && el_ir::unspan(x.code) is NdVar {
       if !e.first_pass {
         el::diag_warn(e, "", cast_at, "`as {vn}` answers a `{vn}` with every field at its default when `{sn}` holds another variant");
       }
-      return ex_some(spelled_variant_cast(e, vars, sn, vn, tn));
+      return ex_some(spelled_variant_cast(e, vars, sn, vn, tn, smade));
     }
     if vn != "" && match el_ir::unspan(x.code) { NdCall { def_nr: sxd } => el::def(e, sxd).name == "OpGetField" || el::def(e, sxd).name == "OpGetVector", _ => false } {
       if !e.first_pass {
@@ -418,7 +419,7 @@ fn ex_some(x: Ex) -> Ex? {
 }
 
 // `subparse_default`'s `if {n} is {vn} {{ {n} as {vn} }} else {{ ({n} as {vn}?)? }}`, as syntax.
-fn spelled_variant_cast(e: el::El, vars: el_vars::Vars, sn: text, vn: text, tn: integer) -> Ex {
+fn spelled_variant_cast(e: el::El, vars: el_vars::Vars, sn: text, vn: text, tn: integer, smade: boolean) -> Ex {
   at = match e.p.nodes[tn] { STy { at: ta } => ta, _ => 0 };
   qt = match e.p.nodes[tn] {
     STy { at: q0, name: q1, member: q2, args: q3, elem_null: q4, keys: q5, deps: q6, limit: q7, not_null: q8, assoc: q9 } => STy { at: q0, name: q1, member: q2, args: q3, elem_null: q4, keys: q5, deps: q6, limit: q7, not_null: q8, assoc: q9, nullable: true },
@@ -426,15 +427,15 @@ fn spelled_variant_cast(e: el::El, vars: el_vars::Vars, sn: text, vn: text, tn: 
   };
   e.p.nodes += [qt];
   tq = len(e.p.nodes) - 1;
-  e.p.nodes += [SName { at: at, name: sn, member: "" }];
+  e.p.nodes += [SName { at: at, name: sn, member: "", made: smade }];
   e.p.nodes += [SIs { at: at, e: len(e.p.nodes) - 1, variant: vn, caps: [], has_caps: false }];
   cond = len(e.p.nodes) - 1;
-  e.p.nodes += [SName { at: at, name: sn, member: "" }];
+  e.p.nodes += [SName { at: at, name: sn, member: "", made: smade }];
   e.p.nodes += [SAs { at: at, e: len(e.p.nodes) - 1, tp: tn, checked: false }];
   e.p.nodes += [SStmt { at: at, e: len(e.p.nodes) - 1, semi: false, orelse: null }];
   e.p.nodes += [SBlock { at: at, stmts: [len(e.p.nodes) - 1], end: at }];
   hit = len(e.p.nodes) - 1;
-  e.p.nodes += [SName { at: at, name: sn, member: "" }];
+  e.p.nodes += [SName { at: at, name: sn, member: "", made: smade }];
   e.p.nodes += [SAs { at: at, e: len(e.p.nodes) - 1, tp: tq, checked: false }];
   e.p.nodes += [SParen { at: at, e: len(e.p.nodes) - 1 }];
   e.p.nodes += [SPostfix { at: at, op: "?", e: len(e.p.nodes) - 1 }];

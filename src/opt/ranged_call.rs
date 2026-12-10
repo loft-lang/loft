@@ -437,8 +437,8 @@ fn variable_leaves(data: &Data, facts: &GuardFacts, block: &Value) -> Vec<u16> {
     let mut bounds: Vec<&Value> = Vec::new();
     block.walk(&mut |n| {
         if let Value::Set(t, e) = n
-            && (vars.name(*t).starts_with("_range_start")
-                || vars.name(*t).starts_with("_range_end"))
+            && (vars.label(*t).starts_with("_range_start")
+                || vars.label(*t).starts_with("_range_end"))
         {
             bounds.push(e);
         }

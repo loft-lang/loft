@@ -808,7 +808,7 @@ fn walk_escape_stmt(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vector
   u = scope_fn::unspan(op);
   match u {
     NdSet { var: g, inner: v } => {
-      nm = scope_fn::name(f, g);
+      nm = scope_fn::fn_label(f, g);
       stash = nm.starts_with("__fkeep_") || nm.starts_with("__fdisp_");
       h = ir_pass_tree::var_of(v) ?? -1;
       if h >= 0 && holder_any(holders, h) && !stash {

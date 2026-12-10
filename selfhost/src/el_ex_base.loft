@@ -552,7 +552,7 @@ pub fn hidden_param(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
 pub fn hidden_ref_arg(vars: el_vars::Vars, args: vector<ir::Node>) -> integer {
   if len(args) > 0 {
     match el_ir::unspan(el_ir::last(args)) {
-      NdVar { n } => { if starts_with(el_vars::name_of(vars, n), "__ref_") { return n; } },
+      NdVar { n } => { if starts_with(el_vars::label(vars, n), "__ref_") { return n; } },
       _ => {}
     }
   }
@@ -577,6 +577,7 @@ pub fn rename_onto(e: el::El, vars: el_vars::Vars, rb: integer, v: integer) {
   a = attr_nr(el::def(e, d), "__retbuf");
   el_trace::retpromo(e, vars, v, "Rename");
   e.b.data.definitions[d].attributes[a].name = el_vars::name_of(vars, v);
+  e.b.data.definitions[d].attributes[a].name_made = el_vars::made(vars, v);
   vars.vars[rb].argument = false;
   el_vars::set_skip_free(vars, rb, "ref_return");
   el_vars::become_argument(vars, v);
@@ -2594,7 +2595,7 @@ pub fn promote_assigned_text_params(e: el::El, vars: el_vars::Vars, code: ir::No
   params = len(vars.vars);
   out = code;
   for p in 0..params {
-    if !vars.vars[p]!.argument || starts_with(el_vars::name_of(vars, p), "__") || !(el_types::base(el_vars::tp(vars, p)) is TyText) {
+    if !vars.vars[p]!.argument || starts_with(el_vars::label(vars, p), "__") || !(el_types::base(el_vars::tp(vars, p)) is TyText) {
       continue;
     }
     if sets(out, p) == 0 && !creates_stack_of(e, out, p) {
@@ -2619,7 +2620,7 @@ fn is_record_param_leaf(vars: el_vars::Vars, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdVar { n: x } => {
       b = el_types::base(el_vars::tp(vars, x));
-      vars.vars[x]!.argument && !starts_with(el_vars::name_of(vars, x), "__") && (b is TyReference || el_types::struct_enum_def(b) >= 0)
+      vars.vars[x]!.argument && !starts_with(el_vars::label(vars, x), "__") && (b is TyReference || el_types::struct_enum_def(b) >= 0)
     },
     _ => false
   }
@@ -2914,7 +2915,7 @@ pub fn pattern_bind(vars: el_vars::Vars, name: text, tp: ir::TypeT, names: vecto
   // (A capture the return buffer was renamed onto on the first pass is that hidden parameter
   // now: the same variable, as Rust's function keeps its variables across passes.)
   existing = el_vars::var(vars, id);
-  bv = if existing >= 0 && vars.vars[existing]!.argument { existing } else { el_vars::loop_variable(vars, id, tp) };
+  bv = if existing >= 0 && vars.vars[existing]!.argument { existing } else { el_vars::loop_variable(vars, id, tp, el_vars::Written) };
   el_vars::set_defined(vars, bv);
   names += [el_vars::VarName { name: name, nr: el_vars::var(vars, name) }];
   el_vars::set_name(vars, name, bv);
@@ -2973,7 +2974,7 @@ pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> in
   // `ended_spelling`: a spelling whose earlier binding has ended names that binding again once
   // the loop's body is read (`restore_loop_spelling`, in `pop_loop`).
   prior = el_vars::var(vars, src_id);
-  lv = el_vars::loop_variable(vars, id, t);
+  lv = el_vars::loop_variable(vars, id, t, el_vars::loop_kind(vars, id));
   if src_id != "_" && prior >= 0 && prior != lv && el_vars::binding_ended(vars, prior) {
     vars.loop_spellings += [el_vars::LoopSpelling { lv: lv, name: src_id, prior: prior }];
   }
@@ -3794,7 +3795,7 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
 // `OpEqInt` / `OpNeInt` not for an enum beside an integer.
 pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
   def = el::def(e, d);
-  has_retbuf = len(def.attributes) == len(list) + 1 && def.attributes[-1]!.hidden && def.attributes[-1]!.name == "__retbuf";
+  has_retbuf = len(def.attributes) == len(list) + 1 && def.attributes[-1]!.hidden && def.attributes[-1]!.name_made && def.attributes[-1]!.name == "__retbuf";
   if len(def.attributes) != len(list) && !has_retbuf {
     return null;
   }

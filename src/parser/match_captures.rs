@@ -1784,7 +1784,7 @@ impl Parser {
             .any(|op| self.lexer.peek_token(op))
         {
             let subject = match stable_subject.unspan() {
-                Value::Var(v) if !self.vars.name(*v).starts_with('_') => {
+                Value::Var(v) if !self.vars.label(*v).starts_with('_') => {
                     self.vars.name(*v).to_string()
                 }
                 _ => "…".to_string(),

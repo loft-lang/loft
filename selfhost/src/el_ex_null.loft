@@ -106,7 +106,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
         // Built on both passes: a text tail's accumulator (`do_if_acc`) is decided on the first.
         // (A text read off a temporary literal borrows nothing: the literal's own store is no
         // borrow of the holder, nor of the block typed as it.)
-        lhs = el_types::with_deps(lhs, [for hd in el_types::deps(lhs) if !starts_with(el_vars::name_of(vars, hd), "__ref_p2_") { hd }]);
+        lhs = el_types::with_deps(lhs, [for hd in el_types::deps(lhs) if !starts_with(el_vars::label(vars, hd), "__ref_p2_") { hd }]);
         held = el_vars::create_unique(vars, "_ncc", lhs);
         // (The second pass's holder is typed as that pass reads the subject: a capture's read
         // borrows `__closure` there where the first pass's placeholder borrowed its name.)
@@ -1061,7 +1061,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
 
 // `kept` with every user-named local of `all` put back, in `all`'s order.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
-  [for d in all if kept.contains(d) || (d >= 0 && d < len(vars.vars) && !starts_with(el_vars::name_of(vars, d), "_")) { d }]
+  [for d in all if kept.contains(d) || (d >= 0 && d < len(vars.vars) && !starts_with(el_vars::label(vars, d), "_")) { d }]
 }
 
 // `null_coalesce_exit`'s block type (loft#2481): a record a loft function answers is a fresh one
@@ -2474,7 +2474,7 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
     // An arm answering the holder of a `!` read (`_ncr_N`) borrows what the read's subject
     // does in Rust, not the holder: not carried.
     for x in deps {
-      if starts_with(el_vars::name_of(vars, x), "_ncr_") {
+      if starts_with(el_vars::label(vars, x), "_ncr_") {
         el::refuse(e, "a text `if` whose arm answers a `!` read held in a local");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -3284,7 +3284,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if result is TyOptional && el_types::base(result) is TyVector && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension) && (e.first_pass || match el_ir::unspan(v.code) { NdBlock { block: ob } => literal_backing_store(ob[0]) >= 0, _ => false }) {
       rbuf_opt = if e.first_pass { -1 } else { vector_buffer(e, vars) };
       rrow_opt = if e.first_pass { -1 } else { el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: olri } => olri, _ => ir::TyVoid }) };
-      if rbuf_opt >= 0 && rrow_opt >= 0 && (el_vars::name_of(vars, rbuf_opt) != "__retbuf" || len(vars.start_ret_deps) > 0) {
+      if rbuf_opt >= 0 && rrow_opt >= 0 && (el_vars::label(vars, rbuf_opt) != "__retbuf" || len(vars.start_ret_deps) > 0) {
         oba_lit = attr_nr(el::def(e, e.context), el_vars::name_of(vars, rbuf_opt));
         if oba_lit >= 0 {
           oret_lit = el::def(e, e.context).returned[0] ?? result;
@@ -3317,7 +3317,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
         }
         qbuf = vector_buffer(e, vars);
         qrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
-        if qbuf >= 0 && rba >= 0 && qrow >= 0 && el_vars::name_of(vars, qbuf) == "__retbuf" {
+        if qbuf >= 0 && rba >= 0 && qrow >= 0 && el_vars::label(vars, qbuf) == "__retbuf" {
           rn2 = el_types::with_deps(rret, [rba]);
           e.b.data.definitions[rd].returned = [rn2];
           qb = ir::NdVar { n: qbuf };
@@ -3383,7 +3383,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             // where it is returned (`parse_return`'s `clear + append + Return(buf)`).
             rbuf = if e.first_pass { -1 } else { vector_buffer(e, vars) };
             rrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
-            if rbuf >= 0 && rrow >= 0 && el_vars::name_of(vars, rbuf) != "__retbuf" {
+            if rbuf >= 0 && rrow >= 0 && el_vars::label(vars, rbuf) != "__retbuf" {
               b = ir::NdVar { n: rbuf };
               return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, v.code, ir::NdInt { n: rrow }]), ir::NdReturn { inner: b }] }, ir::TyNever);
             }
@@ -3766,7 +3766,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // and pass 2 returns the `#ncc` block as it stands (`MergeAttr` on `__ncc_N`).
   if e.first_pass && unrenamed && !el_expressions::buffer_bound(e) && (x is NdNull) && len(el_types::deps(v.tp)) == 1 {
     ncc_d0 = el_types::deps(v.tp)[0]!;
-    if ncc_d0 >= 0 && ncc_d0 < len(vars.vars) && !vars.vars[ncc_d0].argument && starts_with(el_vars::name_of(vars, ncc_d0), "__ncc_") && len(el_types::deps(el_vars::tp(vars, ncc_d0))) == 0 && !made_in_loop(e, vars, ncc_d0) {
+    if ncc_d0 >= 0 && ncc_d0 < len(vars.vars) && !vars.vars[ncc_d0].argument && starts_with(el_vars::label(vars, ncc_d0), "__ncc_") && len(el_types::deps(el_vars::tp(vars, ncc_d0))) == 0 && !made_in_loop(e, vars, ncc_d0) {
       rename_onto(e, vars, rb, ncc_d0);
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
@@ -3794,7 +3794,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // (`ref_return`'s `ls` for a literal is empty: no promotion on the first pass, and none on the
   // second where the tail renamed the buffer onto a local of its own (`r = mk(n); r`) — the
   // literal is handed up from its work ref.)
-  if el_ex_deliver::fresh_literal_ref(x) >= 0 && (e.first_pass || (!unrenamed && (!starts_with(el_vars::name_of(vars, return_buffer(e, vars)), "__ref_") || e.view_renamed.contains(e.context)))) {
+  if el_ex_deliver::fresh_literal_ref(x) >= 0 && (e.first_pass || (!unrenamed && (!starts_with(el_vars::label(vars, return_buffer(e, vars)), "__ref_") || e.view_renamed.contains(e.context)))) {
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
   // A buffer a chain renamed onto its work ref (`chain_return_buffer_var`) is still the
@@ -3802,7 +3802,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // (Not a buffer the tail's `MaterializeView` work ref took: there the literal keeps its own.)
   if !e.first_pass && !unrenamed && !el_ex_assign::returns_projection(e, vars.body) && !e.view_renamed.contains(e.context) {
     cb = return_buffer(e, vars);
-    if cb >= 0 && starts_with(el_vars::name_of(vars, cb), "__ref_") && !starts_with(el_vars::name_of(vars, cb), "__ref_p2_") {
+    if cb >= 0 && starts_with(el_vars::label(vars, cb), "__ref_") && !starts_with(el_vars::label(vars, cb), "__ref_p2_") {
       built = el_ex_deliver::object_into_buffer(e, vars, x, cb, result);
       if built != null {
         return ex(ir::NdReturn { inner: built! }, ir::TyNever);
@@ -3824,7 +3824,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       if block[0].name == "ncr" && len(block[0].operators) > 0 {
         match el_ir::unspan(el_ir::last(block[0].operators)) {
           NdVar { n } => {
-            if !starts_with(el_vars::name_of(vars, n), "_") && !made_in_loop(e, vars, n) {
+            if !starts_with(el_vars::label(vars, n), "_") && !made_in_loop(e, vars, n) {
               w = n;
             }
           },
@@ -3869,7 +3869,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // own shape — for a struct enum, a work ref or local typed as a record (`ref(Sh)`, a
   // variant's `ref(Sq)`) is not the enum, and the buffer stays `__retbuf`.
   // A work ref (`__ref_N`) is a record reference in Rust whatever it holds.
-  w_shape_ok = w < 0 || el_types::struct_enum_def(result) < 0 || (el_types::base(el_vars::tp(vars, w)) is TyEnum && !starts_with(el_vars::name_of(vars, w), "__ref_"));
+  w_shape_ok = w < 0 || el_types::struct_enum_def(result) < 0 || (el_types::base(el_vars::tp(vars, w)) is TyEnum && !starts_with(el_vars::label(vars, w), "__ref_"));
   // …and a call's value that cannot be the buffer is handed back as it is: its own work ref holds
   // it, nothing is delivered into `__retbuf`.
   if !w_shape_ok && chain {
@@ -4008,7 +4008,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // hidden `__ref_N` (a chain, `chain_return_buffer_var`) takes the literal: not carried here.
   onto_local = false;
   for ha in el::def(e, d).attributes {
-    if ha.hidden && el_types::base(ha.typedef[0]) is TyReference && !starts_with(ha.name, "__") {
+    if ha.hidden && el_types::base(ha.typedef[0]) is TyReference && !starts_with(own::attr_label(ha), "__") {
       onto_local = true;
     }
   }

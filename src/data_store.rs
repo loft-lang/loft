@@ -246,6 +246,7 @@ pub(crate) const ATTR_CONST_FIELD: u32 = 50; // @PLN40 — write-once struct fie
 pub(crate) const ATTR_VALUE_CONST: u32 = 51; // C124 — a value-const field, or a `const` parameter
 pub(crate) const ATTR_WORK_BUFFER: u32 = 52; // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
 pub(crate) const ATTR_PUB_FIELD: u32 = 53; // @PLN187 — a field declared `pub`
+pub(crate) const ATTR_NAME_MADE: u32 = 54; // C23-R7 — the compiler made this parameter
 pub(crate) const ATTR_ALIAS_D_NR: u32 = 0;
 pub(crate) const ATTR_ASSIGNED_LAMBDA_D_NR: u32 = 8;
 
@@ -324,6 +325,9 @@ pub(crate) const VAR_AMP_LINK: u32 = 77;
 /// `Function::is_materialised`, per variable: the copy arms of both backends and the scope
 /// pass's owner witness read it.
 pub(crate) const VAR_MATERIALISED: u32 = 78;
+/// C23-R7 — the compiler made the variable (`Function::made`): a variable read back keeps the
+/// kind its parse gave, which [`Function::label`] reads.
+pub(crate) const VAR_MADE: u32 = 79;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in
 /// `Definition`, never stored in a vector).
@@ -1761,6 +1765,7 @@ mod tests {
         assert_eq!(pos(ids.attribute, "value_const"), ATTR_VALUE_CONST);
         assert_eq!(pos(ids.attribute, "work_buffer"), ATTR_WORK_BUFFER);
         assert_eq!(pos(ids.attribute, "pub_field"), ATTR_PUB_FIELD);
+        assert_eq!(pos(ids.attribute, "name_made"), ATTR_NAME_MADE);
         assert_eq!(pos(ids.attribute, "alias_d_nr"), ATTR_ALIAS_D_NR);
         assert_eq!(
             pos(ids.attribute, "assigned_lambda_d_nr"),
@@ -1821,6 +1826,7 @@ mod tests {
         assert_eq!(pos(ids.variable, "walk_scratch"), VAR_WALK_SCRATCH);
         assert_eq!(pos(ids.variable, "amp_link"), VAR_AMP_LINK);
         assert_eq!(pos(ids.variable, "materialised"), VAR_MATERIALISED);
+        assert_eq!(pos(ids.variable, "made"), VAR_MADE);
         assert_eq!(pos(ids.variable, "viewed"), VAR_VIEWED);
         assert_eq!(pos(ids.variable, "join_owners"), VAR_JOIN_OWNERS);
 

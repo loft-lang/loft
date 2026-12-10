@@ -273,7 +273,7 @@ fn placeable_bind(data: &Data, function: &Function, v: u16, fn_nr: u32) -> bool 
         return false;
     }
     // A compiler temporary (`__ret_N`, `__lift_N`, a work-ref) is never the shape.
-    !function.name(v).starts_with("__")
+    !function.label(v).starts_with("__")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -305,7 +305,7 @@ fn admit(
         return Err("the buffer argument is not a variable");
     };
     let buf = *buf;
-    if !function.name(buf).starts_with("__ref_") {
+    if !function.label(buf).starts_with("__ref_") {
         return Err("the buffer argument is not a caller work-ref");
     }
     let mut call_mentions = HashSet::new();
@@ -504,7 +504,7 @@ fn chain_writes_buffer_inner(
     let Some(attr) = def.attributes().get(buf_idx) else {
         return false;
     };
-    if attr.name != "__retbuf" && !attr.name.starts_with("__ref_") {
+    if attr.label() != "__retbuf" && !attr.label().starts_with("__ref_") {
         return false;
     }
     let buf_var = def.variables().var(attr.var_name());
@@ -887,7 +887,7 @@ impl Cx<'_> {
             Value::Call(d, a)
                 if *d == self.ops.new_record
                     && self.function.is_compiler_generated(w)
-                    && self.function.name(w).starts_with("_elm_") =>
+                    && self.function.label(w).starts_with("_elm_") =>
             {
                 match a.first().map(Value::unspan) {
                     // A nullable host (`X?`) may be absent at the call and declines
@@ -1481,7 +1481,7 @@ fn admit_loop(
         return Err("the buffer argument is not a variable");
     };
     let buf = *buf;
-    if !function.name(buf).starts_with("__ref_") {
+    if !function.label(buf).starts_with("__ref_") {
         return Err("the buffer argument is not a caller work-ref");
     }
     let mut call_mentions = HashSet::new();
@@ -1825,7 +1825,7 @@ impl LoopCx<'_> {
             Value::Call(d, a)
                 if *d == self.ops.new_record
                     && self.function.is_compiler_generated(w)
-                    && self.function.name(w).starts_with("_elm_") =>
+                    && self.function.label(w).starts_with("_elm_") =>
             {
                 match a.first().map(Value::unspan) {
                     Some(Value::Var(x)) if self.host_ok(*x) => Some(*x),
@@ -1854,7 +1854,7 @@ impl LoopCx<'_> {
             );
         }
         let deps = self.function.tp(x).depend();
-        deps.len() == 1 && self.function.name(deps[0]).starts_with("__vdb_")
+        deps.len() == 1 && self.function.label(deps[0]).starts_with("__vdb_")
     }
 
     fn call(&mut self, d: u32, args: &[Value]) -> Result<(), &'static str> {

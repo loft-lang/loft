@@ -41,9 +41,9 @@ fn owner_holds(code: &Value, vars: &Function, data: &Data) -> HashMap<u16, Vec<H
                 args.get(1).map(Value::unspan),
                 args.get(2).map(Value::unspan),
             )
-            && vars.name(*w).starts_with("___clos_")
+            && vars.label(*w).starts_with("___clos_")
         {
-            match vars.name(*x).strip_prefix("__own_") {
+            match vars.label(*x).strip_prefix("__own_") {
                 Some(cap) => {
                     own.insert((*w, cap.to_string()), *off);
                 }

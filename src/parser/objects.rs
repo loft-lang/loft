@@ -360,7 +360,7 @@ impl Parser {
         (0..n_args)
             .filter(|&a| {
                 !self.data.def(fn_d_nr).attributes()[a].hidden
-                    && !self.data.attr_name(fn_d_nr, a).starts_with("__")
+                    && !self.data.attr_label(fn_d_nr, a).starts_with("__")
             })
             .collect()
     }
@@ -513,7 +513,7 @@ impl Parser {
     /// (loft#1679: a fn-ref loop variable called after the loop was the one spelling the
     /// refusal missed, and it answered the exhausted sentinel as `null` instead).
     pub(crate) fn check_block_scope(&mut self, var: u16, name: &str, name_pos: &Position) {
-        let own = self.vars.name(var);
+        let own = self.vars.label(var);
         if self.vars.is_argument(var) || own.starts_with("__") {
             return;
         }
@@ -632,7 +632,7 @@ impl Parser {
         context: u32,
         var: u16,
     ) -> bool {
-        if vars.is_argument(var) || vars.name(var).starts_with("__") {
+        if vars.is_argument(var) || vars.label(var).starts_with("__") {
             return false;
         }
         self.bound_in_block

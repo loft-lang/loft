@@ -2858,7 +2858,7 @@ pub fn borrowed_discharge_temps(
         let Value::Set(v, to) = n else {
             return false;
         };
-        if !vars.name(*v).starts_with("__ncc_")
+        if !vars.label(*v).starts_with("__ncc_")
             || !matches!(vars.tp(*v).base(), Type::Text(_))
             || !table_read(to)
         {
@@ -3683,7 +3683,7 @@ pub fn split_tables(data: &Data, def_nr: u32) -> BTreeMap<u16, SplitTable> {
         if let Value::Set(v, call) = n
             && let Ok((buf, separator)) = split_call(call, data, vars)
             && !vars.is_argument(*v)
-            && !vars.name(*v).starts_with("_vector_")
+            && !vars.label(*v).starts_with("_vector_")
             && matches!(vars.tp(*v), Type::Vector(el, _) if matches!(el.base(), Type::Text(_)))
         {
             binds.push((*v, buf, separator));
@@ -3800,7 +3800,7 @@ fn table_mentions(
                         table_mentions(to, v, data, vars, m)
                     }
                     // An alias's one bind is `Set(alias, Var(table))`.
-                    Value::Var(_) if vars.name(v).starts_with("_vector_") => {
+                    Value::Var(_) if vars.label(v).starts_with("_vector_") => {
                         m.binds += 1;
                         Ok(())
                     }
@@ -3808,7 +3808,7 @@ fn table_mentions(
                 };
             }
             if is_v(to) {
-                if vars.name(*x).starts_with("_vector_") {
+                if vars.label(*x).starts_with("_vector_") {
                     m.aliases.push(*x);
                     return Ok(());
                 }
@@ -4044,14 +4044,14 @@ fn lit_init_invariant(
             .all(|op| lit_init_invariant(op, data, vars, set_counts, params)),
         Value::Set(t, x) => {
             // `_vec_N = OpGetField(__vdb_M, 0, tp)` — the temp bound to the fresh store.
-            vars.name(*t).starts_with("_vec")
+            vars.label(*t).starts_with("_vec")
                 && matches!(x.unspan(), Value::Call(d, cargs)
                     if (*d as usize) < data.definitions.len()
                         && data.def(*d).name() == "OpGetField"
                         && matches!(cargs.first().map(Value::unspan),
-                            Some(Value::Var(w)) if vars.name(*w).starts_with("__vdb")))
+                            Some(Value::Var(w)) if vars.label(*w).starts_with("__vdb")))
         }
-        Value::Var(t) => vars.name(*t).starts_with("_vec"),
+        Value::Var(t) => vars.label(*t).starts_with("_vec"),
         Value::Call(d, args) => {
             if (*d as usize) >= data.definitions.len() {
                 return false;
@@ -4060,16 +4060,16 @@ fn lit_init_invariant(
             match name {
                 "OpDatabase" | "OpSetInt4" => matches!(
                     args.first().map(Value::unspan),
-                    Some(Value::Var(w)) if vars.name(*w).starts_with("__vdb")
+                    Some(Value::Var(w)) if vars.label(*w).starts_with("__vdb")
                 ),
                 "OpPreAllocVector" => matches!(
                     args.first().map(Value::unspan),
-                    Some(Value::Var(w)) if vars.name(*w).starts_with("_vec")
+                    Some(Value::Var(w)) if vars.label(*w).starts_with("_vec")
                 ),
                 _ if name.starts_with("OpPush") => {
                     matches!(
                         args.first().map(Value::unspan),
-                        Some(Value::Var(w)) if vars.name(*w).starts_with("_vec")
+                        Some(Value::Var(w)) if vars.label(*w).starts_with("_vec")
                     ) && args[1..]
                         .iter()
                         .all(|a| lit_part_invariant(a, data, vars, set_counts, params))
@@ -4216,7 +4216,7 @@ pub fn invariant_literals(data: &Data, def_nr: u32) -> LitHoist {
                             let Some(Value::Var(vdb)) = dargs.first().map(Value::unspan) else {
                                 continue;
                             };
-                            if !vars.name(*vdb).starts_with("__vdb") {
+                            if !vars.label(*vdb).starts_with("__vdb") {
                                 continue;
                             }
                             let Some(si) = next_code(i + 1) else { continue };
@@ -4669,7 +4669,7 @@ pub fn element_first(
                         && data.def(*d).name() == "OpGetField"
                         && matches!(cargs.first().map(Value::unspan),
                             Some(Value::Var(w)) if *w < vars.count()
-                                && vars.name(*w).starts_with("__vdb"))
+                                && vars.label(*w).starts_with("__vdb"))
                 }
                 _ => false,
             };
@@ -4740,7 +4740,7 @@ pub fn element_first(
         for (k, &j) in code_idx.iter().enumerate() {
             if let Some(args) = call_named(&ops[j], data, "OpDatabase")
                 && let Some(vdb) = as_var(args.first())
-                && vars.name(vdb).starts_with("__vdb")
+                && vars.label(vdb).starts_with("__vdb")
                 && k + 2 < code_idx.len()
                 && let Value::Set(tmp, x) = ops[code_idx[k + 1]].unspan()
                 && matches!(x.unspan(), Value::Call(d, cargs)
@@ -5380,7 +5380,7 @@ fn comprehension_block<'a>(
     let dargs = call_named(code[di], data, "OpDatabase")
         .or_else(|| call_named(code[di], data, "OpDatabaseNP"))?;
     let vdb = as_var(dargs.first())?;
-    if !vars.name(vdb).starts_with("__vdb") {
+    if !vars.label(vdb).starts_with("__vdb") {
         return None;
     }
     let Value::Set(t, x) = code.get(di + 1)?.unspan() else {
@@ -5684,7 +5684,7 @@ pub fn loop_buffers(data: &Data, stores: &Stores, def_nr: u32) -> HashSet<u16> {
                 && let [a0, a1] = &args[..]
                 && let Value::Var(v) = a0.unspan()
                 && let Value::Int(tp) = a1.unspan()
-                && vars.name(*v).starts_with("__vdb")
+                && vars.label(*v).starts_with("__vdb")
                 && one_no_heap_vector(stores, *tp)
             {
                 cand.insert(*v);

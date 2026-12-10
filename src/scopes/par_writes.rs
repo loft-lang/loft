@@ -107,7 +107,7 @@ fn visible_param_bits(def: &Definition, skip_visible: usize) -> u64 {
     let mut mask = 0u64;
     let mut vis_idx = 0usize;
     for (i, a) in def.attributes.iter().enumerate() {
-        if a.hidden || a.name.starts_with("__") {
+        if a.hidden || a.label().starts_with("__") {
             continue;
         }
         let include = vis_idx >= skip_visible;
@@ -453,12 +453,12 @@ fn captured_param_viewed_by(
                 .find(|(_, a)| a.name == name)
             {
                 if !a.hidden
-                    && !a.name.starts_with("__")
+                    && !a.label().starts_with("__")
                     && (tainted_attrs & (1u64 << idx.min(63))) != 0
                 {
                     return Some(name.to_string());
                 }
-            } else if !name.starts_with("__") && tainted_attrs != 0 {
+            } else if !def.variables.label(v).starts_with("__") && tainted_attrs != 0 {
                 return Some(name.to_string());
             }
             continue;
@@ -527,7 +527,7 @@ fn call_deep_parent_write(
                     let mut c_mask = 0u64;
                     for (i, attr) in callee_def.attributes.iter().enumerate() {
                         if !attr.hidden
-                            && !attr.name.starts_with("__")
+                            && !attr.label().starts_with("__")
                             && param_can_alias_store(&attr.typedef)
                         {
                             if args.get(i).is_some_and(|a| {

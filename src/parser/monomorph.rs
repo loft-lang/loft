@@ -869,7 +869,7 @@ impl Parser {
                     } else if args.len() > n_attrs
                         && args[n_attrs..].iter().all(|a| {
                             matches!(a.unspan(), Value::Var(v) if {
-                                let nm = mono_vars.name(*v);
+                                let nm = mono_vars.label(*v);
                                 nm.starts_with("__ref_") || nm.starts_with("__work_")
                             })
                         })
@@ -1000,7 +1000,7 @@ impl Parser {
             if args.len() > n_attrs
                 && args[n_attrs..].iter().all(|a| {
                     matches!(a.unspan(), Value::Var(v) if {
-                        let nm = self.vars.name(*v);
+                        let nm = self.vars.label(*v);
                         nm.starts_with("__ref_") || nm.starts_with("__work_")
                     })
                 })
@@ -2207,7 +2207,7 @@ impl Parser {
             // dep list.
             && (self.vars.tp(r).depend().is_empty()
                 || self.vars.is_caller_hidden_buf(r)
-                || self.vars.name(r).starts_with("__ncc_"))
+                || self.vars.label(r).starts_with("__ncc_"))
     }
 
     /// The [`Parser::TV_SELECT`] arm of [`Parser::rewrite_generic_type_defaults`].

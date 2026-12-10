@@ -39,7 +39,7 @@ fn inline_literal_work_ref(rhs: &Value, function: &Function, data: &Data) -> Opt
     if av >= function.count() {
         return None;
     }
-    let name = function.name(av);
+    let name = function.label(av);
     if !name.starts_with("__ref_") && !name.starts_with("__rref_") {
         return None;
     }
@@ -855,7 +855,7 @@ fn branch_arm_stores(v: &Value, function: &Function, out: &mut Vec<u16>) {
         // which then releases it instead of the frame; @FR-O-Override's never-free veto
         // answers first.
         Value::Var(x)
-            if function.name(*x).starts_with("__")
+            if function.label(*x).starts_with("__")
                 && !function.is_argument(*x)
                 && !function.is_skip_free(*x)
                 && function.tp(*x).depend().is_empty()
@@ -1546,7 +1546,7 @@ fn filled_capture(data: &Data, fill: Option<&Value>) -> Option<(u16, bool)> {
 }
 
 pub(super) fn is_record_local(function: &Function, w: u16) -> bool {
-    !function.is_argument(w) && function.name(w).starts_with("___clos_")
+    !function.is_argument(w) && function.label(w).starts_with("___clos_")
 }
 
 /// The `Set(c, …)` nodes that give a NULL local its store under `if OpRefIsNull(c) { … }`

@@ -151,7 +151,7 @@ pub fn ret_adopt(data: &Data, def_nr: u32) -> Option<RetAdopt> {
                     && data.def(*d).name() == "OpGetField"
                     && let Some(Value::Var(w)) = gargs.first().map(Value::unspan)
                     && (*w as usize) < vars.count() as usize
-                    && vars.name(*w).starts_with("__vdb")
+                    && vars.label(*w).starts_with("__vdb")
                     // A PARAMETER bound to a backing is a work buffer taking its null
                     // road (`@FR-R-WorkBuffer`), never the result local: skipped, so the
                     // first bind found is the first a local could be adopted through.

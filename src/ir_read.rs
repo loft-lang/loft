@@ -896,9 +896,7 @@ fn read_attribute(stores: &Stores, r: Record) -> Attribute {
         nullable: r.field_bool(stores, ds::ATTR_NULLABLE),
         primary: r.field_bool(stores, ds::ATTR_PRIMARY),
         hidden: r.field_bool(stores, ds::ATTR_HIDDEN),
-        // C23-R7 — not stored: a hidden buffer read back is placed by its spelling.
-        name_made: r.field_bool(stores, ds::ATTR_HIDDEN)
-            && r.field_str(stores, ds::ATTR_NAME).starts_with('_'),
+        name_made: r.field_bool(stores, ds::ATTR_NAME_MADE),
         work_buffer: r.field_bool(stores, ds::ATTR_WORK_BUFFER),
         pub_field: r.field_bool(stores, ds::ATTR_PUB_FIELD),
         value: read_node_child(stores, r.field_vec(ds::ATTR_VALUE)),
@@ -1022,6 +1020,7 @@ fn read_restored_var(stores: &Stores, vr: Record) -> RestoredVar {
         linked_narrow: vr.field_bool(stores, ds::VAR_LINKED_NARROW),
         store_text_link: vr.field_bool(stores, ds::VAR_STORE_TEXT_LINK),
         user_named: vr.field_bool(stores, ds::VAR_USER_NAMED),
+        made: vr.field_bool(stores, ds::VAR_MADE),
         user_appended: vr.field_bool(stores, ds::VAR_USER_APPENDED),
         copy_bound: vr.field_bool(stores, ds::VAR_COPY_BOUND),
         buffer_witnessed: vr.field_bool(stores, ds::VAR_BUFFER_WITNESSED),

@@ -680,6 +680,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t76, "value_const", t4);
     db.field(t76, "work_buffer", t4);
     db.field(t76, "pub_field", t4);
+    db.field(t76, "name_made", t4);
     let vec_value = db.vector(t8);
     db.field(t76, "value", vec_value);
     let vec_check = db.vector(t8);
@@ -718,6 +719,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t77, "walk_scratch", t4);
     db.field(t77, "amp_link", t4);
     db.field(t77, "materialised", t4);
+    db.field(t77, "made", t4);
     let vec_viewed = db.vector(t0);
     db.field(t77, "viewed", vec_viewed);
     let vec_join_owners = db.vector(t0);

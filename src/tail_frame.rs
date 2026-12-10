@@ -321,7 +321,7 @@ pub(crate) fn last_value(ops: &[Value]) -> Option<usize> {
 /// user local promoted to the buffer keeps its own name, so `t = f(…); t` stays the bound
 /// spelling that keeps a call, whatever the result's type.
 fn is_delivery_place(x: u16, vars: &Function) -> bool {
-    x < vars.count() && vars.name(x).starts_with("__")
+    x < vars.count() && vars.label(x).starts_with("__")
 }
 
 /// The scope pass's delivery shape in a block: the terminal at `ops[j]` — `return x`, or in

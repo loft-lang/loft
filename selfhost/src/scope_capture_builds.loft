@@ -39,7 +39,7 @@ fn inline_literal_work_ref(rhs: ir::Node, f: ir::Function, database: integer) ->
   if av < 0 || av >= scope_fn::count(f) {
     return -1;
   }
-  nm = scope_fn::name(f, av);
+  nm = scope_fn::fn_label(f, av);
   if !nm.starts_with("__ref_") && !nm.starts_with("__rref_") {
     return -1;
   }
@@ -222,7 +222,7 @@ fn var_of(n: ir::Node?) -> integer {
 
 // port: capture_builds.rs fn is_record_local
 pub fn is_record_local(f: ir::Function, w: integer) -> boolean {
-  !scope_fn::is_argument(f, w) && scope_fn::name(f, w).starts_with("___clos_")
+  !scope_fn::is_argument(f, w) && scope_fn::fn_label(f, w).starts_with("___clos_")
 }
 
 // `data.attr(record, name)`: the attribute index, -1 for none.
@@ -1005,7 +1005,7 @@ fn branch_arm_stores(v: ir::Node, f: ir::Function, out: vector<integer>) {
       branch_arm_stores(t, f, out);
       branch_arm_stores(e, f, out);
     },
-    NdVar { n: x } => if scope_fn::name(f, x).starts_with("__") && !scope_fn::is_argument(f, x)
+    NdVar { n: x } => if scope_fn::fn_label(f, x).starts_with("__") && !scope_fn::is_argument(f, x)
       && !scope_fn::is_skip_free(f, x) && len(scope_fn::deps(f, x)) == 0
       && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, x))) != null {
       if !scope_fn::has(out, x) {

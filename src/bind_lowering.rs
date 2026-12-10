@@ -616,7 +616,7 @@ pub(crate) fn is_promoted_return_buffer(
     v: u16,
 ) -> bool {
     let name = function.name(v);
-    name != "__retbuf"
+    function.label(v) != "__retbuf"
         && data
             .def(d_nr)
             .attr_names
@@ -628,7 +628,7 @@ pub(crate) fn is_promoted_return_buffer(
 /// name only hidden return buffers: each arm's bind copies into it, so it owns what an arm
 /// displaces.
 fn is_return_temp_owning_its_arms(data: &Data, d_nr: u32, function: &Function, v: u16) -> bool {
-    let name = function.name(v);
+    let name = function.label(v);
     if !name.starts_with("__ret_") {
         return false;
     }
@@ -638,7 +638,7 @@ fn is_return_temp_owning_its_arms(data: &Data, d_nr: u32, function: &Function, v
             (d as usize) < function.count() as usize && {
                 let n = function.name(d);
                 let def = data.def(d_nr);
-                n == "__retbuf"
+                function.label(d) == "__retbuf"
                     || def
                         .attr_names
                         .get(n)
@@ -1518,11 +1518,11 @@ pub(crate) fn choice_var_arm(
                     // type's `OpDrop` (loft#2552).  One that VIEWS what a projection reads keeps
                     // its deps and is copied from, as any view is.
                     // `LOFT_NO_NCR_ARM_MOVE=1` joins on it again.
-                    && (!function.name(*w).starts_with("_ncr_")
+                    && (!function.label(*w).starts_with("_ncr_")
                         || !function.tp(*w).depend().is_empty()
                         || crate::env_once!(std::env::var_os("LOFT_NO_NCR_ARM_MOVE").is_some()))
-                    && (!function.name(*w).starts_with("__")
-                        || (function.name(*w).starts_with("__ncc_")
+                    && (!function.label(*w).starts_with("__")
+                        || (function.label(*w).starts_with("__ncc_")
                             && !crate::keys::ncc_choice_join_off())) =>
             {
                 if var.is_some_and(|x| x != *w) {
@@ -1533,7 +1533,7 @@ pub(crate) fn choice_var_arm(
             a if crate::use_analysis::holds_no_store(data, a) => {}
             // A construction's work-ref (`{ OpDatabase(__ref_N); …; __ref_N }`) or a call that
             // answers a store of its own.
-            Value::Var(w) if function.name(*w).starts_with("__ref_") => {}
+            Value::Var(w) if function.label(*w).starts_with("__ref_") => {}
             a if matches!(
                 crate::use_analysis::ownership_of(data, d_nr, a),
                 crate::use_analysis::Own::Owned

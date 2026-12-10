@@ -713,8 +713,8 @@ pub(super) fn check_ref_leaks(
                 && !freed.contains(&v)
                 && !is_a_freed_backing(ir, v, function, data, &freed)
                 && dep.iter().all(|d| {
-                    function.name(*d).starts_with("__ref_")
-                        || function.name(*d).starts_with("__rref_")
+                    function.label(*d).starts_with("__ref_")
+                        || function.label(*d).starts_with("__rref_")
                 })
             {
                 eprintln!(

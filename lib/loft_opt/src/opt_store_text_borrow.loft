@@ -878,7 +878,7 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
   for s in sets {
     match s {
       NdSet { var, inner } => {
-        if vars[var]!.name.starts_with("__ncc_") && text_local(b, st, var) {
+        if own::label_of(vars[var]!).starts_with("__ncc_") && text_local(b, st, var) {
           if param_read(b, st, inner) {
             st.temps[var] = true;
           } else {
@@ -890,7 +890,7 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
           }
         }
         // The locals: the greatest set whose every binding is a borrowable source.
-        if !vars[var]!.name.starts_with("__") && text_local(b, st, var) {
+        if !own::label_of(vars[var]!).starts_with("__") && text_local(b, st, var) {
           st.locals[var] = true;
         }
       },

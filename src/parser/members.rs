@@ -1774,7 +1774,7 @@ impl Parser {
             return None;
         };
         (!self.vars.is_argument(*v)
-            && !self.vars.name(*v).starts_with("__")
+            && !self.vars.label(*v).starts_with("__")
             && matches!(self.vars.tp(*v).base(), Type::Reference(_, _)))
         .then_some(*v)
     }
@@ -1908,7 +1908,7 @@ impl Parser {
             t
         } else {
             // The body's `t` names the shadow, so the parameter is found among the arguments.
-            let name = self.vars.name(t).strip_prefix("__tp_")?;
+            let name = self.vars.label(t).strip_prefix("__tp_")?;
             (0..self.vars.count())
                 .find(|p| self.vars.is_argument(*p) && self.vars.name(*p) == name)?
         };

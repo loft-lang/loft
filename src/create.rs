@@ -279,7 +279,7 @@ pub static OPERATORS: &[fn(&mut State)] = &["
             .def(d_nr)
             .attributes
             .iter()
-            .filter(|a| !(a.name.starts_with('_') || res.is_empty() || a.mutable))
+            .filter(|a| !(a.label().starts_with('_') || res.is_empty() || a.mutable))
             .map(|a| {
                 (
                     a.name.as_str(),
@@ -305,7 +305,7 @@ pub static OPERATORS: &[fn(&mut State)] = &["
             }
         }
         for a in data.def(d_nr).attributes.iter().rev() {
-            if a.name.starts_with('_') || res.is_empty() {
+            if a.label().starts_with('_') || res.is_empty() {
                 continue;
             }
             let tp = data.rust_type(&a.typedef, &Context::Argument);

@@ -1076,9 +1076,8 @@ fn format_op_args(
 fn find_var_at_slot(vars: &Function, slot: u16) -> Option<String> {
     for i in 0..vars.count() {
         if vars.stack(i) == slot {
-            let name = vars.name(i);
-            if !name.starts_with("__") {
-                return Some(name.to_string());
+            if !vars.label(i).starts_with("__") {
+                return Some(vars.name(i).to_string());
             }
         }
     }

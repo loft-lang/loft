@@ -52,7 +52,7 @@ pub(super) fn free_copied_text_sources(
         {
             continue;
         }
-        let n = function.name(w);
+        let n = function.label(w);
         if n.starts_with("__work_")
             || (n.starts_with("__ncc_") && function.is_skip_free(w))
             || (!function.is_skip_free(w) && !matches!(function.tp(w), Type::RefVar(_)))

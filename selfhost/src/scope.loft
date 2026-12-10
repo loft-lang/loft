@@ -453,7 +453,7 @@ fn extend_entry_witnesses(f: ir::Function, iv: Intervals) {
   nv = len(f.variables);
   for w in 0..nv {
     nm = f.variables[w]!.name;
-    if nm.starts_with("__rbw_") {
+    if own::label_of(f.variables[w]!).starts_with("__rbw_") {
       buf_nm = nm[6..nm.size()];
       for b_idx in 0..nv {
         if f.variables[b_idx]!.name == buf_nm && iv.last_use[w]! < iv.last_use[b_idx]! {
@@ -1367,6 +1367,8 @@ fn temp_variable(name: text, tp: ir::TypeT, scope: integer) -> ir::Variable {
     walk_scratch: false,
     amp_link: false,
     materialised: false,
+    // the compiler's (`add_unique` binds it `Made`, C23-R7)
+    made: true,
     owner_witness: 65535,
     rebind_orig: 65535,
     scope: scope

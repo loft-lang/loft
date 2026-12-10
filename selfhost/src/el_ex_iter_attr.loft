@@ -81,7 +81,7 @@ pub fn cursor_last(e: el::El, vars: el_vars::Vars, c: integer) -> Ex? {
   name = "__peek{c}";
   seen = el_vars::var(vars, name);
   if seen < 0 {
-    seen = el_vars::new_var(vars, name, seen_tp);
+    seen = el_vars::new_var(vars, name, seen_tp, el_vars::Made);
   } else if !(el_vars::tp(vars, seen) == seen_tp) {
     _ = el_vars::change_var_type(e, vars, seen, seen_tp);
   }
@@ -174,9 +174,9 @@ pub fn slice_last_expr(e: el::El, vars: el_vars::Vars, st: el_ex_vector::SliceSt
       for x in items {
         match x {
           NdSet { var } => {
-            if starts_with(el_vars::name_of(vars, var), "_slice_hi") { hiv = var; }
-            if starts_with(el_vars::name_of(vars, var), "_next") { nxt = var; }
-            if starts_with(el_vars::name_of(vars, var), "_slice_lo") { lov = var; }
+            if starts_with(el_vars::label(vars, var), "_slice_hi") { hiv = var; }
+            if starts_with(el_vars::label(vars, var), "_next") { nxt = var; }
+            if starts_with(el_vars::label(vars, var), "_slice_lo") { lov = var; }
           },
           _ => {}
         }

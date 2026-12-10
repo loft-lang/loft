@@ -506,6 +506,7 @@ impl Parser {
             // Synthesized receiver — no `&` / `const` token in any source file to point at.
             ref_pos: (0, 0),
             const_pos: (0, 0),
+            name_made: false,
         });
         for a in &attrs[..common] {
             args.push(Argument {
@@ -515,6 +516,7 @@ impl Parser {
                 constant: false,
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
+                name_made: a.name_made,
             });
         }
         // …and the HIDDEN attributes of whichever implementation has them.  The dispatcher
@@ -547,7 +549,7 @@ impl Parser {
                 // as the hidden slot.  An implementation's buffer can carry a USER name: a
                 // returned text local promoted to the buffer keeps its own (`acc`), and
                 // forwarded under it the buffer counted as one argument too many (loft#2780).
-                let name = if a.name.starts_with("__") {
+                let name = if a.label().starts_with("__") {
                     a.name.clone()
                 } else {
                     format!("__{}", a.name)
@@ -559,6 +561,7 @@ impl Parser {
                     constant: false,
                     ref_pos: (0, 0),
                     const_pos: (0, 0),
+                    name_made: true,
                 });
             }
         }
@@ -642,7 +645,7 @@ impl Parser {
             if v == u16::MAX {
                 continue;
             }
-            if a.name.starts_with("__") {
+            if a.label().starts_with("__") {
                 forwarded.hidden.push(Value::Var(v));
                 forwarded.hidden_types.push(a.typedef.clone());
             } else {
@@ -2404,7 +2407,7 @@ impl Parser {
         }
         let visible: Vec<&crate::data::Argument> = arguments
             .iter()
-            .filter(|a| !a.name.starts_with("__"))
+            .filter(|a| !a.label().starts_with("__"))
             .collect();
         // The symbol the form is written with, and how its signature is spelled in a message.
         let (symbol, other, answers) = match fn_name {
@@ -2621,7 +2624,7 @@ impl Parser {
     fn legacy_hook_form(fn_name: &str, arguments: &[crate::data::Argument]) -> Option<String> {
         let visible: Vec<&crate::data::Argument> = arguments
             .iter()
-            .filter(|a| !a.name.starts_with("__"))
+            .filter(|a| !a.label().starts_with("__"))
             .collect();
         if visible.first().is_none_or(|a| a.name != "self") {
             return None;
@@ -2699,7 +2702,7 @@ impl Parser {
     ) {
         let arity = arguments
             .iter()
-            .filter(|a| !a.name.starts_with("__"))
+            .filter(|a| !a.label().starts_with("__"))
             .count();
         let Some((level, now, cure)) = Self::retired_operator_cure(fn_name, arity) else {
             return;
@@ -2741,7 +2744,7 @@ impl Parser {
     ) {
         let visible: Vec<&crate::data::Argument> = arguments
             .iter()
-            .filter(|a| !a.name.starts_with("__"))
+            .filter(|a| !a.label().starts_with("__"))
             .collect();
         let named = self.data.conversion_name(result.base());
         if named.as_deref() != Some(&fn_name["to_".len()..]) {
@@ -3322,7 +3325,7 @@ impl Parser {
         if !self.default && !self.first_pass && fn_name == "main" {
             let visible: Vec<&crate::data::Argument> = arguments
                 .iter()
-                .filter(|a| !a.name.starts_with("__work_") && !a.name.starts_with("__ref_"))
+                .filter(|a| !a.label().starts_with("__work_") && !a.label().starts_with("__ref_"))
                 .collect();
             let supported = visible.is_empty()
                 || (visible.len() == 1
@@ -3907,7 +3910,7 @@ impl Parser {
             {
                 for v in 0..self.vars.count() {
                     if self.vars.is_argument(v)
-                        && !self.vars.name(v).starts_with("__")
+                        && !self.vars.label(v).starts_with("__")
                         && !matches!(self.vars.tp(v), Type::RefVar(_))
                         && Self::tuple_carries_heap(self.vars.tp(v))
                     {
@@ -4249,7 +4252,7 @@ impl Parser {
         let params: Vec<crate::data::Type> = def
             .attributes()
             .iter()
-            .filter(|a| !a.name.starts_with("__") && !a.name.starts_with('#'))
+            .filter(|a| !a.label().starts_with("__") && !a.name.starts_with('#'))
             .map(|a| a.typedef.clone())
             .collect();
         let ret = def.returned().clone();
@@ -4565,7 +4568,7 @@ impl Parser {
         let declared = def
             .attributes()
             .iter()
-            .filter(|a| !a.name.starts_with("__"))
+            .filter(|a| !a.label().starts_with("__"))
             .count();
         let returns = !matches!(def.returned(), Type::Void);
         // The whole body is parsed before either check runs, so the cursor has already
@@ -4602,8 +4605,9 @@ impl Parser {
         // A walk that stops at the 301st: run on every function, so it allocates nothing.
         let Some(extra) = (0..self.vars.count())
             .filter(|&v| {
-                let name = self.vars.name(v);
-                !self.vars.is_argument(v) && !name.starts_with('_') && !name.contains('#')
+                !self.vars.is_argument(v)
+                    && !self.vars.label(v).starts_with('_')
+                    && !self.vars.name(v).contains('#')
             })
             .nth(self.data.limits.count as usize)
         else {
@@ -4956,6 +4960,7 @@ impl Parser {
                 constant,
                 ref_pos,
                 const_pos,
+                name_made: false,
             });
             if !self.lexer.has_token(",") {
                 break;
@@ -5978,7 +5983,7 @@ impl Parser {
         self.plain_declared.contains(&key)
             || self.abstract_vars.contains_key(&key)
             || self.vars.is_argument(vec)
-            || self.vars.name(vec) == "__retbuf"
+            || self.vars.label(vec) == "__retbuf"
     }
 
     /// True when `tp` is already a collection with a resolved element type.
@@ -8356,6 +8361,7 @@ impl Parser {
                 constant: a.constant,
                 ref_pos: a.ref_pos,
                 const_pos: a.const_pos,
+                name_made: a.name_made,
             })
             .collect();
         let raw_ret = return_tp.unwrap_or(Type::Void);
@@ -8499,7 +8505,7 @@ impl Parser {
         {
             for v in 0..self.vars.count() {
                 if self.vars.is_argument(v)
-                    && !self.vars.name(v).starts_with("__")
+                    && !self.vars.label(v).starts_with("__")
                     && !matches!(self.vars.tp(v).base(), Type::RefVar(_))
                     && Self::tuple_carries_heap(self.vars.tp(v))
                 {
@@ -9211,6 +9217,7 @@ impl Parser {
                     constant: false,
                     ref_pos: (0, 0),
                     const_pos: (0, 0),
+                    name_made: false,
                 };
                 let outer = self.dollar_record.replace(d_nr);
                 *value = self.default_value_fn(&dflt_fn, &[record], a_type, vec![Value::Var(0)]);
@@ -9374,6 +9381,7 @@ impl Parser {
                 constant: a.value_const,
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
+                name_made: a.name_made,
             })
             .collect();
         // Each parameter by NAME, because the call passes the caller's argument at that
@@ -9410,6 +9418,7 @@ impl Parser {
                 constant: arguments[*i as usize].constant,
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
+                name_made: arguments[*i as usize].name_made,
             })
             .collect();
         (params, used.iter().map(|i| Value::Var(*i)).collect())
@@ -9452,6 +9461,7 @@ impl Parser {
                 constant: arguments[*i as usize].constant,
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
+                name_made: arguments[*i as usize].name_made,
             })
             .collect();
         let call_args = used.iter().map(|i| Value::Var(*i)).collect();

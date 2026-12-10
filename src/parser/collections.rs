@@ -5552,7 +5552,7 @@ use #count instead"
         // later as proper variables and prepended to the body.
         let id_opt: Option<String> = if destructure_names.is_some() {
             let pos = self.lexer.peek().position;
-            Some(format!("__destructure_t_{}_{}", pos.line, pos.pos))
+            Some(self.vars.destructure_label(pos.line, pos.pos))
         } else {
             self.lexer.has_identifier()
         };
@@ -6457,7 +6457,7 @@ use #count instead"
         }
         let real_params: Vec<usize> = (0..self.data.attributes(work_d_nr))
             .filter(|&a| {
-                !self.data.attr_name(work_d_nr, a).starts_with("__")
+                !self.data.attr_label(work_d_nr, a).starts_with("__")
                     && !self.data.def(work_d_nr).attributes()[a].hidden
             })
             .collect();
@@ -6676,7 +6676,7 @@ use #count instead"
         for attr_i in 0..work_attrs {
             let pname = self.data.attr_name(work_d_nr, attr_i);
             let src_hidden = self.data.def(work_d_nr).attributes()[attr_i].hidden;
-            if !src_hidden && !pname.starts_with("__") {
+            if !src_hidden && !self.data.attr_label(work_d_nr, attr_i).starts_with("__") {
                 continue;
             }
             let ptype = self.data.def(work_d_nr).attributes()[attr_i]
@@ -9023,7 +9023,7 @@ use #count instead"
                     // across the unroll.  An interpolation `__work` buffer is freed
                     // per-statement WITHIN its arm already — remapping it splits the
                     // var away from that free and re-introduces a leak.
-                    && self.vars.name(v).starts_with("_mv_")
+                    && self.vars.label(v).starts_with("_mv_")
             })
             .collect();
 
@@ -10292,7 +10292,7 @@ impl Parser {
             // loop that never asks makes nothing, on either pass (`iter_op`).
             // A loop's own hidden binding of a generator it walks is no variable the program
             // can declare.
-            let cursor = cursor.filter(|c| !self.vars.name(*c).starts_with("__"));
+            let cursor = cursor.filter(|c| !self.vars.label(*c).starts_with("__"));
             return match cursor {
                 Some(c)
                     if self

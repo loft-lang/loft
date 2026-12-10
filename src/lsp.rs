@@ -1690,7 +1690,7 @@ fn identifier_completions(data: &Data, prefix: &str, cursor_line: u32) -> Vec<Co
         for v in 0..vars.count() {
             let vname = vars.name(v);
             // Skip compiler temporaries (`__acc`, …) and unnamed slots.
-            if vname.is_empty() || vname == "??" || vname.starts_with("__") {
+            if vname.is_empty() || vname == "??" || vars.label(v).starts_with("__") {
                 continue;
             }
             let Some(r) = rank(vname) else { continue };

@@ -261,6 +261,7 @@ fn write_attribute(stores: &mut Stores, r: &Record, a: &Attribute) {
     r.set_field_bool(stores, ds::ATTR_VALUE_CONST, a.value_const);
     r.set_field_bool(stores, ds::ATTR_WORK_BUFFER, a.work_buffer);
     r.set_field_bool(stores, ds::ATTR_PUB_FIELD, a.pub_field);
+    r.set_field_bool(stores, ds::ATTR_NAME_MADE, a.name_made);
     node_child(stores, r, ds::ATTR_VALUE, &a.value);
     node_child(stores, r, ds::ATTR_CHECK, &a.check);
     node_child(stores, r, ds::ATTR_CHECK_MESSAGE, &a.check_message);
@@ -411,6 +412,7 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
         r.set_field_bool(stores, ds::VAR_WALK_SCRATCH, f.is_walk_scratch(i as u16));
         r.set_field_bool(stores, ds::VAR_AMP_LINK, f.is_amp_link(i as u16));
         r.set_field_bool(stores, ds::VAR_MATERIALISED, f.is_materialised(i as u16));
+        r.set_field_bool(stores, ds::VAR_MADE, f.made(i as u16));
         let viewed = r.field_recvec(ds::VAR_VIEWED, ds::INT_STRIDE);
         for d in f.viewed_of(i as u16) {
             viewed.push(stores).set_field_int(stores, 0, i64::from(*d));
@@ -1479,7 +1481,7 @@ fn run_image_c_call(data: &Data, name: &str) -> Option<String> {
     for a in def
         .attributes()
         .iter()
-        .filter(|a| !a.name.starts_with("__") && !a.name.starts_with('#'))
+        .filter(|a| !a.label().starts_with("__") && !a.name.starts_with('#'))
     {
         args.push(match a.typedef.base() {
             Type::Boolean | Type::Enum(_, false, _) => 'b',

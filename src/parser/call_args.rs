@@ -44,7 +44,7 @@ impl Parser {
             || list.iter().enumerate().any(|(i, arg)| {
                 attrs[i].hidden
                     && !matches!(arg.unspan(), Value::Var(v)
-                        if *v < self.vars.count() && self.vars.name(*v).starts_with("__"))
+                        if *v < self.vars.count() && self.vars.label(*v).starts_with("__"))
             });
         if overfilled {
             if report {
@@ -815,7 +815,7 @@ impl Parser {
                 // A hidden buffer is the callee's own allocation, handed over: OWNED.
                 Some(at) if at.hidden => false,
                 // The caller's own record — a borrow, but only where the tail READS it.
-                Some(at) if at.name == "__closure" => place_tail,
+                Some(at) if at.label() == "__closure" => place_tail,
                 // A visible parameter: the caller maps it through its own argument.
                 Some(_) => true,
                 // Past the attribute list: the same closure question in a grown spelling.
@@ -1155,7 +1155,7 @@ impl Parser {
         let Some(param) = def
             .attributes()
             .iter()
-            .filter_map(|a| a.name.strip_prefix("__brk_"))
+            .filter_map(|a| a.label().strip_prefix("__brk_"))
             .find(|p| {
                 let j = self.data.attr(d_nr, p);
                 j == usize::MAX || !self.data.attr_type(d_nr, j).declares_break()
@@ -1243,12 +1243,12 @@ impl Parser {
                 //    `return tv[0]` keeps the local's name, so `returned.depend()` names that index).
                 // Pass 1 defers (a forward-ref `&` arg lowers to Null and only looks missing then);
                 // the named-param feature made an internal Null slot normal, which lost this check.
-                let (a_name, a_hidden) = {
+                let (a_name, a_label, a_hidden) = {
                     let a = &self.data.def(d_nr).attributes()[a_nr];
-                    (a.name.clone(), a.hidden)
+                    (a.name.clone(), a.label().to_string(), a.hidden)
                 };
                 let promoted = a_hidden
-                    || a_name.starts_with("__")
+                    || a_label.starts_with("__")
                     || self
                         .data
                         .def(d_nr)
@@ -1283,7 +1283,7 @@ impl Parser {
                 // typed yet, a forward-ref `&` argument).  Handed a buffer there, it left an
                 // unused work ref, flagged a caller buffer, in the frame's table; the second
                 // pass has the argument's value and never comes here for it.
-                if self.first_pass && a_nr < supplied && !a_hidden && !a_name.starts_with("__") {
+                if self.first_pass && a_nr < supplied && !a_hidden && !a_label.starts_with("__") {
                     continue;
                 }
                 // The three heap arms below allocate a caller-side BUFFER for a slot that
@@ -1295,7 +1295,7 @@ impl Parser {
                 // caller hands a fresh flag when a loop here walks that cursor, and `call_nr`
                 // leaves that loop right after the call if the flag is set.  Anywhere else the
                 // break would have no loop to end: refused.
-                if let Some(param) = a_name.strip_prefix("__brk_") {
+                if let Some(param) = a_label.strip_prefix("__brk_") {
                     let j = self.data.attr(d_nr, param);
                     let arg = (j != usize::MAX).then(|| actual[j].clone());
                     let fname = self.data.def(d_nr).display_name().to_string();
