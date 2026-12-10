@@ -51,6 +51,18 @@ fn user_conversion(e: el::El, from: ir::TypeT, to: ir::TypeT) -> integer {
   if el_types::is_unknown(fb) || el_types::is_unknown(tb) || to is TyOptional {
     return -1;
   }
+  c = conversion_from(e, fb, tb);
+  // `@FR-C-Var`, `@FR-Op-Left` (`Parser::op_left_enum`): a VARIANT with no conversion of its own
+  // converts through its enum's, as `a + b` reaches the enum's `plus` (P5-G5).
+  vd = match fb { TyReference { n } => if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { n } else { -1 }, _ => -1 };
+  if c < 0 && vd >= 0 {
+    c = conversion_from(e, ir::TyEnum { n: el::def(e, vd).parent, is_ref: true, dep: [] }, tb);
+  }
+  c
+}
+
+// The `operator to_<t>` whose `self` is `fb` and whose answer is `tb`, or -1.
+fn conversion_from(e: el::El, fb: ir::TypeT, tb: ir::TypeT) -> integer {
   for d in e.b.data.definitions {
     if d.operator_form && (contains(d.name, "_#to_") || contains(d.name, "_to_")) && (!(ends_with(d.name, "_#to_text") || ends_with(d.name, "_to_text")) || fb is TyReference || fb is TyEnum) && len(d.attributes) >= 1 && len(d.returned) > 0 {
       st = el_types::base(d.attributes[0]!.typedef[0] ?? ir::TyVoid);

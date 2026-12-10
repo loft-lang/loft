@@ -1708,9 +1708,6 @@ impl Parser {
         None
     }
 
-    /// `@FR-Op-Back` for a UNARY form (`-x` is `x.negate()`): the operand's own `operator` method
-    /// of that name taking `self` alone, `Some(u32::MAX)` when only a plain method of the name
-    /// exists (`@FR-Op-Mark`, said here), `None` when the type has neither.
     /// `@FR-C-Var`, `@FR-Op-Left` — the type a VARIANT-typed left operand is read as when it
     /// declares no operator `form` of its own: its enum (`a = Num { v: 2 }; a + b`, `-a`,
     /// `a < b`).  `(Op-Left)` defines `a ⊕ b` by the method call of the left operand's type, and
@@ -1744,6 +1741,9 @@ impl Parser {
         }
     }
 
+    /// `@FR-Op-Back` for a UNARY form (`-x` is `x.negate()`): the operand's own `operator` method
+    /// of that name taking `self` alone, `Some(u32::MAX)` when only a plain method of the name
+    /// exists (`@FR-Op-Mark`, said here), `None` when the type has neither.
     pub(crate) fn operator_unary(&mut self, form: &str, symbol: &str, tp: &Type) -> Option<u32> {
         if self.default || tp.is_unknown() {
             return None;
@@ -1861,6 +1861,14 @@ impl Parser {
         {
             return None;
         }
+        // `@FR-C-Var`, `@FR-Op-Left`: a VARIANT with no conversion of its own converts through
+        // its enum's, as `a + b` reaches the enum's `plus` (@PLN236 P5-G5).
+        let widened = if from_tv.is_none() {
+            self.op_left_enum(crate::data::Data::form_of_key(&form), from)
+        } else {
+            None
+        };
+        let from = widened.as_ref().unwrap_or(from);
         let m = if let Some(tv) = from_tv {
             self.data.def_nr(&self.data.method_key(tv, &form, 1))
         } else {
