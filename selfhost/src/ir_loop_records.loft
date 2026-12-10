@@ -803,7 +803,7 @@ fn refillable_plain(b: ir::Bundle, tp: integer) -> boolean {
 }
 
 // port: loop_records.rs fn mint_type_of — the type `buf`'s first `OpDatabase(buf, tp)` names, -1.
-fn mint_type_of(b: ir::Bundle, n: ir::Node, buf: integer) -> integer {
+pub fn mint_type_of(b: ir::Bundle, n: ir::Node, buf: integer) -> integer {
   a = call_named(b, n, "OpDatabase");
   if a != null && len(a!) == 2 && arg_var(a!, 0) == buf {
     match a![1]! {

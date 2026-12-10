@@ -110,6 +110,24 @@ fn scalar(t: ir::TypeT) -> boolean {
   t is TyInteger || t is TyFloat || t is TySingle || t is TyBoolean || t is TyCharacter
 }
 
+// port: leaf_inline.rs fn is_scalar_leaf — a function `@FR-R-InlineLeaf` would replace by its
+// body: scalar parameters and result, and a body it admits.
+pub fn is_scalar_leaf(b: ir::Bundle, d: integer) -> boolean {
+  if env_on("LOFT_NO_INLINE_LEAF") || d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[d]!;
+  if !scalar(def.returned[0] ?? ir::TyVoid) {
+    return false;
+  }
+  for a in def.attributes {
+    if !scalar(a.typedef[0] ?? ir::TyVoid) {
+      return false;
+    }
+  }
+  admit(b, d).ok
+}
+
 fn literal(v: ir::Node) -> boolean {
   u = scope_fn::unspan(v);
   u is NdInt || u is NdLong || u is NdFloat || u is NdSingle || u is NdBoolean
