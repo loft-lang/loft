@@ -72,6 +72,9 @@ typedef struct { int unused; } loft_no_jmp_buf;
 
 #define LOFT_TP_CLASSES 9
 #define LOFT_TP_DEPTH 32
+/* The kept blocks (`loft_keep_take`): at most this many, of at most this many bytes together. */
+#define LOFT_KEEP_SLOTS 16
+#define LOFT_KEEP_BYTES ((size_t) 16 << 20)
 
 #define LOFT_TA_BASE 65536
 
@@ -112,6 +115,11 @@ struct loft_cx {
     /* the text pool (`loft_text.h`) */
     char *tp_blocks[LOFT_TP_CLASSES][LOFT_TP_DEPTH];
     unsigned char tp_n[LOFT_TP_CLASSES];
+    /* the kept blocks (`loft_text.h`); one slot more than the bound while a give settles */
+    void *keep_p[LOFT_KEEP_SLOTS + 1];
+    size_t keep_size[LOFT_KEEP_SLOTS + 1];
+    unsigned keep_n;
+    size_t keep_bytes;
     int no_park;
     /* the store table (`loft_store.h`) */
     struct loft_store_t *stores;

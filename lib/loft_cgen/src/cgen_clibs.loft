@@ -369,7 +369,7 @@ pub fn binding(x: Cx, d: integer) -> Written {
       // Up to 512 bytes in the call's frame (plans/244 C1, `loft_cstr_in`).
       body += "    char r{i}[512];\n    char *s{i} = loft_cstr_in(cx, a{i}, r{i}, sizeof r{i});\n";
       args += ["s{i}"];
-      frees += ["    loft_scratch_end(s{i}, r{i});"];
+      frees += ["    loft_cstr_end(cx, s{i}, r{i}, a{i});"];
     } else {
       args += ["({cty}) loft_cvec_ptr(cx, a{i})"];
       if pick == "vc" {
