@@ -209,6 +209,31 @@ CI across both repository surfaces:
 2. **Library PRs ([`.github/workflows/library-ci-reusable.yml`](../../../.github/workflows/library-ci-reusable.yml)):** when `${{ matrix.package }}/bench/bench.loft` exists, runs `alloc_steady.py --package ${{ matrix.package }} --check --ratchet-vs origin/main` (`~2 s` per package) on every `loft-libs-*` PR.
 3. **Anti-raise baseline diff check (`--ratchet-vs <base-ref>`):** compares **both** live counts against `bench/portal/alloc_steady.tsv` **and** the PR's `alloc_steady.tsv` against `<base-ref>:alloc_steady.tsv`.  `--bless` on a PR may only **tighten** rows (`S`, `W`, or `stores/op` falls, `score` rises, or a new routine enters at `S = 0`, `score >= 80`); any commit that raises `S` or `stores/op`, lowers `score` / `grade`, or adds a new `N3`/`N4` routine fails the PR unless the TSV row carries an explicit `waiver=loft#<issue>` receipt with a reason.
 
+### What of A0 is built
+
+`python3 bench/portal/alloc_steady.py` measures the in-repo benches (`bench/NN_*`) and
+`--check`s them against `bench/portal/alloc_steady.tsv`; `--sites N` names the loft functions
+behind a routine's steady-state calls and `--warm N` those behind its one-time ones.  A call
+stack is **initial** or **later** by one test: its count is the same at `n = 2` and `n = 6`, or
+it grows with `n`.  The probe ([`alloc_probe.c`](../../../bench/portal/alloc_probe.c)) stands
+between the ship lane's unchanged unit and libc, so no runtime header carries a hook.
+
+Still owed by A0, in the order they matter:
+
+1. **The runtime's own claims** — recycled store slots and pooled texts are not counted, so
+   `C`, `U` and `stores/op` are absent and a routine with no OS call reads `full?`, not `full`.
+2. **The cold flush at `t0`** — a routine that runs after another in the same bench finds its
+   pools warm, so its `I` and `W` are understated; `S` is not affected.
+3. **Charging to a loft LINE** — a call is charged to the loft FUNCTION (the unit's debug
+   information, inlined frames included).  A line needs the unit written with `#line`
+   markers, which `--emit-c` does not offer.
+4. **The library benches** (`--package`), the `P` figure, the score, the `--ratchet-vs` gate and
+   its wiring into CI.
+5. **A bench with a timer around all its routines** (`12_drawing`) does not pair its clock
+   readings with its rows and is skipped, by name.
+6. **One count moved once**: `18_consumer_crawler/slice_shrink` read `I = 22` in one run of ten
+   and `23` in the others.  Until that is explained the table is not a gate.
+
 ## Composition matrix
 
 Every caching or high-water retention change in **A1–A5** is verified across five non-negotiable
