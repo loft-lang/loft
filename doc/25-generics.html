@@ -30,7 +30,8 @@
 <pre><code><span class="kw">fn</span> identity&lt;<span class="en">T</span>&gt;(x: <span class="en">T</span>) -&gt; <span class="en">T</span> { x }</code></pre>
 <h2 id="calling-a-generic-function">Calling a generic function</h2>
 <p>No special syntax at the call site — the compiler infers T from the arguments' types and creates a specialised copy automatically.</p>
-<pre><code><span class="kw">fn</span> <span class="fn-call">test_identity</span>() {
+<pre><code>#test
+<span class="kw">fn</span> <span class="fn-call">test_identity</span>() {
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">identity</span>(<span class="nm">42</span>) == <span class="nm">42</span>, <span class="st">"identity integer"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">identity</span>(<span class="nm">3.14</span>) == <span class="nm">3.14</span>, <span class="st">"identity float"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">identity</span>(<span class="st">"hello"</span>) == <span class="st">"hello"</span>, <span class="st">"identity text"</span>);
@@ -42,6 +43,7 @@
   _x = gen_a;
   gen_b
 }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_pick_second</span>() {
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">pick_second</span>(<span class="nm">1</span>, <span class="nm">99</span>) == <span class="nm">99</span>, <span class="st">"pick second int"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">pick_second</span>(<span class="st">"a"</span>, <span class="st">"b"</span>) == <span class="st">"b"</span>, <span class="st">"pick second text"</span>);
@@ -55,6 +57,7 @@
 <pre><code><span class="kw">fn</span> last_element&lt;<span class="en">T</span>&gt;(gen_v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;) -&gt; <span class="en">T</span>? {
   gen_v[gen_v.<span class="bi"><a href="stdlib-text.html">len</a></span>() - <span class="nm">1</span>]
 }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_vector_generics</span>() {
   ints = [<span class="nm">10</span>, <span class="nm">20</span>, <span class="nm">30</span>];
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">first_element</span>(ints) == <span class="nm">10</span>, <span class="st">"first int"</span>);
@@ -97,6 +100,7 @@ Walkable   — the method `children() -&gt; vector&lt;Self&gt;`.  The standard l
 <span class="kw">fn</span> described&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>&gt;(gen_x: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
   gen_x <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">text</a></span>
 }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_bounded</span>() {
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">gen_max</span>(<span class="nm">3</span>, <span class="nm">7</span>) == <span class="nm">7</span>, <span class="st">"max int"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">gen_max</span>(<span class="nm">2.5</span>, <span class="nm">1.5</span>) == <span class="nm">2.5</span>, <span class="st">"max float"</span>);
@@ -115,6 +119,7 @@ Walkable   — the method `children() -&gt; vector&lt;Self&gt;`.  The standard l
   result = gen_a + gen_b;
   <span class="kw">if</span> result &gt; gen_hi { gen_hi } <span class="kw">else</span> { result }
 }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_combined_bounds</span>() {
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">clamped_add</span>(<span class="nm">3</span>, <span class="nm">4</span>, <span class="nm">10</span>) == <span class="nm">7</span>, <span class="st">"under limit"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">clamped_add</span>(<span class="nm">8</span>, <span class="nm">5</span>, <span class="nm">10</span>) == <span class="nm">10</span>, <span class="st">"clamped to limit"</span>);
@@ -142,6 +147,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">negate</span>(self: <span class="en">Money</span>) -&gt; <span class="en">Money</span> { <span class="en">Money</span> { cents: <span class="nm">0</span> - self.cents } }
 <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">times</span>(self: <span class="en">Money</span>, other: <span class="en">Money</span>) -&gt; <span class="en">Money</span> { <span class="en">Money</span> { cents: self.cents * other.cents } }
 <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">to_text</span>(self: <span class="en">Money</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"{self.cents}c"</span> }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_user_type_bounds</span>() {
   cheap = <span class="en">Money</span> { cents: <span class="nm">300</span> };
   dear = <span class="en">Money</span> { cents: <span class="nm">700</span> };
@@ -159,6 +165,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 }
 <span class="kw">struct</span> <span class="en">Crate</span> { label: <span class="ty"><a href="stdlib-types.html">text</a></span>, kids: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Crate</span>&gt; }
 <span class="kw">fn</span> <span class="fn-call">children</span>(self: <span class="en">Crate</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Crate</span>&gt; { self.kids }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_walkable</span>() {</code></pre>
 <p><code>children</code> is the whole of what Walkable asks for; <code>tree_walk</code> is the stdlib's, bounded by it, and it visits the root before either child.</p>
 <pre><code>  tree = <span class="en">Crate</span> { label: <span class="st">"root"</span>, kids: [
@@ -197,6 +204,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   <span class="kw">for</span> f <span class="kw">in</span> x#fields { out += <span class="st">"{f.name},"</span>; }
   out
 }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_default_interface_methods</span>() {
   note = <span class="en">Note</span> { body: <span class="st">"buy milk"</span> };
   head = <span class="en">Headline</span> { body: <span class="st">"shipped"</span> };
@@ -212,6 +220,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <pre><code><span class="kw">struct</span> <span class="en">Box</span>&lt;<span class="en">T</span>&gt; { v: <span class="en">T</span> }
 <span class="kw">struct</span> <span class="en">Stack</span>&lt;<span class="en">T</span>&gt; { items: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, name: <span class="ty"><a href="stdlib-types.html">text</a></span> }
 <span class="kw">fn</span> <span class="fn-call">twice</span>(b: <span class="en">Box</span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { b.v * <span class="nm">2</span> }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_generic_struct</span>() {
   b = <span class="en">Box</span> { v: <span class="nm">21</span> };
   t = <span class="en">Box</span> { v: <span class="st">"hi"</span> };
@@ -232,6 +241,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 }
 <span class="kw">fn</span> show&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>&gt;(g: <span class="en">Grid</span>&lt;<span class="en">T</span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { r = <span class="st">""</span>; <span class="kw">for</span> c <span class="kw">in</span> g.cells { r += <span class="st">"[{c}]"</span>; } r }
 <span class="kw">fn</span> <span class="fn-call">show</span>(g: <span class="en">Grid</span>&lt;<span class="en">Tile</span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"tiles:{len(g.cells)}"</span> }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_two_variables</span>() {
   tiles = <span class="en">Grid</span> { w: <span class="nm">2</span>, cells: [<span class="en">Tile</span> { height: <span class="nm">3</span>, name: <span class="st">"a"</span> }, <span class="en">Tile</span> { height: <span class="nm">5</span>, name: <span class="st">"b"</span> }] };
   heights = <span class="fn-call">map_grid</span>(tiles, |t| { t.height });
@@ -288,6 +298,7 @@ fn identity&lt;T&gt;(x: T) -&gt; T { x }
 // ## Calling a generic function
 // No special syntax at the call site — the compiler infers T from the
 // arguments' types and creates a specialised copy automatically.
+#test
 fn test_identity() {
   assert(identity(42) == 42, "identity integer");
   assert(identity(3.14) == 3.14, "identity float");
@@ -300,6 +311,7 @@ fn pick_second&lt;T&gt;(gen_a: T, gen_b: T) -&gt; T {
   _x = gen_a;
   gen_b
 }
+#test
 fn test_pick_second() {
   assert(pick_second(1, 99) == 99, "pick second int");
   assert(pick_second("a", "b") == "b", "pick second text");
@@ -316,6 +328,7 @@ fn first_element&lt;T&gt;(gen_v: vector&lt;T&gt;) -&gt; T {
 fn last_element&lt;T&gt;(gen_v: vector&lt;T&gt;) -&gt; T? {
   gen_v[gen_v.len() - 1]
 }
+#test
 fn test_vector_generics() {
   ints = [10, 20, 30];
   assert(first_element(ints) == 10, "first int");
@@ -375,6 +388,7 @@ fn same&lt;T: Equatable&gt;(gen_x: T, gen_y: T) -&gt; boolean {
 fn described&lt;T: Printable&gt;(gen_x: T) -&gt; text {
   gen_x as text
 }
+#test
 fn test_bounded() {
   assert(gen_max(3, 7) == 7, "max int");
   assert(gen_max(2.5, 1.5) == 2.5, "max float");
@@ -393,6 +407,7 @@ fn clamped_add&lt;T: Ordered + Addable&gt;(gen_a: T, gen_b: T, gen_hi: T) -&gt; 
   result = gen_a + gen_b;
   if result &gt; gen_hi { gen_hi } else { result }
 }
+#test
 fn test_combined_bounds() {
   assert(clamped_add(3, 4, 10) == 7, "under limit");
   assert(clamped_add(8, 5, 10) == 10, "clamped to limit");
@@ -434,6 +449,7 @@ operator minus(self: Money, other: Money) -&gt; Money { Money { cents: self.cent
 operator negate(self: Money) -&gt; Money { Money { cents: 0 - self.cents } }
 operator times(self: Money, other: Money) -&gt; Money { Money { cents: self.cents * other.cents } }
 operator to_text(self: Money) -&gt; text { "{self.cents}c" }
+#test
 fn test_user_type_bounds() {
   cheap = Money { cents: 300 };
   dear = Money { cents: 700 };
@@ -451,6 +467,7 @@ fn test_user_type_bounds() {
 }
 struct Crate { label: text, kids: vector&lt;Crate&gt; }
 fn children(self: Crate) -&gt; vector&lt;Crate&gt; { self.kids }
+#test
 fn test_walkable() {
   // `children` is the whole of what Walkable asks for; `tree_walk` is the stdlib's,
   // bounded by it, and it visits the root before either child.
@@ -503,6 +520,7 @@ fn field_names&lt;T&gt;(x: T) -&gt; text {
   for f in x#fields { out += "{f.name},"; }
   out
 }
+#test
 fn test_default_interface_methods() {
   note = Note { body: "buy milk" };
   head = Headline { body: "shipped" };
@@ -524,6 +542,7 @@ fn test_default_interface_methods() {
 struct Box&lt;T&gt; { v: T }
 struct Stack&lt;T&gt; { items: vector&lt;T&gt;, name: text }
 fn twice(b: Box&lt;integer&gt;) -&gt; integer { b.v * 2 }
+#test
 fn test_generic_struct() {
   b = Box { v: 21 };
   t = Box { v: "hi" };
@@ -548,6 +567,7 @@ fn map_grid&lt;T, U&gt;(g: Grid&lt;T&gt;, f: fn(T) -&gt; U) -&gt; Grid&lt;U&gt; 
 }
 fn show&lt;T: Printable&gt;(g: Grid&lt;T&gt;) -&gt; text { r = ""; for c in g.cells { r += "[{c}]"; } r }
 fn show(g: Grid&lt;Tile&gt;) -&gt; text { "tiles:{len(g.cells)}" }
+#test
 fn test_two_variables() {
   tiles = Grid { w: 2, cells: [Tile { height: 3, name: "a" }, Tile { height: 5, name: "b" }] };
   heights = map_grid(tiles, |t| { t.height });

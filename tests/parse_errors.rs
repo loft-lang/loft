@@ -6512,8 +6512,8 @@ fn b_ref_reshape_1hop_scalar_and_text_place_return_links_are_refused() {
         "struct Row { cells: vector<integer>, labels: vector<text> }
 fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
 fn label_mut(self: Row, c: integer) -> &text { self.labels[c] }
-fn test_scalar() { r = Row { cells: [10, 20], labels: [] }; p = &r.cell_mut(0); r.cells += [40]; p += 1; }
-fn test_text() { r = Row { cells: [], labels: [\"a\", \"b\"] }; p = &r.label_mut(0); r.labels += [\"c\"]; p += \"!\"; }"
+fn grow_scalar() { r = Row { cells: [10, 20], labels: [] }; p = &r.cell_mut(0); r.cells += [40]; p += 1; }
+fn grow_text() { r = Row { cells: [], labels: [\"a\", \"b\"] }; p = &r.label_mut(0); r.labels += [\"c\"]; p += \"!\"; }"
     )
     .error(
         "cannot grow `r` while `p` references a place inside it — a container that outgrows its \

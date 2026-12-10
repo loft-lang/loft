@@ -50,7 +50,7 @@
 <li><a href="#31-ref-forward">Reference parameter forwarding</a> — <span class="toc-desc">What a function can change about the values you hand it</span></li>
 <li><a href="#33-features">Feature catalogue</a> — <span class="toc-desc">What each catalogued language and tooling feature is for.</span></li>
 <li><a href="#34-running">Running your program</a> — <span class="toc-desc">How to run loft — one file, the REPL, and checking your work.</span></li>
-<li><a href="#35-testing">Testing your code</a> — <span class="toc-desc">How to write and run tests — a function whose name starts with test_.</span></li>
+<li><a href="#35-testing">Testing your code</a> — <span class="toc-desc">How to write and run tests — a function marked #test.</span></li>
 <li><a href="#36-debugging">Debugging</a> — <span class="toc-desc">Stop your program on a line and look at what it is really doing.</span></li>
 <li><a href="#37-projects">Projects and libraries</a> — <span class="toc-desc">Growing from one file into a package other code can use.</span></li>
 <li><a href="#38-call-it-yourself">Call it yourself</a> — <span class="toc-desc">A page you drive, not one you read</span></li>
@@ -2454,7 +2454,8 @@ User.parse(json_parse(text))   -&gt;  Addr.zip: expected JNumber, got JString
 <pre><code><span class="kw">fn</span> identity&lt;<span class="en">T</span>&gt;(x: <span class="en">T</span>) -&gt; <span class="en">T</span> { x }</code></pre>
 <h2 id="calling-a-generic-function">Calling a generic function</h2>
 <p>No special syntax at the call site — the compiler infers T from the arguments' types and creates a specialised copy automatically.</p>
-<pre><code><span class="kw">fn</span> <span class="fn-call">test_identity</span>() {
+<pre><code>#test
+<span class="kw">fn</span> <span class="fn-call">test_identity</span>() {
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">identity</span>(<span class="nm">42</span>) == <span class="nm">42</span>, <span class="st">"identity integer"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">identity</span>(<span class="nm">3.14</span>) == <span class="nm">3.14</span>, <span class="st">"identity float"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">identity</span>(<span class="st">"hello"</span>) == <span class="st">"hello"</span>, <span class="st">"identity text"</span>);
@@ -2466,6 +2467,7 @@ User.parse(json_parse(text))   -&gt;  Addr.zip: expected JNumber, got JString
   _x = gen_a;
   gen_b
 }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_pick_second</span>() {
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">pick_second</span>(<span class="nm">1</span>, <span class="nm">99</span>) == <span class="nm">99</span>, <span class="st">"pick second int"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">pick_second</span>(<span class="st">"a"</span>, <span class="st">"b"</span>) == <span class="st">"b"</span>, <span class="st">"pick second text"</span>);
@@ -2479,6 +2481,7 @@ User.parse(json_parse(text))   -&gt;  Addr.zip: expected JNumber, got JString
 <pre><code><span class="kw">fn</span> last_element&lt;<span class="en">T</span>&gt;(gen_v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;) -&gt; <span class="en">T</span>? {
   gen_v[gen_v.<span class="bi"><a href="stdlib-text.html">len</a></span>() - <span class="nm">1</span>]
 }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_vector_generics</span>() {
   ints = [<span class="nm">10</span>, <span class="nm">20</span>, <span class="nm">30</span>];
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">first_element</span>(ints) == <span class="nm">10</span>, <span class="st">"first int"</span>);
@@ -2521,6 +2524,7 @@ Walkable   — the method `children() -&gt; vector&lt;Self&gt;`.  The standard l
 <span class="kw">fn</span> described&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>&gt;(gen_x: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
   gen_x <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">text</a></span>
 }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_bounded</span>() {
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">gen_max</span>(<span class="nm">3</span>, <span class="nm">7</span>) == <span class="nm">7</span>, <span class="st">"max int"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">gen_max</span>(<span class="nm">2.5</span>, <span class="nm">1.5</span>) == <span class="nm">2.5</span>, <span class="st">"max float"</span>);
@@ -2539,6 +2543,7 @@ Walkable   — the method `children() -&gt; vector&lt;Self&gt;`.  The standard l
   result = gen_a + gen_b;
   <span class="kw">if</span> result &gt; gen_hi { gen_hi } <span class="kw">else</span> { result }
 }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_combined_bounds</span>() {
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">clamped_add</span>(<span class="nm">3</span>, <span class="nm">4</span>, <span class="nm">10</span>) == <span class="nm">7</span>, <span class="st">"under limit"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">clamped_add</span>(<span class="nm">8</span>, <span class="nm">5</span>, <span class="nm">10</span>) == <span class="nm">10</span>, <span class="st">"clamped to limit"</span>);
@@ -2566,6 +2571,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">negate</span>(self: <span class="en">Money</span>) -&gt; <span class="en">Money</span> { <span class="en">Money</span> { cents: <span class="nm">0</span> - self.cents } }
 <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">times</span>(self: <span class="en">Money</span>, other: <span class="en">Money</span>) -&gt; <span class="en">Money</span> { <span class="en">Money</span> { cents: self.cents * other.cents } }
 <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">to_text</span>(self: <span class="en">Money</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"{self.cents}c"</span> }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_user_type_bounds</span>() {
   cheap = <span class="en">Money</span> { cents: <span class="nm">300</span> };
   dear = <span class="en">Money</span> { cents: <span class="nm">700</span> };
@@ -2583,6 +2589,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 }
 <span class="kw">struct</span> <span class="en">Crate</span> { label: <span class="ty"><a href="stdlib-types.html">text</a></span>, kids: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Crate</span>&gt; }
 <span class="kw">fn</span> <span class="fn-call">children</span>(self: <span class="en">Crate</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Crate</span>&gt; { self.kids }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_walkable</span>() {</code></pre>
 <p><code>children</code> is the whole of what Walkable asks for; <code>tree_walk</code> is the stdlib's, bounded by it, and it visits the root before either child.</p>
 <pre><code>  tree = <span class="en">Crate</span> { label: <span class="st">"root"</span>, kids: [
@@ -2621,6 +2628,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   <span class="kw">for</span> f <span class="kw">in</span> x#fields { out += <span class="st">"{f.name},"</span>; }
   out
 }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_default_interface_methods</span>() {
   note = <span class="en">Note</span> { body: <span class="st">"buy milk"</span> };
   head = <span class="en">Headline</span> { body: <span class="st">"shipped"</span> };
@@ -2636,6 +2644,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <pre><code><span class="kw">struct</span> <span class="en">Box</span>&lt;<span class="en">T</span>&gt; { v: <span class="en">T</span> }
 <span class="kw">struct</span> <span class="en">Stack</span>&lt;<span class="en">T</span>&gt; { items: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, name: <span class="ty"><a href="stdlib-types.html">text</a></span> }
 <span class="kw">fn</span> <span class="fn-call">twice</span>(b: <span class="en">Box</span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { b.v * <span class="nm">2</span> }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_generic_struct</span>() {
   b = <span class="en">Box</span> { v: <span class="nm">21</span> };
   t = <span class="en">Box</span> { v: <span class="st">"hi"</span> };
@@ -2656,6 +2665,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 }
 <span class="kw">fn</span> show&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>&gt;(g: <span class="en">Grid</span>&lt;<span class="en">T</span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { r = <span class="st">""</span>; <span class="kw">for</span> c <span class="kw">in</span> g.cells { r += <span class="st">"[{c}]"</span>; } r }
 <span class="kw">fn</span> <span class="fn-call">show</span>(g: <span class="en">Grid</span>&lt;<span class="en">Tile</span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"tiles:{len(g.cells)}"</span> }
+#test
 <span class="kw">fn</span> <span class="fn-call">test_two_variables</span>() {
   tiles = <span class="en">Grid</span> { w: <span class="nm">2</span>, cells: [<span class="en">Tile</span> { height: <span class="nm">3</span>, name: <span class="st">"a"</span> }, <span class="en">Tile</span> { height: <span class="nm">5</span>, name: <span class="st">"b"</span> }] };
   heights = <span class="fn-call">map_grid</span>(tiles, |t| { t.height });
@@ -3562,7 +3572,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <li><strong>@F55</strong> — Package management (<code>loft install</code>, <code>loft.toml</code>, lockfile)</li>
 <li><strong>@F56</strong> — Live code reload — patch a running program</li>
 <li><strong>@F88</strong> — Stack traces (stack_trace)</li>
-<li><strong>@F89</strong> — Test runner (fn test_*, loft --tests / loft test)</li>
+<li><strong>@F89</strong> — Test runner (#test, loft --tests / loft test)</li>
 <li><strong>@F92</strong> — Direct C binding — <code>#c "symbol" "signature"</code>, no rustc and no glue crate</li>
 <li><strong>@F93</strong> — Paged &amp; remote store loading — read part of a dataset over HTTP range</li>
 <li><strong>@F94</strong> — Type-directed interpolation — a type receives the literal/hole boundary</li>
@@ -3722,12 +3732,13 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </section>
 <section class="print-section" id="35-testing">
 <h1>Testing your code</h1>
-<p>A test is a function that checks your code still does what you meant. You do not install anything to write one, and there is no special syntax.</p>
+<p>A test is a function that checks your code still does what you meant. You do not install anything to write one.</p>
 <h2 id="write-a-test">Write a test</h2>
-<p>Give a function a name starting with <code>test_</code> and put an <code>assert</code> in it. That is all a test is:</p>
+<p>Write <code>#test</code> on the line before a function that takes no parameters, and put an <code>assert</code> in it. That is all a test is:</p>
 <pre><code>  fn double(n: integer) -&gt; integer { n * 2 }
 </code></pre>
-<pre><code>  fn test_double_doubles() {
+<pre><code>  #test
+  fn test_double_doubles() {
     assert(double(4) == 8, "double(4) should be 8");
   }
 </code></pre>
@@ -3738,9 +3749,9 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
     ok    calc.loft  (2 fns: test_double_doubles, test_double_of_zero)
   test result: ok. 2 passed; 1 file
 </code></pre>
-<p>It finds every function whose name starts with <code>test_</code>, runs it, and names the file and the functions it found. That result line does not end where it does above — there is a bracket after it, which the last section on this page is about.</p>
-<p>The underscore is part of the rule. <code>test_double</code> is a test; <code>testify</code>, or a function called exactly <code>test</code>, is not — and nothing will tell you, because the run says ok having never called it. (A camel-case <code>testDouble</code> cannot catch you out: loft refuses that as a function name.)</p>
-<p>There is one exception, and it is what makes a plain script runnable. If a file names NO <code>test_</code> function at all, loft treats every function in it that takes no parameters as something to run. That is how the pages of this reference are checked: they have a <code>main</code> and no tests. Once one <code>test_</code> appears in a file, it and its siblings are the whole set, and the helpers beside them go back to being helpers.</p>
+<p>It finds every function marked <code>#test</code>, runs it, and names the file and the functions it found. That result line does not end where it does above — there is a bracket after it, which the last section on this page is about.</p>
+<p>The name does not matter: <code>test_double_doubles</code> could as well be called <code>doubles</code>. A function without the mark is a helper, whatever it is called. (Older code names its tests <code>test_…</code> and has no marks. This release still runs those, and tells you to mark them; <code>loft fix --apply</code> writes the marks.)</p>
+<p>There is one exception, and it is what makes a plain script runnable. If a file has no test at all, loft treats every function in it that takes no parameters as something to run. That is how the pages of this reference are checked: they have a <code>main</code> and no tests. Once one <code>#test</code> appears in a file, the marked functions are the whole set, and the helpers beside them go back to being helpers.</p>
 <p>Give it a directory instead of a file and it looks in every <code>.loft</code> file underneath. Give it nothing and it starts from where you are:</p>
 <pre><code>  $ loft --tests greeter
     ok    greeter/tests/greet.loft  (1 fn: test_greet_names_the_person)

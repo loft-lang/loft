@@ -5464,6 +5464,7 @@ fn identity<T>(x: T) -> T { x }
 No special syntax at the call site — the compiler infers T from the arguments' types and creates a specialised copy automatically.
 
 ```rust
+#test
 fn test_identity() {
   assert(identity(42) == 42, "identity integer");
   assert(identity(3.14) == 3.14, "identity float");
@@ -5481,6 +5482,7 @@ fn pick_second<T>(gen_a: T, gen_b: T) -> T {
   _x = gen_a;
   gen_b
 }
+#test
 fn test_pick_second() {
   assert(pick_second(1, 99) == 99, "pick second int");
   assert(pick_second("a", "b") == "b", "pick second text");
@@ -5503,6 +5505,7 @@ A computed index `gen\_v.len() - 1` is not provably in-bounds, so the read is nu
 fn last_element<T>(gen_v: vector<T>) -> T? {
   gen_v[gen_v.len() - 1]
 }
+#test
 fn test_vector_generics() {
   ints = [10, 20, 30];
   assert(first_element(ints) == 10, "first int");
@@ -5562,6 +5565,7 @@ fn same<T: Equatable>(gen_x: T, gen_y: T) -> boolean {
 fn described<T: Printable>(gen_x: T) -> text {
   gen_x as text
 }
+#test
 fn test_bounded() {
   assert(gen_max(3, 7) == 7, "max int");
   assert(gen_max(2.5, 1.5) == 2.5, "max float");
@@ -5585,6 +5589,7 @@ fn clamped_add<T: Ordered + Addable>(gen_a: T, gen_b: T, gen_hi: T) -> T {
   result = gen_a + gen_b;
   if result > gen_hi { gen_hi } else { result }
 }
+#test
 fn test_combined_bounds() {
   assert(clamped_add(3, 4, 10) == 7, "under limit");
   assert(clamped_add(8, 5, 10) == 10, "clamped to limit");
@@ -5621,6 +5626,7 @@ operator minus(self: Money, other: Money) -> Money { Money { cents: self.cents -
 operator negate(self: Money) -> Money { Money { cents: 0 - self.cents } }
 operator times(self: Money, other: Money) -> Money { Money { cents: self.cents * other.cents } }
 operator to_text(self: Money) -> text { "{self.cents}c" }
+#test
 fn test_user_type_bounds() {
   cheap = Money { cents: 300 };
   dear = Money { cents: 700 };
@@ -5638,6 +5644,7 @@ fn test_user_type_bounds() {
 }
 struct Crate { label: text, kids: vector<Crate> }
 fn children(self: Crate) -> vector<Crate> { self.kids }
+#test
 fn test_walkable() {
 ```
 
@@ -5687,6 +5694,7 @@ fn field_names<T>(x: T) -> text {
   for f in x#fields { out += "{f.name},"; }
   out
 }
+#test
 fn test_default_interface_methods() {
   note = Note { body: "buy milk" };
   head = Headline { body: "shipped" };
@@ -5707,6 +5715,7 @@ A struct may declare type variables: `struct Box\<T\> { v: T }`.  `Box\<integer\
 struct Box<T> { v: T }
 struct Stack<T> { items: vector<T>, name: text }
 fn twice(b: Box<integer>) -> integer { b.v * 2 }
+#test
 fn test_generic_struct() {
   b = Box { v: 21 };
   t = Box { v: "hi" };
@@ -5732,6 +5741,7 @@ fn map_grid<T, U>(g: Grid<T>, f: fn(T) -> U) -> Grid<U> {
 }
 fn show<T: Printable>(g: Grid<T>) -> text { r = ""; for c in g.cells { r += "[{c}]"; } r }
 fn show(g: Grid<Tile>) -> text { "tiles:{len(g.cells)}" }
+#test
 fn test_two_variables() {
   tiles = Grid { w: 2, cells: [Tile { height: 3, name: "a" }, Tile { height: 5, name: "b" }] };
   heights = map_grid(tiles, |t| { t.height });
@@ -7330,7 +7340,7 @@ The catalogue is generated from the `loft-lang/features` issue tracker, which is
 - \*\*\@F55\*\* — Package management (`loft install`, `loft.toml`, lockfile)
 - \*\*\@F56\*\* — Live code reload — patch a running program
 - \*\*\@F88\*\* — Stack traces (stack\_trace)
-- \*\*\@F89\*\* — Test runner (fn test\_\*, loft --tests / loft test)
+- \*\*\@F89\*\* — Test runner (\#test, loft --tests / loft test)
 - \*\*\@F92\*\* — Direct C binding — `\#c "symbol" "signature"`, no rustc and no glue crate
 - \*\*\@F93\*\* — Paged & remote store loading — read part of a dataset over HTTP range
 - \*\*\@F94\*\* — Type-directed interpolation — a type receives the literal/hole boundary
@@ -7550,17 +7560,18 @@ A program is just a file with a `main` function in it, like this one. Everything
 
 = Testing your code
 
-A test is a function that checks your code still does what you meant. You do not install anything to write one, and there is no special syntax.
+A test is a function that checks your code still does what you meant. You do not install anything to write one.
 
 === Write a test
 
-Give a function a name starting with 'test\_' and put an 'assert' in it. That is all a test is:
+Write '\#test' on the line before a function that takes no parameters, and put an 'assert' in it. That is all a test is:
 
 ```
   fn double(n: integer) -> integer { n * 2 }
 ```
 
 ```
+  #test
   fn test_double_doubles() {
     assert(double(4) == 8, "double(4) should be 8");
   }
@@ -7578,11 +7589,11 @@ Point loft at the file:
   test result: ok. 2 passed; 1 file
 ```
 
-It finds every function whose name starts with 'test\_', runs it, and names the file and the functions it found. That result line does not end where it does above — there is a bracket after it, which the last section on this page is about.
+It finds every function marked '\#test', runs it, and names the file and the functions it found. That result line does not end where it does above — there is a bracket after it, which the last section on this page is about.
 
-The underscore is part of the rule. 'test\_double' is a test; 'testify', or a function called exactly 'test', is not — and nothing will tell you, because the run says ok having never called it. (A camel-case 'testDouble' cannot catch you out: loft refuses that as a function name.)
+The name does not matter: 'test\_double\_doubles' could as well be called 'doubles'. A function without the mark is a helper, whatever it is called. (Older code names its tests 'test\_…' and has no marks. This release still runs those, and tells you to mark them; 'loft fix --apply' writes the marks.)
 
-There is one exception, and it is what makes a plain script runnable. If a file names NO 'test\_' function at all, loft treats every function in it that takes no parameters as something to run. That is how the pages of this reference are checked: they have a 'main' and no tests. Once one 'test\_' appears in a file, it and its siblings are the whole set, and the helpers beside them go back to being helpers.
+There is one exception, and it is what makes a plain script runnable. If a file has no test at all, loft treats every function in it that takes no parameters as something to run. That is how the pages of this reference are checked: they have a 'main' and no tests. Once one '\#test' appears in a file, the marked functions are the whole set, and the helpers beside them go back to being helpers.
 
 Give it a directory instead of a file and it looks in every '.loft' file underneath. Give it nothing and it starts from where you are:
 
