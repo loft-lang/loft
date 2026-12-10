@@ -1074,6 +1074,23 @@ impl ViewWalk<'_> {
                 self.record_target(stmt);
                 self.reaim_after(stmt);
             }
+            // A `return` whose VALUE carries statements is the `Set` above without a target:
+            // the value's statements run first, in their order.  A function returning a record
+            // ends in `return match …`, and read whole by `leaf`, the views its arms bind were
+            // never opened, so an arm handing a payload view to a callee that replaces the
+            // view's holder passed it uncopied, and the callee's walk over it followed the
+            // replacement (`@FR-B-Disturb`, `@FR-I-Replace`).  `LOFT_NO_RETURN_VIEW_WALK=1`
+            // reads it whole again.
+            Value::Return(value)
+                if matches!(
+                    value.unspan(),
+                    Value::If(_, _, _) | Value::Block(_) | Value::Insert(_)
+                ) && !crate::env_once!(
+                    std::env::var_os("LOFT_NO_RETURN_VIEW_WALK").is_some()
+                ) =>
+            {
+                self.walk_stmt(value);
+            }
             other => self.leaf(other),
         }
     }

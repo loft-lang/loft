@@ -312,6 +312,16 @@ fn walk_stmt(w: VW, b: ir::Bundle, stmt: ir::Node) {
         leaf(w, b, u);
       }
     },
+    // A `return` whose value carries statements is the `Set` above without a target: the
+    // value is walked, in its order (`@FR-B-Disturb`, `@FR-I-Replace`).
+    NdReturn { inner: rv } => {
+      rvu = scope_fn::unspan(rv);
+      if (rvu is NdIf) || (rvu is NdBlock) || (rvu is NdInsert) {
+        walk_stmt(w, b, rvu);
+      } else {
+        leaf(w, b, u);
+      }
+    },
     _ => leaf(w, b, u)
   }
 }
