@@ -12,6 +12,7 @@
 
 use ir;
 use scope_fn;
+use scope_tuple_fn_mirror;
 use scope_scan;
 use binds;
 use scope_capture_builds;
@@ -749,6 +750,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
     return out;
   }
   confined = pass_confined_records(b, f, code);
+  mirrored = false;
   for v in 0..scope_fn::count(f) {
     t = scope_fn::base(scope_fn::tp(f, v));
     if scope_fn::is_argument(f, v) {
@@ -759,7 +761,11 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
       continue;
     }
     match t {
-      TyFunction => if !scope_fn::is_compiler_generated(f, v) { out.holders += [v]; },
+      // A tuple member's mirror is one of the frame's names for its record.
+      TyFunction => if scope_tuple_fn_mirror::is_mirror(f, v) {
+        out.holders += [v];
+        mirrored = true;
+      } else if !scope_fn::is_compiler_generated(f, v) { out.holders += [v]; },
       TyReference { n: r } => if scope_fn::name(f, v).starts_with("___clos_") {
         if scope_fn::has(confined, r) {
           out.confined_records += [v];
@@ -771,7 +777,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
     }
   }
   database = scope_fn::def_nr(b, "OpDatabase");
-  kw = KeepWalk { built_in_loop: false, shared: false, foreign: [] };
+  kw = KeepWalk { built_in_loop: false, shared: mirrored, foreign: [] };
   keep_walk(b, code, false, out, database, kw);
   loop_or_shared = (kw.built_in_loop && len(out.records) > 0) || (kw.shared && len(out.holders) > 0);
   plain_holder = false;
@@ -815,8 +821,9 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
     return no_closure_keep();
   }
   keep_captures(b, code, out);
+  // A mirror owns what its tuple holds unless the tuple is a parameter's shadow.
   for h in out.holders {
-    if !scope_fn::has(kw.foreign, h) {
+    if !scope_fn::has(kw.foreign, h) || (scope_tuple_fn_mirror::is_mirror(f, h) && len(scope_fn::depend(scope_fn::tp(f, h))) == 0) {
       out.owning += [h];
     }
   }

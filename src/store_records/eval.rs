@@ -458,25 +458,34 @@ impl Run<'_> {
                 } else {
                     self.args(xs, st)?
                 };
-                match target {
-                    // A branch arm's tail literal for a tuple local: its members.
-                    Some(t) => {
-                        for (i, value) in vals.iter().enumerate() {
-                            if let Some(k) = u16::try_from(i).ok().and_then(|i| member_key(t, i)) {
-                                self.bind(&mut s, k, value);
-                            }
+                let mut whole = Val::null();
+                // A branch arm's tail literal for a tuple local: its members.
+                if let Some(t) = target {
+                    for (i, value) in vals.iter().enumerate() {
+                        if let Some(k) = u16::try_from(i).ok().and_then(|i| member_key(t, i)) {
+                            self.bind(&mut s, k, value);
                         }
-                        self.shapes_tuple_members(&mut s, t, xs);
                     }
-                    None => {
-                        for value in &vals {
-                            self.tuple_handed
-                                .extend(Self::stores_of(&value.pts).iter().map(|k| k.site));
-                            Self::hand_on(&mut s, value);
+                    self.shapes_tuple_members(&mut s, t, xs);
+                } else {
+                    // `@FR-L-CapOwn` — the closure records the tuple's fn members carry go
+                    // with it: a tuple in answer position answers them, so a caller binding
+                    // it whole holds what it must release (`tuple_fn_mirror`).
+                    // `LOFT_RECORDS_NO_TUPLE_FN_FRESH=1` answers nothing, as before.
+                    let carries = !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_TUPLE_FN_FRESH").is_some()
+                    );
+                    for (x, value) in xs.iter().zip(&vals) {
+                        if carries && self.value_is_fn(x) {
+                            whole.pts.extend(value.pts.iter().copied());
+                            whole.corr.extend(value.corr.iter().copied());
                         }
+                        self.tuple_handed
+                            .extend(Self::stores_of(&value.pts).iter().map(|k| k.site));
+                        Self::hand_on(&mut s, value);
                     }
                 }
-                Some((s, Val::null()))
+                Some((s, whole))
             }
             Value::TupleGet(t, i) => match member_key(*t, *i).filter(|k| st.vars.contains_key(k)) {
                 Some(k) => {
@@ -502,6 +511,15 @@ impl Run<'_> {
                         corr: BTreeSet::new(),
                     },
                 )),
+                // A fn member of a tuple local held WHOLE (bound from a call's answer) names the
+                // closure records the tuple names: its mirror reads them (`tuple_fn_mirror`).
+                None if !self.params.contains(t)
+                    && st.vars.contains_key(t)
+                    && self.member_is_fn(*t, *i) =>
+                {
+                    let val = Self::read(&st, *t);
+                    Some((st, val))
+                }
                 None => Some((st, Val::unknown())),
             },
             // `(G-Own)` — a yield whose type hands over gives the consumer the stores its value
@@ -2034,6 +2052,28 @@ impl Run<'_> {
         t < vars.count()
             && matches!(vars.tp(t).base(), crate::data::Type::Tuple(elems)
                 if elems.get(i as usize).is_some_and(|e| matches!(e.base(), crate::data::Type::Tuple(_))))
+    }
+
+    pub(super) fn member_is_fn(&self, t: u16, i: u16) -> bool {
+        let vars = &self.data.def(self.d_nr).variables;
+        t < vars.count()
+            && matches!(vars.tp(t).base(), crate::data::Type::Tuple(elems)
+                if elems.get(i as usize).is_some_and(|e| matches!(e.base(), crate::data::Type::Function(..))))
+    }
+
+    /// Is the tuple member expression `x` a fn-ref: a fn local, a lambda's build, or a call
+    /// answering one?
+    pub(super) fn value_is_fn(&self, x: &Value) -> bool {
+        let is_fn = |t: &crate::data::Type| matches!(t.base(), crate::data::Type::Function(..));
+        match x.unspan() {
+            Value::Var(v) => {
+                let vars = &self.data.def(self.d_nr).variables;
+                *v < vars.count() && is_fn(vars.tp(*v))
+            }
+            Value::Block(b) => is_fn(&b.result),
+            Value::Call(d, _) => is_fn(self.data.def(*d).returned()),
+            _ => false,
+        }
     }
 
     pub(super) fn member_is_heap(&self, t: u16, i: u16) -> bool {

@@ -126,6 +126,7 @@ mod scan_set;
 mod stored_refs;
 mod text_replace;
 mod text_return_check;
+mod tuple_fn_mirror;
 mod tuple_members;
 mod value_struct;
 mod view_walk;
@@ -828,6 +829,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         write_out_joined_copies(&mut orig_code, &orig_vars, data);
         reassociate_coalesce_chains(&mut orig_code, &mut orig_vars, data);
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
+        tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars);
         // Phase 1: the normal scan → apply → set-scope pass.
         let (written_out, mut late) = run_scan_phase(
             data,

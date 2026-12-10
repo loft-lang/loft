@@ -41,6 +41,7 @@ use scope_byte_copy;
 use scope_view_walk;
 use scope_vec_copy;
 use scope_forward_result;
+use scope_tuple_fn_mirror;
 use scope_slice_text;
 use scope_slice_into;
 use scope_repeat_run;
@@ -159,6 +160,8 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
     orig_code = scope_join_rewrite::reassociate_coalesce_chains(b, jr, vars);
     // `(G-Hold)` — a generator handle shared by a second holder takes a hold on its frame.
     orig_code = scope_handles::retain_shared_handles(b, d_nr, orig_code, vars);
+    // `@FR-L-CapKeep` — a tuple local's fn member is mirrored by a fn local of its own.
+    orig_code = scope_tuple_fn_mirror::mirror_tuple_fn_members(orig_code, vars);
     why = program[d_nr] ?? "";
     stale = stale_callees(b, from, d_nr, orig_code, refused_nrs);
     // Rust reads the definition's code during a scan (`data.def(d_nr).code()`): the parsed body

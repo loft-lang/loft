@@ -706,6 +706,11 @@ pub fn snapshot_tuple_self_read(e: el::El, vars: el_vars::Vars, v: integer, v_tp
 // refused by name.
 pub fn member_owned_copy(e: el::El, vars: el_vars::Vars, base: integer, m: ir::Node, t: ir::TypeT) -> Ex? {
   b = el_types::base(t);
+  // A fn member read off a tuple is kept as the read: `tuple_member_fn_local` copies only a field
+  // read or a call's answer, and the scope pass's mirror names the record (`@FR-L-CapKeep`).
+  if b is TyFunction {
+    return ex(m, t);
+  }
   if is_scalar(b) || e.first_pass {
     if !is_scalar(b) && !(b is TyText) && !(b is TyReference) && !(b is TyVector) && !(b is TyTuple) && !keyed_kind(b) && !el_convert::struct_enum(b) {
       el::refuse(e, "a tuple bound whole with a member of this type: {type_kind(b)}");
@@ -1058,7 +1063,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
       // A member of a tuple that is itself a tuple's member (`n.0.1`), or a loft function's answer
       // (`pair().1`): the tuple held in a work ref first (`tuple_tmp`).
       tcall_subj = match el_ir::unspan(x.code) { NdCall { def_nr: tcd } => !starts_with(el::def(e, tcd).name, "Op"), _ => false };
-      if ((el_ir::unspan(x.code) is NdTupleGet) || tcall_subj) && index >= 0 && index < len(ee) && ((mt is TyText) || is_scalar(mt) || (el_types::base(mt) is TyVector) || ((el_types::base(mt) is TyReference) && struct_ref(e, mt) >= 0)) {
+      if ((el_ir::unspan(x.code) is NdTupleGet) || tcall_subj) && index >= 0 && index < len(ee) && ((mt is TyText) || is_scalar(mt) || (el_types::base(mt) is TyVector) || (el_types::base(mt) is TyFunction) || ((el_types::base(mt) is TyReference) && struct_ref(e, mt) >= 0)) {
         tw = el_vars::work_ref(vars, x.tp);
         if !e.first_pass {
           el_vars::set_var_type(vars, tw, x.tp);

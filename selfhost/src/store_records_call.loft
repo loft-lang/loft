@@ -601,7 +601,9 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
       if len(held_ks) == 1 && len(named) > 0 {
         p0 = pt_store(held_ks[0]!);
         one = true;
-        for p in held { if !pt_eq(p, p0) { one = false; } }
+        // A null fn-ref releases nothing: standing it down where it may be null changes nothing.
+        null_ok = !env_on("LOFT_RECORDS_NO_DETACH_NULL");
+        for p in held { if !pt_eq(p, p0) && !(null_ok && p.kind == PT_NULL) { one = false; } }
         for p in named { if !pt_eq(p, p0) { one = false; } }
       }
       same = len(held) > 0 && pts_eq(held, named);

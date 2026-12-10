@@ -208,6 +208,14 @@ pub(super) fn collect_tuple_fn_members(
             }
         }
         Value::Return(inner) => collect_tuple_fn_members(inner, data, function, out),
+        // A tuple local hands out the records its mirrors name (`tuple_fn_mirror`).
+        Value::Var(t) if *t < function.count() => {
+            for m in super::tuple_fn_mirror::mirrors_of(function, *t) {
+                if !out.contains(&m) {
+                    out.push(m);
+                }
+            }
+        }
         Value::If(_, t, f) => {
             collect_tuple_fn_members(t, data, function, out);
             collect_tuple_fn_members(f, data, function, out);

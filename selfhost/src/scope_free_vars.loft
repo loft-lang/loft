@@ -8,6 +8,7 @@
 
 use ir;
 use scope_fn;
+use scope_tuple_fn_mirror;
 use scope_scan;
 use scope_args;
 use scope_get_free_vars;
@@ -1444,6 +1445,14 @@ pub fn collect_tuple_fn_members(s: scope_scan::Scopes, f: ir::Function, n: ir::N
       }
     },
     NdReturn { inner } => collect_tuple_fn_members(s, f, inner, out),
+    // A tuple local hands out the records its mirrors name.
+    NdVar { n: t } => if t < scope_fn::count(f) {
+      for m in scope_tuple_fn_mirror::mirrors_of(f, t) {
+        if !scope_fn::has(out, m) {
+          out += [m];
+        }
+      }
+    },
     NdIf { t, f: e } => {
       collect_tuple_fn_members(s, f, t, out);
       collect_tuple_fn_members(s, f, e, out);

@@ -4436,7 +4436,7 @@ fn collect_return_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector
 
 fn tuple_elem_carries_heap(t: ir::TypeT) -> boolean {
   b = el_types::base(t);
-  if b is TyVector || b is TyReference || keyed(b) || el_convert::struct_enum(b) {
+  if b is TyVector || b is TyReference || b is TyFunction || keyed(b) || el_convert::struct_enum(b) {
     return true;
   }
   match b {

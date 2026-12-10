@@ -150,6 +150,11 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  the store layer's one reference count, which serves this case and no
                  other.  A call in place (`h.f()`) reads the field's record and copies
                  nothing.
+                 A fn MEMBER of a tuple local is one of the frame's names too: `t = q()`
+                 holds the record `q` built, `x = t.0` and `u = t` name it again, and a
+                 rebind of `t` or its end lets go of it, by the same identity test as a fn
+                 local's (`src/scopes/tuple_fn_mirror.rs`).  A member of a tuple PARAMETER
+                 names the caller's record, which the caller releases.
   (L-CapOne)     among records that adopt ONE store and can COEXIST, exactly one owns it — the
                  one that leaves the frame, or the first where none does — and the rest borrow.
                  Records that cannot coexist, each built in a different arm of one branch, EACH

@@ -1029,6 +1029,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
             );
         }
     }
+    let mut mirrored = false;
     for v in 0..function.count() {
         if function.is_argument(v) {
             if let Type::RefVar(inner) = function.tp(v).base()
@@ -1039,6 +1040,12 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
             continue;
         }
         match function.tp(v).base() {
+            // A tuple member's mirror is one of the frame's names for its record
+            // (`tuple_fn_mirror`), whose release store identity decides.
+            Type::Function(..) if super::tuple_fn_mirror::is_mirror(function, v) => {
+                out.holders.push(v);
+                mirrored = true;
+            }
             Type::Function(..) if !function.is_compiler_generated(v) => out.holders.push(v),
             Type::Reference(r, _) if function.name(v).starts_with("___clos_") => {
                 if confined.contains(r) {
@@ -1052,7 +1059,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
     }
     let database = data.def_nr("OpDatabase");
     let mut built_in_loop = false;
-    let mut shared = false;
+    let mut shared = mirrored;
     let mut foreign: HashSet<u16> = HashSet::default();
     // The three `&mut` out-params are one answer taken in one pass; bundling them into a
     // struct would name a type that exists only to satisfy the count.  Same reading as the
@@ -1246,6 +1253,12 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
     });
     out.captures = captures;
     out.captured_fn_slots = captured_fn_slots;
+    // A mirror re-reads the tuple it stands for, so its bind is foreign by spelling; it owns
+    // what the tuple holds unless the tuple is a parameter's shadow, whose mirror depends on the
+    // parameter and only views the caller's record (`tuple_fn_mirror`).
+    foreign.retain(|h| {
+        !super::tuple_fn_mirror::is_mirror(function, *h) || !function.tp(*h).depend().is_empty()
+    });
     out.owning = out
         .holders
         .iter()

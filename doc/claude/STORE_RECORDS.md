@@ -359,6 +359,14 @@ names, and a later free of one is a `wrong-end` (`@FR-L-CapOwn`).  The heap grap
 a tuple's members (their value register reads unknown there), so they veto no finding about a
 store a handed tuple names.  The compiler's cure is a frame that delivers a returned tuple's
 closure members (`collect_tuple_fn_members`); `LOFT_NO_TUPLE_FN_DELIVERY=1` switches it off.
+A tuple whose fn members are lambdas, fn locals or fn answers answers the closure records it
+carries, and a tuple local bound from it holds them: a read of its fn member names what the
+tuple names, and a whole bind nothing releases is a `leak` (`@FR-L-CapKeep`).  The
+compiler's cure is a fn local per member, `__tfn_<t>_<i>`, that the frame's fn-local rules
+release (`tuple_fn_mirror`); `LOFT_NO_TUPLE_FN_MIRROR=1` switches it off, and
+`LOFT_RECORDS_NO_TUPLE_FN_FRESH=1` reads such an answer as holding nothing.  A fn-ref that
+stands down (`OpFnRefDetachShared`) while null on some path stands down there too: a null
+fn-ref releases nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alone).
 A tuple member's free retires every work-ref an assignment made that member's claimant, where
 it still names the store (a loop drops the per-assignment claimant, `tuple_claimants`);
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it.  A claimant is released after the tuple
@@ -853,6 +861,9 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Open work
 
+- **The loft-in-loft checker** (`selfhost/src/store_records_*.loft`) does not follow a callee's
+  fresh fn answer (`LOFT_RECORDS_NO_FN_FRESH`) nor the closure records a tuple answer carries
+  (`LOFT_RECORDS_NO_TUPLE_FN_FRESH`); no gate compares the two checkers yet.
 - **These defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
   - *A record linked into its holder through a helper* — cell `H-RefHome/2859-a-

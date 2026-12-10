@@ -3897,7 +3897,10 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
               }
             }
             // (Where no member needed a copy the seed is the plain alias, `__tp_t = t`.)
-            copied = pc != null && match pc!.code { NdTuple { items: pit } => len([for pi in pit if (pi is NdBlock) { pi }]) > 0, _ => true };
+            // (A fn member is the record the caller handed in: `tuple_whole_bind_copy` keeps it as
+            // the read, and the seed is still the member-by-member tuple.)
+            fn_member = len([for pm in pel if (el_types::base(pm) is TyFunction) { pm }]) > 0;
+            copied = pc != null && (fn_member || match pc!.code { NdTuple { items: pit } => len([for pi in pit if (pi is NdBlock) { pi }]) > 0, _ => true });
             if pc != null && copied && vars.heap_member_written.contains(sh) {
               seed = el_ir::v_set(sh, pc!.code);
               el_vars::set_var_type(vars, sh, pc!.tp);

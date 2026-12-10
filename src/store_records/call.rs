@@ -790,8 +790,12 @@ impl Run<'_> {
                 named.retain(|p| !matches!(p, Pt::Store(k) if self.borrowed_by(new, *k)));
             }
             let mut s = st;
+            // `old` may also be null on some path: a null fn-ref releases nothing, so standing it
+            // down there changes nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alone).
+            let null_ok =
+                !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_NULL").is_some());
             let one = matches!(Self::stores_of(&held)[..], [k]
-                if held.iter().all(|p| *p == Pt::Store(k))
+                if held.iter().all(|p| *p == Pt::Store(k) || (null_ok && *p == Pt::Null))
                     && named.iter().all(|p| *p == Pt::Store(k))
                     && !named.is_empty());
             // …or several, where both names must-hold each of them (a copy `k = h` of a
@@ -1690,6 +1694,14 @@ impl Run<'_> {
                 .fn_fresh_calls
                 .contains(&(std::ptr::from_ref(node) as usize))
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_FRESH").is_some());
+        // `@FR-L-CapOwn` — so is a tuple's closure member a callee built and answers (`t = q()`):
+        // the tuple local's mirror releases it (`tuple_fn_mirror`), and without one nothing does.
+        // `LOFT_RECORDS_NO_TUPLE_FN_FRESH=1` reads such an answer as holding nothing.
+        let tuple_fn_fresh = matches!(def.returned().base(), crate::data::Type::Tuple(ms)
+                if ms.iter().any(|m| matches!(m.base(), crate::data::Type::Function(..))))
+            && matches!(self.summaries.get(&d), Some(Summary::Fresh))
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TUPLE_FN_FRESH").is_some());
+        let fn_fresh = fn_fresh || tuple_fn_fresh;
         if def.returned().heap_dep().is_none() && !fn_answer && !fn_fresh {
             if bodied {
                 self.call_write_backs(&mut s, d, args);
