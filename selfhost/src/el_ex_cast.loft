@@ -833,7 +833,9 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
           }
         }
       }
-      rsnip = if open_end {
+      rsnip = if open_end && rev_pending {
+        "(a: __cursor_source) -> iterator<__cursor_item> {{ for e in rev(a..) {{ yield e; }} }}"
+      } else if open_end {
         "(a: __cursor_source) -> iterator<__cursor_item> {{ for e in a.. {{ yield e; }} }}"
       } else if rev_pending && rinc {
         "(a: __cursor_source, b: __cursor_till) -> iterator<__cursor_item> {{ for e in rev(a..=b) {{ yield e; }} }}"
