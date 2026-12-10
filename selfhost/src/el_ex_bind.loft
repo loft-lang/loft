@@ -818,6 +818,22 @@ pub fn empty_cast_bind(e: el::El, vars: el_vars::Vars, n: integer, op: text, tar
   ""
 }
 
+// Does the syntax under `n` unwrap a nullable (`x!`)?  The unwrap is an `ncr` block holding its
+// test, the panic call and the bind of its subject: addressing that has effects, which Rust's
+// F2 hoist binds once (`addressing_has_effects`).
+pub fn unwraps(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SPostfix { op } => { if op == "!" { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if unwraps(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
 // Does the syntax under `n` run a call, or discharge a nullable (`x?`)?
 pub fn runs_a_call(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {

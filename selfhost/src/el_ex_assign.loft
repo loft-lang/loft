@@ -1676,7 +1676,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         // through that.
         // (On the second pass only, as Rust binds it: a first-pass mint would number the
         // function's later variables one off.)
-        if !e.first_pass && !call && cme != null && el_ex_bind::runs_a_call(e, cme!) {
+        // (So is one reached through an unwrap, `t.left!.v += [7]`: its `ncr` block runs a test
+        // and a panic.)
+        if !e.first_pass && !call && cme != null && (el_ex_bind::runs_a_call(e, cme!) || el_ex_bind::unwraps(e, cme!)) {
           return el_ex_bind::place_through_discharge(e, vars, op, target, cme!, rhs!);
         }
       },
