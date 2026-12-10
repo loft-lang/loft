@@ -1188,7 +1188,7 @@ fn OpFormatStackText(pos: const u16, val: text, width: __word, dir: const i8, to
 fn OpAppendCharacter(pos: const u16, v1: character);
 fn OpConvIntFromCharacter(v1: character) -> i32;
 #rust"if @v1 == char::from(0) {{ i64::MIN }} else {{ i64::from(@v1 as u32) }}"
-#loft"if v1 == 0 {{ null }} else {{ v1 }}"
+#loft"if v1 <= 0 || v1 > 1114111 || (v1 >= 55296 && v1 <= 57343) {{ null }} else {{ v1 }}"
 // `compare` for text and character sits here, after the operators `<` reads for them.
 /// Where `self` stands against `other`, in the order `<` uses: by bytes, as `<` compares text.
 pub operator compare(self: text, other: text) -> Ordering {
