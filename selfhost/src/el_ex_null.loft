@@ -3672,6 +3672,34 @@ pub fn arm_projects_call(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// The variable an `ncr` unwrap block's projection is rooted at (`{ _ncr_N = h.rs[k]; test;
+// _ncr_N }` → `h`), or -1 where `x` is no such block or its temp is bound from anything but a
+// projection (a call's answer, a local).
+fn ncr_projection_root(e: el::El, x: ir::Node) -> integer {
+  match x {
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if block[0].name != "ncr" || len(ops) < 2 {
+        return -1;
+      }
+      t = match el_ir::unspan(el_ir::last(ops)) { NdVar { n } => n, _ => -1 };
+      for op in ops {
+        match el_ir::unspan(op) {
+          NdSet { var: sv, inner } => {
+            if sv == t {
+              src = el_ir::unspan(inner);
+              return if src is NdCall { place_root(e, src) } else { -1 };
+            }
+          },
+          _ => {}
+        }
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
 pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -> Ex {
   rb = el_vars::var(vars, "__retbuf");
   if rb < 0 {
@@ -3903,8 +3931,14 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   // A field or an element of a visible parameter is handed back as that view (`MergeAttr`):
   // the result borrows the parameter, nothing is delivered into the buffer.
+  // (Its unwrap, `return h.rs[k]!`, is the same view behind the `ncr` block's test: the block's
+  // `_ncr_N` is bound to the projection, `ncr_projection_root`.)
   proot = place_root(e, x);
-  if w < 0 && x is NdCall && proot >= 0 && vars.vars[proot].argument && !(e.ret_site_unsettled && rb >= 0) {
+  ncr_root = ncr_projection_root(e, x);
+  if ncr_root >= 0 {
+    proot = ncr_root;
+  }
+  if w < 0 && (x is NdCall || ncr_root >= 0) && proot >= 0 && vars.vars[proot].argument && !(e.ret_site_unsettled && rb >= 0) {
     pa = attr_nr(el::def(e, d), el_vars::name_of(vars, proot));
     if pa >= 0 && !el::def(e, d).attributes[pa].hidden {
       ret = el::def(e, d).returned[0];
