@@ -267,7 +267,7 @@ pub(crate) const POS_FILE: u32 = 16;
 
 /// `Variable` record (element of `Function.variables` = `vector<Variable>`) —
 /// the fifteen codegen-read fields the snapshot seam exposes.
-pub(crate) const VARIABLE_STRIDE: u32 = 80; // @PLN91 — +8 for was_loop_var, +8 for join_owners
+pub(crate) const VARIABLE_STRIDE: u32 = 88; // @PLN91 — +8 for was_loop_var, +8 for join_owners, +8 for pattern_capture
 pub(crate) const VAR_NAME: u32 = 40;
 pub(crate) const VAR_TYPE_DEF: u32 = 44; // vector<TypeT> (box-of-one)
 /// @PLN91 `Variable::viewed` — the deps each earlier bind ended with; the scope pass reads it.
@@ -326,6 +326,9 @@ pub(crate) const VAR_AMP_LINK: u32 = 77;
 pub(crate) const VAR_MATERIALISED: u32 = 78;
 /// `Function::is_place_argument_link`, per variable: the value-struct copy pass reads it.
 pub(crate) const VAR_PLACE_ARGUMENT_LINK: u32 = 79;
+/// `Function::pattern_captures`, per variable (`@FR-P-Cap-View`): a pattern's capture is a view,
+/// never a plain bind, so the copy rule leaves it out; the loft port's scope pass reads it.
+pub(crate) const VAR_PATTERN_CAPTURE: u32 = 80;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in
 /// `Definition`, never stored in a vector).
@@ -1826,6 +1829,7 @@ mod tests {
             pos(ids.variable, "place_argument_link"),
             VAR_PLACE_ARGUMENT_LINK
         );
+        assert_eq!(pos(ids.variable, "pattern_capture"), VAR_PATTERN_CAPTURE);
         assert_eq!(pos(ids.variable, "viewed"), VAR_VIEWED);
         assert_eq!(pos(ids.variable, "join_owners"), VAR_JOIN_OWNERS);
 

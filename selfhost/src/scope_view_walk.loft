@@ -103,6 +103,9 @@ struct VW {
   // `variable_links`: a `&` link to a whole variable (`p = &d`), which names that variable and
   // no place inside it, so not even a new value of the variable ends it.
   vlink: vector<boolean>,
+  // `slots_set`: a slot temp set since the link that re-reads it was last relinked
+  // (`link_relink`).
+  slots_set: vector<boolean>,
   // Per variable: -1 not shaken, else the provisional loop level of its record (0 confirmed),
   // and `shaken_by` its record in `dists`.
   shaken: vector<integer>,
@@ -192,8 +195,8 @@ pub struct ViewEnd {
 // port: reshape_refusals.rs fn def_reshape_hazards, the walk of part (1): every view used after a
 // disturbance of its container, the copy rule off, with the body's function-value facts and the
 // definition's first line.
-pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, defs: own::Defs, line: integer) -> vector<ViewEnd> {
-  w = new_walk(b, code, f, dmap, false);
+pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, defs: own::Defs, line: integer, copy_on: boolean) -> vector<ViewEnd> {
+  w = new_walk(b, code, f, dmap, copy_on);
   w.defs = defs;
   w.line = line;
   walk_block(w, b, [code]);
@@ -285,6 +288,7 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     wc_c: [for _ in 0..n { -1 }],
     wc_f: [for _ in 0..n { -1 }],
     vlink: [for _ in 0..n { false }],
+    slots_set: [for _ in 0..n { false }],
     shaken: [for _ in 0..n { -1 }],
     shaken_by: [for _ in 0..n { -1 }],
     maybe_own: [for _ in 0..n { false }],
@@ -619,6 +623,7 @@ fn leaf(w: VW, b: ir::Bundle, stmt: ir::Node) {
     producers(w, b, stmt);
     shake_written_inline(w, b, stmt);
     established(w, b, stmt);
+    null_released(w, b, stmt);
     note_uses(w, b, stmt, []);
     callees(w, b, stmt);
     shake_written_by_calls(w, b, stmt);
@@ -857,6 +862,7 @@ fn disturb(w: VW, b: ir::Bundle, stmt: ir::Node) {
   }
   shake_written_inline(w, b, stmt);
   established(w, b, stmt);
+  null_released(w, b, stmt);
   callees(w, b, stmt);
   shake_written_by_calls(w, b, stmt);
 }
@@ -942,7 +948,9 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
           if off < 0 {
             shake_deeper(w, p.v, ANY, p.depth, false);
             p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
-          } else {
+          } else if p.depth == 0 {
+            // Below an element read the field is the ELEMENT's, not the root's: the place keeps
+            // the root's field it went through (`grown_containers`).
             p = opt_vr_disturb::Place { v: p.v, f: opt_vr_disturb::add_offset(p.f, off), depth: p.depth };
           }
         }
@@ -1077,6 +1085,32 @@ fn established(w: VW, b: ir::Bundle, n: ir::Node) {
   }
   for c in scope_fn::children(u) {
     established(w, b, c);
+  }
+}
+
+// `@FR-B-Disturb` — `t = null` on a nullable record local that OWNS its record (`t: Tree? =
+// mk()`): the record is released as by a new value, so a link into it ends.  A local that is
+// itself an open view (`cur = cur.next`'s absent arm) owns nothing and releases nothing.
+fn null_released(w: VW, b: ir::Bundle, stmt: ir::Node) {
+  match scope_fn::unspan(stmt) {
+    NdSet { var: t, inner } => match scope_fn::unspan(inner) {
+      NdCall { def_nr } => {
+        if scope_args::def_name(b, def_nr) != "OpNullRefSentinel" || !in_range(w, t) || scope_fn::is_argument(w.f, t) {
+          return;
+        }
+        for e in w.open {
+          if e.view == t {
+            return;
+          }
+        }
+        // `note_established` declines a compiler-made local and a type other than a record.
+        if match opt_names::peel_link(scope_fn::tp(w.f, t)) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false } {
+          note_established(w, t);
+        }
+      },
+      _ => {}
+    },
+    _ => {}
   }
 }
 
@@ -1433,6 +1467,12 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
     },
     _ => {}
   }
+  // The same for a link to an out-of-line field written whole (`n = T { … }`, `n = null`): the
+  // write goes through its slot temp, and the link then re-reads that slot.
+  relink = link_relink(w, b, stmt);
+  if relink >= 0 {
+    used += [relink];
+  }
   extra: vector<integer> = [];
   for x in used {
     for d in scope_fn::deps(w.f, x) {
@@ -1449,6 +1489,39 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
   }
 }
 
+// `@FR-B-Ref-Write`, `@FR-B-OutOfLine` — `stmt` is the relink after a whole write through a link
+// to an out-of-line field (the write into the slot temp, then `n = OpRefFromChildRec(slot)`): the
+// link re-reads the slot it was bound through, and nothing set that slot since.  A bind and a
+// re-point set the slot first.  The link `n`, which this statement uses and does not re-bind;
+// -1 for none.
+fn link_relink(w: VW, b: ir::Bundle, stmt: ir::Node) -> integer {
+  match scope_fn::unspan(stmt) {
+    NdSet { var: n, inner } => match scope_fn::unspan(inner) {
+      NdCall { def_nr, args } => {
+        if len(args) != 1 || scope_args::def_name(b, def_nr) != "OpRefFromChildRec" || !in_range(w, n) || scope_fn::is_compiler_generated(w.f, n) {
+          return -1;
+        }
+        match args[0]! {
+          NdVar { n: s } => {
+            if !in_range(w, s) || !scope_fn::is_compiler_generated(w.f, s) || w.slots_set[s]! {
+              return -1;
+            }
+            for e in w.open {
+              if e.view == n {
+                return n;
+              }
+            }
+            -1
+          },
+          _ => -1
+        }
+      },
+      _ => -1
+    },
+    _ => -1
+  }
+}
+
 // port: view_walk.rs fn record_target — a `Set` ends the old binding's troubles and opens the
 // view it binds.
 fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
@@ -1462,6 +1535,21 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
     _ => return
   }
   if !in_range(w, var) {
+    return;
+  }
+  relink = link_relink(w, b, stmt);
+  if scope_fn::is_compiler_generated(w.f, var) {
+    w.slots_set[var] = true;
+  } else {
+    match scope_fn::unspan(rhs) {
+      NdCall { args } => if len(args) == 1 {
+        match scope_fn::unspan(args[0]!) { NdVar { n: s } => if in_range(w, s) { w.slots_set[s] = false; }, _ => {} }
+      },
+      _ => {}
+    }
+  }
+  // A relink binds nothing: the link still names the place it named.
+  if relink >= 0 {
     return;
   }
   if is_place_link(w.f, var) && !link_set_repoints(b, w.f, var, rhs) {
@@ -2141,7 +2229,7 @@ pub fn is_plain_bind(f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
   }
   nm = scope_fn::name(f, v);
   vr = f.variables[v]!;
-  if nm.starts_with("_") || scope_fn::is_compiler_generated(f, v) || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) || is_place_link(f, v) || vr.amp_link || scope_fn::was_loop_var(f, v) || nm.contains("#") {
+  if nm.starts_with("_") || scope_fn::is_compiler_generated(f, v) || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) || is_place_link(f, v) || vr.amp_link || scope_fn::was_loop_var(f, v) || scope_fn::is_pattern_capture(f, v) {
     return false;
   }
   // Keyed view / `&` container link (`h2 = &h` keeps deps, whereas plain `h2 = h` copies with no deps).

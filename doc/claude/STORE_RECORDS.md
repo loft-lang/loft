@@ -354,6 +354,11 @@ A store keeps a COVER: the variables that, on every path where it is live, name 
 under its key (an older generation stands for several).  A bind adds its name and a rebind drops
 it; a capture slot, a record field or a hand-over makes it unknown.  A certain free that empties
 it leaves the key not live: its names are all freed (`LOFT_RECORDS_NO_COVER=1`).
+A tuple value no tuple local takes (a function's answer, an argument) hands on what each member
+names, and a later free of one is a `wrong-end` (`@FR-L-CapOwn`).  The heap graphs do not follow
+a tuple's members (their value register reads unknown there), so they veto no finding about a
+store a handed tuple names.  The compiler's cure is a frame that delivers a returned tuple's
+closure members (`collect_tuple_fn_members`); `LOFT_NO_TUPLE_FN_DELIVERY=1` switches it off.
 A tuple member's free retires every work-ref an assignment made that member's claimant, where
 it still names the store (a loop drops the per-assignment claimant, `tuple_claimants`);
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it.  A claimant is released after the tuple
@@ -893,6 +898,15 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     - `c1`, a leak.  Read as CLEAN.  On pass two the null buffer makes a new store; the records
       file it under the call site's role, joined with pass one's freed store, and the identity
       test that skips it reads as may.  Owed: an answer tied to the buffer's null state.
+  - *A closure field read kept in a tuple member past the field's overwrite* — cell
+    `L-CapKeep/a-tuple-member-keeps-its-own-copy-of-a-closure`, cure switch
+    `LOFT_NO_TUPLE_FN_LOCAL=1` (the member is copied into a local of its own,
+    `tuple_member_fn_local`).  With it, the native run reads a capture the overwrite's drop
+    freed, and `own_sweep.py --native --cell` reads **MISS** (uaf).  The captured store was made
+    by the callee that built the host (`h = mkh()`), and a callee's summary names the store it
+    answers, never what that store's records hold.  Owed: a summary of the stores a callee's
+    answer holds through its closure records, read at the call, and `@catches:` on the cell
+    reading CAUGHT.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
     — the cure follows the self-host porter's report; no program here fails without it.  Owed:
     the porter's failing shape as a suite cell, then its checker reading.

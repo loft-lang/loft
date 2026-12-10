@@ -350,6 +350,11 @@ pub fn member_backing(f: ir::Function, member: ir::TypeT) -> integer {
     return -1;
   }
   bk = deps[0]!;
+  // A dependency the member carries from a call (`??`, the callee's own buffer: `(mkf(), 1)`)
+  // names no variable of this function, so nothing here backs it.
+  if bk >= scope_fn::count(f) {
+    return -1;
+  }
   n = scope_fn::name(f, bk);
   if n.starts_with("__vdb_") || n.starts_with("__ref_") {
     return bk;

@@ -2440,7 +2440,8 @@ static void loft_free_ref(loft_cx *cx, loft_ref r) {
 /* A failed test `longjmp`s past every scope-exit free of its frames, the stores they made among
  * them.  The interpreter runs each test in a fork of its own program, so nothing a test made
  * outlives it; here every store made since `mark` (`cx->stores_allocated` as the test began)
- * that is still live and not pinned is released (@PLN206 D31). */
+ * that is still live and not pinned is released (@PLN206 D31): teardown of the abandoned test,
+ * as a process exit is, choosing no owner (@C196). */
 static void loft_walk_reset(loft_cx *cx);
 static void loft_gen_reset_all(loft_cx *cx);
 LOFT_NOINLINE static void loft_release_stores_since(loft_cx *cx, uint64_t mark) {

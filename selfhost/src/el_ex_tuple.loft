@@ -191,8 +191,10 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     if !e.first_pass && el_types::base(x.tp) is TyFunction {
-      items += [el_ex_match::widen_bare_fn_ref(x.code, el_types::base(x.tp))];
-      tps += [x.tp];
+      wx = ex(el_ex_match::widen_bare_fn_ref(x.code, el_types::base(x.tp)), x.tp);
+      fl = tuple_member_fn_local(e, vars, wx);
+      items += [(fl ?? wx).code];
+      tps += [(fl ?? wx).tp];
       continue;
     }
     // port: vectors.rs tuple_member_owned_copy (Type::Text leg)
@@ -206,6 +208,44 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     tps += [x.tp];
   }
   ex(ir::NdTuple { items: items }, ir::TyTuple { elems: tps })
+}
+
+// port: vectors.rs tuple_member_fn_local — `@FR-L-CapKeep`, `@FR-T-Cons`: a fn member that brings
+// a closure record no local names (a copy of a field's closure, a call's closure) is bound to a fn
+// local first, `___tuple_fn_N`, which owns the record as `g = h.f` and `g = mkf()` do; the member
+// names that local.  Null for any other member (a lambda, a local, a field with no closure).
+fn tuple_member_fn_local(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
+  src = match el_ir::unspan(x.code) {
+    NdBlock { block } => {
+      if block[0].name != "fn_ref_field_read" {
+        return null;
+      }
+      cp = el_ex_object::copied_field_closure(e, vars, x);
+      copied = match el_ir::unspan(cp.code) {
+        NdBlock { block: cb } => len(cb[0].operators) == 2 && match el_ir::unspan(cb[0].operators[1]!) {
+          NdCall { def_nr: cd, args: _ } => el::def(e, cd).name == "OpCopyClosure",
+          _ => false
+        },
+        _ => false
+      };
+      if !copied {
+        return null;
+      }
+      cp.code
+    },
+    NdCall { def_nr: cd, args: _ } => {
+      if el::def(e, cd).def_type != el::DT_FUNCTION || !(el_types::base(el::def(e, cd).returned[0] ?? ir::TyUnknown { n: 0 }) is TyFunction) {
+        return null;
+      }
+      x.code
+    },
+    _ => { return null; }
+  };
+  own = el_types::without_deps(x.tp);
+  w = el_vars::create_unique(vars, "__tuple_fn", own);
+  el_vars::set_defined(vars, w);
+  member = el_types::with_deps(own, [w]);
+  ex(el_ir::v_block([el_ir::v_set(w, src), ir::NdVar { n: w }], member, "tuple_member_copy"), member)
 }
 
 // port: vectors.rs tuple_member_owned_copy (Type::Text leg)
@@ -1115,6 +1155,27 @@ fn tuple_arg_size(elems: vector<ir::TypeT>) -> integer {
   total
 }
 
+// port: data.rs has_lifetime_concern — does a value of this type own or borrow a store: text, a
+// record, a collection, a struct enum, a `&`, through `?` and a nested tuple.  A fn value is not
+// one: a tuple of fns and scalars keeps the bare tuple ABI.
+pub fn has_lifetime_concern(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional { inner } => has_lifetime_concern(inner),
+    TyText { dep: _ } => true,
+    TyReference { n: _, dep: _ } => true,
+    TyVector { inner: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    TySorted { n: _ } => true,
+    TyHash { n: _ } => true,
+    TyIndex { n: _ } => true,
+    TyRadix { n: _ } => true,
+    TyTrie { n: _ } => true,
+    TyRefVar { inner: _ } => true,
+    TyTuple { elems } => len([for m in elems if has_lifetime_concern(m) { 1 }]) > 0,
+    _ => false
+  }
+}
+
 // port: generics.rs tuple_return_rewrite
 pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boolean, pos: ir::Position) -> ir::TypeT {
   match returned {
@@ -1124,7 +1185,7 @@ pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boole
     },
     TyTuple { elems } => {
       clean = [for m in elems { el_types::without_deps(m) }];
-      has_lc = len([for m in clean if !el_convert::plain_scalar(el_types::base(m)) { 1 }]) > 0;
+      has_lc = len([for m in clean if has_lifetime_concern(m) { 1 }]) > 0;
       if !from_type_var {
         if !has_lc {
           return returned;

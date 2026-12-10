@@ -1632,6 +1632,12 @@ fn returned_closure_records(data: &Data, function: &Function, d_nr: u32) -> Vec<
                 delivered.push(f);
             }
             Value::Return(inner) => delivered.push(inner),
+            // A tuple in return position delivers each member: `(fn() { … }, 3)` hands the
+            // caller the closure as a bare `fn() { … }` would, and its record leaves with it.
+            // `LOFT_NO_TUPLE_FN_DELIVERY=1` (STORE_RECORDS.md § The checks) leaves them kept.
+            Value::Tuple(members) if !super::returns::tuple_fn_delivery_off() => {
+                delivered.extend(members.iter());
+            }
             other => collect_return_sources(other, data, &mut sources),
         }
     }

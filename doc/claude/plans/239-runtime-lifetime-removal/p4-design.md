@@ -806,16 +806,27 @@ The sub-steps, each gated alone:
   B-Ref-Read) brought Rust's `variable_links` sparing into the walk.  On the gate, 15 refusal
   cells pass that did not, and no passing program broke.
 
+  Three more walk pieces came over with three more cells, on a gate that broke nothing:
+  - a growth below an element read keeps the root's field it went through (`grown_containers`
+    adds the grown field's offset only at depth 0);
+  - a whole write through a link to an out-of-line field is a use of the link
+    (`link_relink`, with the `slots_set` it reads);
+  - `t = null` on a nullable record local that owns its record ends the links into it
+    (`null_released`).
+
+  The copy rule's second walk came over with the H-View-Drop cell that needs it: a droppable
+  plain bind written through, or read after its place is written, is refused with Rust's
+  wording, and the type keeps its `?`.  The walk names a bind by the name its author wrote
+  (`e#900028` is `e`), and leaves a pattern's capture out by the fact Rust leaves it out by:
+  `pattern_capture`, a flag of the IR variable record, which the `#` in the capture's name
+  had stood in for.  The gate broke nothing.
+
   Still held, with what each needs:
-  - B-Disturb growth one element below its container: three growth refusals (`e_inner`,
-    `e_slot`, `e_cut`), Rust's growth reach through nested containers;
-  - B-OutOfLine link any depth below a field written whole: two Released refusals through a
-    second link level;
-  - H-View-Drop plain bind whose copy is observed: the copy rule's second walk (Written,
-    WrittenThrough), with Rust's write-back sparing, which the port's walk lacks;
-  - B-Disturb nullable local written null, B-Ref-Reshape link across a vector's growth or
-    removal, H-View-Drop view of a droppable member, and the two `& argument that is not a
-    local` cells: front-end gaps, before the refusals run.
+  - B-Ref-Reshape link across a vector's growth or removal: `hh`'s cause.  Rust follows the
+    link across the append (the walk-cursor follow), so its event is the later new value; the
+    port names the growth;
+  - H-View-Drop view of a droppable member, B-Ref-Write 2433, and the two `& argument that is
+    not a local` cells: front-end gaps, before the refusals run.
 - **S6d — text (q14, q16): settled by `(F-ParamText)`, built.**  A `text` parameter is the
   argument's value at the call, so q14 answers `old+fresh` and q16 `[old]` — the (V) column.
   The q5 analysis's sentence "a `const text` that may share a `&text` place reads through the

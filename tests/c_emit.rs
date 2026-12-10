@@ -6872,6 +6872,81 @@ fn a_halted_c_test_releases_the_texts_its_frames_hold() {
     );
 }
 
+/// `@C196` — a test that halts leaves its frames by `longjmp`, past every scope-exit free; the
+/// test main releases, at that test's end, every store the test made and did not free:
+/// teardown, as a process exit is, with no owner chosen.  A test expected to fail passes by
+/// halting, so the exit leak report runs after it; on a build without the release the store
+/// its frame held is still live there.  The emitted unit compiles the expected failure in;
+/// `loft test --native` skips one, so this guard builds the unit itself.
+///
+/// @falsified-at fb0a76340e + this change and `loft_release_stores_since`'s free loop
+/// disabled: `Warning: 1 stores not freed at program exit: kt=… Big×1`.
+#[test]
+fn a_halted_c_test_releases_the_stores_its_frames_made() {
+    if !have_cc() {
+        eprintln!("skipped: no cc here");
+        return;
+    }
+    let dir = scratch("halt-stores");
+    let prog = dir.join("halt_stores.loft");
+    fa::write(
+        &prog,
+        r#"
+struct Big { v: vector<integer> }
+// @EXPECT_FAIL: halts holding
+fn test_halts_holding_a_store() {
+  b = Big { v: [for i in 0..100 { i }] };
+  t = "text {len(b.v)}";
+  assert(false, "halts holding {t}");
+}
+fn test_after() {
+  c = Big { v: [1, 2, 3] };
+  assert(len(c.v) == 3, "after");
+}
+"#,
+    )
+    .expect("write halt_stores.loft");
+    let c = dir.join("halt_stores.c");
+    let exe = dir.join("halt_stores");
+    let emit = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(&prog)
+        .output()
+        .expect("run loft --emit-c");
+    assert!(
+        emit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let inc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/c");
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=c11", "-O1", "-pthread"])
+        .arg(format!("-I{}", inc.display()))
+        .arg(&c)
+        .args(unit_links(&c))
+        .arg("-o")
+        .arg(&exe)
+        .args(["-lm", "-ldl"])
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let run = loft::platform::process::harness_command(&exe)
+        .env("LOFT_NATIVE_LEAK_CHECK", "1")
+        .output()
+        .expect("run the test unit");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        run.status.success() && err.contains("halts holding") && !err.contains("not freed"),
+        "exit {:?}\nstderr: {err}",
+        run.status.code()
+    );
+}
+
 /// @PLN203 — the natives of an `in_binary` library (`[native] in_binary = true`: implemented in
 /// loft's own binary) run on the C when its runtime carries them, and refuse by name when it
 /// does not.  `lib/process`'s `process_run` is carried (`loft_process.h`): the values below are
