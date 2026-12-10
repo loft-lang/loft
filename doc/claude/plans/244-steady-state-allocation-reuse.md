@@ -166,8 +166,70 @@ How the families divide, which decides the kind of cure each one asks for:
 - **An operation that is a system call anyway** (F9), and **real growth** (F12): candidates for
   an annotation with its mitigation rather than a cure.
 
-The sub-arcs **A1–A4** below were cut from the first five mechanisms; they are to be redefined
-from this table — the rewrite rules and runtime changes per family are not decided yet.
+### The cures, per family
+
+Three rules cover ten of the twelve families.  Each is stated as the one thing that must hold,
+so a routine not on today's list is cured for the same reason the listed ones are.
+
+**C1 — A call's scratch lives in the call's frame.**  *A scratch whose size has a small bound
+known at the call, and whose life ends when the call returns, is in the frame; the heap serves
+only the call that exceeds the bound.*  Nothing is retained, so there is no cache to bound, to
+switch off under a sanitizer or to keep apart per thread, and a `par` worker gains as much as
+the main thread.  One helper holds the inline room and the fall-back, and every site uses it.
+
+| Family | The change | Expected calls/op |
+|---|---|---|
+| F1 split table index | the table carries `32` slices inline; `realloc` only past them | `128,051 → 41` — **measured** with the change in place: `form_read` `91,117 → 0`, `rig_read` `36,240 → 0`, `markdown/render` `659 → 17`, `extract_headings` `48 → 40`, `split` `6 → 4`, `arguments/parse` `3 → 1` |
+| F4 parser frame stack | its first `8` frames are an array in `loft_pr_struct`'s own frame | `4,159 → 0`: every call measured took exactly the `8`-frame block and never grew it |
+| F7 prepend scratch | the moved bytes go through a frame buffer up to `256 B` | `299 → 0`: `53 B` per call |
+| F3 C string, short | the emitted `#c` call holds a text up to `512 B` in its own frame | `50,001 → 1`: `sha256_small` is `65 B`; `sha256_1m` stays (C2) |
+| F9 file paths | the resolved path is built in a frame buffer of the platform's path length | `89 →` a few; of little weight beside the system call it precedes, so done only if the helper makes it one line per site |
+
+**C2 — A buffer an op grows and gives back is kept, at its settled size, by the context that
+owns it.**  *The next request at or below that size is served from the kept block whole.*  The
+second sentence is the point: a text past `4 KiB` reaches its size by doubling, so keeping the
+last block only saves the last step.  The pool must hand out the kept block for the FIRST
+request past `4 KiB` and the text must adopt the block's real capacity, so the climb does not
+happen again.  This is a cache, and it carries what a cache owes: a bound on what it holds, off
+in sanitizer and poison builds (as `LOFT_TP_OFF` is), take/give so a nested or re-entrant use
+gets its own block, and owned by the `loft_cx` (`@FR-C-Own`).
+
+| Family | The change | Expected calls/op |
+|---|---|---|
+| F5 text past `4 KiB` | a few kept large blocks per context; `loft_reserve` adopts the capacity it is handed | `2,177 → 0` where no more texts are alive at once than there are kept blocks — **not probed**: how many blocks the `17` routines need is the first thing to measure |
+| F8 arena spill | a spill block returned at the mark is kept on the context's chain | `135 → 0` |
+| F10 ordered hash walk | the sorted pairs are taken from, and given back to, a kept scratch | `21 → 0` |
+| F11 frame-local record array | the existing parking of a frame's work texts between its calls (`loft_wpark_take` / `loft_wpark_put`, `park_work_texts`) covers this array too | `19 → 0` |
+| F1 remainder, F3 long | a whole document split by line, a `1 MiB` text to a native call | `41 → 0`, `1 → 0` |
+
+**C3 — What a `par` loop builds once per loop is built once per context.**  *The jobs, their
+store tables, the threads and the result buffers belong to the starting context and outlive the
+loop.*
+
+| Family | The change | Expected calls/op |
+|---|---|---|
+| F6 `par` setup | a worker pool and its job tables kept on the starter's `loft_cx`; result buffers kept at their high-water size | `1,566 → 0` |
+| F2 `par_text` | a worker writes its text results into one buffer its job owns, released whole after the caller has read them — today each `32 B` text is its own block, made by the worker and freed by the caller | `99,945 → 0` — **a design question, not probed**: it needs the caller's read to finish before the buffer goes |
+
+**No cure planned:**
+
+- **F12 store growth** — a fraction of a call per op; first establish whether the store really
+  grows on those ops.  If it does, it is a new high-water mark, which the target allows.
+- **`22_expr/expr_render`** (the rest of F2, `19.5`/op) — the reading that more texts are alive
+  than the pool keeps (`32` per size) is unprobed; measure before choosing.
+
+**What is a runtime change and what is a rewrite.**  Every cure above is a change to the C
+runtime or to what the C writer emits around a call; none needs a new rewrite rule to remove
+the allocation.  One rewrite question stays open for F5: a text a callee builds and returns
+(`escape_html`, `join`, `replace`) allocates in the callee AND in the caller.  Built straight
+into the caller's variable (`(R-Destination)`), with that variable keeping its capacity across
+the loop (`(R-WorkBuffer)`), such a routine would need no cache at all.  Before C2 is built for
+F5, read why those rules decline these sites (`make reason-census`, `bench/portal/decline_census.tsv`):
+a rewrite that applies is the better cure, and the cache is for what it cannot reach.
+
+**What the cures do not touch.**  A routine that stops allocating may still do the same work
+again — `nth_word` splits its line once per word asked for.  That is time, not memory: the
+performance portal's question.
 
 ## Two-phase Near-NASA measurement, `0–100` score, and PR anti-raise gate
 
@@ -268,10 +330,10 @@ axes so optimizing steady-state allocations never lowers an existing project bar
 | Item | Effort | Scope & design | Verify (goes red if wrong) | Status |
 |---|---|---|---|---|
 | **A0 — Two-phase Near-NASA score & PR anti-raise ratchet** | S | Add `bench/portal/alloc_steady.py` + `bench/portal/alloc_steady.tsv` measuring `(I, W, P, S, L, verdict, score)` via the cold-flushed `loft_ticks(cx)` window (`n = 2, 6, 14`) plus corpus `% Near-NASA`, median, and P10 score, and `--sites N` listing the loft source lines that claim in the steady-state window; wire `--core --check --ratchet-vs origin/main` into `ci.yml` / `make ci` and `--package` into `library-ci-reusable.yml`. | Planting a per-iteration `malloc`, a live-block leak, OR editing `alloc_steady.tsv` on a branch to raise `S` or lower `score` without `waiver=loft#<id>` fails `alloc_steady.py --check --ratchet-vs origin/main`; a closure planted in a clean routine that claims per call is named by `--sites` at its own line; the counts of a build with line attribution equal those of one without; baseline records `186 / 229` (`81.2%`) at `score >= 80`. | Next |
-| **A1 — `#c` `text` stack/high-water-scratch marshalling** | S | In `src/c/mod.rs`, marshal short `#c` `text` arguments (`<= 512` bytes) via a stack `char` buffer and longer ones via a take/give high-water scratch buffer on `loft_cx` (falling back to `malloc` only if re-entrantly held), keeping public library signatures untouched per `(Perf-Cure)`. | `crypto/sha256_small` (`50,000 → 0` OS allocs/op), `crypto/sha256_1m` (`4 → 0`), and `pluginabi/req_state_b64` (`64 → 0`) become **clean**; `#c` embedded-NUL and callback re-entrancy guards pass on both backends + ASan. | Next |
-| **A2 — High-water large-text buffer cache past 4 KiB** | S | Extend `loft_cx` / `src/c/loft_text.h` above `4,096` bytes with a bounded multi-slot large-text high-water cache (honouring `LOFT_TP_OFF` under ASan/`LOFT_POISON`) so freed large texts retain their settled capacity instead of climbing from `16` bytes every call. | `07_string_build`, `html/escape_html_blob`, `markdown/{render,extract_headings}`, `text2d/wrap`, and `13_stdlib_text/{format_num,replace,join}` reach `0` steady-state OS allocs/op; `map_json` and `zttext/flow_layout_full` OS `malloc`s and `cship` ratios drop on `gcc` and `clang`; `@falsified-at` UAF probe faults under `--poison`. | Next |
-| **A3 — Persistent `par` worker pool & retained worker `loft_cx` high-water buffers** | M | Replace per-`par` `pthread_create` + `loft_cx_end` teardown in `src/c/loft_keyed.h` with a per-`loft_cx` persistent worker pool whose worker `loft_cx` contexts retain their high-water `stores` table, `ta_base`, `tp_blocks`, and per-worker work-text parks across `par` loops (synced on the initiator before dispatch per `@FR-C-Own`, freed when the starter `loft_cx` ends). | `11_par/par`, `19_stdlib_par/par_{map_float,reduce,records}` (`6 → 0`), `par_small` (`1,536 → 0`), and `par_text` (`99,951 → 0`) reach `0` steady-state OS allocs/op; `tests/par_contexts.rs` (TSan + `no_state_is_a_thread_local`) passes; `11_par` `cship` ratio improves. | Next |
-| **A4 — Engine `split` reuse & keyed side-table high-water retention** | M | Retain keyed C hash/radix bucket allocations across `loft_store_t` clear/recycle (`LOFT_TP_OFF`-gated), extend `(R-LazySplit)` / `(R-WorkBuffer)` in the compiler so non-escaping `s.split(c)[k]` / `.len()` calls do not materialise a fresh heap `vector<text>` (`(Perf-Cure)`), and emit a compiler `advice` (`(Perf-Teach)`) before updating `hex_form::form_read` / `hex_body::rig_read` where a single-pass token walk is clearer. | `hex_form/form_read` (`91,117 → 0` `realloc`s/op), `hex_body/rig_read` (`36,240 → 0`), `catalog_churn` (`16 → 0`), and `hash_walk` (`3 → 0`) become **clean**; `c_sweep.py --asan --poison` and `loft-libs-world` testbeds green. | Next |
+| **A1 — C1: a call's scratch lives in its frame** | S | One helper for inline room with a heap fall-back in `src/c/`; the split table's index (F1), the struct parser's frame stack (F4), the prepend scratch (F7), the `#c` text copy up to `512 B` (F3, in `src/c/mod.rs`), and file paths (F9) if it is one line per site. | `hex_form/form_read`, `hex_body/rig_read`, `map_json`, `zttext/invert` and `crypto/sha256_small` become **clean**; `markdown/render` falls to `17`/op; a call past each bound still answers right (a split of `33` pieces, a struct nested `9` deep, a `513 B` text) on both backends and under ASan. | Next |
+| **A2 — C2: settled buffers kept by their context** | M | Kept large text blocks with capacity adoption in `src/c/loft_text.h` (F5), kept arena spill blocks (F8), a taken-and-given scratch for the ordered hash walk (F10), parking for frame-local record arrays (F11), and the large remainder of F1 and F3; every one bounded and off under `LOFT_TP_OFF`.  First: the F5 reason census, so that a rewrite takes the sites it can. | `07_string_build`, `html/escape_html_blob`, `crypto/base64_to_bytes`, `13_stdlib_text/{format_num,replace,join}`, `zttext/flow_layout_full`, `15_stdlib_keyed/hash_walk` and `catalog_churn` become **clean**; a `@falsified-at` use-after-free probe still faults under `--poison`; `live_bytes(n=64) == live_bytes(n=2)`. | Next |
+| **A3 — C3: `par` state built once per context** | M | A worker pool, job tables and result buffers kept on the starter's `loft_cx` (F6, `src/c/loft_keyed.h`), preserving `@FR-C-Own`; a job-owned buffer for a worker's text results (F2), after its design question is answered. | The six `par` routines become **clean**; `tests/par_contexts.rs` (TSan + `no_state_is_a_thread_local`) passes. | Next |
+| **A4 — What is left** | S | Re-measure; for each routine still **none** (F12, `expr_render`, whatever the cures missed) either a cure from the same three rules or the annotation with its mitigation. | No routine reads **none** without an annotation at its site. | Next |
 | **A6 — Mid-plan & closing validation pass + standing `M-perf-pass` bar** | S | Run the five-gate bar-preservation audit twice — as a mid-plan checkpoint after **A2** and as a closing gate after **A4** — and wire `alloc_steady.py --check` into `M-perf-pass` ([RELEASE.md](../RELEASE.md)) so new stdlib and library routines cannot silently lower the bar after `@PLN244` closes. | All five validation gates below pass on `gcc` and `clang` with zero loosened `(Perf-Weight)` / `alloc_steady.tsv` thresholds, zero Valgrind/ASan/TSan leaks or masked UAFs, and zero un-advised `(Perf-Teach)` library rewrites. | Next |
 
 ## Validation pass — keeping every bar intact during and after `@PLN244`
@@ -308,16 +370,16 @@ Run at the **mid-plan checkpoint** (after **A0–A2**) and in full before **clos
 1. **A0** first: pins the `229`-routine steady-state allocation and `n=64` live-byte ratchet so
    every later sub-arc ratchets `alloc_steady.tsv` strictly downward and no unrelated PR introduces
    new **none** routines.
-2. **A1 → A2 → A6 (mid-plan validation checkpoint):** small, isolated C-emission and `loft_text.h`
-   changes that immediately retire `~20` of the `43` **none** routines (`crypto`, `string_build`,
-   `html`, `markdown`, `text2d`, `stdlib_text`, and the large-text half of `map_json` / `zttext`),
-   verified by the mid-plan sanitizer, `LOFT_MEMORY_LIMIT`, and `gcc`/`clang` wall-clock pass before
-   touching concurrency or compiler hoisting.
-3. **A3** after the mid-plan checkpoint: eliminates the `par` thread/context/text teardown storm
-   (`par_text` `99,951 → 0`, `par_small` `1,536 → 0`, `11_par` `OVER` row).
-4. **A4 → A6 (closing validation pass & `M-perf-pass` wiring):** closes the `split` / keyed
-   side-table realloc churn (`hex_form`, `hex_body`, `catalog_churn`), followed by the full
-   five-gate closing audit and release-checklist hookup.
+2. **A1 → A2 → A6 (mid-plan validation checkpoint):** A1 first — it keeps nothing, so it needs
+   no bound and no sanitizer switch, and it removes the three largest families but one by call
+   count (F1, F3, F4).  A2 after it, starting with the reason census for F5.  Both are verified
+   by the mid-plan sanitizer, `LOFT_MEMORY_LIMIT`, and `gcc`/`clang` wall-clock pass before
+   touching concurrency.
+3. **A3** after the mid-plan checkpoint: the `par` setup, then the worker text results once
+   their design question is answered.
+4. **A4 → A6 (closing validation pass & `M-perf-pass` wiring):** what is still **none** gets a
+   cure or its annotation, followed by the full five-gate closing audit and release-checklist
+   hookup.
 
 ## Open design questions
 
