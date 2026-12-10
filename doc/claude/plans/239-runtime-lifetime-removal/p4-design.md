@@ -787,6 +787,16 @@ The sub-steps, each gated alone:
   became an `OpReplaceKeyed` into the place, as its concrete twin's.  The three emitters are
   gone; the runtime half (the count, `free_displaced`'s test) is S6e's.  Meaning change: e1's
   `k_opt` is refused (`freeze:broken`, CHANGELOG); `k_fn` compiles and answers as before.
+  *Open — the port of the call arm.*  The self-host parses the 11 call-arm cells that Rust
+  refuses (`grep -l "EXPECT_ERROR: cannot pass"` over B-Ref-Reshape, B-Disturb, B-OutOfLine
+  and F-ParamRef).  Stage 1 is built: `opt_vr_disturb::params_map` carries each place's cause,
+  deepest depth and opaque bit, merged as `ParamDisturbance::merge` does.  It prints the same
+  `LOFT_TRACE_DISTURB` lines as Rust on 8 of the 12 B-Ref-Reshape refusal cells.  The other 4
+  miss only Rust's lines through a function value, an opaque callee or a closure capture.
+  Next: stage 2, the arm for direct calls (`def_reshape_hazards`).  Then stage 3, those
+  three routes.  Then a faithful seeded walk for `param_dead_at_disturbance`.  The port's
+  `scope_view_walk` is a superset walk, so it can stand in for a materialise but not for a
+  refusal.
 - **S6d — text (q14, q16): settled by `(F-ParamText)`, built.**  A `text` parameter is the
   argument's value at the call, so q14 answers `old+fresh` and q16 `[old]` — the (V) column.
   The q5 analysis's sentence "a `const text` that may share a `&text` place reads through the
