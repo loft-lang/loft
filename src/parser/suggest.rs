@@ -65,8 +65,9 @@ impl Parser {
             .iter()
             .filter_map(|&d_nr| {
                 // `@FR-F-Std` — a private standard-library function is no name the program
-                // can call, so it is never offered as the one it meant.
-                if !self.default
+                // can call, so it is never offered as the one it meant.  The stdlib's own
+                // source reaches all of it, as `Data::written_nr` answers.
+                if self.data.source != crate::data::STD_SOURCE
                     && self.data.def(d_nr).source == crate::data::STD_SOURCE
                     && !self.data.def(d_nr).pub_visible
                 {
