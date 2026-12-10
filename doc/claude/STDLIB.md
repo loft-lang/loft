@@ -209,7 +209,7 @@ Inside the loop body two positional attributes are available:
 | Attribute | Type      | Meaning                                                          |
 |-----------|-----------|------------------------------------------------------------------|
 | `c#index` | `integer` | Byte offset of the **start** of the current character in the string. |
-| `c#next`  | `integer` | Byte offset immediately **after** the current character (= start of next char). |
+| `c#after` | `integer` | Byte offset immediately **after** the current character (= start of next char). |
 
 These satisfy: `c#next == c#index + len(c)`.
 
@@ -220,7 +220,7 @@ p = 0;
 for c in path {
     if c == '/' {
         parts += [path[p..c#index]];
-        p = c#next;
+        p = c#after;
     }
 }
 ```

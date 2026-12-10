@@ -88,12 +88,17 @@ Inside a loop, the iteration variable supports several attributes using `#`:
 | `v#index`    | For **text** and **text-slice** (`t[a..b]`) loops: byte offset of the **start** of the current character in `t`. |
 |              | For **vector**, **slice** (`v[a..b]`), **`rev`**, and **sorted** loops: 0-based position of the current element in the collection; on a cursor typed `iterator<T[#index]>`, the position of the item last taken (`it#index` / `x#index`). |
 |              | Not supported on **index** loops or unpositioned generators (compile error — use `#count` instead). |
-| `v#next`     | For **text** loops, **text-slice** loops, and `iterator<character[#index]>` cursors (`it#next` / `c#next`): byte offset in `t` immediately **after** the current character. |
+| `v#after`    | For **text** loops, **text-slice** loops, and `iterator<character[#index]>` cursors (`it#after` / `c#after`): byte offset in `t` immediately **after** the current character.  (`#next` is no position: it is refused, naming `#after`.) |
 | `v#count`    | Number of iterations completed so far (works on all collection types).               |
 | `v#first`    | `true` for the first element only (works on all collection types).                   |
 | `v#last`     | `true` for the last element only: a vector, a slice, a literal, a range, a text, a `sorted`, an `index`, or a cursor typed `iterator<T[#last]>`.  Computed when read, so a loop that never asks pays nothing; refused on a filtered loop or a `hash`, `spatial` or `trie`. |
 | `v#remove`   | Remove the current element — in a plain or filtered loop over a vector, slice, or keyed collection, or via `it#remove` / `x#remove` on a mutable collection cursor (see below). |
 |              | On a `&` link to a node of a linked list, in a loop or not: `slot#remove` removes the node the link names, and the link then names the node that followed.  The list spelling `slot = slot.next` is refused, since it differs from the step `slot = &slot.next` by one `&` ([LOFT_DECLARATIONS.md](LOFT_DECLARATIONS.md)). |
+
+**A loop word is read, never written** (`(I-LoopWord)`): `v#index`, `v#count`, `v#first`,
+`v#last` and a text loop's `v#after` take no `=`, no `&` argument and no `&` link — they are
+the loop's own state.  Copy one into a local (`i = v#index`); to jump through a vector, walk it
+with `while` and an index you keep.
 
 **Collection type support matrix:**
 
@@ -123,7 +128,7 @@ the loop, or spinning it forever (loft#755).
 // "Hi 😊!": H@0..1, i@1..2, ' '@2..3, '😊'@3..7, '!'@7..8
 for c in "Hi 😊!" {
     // c#index = start byte of current character
-    // c#next  = first byte of the next character
+    // c#after = first byte of the next character
 }
 ```
 
@@ -379,9 +384,9 @@ A cursor's type lists what it keeps after its element type,
 - `it#index` (and `x#index` in `for x in it`) on a cursor made with `as` from a positioned source
   (`vector`, slice `v[a..b]`, `rev(…)`, `text`, text slice `t[a..b]`) is the position in that source
   of the item last taken (`null` before the first take and after the end), and on a text cursor
-  `it#next` (and `c#next`) is the byte offset right after that codepoint so `t[start..it#next]`
+  `it#after` (and `c#after`) is the byte offset right after that codepoint so `t[start..it#after]`
   slices a `peek`-terminated run cleanly; neither `peek(it)` nor `it#last` disturbs `it#index` or
-  `it#next`.
+  `it#after`.
 - `it#remove` (and `x#remove` in `for x in it`) on a cursor made with `as` from a mutable collection
   (`vector`, slice, `sorted`, `index`, `hash`, `spatial`, `trie`) removes the item last taken
   immediately at that statement; local `c as iterator<T>` bindings infer `#remove` automatically on

@@ -54,7 +54,7 @@ fn drain() -> text {
 }
 
 struct H { id: integer }
-fn OpDrop(self: H) { note("{self.id}"); }
+operator drop(self: H) { note("{self.id}"); }
 struct S { h: H }
 struct Box { s: S }
 fn mk(id: integer) -> S { return S { h: H { id: id } }; }

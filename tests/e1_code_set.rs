@@ -91,7 +91,7 @@ const CODES: &[(&str, &str)] = &[
     // which is the certainty the lint requires.
     (
         "double-move",
-        "struct H { id: integer }\nfn OpDrop(self: H) { print(\"{self.id}\"); }\n\
+        "struct H { id: integer }\noperator drop(self: H) { print(\"{self.id}\"); }\n\
          struct S { h: H }\n\
          fn main() { c = H { id: 1 }; a = S { h: c }; b = S { h: c }; \
          print(\"{a.h.id}{b.h.id}\"); }",
@@ -107,7 +107,7 @@ const CODES: &[(&str, &str)] = &[
     // slug, the fix and the door). Pick a trigger from the population the rule KEEPS.
     (
         "copy-of-droppable",
-        "struct H { id: integer }\nfn OpDrop(self: H) { print(\"{self.id}\"); }\n\
+        "struct H { id: integer }\noperator drop(self: H) { print(\"{self.id}\"); }\n\
          struct S { h: H }\nfn wrap(c: H) -> S { return S { h: c }; }\n\
          fn main() { s = wrap(H { id: 1 }); print(\"{s.h.id}\"); }",
     ),
@@ -116,7 +116,7 @@ const CODES: &[(&str, &str)] = &[
     // new structure releases.  On by default, as `copy-of-droppable` is.
     (
         "read-after-move",
-        "struct H { id: integer }\nfn OpDrop(self: H) { print(\"{self.id}\"); }\n\
+        "struct H { id: integer }\noperator drop(self: H) { print(\"{self.id}\"); }\n\
          struct Hold { h: H }\n\
          fn main() { a = H { id: 1 }; k = Hold { h: a }; print(\"{a.id}{k.h.id}\"); }",
     ),
@@ -517,6 +517,13 @@ const CODES: &[(&str, &str)] = &[
         "value struct D { ms: integer }\nfn OpLt(self: D, other: D) -> boolean { self.ms < other.ms }\n\
          fn main() { a = D { ms: 1 }; print(\"{OpLt(a, a)}\"); }",
     ),
+    // C23-R1 — a hook in its old spelling still runs this release, keyed as its `operator`;
+    // said where it is written, naming the `operator` to write.
+    (
+        "hook-written-as-fn",
+        "struct H { n: integer }\nfn OpDrop(self: H) { print(\"d{self.n}\"); }\n\
+         fn main() { h = H { n: 1 }; print(\"{h.n}\"); }",
+    ),
     // `Disp-Ambiguous` — two definitions take the call and neither is more specific: an
     // integer converts into either `float` or `single` (loft#1925).
     (
@@ -733,7 +740,7 @@ fn compact_output(prog: &str) -> String {
         // elsewhere: it only fires on a loop bounded by another vector's `len`.
         .env("LOFT_LINT_STRICT_INDEX", "1")
         // @PLN163 P3's refusal is on by default.  It reaches only a program that copies a
-        // value owning a droppable, so the one other trigger declaring `OpDrop`
+        // value owning a droppable, so the one other trigger declaring `operator drop`
         // (`double-move`) is the one to watch: its warning is raised before this error, so both
         // still render.
         .env("LOFT_TIMEOUT", "60")

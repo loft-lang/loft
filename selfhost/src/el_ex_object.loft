@@ -29,6 +29,7 @@ use el_ex_loop;
 use el_ex_pattern;
 use el_ex_name;
 use el_ex_into;
+use el_diag;
 
 pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
@@ -575,6 +576,8 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   lroots = e.lambda_roots;
   lnext = e.lambda_next;
   got: vector<Binding> = [];
+  e.lit_unbound = -1;
+  conflicted = false;
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: fname, e: fe } => {
@@ -585,6 +588,8 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
           bind_type_vars(e, el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid, vt, b);
           if b.ok {
             got += [b];
+          } else {
+            conflicted = true;
           }
         }
       },
@@ -638,12 +643,30 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
       }
     }
     if bound == null {
+      if !conflicted {
+        e.lit_unbound = v;
+      }
       return -1;
     }
     args += [el_types::without_deps(bound!)];
   }
   inst = el_types::instance_def(e, template, args);
   if inst >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, inst, el::def(e, d).name) } else { inst }
+}
+
+// `parse_object`'s refusal of a generic literal no field value binds (`@FR-E-Record`): the
+// binding type is the TYPE the literal builds, and a generic enum's variant has none of its own
+// (`P<integer>` names nothing), so the cure names its enum.  "" where `literal_instance` left
+// every variable bound (or a field bound one two ways).
+pub fn unbound_literal_note(e: el::El, d: integer) -> text {
+  if e.lit_unbound < 0 || d < 0 {
+    return "";
+  }
+  name = el::def(e, d).name;
+  typed = if el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 { el::def(e, el::def(e, d).parent).name } else { name };
+  tvn = el::def(e, e.lit_unbound).name;
+  spelled = tvn[0..(tvn.find("#") ?? len(tvn))];
+  "`{name} {{ … }}` cannot tell what {spelled} is — no field value names it; give the binding its type, `x: {typed}<integer> = {name} {{ … }}`"
 }
 
 // `parse_object`'s forward construction (loft#801): on the first pass a `Name { … }` whose
@@ -680,7 +703,7 @@ pub fn forward_literal(e: el::El, vars: el_vars::Vars, name: text, member: text,
   true
 }
 
-pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, fields: vector<integer>, base: integer?) -> Ex {
+pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, fields: vector<integer>, base: integer?, lit_at: integer = -1, lit_node: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_object");
   }
@@ -733,6 +756,15 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
     }
     if li >= 0 && (el::def(e, li).def_type == el::DT_STRUCT || el::def(e, li).def_type == el::DT_ENUM_VALUE) {
       d = li;
+    } else if li < 0 && unbound_literal_note(e, d) != "" && lit_node >= 0 && vars.read_into == lit_node && vars.bind_rhs {
+      // (Only a bind's own value: a field's or an element's literal takes its instance from
+      // the place it is written into, `@FR-G-Type` — which the port does not bind yet, so it
+      // is refused below rather than told to annotate.)
+      if !e.first_pass {
+        // At the literal's name, as Rust reports it.
+        el::diag_error(e, lit_at, unbound_literal_note(e, d));
+      }
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     } else {
       el::refuse(e, "a literal of something other than a declared struct");
       return ex(ir::NdNull, if li >= 0 { el::def(e, li).returned[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } });
@@ -2554,7 +2586,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
           }
         }
         hint_lambda(e, vars, hd, len(list), ae!, sofar: types);
-        if vars.lambda_node < 0 && source < 0 && len(list) >= 1 && el::def_nr(e, "n_{name}") < 0 {
+        if vars.lambda_node < 0 && source < 0 && len(list) >= 1 && el::written_nr(e, "n_{name}") < 0 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
         eh = argument_element_hint(e, hd, len(list), ae!);
@@ -2689,6 +2721,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     lits = [for t in types { t#index < len(args) && literal_argument(e, args[t#index]!) }];
   }
   d = if set >= 0 || has_dflt { el_dispatch::select(e, set, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), only: source, literals: lits) } else { find_fn(e, name, routed_receiver(first, types), source) };
+  // (`@FR-F-Std`: a name the program wrote reaches the standard library's `pub` items only.)
+  d = if source < 0 { el::written_or_own(e, d, "n_{name}") } else { d };
   // loft#2331 (`@FR-B-Scope`): pass 1 has not registered a function this file declares BELOW
   // the call, so the name reached another file's definition of it (a library's own
   // `type_named(a, b)` matched against the standard library's).  While the file still declares
@@ -2763,7 +2797,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       el::diag_error(e, -1, "`next` steps a cursor — a generator, or a type with `operator next` — and `{el_convert::source_type_name(e, el_types::base(first))}` is neither");
       return ex(ir::NdNull, ir::TyNever);
     }
-    el::refuse(e, "a call of an unknown function: {name}");
+    el_diag::unknown_function(e, at, name, el_vars::var(vars, name) >= 0);
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if hinted_literal(e, d, args, 0, built) {
@@ -3859,7 +3893,12 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   if d < 0 {
     if !e.first_pass {
-      el::refuse(e, "a method call: {name}");
+      hook_msg = el_ex_call::hook_called_by_name(e, name, x.tp);
+      if hook_msg != "" {
+        el::diag_error(e, at, hook_msg);
+      } else {
+        el::refuse(e, "a method call: {name}");
+      }
     }
     note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -4374,7 +4413,7 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
       return -1;
     }
   }
-  if free < 0 && len(el::possible(e, name)) > 0 {
+  if free < 0 && e.source == el::STD_SOURCE && len(el::possible(e, name)) > 0 {
     el::refuse(e, "a call that falls back to a builtin operator");
   }
   free
@@ -4544,6 +4583,14 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
     }
     b.vars += [tv];
     b.types += [at];
+    return;
+  }
+  // A nullable shape binds through what it holds (`vector<T>?` against `vector<integer>`): an
+  // absent value (`null`) names no type and binds nothing.
+  if p is TyOptional {
+    if !(a is TyNull || a is TyVoid || a is TyNever || el_types::is_unknown(a)) {
+      bind_type_vars(e, el_types::base(p), el_types::base(a), b);
+    }
     return;
   }
   // The parts are the parameters' own, so the recursion is a jump.
@@ -4842,7 +4889,9 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       if bl.name == "field_iter" && len(bl.operators) == 1 && match el_ir::unspan(bl.operators[0]!) { NdCall { def_nr: fcd, args: fca } => fcd == 0 && len(fca) == 5 && el_ir::unspan(fca[0]!) == ir::NdInt { n: -2147483641 }, _ => false } {
         return "";
       }
-      if bl.name == "materialized_view_return" && mat_ret && row == el::NO_TYPE && len(bl.operators) == 4 {
+      // (A copy of a generic struct over the variable, `Bag<T>` — its row retargeted to the
+      // closed instance's, `generic_rows` — carries as a copy of a bound record does.)
+      if bl.name == "materialized_view_return" && (mat_ret || el_types::type_mentions(e, bl.result[0] ?? ir::TyVoid, h)) && row == el::NO_TYPE && len(bl.operators) == 4 {
         if bl.operators[2]! is NdCall { args } {
           if len(args) > 0 {
             mv_r = instance_carried(e, args[0]!, h, row, tv, flags: flags);

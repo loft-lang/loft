@@ -47,7 +47,7 @@ fn test_a_binary_file_written_then_read() {
     version = f#read as i32;
     space   = f#read as u8;
     // Seek past the header + JSON data to a later chunk:
-    f#next = (9 + json_len) as integer;
+    f#after = (9 + json_len) as integer;
     text_len = 13;
     assert(magic == 0x46546C67 and version == 2 and space == 32, "the header fields read back");
     assert(f.size == 4 + 4 + 1 + text_len + 8, "and the file is exactly the bytes written");

@@ -50,7 +50,7 @@ fn test_scene_glb_chunk_types() {
    sc_f#read(4) as i32;  // total_len
    sc_jlen = sc_f#read(4) as i32;
    assert(sc_f#read(4) as i32 == 0x4E4F534A, "JSON chunk type 'JSON'");
-   sc_f#next = (20 + sc_jlen) as integer;
+   _ = sc_f.seek((20 + sc_jlen) as integer);
    sc_f#read(4) as i32;  // BIN data length
    assert(sc_f#read(4) as i32 == 0x004E4942, "BIN chunk type 'BIN\\0'");
   }
@@ -79,7 +79,7 @@ fn test_scene_glb_bin_size_single_mesh() {
    sb_f#read(4) as i32;  // total_len
    sb_jlen = sb_f#read(4) as i32;
    sb_f#read(4) as i32;  // JSON chunk type
-   sb_f#next = (20 + sb_jlen) as integer;
+   _ = sb_f.seek((20 + sb_jlen) as integer);
    sb_blen = sb_f#read(4) as i32;
    assert(sb_blen == 108, "bin size for 3-vert 1-tri={sb_blen}");
   }
@@ -118,7 +118,7 @@ fn test_scene_glb_bin_size_two_meshes() {
    st_f#read(4) as i32;
    st_jlen = st_f#read(4) as i32;
    st_f#read(4) as i32;
-   st_f#next = (20 + st_jlen) as integer;
+   _ = st_f.seek((20 + st_jlen) as integer);
    st_blen = st_f#read(4) as i32;
    assert(st_blen == 216, "two-mesh bin size={st_blen}");
   }

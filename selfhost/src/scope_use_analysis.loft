@@ -30,7 +30,7 @@ pub struct Ops {
 pub fn ops_of(b: ir::Bundle) -> Ops {
   drops: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type == 1 && (d.name.ends_with("_OpDrop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept")) {
+    if d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept")) {
       drops += [d#index];
     }
   }

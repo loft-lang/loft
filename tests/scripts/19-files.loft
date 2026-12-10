@@ -60,26 +60,26 @@ fn main() {
     f = file("test_loft_t.txt");
     f += "Hello World";
     assert(f#size == 11, "text write size 11");
-    assert(f#index == 0, "text write #index is start of write");
-    assert(f#next == 11, "text write #next at end");
+    assert(f#offset == 0, "text write #index is start of write");
+    assert(f#after == 11, "text write #after at end");
   }
   assert(exists("test_loft_t.txt"), "text file created");
   {
     f = file("test_loft_t.txt");
     s = f#read(5) as text;
     assert(s == "Hello", "text read first 5");
-    assert(f#index == 0, "text read #index after first");
-    assert(f#next == 5, "text read #next after first");
+    assert(f#offset == 0, "text read #index after first");
+    assert(f#after == 5, "text read #after after first");
     s2 = f#read(6) as text;
     assert(s2 == " World", "text read next 6");
-    assert(f#index == 5, "text read #index after second");
-    assert(f#next == 11, "text read #next after second");
+    assert(f#offset == 5, "text read #index after second");
+    assert(f#after == 11, "text read #after after second");
     // Read past EOF returns partial
-    f#next = 8;
+    f#after = 8;
     tail = f#read(100) as text;
     assert(tail == "rld", "text read past eof returns partial");
     // Seek back to start
-    f#next = 0;
+    f#after = 0;
     again = f#read(5) as text;
     assert(again == "Hello", "text seek and reread");
   }
@@ -97,7 +97,7 @@ fn main() {
   {
     f = file("test_loft_t.txt");
     f += "Hello";
-    f#next = 0;
+    f#after = 0;
     f += "World";
   }
   {

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @FR-R-TypedRead: a fixed-width integer read decodes its bytes and advances #next exactly as the generic read, across a buffer refill and after a seek.
+// @FR-R-TypedRead: a fixed-width integer read decodes its bytes and advances #after exactly as the generic read, across a buffer refill and after a seek.
 //
 // A BUFFERED FILE READ MOVES THE CURSOR IT WOULD HAVE.  A read the file's 64 KiB buffer
 // already holds is answered with one copy instead of the general fill loop; the bytes and the
@@ -10,7 +10,7 @@
 //
 // Axes this file MOVES:  the read width (1, 4 bytes), where the read sits against the
 //                        buffer (inside, across the 65 536-byte refill, at the file's end),
-//                        a seek (`f#next = …`) after buffered reads, forward and backward.
+//                        a seek (`f#after = …`) after buffered reads, forward and backward.
 // Axes it HOLDS FIXED:   little-endian; one file.
 //
 // Expected values by hand: the file holds 70 000 bytes b_k = k % 251.  Σ over all of them:
@@ -36,7 +36,7 @@ fn main() {
     total = 0;
     for _ in 0..70000 { b = f#read as u8; total += b as integer; }
     assert(total == 8746781, "every byte, across the refill: {total}");
-    assert(f#next == 70000, "the cursor after all of them: {f#next}");
+    assert(f#after == 70000, "the cursor after all of them: {f#after}");
   }
   {
     f = file(name);
@@ -46,12 +46,12 @@ fn main() {
     assert(skipped > 0, "the first 65 534 bytes were read");
     w = f#read as i32;
     assert(w == 437852183, "an i32 across the refill: {w}");
-    f#next = 1000;
+    f#after = 1000;
     b1 = f#read as u8;
     assert(b1 == 247, "a seek back after buffered reads: {b1}");
-    f#next = 69999;
+    f#after = 69999;
     last = f#read as u8;
-    assert(last == 221 && f#next == 70000, "the last byte: {last} at {f#next}");
+    assert(last == 221 && f#after == 70000, "the last byte: {last} at {f#after}");
   }
   delete(name);
 }

@@ -3,5 +3,6 @@
 // @PLN236 C23 probe — what the language keeps in a program's namespaces (c23-internal-names.md).
 // `reflect_field` is what `field_value` is compiled into; it is `pub`, takes a raw type number, and answers a program.
 // TODAY: {kind:OtherKind,is_null:false,i:0,f:0,t:null}
+// AFTER C23-R6: error: Unknown function reflect_field
 struct P { a: integer }
 fn main() { p = P { a: 3 }; t = type_of(p); f = reflect_field(t, 0, 0); println("{f}"); }

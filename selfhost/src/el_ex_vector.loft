@@ -1073,7 +1073,11 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   if cw >= 0 {
     t = el_types::with_deps(t, [cw]);
   }
-  if may_miss && !(t is TyOptional) {
+  // A tagged `__nullable<S>` element is already the slot's spelling of `S?` (`@FR-L-Null-Tag`),
+  // its absence read through the tag when it leaves the slot: wrapped, it is the `τ??`
+  // `@FR-N-Idem` forbids, and a local bound to it is typed apart from a constant index's read.
+  tagged_elem = match t { TyEnum { is_ref } => is_ref && is_nullable_wrapper(e, t), _ => false };
+  if may_miss && !(t is TyOptional) && !tagged_elem {
     t = ir::TyOptional { inner: t };
   }
   code = if record && !e.first_pass && linked_record(e, inner) { el::cl(e, "OpVectorRef", [x.code, i.code]) } else { el::cl(e, "OpGetVector", [x.code, ir::NdInt { n: size }, i.code]) };
@@ -2197,6 +2201,9 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
   ok_first = fresh || slice_or_vec_block || built_in_dest || self_concat || match first {
     NdVar { n } => n != dest,
     NdCall { def_nr: _ } => dest < 0 || !el_ir::reads_var(first, dest),
+    // (…and so is a generic struct's field, the `tvfield` read each instance closes into that
+    // `OpGetField`.)
+    NdBlock { block: fb } => fb[0].name == "tvfield" && (dest < 0 || !el_ir::reads_var(first, dest)),
     _ => false
   };
   if !e.first_pass && (!ok_first || (!is_scalar(elm) && !(elm is TyText) && struct_ref(e, elm) < 0)) {

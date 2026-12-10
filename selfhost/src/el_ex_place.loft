@@ -283,11 +283,17 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         if el::def(e, lfd).name == "OpGetField" && len(lfa) == 3 && addressing_has_effects(e, lfa[0]!) && !(addressing_only_reads(e, el_ir::unspan(p.code)) && rhs_effect_free(e, rhs)) {
           lifted = lift_index_temps(e, vars, lfa[0]!);
           if lifted == null {
-            vars.place_setup = [];
-            el::refuse(e, "a whole collection written through a place whose effect is not an index");
-            return ex(ir::NdNull, ir::TyVoid);
+            // A place whose effect is not an index — a `!` unwrap (`u!.v = [9]`), a call's
+            // record — keeps the binding: the holder is bound ONCE in a `__place_N` and every op
+            // that rebuilds the collection addresses the field through it (Rust's F2 hoist).
+            pl = el_vars::create_unique(vars, "_place", el_types::base(place_type(e, vars, lfa[0]!)));
+            vars.compiler_named += [pl];
+            vars.field_places += [pl];
+            vars.place_setup = [el_ir::v_set(pl, lfa[0]!)];
+            p.code = ir::NdCall { def_nr: lfd, args: [ir::NdVar { n: pl }, lfa[1]!, lfa[2]!] };
+          } else {
+            p.code = ir::NdCall { def_nr: lfd, args: [lifted!, lfa[1]!, lfa[2]!] };
           }
-          p.code = ir::NdCall { def_nr: lfd, args: [lifted!, lfa[1]!, lfa[2]!] };
           p.tp = el_types::base(p.tp);
         }
       },
@@ -575,6 +581,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     place = el_ir::unspan(p.code);
     kt = match place { NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 { args[2]! } else { ir::NdNull }, _ => ir::NdNull };
+    // (A generic struct's keyed field is its deferred `tvfield` read: the instance releases it,
+    // `lower_open_field_set`.)
+    if el_ir::is_null(kt) && match place { NdBlock { block: tvb } => tvb[0].name == "tvfield", _ => false } {
+      return ex(place_write(e, place, ir::NdNull) ?? ir::NdNull, ir::TyVoid);
+    }
     if el_ir::is_null(kt) {
       el::refuse(e, "an empty literal into a keyed place that is not a field");
       return ex(ir::NdNull, ir::TyVoid);
@@ -934,6 +945,17 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       }
     }
   }
+  // …and a generic struct's keyed field, its deferred `tvfield` read, files at its instance
+  // (`lower_open_field_set`'s append, the `tvfieldset` block's fifth operand).
+  if op == "+=" && is_tvfield && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) && !(pt is TyOptional) && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) {
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    tvo = match el_ir::unspan(p.code) { NdBlock { block: tvb } => tvb[0].operators, _ => [] };
+    if len(tvo) == 3 {
+      return ex(el_ir::v_block([tvo[0]!, tvo[1]!, tvo[2]!, x.code, ir::NdInt { n: 1 }], ir::TyVoid, "tvfieldset"), ir::TyVoid);
+    }
+  }
   // `(E-Asgn-Compound)` at a RECORD place (loft#1819): `v₁ op v₂` composed through the record's
   // `operator` member and copied INTO the place (`copy_ref`).  A place whose addressing runs a
   // call or a write (`vs[next(c)] -= 1`) is bound once to a `__place_N` view of the element
@@ -1206,6 +1228,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   }
   if op == "=" && is_tvfield {
     w_tv = place_write(e, el_ir::unspan(p.code), x.code);
+    // (A vector value into a keyed field says so: `lower_open_field_set`'s mode 3.)
+    if w_tv != null && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) && el_types::base(x.tp) is TyVector {
+      w_tv = match w_tv! { NdBlock { block: wtb } => el_ir::v_block(wtb[0].operators + [ir::NdInt { n: 3 }], ir::TyVoid, "tvfieldset"), _ => w_tv };
+    }
     if w_tv != null {
       return ex(w_tv!, ir::TyVoid);
     }
@@ -2583,6 +2609,15 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       return ex(ir::NdNull, ir::TyVoid);
     }
   }
+  // (A comprehension appended to a captured keyed collection: `comprehension_filed`, the
+  // collection the capture names as the fill's destination.)
+  if v < 0 && op == "+=" && e.p.nodes[rhs] is SComprehension && e.closure_var >= 0 && match e.p.nodes[target] { SName { member: tm } => tm == "", _ => false } {
+    kcap = el_ex_assign::expression(e, vars, target);
+    kcap_ref = match el_ir::unspan(kcap.code) { NdCall { def_nr: kcd } => el::def(e, kcd).name == "OpGetDbRef", _ => false };
+    if keyed_kind(el_types::base(kcap.tp)) && !(el_types::base(kcap.tp) is TyVector) && (e.first_pass || kcap_ref) {
+      return el_ex_loop::comprehension_filed(e, vars, rhs, el_types::base(kcap.tp), [], kcap.code);
+    }
+  }
   if v < 0 {
     if e.p.nodes[target] is SCall {
       px = el_ex_assign::expression(e, vars, target);
@@ -2660,6 +2695,13 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     el_vars::drop_use(vars, v);
     cinner = match vt { TyVector { inner: ci } => ci, TyRefVar { inner: lvi } => match el_types::base(lvi) { TyVector { inner: ci } => ci, _ => ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
     return el_ex_loop::comprehension_into(e, vars, v, rhs, declared: cinner, append: true);
+  }
+  // (A comprehension appended to a keyed local or through a `&` link to one:
+  // `comprehension_filed`.)
+  kcvt = el_types::base(el_types::peel_link(el_types::base(vt)));
+  if bin == "+" && e.p.nodes[rhs] is SComprehension && keyed_kind(kcvt) && !(kcvt is TyVector) && !(vt is TyOptional) {
+    el_vars::drop_use(vars, v);
+    return el_ex_loop::comprehension_filed(e, vars, rhs, kcvt, [], ir::NdVar { n: v });
   }
   // (A link to a keyed collection appends through the link as the collection would.)
   linked_keyed = match vt { TyRefVar { inner: lki } => keyed_kind(el_types::base(lki)), _ => false };
@@ -3242,6 +3284,10 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
         _ => {}
       }
     }
+  }
+  // (A keyed local is filed record by record from a vector of its own: `comprehension_filed`.)
+  if e.p.nodes[rhs!] is SComprehension && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && !(declared! is TyOptional) {
+    return el_ex_loop::comprehension_filed(e, vars, rhs!, declared!, [el_ir::v_set(v, ir::NdNull)], ir::NdVar { n: v });
   }
   // A `vector<T>?` is built in place as its base is.
   if e.p.nodes[rhs!] is SComprehension {

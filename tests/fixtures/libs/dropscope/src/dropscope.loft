@@ -78,7 +78,7 @@ pub fn close(self: Held) {
 }
 
 // PRIVATE deliberately: this is the declaration that never ran.
-fn OpDrop(self: Held) {
+operator drop(self: Held) {
   if !self.closed { ds_note("drop:{self.h}") }
 }
 

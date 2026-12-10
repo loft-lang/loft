@@ -131,7 +131,7 @@ fn def_decline(e: el::El, d: integer, taken: vector<integer>) -> boolean {
     return true;
   }
   nm = def.name;
-  if nm == "n_main" || corpus_entry(def) || ends_with(nm, "_OpDrop") || ends_with(nm, "_OpDropAll") || ends_with(nm, "_OpDropAllExcept") || ends_with(nm, "_OpCopy") || starts_with(nm, "n___lambda_") || taken.contains(d) {
+  if nm == "n_main" || corpus_entry(def) || ends_with(nm, "_#drop") || ends_with(nm, "_OpDropAll") || ends_with(nm, "_OpDropAllExcept") || ends_with(nm, "_#copy") || starts_with(nm, "n___lambda_") || taken.contains(d) {
     return true;
   }
   if !(el_ir::unspan(def.code[0] ?? ir::NdNull) is NdBlock) {
@@ -188,7 +188,8 @@ fn taken_in(e: el::El, n: ir::Node, out: vector<integer>, workers: boolean) {
     },
     NdCall { def_nr, args } => {
       cd = el::def(e, def_nr);
-      if workers && starts_with(cd.name, "n_parallel_") {
+      // (C23-R2: the standard library's parallel builtin, not a program's `parallel_…`.)
+      if workers && starts_with(cd.name, "n_parallel_") && cd.source == el::STD_SOURCE {
         for a in cd.attributes {
           if a.name == "func" {
             match el_ir::unspan(args[a#index] ?? ir::NdNull) {

@@ -437,6 +437,15 @@ DESIGN_DECISIONS.md @C123.
               L's own code reaches all of its items.  A package qualifying its OWN name
               (`L::name` inside L) means "in this file" and is not an outside reach.
 
+  (F-Std)     the standard library is a library: a name a program or a library WRITES
+              reaches its `pub` items only (C23-R6).  An item it keeps without `pub` — an
+              operator function (`OpAddInt`), the operator table's group names (`OpAdd`), a
+              target the compiler lowers to (`struct_to_json`, `get_store_lock`,
+              `parallel_for`) — is not in the program's namespace: the program may define
+              that name for itself and then reaches its own definition, and with none the
+              name is unknown.  What the compiler lowers to stays the stdlib's item, whatever
+              the program defines (C23-R4: no spelling is the language's).
+
   (F-Visible) everything a file F declares is private to F; `pub` gives consent (@C140).
               "Outside F" below means outside F and, when F says `#package`, outside F's
               directory and the one above it too (F-Package).

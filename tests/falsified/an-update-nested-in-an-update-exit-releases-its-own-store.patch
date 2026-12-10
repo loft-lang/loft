@@ -1,0 +1,13 @@
+diff --git a/src/variables/mod.rs b/src/variables/mod.rs
+index 2ab88dfa4d..bbcdf601de 100644
+--- a/src/variables/mod.rs
++++ b/src/variables/mod.rs
+@@ -6189,7 +6189,7 @@ impl Function {
+         // outer literal built into the return buffer — would leave a nested literal's own
+         // store unfreed.  The return buffer this sequence re-finds is an argument: its
+         // flags are the caller's and stay.
+-        if !self.is_argument(v) {
++        if false && !self.is_argument(v) {
+             self.variables[v as usize].skip_free = false;
+         }
+         self.trace_work_ref(v, tp);

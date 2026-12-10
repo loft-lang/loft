@@ -49,7 +49,7 @@ fn drain() -> text {
 }
 
 struct H { id: integer }
-fn OpDrop(self: H) { note("{self.id}"); }
+operator drop(self: H) { note("{self.id}"); }
 struct S { h: H }
 
 // The filed callee shape: returns the literal directly, so the return ADOPTS a fresh store

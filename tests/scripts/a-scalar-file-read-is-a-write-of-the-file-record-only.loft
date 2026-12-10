@@ -6,17 +6,17 @@
 // File record's own fields — its cursor, its handle on first use — and no record of any other
 // type.  A loop that reads a file and stores each value through a setter into another record's
 // vector may therefore hoist that record's paths; a loop that reads the File's OWN fields
-// (`f#next`) after each read must see them move.
+// (`f#after`) after each read must see them move.
 //
 // Axes this file MOVES:  the scalar width read (u8, i32, float), the destination (a vector
 //                        field of a record reached through a setter call, the guarded
 //                        shape; a plain local sum), and what the loop reads of the File
-//                        itself (nothing; `f#next` every pass — the control).
+//                        itself (nothing; `f#after` every pass — the control).
 // Axes it HOLDS FIXED:   little-endian; one file per function; the reads in one loop.
 //
 // Expected values by hand: the file holds 12 bytes b_k = 3k + 1 (k = 0..11), then 4 i32s
 // 100·k − 7 (k = 0..3), then 3 floats k + 0.5 (k = 0..2).  Σ b_k = 3·66 + 12 = 210;
-// Σ i32 = 100·6 − 28 = 572; Σ floats = 3 + 1.5 = 4.5.  Reading the 12 bytes with `f#next`
+// Σ i32 = 100·6 − 28 = 572; Σ floats = 3 + 1.5 = 4.5.  Reading the 12 bytes with `f#after`
 // after each: positions 1..12, Σ = 78; cursor_sum answers 78·1000 + 210.
 //
 // @falsified-by: tests/falsified/a-scalar-file-read-is-a-write-of-the-file-record-only.patch — native exit 1 -> 0, native 1 assertion failures -> 0; interpret INERT (expected for a backend-divergence guard — only one side can move)
@@ -45,7 +45,7 @@ fn cursor_sum(path: text) -> integer {
   f#format = LittleEndian;
   s = 0;
   t = 0;
-  for _ in 0..12 { b = f#read as u8; t += b as integer; s += f#next; }
+  for _ in 0..12 { b = f#read as u8; t += b as integer; s += f#after; }
   s * 1000 + t
 }
 

@@ -37,6 +37,7 @@ use own;
 use cgen_types;
 use scope_value_struct;
 use ir_same_read;
+use scope_index_proof;
 
 const ANY = 4294967295;
 const MAXD = 255;
@@ -85,7 +86,9 @@ struct VW {
   plain_binds: vector<boolean>,
   cw_done: vector<boolean>,
   cw_mask: vector<integer>,
-  steps: vector<StepPlace>
+  steps: vector<StepPlace>,
+  // `@C190` — the moves followed beside a walk's re-aim (`index_proof.rs`).
+  proven: scope_index_proof::Proven
 }
 
 // The state an `if` arm or a loop's second walk starts from and leaves.
@@ -164,7 +167,8 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
     plain_binds: [for _ in 0..n { false }],
     cw_done: cw_done,
     cw_mask: cw_mask,
-    steps: loop_step_view_places(b, code, f)
+    steps: loop_step_view_places(b, code, f),
+    proven: scope_index_proof::of(b, code, f)
   };
   walk_block(w, b, [code]);
   res: vector<integer> = [for _ in 0..n { -1 }];
@@ -621,7 +625,23 @@ fn int_arg(args: vector<ir::Node>, i: integer) -> integer? {
 
 // port: view_walk.rs fn disturb / disturb_parts — every disturbance anywhere in `stmt`.
 fn disturb(w: VW, b: ir::Bundle, stmt: ir::Node) {
+  // @C190 — a move the walk followed moves nothing its loop variables name: they keep the
+  // state they had across the inline producers (`disturb_reshaped`, `disturb_grown`).
+  spared = scope_index_proof::spared(b, w.proven, stmt);
+  kept_shaken: vector<integer> = [for v in spared { if in_range(w, v) { w.shaken[v]! } else { -1 } }];
+  kept_by: vector<integer> = [for v in spared { if in_range(w, v) { w.shaken_by[v]! } else { -1 } }];
+  kept_out: vector<integer> = [for v in spared { if in_range(w, v) { w.out[v]! } else { -1 } }];
+  kept_c: vector<integer> = [for v in spared { if in_range(w, v) { w.out_c[v]! } else { -1 } }];
   producers(w, b, stmt);
+  for v in spared {
+    if in_range(w, v) {
+      k = v#index;
+      w.shaken[v] = kept_shaken[k]!;
+      w.shaken_by[v] = kept_by[k]!;
+      w.out[v] = kept_out[k]!;
+      w.out_c[v] = kept_c[k]!;
+    }
+  }
   shake_written_inline(w, b, stmt);
   established(w, b, stmt);
   callees(w, b, stmt);

@@ -298,6 +298,11 @@ pub struct Variable {
     /// is rejected — but the value it holds stays mutable (`+=` / element write are
     /// allowed).  @PLN40 const-model phase 1; see doc/claude/plans/40-const-fields/.
     const_binding: bool,
+    /// `@FR-I-LoopWord` — the local behind a loop word a program read (`x#index`, `x#count`,
+    /// a text's `x#after`): a look at the loop's state, never a place.  Set where the word is
+    /// read ([`Function::mark_loop_word`]); a write, a `&` argument and a `&` bind of it are
+    /// refused by the const guards, which ask [`Function::is_loop_word`].
+    loop_word: bool,
     /// Value-const (`const` before the TYPE): `p: const T` param, `x: const T` local.
     /// A read-only borrow of the value — every mutation THROUGH this name (`+=`,
     /// element, field, nested) is rejected, but a rebind (`=`) that re-points the
@@ -1257,6 +1262,7 @@ impl Function {
                 unresolved_pass1_read: false,
                 defined: false,
                 const_binding: false,
+                loop_word: false,
                 amp_link: false,
                 amp_linked_by: u16::MAX,
                 amp_linked_many: false,
@@ -3671,6 +3677,7 @@ impl Function {
             argument: false,
             defined: false,
             const_binding: false,
+            loop_word: false,
             value_const: false,
             view_elided: false,
             text_view: false,
@@ -3745,6 +3752,7 @@ impl Function {
             argument: false,
             defined: self.variables[var as usize].defined,
             const_binding: self.variables[var as usize].const_binding,
+            loop_word: self.variables[var as usize].loop_word,
             value_const: self.variables[var as usize].value_const,
             view_elided: false,
             text_view: false,
@@ -3810,6 +3818,7 @@ impl Function {
             argument: false,
             defined: false,
             const_binding: false,
+            loop_word: false,
             value_const: false,
             view_elided: false,
             text_view: false,
@@ -3871,6 +3880,7 @@ impl Function {
             argument: false,
             defined: true,
             const_binding: false,
+            loop_word: false,
             value_const: false,
             view_elided: false,
             text_view: false,
@@ -5008,6 +5018,20 @@ impl Function {
     /// value it holds stays mutable.
     pub fn is_const_binding(&self, var_nr: u16) -> bool {
         (var_nr as usize) < self.variables.len() && self.variables[var_nr as usize].const_binding
+    }
+
+    /// `@FR-I-LoopWord` — mark `var_nr` as the local behind a loop word the program read.
+    pub fn mark_loop_word(&mut self, var_nr: u16) {
+        if let Some(var) = self.variables.get_mut(var_nr as usize) {
+            var.loop_word = true;
+        }
+    }
+
+    /// `@FR-I-LoopWord` — is `var_nr` the local behind a loop word (read, never written)?
+    pub fn is_loop_word(&self, var_nr: u16) -> bool {
+        self.variables
+            .get(var_nr as usize)
+            .is_some_and(|v| v.loop_word)
     }
 
     /// Mark `var_nr` value-const (`const` before the TYPE): the value is a
@@ -6184,6 +6208,15 @@ impl Function {
             self.variables[nr as usize].source = lexer.at();
             break nr;
         };
+        // The site claims the per-site flags here, as `work_refs` says for `__ref_N`: the
+        // two passes number this sequence in different orders too (an update's `..base`
+        // types late), so a `skip_free` pass 1 set for the site that held this name — the
+        // outer literal built into the return buffer — would leave a nested literal's own
+        // store unfreed.  The return buffer this sequence re-finds is an argument: its
+        // flags are the caller's and stay.
+        if !self.is_argument(v) {
+            self.variables[v as usize].skip_free = false;
+        }
         self.trace_work_ref(v, tp);
         self.work_refs.insert(v);
         v
@@ -6881,6 +6914,14 @@ impl Function {
     pub fn is_compiler_generated(&self, v: u16) -> bool {
         let var = &self.variables[v as usize];
         var.name.starts_with('_') && !var.user_named
+    }
+
+    /// A hoisted write PLACE (`__place_N`): the address `@FR-E-Asgn-Compound` binds ONCE and
+    /// reads and writes through, or a local's place borrowing its holder.  It names the record
+    /// the write lands in, so it is never a value a bind may copy.
+    #[must_use]
+    pub fn is_place_temp(&self, v: u16) -> bool {
+        self.is_compiler_generated(v) && self.name(v).starts_with("__place_")
     }
 
     /// `@FR-T-Record` — does tuple variable `v`'s frame slot OWN its `text` members — each the

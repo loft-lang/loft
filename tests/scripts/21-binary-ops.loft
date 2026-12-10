@@ -18,7 +18,7 @@ fn main() {
     f += 0x55667788 as i32;
     // Seek back to start and overwrite first int.
     // Use a value that fits in i32 (0xaabbccdd overflows i32).
-    f#next = 0;
+    f#after = 0;
     f += 0x11111111 as i32;
   }
   {
@@ -79,7 +79,7 @@ fn main() {
     // the two written bytes survive and the eight gained ones are zero.
     f#format = LittleEndian;
     assert(f#read(2) as text == "Hi", "set_size extends: the original bytes survive");
-    f#next = 2;
+    f#after = 2;
     assert(f#read(8) as integer == 0, "set_size extends: the padding is null bytes");
   }
   assert(delete("test_loft_13_a.bin").ok(), "delete after extend test");
@@ -128,7 +128,7 @@ fn main() {
     assert(f#read(100) as text == "Hi", "set_size zero then write: file contains new data");
   }
   assert(delete("test_loft_13_a.bin").ok(), "delete after zero-then-write test");
-  // === Incomplete read (fewer bytes than type requires) → #next unchanged ===
+  // === Incomplete read (fewer bytes than type requires) → #after unchanged ===
   {
     f = file("test_loft_13_a.bin");
     f#format = LittleEndian;
@@ -139,9 +139,9 @@ fn main() {
     f#format = LittleEndian;
     f#read(4) as i32;
     // Consume the 4 bytes, then try to read 8 bytes as integer (0 remain)
-    f#next = 0;
+    f#after = 0;
     f#read(8) as integer;
-    assert(f#next == 0, "incomplete typed read: #next unchanged");
+    assert(f#after == 0, "incomplete typed read: #after unchanged");
   }
   assert(delete("test_loft_13_a.bin").ok(), "delete after incomplete read test");
   // === file().size field reflects written size (via new file() call) ===

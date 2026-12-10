@@ -91,8 +91,11 @@ pub struct SqlText {
   pub refused: boolean,
 }
 
-// A literal chunk the author wrote.
-pub fn lit(self: SqlText, s: text) { self.tail += s; }
+// A literal chunk the author wrote.  A format string aimed at a `SqlText` reaches it through
+// `operator lit`; a statement built piece by piece calls it by this name.
+pub fn add_sql(self: SqlText, s: text) { self.tail += s; }
+
+pub operator lit(self: SqlText, s: text) { self.add_sql(s); }
 
 // Close the current literal chunk, and record what follows it.
 fn piece(self: SqlText, kind: integer) {
@@ -104,7 +107,7 @@ fn piece(self: SqlText, kind: integer) {
 // An interpolated value closes the current literal chunk and is recorded apart
 // from it. `text?` rather than `text`, so an absent value is SQL NULL — which is
 // not the empty string, and the type is what keeps the two apart.
-pub fn hole_text(self: SqlText, v: text?) {
+pub fn bind_text(self: SqlText, v: text?) {
   self.piece(SQL_BIND);
   if v == null {
     self.binds += [Bound { kind: SQL_NULL, t: "", i: 0, f: 0.0 }];
@@ -113,22 +116,30 @@ pub fn hole_text(self: SqlText, v: text?) {
   }
 }
 
-pub fn hole_int(self: SqlText, v: integer) {
+pub operator hole_text(self: SqlText, v: text?) { self.bind_text(v); }
+
+pub fn bind_int(self: SqlText, v: integer) {
   self.piece(SQL_BIND);
   self.binds += [Bound { kind: SQL_INT, t: "", i: v, f: 0.0 }];
 }
 
-pub fn hole_float(self: SqlText, v: float) {
+pub operator hole_int(self: SqlText, v: integer) { self.bind_int(v); }
+
+pub fn bind_float(self: SqlText, v: float) {
   self.piece(SQL_BIND);
   self.binds += [Bound { kind: SQL_FLOAT, t: "", i: 0, f: v }];
 }
 
+pub operator hole_float(self: SqlText, v: float) { self.bind_float(v); }
+
 // The value rides in `i` so a backend needs one integer path, not two.
-pub fn hole_boolean(self: SqlText, v: boolean) {
+pub fn bind_boolean(self: SqlText, v: boolean) {
   self.piece(SQL_BIND);
   n = if v { 1 } else { 0 };
   self.binds += [Bound { kind: SQL_BOOLEAN, t: "", i: n, f: 0.0 }];
 }
+
+pub operator hole_boolean(self: SqlText, v: boolean) { self.bind_boolean(v); }
 
 // --- H6: the deliberate exception -------------------------------------------
 //
@@ -168,7 +179,7 @@ pub fn name(self: SqlIdent) -> text { return self.nm; }
 // An identifier hole. A refused one (`null`) poisons the statement rather than
 // quietly dropping out of it: a `DELETE FROM  WHERE …` with the table missing is
 // the one outcome worse than no statement at all.
-pub fn hole_sql_ident(self: SqlText, v: SqlIdent?) {
+pub operator hole_sql_ident(self: SqlText, v: SqlIdent?) {
   if v == null { self.refused = true; return }
   // Bound to a local before it crosses: a text field read straight out of a
   // nullable struct leaks its record (loft#771).

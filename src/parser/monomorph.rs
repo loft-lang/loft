@@ -755,6 +755,8 @@ impl Parser {
                     && *d != u32::MAX
                     && (*d as usize) < self.data.definitions.len()
                     && self.data.def(*d).name().starts_with("n_parallel_")
+                    // C23-R2: the stdlib's builtin, not a program's `parallel_…` (`@FR-F-Std`).
+                    && self.data.def(*d).is_stdlib()
                 {
                     for a in args {
                         if let Value::Int(w) = a.unspan()
@@ -929,6 +931,8 @@ impl Parser {
                     && *d != u32::MAX
                     && (*d as usize) < self.data.definitions.len()
                     && self.data.def(*d).name().starts_with("n_parallel_")
+                    // C23-R2: the stdlib's builtin, not a program's `parallel_…` (`@FR-F-Std`).
+                    && self.data.def(*d).is_stdlib()
                 {
                     for a in args.iter_mut() {
                         if let Value::Int(w) = a
@@ -2296,13 +2300,19 @@ impl Parser {
         }
         // `+=` (deferred as `+`) on a keyed field files the records the template built apart into the field, as
         // the twin's literal files each into it: through `record_finish`, by the field's number
-        // (`OpFillKeyed` from a keyed source).  The template's buffer is released by its scope.
+        // (`OpFillKeyed`).  The template's buffer is released by its scope.  `FILL_KEYED_SOURCE`
+        // says the records are walked as a keyed collection: only when the value IS one — a
+        // vector value (`q.m += src()`) is walked as the vector it is (`(Col-Insert)`).
         if matches!(op.as_str(), "+" | "+=")
             && let Some(kt) = self.keyed_type_id(&f_type)
         {
             let (parent, parent_tp_id, field_nr) = self.fill_keyed_site(&to, &parent_tp, kt);
             if field_nr != u16::MAX {
-                let flagged = i32::from(parent_tp_id | crate::database::FILL_KEYED_SOURCE);
+                let flagged = i32::from(if crate::parser::vectors::is_keyed(&src_tp) {
+                    parent_tp_id | crate::database::FILL_KEYED_SOURCE
+                } else {
+                    parent_tp_id
+                });
                 return self.cl(
                     "OpFillKeyed",
                     &[

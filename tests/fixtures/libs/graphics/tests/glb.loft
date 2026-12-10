@@ -30,7 +30,7 @@ fn test_glb_header() {
 }
 
 // Verify the JSON chunk type tag and BIN chunk type tag.
-// Reads the header sequentially (f#next seek-to-offset does not work before
+// Reads the header sequentially (a seek to an offset does not work before
 // the first read on a freshly opened file handle).
 fn test_glb_chunk_types() {
   gt_m = mesh::cube();
@@ -45,8 +45,8 @@ fn test_glb_chunk_types() {
    // Skip JSON data (includes padding): seek past it.
    // After reading 5 x 4 = 20 bytes, current position = 20.
    // JSON data starts at 20 and is gt_jlen bytes long.
-   // Use #next to jump to BIN chunk header at 20 + gt_jlen.
-   gt_f#next = (20 + gt_jlen) as integer;
+   // Seek to jump to BIN chunk header at 20 + gt_jlen.
+   _ = gt_f.seek((20 + gt_jlen) as integer);
    gt_f#read(4) as i32;  // skip BIN chunk data length
    assert(gt_f#read(4) as i32 == 0x004E4942, "BIN chunk type 'BIN\\0'");
   }
@@ -72,7 +72,7 @@ fn test_glb_bin_size() {
    gb_jlen = gb_f#read(4) as i32;  // JSON chunk length
    gb_f#read(4) as i32;  // JSON chunk type
    // Now seek past JSON data to BIN chunk header.
-   gb_f#next = (20 + gb_jlen) as integer;
+   _ = gb_f.seek((20 + gb_jlen) as integer);
    gb_blen = gb_f#read(4) as i32;  // BIN chunk data length
    assert(gb_blen == 108, "bin size for 3-vert 1-tri={gb_blen}");
   }
