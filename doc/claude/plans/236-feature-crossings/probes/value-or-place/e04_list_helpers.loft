@@ -2,21 +2,22 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 value-or-place probe (value-or-place.md).
 // Helpers over a list of walls, each written the way a programmer first writes it.  The caller
-// starts with one wall; the answer is how many it holds after each helper.
-// `empty_out` and `reset_to` leave the caller's list; the two spellings of "add one" both grow it;
-// `copy_plus` replaces the caller's list with another list's walls plus one.
-// TODAY: add += 2 | add = + 2 | empty_out 1 | reset_to 1 | copy_plus 5
-fn add_compound(walls: vector<integer>, w: integer) { walls += [w]; }
-fn add_plain(walls: vector<integer>, w: integer) { walls = walls + [w]; }
-fn empty_out(walls: vector<integer>) { walls = []; }
-fn reset_to(walls: vector<integer>, other: vector<integer>) { walls = other; }
-fn copy_plus(walls: vector<integer>, other: vector<integer>, w: integer) { walls = other + [w]; }
+// starts with [1]; every helper but the first ends with `walls += [8]`, which shows what the
+// name stands for after its assignment.  Each line prints the helper's `walls` at its end and
+// the caller's list after the call.  An assignment cuts the name from the caller's list unless
+// its right side is a `+` with a vector on its left; `other` is never written.
+// TODAY: [1,7] [1,7] | [8] [1] | [4,4,4,4,8] [1] | [1,7,8] [1,7,8] | [4,4,4,4,7,8] [4,4,4,4,7,8] | [4,4,4,4]
+fn add_compound(walls: vector<integer>, w: integer) -> text { walls += [w]; "{walls}" }
+fn empty_out(walls: vector<integer>) -> text { walls = []; walls += [8]; "{walls}" }
+fn reset_to(walls: vector<integer>, other: vector<integer>) -> text { walls = other; walls += [8]; "{walls}" }
+fn add_plain(walls: vector<integer>, w: integer) -> text { walls = walls + [w]; walls += [8]; "{walls}" }
+fn copy_plus(walls: vector<integer>, other: vector<integer>, w: integer) -> text { walls = other + [w]; walls += [8]; "{walls}" }
 fn main() {
   other = [4, 4, 4, 4];
-  a = [1]; add_compound(a, 7);
-  b = [1]; add_plain(b, 7);
-  c = [1]; empty_out(c);
-  d = [1]; reset_to(d, other);
-  e = [1]; copy_plus(e, other, 7);
-  println("add += {len(a)} | add = + {len(b)} | empty_out {len(c)} | reset_to {len(d)} | copy_plus {len(e)}");
+  a = [1]; ia = add_compound(a, 7);
+  b = [1]; ib = empty_out(b);
+  c = [1]; ic = reset_to(c, other);
+  d = [1]; id = add_plain(d, 7);
+  e = [1]; ie = copy_plus(e, other, 7);
+  println("{ia} {a} | {ib} {b} | {ic} {c} | {id} {d} | {ie} {e} | {other}");
 }
