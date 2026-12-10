@@ -3947,6 +3947,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             | Type::Index(c, _, _)
             | Type::Radix(c, _, _)
             | Type::Trie(c, _, _) => Type::Reference(*c, Deps::share_sentinel()),
+            // An element declared further down is unresolved in pass 1, and `type_elm` has no
+            // definition to answer for it: the attribute stays the unresolved vector, which
+            // `resolve_forward_captures` re-types in pass 2 as it does any forward capture.
+            Type::Vector(elm, _) if elm.is_unknown() => tp.clone(),
             Type::Vector(elm, _) => {
                 Type::Reference(self.data.type_elm(elm), Deps::share_sentinel())
             }
