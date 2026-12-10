@@ -90,6 +90,9 @@ def main(roots):
 
 if __name__ == '__main__':
     args = sys.argv[1:]
+    if '--help' in args:
+        print(__doc__)
+        sys.exit(0)
     if '--value' in args:
         VALUE_MODE = True
         args.remove('--value')
