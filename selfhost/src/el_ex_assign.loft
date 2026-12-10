@@ -3238,6 +3238,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       _ => {}
     }
   }
+  // @C194 — a loop variable rebound to a record of its own: built apart.
+  if op == "=" {
+    x = el_ex_bind::rebind_loop_var_apart(e, vars, v, x, rhs != null && match e.p.nodes[rhs!] { SUnary { op: ao } => ao == "&", _ => false });
+  }
   // `Parser::change_var`: a record local never borrows itself — `d = step(d, k)` answers a
   // borrow of `d`, and that dep is left out of `d`'s own type.
   prev_tp = el_vars::tp(vars, v);
