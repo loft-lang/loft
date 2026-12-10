@@ -7,8 +7,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 **Status: analysis with the owner's direction of 2026-12-10, on `tuxedo-loft2` at
 `8328a3f2`; the cells of point 2 on `a3d38b08`.  The direction is not yet a numbered ruling
-and nothing here is built.**  The five points first put and points 6, 7 and 8 are ruled or closed; none
-is open ([§ Still open](#still-open)), two gaps have to close before
+and nothing here is built.**  The five points first put and points 6, 7 and 8 are ruled or closed; one the
+cells raised, point 9, is still the owner's ([§ Still open](#still-open)), two gaps have to close before
 the rule can be built ([§ What must be built first](#what-must-be-built-first)), and four
 defects are for the builder stream ([§ Found on the way](#found-on-the-way)).  The
 interpreter and `--native` agree on every measured answer below.
@@ -503,6 +503,37 @@ Each is the owner's; the first two decide how far the rule reaches.
    closure of a loop variable, and a link to a PART of a binder name (`l = &p.inner`),
    which names a place of the caller's and is not this question.
 
+9. **A closure that writes a parameter, a loop variable or a capture it captures.**
+   P17-R1 rules that a written capture is a link, the `&` inferred.  Point 8 rules that
+   such a name is not the source of a `&`.  The two meet where a closure writes a
+   captured binder name, which the function's own body may write with `⊕=` and by field
+   and not with `=`.  Today (`l04`, `l05`, `f01`–`f09`, both backends):
+
+   | The closure's write | a scalar parameter | a record parameter | a record loop variable | a `&` parameter |
+   |---|---|---|---|---|
+   | `=` | its own value: `3 1` (`l05`) | refused (`l04`) | **the element is replaced**: `9 9` (`f05`) | a record: the caller's is replaced, `9 9` (`f06`) |
+   | `⊕=` | its own value counts: `3 1` (`f01`) | the caller's: a vector `3 [1,7,7]` (`f03`), the program's operator `11 11` (`f04`) | — | a scalar: refused, *"a closure captures a scalar BY VALUE"* (`f07`) |
+   | a field | — | the caller's: `3 3` (`f02`) | the element: `11 12` (`f05`) | — |
+
+   A closure that writes a SCALAR loop variable answers on neither backend (`f09`, VP-D9).
+
+   `=` is refused by the rulings on either reading: the name may not be assigned, by any
+   route.  What is open is `⊕=` on a name that is its own value — the counter of `f01`:
+
+   | | `c = fn() { n += 1; }` on a scalar parameter | What it means |
+   |---|---|---|
+   | CM — the closure may write what the body may | `3 1`, as today | point 8 is about the `&` a programmer WRITES: it would give the name a power it has not.  The inferred link gives none — through it the closure does what the body does, and one table reads for both |
+   | CL — point 8 reaches the inferred link | refused; the closure counts in a local (`f08`: `3 1`) | no link to a binder name exists, written or inferred.  `n += 1` is then allowed in the body and refused one brace deeper |
+
+   A shared record needs no link on either reading: a closure that only reads a record
+   holds what an argument holds, and a field write, an append and point 1's compound
+   write update the caller's (`f02`–`f04`).
+
+   **Recommended: CM.**  The reason given for point 8 is the power to override, and the
+   inferred link carries none.  Beside the question, for the build: a captured `&`
+   scalar is refused with a reason P17-R1 withdrew (`f07`), and the closure's `=` on a
+   record loop variable goes with the ruling of point 2 (`f05`).
+
 ## The other uses of the link
 
 Point 8's ruling reads `&` as *the syntax that allows to override the original*.  The
@@ -568,7 +599,7 @@ handed, which point 2's argument calls a change of type.  The cells: written, re
 to its sibling and written again, one parameter name replaces both arguments in turn
 (`s12`: `5 10`); re-pointed to a local of the callee, its later write stays in the callee
 (`s13`: `1 9`).  A local link re-pointed over the two parameters does the first without
-touching either parameter (`s14`: `5 10`).  **Recommended: a `&` parameter is not
+touching either parameter (`s14`: `5 10`).  **Ruled (owner, 2026-12-10): a `&` parameter is not
 re-pointed** — it stands for its argument for the whole function, and the local link is
 the spelling for a name that moves.
 
@@ -607,6 +638,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
 | VP-D4 | Defect or rule | a text capture is a value of its own from a struct's field; from an enum variant's payload it is written through and not read through; LOFT_CONTROL.md § match states the view for both — [§ Still open](#still-open), point 6 | `b05`, `t01`, `t02` |
 | VP-D7 | Defect (silent) | a compound write with the program's operator on a keyed place (`c[k] += r`) leaves the element found under neither its old key nor the answer's | `k06` |
 | VP-D8 | Defect (leak) | a link to a record loop variable written whole leaves two stores unfreed at exit on the interpreter | `l03` |
+| VP-D9 | Defect (crash) | a closure that writes a scalar loop variable it captures: the interpreter panics (`fn_call_ref`), `--native` refuses the program as not carried | `f09` |
 | VP-D6 | Doc | LOFT_DECLARATIONS.md says a plain bind of a `-> &T` call views the record and warns that changing `-> T` to `-> &T` turns callers' binds into views; the bind copies (@C181), as the rule's table needs | `r01` |
 | VP-D5 | Rule text | `(I-Item)` says a write made before the disturbance reaches the collection; that holds only where the variable is not used after it (`d10`).  Where it is, the variable is a copy from its bind and that write is lost too, as `(H-Materialise)` says | `d02`, `d03`, `d10` |
 | VP-M1 | Message | *"a parameter's assignment stays in this function"* is printed on the two shapes of VP-D1, where it does not | `e04` |
@@ -621,6 +653,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
 - **Measured, point 3**: `d01`–`d12`, the same build and backends.
 - **Measured, point 5**: `c01`–`c07`, the same build and backends.
+- **Measured, point 9**: `f01`–`f09`, the same build and backends.
 - **Measured, the other uses of the link**: `s01`–`s14`, the same build and backends.
 - **Measured, point 8**: `l01`–`l14`, the same build and backends.
 - **Measured, point 7**: `k01`–`k07`, the same build and backends.

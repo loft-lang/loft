@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 9).
+// A closure that writes a scalar loop variable it captures: no answer on either backend.
+// TODAY, interpreter: panic, fn_call_ref: fn_var=16 < 20 — fn-ref slot is 20B
+// TODAY, --native: the C backend does not carry this program yet: main: a reference expected, a Int found
+fn main() { v = [1, 2]; s = []; for x in v { c = fn() { x = 9; }; c(); s += [x]; } println("{s} {v}"); }
