@@ -15,6 +15,7 @@ fn pause(ms: integer) {
   s.stop();
 }
 
+#test
 fn test_a_timeout_stops_a_run() {
   t: Command = "sleep 30";
   r = t.run(timeout: 300);
@@ -27,6 +28,7 @@ fn test_a_timeout_stops_a_run() {
   assert(y.ok && y.stdout == "fed", "input reaches a run with a timeout: {y.stdout}");
 }
 
+#test
 fn test_a_program_that_ends_by_itself() {
   quick: Command = "sh -c 'exit 7'";
   p = quick.start();
@@ -37,6 +39,7 @@ fn test_a_program_that_ends_by_itself() {
   assert(p.wait(0), "and waiting on it again answers at once");
 }
 
+#test
 fn test_a_stop_ends_a_running_program() {
   slow: Command = "sleep 30";
   s = slow.start();
@@ -50,6 +53,7 @@ fn test_a_stop_ends_a_running_program() {
   assert(s.code == 143, "a second stop changes nothing: {s.code}");
 }
 
+#test
 fn test_a_program_that_cannot_start() {
   m: Command = "no-such-program-for-loft";
   n = m.start();
@@ -61,6 +65,7 @@ fn test_a_program_that_cannot_start() {
   assert(q.error == r.refused && q.code == -1 && !q.alive(), "a refused command never starts: {q.error}");
 }
 
+#test
 fn test_path_holes() {
   // A text hole is passed as it is written; a path hole in the host's spelling: `a/b` on
   // unix, `a\b` on Windows.

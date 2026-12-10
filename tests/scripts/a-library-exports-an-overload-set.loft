@@ -33,12 +33,14 @@ struct Rock { n: integer }
 // another spelling of the library's name, defined here: joins the dispatch
 fn hit(r: Rock) -> text { "rock {r.n}" }
 
+#test
 fn test_wildcard_bare() {
   f = Fire { n: 1 };
   assert(hit(f) == "fire 1", "bare hit(Fire): got {hit(f)}");
   assert(hit(Ice { n: 2 }) == "ice 2", "bare hit(Ice): got {hit(Ice { n: 2 })}");
 }
 
+#test
 fn test_method_set_both_spellings() {
   f = Fire { n: 1 };
   assert(f.melt(Wall { n: 3 }) == "melt-wall 13", "method, Wall: got {f.melt(Wall { n: 3 })}");
@@ -46,11 +48,13 @@ fn test_method_set_both_spellings() {
   assert(melt(f, Crate { n: 5 }) == "melt-crate 15", "bare, Crate: got {melt(f, Crate { n: 5 })}");
 }
 
+#test
 fn test_qualified_and_internal() {
   assert(overloadlib::hit(Fire { n: 6 }) == "fire 6", "qualified: got {overloadlib::hit(Fire { n: 6 })}");
   assert(overloadlib::internal() == "fire 1|ice 2|melt-wall 34", "the library's own calls: got {overloadlib::internal()}");
 }
 
+#test
 fn test_own_other_spelling_joins() {
   assert(hit(Rock { n: 9 }) == "rock 9", "the consumer's own spelling: got {hit(Rock { n: 9 })}");
   assert(hit(Fire { n: 1 }) == "fire 1", "and the library's still reach: got {hit(Fire { n: 1 })}");

@@ -25,6 +25,7 @@ enum Pick2206 { Full { v: integer }, Hole }
 fn by_match2206<T>(d: T, s: Pick2206) -> T { match s { Full { v } => d, Hole => d } }
 fn by_if2206<T>(d: T, s: Pick2206) -> T { if s == Pick2206.Hole { d } else { d } }
 
+#test
 fn test_an_inline_result_of_a_local_argument() {
   h = Pick2206.Hole;
   p = P2206 { n: 41 };
@@ -32,11 +33,13 @@ fn test_an_inline_result_of_a_local_argument() {
   assert(p.n == 41, "the argument holds: {p.n}");
 }
 
+#test
 fn test_an_inline_result_of_a_literal_argument() {
   h = Full { v: 3 };
   assert(by_match2206(P2206 { n: 77 }, h).n == 77, "literal");
 }
 
+#test
 fn test_an_inline_result_in_a_loop() {
   h = Pick2206.Hole;
   p = P2206 { n: 5 };
@@ -45,6 +48,7 @@ fn test_an_inline_result_in_a_loop() {
   assert(s == 250, "loop sum {s}");
 }
 
+#test
 fn test_the_bound_result_owns_its_copy() {
   h = Pick2206.Hole;
   p = P2206 { n: 9 };
@@ -53,6 +57,7 @@ fn test_the_bound_result_owns_its_copy() {
   assert(r.n == 10 && p.n == 9, "the copy is the caller's own: {r.n} {p.n}");
 }
 
+#test
 fn test_an_if_body_inline() {
   h = Pick2206.Hole;
   p = P2206 { n: 12 };

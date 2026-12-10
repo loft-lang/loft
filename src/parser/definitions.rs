@@ -3398,6 +3398,20 @@ impl Parser {
             return false;
         }
         self.fn_name_at.insert(self.context, name_at);
+        // @FR-F-Test (C23-R10) — `#test` marks a zero-parameter function as a test.
+        if std::mem::take(&mut self.test_mark) {
+            if is_operator || !arguments.is_empty() {
+                diagnostic_at!(
+                    self.lexer,
+                    &fn_at,
+                    Level::Error,
+                    "`#test` marks a function the test runner calls with nothing: `{fn_name}` takes \
+                     parameters, so it cannot be a test"
+                );
+            } else {
+                self.data.definitions[self.context as usize].test_mark = true;
+            }
+        }
         // `@FR-Op-Hook` — an old-spelling hook is the operator it is keyed as.
         if is_operator || legacy_hook.is_some() {
             self.data.definitions[self.context as usize].operator_form = true;

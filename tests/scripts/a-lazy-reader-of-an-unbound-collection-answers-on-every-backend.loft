@@ -15,21 +15,25 @@
 
 struct Pz { id: integer, n: text }
 
+#test
 fn test_the_error_of_an_unbound_collection_is_empty() {
   ps: hash<Pz[id]> = [];
   assert(store_lazy_error(ps) == "", "no fetch, no failure: {store_lazy_error(ps)}");
 }
 
+#test
 fn test_an_unbound_collection_has_no_faults() {
   ps: hash<Pz[id]> = [];
   assert(store_lazy_faults(ps) == 0, "faults {store_lazy_faults(ps)}");
 }
 
+#test
 fn test_clearing_an_unbound_collection_answers_false() {
   ps: hash<Pz[id]> = [];
   assert(!store_lazy_clear(ps), "nothing to clear");
 }
 
+#test
 fn test_a_failure_recorded_by_hand_reads_back() {
   ps: hash<Pz[id]> = [];
   store_lazy_fail(ps, "boom");

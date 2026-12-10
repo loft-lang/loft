@@ -118,26 +118,32 @@ fn walk(ps: vector<P>, n: integer) -> integer {
   sum
 }
 
+#test
 fn test_a_loop() {
   assert(in_loop(mks()) == 22, "loop {in_loop(mks())}");
 }
 
+#test
 fn test_nested_loops() {
   assert(nested(mks()) == 44, "nested {nested(mks())}");
 }
 
+#test
 fn test_a_rebind_under_an_if_in_the_loop() {
   assert(in_arm(mks()) == 23, "if arm {in_arm(mks())}");
 }
 
+#test
 fn test_a_nullable_local() {
   assert(nullable(mks()) == 22, "nullable {nullable(mks())}");
 }
 
+#test
 fn test_a_while_loop() {
   assert(in_while(mks()) == 22, "while {in_while(mks())}");
 }
 
+#test
 fn test_a_walk_over_three_elements() {
   assert(walk(mks(), 5) == 69, "walk {walk(mks(), 5)}");
 }

@@ -1,6 +1,7 @@
 // MO.2: tests for map_has_chunk / map_get_hex.
 use moros_map::*;
 
+#test
 fn test_has_chunk() {
   m = map_empty();
   m.m_chunks += [Chunk { ck_cx: 1, ck_cy: 0, ck_cz: 2, ck_hexes: [] }];
@@ -8,6 +9,7 @@ fn test_has_chunk() {
   assert(map_has_chunk(m, 0, 0, 0) == false, "chunk not found");
 }
 
+#test
 fn test_get_hex_found() {
   m = map_empty();
   hexes: vector<Hex> = [];
@@ -21,6 +23,7 @@ fn test_get_hex_found() {
   assert(h1.h_material == 20, "hex 1");
 }
 
+#test
 fn test_get_hex_missing_chunk() {
   m = map_empty();
   h = map_get_hex(m, 5, 5, 0);

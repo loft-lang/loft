@@ -8,6 +8,7 @@ use moros_render::*;
 
 // ── Probe 1: unary `-f` on float in vertex coordinates ────────────
 
+#test
 fn test_adv_unary_neg_float_literal() {
   // Unary minus on a literal float.
   f_adv = 1.5;
@@ -16,6 +17,7 @@ fn test_adv_unary_neg_float_literal() {
   assert(p.z == -1.5, "unary neg variable z");
 }
 
+#test
 fn test_adv_unary_neg_in_arithmetic() {
   a_adv = 2.0;
   b_adv = 3.0;
@@ -23,6 +25,7 @@ fn test_adv_unary_neg_in_arithmetic() {
   assert(r_adv == -6.0, "-a * b = {r_adv}");
 }
 
+#test
 fn test_adv_unary_neg_self_assign() {
   d_adv = 2.5;
   d_adv = -d_adv;
@@ -53,6 +56,7 @@ fn emit_any_stair(m: &Mesh, k: StairKind) {
   }
 }
 
+#test
 fn test_adv_is_variant_linear_dispatch() {
   m_adv1 = mesh("adv_lin");
   // P165 fix (landed): enum-typed annotation with variant RHS
@@ -68,6 +72,7 @@ fn test_adv_is_variant_linear_dispatch() {
   assert(len(m_adv1.vertices) == 32, "linear dispatch vert count");
 }
 
+#test
 fn test_adv_is_variant_spiral_dispatch() {
   m_adv2 = mesh("adv_sp");
   k_adv2: StairKind = Spiral {
@@ -85,6 +90,7 @@ fn test_adv_is_variant_spiral_dispatch() {
 
 // ── Probe 3: lambda capturing `&Mesh`, mutating it ────────────────
 
+#test
 fn test_adv_lambda_mutates_mesh() {
   m_adv3 = mesh("adv_lam");
   up_adv = vec3(0.0, 1.0, 0.0);
@@ -102,6 +108,7 @@ fn test_adv_lambda_mutates_mesh() {
 
 // ── Probe 4: iterator over vector<Vec3> (struct elements) ─────────
 
+#test
 fn test_adv_iter_vec3_corners() {
   m_adv4 = mesh("adv_corners");
   corners_adv: vector<Vec3> = [
@@ -126,6 +133,7 @@ fn adv_expected_verts(k: StairKind) -> integer {
   }
 }
 
+#test
 fn test_adv_match_returning_integer() {
   k_adv5a: StairKind = Linear {
     from:  vec3(0.0, 0.0, 0.0),
@@ -147,6 +155,7 @@ fn test_adv_match_returning_integer() {
 
 // ── Probe 6: deep chaining on vector element fields (P105 risk) ───
 
+#test
 fn test_adv_deep_chain_vector_element() {
   m_adv6 = mesh("adv_chain");
   emit_hex_surface(m_adv6, 0, 0, 0);

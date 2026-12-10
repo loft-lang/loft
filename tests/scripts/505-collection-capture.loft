@@ -25,6 +25,7 @@ fn c1(cb: fn(integer) -> integer, a: integer) -> integer {
   cb(a)
 }
 
+#test
 fn test_hash_lookup() {
   h: hash<K[id]> = [];
   h += K { id: 1, v: 42 };
@@ -40,6 +41,7 @@ fn test_hash_lookup() {
   }, 9) == 0, "hash miss");
 }
 
+#test
 fn test_vector_lookup() {
   xs: vector<integer> = [10, 20, 30];
   assert(c1(fn(i: integer) -> integer {
@@ -50,6 +52,7 @@ fn test_vector_lookup() {
   }, 2) == 30, "vec[2]");
 }
 
+#test
 fn test_sorted_index_lookup() {
   s: sorted<K[id]> = [];
   s += K { id: 3, v: 30 };
@@ -70,6 +73,7 @@ fn test_sorted_index_lookup() {
   );
 }
 
+#test
 fn test_multi_capture() {
   base = 100;
   h: hash<K[id]> = [];
@@ -94,6 +98,7 @@ fn run(n: integer, cb: fn(integer) -> integer) -> integer {
   for i in 0..n { tot = tot + cb(i); }
   tot
 }
+#test
 fn test_struct_field_mutation_through() {
   st = State { tiles: [], hits: 0 };
   st.tiles += K { id: 2, v: 200 };
@@ -112,6 +117,7 @@ fn test_struct_field_mutation_through() {
 // @PLN93 Phase 6a — iterating a captured collection works on both backends (the
 // loop element is bound as a BORROW of the closure, so the per-iteration free never
 // whole-store-frees the shared collection — mirrors the #481 coroutine fix).
+#test
 fn test_iteration() {
   h: hash<K[id]> = [];
   h += K { id: 1, v: 42 };
@@ -137,6 +143,7 @@ fn test_iteration() {
 
 // @PLN93 Phase 6b — point-assignment `h[key] = value` through a captured collection
 // persists to the shared store (both update and new-key insert), both backends.
+#test
 fn test_point_assign() {
   h: hash<K[id]> = [];
   h += K { id: 1, v: 10 };
@@ -158,6 +165,7 @@ fn test_point_assign() {
 // scope, both backends.  The insert targets the captured DbRef directly — the fix routes
 // the `OpGetDbRef` append target through the same `OpNewRecord`/`OpFinishRecord` path a
 // struct-field append uses, instead of building the element in a throwaway store.
+#test
 fn test_bare_append() {
   h: hash<K[id]> = [];
   h += K { id: 1, v: 10 }; // seed from the outer scope

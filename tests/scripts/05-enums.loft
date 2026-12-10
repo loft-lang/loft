@@ -202,6 +202,7 @@ fn fill() -> Container {
   }
 }
 
+#test
 fn test_enum_field() {
   c = fill();
   s = "Container: {c:#}";
@@ -232,6 +233,7 @@ enum Code {
   CDrop,
 }
 
+#test
 fn test_define_enum() {
   v = `CCall {{ function: "foo", parameters: 2 }}`as Code;
   expected = `CCall {{function:"foo",parameters:2}}`;
@@ -247,6 +249,7 @@ fn get_n(v: BVal) -> integer {
   v.n
 }
 
+#test
 fn test_base_field() {
   assert(get_n(BA { n: 42 }) == 42, "base field access");
 }
@@ -272,6 +275,7 @@ struct TElm {
   d: TVal,
 }
 
+#test
 fn test_enum_collection_types() {
   assert(1 == 1, "enum with collection types compiles");
 }

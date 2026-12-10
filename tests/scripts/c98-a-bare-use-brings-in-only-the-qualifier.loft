@@ -11,6 +11,7 @@
 use c98_math;
 
 // @EXPECT_ERROR: Unknown function c98_len — it is in `c98_math`, and a bare `use c98_math;` brings in only the `c98_math::` qualifier
+#test
 fn test_a_bare_name_is_not_imported() {
   v = c98_math::C98Vec { cx: 1, cy: 1, cz: 1 };
   n = c98_len(v);

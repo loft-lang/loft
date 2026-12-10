@@ -428,6 +428,12 @@ pub(crate) fn parse_annotations(src: &str) -> Annotations {
             continue;
         }
 
+        // A `#test` mark (@FR-F-Test) belongs to the function below it, as the annotations
+        // above it do: it neither ends their block nor binds them.
+        if trimmed == "#test" {
+            continue;
+        }
+
         // Only process // comments.  Blank lines are preserved —
         // they must NOT clear pending annotations so that:
         //   // @EXPECT_ERROR: msg
@@ -1792,9 +1798,10 @@ pub(crate) fn run_tests(
                 test_fns.push((d_nr, user_name.to_string()));
             }
 
-            // loft#1010 — when a file declares at least one `test_*`, those functions
-            // are the whole test set (@F89), leaving zero-parameter helpers (`setup`,
-            // `main`) unexecuted.  A file that declares NO `test_*` keeps zero-parameter
+            // @FR-F-Test (C23-R10) — when a file marks a function `#test`, the marked ones
+            // are the whole test set, leaving zero-parameter helpers (`setup`, `main`)
+            // unexecuted (`Data::narrow_to_tests`; for this release a file with no mark
+            // still narrows to its `test_*`).  A file with neither keeps zero-parameter
             // discovery so `--tests` can still exercise a plain demonstration or script
             // file.
             //
@@ -1807,8 +1814,11 @@ pub(crate) fn run_tests(
             // `main` even beside tests, and a harness can ask for the set it chose.
             if let Some(ref filter) = fn_filter {
                 test_fns.retain(|(_, name)| filter.iter().any(|f| name == f));
-            } else if test_fns.iter().any(|(_, n)| n.starts_with("test_")) {
-                test_fns.retain(|(_, n)| n.starts_with("test_"));
+            } else {
+                // @FR-F-Test (C23-R10): the tests are the functions marked `#test`.
+                let mut nrs: Vec<u32> = test_fns.iter().map(|(d, _)| *d).collect();
+                p.data.narrow_to_tests(&mut nrs);
+                test_fns.retain(|(d, _)| nrs.contains(d));
             }
 
             if test_fns.is_empty() {

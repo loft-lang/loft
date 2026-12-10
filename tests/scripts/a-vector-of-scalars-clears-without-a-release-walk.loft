@@ -24,6 +24,7 @@ enum Tint { Red, Green, Blue }
 // k1: an integer buffer cleared and refilled 10 times; round r holds [r, r + 1, …, r + r].
 // The last round (r = 9) holds 10 elements summing 9 * 10 + 45 = 135; the lengths sum
 // 1 + 2 + … + 10 = 55.
+#test
 fn test_an_integer_buffer_cleared_and_refilled() {
   b: vector<integer> = [];
   lens = 0;
@@ -38,6 +39,7 @@ fn test_an_integer_buffer_cleared_and_refilled() {
 }
 
 // k2: every scalar kind, filled with three, cleared, filled with two: each ends 2 long.
+#test
 fn test_every_scalar_kind() {
   f: vector<float> = [1.5, 2.5, 3.5];
   g: vector<single> = [1.0f, 2.0f, 3.0f];
@@ -74,6 +76,7 @@ fn crossings(y: integer) -> vector<integer> {
   out
 }
 
+#test
 fn test_a_returned_buffer_refilled_per_call() {
   lens = 0;
   s = 0;
@@ -86,6 +89,7 @@ fn test_a_returned_buffer_refilled_per_call() {
 }
 
 // k4: texts own heap, so their clear keeps the walk: cleared and refilled, "pq" then "r".
+#test
 fn test_a_vector_of_texts() {
   t: vector<text> = ["ab", "cd"];
   t = [];
@@ -106,6 +110,7 @@ fn bytes_of(y: integer) -> vector<u8> {
   out
 }
 
+#test
 fn test_a_returned_byte_buffer_refilled_per_call() {
   lens = 0;
   s = 0;
@@ -125,6 +130,7 @@ struct Pair { pa: vector<integer>, pb: vector<integer> }
 
 fn pair_new(a: vector<integer>, b: vector<integer>) -> Pair { Pair { pa: a, pb: b } }
 
+#test
 fn test_a_record_buffer_refilled() {
   sa = 0;
   sb = 0;

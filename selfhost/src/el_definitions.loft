@@ -74,6 +74,9 @@ pub fn elab_file(e: el::El, file: integer) {
           publish(e, it, before);
         }
       }
+      if !e.first_pass && !e.default {
+        test_by_name_advice(e, items);
+      }
     },
     _ => {}
   }
@@ -127,6 +130,47 @@ pub fn record_deferred_lambda_fields(e: el::El) {
   e.deferred_lambda_fields = kept;
 }
 
+// @FR-F-Test (C23-R10), `Parser::test_by_name_advice` — in a file that marks no test, a
+// zero-parameter `test_*` still runs as one in this release: advice on each, at its name.
+fn test_by_name_advice(e: el::El, items: vector<integer>) {
+  for it in items {
+    if e.p.nodes[it] is SFn { test } {
+      if test {
+        return;
+      }
+    }
+  }
+  for it in items {
+    match e.p.nodes[it] {
+      SFn { at, is_op, name, params } => {
+        d = if is_op || len(params) > 0 || !name.starts_with("test_") { -1 } else { el::def_nr(e, "n_{name}") };
+        if d >= 0 && len(e.b.data.definitions[d]!.attributes) == 0 && !returns_iterator(e, d) {
+          el::diag_advice(e, "test-by-name", name_token(e, at, name), "`{name}` runs as a test because of its name: mark it `#test` on the line above — from the next release only a marked function is a test");
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+fn returns_iterator(e: el::El, d: integer) -> boolean {
+  rt = e.b.data.definitions[d]!.returned;
+  len(rt) > 0 && (match el_types::base(rt[0]!) { TyIterator { step: _, inner: _ } => true, _ => false })
+}
+
+// The token of a function's name, from where its declaration starts (`pub`, `fn`).
+fn name_token(e: el::El, at: integer, name: text) -> integer {
+  for i in at..at + 3 {
+    if i < len(e.p.src) {
+      match e.p.src[i] {
+        Ident { name: n } => { if n == name { return i; } },
+        _ => {}
+      }
+    }
+  }
+  at
+}
+
 fn top_item(e: el::El, it: integer) {
   // The declaration's own line, for a refusal met outside any statement.
   dat = match e.p.nodes[it] {
@@ -155,15 +199,27 @@ fn top_item(e: el::El, it: integer) {
       if name == "width" && arg != "64" && arg != "32" {
         el::refuse(e, "a `#width {arg}` file");
       }
+      // @FR-F-Test — `#test` before what is not a function
+      if name == "test" {
+        el::diag_error(e, at, "`#test` marks a function: write it on the line before `fn name() {{ … }}`");
+      }
     },
     SUse { at } => {},
     SCapability { at } => {},
     SAlias { at, name, tp, size } => { parse_typedef(e, at, name, tp, size); },
     SEnum { at, name, tvars, variants } => { parse_enum(e, at, name, tvars, variants); },
     SInterface { at, name, supers, members, end } => { parse_interface(e, at, name, supers, members, end); },
-    SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, body, annots } => {
+    SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, body, annots, test } => {
       key = parse_function(e, at, name, params, ret, body, is_op, tvars, ret_const, annots, ret_amp: ret_amp);
       e.type_vars = [];
+      // @FR-F-Test (C23-R10) — `#test` marks a zero-parameter function as a test
+      if test && key != "" && el::def_nr(e, key) >= 0 {
+        if is_op || len(params) > 0 {
+          el::diag_error(e, at, "`#test` marks a function the test runner calls with nothing: `{name}` takes parameters, so it cannot be a test");
+        } else {
+          e.b.data.definitions[el::def_nr(e, key)].test_mark = true;
+        }
+      }
       if e.first_pass && (key == "" || el::def_nr(e, key) < 0) {
         e.declined += [name];
       }

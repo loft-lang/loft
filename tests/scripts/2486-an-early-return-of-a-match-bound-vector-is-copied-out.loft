@@ -40,6 +40,7 @@ fn head(stmt: N) -> integer? {
   9
 }
 
+#test
 fn test_the_early_return_is_the_callers_own_vector() {
   s = mk();
   a = early(s) ?? [];
@@ -50,6 +51,7 @@ fn test_the_early_return_is_the_callers_own_vector() {
   assert(early(A) == null && early(Sp { inner: s }) != null, "the null arm, and a spanned subject");
 }
 
+#test
 fn test_a_caller_that_leaves_early_reads_it_too() {
   s = mk();
   assert((head(s) ?? -1) == 9, "first: {head(s) ?? -1}");
@@ -57,6 +59,7 @@ fn test_a_caller_that_leaves_early_reads_it_too() {
   assert(head(A) == null, "no call");
 }
 
+#test
 fn test_the_forms_that_always_held() {
   s = mk();
   assert(read(tail(s) ?? []) == "3 1 2", "the arm's tail: {read(tail(s) ?? [])}");

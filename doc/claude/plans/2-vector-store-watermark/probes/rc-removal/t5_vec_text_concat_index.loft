@@ -1,5 +1,6 @@
 // vector<text> where elements come from text concat / interpolation (work-buffer
 // text stores feeding into the vector).
+#test
 fn test_t5() {
   v: vector<text> = [];
   for i in 0..4 { name = "row-" + "{i}"; v += [name]; }

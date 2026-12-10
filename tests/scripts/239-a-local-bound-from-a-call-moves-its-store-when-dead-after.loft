@@ -40,6 +40,7 @@ fn canon(f: Fm) -> Fm {
   Fm { h0: hn(f.h0 + 1), lens: f.turns, turns: f.lens }
 }
 
+#test
 fn test_moved_straight() {
   e = fm_new(1, [10, 11], [3, 9]);
   c = canon(e);
@@ -49,6 +50,7 @@ fn test_moved_straight() {
   assert(fm_sum(c2) == 3161, "m1 fresh: {fm_sum(c2)}");
 }
 
+#test
 fn test_moved_loop() {
   c = 0;
   for i in 0..6 {
@@ -59,6 +61,7 @@ fn test_moved_loop() {
   assert(c == 21107, "m2: {c}");
 }
 
+#test
 fn test_moved_reused_name() {
   c = 0;
   for a in 0..2 {
@@ -73,6 +76,7 @@ fn test_moved_reused_name() {
   assert(c == 1 + 1011 + 21107, "m3: {c}");
 }
 
+#test
 fn test_moved_kept_result() {
   hold = Fm { h0: 0, lens: [], turns: [] };
   c = 0;
@@ -86,6 +90,7 @@ fn test_moved_kept_result() {
   assert(fm_sum(hold) == 1222 && len(hold.lens) == 2 && hold.lens[1] == 11, "m4 hold: {fm_sum(hold)}");
 }
 
+#test
 fn test_moved_in_arm() {
   c = 0;
   for i in 0..6 {
@@ -98,6 +103,7 @@ fn test_moved_in_arm() {
   assert(c == 21107 - 1121, "m5: {c}");
 }
 
+#test
 fn test_kept_read_after() {
   ef = fm_new(2, [20, 21], [3, 9]);
   cf = canon(ef);
@@ -105,6 +111,7 @@ fn test_kept_read_after() {
   assert(fm_sum(ef) == 2422 && fm_sum(cf) == 7161, "k1: {fm_sum(ef)} {fm_sum(cf)}");
 }
 
+#test
 fn test_kept_answered_read_after() {
   ef = fm_new(1, [10, 11], [3, 9]);
   cf = canon(ef);
@@ -112,6 +119,7 @@ fn test_kept_answered_read_after() {
   assert(ef.h0 == 1 && cf.h0 == 5, "k2: {ef.h0} {cf.h0}");
 }
 
+#test
 fn test_kept_read_after_loop() {
   ef = fm_new(1, [10, 11], [3, 9]);
   cf = canon(ef);

@@ -32,6 +32,7 @@ fn under_memory_tool() -> boolean {
   (env_variable("ASAN_OPTIONS") ?? "") != "" || (env_variable("LD_PRELOAD") ?? "").contains("vgpreload")
 }
 
+#test
 fn test_reused_buffer_releases_heavy_elements() {
   calls = if under_memory_tool() { 40 } else { 1600 };
   sink = 0;

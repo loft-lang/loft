@@ -7,6 +7,7 @@ use mesh;
 use glb;
 
 // Verify that save_glb produces a non-empty file.
+#test
 fn test_glb_creates_file() {
   gc_m = mesh::cube();
   glb::save_glb(gc_m, "test_glb_a.glb");
@@ -15,6 +16,7 @@ fn test_glb_creates_file() {
 }
 
 // Verify the 12-byte GLB header: magic 'glTF', version 2, and total length.
+#test
 fn test_glb_header() {
   gh_m = mesh::cube();
   glb::save_glb(gh_m, "test_glb_b.glb");
@@ -32,6 +34,7 @@ fn test_glb_header() {
 // Verify the JSON chunk type tag and BIN chunk type tag.
 // Reads the header sequentially (a seek to an offset does not work before
 // the first read on a freshly opened file handle).
+#test
 fn test_glb_chunk_types() {
   gt_m = mesh::cube();
   glb::save_glb(gt_m, "test_glb_c.glb");
@@ -55,6 +58,7 @@ fn test_glb_chunk_types() {
 
 // Verify the BIN chunk data length for a known mesh (3 vertices, 1 triangle).
 // bin = pos(3*12) + norm(3*12) + uv(3*8) + idx(3*4) = 36+36+24+12 = 108 bytes.
+#test
 fn test_glb_bin_size() {
   gb_m = mesh::mesh("tri");
   gb_n = math::vec3(0.0, 0.0, 1.0);
@@ -80,6 +84,7 @@ fn test_glb_bin_size() {
 }
 
 // Verify JSON chunk data length is a multiple of 4.
+#test
 fn test_glb_json_padding() {
   gp_m = mesh::cube();
   glb::save_glb(gp_m, "test_glb_e.glb");

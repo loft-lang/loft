@@ -31,6 +31,7 @@ fn block(side: integer) -> CellSnap {
 }
 
 // C3 full build == C1 golden (same SET of segments, at the same chunk dials).
+#test
 fn test_c3_full_build_equals_c1() {
   empty = CrystalState{ main_x: [], main_y: [], main_d: [], birth_tick: [] };
   snap = block(40);   // 40 > 16 cells/axis ⇒ spans multiple chunks at shift 4
@@ -46,6 +47,7 @@ fn test_c3_full_build_equals_c1() {
 // All-at-once build at side=24 must match the golden full build (segment
 // count + commutative checksum), verifying that `crystal_incr_new` populates
 // its spatial index in place without corrupting nested hash buckets.
+#test
 fn test_c3_all_at_once_side24_equals_golden() {
   empty = CrystalState{ main_x: [], main_y: [], main_d: [], birth_tick: [] };
   snap = block(24);
@@ -60,6 +62,7 @@ fn test_c3_all_at_once_side24_equals_golden() {
 
 // Per-group assembly is consistent: the group meshes partition the full mesh
 // (every cached chunk segment appears in exactly one group).
+#test
 fn test_c3_group_meshes_partition_full() {
   empty = CrystalState{ main_x: [], main_y: [], main_d: [], birth_tick: [] };
   c = crystal_incr_new(block(40), CRYSTAL_CHUNK_SHIFT, 2, CRYSTAL_HALO_K, empty, 0);
@@ -75,6 +78,7 @@ fn test_c3_group_meshes_partition_full() {
 // paint every cell in batches, rebuild only dirty chunks each batch, and
 // assert equal segment count + commutative checksum (including narrow u8
 // `kinds` and `colors` vector concatenation).
+#test
 fn test_c3_incremental_equals_golden() {
   empty = CrystalState{ main_x: [], main_y: [], main_d: [], birth_tick: [] };
   snap = block(40);
@@ -138,6 +142,7 @@ fn survivors(side: integer, ex: integer, ey: integer, rx: integer, ry: integer, 
 // their cached meshes).  The result's GEOMETRY must SET-equal a from-scratch
 // full build of the surviving cells (cell_ix differs by the erase gap, so the
 // comparison is geometry + colours, not cell_ix).
+#test
 fn test_c3_incremental_erase_recolor_equals_full() {
   empty = CrystalState{ main_x: [], main_y: [], main_d: [], birth_tick: [] };
   side = 18;   // > 16 cells/axis ⇒ spans multiple chunks at shift 4 (cross-chunk erase + halo)

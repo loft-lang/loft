@@ -3229,7 +3229,8 @@ fn scaffold_library(name: &str, native: bool, chunk: bool) -> i32 {
     let mut test_loft = format!(
         "// Smoke test for {name}.\n\
          use {name};\n\n\
-         fn test_hello() {{\n  \
+         #test\n\
+         fn hello_greets() {{\n  \
            greeting = {name}::hello();\n  \
            assert(greeting == \"hello from {name}\", \"hello() returned {{greeting ?? \\\"null\\\"}}\");\n\
          }}\n"
@@ -3250,7 +3251,7 @@ fn scaffold_library(name: &str, native: bool, chunk: bool) -> i32 {
         );
         let _ = write!(
             test_loft,
-            "\nfn test_answer() {{\n  \
+            "\n#test\nfn answer_is_42() {{\n  \
                assert({name}::answer() == 42, \"answer() returned {{{name}::answer()}}\");\n\
              }}\n"
         );
@@ -11962,28 +11963,16 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         //
         // `--dump` skips this path — it dumps the bytecode of the user functions
         // as parsed, without executing them.
-        let mut test_names: Vec<String> = Vec::new();
-        for d_nr in start_def..data.definitions() {
-            let def = data.def(d_nr);
-            // The no-`main` fallback runs every zero-param void user function
-            // (the #358 contract — see `tests/arc_e_program_cache.rs`).  The one
-            // exclusion is `#native` host imports: a used LIBRARY's zero-param
-            // host imports (`gl_swap_buffers`, `gl_destroy_window`, …) have no
-            // loft body, so running one via `execute_argv` hit a `def(u32::MAX)`
-            // "Unknown definition" panic.  `def.native.is_empty()` filters them
-            // out — the name is NOT gated (a bare `check_me()` must still run).
-            if def.name.starts_with("n_")
-                && !def.is_compiler_written_fn()
-                && matches!(def.def_type, data::DefType::Function)
-                && def.native.is_empty()
-                && def.attributes.is_empty()
-                && matches!(def.returned, data::Type::Void)
-                && !file_access::is_stdlib_source(def.position.file.as_str())
-            {
-                let name = def.name.strip_prefix("n_").unwrap_or(&def.name);
-                test_names.push(name.to_string());
-            }
-        }
+        // @FR-F-Test (C23-D1): the functions the C backend runs for the same program.  The
+        // #358 contract (no test anywhere: every zero-parameter function runs) is part of it.
+        let test_names: Vec<String> = data
+            .program_tests()
+            .into_iter()
+            .map(|d| {
+                let name = &data.def(d).name;
+                name.strip_prefix("n_").unwrap_or(name).to_string()
+            })
+            .collect();
         if !test_names.is_empty() {
             // Per-test isolation pattern (mirrors `src/test_runner.rs:997`):
             // `Stores::clone` only clones the TYPE SCHEMA (allocations + runtime

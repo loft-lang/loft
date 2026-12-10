@@ -6,6 +6,7 @@
 // that scan.loft, the viewer, and lib/markdown each rolled
 // their own.
 
+#test
 fn test_dir_basic() {
   assert("doc/claude/PROBLEMS.md".dir() == "doc/claude", "dir of nested file");
   assert("doc/CLAUDE.md".dir() == "doc", "dir of single-level file");
@@ -15,6 +16,7 @@ fn test_dir_basic() {
   assert("/foo".dir() == "", "single-segment absolute (everything before / is empty)");
 }
 
+#test
 fn test_basename_basic() {
   assert("doc/claude/PROBLEMS.md".basename() == "PROBLEMS.md", "nested file");
   assert("CLAUDE.md".basename() == "CLAUDE.md", "no slash → self");
@@ -23,6 +25,7 @@ fn test_basename_basic() {
   assert("/foo/".basename() == "", "trailing slash → empty");
 }
 
+#test
 fn test_join_basic() {
   assert("a".join("b") == "a/b", "simple join");
   assert("a/".join("b") == "a/b", "trailing slash absorbed");
@@ -31,6 +34,7 @@ fn test_join_basic() {
   assert("a/b".join("c/d") == "a/b/c/d", "multi-segment");
 }
 
+#test
 fn test_resolve_basic() {
   assert("doc/claude".resolve("./X.md") == "doc/claude/X.md", "leading ./ stripped");
   assert("doc/claude".resolve("../README.md") == "doc/README.md", "single ../ trims one segment");
@@ -38,17 +42,20 @@ fn test_resolve_basic() {
   assert("".resolve("foo") == "foo", "empty base → target");
 }
 
+#test
 fn test_resolve_walks_past_root() {
   // Walking up MORE than the base depth → base becomes empty.
   assert("a".resolve("../../x") == "x", "walk past root");
   assert("a/b".resolve("../../../x") == "x", "walk way past root");
 }
 
+#test
 fn test_resolve_repeated_dot_slash() {
   // Multiple leading ./ are all stripped.
   assert("base".resolve("././x") == "base/x", "double ./");
 }
 
+#test
 fn test_resolve_no_navigation() {
   // No ./ or ../ → just join under base.
   assert("doc".resolve("foo.md") == "doc/foo.md", "plain target");

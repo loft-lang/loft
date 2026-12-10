@@ -4,12 +4,14 @@ use graphics;
 
 // ── Mesh shape ────────────────────────────────────────────────────
 
+#test
 fn test_avatar_vertex_count() {
   m = mesh("avatar");
   emit_player_avatar(m, vec3(0.0, 0.0, 0.0), 0.3);
   assert(len(m.vertices) == 6, "6 vertices, got {len(m.vertices)}");
 }
 
+#test
 fn test_avatar_triangle_count() {
   m = mesh("avatar");
   emit_player_avatar(m, vec3(0.0, 0.0, 0.0), 0.3);
@@ -18,6 +20,7 @@ fn test_avatar_triangle_count() {
 
 // ── Geometry at origin ────────────────────────────────────────────
 
+#test
 fn test_avatar_centered_above_feet() {
   // feet at y=0, radius=0.3 → ball centre at y=0.3 → +Y vertex at y=0.6.
   m = mesh("avatar");
@@ -29,6 +32,7 @@ fn test_avatar_centered_above_feet() {
   assert(v_my.pos.y == 0.0, "-Y at y=0.0 (feet) got {v_my.pos.y}");
 }
 
+#test
 fn test_avatar_horizontal_extents() {
   m = mesh("avatar");
   emit_player_avatar(m, vec3(0.0, 0.0, 0.0), 0.3);
@@ -43,6 +47,7 @@ fn test_avatar_horizontal_extents() {
   assert(v_pz.pos.z == 0.3, "+Z at z=0.3 got {v_pz.pos.z}");
 }
 
+#test
 fn test_avatar_normals_point_outward() {
   m = mesh("avatar");
   emit_player_avatar(m, vec3(0.0, 0.0, 0.0), 0.3);
@@ -54,6 +59,7 @@ fn test_avatar_normals_point_outward() {
 
 // ── Offset placement ──────────────────────────────────────────────
 
+#test
 fn test_avatar_offset_position() {
   m = mesh("avatar");
   emit_player_avatar(m, vec3(5.0, 2.0, -3.0), 0.3);
@@ -64,6 +70,7 @@ fn test_avatar_offset_position() {
   assert(v_py.pos.z == -3.0, "centre z {v_py.pos.z}");
 }
 
+#test
 fn test_avatar_custom_radius() {
   m = mesh("avatar");
   emit_player_avatar(m, vec3(0.0, 0.0, 0.0), 1.5);
@@ -73,6 +80,7 @@ fn test_avatar_custom_radius() {
 
 // ── Scene integration ────────────────────────────────────────────
 
+#test
 fn test_avatar_add_to_scene_registers_everything() {
   sc = scene("test");
   node_idx = avatar_add_to_scene(sc, vec3(0.0, 0.0, 0.0), 0.3);
@@ -82,6 +90,7 @@ fn test_avatar_add_to_scene_registers_everything() {
   assert(node_idx == 0, "returned first node idx got {node_idx}");
 }
 
+#test
 fn test_avatar_material_is_red() {
   sc = scene("test");
   avatar_add_to_scene(sc, vec3(0.0, 0.0, 0.0), 0.3);
@@ -92,6 +101,7 @@ fn test_avatar_material_is_red() {
   assert(mat.base_color_a == 1.0, "opaque");
 }
 
+#test
 fn test_avatar_node_name() {
   sc = scene("test");
   avatar_add_to_scene(sc, vec3(0.0, 0.0, 0.0), 0.3);
@@ -99,6 +109,7 @@ fn test_avatar_node_name() {
   assert(n.name == "avatar", "node named avatar got {n.name}");
 }
 
+#test
 fn test_avatar_coexists_with_map_scene() {
   // Add avatar alongside an existing scene built from a map.
   m = map_empty();
@@ -113,6 +124,7 @@ fn test_avatar_coexists_with_map_scene() {
 
 // ── Convenience helper ────────────────────────────────────────────
 
+#test
 fn test_avatar_mesh_helper_populates_vertices() {
   m = avatar_mesh(vec3(0.0, 0.0, 0.0), 0.3);
   assert(len(m.vertices) == 6, "6 verts");

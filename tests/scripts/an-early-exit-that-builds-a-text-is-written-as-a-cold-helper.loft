@@ -24,6 +24,7 @@ fn check(b: Box, limit: integer) -> boolean {
   true
 }
 
+#test
 fn test_k1_a_record_parameter() {
   b = Box { n: 7, note: "" };
   assert(check(b, 9) && b.note == "", "k1 hot {b.note}");
@@ -40,6 +41,7 @@ fn grow(s: &text, n: integer) -> integer {
   n * 2
 }
 
+#test
 fn test_k2_a_reference_parameter() {
   s = "a";
   assert(grow(s, 4) == 8 && s == "a", "k2 hot {s}");
@@ -56,6 +58,7 @@ fn twice(n: integer, log: &text) -> boolean {
   true
 }
 
+#test
 fn test_k3_a_value_parameter_written_in_the_arm() {
   l = "";
   assert(twice(5, l) && l == "", "k3 hot {l}");
@@ -77,6 +80,7 @@ fn mode(n: integer, log: &text) -> Mode {
   On
 }
 
+#test
 fn test_k4_two_arms() {
   l = "";
   assert(mode(3, l) == On && l == "", "k4 hot {l}");
@@ -100,6 +104,7 @@ fn maybe(a: integer, log: &text) -> integer? {
   a + 1
 }
 
+#test
 fn test_k5_float_and_null() {
   l = "";
   assert(ratio(3, 2, l) == 1.5 && ratio(3, 0, l) == 0.5 && l == "3 over zero", "k5a {l}");
@@ -115,6 +120,7 @@ fn depth(n: integer, log: &text) -> integer {
   1 + depth(n - 1, log)
 }
 
+#test
 fn test_k6_recursion() {
   l = "";
   assert(depth(4, l) == 4 && l == "bottom;", "k6 {l}");
@@ -122,6 +128,7 @@ fn test_k6_recursion() {
 }
 
 // k7: the hot path in a loop, the arm once at the end.
+#test
 fn test_k7_hot_loop() {
   b = Box { n: 0, note: "" };
   ok = 0;

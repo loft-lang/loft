@@ -41,6 +41,7 @@ fn signs(xs: vector<float>) -> text {
   o
 }
 
+#test
 fn test_null_floats_sort_first() {
   n = absent_float();
   a = [2.5, n, -0.0, 1.0, 0.0, -1.0, n, 0.0, -0.0];
@@ -48,6 +49,7 @@ fn test_null_floats_sort_first() {
   assert(signs(a) == "n n -1- -0- 0+ 0+ -0- 1+ 2.5+ ", "floats {signs(a)}");
 }
 
+#test
 fn test_null_singles_sort_first() {
   n = absent_single();
   c = [2.5f, n, -1.0f, 0.5f, n];
@@ -56,6 +58,7 @@ fn test_null_singles_sort_first() {
 }
 
 // @EXPECT_WARNING: is stored into the local `nt`
+#test
 fn test_a_null_text_sorts_before_the_empty_text() {
   nt: text = null;
   g = ["b", nt, "a", "", nt];
@@ -63,6 +66,7 @@ fn test_a_null_text_sorts_before_the_empty_text() {
   assert("{g}" == "[null,null,\"\",\"a\",\"b\"]", "texts {g}");
 }
 
+#test
 fn test_a_null_at_either_end_moves_to_the_front() {
   n = absent_float();
   e = [3.0, 2.0, 1.0, n];
@@ -76,6 +80,7 @@ fn test_a_null_at_either_end_moves_to_the_front() {
   assert(signs(d) == "n n n ", "all null {signs(d)}");
 }
 
+#test
 fn test_a_long_float_vector_sorts_with_its_nulls_first() {
   n = absent_float();
   l: vector<float> = [];
@@ -102,6 +107,7 @@ fn test_a_long_float_vector_sorts_with_its_nulls_first() {
   assert(len(l) == 40, "length {len(l)}");
 }
 
+#test
 fn test_a_long_vector_keeps_its_zeros_in_order() {
   // 40 zeros, the sign of each its index's parity, behind 10 ones: a stable sort answers the
   // zeros in their own order, so the signs still alternate.
@@ -115,6 +121,7 @@ fn test_a_long_vector_keeps_its_zeros_in_order() {
   assert(signs(z) == want, "zeros {signs(z)}");
 }
 
+#test
 fn test_a_nullable_vector_sorts_the_same() {
   a: vector<float?> = [2.5, null, -0.0, 1.0, 0.0, -1.0, null, 0.0, -0.0];
   a.sort();
@@ -123,12 +130,14 @@ fn test_a_nullable_vector_sorts_the_same() {
   assert(o == "n n -1- -0- 0+ 0+ -0- 1+ 2.5+ ", "nullable floats {o}");
 }
 
+#test
 fn test_null_integers_sort_first() {
   b: vector<integer?> = [5, null, -3, 0, null, 7, -9];
   b.sort();
   assert("{b}" == "[null,null,-9,-3,0,5,7]", "integers {b}");
 }
 
+#test
 fn test_sort_by_agrees_with_sort() {
   n = absent_float();
   h = [2.0, n, -1.0, 0.0];

@@ -332,6 +332,10 @@ pub fn parse_annotations(src: text) -> Annotations {
       promote_pending(pending, ann);
       continue;
     }
+    // a `#test` mark (@FR-F-Test) belongs to the function below it, as the annotations above it do
+    if trimmed == "#test" {
+      continue;
+    }
     if !trimmed.starts_with("//") {
       if trimmed != "" {
         promote_pending(pending, ann);

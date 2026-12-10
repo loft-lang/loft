@@ -19,6 +19,7 @@ fn h(c: boolean) -> integer {
   w
 }
 
+#test
 fn test_a_block_value_or_an_outer_binding_carries_a_value_out() {
   assert(g(true) == 5 and g(false) == 6, "the if-expression's value");
   assert(h(true) == 5 and h(false) == 0, "the outer binding");
@@ -30,6 +31,7 @@ fn last_of(v: vector<integer>) -> integer {
   last                     // the last element, or 0 when `v` is empty
 }
 
+#test
 fn test_a_loop_writes_a_binding_made_before_it() {
   assert(last_of([4, 5, 6]) == 6 and last_of([]) == 0, "the loop wrote the outer `last`");
 }
@@ -55,6 +57,7 @@ fn sum_both(as1: vector<A>, cs: vector<C>) -> integer {
   total
 }
 
+#test
 fn test_a_loop_variable_and_a_loop_local_are_that_loops_own() {
   assert(g2() == "ab012", "two loops may reuse a loop-variable name");
   assert(h2([A { v: 1 }], [B { w: 2 }]) == "a=1 b=2 ", "and a local bound in each");

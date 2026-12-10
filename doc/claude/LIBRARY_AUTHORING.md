@@ -342,8 +342,8 @@ What the scaffold contains:
 
 Edit `src/<name>.loft`.  Add `[dependencies]` to `loft.toml`
 as you need them (`loft install <dep>` to auto-populate the
-lockfile).  Add more tests under `tests/`; loft discovers
-every `fn test_*()` in `.loft` files there.
+lockfile).  Add more tests under `tests/`; loft runs every
+function marked `#test` in `.loft` files there.
 
 Resolution chain for `use X;` in your source:
 1. Sidecar `<script>.loft.lock` (when you've `loft pin`'d a
@@ -467,7 +467,7 @@ test so the next reader never needs the pointer.
 - **Citation** — a comment `// Example: @AAA-###` directly above the documented
   `pub fn` in `src/`.
 - **Definition** — the tag `// @AAA-###` in the comment block directly above the `fn`
-  that demonstrates it: a `test_*` in your `tests/` (author one in retrospect if none
+  that demonstrates it: a `#test` function in your `tests/` (author one in retrospect if none
   is clear), or a real function in a first-class application's own source.
 - **Naming a tag in prose** — a comment block directly above a `fn` *defines* the
   first tag it names, so a passing mention there ("see @ARG-004 for the failure

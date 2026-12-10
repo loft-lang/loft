@@ -51,6 +51,7 @@ fn grow(t: N?, k: integer) -> N { N { k: k + (t.k ?? 0) } }
 fn early(t: N?, k: integer) -> N? { if k % 2 == 1 { return t; } grow(t, k) }
 fn dup(t: N?, k: integer) -> N? { y = t; y.k = k; if k > 100 { return N { k: y.k }; } t }
 
+#test
 fn test_moved() {
   // m1: k 5 answers t (1); k 300 a fresh 300, the 1 released; k 8 answers t; k 400 a fresh 400
   t: N? = N { k: 1 };
@@ -77,6 +78,7 @@ fn test_moved() {
   assert(w.k == 200, "m5b {w.k}");
 }
 
+#test
 fn test_rebind_first() {
   // r1: set 7, then 9
   b = N { k: 1 };
@@ -93,6 +95,7 @@ fn test_rebind_first() {
   assert(o.k == 300, "r3 {o.k}");
 }
 
+#test
 fn test_shared() {
   // k1: pick(c, c) answers b, the same record: 1
   c = N { k: 1 };
@@ -130,6 +133,7 @@ fn test_shared() {
   assert(a.k == 4, "k8 {a.k}");
 }
 
+#test
 fn test_view_kept() {
   // v1: l = e.left (2) is a copy; e becomes a fresh 300
   e = N { k: 1, left: N { k: 2 } };

@@ -17,6 +17,7 @@
 
 // @FTR-072 — the character-level details the lexer settles before the parser sees anything:
 // every escape sequence, in a string and in a character literal
+#test
 fn test_null_character() {
   // Loft treats codepoint 0 as the null character itself —
   // `'\0' as integer` returns `null`, not `0`.  This matches
@@ -29,6 +30,7 @@ fn test_null_character() {
   assert(n_int == null, "'\\0' as integer is null (loft NUL convention)");
 }
 
+#test
 fn test_x_ascii() {
   a = '\x41'; // 'A'
   tld = '\x7e'; // '~'
@@ -39,6 +41,7 @@ fn test_x_ascii() {
   assert(nul_int == null, "\\x00 as integer is null (loft NUL convention)");
 }
 
+#test
 fn test_u_brace_unicode_bmp() {
   snowman = '\u{2603}';
   arrow = '\u{2192}';
@@ -46,11 +49,13 @@ fn test_u_brace_unicode_bmp() {
   assert(arrow as integer == 0x2192, "arrow BMP codepoint");
 }
 
+#test
 fn test_u_brace_unicode_supplementary() {
   laugh = '\u{1F602}';
   assert(laugh as integer == 0x1F602, "supplementary plane codepoint");
 }
 
+#test
 fn test_u_brace_short_form() {
   a = '\u{41}'; // single hex digit
   b = '\u{7E}';
@@ -59,6 +64,7 @@ fn test_u_brace_short_form() {
   assert(b == '~', "\\u{{7E}} == '~'");
 }
 
+#test
 fn test_escapes_in_string() {
   // s.size() reports UTF-8 byte length, so the BMP arrow
   // counts as 3 bytes (its UTF-8 encoding) even though it's

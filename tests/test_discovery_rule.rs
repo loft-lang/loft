@@ -1,13 +1,16 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-//! Which functions `--tests` runs, and how many it says it ran.
+//! Which functions `--tests` runs, and how many it says it ran (`@FR-F-Test`).
 //!
-//! Two cases, one `if` in `src/test_runner.rs` (mirrored in `src/main.rs`'s native
-//! entry-point generator, deliberately in step):
+//! The cases, one rule in `Data::narrow_to_tests`, which `src/test_runner.rs`, the
+//! interpreter's run of a program without `main` and the C backend's all ask:
 //!
-//! * a file that names at least one `test_*` has said which functions are tests, so
-//!   those are the whole set and every helper beside them is a helper;
+//! * a file that marks a function `#test` has said which functions are tests, so the
+//!   marked ones are the whole set and every helper beside them is a helper, whatever
+//!   its name (C23-R10);
+//! * for this release, a file that marks none but names a `test_*` runs those, each with
+//!   `test-by-name` advice;
 //! * a file that names NONE keeps arity — every zero-parameter function runs, `main`
 //!   included, and a parameter is the only way to say "not an entry point" (loft#1010).
 //!
@@ -77,6 +80,13 @@ fn test() { println(\"BARE_TEST RAN\"); }
 fn test_the_only_one() { assert(1 + 1 == 2, \"the named test runs\"); }
 ";
 
+const MARKED: &str = "\
+fn test_data() -> integer { println(\"HELPER RAN\"); 7 }
+fn setup() { println(\"SETUP RAN\"); }
+#test
+fn reads_the_helper() { assert(test_data() == 7, \"the helper answers\"); }
+";
+
 const UNNAMED: &str = "\
 fn first_entry() { assert(1 + 1 == 2, \"runs\"); }
 fn second_entry() { println(\"SECOND RAN\"); }
@@ -113,6 +123,33 @@ fn one_test_underscore_makes_the_rest_helpers() {
 }
 
 #[test]
+fn a_mark_makes_the_rest_helpers_whatever_their_name() {
+    let report = run_tests("marked", MARKED, &[]);
+    assert_eq!(
+        ran_set(&report),
+        "1 fn: reads_the_helper",
+        "a file that marks a test runs only the marked ones:\n{report}"
+    );
+    assert!(
+        !report.contains("SETUP RAN"),
+        "a helper beside a marked test must not run:\n{report}"
+    );
+    assert!(
+        !report.contains("test-by-name"),
+        "a file that marks its tests draws no advice:\n{report}"
+    );
+}
+
+#[test]
+fn a_test_by_name_still_runs_this_release_and_says_so() {
+    let report = run_tests("by_name", NAMED, &[]);
+    assert!(
+        report.contains("test-by-name") && report.contains("`test_the_only_one`"),
+        "an unmarked `test_*` that runs as a test says so:\n{report}"
+    );
+}
+
+#[test]
 fn a_file_with_no_test_underscore_keeps_arity() {
     let report = run_tests("unnamed", UNNAMED, &[]);
     assert_eq!(
@@ -141,6 +178,7 @@ fn the_native_entry_point_runs_the_same_set() {
     }
     for (case, source, want) in [
         ("named_native", NAMED, "1 fn: test_the_only_one"),
+        ("marked_native", MARKED, "1 fn: reads_the_helper"),
         (
             "unnamed_native",
             UNNAMED,

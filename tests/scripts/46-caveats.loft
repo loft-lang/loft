@@ -7,6 +7,7 @@
 // @EXPECT_WARNING: `sum_of` is superseded
 
 // C1 — Lambda closure capture: verify lambdas work without capture.
+#test
 fn test_c1_lambda_no_capture() {
   nums = [1, 2, 3, 4, 5];
   doubled = map(nums, |x| { x * 2 });
@@ -15,6 +16,7 @@ fn test_c1_lambda_no_capture() {
 }
 
 // P3 regression — all vector aggregates implemented (sum_of/min_of/max_of/any/all/count_if).
+#test
 fn test_p3_aggregates() {
   nums = [3, 1, 4, 1, 5];
   assert(sum_of(nums) == 14, "P3: sum_of works");
@@ -31,6 +33,7 @@ enum TwoVal {
   TvFloat { v: float },
 }
 
+#test
 fn test_s15_same_named_field_offset() {
   x = TvInt { v: 42 };
   if x is TvInt { v } { assert(v == 42, "S15: TvInt v should be 42, got {v}"); } else {
@@ -39,6 +42,7 @@ fn test_s15_same_named_field_offset() {
 }
 
 // C11 — while loop now supported (L10 fix).
+#test
 fn test_c11_while() {
   i = 0;
   found = false;
@@ -58,12 +62,14 @@ fn c11_first_square_above(limit: integer) -> integer {
   -1
 }
 
+#test
 fn test_c11b_while_break_value() {
   assert(c11_first_square_above(100) == 11, "C11b: first square > 100");
   assert(c11_first_square_above(50) == 8, "C11b: first square > 50");
 }
 
 // C19 — Tuples work in interpreter (element access and assignment).
+#test
 fn test_c19_tuple_basics() {
   t = (10, 20);
   assert(t.0 == 10, "C19: tuple .0");
@@ -75,6 +81,7 @@ fn test_c19_tuple_basics() {
 // C61 — sequential same-name loops keep working (only *nested*
 // same-name loops are rejected).  Each loop runs fully and `i` is
 // valid within each scope.
+#test
 fn test_c61_sequential_same_name() {
   total_a = 0;
   for i in 0..3 { total_a += i; }
@@ -87,6 +94,7 @@ fn test_c61_sequential_same_name() {
 // C61.local — renaming a loop variable to avoid an outer-local shadow
 // keeps the outer value intact (the documented fix for the rejected
 // shadow diagnostic).
+#test
 fn test_c61_renamed_loop_var_keeps_local() {
   outer_x = 99;
   for loop_x in 0..3 { loop_x; }
@@ -94,6 +102,7 @@ fn test_c61_renamed_loop_var_keeps_local() {
 }
 
 // C61 — nested loops with different names work without collision.
+#test
 fn test_c61_nested_different_names() {
   total = 0;
   for i in 0..3 {

@@ -4,6 +4,7 @@
 // @PAGE: loft-write skill § Text files and § Binary files — a text file written and read back,
 // and a binary file written and read field by field.
 
+#test
 fn test_a_text_file_round_trip() {
   out = file("{temp_dir()}/loft-reference-output.txt");
   out.write("one\ntwo\n");
@@ -22,6 +23,7 @@ fn test_a_text_file_round_trip() {
   assert(names.contains("loft-reference-output.txt"), "the directory lists it");
 }
 
+#test
 fn test_a_binary_file_written_then_read() {
   json_len = 0;
   my_float_vector: vector<single> = [1.0f, 2.0f];

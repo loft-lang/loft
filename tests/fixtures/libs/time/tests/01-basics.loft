@@ -6,6 +6,7 @@
 // calendar so they pin cross-backend parity.
 use time::*;
 
+#test
 fn test_parse_and_fields() {
     t = (time::parse("2026-05-25") ?? 0);
     assert(time::year(t) == 2026, "year {time::year(t)}");
@@ -17,6 +18,7 @@ fn test_parse_and_fields() {
     assert(time::month_name(t) == "May", "mname {time::month_name(t)}");
 }
 
+#test
 fn test_parse_datetime() {
     t = (time::parse("2026-05-25 14:30:07") ?? 0);
     assert(time::hour(t) == 14, "hour {time::hour(t)}");
@@ -26,6 +28,7 @@ fn test_parse_datetime() {
     assert(iso == t, "T/Z form equals space form");
 }
 
+#test
 fn test_parse_failure() {
     bad = time::parse("not-a-date");
     assert(!bad, "garbage parses to null");
@@ -33,6 +36,7 @@ fn test_parse_failure() {
     assert(!short, "too-short parses to null");
 }
 
+#test
 fn test_roundtrip_format() {
     t = time::from_ymd(1999, 12, 31);
     assert(time::format_date(t) == "1999-12-31", "fmt {time::format_date(t)}");
@@ -41,6 +45,7 @@ fn test_roundtrip_format() {
     assert(time::format_datetime(dt) == "2000-01-01 00:00", "dtfmt {time::format_datetime(dt)}");
 }
 
+#test
 fn test_arithmetic() {
     t = (time::parse("2026-01-01") ?? 0);
     wk = time::add_weeks(t, 1);
@@ -52,6 +57,7 @@ fn test_arithmetic() {
     assert(time::format_date(leap) == "2024-02-29", "leap {time::format_date(leap)}");
 }
 
+#test
 fn test_differences() {
     a = (time::parse("2026-01-01") ?? 0);
     b = (time::parse("2026-12-31") ?? 0);
@@ -61,6 +67,7 @@ fn test_differences() {
     assert(s == 3600, "seconds_between {s}");
 }
 
+#test
 fn test_boundaries() {
     t = (time::parse("2026-05-25 14:30:07") ?? 0);
     sod = time::start_of_day(t);
@@ -74,6 +81,7 @@ fn test_boundaries() {
            "wed week start {time::format_date(time::start_of_week(wed))}");
 }
 
+#test
 fn test_iso_week() {
     // 2026-01-01 is a Thursday -> ISO week 1 of 2026.
     a = (time::parse("2026-01-01") ?? 0);
@@ -85,6 +93,7 @@ fn test_iso_week() {
     assert(time::iso_week(b) == 53, "iso_week2 {time::iso_week(b)}");
 }
 
+#test
 fn test_local_offset() {
     // 23:30 UTC at +120 min becomes 01:30 the next local day.
     t = (time::parse("2026-05-25 23:30:00") ?? 0);
@@ -94,6 +103,7 @@ fn test_local_offset() {
            "local_day {time::format_date(time::local_day(t, 120))}");
 }
 
+#test
 fn test_epoch_seconds() {
     // Garmin/Strava boundary: Unix seconds <-> loft ms.
     secs = 1748000000;
@@ -105,6 +115,7 @@ fn test_epoch_seconds() {
     assert(time::from_unix_seconds(time::to_unix_seconds(dt)) == dt, "secs round-trip");
 }
 
+#test
 fn test_combine() {
     d = (time::parse("2026-05-25") ?? 0);
     e = (time::combine(d, "14:30") ?? 0);

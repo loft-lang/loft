@@ -31,6 +31,7 @@ fn quads(n: integer) -> text {
 }
 
 // c1: a literal's slices beside a literal arm: i=0 "A" "B", i=1 "B" "=", i=2 "C" "=", i=3 "D" "E"
+#test
 fn test_slices_of_a_literal() {
   got = quads(2);
   assert(got == "ABB=", "c1 {got}");
@@ -39,6 +40,7 @@ fn test_slices_of_a_literal() {
 }
 
 // c2: slices of a text parameter, multi-byte characters snapped to their boundary
+#test
 fn test_slices_of_a_parameter() {
   assert(pick("abcd", 1, false) == "b-", "c2a {pick("abcd", 1, false)}");
   assert(pick("abcd", 3, false) == "dcd", "c2b {pick("abcd", 3, false)}");
@@ -54,6 +56,7 @@ fn guarded(s: text, k: integer) -> text {
 }
 
 // c3: past the end the other arm answers; in range the slice does
+#test
 fn test_the_arm_not_taken_computes_nothing() {
   assert(guarded("xyz", 1) == "y", "c3a {guarded("xyz", 1)}");
   assert(guarded("xyz", 9) == "!", "c3b {guarded("xyz", 9)}");

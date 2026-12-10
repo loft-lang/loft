@@ -1,3 +1,4 @@
 // Capture a TEXT cell in an escaping closure.
 fn make(s: text) -> fn() -> text { fn() -> text { "{s}!" } }
+#test
 fn test_05() { f = make("hi"); assert(f() == "hi!", "text capture"); }

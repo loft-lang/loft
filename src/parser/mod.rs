@@ -1549,6 +1549,8 @@ pub struct Parser {
     /// The use region consumed a `pub` that opens a definition rather than a `pub use`;
     /// the definitions loop takes it.  Cleared when the lexer switches files.
     pub_taken: bool,
+    /// C23-R10 — the definition being parsed was marked `#test`; `parse_function` takes it.
+    test_mark: bool,
     /// every (for_source, lib_source, ImportSpec) pair that
     /// `apply_pending_imports` applied during this parse pass.  Retained so
     /// that `resolve_deferred_unknowns` can re-apply them with overwrite
@@ -2716,6 +2718,7 @@ impl Parser {
             pending_imports: Vec::new(),
             use_public: false,
             pub_taken: false,
+            test_mark: false,
             applied_imports: Vec::new(),
             width_decided: std::collections::BTreeSet::new(),
             machine_types: false,
@@ -3057,8 +3060,17 @@ impl Parser {
     pub(super) fn parse_file_directives(&mut self, entry: bool) {
         let src = self.data.source;
         self.width_header();
-        while self.lexer.has_token("#") {
+        loop {
+            let at = self.lexer.link();
+            if !self.lexer.has_token("#") {
+                break;
+            }
             match self.lexer.has_identifier().as_deref() {
+                // C23-R10: `#test` marks the definition below it, so the directives end there.
+                Some("test") => {
+                    self.lexer.revert(at);
+                    break;
+                }
                 Some("width") => self.width_directive(src),
                 Some("package") => {
                     let file = self.lexer.pos().file;
@@ -3101,6 +3113,72 @@ impl Parser {
                 }
             }
         }
+    }
+
+    /// @FR-F-Test (C23-R10) — in a file that marks no test, a zero-parameter `test_*` still
+    /// runs as one in this release: advice on each, with the mark as its edit.  The edit
+    /// keeps what runs, so it is mechanical; a helper the name made a test is renamed instead.
+    fn test_by_name_advice(&mut self) {
+        let src = self.data.source;
+        let own = |d: &crate::data::Definition| {
+            d.source == src && matches!(d.def_type, DefType::Function) && d.name.starts_with("n_")
+        };
+        if (0..self.data.definitions()).any(|d| own(self.data.def(d)) && self.data.def(d).test_mark) {
+            return;
+        }
+        let named: Vec<(String, crate::lexer::Position)> = (0..self.data.definitions())
+            .filter(|&d| {
+                let def = self.data.def(d);
+                own(def)
+                    && def.name.starts_with("n_test_")
+                    && !def.is_compiler_written_fn()
+                    && def.attributes.is_empty()
+                    && !matches!(def.returned, Type::Iterator(..))
+            })
+            .map(|d| {
+                let def = self.data.def(d);
+                let at = self.fn_name_at.get(&d).cloned().unwrap_or_else(|| def.position.clone());
+                (def.name[2..].to_string(), at)
+            })
+            .collect();
+        for (name, at) in named {
+            diagnostic_at!(
+                self.lexer,
+                &at,
+                Level::Advice,
+                code = "test-by-name",
+                "`{name}` runs as a test because of its name: mark it `#test` on the line above — \
+                 from the next release only a marked function is a test"
+            );
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Mechanical,
+                title: format!("mark `{name}` `#test`"),
+                condition: None,
+                edit: Some(crate::diagnostics::Edit {
+                    line: at.line,
+                    col: 1,
+                    len: 0,
+                    text: "#test\n".to_string(),
+                }),
+                concept: "tests",
+                concept_ref: "@F89",
+            });
+        }
+    }
+
+    /// C23-R10 — `#test` before a definition: consumed and answered `true`; anything else is
+    /// left where it is.
+    fn has_test_mark(&mut self) -> bool {
+        if !self.lexer.peek_token("#") {
+            return false;
+        }
+        let at = self.lexer.link();
+        self.lexer.has_token("#");
+        if self.lexer.has_identifier().as_deref() == Some("test") {
+            return true;
+        }
+        self.lexer.revert(at);
+        false
     }
 
     /// Parse the lexer's file ([`Self::parse_file_body`]).  loft#665 piece 3 — a panic inside
@@ -3608,7 +3686,10 @@ impl Parser {
         self.file += 1;
         self.line = 0;
         loop {
+            let mark_at = self.lexer.peek_pos().clone();
+            let marked = self.has_test_mark();
             let is_pub = std::mem::take(&mut self.pub_taken) || self.lexer.has_token("pub");
+            self.test_mark = marked || self.has_test_mark();
             let before = self.data.definitions();
             let adopted_before = self.data.adopted_stub_count();
             if self.lexer.diagnostics().level() == Level::Fatal
@@ -3621,6 +3702,15 @@ impl Parser {
                     && !self.parse_constant())
             {
                 break;
+            }
+            // C23-R10 — `parse_function` took the mark; one still here marked something else.
+            if std::mem::take(&mut self.test_mark) {
+                diagnostic_at!(
+                    self.lexer,
+                    &mark_at,
+                    Level::Error,
+                    "`#test` marks a function: write it on the line before `fn name() {{ … }}`"
+                );
             }
             // @FR-F-Surface: what is `pub` is what a declaration DECLARES, never where the
             // item was first named.  A type named above its declaration is a stub created
@@ -3638,6 +3728,9 @@ impl Parser {
             for d_nr in self.data.adopted_since(adopted_before).to_vec() {
                 self.data.def_mut(d_nr).pub_visible = is_pub;
             }
+        }
+        if !self.first_pass && !self.default {
+            self.test_by_name_advice();
         }
         let res = self.lexer.peek().clone();
         if res.has != LexItem::None && self.lexer.diagnostics().level() != Level::Fatal {

@@ -47,6 +47,7 @@ fn vec(v: Nd) -> vector<integer>? {
   }
 }
 
+#test
 fn test_a_block_arm_ending_in_a_local_joins_an_optional_result() {
   assert((rec(A).value ?? -1) == 3 && rec(B { n: 5 }) == null && (rec(C { n: 4 }).value ?? -1) == 5, "record");
   assert((int(A) ?? -1) == 6 && int(B { n: 5 }) == null && (int(C { n: 4 }) ?? -1) == 14, "integer");

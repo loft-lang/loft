@@ -10,6 +10,7 @@ fn p05_takes_not_null(x: integer) {
   println("VERDICT: probe_05 received x = {x}");
 }
 
+#test
 fn test_probe_05_chained_call() {
   p05_takes_not_null(p05_bar());
 }

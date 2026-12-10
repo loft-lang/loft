@@ -70,6 +70,7 @@
 
 struct Rw1331 { k: integer, v: integer }
 
+#test
 fn test_a_captured_keyed_collection_is_replaced() {
   // The filed shape. The accumulator is repointed at the capture, and the exit sweep then
   // freed the caller's hash; every later read of it was poison.
@@ -80,6 +81,7 @@ fn test_a_captured_keyed_collection_is_replaced() {
   assert(m[9].v == 9, "the replacing element: got {m[9].v}");
 }
 
+#test
 fn test_an_empty_literal_clears_a_captured_collection() {
   // The second lowering of one defect: `= []` reaches the sweep wrapped in `OpReplaceKeyed`
   // rather than as a bare block, which is why the cure belongs where every statement is seen
@@ -90,6 +92,7 @@ fn test_an_empty_literal_clears_a_captured_collection() {
   assert(len(m) == 0, "length after `= []`: got {len(m)}");
 }
 
+#test
 fn test_every_keyed_kind_is_replaced_through_a_capture() {
   // The kind is not the axis — the repoint is. A sorted collection takes the same lowering.
   s: sorted<Rw1331[k]> = [Rw1331 { k: 1, v: 1 }, Rw1331 { k: 2, v: 2 }];
@@ -98,6 +101,7 @@ fn test_every_keyed_kind_is_replaced_through_a_capture() {
   assert(len(s) == 1, "sorted length after the replace: got {len(s)}");
 }
 
+#test
 fn test_a_captured_vector_is_replaced() {
   // CONTROL. The vector twin builds through a `__vdb_N` accumulator and was correct
   // throughout, which is what says the defect is the repoint rather than the capture.
@@ -108,6 +112,7 @@ fn test_a_captured_vector_is_replaced() {
   assert(v[0] == 7, "the replacing element: got {v[0]}");
 }
 
+#test
 fn test_a_comprehension_over_its_own_source_is_unmoved() {
   // CONTROL. Naming the destination is not writing into it, so this builds a FRESH collection
   // and its accumulator is never repointed — the cell that says the discriminator is the
@@ -119,6 +124,7 @@ fn test_a_comprehension_over_its_own_source_is_unmoved() {
   assert(s[0] == 10, "the comprehension's first element: got {s[0]}");
 }
 
+#test
 fn test_a_value_position_literal_still_owns_its_store() {
   // CONTROL, and the over-reach direction: a literal in VALUE position builds into a store the
   // accumulator owns, so it must keep its exit free. Its block assigns the accumulator only
@@ -130,6 +136,7 @@ fn test_a_value_position_literal_still_owns_its_store() {
 
 fn mk1331() -> hash<Rw1331[k]> { [Rw1331 { k: 1, v: 1 }] }
 
+#test
 fn test_a_non_captured_local_rebind_is_unmoved() {
   // CONTROL. A plain local rebind mints no accumulator at all — it writes straight into the
   // local — so nothing here should change, and a detach that reached it would be a leak.
@@ -139,6 +146,7 @@ fn test_a_non_captured_local_rebind_is_unmoved() {
   assert(m[7].v == 7, "the replacing element: got {m[7].v}");
 }
 
+#test
 fn test_a_nullable_keyed_local_still_frees_what_it_displaces() {
   // CONTROL for the DETACH's OWN over-reach, and the one a corpus file found rather than this
   // matrix. A user-visible `= null` on a NULLABLE collection lowers to the same bare
@@ -158,6 +166,7 @@ fn test_a_nullable_keyed_local_still_frees_what_it_displaces() {
   assert((h ?? [])[2].v == 2, "its element: got {(h ?? [])[2].v}");
 }
 
+#test
 fn test_seventy_thousand_replaces_hold_a_flat_heap() {
   // CONTROL for the DISPLACEMENT free, which the veto cures suppress. At one orphaned store
   // per call this crosses the 65 535-store table and aborts, on both backends — the channel
