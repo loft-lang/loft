@@ -1337,7 +1337,9 @@ fn assignment(p: Syntax) -> integer? {
 fn assign_tail(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [o: assign_op, r: op_expr] => add(p, SOpTail { at: at, op: name_of(p, o), r: r }),
+    // (A range on the right, `it = a..b`, is read so the elaborator can say what it is.)
+    [o: assign_op, r: op_expr, (t: range_tail)?] =>
+      add(p, SOpTail { at: at, op: name_of(p, o), r: if t == null { r } else { with_lo(p, at, r, t ?? 0) } }),
     _ => null
   }
 }
@@ -1473,12 +1475,26 @@ fn range_expr(p: Syntax) -> integer? {
   }
 }
 
+// A range and nothing else: `lo..hi`, `lo..`, `..hi` — never a plain expression.  A
+// subscript's `rev( … )` reverses only a range (`@FR-Slice-Value`, `text_rev_subscript`), so a
+// program's own `rev(i)` stays a call; a range in parentheses is a cursor's source (`@FR-I-Cursor`).
+fn range_only(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [lo: op_expr, r: range_tail] => with_lo(p, at, lo, r),
+    [r: range_tail] => with_lo(p, at, null, r),
+    _ => null
+  }
+}
+
 // `.. hi` / `..= hi` / `..` — a range's end, carried in an `SRange` with no `lo`.
 fn range_tail(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [DotDot, Assign, hi: op_expr] => add(p, SRange { at: at, lo: null, hi: hi, inclusive: true }),
     [DotDot, _b: no_brace, hi: op_expr] => add(p, SRange { at: at, lo: null, hi: hi, inclusive: false }),
+    // `a.. as iterator<T>`: the cast with no end to cast, which `el_diag` refuses by name.
+    [DotDot, c: as_tail] => add(p, SRange { at: at, lo: null, hi: c, inclusive: false }),
     [DotDot] => add(p, SRange { at: at, lo: null, hi: null, inclusive: false }),
     _ => null
   }
@@ -1886,7 +1902,7 @@ fn fold_postfix(p: Syntax, e: integer, ps: vector<integer>) -> integer {
 fn index_body(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    ["rev", LParen, e: range_expr, RParen] => add(p, SIterWrap { at: at, kind: "rev", e: e }),
+    ["rev", LParen, e: range_only, RParen] => add(p, SIterWrap { at: at, kind: "rev", e: e }),
     [LParen, (lo: expr)+(Comma), RParen, DotDot, LParen, (hi: expr)+(Comma), RParen] =>
       add(p, SIndex { at: at, e: null, keys: lo, range: true, inclusive: false, hi: hi, limit: null, spatial: len(lo) > 1 || len(hi) > 1 }),
     [LParen, (lo: expr)+(Comma), RParen, DotDot, Colon, n: expr] =>
@@ -1963,6 +1979,10 @@ fn primary(p: Syntax) -> integer? {
         add(p, STupleLit { at: at, elems: elems })
       }
     },
+    [LParen, r: range_only, RParen] => add(p, SParen { at: at, e: r }),
+    // `rev(a..) as iterator<T>` as an operand: `rev` of a range is the reversed walk, never a
+    // call (a range is no value a function takes).
+    ["rev", LParen, r: range_only, RParen] => add(p, SIterWrap { at: at, kind: "rev", e: r }),
     [s: anon_struct] => s,
     [b: block] => b,
     [v: vector_lit] => v,

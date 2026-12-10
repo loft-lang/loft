@@ -13,6 +13,9 @@ groupings differ wherever both are typed, so a cell cannot pass under the wrong 
 LOFT names the binary (default: target/debug/loft of this checkout).
 """
 import itertools, os, subprocess, sys, tempfile
+if sys.argv[1:2] in (["--help"], ["-h"]):
+    print(__doc__ or open(__file__, encoding="utf-8").read().split("\nimport", 1)[0])
+    sys.exit(0)
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 LOFT = os.environ.get("LOFT", os.path.join(HERE, "../../../../../../target/debug/loft"))
@@ -119,7 +122,7 @@ def cells():
 
 def run_loft(src, mode):
     with tempfile.TemporaryDirectory() as d:
-        p = os.path.join(d, "m.loft"); open(p, "w").write(src)
+        p = os.path.join(d, "m.loft"); open(p, "w", encoding="utf-8").write(src)
         env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="240")
         args = {"interp": ["--interpret"], "w32": ["--interpret", "--width", "32"],
                 "native": ["--native"], "ship": ["--native", "--ship"]}[mode]

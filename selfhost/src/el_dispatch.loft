@@ -1810,7 +1810,7 @@ fn type_var_spelling(nm: text) -> text {
   nm[0..cut]
 }
 
-fn source_type_name(e: el::El, t: ir::TypeT) -> text {
+pub fn source_type_name(e: el::El, t: ir::TypeT) -> text {
   tv = el_types::type_var(e, t);
   if tv >= 0 {
     return type_var_spelling(el::def(e, tv).name);
@@ -1821,6 +1821,22 @@ fn source_type_name(e: el::El, t: ir::TypeT) -> text {
     TyVector { inner } => "vector<{source_type_name(e, inner)}>",
     TyTuple { elems } => "({join([for x in elems { source_type_name(e, x) }], ", ")})",
     TyFunction { args, result } => "fn({join([for a in args { source_type_name(e, a) }], ", ")}) -> {source_type_name(e, result)}",
+    TyReference { n } => {
+      d = el::def(e, n);
+      if d.instance_of >= 0 {
+        "{el::def(e, d.instance_of).name}<{join([for a in d.instance_args { source_type_name(e, a) }], ", ")}>"
+      } else {
+        el_ex_base::display_type_name(e, t)
+      }
+    },
+    TyEnum { n } => {
+      d = el::def(e, n);
+      if d.instance_of >= 0 {
+        "{el::def(e, d.instance_of).name}<{join([for a in d.instance_args { source_type_name(e, a) }], ", ")}>"
+      } else {
+        el_ex_base::display_type_name(e, t)
+      }
+    },
     _ => el_ex_base::display_type_name(e, t)
   }
 }

@@ -647,6 +647,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     return true;
   }
   code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = el_ex_loop::settle_parametric_yield_copies(e, d, code);
+  e.b.data.definitions[d].code = [code];
   // `push_deferred_fnref_buffers`: a call through a function value that answers a text is
   // handed its work buffers here, where the instance knows the value answers one — each a
   // `__work_cN` of the instance's own, set empty at the body's head.
@@ -3373,6 +3375,19 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
         }
         x = un_ref(e, vars, el_ex_assign::expression(e, vars, he!));
         vars.slice_node = outer_hs;
+        // port: convert.rs `vector_slice_marked` (`@FR-Slice-Value`, `@FR-F-Render`) — a slice is
+        // the fresh vector a bind would make of it, so it renders as that vector: `"{t[1..]}"`
+        // reads as `a = t[1..]; "{a}"` does, its texts and characters quoted and the spec applied
+        // to the whole.  A format loop (`"{for x in v { x }}"`) is no slice target and keeps its
+        // element-by-element rendering below.
+        if hole_slice >= 0 && match el_ir::unspan(x.code) { NdIter { var: _ } => x.tp is TyIterator, _ => false } {
+          hr0 = len(e.refused);
+          hv = el_vars::create_unique(vars, "slice_hole", ir::TyVector { inner: match x.tp { TyIterator { step } => step, _ => ir::TyVoid }, dep: [] });
+          hb = el_ex_vector::slice_bind(e, vars, hv, x, hole_slice);
+          if len(e.refused) == hr0 {
+            x = ex(el_ir::v_block([hb.code, ir::NdVar { n: hv }], el_vars::tp(vars, hv), "slice_hole"), el_vars::tp(vars, hv));
+          }
+        }
         if match el_ir::unspan(x.code) { NdIter { var: _ } => x.tp is TyIterator, _ => false } {
           sf = hole_spec(e, vars, spec, spec_end);
           if sf == null {

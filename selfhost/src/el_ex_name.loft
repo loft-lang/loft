@@ -624,6 +624,18 @@ pub fn repeatable_place(e: el::El, n: ir::Node) -> boolean {
   while !(at is NdVar) {
     match at {
       NdTupleGet { var: _ } => { return true; },
+      NdBlock { block } => {
+        if len(block) == 0 {
+          return false;
+        }
+        bl = block[0]!;
+        rt = bl.result[0] ?? ir::TyVoid;
+        if bl.name == "tvfield" && len(bl.operators) >= 3 && (!(rt is TyOptional) || el_types::base(rt) is TyVector || keyed_kind(el_types::base(rt))) {
+          at = el_ir::unspan(bl.operators[2]!);
+        } else {
+          return false;
+        }
+      },
       NdCall { def_nr, args } => {
         if !el_ex_base::projection_op(el::def(e, def_nr).name) || len(args) == 0 {
           return false;
@@ -1207,10 +1219,13 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
   }
 }
 
-pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, at_tok: integer) -> Ex {
-  tp = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
+pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, at_tok: integer, base: integer? = null) -> Ex {
+  tp = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else if el::def(e, d).def_type == el::DT_ENUM { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
   if e.first_pass {
     el_ex_pattern::first_pass_fields(e, vars, d, fields);
+    if base != null {
+      _ = el_ex_assign::expression(e, vars, base!);
+    }
     return ex(ir::NdNull, tp);
   }
   pos = if at_tok >= 0 { el::pos_at(e, at_tok) } else { ir::Position { file: e.file, line: e.line, pos: 0 } };
@@ -1223,6 +1238,9 @@ pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
         if a < 0 || fe == null {
           el::refuse(e, "a field the generic type does not declare: `{fname}`");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        }
+        if base != null && def.attributes[a]!.const_field {
+          el::diag_error(e, e.p.nodes[fi].at, "cannot reassign const field '{fname}' of {if def.def_type == el::DT_ENUM_VALUE { "variant" } else { "struct" }} '{def.name}' — const fields are write-once-at-construction");
         }
         atp = def.attributes[a]!.typedef[0] ?? ir::TyVoid;
         amp_op = match e.p.nodes[fe!] { SUnary { op: uo, e: ue } => if uo == "&" { ue } else { null }, _ => null };
@@ -1239,6 +1257,18 @@ pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
       },
       _ => {}
     }
+  }
+  if base != null {
+    bx = el_ex_assign::expression(e, vars, base!);
+    bat_tok = el_ex_null::node_start(e, base!);
+    if bat_tok <= 0 {
+      bat_tok = e.p.nodes[base!].at;
+    }
+    judged = el_ex_into::judge_update_base(e, d, bx.tp, bat_tok);
+    if judged == null {
+      return ex(ir::NdNull, ir::TyNever);
+    }
+    ops += [el_ir::v_block([bx.code], judged!, "tvobjectbase")];
   }
   ex(el_ir::v_block(ops, tp, "tvobject"), tp)
 }
@@ -1347,6 +1377,18 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
   r = ir::NdVar { n: w };
   list: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [r, ir::NdInt { n: el::def(e, cd).known_type }])];
   def = el::def(e, cd);
+  has_base = false;
+  for bop in bl.operators[3..] {
+    match el_ir::unspan(bop) {
+      NdBlock { block: bbk } => {
+        if bbk[0].name == "tvobjectbase" && len(bbk[0].operators) >= 1 {
+          has_base = true;
+          list += [el::cl(e, "OpCopyRecord", [bbk[0].operators[0]!, r, ir::NdInt { n: def.known_type }])];
+        }
+      },
+      _ => {}
+    }
+  }
   found: vector<text> = [];
   for op in bl.operators[3..] {
     match el_ir::unspan(op) {
@@ -1358,18 +1400,54 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
           a = attr_nr(def, fname);
           if a >= 0 {
             at = def.attributes[a]!.typedef[0] ?? ir::TyVoid;
-            if el_types::base(at) is TyVector {
-              fpos = field_position(e, cd, fname);
-              list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
-            }
-            conv = if el_types::is_pointer(at) {
-              if ftp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { fval }
-            } else if el_types::base(at) is TyVector || (el_types::base(at) is TyReference) || el_types::struct_enum_def(el_types::base(at)) >= 0 {
-              fval
+            fpos = field_position(e, cd, fname);
+            if has_base {
+              if el_types::base(at) is TyVector {
+                vin = match el_types::base(at) { TyVector { inner: vi0 } => vi0, _ => ir::TyVoid };
+                vkt = el_schema::content_type(e, el_types::base(at));
+                vto = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: vkt }]);
+                vempty = (el_ir::unspan(fval) is NdNull) || match el_ir::unspan(fval) { NdInsert { items: voi } => len([for vo in voi if !(el_ir::unspan(vo) is NdNull) { 1 }]) == 0, _ => false };
+                if vempty {
+                  list += [el::cl(e, "OpClearVector", [vto])];
+                } else {
+                  erow = el_ex_vector::append_row(e, vin);
+                  list += [el::cl(e, "OpReplaceVector", [vto, fval, ir::NdInt { n: erow }])];
+                }
+              } else if keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyVector) {
+                knr = el_schema::keyed_type(e, el_types::base(at));
+                kto = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: knr }]);
+                list += [el::cl(e, "OpReplaceKeyed", [fval, kto, ir::NdInt { n: knr }])];
+              } else if el_types::is_pointer(at) {
+                list += [el::cl(e, "OpSetDbRef", [r, ir::NdInt { n: fpos }, if ftp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { fval }])];
+              } else if el_types::base(at) is TyText {
+                conv_t = stored(e, vars, ex(fval, ftp), at) ?? fval;
+                list += [el::cl(e, "OpSetTextReplace", [r, ir::NdInt { n: fpos }, conv_t])];
+              } else if (el_types::base(at) is TyReference) || el_types::struct_enum_def(el_types::base(at)) >= 0 {
+                sd0 = if el_types::base(at) is TyReference { struct_ref(e, el_types::base(at)) } else { el_types::struct_enum_def(el_types::base(at)) };
+                skt0 = el::def(e, sd0).known_type;
+                list += [el::cl(e, "OpCopyRecord", [fval, el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: skt0 }]), ir::NdInt { n: skt0 }])];
+              } else if at is TyTuple { elems } {
+                tw0 = el_ex_object::tuple_field_set(e, vars, elems, r, fpos, fval, ftp, "tuple_field_set_via_assign");
+                if tw0 != null {
+                  list += [tw0!];
+                }
+              } else {
+                conv_s = stored(e, vars, ex(fval, ftp), at) ?? fval;
+                list += [el_ex_object::set_field(e, cd, a, r, conv_s)];
+              }
             } else {
-              stored(e, vars, ex(fval, ftp), at) ?? fval
-            };
-            list += [el_ex_object::set_field(e, cd, a, r, conv)];
+              if el_types::base(at) is TyVector {
+                list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
+              }
+              conv = if el_types::is_pointer(at) {
+                if ftp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { fval }
+              } else if el_types::base(at) is TyVector || (el_types::base(at) is TyReference) || el_types::struct_enum_def(el_types::base(at)) >= 0 {
+                fval
+              } else {
+                stored(e, vars, ex(fval, ftp), at) ?? fval
+              };
+              list += [el_ex_object::set_field(e, cd, a, r, conv)];
+            }
             found += [fname];
           }
         }
@@ -1377,16 +1455,18 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
       _ => {}
     }
   }
-  for a in def.attributes {
-    if a.constant || found.contains(a.name) {
-      continue;
-    }
-    dflts = el_ex_into::field_default(e, vars, cd, a#index, r, 0);
-    if dflts != null {
-      list += dflts!;
+  if !has_base {
+    for a in def.attributes {
+      if a.constant || found.contains(a.name) {
+        continue;
+      }
+      dflts = el_ex_into::field_default(e, vars, cd, a#index, r, 0);
+      if dflts != null {
+        list += dflts!;
+      }
     }
   }
-  obj_tp = if el::def(e, cd).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, cd).parent, is_ref: true, dep: [w] } } else { ir::TyReference { n: cd, dep: [w] } };
+  obj_tp = if el::def(e, cd).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, cd).parent, is_ref: true, dep: [w] } } else if el::def(e, cd).def_type == el::DT_ENUM { ir::TyEnum { n: cd, is_ref: true, dep: [w] } } else { ir::TyReference { n: cd, dep: [w] } };
   el_ir::v_block(list + [r], obj_tp, "Object")
 }
 

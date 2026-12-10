@@ -2057,7 +2057,9 @@ pub struct RangeWalk {
   pub empty: boolean,
   // The walk's type, `in_type`: a start of a declared narrow width (`u8`) where the walk stays
   // inside it, else the count type.
-  pub elem: ir::TypeT
+  pub elem: ir::TypeT,
+  pub lo_raw: ir::Node = ir::NdNull,
+  pub hi_raw: ir::Node = ir::NdNull
 }
 
 // `parse_in_range_body` for `lo..hi` with a literal start of zero or more and an exclusive end:
@@ -2078,6 +2080,9 @@ pub fn plain_enum_source(e: el::El, vars: el_vars::Vars, source: integer) -> int
     _ => -1
   }
 }
+
+// port: objects.rs REV_OPEN_RANGE (`@FR-I-RangeFrom`), the loop's and the cursor's words alike.
+pub REV_OPEN_RANGE = "rev(a..) has no start — give the range an end bound (`rev(a..b)` or `rev(a..=b)`)";
 
 pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev: boolean = false) -> RangeWalk? {
   whole_enum = plain_enum_source(e, vars, source);
@@ -2109,6 +2114,30 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   } else {
     el_ex_assign::expression(e, vars, lo_n!)
   };
+  // A start that is a `&` parameter walks the value it holds when the loop starts
+  // (`@FR-I-Range`): the parameter reads as that value.
+  match l.tp {
+    TyRefVar { inner: lri } => { l = ex(l.code, lri); },
+    _ => {}
+  }
+  // `rev(a..)` (`@FR-I-RangeFrom`): over integers or characters there is no last value to start
+  // from, so it is refused, in the words the cursor spelling uses; a plain enum's open end is its
+  // last variant (`@FR-I-Enum`).
+  if rev && hi_n == null && whole_enum < 0 && !(match el_types::base(l.tp) { TyEnum { is_ref } => !is_ref, _ => false }) {
+    if !e.first_pass {
+      el::diag_error(e, e.p.nodes[source].at, REV_OPEN_RANGE);
+    }
+    return null;
+  }
+  // A range of characters walks their code points and yields each as a character (`@FR-I-Range`).
+  char_r = el_types::base(l.tp) is TyCharacter;
+  if char_r {
+    if hi_n == null {
+      el::refuse(e, "an open range of characters");
+      return null;
+    }
+    l = ex(el::cl(e, "OpConvIntFromCharacter", [l.code]), if l.tp is TyOptional { ir::TyOptional { inner: int_t } } else { int_t });
+  }
   enum_d = if whole_enum >= 0 {
     whole_enum
   } else {
@@ -2128,6 +2157,9 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   } else if enum_d >= 0 {
     eh = el_ex_assign::expression(e, vars, hi_n!);
     ex(el::cl(e, "OpConvIntFromEnum", [eh.code]), wide_t)
+  } else if char_r {
+    ch = el_ex_assign::expression(e, vars, hi_n!);
+    ex(el::cl(e, "OpConvIntFromCharacter", [ch.code]), int_t)
   } else if open && narrow_spec != null {
     ex(ir::NdLong { n: narrow_spec!.max }, el_types::without_deps(el_types::base(l.tp)))
   } else if open {
@@ -2136,6 +2168,13 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     el_ex_assign::expression(e, vars, hi_n!)
   };
   if (!el_types::is_unknown(l.tp) && !(el_types::base(l.tp) is TyInteger)) || (!el_types::is_unknown(h.tp) && !(el_types::base(h.tp) is TyInteger)) {
+    why = range_start_refusal(e, l.tp);
+    if why != null {
+      if !e.first_pass {
+        el::diag_error(e, e.p.nodes[source].at, why!);
+      }
+      return null;
+    }
     el::refuse(e, "a range over this type: {type_kind(l.tp)}");
     return null;
   }
@@ -2161,6 +2200,9 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   }
   if enum_d >= 0 {
     elem_t = ir::TyEnum { n: enum_d, is_ref: false, dep: [] };
+  }
+  if char_r {
+    elem_t = ir::TyCharacter;
   }
   // (An open range from a computed start holds its end too, `_range_end_N = i64::MAX`.)
   if open && lc == null && enum_d < 0 {
@@ -2231,9 +2273,9 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
       rls += [el_ir::v_set(idx, el::cl(e, "OpMinInt", [i, ir::NdInt { n: 1 }]))];
       rls += [el_ir::v_if(el::cl(e, "OpLtInt", [i, lo_node]), ir::NdBreak { n: 0 }, ir::NdNull)];
     }
-    rls += [if enum_d >= 0 { el::cl(e, "OpCastEnumFromInt", [i]) } else { i }];
+    rls += [range_item(e, i, enum_d, char_r)];
     rend = match el_ir::unspan(h.code) { NdVar { n } => if incl { -1 } else { n }, _ => -1 };
-    return RangeWalk { lo: lc, end_var: rend, prelude: prelude, steps: rls, counter: rcounter, next_init: rnext, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t };
+    return RangeWalk { lo: lc, end_var: rend, prelude: prelude, steps: rls, counter: rcounter, next_init: rnext, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code };
   }
   // `plain_init`: only an `i32` literal start (`Value::Int`) seeds the counter at `lo - 1`; a
   // 64-bit literal takes the `next` counter, as a computed start does.
@@ -2259,9 +2301,91 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     ls += [el_ir::v_if(el::cl(e, cmp, [hi_node, n_v]), ir::NdBreak { n: 0 }, ir::NdNull)];
     ls += [el_ir::v_set(idx, n_v), el_ir::v_set(nx, el::cl(e, "OpAddInt", [n_v, ir::NdInt { n: 1 }]))];
   }
-  ls += [if enum_d >= 0 { el::cl(e, "OpCastEnumFromInt", [i]) } else { i }];
+  ls += [range_item(e, i, enum_d, char_r)];
   end_var = match el_ir::unspan(h.code) { NdVar { n } => if incl { -1 } else { n }, _ => -1 };
-  RangeWalk { lo: lc, end_var: end_var, prelude: prelude, steps: ls, counter: counter, next_init: if next_init == null { [] } else { [next_init!] }, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t }
+  RangeWalk { lo: lc, end_var: end_var, prelude: prelude, steps: ls, counter: counter, next_init: if next_init == null { [] } else { [next_init!] }, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code }
+}
+
+// `@FR-I-Range`, `@FR-I-RangeFrom`, `@FR-I-Enum` — why a range cannot start at a value of `tp`,
+// or null when it can.  A range walks integers, characters and the variants of an enum without
+// fields; a fielded enum or one of its variants gets `(I-Enum)`'s refusal.  Only the value kinds
+// no range rule names are refused here; the rest are left to the lowering.
+pub fn range_start_refusal(e: el::El, tp: ir::TypeT) -> text? {
+  t = tp;
+  while true {
+    match t {
+      TyRefVar { inner } => { t = inner; },
+      TyRewritten { inner } => { t = inner; },
+      _ => { break; }
+    }
+  }
+  fielded = match t {
+    TyEnum { n: fe, is_ref } => if is_ref { fe } else { -1 },
+    TyReference { n: rd } => if el::def(e, rd).def_type == el::DT_ENUM_VALUE { el::def(e, rd).parent } else { -1 },
+    _ => -1
+  };
+  if fielded >= 0 {
+    return "`for` walks the variants of an enum without fields, and `{el::def(e, fielded).name}`'s variants carry fields — `type_of(x).variants` lists their names";
+  }
+  listed = match t {
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyText => true,
+    TyReference => true,
+    TyVector => true,
+    TyIterator => true,
+    TySorted => true,
+    TyIndex => true,
+    TyRadix => true,
+    TyTrie => true,
+    TyHash => true,
+    TyFunction => true,
+    TyTuple => true,
+    _ => false
+  };
+  if listed {
+    return "a range walks integers, characters or the variants of an enum without fields, and this one starts at a `{el_dispatch::source_type_name(e, t)}`";
+  }
+  null
+}
+
+// `@FR-Slice-Value` — `s[rev(a..b)]` of a text: `rev` reverses a range, a vector, a sorted or an
+// index, never a text slice.  True when `n` is such a slice, after its diagnostic.  The base is
+// read without elaborating it (a named local or a literal), so nothing is elaborated twice.
+pub fn rev_text_slice(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  inner = match e.p.nodes[n] { SIterWrap { kind: wk, e: wi } => if wk == "rev" { wi } else { null }, _ => null };
+  if inner == null {
+    return false;
+  }
+  base = match e.p.nodes[inner!] { SIndex { e: ib, range } => if range { ib } else { null }, _ => null };
+  if base == null {
+    return false;
+  }
+  is_text = match e.p.nodes[base!] {
+    SString => true,
+    SText => true,
+    SName { name: bn, member: bm } => bm == "" && el_vars::var(vars, bn) >= 0 && (el_types::base(el_vars::tp(vars, el_vars::var(vars, bn))) is TyText),
+    _ => false
+  };
+  if !is_text {
+    return false;
+  }
+  if !e.first_pass {
+    el::diag_error(e, e.p.nodes[n].at, "a text slice is not reversed — `rev` reverses a range, a vector, a sorted or an index; collect the characters first: `rev([for c in s[a..b] {{ c }}])`");
+  }
+  true
+}
+
+// The value a range walk yields from its counter: the variant, the character, or the integer.
+fn range_item(e: el::El, i: ir::Node, enum_d: integer, char_r: boolean) -> ir::Node {
+  if enum_d >= 0 {
+    el::cl(e, "OpCastEnumFromInt", [i])
+  } else if char_r {
+    el::cl(e, "OpConvCharacterFromInt", [i])
+  } else {
+    i
+  }
 }
 
 // The statements that start a range walk: the hoisted bounds, `_next_N`'s first value, the index.
@@ -2287,6 +2411,8 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   lv = loop_var(vars, h.src_id, h.id, int_t);
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
+  record_loop_source_places(e, vars, rw.lo_raw);
+  record_loop_source_places(e, vars, rw.hi_raw);
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::range_steps_last(e, rw.steps));
   fc = loop_filter(e, vars, h.filter);
   facts = el_ex_proof::assume_range(vars, rw.lo, rw.end_var, lv);
@@ -2498,6 +2624,8 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
   vars.reversed += [lv];
+  record_loop_source_places(e, vars, rw.lo_raw);
+  record_loop_source_places(e, vars, rw.hi_raw);
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::range_steps_last(e, rw.steps));
   fc = loop_filter(e, vars, h.filter);
   facts = el_ex_proof::assume_range(vars, rw.lo, rw.end_var, lv);

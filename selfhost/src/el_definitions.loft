@@ -1376,7 +1376,9 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
       }
       if bound {
         parse_fields(e, td, fields);
-        el_types::refresh_instances(e, td);
+        if template_is_regular(e, td, fields, [], false, at) {
+          el_types::refresh_instances(e, td);
+        }
       } else {
         el::refuse(e, "a value struct or a struct template");
       }
@@ -1384,7 +1386,7 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
       return;
     }
     td = el::def_nr(e, name);
-    if td < 0 || el::def(e, td).def_type != el::DT_TYPE_TEMPLATE || len(el::def(e, td).type_params) != len(tvars) {
+    if td < 0 || el::def(e, td).def_type != el::DT_TYPE_TEMPLATE || len(el::def(e, td).type_params) != len(tvars) || e.refused_type_templates.contains(td) {
       return;
     }
     saved_tv = e.type_vars;
@@ -2298,7 +2300,7 @@ fn parse_enum(e: el::El, at: integer, name: text, tvars: vector<integer>, varian
       }
     } else {
       tparams = el::def(e, d).type_params;
-      if len(tparams) != len(tvars) {
+      if len(tparams) != len(tvars) || e.refused_type_templates.contains(d) {
         e.type_vars = saved_tv;
         return;
       }
@@ -2314,12 +2316,138 @@ fn parse_enum(e: el::El, at: integer, name: text, tvars: vector<integer>, varian
   }
   parse_enum_values(e, d, variants);
   if len(tvars) > 0 {
-    el_types::refresh_instances(e, d);
+    if !e.first_pass || template_is_regular(e, d, [], variants, true, at) {
+      el_types::refresh_instances(e, d);
+    }
   }
   if e.first_pass {
     el::complete_definition(e, d);
   }
   e.type_vars = saved_tv;
+}
+
+// `@FR-G-Regular` (`src/parser/definitions.rs:8781-8855`): a generic struct or enum may name
+// itself in its fields only at its own type variables, unchanged (`kids: vector<Tree<T>>`).
+fn irregular_self_instance(e: el::El, d_nr: integer, own: vector<integer>, t: ir::TypeT) -> integer {
+  bt = el_types::base(t);
+  match bt {
+    TyReference { n: r } => {
+      if r >= 0 && el::def(e, r).instance_of == d_nr {
+        args = el::def(e, r).instance_args;
+        is_own = len(args) == len(own);
+        for a in args {
+          if is_own {
+            ad = match el_types::base(a) { TyReference { n: an } => an, _ => -1 };
+            if ad != (own[a#index] ?? -2) {
+              is_own = false;
+            }
+          }
+        }
+        if !is_own {
+          return r;
+        }
+      }
+    },
+    TyEnum { n: r } => {
+      if r >= 0 && el::def(e, r).instance_of == d_nr {
+        args = el::def(e, r).instance_args;
+        is_own = len(args) == len(own);
+        for a in args {
+          if is_own {
+            ad = match el_types::base(a) { TyReference { n: an } => an, _ => -1 };
+            if ad != (own[a#index] ?? -2) {
+              is_own = false;
+            }
+          }
+        }
+        if !is_own {
+          return r;
+        }
+      }
+    },
+    _ => {}
+  }
+  match t {
+    TyOptional { inner } => irregular_self_instance(e, d_nr, own, inner),
+    TyRefVar { inner } => irregular_self_instance(e, d_nr, own, inner),
+    TyRewritten { inner } => irregular_self_instance(e, d_nr, own, inner),
+    TyVector { inner } => irregular_self_instance(e, d_nr, own, inner),
+    TyIterator { step, inner } => {
+      s = irregular_self_instance(e, d_nr, own, step);
+      if s >= 0 { s } else { irregular_self_instance(e, d_nr, own, inner) }
+    },
+    TyTuple { elems } => {
+      for m in elems {
+        r = irregular_self_instance(e, d_nr, own, m);
+        if r >= 0 {
+          return r;
+        }
+      }
+      -1
+    },
+    TyFunction { args, result } => {
+      for a in args {
+        r = irregular_self_instance(e, d_nr, own, a);
+        if r >= 0 {
+          return r;
+        }
+      }
+      irregular_self_instance(e, d_nr, own, result)
+    },
+    _ => -1
+  }
+}
+
+fn template_is_regular(e: el::El, d_nr: integer, fields: vector<integer>, variants: vector<integer>, is_enum: boolean, decl_at: integer) -> boolean {
+  own = el::def(e, d_nr).type_params;
+  owners: vector<integer> = [d_nr];
+  if is_enum {
+    for cd in e.b.data.definitions {
+      if cd.def_type == el::DT_ENUM_VALUE && cd.parent == d_nr {
+        owners += [cd#index];
+      }
+    }
+  }
+  for owner in owners {
+    for a in el::def(e, owner).attributes {
+      ft = a.typedef[0] ?? ir::TyVoid;
+      if ft is TyRoutine {
+        continue;
+      }
+      irr = irregular_self_instance(e, d_nr, own, ft);
+      if irr < 0 {
+        continue;
+      }
+      if !e.refused_type_templates.contains(d_nr) {
+        e.refused_type_templates += [d_nr];
+      }
+      tname = el::def(e, d_nr).name;
+      vnames = [for p in own { el_dispatch::source_type_name(e, ir::TyReference { n: p, dep: [] }) }];
+      regular = "{tname}<{join(vnames, ", ")}>";
+      shown = el_dispatch::source_type_name(e, ir::TyReference { n: irr, dep: [] });
+      at = decl_at;
+      if owner == d_nr {
+        for fn0 in fields {
+          match e.p.nodes[fn0] {
+            SFieldDecl { at: fat, name: fnm } => if fnm == a.name { at = fat; },
+            _ => {}
+          }
+        }
+      } else {
+        vnm = el::def(e, owner).name;
+        for vn0 in variants {
+          match e.p.nodes[vn0] {
+            SVariant { at: vat, name: snm } => if snm == vnm { at = vat; },
+            _ => {}
+          }
+        }
+      }
+      kind = if is_enum { "an enum" } else { "a struct" };
+      el::diag_error(e, at, "`{shown}` inside `{regular}` has no finite set of instances — {kind} may name itself only at its own type variables, unchanged: `{regular}`");
+      return false;
+    }
+  }
+  true
 }
 
 // The token closing the type-variable header that opens after name token `nt` (its `>`).

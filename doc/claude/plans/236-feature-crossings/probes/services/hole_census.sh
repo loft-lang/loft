@@ -9,6 +9,7 @@
 # Usage: hole_census.sh <instrumented loft> <tree> [extra --lib args…]
 # Compiles every non-test .loft of <tree> with --dump, every directory of the tree a --lib;
 # prints files compiled / failed, distinct holes, and the nullable ones.
+case "${1:-}" in -h|--help) sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0 ;; esac
 L=$1; T=$(realpath "$2"); shift 2; cd "$T" || exit 1
 own=$(find . -name '*.loft' -printf '%h\n' | sort -u | sed 's|^|--lib |' | tr '\n' ' ')
 h=$(mktemp); ok=0; bad=0
