@@ -502,17 +502,15 @@ pub struct Bundle {
 // the ones marked `#test` when it marks any; a file that marks none keeps, for this release,
 // the `test_*` narrowing the name used to give; with neither, every function stays.
 pub fn narrow_to_tests(data: Data, fns: vector<integer>) -> vector<integer> {
-  marked: vector<integer> = [];
-  named: vector<integer> = [];
-  for f in fns {
-    if data.definitions[f]!.test_mark {
-      marked += [f];
-    }
-    if data.definitions[f]!.name.starts_with("n_test_") {
-      named += [f];
-    }
-  }
-  if len(marked) > 0 { marked } else if len(named) > 0 { named } else { fns }
+  any_marked = len([for f in fns if data.definitions[f]!.test_mark { f }]) > 0;
+  any_named = len([for f in fns if data.definitions[f]!.name.starts_with("n_test_") { f }]) > 0;
+  [for f in fns if is_test(data.definitions[f]!, any_marked, any_named) { f }]
+}
+
+// Whether `d` is a test of a file that marks some function (`any_marked`) or names one
+// `test_*` (`any_named`): the mark when there is one, else the name, else every function.
+fn is_test(d: Definition, any_marked: boolean, any_named: boolean) -> boolean {
+  if any_marked { d.test_mark } else if any_named { d.name.starts_with("n_test_") } else { true }
 }
 
 // @FTR-078 — the compiler's whole IR vocabulary written as loft types: 24 `Type` variants,
