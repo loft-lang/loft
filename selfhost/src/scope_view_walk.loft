@@ -1487,43 +1487,61 @@ struct Env {
 // the parser registers it while it builds that `Set`.
 fn loop_step_view_places(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<StepPlace> {
   out: vector<StepPlace> = [];
-  step_sets_in(b, code, f, out);
+  step_sets_in(b, code, f, code, out);
   out
 }
 
-fn step_sets_in(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<StepPlace>) {
+fn step_sets_in(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
   match scope_fn::unspan(n) {
     NdSet { var, inner } => if own::is_loop_step_view(f, var) {
-      step_reads_in(b, f, inner, var, out);
+      step_reads_in(b, f, code, inner, var, out);
     },
     _ => {}
   }
   for c in scope_fn::children(n) {
-    step_sets_in(b, c, f, out);
+    step_sets_in(b, c, f, code, out);
   }
 }
 
-fn step_reads_in(b: ir::Bundle, f: ir::Function, n: ir::Node, step: integer, out: vector<StepPlace>) {
+// The value a held loop source `_vector_N` is first bound to: the loop's source expression
+// (`src_exprs`), which the parser hands `register_loop_step_view` beside the step's own reads.
+fn first_set_of(n: ir::Node, v: integer) -> ir::Node {
+  match scope_fn::unspan(n) {
+    NdSet { var, inner } => if var == v {
+      return inner;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    r = first_set_of(c, v);
+    if !(r is NdNull) {
+      return r;
+    }
+  }
+  ir::NdNull
+}
+
+fn step_reads_in(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, step: integer, out: vector<StepPlace>) {
   match scope_fn::unspan(n) {
     NdCall { def_nr, args } => {
       name = scope_args::def_name(b, def_nr);
       if (name == "OpGetVectorNullable" || name == "OpVectorRefNullable") && len(args) > 0 {
-        add_step_place(b, f, args[0]!, step, out);
+        add_step_place(b, f, code, args[0]!, step, out);
       } else if (name == "OpStep" || name == "OpStepKey") && len(args) >= 2 {
-        add_step_place(b, f, args[1]!, step, out);
+        add_step_place(b, f, code, args[1]!, step, out);
       }
     },
     _ => {}
   }
   for c in scope_fn::children(n) {
-    step_reads_in(b, f, c, step, out);
+    step_reads_in(b, f, code, c, step, out);
   }
 }
 
 // `add_expr`: a sorted, hash, spatial or trie range reads its collection argument; the place is
 // `named_place_depth`'s (a bare variable is the whole of it, `OpWalkVec` peeled) one element
 // read deeper.
-fn add_step_place(b: ir::Bundle, f: ir::Function, e: ir::Node, step: integer, out: vector<StepPlace>) {
+fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, step: integer, out: vector<StepPlace>) {
   inner = scope_fn::unspan(e);
   // The parser registers the places before `isolate_replaced_walk_sources` (walk_replace.rs)
   // steps the walk through `if __walk_rep_N == 0 { source } else { __walk_cp_N }`: the
@@ -1542,6 +1560,16 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, e: ir::Node, step: integer, ou
       nm = scope_args::def_name(b, def_nr);
       if len(args) > 0 && (nm == "n_hash_sorted" || nm == "n_hash_unsorted" || nm == "n_spatial_range" || nm == "n_trie_prefix" || nm == "OpWalkVec") {
         inner = scope_fn::unspan(args[0]!);
+      }
+    },
+    _ => {}
+  }
+  match inner {
+    NdVar { n: held } => if held >= 0 && held < len(f.variables) && f.variables[held]!.iteration_source {
+      src = first_set_of(code, held);
+      from_copy = match scope_fn::unspan(src) { NdVar { n: cv } => scope_fn::name(f, cv).starts_with("__walk_cp_"), _ => false };
+      if !(src is NdNull) && !from_copy {
+        add_step_place(b, f, code, src, step, out);
       }
     },
     _ => {}
