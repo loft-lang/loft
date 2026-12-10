@@ -359,6 +359,9 @@ pub struct Vars {
   pub boxed_tuple_at: integer = -1,
   // The subject node of the `match` being read: its temp is named for this site.
   pub match_site: integer = -1,
+  // The hole a format is rendering, by its expression's node: the site its subject's temp is
+  // named for (`site_temp`); -1 outside a hole's own rendering.
+  pub hole_site: integer = -1,
   // `match_cursor`: the cursor a cursor match's patterns advance — [cursor variable, its
   // struct, the `pos` attribute, the entry position's variable]; empty outside one.
   pub cursor: vector<integer> = [],

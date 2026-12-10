@@ -3520,9 +3520,9 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
           el::refuse(e, "a formatted slice");
           return ex(ir::NdNull, ir::TyText { dep: [] });
         }
-        // (A value whose struct has an `operator to_text` owns its spec: read RAW, one token,
-        // instead of the width/radix grammar.)
-        f = if custom_format(e, x.tp) { raw_spec(e, spec, spec_end) } else { hole_spec(e, vars, spec, spec_end) };
+        // (A value whose type's `operator to_text` takes a spec owns it: its field-shaping front
+        // pads the text, the rest reaches the operator as written.)
+        f = if custom_format(e, x.tp) { owned_spec(e, vars, spec, spec_end) } else { hole_spec(e, vars, spec, spec_end) };
         if f == null {
           return ex(ir::NdNull, ir::TyText { dep: [] });
         }
@@ -3534,7 +3534,9 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
         // (Registered where this hole ends — before the text after it — not at the string's end.)
         after = if h#index + 1 < len(parts) - 1 { (parts[h#index + 1] ?? 1) - 1 } else { last };
         vector_row_def(e, tp, string_end(e, after));
+        vars.hole_site = he;
         append_spec(e, vars, list, var, x.code, tp, stack, f!);
+        vars.hole_site = -1;
         s = text_part(e, after);
         if s != "" {
           list += [el::cl(e, if stack { "OpAppendStackText" } else { "OpAppendText" }, [ir::NdVar { n: var }, ir::NdText { s: s }])];
@@ -4083,58 +4085,16 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
         el::refuse(e, "a formatted record of this kind");
         return;
       }
-      // `try_bound_to_text_call`: a struct's `operator to_text(self: S)` renders it — handed a
-      // fresh work text for a hidden `&text` buffer (`p242_to_text_work`) — and
-      // `append_user_text_unless_null` appends its answer unless the record is null, the record
-      // held in a `hole_subject` temp unless it is a place a test may read twice.
-      tts0 = el::def_nr(e, "t_{len(d.name)}{d.name}_#to_text");
-      tts = if f.radix < 0 { -1 } else if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(d.name)}{d.name}_to_text") };
-      if tts >= 0 {
-        ttd = el::def(e, tts);
-        names_self = match ttd.attributes[0] ?? el::attribute("", ir::TyVoid) { _ => match (ttd.attributes[0] ?? el::attribute("", ir::TyVoid)).typedef[0] ?? ir::TyVoid { TyReference { n: sn } => sn == n, _ => false } };
-        if !names_self || !ttd.operator_form {
-          el::refuse(e, "a formatted record whose `to_text` is no operator of its own");
-          return;
-        }
-        targs: vector<ir::Node> = [val];
-        for ta in ttd.attributes {
-          if ta#index == 0 {
-            continue;
-          }
-          match ta.typedef[0] ?? ir::TyVoid {
-            TyRefVar { inner: _ } => {
-              // (`caller_text_buf`: a `__work_c<n>` of its own — the function's `&text` work
-              // text is the buffer its tail format writes into.)
-              twv = el_vars::caller_text_buf(vars);
-              targs += [el_ir::v_block([el_ir::v_set(twv, ir::NdText { s: "" }), el::cl(e, "OpCreateStack", [ir::NdVar { n: twv }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [twv] }, "p242_to_text_work")];
-            },
-            TyText { dep: _ } => {
-              // The user's `spec: text`: the hole's raw spec.
-              targs += [ir::NdText { s: f.spec }];
-            },
-            _ => {
-              el::refuse(e, "a formatted record whose `to_text` takes a spec");
-              return;
-            }
-          }
-        }
-        subj = val;
-        if !el_ex_name::repeatable_place(e, el_ir::unspan(val)) {
-          hs = el_vars::create_unique(vars, "hole_subject", (ttd.attributes[0] ?? el::attribute("", ir::TyVoid)).typedef[0] ?? ir::TyVoid);
-          el_vars::set_defined(vars, hs);
-          list += [el_ir::v_set(hs, val)];
-          subj = ir::NdVar { n: hs };
-          targs[0] = subj;
-        }
-        is_null = el_ir::v_if(el::cl(e, "OpRefIsNull", [subj]), ir::NdBoolean { b: true }, el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [subj])]));
-        null_arm = format_text_as(e, start, w, el::cl(e, "OpConvTextFromNull", []), f);
-        value_arm = format_text_as(e, start, w, ir::NdCall { def_nr: tts, args: targs }, f);
-        list += [el_ir::v_if(is_null, null_arm, value_arm)];
+      if user_text(e, vars, list, start, w, val, tp, n, f) {
         return;
       }
       list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: d.known_type }, ir::NdInt { n: db }])];
     },
     TyEnum { n, is_ref } => {
+      // An enum's own `operator to_text` renders it as a struct's does (`@FR-F-Render`, @C177).
+      if user_text(e, vars, list, start, w, val, tp, n, f) {
+        return;
+      }
       kt = el::def(e, n).known_type;
       if kt == el_schema::NO_TYPE || !is_ref {
         list += [format_text_as(e, start, w, el::cl(e, "OpCastTextFromEnum", [val, ir::NdInt { n: kt }]), f)];
@@ -4186,6 +4146,87 @@ pub fn format_fp(e: el::El, op: text, w: ir::Node, val: ir::Node, f: Fmt) -> ir:
 }
 
 // `Parser::append_data_text`: the value, the width, the alignment, the pad byte.
+// `try_bound_to_text_call` + `append_user_text_unless_null`: a type's own `operator to_text`
+// renders it — a struct's, an enum's, and a variant held as itself takes its enum's
+// (`display_owner`, `@FR-F-Render`, @C177) — handed a fresh work text for a hidden `&text`
+// buffer (`p242_to_text_work`), its answer appended unless the value is null, the value held in
+// a `hole_subject` temp unless it is a place a test may read twice.  False when the type has no
+// such operator and the built-in rendering stands; true when it appended or refused.
+fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text, w: ir::Node, val: ir::Node, tp: ir::TypeT, n: integer, f: Fmt) -> boolean {
+  o = if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { el::def(e, n).parent } else { n };
+  od = el::def(e, o);
+  tts0 = el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text");
+  tts = if f.radix < 0 { -1 } else if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(od.name)}{od.name}_to_text") };
+  if tts < 0 {
+    return false;
+  }
+  ttd = el::def(e, tts);
+  names_self = match ttd.attributes[0] ?? el::attribute("", ir::TyVoid) { _ => match (ttd.attributes[0] ?? el::attribute("", ir::TyVoid)).typedef[0] ?? ir::TyVoid { TyReference { n: sn } => sn == o, TyEnum { n: sn } => sn == o, _ => false } };
+  if !names_self || !ttd.operator_form {
+    if od.def_type != el::DT_STRUCT {
+      // An enum's plain `to_text` is not its rendering (`render_override`): the built-in one is.
+      return false;
+    }
+    el::refuse(e, "a formatted record whose `to_text` is no operator of its own");
+    return true;
+  }
+  targs: vector<ir::Node> = [val];
+  for ta in ttd.attributes {
+    if ta#index == 0 {
+      continue;
+    }
+    match ta.typedef[0] ?? ir::TyVoid {
+      TyRefVar { inner: _ } => {
+        // (`caller_text_buf`: a `__work_c<n>` of its own — the function's `&text` work
+        // text is the buffer its tail format writes into.)
+        twv = el_vars::caller_text_buf(vars);
+        targs += [el_ir::v_block([el_ir::v_set(twv, ir::NdText { s: "" }), el::cl(e, "OpCreateStack", [ir::NdVar { n: twv }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [twv] }, "p242_to_text_work")];
+      },
+      TyText { dep: _ } => {
+        // The user's `spec: text`: the hole's raw spec.
+        targs += [ir::NdText { s: f.spec }];
+      },
+      _ => {
+        el::refuse(e, "a formatted record whose `to_text` takes a spec");
+        return true;
+      }
+    }
+  }
+  subj = val;
+  if !el_ex_name::repeatable_place(e, el_ir::unspan(val)) {
+    // `@FR-O-Borrow-Final`: the holder takes the subject's borrows, so it views the record
+    // and releases nothing; a value struct's holder owns the copy its bind makes
+    // (`@FR-B-Copy`), and a fresh call result has no borrow to take (P5-D7).
+    hpt = (ttd.attributes[0] ?? el::attribute("", ir::TyVoid)).typedef[0] ?? ir::TyVoid;
+    hcopies = match el_types::base(hpt) { TyReference { n: hvn } => e.value_structs.contains(hvn), _ => false };
+    if !hcopies && len(el_types::deps(tp)) > 0 {
+      hpt = el_types::with_deps(hpt, el_types::deps(tp));
+    }
+    // Named for the hole's site, not by a counter: the first pass mints no subject for a hole
+    // whose type it does not know yet (a struct literal), and a counter handed the next hole's
+    // first-pass name and type to this one (`Function::site_temp`).
+    hs = if vars.hole_site >= 0 { el_ex_match::site_temp(e, vars, "hole_subject", vars.hole_site, hpt) } else { el_vars::create_unique(vars, "hole_subject", hpt) };
+    if hs < 0 {
+      hs = el_vars::create_unique(vars, "hole_subject_late", hpt);
+    }
+    el_vars::set_defined(vars, hs);
+    list += [el_ir::v_set(hs, val)];
+    subj = ir::NdVar { n: hs };
+    targs[0] = subj;
+  }
+  // A plain enum is a byte: its null is the absent discriminant.
+  plain = match el_types::base((ttd.attributes[0] ?? el::attribute("", ir::TyVoid)).typedef[0] ?? ir::TyVoid) { TyEnum { is_ref: pr } => !pr, _ => false };
+  is_null = if plain {
+    el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromEnum", [subj])])
+  } else {
+    el_ir::v_if(el::cl(e, "OpRefIsNull", [subj]), ir::NdBoolean { b: true }, el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [subj])]))
+  };
+  null_arm = format_text_as(e, start, w, el::cl(e, "OpConvTextFromNull", []), f);
+  value_arm = format_text_as(e, start, w, ir::NdCall { def_nr: tts, args: targs }, f);
+  list += [el_ir::v_if(is_null, null_arm, value_arm)];
+  true
+}
+
 pub fn format_text_as(e: el::El, start: text, w: ir::Node, val: ir::Node, f: Fmt) -> ir::Node {
   el::cl(e, "{start}Text", [w, val, f.width, ir::NdInt { n: f.dir }, ir::NdInt { n: f.pad }])
 }
@@ -5000,29 +5041,91 @@ pub fn buffered_loft_call(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
-// `custom_fmt` (@PLN99 Arc B, `@FR-Op-Mark`): a struct whose `to_text` is an operator owns the
-// `{x:spec}` of its holes.
+// `owns_spec` (`@FR-F-Spec`, `@FR-Op-Mark`): a type whose `operator to_text` takes a `spec: text`
+// owns the `{x:spec}` of its holes — a struct's, an enum's, and a variant held as itself takes
+// its enum's (`display_owner`).  A `to_text(self)` without one reads the built-in grammar.
 fn custom_format(e: el::El, t: ir::TypeT) -> boolean {
-  match el_types::base(t) {
-    TyReference { n } => {
-      if el::def(e, n).def_type != el::DT_STRUCT {
-        return false;
-      }
-      tts0 = el::def_nr(e, "t_{len(el::def(e, n).name)}{el::def(e, n).name}_#to_text");
-      tts = if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(el::def(e, n).name)}{el::def(e, n).name}_to_text") };
-      tts >= 0 && el::def(e, tts).operator_form
-    },
-    _ => false
+  n = match el_types::base(t) { TyReference { n: rn } => rn, TyEnum { n: en } => en, _ => -1 };
+  if n < 0 {
+    return false;
   }
+  o = if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { el::def(e, n).parent } else { n };
+  od = el::def(e, o);
+  if od.def_type != el::DT_STRUCT && od.def_type != el::DT_ENUM {
+    return false;
+  }
+  tts0 = el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text");
+  tts = if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(od.name)}{od.name}_to_text") };
+  if tts < 0 || !el::def(e, tts).operator_form {
+    return false;
+  }
+  for a in el::def(e, tts).attributes {
+    if a#index > 0 && el_types::base(a.typedef[0] ?? ir::TyVoid) is TyText {
+      return true;
+    }
+  }
+  false
 }
 
-// The raw spec of a custom-format hole: its first token, as written.
-fn raw_spec(e: el::El, from: integer, to: integer) -> Fmt? {
-  f = plain_fmt();
-  if from < to {
-    f.spec = match e.p.src[from]! { Ident { name: sn } => sn, _ => lex::spell(e.p.src[from]!) };
+// `owned_spec_text`: the spec of a hole whose type owns it, as written — its tokens spelled back.
+fn owned_spec_text(e: el::El, from: integer, to: integer) -> text {
+  out = "";
+  for i in from..to {
+    t = e.p.src[i]!;
+    out += match t {
+      Int { v, zero } => if zero { "0{v}" } else { "{v}" },
+      Float { v, zero } => if zero { "0{v}" } else { "{v}" },
+      Ident { name: sn } => sn,
+      Space => " ",
+      _ => lex::spell(t)
+    };
   }
+  out
+}
+
+// `field_shape` with `owned_spec_text` and `spec_is_data`: the spec a type's own `to_text`
+// takes, its field-shaping front — a fill before an alignment, the alignment, a width that does
+// not start with `0` — taken off and applied to the text it answers (`@FR-F-Spec`); the rest
+// reaches the operator as written.  `:j` is the built-in JSON whatever the type defines
+// (`@FR-F-Mode`), so the built-in grammar reads it.
+fn owned_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt? {
+  raw = owned_spec_text(e, from, to);
+  cs: vector<character> = [for c in raw { c }];
+  f = plain_fmt();
+  at = 0;
+  if len(cs) >= 2 && !(cs[0] >= '0' && cs[0] <= '9') && spec_align(cs[1]) != null {
+    f.pad = cs[0] as integer;
+    f.dir = spec_align(cs[1])!;
+    at = 2;
+  } else if len(cs) >= 1 && spec_align(cs[0]) != null {
+    f.dir = spec_align(cs[0])!;
+    at = 1;
+  }
+  wd = 0;
+  if at < len(cs) && cs[at] != '0' {
+    while at < len(cs) && cs[at] >= '0' && cs[at] <= '9' {
+      wd = wd * 10 + (cs[at] as integer - 48);
+      at += 1;
+    }
+  }
+  rest = "";
+  for k in at..len(cs) {
+    rest += "{cs[k]}";
+  }
+  data = radix_for(if len(rest) > 0 && rest[0] == '#' { rest[1..] } else { rest });
+  if data != null && data! == -1 {
+    return hole_spec(e, vars, from, to);
+  }
+  if wd > 0 {
+    f.width = ir::NdInt { n: wd };
+  }
+  f.spec = rest;
   f
+}
+
+// An alignment character: `<` left (-1), `^` centre (0), `>` right (1).
+fn spec_align(c: character) -> integer? {
+  if c == '<' { -1 } else if c == '^' { 0 } else if c == '>' { 1 } else { null }
 }
 
 // `Parser::rewrite_generic_vector_binds` (control.rs:9491): `@FR-B-Copy` for a type-variable local
