@@ -361,7 +361,12 @@ Each is the owner's; the first two decide how far the rule reaches.
    ruling: closed.
 5. **Is a `const` binding a value?**  **Ruled (owner, 2026-12-10): V1** — the argument
    handed to a `const` parameter is its contents at the call; inside the body the name
-   shares, as `(F-ParamHeap)` says.  A `const` name cannot be written through (the
+   shares, as `(F-ParamHeap)` says.  Confirmed against V2 on meaning alone, the cost of
+   a copy set aside: *"the programmer should always be aware of the fact that we return a
+   record here that is stored elsewhere … semantics leans towards letting const be a
+   limitation inside the function and not 'we get a copy of a small part of something
+   else'."*  So `const` is a promise the function makes — it does not write through the
+   name — and not a guarantee it is given.  A `const` name cannot be written through (the
    write, and handing it to a parameter that is not `const`, are refused), so what tells
    *shares* from *holds the contents it was handed* is a write by another route.  There
    are two kinds of route, and the cells keep them apart (`c01`–`c07`, both backends):
