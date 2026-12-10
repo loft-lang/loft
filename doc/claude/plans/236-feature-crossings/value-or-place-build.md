@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN236 — the value or the place: the build
 
-**Status: steps written, nothing built.**  The rulings are in
+**Status: steps written (sixteen), nothing built.**  The rulings are in
 [value-or-place.md](value-or-place.md) (owner, 2026-12-10); this file turns them into steps
 for the builder stream.  The sites below were located by a read of `tuxedo-loft2` at
 `a3d38b08` and are pointers, not a verified diff: each step starts by opening them.
@@ -82,6 +82,8 @@ No link form for a loop variable is added (point 10).
 | **9 — a `&` parameter is not re-pointed** (VP-R8); **a closure writes what the body may** (VP-R9) | `a = &b` on a `&` parameter refused; a local link re-points as before.  In a closure: `=` on a captured plain parameter, loop variable or capture refused, `⊕=` and a part write as in the body; a captured `&` scalar is written through; the scalar loop variable answers (VP-D9) | `parser/places.rs::check_bind_spelling`, `parser/expressions.rs::repoint_slot_param`, `scopes/view_walk.rs::link_set_repoints`; `parser/vectors.rs::reject_rebound_heap_parameter_captures` (its reason), `flip_scalars_to_box_types` (:3393); `parser/closures.rs` | `s07`, `s12`, `s13` refused, `s08`, `s14` unchanged; `l04` refused with the new reason, `l05` and `f05`'s second loop refused; `f01`–`f04`, `f06` unchanged; `f07`: `3 3`; `f09` answers on both backends; P17's `capture_matrix.py` re-run, its captured-parameter cells as ruled | M |
 | **10 — two forms go** (VP-R10) | `-> const &T` and `-> &const T` refused, the message naming `-> T`; a `&` at a store into a `reference<T>` field refused, the message naming the store without it | `parser/definitions.rs::parse_return_type` (:5775), `parser/call_args.rs` (:173, :240), `parser/control.rs` (:4104, the hint that offers it); `parser/operators.rs::parse_primary` (:2586), `parser/objects.rs::parse_object_field` | `s04`, `s05` refused and `-> T` answers `1 1`; `s06` refused with `&`, `111 12` without; step 0's list for both kinds empty here | S |
 | **10a — a `&` nothing uses is said, not refused** (VP-R11) | The refusal *"has & but is never modified"* goes.  One diagnostic wherever the program would mean the same without the `&` — only read, only parts written, only appended to — worded as meaning: *`p` is never replaced here, and `&` allows a caller's variable to be*.  Not said of an implementation of an interface method or of a function used as a function value of a `&` type, which do not mean the same without it.  Its tier is `warning` (owner): it gates wherever `LOFT_DENY_WARNINGS=1` is set, so in every library's checks and in this repository's | the site of *"has & but is never modified"* (not located: grep the message); `slow-reference-parameter`'s emit site; their selfhost counterparts in `post_scope_lints.loft` | `a01` compiles and is told; `a02` and `a03` are told in the same words; `a04`, and a scalar or a text written through `&` (a cell to add), are not told; `a05` compiles and is not told, `a06` still refused; `LOFT_DENY_WARNINGS=1 loft --check` fails on `a01`–`a03`; this repository, `lib/` and `selfhost/` are clean of it before the step lands (step 0 counts them) | S |
+| **10b — the `&` parameters of this repository are made true** | Before 10a gates: every `&` parameter in `lib/`, `selfhost/`, `default/` and the tests that the program would mean the same without loses its `&`, or the function is given the replace it was declared for.  A first count needs no new code: `slow-reference-parameter` is said today of the parts-only case, so a check run over those sources is a lower bound (the read-only case is refused already, the append-only one is not said yet); step 0's count is the whole | every `fn` with a `&` parameter — 363 in `lib/` and `selfhost/` by a `grep` | the lower bound and step 0's count recorded here; after the step, `LOFT_DENY_WARNINGS=1` over `lib/`, `selfhost/` and the suite is green with 10a on; each removed `&` leaves its callers' answers as they were (the function's own tests, `lil_check.py` on the programs it touches) | S–M |
+| **10c — the advices are re-read against the tier** | DIAGNOSTICS.md's tier test gains its second half: a diagnostic gates where ignoring it can give a wrong result, or where the code tells its reader something the program does not mean.  Every `advice` code is read against that sentence and moved to `warning` where it holds; each move is its own commit, with the sources of this repository cleaned first | DIAGNOSTICS.md's code index (every row of tier `advice`); `Diagnostics::add_at_coded` and each code's emit site; `tests/e1_code_set.rs` | a table in DIAGNOSTICS.md: each advice code, the sentence it is judged by, kept or moved; for each moved code a cell that passes plainly and fails under `LOFT_DENY_WARNINGS=1`; `lib/`, `selfhost/` and the suite green with it on | M |
 | **11 — the rule texts** | `(F-ParamRebind)`, `(I-Item)`'s last clause, `(P-Cap-View)`'s last sentence and @C194 withdrawn; `(Op-Compound)` restated; the shared binding beside `&τ` in binding.md and types.md; `(I-Item)`'s disturbance clause; `(F-ParamHeap)` and `(E-Left)` for VP-R5; `(B-Ref-Intro)`, `(B-Ref-Repoint)`, `(B-RefType-Return)`, `(B-Ref-StoredRef)`, `(B-Ref-AnnotationOnly)` for VP-R7, R8, R10; `(L-CapWrite)` for VP-R9.  Each VP-R gets its `@C` id (`./scripts/idx next-decision`), its entry and a falsified guard | `doc/claude/formal/` (calls, binding, iteration, operational, closures, collections); `DESIGN_DECISIONS_*.md` | `scripts/rule_tags.py check` and `coverage`; `make decisions` owes nothing for the new ids; `make rule-coverage` | M |
 | **12 — the crossing pass** | The plan's own method on the built rule: idioms from outside loft that assign a parameter or a loop variable, the neighbouring rules, every configuration | `probes/value-or-place/` | no cell open; recorded in value-or-place.md's status | S–M |
 
@@ -92,7 +94,9 @@ No link form for a loop variable is added (point 10).
 `⊕=` must mean VP-R2 before `=` is refused, or a program that moves from `p = p + q` to
 `p += q` changes its answer twice.  `3`, `4` and `8` are one arc and are meant for one
 release: with `=` refused and the link still admitted, `l01` and `l06` are the cut by
-another door.  `5`, `6`, `7`, `9` and `10` are independent of each other.  `7` goes with
+another door.  `5`, `6`, `7`, `9` and `10` are independent of each other.  `10b` before `10a` gates, so
+that no library check goes red on the day the warning lands; `10c` after `10a`, which is
+its first case.  `7` goes with
 C24-R1's build.  `11` runs beside each step — a rule's text lands with the step that
 makes it true — and `12` is last.
 
@@ -107,8 +111,11 @@ makes it true — and `12` is last.
 - [ ] LOFT_LITERALS.md § Closures — what a closure may write of a captured name.
 - [ ] [DIAGNOSTICS.md](../../DIAGNOSTICS.md) § Diagnostic tiers — the test gains its
   second half (owner): a diagnostic gates where ignoring it can give a wrong result, or
-  where the code tells its reader something the program does not mean (step 10a).  The
-  existing advices are re-read against it when that sentence lands.
+  where the code tells its reader something the program does not mean (step 10a), and
+  the table of step 10c.
+- [ ] [LIBRARY_AUTHORING.md](../../LIBRARY_AUTHORING.md) and LIBRARY_CHECKLIST.md — the
+  tier sentence where they state it, and the `&` warning among what a library's check
+  fails on; the published libraries' own `&` parameters, reported with step 0's list.
 - [ ] [DIAGNOSTICS.md](../../DIAGNOSTICS.md) — each new refusal's code and switch;
   `view-copied` and `lost-write` where step 6 replaces them; `dead-assignment` for a loop
   variable gone.  [WARNING_FIXES.md](../../WARNING_FIXES.md) for the cures.
