@@ -670,7 +670,14 @@ fn top_level_fn_spans_full(src: &str) -> Option<Vec<(String, usize, usize, bool)
                 let asserts = lines[start_idx..=end_idx]
                     .iter()
                     .any(|line| line.contains("assert("));
-                spans.push((name, start_idx + 1, end_idx + 1, zero_param && asserts));
+                // A `#test` mark on the line above is part of its function (@FR-F-Test): a
+                // peeled function takes its mark with it, or the mark lands on the next one.
+                let first = if start_idx > 0 && lines[start_idx - 1].trim() == "#test" {
+                    start_idx
+                } else {
+                    start_idx + 1
+                };
+                spans.push((name, first, end_idx + 1, zero_param && asserts));
                 break;
             }
             end_idx += 1;

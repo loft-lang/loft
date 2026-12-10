@@ -219,9 +219,15 @@ pub fn top_level_fn_spans_full(src: text) -> PeelSpans {
             asserts = true;
           }
         }
+        // A `#test` mark on the line above is part of its function (@FR-F-Test): a peeled
+        // function takes its mark with it, or the mark lands on the next one.
+        first = start_idx + 1;
+        if start_idx > 0 && lines[start_idx - 1]!.trim() == "#test" {
+          first = start_idx;
+        }
         spans += [FullFnSpan {
           name: name,
-          lo: start_idx + 1,
+          lo: first,
           hi: end_idx + 1,
           runnable: is_fn && zero_param && asserts,
         }];
