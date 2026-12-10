@@ -4031,7 +4031,8 @@ fn a_shipped_program_recurses_past_the_development_cap_and_names_its_crash() -> 
 /// A read of a `file_map` vector past the end its file was shortened to ends the program with
 /// a bus error, on both backends; each names that cause, where a native report once named
 /// only a deep recursion.  The program maps 16 384 bytes, cuts the file to nothing and reads
-/// byte 12 000.
+/// byte 12 000.  `file_map` trusts other programs not to do this (@C197), and the report is
+/// what keeps that trust visible.
 #[cfg(unix)]
 #[test]
 fn a_read_past_a_shortened_mapped_file_names_its_cause() -> std::io::Result<()> {

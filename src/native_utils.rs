@@ -855,6 +855,7 @@ pub(crate) fn report_crash(status: std::process::ExitStatus, file: &str) -> Opti
     let crash = crate::platform::crash_of(status)?;
     eprintln!("error: the program crashed: {}", crash.what);
     if crash.bus {
+        // `file_map` trusts other programs not to shorten the file (@C197).
         eprintln!(
             "  A compiled program ends this way when it reads a part of a file mapped with \
              `file_map` that the file no longer holds: the file was shortened while the vector \

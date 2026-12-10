@@ -1743,7 +1743,8 @@ static void loft_unmap(void *bytes, size_t n) {
  * read_bytes reads it; so is every file where there is no mmap.  Windows maps it too, as the
  * interpreter's `memmap2` does there: read into a store of its own instead, the bytes reached a
  * library call beside a vector of another store through that other store (`Stores::bridge_args`
- * copies a FOREIGN vector into the store the library is handed, and only a foreign one). */
+ * copies a FOREIGN vector into the store the library is handed, and only a foreign one).
+ * The mapping trusts other programs not to change the file while the vector lives (@C197). */
 static loft_ref loft_file_map(loft_cx *cx, loft_str raw) {
 #if defined(_WIN32)
     char *path = loft_resolve(cx, raw);

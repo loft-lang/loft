@@ -917,7 +917,8 @@ impl Stores {
     /// mapping the store owns until the handle is freed — no copy into a store, and every
     /// read op serves the vector as it serves any `vector<u8>`.  A missing or unreadable
     /// file answers null, as `read_bytes` does; an empty file is the empty vector (an empty
-    /// mapping is an error to the OS), and a target without a mapping takes the copy.
+    /// mapping is an error to the OS), and a target without a mapping takes the copy.  The
+    /// mapping trusts other programs not to change the file while the vector lives (@C197).
     #[must_use]
     pub fn fs_file_map(&mut self, path: &str) -> DbRef {
         #[cfg(all(feature = "mmap", not(host_fs)))]
