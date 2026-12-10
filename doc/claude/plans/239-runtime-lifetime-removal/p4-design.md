@@ -817,6 +817,31 @@ Found on the way: loft#2839 — a plain parameter handed to `&` and on to a func
 writes it whole changed the caller's record (@C188 read the hand-on as no write); refused now,
 with @C188's two cures (`c88699f7cb`).
 
+*The variants against the portal (2026-12-10, `tuxedo-performance` @ 783ccd1ffc against the
+laptop row of 2026-12-05, c914b28fbc).*  Two routines doubled, each from one variant decision
+that does not weigh what it displaces; every answer hash is unchanged.
+- `zttext/delete_range` 2.1x (cship 551k -> 1204k ns): `d = delete_range(d, a, b)` took the copy
+  variant (`decide_copy`'s `relax`, a stored-back rebind).  The call used to hand `d` as its own
+  return buffer, so `Doc { buf: d.buf, … }` replaced the 100 000-character vector with itself;
+  the variant's caller hands a buffer of its own and the vector is copied each call.
+  `LOFT_NO_COPY_VARIANT=1`: +118 % -> +35 %, the rest gcc code shape (clang +2 %).  `relax`'s
+  ground — the variant removes a protect bracket — went with S6e: no bracket is left to remove.
+- `hex_recover/forms_upto` 1.9x (262k -> 456k): `cf = form_canon(ef)` took the moved variant, so
+  `loop_records` declines `ef` ("handed to a moved parameter") and the record and its two
+  vectors are minted and freed per pass of a six-deep nest instead of refilled.
+  `LOFT_NO_MOVED_VARIANT=1`: +74 % -> -0 %.
+- *Not the compiler:* `stage/*` and `graphics/blend_pixel` (the library's u32 colours, #135:
+  the 12-05 source on today's compiler matches the row); `record_append` +46 %,
+  `insert_text`, `enum_match` (identical C for the routine; gcc emits other code for unchanged
+  runtime lines — under clang the new unit is as fast or faster); `text2d/*` +18 % on the ship
+  lane only, the checked lane unchanged (gcc shape, unconfirmed).
+
+**S5c — a variant takes a site only where it costs less than what it displaces (S).**  The copy
+variant leaves a stored-back rebind whose call hands the rebound local as its own buffer; the
+moved variant leaves a local `loop_records` keeps across passes (a loop-declared record minted
+by a literal).  *Cells:* the two routines' shapes, timed on `--ship` against the switches.
+*Red if wrong:* `delete_range` and `forms_upto` back within 15 % of the 12-05 row, no answer moved.
+
 **S7 — function values answer their buffer by type (S).** A function value's code pointer names
 a body whose every exit answers an owned value in the caller's buffer (the copy body, made for
 any definition taken as a value).  A call through a value then adopts its buffer plainly:
