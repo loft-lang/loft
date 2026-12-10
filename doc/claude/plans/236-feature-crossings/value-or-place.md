@@ -7,7 +7,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 **Status: analysis with the owner's direction of 2026-12-10, on `tuxedo-loft2` at
 `8328a3f2`; the cells of point 2 on `a3d38b08`.  The direction is not yet a numbered ruling
-and nothing here is built.**  Point 1 is ruled; four
+and nothing here is built.**  Point 1 is ruled, and point 2 for a loop variable; four
 points are still the owner's ([§ Still open](#still-open)), two gaps have to close before
 the rule can be built ([§ What must be built first](#what-must-be-built-first)), and four
 defects are for the builder stream ([§ Found on the way](#found-on-the-way)).  The
@@ -272,8 +272,13 @@ Each is the owner's; the first two decide how far the rule reaches.
    collection behaves as a vector does, and `for e in v { e += d; }` updates each element.
    The consequence the owner accepted: such a `+=` can replace the whole record through a
    plain name, so `&` adds *"may be the target of `=`"* and no longer *"may be replaced"*.
-2. **Loop variables and pattern captures.**  The owner's sentences name a parameter.
-   Three answers, each run on both backends (`b01`–`b11`):
+2. **Loop variables and pattern captures.**  **Ruled for a loop variable (owner,
+   2026-12-10): P** — *"being a loop variable is also part of its type so cutting that
+   would be a type change too."*  Read here as the parameter's rule on every type: `=` on
+   a loop variable is refused, a scalar one included, as `n = 3` is on an integer
+   parameter, and `x += 1` stays.  **Open: a pattern capture**, which the sentence does
+   not name; by the same argument it follows.
+   The three answers that were put, each run on both backends (`b01`–`b11`):
 
    | | `=` on a record-typed one | `=` on a scalar or text one | What the cells show |
    |---|---|---|---|
@@ -296,7 +301,7 @@ Each is the owner's; the first two decide how far the rule reaches.
    - **Cost.**  P4's census of loop variables found no whole write to a record-typed one
      and seven to a scalar or a text, five of them tests; pattern captures are not counted.
 
-   **Recommended: P.**  The owner refused `n = 3` on an integer parameter *"because of the
+   **Recommended, and still so for a capture: P.**  The owner refused `n = 3` on an integer parameter *"because of the
    same rule"*, and a scalar parameter is as much a value of its own as a scalar loop
    variable is; T would make the loop variable the exception to that sentence.  P is one
    sentence — *only a local or a link is the target of `=`* — it closes point 4, and it
@@ -306,8 +311,8 @@ Each is the owner's; the first two decide how far the rule reaches.
    x's own copy"*: a shared name becomes a value of its own at run time, by another route.
    Either that is refused as well, or the rule states it as its one exception.
 4. **A generic body.**  In `fn f<T>(p: T) { p = … }` the parameter is refused under the
-   rule whatever `T` is, so nothing is open for a parameter; it is open for a loop variable
-   over `vector<T>` if point 2 leaves the scalar one assignable.
+   rule whatever `T` is, and so is a loop variable over `vector<T>` under point 2's
+   ruling: nothing is open here unless a capture is ruled by type.
 5. **Is a `const` binding a value?**  A `const` name cannot be written through, so the
    only program that tells *shares* from *holds the contents it was handed* is one where
    another route writes the place during the call (program 3).  If it holds the contents,
