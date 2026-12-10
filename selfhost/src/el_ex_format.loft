@@ -966,7 +966,7 @@ fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text
     if len([for va in ttd.attributes if !va.hidden { 1 }]) == 2 {
       ity += [ir::TyText { dep: [] }];
     }
-    tts = el_ex_call::instantiate(e, tts, ity);
+    tts = el_ex_call::instance_for(e, tts, ity);
     if tts < 0 {
       return true;
     }
