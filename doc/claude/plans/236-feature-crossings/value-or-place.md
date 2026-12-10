@@ -235,28 +235,24 @@ stop on an error, which a cell may expect.  **Not compiled, so not counted:** `d
 `loft-libs-graphics/graphics`, `selfhost/crt` and four of `dryopea`'s repro packages stop
 on an error with this build and these library versions (`tile-world-game` stops after its
 count lines); eight directories with a `loft.toml` have no entry file; and a source no
-entry file reaches is not read — `selfhost/src/ir_stream.loft` among them, so `fuse_list`
-is confirmed by the script only.
+entry file reaches is not read.
 
 | In packages (real code) | Sites | Where |
 |---|---|---|
-| `=` on a record or vector parameter | 17 | all in the self-host's own sources: `vector_return` (6, its `code`), `concat_operand` (3), `finalize_place_return` (2), `keyed_for`, `keyed_literal`, `keyed_slice`, `link_argument`, `wrap_slot_place_call`, `fresh_through` |
+| `=` on a record or vector parameter | 24 | all in the self-host's own sources, 14 functions: `vector_return` (6, its `code`), `concat_operand` (3), `finalize_place_return` (2), `free_vars` (2), `scan_set` (2), `keyed_for`, `keyed_literal`, `keyed_slice`, `link_argument`, `wrap_slot_place_call`, `rewrite`, `walker_call`, `fuse_list`, `fresh_through` |
 | `=` on a scalar parameter | 11 | the self-host: `assignment_inner`, `followed_removal_node` (2); `tile-world-game`: `drift` (2), `one_hand` (5), `push_on_ground` |
 | `=` on a capture | 5 | the self-host: three scalar, two text (`type_of`) |
-| `=` or `⊕=` on a loop variable | 0 | — |
+| `=` on a loop variable | 1 | the self-host: `literal`, a scalar `k`; no `⊕=` on one |
 | `⊕=` on a collection parameter | 345 | 341 vector appends, 3 hash, 1 sorted: the helper that fills what it was handed |
 | `⊕=` on a record parameter through a program's operator | 0 | point 1 changes the answer of no program compiled here |
 | `⊕=` on a scalar parameter | 1 | `tile-world-game` |
 | a `&` parameter written, by `=` or `⊕=` | 306 parameters | 181 scalars (167 assigned), 44 texts, 81 collections of which 74 are only appended to; no `&` record is assigned or compound-written by its bare name |
 
-So the script's *"three real assignments"* was low by an order: 33 statements in 17
-functions, 25 of them in the self-hosted compiler and 8, all scalars, in one consumer.
-
-The table is from the five drivers in `selfhost/front`.  The self-host's other drivers
-(`lil`, `compare`, `cover`, `bench`: 21 entry files) reach more of its sources; the first
-five of them add `fuse_list`, `free_vars` (2), `scan_set` (2) and `walker_call` to the
-first row and one `=` on a loop variable (`literal`, its `k`) to the fourth.  The rows
-above are therefore a floor for the self-host until that pass is complete.
+So the script's *"three real assignments"* was low by an order: 41 statements in 23
+functions, 33 of them in the self-hosted compiler and 8, all scalars, in one consumer.
+The self-host is read through its 26 entry files (`selfhost/front`, `lil`, `compare`,
+`cover`, `bench`); five of the `bench` drivers stop on an error, so a source only they
+reach is not counted.
 
 | In tests, suite cells and doc programs | Programs |
 |---|---|
