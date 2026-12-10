@@ -1516,6 +1516,13 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
             found += [fname];
             continue;
           }
+          // `@FR-L-Escape`: a fn local that ever held a closure has no record of the field's
+          // own to give it (closures.rs `fn_ref_field_set`, the `Var` arm).
+          held = match el_ir::unspan(x.code) { NdVar { n: hv } => el_ex_object::fn_local_captures(vars, hv, 0), _ => false };
+          if held {
+            el::diag_error(e, -1, "a closure held in a variable cannot be stored in a struct field: {el_ex_object::FN_FIELD_CURE}");
+            return null;
+          }
           fw = el_ex_object::fn_number_write(e, vars, r, ir::NdInt { n: field_position(e, d, fname) }, x.code, at);
           if fw == null {
             el::refuse(e, "a function-valued field given something other than a named function");

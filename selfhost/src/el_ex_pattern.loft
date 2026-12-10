@@ -4407,7 +4407,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     at = ir::NdVar { n: elm };
     for x in xs {
       // A collection takes non-capturing fns only (@C116).
-      if !e.first_pass && el_ex_object::fn_ref_source_captures(e, x.code) {
+      if !e.first_pass && el_ex_object::fn_ref_source_captures(e, vars, x.code) {
         el::diag_error(e, -1, el_ex_object::CAPTURING_IN_COLLECTION);
       }
       fw = el_ex_object::fn_number_write(e, vars, at, ir::NdInt { n: 0 }, x.code, in_t);

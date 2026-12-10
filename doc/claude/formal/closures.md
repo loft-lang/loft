@@ -287,6 +287,12 @@ vector shares it — mutating a field of the captured value afterwards shows up 
               spelled out or inferred from a literal, comprehension, `map` or generic instance);
               open-set per-element state lives in ordinary data fields beside a non-capturing
               `fn` field.
+              A fn LOCAL is capturing for this rule and for a fn-ref struct field when it ever
+              held a closure: one built in this frame, one a call minted and handed it, or one
+              read out of a tuple or struct of this frame.  Such a local goes into neither a
+              collection element nor a struct field (an enum payload is one); the field takes
+              the lambda written in place.  A copy of a fn PARAMETER is not judged here: the
+              caller's value is checked where it is passed (the refusal at the argument, loft#2492).
 ```
 
 **In words.** A closure is an ordinary value. You can put it in a variable or a struct field, pass

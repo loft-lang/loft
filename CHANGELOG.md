@@ -23,6 +23,13 @@ program freed `v` twice.  Return one closure that takes a selector argument, or 
 that holds `v` with plain methods.  Closures over different values, or over scalars, are
 unchanged.
 
+**A closure in a variable no longer goes into a collection or a struct field.**  `g = mkf();
+fs += [g]` and `H { f: g }`, where `g` holds a closure a call made or one read out of a tuple,
+are refused as a lambda written there was: the stored function lost what it captured and
+answered `0` or crashed.  Write the lambda inline in the struct literal, or keep the state in
+a field beside a plain fn.  A plain function and a copy of a fn parameter are stored as
+before.
+
 **A bind copies; `&` is the link.**  `c = o.inner`, `e = v[i]`, `e = v[i]?`, `a = vv[0]` and
 `e = first(s)` — and `u = t.next` on a recursive record — now give `c` its own value, as `d = v` always did: a write through `c` no longer
 reaches `o`, and a later write to `o.inner` no longer shows in `c` — in this function or in one it calls.  Write `c = &o.inner` where

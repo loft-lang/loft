@@ -861,7 +861,7 @@ pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Nod
   // A function-value LOCAL is written as its own projection (`fn_ref_slot_dnr`'s variable arm).
   match el_ir::unspan(val) {
     NdVar { n: fv } => {
-      if el_types::base(el_vars::tp(vars, fv)) is TyFunction && len(el_types::deps(el_vars::tp(vars, fv))) == 0 {
+      if el_types::base(el_vars::tp(vars, fv)) is TyFunction && !fn_local_captures(vars, fv, 0) {
         return el::cl(e, "OpSetInt4", [r, pos, ir::NdFnRefDnr { n: fv }]);
       }
       return null;
@@ -891,10 +891,10 @@ pub const CAPTURING_IN_COLLECTION = "a capturing closure cannot be stored in a c
 // port: vectors.rs fn_ref_source_captures — may this fn value bring a closure (@C116)?  A fn-ref
 // naming its record, a call whose returned fn carries one, and a fn read out of a struct field
 // whose closure half is a record read rather than the null sentinel (a field that can hold a
-// capture).  A lambda literal and a closure local are not asked here: the collection write
-// holds neither.
-pub fn fn_ref_source_captures(e: el::El, code: ir::Node) -> boolean {
+// capture), and a fn local that ever held a closure (`fn_local_captures`).
+pub fn fn_ref_source_captures(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
   match el_ir::unspan(code) {
+    NdVar { n: v } => fn_local_captures(vars, v, 0),
     NdFnRef { def_nr: _, var, t: _ } => var >= 0 && var != el::NO_TYPE,
     NdCall { def_nr: cd, args: _ } => match el_types::base(el::def(e, cd).returned[0] ?? ir::TyUnknown { n: 0 }) {
       TyFunction { args: _, result: _, dep, consts: _ } => len(dep) > 0,
@@ -903,7 +903,7 @@ pub fn fn_ref_source_captures(e: el::El, code: ir::Node) -> boolean {
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "fn_ref_field_base" {
-        return len(bl.operators) > 0 && fn_ref_source_captures(e, bl.operators[len(bl.operators) - 1]!);
+        return len(bl.operators) > 0 && fn_ref_source_captures(e, vars, bl.operators[len(bl.operators) - 1]!);
       }
       if bl.name != "fn_ref_field_read" || len(bl.operators) < 2 {
         return false;
@@ -915,6 +915,33 @@ pub fn fn_ref_source_captures(e: el::El, code: ir::Node) -> boolean {
     },
     _ => false
   }
+}
+
+// port: closures.rs FN_FIELD_CURE (`@FR-L-Escape`)
+pub const FN_FIELD_CURE = "write the lambda inline in the struct literal or the field assignment, or keep the state it needs in a field beside a plain fn";
+
+// port: vectors.rs fn_local_captures (`@FR-L-Escape`, @C116) — did fn local `v` ever hold a
+// closure record: one this frame built (`clos_fn`), one a call minted (the callee-frame note,
+// a dep with the 32768 bit), or one read out of another local of this frame its type depends
+// on.  A dep on a parameter is the caller's, checked at the call.
+pub fn fn_local_captures(vars: el_vars::Vars, v: integer, depth: integer) -> boolean {
+  for cf in vars.clos_fn {
+    if cf == v {
+      return true;
+    }
+  }
+  deps: vector<integer> = match el_types::base(el_vars::tp(vars, v)) { TyFunction { dep } => dep, _ => [] };
+  for d in deps {
+    if d != 65535 && (d / 32768) % 2 == 1 {
+      return true;
+    }
+    if d != v && d >= 0 && d < len(vars.vars) && !vars.vars[d].argument {
+      if !(el_types::base(el_vars::tp(vars, d)) is TyFunction) || (depth < 8 && fn_local_captures(vars, d, depth + 1)) {
+        return true;
+      }
+    }
+  }
+  false
 }
 
 // The capturing lambda the syntax node `n` is, as `closure_value` just read it; -1 otherwise.

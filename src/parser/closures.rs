@@ -11,6 +11,11 @@ use super::{
     callee_param_rebinds_owned, diagnostic_format, find_written_vars, v_block, v_if, v_set,
 };
 
+/// `@FR-L-Escape` — the cure every refusal of a non-inline closure source into a fn-ref struct
+/// field names: the field owns the record a lambda written in place builds, and only that one.
+pub(crate) const FN_FIELD_CURE: &str = "write the lambda inline in the struct literal or the \
+     field assignment, or keep the state it needs in a field beside a plain fn";
+
 /// loft#2284 — wrap the releases of a replaced fn-field record: when the record is one an
 /// earlier build of this frame made (a record local of the same type as `w_var`'s, compared by
 /// identity), empty that local and release nothing — the frame's own conditional release is the
@@ -271,7 +276,7 @@ pub(super) fn emit_fn_ref_field_write(
                 false
             };
             let source_is_noncapturing =
-                matches!(p.vars.tp(v), Type::Function(..)) && p.vars.closure_var_of(v).is_none();
+                matches!(p.vars.tp(v), Type::Function(..)) && !p.fn_local_captures(v);
             if target_is_4b && source_is_noncapturing {
                 return p.cl("OpSetInt4", &[ref_code, pos_val, Value::FnRefDnr(v)]);
             }
@@ -288,9 +293,8 @@ pub(super) fn emit_fn_ref_field_write(
                 diagnostic!(
                     p.lexer,
                     Level::Error,
-                    "only inline lambda literals can be stored in fn-ref struct fields; \
-                     non-inline (variable / call) sources are not yet supported when the \
-                     source closure may capture (P215-deferred)"
+                    "a closure held in a variable cannot be stored in a struct field: {}",
+                    FN_FIELD_CURE
                 );
             }
             // Emit a no-op so the rest of construction proceeds.
@@ -303,8 +307,8 @@ pub(super) fn emit_fn_ref_field_write(
                 diagnostic!(
                     p.lexer,
                     Level::Error,
-                    "only inline lambda literals can be stored in fn-ref struct fields in this release; \
-                     bind the lambda directly inside the struct constructor"
+                    "a closure answered by a call cannot be stored in a struct field: {}",
+                    FN_FIELD_CURE
                 );
             }
             p.cl("OpSetInt4", &[ref_code, pos_val, Value::Int(0)])
@@ -350,10 +354,9 @@ pub(super) fn emit_fn_ref_field_write(
                         diagnostic!(
                             p.lexer,
                             Level::Error,
-                            "only inline lambda literals can be stored in fn-ref struct \
-                             fields; a non-inline source (a variable, a call, an \
-                             `if`/`match` arm) is not yet supported when the source \
-                             closure may capture (P215-deferred)"
+                            "a closure chosen by an `if`, `match` or `??` cannot be stored \
+                             in a struct field: {}",
+                            FN_FIELD_CURE
                         );
                     }
                     // Emit a no-op so the rest of construction proceeds, exactly as the

@@ -7841,13 +7841,44 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         );
     }
 
+    /// `@FR-L-Escape` (@C116) — did fn local `v` ever hold a closure record?  One this frame
+    /// built (`closure_var_of`), or one a call minted and handed it, which the local's type
+    /// names by the callee-frame note (`Deps::callee_frame_seen`): `g = mkf()` builds nothing
+    /// here, yet `g` holds `mkf`'s record.  A copy of a fn PARAMETER carries an ordinary dep on
+    /// the parameter and no note: whether the caller's value captures is checked at the call
+    /// (`check_closure_keeps`).  A dep on any other local — a tuple or struct `v` was read out
+    /// of — may carry a closure the type no longer notes, so it counts; a dep on another fn
+    /// local asks that local.
+    pub(crate) fn fn_local_captures(&self, v: u16) -> bool {
+        self.fn_local_captures_at(v, 0)
+    }
+
+    fn fn_local_captures_at(&self, v: u16, depth: u8) -> bool {
+        if self.vars.closure_var_of(v).is_some() {
+            return true;
+        }
+        let Type::Function(_, _, deps, ..) = self.vars.tp(v).base() else {
+            return false;
+        };
+        deps.entries().any(|e| match e {
+            crate::data::DepEntry::CalleeFrame(_) => true,
+            crate::data::DepEntry::Attr(d) => {
+                d != v
+                    && d < self.vars.count()
+                    && !self.vars.is_argument(d)
+                    && (!matches!(self.vars.tp(d).base(), Type::Function(..))
+                        || (depth < 8 && self.fn_local_captures_at(d, depth + 1)))
+            }
+        })
+    }
+
     pub(crate) fn fn_ref_source_captures(&self, p: &Value) -> bool {
         if super::find_capturing_fn_ref(&self.data, p).is_some() {
             return true;
         }
         match p.unspan() {
             Value::FnRef(_, clos_var, _) => *clos_var != u16::MAX,
-            Value::Var(v) => self.vars.closure_var_of(*v).is_some(),
+            Value::Var(v) => self.fn_local_captures(*v),
             // `@FR-L-Escape` (@C116) — a fn read out of a struct field: its closure half is the
             // null sentinel where the field holds a plain fn (four bytes, no closure record
             // beside it), and a read of that record where the field can hold a capture.  The
