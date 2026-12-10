@@ -937,9 +937,10 @@ tools, `lil_elab --batch-tests` and `lil_middle --batch-close`; Rust's own runs 
 share.  Any edit under `selfhost/` or `lib/loft_*` changes those tools, so the next run is
 uncached: iterate on the cells a change is about (`lil_check.py <file.loft>…`, `--changed
 [BASE]`, `--shard K/N`), and run the whole corpus once, at the end, with `--write`.  The tools
-build at the semantics tier (`-O1`, named frames); `LOFT_LIL_STAGE_TOOL_BUILD=ship` builds them
-at the shipped tier (`-O3`), which takes several times longer to build and runs a shard well
-over a third faster.  It pays for a whole-corpus run, not for a handful of cells.
+build at the semantics tier (`-O1`, named frames), except in a `--write` run, which builds them
+at the shipped tier (`-O3`): several times longer to build, a shard well over a third faster,
+which pays for a whole-corpus run and not for a handful of cells.
+`LOFT_LIL_STAGE_TOOL_BUILD` overrides either way (`ship` or `semantics`).
 
 ### Known language quirks affecting test authoring
 
