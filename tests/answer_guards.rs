@@ -477,13 +477,7 @@ fn a_local_bound_from_a_call_moves_its_store_when_dead_after() {
     let file = "239-a-local-bound-from-a-call-moves-its-store-when-dead-after.loft";
     let shared = introspect(file, &[("LOFT_NO_BOUND_MOVE", "1")]);
     let on = introspect(file, &[]);
-    for f in [
-        "n_test_moved_straight",
-        "n_test_moved_loop",
-        "n_test_moved_reused_name",
-        "n_test_moved_kept_result",
-        "n_test_moved_in_arm",
-    ] {
+    for f in ["n_test_moved_straight", "n_test_moved_reused_name"] {
         let (s, o) = (ir_section(&shared, f), ir_section(&on, f));
         assert!(
             !s.contains("@mv"),
@@ -492,6 +486,21 @@ fn a_local_bound_from_a_call_moves_its_store_when_dead_after() {
         assert!(
             o.contains("n_canon@mv1(") && o.contains("{#bound move let-go"),
             "{f} calls the moved variant and lets its argument go\n{o}"
+        );
+    }
+    // S5c: a record a loop declares afresh from a constructor is the one `@FR-R-LoopRecord`
+    // keeps across the passes, which the move would free: compiled whole, the call stays the
+    // shared callee's.  (Under `--tests`, where `@FR-R-CtorLiteral` does not run, the loop
+    // keeps no record and the move is taken: the asserts' values hold both ways.)
+    for f in [
+        "n_test_moved_loop",
+        "n_test_moved_kept_result",
+        "n_test_moved_in_arm",
+    ] {
+        let o = ir_section(&on, f);
+        assert!(
+            !o.contains("n_canon@mv"),
+            "{f} hands its loop record to no moved variant\n{o}"
         );
     }
     // A name bound in an earlier loop too is refilled through a call buffer per pass: the
@@ -589,7 +598,9 @@ fn bc_section<'a>(listing: &'a str, name: &str) -> &'a str {
 /// whole record into a buffer of its own on every call), while the first bind, a join, takes
 /// the copy variant.  `cf = canon(ef)` with `ef` built afresh on every pass of a loop does not
 /// hand `ef` to the moved variant, which would free the record `@FR-R-LoopRecord` keeps.
-/// @falsified-at: 0000000000 — CHANNEL: the bytecode listing.  HOLDS: the program's own asserts.
+/// @falsified-at: 4995930310 — each half switched off FAILS: the rebind ahead of the ownership
+///   questions (edits' rebind calls `cut@cp1`) and the loop record left to its loop (upto calls
+///   `canon@mv1`).  CHANNEL: the bytecode listing.  HOLDS: the program's own asserts.
 #[test]
 fn a_variant_leaves_a_rebind_and_a_loop_record() {
     let on = introspect("239-a-variant-leaves-a-rebind-and-a-loop-record.loft", &[]);

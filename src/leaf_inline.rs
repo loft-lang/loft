@@ -442,6 +442,18 @@ fn variables(
 }
 
 /// The leaf a call of `d` may be replaced by, or `None` — and why, for the trace.
+/// Is `d` a scalar leaf this rewrite replaces by its body — every parameter and its result a
+/// scalar, so a call of it over scalar expressions is one (no `File` the reader clause
+/// reads)?  `ctor_literal` asks it of a constructor's field values on the parser's bodies,
+/// where such a call still stands that the IR phase meets as an `Inline` block.
+pub(crate) fn is_scalar_leaf(data: &Data, d: u32) -> bool {
+    let def = data.def(d);
+    !off_all()
+        && scalar(&def.returned)
+        && def.attributes.iter().all(|a| scalar(&a.typedef))
+        && admit(data, d).is_ok()
+}
+
 fn admit(data: &Data, d: u32) -> Result<Leaf, &'static str> {
     let def = data.def(d);
     if def.def_type != DefType::Function {

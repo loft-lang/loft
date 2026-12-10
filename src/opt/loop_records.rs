@@ -886,7 +886,11 @@ pub(crate) fn loop_record_zeros(
 /// struct local — its struct's definition, or none.  [`loop_records`] asks it of each local a
 /// loop declares; the variant pass asks it before any declaration is placed
 /// (`variants::loop_kept`), so a record the loop may keep is left to it.
-pub(crate) fn record_candidate(data: &Data, vars: &crate::variables::Function, v: u16) -> Option<u32> {
+pub(crate) fn record_candidate(
+    data: &Data,
+    vars: &crate::variables::Function,
+    v: u16,
+) -> Option<u32> {
     if vars.name(v).starts_with("__")
         || vars.is_captured(v)
         || matches!(vars.tp(v), Type::Optional(_))

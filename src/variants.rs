@@ -131,9 +131,11 @@ struct Moved {
 /// of the parameter moved, or none.
 /// `@FR-R-LoopRecord`'s candidates on the parser's body, before the scope pass declares
 /// anything: each record local (`loop_records::record_candidate`) every mention of which lies
-/// inside one outermost loop, which the scope pass then declares afresh on every pass — the
-/// loop that keeps it is the outermost one around its declaration (the nest clause).  A body
-/// that yields or runs `par` keeps nothing.
+/// inside one outermost loop, minted in place by a record literal (`loop_records::
+/// mint_type_of`) or bound once from a constructor `@FR-R-CtorLiteral` turns into its literal
+/// (`ctor_literal::is_constructor`) — the mint the loop's refill keeps.  A record bound from any
+/// other call is the callee's to build every pass, and the move stays the cheaper form there.
+/// A body that yields or runs `par` keeps nothing.
 fn loop_kept(data: &Data, caller: u32) -> HashSet<u16> {
     let def = data.def(caller);
     let vars = def.variables();
@@ -165,8 +167,25 @@ fn loop_kept(data: &Data, caller: u32) -> HashSet<u16> {
         n.for_each_child(&mut |c| walk(c, outer, at));
     }
     walk(body, None, &mut at);
+    // The calls that bind each local, by the definition they call.
+    let mut binds: HashMap<u16, Vec<u32>> = HashMap::default();
+    body.walk(&mut |n| {
+        if let Value::Set(v, rhs) = n
+            && let Value::Call(d, _) = rhs.unspan()
+        {
+            binds.entry(*v).or_default().push(*d);
+        }
+    });
     for (v, outer) in at {
-        if outer.is_some() && crate::opt::loop_records::record_candidate(data, vars, v).is_some() {
+        if outer.is_none() || crate::opt::loop_records::record_candidate(data, vars, v).is_none() {
+            continue;
+        }
+        let built = match binds.get(&v).map(Vec::as_slice) {
+            Some([d]) => crate::ctor_literal::is_constructor(data, *d),
+            Some(_) => false,
+            None => crate::opt::loop_records::mint_type_of(data, caller, v).is_some(),
+        };
+        if built {
             kept.insert(v);
         }
     }
