@@ -612,7 +612,9 @@ fn diag_line_in_file(d: &str, file_name: &str) -> Option<usize> {
 }
 
 /// Top-level `fn NAME(…) { … }` spans as `(name, first_line, last_line, runnable_assert)`,
-/// 1-based inclusive, or `None` if brace matching is ambiguous (loft#1242).
+/// 1-based inclusive, or `None` if brace matching is ambiguous (loft#1242).  A `#test` mark on
+/// the line above is part of its function (`@FR-F-Test`): a span that blanks the function
+/// blanks its mark, which would otherwise stand before the next definition, refused there.
 fn top_level_fn_spans_full(src: &str) -> Option<Vec<(String, usize, usize, bool)>> {
     let lines: Vec<&str> = src.lines().collect();
     let mut spans = Vec::new();
@@ -670,7 +672,9 @@ fn top_level_fn_spans_full(src: &str) -> Option<Vec<(String, usize, usize, bool)
                 let asserts = lines[start_idx..=end_idx]
                     .iter()
                     .any(|line| line.contains("assert("));
-                spans.push((name, start_idx + 1, end_idx + 1, zero_param && asserts));
+                let marked = start_idx > 0 && lines[start_idx - 1].trim() == "#test";
+                let first = if marked { start_idx } else { start_idx + 1 };
+                spans.push((name, first, end_idx + 1, zero_param && asserts));
                 break;
             }
             end_idx += 1;
