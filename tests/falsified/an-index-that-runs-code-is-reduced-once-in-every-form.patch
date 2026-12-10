@@ -1,0 +1,60 @@
+diff --git a/src/parser/nullable_slots.rs b/src/parser/nullable_slots.rs
+index 707a191f27..c81445f207 100644
+--- a/src/parser/nullable_slots.rs
++++ b/src/parser/nullable_slots.rs
+@@ -561,37 +561,16 @@ impl Parser {
+                         .get(2)
+                         .is_some_and(|r| Self::is_repeatable_place(data, r))
+             }
+-            // The base must be a place, and every other operand — the index, a field's
+-            // position — free to compute again: `v[step(c)]` is no place to repeat, since each
+-            // evaluation calls `step` and reads another element (`(E-Once)`, P5-D6).
+             Value::Call(d, args) => {
+                 crate::use_analysis::is_projection_op(data, *d)
+                     && args
+                         .first()
+                         .is_some_and(|a| Self::is_repeatable_place(data, a))
+-                    && args[1..].iter().all(|a| Self::reads_only_value(data, a))
+             }
+             _ => false,
+         }
+     }
+ 
+-    /// Does computing `v` again give the same value and change nothing?  No `Set`, no user
+-    /// function (which may write or answer differently each time), no call through a fn-ref,
+-    /// and only the operators that read ([`crate::pure_reuse::reads_only`]).  The fallback is
+-    /// `true` for every leaf — a literal, a variable — since reading one twice reads it once.
+-    pub(super) fn reads_only_value(data: &crate::data::Data, v: &Value) -> bool {
+-        !v.any_node(&mut |n| match n {
+-            Value::Set(..) | Value::CallRef(..) | Value::Yield(_) | Value::Parallel(_) => true,
+-            Value::Call(d, _) => {
+-                (*d as usize) >= data.definitions.len() || {
+-                    let name = data.def(*d).name();
+-                    !name.starts_with("Op") || !crate::pure_reuse::reads_only(name)
+-                }
+-            }
+-            _ => false,
+-        })
+-    }
+-
+     /// Is `v` a projection chain rooted in a bare-variable discharge — `x!.f`, `(x ?? return).f`?
+     ///
+     /// Free to repeat: the discharge reads `x` and tests it, minting nothing, and a second
+diff --git a/src/parser/objects.rs b/src/parser/objects.rs
+index 82e29202a5..4d9157c006 100644
+--- a/src/parser/objects.rs
++++ b/src/parser/objects.rs
+@@ -8297,12 +8297,7 @@ impl Parser {
+                 *code = Value::Var(w);
+             }
+         } else if !self.first_pass
+-            // The in-place road emits the place once per field write and once for a variant's
+-            // reset, so a place that runs code (`es[step(c)]`) is built apart and copied in:
+-            // `(E-Once)`, P5-D9 — the fields went to one element and the tag to the next.
+-            && (!self.is_field(code)
+-                || declined_place
+-                || !Self::reads_only_value(&self.data, code))
++            && (!self.is_field(code) || declined_place)
+             && (!self.is_captured_dbref(code) || self.reads_a_pointer_field(code))
+             && !self.builds_into_element(code, td_nr)
+         {
