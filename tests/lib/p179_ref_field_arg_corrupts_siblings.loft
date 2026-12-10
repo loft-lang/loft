@@ -31,30 +31,35 @@ pub fn p179_two_refs (a: &P179Inner, b: &P179Inner) {
   b.pin_n = b.pin_n + 100;
 }
 
+#test
 fn test_preceding_int_reads_wrong() {
   p_a = P179Mix { pm_x: P179Inner { pin_n: 0 }, pm_q: 0 };
   p179_int_ref(42, p_a.pm_x);
   assert(p_a.pm_x.pin_n == 42, "int+&field: pin_n should be 42, got {p_a.pm_x.pin_n}");
 }
 
+#test
 fn test_two_preceding_ints_sum_wrong() {
   p_b = P179Mix { pm_x: P179Inner { pin_n: 0 }, pm_q: 0 };
   p179_2int_ref(3, 4, p_b.pm_x);
   assert(p_b.pm_x.pin_n == 7, "2int+&field: expected 3+4=7, got {p_b.pm_x.pin_n}");
 }
 
+#test
 fn test_preceding_bool_reads_false() {
   p_c = P179Mix { pm_x: P179Inner { pin_n: 0 }, pm_q: 0 };
   p179_bool_ref(true, p_c.pm_x);
   assert(p_c.pm_x.pin_n == 77, "bool+&field: expected 77 (body ran), got {p_c.pm_x.pin_n}");
 }
 
+#test
 fn test_preceding_text_len_wrong() {
   p_d = P179Mix { pm_x: P179Inner { pin_n: 0 }, pm_q: 0 };
   p179_text_ref("hello", p_d.pm_x);
   assert(p_d.pm_x.pin_n == 5, "text+&field: expected len=5, got {p_d.pm_x.pin_n}");
 }
 
+#test
 fn test_two_sibling_refs_lose_both_mutations() {
   p_e = P179Outer {
     po_a: P179Inner { pin_n: 0 },
@@ -66,6 +71,7 @@ fn test_two_sibling_refs_lose_both_mutations() {
 }
 
 // Workaround: alias to locals first — confirms the repro.
+#test
 fn test_local_alias_workaround_works() {
   p_f = P179Outer {
     po_a: P179Inner { pin_n: 0 },
@@ -79,6 +85,7 @@ fn test_local_alias_workaround_works() {
 }
 
 // Control: single-&-arg case is fine.
+#test
 fn test_single_ref_field_alone_works() {
   p_g = P179Mix { pm_x: P179Inner { pin_n: 0 }, pm_q: 0 };
   // Same function as the failing cases, but called with zero preceding args.

@@ -4,4 +4,5 @@ fn f(n: integer) -> integer {
   if n > 0 { a: vector<integer> = [1, 2, 3, 4]; for p in a par(r = dbl(p), 4) { s += r; } }
   s
 }
+#test
 fn test_par3() { assert(f(5) == 20, "par over confined vector"); }

@@ -524,6 +524,12 @@ const CODES: &[(&str, &str)] = &[
         "struct H { n: integer }\nfn OpDrop(self: H) { print(\"d{self.n}\"); }\n\
          fn main() { h = H { n: 1 }; print(\"{h.n}\"); }",
     ),
+    // C23-R10 — an unmarked zero-parameter `test_*` still runs as a test this release;
+    // said at its name, naming the mark to write.
+    (
+        "test-by-name",
+        "fn test_one() { assert(1 == 1, \"one\"); }\nfn setup() { print(\"s\"); }",
+    ),
     // `Disp-Ambiguous` — two definitions take the call and neither is more specific: an
     // integer converts into either `float` or `single` (loft#1925).
     (

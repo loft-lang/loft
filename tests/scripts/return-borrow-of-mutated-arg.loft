@@ -127,6 +127,7 @@ fn rb_build_no_append(n: integer) -> RbOuter {
   out
 }
 
+#test
 fn test_return_borrow_of_mutated_arg() {
   // The call-count axis.  ONE call survived the over-free; TWO and THREE did not, so the
   // guard would be vacuous if it only ever called once.

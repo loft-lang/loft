@@ -5,6 +5,7 @@
 
 struct Cell { pos: (integer, integer), name: text }
 
+#test
 fn test_a_tuple_key_is_looked_up_by_a_tuple_and_ordered_as_a_whole() {
   h: hash<Cell[pos]> = [Cell { pos: (1, 2), name: "a" }];
   c = h[(1, 2)];              // a literal, a local, or a vector<(…)> element all work

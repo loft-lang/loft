@@ -18,6 +18,7 @@ fn first_items_or_empty(c: Container) -> vector<Inner> {
   empty
 }
 
+#test
 fn test_variant_20_two_branches_one_println() {
   h = Holder {
     c:       Container { items: [Inner { n: 1 }, Inner { n: 2 }] },

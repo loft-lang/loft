@@ -38,6 +38,7 @@ fn inner(h: Holder) -> Doc { h.d }
 fn relink(l: Linked, i: integer) -> Linked { Linked { label: "{l.label}{i}", other: l.other } }
 
 // c1: the rebind in a loop: n = 1+2+3+4+5, items i1..i5
+#test
 fn test_a_rebind_in_a_loop_takes_each_new_value() {
   cur = Doc { name: "d", items: [], n: 0 };
   for i in 1..6 { cur = step(cur, i); }
@@ -46,6 +47,7 @@ fn test_a_rebind_in_a_loop_takes_each_new_value() {
 }
 
 // c2: a copy of the old value's items keeps them after the rebind
+#test
 fn test_a_copy_of_the_old_value_keeps_it() {
   cur = Doc { name: "v", items: ["a", "b"], n: 1 };
   old_items = cur.items;
@@ -55,6 +57,7 @@ fn test_a_copy_of_the_old_value_keeps_it() {
 }
 
 // c3: a type whose tree holds a stored reference keeps the copy
+#test
 fn test_a_stored_reference_keeps_the_copy() {
   target = Doc { name: "t", items: [], n: 9 };
   l = Linked { label: "l", other: target };
@@ -63,6 +66,7 @@ fn test_a_stored_reference_keeps_the_copy() {
 }
 
 // c4: a callee answering its own argument has nothing to exchange
+#test
 fn test_a_callee_answering_its_argument() {
   cur = Doc { name: "s", items: ["x"], n: 3 };
   for i in 0..3 { cur = same(cur); }
@@ -70,6 +74,7 @@ fn test_a_callee_answering_its_argument() {
 }
 
 // c5: a callee answering a view into an argument: the argument keeps its value
+#test
 fn test_a_view_into_an_argument_is_not_given_up() {
   h = Holder { d: Doc { name: "h", items: ["p", "q"], n: 4 }, tag: 1 };
   cur = Doc { name: "c", items: [], n: 0 };
@@ -80,6 +85,7 @@ fn test_a_view_into_an_argument_is_not_given_up() {
 }
 
 // c6: a first bind from a call, then a rebind
+#test
 fn test_a_first_bind_then_a_rebind() {
   cur = step(Doc { name: "f", items: [], n: 0 }, 2);
   cur = step(cur, 3);
@@ -87,6 +93,7 @@ fn test_a_first_bind_then_a_rebind() {
 }
 
 // c7: through a fn-ref, which keeps the copy
+#test
 fn test_a_fn_ref_rebind() {
   f = step;
   cur = Doc { name: "r", items: [], n: 0 };
@@ -96,6 +103,7 @@ fn test_a_fn_ref_rebind() {
 
 // c8: a pinned destination (`expose` makes it read-only): the rebind gives the new,
 // unpinned value on both backends
+#test
 fn test_a_locked_destination() {
   cur = Doc { name: "k", items: [], n: 0 };
   expose(1, cur);
@@ -107,6 +115,7 @@ fn test_a_locked_destination() {
 }
 
 // c9: 300 rebinds of a growing value: items 300, n = 300*301/2
+#test
 fn test_many_rebinds_of_a_growing_value() {
   cur = Doc { name: "", items: [], n: 0 };
   for i in 1..301 { cur = step(cur, i); }
@@ -117,6 +126,7 @@ fn test_many_rebinds_of_a_growing_value() {
 // c10: a join result — a fresh document on two arms, the argument itself on the third (zttext's
 // `apply_op`): the copy that remains, and the exchange's case.  n = 1+2+0+4+5+0+7+8+0 = 27,
 // items i1 i2 i0 i4 i5 i0 i7 i8 i0
+#test
 fn test_a_join_result_rebind_takes_each_new_value() {
   cur = Doc { name: "d", items: [], n: 0 };
   for i in 1..10 { cur = pick_step(cur, i); }

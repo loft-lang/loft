@@ -22,6 +22,7 @@ use c98_math;
 
 fn takes(s: privlib::PubS) -> integer { s.a }
 
+#test
 fn test_published_items_answer() {
   assert(privlib::PUB_C == 11 && privlib::pub_f() == 33, "a pub constant and function");
   assert(takes(privlib::PubS { a: 5 }) == 5, "a pub struct, built and named as a type");
@@ -29,6 +30,7 @@ fn test_published_items_answer() {
   assert(c98_facade::c98_len(c98_math::C98Vec { cx: 1, cy: 2, cz: 4 }) == 7, "a facade's pub use");
 }
 
+#test
 fn test_the_library_still_reaches_its_private_half() {
   // hid_f 44 + HID_C 22 + HidS.b 1 + c98_len(1, 1, 1) 3.
   assert(privlib::pub_total() == 70, "the private items, used from inside");

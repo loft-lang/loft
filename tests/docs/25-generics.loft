@@ -24,6 +24,7 @@ fn identity<T>(x: T) -> T { x }
 // ## Calling a generic function
 // No special syntax at the call site — the compiler infers T from the
 // arguments' types and creates a specialised copy automatically.
+#test
 fn test_identity() {
   assert(identity(42) == 42, "identity integer");
   assert(identity(3.14) == 3.14, "identity float");
@@ -36,6 +37,7 @@ fn pick_second<T>(gen_a: T, gen_b: T) -> T {
   _x = gen_a;
   gen_b
 }
+#test
 fn test_pick_second() {
   assert(pick_second(1, 99) == 99, "pick second int");
   assert(pick_second("a", "b") == "b", "pick second text");
@@ -52,6 +54,7 @@ fn first_element<T>(gen_v: vector<T>) -> T {
 fn last_element<T>(gen_v: vector<T>) -> T? {
   gen_v[gen_v.len() - 1]
 }
+#test
 fn test_vector_generics() {
   ints = [10, 20, 30];
   assert(first_element(ints) == 10, "first int");
@@ -111,6 +114,7 @@ fn same<T: Equatable>(gen_x: T, gen_y: T) -> boolean {
 fn described<T: Printable>(gen_x: T) -> text {
   gen_x as text
 }
+#test
 fn test_bounded() {
   assert(gen_max(3, 7) == 7, "max int");
   assert(gen_max(2.5, 1.5) == 2.5, "max float");
@@ -129,6 +133,7 @@ fn clamped_add<T: Ordered + Addable>(gen_a: T, gen_b: T, gen_hi: T) -> T {
   result = gen_a + gen_b;
   if result > gen_hi { gen_hi } else { result }
 }
+#test
 fn test_combined_bounds() {
   assert(clamped_add(3, 4, 10) == 7, "under limit");
   assert(clamped_add(8, 5, 10) == 10, "clamped to limit");
@@ -170,6 +175,7 @@ operator minus(self: Money, other: Money) -> Money { Money { cents: self.cents -
 operator negate(self: Money) -> Money { Money { cents: 0 - self.cents } }
 operator times(self: Money, other: Money) -> Money { Money { cents: self.cents * other.cents } }
 operator to_text(self: Money) -> text { "{self.cents}c" }
+#test
 fn test_user_type_bounds() {
   cheap = Money { cents: 300 };
   dear = Money { cents: 700 };
@@ -187,6 +193,7 @@ fn test_user_type_bounds() {
 }
 struct Crate { label: text, kids: vector<Crate> }
 fn children(self: Crate) -> vector<Crate> { self.kids }
+#test
 fn test_walkable() {
   // `children` is the whole of what Walkable asks for; `tree_walk` is the stdlib's,
   // bounded by it, and it visits the root before either child.
@@ -239,6 +246,7 @@ fn field_names<T>(x: T) -> text {
   for f in x#fields { out += "{f.name},"; }
   out
 }
+#test
 fn test_default_interface_methods() {
   note = Note { body: "buy milk" };
   head = Headline { body: "shipped" };
@@ -260,6 +268,7 @@ fn test_default_interface_methods() {
 struct Box<T> { v: T }
 struct Stack<T> { items: vector<T>, name: text }
 fn twice(b: Box<integer>) -> integer { b.v * 2 }
+#test
 fn test_generic_struct() {
   b = Box { v: 21 };
   t = Box { v: "hi" };
@@ -284,6 +293,7 @@ fn map_grid<T, U>(g: Grid<T>, f: fn(T) -> U) -> Grid<U> {
 }
 fn show<T: Printable>(g: Grid<T>) -> text { r = ""; for c in g.cells { r += "[{c}]"; } r }
 fn show(g: Grid<Tile>) -> text { "tiles:{len(g.cells)}" }
+#test
 fn test_two_variables() {
   tiles = Grid { w: 2, cells: [Tile { height: 3, name: "a" }, Tile { height: 5, name: "b" }] };
   heights = map_grid(tiles, |t| { t.height });

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 C23 probe — what the name `test_…` means (c23-named-hooks.md § test_).
-// a program without main, one test_ and one zero-parameter helper: the backends run different functions (C23-D1).
-// TODAY (interpreter): ran test_one;ran setup
-// TODAY (--native): ran test_one
+// no mark: this release still narrows to `test_one`, with advice (C23-R10); both backends alike (C23-D1)
+// EXPECT: ran test_one
 fn helper() -> integer { 4 }
+#test
 fn test_one() { println("ran test_one"); }
 fn setup() { println("ran setup"); }

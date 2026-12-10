@@ -17,6 +17,7 @@ fn first_or_empty(c: Container, idx: integer) -> Inner {
   Inner { n: 0 }
 }
 
+#test
 fn test_variant_18_tuple_destructure() {
   h = Holder {
     c: Container { items: [Inner { n: 7 }, Inner { n: 9 }] },

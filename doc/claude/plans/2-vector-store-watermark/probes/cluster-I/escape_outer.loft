@@ -3,4 +3,5 @@ fn f(n: integer) -> integer {
   if n > 0 { a: vector<integer> = [1, 2, 3]; out = a; }
   out[0] + out.len()
 }
+#test
 fn test_eo() { assert(f(5) == 4, "outer assign"); }

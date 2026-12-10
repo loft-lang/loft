@@ -3,6 +3,7 @@
 // Tests for the math module.
 use math;
 
+#test
 fn test_vec3_create() {
   mv = math::vec3(1.0, 2.0, 3.0);
   assert(mv.x == 1.0, "x");
@@ -10,6 +11,7 @@ fn test_vec3_create() {
   assert(mv.z == 3.0, "z");
 }
 
+#test
 fn test_vec3_add() {
   ma = math::vec3(1.0, 2.0, 3.0);
   mb = math::vec3(4.0, 5.0, 6.0);
@@ -19,6 +21,7 @@ fn test_vec3_add() {
   assert(mc.z == 9.0, "add z");
 }
 
+#test
 fn test_vec3_dot() {
   da = math::vec3(1.0, 0.0, 0.0);
   db = math::vec3(0.0, 1.0, 0.0);
@@ -27,6 +30,7 @@ fn test_vec3_dot() {
   assert(math::dot3(da, dc) == 1.0, "parallel dot");
 }
 
+#test
 fn test_vec3_cross() {
   cx = math::vec3(1.0, 0.0, 0.0);
   cy = math::vec3(0.0, 1.0, 0.0);
@@ -36,6 +40,7 @@ fn test_vec3_cross() {
   assert(cz.z == 1.0, "cross z");
 }
 
+#test
 fn test_vec3_normalize() {
   nv = math::vec3(3.0, 0.0, 0.0);
   nn = math::normalize3(nv);
@@ -44,6 +49,7 @@ fn test_vec3_normalize() {
   assert(nn.z == 0.0, "norm z");
 }
 
+#test
 fn test_mat4_identity() {
   id_m = math::mat4_identity();
   assert(id_m.m[0] == 1.0, "m00");
@@ -53,6 +59,7 @@ fn test_mat4_identity() {
   assert(id_m.m[1] == 0.0, "m10");
 }
 
+#test
 fn test_mat4_translate() {
   t4_m = math::mat4_translate(10.0, 20.0, 30.0);
   t4_v = math::vec3(0.0, 0.0, 0.0);
@@ -62,6 +69,7 @@ fn test_mat4_translate() {
   assert(t4_r.z == 30.0, "translate z");
 }
 
+#test
 fn test_mat4_scale() {
   s4_m = math::mat4_scale(2.0, 3.0, 4.0);
   s4_v = math::vec3(1.0, 1.0, 1.0);
@@ -71,6 +79,7 @@ fn test_mat4_scale() {
   assert(s4_r.z == 4.0, "scale z");
 }
 
+#test
 fn test_mat4_mul() {
   tma = math::mat4_translate(5.0, 0.0, 0.0);
   tmb = math::mat4_scale(2.0, 2.0, 2.0);

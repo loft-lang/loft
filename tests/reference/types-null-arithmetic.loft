@@ -4,6 +4,7 @@
 // @PAGE: LOFT.md § Primitive types — arithmetic answers null, and a program keeps running.
 // The fences on that page are windows of the cells below (`rule_tags.py fences`).
 
+#test
 fn test_overflow_and_divide_by_zero_answer_null() {
   a = 9223372036854775807;     // i64::MAX
   b = a + 1;                   // b = null  (overflow → null, NOT a wrapped value)
@@ -13,6 +14,7 @@ fn test_overflow_and_divide_by_zero_answer_null() {
   assert(c == null, "divide by zero is null, not a stop");
 }
 
+#test
 fn test_coalesce_discharges_the_null() {
   a = 9223372036854775807;
   b = 2;
@@ -23,6 +25,7 @@ fn test_coalesce_discharges_the_null() {
   assert(x == 0 and y == 0, "`??` names the fallback");
 }
 
+#test
 fn test_a_boolean_test_catches_false_and_null_but_an_integer_only_null() {
   ran = 0;
   skipped = 0;
@@ -35,6 +38,7 @@ fn test_a_boolean_test_catches_false_and_null_but_an_integer_only_null() {
   assert(skipped == 0, "`!0` does not — zero is a value");
 }
 
+#test
 fn test_a_narrow_slot_that_did_not_fit_reads_its_default_and_tests_false() {
   seen = "";
   health: u8 = 250;

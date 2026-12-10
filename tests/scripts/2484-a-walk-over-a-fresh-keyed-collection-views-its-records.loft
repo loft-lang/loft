@@ -37,6 +37,7 @@ fn s_ret(stop: text) -> integer { for c in mk_sorted() { if c.name == stop { ret
 fn cmp_sum() -> integer { r = 0; for n in [for c in mk() { c.n * 10 }] { r += n; } r }
 fn fmt_all() -> text { "{for c in mk() { c.n }}" }
 
+#test
 fn test_every_way_out_of_the_walk() {
   assert(h_all() == 3, "to its end: {h_all()}");
   assert(h_ret("a") == 1, "return on a hit: {h_ret("a")}");
@@ -45,6 +46,7 @@ fn test_every_way_out_of_the_walk() {
   assert(!h_bool("a") && h_bool("z"), "a boolean answer");
 }
 
+#test
 fn test_the_view_reads_and_writes_its_record() {
   assert(h_names() == "Ba", "key order: {h_names()}");
   assert(h_nested() == 9, "nested, (1 + 2) * (1 + 2): {h_nested()}");
@@ -52,11 +54,13 @@ fn test_the_view_reads_and_writes_its_record() {
   assert(h_empty() == 0, "empty: {h_empty()}");
 }
 
+#test
 fn test_the_comprehension_and_the_format_walk() {
   assert(cmp_sum() == 30, "comprehension, 20 + 10: {cmp_sum()}");
   assert(fmt_all() == "[2,1]", "format walk: {fmt_all()}");
 }
 
+#test
 fn test_the_sources_that_name_a_place_or_another_kind() {
   assert(h_local("B") == 2, "a local hash: {h_local("B")}");
   assert(v_ret("B") == 2, "a vector: {v_ret("B")}");

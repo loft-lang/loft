@@ -38,6 +38,7 @@ pad  = "{count:08}";              // zero-padded (integers)
 assert(sign == "seed +42" and pad == "00000007", "sign and zero padding: {sign}|{pad}");
 struct P { x: integer, y: integer }
 
+#test
 fn test_an_expression_in_braces_is_evaluated_in_place() {
   a = 2;
   b = 3;
@@ -47,6 +48,7 @@ fn test_an_expression_in_braces_is_evaluated_in_place() {
   assert("{p.x},{p.y}" == "1,2", "field access inside the hole");
 }
 
+#test
 fn test_a_brace_must_be_escaped_because_every_literal_is_a_format() {
   // The cost of having no opt-in: a literal brace is `{{`.  A Rust or Python reader meets
   // this the first time they write JSON or a CSS rule in a string.
@@ -64,6 +66,7 @@ fn test_a_brace_must_be_escaped_because_every_literal_is_a_format() {
   assert(both == open_brace + close_brace, "and it is exactly those two, in order");
 }
 
+#test
 fn test_a_call_is_a_hole_too() {
   v: vector<integer> = [1, 2, 3];
   assert("{len(v)}" == "3", "a call evaluates inside the literal");

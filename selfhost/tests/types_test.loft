@@ -29,6 +29,7 @@ fn compare_tables(kernel: text) -> integer {
   n
 }
 
+#test
 fn test_the_loft_type_table_equals_the_c_generators() {
   // The records kernel's table: integer, text, the discriminant byte, a vector of texts,
   // Point, Line and the two record variants of Shape — seven or more rows, each equal.
@@ -101,6 +102,7 @@ fn compare_images(kernel: text) -> integer {
   n
 }
 
+#test
 fn test_the_loft_default_images_equal_the_c_generators() {
   // Text, `Item` (all zero) and `Opt` (a null in every nullable field).
   assert(compare_images("vectors") >= 3, "the vectors kernel's default images were compared");

@@ -23,6 +23,7 @@ fn first_inner(c: Container) -> Inner {
   c.items[0]
 }
 
+#test
 fn test_variant_10_inline_in_condition() {
   h = Holder {
     c: Container { items: [Inner { n: 1 }] },

@@ -32,6 +32,7 @@ fn per_char(s: text) -> text {
 }
 
 // f0: the per-character path, multi-byte characters included: 1 + 5 + 2 (é) + 3 (∑) + 1 bytes
+#test
 fn test_the_per_character_path() {
   got = per_char("a&é∑b");
   assert(got == "a&amp;é∑b", "f0 {got}");
@@ -46,6 +47,7 @@ fn chain(s: text) -> text {
 }
 
 // f1: the local copied into one that outlives the next refill keeps the 'b'
+#test
 fn test_a_copy_outlives_the_refill() {
   got = chain("abc");
   assert(got == "b|abc", "f1 {got}");
@@ -58,6 +60,7 @@ fn chain2(s: text) -> text {
 }
 
 // f2: through a second local, kept across two more refills
+#test
 fn test_through_a_second_local() {
   got = chain2("abcd");
   assert(got == "<b>", "f2 {got}");
@@ -70,6 +73,7 @@ fn last_of(s: text) -> text {
 }
 
 // f3: read after its loop, and returned: the last refill's value
+#test
 fn test_read_after_the_loop() {
   got = last_of("xyz");
   assert(got == "[z]" && got.size() == 3, "f3 {got}");
@@ -85,6 +89,7 @@ fn count_eq(s: text, want: text) -> integer {
 }
 
 // f4: compared and measured in the pass that built it: "bb" twice, 2 bytes each
+#test
 fn test_compared_and_measured() {
   got = count_eq("abcb", "bb");
   assert(got == 4, "f4 {got}");

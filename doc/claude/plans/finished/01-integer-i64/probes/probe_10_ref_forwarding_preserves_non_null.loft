@@ -10,6 +10,7 @@ fn p10_outer(y: &integer) {
   println("VERDICT: probe_10 after inner, y = {y}");
 }
 
+#test
 fn test_probe_10_ref_forwarding() {
   p10_v = 5;
   p10_outer(p10_v);

@@ -24,6 +24,7 @@ struct KRoot { st: sorted<KT[k]>, it: index<KT[k]>, sf: sorted<KF[f]>, xf: index
 
 fn img() -> text { "tests/golden/images/key-order-o0/root.store" }
 
+#test
 fn test_a_whole_load_walks_every_collection_null_first() {
   r = KRoot { st: [], it: [], sf: [], xf: [] };
   assert(store_load(r, img()), "the image loads whole");
@@ -38,6 +39,7 @@ fn test_a_whole_load_walks_every_collection_null_first() {
   assert(s == "1234 1234 1234 1234", "walks: {s}");
 }
 
+#test
 fn test_every_key_is_found() {
   nt: text = null;
   nf: float = null;

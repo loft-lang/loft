@@ -8,6 +8,7 @@ value struct Point { x: integer, y: integer }
 
 struct Path { points: vector<Point> }
 
+#test
 fn test_a_value_struct_element_is_copied_on_bind() {
   p = Path { points: [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }] };
   q = p.points[0];   // q is a COPY of element 0

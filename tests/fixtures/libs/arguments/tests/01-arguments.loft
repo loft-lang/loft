@@ -215,6 +215,7 @@ fn main() {
   println("All argument tests passed");
 }
 
+#test
 fn test_flag_long() {
   tf = arguments::create("app", "1.0", "Test");
   tf.flag("v", "verbose", "Verbose");
@@ -222,6 +223,7 @@ fn test_flag_long() {
   assert(tf.has("verbose"), "flag was set");
 }
 
+#test
 fn test_flag_short() {
   ts = arguments::create("app", "1.0", "Test");
   ts.flag("v", "verbose", "Verbose");
@@ -229,6 +231,7 @@ fn test_flag_short() {
   assert(ts.has("verbose"), "flag was set");
 }
 
+#test
 fn test_option_equals() {
   te = arguments::create("app", "1.0", "Test");
   te.option("o", "output", "FILE", "Output");
@@ -236,6 +239,7 @@ fn test_option_equals() {
   assert(te.get("output") == "file.txt", "value correct");
 }
 
+#test
 fn test_option_space() {
   tsp = arguments::create("app", "1.0", "Test");
   tsp.option("o", "output", "FILE", "Output");
@@ -243,6 +247,7 @@ fn test_option_space() {
   assert(tsp.get("output") == "file.txt", "value correct");
 }
 
+#test
 fn test_required_missing() {
   trm = arguments::create("app", "1.0", "Test");
   trm.required("c", "config", "PATH", "Config");
@@ -250,6 +255,7 @@ fn test_required_missing() {
   assert(!trm.ok(), "not ok");
 }
 
+#test
 fn test_combined_flags() {
   tcf = arguments::create("app", "1.0", "Test");
   tcf.flag("a", "alpha", "Alpha");
@@ -261,6 +267,7 @@ fn test_combined_flags() {
   assert(tcf.has("gamma"), "gamma set");
 }
 
+#test
 fn test_positional_args() {
   tp = arguments::create("app", "1.0", "Test");
   assert(tp.parse(["one", "two", "three"]), "positional parse ok");
@@ -268,6 +275,7 @@ fn test_positional_args() {
   assert(tp.positionals[0] == "one", "first arg");
 }
 
+#test
 fn test_separator() {
   tse = arguments::create("app", "1.0", "Test");
   tse.flag("v", "verbose", "Verbose");
@@ -277,6 +285,7 @@ fn test_separator() {
   assert(tse.positionals[0] == "-v", "-v as positional");
 }
 
+#test
 fn test_handler_dispatch() {
   th = arguments::create("app", "1.0", "Test");
   th.flag("v", "verbose", "Verbose");
@@ -290,6 +299,7 @@ fn test_handler_dispatch() {
   assert(th_o == "output:out.txt", "output handler called");
 }
 
+#test
 fn test_help_text() {
   tht = arguments::create("prog", "3.0", "A program");
   tht.flag("v", "verbose", "Enable verbose output");

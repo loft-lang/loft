@@ -21,7 +21,7 @@ pub enum Syn {
   SImport { pub at: integer, pub name: text, pub alias: text },
   SCapability { pub at: integer, pub public: boolean, pub name: text, pub path: vector<text> },
   // ── functions ──
-  SFn { pub at: integer, pub public: boolean, pub is_op: boolean, pub name: text, pub tvars: vector<integer>, pub params: vector<integer>, pub ret: integer?, pub ret_const: boolean, pub ret_amp: boolean = false, pub cap: integer?, pub body: integer?, pub annots: vector<integer> },
+  SFn { pub at: integer, pub public: boolean, pub is_op: boolean, pub name: text, pub tvars: vector<integer>, pub params: vector<integer>, pub ret: integer?, pub ret_const: boolean, pub ret_amp: boolean = false, pub cap: integer?, pub body: integer?, pub annots: vector<integer>, pub test: boolean = false },
   STVar { pub at: integer, pub name: text, pub bounds: vector<text> },
   SParam { pub at: integer, pub name: text, pub amp: boolean, pub fixed: boolean, pub tp: integer?, pub init: integer?, pub cap: integer? },
   SCapLink { pub at: integer, pub path: vector<text>, pub right: text },
@@ -585,6 +585,8 @@ fn top_item(p: Syntax) -> integer? {
     [d: struct_decl] => d,
     [d: interface_decl] => d,
     [d: const_decl] => d,
+    // a mark no function follows: kept, so the elaborator refuses it where it stands
+    [m: test_mark] => add(p, SDirective { at: m, name: "test", arg: "" }),
     _ => null
   }
 }
@@ -601,13 +603,27 @@ fn capability(p: Syntax) -> integer? {
 
 // ── functions ────────────────────────────────────────────────────────────────────────────────
 
-// Function <- ('fn' / 'operator') FnName TypeVars? '(' Params ')' ('->' 'const'? Type Deps?)?
+// TestMark <- '#' 'test'                       C23-R10, mod.rs has_test_mark: a test, by its mark
+fn test_mark(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [Hash, "test"] => at,
+    _ => null
+  }
+}
+
+// Function <- TestMark? ('fn' / 'operator') FnName TypeVars? '(' Params ')' ('->' 'const'? Type Deps?)?
 //             CapLink? (';' / Block ';'?) Annotation*                  definitions.rs parse_function
 fn fn_decl(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [(pb: pub_mark)?, k: fn_keyword, n: fn_name, (tv: type_vars)?, LParen, (ps: param)*(Comma), (_t: trailing_comma)?, RParen,
+    [(m1: test_mark)?, (pb: pub_mark)?, (m2: test_mark)?, k: fn_keyword, n: fn_name, (tv: type_vars)?, LParen, (ps: param)*(Comma), (_t: trailing_comma)?, RParen,
      (r: fn_ret)?, (c: cap_link)?, b: fn_body, (an: annotation)*] => {
+      // a leading mark is not where the function is: it starts at its `pub` or keyword
+      if m1 != null {
+        k_at = match p.nodes[k] { SName { at: ka } => ka, _ => at };
+        at = pb ?? k_at;
+      }
       ret: integer? = null;
       ret_const = false;
       ret_amp = false;
@@ -622,7 +638,7 @@ fn fn_decl(p: Syntax) -> integer? {
       if p.nodes[b] is SBlock {
         body = b;
       }
-      add(p, SFn { at: at, public: pb != null, is_op: name_of(p, k) == "operator", name: name_of(p, n), tvars: items(p, tv), params: ps, ret: ret, ret_const: ret_const, ret_amp: ret_amp, cap: c, body: body, annots: an })
+      add(p, SFn { at: at, public: pb != null, is_op: name_of(p, k) == "operator", name: name_of(p, n), tvars: items(p, tv), params: ps, ret: ret, ret_const: ret_const, ret_amp: ret_amp, cap: c, body: body, annots: an, test: m1 != null || m2 != null })
     },
     _ => null
   }
@@ -758,6 +774,8 @@ fn annotation(p: Syntax) -> integer? {
     [Hash, "c_twin", Str { s }, Str { s: t }] => add(p, SAnnot { at: at, name: "c_twin", args: [s, t] }),
     [Hash, "superseded", Str { s }] => add(p, SAnnot { at: at, name: "superseded", args: [s] }),
     [Hash, "impure", LParen, Ident { name }, RParen] => add(p, SAnnot { at: at, name: "impure", args: [name] }),
+    // `#test` marks the function after it (C23-R10): never a trailing annotation of the one before
+    [Hash, "test"] => null,
     [Hash, Ident { name }] => add(p, SAnnot { at: at, name: name, args: [] }),
     _ => null
   }

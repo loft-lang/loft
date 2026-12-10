@@ -39,6 +39,7 @@ fn squares(n: integer) -> iterator<integer> {
   for i in 0..n { yield i * i; }
 }
 
+#test
 fn test_plain() {
   t = 0;
   r = 0;
@@ -46,6 +47,7 @@ fn test_plain() {
   assert(t == 285 && r == 10, "plain {t} {r}");
 }
 
+#test
 fn test_inclusive() {
   t = 0;
   r = 0;
@@ -53,6 +55,7 @@ fn test_inclusive() {
   assert(t == 55 && r == 10, "inclusive {t} {r}");
 }
 
+#test
 fn test_variable_start() {
   a = 3;
   b = 8;
@@ -62,6 +65,7 @@ fn test_variable_start() {
   assert(t == 25 && r == 5, "variable start {t} {r}");
 }
 
+#test
 fn test_written_in_body() {
   t = 0;
   r = 0;
@@ -69,6 +73,7 @@ fn test_written_in_body() {
   assert(t == 20 && r == 5, "written {t} {r}");
 }
 
+#test
 fn test_reference_parameter() {
   t = 0;
   r = 0;
@@ -76,6 +81,7 @@ fn test_reference_parameter() {
   assert(t == 303 && r == 3, "&integer {t} {r}");
 }
 
+#test
 fn test_link() {
   t = 0;
   r = 0;
@@ -83,6 +89,7 @@ fn test_link() {
   assert(t == 24 && r == 3, "link {t} {r}");
 }
 
+#test
 fn test_nested() {
   t = 0;
   r = 0;
@@ -90,6 +97,7 @@ fn test_nested() {
   assert(t == 18 && r == 12, "nested {t} {r}");
 }
 
+#test
 fn test_break_continue() {
   t = 0;
   r = 0;
@@ -102,6 +110,7 @@ fn test_break_continue() {
   assert(t == 9 && r == 7, "break/continue {t} {r}");
 }
 
+#test
 fn test_closure() {
   t = 0;
   for i in 0..3 {
@@ -111,6 +120,7 @@ fn test_closure() {
   assert(t == 33, "closure {t}");
 }
 
+#test
 fn test_generator() {
   t = 0;
   r = 0;
@@ -125,6 +135,7 @@ fn test_parameter_start(a: integer, b: integer) {
   assert(t == 50 && r == 3, "parameter start {t} {r}");
 }
 
+#test
 fn test_same_name_twice() {
   t = 0;
   for i in 0..3 { t += i; }
@@ -132,12 +143,14 @@ fn test_same_name_twice() {
   assert(t == 24, "twice {t}");
 }
 
+#test
 fn test_reversed() {
   t = 0;
   for i in rev(1..=5) { t = t * 10 + i; }
   assert(t == 54321, "reversed {t}");
 }
 
+#test
 fn test_callee_between_reads() {
   t = 0;
   for i in 0..4 { t += i; t += inner(i); t += i; }

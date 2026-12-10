@@ -3,6 +3,7 @@
 //
 // @PAGE: loft-write skill § Double-quoted strings — the format specs the cheat sheet lists.
 
+#test
 fn test_the_format_specs() {
   name = "ada"; n = 42; f = 3.14159; o = json_parse(`{{"k":1}}`);
   println("hello {name}");

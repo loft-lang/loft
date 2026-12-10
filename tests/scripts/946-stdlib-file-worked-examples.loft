@@ -13,6 +13,7 @@
 // 562-file-read-missing-null.loft — the suite runs with the repo root as cwd.
 
 // @STD-011 — read a text file line-by-line; CRLF and LF are normalised alike
+#test
 fn test_lines_normalises_crlf() {
   delete("std011_lines.txt");
   // A Windows file (CRLF) and a Unix file (LF) must read identically: lines()
@@ -27,6 +28,7 @@ fn test_lines_normalises_crlf() {
 }
 
 // @STD-012 — a filesystem mutation answers a CLASSIFIABLE result, not a bool
+#test
 fn test_fileresult_classifies_a_mutation() {
   // delete / move / mkdir return a FileResult, not a boolean: ok() is the quick
   // yes/no, but the specific variant lets a caller tell WHY it failed.

@@ -42,6 +42,7 @@ fn from(a: integer, b: integer) -> integer {
   t * 100 + r
 }
 
+#test
 fn test_while() {
   t = 0;
   i = 0;
@@ -49,6 +50,7 @@ fn test_while() {
   assert(t == 45 && i == 10, "while {t} {i}");
 }
 
+#test
 fn test_zero_rounds() {
   r = 0;
   for _ in 5..5 { r += 1; }
@@ -61,6 +63,7 @@ fn test_zero_rounds() {
   assert(r == 0 && j == 7, "zero rounds {r} {j}");
 }
 
+#test
 fn test_continue_while() {
   t = 0;
   i = 0;
@@ -72,6 +75,7 @@ fn test_continue_while() {
   assert(t == 37 && i == 10, "continue in while {t} {i}");
 }
 
+#test
 fn test_inner_continue_and_break() {
   t = 0;
   for _ in 0..3 {
@@ -90,6 +94,7 @@ fn test_inner_continue_and_break() {
   assert(t == 15 && u == 6, "inner {t} {u}");
 }
 
+#test
 fn test_inclusive_variable_end() {
   t = 0;
   r = 0;
@@ -98,12 +103,14 @@ fn test_inclusive_variable_end() {
   assert(t == 10 && r == 4, "inclusive {t} {r}");
 }
 
+#test
 fn test_computed_start() {
   assert(from(3, 8) == 2505, "computed start {from(3, 8)}");
   assert(from(8, 3) == 0, "computed start, empty {from(8, 3)}");
   assert(from(-2, 1) == -297, "computed start, negative {from(-2, 1)}");
 }
 
+#test
 fn test_comprehension() {
   v = [for i in 0..5 { i * 2 }];
   e = [for i in 0..0 { i }];
@@ -111,6 +118,7 @@ fn test_comprehension() {
   assert(len(e) == 0, "empty comprehension {len(e)}");
 }
 
+#test
 fn test_return_inside() {
   v = [4, 9, 2, 12, 7];
   assert(first_over(v, 8) == 1, "first over 8 {first_over(v, 8)}");
@@ -118,6 +126,7 @@ fn test_return_inside() {
   assert(first_over(v, 20) == -1, "none over 20 {first_over(v, 20)}");
 }
 
+#test
 fn test_filtered() {
   t = 0;
   r = 0;
@@ -125,6 +134,7 @@ fn test_filtered() {
   assert(t == 20 && r == 5, "filtered {t} {r}");
 }
 
+#test
 fn test_condition_count() {
   calls = 0;
   t = 0;

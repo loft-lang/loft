@@ -3,6 +3,7 @@
 use game_protocol::(msg_ping, msg_pong, msg_chat, msg_input, msg_state, msg_error);
 use game_protocol::MsgType;
 
+#test
 fn test_ping_pong() {
   ping = msg_ping(1);
   assert(ping.message.msg_type == MsgType.Ping, "ping type");
@@ -12,6 +13,7 @@ fn test_ping_pong() {
   assert(pong.message.msg_type == MsgType.Pong, "pong type");
 }
 
+#test
 fn test_chat() {
   msg = msg_chat("alice", "hello");
   assert(msg.sender == "alice", "chat sender");
@@ -19,18 +21,21 @@ fn test_chat() {
   assert(msg.message.msg_type == MsgType.ChatMessage, "chat type");
 }
 
+#test
 fn test_input() {
   msg = msg_input("player1", "move:left");
   assert(msg.sender == "player1", "input sender");
   assert(msg.message.payload == "move:left", "input payload");
 }
 
+#test
 fn test_state() {
   msg = msg_state("score:42");
   assert(msg.message.msg_type == MsgType.StateFullSync, "state type");
   assert(msg.message.payload == "score:42", "state payload");
 }
 
+#test
 fn test_error() {
   msg = msg_error("invalid move");
   assert(msg.message.msg_type == MsgType.Error, "error type");

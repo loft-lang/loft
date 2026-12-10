@@ -23,6 +23,7 @@ fn find_min<T: Comparable>(v: vector<T>) -> T {
   result
 }
 
+#test
 fn test_a_struct_satisfies_an_interface_by_shape() {
   ps = [Priority { value: 5 }, Priority { value: 2 }, Priority { value: 9 }];
   m = find_min(ps);
@@ -36,6 +37,7 @@ fn total<T: Summable>(a: T, b: T) -> T { a + b }
 
 fn show<T: Printable>(v: T) -> text { "{v}" }  // renders every kind
 
+#test
 fn test_an_operator_bound_and_a_printable_bound() {
   assert(total(10, 20) == 30, "integer satisfies Summable automatically");
   assert(total(1.5, 2.5) == 4.0, "so does float");
@@ -54,6 +56,7 @@ struct Headline { body: text }
 fn title(self: Headline) -> text { self.body }
 fn summary(self: Headline) -> text { "=== {self.body} ===" }
 
+#test
 fn test_default_method_and_override() {
   n = Note { body: "todo" };
   h = Headline { body: "breaking" };
@@ -69,6 +72,7 @@ fn describe_tagged<T: Detailed>(item: T, expected: T.Tag) -> text {
   "{item.summary()}:{expected}:{item:j}"
 }
 
+#test
 fn test_superinterface_companion_and_structural_printable() {
   n = Note { body: "todo" };
   assert(describe_tagged(n, 4) == "[todo]:4:{{\"body\":\"todo\"}}", "sub-interface + T.Tag + :j");

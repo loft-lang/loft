@@ -18,12 +18,14 @@ use c98_private;
 
 fn c98_private_sum(a: integer) -> integer { a + 1 }
 
+#test
 fn test_pub_use_passes_names_on() {
   v = C98Vec { cx: 2, cy: 3, cz: 4 };
   assert(c98_len(v) == 9, "re-exported fn: {c98_len(v)}");
   assert(c98_facade_sum(v) == 90, "facade's own fn: {c98_facade_sum(v)}");
 }
 
+#test
 fn test_a_bare_use_leaves_the_name_free() {
   v = C98Vec { cx: 5, cy: 6, cz: 7 };
   assert(c98_private::c98_private_sum(v) == 1800, "qualified: {c98_private::c98_private_sum(v)}");

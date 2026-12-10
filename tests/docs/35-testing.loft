@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @NAME: Testing your code
-// @TITLE: How to write and run tests — a function whose name starts with test_.
+// @TITLE: How to write and run tests — a function marked #test.
 // A test is a function that checks your code still does what you meant.
-// You do not install anything to write one, and there is no special syntax.
+// You do not install anything to write one.
 // ## Write a test
-// Give a function a name starting with 'test_' and put an 'assert' in it.
-// That is all a test is:
+// Write '#test' on the line before a function that takes no parameters, and put
+// an 'assert' in it. That is all a test is:
 //
 //     fn double(n: integer) -> integer { n * 2 }
 //
+//     #test
 //     fn test_double_doubles() {
 //       assert(double(4) == 8, "double(4) should be 8");
 //     }
@@ -24,22 +25,21 @@
 //       ok    calc.loft  (2 fns: test_double_doubles, test_double_of_zero)
 //     test result: ok. 2 passed; 1 file
 //
-// It finds every function whose name starts with 'test_', runs it, and names the
-// file and the functions it found. That result line does not end where it does
-// above — there is a bracket after it, which the last section on this page is
-// about.
+// It finds every function marked '#test', runs it, and names the file and the
+// functions it found. That result line does not end where it does above — there
+// is a bracket after it, which the last section on this page is about.
 //
-// The underscore is part of the rule. 'test_double' is a test; 'testify', or a
-// function called exactly 'test', is not — and nothing will tell you, because
-// the run says ok having never called it. (A camel-case 'testDouble' cannot
-// catch you out: loft refuses that as a function name.)
+// The name does not matter: 'test_double_doubles' could as well be called
+// 'doubles'. A function without the mark is a helper, whatever it is called.
+// (Older code names its tests 'test_…' and has no marks. This release still runs
+// those, and tells you to mark them; 'loft fix --apply' writes the marks.)
 //
 // There is one exception, and it is what makes a plain script runnable. If a
-// file names NO 'test_' function at all, loft treats every function in it that
-// takes no parameters as something to run. That is how the pages of this
-// reference are checked: they have a 'main' and no tests. Once one
-// 'test_' appears in a file, it and its siblings are the whole set, and the
-// helpers beside them go back to being helpers.
+// file has no test at all, loft treats every function in it that takes no
+// parameters as something to run. That is how the pages of this reference are
+// checked: they have a 'main' and no tests. Once one '#test' appears in a file,
+// the marked functions are the whole set, and the helpers beside them go back to
+// being helpers.
 //
 // Give it a directory instead of a file and it looks in every '.loft' file
 // underneath. Give it nothing and it starts from where you are:

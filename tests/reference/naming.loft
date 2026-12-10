@@ -11,6 +11,7 @@ MAX_SIZE = 256;
 
 fn my_fn(t: Terrain) -> integer { t.height * 2 }
 
+#test
 fn test_each_construct_in_its_own_case() {
   count = my_fn(Terrain { height: 3 });
   f = Format.FileName;

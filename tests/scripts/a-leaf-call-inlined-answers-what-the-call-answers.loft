@@ -96,6 +96,7 @@ fn tally(log: &vector<integer>, k: integer) -> integer {
   k
 }
 
+#test
 fn test_the_hash_by_literal_arguments() {
   assert(seed_hash(1, 12345, 7) == -0.5691349235291441, "one {seed_hash(1, 12345, 7)}");
   acc = 0.0;
@@ -105,22 +106,26 @@ fn test_the_hash_by_literal_arguments() {
   assert((acc * 1000000.0) as integer == -17577640, "sum {(acc * 1000000.0) as integer}");
 }
 
+#test
 fn test_the_hash_by_variable_arguments() {
   s = 3;
   t = 9;
   assert(seed_hash(s, 77, t) == 0.48328489891329895, "variables {seed_hash(s, 77, t)}");
 }
 
+#test
 fn test_the_hash_of_a_null_seed_is_its_fallback() {
   v: vector<integer> = [];
   n = v[3];
   assert(seed_hash(n, 1, 7) == -1.0, "null seed {seed_hash(n, 1, 7)}");
 }
 
+#test
 fn test_a_reassigned_parameter_is_never_substituted() {
   assert(shifted(3, 4) == 10, "shifted {shifted(3, 4)}");
 }
 
+#test
 fn test_masks_that_must_stay() {
   assert(masked(100000) == 2231016800, "masked {masked(100000)}");
   assert(negxor(10) == 4294967294, "negxor {negxor(10)}");
@@ -129,22 +134,26 @@ fn test_masks_that_must_stay() {
   assert(part(k) == 4, "part of a ranged local {part(k)}");
 }
 
+#test
 fn test_a_value_read_twice_is_kept() {
   assert(twice(4) == 24, "twice {twice(4)}");
 }
 
+#test
 fn test_a_fallback_over_a_possible_null_stays() {
   v: vector<integer> = [];
   assert(halfnull(v[0]) == -1.0, "null {halfnull(v[0])}");
   assert(halfnull(10) == 4.0, "ten {halfnull(10)}");
 }
 
+#test
 fn test_scales_that_do_not_fold() {
   assert(third(10) == 4.285714285714286, "third {third(10)}");
   assert(third(9) == 3.8571428571428577, "third of 9 {third(9)}");
   assert(tiny(0) == 0.0, "tiny {tiny(0)}");
 }
 
+#test
 fn test_a_tuple_result() {
   a = step(5, 3, 0);
   b = step(5, 3, 1);
@@ -160,6 +169,7 @@ fn test_a_tuple_result() {
   assert(m.0 == 7 && m.1 == "n7", "a tuple holding text stays a call {m.0} {m.1}");
 }
 
+#test
 fn test_arguments_evaluate_in_order() {
   log: vector<integer> = [];
   r = pair(tally(log, 1), tally(log, 2));

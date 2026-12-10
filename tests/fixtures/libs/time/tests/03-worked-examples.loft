@@ -31,6 +31,7 @@ use time::*;
 // the line reads as "three days"; it moves the reminder three
 // thousandths of a second.
 // @TIM-001 — a time is an integer of milliseconds, and a day has a door
+#test
 fn test_a_reminder_three_days_before_a_deadline() {
     rd_deadline = time::parse("2026-05-25 09:00:00") ?? 0;
 
@@ -69,6 +70,7 @@ fn test_a_reminder_three_days_before_a_deadline() {
 // `!result` check is a syntax check; out-of-range fields roll over into a
 // neighbouring month or year and come back non-null.
 // @TIM-002 — the null means "not shaped like a date", never "not a date"
+#test
 fn test_a_date_the_user_typed() {
     // The shape check works, and this is what it catches:
     assert(!time::parse("next tuesday"), "prose parses to null");
@@ -120,6 +122,7 @@ fn is_real_date(rd_s: text) -> boolean {
 // streak, a "day 3 of", or a billing day wants — and it is never a
 // division of elapsed milliseconds.
 // @TIM-003 — one difference counts calendar days, the other counts time
+#test
 fn test_how_long_ago_was_this() {
     // 26 hours, across two midnights:
     db_a = time::parse("2026-05-25 23:00:00") ?? 0;
@@ -154,6 +157,7 @@ fn test_how_long_ago_was_this() {
 // be compared against a real timestamp — and that comparison is wrong by
 // the offset every time.
 // @TIM-004 — a fixed offset shifts the clock, it does not carry a zone
+#test
 fn test_bucketing_a_users_local_day() {
     ld_evening = time::parse("2026-05-25 23:30:00") ?? 0;   // UTC
     ld_night   = time::parse("2026-05-26 00:30:00") ?? 0;   // UTC, one hour later
@@ -197,6 +201,7 @@ fn test_bucketing_a_users_local_day() {
 // calendar `year()` is the other, so pairing `year()` with `iso_week()`
 // invents a week and splits a real one down the middle.
 // @TIM-005 — an ISO week number needs its ISO year, never the calendar one
+#test
 fn test_a_weekly_report_key() {
     iw_fri = time::parse("2021-01-01") ?? 0;   // a Friday
     iw_mon = time::parse("2020-12-28") ?? 0;   // the Monday of that same week

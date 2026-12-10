@@ -413,8 +413,9 @@ on each backend — a move in a cell nobody expected is the finding.
    annotated `@EXPECT_FAIL` tolerate panics.
 
    **The CLI runner's rule is not this one** (loft#1010).  `loft --tests` / `loft test`
-   run only the `test_*` functions of a file that names any; only a file that names none
-   has every zero-parameter function run and counted, `main` included
+   run only the `#test` functions of a file that marks any (`@FR-F-Test`; in this release
+   a file that marks none still narrows to its `test_*`); only a file with neither has every
+   zero-parameter function run and counted, `main` included
    ([LOFT_TEST.md § Writing tests](LOFT_TEST.md#writing-tests)).  The two rules are not
    interchangeable, which is why loft#1010 is a decision rather than a patch.
 6. In debug builds, writes a bytecode dump to `tests/dumps/<filename>.txt` first.
@@ -808,7 +809,7 @@ refused.  The C's coverage is what makes it stable, so a test:
 **The comprehensive language suite lives OUTSIDE this repository** (@PLN193):
 `loft-lang/loft-suite`, one cell per program under the formal rule it cites
 (`rules/<chapter>/<rule>/<file>.loft`), with the inherited unclaimed corpus in its `attic/`.
-Every cell is a self-contained loft program — its `fn main()` or its `test_*` functions
+Every cell is a self-contained loft program — its `fn main()` or its `#test` functions
 assert correct behaviour, no HTML generation, no `@NAME`/`@TITLE` headers — run through
 `loft --tests` on both backends, with the leak gate armed (`LOFT_LEAK_CHECK=1`).  It runs
 here by `make suite ARGS="@FR-B-Copy --mode both"` against the checkout beside this tree,

@@ -84,23 +84,28 @@ fn local2210(n: integer) -> text {
   "{h(1)} {h(2)} {p.a}"
 }
 
+#test
 fn test_the_calls_record_escapes_with_the_closure() {
   assert(run2210(writes2210(3)) == "6", "call arm: {run2210(writes2210(3))}");
   assert(run2210(writes2210(0)) == "8", "default arm: {run2210(writes2210(0))}");
 }
 
+#test
 fn test_a_reading_closure_keeps_it_too() {
   assert(run2210(reads2210(3)) == "5", "read-only: {run2210(reads2210(3))}");
 }
 
+#test
 fn test_a_second_coalesce_rebinds_beside_it() {
   assert(run2210(rebound2210(3)) == "6", "rebound: {run2210(rebound2210(3))}");
 }
 
+#test
 fn test_no_rebind_after_the_build() {
   assert(run2210(kept2210(3)) == "6", "kept: {run2210(kept2210(3))}");
 }
 
+#test
 fn test_a_chain_and_a_branch_arm() {
   assert(run2210(chain2210(3)) == "6", "chain, first: {run2210(chain2210(3))}");
   assert(run2210(chain2210(0)) == "4", "chain, second: {run2210(chain2210(0))}");
@@ -110,11 +115,13 @@ fn test_a_chain_and_a_branch_arm() {
   assert(run2210(branch2210(3, false)) == "12", "branch, other: {run2210(branch2210(3, false))}");
 }
 
+#test
 fn test_a_record_with_text_keeps_its_text() {
   assert(run2210(text2210(3)) == "6m3!!", "text, call: {run2210(text2210(3))}");
   assert(run2210(text2210(0)) == "8d!!", "text, default: {run2210(text2210(0))}");
 }
 
+#test
 fn test_closures_made_in_a_loop() {
   s = "";
   for i in 0..4 {
@@ -125,6 +132,7 @@ fn test_closures_made_in_a_loop() {
   assert(s == "16 12 13 14 ", "loop: {s}");
 }
 
+#test
 fn test_a_closure_called_in_its_frame() {
   assert(local2210(3) == "4 6 70", "local: {local2210(3)}");
 }

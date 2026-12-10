@@ -11,6 +11,7 @@ enum Colour { Plain, Tinted }
 struct Pixel { tint: Colour? }
 struct Entry { key: text, value: integer }
 
+#test
 fn test_coalesce_names_the_fallback_and_chains() {
   record = Record { n: 1 };
   lookup: hash<Entry[key]> = [Entry { key: "here", value: 7 }];
@@ -26,6 +27,7 @@ fn test_coalesce_names_the_fallback_and_chains() {
   assert(first == 3, "a chain answers the first non-null");
 }
 
+#test
 fn test_the_question_mark_takes_the_types_default() {
   a = 7;
   b = 0;
@@ -43,6 +45,7 @@ fn test_the_question_mark_takes_the_types_default() {
   assert(colour == Colour.Plain, "an enum's default is its first variant");
 }
 
+#test
 fn test_the_question_mark_on_the_left_reads_the_default_and_writes_the_slot() {
   hits: integer? = null;
   hits? += 1;                 // 1     — the `?` read the zero, the write landed in `hits`
@@ -52,6 +55,7 @@ fn test_the_question_mark_on_the_left_reads_the_default_and_writes_the_slot() {
   assert(misses == null, "without `?` the null propagates");
 }
 
+#test
 fn test_the_bang_takes_no_default() {
   rows = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }];
   i = 1;

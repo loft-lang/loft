@@ -13,6 +13,7 @@
 // @FR-F-Render-Fields: `{w:j}` renders every field of the struct, in declaration order, as JSON.
 
 // @STD-001 — is a token present at a given BYTE offset? (scanner idiom)
+#test
 fn test_starts_with_at_scans_a_token() {
   line = "  let x = 5";
   // starts_with_at asks "does `prefix` sit at byte `pos`?" without slicing.
@@ -23,6 +24,7 @@ fn test_starts_with_at_scans_a_token() {
 }
 
 // @STD-002 — build text from a Unicode CODE POINT (decode an escape / entity)
+#test
 fn test_chr_builds_text_from_a_code_point() {
   // chr is the inverse of `ch as integer`: a number in, its character out.
   assert(chr(65) == "A", "U+0041 is 'A'");
@@ -33,6 +35,7 @@ fn test_chr_builds_text_from_a_code_point() {
 }
 
 // @STD-003 — join vector<text> with a separator (build a delimited line)
+#test
 fn test_join_builds_a_delimited_line() {
   parts: vector<text> = ["usr", "local", "bin"];
   assert(parts.join("/") == "usr/local/bin", "path segments joined by '/'");
@@ -41,6 +44,7 @@ fn test_join_builds_a_delimited_line() {
 }
 
 // @STD-004 — smallest / largest of a vector, NULL when empty (guard with ??)
+#test
 fn test_min_of_max_of_are_null_on_empty() {
   v: vector<integer> = [3, 1, 4, 1, 5];
   assert((min_of(v) ?? 0) == 1, "min of a non-empty vector");
@@ -51,6 +55,7 @@ fn test_min_of_max_of_are_null_on_empty() {
 }
 
 // @STD-005 — sum with a caller-supplied identity (works for any Addable type)
+#test
 fn test_sum_takes_an_identity() {
   ints: vector<integer> = [10, 20, 12];
   assert(sum(ints, 0) == 42, "integer sum starts from the 0 identity");
@@ -70,6 +75,7 @@ fn test_sum_takes_an_identity() {
 struct Widget { id: integer, name: text, tags: vector<text> }
 
 // @STD-007 — parse JSON, then navigate + typed-extract (config / API-response idiom)
+#test
 fn test_json_parse_navigates_and_extracts() {
   // A backtick raw string carries literal JSON; `{{`/`}}` are literal braces.
   raw = `{{"name": "ada", "scores": [10, 20, 30], "active": true}}`;
@@ -86,6 +92,7 @@ fn test_json_parse_navigates_and_extracts() {
 }
 
 // @STD-008 — build a JSON tree with the constructors, then serialise it
+#test
 fn test_json_builders_compose_and_serialise() {
   // JObject fields are JsonField { name, value }; each value comes from a
   // json_* constructor, and json_array / json_object nest to any depth.
@@ -102,6 +109,7 @@ fn test_json_builders_compose_and_serialise() {
 }
 
 // @STD-009 — a user struct ↔ JSON, both directions (reflection, no annotations)
+#test
 fn test_struct_json_round_trip() {
   // Stage through json_parse() rather than the auto-wrapping Widget.parse(text):
   // the explicit form routes parse AND schema errors to json_errors().

@@ -44,6 +44,14 @@ any of those names and your calls reach it; a `+`, a `:j` format, a write's `els
 A function of yours whose name starts with `parallel_` is no longer taken for a parallel
 builtin.
 
+**A test is marked `#test`.**  Write `#test` on the line before a zero-parameter function to
+make it a test; its name means nothing, so a helper named `test_data` stays a helper.
+`loft --tests` runs the marked functions, and a program without `main` runs the same functions
+on the interpreter and in a compiled build — before, a compiled build could run fewer.  A file
+that marks no test still runs its `test_*` functions in this release, each with advice that
+`loft fix --apply` turns into the mark; from the next release only a marked function is a test.
+`loft new` writes its smoke test with the mark.
+
 **A hook is an `operator`.**  The three definitions the compiler calls on its own are written
 `operator drop(self: T)`, `operator copy(self: T)` and `operator lit(self: T, s: text)` /
 `operator hole_<kind>(self: T, v: τ)`.  None is called by name — `t.drop()`, `t.OpDrop()` and

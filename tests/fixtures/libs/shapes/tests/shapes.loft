@@ -7,6 +7,7 @@ use shapes;
 
 // ── G4: Collision detection tests ───────────────────────────────────
 
+#test
 fn test_rects_overlap() {
   a1 = shapes::Rect { rx: 0.0, ry: 0.0, rw: 10.0, rh: 10.0 };
   b1 = shapes::Rect { rx: 5.0, ry: 5.0, rw: 10.0, rh: 10.0 };
@@ -15,6 +16,7 @@ fn test_rects_overlap() {
   assert(!shapes::rects_overlap(a1, c1), "non-overlapping rects");
 }
 
+#test
 fn test_rects_touching_edge() {
   // Touching but not overlapping (edge-to-edge)
   r_left = shapes::Rect { rx: 0.0, ry: 0.0, rw: 10.0, rh: 10.0 };
@@ -22,6 +24,7 @@ fn test_rects_touching_edge() {
   assert(!shapes::rects_overlap(r_left, r_right), "edge-touching rects should not overlap");
 }
 
+#test
 fn test_circles_overlap() {
   ca = shapes::Circle { cx: 0.0, cy: 0.0, cr: 5.0 };
   cb = shapes::Circle { cx: 8.0, cy: 0.0, cr: 5.0 };
@@ -30,6 +33,7 @@ fn test_circles_overlap() {
   assert(!shapes::circles_overlap(ca, cc), "non-overlapping circles");
 }
 
+#test
 fn test_rect_circle_overlap() {
   rc_r = shapes::Rect { rx: 0.0, ry: 0.0, rw: 10.0, rh: 10.0 };
   rc_inside = shapes::Circle { cx: 5.0, cy: 5.0, cr: 2.0 };
@@ -40,6 +44,7 @@ fn test_rect_circle_overlap() {
   assert(!shapes::rect_circle_overlap(rc_r, rc_far), "circle far from rect");
 }
 
+#test
 fn test_rect_overlap_depth() {
   od_a = shapes::Rect { rx: 0.0, ry: 0.0, rw: 10.0, rh: 10.0 };
   od_b = shapes::Rect { rx: 7.0, ry: 8.0, rw: 10.0, rh: 10.0 };
@@ -52,6 +57,7 @@ fn test_rect_overlap_depth() {
   assert(od2.ox == 0.0 && od2.oy == 0.0, "no overlap returns zero");
 }
 
+#test
 fn test_aabb_overlap() {
   assert(shapes::aabb_overlap(0.0, 0.0, 10.0, 10.0, 5.0, 5.0, 10.0, 10.0),
          "overlapping aabbs");
@@ -59,6 +65,7 @@ fn test_aabb_overlap() {
          "non-overlapping aabbs");
 }
 
+#test
 fn test_clamp() {
   // clamp is a stdlib builtin now (a lib must not redefine it); call it directly.
   assert(clamp(5.0, 0.0, 10.0) == 5.0, "in-range clamp");

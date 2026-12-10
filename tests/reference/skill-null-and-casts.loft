@@ -7,6 +7,7 @@
 struct Row { label: text? }
 struct Point { x: integer, y: integer }
 
+#test
 fn test_the_default_operator_takes_the_types_default() {
   row = Row { };
   points: vector<Point> = [];
@@ -19,6 +20,7 @@ fn test_the_default_operator_takes_the_types_default() {
   assert(name == "" and first.x == 0 and count == 0, "each took its type's default");
 }
 
+#test
 fn test_the_three_cast_spellings() {
   s = "12x";
   n = (s as integer?)?;    // integer — checked cast, then default ⇒ 0 on a bad parse

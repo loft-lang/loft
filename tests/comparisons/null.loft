@@ -45,6 +45,7 @@ if u.email == null { print("no email\n"); }
 u.age = null;  // warns: the slot holds null anyway
 assert(u.age == null and u.email == null, "both read straight, no discharge forced");
 
+#test
 fn test_absence_is_in_the_type_and_reads_straight() {
   p = Point { x: 1 };
   // Read straight.  No unwrap, no match, no ceremony — and it answers null.
@@ -52,6 +53,7 @@ fn test_absence_is_in_the_type_and_reads_straight() {
   assert(p.x == 1, "a non-null field beside it is untouched");
 }
 
+#test
 fn test_the_discharge_is_offered_at_the_use_site() {
   p = Point { x: 1 };
   shown = p.label ?? "none";
@@ -60,6 +62,7 @@ fn test_the_discharge_is_offered_at_the_use_site() {
   assert((q.label ?? "none") == "here", "and it steps aside when the value is present");
 }
 
+#test
 fn test_a_non_null_field_is_the_default() {
   // This is the half a Rust reader checks first: non-null is not an annotation you remember
   // to write, it is what a declaration means.

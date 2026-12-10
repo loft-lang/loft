@@ -17,17 +17,18 @@ or `cargo test`.
 
 ### Writing tests
 
-Any zero-parameter function whose name starts with `test_` is a test function —
-the underscore is part of the rule, so `testDouble` and a function called exactly
-`test` are not tests and nothing says so:
+A test is a zero-parameter function marked `#test` on the line before it; its name means
+nothing (`@FR-F-Test`):
 
 ```loft
-fn test_addition() {
+#test
+fn addition() {
     assert(1 + 2 == 3, "basic addition");
     assert(10 + 20 == 30, "larger addition");
 }
 
-fn test_string_length() {
+#test
+fn string_length() {
     assert("hello".len() == 5, "text length");
 }
 ```
@@ -37,16 +38,19 @@ failing assertion marks the test as failed; the runner continues with the
 remaining tests in the file.
 
 Helper functions, structs, and other definitions can coexist in the same file —
-once the file names at least one `test_*`, those are the whole set and everything
-beside them is a helper.
+once the file marks a test, the marked functions are the whole set and everything
+beside them is a helper, whatever its name.
 
-**A file that names NO `test_*` is the other case, and it is the one that lets
-`--tests` be pointed at a plain program at all**: there, every zero-parameter
-function is run and counted, `main` included, and a parameter — even an unused
-one — is the only way to say "not an entry point" (loft#1010). That is how the
-reference chapters are checked. The rule is one `if` in
-`src/test_runner.rs`: a file that declares a `test_*` has said which functions
-are tests.
+**This release only:** a file that marks no test still runs its zero-parameter
+`test_*` functions as tests, and each draws `test-by-name` advice; `loft fix --apply`
+writes the marks.
+
+**A file with no test at all is the other case, and it is the one that lets
+`--tests` be pointed at a plain program**: there, every zero-parameter function is
+run and counted, `main` included, and a parameter — even an unused one — is the only
+way to say "not an entry point" (loft#1010).  That is how the reference chapters are
+checked.  A program without `main`, run directly, runs the same functions as
+`--tests` does, on both backends (`Data::program_tests`).
 
 ### Running tests
 

@@ -6,6 +6,7 @@ fn p04_takes_not_null(x: integer) {
   println("VERDICT: probe_04 received x = {x}");
 }
 
+#test
 fn test_probe_04_call_arg_nullable() {
   p04_a = 2147483647;
   p04_takes_not_null(p04_a + 1);

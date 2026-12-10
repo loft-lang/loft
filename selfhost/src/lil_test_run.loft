@@ -339,7 +339,6 @@ pub fn discover_tests_mode(b: ir::Bundle, has_user_args: boolean, sel: lil_test_
 
 pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::Selector) -> vector<integer> {
   raw: vector<integer> = [];
-  has_test_prefix = false;
   for d in b.data.definitions {
     if d.def_type != 1 || d.source != el::MAIN_SOURCE {
       continue;
@@ -363,9 +362,6 @@ pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::
       continue;
     }
     raw += [d#index];
-    if user_name.starts_with("test_") {
-      has_test_prefix = true;
-    }
   }
   if sel.has_filter {
     filtered: vector<integer> = [];
@@ -377,16 +373,7 @@ pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::
     }
     return filtered;
   }
-  if !has_test_prefix {
-    return raw;
-  }
-  tests: vector<integer> = [];
-  for d in raw {
-    if b.data.definitions[d]!.name.starts_with("n_test_") {
-      tests += [d];
-    }
-  }
-  tests
+  ir::narrow_to_tests(b.data, raw)
 }
 
 fn env_store_limit() -> integer {

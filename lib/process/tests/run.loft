@@ -15,6 +15,7 @@ fn eight_mib() -> text {
   s
 }
 
+#test
 fn test_no_stream_is_left_without_a_reader() {
   talk: Command = "sh -c 'head -c 8388608 /dev/zero >&2; echo done'";
   r = talk.run();
@@ -25,6 +26,7 @@ fn test_no_stream_is_left_without_a_reader() {
   assert(e.ok && size(e.stdout) == 8388608 && e.stdout == big, "fed through cat: {e.code} {size(e.stdout)}");
 }
 
+#test
 fn test_a_finished_run() {
   both: Command = "sh -c 'echo out; echo err >&2; exit 3'";
   b = both.run();
@@ -37,6 +39,7 @@ fn test_a_finished_run() {
   assert(!m.ok && m.code == -1 && m.stderr.starts_with("no-such-program-for-loft: "), "not started: {m.code} {m.stderr}");
 }
 
+#test
 fn test_words_arrive_exactly() {
   odd = "12:ab";
   o: Command = "printf %s {odd}";
@@ -46,6 +49,7 @@ fn test_words_arrive_exactly() {
   assert(w.run().stdout == "héllo wörld|", "non-ASCII and an empty word: {w.run().stdout}");
 }
 
+#test
 fn test_a_refused_command_never_runs() {
   f = "-rf";
   c: Command = "touch {f}";

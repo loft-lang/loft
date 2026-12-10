@@ -478,7 +478,7 @@ The rules are [CLAUDE.md § Debugging policy](../../CLAUDE.md): never `git bisec
 `git checkout HEAD -- <file>`, matrix first for anything non-trivial.  The flow is
 [DEBUG.md](DEBUG.md).  In short:
 
-1. Write a minimal `.loft` reproducer in `tests/scripts/` with `fn test_*()` entry points;
+1. Write a minimal `.loft` reproducer in `tests/scripts/` with `#test` functions as its entry points;
    mark a known failure `// @EXPECT_FAIL: <message>` (a compile error: `// @EXPECT_ERROR:`)
    so the suite stays green while you work.
 2. Read the dump: `LOFT_LOG=minimal cargo test --test <suite> <name>`, then

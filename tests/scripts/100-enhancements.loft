@@ -11,20 +11,24 @@
 
 // ── Bitwise NOT (~) ─────────────────────────────────────────────
 
+#test
 fn test_bitnot_zero() {
   assert(~0 == -1, "~0 = -1");
 }
 
+#test
 fn test_bitnot_minus_one() {
   assert(~ (-1) == 0, "~-1 = 0");
 }
 
+#test
 fn test_bitnot_clear_bit() {
   flags = 32|64;
   cleared = flags&~32;
   assert(cleared == 64, "clear bit 5");
 }
 
+#test
 fn test_bitnot_in_expression() {
   x = 255;
   assert(~x == -256, "~255 = -256");
@@ -40,6 +44,7 @@ enum Direction {
   West,
 }
 
+#test
 fn test_is_plain_enum() {
   d = Direction.North;
   assert(d is North, "is North");
@@ -47,6 +52,7 @@ fn test_is_plain_enum() {
   assert(!(d is East), "not East");
 }
 
+#test
 fn test_is_plain_enum_all_variants() {
   assert(Direction.North is North, "N is N");
   assert(Direction.East is East, "E is E");
@@ -60,6 +66,7 @@ enum Shape {
   Tri { base: float, side: float },
 }
 
+#test
 fn test_is_struct_enum() {
   c = Circle { radius: 3.14 };
   assert(c is Circle, "is Circle");
@@ -67,12 +74,14 @@ fn test_is_struct_enum() {
   assert(!(c is Tri), "not Tri");
 }
 
+#test
 fn test_is_struct_enum_rect() {
   r = Rect { width: 5.0, height: 10.0 };
   assert(r is Rect, "is Rect");
   assert(!(r is Circle), "not Circle");
 }
 
+#test
 fn test_is_in_if_condition() {
   s = Circle { radius: 2.0 };
   result = 0;
@@ -81,6 +90,7 @@ fn test_is_in_if_condition() {
   assert(result == 1, "if-is dispatched to Circle");
 }
 
+#test
 fn test_is_in_loop() {
   items: vector<Shape> = [
     Circle { radius: 1.0 },
@@ -102,6 +112,7 @@ fn test_is_in_loop() {
   assert(tri_count == 1, "1 tri");
 }
 
+#test
 fn test_is_with_negation() {
   s = Tri { base: 1.0, side: 2.0 };
   non_circle = !(s is Circle);
@@ -119,6 +130,7 @@ fn double_all_items(items: &vector<MutItem>) {
   for it in items { it.mv = it.mv * 2; }
 }
 
+#test
 fn test_ref_vector_loop_mutation() {
   v: vector<MutItem> = [
     MutItem { mv: 5 },
@@ -136,6 +148,7 @@ fn add_and_double(items: &vector<MutItem>) {
   for it in items { it.mv = it.mv * 2; }
 }
 
+#test
 fn test_ref_vector_append_and_mutate() {
   v: vector<MutItem> = [
     MutItem { mv: 1 },
@@ -158,6 +171,7 @@ fn set_p160(item: P160Item, val: integer) {
   item.px = val;
 }
 
+#test
 fn test_vec_element_as_ref_param() {
   items: vector<P160Item> = [
     P160Item { px: 0 },
@@ -171,6 +185,7 @@ fn test_vec_element_as_ref_param() {
   assert(items[1].px == 42, "v[1] unchanged");
 }
 
+#test
 fn test_nested_field_as_ref_param() {
   items: vector<P160Item> = [
     P160Item { px: 0 },
@@ -188,6 +203,7 @@ fn process_and_map(items: &vector<integer>) -> vector<integer> {
   items.map(|x| { x * 2 })
 }
 
+#test
 fn test_map_on_ref_vector() {
   v = [1, 2, 3];
   d = process_and_map(v);
@@ -202,6 +218,7 @@ fn filter_evens(items: &vector<integer>) -> vector<integer> {
   items.filter(|x| { x % 2 == 0 })
 }
 
+#test
 fn test_filter_on_ref_vector() {
   v = [1, 2, 3, 4, 5];
   e = filter_evens(v);
@@ -227,6 +244,7 @@ fn sum_p161(items: &vector<P161Item>) -> integer {
   total
 }
 
+#test
 fn test_for_over_ref_vector() {
   v: vector<P161Item> = [
     P161Item { pv: 1 },
@@ -239,6 +257,7 @@ fn test_for_over_ref_vector() {
 
 // ── struct-enum JSON round-trip (P159) ──────────────────────────
 
+#test
 fn test_struct_enum_json_roundtrip() {
   c = Circle { radius: 2.5 };
   j = "{c:j}";
@@ -248,6 +267,7 @@ fn test_struct_enum_json_roundtrip() {
   assert(r == 2.5, "circle radius round-tripped");
 }
 
+#test
 fn test_struct_enum_json_roundtrip_rect() {
   r = Rect { width: 4.0, height: 6.0 };
   j = "{r:j}";
@@ -280,6 +300,7 @@ fn first_bv_even(nums: vector<integer>) -> integer {
   0
 }
 
+#test
 fn test_break_value_found() {
   items: vector<BVItem> = [
     BVItem { bvn: "a", bvv: 10 },
@@ -288,6 +309,7 @@ fn test_break_value_found() {
   assert(find_bv_val(items, "b") == 20, "found b");
 }
 
+#test
 fn test_break_value_not_found() {
   items: vector<BVItem> = [
     BVItem { bvn: "a", bvv: 10 },
@@ -295,6 +317,7 @@ fn test_break_value_not_found() {
   assert(find_bv_val(items, "x") == -1, "not found");
 }
 
+#test
 fn test_break_value_first_even() {
   assert(first_bv_even([1, 3, 5, 4, 7]) == 4, "first even");
   assert(first_bv_even([1, 3, 5]) == 0, "no even");
@@ -309,10 +332,12 @@ fn find_bv_sqrt(limit: integer) -> integer {
   -1
 }
 
+#test
 fn test_break_value_while_found() {
   assert(find_bv_sqrt(100) == 8, "sqrt > 50 is 8");
 }
 
+#test
 fn test_break_value_while_not_found() {
   assert(find_bv_sqrt(3) == -1, "not reachable in 3");
 }
@@ -321,6 +346,7 @@ fn test_break_value_while_not_found() {
 
 // @FTR-034 — `is` as a variant test, and the field capture that comes with it: one field,
 // several, the wrong variant, an `else`, inside a loop, and the name not leaking past the block
+#test
 fn test_is_capture_single_field() {
   s = Circle { radius: 3.14 };
   result = 0.0;
@@ -328,6 +354,7 @@ fn test_is_capture_single_field() {
   assert(result == 3.14, "captured radius");
 }
 
+#test
 fn test_is_capture_multiple_fields() {
   s = Rect { width: 5.0, height: 10.0 };
   area = 0.0;
@@ -335,6 +362,7 @@ fn test_is_capture_multiple_fields() {
   assert(area == 50.0, "captured both");
 }
 
+#test
 fn test_is_capture_wrong_variant() {
   s = Circle { radius: 2.0 };
   was_rect = false;
@@ -342,6 +370,7 @@ fn test_is_capture_wrong_variant() {
   assert(!was_rect, "not rect branch");
 }
 
+#test
 fn test_is_capture_with_else() {
   s = Circle { radius: 4.0 };
   area = 0.0;
@@ -350,6 +379,7 @@ fn test_is_capture_with_else() {
   assert(area < 51.0, "circle area upper");
 }
 
+#test
 fn test_is_capture_else_taken() {
   s = Tri { base: 3.0, side: 4.0 };
   area = 0.0;
@@ -357,6 +387,7 @@ fn test_is_capture_else_taken() {
   assert(area == -1.0, "else taken");
 }
 
+#test
 fn test_is_capture_in_loop() {
   items: vector<Shape> = [
     Circle { radius: 1.0 },
@@ -371,6 +402,7 @@ fn test_is_capture_in_loop() {
   assert(total_radius == 5.0, "sum of radii");
 }
 
+#test
 fn test_is_capture_scope_not_leaking() {
   s = Circle { radius: 99.0 };
   radius = 1.0;

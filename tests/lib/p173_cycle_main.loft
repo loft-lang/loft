@@ -3,6 +3,7 @@
 use p173_a::*;
 use p173_b::*;
 
+#test
 fn test_cycle_resolves() {
   a = TypeA { x: 1 };
   b = TypeB { y: 2 };
