@@ -12,6 +12,7 @@ use ir;
 use lex::*;
 use syntax::*;
 use diagnostics;
+use el_walk_rec;
 
 // One `(source, name)` key of the definition table (`Data::def_names`).
 pub struct DefName {
@@ -288,9 +289,9 @@ pub struct El {
   // `fill.loft` from them; the Rust compiler skips the annotation).
   pub loft_ops: vector<LoftOp>,
   pub referenced_locals: vector<integer>,
-  // `Parser::loop_sources_replaced` (`"{context}:{name}"`): root variables of walked collection
-  // places that a body write replaces whole — pass 2 materialises the walked source first.
-  pub loop_sources_replaced: vector<text>,
+  // `Function::walk_replace` of each body the second pass read (`@FR-I-Replace`), by definition:
+  // what `isolate_replaced_walk_sources` rewrites once every body exists.
+  pub walk_replace: vector<el_walk_rec::WalkReplaceFn> = [],
   // `@FR-O-Borrow-Final` (`Parser::pass1_ended`, `unsettled_calls`, `ret_site_unsettled`,
   // `unsettled_sites`, `Variable::unresolved_pass1_read`): pass-1/pass-2 return and view facts.
   pub pass1_ended: vector<integer>,
@@ -428,7 +429,6 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     speculative: [],
     loft_ops: [],
     referenced_locals: [],
-    loop_sources_replaced: [],
     pass1_ended: [],
     unsettled_calls: 0,
     ret_site_unsettled: false,

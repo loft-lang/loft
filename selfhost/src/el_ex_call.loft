@@ -38,6 +38,7 @@ use el_ex_into;
 use el_ex_bind;
 use opt_length;
 use el_ex_proof;
+use el_walk_replace;
 
 // Does `n` read a variable whose template type names placeholder `h`?
 pub fn reads_over(n: ir::Node, tv: ir::Function, h: integer) -> boolean {
@@ -642,6 +643,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   e.b.data.definitions[d].variables = f;
   e.b.data.definitions[d].code = [code];
   el_ex_link::settle_parametric_amp_links(e, d, tmpl.variables, h);
+  // `@FR-I-Snapshot` — the template's walk records, each deferred field the one this instance
+  // reads (`WalkReplaceFn::resolve_open_fields`).
+  el_walk_replace::copy_to_instance(e, g, d, h, bound);
   // (Another variable is still to be bound: the body is left as this step made it.)
   if !closing {
     return true;

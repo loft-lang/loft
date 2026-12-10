@@ -9,6 +9,7 @@ use ir;
 use el;
 use el_types;
 use el_ex_base;
+use el_walk_rec;
 
 pub struct VarName {
   pub name: text,
@@ -271,6 +272,11 @@ pub struct Vars {
   pub loop_colls: vector<LoopColl> = [],
   pub loop_source_places: vector<LoopSourcePlace> = [],
   pub pending_loop_write: vector<PendingLoopWrite> = [],
+  // `Function::walk_replace` (`@FR-I-Replace`): the walks, writes and marked statements of this
+  // body, box-of-one, made at the first walk or write the second pass records.
+  pub walk_rep: vector<el_walk_rec::WalkReplaceFn> = [],
+  // `Parser::walk_write_mark`: the statement being read may replace an enclosing walk's source.
+  pub walk_write_mark: boolean = false,
   pub unlink_word: boolean = false,
   // The locals this pass assigned a vector's length (`n = len(v)`), with that vector
   pub len_locals: vector<LenLocal>,
