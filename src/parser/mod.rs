@@ -3133,7 +3133,7 @@ impl Parser {
                     && def.name.starts_with("n_test_")
                     && !def.is_compiler_written_fn()
                     && def.attributes.is_empty()
-                    && !matches!(def.returned, Type::Iterator(..))
+                    && !matches!(def.returned.base(), Type::Iterator(..))
             })
             .map(|d| {
                 let def = self.data.def(d);

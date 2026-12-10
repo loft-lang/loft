@@ -280,7 +280,7 @@ fn issue_318_vector_of_closure_carrying_struct_rejected() {
     code!(
         "struct Counter { n: integer }
 struct K { cb: fn() }
-fn test_it() {
+fn hold_it() {
     w = Counter { n: 7 };
     v: vector<K> = [K { cb: fn() { w.n = w.n + 1; } }];
 }"

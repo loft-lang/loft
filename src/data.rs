@@ -13700,7 +13700,7 @@ impl Data {
                     && !def.is_compiler_written_fn()
                     && def.native.is_empty()
                     && def.attributes.is_empty()
-                    && !matches!(def.returned, Type::Iterator(..))
+                    && !matches!(def.returned.base(), Type::Iterator(..))
             })
             .collect();
         self.narrow_to_tests(&mut fns);
