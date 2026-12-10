@@ -2355,6 +2355,21 @@ impl Parser {
     /// the tag) and an absent payload tested present, on both backends.  Any other field
     /// reads as `get_field` has it.
     pub(super) fn pattern_field_value(&mut self, d_nr: u32, attr: usize, subject: Value) -> Value {
+        // `@FR-L-FieldCall` — a pattern binding of a closure field is a second name for the
+        // record the struct or variant holds, as `g = h.f` is.
+        if !self.first_pass
+            && matches!(self.data.attr_type(d_nr, attr).base(), Type::Function(..))
+            && self.fn_ref_field_is_split(d_nr, attr)
+        {
+            let field = self.data.attr_name(d_nr, attr).clone();
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "the closure in field `{field}` cannot be bound by a pattern: a binding would \
+                 outlive the record that holds it — match the field as `{field}: _` and call it \
+                 as `.{field}(…)` on the matched value"
+            );
+        }
         let mut read = self.get_field(d_nr, attr, subject);
         let mut slot_tp = self.data.attr_type(d_nr, attr);
         self.read_through_tag(&mut read, &mut slot_tp);

@@ -10062,15 +10062,7 @@ impl Parser {
             let wanted = match self.data.def_type(d_nr) {
                 // A STRUCT, and an enum VARIANT, both release their own droppable fields —
                 // a variant is a record whose attributes are its payload.
-                DefType::Struct | DefType::EnumValue => {
-                    self.data.def(d_nr).known_type() != u16::MAX
-                        && (!self.cascade_fields(d_nr).is_empty()
-                            || !self.cascade_vectors(d_nr).is_empty()
-                            || !self.cascade_shared_vectors(d_nr).is_empty()
-                            || !self.cascade_keyed(d_nr).is_empty()
-                            || !self.cascade_captures(d_nr).is_empty()
-                            || !self.cascade_fn_fields(d_nr).is_empty())
-                }
+                DefType::Struct | DefType::EnumValue => self.record_releases_members(d_nr),
                 // An ENUM releases through whichever variant it currently holds.
                 DefType::Enum => !self.cascade_variants(d_nr).is_empty(),
                 // `@FR-H-Drop` / D-heap-13 (loft#1551) — a bare `vector<T>` gets a cascade of its own, for
@@ -10669,6 +10661,20 @@ impl Parser {
         self.cascade_variants_for(Hook::Drop, e_nr)
     }
 
+    /// `@FR-H-Drop`, `@FR-L-CapOwn` — does a struct or an enum variant own something its drop
+    /// cascade releases: a droppable field, a vector, a shared or keyed collection, a capture
+    /// slot, or a fn field's closure record?  The one test both for giving the record a
+    /// cascade and for an enum dispatching to the variant's (loft#2873).
+    fn record_releases_members(&self, d_nr: u32) -> bool {
+        self.data.def(d_nr).known_type() != u16::MAX
+            && (!self.cascade_fields(d_nr).is_empty()
+                || !self.cascade_vectors(d_nr).is_empty()
+                || !self.cascade_shared_vectors(d_nr).is_empty()
+                || !self.cascade_keyed(d_nr).is_empty()
+                || !self.cascade_captures(d_nr).is_empty()
+                || !self.cascade_fn_fields(d_nr).is_empty())
+    }
+
     /// [`Self::cascade_variants`] for either hook.
     fn cascade_variants_for(&self, hook: Hook, e_nr: u32) -> Vec<(u32, i32)> {
         let mut out = Vec::new();
@@ -10678,9 +10684,17 @@ impl Parser {
             {
                 continue;
             }
-            if self.cascade_fields_for(hook, v).is_empty()
-                && self.cascade_vectors_for(hook, v).is_empty()
-            {
+            // A variant is dispatched to exactly when it has a cascade of its own: for a drop,
+            // the test that selects the variant's cascade (a fn field's closure record counts
+            // as a droppable field does, loft#2873).
+            let releases = match hook {
+                Hook::Drop => self.record_releases_members(v),
+                Hook::Copy => {
+                    !self.cascade_fields_for(hook, v).is_empty()
+                        || !self.cascade_vectors_for(hook, v).is_empty()
+                }
+            };
+            if !releases {
                 continue;
             }
             let vname = self.data.def(v).name().to_string();

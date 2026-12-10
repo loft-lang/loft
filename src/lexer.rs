@@ -3673,6 +3673,19 @@ impl Lexer {
     /// Peek two tokens ahead to detect `identifier :` (named argument syntax).
     /// Returns `Some(name)` if the pattern matches, without consuming any tokens.
     /// Returns `None` if the current token is not an identifier followed by `:`.
+    /// Is the next token a `)` that a `(` follows — the close of a parenthesised callee,
+    /// `(c.cb)()`?  Nothing is consumed.
+    pub fn peek_call_after_close(&mut self) -> bool {
+        if !self.peek_token(")") {
+            return false;
+        }
+        let saved = self.link();
+        self.cont();
+        let call = self.peek_token("(");
+        self.revert(saved);
+        call
+    }
+
     pub fn peek_named_arg(&mut self) -> Option<String> {
         if let LexItem::Identifier(ref name) = self.peek.has {
             let name = name.clone();

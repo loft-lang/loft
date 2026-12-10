@@ -140,16 +140,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  still holds outlives the pass.  Which name is last is a per-run fact, so it
                  is decided by store identity when a name lets go, never by which pass the
                  program text says might keep it.
-                 A fn-ref read out of a struct FIELD and kept — bound to a local, or
-                 returned — is such a copy: a record of its own (`OpCopyClosure`) that
-                 shares every capture by (L-CapHeap), so an overwrite of the field, a
-                 rebind of its host or the host's release leaves it answering from the
-                 captures it was copied with.  A store the field's record OWNS is then held
-                 by two records whose release order is a run-time fact, and the LAST of
-                 them releases it: the closure-copy share (`src/database/closure_share.rs`),
-                 the store layer's one reference count, which serves this case and no
-                 other.  A call in place (`h.f()`) reads the field's record and copies
-                 nothing.
+                 A closure read out of a struct FIELD is never such a copy: it is called
+                 where it is read (L-FieldCall), so the field's record has one name, the
+                 field.
                  A fn MEMBER of a tuple local is one of the frame's names too: `t = q()`
                  holds the record `q` built, `x = t.0` and `u = t` name it again, and a
                  rebind of `t` or its end lets go of it, by the same identity test as a fn
@@ -291,7 +284,9 @@ vector shares it — mutating a field of the captured value afterwards shows up 
               capturing closure leaves the frame with the record built in its own store,
               adopting its captures, and the struct releases them once at its death (loft#1867);
               placed into another struct's field, overwriting that field releases what the
-              displaced closure adopted (loft#1877).
+              displaced closure adopted (loft#1877).  An enum variant's payload field is a
+              struct field here: the variant adopts what its closure captured, and the enum's
+              release, through whichever variant it holds, releases it (loft#2873).
               A COLLECTION element holds a plain fn-ref, never a capturing closure and never a
               struct transitively carrying one (@C116, #318 — whether the collection type is
               spelled out or inferred from a literal, comprehension, `map` or generic instance);
@@ -299,10 +294,24 @@ vector shares it — mutating a field of the captured value afterwards shows up 
               `fn` field.
               A fn LOCAL is capturing for this rule and for a fn-ref struct field when it ever
               held a closure: one built in this frame, one a call minted and handed it, or one
-              read out of a tuple or struct of this frame.  Such a local goes into neither a
+              read out of a tuple of this frame.  Such a local goes into neither a
               collection element nor a struct field (an enum payload is one); the field takes
               the lambda written in place.  A copy of a fn PARAMETER is not judged here: the
               caller's value is checked where it is passed (the refusal at the argument, loft#2492).
+  (L-FieldCall) a closure read out of a struct FIELD that can hold one is CALLED where it is
+              read — `h.f(…)`, or `(h.f)(…)` — and every other use of the read is REFUSED:
+              bound to a local, returned, yielded, passed as an argument, put in a tuple, a
+              collection or another struct.  Kept, it would be a second name for the record
+              the struct holds, which an overwrite of the field, a rebind of the host or the
+              host's release lets go of under it (loft#2872).  The host may be any
+              expression — a local, a parameter, a call's result, a nested field — and an
+              enum variant's payload field is such a field (`e.f(…)`).  A PATTERN binding of
+              the field (`H { f } =>`, `F { f } =>`) is a kept read and is refused; the field
+              is matched as `f: _` and called on the matched value (loft#2873).  A field that
+              only ever holds plain fns holds no record, so its fn is read out, bound and kept
+              freely; the field as an assignment target and a comparison against `null` keep
+              nothing.  The cures the refusal names: call it where it is read, or pass the
+              struct itself.
 ```
 
 **In words.** A closure is an ordinary value. You can put it in a variable or a struct field, pass

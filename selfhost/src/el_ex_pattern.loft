@@ -1033,6 +1033,13 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
               } else if rec_view {
                 rsrc = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(ft, if rsrc >= 0 { [rsrc] } else { [] });
+              } else if el_types::base(ft) is TyFunction && !e.first_pass && el_ex_object::fn_field_split(e, pd, fname) {
+                // port: match_expr.rs fn pattern_field_value (`@FR-L-FieldCall`)
+                el::diag_error(e, -1, "the closure in field `{fname}` cannot be bound by a pattern: a binding would outlive the record that holds it — match the field as `{fname}: _` and call it as `.{fname}(…)` on the matched value");
+                return null;
+              } else if el_types::base(ft) is TyFunction {
+                // (A field only plain fns are written to holds no record: it binds as its number.)
+                ft = el_types::without_deps(ft);
               } else if !el_convert::plain_scalar(el_types::base(ft)) && !(el_types::base(ft) is TyText) {
                 el::refuse(e, "a struct pattern binding of this type: {type_kind(ft)}");
                 return null;
@@ -1414,6 +1421,14 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 // the binding never frees, its type borrowing nothing.)
                 ft = el_types::without_deps(ft);
               } else if el_types::base(ft) is TyTuple {
+                ft = el_types::without_deps(ft);
+              } else if el_types::base(ft) is TyFunction && !e.first_pass && el_ex_object::fn_field_split(e, vd, el::def(e, vd).attributes[fa]!.name) {
+                // port: match_expr.rs fn pattern_field_value (`@FR-L-FieldCall`)
+                fname = el::def(e, vd).attributes[fa]!.name;
+                el::diag_error(e, -1, "the closure in field `{fname}` cannot be bound by a pattern: a binding would outlive the record that holds it — match the field as `{fname}: _` and call it as `.{fname}(…)` on the matched value");
+                return null;
+              } else if el_types::base(ft) is TyFunction {
+                // (A field only plain fns are written to holds no record: it binds as its number.)
                 ft = el_types::without_deps(ft);
               } else if !el_convert::plain_scalar(el_types::base(ft)) && !el_convert::plain_enum(el_types::base(ft)) {
                 el::refuse(e, "a variant field binding of this type: {type_kind(ft)}");

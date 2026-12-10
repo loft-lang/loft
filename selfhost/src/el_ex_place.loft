@@ -161,7 +161,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   keep_pto = vars.place_tuple_opt;
   vars.place_tuple_subject = match e.p.nodes[target] { STupleGet { e: pte } => pte ?? -1, _ => -1 };
   vars.place_tuple_opt = false;
+  keep_fpa = vars.field_place_at;
+  vars.field_place_at = match e.p.nodes[target] { SMember { at: fpa } => fpa, _ => -1 };
   p = el_ex_assign::expression(e, vars, target);
+  vars.field_place_at = keep_fpa;
   pto = vars.place_tuple_opt;
   // (`read_target_type`: a `#read` in the value reads the field's type.)
   vars.read_target = ex(ir::NdNull, el_types::without_deps(el_types::base(p.tp))).tp;

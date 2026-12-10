@@ -32,6 +32,14 @@ answered `0` or crashed.  Write the lambda inline in the struct literal, or keep
 a field beside a plain fn.  A plain function and a copy of a fn parameter are stored as
 before.
 
+**A closure in a struct field is called where it is read.**  `g = h.f`, `return h.f`, `yield
+h.f`, `run(h.f)`, `(h.f, 1)` and `K { f: h.f }` are refused when the field can hold a closure,
+and so is a pattern binding of it (`H { f } =>`); the same holds for an enum variant's payload
+field (`e.f`, `F { f } =>`).  The kept closure pointed into the struct, and a rebind of the
+struct or an overwrite of the field freed it under the program.  Call it where you read it —
+`h.f(…)`, `(h.f)(…)`, `e.f(…)`, or `F { f: _ } => e.f(…)` in a `match` — or pass the struct
+itself.  A field that only ever holds plain functions is read, bound and stored as before.
+
 **A bind copies; `&` is the link.**  `c = o.inner`, `e = v[i]`, `e = v[i]?`, `a = vv[0]` and
 `e = first(s)` — and `u = t.next` on a recursive record — now give `c` its own value, as `d = v` always did: a write through `c` no longer
 reaches `o`, and a later write to `o.inner` no longer shows in `c` — in this function or in one it calls.  Write `c = &o.inner` where
@@ -305,6 +313,9 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A closure in an enum variant's payload is released with the variant.**  `F { f: fn() ->
+integer { len(v) } }` built in one function and released in another left `v` allocated.
 
 **A vector handed on to a function that replaces it stays the caller's.**  With
 `fn set(h: &vector<E>) { h = [...] }`, a function `fwd(h: vector<E>) { set(h); … }` changed

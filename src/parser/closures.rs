@@ -326,20 +326,10 @@ pub(super) fn emit_fn_ref_field_write(
             // different arms of the same program.  The two spellings that WERE enumerated
             // got a diagnostic; the ones nobody thought of got the crash, which is the
             // difference this arm removes.
-            // loft#1869 — a closure record relaying a captured fn-ref from the record of the
-            // lambda it is built in: the d_nr half of that record's read lands here, and the
-            // closure half fills the `<name>__clos` capture beside it.
-            let relays_fn_ref = (d_nr as usize) < p.data.definitions.len()
-                && f_nr < p.data.def(d_nr).attributes().len()
-                && p.data
-                    .attr(d_nr, &format!("{}__clos", p.data.attr_name(d_nr, f_nr)))
-                    != usize::MAX;
             let d_nr_only = match other {
-                Value::Block(bl)
-                    if relays_fn_ref
-                        && bl.name == "fn_ref_field_read"
-                        && !bl.operators.is_empty() =>
-                {
+                // A fn read out of another struct's field: a plain one is four bytes, and one
+                // that can hold a closure was refused where it was read (`@FR-L-FieldCall`).
+                Value::Block(bl) if bl.name == "fn_ref_field_read" && !bl.operators.is_empty() => {
                     bl.operators[0].clone()
                 }
                 Value::FnRef(d, _, tp) => return p.fn_number_write(ref_code, pos_val, d, &tp),

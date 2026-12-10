@@ -901,19 +901,8 @@ pub fn fn_ref_source_captures(e: el::El, vars: el_vars::Vars, code: ir::Node) ->
       TyFunction { args: _, result: _, dep, consts: _ } => len(dep) > 0,
       _ => false
     },
-    NdBlock { block } => {
-      bl = block[0]!;
-      if bl.name == "fn_ref_field_base" {
-        return len(bl.operators) > 0 && fn_ref_source_captures(e, vars, bl.operators[len(bl.operators) - 1]!);
-      }
-      if bl.name != "fn_ref_field_read" || len(bl.operators) < 2 {
-        return false;
-      }
-      match el_ir::unspan(bl.operators[1]!) {
-        NdCall { def_nr: sd, args: sa } => !(el::def(e, sd).name == "OpNullRefSentinel" && len(sa) == 0),
-        _ => true
-      }
-    },
+    // (A fn read out of a struct field that can hold a closure is refused where it is read
+    // unless it is called there, `@FR-L-FieldCall`; a plain one brings no record.)
     _ => false
   }
 }
@@ -993,8 +982,9 @@ pub const FN_FIELD_CURE = "write the lambda inline in the struct literal or the 
 
 // port: vectors.rs fn_local_captures (`@FR-L-Escape`, @C116) — did fn local `v` ever hold a
 // closure record: one this frame built (`clos_fn`), one a call minted (the callee-frame note,
-// a dep with the 32768 bit), or one read out of another local of this frame its type depends
-// on.  A dep on a parameter is the caller's, checked at the call.
+// a dep with the 32768 bit), or one read out of a tuple local its type depends on.  A dep on a
+// parameter is the caller's, checked at the call; a fn read out of a struct is plain or
+// refused at the read (`@FR-L-FieldCall`).
 pub fn fn_local_captures(vars: el_vars::Vars, v: integer, depth: integer) -> boolean {
   for cf in vars.clos_fn {
     if cf == v {
@@ -1007,7 +997,7 @@ pub fn fn_local_captures(vars: el_vars::Vars, v: integer, depth: integer) -> boo
       return true;
     }
     if d != v && d >= 0 && d < len(vars.vars) && !vars.vars[d].argument {
-      if !(el_types::base(el_vars::tp(vars, d)) is TyFunction) || (depth < 8 && fn_local_captures(vars, d, depth + 1)) {
+      if el_types::base(el_vars::tp(vars, d)) is TyTuple || (el_types::base(el_vars::tp(vars, d)) is TyFunction && depth < 8 && fn_local_captures(vars, d, depth + 1)) {
         return true;
       }
     }
@@ -1439,12 +1429,13 @@ pub fn write_op(at: ir::Attribute) -> text {
 // through, typed as the field — borrowing what the record borrows, and the record's local.
 // A field read or a method call (`parse_method_selecting`), a method's answer then crossing the
 // 32-bit regime's boundary (`width32_call_result`).
-pub fn member(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name: text, args: vector<integer>, call: boolean, more: boolean = false) -> Ex {
-  x = member_inner(e, vars, at, re, name, args, call, more: more);
+// `kept`: false where the read is the callee of a call made here (`h.f(…)`, `@FR-L-FieldCall`).
+pub fn member(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name: text, args: vector<integer>, call: boolean, more: boolean = false, kept: boolean = true) -> Ex {
+  x = member_inner(e, vars, at, re, name, args, call, more: more, kept: kept);
   if call { el_ex_call::width32_call_result(e, x) } else { x }
 }
 
-fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name: text, args: vector<integer>, call: boolean, more: boolean = false) -> Ex {
+fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name: text, args: vector<integer>, call: boolean, more: boolean = false, kept: boolean = true) -> Ex {
   if re == null {
     el::refuse(e, "a method call: {name}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1503,9 +1494,20 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       fpx = el_ex_into::read_through_tag(e, vars, el_ex_assign::expression(e, vars, re!));
       fd = if fpx == null { -1 } else { struct_ref(e, el_types::base(fpx!.tp)) };
     }
-    fa = if fd >= 0 && literal_def(e, fd) { attr_nr(el::def(e, fd), name) } else { -1 };
+    // (…and of a struct-enum local, the field of the first variant declaring it, `e.f()`; the
+    // read is `enum_field`'s, which guards an absent variant.)
+    enum_recv = false;
+    if fd < 0 && fv >= 0 {
+      fed = match el_types::base(el_vars::tp(vars, fv)) { TyEnum { n: fen, is_ref: fer } => if fer && !el::def(e, fen).name.starts_with("__nullable<") { fen } else { -1 }, _ => -1 };
+      fvv = if fed >= 0 { first_variant_with(e, fed, name) } else { -1 };
+      if fvv >= 0 {
+        fd = fvv;
+        enum_recv = true;
+      }
+    }
+    fa = if fd >= 0 && (enum_recv || literal_def(e, fd)) { attr_nr(el::def(e, fd), name) } else { -1 };
     if fa >= 0 && el_types::base(el::def(e, fd).attributes[fa]!.typedef[0] ?? ir::TyVoid) is TyFunction {
-      read = member(e, vars, at, re, name, [], false);
+      read = member(e, vars, at, re, name, [], false, kept: false);
       if el_types::is_unknown(read.tp) {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -1620,6 +1622,11 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   ed = match el_types::base(rt) { TyEnum { n, is_ref } => if is_ref && !el::def(e, n).name.starts_with("__nullable<") { n } else { -1 }, _ => -1 };
   if ed >= 0 {
     f = enum_field(e, vars, x, ed, name);
+    // (`@FR-L-FieldCall`: a variant's closure field, as a struct's, is called where it is read.)
+    fvd = first_variant_with(e, ed, name);
+    if kept && !call && !e.first_pass && at != vars.field_place_at && el_types::base(f.tp) is TyFunction && fvd >= 0 && fn_field_split(e, fvd, name) {
+      el::diag_error(e, -1, "the closure in field `{name}` can only be called where it is read (`.{name}(…)`): kept, returned, yielded or passed on, it would outlive the record the struct holds it in — call it here, or pass the struct itself");
+    }
     // `wrap_chain`: the step wrapped in the `.`'s position on the second pass.
     return if e.first_pass || (f.code is NdNull) { f } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: f.code }, f.tp) };
   }
@@ -1664,6 +1671,9 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // A function-valued field reads its function's number, its closure half the null sentinel
   // (`fn_ref_field_read`, the legacy layout; a split field is not carried).
   if el_types::base(t) is TyFunction {
+    if kept && !call && !e.first_pass && at != vars.field_place_at && fn_field_split(e, d, name) {
+      el::diag_error(e, -1, "the closure in field `{name}` can only be called where it is read (`.{name}(…)`): kept, returned, yielded or passed on, it would outlive the record the struct holds it in — call it here, or pass the struct itself");
+    }
     fpos = if e.first_pass { 0 } else { field_position(e, d, name) };
     half2 = if !e.first_pass && fn_field_split(e, d, name) { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [x.code, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };
     fread = el_ir::v_block([el::cl(e, "OpGetInt4", [x.code, ir::NdInt { n: fpos }]), half2], el_types::with_deps(t, []), "fn_ref_field_read");
@@ -1701,6 +1711,17 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
 // at different offsets the read switches on the tag (`variant_field_getter`, loft#2441).  Code
 // that already knows the variant — a place an `is` test proved — reads it directly.  Only a
 // local or a parameter is carried as the receiver.
+// The first variant of enum `ed` that declares field `name` (`enum_field`'s `found`); -1 for none.
+fn first_variant_with(e: el::El, ed: integer, name: text) -> integer {
+  for a in el::def(e, ed).attributes {
+    v = el::variant_of(e, ed, a.name);
+    if v >= 0 && attr_nr(el::def(e, v), name) >= 0 {
+      return v;
+    }
+  }
+  -1
+}
+
 pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text) -> Ex {
   owning: vector<integer> = [];
   total = 0;

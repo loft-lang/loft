@@ -7916,9 +7916,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// names by the callee-frame note (`Deps::callee_frame_seen`): `g = mkf()` builds nothing
     /// here, yet `g` holds `mkf`'s record.  A copy of a fn PARAMETER carries an ordinary dep on
     /// the parameter and no note: whether the caller's value captures is checked at the call
-    /// (`check_closure_keeps`).  A dep on any other local — a tuple or struct `v` was read out
-    /// of — may carry a closure the type no longer notes, so it counts; a dep on another fn
-    /// local asks that local.
+    /// (`check_closure_keeps`).  A dep on a TUPLE local `v` was read out of may carry a
+    /// closure the member type no longer notes, so it counts; a dep on another fn local asks
+    /// that local.  A fn read out of a struct is plain or refused at the read
+    /// (`@FR-L-FieldCall`).
     pub(crate) fn fn_local_captures(&self, v: u16) -> bool {
         self.fn_local_captures_at(v, 0)
     }
@@ -7936,8 +7937,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 d != v
                     && d < self.vars.count()
                     && !self.vars.is_argument(d)
-                    && (!matches!(self.vars.tp(d).base(), Type::Function(..))
-                        || (depth < 8 && self.fn_local_captures_at(d, depth + 1)))
+                    && (matches!(self.vars.tp(d).base(), Type::Tuple(_))
+                        || (matches!(self.vars.tp(d).base(), Type::Function(..))
+                            && depth < 8
+                            && self.fn_local_captures_at(d, depth + 1)))
             }
         })
     }
@@ -7949,19 +7952,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         match p.unspan() {
             Value::FnRef(_, clos_var, _) => *clos_var != u16::MAX,
             Value::Var(v) => self.fn_local_captures(*v),
-            // `@FR-L-Escape` (@C116) — a fn read out of a struct field: its closure half is the
-            // null sentinel where the field holds a plain fn (four bytes, no closure record
-            // beside it), and a read of that record where the field can hold a capture.  The
-            // read is the field's layout, so it answers exactly, for `h.f` as for `get().f`.
-            Value::Block(bl) if bl.name == "fn_ref_field_base" => bl
-                .operators
-                .last()
-                .is_some_and(|r| self.fn_ref_source_captures(r)),
-            Value::Block(bl) if bl.name == "fn_ref_field_read" => {
-                let sentinel = self.data.def_nr("OpNullRefSentinel");
-                !matches!(bl.operators.get(1).map(Value::unspan),
-                    Some(Value::Call(d, a)) if *d == sentinel && a.is_empty())
-            }
+            // A fn read out of a struct field that can hold a closure is refused where it is
+            // read unless it is called there (`@FR-L-FieldCall`), so it reaches no consumer
+            // that asks this; one that only ever holds plain fns brings no record.
             Value::Call(d_nr, _) => matches!(
                 self.data.def(*d_nr).returned(),
                 Type::Function(_, _, deps, ..) if !deps.is_empty()

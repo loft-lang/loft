@@ -1399,6 +1399,16 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
       if el_types::struct_enum_def(ft) >= 0 {
         return el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(ft)).known_type }]);
       }
+      // A function-valued field (a variant's payload field reaches here, `enum_field`) reads as
+      // `member_inner`'s fn arm does: its number, and its closure half — the child record of a
+      // field a capturing lambda is assigned to, else the null sentinel (`fn_ref_field_read`).
+      if ft is TyFunction {
+        ld = def.attributes[a]!.assigned_lambda_d_nr;
+        split = !e.first_pass && ld != el::NONE && ld >= 0 && el::def(e, ld).closure_record >= 0 && el::def(e, ld).closure_record != el::NONE;
+        fpos = match pos { NdInt { n: fpn } => fpn, _ => 0 };
+        half = if split { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };
+        return el_ir::v_block([el::cl(e, "OpGetInt4", [r, pos]), half], el_types::without_deps(def.attributes[a]!.typedef[0]), "fn_ref_field_read");
+      }
       if op == "" {
         el::refuse(e, "a field read of this type");
         return null;

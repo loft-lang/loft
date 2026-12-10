@@ -137,7 +137,7 @@ fn synth_cascades(e: el::El, h: Hook) {
         if !refused_shapes(e, t, h) {
           unfilled += [t];
         }
-        wanted = unfilled.contains(t) || len(cascade_fields(e, t, h)) > 0 || len(cascade_vectors(e, t, h)) > 0 || (!h.forward && len(cascade_keyed(e, t)) > 0) || (!h.forward && len(cascade_shared_vectors(e, t, h)) > 0) || (!h.forward && len(cascade_captures(e, t)) > 0) || (!h.forward && len(cascade_fn_fields(e, t)) > 0);
+        wanted = unfilled.contains(t) || record_releases_members(e, t, h);
       }
     } else if d.def_type == el::DT_ENUM {
       // An enum releases through whichever variant it holds.
@@ -473,12 +473,20 @@ fn collection_element(e: el::El, t: integer, h: Hook) -> integer {
   }
 }
 
-// `cascade_variants`: the variants of enum `t` that own a droppable, in definition order.  A
-// variant with nothing to release gets no arm, so a unit-only enum makes no cascade.
+// port: definitions.rs fn record_releases_members (`@FR-H-Drop`, `@FR-L-CapOwn`) — does struct or
+// variant `t` own something its cascade releases?  For a copy, a field or a vector; for a drop
+// also a keyed or shared collection, a capture slot, or a fn field's closure record.  The one
+// test for giving the record a cascade and for an enum dispatching to it (loft#2873).
+fn record_releases_members(e: el::El, t: integer, h: Hook) -> boolean {
+  len(cascade_fields(e, t, h)) > 0 || len(cascade_vectors(e, t, h)) > 0 || (!h.forward && (len(cascade_keyed(e, t)) > 0 || len(cascade_shared_vectors(e, t, h)) > 0 || len(cascade_captures(e, t)) > 0 || len(cascade_fn_fields(e, t)) > 0))
+}
+
+// `cascade_variants`: the variants of enum `t` with a cascade of their own, in definition order.
+// A variant with nothing to release gets no arm, so a unit-only enum makes no cascade.
 fn cascade_variants(e: el::El, t: integer, h: Hook) -> vector<integer> {
   r: vector<integer> = [];
   for v in e.b.data.definitions {
-    if v.def_type == el::DT_ENUM_VALUE && v.parent == t && v.known_type != el::NO_TYPE && variant_number(e, t, v#index) > 0 && (len(cascade_fields(e, v#index, h)) > 0 || len(cascade_vectors(e, v#index, h)) > 0) {
+    if v.def_type == el::DT_ENUM_VALUE && v.parent == t && v.known_type != el::NO_TYPE && variant_number(e, t, v#index) > 0 && record_releases_members(e, v#index, h) {
       r += [v#index];
     }
   }
@@ -687,7 +695,9 @@ fn any_closure_drop(e: el::El, h: Hook) -> boolean {
 fn cascade_fn_fields(e: el::El, t: integer) -> vector<integer> {
   r: vector<integer> = [];
   d = el::def(e, t);
-  if d.def_type != el::DT_STRUCT || starts_with(d.name, "__closure_") || d.known_type == el::NO_TYPE {
+  // (A struct's or an enum variant's: a variant's payload field holds its closure record as a
+  // struct's field does, loft#2873.)
+  if starts_with(d.name, "__closure_") || d.known_type == el::NO_TYPE {
     return r;
   }
   for a in d.attributes {

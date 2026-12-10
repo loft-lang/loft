@@ -382,6 +382,9 @@ pub struct Vars {
   pub cast_bind_read: boolean = false,
   // A destructure's right-hand call may answer a BOXED tuple (`boxed_tuple_return`): its record.
   pub boxed_tuple_at: integer = -1,
+  // The member an assignment writes (its token): a fn field there is a place, not a read
+  // that keeps the closure (`@FR-L-FieldCall`).
+  pub field_place_at: integer = -1,
   // The subject node of the `match` being read: its temp is named for this site.
   pub match_site: integer = -1,
   // The hole a format is rendering, by its expression's node: the site its subject's temp is

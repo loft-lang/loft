@@ -909,15 +909,15 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     - `c1`, a leak.  Read as CLEAN.  On pass two the null buffer makes a new store; the records
       file it under the call site's role, joined with pass one's freed store, and the identity
       test that skips it reads as may.  Owed: an answer tied to the buffer's null state.
-  - *A closure field read kept in a tuple member past the field's overwrite* — cell
-    `L-CapKeep/a-tuple-member-keeps-its-own-copy-of-a-closure`, cure switch
-    `LOFT_NO_TUPLE_FN_LOCAL=1` (the member is copied into a local of its own,
-    `tuple_member_fn_local`).  With it, the native run reads a capture the overwrite's drop
-    freed, and `own_sweep.py --native --cell` reads **MISS** (uaf).  The captured store was made
-    by the callee that built the host (`h = mkh()`), and a callee's summary names the store it
-    answers, never what that store's records hold.  Owed: a summary of the stores a callee's
-    answer holds through its closure records, read at the call, and `@catches:` on the cell
-    reading CAUGHT.
+  - *A closure record a callee built, released by the caller* — cell
+    `L-CapOwn/2873-a-closure-in-an-enum-payload-is-released-with-its-variant`.  No switch
+    re-creates it (the cure is the enum's cascade dispatching to the variant,
+    `record_releases_members`); with a build of the commit before the cure,
+    `own_sweep.py --loft <that build> --cell <cell>` reads **MISS** (leak).  The captured
+    store was made by the callee that built the variant (`e = mk()`), and a callee's summary
+    names the store it answers, never what that store's records hold.  Owed: a summary of the
+    stores a callee's answer holds through its closure records, read at the call, and the
+    cell reading CAUGHT on that build.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
     — the cure follows the self-host porter's report; no program here fails without it.  Owed:
     the porter's failing shape as a suite cell, then its checker reading.
