@@ -48,7 +48,7 @@ writes the marks.
 **A file with no test at all is the other case, and it is the one that lets
 `--tests` be pointed at a plain program**: there, every zero-parameter function is
 run and counted, `main` included, and a parameter — even an unused one — is the only
-way to say "not an entry point" (loft#1010).  That is how the reference chapters are
+way to say "not an entry point".  That is how the reference chapters are
 checked.  A program without `main`, run directly, runs the same functions as
 `--tests` does, on both backends (`Data::program_tests`).
 

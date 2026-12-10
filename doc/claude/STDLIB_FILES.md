@@ -101,7 +101,7 @@ Binary mode must be activated before reading or writing raw data. Use `f#format 
 | Function | Description |
 |----------|-------------|
 | `seek(self: File, pos: integer) -> boolean` | Moves the read/write position to `pos` bytes from the start — random access into a binary file. `false` (a no-op) for a directory, an absent file, a negative `pos`, or a file this process has not read from or written to yet (the OS handle opens on first I/O). Seeking PAST the end is allowed: a following write extends the file. Operator form: `f#after = pos`. |
-| `position(self: File) -> integer` | The byte offset the next read or write will land at — the read side of `seek`. Operator form: `f#after`. Distinct from `f#index`, which is where the LAST read *started*: after one `f#read as i32` on a fresh file, `position` is 4 and `f#index` is 0. **Null** for a file this process has not opened yet (0 is a real position, so it is not used to mean "no position"). |
+| `position(self: File) -> integer` | The byte offset the next read or write will land at — the read side of `seek`. Operator form: `f#after`. Distinct from `f#offset`, which is where the LAST read *started*: after one `f#read as i32` on a fresh file, `position` is 4 and `f#offset` is 0. **Null** for a file this process has not opened yet (0 is a real position, so it cannot also mean "no position"). |
 
 **Binary attribute operators on `f: File`:**
 

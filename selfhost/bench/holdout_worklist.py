@@ -21,6 +21,7 @@ import argparse
 import collections
 import concurrent.futures as cf
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -138,8 +139,9 @@ def norm(v):
 
 
 def rule_of(prog):
-    """The rule a suite cell sits under (`B-Disturb`), or a test directory (`tests/scripts`)."""
-    p = prog.split("/")
+    """The rule a suite cell sits under (`B-Disturb`), or a test directory (`tests/scripts`).
+    A program is keyed by its repo-relative POSIX path, whatever the host's separator."""
+    p = pathlib.PurePosixPath(prog).parts
     return f"{p[2]}/{p[3]}" if prog.startswith("loft-suite/rules/") and len(p) > 4 else "/".join(p[:2])
 
 
