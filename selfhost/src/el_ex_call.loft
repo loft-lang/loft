@@ -476,9 +476,11 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     // A record of a generic struct over the variable (`q: Bag<T>`) is the closed instance's
     // record (`Bag<integer>`): a row the template baked for it (a materialised copy's
     // `OpDatabase` / `OpCopyRecord`) names the instance's row.
-    gsd = match el_types::base(v.type_def[0] ?? ir::TyVoid) { TyReference { n: gn } => gn, _ => -1 };
-    gcd = match el_types::base(t) { TyReference { n: gc } => gc, _ => -1 };
-    if gsd >= 0 && gcd >= 0 && gsd != gcd && el_types::type_mentions(e, el_types::base(v.type_def[0] ?? ir::TyVoid), h) {
+    // (A `&` parameter, `p: &Pair<T>`, by the record it links.)
+    gst = el_types::base(el_types::peel_link(el_types::base(v.type_def[0] ?? ir::TyVoid)));
+    gsd = match gst { TyReference { n: gn } => gn, _ => -1 };
+    gcd = match el_types::base(el_types::peel_link(el_types::base(t))) { TyReference { n: gc } => gc, _ => -1 };
+    if gsd >= 0 && gcd >= 0 && gsd != gcd && el_types::type_mentions(e, gst, h) {
       if el::def(e, gcd).known_type == el_schema::NO_TYPE {
         el_schema::lay_out_late(e, gcd);
       }
