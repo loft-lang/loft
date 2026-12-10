@@ -309,12 +309,15 @@ Each is the owner's; the first two decide how far the rule reaches.
 3. **`(I-Item)`'s disturbance clause.**  As written, the variable is a view until the
    collection is disturbed and a value of its own after: a write before lands, a write
    after does not.  That is a binding that changes in the body.  The build does something
-   else, in three ways by the route (`d01`–`d09`, both backends):
+   else, by the route (`d01`–`d12`, both backends):
 
    | The disturbance | Today |
    |---|---|
    | the walked vector grown by its own name | refused: *"Cannot add elements to 'v' while it is being iterated"* (`d01`) |
    | the same growth inside a call; a keyed element replaced by its key | accepted; the variable is a copy **for the whole body**, decided from the body and not at run time: no write lands, the one before the disturbance included, in an iteration that disturbs nothing included (`d02`: `0 0 0 500 4`, where the text gives `11 1 11 500 4`; `d03`).  `view-copied` and `lost-write` are said |
+   | the same call, and the variable not used after it | the variable stays a view and every write lands (`d10`: `1 1 1 501 4`), as heap.md `(H-Materialise)` says: *"a view whose last use precedes the disturbance is unaffected"* |
+   | the walked field given a whole new vector | accepted; the walk goes on over the old vector (`(I-Replace)`) and the variable is a copy for the whole body (`d12`), with `loop-source-written` and `view-copied` |
+   | a key field written through the variable | refused: *"Cannot write to key field"* (`d11`) |
    | the walk removes its variable's own element (C14) | the variable stays a view; for the removed element the writes before land, the write after lands nowhere, at run time, and nothing is said (`d04`) |
 
    A body that only reads its variable while a call grows the collection is accepted
@@ -332,9 +335,12 @@ Each is the owner's; the first two decide how far the rule reaches.
    collect-then-apply (`d07`), both `11 11 11 500 4`; for a keyed collection collect the
    replacements (`d08`) or write the fields (`d09`), both `1 1 10`.
 
-   Whatever is chosen, `(I-Item)`'s *"a write made BEFORE the disturbance reaches the
-   collection"* describes no build and is the changing binding the rule refuses: it goes
-   (VP-D5).  The third row is a question of its own: after `v.remove(u#index)` the
+   The rules say two things here.  `(H-Materialise)` puts the copy AT THE BIND, by
+   whether the variable is used after a disturbance anywhere in the body — the build.
+   `(I-Item)`'s *"a write made BEFORE the disturbance reaches the collection"* holds only
+   where nothing uses the variable after it (`d10`); read for `d02` it promises `11 1 11`
+   and is the changing binding the rule refuses.  Whatever is chosen, that sentence is
+   restated (VP-D5).  The third row is a question of its own: after `v.remove(u#index)` the
    variable names no element, on that path only.
 
    **Recommended: W**, and for the third row the same refusal on the path after the
@@ -385,7 +391,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
 | VP-D2 | Defect (port) | `fresh_through` removes from its `set_fresh` parameter with a whole write where the Rust original calls `retain` on a `&mut Vec`: after a removal the caller keeps the removed variable and loses every later add.  Read, not run: no failing program was built | `selfhost/src/el_ex_assign.loft:4036`; `e02` is its shape |
 | VP-D3 | Defect (store) | a compound write to a by-value record parameter through the program's operator ends with *"a store was freed twice"* on the interpreter under the store checks; `--native` answers.  P5-D1's cure covers the loop variable only | `e05` |
 | VP-D4 | Defect or rule | a text capture is a value of its own from a struct's field and a view from an enum variant's payload; LOFT_CONTROL.md § match states the view for both | `b05` |
-| VP-D5 | Rule text | `(I-Item)` says a write made before the disturbance reaches the collection; the loop variable is a copy for the whole body and that write is lost | `d02`, `d03` |
+| VP-D5 | Rule text | `(I-Item)` says a write made before the disturbance reaches the collection; that holds only where the variable is not used after it (`d10`).  Where it is, the variable is a copy from its bind and that write is lost too, as `(H-Materialise)` says | `d02`, `d03`, `d10` |
 | VP-M1 | Message | *"a parameter's assignment stays in this function"* is printed on the two shapes of VP-D1, where it does not | `e04` |
 
 ## Measured and assumed
@@ -396,7 +402,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   refusals of [§ What must be built first](#what-must-be-built-first).
 - **Measured, point 2**: `b01`–`b11` on the interpreter and `--native`, on
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
-- **Measured, point 3**: `d01`–`d09`, the same build and backends.
+- **Measured, point 3**: `d01`–`d12`, the same build and backends.
 - **Counted, as upper bounds**: the census rows, as said above them.
 - **Assumed**: every *under the rule* answer that is not marked run; the cost of point 5,
   which rests on C24-R1's own reading of `writes_vector`; the other languages' rows.
