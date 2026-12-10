@@ -3903,6 +3903,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// user-defined struct fields.  Ownership (which marker) is decided later, after
     /// scope analysis — see `scopes::mark_borrowed_captures` (#682).
     pub(crate) fn closure_attr_type(&mut self, tp: &Type) -> Type {
+        // `@FR-L-CapHeap` — a capture whose type names a type declared further down is
+        // unresolved in pass 1, wherever the stub sits: a record, a vector's element, a `?`.
+        // Its storage form is decided by what it resolves to, so the attribute stays the
+        // `Unknown(0)` sentinel `resolve_forward_captures` re-types in pass 2.  Kept as the
+        // stub instead, the end of pass 1 resolves it as a plain field (`copy_unknown_fields`):
+        // a record is stored INLINE, so the closure reads a copy where it must share the
+        // caller's store, and a vector's element has no definition to answer (loft#2867).
+        if tp.has_unknown() {
+            return Type::Unknown(0);
+        }
         // A NULLABLE heap value takes the same storage as its dense twin, and that is the
         // whole of the rule rather than a special case: `S?` IS a `DbRef` whose `rec == 0`
         // means absent, so sharing it needs no wrapper.  Left to fall through, the `S?`
@@ -3947,10 +3957,6 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             | Type::Index(c, _, _)
             | Type::Radix(c, _, _)
             | Type::Trie(c, _, _) => Type::Reference(*c, Deps::share_sentinel()),
-            // An element declared further down is unresolved in pass 1, and `type_elm` has no
-            // definition to answer for it: the attribute stays the unresolved vector, which
-            // `resolve_forward_captures` re-types in pass 2 as it does any forward capture.
-            Type::Vector(elm, _) if elm.is_unknown() => tp.clone(),
             Type::Vector(elm, _) => {
                 Type::Reference(self.data.type_elm(elm), Deps::share_sentinel())
             }

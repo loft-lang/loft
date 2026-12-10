@@ -1081,7 +1081,14 @@ fn type_elm(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
-pub fn closure_attr_type(e: el::El, t: ir::TypeT) -> ir::TypeT {
+pub fn closure_attr_type(e: el::El, t0: ir::TypeT) -> ir::TypeT {
+  // `@FR-L-CapHeap` — a capture whose type names a type declared further down stays the
+  // `Unknown(0)` the pass-2 repair re-types (loft#2867).
+  if el_types::has_unknown(t0) {
+    return ir::TyUnknown { n: 0 };
+  }
+  // `@FR-L-CapRef` — a `&T` parameter captures as its pointee.
+  t = match t0 { TyRefVar { inner } => inner, _ => t0 };
   match el_types::base(t) {
     TyReference { n } => ir::TyReference { n: n, dep: [el_types::MARKER] },
     TyVector { inner } => ir::TyReference { n: type_elm(e, inner), dep: [el_types::MARKER] },

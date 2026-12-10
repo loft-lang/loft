@@ -2734,8 +2734,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       continue;
     }
     // Pass 1 converts nothing: an argument it could not type yet is taken as it is, so the
-    // call still mints its buffers there.
-    if e.first_pass && el_types::is_unknown(at) {
+    // call still mints its buffers there — and so is one handed to a parameter whose type is
+    // declared further down (`fn grow(d: &Def)` above `struct Def`), which pass 2 types.
+    if e.first_pass && (el_types::is_unknown(at) || el_types::type_has_unresolved(pt)) {
       conv += [arg];
       continue;
     }
