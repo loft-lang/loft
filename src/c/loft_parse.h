@@ -1115,9 +1115,10 @@ static loft_ref loft_pr_child(loft_cx *cx, loft_pw *w, uint16_t elem, loft_ref s
 
 static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, uint16_t tp, uint16_t rec_tp, uint16_t field,
                           loft_ref to, loft_jfault *f) {
+    /* The first eight frames in this call's own frame; a deeper nesting moves them to the heap. */
+    loft_pr_frame room[8];
     size_t cap = 8, depth = 1;
-    loft_pr_frame *st = (loft_pr_frame *) malloc(cap * sizeof *st);
-    if (!st) { fputs("loft: out of memory\n", stderr); abort(); }
+    loft_pr_frame *st = room;
     loft_pr_frame_open(cx, w, &st[0], p, tp, rec_tp, field, to, 0);
     int ok = 1;
     while (ok && depth > 0) {
@@ -1292,9 +1293,8 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
                 fr->seen = seen;
                 fr->hit = hit;
                 if (depth == cap) {
+                    st = (loft_pr_frame *) loft_scratch_grow(st, room, cap * sizeof *st, 2 * cap * sizeof *st);
                     cap *= 2;
-                    st = (loft_pr_frame *) realloc(st, cap * sizeof *st);
-                    if (!st) { fputs("loft: out of memory\n", stderr); abort(); }
                 }
                 loft_pr_frame_open(cx, w, &st[depth], p, body_tp, 0xFFFF, 0xFFFF, ch, wrap);
                 st[depth].wrap_start = wrap_start;
@@ -1321,7 +1321,7 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
         fr->more = r;
     }
     while (depth > 0) loft_pr_frame_close(cx, &st[--depth]);
-    free(st);
+    loft_scratch_end(st, room);
     return ok;
 }
 

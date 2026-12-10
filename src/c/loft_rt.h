@@ -6148,12 +6148,12 @@ static uint8_t loft_vec_prepend(loft_cx *cx, const loft_tdesc *T, uint16_t tp, l
     if (before == 0 || after <= before) return 1;
     size_t size = T[tp].size, moved = (size_t) (after - before) * size, total = (size_t) after * size;
     uint8_t *e = loft_at(cx, loft_store_of(cx, v), loft_collection_rec(cx, loft_store_of(cx, v), v.rec, v.pos), 8);
-    uint8_t *tmp = (uint8_t *) malloc(moved ? moved : 1);
-    if (!tmp) { fputs("loft: out of memory\n", stderr); abort(); }
+    uint8_t room[256];
+    uint8_t *tmp = (uint8_t *) loft_scratch(room, sizeof room, moved);
     memcpy(tmp, e + total - moved, moved);
     memmove(e + moved, e, total - moved);
     memcpy(e, tmp, moved);
-    free(tmp);
+    loft_scratch_end(tmp, room);
     loft_walk_inserted(cx, v, 0, after - before, (uint32_t) size);
     return 1;
 }
@@ -8022,7 +8022,11 @@ LOFT_HOT_INLINE loft_str loft_ls_next(loft_cx *cx, loft_ls *ls, uint8_t *done) {
  * length and its element reads, as the pieces `loft_ls` takes — none for an empty or null text —
  * held as slices of a copy of the text the table owns, so no later write of the source reaches
  * them.  The vector is never built; a rebind refills the same buffers. */
-typedef struct { loft_text src; loft_str *at; size_t n; size_t cap; } loft_stab;
+/* The first `LOFT_STAB_ROOM` pieces sit in the table itself (`room`, `at` null), which lives in
+ * the function's frame: only a split into more pieces takes the heap (plans/244 C1).  `room` is
+ * last, so a declaration that names the first four members leaves it zero. */
+#define LOFT_STAB_ROOM 32
+typedef struct { loft_text src; loft_str *at; size_t n; size_t cap; loft_str room[LOFT_STAB_ROOM]; } loft_stab;
 
 static void loft_stab_fill(loft_cx *cx, loft_stab *t, loft_str s, uint32_t sep) {
     t->n = 0;
@@ -8034,14 +8038,15 @@ static void loft_stab_fill(loft_cx *cx, loft_stab *t, loft_str s, uint32_t sep) 
     for (;;) {
         loft_str piece = loft_ls_next(cx, &ls, &done);
         if (done) break;
-        if (t->n == t->cap) {
-            size_t cap = t->cap ? t->cap * 2 : 16;
-            loft_str *at = (loft_str *) realloc(t->at, cap * sizeof *at);
-            if (!at) { fputs("loft: out of memory\n", stderr); abort(); }
-            t->at = at;
+        if (t->n == (t->at ? t->cap : LOFT_STAB_ROOM)) {
+            /* The table does not move, but it is declared by value: `at` is null rather than
+             * pointing into the table, so nothing depends on where it sits. */
+            size_t cap = t->n * 2;
+            t->at = (loft_str *) loft_scratch_grow(t->at ? (void *) t->at : (void *) t->room, t->room,
+                                                   t->n * sizeof *t->at, cap * sizeof *t->at);
             t->cap = cap;
         }
-        t->at[t->n++] = piece;
+        (t->at ? t->at : t->room)[t->n++] = piece;
     }
 }
 
@@ -8049,7 +8054,7 @@ static void loft_stab_fill(loft_cx *cx, loft_stab *t, loft_str s, uint32_t sep) 
 LOFT_HOT_INLINE loft_str loft_stab_get(loft_cx *cx, const loft_stab *t, int64_t from) {
     int64_t n = (int64_t) t->n;
     int64_t f = from < 0 ? from + n : from;
-    return f < 0 || f >= n ? loft_null_text(cx) : t->at[f];
+    return f < 0 || f >= n ? loft_null_text(cx) : (t->at ? t->at : t->room)[f];
 }
 
 /* `parts[i]` of a split table (`split_table_get_or_raise`): an index naming no part reports. */

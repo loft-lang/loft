@@ -309,11 +309,45 @@ static loft_text loft_text_own(loft_cx *cx, loft_str s) {
     return t;
 }
 
+/* A call's scratch lives in the call's frame (plans/244 C1): `room` is a buffer of `room_size`
+ * bytes the caller holds, and serves every need up to that size; a larger need takes the heap.
+ * Nothing is kept past the call, so the frame buffer needs no bound, no sanitizer switch and no
+ * owner but the call.  Every scratch of this kind goes through these three. */
+static void *loft_scratch(void *room, size_t room_size, size_t need) {
+    if (need <= room_size) return room;
+    void *p = malloc(need);
+    if (!p) { fputs("loft: out of memory\n", stderr); abort(); }
+    return p;
+}
+
+/* The scratch `p` grown from `had` to `need` bytes, its content kept: off the frame onto the
+ * heap the first time, `realloc` after that. */
+static void *loft_scratch_grow(void *p, void *room, size_t had, size_t need) {
+    void *q = p == room ? malloc(need) : realloc(p, need);
+    if (!q) { fputs("loft: out of memory\n", stderr); abort(); }
+    if (p == room && had) memcpy(q, room, had);
+    return q;
+}
+
+/* The end of a scratch: the heap's back to the heap, the frame's goes with the frame. */
+static void loft_scratch_end(void *p, const void *room) {
+    if (p != room) free(p);
+}
+
 /* A text as a NUL-terminated C string the caller frees: what a `#c` binding's `const char *`
  * parameter receives (`c_call`'s `TextPointer`). */
 static char *loft_cstr_own(loft_cx *cx, loft_str s) {
     char *c = (char *) malloc(s.len + 1);
     if (!c) { fputs("loft: out of memory\n", stderr); abort(); }
+    if (s.len) memcpy(c, s.p, s.len);
+    c[s.len] = 0;
+    return c;
+}
+
+/* The same C string in the caller's `room` when it fits (`loft_scratch`): a `#c` call's text
+ * argument, ended with `loft_scratch_end` after the call. */
+static char *loft_cstr_in(loft_cx *cx, loft_str s, char *room, size_t room_size) {
+    char *c = (char *) loft_scratch(room, room_size, s.len + 1);
     if (s.len) memcpy(c, s.p, s.len);
     c[s.len] = 0;
     return c;
