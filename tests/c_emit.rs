@@ -10013,3 +10013,66 @@ fn a_declined_writer_attempt_leaves_no_bind_trace_rows() {
         "a declined attempt's rows stayed in the trace: {repeated:?}"
     );
 }
+
+/// `--emit-c-lines` writes the unit `--emit-c` writes, with a `#line` before each statement
+/// that has a loft line: the code is the same text, so a build of either is the same program,
+/// and only the marked one's debug information names the loft source.
+#[test]
+fn a_unit_with_loft_lines_is_the_plain_unit_plus_its_line_markers() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("emit-lines");
+    let file = dir.join("lines.loft");
+    fa::write(
+        &file,
+        "fn twice(t: text) -> text {\n  \"{t}{t}\"\n}\n\
+         fn main() {\n  v = [for i in 0..3 { twice(\"{i}\") }];\n  \
+         for s in v {\n    println(s);\n  }\n}\n",
+    )
+    .expect("write program");
+    let emit = |out: &std::path::Path, lines: bool| {
+        let mut cmd = loft::platform::process::harness_command(loft);
+        cmd.arg("--emit-c").arg(out);
+        if lines {
+            cmd.arg("--emit-c-lines");
+        }
+        let run = cmd.arg(&file).output().expect("run loft --emit-c");
+        assert!(
+            run.status.success(),
+            "the program is carried: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        fa::read_to_string(out).expect("read the unit")
+    };
+    let plain = emit(&dir.join("plain.c"), false);
+    let marked = emit(&dir.join("marked.c"), true);
+    assert!(
+        marked
+            .lines()
+            .any(|l| l.starts_with("#line 2 ") && l.contains("lines.loft")),
+        "the marked unit names line 2 of the program"
+    );
+    assert!(
+        !plain.lines().any(|l| l.starts_with("#line ")),
+        "the plain unit carries no line marker"
+    );
+    let unmarked: String = marked
+        .lines()
+        .filter(|l| !l.starts_with("#line "))
+        .flat_map(|l| [l, "\n"])
+        .collect();
+    assert_eq!(
+        unmarked, plain,
+        "without its markers the marked unit is the plain unit"
+    );
+    // The flag marks a unit `--emit-c` writes: alone it is refused, and writes nothing.
+    let alone = loft::platform::process::harness_command(loft)
+        .arg("--emit-c-lines")
+        .arg(&file)
+        .output()
+        .expect("run loft --emit-c-lines");
+    assert_eq!(alone.status.code(), Some(2), "the flag alone is refused");
+    assert!(
+        String::from_utf8_lossy(&alone.stderr).contains("--emit-c <out.c>"),
+        "the refusal names the flag it belongs to"
+    );
+}

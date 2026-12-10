@@ -12,7 +12,8 @@
 // between two routines.  The reader pairs intervals with the rows the bench prints.
 //
 // Written at exit to the file `LOFT_ALLOC_PROBE_OUT` names:
-//   I <interval> <calls> <bytes> <live blocks at its end, less at its start>
+//   I <interval> <calls> <bytes> <live blocks at its end, less at its start> <its length in
+//     microseconds, as the program computes one from the same two readings>
 //   S <interval> <calls> <bytes> <return address>...     one line per distinct call stack
 #define _GNU_SOURCE
 #include <execinfo.h>
@@ -36,6 +37,7 @@ int __real_clock_gettime(clockid_t c, struct timespec *t);
 typedef struct {
     uint64_t calls, bytes;
     int64_t live_delta;
+    int64_t us;
 } interval_t;
 
 typedef struct {
@@ -49,6 +51,7 @@ static stack_t_ stacks[SLOTS];
 static uint32_t cur;
 static int64_t live;
 static int64_t live_at_start;
+static int64_t us_at_start;
 static uint64_t dropped;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static __thread int busy;
@@ -62,8 +65,9 @@ static void dump(void) {
     if (!f) return;
     intervals[cur].live_delta = live - live_at_start;
     for (uint32_t i = 0; i <= cur; i++)
-        fprintf(f, "I %u %llu %llu %lld\n", i, (unsigned long long) intervals[i].calls,
-                (unsigned long long) intervals[i].bytes, (long long) intervals[i].live_delta);
+        fprintf(f, "I %u %llu %llu %lld %lld\n", i, (unsigned long long) intervals[i].calls,
+                (unsigned long long) intervals[i].bytes, (long long) intervals[i].live_delta,
+                (long long) intervals[i].us);
     for (uint32_t s = 0; s < SLOTS; s++) {
         if (!stacks[s].calls) continue;
         fprintf(f, "S %u %llu %llu", stacks[s].interval, (unsigned long long) stacks[s].calls,
@@ -145,12 +149,17 @@ void __wrap_free(void *p) {
 }
 
 int __wrap_clock_gettime(clockid_t c, struct timespec *t) {
+    int r = __real_clock_gettime(c, t);
     if (c == CLOCK_MONOTONIC && ready && !busy) {
+        // The reading as the runtime's `loft_now_us` turns it into microseconds.
+        int64_t us = (int64_t) t->tv_sec * 1000000 + t->tv_nsec / 1000;
         pthread_mutex_lock(&lock);
         intervals[cur].live_delta = live - live_at_start;
+        intervals[cur].us = us - us_at_start;
         if (cur + 1 < MAX_INTERVALS) cur++;
         live_at_start = live;
+        us_at_start = us;
         pthread_mutex_unlock(&lock);
     }
-    return __real_clock_gettime(c, t);
+    return r;
 }
