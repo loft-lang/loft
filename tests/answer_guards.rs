@@ -472,6 +472,58 @@ fn a_recursion_answering_its_own_results_asks_no_store_kind() {
     );
 }
 
+/// @PLN239 P4 S5c (`@FR-R-LoopRecord`, `@FR-O-Move`): the loop cases of the bound move —
+/// m2, m4 and m5, whose records `fm_new` builds afresh on every pass — call the shared callee
+/// when the program compiles whole (the loop keeps the record) and the moved variant under
+/// `--tests` (`@FR-R-CtorLiteral` does not run there, so no loop keeps one).  The choice must
+/// not be observable: compiled whole, on both backends, under `LOFT_STRICT_STORES=1` and
+/// `LOFT_POISON=1`, the three answer what their asserts expect and leave no store live at
+/// exit.  The `--tests` half is the corpus's own run of the cell.
+/// @falsified-at: none — a conformance guard over the two compiles of one cell; its decision
+///   half is the pin below.  CHANNEL: the run's exit status and output.  HOLDS: the asserts.
+#[test]
+fn a_loop_record_left_shared_answers_as_the_move_does() {
+    let src = loft::file_access::read_to_string(script(
+        "239-a-local-bound-from-a-call-moves-its-store-when-dead-after.loft",
+    ))
+    .expect("read the S5 cell");
+    let whole = std::env::temp_dir().join(format!(
+        "loft_answer_guards_s5c_{}.loft",
+        std::process::id()
+    ));
+    loft::file_access::write(
+        &whole,
+        format!(
+            "{src}\nfn main() {{\n  test_moved_loop();\n  test_moved_kept_result();\n  \
+             test_moved_in_arm();\n  println(\"whole ok\");\n}}\n"
+        ),
+    )
+    .expect("write the whole program");
+    for mode in ["--interpret", "--native"] {
+        let out =
+            loft::platform::process::harness_command(PathBuf::from(env!("CARGO_BIN_EXE_loft")))
+                .env("LOFT_TIMEOUT", "300")
+                .env("LOFT_NO_CACHE", "1")
+                .env("LOFT_STRICT_STORES", "1")
+                .env("LOFT_POISON", "1")
+                .env_remove("LOFT_NO_MOVED_VARIANT")
+                .env_remove("LOFT_NO_CTOR_LITERAL")
+                .arg(mode)
+                .arg(&whole)
+                .output()
+                .expect("spawn loft");
+        let (stdout, stderr) = (
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        assert!(
+            out.status.success() && stdout.contains("whole ok"),
+            "{mode}: the loop cases compiled whole answer and free as under --tests\n{stdout}\n{stderr}"
+        );
+    }
+    let _ = loft::file_access::remove_file(&whole);
+}
+
 #[test]
 fn a_local_bound_from_a_call_moves_its_store_when_dead_after() {
     let file = "239-a-local-bound-from-a-call-moves-its-store-when-dead-after.loft";

@@ -854,10 +854,22 @@ asks each one's own admission in the form the parser's bodies already answer:
 *Cells:* `tests/scripts/239-a-variant-leaves-a-rebind-and-a-loop-record.loft`, its decisions
 pinned by `answer_guards::a_variant_leaves_a_rebind_and_a_loop_record` (falsified at
 5eaddd59b3, each half); S5's own pin moved for m2/m4/m5, whose `fm_new` loop records are kept
-when the program compiles whole.  *Measured* (`--ship`, gcc, 2026-12-10): `forms_upto` 250k ns,
-6 % under the 12-05 row; `delete_range` 714k, under the no-copy-variant build (778k) and 26 %
-over the 12-05 row — the residue that build already showed, gcc code shape (clang +2 %).  No
-answer moved.
+when the program compiles whole and moved under `--tests` (no `@FR-R-CtorLiteral` there) —
+unobservable, `answer_guards::a_loop_record_left_shared_answers_as_the_move_does` runs them
+whole on both backends under `LOFT_STRICT_STORES=1` and `LOFT_POISON=1`, the corpus under
+`--tests`.  *Measured* (2026-12-10): `forms_upto` 250k ns on the portal's `--ship` lane, 6 %
+under the 12-05 row.  `delete_range` 714k there, under the no-copy-variant build (778k) and
+26 % over the row; the zttext bench unit (`-O3`, median of 7, µs per run) splits that by
+compiler:
+
+| `delete_range` | 12-05 unit | before S5c | S5c |
+|---|---|---|---|
+| gcc | 14 365 | 25 016 (+74 %) | 16 506 (+15 %) |
+| clang | 19 092 | 26 688 (+40 %) | 18 284 (−4 %) |
+
+So the red line holds under clang, and gcc's +15 % is the code shape gcc gives the unchanged
+runtime lines (the same split `insert_text` shows: gcc 20 592 → 21 834, clang 20 404 → 19 954),
+not a variant decision.  No answer moved.
 
 **S7 — function values answer their buffer by type (S).** A function value's code pointer names
 a body whose every exit answers an owned value in the caller's buffer (the copy body, made for
