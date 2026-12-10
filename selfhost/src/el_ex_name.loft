@@ -1348,6 +1348,14 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
     elem = match fb { TyVector { inner } => inner, _ => ir::TyVoid };
     row = el_ex_vector::append_row(e, elem);
     vclears = el_ex_into::clear_vector_at(e, vars, el_ir::unspan(read), ft);
+    // `null` into a `vector<T>?` field releases what it held and marks it absent, as the
+    // concrete twin's write does (`OpSetInt4(r, pos, -1)`, `@FR-L-Null`).
+    if ft is TyOptional && el_ir::unspan(val) is NdNull {
+      npos = match el_ir::unspan(read) { NdCall { args: ra } => if len(ra) > 1 { ra[1]! } else { ir::NdNull }, _ => ir::NdNull };
+      if !(npos is NdNull) {
+        return ir::NdInsert { items: vclears + [el::cl(e, "OpSetInt4", [recv, npos, ir::NdInt { n: -1 }])] };
+      }
+    }
     // A value that reads the record it is written into (`b.items = b.items[1..]`) is built
     // into a vector of its own before the field is cleared, as `vector_field_bind` stages a
     // concrete write: the value is the field's OLD content (`@FR-E-Asgn`).
