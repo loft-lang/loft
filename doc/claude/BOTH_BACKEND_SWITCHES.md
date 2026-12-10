@@ -343,6 +343,13 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_PAYLOAD_VIEW_FRAME=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) closes a `match`
   payload binding's view with its arm, so a bind of an element read through it
   (`bl = match code { V { block } => block[0], … }`) names no root of its own.
+- **`LOFT_NO_LEADING_VALUE_WALK=1`** (`@FR-B-Copy`, `@FR-B-Disturb`, `@FR-I-Replace`, scope
+  pass, BOTH backends) reads a statement whose operands hold a value `if`, `match` or block as
+  one step, so the views bound inside that value are never opened: a projection bound in an arm
+  and written through (`keep(match n { V { block } => { bl = block[0]!; bl.ops = …; bl } })`)
+  takes no copy and the write lands in the caller's record, and an arm of a `return match`
+  handing its payload to a callee that replaces the payload's holder passes it uncopied, so the
+  callee's walk follows the replacement.
 - **`LOFT_NO_TEMP_VIEW_PLACE=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) leaves a read rooted
   at a compiler temp naming no place, where it otherwise views what the temp's bind views — the
   tag read of a linked `__nullable<S>` child (`@C182`) and a `match` payload binding.  The two
@@ -894,6 +901,13 @@ E { … }` fills an absent slot and `pl(h) = null` clears it.  **`LOFT_NO_ENUM_S
 reads the slot through its tag in the callee, which refuses every such exit as a field that is
 never null
 (`loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-of-a-struct-enum-slot-fills-and-empties-it.loft`).
+
+**A format hole's subject held aside borrows what it views (`@FR-O-Borrow-Final`, default-ON,
+parse time, both backends)**: `"{v[0]!}"` over a type with its own `operator to_text` holds its
+subject in a temp typed with the subject's borrows, so the temp releases nothing of `v`.
+**`LOFT_NO_HOLE_SUBJECT_BORROWS=1`** types it by the operator's parameter alone: the temp frees
+`v`'s store at the end of the statement
+(`loft-suite/rules/ownership/O-Borrow-Final/a-format-holes-subject-held-aside-borrows-what-it-views.loft`).
 
 **A nullable field of a type on a size cycle is out of line wherever it sits (`@FR-L-OutOfLine`,
 @PLN236 C18 step 5, default-ON, layout, both backends)**: `h.u: Tree?` in a `Holder` that lies

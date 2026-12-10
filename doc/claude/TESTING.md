@@ -910,11 +910,38 @@ including `@EXPECT_ERROR`, `@EXPECT_WARNING`, `@EXPECT_FAIL`, `@IGNORE`, `@ARGS`
   emits the C program or `--tests` dispatcher (`cgen::emit_tests_of`), and `cc` compiles and runs
   each native-eligible test function (cached by emitted-C hash under `LOFT_NATIVE_CACHE_DIR`).
 
-Verify any new defined `.loft` test with `python3 selfhost/bench/lil_check.py <file.loft>`, or
-run suite chapters directly through the self-hosted CLI wrapper (`selfhost/bench/lil_loft.py`)
-via `loft-suite run --loft selfhost/bench/lil_loft.py --mode both-c`.  Pre-existing holdouts
-live in `selfhost/bench/loft_in_loft.fails.tsv`, enforced as a shrink-only ceiling by
+**A new or changed test lands only when it runs correctly on loft-in-loft** (owner): both
+halves pass it — `python3 selfhost/bench/lil_check.py <file.loft>` — before it is committed,
+in this repo, the language suite or a library.  Where the self-hosted code fails it, the
+author of the test writes the self-hosted code that makes it pass (`selfhost/`, `lib/loft_*`),
+in the same change; the test never joins the holdouts.  A CHANGED test that is a holdout
+passes too, and leaves the list (`--write`).  Suite chapters run directly through the
+self-hosted CLI wrapper (`selfhost/bench/lil_loft.py`):
+`loft-suite run --loft selfhost/bench/lil_loft.py --mode both-c`.  The holdouts that predate
+the rule live in `selfhost/bench/loft_in_loft.fails.tsv`, enforced as a shrink-only ceiling by
 `tests/doc_hygiene.rs`.
+
+**The verdict cache** (`selfhost/bench/verdict_cache.py`) answers a program whose stages saw
+the same inputs before.  By default every record is keyed on the Rust binary, so a Rust rebuild
+re-runs the whole corpus.  `--keep-stages` keys the self-hosted stages' records on what they
+read instead: their `.loft` sources, `default/`, `src/c/`, the stdlib image, and Rust's own run
+of the program (a defined program's `--tests` output; a legacy-plain program's images and
+`--interpret` output).  After a rebuild only Rust's runs, the tool builds and the legacy C
+generator's runs repeat.  The assumption it opts into: a Rust change outside `default/` and
+`src/c/` changes no self-hosted stage's answer.  `--cache-report` prints per stage what was
+carried from an earlier run, filled this run, or ran, and the key field that moved
+(`--cache-report-tsv FILE`: one line per program and stage).  `--cache-audit N` re-checks every
+Nth cached answer with the cache off; any difference fails the run.
+
+**Where a run's time goes.**  An uncached program spends most of its time in the two stage
+tools, `lil_elab --batch-tests` and `lil_middle --batch-close`; Rust's own runs are a small
+share.  Any edit under `selfhost/` or `lib/loft_*` changes those tools, so the next run is
+uncached: iterate on the cells a change is about (`lil_check.py <file.loft>…`, `--changed
+[BASE]`, `--shard K/N`), and run the whole corpus once, at the end, with `--write`.  The tools
+build at the semantics tier (`-O1`, named frames), except in a `--write` run, which builds them
+at the shipped tier (`-O3`): several times longer to build, a shard well over a third faster,
+which pays for a whole-corpus run and not for a handful of cells.
+`LOFT_LIL_STAGE_TOOL_BUILD` overrides either way (`ship` or `semantics`).
 
 ### Known language quirks affecting test authoring
 

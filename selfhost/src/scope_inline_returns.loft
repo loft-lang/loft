@@ -353,7 +353,7 @@ fn delegated_return_is_fresh_at(s: scope_scan::Scopes, b: ir::Bundle, d: ir::Def
     }
     ok = false;
     if own::returns_borrowed_view(target) {
-      ok = instance_copies && has_attr(target, "__retbuf");
+      ok = instance_copies && binds::hidden_return_buffer_attr(target) != null;
     } else if monomorph_return_is_fresh(target, null_ref, t) {
       ok = true;
     } else if binds::split_key_kind(target.name) == KEY_INSTANCE && depth < DELEGATION_DEPTH {
@@ -900,7 +900,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   } else if def.name.starts_with("n_") || kind == KEY_FREE_OVERLOAD || kind == KEY_METHOD || monomorph_returns_a_borrow {
     lift_owned_return = true;
   } else if def.name.starts_with("t_") || is_inst {
-    if has_attr(def, "__retbuf") || monomorph_return_is_fresh(def, s.ops.null_ref_sentinel, fn_nr) || delegated_return_is_fresh_at(s, b, def, 0) {
+    if binds::hidden_return_buffer_attr(def) != null || monomorph_return_is_fresh(def, s.ops.null_ref_sentinel, fn_nr) || delegated_return_is_fresh_at(s, b, def, 0) {
       lift_owned_return = true;
     } else if !opt && own::heap_def_nr(returned) != null {
       scope_scan::oracle_guard(s, val);
@@ -908,6 +908,8 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
     }
   }
   has_body = binds::has_code(def);
+  // (The return buffer is asked by POSITION, `hidden_return_buffer_attr`: a buffer renamed onto
+  // a local, `RetPromotion::Rename`, is still the callee's buffer, `@FR-O-Oracle`.)
   if lift_owned_return && has_body {
     o = scope_scan::ownership(s, b, val);
     lift_by_oracle = match o {
@@ -916,7 +918,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
       Join { base } => outer_call >= 0 && base != MAX,
       _ => false
     };
-    if own::heap_def_nr(returned) != null && (!own::returns_borrowed_view(def) || has_attr(def, "__retbuf") || monomorph_returns_a_borrow || lift_by_oracle) {
+    if own::heap_def_nr(returned) != null && (!own::returns_borrowed_view(def) || binds::hidden_return_buffer_attr(def) != null || monomorph_returns_a_borrow || lift_by_oracle) {
       return reopt(opt, with_deps(returned, []));
     }
     match returned {

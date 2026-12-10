@@ -1797,6 +1797,15 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
     bk = scope_scan::get(builds.backing, v);
     return bk >= 0 && !scope_fn::is_argument(f, bk) && frame_owns_capture_store(f, bk);
   }
+  // loft#2835 — a struct reference with deps is a VIEW into another binding's store, and one
+  // the loop binds again names a different place each pass: the frame keeps the backing's
+  // release, so the record borrows it (`LOFT_NO_CAPTURED_VIEW_BORROWS=1` adopts it).
+  if env_variable("LOFT_NO_CAPTURED_VIEW_BORROWS") == null && scope_fn::has(builds.rebound_in_loop, v) {
+    vt = scope_fn::tp(f, v);
+    if (scope_fn::base(vt) is TyReference) && len(scope_fn::depend(vt)) > 0 {
+      return false;
+    }
+  }
   frame_owns_capture_store(f, v)
 }
 

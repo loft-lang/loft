@@ -1,0 +1,377 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The function-value facts `@FR-B-Ref-Reshape`'s callee half reads (@C187, @C193): which named
+// functions a function-value PARAMETER can hold (`src/scopes/fn_param_targets.rs`), whether a
+// callee can end a place inside a value of a type (`reshape_refusals.rs` fn
+// `may_be_disturbed`), and a closure's body with each capture read turned into a variable of
+// its own (`disturbance.rs` fn `capture_view`).
+
+use ir;
+use loop_shape;
+use cgen_types;
+use own;
+use binds;
+use el_ir;
+use opt_decode_view;
+
+// `CAPTURE_SLOT_BIT`: a disturbed place's slot that names a closure's capture `off / 4`.
+pub const CAPTURE = 32768;
+// `u32::MAX`, as a definition's `closure_record` says "no closure".
+pub const NONE = 4294967295;
+// `DefType::Function` and `DefType::EnumValue`.
+const DT_FUNCTION = 1;
+const DT_ENUM_VALUE = 4;
+
+// The type with its `&` and nullability peeled (`Type::peel_link().base()`).
+pub fn peeled(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyRefVar { inner } => peeled(inner),
+    TyOptional { inner } => peeled(inner),
+    _ => t,
+  }
+}
+
+pub fn is_fn_type(t: ir::TypeT) -> boolean {
+  peeled(t) is TyFunction
+}
+
+// The parameter types of a function type, or none.
+pub fn fn_params(t: ir::TypeT) -> vector<ir::TypeT> {
+  match peeled(t) {
+    TyFunction { args, result: _, dep: _, consts: _ } => args,
+    _ => [],
+  }
+}
+
+// `data::is_collection`: a vector or a keyed collection, through a `&`.
+pub fn is_collection(t: ir::TypeT) -> boolean {
+  match peeled(t) {
+    TyVector { inner: _, dep: _ } => true,
+    TySorted { n: _, keys: _, dep: _ } => true,
+    TyHash { n: _, names: _, dep: _ } => true,
+    TyIndex { n: _, keys: _, dep: _ } => true,
+    TyRadix { n: _, names: _, dep: _ } => true,
+    TyTrie { n: _, key: _, dep: _ } => true,
+    _ => false,
+  }
+}
+
+fn owned_field(t: ir::TypeT) -> boolean {
+  if is_collection(t) {
+    return true;
+  }
+  match peeled(t) {
+    TyReference { n: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false,
+  }
+}
+
+fn fields_may(b: ir::Bundle, d: integer, seen: vector<integer>) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) || seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  for a in b.data.definitions[d]!.attributes {
+    if owned_field(a.typedef[0] ?? ir::TyVoid) {
+      return true;
+    }
+  }
+  for c in b.data.definitions {
+    if c.parent == d && c.def_type == DT_ENUM_VALUE {
+      for a in c.attributes {
+        if owned_field(a.typedef[0] ?? ir::TyVoid) {
+          return true;
+        }
+      }
+    }
+  }
+  false
+}
+
+// port: reshape_refusals.rs fn may_be_disturbed — can a callee end a place inside a value of
+// type `t`?  Only by growing or removing from a collection, or by releasing or overwriting a
+// record or struct-enum held in a field.
+pub fn may_be_disturbed(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  if is_collection(t) {
+    return true;
+  }
+  seen: vector<integer> = [];
+  match peeled(t) {
+    TyReference { n, dep: _ } => fields_may(b, n, seen),
+    TyEnum { n, is_ref, dep: _ } => is_ref && fields_may(b, n, seen),
+    _ => false,
+  }
+}
+
+// ── fn_param_targets.rs ──
+
+// Every call of the program, compacted: per call its callee, caller and where its argument
+// codes start in `codes`; an argument code is a named function (>= 0), a variable `v` of the
+// caller (`-2 - v`), or anything else (-1).
+pub struct Targets {
+  pub callee: vector<integer>,
+  pub caller: vector<integer>,
+  pub start: vector<integer>,
+  pub count: vector<integer>,
+  pub codes: vector<integer>,
+  pub taken: vector<boolean>,
+}
+
+// `FnParamTargets::named`: a function definition a call argument names.
+fn named(b: ir::Bundle, arg: ir::Node) -> integer {
+  d = match loop_shape::unspan(arg) {
+    NdInt { n } => n,
+    NdFnRef { def_nr, var, t: _ } => if var == 65535 { def_nr } else { -1 },
+    _ => -1,
+  };
+  if d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.def_type == DT_FUNCTION && binds::is_loft_defined(b.data.definitions[d]!) {
+    d
+  } else {
+    -1
+  }
+}
+
+fn collect_calls(b: ir::Bundle, d: integer, n: ir::Node, t: Targets) {
+  u = loop_shape::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      t.callee += [def_nr];
+      t.caller += [d];
+      t.start += [len(t.codes)];
+      t.count += [len(args)];
+      for a in args {
+        nd = named(b, a);
+        code = if nd >= 0 { nd } else { match loop_shape::unspan(a) { NdVar { n: v } => -2 - v, _ => -1 } };
+        t.codes += [code];
+      }
+    },
+    _ => {},
+  }
+  for k in el_ir::children(u) {
+    collect_calls(b, d, k, t);
+  }
+}
+
+// fn note_taken — the definitions the program takes as a VALUE: an `FnRef`, or a definition
+// number where a function value is expected (`slot`: 1 a function slot, 0 another, -1 unknown).
+fn note_taken(b: ir::Bundle, def: ir::Definition, n: ir::Node, slot: integer, returns_fn: boolean, t: Targets) {
+  match n {
+    NdSpan { pos: _, inner } => note_taken(b, def, inner, slot, returns_fn, t),
+    NdInt { n: x } => {
+      if slot != 0 && x >= 0 && x < len(t.taken) {
+        t.taken[x] = true;
+      }
+    },
+    NdFnRef { def_nr, var: _, t: _ } => {
+      if def_nr >= 0 && def_nr < len(t.taken) {
+        t.taken[def_nr] = true;
+      }
+    },
+    NdFnRefDnr { n: x } => {
+      if x >= 0 && x < len(t.taken) {
+        t.taken[x] = true;
+      }
+    },
+    NdCall { def_nr, args } => {
+      params = if def_nr >= 0 && def_nr < len(b.data.definitions) { b.data.definitions[def_nr]!.attributes } else { [] };
+      for a in args {
+        i = a#index;
+        s = if i < len(params) { if is_fn_type(params[i]!.typedef[0] ?? ir::TyVoid) { 1 } else { 0 } } else { -1 };
+        note_taken(b, def, a, s, returns_fn, t);
+      }
+    },
+    NdSet { var, inner } => {
+      s = if var >= 0 && var < len(def.variables.variables) && is_fn_type(def.variables.variables[var]!.type_def[0] ?? ir::TyVoid) { 1 } else { 0 };
+      note_taken(b, def, inner, s, returns_fn, t);
+    },
+    NdReturn { inner } => note_taken(b, def, inner, if returns_fn { 1 } else { 0 }, returns_fn, t),
+    _ => {
+      for k in el_ir::children(n) {
+        note_taken(b, def, k, -1, returns_fn, t);
+      }
+    },
+  }
+}
+
+// FnParamTargets::new — the calls and the taken functions of every loft definition.
+pub fn targets_of(b: ir::Bundle) -> Targets {
+  t = Targets { callee: [], caller: [], start: [], count: [], codes: [], taken: [] };
+  for _ in b.data.definitions {
+    t.taken += [false];
+  }
+  for def in b.data.definitions {
+    if !binds::is_loft_defined(def) {
+      continue;
+    }
+    returns_fn = is_fn_type(def.returned[0] ?? ir::TyVoid);
+    for c in def.code {
+      collect_calls(b, def#index, c, t);
+      note_taken(b, def, c, -1, returns_fn, t);
+    }
+  }
+  t
+}
+
+fn is_arg(f: ir::Function, v: integer) -> boolean {
+  v >= 0 && v < len(f.variables) && f.variables[v]!.argument
+}
+
+// FnParamTargets::targets — the named functions parameter `p` of `d` can hold: what every call
+// hands it, followed through the callers' own parameters; null when it may hold any (a taken or
+// public definition, a call that hands something else).  `LOFT_TRACE_FN_PARAM_TARGETS` prints
+// the answer.
+pub fn targets(b: ir::Bundle, t: Targets, d: integer, p: integer) -> vector<integer>? {
+  seen: vector<integer> = [];
+  todo: vector<integer> = [d * 65536 + p];
+  out: vector<integer> = [];
+  why = "";
+  while len(todo) > 0 && why == "" {
+    x = todo[len(todo) - 1]!;
+    todo = todo[0..len(todo) - 1];
+    if seen.contains(x) {
+      continue;
+    }
+    seen += [x];
+    dd = x / 65536;
+    q = x % 65536;
+    def = b.data.definitions[dd]!;
+    if t.taken[dd] ?? false {
+      why = "{def.name} is taken as a value";
+      break;
+    }
+    if def.pub_visible || def.position.file.starts_with("<") {
+      why = "{def.name} may be called from where this load cannot see";
+      break;
+    }
+    if !is_arg(def.variables, q) || !is_fn_type(def.variables.variables[q]!.type_def[0] ?? ir::TyVoid) {
+      why = "{def.name}#{q} is no function-value parameter";
+      break;
+    }
+    any = false;
+    for c in t.callee {
+      if c != dd {
+        continue;
+      }
+      i = c#index;
+      any = true;
+      if q >= (t.count[i] ?? 0) {
+        why = "a call of {def.name} has no argument {q}";
+        break;
+      }
+      code = t.codes[(t.start[i] ?? 0) + q] ?? -1;
+      caller = t.caller[i] ?? 0;
+      if code >= 0 {
+        if !out.contains(code) {
+          out += [code];
+        }
+      } else if code <= -2 && is_arg(b.data.definitions[caller]!.variables, -2 - code) {
+        todo += [caller * 65536 + (-2 - code)];
+      } else {
+        why = "{b.data.definitions[caller]!.name} hands {def.name} argument {q} as something else";
+        break;
+      }
+    }
+    if why == "" && !any {
+      why = "{def.name} has no call";
+    }
+  }
+  if env_variable("LOFT_TRACE_FN_PARAM_TARGETS") != null {
+    name = b.data.definitions[d]!.name;
+    if why == "" {
+      eprintln("fn-param-targets {name}#{p}: {[for o in out { b.data.definitions[o]!.name }]}");
+    } else {
+      eprintln("fn-param-targets {name}#{p}: any — {why}");
+    }
+  }
+  if why == "" { out } else { null }
+}
+
+// ── capture_view ──
+
+// A closure's body with each capture read `OpGetDbRef(__closure, off)` turned into a variable of
+// its own (a stand-in collection), and per such variable its capture slot `CAPTURE | off / 4`
+// (`slots`, indexed from `first`).
+pub struct CapView {
+  pub code: ir::Node,
+  pub vars: ir::Function,
+  pub first: integer,
+  pub slots: vector<integer>,
+}
+
+fn cap_rewrite(n: ir::Node, clos: integer, getdb: integer, first: integer, offs: vector<integer>) -> ir::Node {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr == getdb && len(args) >= 2 {
+        on_clos = match loop_shape::unspan(args[0]!) { NdVar { n: v } => v == clos, _ => false };
+        off = match loop_shape::unspan(args[1]!) { NdInt { n: o } => o, _ => -1 };
+        if on_clos && off >= 0 && off / 4 < 65536 {
+          k = -1;
+          for o in offs {
+            if o == off {
+              k = o#index;
+            }
+          }
+          if k < 0 {
+            k = len(offs);
+            offs += [off];
+          }
+          return ir::NdVar { n: first + k };
+        }
+      }
+    },
+    _ => {},
+  }
+  kids = el_ir::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  opt_decode_view::with_children(n, [for c in kids { cap_rewrite(c, clos, getdb, first, offs) }])
+}
+
+// port: disturbance.rs fn capture_view — null for a definition that reads no capture.
+pub fn capture_view(b: ir::Bundle, d: integer) -> CapView? {
+  def = b.data.definitions[d]!;
+  clos = -1;
+  for x in def.variables.variables {
+    if x.argument && x.name == "__closure" {
+      clos = x#index;
+      break;
+    }
+  }
+  if clos < 0 || len(def.code) == 0 {
+    return null;
+  }
+  getdb = own::def_nr(b, "OpGetDbRef");
+  first = len(def.variables.variables);
+  offs: vector<integer> = [];
+  code = cap_rewrite(def.code[0]!, clos, getdb, first, offs);
+  if len(offs) == 0 {
+    return null;
+  }
+  vars = def.variables;
+  for o in offs {
+    cap = def.variables.variables[clos]!;
+    cap.name = "cap";
+    cap.argument = false;
+    cap.type_def = [ir::TySorted { n: 0, keys: [], dep: [] }];
+    vars.variables += [cap];
+  }
+  CapView { code: code, vars: vars, first: first, slots: [for o in offs { CAPTURE + o / 4 }] }
+}
+
+// The capture slot of variable `v` of a capture view, or -1.
+pub fn slot_of(cv: CapView, v: integer) -> integer {
+  if v >= cv.first && v - cv.first < len(cv.slots) { cv.slots[v - cv.first]! } else { -1 }
+}
+
+// The variable of a capture view that reads capture slot `slot`, or -1.
+pub fn var_of_slot(cv: CapView, slot: integer) -> integer {
+  for s in cv.slots {
+    if s == slot {
+      return cv.first + s#index;
+    }
+  }
+  -1
+}

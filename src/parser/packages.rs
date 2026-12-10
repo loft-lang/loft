@@ -1212,6 +1212,19 @@ impl Parser {
             self.declaring_range(cur_script, id).as_deref(),
         );
         let line = self.library_api_line(id, cur_script, scope);
+        // @C166 — a `use` inside a published library the project did not pin lands on the
+        // version the library's declared ranges resolve to together (`library_set_pin`), so
+        // `use gpu_gl` takes the gpu_gl that builds against the gpu its sibling `use gpu` was
+        // held on (loft#2866).
+        let set_pin = if line.is_some() {
+            self.library_set_pin(id, cur_script, &opts)
+        } else {
+            None
+        };
+        let (pin, line) = match set_pin {
+            Some(exact) => (Some(exact), None),
+            None => (pin, line),
+        };
         match crate::install::auto_install_if_in_catalog(id, pin.as_deref(), &opts, line.as_deref())
         {
             Ok(Some(report)) => {
@@ -1460,6 +1473,29 @@ impl Parser {
         }
         self.declaring_range(cur_script, id)
             .and_then(|range| crate::registry_index::api_line_floor(&range))
+    }
+
+    /// The exact version of `id` in the set the published library holding `cur_script`
+    /// resolves its declared ranges to (`install::declared_set`), computed once per library.
+    /// `None` when the library's manifest names no version or the set does not resolve: the
+    /// `use` is then resolved on its own, in its API line.
+    #[cfg(feature = "registry")]
+    fn library_set_pin(
+        &mut self,
+        id: &str,
+        cur_script: &str,
+        opts: &crate::install::InstallOptions,
+    ) -> Option<String> {
+        let root = crate::resolution_scope::project_root(cur_script)?;
+        let m = self.read_manifest(&root.join("loft.toml").to_string_lossy())?;
+        let name = m.name.clone()?;
+        let version = m.version.clone()?;
+        let key = format!("{name}@{version}");
+        if !self.declared_sets.contains_key(&key) {
+            let set = crate::install::declared_set(&name, &version, opts).ok();
+            self.declared_sets.insert(key.clone(), set);
+        }
+        self.declared_sets.get(&key)?.as_ref()?.get(id).cloned()
     }
 
     /// The version range the package declaring `cur_script` names for `id` in its own

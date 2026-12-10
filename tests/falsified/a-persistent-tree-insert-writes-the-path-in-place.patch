@@ -1,0 +1,13 @@
+diff --git a/src/rebind_place.rs b/src/rebind_place.rs
+index 37e4d34583..b7cfd9c4a4 100644
+--- a/src/rebind_place.rs
++++ b/src/rebind_place.rs
+@@ -1114,7 +1114,7 @@ impl Cx<'_> {
+         off: i32,
+         seen_write: bool,
+     ) -> Result<(), &'static str> {
+-        if self.p_var == u16::MAX {
++        if self.p_var == u16::MAX || self.p_var != u16::MAX {
+             return Ok(());
+         }
+         if seen_write {

@@ -6208,6 +6208,15 @@ impl Function {
             self.variables[nr as usize].source = lexer.at();
             break nr;
         };
+        // The site claims the per-site flags here, as `work_refs` says for `__ref_N`: the
+        // two passes number this sequence in different orders too (an update's `..base`
+        // types late), so a `skip_free` pass 1 set for the site that held this name — the
+        // outer literal built into the return buffer — would leave a nested literal's own
+        // store unfreed.  The return buffer this sequence re-finds is an argument: its
+        // flags are the caller's and stay.
+        if !self.is_argument(v) {
+            self.variables[v as usize].skip_free = false;
+        }
         self.trace_work_ref(v, tp);
         self.work_refs.insert(v);
         v
@@ -6905,6 +6914,14 @@ impl Function {
     pub fn is_compiler_generated(&self, v: u16) -> bool {
         let var = &self.variables[v as usize];
         var.name.starts_with('_') && !var.user_named
+    }
+
+    /// A hoisted write PLACE (`__place_N`): the address `@FR-E-Asgn-Compound` binds ONCE and
+    /// reads and writes through, or a local's place borrowing its holder.  It names the record
+    /// the write lands in, so it is never a value a bind may copy.
+    #[must_use]
+    pub fn is_place_temp(&self, v: u16) -> bool {
+        self.is_compiler_generated(v) && self.name(v).starts_with("__place_")
     }
 
     /// `@FR-T-Record` — does tuple variable `v`'s frame slot OWN its `text` members — each the

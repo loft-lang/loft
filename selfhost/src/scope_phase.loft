@@ -180,6 +180,16 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   s.literal_moves = literal_moves_in(b, orig_code, orig_vars, s.null_led_first);
   callref_join_bases_in(s, b, orig_code, s.callref_join_bases);
   s.views_to_materialise = scope_view_walk::collect_views_to_materialise(b, orig_code, orig_vars, ops.disturbed);
+  // `LOFT_TRACE_DISTURB=1` — each view the walk copies, and the container a disturbance reached
+  // it through (the `[materialise]` line `view_walk.rs` prints, without its source positions).
+  if (env_variable("LOFT_TRACE_DISTURB") ?? "") != "" {
+    for mv in 0..scope_fn::count(orig_vars) {
+      c = scope_scan::get(s.views_to_materialise, mv);
+      if c >= 0 {
+        eprintln("[materialise] {b.data.definitions[d_nr]!.name[2..]} `{scope_fn::name(orig_vars, mv)}` out of `{scope_fn::name(orig_vars, c)}`");
+      }
+    }
+  }
   function = scope_fn::copy_function(orig_vars);
   for mv in 0..scope_fn::count(function) {
     if scope_scan::get(s.views_to_materialise, mv) >= 0 {

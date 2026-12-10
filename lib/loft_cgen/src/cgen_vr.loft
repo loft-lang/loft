@@ -28,6 +28,7 @@ use opt_vr_leaves;
 use opt_vr_sites;
 use opt_vr_facts;
 use opt_vr;
+use own;
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
   opt_vr_shape::def_name(b, d)
@@ -621,9 +622,12 @@ fn getters(x: Cx, w: W, key: integer, src: ir::Node, target: text, c: text, ind:
   line(w, ind, "{{ const uint8_t *loft_vp = loft_rec_ptr(cx, {rt2}); {target} = ({held(c)}) {{ {parts2.join(", ")} }}; }}");
 }
 
-// `vr_object`: an `Object` leaf — the struct of the block's field writes, each value evaluated in
-// the order the program wrote it; one that returns what it builds returns the struct after the
-// releases its return owes.  False for a build whose fields the block does not all write.
+// `vr_object`: an `Object` leaf — the struct of the block's field writes (and of a sub-record
+// copied into it), each value evaluated in the order the program wrote it; one that returns what
+// it builds returns the struct after the releases its return owes.  A record update
+// (`(E-Record)`, `P { n: 1, ..base }`) is a leaf too: its base copied whole into the buffer writes
+// every field, and a later field write replaces one.  False for a build whose fields the block
+// does not all write.
 fn object(x: Cx, w: W, bl: ir::Block, exit: integer, target: text, c: text, ind: integer) -> boolean {
   key = w.vr.key;
   if key < 0 {
@@ -632,32 +636,58 @@ fn object(x: Cx, w: W, bl: ir::Block, exit: integer, target: text, c: text, ind:
   }
   t = layout(x, key);
   n = len(t.offs);
-  slots: vector<ir::Node> = [for _ in 0..n { ir::NdNull }];
-  filled: vector<boolean> = [for _ in 0..n { false }];
-  fill: vector<integer> = [];
-  if !object_slots(x, w, bl, key, t, slots, filled, fill) {
-    return true;
+  buf = object_buffer(bl);
+  written: vector<boolean> = [for _ in 0..n { false }];
+  for op in bl.operators {
+    ws: vector<SlotWrite> = [];
+    if !slot_writes(x, w, op, key, t, buf, ws) {
+      return true;
+    }
+    for sw in ws {
+      written[sw.idx] = true;
+    }
   }
   for i in 0..n {
-    if !filled[i]! && !opt_vr_layout::is_view_part(t.rts[i]!) {
+    if !written[i]! && !opt_vr_layout::is_view_part(t.rts[i]!) {
       return false;
     }
   }
-  for op in bl.operators {
-    if loop_shape::unspan(op) is NdSet {
-      cgen_fn::stmt(x, w, op, ind);
+  split = 0;
+  if buf >= 0 {
+    for op in bl.operators {
+      if builds(x.b, op, buf) {
+        split = op#index + 1;
+      }
     }
   }
   members = tuple_members(c);
   parts: vector<text> = [for _ in 0..n { "" }];
-  for i in fill {
-    // `vr_object_slots` takes each field's value as a clone: written as a copy (`no_memo`).
-    w.no_memo += 1;
-    e = cgen_fn::expr(x, w, slots[i]!, ind);
-    w.no_memo -= 1;
-    tv = temp(w, members[i]!);
-    line(w, ind, "{tv} = {as_shape(w, e, members[i]!)};");
-    parts[i] = tv;
+  // The build in the order the program wrote it: the parser's staged reads (never a post-free
+  // reset: `@FR-R-LoopRecord` places `x = null` after the return's free, after `split`) and each
+  // field's value, read where it was written.  A staged read may be reset before the block ends
+  // (a lifted call's tuple is), so a value read after all of them could read the reset one.  A
+  // field written twice keeps the last.
+  for op in bl.operators {
+    if op#index >= split {
+      break;
+    }
+    if loop_shape::unspan(op) is NdSet {
+      cgen_fn::stmt(x, w, op, ind);
+      continue;
+    }
+    ws: vector<SlotWrite> = [];
+    if !slot_writes(x, w, op, key, t, buf, ws) {
+      return true;
+    }
+    for sw in ws {
+      // Each field's value is a clone of the program's: written as a copy (`no_memo`).
+      w.no_memo += 1;
+      e = cgen_fn::expr(x, w, sw.val, ind);
+      w.no_memo -= 1;
+      tv = temp(w, members[sw.idx]!);
+      line(w, ind, "{tv} = {as_shape(w, e, members[sw.idx]!)};");
+      parts[sw.idx] = tv;
+    }
   }
   vr = plan(x);
   for i in 0..n {
@@ -686,12 +716,28 @@ fn object(x: Cx, w: W, bl: ir::Block, exit: integer, target: text, c: text, ind:
     parts += ["1"];
   }
   line(w, ind, "{target} = ({held(c)}) {{ {parts.join(", ")} }};");
-  own_p = opt_vr_shape::object_own_return(bl);
-  if own_p >= 0 {
-    object_releases(x, w, bl, own_p, ind);
+  if opt_vr_shape::object_own_return(bl) >= 0 {
+    object_releases(x, w, bl, split, ind);
     cgen_fn::ret_held(w, target, ind);
   }
   true
+}
+
+// The buffer an `Object` leaf builds into: the variable its result names, or the one its last
+// statement answers (`v` or `return v`); -1 for none.
+fn object_buffer(bl: ir::Block) -> integer {
+  deps = own::depend_of(bl.result[0] ?? ir::TyVoid);
+  if len(deps) > 0 {
+    return deps[0]!;
+  }
+  last = loop_shape::unspan(opt_vr_shape::last_op(bl.operators));
+  if opt_vr_shape::is_var(last) {
+    return opt_vr_shape::var_of(last);
+  }
+  match last {
+    NdReturn { inner } => if opt_vr_shape::is_var(inner) { opt_vr_shape::var_of(inner) } else { -1 },
+    _ => -1,
+  }
 }
 
 // `vr_view_place`: the reference a view leaf delivers — none, the appended element's field, or
@@ -742,76 +788,111 @@ fn content(b: ir::Bundle, tp: integer) -> integer {
   }
 }
 
-// `vr_object_slots`: the value each field of an `Object` leaf of layout `key` is written, and the
-// order the block writes them in.  False after a refusal.
-fn object_slots(x: Cx, w: W, bl: ir::Block, key: integer, t: opt_vr_layout::VTuple, slots: vector<ir::Node>, filled: vector<boolean>, fill: vector<integer>) -> boolean {
+// One field a statement of an `Object` leaf writes: its slot and the value written there.
+struct SlotWrite {
+  idx: integer,
+  val: ir::Node,
+}
+
+// `vr_slot_writes`: the fields statement `op` of an `Object` leaf of layout `key` writes, each with
+// the value it writes, in the order it writes them, appended to `out`: an `OpSet*` field write, a
+// sub-record copied into a field (one getter per field of it), or the base of a record update
+// copied whole into the buffer `buf` (`(E-Record)`: one getter per field).  A view field's write
+// is the collection slot's zero-init, which the leaf replaces.  Any other statement writes no
+// field: a staged read, the buffer's mint.  A base the update would read once per field and that
+// calls a function writes none either, so the block is no leaf rather than calling it once per
+// field.  False after a refusal.
+fn slot_writes(x: Cx, w: W, op: ir::Node, key: integer, t: opt_vr_layout::VTuple, buf: integer, out: vector<SlotWrite>) -> boolean {
   vr = plan(x);
-  for op in bl.operators {
-    u = loop_shape::unspan(op);
-    d = match u { NdCall { def_nr, args: _ } => def_nr, _ => continue };
-    args: vector<ir::Node> = match u { NdCall { def_nr: _, args } => args, _ => [] };
-    name = def_name(x.b, d);
-    if name == "OpCopyRecord" && len(args) == 3 {
-      dst = loop_shape::unspan(args[1]!);
-      gok = match dst { NdCall { def_nr: g, args: gargs } => def_name(x.b, g) == "OpGetField" && len(gargs) == 3, _ => false };
-      if gok {
-        gargs: vector<ir::Node> = match dst { NdCall { def_nr: _, args } => args, _ => [] };
-        so = match loop_shape::unspan(gargs[1]!) { NdInt { n } => n, _ => -1 };
-        st = match loop_shape::unspan(gargs[2]!) { NdInt { n } => n, _ => -1 };
-        if so >= 0 && st >= 0 && st < len(x.b.types) && len(x.b.types[st].parts) > 0 && (x.b.types[st].parts[0]! is PtStruct) {
-          base = so;
-          end = base + x.b.types[st].size;
-          for o in t.offs {
-            if o < base || o >= end {
-              continue;
-            }
-            idx = opt_vr_layout::index_of(vr, key, o);
-            if idx < 0 {
-              refuse(w, "a sub-record field with no slot");
-              return false;
-            }
-            if filled[idx]! {
-              refuse(w, "a value record field written twice");
-              return false;
-            }
-            slots[idx] = ir::NdCall { def_nr: getter_def(x.b, t.rts[o#index]!), args: [args[0]!, ir::NdInt { n: o - base }] };
-            filled[idx] = true;
-            fill += [idx];
-          }
-          continue;
-        }
+  u = loop_shape::unspan(op);
+  d = match u { NdCall { def_nr, args: _ } => def_nr, _ => return true };
+  args: vector<ir::Node> = match u { NdCall { def_nr: _, args } => args, _ => [] };
+  name = def_name(x.b, d);
+  if name == "OpCopyRecord" && len(args) == 3 {
+    src = args[0]!;
+    dst = loop_shape::unspan(args[1]!);
+    base = -1;
+    end = -1;
+    if buf >= 0 && (dst is NdVar) && opt_vr_shape::var_of(dst) == buf {
+      // `@FR-R-ValueRecord` over `(E-Record)`: the update's base copied into the buffer.
+      if calls_a_function(x.b, src) {
+        return true;
       }
+      base = 0;
+      end = 2147483647;
+    } else {
+      gok = match dst { NdCall { def_nr: g, args: gargs } => def_name(x.b, g) == "OpGetField" && len(gargs) == 3, _ => false };
+      if !gok {
+        return true;
+      }
+      gargs: vector<ir::Node> = match dst { NdCall { def_nr: _, args } => args, _ => [] };
+      so = match loop_shape::unspan(gargs[1]!) { NdInt { n } => n, _ => -1 };
+      st = match loop_shape::unspan(gargs[2]!) { NdInt { n } => n, _ => -1 };
+      if so < 0 || st < 0 || st >= len(x.b.types) || len(x.b.types[st].parts) == 0 || !(x.b.types[st].parts[0]! is PtStruct) {
+        return true;
+      }
+      base = so;
+      end = base + x.b.types[st].size;
     }
-    if !name.starts_with("OpSet") {
-      continue;
+    for o in t.offs {
+      if o < base || o >= end || opt_vr_layout::is_view_part(t.rts[o#index]!) {
+        continue;
+      }
+      idx = opt_vr_layout::index_of(vr, key, o);
+      if idx < 0 {
+        refuse(w, "a sub-record field with no slot");
+        return false;
+      }
+      out += [SlotWrite { idx: idx, val: ir::NdCall { def_nr: getter_def(x.b, t.rts[o#index]!), args: [src, ir::NdInt { n: o - base }] } }];
     }
-    if len(args) < 2 {
-      refuse(w, "a field write without its place");
-      return false;
-    }
-    off = 0;
-    root = opt_view::view_field(x.b, args[0]!, args[1]!, off);
-    if root < 0 {
-      refuse(w, "a field write the value record cannot place");
-      return false;
-    }
-    if opt_vr_layout_view_off(x, key, off) {
-      continue;
-    }
-    idx = opt_vr_layout::index_of(vr, key, off);
-    if idx < 0 {
-      refuse(w, "a field write with no slot");
-      return false;
-    }
-    if filled[idx]! {
-      refuse(w, "a value record field written twice");
-      return false;
-    }
-    slots[idx] = if len(args) > 2 { args[2]! } else { ir::NdNull };
-    filled[idx] = true;
-    fill += [idx];
+    return true;
+  }
+  if !name.starts_with("OpSet") {
+    return true;
+  }
+  if len(args) < 2 {
+    refuse(w, "a field write without its place");
+    return false;
+  }
+  off = 0;
+  root = opt_view::view_field(x.b, args[0]!, args[1]!, off);
+  if root < 0 {
+    refuse(w, "a field write the value record cannot place");
+    return false;
+  }
+  // A view field's write is the collection slot's own zero-init: the slot is derived from the
+  // place the gate proved (`object`).
+  if opt_vr_layout_view_off(x, key, off) {
+    return true;
+  }
+  idx = opt_vr_layout::index_of(vr, key, off);
+  if idx < 0 {
+    refuse(w, "a field write with no slot");
+    return false;
+  }
+  if len(args) > 2 {
+    out += [SlotWrite { idx: idx, val: args[2]! }];
   }
   true
+}
+
+// Does `n` call a loft function (a definition whose name is not an operator's)?
+fn calls_a_function(b: ir::Bundle, n: ir::Node) -> boolean {
+  u = loop_shape::unspan(n);
+  match u {
+    NdCall { def_nr, args: _ } => {
+      if !def_name(b, def_nr).starts_with("Op") {
+        return true;
+      }
+    },
+    _ => {},
+  }
+  for k in opt_vr_shape::kids(u) {
+    if calls_a_function(b, k) {
+      return true;
+    }
+  }
+  false
 }
 
 fn at_buffer(b: ir::Bundle, place: ir::Node, p: integer) -> boolean {
@@ -842,13 +923,16 @@ fn builds(b: ir::Bundle, n: ir::Node, p: integer) -> boolean {
   false
 }
 
-// `vr_object_releases`: the statements of an `Object` that returns what it builds which are no
-// part of the build, the yield or the return — the releases its return owes.
-fn object_releases(x: Cx, w: W, bl: ir::Block, p: integer, ind: integer) {
+// `vr_object_releases`: the statements after the build (`split`) of an `Object` that returns
+// what it builds — the releases its return owes and any post-free resets (`@FR-R-LoopRecord`) —
+// run in IR order before the struct returns.
+fn object_releases(x: Cx, w: W, bl: ir::Block, split: integer, ind: integer) {
   for op in bl.operators {
+    if op#index < split {
+      continue;
+    }
     u = loop_shape::unspan(op);
-    skip = (u is NdReturn) || (u is NdVar) || (u is NdLine) || (u is NdSet) || builds(x.b, u, p);
-    if !skip {
+    if !((u is NdReturn) || (u is NdVar) || (u is NdLine)) {
       cgen_fn::stmt(x, w, op, ind);
     }
   }

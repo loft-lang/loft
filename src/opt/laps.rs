@@ -22,11 +22,16 @@ impl PassLaps {
         }
     }
 
+    /// The time since the last lap goes to `pass`; a pass lapped again (a step of a loop
+    /// over the definitions) sums its laps.
     pub fn lap(&mut self, pass: &'static str) {
         if let Some(last) = self.last {
             let now = std::time::Instant::now();
-            self.laps
-                .push((pass, now.duration_since(last).as_secs_f64() * 1000.0));
+            let ms = now.duration_since(last).as_secs_f64() * 1000.0;
+            match self.laps.iter_mut().find(|(p, _)| *p == pass) {
+                Some(entry) => entry.1 += ms,
+                None => self.laps.push((pass, ms)),
+            }
             self.last = Some(now);
         }
     }

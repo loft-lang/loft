@@ -9,6 +9,7 @@ use ir;
 use el;
 use el_types;
 use el_ex_base;
+use el_walk_rec;
 
 pub struct VarName {
   pub name: text,
@@ -122,7 +123,9 @@ pub struct KeyLoop {
 pub struct LoopLast {
   pub lv: integer,
   pub expr: ir::Node,
-  pub err: text = ""
+  pub err: text = "",
+  // A loop over a held cursor: its `x#last` is the cursor's own (`cursor_last`), built where read.
+  pub cursor: integer = -1
 }
 
 pub struct LoopColl {
@@ -264,9 +267,16 @@ pub struct Vars {
   pub active_values: vector<ir::Node>,
   pub key_loops: vector<KeyLoop> = [],
   pub loop_lasts: vector<LoopLast> = [],
+  // Why the last `cursor_last` gave no look (completes `` `c#last` …``).
+  pub last_why: text = "",
   pub loop_colls: vector<LoopColl> = [],
   pub loop_source_places: vector<LoopSourcePlace> = [],
   pub pending_loop_write: vector<PendingLoopWrite> = [],
+  // `Function::walk_replace` (`@FR-I-Replace`): the walks, writes and marked statements of this
+  // body, box-of-one, made at the first walk or write the second pass records.
+  pub walk_rep: vector<el_walk_rec::WalkReplaceFn> = [],
+  // `Parser::walk_write_mark`: the statement being read may replace an enclosing walk's source.
+  pub walk_write_mark: boolean = false,
   pub unlink_word: boolean = false,
   // The locals this pass assigned a vector's length (`n = len(v)`), with that vector
   pub len_locals: vector<LenLocal>,
@@ -349,6 +359,9 @@ pub struct Vars {
   pub boxed_tuple_at: integer = -1,
   // The subject node of the `match` being read: its temp is named for this site.
   pub match_site: integer = -1,
+  // The hole a format is rendering, by its expression's node: the site its subject's temp is
+  // named for (`site_temp`); -1 outside a hole's own rendering.
+  pub hole_site: integer = -1,
   // `match_cursor`: the cursor a cursor match's patterns advance — [cursor variable, its
   // struct, the `pos` attribute, the entry position's variable]; empty outside one.
   pub cursor: vector<integer> = [],
@@ -953,6 +966,9 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
       TyCharacter => true,
       TyText { dep: _ } => true,
       TyReference { n: rn } => rn > 0 && e.b.data.definitions[rn].def_type == el::DT_STRUCT,
+      // A struct enum's handle (`is_dbref`'s `Enum(_, true)`), the tagged `__nullable<S>` a walk
+      // of a `vector<S?>` binds among them: `for x in v { x = null; }`.
+      TyEnum { is_ref } => is_ref,
       _ => false
     };
     if widen {
@@ -1548,6 +1564,13 @@ pub fn work_ref_p2(v: Vars, t: ir::TypeT) -> integer {
     } else if !(v.vars[e.nr].argument && el_types::without_deps(tp(v, e.nr)) != el_types::without_deps(t)) {
       nr = e.nr;
       set_type(v, nr, t);
+      // (The site claims its flags here, as `work_ref` does for `__ref_N`: the two passes
+      // number this sequence in different orders, so a `skip_free` the first pass set for the
+      // site that held this name would leave this site's store unfreed.  A return buffer this
+      // sequence re-finds is an argument: its flags are the caller's.)
+      if !v.vars[nr].argument {
+        v.vars[nr].skip_free = false;
+      }
     }
   }
   v.work_refs = sorted_in(v.work_refs, nr);

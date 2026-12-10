@@ -2081,6 +2081,27 @@ pub fn plain_enum_source(e: el::El, vars: el_vars::Vars, source: integer) -> int
   }
 }
 
+// `@FR-I-Enum` — a `for` over an enum type whose variants carry fields: `parse_in_range_body`'s
+// refusal ("…carry fields"), raised once, or false where `source` names no such enum.
+pub fn fielded_enum_source(e: el::El, vars: el_vars::Vars, source: integer) -> boolean {
+  match e.p.nodes[source] {
+    SName { at, name: nm, member: mb } => {
+      if mb != "" || el_vars::var(vars, nm) >= 0 {
+        return false;
+      }
+      d = el::def_nr(e, nm);
+      if d < 0 || el::def(e, d).def_type != el::DT_ENUM || !(match el::def(e, d).returned[0] ?? ir::TyVoid { TyEnum { is_ref } => is_ref, _ => false }) {
+        return false;
+      }
+      if !e.first_pass {
+        el::diag_error(e, at, "`for` walks the variants of an enum without fields, and `{nm}`'s variants carry fields — `type_of(x).variants` lists their names");
+      }
+      true
+    },
+    _ => false
+  }
+}
+
 // port: objects.rs REV_OPEN_RANGE (`@FR-I-RangeFrom`), the loop's and the cursor's words alike.
 pub REV_OPEN_RANGE = "rev(a..) has no start — give the range an end bound (`rev(a..b)` or `rev(a..=b)`)";
 
@@ -2102,6 +2123,14 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   open = whole_enum >= 0 || (lo_n != null && hi_n == null);
   if whole_enum < 0 && (lo_n == null || (hi_n == null && !open)) {
     el::refuse(e, "a range that is open, inclusive or starts at no literal");
+    return null;
+  }
+  // `@FR-I-RangeNull` — a bound that is `null` where it is WRITTEN can never yield a round: the
+  // loop it spells never runs, so it is refused (judged on the second pass, as Rust's is).
+  if (lo_n != null && e.p.nodes[lo_n!] is SNull) || (hi_n != null && e.p.nodes[hi_n!] is SNull) {
+    if !e.first_pass {
+      el::diag_error(e, e.p.nodes[source].at, "a range bound is `null`, so this loop never runs");
+    }
     return null;
   }
   if open {
@@ -2156,6 +2185,11 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     ex(ir::NdInt { n: variants }, int_t)
   } else if enum_d >= 0 {
     eh = el_ex_assign::expression(e, vars, hi_n!);
+    // (Which enum, not only "an enum": any two enums share the shape.)
+    ehd = match el_types::base(el_types::peel_link(eh.tp)) { TyEnum { n: hd } => hd, _ => -1 };
+    if !e.first_pass && !el_types::is_unknown(eh.tp) && ehd != enum_d {
+      el::diag_error(e, e.p.nodes[source].at, "a range of `{el::def(e, enum_d).name}` ends at a `{el_dispatch::source_type_name(e, el_types::base(eh.tp))}`: both ends are variants of one enum");
+    }
     ex(el::cl(e, "OpConvIntFromEnum", [eh.code]), wide_t)
   } else if char_r {
     ch = el_ex_assign::expression(e, vars, hi_n!);
@@ -4860,43 +4894,6 @@ pub fn hands_to_writer(e: el::El, n: ir::Node, v: integer) -> boolean {
       false
     }
   }
-}
-
-// `Parser::parse_parallel` (`@F33`): each arm an expression, a null arm dropped, the block
-// `Parallel(arms)` typed void.  An arm runs in a worker of its own: it may read an enclosing
-// local (copied in), but writing one — a local defined at the opening brace — or naming a
-// parameter is Rust's error (`reject_unsound_parallel_captures`), refused here by name.
-pub fn parallel_expr(e: el::El, vars: el_vars::Vars, items: vector<integer>) -> el_ex_base::Ex {
-  outer: vector<integer> = [];
-  for vi in 0..len(vars.vars) {
-    if vars.defined[vi] ?? false {
-      outer += [vi];
-    }
-  }
-  arms: vector<ir::Node> = [];
-  for it in items {
-    a = el_ex_assign::expression(e, vars, it).code;
-    if !(a is NdNull) {
-      arms += [a];
-    }
-  }
-  if !e.first_pass {
-    for a in arms {
-      for vi in 0..len(vars.vars) {
-        if vars.vars[vi].argument && el_ir::reads_var(a, vi) {
-          el::refuse(e, "a parallel arm naming a parameter");
-          return el_ex_base::ex(ir::NdNull, ir::TyUnknown { n: 0 });
-        }
-      }
-      for vi in outer {
-        if el_ir::sets_var(a, vi) {
-          el::refuse(e, "a parallel arm writing an enclosing local");
-          return el_ex_base::ex(ir::NdNull, ir::TyUnknown { n: 0 });
-        }
-      }
-    }
-  }
-  el_ex_base::ex(ir::NdParallel { arms: arms }, ir::TyVoid)
 }
 
 // `stage_append_fields` for the pushes of an appended item's vector-literal field (each field's

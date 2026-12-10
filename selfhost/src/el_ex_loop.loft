@@ -25,6 +25,7 @@ use el_trace;
 use own;
 use el_ex_assign;
 use el_ex_call;
+use el_ex_format;
 use el_ex_null;
 use el_ex_pattern;
 use el_ex_vector;
@@ -38,6 +39,7 @@ use el_ex_tuple;
 use el_ex_link;
 use el_ex_walk;
 use el_ex_iter_attr;
+use el_walk_replace;
 
 // `Parser::parse_for` for one binding over a vector or an integer range.  The loop's variable
 // takes `loop_binding`'s name; the iterated value and the loop parts are built as `parse_for`
@@ -112,6 +114,9 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   }
   if unordered && (e.p.nodes[source] is SRange || e.p.nodes[source] is SVecLit || el_ex_pattern::plain_enum_source(e, vars, source) >= 0) {
     el::refuse(e, "an `unordered(…)` walk, or a reversed one that destructures or runs `par`");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  if el_ex_pattern::fielded_enum_source(e, vars, source) {
     return ex(ir::NdNull, ir::TyVoid);
   }
   if e.p.nodes[source] is SRange || el_ex_pattern::plain_enum_source(e, vars, source) >= 0 {
@@ -247,13 +252,6 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     NdVar { n } => { in_type = el_types::with_deps(in_type, [n]); },
     _ => {}
   }
-  if !e.first_pass && in_type is TyVector && el_ex_match::getter_place(e, x.code) {
-    sroot = place_root(e, el_ir::unspan(x.code));
-    if sroot >= 0 && e.loop_sources_replaced.contains("{e.context}:{el_vars::name_of(vars, sroot)}") {
-      mx = el_ex_call::materialize_collection(e, vars, x.code, el_types::without_deps(in_type));
-      x = ex(mx.code, x.tp);
-    }
-  }
   // Only a source typed as a vector is hoisted (`matches!(in_type, Type::Vector)`): one the first
   // pass cannot type yet — a match capture's field — mints no `_vector_N` there, and the temps
   // after it are numbered one lower on that pass.
@@ -325,8 +323,12 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if len(bound) < len(members) {
     return ex(ir::NdNull, ir::TyVoid);
   }
+  // `@FR-I-Replace` (`begin_walk_replace`): the walk's source place, while its filter and body
+  // are read; the walk binds its vector once, into `_vector_N` (`WalkRewrite::Held`).
+  walk_active = vec >= 0 && el_walk_replace::begin(e, vars, orig_x_code);
   fc = el_ex_pattern::loop_filter(e, vars, filter);
   b = el_ex_assign::parse_block(e, vars, body, "for", ir::TyVoid);
+  el_walk_replace::finish(e, vars, walk_active, el_walk_replace::held(vec, el_types::peel_link(in_type)));
   heads: vector<ir::Node> = if destructure && !e.first_pass { destructure_head(e, lv, members, bound) } else { [] };
   b = head_or_filter(b, heads, fc != null);
   if fc == null {
@@ -484,7 +486,12 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   lv = loop_var(vars, h.src_id, h.id, step);
   vars.active_loops += [lv];
   vars.active_values += [x.code];
-  el_ex_iter_attr::push_last_err(vars, lv, h.filter != null, if held >= 0 { el_ex_iter_attr::CURSOR_NO_LAST_ERR } else { el_ex_iter_attr::GEN_LAST_ERR });
+  // (`@FR-I-Peek`: a held cursor whose type keeps `#last` answers `x#last` itself.)
+  if held >= 0 && !starts_with(el_vars::name_of(vars, held), "__") && (match el_types::base(el_types::peel_link(x.tp)) { TyIterator { keeps } => (keeps & 2) != 0, _ => false }) {
+    el_ex_iter_attr::push_last_cursor(vars, lv, h.filter != null, held);
+  } else {
+    el_ex_iter_attr::push_last_err(vars, lv, h.filter != null, if held >= 0 { el_ex_iter_attr::CURSOR_NO_LAST_ERR } else { el_ex_iter_attr::GEN_LAST_ERR });
+  }
   bound = destructure_members(e, vars, h.binds, members, lv: lv);
   if len(bound) < len(members) {
     return ex(ir::NdNull, ir::TyVoid);
@@ -535,6 +542,12 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
 // name.
 pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: integer) -> Ex {
   held_v = match el_ir::unspan(x.code) { NdVar { n: hv } => hv, _ => -1 };
+  // (`@FR-I-Cursor`: a `for` over a variable steps that variable, and a value-`const` cursor
+  // cannot be stepped.)
+  if held_v >= 0 && !e.first_pass && vars.vars[held_v].value_const {
+    cn = el_vars::name_of(vars, held_v);
+    el::diag_error(e, -1, "a `for` steps the cursor it walks, and `{cn}` is const: walk a copy — `d = {cn}; for x in d {{ … }}`");
+  }
   it_t = if held_v >= 0 { el_vars::tp(vars, held_v) } else { x.tp };
   nrt = if nd < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, nd).returned[0] ?? ir::TyVoid };
   // (`for_type` peels `Optional` while keeping the `next` operator's raw return deps.)
@@ -1199,6 +1212,61 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
   el_par::par_for(e, vars, el_par::Walk { src_id: h.src_id, id: h.id, x: mx, vec: mat, elem: elem, var_tp: el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, [vdep]), loop_nr: loop_nr }, par, h.body)
 }
 
+// `@FR-I-Comp` into a KEYED destination (`(Col-Insert)`): a literal takes its destination's
+// type, and a comprehension is a literal — but it cannot know a record's key before its body
+// has run, so it never builds THROUGH the keyed collection.  It builds a `vector<E>` of its own
+// (`out`, released by its scope) and files each record by its key with `OpFillKeyed`; `clear`
+// (what an `=` releases) runs after the build, so a body reading the destination reads what it
+// held.  `parent` / `parent_kt` / `field` name the destination as `OpFillKeyed` does: a local,
+// a `&` parameter or a capture is the collection itself (`parent_kt < 0`, field 65535).
+pub fn comprehension_filed(e: el::El, vars: el_vars::Vars, n: integer, keyed: ir::TypeT, clear: vector<ir::Node>, parent: ir::Node, parent_kt: integer = -1, field: integer = 65535) -> Ex {
+  kt = el_types::without_deps(el_types::base(el_types::peel_link(el_types::base(keyed))));
+  kd = el_types::keyed_elem(kt);
+  elem = ir::TyReference { n: if kd < 0 { 0 } else { kd }, dep: [] };
+  cat = match e.p.nodes[n] { SComprehension { at } => at, _ => 0 };
+  nm = if kd < 0 { "" } else { el_types::elem_name(e, elem) };
+  if nm != "" && cat > 0 && el_schema::wants_vector_def(e, nm) {
+    el_schema::make_vector_def(e, elem, nm, el::pos_at(e, cat - 1), true);
+  }
+  out = el_vars::create_unique(vars, "vec", ir::TyVector { inner: elem, dep: [] });
+  built = comprehension_into(e, vars, out, n, declared: elem);
+  if e.first_pass || kd < 0 {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  knr = el_schema::keyed_type(e, kt);
+  fill = el::cl(e, "OpFillKeyed", [parent, ir::NdVar { n: out }, ir::NdInt { n: knr }, ir::NdInt { n: if parent_kt < 0 { knr } else { parent_kt } }, ir::NdInt { n: field }]);
+  ex(ir::NdInsert { items: [built.code] + clear + [fill] }, ir::TyVoid)
+}
+
+// A comprehension in a position that expects a keyed collection — a function's tail under a
+// keyed result, a value read against a keyed type — answers that collection: an accumulator of
+// its own (`_kvb_N`, nulled at the head as a work reference, as `keyed_literal`'s is) filed by
+// `comprehension_filed`.  Null where the position expects no dense keyed collection.
+pub fn comprehension_keyed_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex? {
+  result = if e.context >= 0 { el::def(e, e.context).returned[0] ?? ir::TyVoid } else { ir::TyVoid };
+  ct = if vars.expect_node == n && keyed_kind(el_types::base(vars.expect)) && !(vars.expect is TyOptional) {
+    el_types::without_deps(el_types::base(vars.expect))
+  } else if keyed_kind(el_types::base(result)) && !(result is TyOptional) && el_ex_deliver::tail_syntax(e, vars.body) == n {
+    el_types::without_deps(el_types::base(result))
+  } else {
+    ir::TyVoid
+  };
+  if ct is TyVoid || ct is TyVector {
+    return null;
+  }
+  kvb = el_vars::create_unique(vars, "_kvb", ct);
+  if !e.first_pass {
+    el_vars::register_work_ref(vars, kvb);
+  }
+  f = comprehension_filed(e, vars, n, ct, [], ir::NdVar { n: kvb });
+  if e.first_pass {
+    return ex(ir::NdNull, ct);
+  }
+  items = match f.code { NdInsert { items: fi } => fi, _ => [] };
+  ops = [el_ir::v_set(kvb, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: kvb }, ir::NdInt { n: el_schema::keyed_type(e, ct) }])] + items + [ir::NdVar { n: kvb }];
+  ex(el_ir::v_block(ops, ct, "Vector"), ct)
+}
+
 pub fn comprehension_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   declared = if vars.expect_node == n { match el_types::base(vars.expect) { TyVector { inner: dei } => dei, _ => ir::TyUnknown { n: 0 } } } else { ir::TyUnknown { n: 0 } };
   v = el_vars::create_unique(vars, "vec", ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] });
@@ -1681,6 +1749,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     },
     _ => {}
   }
+  if el_ex_pattern::fielded_enum_source(e, vars, source) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   ranged = e.p.nodes[source] is SRange || el_ex_pattern::plain_enum_source(e, vars, source) >= 0;
   // The walk: a range's own step, or the source hoisted into `_vector_N` and walked as a `for`
   // walks it.
@@ -1694,7 +1765,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     // (A `_` walk's counter is a unique `_index_N`, as the vector walk's is.)
-    // (`rev` reaches the walk only for its `rev(a..)` refusal: a reversed range is refused below.)
+    // (`rev`: the walk steps down from the end, as `rev_range_for`'s does.)
     rw = el_ex_pattern::range_walk(e, vars, if src_id == "_" { "_" } else { id }, source, rev: rev);
     if rw == null {
       return ex(ir::NdNull, ir::TyVoid);
@@ -1734,8 +1805,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     el::refuse(e, "a comprehension over an `unordered(…)` walk");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if rev && (ranged || keyed || snap) {
-    el::refuse(e, "a comprehension over a reversed range or key range");
+  if rev && (keyed || snap) {
+    el::refuse(e, "a comprehension over a reversed key range");
     return ex(ir::NdNull, ir::TyVoid);
   }
   ss: el_ex_vector::SliceStart? = null;
@@ -2538,6 +2609,9 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   if rev {
     vars.reversed += [lv];
   }
+  // `@FR-I-Replace` (`begin_walk_replace`): the walk's source place while its filter and body are
+  // read.
+  walk_active = el_walk_replace::begin(e, vars, orig_kx_code);
   fc = el_ex_pattern::loop_filter(e, vars, h.filter);
   known = if !e.first_pass { el_schema::keyed_type(e, ct) } else { -1 };
   on = 128 + if rev { 64 } else { 0 };
@@ -2579,6 +2653,9 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
     return ex(ir::NdNull, ir::TyVoid);
   }
   step_v = el_ex_walk::split_loop_item_view(e, vars, lv, elem, ct, false, el_ex_walk::block_after_pos(e, h.body), el_ex_walk::body_and_filter(b.code, fc));
+  // (`build_walk_rewrite`: a snapshot walk reads its scratch, a held source its holder, any other
+  // keyed walk steps its state over the source.)
+  el_walk_replace::finish(e, vars, walk_active, if scratch >= 0 { el_walk_replace::snapshot(scratch, el_types::peel_link(ct), lv, step_v) } else if held_src >= 0 { el_walk_replace::held(held_src, el_types::peel_link(ct)) } else { el_walk_replace::direct(state, x.code, el_types::peel_link(ct), lv, step_v) });
   src = x.code;
   pre: vector<ir::Node> = if held_src >= 0 { [held_fill] } else { [] };
   if scratch >= 0 {
@@ -3326,7 +3403,7 @@ fn vector_call_source(e: el::El, n: integer) -> boolean {
 // when the appender counts; a filter continues the walk where it does not hold.  Carried for
 // one binding over a vector local or an integer range, no `par`; null (refused by name)
 // otherwise.
-pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack: boolean, f: el_ex_call::Fmt) -> vector<ir::Node>? {
+pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack: boolean, f: el_ex_format::Fmt) -> vector<ir::Node>? {
   binds: vector<text> = [];
   source = -1;
   par: integer? = null;
@@ -3580,7 +3657,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   app = "OpAppendText";
   steps: vector<ir::Node> = head;
   steps += [el_ir::v_set(val, b.code), el_ir::v_if(el::cl(e, "OpLtInt", [ir::NdInt { n: 0 }, ir::NdVar { n: cnt }]), el::cl(e, app, [ir::NdVar { n: w }, ir::NdText { s: "," }]), ir::NdNull), el_ir::v_set(cnt, el::cl(e, "OpAddInt", [ir::NdVar { n: cnt }, ir::NdInt { n: 1 }]))];
-  el_ex_call::append_spec(e, vars, steps, w, ir::NdVar { n: val }, vt, stack, f);
+  el_ex_format::append_spec(e, vars, steps, w, ir::NdVar { n: val }, vt, stack, f);
   out_fmt: vector<ir::Node> = [el::cl(e, app, [ir::NdVar { n: w }, ir::NdText { s: "[" }]), ir::NdInsert { items: init }];
   out_fmt += extra;
   out_fmt += [el_ir::v_set(cnt, ir::NdInt { n: 0 }), el_ir::v_loop(steps, "Append Iter"), el::cl(e, app, [ir::NdVar { n: w }, ir::NdText { s: "]" }])];

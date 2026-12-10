@@ -498,9 +498,6 @@ pub struct Bundle {
   pub consts: vector<ImageConst>,
 }
 
-// @FTR-078 — the compiler's whole IR vocabulary written as loft types: 24 `Type` variants,
-// 34 `Value` variants, and the definition/function/variable tables — laid out so the store
-// schema for the same graph falls out of it
 // @FR-F-Test (C23-R10) — of a file's runnable functions, the tests (`Data::narrow_to_tests`):
 // the ones marked `#test` when it marks any; a file that marks none keeps, for this release,
 // the `test_*` narrowing the name used to give; with neither, every function stays.
@@ -518,6 +515,9 @@ pub fn narrow_to_tests(data: Data, fns: vector<integer>) -> vector<integer> {
   if len(marked) > 0 { marked } else if len(named) > 0 { named } else { fns }
 }
 
+// @FTR-078 — the compiler's whole IR vocabulary written as loft types: 24 `Type` variants,
+// 34 `Value` variants, and the definition/function/variable tables — laid out so the store
+// schema for the same graph falls out of it
 // The empty bundle a program image is read into (`load.loft`).
 pub fn empty_bundle() -> Bundle {
   Bundle { data: Data { definitions: [], source: 0 }, types: [], cwd: false, c_libraries: [], sidecars: [], upgrades: [], upgrade_types: [], oldest: "", bridge: "", version: "", reflect: "", tls_lines: "", sql_plans: [], lazy_drivers: [], lazy_refusal: "", open_world: false, consts: [] }

@@ -642,7 +642,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   s.first_set = if was_in_scope { scope_fn::NONE } else { v };
   // `@FR-O-Complete` — each path of a value branch gets a binding of its own, the temps living
   // where the BINDING lives.
-  if (scope_args::is_value_branch(value) || local_tail) && scope_args::arm_tails_need_binding(s, b, value, v, f) {
+  // (A write place is the record the write lands in, `@FR-E-Asgn-Compound`: never lifted.)
+  if !scope_fn::is_place_temp(f, v) && (scope_args::is_value_branch(value) || local_tail) && scope_args::arm_tails_need_binding(s, b, value, v, f) {
     home = scope_scan::get(s.var_scope, v);
     if home < 0 {
       home = s.scope;
@@ -674,7 +675,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   }
   outer_hoists = s.value_hoists;
   s.value_hoists = [];
-  s.place_operand = scope_fn::name(f, v).starts_with("__place_") && unspanned is NdCall;
+  s.place_operand = scope_fn::is_place_temp(f, v) && unspanned is NdCall;
   if rebuilt_value {
     s.built_depth += 1;
   }

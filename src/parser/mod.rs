@@ -981,6 +981,12 @@ pub struct Parser {
     /// must resolve the same file, and re-deciding gives them two chances not to.
     #[cfg(feature = "registry")]
     auto_installed: std::collections::HashMap<String, Option<String>>,
+    /// Per published library (`name@version`), the versions its declared ranges resolve to
+    /// together (`install::declared_set`), or `None` where they did not: every `use` inside
+    /// the library lands on that one set (@C166, loft#2866).
+    #[cfg(feature = "registry")]
+    declared_sets:
+        std::collections::HashMap<String, Option<std::collections::BTreeMap<String, String>>>,
     /// Packages already told about in the "this pin has fallen behind" notice (@PLN143
     /// arc E), for the same reason `undeclared_reported` exists: both parse passes walk
     /// the resolution path, and one pin reported twice reads as two.
@@ -2683,6 +2689,8 @@ impl Parser {
             undeclared_reported: std::collections::HashSet::new(),
             #[cfg(feature = "registry")]
             auto_installed: std::collections::HashMap::new(),
+            #[cfg(feature = "registry")]
+            declared_sets: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]
             pin_behind_reported: std::collections::HashSet::new(),
             governed: false,

@@ -5,6 +5,7 @@
 // vector element — a record field's defaults at a construction, and a nullable record slot
 // written; split out of `el_ex_place` (assignments to places), which it reads through.
 use el_ex_base::*;
+use binds;
 use ir;
 use syntax::*;
 use lex;
@@ -218,6 +219,11 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     }
     if li >= 0 && (el::def(e, li).def_type == el::DT_STRUCT || el::def(e, li).def_type == el::DT_ENUM_VALUE) {
       d = li;
+    } else if li < 0 && v >= 0 && el_ex_object::unbound_literal_note(e, d) != "" {
+      if !e.first_pass {
+        el::diag_error(e, lat, el_ex_object::unbound_literal_note(e, d));
+      }
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     } else {
       el::refuse(e, "a literal of something other than a declared struct");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -2453,6 +2459,11 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     if same && xc is NdVar {
       return el::cl(e, "OpSetChildRec", [field, x.code, k]);
     }
+    // An update of the record (`left: Tree { key: 7, ..t }`) is built apart in its own work ref
+    // (`update_value`) and copied in, as `parse_object_update` answers it in Rust.
+    if same && match xc { NdBlock { block: ob } => ob[0].name == "Object", _ => false } {
+      return el::cl(e, "OpSetChildRec", [field, x.code, k]);
+    }
     // (An unwrapped local, `inner!` — the `ncr` block checking it present and answering it —
     // is set as the child as the local itself is.)
     if same && match xc { NdBlock { block: nb } => nb[0].name == "ncr" && len(nb[0].operators) > 0 && el_ir::unspan(el_ir::last(nb[0].operators)) is NdVar, _ => false } {
@@ -2539,6 +2550,9 @@ fn write_back_call(e: el::El, vars: el_vars::Vars, field: ir::Node, k: ir::Node,
   if buf < 0 || host < 0 {
     return null;
   }
+  if env_variable("LOFT_NO_WRITE_BACK_FOREIGN_ARG") == null && !answers_only_host_stores(e, call, host) {
+    return null;
+  }
   d = match el_types::base(el_vars::tp(vars, buf)) { TyReference { n } => n, _ => -1 };
   if d < 0 {
     return null;
@@ -2552,6 +2566,48 @@ fn write_back_call(e: el::El, vars: el_vars::Vars, field: ir::Node, k: ir::Node,
   rv = ir::NdVar { n: r };
   release = el_ir::v_if(el::cl(e, "OpDistinctStore", [rv, ir::NdVar { n: host }]), el::cl(e, "OpFreeRefIfDistinct", [rv, ir::NdVar { n: buf }]), ir::NdNull);
   el_ir::v_block([el_ir::v_set(r, call), el::cl(e, "OpSetChildRec", [field, rv, k]), release], ir::TyVoid, "write_back_call")
+}
+
+// `Parser::answers_only_host_stores` (`@FR-B-OutOfLine`): may `write_back_call`'s release read
+// an answer in neither the host's store nor the buffer's as the store the callee minted?  Only
+// where every argument the callee may answer is null or a projection of `host` itself: an
+// argument in another store (a parameter's child, `pick(t.left, k)` written into the buffer)
+// has an owner in the caller, and the release freed it under that owner.  The arguments it may
+// answer are the visible record ones its return names; a `&` return, or a dep this cannot
+// place, names every argument.
+fn answers_only_host_stores(e: el::El, call: ir::Node, host: integer) -> boolean {
+  match call {
+    NdCall { def_nr, args } => {
+      fd = el::def(e, def_nr);
+      attrs = fd.attributes;
+      rdeps = el_types::deps(fd.returned[0] ?? ir::TyVoid);
+      every = fd.returned_ref || len([for rd in rdeps if rd < 0 || rd >= len(attrs) { rd }]) > 0;
+      for at in attrs {
+        i = at#index;
+        atp = el_types::base(at.typedef[0] ?? ir::TyVoid);
+        heap = struct_ref(e, atp) >= 0 || el_types::struct_enum_def(atp) >= 0;
+        answered = !at.hidden && heap && (every || rdeps.contains(i));
+        if answered {
+          a = if i < len(args) { el_ir::unspan(args[i]!) } else { ir::NdNull };
+          ok = match a {
+            NdNull => true,
+            NdCall { def_nr: nd, args: na } => len(na) == 0 && el::def(e, nd).name == "OpNullRefSentinel",
+            NdVar { n: av } => av == host,
+            _ => false
+          };
+          if !ok {
+            pc = binds::projection_container_var(e.b, a);
+            ok = pc != null && pc! == host;
+          }
+          if !ok {
+            return false;
+          }
+        }
+      }
+      true
+    },
+    _ => true
+  }
 }
 
 fn slot_keeps_field(vars: el_vars::Vars, bv: integer, ufield: ir::Node) -> boolean {
@@ -2603,7 +2659,7 @@ fn child_chain_of(e: el::El, vars: el_vars::Vars, field: ir::Node, val: ir::Node
 }
 
 // A literal's out-of-line field `a` of record `d` at `r`, given the value at `fe`.
-fn out_of_line_init(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, a: integer, fe: integer) -> ir::Node? {
+pub fn out_of_line_init(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, a: integer, fe: integer) -> ir::Node? {
   fk = child_field(e, d, a, r, 0);
   sd = el_schema::out_of_line_content(e, el::def(e, d).attributes[a]!.typedef[0]);
   kt = match fk[1]! { NdInt { n } => n, _ => 65535 };
@@ -3071,6 +3127,11 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
     }
     if li >= 0 {
       d = li;
+    } else if el_ex_object::unbound_literal_note(e, d) != "" {
+      if !e.first_pass {
+        el::diag_error(e, -1, el_ex_object::unbound_literal_note(e, d));
+      }
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
   }
   if d >= 0 && (el_types::is_open_instance(e, d) || (el::def(e, d).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, d).parent))) {
@@ -3293,7 +3354,9 @@ pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fi
             return null;
           }
           out += [el::cl(e, "OpSetTextReplace", [r, ir::NdInt { n: fpos }, c!])];
-        } else if el_convert::plain_scalar(at) || el_convert::plain_enum(at) || (el_types::base(at) is TyFunction) {
+        } else if el_convert::plain_scalar(el_types::base(at)) || el_convert::plain_enum(el_types::base(at)) || (el_types::base(at) is TyFunction) {
+          // (A nullable scalar, `n: integer?`, is written through its plain twin's op, a `null`
+          // as its sentinel: `stored` converts to the declared `τ?`.)
           c = if el_types::base(at) is TyFunction { x.code } else { stored(e, vars, x, at) };
           if c == null {
             refuse_known(e, x.tp, "an update field value its type converts: {display_type_name(e, x.tp)} to {display_type_name(e, at)}");

@@ -190,6 +190,14 @@ static int32_t loft_lx_peek2(loft_cx *cx, const loft_lx *x) {
     return loft_lx_cp_at(cx, x, x->at + n, &n);
 }
 
+/* The character two after the one at the cursor (`rest().nth(2)`). */
+static int32_t loft_lx_peek3(loft_cx *cx, const loft_lx *x) {
+    size_t n, m;
+    if (loft_lx_cp_at(cx, x, x->at, &n) < 0) return -1;
+    if (loft_lx_cp_at(cx, x, x->at + n, &m) < 0) return -1;
+    return loft_lx_cp_at(cx, x, x->at + n + m, &m);
+}
+
 /* `next_char`: a step past the character, and the position counts one even at the line end. */
 static void loft_lx_next(loft_cx *cx, loft_lx *x) {
     size_t n;
@@ -953,8 +961,12 @@ static void loft_lx_number(loft_cx *cx, loft_lx *x) {
         loft_lx_str_cat(cx, &val, &part);
         free(part.p);
     }
+    /* An `e` is an exponent only where a digit follows it, after an optional sign (the
+       lexer's `exponent`, @FR-F-Spec, @PLN236 P5-D3). */
     int32_t e = loft_lx_peek(cx, x);
-    if (e == 'e' || e == 'E') {
+    int32_t e1 = loft_lx_peek2(cx, x);
+    int32_t ed = (e1 == '-' || e1 == '+') ? loft_lx_peek3(cx, x) : e1;
+    if ((e == 'e' || e == 'E') && ed >= '0' && ed <= '9') {
         f = 1;
         loft_lx_str_push(cx, &val, 'e');
         loft_lx_next(cx, x);

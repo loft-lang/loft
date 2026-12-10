@@ -18,6 +18,8 @@ use el_ex_assign;
 use el_ex_into;
 use el_ex_place;
 use el_ex_vector;
+use el_ex_loop;
+use el_ex_walk;
 
 pub const FILTERED_LAST_ERR = "a filtered loop knows its last match only by testing the rest";
 pub const SNAPSHOT_LAST_ERR = "this walk learns its end only by taking the next element";
@@ -30,6 +32,63 @@ pub fn push_last_expr(vars: el_vars::Vars, lv: integer, filtered: boolean, expr:
   } else {
     vars.loop_lasts += [el_vars::LoopLast { lv: lv, expr: expr, err: "" }];
   }
+}
+
+// `@FR-I-Peek` — a loop over the held cursor `c`: its `x#last` is `c#last`, looked up when read.
+pub fn push_last_cursor(vars: el_vars::Vars, lv: integer, filtered: boolean, c: integer) {
+  if filtered {
+    vars.loop_lasts += [el_vars::LoopLast { lv: lv, expr: ir::NdNull, err: FILTERED_LAST_ERR }];
+  } else {
+    vars.loop_lasts += [el_vars::LoopLast { lv: lv, expr: ir::NdNull, err: "", cursor: c }];
+  }
+}
+
+// `Parser::break_cursor`: `name` names a cursor — a variable of an iterator type that is no
+// active loop's element — or -1.
+pub fn named_cursor(vars: el_vars::Vars, name: text) -> integer {
+  v = el_vars::var(vars, name);
+  if v < 0 || vars.active_loops.contains(v) {
+    return -1;
+  }
+  if (el_types::base(el_types::peel_link(el_vars::tp(vars, v))) is TyIterator) { v } else { -1 }
+}
+
+// `Parser::cursor_last` (`@FR-I-Peek`): nothing follows the items taken from cursor `c` — its next
+// item peeked (`OpCursorPeek`) into `__peek<c>` and tested for absence, read where it is asked.
+// The type must keep `#last` (reading it runs the source one item early); the error completes
+// `` `c#last` …``.
+pub fn cursor_last(e: el::El, vars: el_vars::Vars, c: integer) -> Ex? {
+  item = ir::TyVoid;
+  keeps = 0;
+  match el_types::base(el_types::peel_link(el_vars::tp(vars, c))) {
+    TyIterator { step, keeps: k } => { item = step; keeps = k; },
+    _ => {
+      vars.last_why = "looks one item ahead, and a type with `operator next` cannot — walk it as `c as iterator<…[#last]>`";
+      return null;
+    }
+  }
+  if (keeps & 2) == 0 {
+    vars.last_why = "looks one item ahead, and this cursor's type does not keep `#last` — declare it `iterator<…[#last]>`: reading it runs the source one item early";
+    return null;
+  }
+  if el_types::base(item) is TyTuple {
+    vars.last_why = "looks one item ahead, and a tuple has no null to show the end";
+    return null;
+  }
+  // (A record looked at is a view of the one the cursor keeps: `peek`'s own rule.)
+  seen_tp = match el_types::base(item) { TyReference { n: _ } => el_types::with_deps(item, [c]), TyEnum { is_ref } => if is_ref { el_types::with_deps(item, [c]) } else { item }, _ => item };
+  // (One temporary per cursor, named by its variable number: two passes give it one type.)
+  name = "__peek{c}";
+  seen = el_vars::var(vars, name);
+  if seen < 0 {
+    seen = el_vars::new_var(vars, name, seen_tp);
+  } else if !(el_vars::tp(vars, seen) == seen_tp) {
+    _ = el_vars::change_var_type(e, vars, seen, seen_tp);
+  }
+  el_vars::set_defined(vars, seen);
+  el_vars::in_use(vars, c, true);
+  look = el::cl(e, "OpCursorPeek", [ir::NdVar { n: c }] + el_ex_loop::next_operands(item));
+  ex(el_ir::v_block([el_ir::v_set(seen, look), el_ex_walk::item_absent_node(e, seen, item)], ir::TyBoolean, "cursor last"), ir::TyBoolean)
 }
 
 pub fn push_last_err(vars: el_vars::Vars, lv: integer, filtered: boolean, err: text) {
@@ -173,12 +232,25 @@ fn find_call_args(n: ir::Node, target_def: integer) -> vector<ir::Node>? {
 
 // Evaluate `var#last` at a read site (`src/parser/collections.rs:3415-3444`).
 pub fn eval_last(e: el::El, vars: el_vars::Vars, var: text, lv: integer) -> Ex {
+  // `@FR-I-Peek` — `c#last` on a CURSOR: nothing follows the items taken so far.
+  nc = named_cursor(vars, var);
+  if nc >= 0 {
+    cl = cursor_last(e, vars, nc);
+    if cl == null && !e.first_pass {
+      el::diag_error(e, -1, "`{var}#last` {vars.last_why}");
+    }
+    return cl ?? ex(ir::NdBoolean { b: false }, ir::TyBoolean);
+  }
   k = len(vars.loop_lasts) - 1;
   while k >= 0 && vars.loop_lasts[k]!.lv != lv {
     k -= 1;
   }
   if lv >= 0 && k >= 0 {
     ll = vars.loop_lasts[k]!;
+    if ll.err == "" && ll.cursor >= 0 {
+      cl = cursor_last(e, vars, ll.cursor);
+      return cl ?? ex(ir::NdBoolean { b: false }, ir::TyBoolean);
+    }
     if ll.err == "" && !(ll.expr is NdNull) {
       for vr in el_ir::vars_read(ll.expr, []) {
         el_vars::in_use(vars, vr, true);
