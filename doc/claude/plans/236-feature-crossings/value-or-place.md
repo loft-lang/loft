@@ -539,6 +539,16 @@ Three of these do not fit the strict reading, and one question follows from each
   whole — or **withdraw it** and write the place out, as `s03` does.  **Recommended: keep
   it with that sentence** if a consumer uses it; that is not measured here.
 
+**Ruled for `whole` (owner, 2026-12-10):** *"this looks to me like an invalid function
+because we allow to override a parameter that is out of scope after the function
+returns.  It could be valid on `fn whole(p: &Pos) -> &Pos` because then it links to the
+original var instead."*  The build already says this of a scalar and a text parameter
+(*"cannot return a place from by-value parameter 'n' — it is a copy in 'w's frame;
+declare `n: &…`"*, `s09`) and of a local; it admits the record parameter because that one
+shares the caller's record, so the place outlives the call (`s01`).  Under the ruling one
+sentence covers all three: a place-returning body returns a `&` parameter (`s10`: `9`) or
+a part of a parameter, never a plain parameter whole.
+
 A re-pointed `&` PARAMETER (`s07`) is the owner's to place: it is the re-point the owner
 accepts for a local, and it is also a parameter that stops standing for what it was
 handed, which point 2's argument calls a change of type.
@@ -592,7 +602,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
 - **Measured, point 3**: `d01`–`d12`, the same build and backends.
 - **Measured, point 5**: `c01`–`c07`, the same build and backends.
-- **Measured, the other uses of the link**: `s01`–`s08`, the same build and backends.
+- **Measured, the other uses of the link**: `s01`–`s10`, the same build and backends.
 - **Measured, point 8**: `l01`–`l14`, the same build and backends.
 - **Measured, point 7**: `k01`–`k07`, the same build and backends.
 - **Measured, point 6**: `t01`–`t03` and `r01`, the same build and backends.
