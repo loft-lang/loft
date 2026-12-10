@@ -429,7 +429,7 @@ impl State {
 
     #[expect(clippy::too_many_lines, reason = "one read, both file backends")]
     pub fn read_file(&mut self) {
-        let bytes = self.get_stack::<i64>() as i32;
+        let bytes = self.get_stack::<i64>();
         let val = self.get_stack::<DbRef>();
         let file = self.get_stack::<DbRef>();
         let db_tp = self.code::<u16>();
@@ -450,7 +450,9 @@ impl State {
         self.database
             .store_mut(&file)
             .set_long(file.rec, file.pos + 8, next_pos);
-        let n = bytes as usize;
+        // A count below zero (or null) reads nothing; no count is narrowed, so 2^32 + k asks for
+        // 2^32 + k bytes and gets what the file holds.
+        let n = usize::try_from(bytes).unwrap_or(0);
         // STDLIB_FILES § `f#read(n) as T`: a count below T's storage width answers null and
         // the position does not move — it reads as a short read, which takes no byte
         // (loft#2119).  Text has no width.
@@ -529,17 +531,24 @@ impl State {
                 let _ = f.seek(SeekFrom::Start(next_pos as u64));
             }
             let is_text = self.database.is_text_type(db_tp);
-            let mut data = vec![0u8; n];
+            // The buffer grows with the bytes that arrive, never to the count asked for: a count
+            // read from the file itself (a length prefix) asks for what it likes, and what the
+            // file holds bounds what is kept.
+            let mut data = Vec::new();
             let actual = if narrow {
                 0
             } else if let Some(Some(f)) = self.database.files.get_mut(file_ref as usize) {
-                if is_text {
-                    f.read(&mut data).unwrap_or_else(|e| {
-                        eprintln!("file read error: {e}");
+                let got = Read::by_ref(f)
+                    .take(n as u64)
+                    .read_to_end(&mut data)
+                    .unwrap_or_else(|e| {
+                        if is_text {
+                            eprintln!("file read error: {e}");
+                        }
                         0
-                    })
-                } else if f.read_exact(&mut data).is_ok() {
-                    n
+                    });
+                if is_text || got >= n {
+                    got.min(data.len())
                 } else {
                     0
                 }
