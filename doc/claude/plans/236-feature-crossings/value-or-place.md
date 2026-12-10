@@ -252,6 +252,12 @@ is confirmed by the script only.
 So the script's *"three real assignments"* was low by an order: 33 statements in 17
 functions, 25 of them in the self-hosted compiler and 8, all scalars, in one consumer.
 
+The table is from the five drivers in `selfhost/front`.  The self-host's other drivers
+(`lil`, `compare`, `cover`, `bench`: 21 entry files) reach more of its sources; the first
+five of them add `fuse_list`, `free_vars` (2), `scan_set` (2) and `walker_call` to the
+first row and one `=` on a loop variable (`literal`, its `k`) to the fourth.  The rows
+above are therefore a floor for the self-host until that pass is complete.
+
 | In tests, suite cells and doc programs | Programs |
 |---|---|
 | `=` on a parameter | 57 suite cells, 17 tests, 13 doc programs |
