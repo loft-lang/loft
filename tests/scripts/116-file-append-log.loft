@@ -87,12 +87,12 @@ fn main() {
     assert(v3 == 3001 && v4 == 3002 && v5 == 3003, "binary log: third batch preserved");
   }
 
-  // --- Explicit offset still overwrites in place: `f#next = 0`
+  // --- Explicit offset still overwrites in place: `f#after = 0`
   // followed by `f += …` writes at offset 0, not at end-of-file. ---
   {
     f = file("test_loft_binary_log.bin");
     f#format = LittleEndian;
-    f#next = 0;
+    f#after = 0;
     f += (9999 as i32);
     f.sync();
   }

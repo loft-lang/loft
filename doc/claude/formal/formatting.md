@@ -69,10 +69,10 @@ lowers to method calls instead, and the template's value is that type rather tha
 
 ```
   (F-Target)     when a template is CHECKED AGAINST a type τ that opts in, it does NOT build text:
-                 it lowers to a fresh τ and, in source order, calls  τ.lit(s)  for each literal run
-                 and  τ.hole_<kind>(v)  for each interpolation.  The template's value is the τ.
-                 A type opts in by DEFINING those methods (structural, like an interface — there is
-                 no annotation).  The kind is DERIVED from the hole's type, never chosen:
+                 it lowers to a fresh τ and, in source order, runs τ's  operator lit(s)  for each
+                 literal run and  operator hole_<kind>(v)  for each interpolation (Op-Hook).  The
+                 template's value is the τ.  A type opts in by DEFINING those operators
+                 (structural, like an interface — there is no annotation).  The kind is DERIVED from the hole's type, never chosen:
                    text/text? → hole_text · integer → hole_int · float → hole_float ·
                    single → hole_single · boolean → hole_boolean · character → hole_character ·
                    a struct/enum → hole_<type name in method case> (`SqlIdent` → hole_sql_ident,
@@ -85,7 +85,7 @@ lowers to method calls instead, and the template's value is that type rather tha
                  it, so a literal in a hole is a value handed to `hole_text` — while a call
                  written in the hole targets its own parameter as it does outside one.
   (F-Target-Kind) a hole whose kind the target does not define is a STATIC error — "Query has no
-                 `fn hole_int(self: Query, v: integer)` — declare one to accept this hole".
+                 `operator hole_int(self: Query, v: integer)` — declare one to accept this hole".
   (F-Target-Spec) a format SPEC on a hole of a target template is a STATIC error — "a format spec
                  has no meaning on a Query hole — the value is handed to the type, not rendered".
                  F-Spec applies to text templates only.

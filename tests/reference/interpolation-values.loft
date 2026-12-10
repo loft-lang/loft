@@ -10,9 +10,9 @@ struct Query {
   const values: vector<text>,     // what was interpolated
 }
 
-fn lit(self: Query, s: text) { self.parts += [s] }        // author bytes
-fn hole_text(self: Query, v: text?) { self.values += [v ?? ""] }
-fn hole_int(self: Query, v: integer) { self.values += ["{v}"] }
+operator lit(self: Query, s: text) { self.parts += [s] }        // author bytes
+operator hole_text(self: Query, v: text?) { self.values += [v ?? ""] }
+operator hole_int(self: Query, v: integer) { self.values += ["{v}"] }
 
 fn where_name(name: text) -> Query { "SELECT * FROM t WHERE name = {name}" }
 
@@ -28,9 +28,9 @@ struct SqlText {
   const values: vector<text>,
   const idents: vector<text>,
 }
-fn lit(self: SqlText, s: text) { self.parts += [s] }
-fn hole_text(self: SqlText, v: text?) { self.values += [v ?? ""] }
-fn hole_sql_ident(self: SqlText, v: SqlIdent?) { self.idents += [v.name ?? ""] }
+operator lit(self: SqlText, s: text) { self.parts += [s] }
+operator hole_text(self: SqlText, v: text?) { self.values += [v ?? ""] }
+operator hole_sql_ident(self: SqlText, v: SqlIdent?) { self.idents += [v.name ?? ""] }
 
 fn test_a_hole_of_the_builders_own_type_takes_only_that_type() {
   n = "ada";

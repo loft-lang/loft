@@ -94,7 +94,7 @@ canonical; these pages are its generated shadow. Regenerate with
 | [@F111](F111.md) | `for f in s#fields` — a compile-time loop over a struct's scalar fields |
 | [@F113](F113.md) | Associated types — an interface names a companion type |
 | [@F114](F114.md) | A library type reads an element through a named method — `[…]` is the built-in collections' |
-| [@F115](F115.md) | `OpDrop` — a type runs code when its scope lets it die |
+| [@F115](F115.md) | `operator drop` — a type runs code when its scope lets it die |
 | [@F118](F118.md) | Time (now / ticks) |
 | [@F120](F120.md) | Lexer in loft (lib/lexer.loft) — part of the loft-in-loft front end, not a user library yet |
 | [@F121](F121.md) | Parser in loft (lib/parser.loft) — part of the loft-in-loft front end, not a user library yet |

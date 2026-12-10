@@ -25,7 +25,7 @@ fn by_hand(c: text) -> vector<text> {
     if ch == '\n' {
       e = ch#index;
       if prev_cr { result += [c[p..e - 1]]; } else { result += [c[p..e]]; }
-      p = ch#next;
+      p = ch#after;
     }
     prev_cr = ch == '\r';
   }

@@ -7,14 +7,14 @@
 // `LOFT_NO_WRITE_HOIST=1` and `LOFT_HOIST_VERIFY=1` must answer identically.
 //
 // Predictions: r1, r2 and r6 hold the pushed vector's header across the read; r3 reads
-// `f#next` inside the loop — the scalar tier reads the read as a write it cannot type, so
+// `f#after` inside the loop — the scalar tier reads the read as a write it cannot type, so
 // the cursor is re-read on every pass; r4 (a text read) and r5 (a vector read) build a
 // value in a store and stay writers.
 //
 // @falsified-by: tests/falsified/158-scalar-file-read.patch — native exit 1 -> 0, native 1 assertion failures -> 0; interpret INERT (expected for a backend-divergence guard — only one side can move)
 //   CHANNEL: the VALUE channel, native only — the patch types the read (and the address of
 //   its scalar local) as writing NOTHING in `(R-Scalar)`'s write set, so r3's loop hoists
-//   `f#next` out of the loop the read advances; the first assertion to see it is r3's.
+//   `f#after` out of the loop the read advances; the first assertion to see it is r3's.
 //   WITNESS: under the patch native prints `r3 -50 [2,2,2,2] …` where this file says
 //   `r3 -50 [2,4,6,8] …`, and `LOFT_HOIST_VERIFY=1` panics "hoisted record scalar is stale
 //   (hoisted 2, now 4)".
@@ -72,7 +72,7 @@ fn r2() {
 }
 
 // r3 — the cursor the read advances, read inside the same loop: 2 4 6 8.  The first read
-// opens the file (`#next` is null before it).
+// opens the file (`#after` is null before it).
 fn r3() {
   p = path("r3");
   write_i16(p);
@@ -82,7 +82,7 @@ fn r3() {
   at: vector<integer> = [];
   vals: vector<integer> = [];
   for _i in 0..4 {
-    at += [f#next];
+    at += [f#after];
     vals += [f#read(2) as i16 as integer];
   }
   println("r3 {first} {at} {vals}");

@@ -94,11 +94,11 @@ fn __cursor_slice<T>(
 }
 
 fn __cursor_text(t: const text) -> iterator<character> {
-  for c in t { OpCursorSetPos(c#index, c#next); yield c; }
+  for c in t { OpCursorSetPos(c#index, c#after); yield c; }
 }
 
 fn __cursor_text_slice(t: const text, from: i32, till: i32) -> iterator<character> {
-  for c in t[from..till] { OpCursorSetPos(c#index, c#next); yield c; }
+  for c in t[from..till] { OpCursorSetPos(c#index, c#after); yield c; }
 }
 
 fn __cursor_steps<T: Steps>(c: T) -> iterator<T.Item> {

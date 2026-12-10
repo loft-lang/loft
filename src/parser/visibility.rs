@@ -188,6 +188,13 @@ impl Parser {
         name: &str,
         receiver: &Type,
     ) -> Option<(String, u32)> {
+        // `@FR-Op-Hook` — `OpDrop` / `OpCopy` are the hooks' old names: a call of one reaches
+        // no definition any more and is told what the hook is.
+        let name = match name {
+            "OpDrop" => "drop",
+            "OpCopy" => "copy",
+            n => n,
+        };
         if !Data::is_operator_form_name(name) || name == "next" {
             return None;
         }
@@ -230,6 +237,23 @@ impl Parser {
             "compare" => "a <=> b".to_string(),
             "next" => "for x in it { … }".to_string(),
             "to_text" => "x as text".to_string(),
+            // `@FR-Op-Hook` — a hook has no form to write: the compiler calls it on its own.
+            "drop" => {
+                return "`drop` is an `operator` the compiler runs when the value's owner \
+                             ends, and is not called by name"
+                    .to_string();
+            }
+            "copy" => {
+                return "`copy` is an `operator` the compiler runs on the new value a copy \
+                             makes, and is not called by name"
+                    .to_string();
+            }
+            n if n == "lit" || n.starts_with("hole_") => {
+                return format!(
+                    "`{n}` is an `operator` a format string reaches with each piece it builds, \
+                     and is not called by name — write the format string"
+                );
+            }
             _ => format!(
                 "x as {}",
                 d.map_or_else(

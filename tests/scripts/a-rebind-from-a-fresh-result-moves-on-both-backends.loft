@@ -100,7 +100,10 @@ fn test_a_locked_destination() {
   cur = Doc { name: "k", items: [], n: 0 };
   expose(1, cur);
   cur = step(cur, 1);
-  assert("{cur.name} {cur.n} {get_store_lock(cur)}" == "k+1 1 false", "c8 {cur.name} {cur.n}");
+  // A write's `else` arm runs only when the record's store is locked.
+  locked = false;
+  cur.n = cur.n else { locked = true };
+  assert("{cur.name} {cur.n} {locked}" == "k+1 1 false", "c8 {cur.name} {cur.n}");
 }
 
 // c9: 300 rebinds of a growing value: items 300, n = 300*301/2

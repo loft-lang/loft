@@ -1,5 +1,5 @@
 // `@FR-R-CharWalk` — `for c in text` on `--native` takes an ASCII byte other than NUL in
-// one move (the byte is the character, `c#next` steps by one) and, where nothing in the
+// one move (the byte is the character, `c#after` steps by one) and, where nothing in the
 // loop writes the text, asks the walk's null test once before the loop.  Every cell
 // hand-computes its value; the interpreter takes the step as written and is the oracle.
 // The cells walk the axes the rewrite has: what the BYTES are (ASCII, a multi-byte
@@ -12,7 +12,7 @@
 // and `LOFT_NATIVE_LEAK_CHECK=1` must answer identically.
 // @EXPECT_WARNING: Warning[loop-source-written]
 //
-// @falsified-at: hand-measured (2026-09-22) — the fast arm sabotaged to step `#next` by
+// @falsified-at: hand-measured (2026-09-22) — the fast arm sabotaged to step `#after` by
 // TWO: native answers `w1 a@0;c@2;` for `w1 a@0;b@1;c@2;` (every other byte skipped; the
 // value channel sees it at the first cell) and `LOFT_HOIST_VERIFY=1` panics at the first
 // character, `character walk fast arm disagrees with the step as written (fast (index,

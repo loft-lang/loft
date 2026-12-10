@@ -64,7 +64,7 @@ pub fn frame_decided_cascades(b: ir::Bundle, records: vector<integer>) -> vector
     changed = false;
     for d in b.data.definitions {
       i = d#index;
-      if (out[i] ?? false) || d.def_type != 1 || len(d.code) == 0 || !d.name.contains("OpDrop") {
+      if (out[i] ?? false) || d.def_type != 1 || len(d.code) == 0 || !(d.name.contains("#drop") || d.name.ends_with("_#drop")) {
         continue;
       }
       if calls_marked(d.code[0]!, out) {

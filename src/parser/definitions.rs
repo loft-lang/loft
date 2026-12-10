@@ -2378,6 +2378,11 @@ impl Parser {
         if self.refuse_operator_name(fn_name) {
             return;
         }
+        // `@FR-Op-Hook` — a hook's shape is checked where the compiler reaches it
+        // (`check_drop_signature`, the format target's `lit` and `hole_<kind>`).
+        if matches!(fn_name, "drop" | "copy" | "lit") || fn_name.starts_with("hole_") {
+            return;
+        }
         if fn_name.starts_with("to_") && fn_name != "to_text" {
             self.check_conversion_definition(fn_name, arguments, result);
             return;
@@ -2592,6 +2597,78 @@ impl Parser {
                 )
             }
         })
+    }
+
+    /// `@FR-Op-Hook` (C23-R1) — the form an old-spelling hook stands for: `fn OpDrop` and
+    /// `fn OpCopy` on `self`, `fn lit(self: T, s: text)` and `fn hole_<kind>(self: T, v: τ)`.
+    /// Any other shape is an ordinary method — a `lit(self: T, n: integer)` beside `operator
+    /// lit`, or a consumer's lighting `lit(sh: Shades, …)` — as the name stays free.
+    fn legacy_hook_form(fn_name: &str, arguments: &[crate::data::Argument]) -> Option<String> {
+        let visible: Vec<&crate::data::Argument> = arguments
+            .iter()
+            .filter(|a| !a.name.starts_with("__"))
+            .collect();
+        if visible.first().is_none_or(|a| a.name != "self") {
+            return None;
+        }
+        match fn_name {
+            "OpDrop" => Some("drop".to_string()),
+            "OpCopy" => Some("copy".to_string()),
+            "lit"
+                if visible.len() == 2
+                    && matches!(visible[1].typedef.peel_optional().0, Type::Text(_)) =>
+            {
+                Some("lit".to_string())
+            }
+            n if visible.len() == 2 && n.starts_with("hole_") => Some(n.to_string()),
+            _ => None,
+        }
+    }
+
+    /// `@FR-Op-Hook` (C23-R1) — the old spelling still works in this release: advice, naming
+    /// the `operator` to write.  It answers nothing wrong while it works, so it does not gate.
+    fn legacy_hook_advice(
+        &mut self,
+        form: &str,
+        fn_at: crate::lexer::Position,
+        name_at: crate::lexer::Position,
+    ) {
+        let old = match form {
+            "drop" => "OpDrop",
+            "copy" => "OpCopy",
+            other => other,
+        };
+        diagnostic!(
+            self.lexer,
+            Level::Advice,
+            code = "hook-written-as-fn",
+            "`fn {old}` is a hook the compiler calls on its own: write `operator {form}`, which no \
+             program calls by name — `fn {old}` stops being a hook in the next release"
+        );
+        let hook = matches!(form, "drop" | "copy");
+        // `fn OpDrop` → `operator drop`: the keyword through the name, when both share a line.
+        let edit = (fn_at.line == name_at.line && name_at.pos >= fn_at.pos).then(|| {
+            crate::diagnostics::Edit {
+                line: fn_at.line,
+                col: fn_at.pos,
+                len: name_at.pos - fn_at.pos + u32::try_from(old.len()).unwrap_or(0),
+                text: format!("operator {form}"),
+            }
+        });
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: if edit.is_some() {
+                crate::diagnostics::FixKind::Mechanical
+            } else {
+                crate::diagnostics::FixKind::Conditional
+            },
+            title: format!("write `operator {form}` where `fn {old}` stands"),
+            condition: edit
+                .is_none()
+                .then(|| "the declaration's `fn` and its name stand on one line".to_string()),
+            edit,
+            concept: if hook { "drop hooks" } else { "format targets" },
+            concept_ref: if hook { "@F115" } else { "@F94" },
+        });
     }
 
     /// C132 (@PLN182 P5) — a program's `fn Op…` of an operator's name is an ordinary function
@@ -3078,6 +3155,7 @@ impl Parser {
     #[expect(clippy::too_many_lines, reason = "inherited")]
     // @F16 — functions & declarations (pub, parameters, return)
     pub(crate) fn parse_function(&mut self) -> bool {
+        let fn_at = *self.lexer.peek_pos();
         // @PLN182 — `operator` takes `fn`'s place: a function in its definition, an operator
         // in its use.
         let is_operator = if self.lexer.has_token("fn") {
@@ -3198,6 +3276,22 @@ impl Parser {
             }
             self.lexer.token(")");
         }
+        // `@FR-Op-Hook` (C23-R1) — a hook written in its old spelling (`fn OpDrop(self: T)`,
+        // `fn OpCopy`, `fn lit` / `fn hole_<kind>` as a method) is keyed as its `operator`, so
+        // the compiler finds it the one way and no program calls it by name; it is told what
+        // to write where it is defined (`legacy_hook_advice`).
+        let legacy_hook = if !is_operator && !self.default && written_name.is_none() {
+            Self::legacy_hook_form(&fn_name, &arguments)
+        } else {
+            None
+        };
+        let fn_name = if let Some(form) = &legacy_hook {
+            let key = crate::data::Data::op_key(form);
+            self.vars.name.clone_from(&key);
+            key
+        } else {
+            fn_name
+        };
         // The entry point takes nothing, or the invocation arguments as one `vector<text>`.
         //
         // `State::execute_argv` fills exactly that one shape: it pushes a TEXT vector before
@@ -3304,7 +3398,8 @@ impl Parser {
             return false;
         }
         self.fn_name_at.insert(self.context, name_at);
-        if is_operator {
+        // `@FR-Op-Hook` — an old-spelling hook is the operator it is keyed as.
+        if is_operator || legacy_hook.is_some() {
             self.data.definitions[self.context as usize].operator_form = true;
         }
         // loft#1538's shape: a template refused at its declaration answers its declared
@@ -3435,7 +3530,11 @@ impl Parser {
             let written = written_name.as_deref().unwrap_or(&fn_name);
             self.check_operator_definition(written, &arguments, &result);
         }
-        if !is_operator && !self.first_pass && !self.default {
+        if let Some(form) = &legacy_hook {
+            if !self.first_pass {
+                self.legacy_hook_advice(form, fn_at, name_at);
+            }
+        } else if !is_operator && !self.first_pass && !self.default {
             self.report_retired_operator_function(&fn_name, &arguments);
         }
         // `@FR-G-NoRefParam` — a generator takes no `&` parameter (loft#1680).  `(G-Call)` binds
@@ -4418,17 +4517,17 @@ impl Parser {
             return;
         }
         let def = self.data.def(self.context);
-        let (hook, when) = if def.name().ends_with("_OpDrop") {
-            ("OpDrop", "runs at scope end")
-        } else if def.name().ends_with("_OpCopy") {
-            ("OpCopy", "runs on the new copy")
+        let (hook, when) = if def.name().ends_with(crate::data::Data::DROP_SUFFIX) {
+            ("operator drop", "runs at scope end")
+        } else if def.name().ends_with(crate::data::Data::COPY_SUFFIX) {
+            ("operator copy", "runs on the new copy")
         } else {
             return;
         };
         let declared = def
             .attributes()
             .iter()
-            .filter(|a| !a.hidden && !a.name.starts_with("__"))
+            .filter(|a| !a.name.starts_with("__"))
             .count();
         let returns = !matches!(def.returned(), Type::Void);
         // The whole body is parsed before either check runs, so the cursor has already
@@ -9538,7 +9637,11 @@ impl Parser {
     fn synth_copy_cascades(&mut self) {
         if !(0..self.data.definitions()).any(|d| {
             self.data.def(d).def_type == DefType::Function
-                && self.data.def(d).name().ends_with("_OpCopy")
+                && self
+                    .data
+                    .def(d)
+                    .name()
+                    .ends_with(crate::data::Data::COPY_SUFFIX)
         }) {
             return;
         }

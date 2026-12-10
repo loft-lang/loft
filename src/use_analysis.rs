@@ -12711,9 +12711,10 @@ mod ref_param_publish_tests {
 /// Runs at the end of the scope pass, over `fresh`, the functions that pass is checking.  Also
 /// idempotent: a copy already followed by its call is left alone.
 pub fn lease_calls(data: &mut Data, fresh: &[u32]) {
-    if !(0..data.definitions())
-        .any(|d| data.def(d).def_type == DefType::Function && data.def(d).name.ends_with("_OpCopy"))
-    {
+    if !(0..data.definitions()).any(|d| {
+        data.def(d).def_type == DefType::Function
+            && data.def(d).name.ends_with(crate::data::Data::COPY_SUFFIX)
+    }) {
         return;
     }
     let copy_d = data.def_nr("OpCopyRecord");

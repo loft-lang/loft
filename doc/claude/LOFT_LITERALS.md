@@ -355,7 +355,7 @@ A format string normally joins everything into one `text`. When the type it is
 assigned to says so, it **builds that type instead** — and the type is told which
 bytes the author wrote and which came from a value.
 
-A type opts in by defining `lit` plus one `hole_…` method per value kind it
+A type opts in by defining `operator lit` plus one `operator hole_…` per value kind it
 accepts:
 
 <!-- from tests/reference/interpolation-values.loft -->
@@ -365,9 +365,9 @@ struct Query {
   const values: vector<text>,     // what was interpolated
 }
 
-fn lit(self: Query, s: text) { self.parts += [s] }        // author bytes
-fn hole_text(self: Query, v: text?) { self.values += [v ?? ""] }
-fn hole_int(self: Query, v: integer) { self.values += ["{v}"] }
+operator lit(self: Query, s: text) { self.parts += [s] }        // author bytes
+operator hole_text(self: Query, v: text?) { self.values += [v ?? ""] }
+operator hole_int(self: Query, v: integer) { self.values += ["{v}"] }
 ```
 
 Then a format string with that target type calls them, in source order:

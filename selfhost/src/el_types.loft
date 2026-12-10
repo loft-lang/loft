@@ -1535,7 +1535,7 @@ pub fn closing_paren(e: el::El, open: integer) -> integer {
 
 // `drop_hook_nr`: the type's own `OpDrop`, or -1.
 pub fn hook(e: el::El, t: integer) -> integer {
-  hook_of(e, t, "OpDrop")
+  hook_of(e, t, "#drop")
 }
 
 // The type's own hook `h` (`OpDrop`, `OpCopy` — `copy_hook_nr`), or -1.
@@ -1551,7 +1551,7 @@ pub fn hook_of(e: el::El, t: integer, h: text) -> integer {
 // `owns_droppable_walk`: a value of definition `t` holds a droppable — its own hook, a field's,
 // a variant's — each definition visited once on a path.
 pub fn owns_droppable(e: el::El, t: integer, path: vector<integer>) -> boolean {
-  owns_hook(e, t, "OpDrop", path)
+  owns_hook(e, t, "#drop", path)
 }
 
 // `owns_droppable_walk` for any hook (`copy_reach`'s `leases` for `OpCopy`): a value of
@@ -1570,7 +1570,7 @@ pub fn owns_hook(e: el::El, t: integer, h: text, path: vector<integer>) -> boole
     }
     // (`@FR-L-CapOwn`: once the fn fields are settled, a fn field whose closure record has
     // something to release makes its struct droppable — `Data::fn_field_record`.)
-    if h == "OpDrop" && e.fn_fields_settled > 0 && t < e.fn_fields_settled && fn_field_record(e, a) >= 0 {
+    if h == "#drop" && e.fn_fields_settled > 0 && t < e.fn_fields_settled && fn_field_record(e, a) >= 0 {
       return true;
     }
   }
@@ -1642,7 +1642,7 @@ pub fn holds_generator(e: el::El, t: ir::TypeT, path: vector<integer>) -> boolea
 
 // `type_owns_droppable`.
 pub fn type_owns(e: el::El, t: ir::TypeT, path: vector<integer>) -> boolean {
-  type_owns_hook(e, t, "OpDrop", path)
+  type_owns_hook(e, t, "#drop", path)
 }
 
 // `type_owns` for any hook: a generator's frame is a droppable, and never a lease.
@@ -1667,7 +1667,7 @@ pub fn type_owns_hook(e: el::El, t: ir::TypeT, h: text, path: vector<integer>) -
       }
       false
     },
-    TyIterator { step: _ } => h == "OpDrop",
+    TyIterator { step: _ } => h == "#drop",
     _ => false
   }
 }
