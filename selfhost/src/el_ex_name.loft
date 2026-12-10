@@ -1329,12 +1329,17 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
   fnr = match el_ir::unspan(bl.operators[1]!) { NdInt { n: fn0 } => fn0, _ => -1 };
   recv = bl.operators[2]!;
   val = bl.operators[3]!;
+  // (A fifth operand is the template's word on a keyed field's value, which the instance cannot
+  // read off a call: 1 appends a vector value, `q.m += v`, 2 a keyed one; 3 replaces the field
+  // from a vector value, `q.m = v`.)
+  append_kind = if len(bl.operators) > 4 { match el_ir::unspan(bl.operators[4]!) { NdInt { n: ak } => ak, _ => 1 } } else { 0 };
+  append = append_kind == 1 || append_kind == 2;
   if open_d < 0 || fnr < 0 {
     return ir::NdBlock { block: [bl] };
   }
   cd = close_open_def(e, open_d, h, bound);
   if el_types::is_open_instance(e, cd) || (el::def(e, cd).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, cd).parent)) {
-    return el_ir::v_block([ir::NdInt { n: cd }, ir::NdInt { n: fnr }, recv, val], ir::TyVoid, "tvfieldset");
+    return el_ir::v_block([ir::NdInt { n: cd }, ir::NdInt { n: fnr }, recv, val] + (if append_kind > 0 { [ir::NdInt { n: append_kind }] } else { [] }), ir::TyVoid, "tvfieldset");
   }
   ft = el::def(e, cd).attributes[fnr]!.typedef[0] ?? ir::TyVoid;
   read = field_get(e, cd, fnr, recv) ?? ir::NdNull;
@@ -1360,16 +1365,21 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
   if keyed_kind(fb) && !(fb is TyVector) {
     knr = el_schema::keyed_type(e, fb);
     rd = el_ir::unspan(read);
+    // An append files each record by its key into what the field holds: a vector value as the
+    // vector it is, a keyed one walked as keyed (`FILL_KEYED_SOURCE`, `0x8000` on the row).
+    if append {
+      return el::cl(e, "OpFillKeyed", [recv, val, ir::NdInt { n: knr }, ir::NdInt { n: el::def(e, cd).known_type + if append_kind == 2 { 32768 } else { 0 } }, ir::NdInt { n: fnr }]);
+    }
     kclear = el::cl(e, "OpClearKeyed", [rd, ir::NdInt { n: knr }]);
     kempty = (el_ir::unspan(val) is NdNull) || match el_ir::unspan(val) { NdInsert { items } => len([for io in items if !(el_ir::unspan(io) is NdNull) { 1 }]) == 0, _ => false };
     if kempty {
       return kclear;
     }
     vtp = match el_ir::unspan(val) { NdBlock { block: vb } => vb[0].result[0] ?? ir::TyVoid, _ => ir::TyVoid };
-    if !(el_types::base(vtp) is TyVector) {
+    if !(el_types::base(vtp) is TyVector) && append_kind != 3 {
       return el::cl(e, "OpReplaceKeyed", [val, rd, ir::NdInt { n: knr }]);
     }
-    kelem = match el_types::base(vtp) { TyVector { inner } => inner, _ => ir::TyVoid };
+    kelem = ir::TyReference { n: el_types::keyed_elem(fb), dep: [] };
     kroot = place_root(e, el_ir::unspan(recv));
     if kroot < 0 || el_ir::reads_var(val, kroot) {
       ktmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: el_types::without_deps(kelem), dep: [] });

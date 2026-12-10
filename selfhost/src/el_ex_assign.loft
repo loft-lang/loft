@@ -937,7 +937,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if kl != null { kl! } else if len(items) == 0 { ex(ir::NdInsert { items: [ir::NdNull] }, ir::TyUnknown { n: 0 }) } else if !el_types::is_unknown(tail_elem) { el_ex_pattern::vector_value(e, vars, n, elem: tail_elem).x } else { el_ex_pattern::vector_value(e, vars, n, hinted: vars.bare_literal != n).x }
     },
     SYield { from, e: ye } => el_ex_loop::yield_expr(e, vars, from, ye),
-    SComprehension { at: _ } => el_ex_loop::comprehension_value(e, vars, n),
+    SComprehension { at: _ } => el_ex_loop::comprehension_keyed_value(e, vars, n) ?? el_ex_loop::comprehension_value(e, vars, n),
     SAs { at, e: ae, tp: at_tp, checked } => {
       // (Whether the cast is a bind's value, read into its destination: `cast_bind_read`.)
       vars.cast_bind_read = n == vars.read_into && vars.bind_rhs;
@@ -2652,6 +2652,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   if e.p.nodes[rhs!] is SVecLit {
     return el_ex_pattern::vector_into(e, vars, v, rhs!, ir::TyUnknown { n: 0 });
+  }
+  // (A keyed local is filed record by record from a vector of its own, `comprehension_filed`,
+  // its old store released after the build reads it.)
+  kcur0 = el_vars::tp(vars, v);
+  if e.p.nodes[rhs!] is SComprehension && keyed_kind(el_types::base(kcur0)) && !(el_types::base(kcur0) is TyVector) && !(kcur0 is TyOptional) && !vars.vars[v].argument {
+    el_vars::drop_use(vars, v);
+    return el_ex_loop::comprehension_filed(e, vars, rhs!, kcur0, [el_ir::v_set(v, ir::NdNull)], ir::NdVar { n: v });
   }
   if e.p.nodes[rhs!] is SComprehension {
     return el_ex_loop::comprehension_into(e, vars, v, rhs!);
