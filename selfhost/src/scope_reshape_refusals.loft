@@ -615,7 +615,7 @@ fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPla
   } else {
     g = scope_fn::name(cx.f, via);
     to = "`{g}`";
-    fname = if !known { to } else if cdef.name.starts_with("n___lambda_") { "the lambda `{g}` holds" } else { "`{cgen_names::original_name(cdef)}`, which `{g}` holds," };
+    fname = if !known { to } else if ir::def_label(cdef).starts_with("n___lambda_") { "the lambda `{g}` holds" } else { "`{cgen_names::original_name(cdef)}`, which `{g}` holds," };
   }
   cparam = if known && !captured && k < len(cdef.attributes) { "`{cdef.attributes[k]!.name}`" } else { "`{cname}`" };
   vparam = if known && j < len(cdef.attributes) { "`{cdef.attributes[j]!.name}`" } else { "the reference" };

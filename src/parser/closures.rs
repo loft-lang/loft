@@ -64,7 +64,7 @@ pub(super) fn displaced_union_captures(
     old: &Value,
 ) -> (Vec<Value>, Vec<i32>) {
     let record = p.data.def(lambda_d).closure_record();
-    if record == u32::MAX || !p.data.def(record).name.starts_with("__closure_u_") {
+    if record == u32::MAX || !p.data.def(record).label().starts_with("__closure_u_") {
         return (Vec::new(), Vec::new());
     }
     let set_dbref = p.data.def_nr("OpSetDbRef");
@@ -1031,12 +1031,12 @@ impl Parser {
         if ra == u32::MAX || rb == u32::MAX || ra == rb {
             return;
         }
-        let union = if self.data.def(ra).name.starts_with("__closure_u_") {
+        let union = if self.data.def(ra).label().starts_with("__closure_u_") {
             ra
         } else {
             let name = format!("__closure_u_{}", self.data.def(ra).name);
             let pos = *self.data.def(ra).position();
-            let u = self.data.add_def(&name, &pos, DefType::Struct);
+            let u = self.data.add_made_def(&name, &pos, DefType::Struct);
             self.merge_closure_attrs(u, ra, a);
             u
         };

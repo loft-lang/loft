@@ -726,7 +726,7 @@ impl Parser {
         let wname = format!("__par_nullable_w_{}_{}_{label}", pos.line, pos.pos);
         let w_d_nr = self
             .data
-            .add_def(&wname, &pos, crate::data::DefType::Function);
+            .add_made_def(&wname, &pos, crate::data::DefType::Function);
         let _ = self
             .data
             .add_attribute(&mut self.lexer, w_d_nr, "e", elem_tp.clone());
@@ -789,7 +789,7 @@ impl Parser {
         };
         let body = crate::data::v_block(ops, ret_type.clone(), "nullable_par_wrapper");
         self.data.definitions[w_d_nr as usize].code = body;
-        self.data.definitions[w_d_nr as usize].variables = wvars;
+        self.data.set_body(w_d_nr, wvars);
         self.data.def_used(w_d_nr);
         w_d_nr
     }
@@ -809,7 +809,7 @@ impl Parser {
         let wname = format!("__par_linked_w_{}_{}_{label}", pos.line, pos.pos);
         let w_d_nr = self
             .data
-            .add_def(&wname, &pos, crate::data::DefType::Function);
+            .add_made_def(&wname, &pos, crate::data::DefType::Function);
         let _ = self
             .data
             .add_attribute(&mut self.lexer, w_d_nr, "e", elem_tp.clone());
@@ -857,7 +857,7 @@ impl Parser {
         };
         let body = crate::data::v_block(ops, ret_type.clone(), "linked_par_wrapper");
         self.data.definitions[w_d_nr as usize].code = body;
-        self.data.definitions[w_d_nr as usize].variables = wvars;
+        self.data.set_body(w_d_nr, wvars);
         self.data.def_used(w_d_nr);
         w_d_nr
     }
@@ -880,7 +880,7 @@ impl Parser {
         let e_ref_tp = Type::Reference(ref_d_nr, crate::data::Deps::none());
         let w_d_nr = self
             .data
-            .add_def(&wname, &pos, crate::data::DefType::Function);
+            .add_made_def(&wname, &pos, crate::data::DefType::Function);
         let _ = self
             .data
             .add_attribute(&mut self.lexer, w_d_nr, "e", e_ref_tp.clone());
@@ -940,7 +940,7 @@ impl Parser {
         };
         let body = crate::data::v_block(ops, ret_type.clone(), "narrow_par_wrapper");
         self.data.definitions[w_d_nr as usize].code = body;
-        self.data.definitions[w_d_nr as usize].variables = wvars;
+        self.data.set_body(w_d_nr, wvars);
         self.data.def_used(w_d_nr);
         w_d_nr
     }

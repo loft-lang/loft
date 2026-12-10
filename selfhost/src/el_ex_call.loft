@@ -2757,7 +2757,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         }
         // A hoisted default (`n___dflt_<fn>_<param>` / `t_…___dflt_…`) is called at each site
         // that leaves the parameter out, handed a buffer of the caller's as any call is.
-        hoisted = match el_ir::unspan(dv) { NdCall { def_nr: hdn } => if starts_with(el::def(e, hdn).name, "n___dflt_") || el::def(e, hdn).name.contains("___dflt_") { hdn } else { -1 }, _ => -1 };
+        hoisted = match el_ir::unspan(dv) { NdCall { def_nr: hdn } => if starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_") || ir::def_label(el::def(e, hdn)).contains("___dflt_") { hdn } else { -1 }, _ => -1 };
         if hoisted >= 0 && !(pt is TyRefVar) {
           hda2 = match el_ir::unspan(dv) { NdCall { args: hargs } => hargs, _ => [] };
           hgiven: vector<ir::Node> = [];

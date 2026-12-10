@@ -662,7 +662,7 @@ pub fn fn_vars_table(d: ir::Definition) -> text {
 pub fn ir_report(b: ir::Bundle) -> text {
   user: vector<text> = [];
   for d in b.data.definitions {
-    if d.def_type == 1 && d.name.starts_with("n_") && !d.name.starts_with("n___lambda_") && !is_stdlib(d.position.file) {
+    if d.def_type == 1 && d.name.starts_with("n_") && !ir::def_label(d).starts_with("n___lambda_") && !is_stdlib(d.position.file) {
       user += [d.name];
     }
   }
@@ -710,7 +710,7 @@ pub fn types_report(b: ir::Bundle) -> text {
     dashes += "-";
   }
   for d in b.data.definitions {
-    if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") {
+    if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
     if is_stdlib(d.position.file) || len(d.variables.variables) == 0 {
@@ -785,7 +785,7 @@ pub fn slots_report(b: ir::Bundle) -> text {
     dashes += "-";
   }
   for d in b.data.definitions {
-    if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") {
+    if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
     if is_stdlib(d.position.file) || len(d.variables.variables) == 0 {

@@ -347,6 +347,14 @@ pub struct Definition {
   pub store_facts: text,
   // @FR-F-Test (C23-R10) written `#test`: a zero-parameter function run as a test
   pub test_mark: boolean,
+  // C23-R7 the compiler made it (`Definition::made`): the name index files it under `#made`
+  pub made: boolean,
+}
+
+// C23-R7 — `Definition::label`: the name when the compiler made `d`, else "": what a test of a
+// compiler family's prefix (`n___lambda_`, `__closure_`, `__cell_`, ...) reads.
+pub fn def_label(d: Definition) -> text {
+  if d.made { d.name } else { "" }
 }
 
 // One retained import (src/data.rs::AppliedImport).  `rebuild_indices` can

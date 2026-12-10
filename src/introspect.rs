@@ -461,7 +461,7 @@ fn emit_bytecode(
                 let def = data.def(d);
                 (def.def_type == DefType::Function
                     && (def.name.starts_with("n_") || def.name.starts_with("t_"))
-                    && !def.name.starts_with("n___lambda_")
+                    && !def.label().starts_with("n___lambda_")
                     && !crate::compile::is_default_file(def.position.file.as_str()))
                 .then(|| def.name.clone())
             })
@@ -482,7 +482,7 @@ fn emit_slots(w: &mut dyn Write, data: &Data, end_def: u32, opts: &Options) -> s
         // User-callable functions are prefixed with `n_`; skip
         // operator definitions, generic templates, etc.  Mirrors
         // the bytecode path's user-fn filter.
-        if !def.name.starts_with("n_") || def.name.starts_with("n___lambda_") {
+        if !def.name.starts_with("n_") || def.label().starts_with("n___lambda_") {
             continue;
         }
         if !opts.all_fns && crate::compile::is_default_file(def.position.file.as_str()) {
@@ -758,7 +758,7 @@ fn emit_ownership(
         if def.def_type != DefType::Function {
             continue;
         }
-        if !def.name.starts_with("n_") || def.name.starts_with("n___lambda_") {
+        if !def.name.starts_with("n_") || def.label().starts_with("n___lambda_") {
             continue;
         }
         for (var, why) in per_iteration_frees(data, def) {
@@ -905,7 +905,7 @@ fn emit_types(w: &mut dyn Write, data: &Data, end_def: u32, opts: &Options) -> s
         if def.def_type != DefType::Function {
             continue;
         }
-        if !def.name.starts_with("n_") || def.name.starts_with("n___lambda_") {
+        if !def.name.starts_with("n_") || def.label().starts_with("n___lambda_") {
             continue;
         }
         if !opts.all_fns && crate::compile::is_default_file(def.position.file.as_str()) {

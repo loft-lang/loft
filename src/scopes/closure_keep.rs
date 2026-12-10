@@ -1777,7 +1777,7 @@ impl ConfinementWalk {
                 && !self.read_as_value.contains(&f)
                 && !flowed_out.contains(&f)
                 && let Type::Reference(record, _) = function.tp(rec).base()
-                && data.def(*record).name.starts_with("__closure_")
+                && data.def(*record).label().starts_with("__closure_")
             {
                 out.insert(*record);
             }
@@ -1790,7 +1790,7 @@ impl ConfinementWalk {
                 && !self.builds.iter().any(|&(_, r, _)| r == rec)
                 && self.only_called(data, callee, arg)
                 && let Type::Reference(record, _) = function.tp(rec).base()
-                && data.def(*record).name.starts_with("__closure_")
+                && data.def(*record).label().starts_with("__closure_")
                 // A capture that loop assigns is another store every pass (`s = build(|i|
                 // s.a + i)`): what the record holds is settled by identity there
                 // (`rebound_captures`), not by this verdict.
@@ -1806,7 +1806,7 @@ impl ConfinementWalk {
                 && holder_confined(g, loop_id)
                 && returns_or_calls(data, callee, arg, &self.release_ops, &self.loft_fns)
                 && let Type::Reference(record, _) = function.tp(rec).base()
-                && data.def(*record).name.starts_with("__closure_")
+                && data.def(*record).label().starts_with("__closure_")
                 && !self.capture_set_in(data, function, *record, loop_id)
             {
                 out.insert(*record);

@@ -2390,7 +2390,7 @@ impl ReplSession {
             if !matches!(def.def_type, DefType::Function) {
                 continue;
             }
-            if !def.name.starts_with("n_") || def.name.starts_with("n___lambda_") {
+            if !def.name.starts_with("n_") || def.label().starts_with("n___lambda_") {
                 continue;
             }
             if crate::file_access::is_stdlib_source(def.position.file.as_str())

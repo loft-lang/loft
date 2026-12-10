@@ -790,7 +790,7 @@ pub(super) fn run_scan_phase(
     function.set_capture_builds(std::mem::take(&mut scopes.capture_build_backing));
     function.set_adopter_released(scopes.adopter_released.drain().collect());
     data.definitions[d_nr as usize].code = code;
-    data.definitions[d_nr as usize].variables = function;
+    data.set_body(d_nr, function);
     #[cfg(debug_assertions)]
     check_ref_leaks(
         &data.definitions[d_nr as usize].code,

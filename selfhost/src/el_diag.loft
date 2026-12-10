@@ -1349,7 +1349,7 @@ pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
   cands: vector<text> = [];
   for d in e.b.data.definitions {
     private = e.source != el::STD_SOURCE && d.source == el::STD_SOURCE && !d.pub_visible;
-    if d.def_type == el::DT_FUNCTION && !private && !((d.code[0] ?? ir::NdNull) is NdNull) && d.name.starts_with("n_") && !d.name.starts_with("n___lambda_") {
+    if d.def_type == el::DT_FUNCTION && !private && !((d.code[0] ?? ir::NdNull) is NdNull) && d.name.starts_with("n_") && !ir::def_label(d).starts_with("n___lambda_") {
       cands += [d.name[2..]];
     }
   }

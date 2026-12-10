@@ -657,7 +657,12 @@ checks).
                  parameter named `_e`, `_elm_1` or `__ref_1` is bound, copied, captured and
                  freed as one named `e`.  The one thing a leading `_` says is "unused on
                  purpose": a local, loop variable or parameter so named draws no
-                 `never-read` (C23-R12).
+                 `never-read` (C23-R12).  The same holds one level up: the functions and
+                 types the compiler makes (a lambda, its closure record, a boxed
+                 capture's cell, a parameter default's function, a constant's twin) are
+                 the compiler's definitions, and a name the program writes never reaches
+                 one.  A program's own `fn __lambda_main_0` or `struct __cell_integer` is
+                 its own, beside the compiler's of that name (C23-R7).
 ```
 
 **In words.** The compiler names what it makes, and those names are spelled like identifiers,
@@ -668,8 +673,12 @@ the program wrote.  A program may call a local anything an identifier allows, an
 answers as it would under any other name.  The kind of a name lives in the compiler's types
 (`VarName`, `NameKind` in `src/variables/mod.rs`) and in the image (`NameNr::made`,
 `Attribute::name_made`, `Variable::made`), so a function read back from a cache keeps it.
-The names of the compiler's own definitions (`__lambda_…`, `__tuple<…>`) are the next part
-of [plans/236 c23-internal-names.md](../plans/236-feature-crossings/c23-internal-names.md).
+A definition carries its kind the same way (`Definition::made`, in the image): the index
+files a made definition under a key no written name can spell, `Data::def_nr` answers a
+written name and `Data::made_nr` a made one, and the compiler's prefix tests read
+`Definition::label`, empty for the program's own.  Where two definitions of one name both
+reach the schema or the C writer, the second is registered under its qualified name and a
+made function's C symbol says it was made.
 
 ---
 

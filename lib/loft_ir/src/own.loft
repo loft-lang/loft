@@ -111,10 +111,11 @@ fn join(a: Own, c: Own) -> Own {
 
 // ── the program's tables: `Data::def_nr`, `Function::name` / `tp` / `is_argument` ──
 
-// `Data::def_nr`: the definition named `name`, or `u32::MAX`, which no call names.
+// `Data::def_nr`: the definition named `name`, or `u32::MAX`, which no call names.  A definition
+// the compiler made is not found by name here (C23-R7, `Data::made_nr`).
 pub fn def_nr(b: ir::Bundle, name: text) -> integer {
   for d in b.data.definitions {
-    if d.name == name {
+    if d.name == name && !d.made {
       return d#index;
     }
   }
@@ -2172,7 +2173,7 @@ pub fn ownership_report_ext(b: ir::Bundle, build_lines: vector<text>, ret_shows:
     dashes += "-";
   }
   for d in b.data.definitions {
-    if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") {
+    if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
     if (!all_fns && is_stdlib(d.position.file)) || !own_fn_matches_filter(d.name, fn_filter) || len(d.variables.variables) == 0 {

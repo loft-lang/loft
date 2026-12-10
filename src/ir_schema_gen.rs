@@ -804,6 +804,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t80, "returned_ref", t4);
     db.field(t80, "store_facts", t5);
     db.field(t80, "test_mark", t4);
+    db.field(t80, "made", t4);
     let t134 = db.vector(t76);
     let _ = t134; // may be unused
     let t135 = db.vector(t79);

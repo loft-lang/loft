@@ -697,7 +697,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         if data.def(d).def_type != DefType::Function {
             continue;
         }
-        if lambdas_only && !data.def(d).name().starts_with("n___lambda_") {
+        if lambdas_only && !data.def(d).label().starts_with("n___lambda_") {
             continue;
         }
         match admit(data, d) {

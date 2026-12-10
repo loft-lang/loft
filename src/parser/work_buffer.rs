@@ -283,7 +283,7 @@ impl Parser {
         if self.data.is_drop_function(d) || def.name().ends_with(crate::data::Data::COPY_SUFFIX) {
             return Some("a drop or copy hook");
         }
-        if def.name().starts_with("n___lambda_") {
+        if def.label().starts_with("n___lambda_") {
             return Some("a lambda");
         }
         if addr_taken.contains(&d) {

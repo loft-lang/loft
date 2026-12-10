@@ -58,6 +58,15 @@ answer the ownership question in the same line: `arg`, `def`, `skipfree`, `inlin
 and `OWNS` (the `Function::owns_store` verdict — the ONE predicate every consumer
 reads; an element or a match binding must NOT show it).
 
+`LOFT_NAME_KIND=1` reports a name met on the wrong side of its kind (`@FR-B-Name`): a
+lookup of a name the program writes that only a compiler-made definition or variable
+answers, or the reverse, and in the self-hosted front end a compiler family name
+(`__lambda_…`, `__closure_…`, `__dflt_…`, …) minted as a written definition.  Each line
+is `[name-kind] …` with the name; the Rust side adds the calling site.  It changes no
+answer, so a missed `made_nr` reads as a silently different path until it is switched
+on: run it over the corpus after any change to where the compiler makes or finds its own
+definitions, and expect no line.
+
 `LOFT_TRACE_WORKREF=1` is the var table's other half — the ORDER the `__ref_N` names were
 claimed in, one line per mint, naming the site that asked:
 

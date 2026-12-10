@@ -340,8 +340,43 @@ backends; 0 crossings under `LOFT_NAME_KIND=1`.  The `Spelled` sites outside `el
 `variables/mod.rs`: 0.  A made variable the compiler marks as the program's (`mark_user_named`:
 the discard `{ _q = value; }`) is the program's to every pass after, as `is_compiler_generated`
 read it before — it stays in the made table, so no written name reaches it.  Loft-in-loft:
-2333 of 2918 programs pass both halves, 0 unexpected (585 on the holdout list).  Graduated to `rules/binding/B-Name/`, two cells:
+2333 of 2918 programs pass both halves, 0 unexpected (585 on the holdout list).
+
+Phase 3's form: a definition carries the kind as a variable does (`Definition::made`, stored
+in the image).  The compiler makes nine families whose names a program can also write —
+`__lambda_…` (2328 in the corpus), `__closure_…` (1385), `__dflt_…`, `__const_…`, `__cell_…`,
+`__upgrade_…`, `__fn_record`, `__par_…_w_…` workers and `__par_template`, `__iface_…`;
+`__tuple<…>`, `__nullable<…>` and a generic instance hold a character no identifier has, and
+the stdlib's own private names are `@FR-F-Std`'s.  A made definition is entered in a second
+index (`Data::made_nr` finds it); `def_nr` and `written_nr` answer only the other, and every
+test of a family prefix reads the definition's label.  It is built as phases 0–2 were, each
+compared before the next: 3a adds the kind and the index with a fallback reported under
+`LOFT_NAME_KIND=1` (the corpus byte-identical, 0 crossings); 3b removes the fallback and moves
+the prefix tests onto the label (`names/n04` answers `3 2`; the corpus files that change spell
+such a name).  C already gives two functions of one name distinct identifiers
+(`disambiguated_fn_ident`).  Graduated to `rules/binding/B-Name/`, two cells:
 `a-leading-underscore-gives-a-name-no-meaning` and `an-underscore-name-is-unused-on-purpose`.
+
+Phase 3 built 2026-12-10.  A made definition is keyed `<name>#made` in the one index
+(`made_key`), so neither name can reach the other's; `Definition::made` sits at image byte
+221 (cache format 23) and a function carries its definition's kind (`Function::made_def`,
+installed by one chokepoint, `Data::set_body`, so a body read back, copied or handed to a
+`par` worker keeps it).  Two places where two definitions of one name meet needed more than
+the index: the schema registers the second under its qualified name (the self-hosted front
+end now does as Rust, `qualified_type_name`, where it refused), and the C writer names a made
+function `<name>_made_m<hash>` when a written one shares its name and file.  A made function
+neither joins nor forms an overload set.  The 3a corpus comparison against phase 2:
+byte-identical, IR and C, 3283 of 3283; 0 crossings under `LOFT_NAME_KIND=1` through parse,
+scope, bytecode and the C writer.  The matrix (`__lambda_…`, a lambda inside one, `__closure_…`
+as a struct, `__cell_integer`, `__dflt_…`, `__fn_record`, `__par_template`, `__const_…`, and a
+`qx` control) answers on both backends and both self-hosted halves; phase 2 failed six of
+those, one by stopping the compiler.  Graduated as
+`rules/binding/B-Name/a-program-may-define-a-name-the-compiler-makes`.  The self-hosted front
+end carries the same sentinel (`el::name_kind`: a written lookup only a made definition
+answers, the reverse, a family name minted as written); it found the two lookups the port
+first missed, the hoisted field default and the capture-owner slots.  Loft-in-loft: 2336 of
+2919 programs pass both halves, 0 unexpected; two holdouts left the list (a struct named like
+a type the schema already has, which the self-hosted schema now qualifies as Rust does).
 
 ### What keeps it so
 

@@ -1285,7 +1285,7 @@ impl Parser {
                 || def.is_operator()
                 || !def.rust().is_empty()
                 || !def.native().is_empty()
-                || def.name().starts_with("n___lambda_")
+                || def.label().starts_with("n___lambda_")
             {
                 continue;
             }
@@ -1373,7 +1373,7 @@ impl Parser {
                     continue;
                 }
                 let def = self.data.def(*caller);
-                if def.pub_visible || def.name().starts_with("n___lambda_") {
+                if def.pub_visible || def.label().starts_with("n___lambda_") {
                     continue;
                 }
                 let flag_name = format!("__brk_{param}");
@@ -1475,7 +1475,7 @@ impl Parser {
                 def.returned().ret_promo_base(),
                 Type::Reference(_, _) | Type::Enum(_, true, _)
             );
-            if def.name().starts_with("n___lambda_")
+            if def.label().starts_with("n___lambda_")
                 && !self.adopted_ret_defs.contains(&d)
                 && !delivers_a_collection
                 && !delivers_a_record
@@ -1600,11 +1600,12 @@ impl Parser {
             // and appended at the end.  Unrecognised, every `for (a, b) in v par(…)` stopped
             // the compiler with this assertion on both backends, while the `code!` harness,
             // which does not run H5, kept its tests green (loft#1802's matrix).
+            let label = self.data.def(d as u32).label();
             let lazy_par_wrapper = matches!(dt, DefType::Function)
-                && (name.starts_with("__par_destructure_w_")
-                    || name.starts_with("__par_nullable_w_")
-                    || name.starts_with("__par_linked_w_")
-                    || name.starts_with("__par_narrow_w_"));
+                && (label.starts_with("__par_destructure_w_")
+                    || label.starts_with("__par_nullable_w_")
+                    || label.starts_with("__par_linked_w_")
+                    || label.starts_with("__par_narrow_w_"));
             // The ninth: a function VALUE's twin of an out-of-line place return
             // (`Parser::fn_value_def`, `__pv_<fn>`) — pass-2-only by design: whether the callee
             // hands back a child's slot is decided where its body is parsed, which pass 1 may
@@ -3145,7 +3146,7 @@ impl MemberWalk<'_> {
         let hit = match code.unspan() {
             Value::Call(fn_nr, args) => {
                 let def = self.data.def(*fn_nr);
-                if def.name().starts_with("n___lambda_") {
+                if def.label().starts_with("n___lambda_") {
                     return true;
                 }
                 let attrs = def.attributes();

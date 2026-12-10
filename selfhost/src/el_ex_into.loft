@@ -2687,7 +2687,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   match el_ir::unspan(at.value[0] ?? ir::NdNull) {
     NdCall { def_nr: hd, args: _ } => {
       // A text: the call itself, handed its work text as any text-answering call is.
-      if starts_with(el::def(e, hd).name, "n___dflt_") && ft is TyText && base == 0 {
+      if starts_with(ir::def_label(el::def(e, hd)), "n___dflt_") && ft is TyText && base == 0 {
         tc = el_ex_call::call_args(e, vars, hd, [], []);
         if tc == null {
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
@@ -2699,7 +2699,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
       // `__ref_N` of the struct's type.
       // (A struct enum's hoisted variant with fields, `hint: Ty = TyInt { n: 4 }`, the same way,
       // at the enum's known type — `@FR-F-Default-Field`, loft#2607.)
-      if starts_with(el::def(e, hd).name, "n___dflt_") && ft is TyTuple {
+      if starts_with(ir::def_label(el::def(e, hd)), "n___dflt_") && ft is TyTuple {
         btd = match el_types::base(el::def(e, hd).returned[0] ?? ir::TyVoid) { TyReference { n: btrn } => btrn, _ => -1 };
         rkt = if btd >= 0 { el::def(e, btd).known_type } else { -1 };
         if btd < 0 || rkt < 0 {
@@ -2710,14 +2710,14 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
         el_vars::mark_caller_hidden_buf(vars, rw, "add_defaults");
         return [el_ir::v_block([el::cl(e, "OpCopyRecord", [ir::NdCall { def_nr: hd, args: [ir::NdVar { n: rw }] }, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])], ir::TyVoid, "tuple_field_set")];
       }
-      if starts_with(el::def(e, hd).name, "n___dflt_") && (ft is TyReference || match ft { TyEnum { is_ref } => is_ref, _ => false }) {
+      if starts_with(ir::def_label(el::def(e, hd)), "n___dflt_") && (ft is TyReference || match ft { TyEnum { is_ref } => is_ref, _ => false }) {
         rkt = el::def(e, match ft { TyReference { n: rsd } => rsd, TyEnum { n: red } => red, _ => 0 }).known_type;
         rw = el_vars::work_ref(vars, el_types::without_deps(ft));
         // (`add_defaults`: the hidden buffer a callee answers into is the caller's.)
         el_vars::mark_caller_hidden_buf(vars, rw, "add_defaults");
         return [el::cl(e, "OpCopyRecord", [ir::NdCall { def_nr: hd, args: [ir::NdVar { n: rw }] }, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])];
       }
-      if starts_with(el::def(e, hd).name, "n___dflt_") {
+      if starts_with(ir::def_label(el::def(e, hd)), "n___dflt_") {
         hin = match ft { TyVector { inner } => inner, _ => ir::TyVoid };
         hnm = el_types::elem_name(e, hin);
         hvt = if hnm == "" { -1 } else { el_schema::schema_type(e, "vector<{hnm}>") };

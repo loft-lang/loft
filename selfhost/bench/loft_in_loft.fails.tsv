@@ -401,7 +401,6 @@ loft-suite/rules/operators/Op-Std/2554-a-fn-op-not-or-op-ne-is-an-ordinary-metho
 loft-suite/rules/operators/Op-Std/2554b-a-form-backed-only-by-a-retired-name-is-refused.loft	refused an operator with no builtin candidate: + on TyReference, TyReference	refused (refused an operator with no builtin candidate: + on TyReference, TyReference)
 loft-suite/rules/operators/Op-Std/an-interface-cannot-require-a-subscript.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/ownership/O-Borrow-Final/obf_unresolved_picker_lib.loft	refused a `!` on this type: TyUnknown	refused (refused a `!` on this type: TyUnknown)
-loft-suite/rules/ownership/O-Borrow-Final/obf_unresolved_walker_lib.loft	refused a struct named like a type the schema already has	refused (refused a struct named like a type the schema already has)
 loft-suite/rules/ownership/O-Buffer/2684-an-exit-ahead-of-the-bind-the-renamed-buffer-views-frees-its-copy.loft	refused a function returning a record from something other than a literal: call n_wrap2684	refused (refused a function returning a record from something other than a literal: call n_wrap2684)
 loft-suite/rules/ownership/O-Buffer/2690-a-tail-call-handed-the-local-it-reads-fills-its-own-buffer.loft	refused a `return` with a value of this type: TyVector	refused (refused a `return` with a value of this type: TyVector)
 loft-suite/rules/ownership/O-Buffer/2727-a-nullable-local-on-the-buffer-frees-its-store-at-an-exit-that-answers-another.loft	refused a vector field written from something other than a literal or a vector place: null	refused (refused a vector field written from something other than a literal or a vector place: null)
@@ -535,7 +534,6 @@ tests/scripts/1434-a-diagnostic-spells-a-keyed-type-as-the-source-does.loft	faul
 tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft	refused a work-buffer candidate written and not read (the dead-store decline)	refused (refused a work-buffer candidate written and not read (the dead-store decline))
 tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft	fault exit 1	refused (exit 1)
 tests/scripts/2097-a-qualified-variant-is-its-own-enums-variant.loft	refused an operator with no builtin candidate: == on TyText, TyInteger	refused (refused an operator with no builtin candidate: == on TyText, TyInteger)
-tests/scripts/2209-a-default-of-a-record-from-another-module-is-that-records.loft	refused a struct named like a type the schema already has	refused (refused a struct named like a type the schema already has)
 tests/scripts/239-a-droppable-vector-rebind-releases-its-producers-by-name.loft	fault exit 1	pass
 tests/scripts/2497-a-return-naming-a-record-declared-below-is-that-record.loft	refused a function returning a vector from this tail: a borrowing local	refused (refused a function returning a vector from this tail: a borrowing local)
 tests/scripts/25-nullable-sequences.loft	fault exit 1	refused (exit 1)

@@ -1937,10 +1937,14 @@ or build a local and use that."
         let root = if self.context == u32::MAX {
             String::new()
         } else {
-            let name = self.data.def(self.context).name();
-            match name.strip_prefix("n___lambda_") {
+            let def = self.data.def(self.context);
+            match def.label().strip_prefix("n___lambda_") {
                 Some(rest) => rest.rsplit_once('_').map_or("", |(r, _)| r).to_string(),
-                None => name.strip_prefix("n_").unwrap_or(name).to_string(),
+                None => def
+                    .name()
+                    .strip_prefix("n_")
+                    .unwrap_or(def.name())
+                    .to_string(),
             }
         };
         let k = self.lambda_counters.entry(root.clone()).or_insert(0);
@@ -1995,9 +1999,10 @@ or build a local and use that."
         self.lexer.token(")");
 
         self.context = if self.first_pass {
-            self.data.add_fn(&mut self.lexer, &lambda_name, &arguments)
+            self.data
+                .add_made_fn(&mut self.lexer, &lambda_name, &arguments)
         } else {
-            self.data.def_nr(&stored_name)
+            self.data.made_nr(&stored_name)
         };
         self.store_lambda_param_facts(); // @PLN187
         if self.context == u32::MAX {
@@ -2446,9 +2451,10 @@ or build a local and use that."
         let outer_captured = std::mem::take(&mut self.captured_names);
 
         self.context = if self.first_pass {
-            self.data.add_fn(&mut self.lexer, &lambda_name, &arguments)
+            self.data
+                .add_made_fn(&mut self.lexer, &lambda_name, &arguments)
         } else {
-            self.data.def_nr(&stored_name)
+            self.data.made_nr(&stored_name)
         };
         if self.context == u32::MAX {
             self.context = outer_context;
@@ -2806,13 +2812,13 @@ or build a local and use that."
             let own_rec = if self
                 .data
                 .def(closure_rec_d)
-                .name
+                .label()
                 .starts_with("__closure_u_")
             {
                 let lambda = &self.data.def(d_nr).name;
                 let bare = lambda.strip_prefix("n_").unwrap_or(lambda);
                 self.data
-                    .def_nr(&bare.replacen("__lambda_", "__closure_", 1))
+                    .made_nr(&bare.replacen("__lambda_", "__closure_", 1))
             } else {
                 u32::MAX
             };
@@ -3262,12 +3268,12 @@ or build a local and use that."
                 continue;
             };
             // Idempotent: skip if the cell struct already exists.
-            if self.data.def_nr(&cell_name) != u32::MAX {
+            if self.data.made_nr(&cell_name) != u32::MAX {
                 continue;
             }
             let cell_d_nr = self
                 .data
-                .add_def(&cell_name, self.lexer.pos(), DefType::Struct);
+                .add_made_def(&cell_name, self.lexer.pos(), DefType::Struct);
             let value_tp = cell_value_type(tp);
             // The FLAG has to say what the TYPE says.  `add_attribute` marks every
             // attribute nullable, and a dense cell's `value` is not: that is the whole
@@ -3477,7 +3483,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let Some(cell_name) = cell_struct_name(&original_tp, &self.data) else {
                 continue;
             };
-            let cell_d_nr = self.data.def_nr(&cell_name);
+            let cell_d_nr = self.data.made_nr(&cell_name);
             if cell_d_nr == u32::MAX {
                 continue;
             }
@@ -3710,7 +3716,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         for lam in lambdas {
             let rec = self.data.def(lam).closure_record();
-            if rec == u32::MAX || self.data.def(rec).name.starts_with("__closure_u_") {
+            if rec == u32::MAX || self.data.def(rec).label().starts_with("__closure_u_") {
                 continue;
             }
             let mut slots: Vec<(String, u32)> = Vec::new();
@@ -3850,7 +3856,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 let Some(cell_name) = cell_struct_name(&tp, &self.data) else {
                     continue;
                 };
-                let cell_d_nr = self.data.def_nr(&cell_name);
+                let cell_d_nr = self.data.made_nr(&cell_name);
                 if cell_d_nr == u32::MAX {
                     continue;
                 }
@@ -4066,12 +4072,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// It owns nothing, so nothing is released through the type; an adopted one is released by
     /// the d_nr it holds (`push_closure_releases`).
     pub(crate) fn fn_record_def(&mut self) -> u32 {
-        let d = self.data.def_nr(FN_RECORD);
+        let d = self.data.made_nr(FN_RECORD);
         if d != u32::MAX {
             return d;
         }
         let pos = *self.lexer.pos();
-        self.data.add_def(FN_RECORD, &pos, DefType::Struct)
+        self.data.add_made_def(FN_RECORD, &pos, DefType::Struct)
     }
 
     fn synthesize_closure_record(&mut self, lambda_d_nr: u32, lambda_name: &str) {
@@ -4080,9 +4086,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
 
         if self.first_pass {
             // Create the struct definition in the first pass.
-            let record_d_nr = self
-                .data
-                .add_def(&record_name, self.lexer.pos(), DefType::Struct);
+            let record_d_nr =
+                self.data
+                    .add_made_def(&record_name, self.lexer.pos(), DefType::Struct);
             for (name, tp) in &captures {
                 // P216: ensure the synthetic `__tuple<…>` struct exists
                 // for any tuple-typed capture before `fill_database`
@@ -4132,12 +4138,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // Store the closure record def_nr on the lambda's definition.
             self.data.definitions[lambda_d_nr as usize].closure_record = record_d_nr;
         } else {
-            let record_d_nr = self.data.def_nr(&record_name);
+            let record_d_nr = self.data.made_nr(&record_name);
             // A lambda written into a fn field beside others keeps the union record pass 1
             // gave it (loft#1874, `Parser::unite_field_closure_records`).
             let current = self.data.def(lambda_d_nr).closure_record();
             let united =
-                current != u32::MAX && self.data.def(current).name.starts_with("__closure_u_");
+                current != u32::MAX && self.data.def(current).label().starts_with("__closure_u_");
             if record_d_nr != u32::MAX && !united {
                 self.data.definitions[lambda_d_nr as usize].closure_record = record_d_nr;
             }
@@ -10536,7 +10542,7 @@ pub(crate) fn boxed_cell_def(tp: &Type, data: &crate::data::Data) -> Option<u32>
     let Type::Reference(d_nr, _) = tp else {
         return None;
     };
-    if data.def(*d_nr).name().starts_with("__cell_") {
+    if data.def(*d_nr).label().starts_with("__cell_") {
         Some(*d_nr)
     } else {
         None
@@ -10656,7 +10662,7 @@ fn box_captured_names_for_outer_scalars(
             continue;
         }
         if let Some(cell_name) = cell_struct_name(tp, data) {
-            let cell_d_nr = data.def_nr(&cell_name);
+            let cell_d_nr = data.made_nr(&cell_name);
             if cell_d_nr != u32::MAX {
                 *tp = Type::Reference(cell_d_nr, Deps::none());
             }
@@ -11303,7 +11309,7 @@ mod plan22_phase02d_ii_cell_struct_synthesis_tests {
         let mut cells = Vec::new();
         for d_nr in 0..p.data.definitions() {
             let def = p.data.def(d_nr);
-            if def.name().starts_with("__cell_") {
+            if def.label().starts_with("__cell_") {
                 cells.push((def.name().to_string(), def.def_type().clone()));
             }
         }
@@ -11319,7 +11325,7 @@ mod plan22_phase02d_ii_cell_struct_synthesis_tests {
         let mut p = Parser::new();
         let _ = p.parse_dir("default", true, false);
         p.parse_str(source, "phase02d_ii_test", false);
-        let d_nr = p.data.def_nr(cell_name);
+        let d_nr = p.data.made_nr(cell_name);
         assert_ne!(d_nr, u32::MAX, "cell `{cell_name}` not found");
         let def = p.data.def(d_nr);
         let attr = def
@@ -11753,7 +11759,7 @@ mod plan22_phase02d_iii_b_read_auto_deref_tests {
         // `synthesize_cell_structs`).
         let cell_d_nr = p
             .data
-            .add_def(cell_name, p.lexer.pos(), crate::data::DefType::Struct);
+            .add_made_def(cell_name, p.lexer.pos(), crate::data::DefType::Struct);
         p.data
             .add_attribute(&mut p.lexer, cell_d_nr, "value", value_tp.clone());
         (p, cell_d_nr)
@@ -11956,7 +11962,7 @@ mod plan22_phase02d_iii_c_assign_rewrite_tests {
         let _ = p.parse_dir("default", true, false);
         let cell_d_nr = p
             .data
-            .add_def(cell_name, p.lexer.pos(), crate::data::DefType::Struct);
+            .add_made_def(cell_name, p.lexer.pos(), crate::data::DefType::Struct);
         p.data
             .add_attribute(&mut p.lexer, cell_d_nr, "value", value_tp.clone());
         let v_nr = p.vars.add_variable(
@@ -12203,7 +12209,7 @@ mod plan22_phase02d_iii_d_alloc_prepend_tests {
         let _ = p.parse_dir("default", true, false);
         let cell_d_nr = p
             .data
-            .add_def(cell_name, p.lexer.pos(), crate::data::DefType::Struct);
+            .add_made_def(cell_name, p.lexer.pos(), crate::data::DefType::Struct);
         p.data
             .add_attribute(&mut p.lexer, cell_d_nr, "value", value_tp.clone());
         let v_nr = p.vars.add_variable(

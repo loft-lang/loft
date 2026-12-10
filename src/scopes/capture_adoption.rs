@@ -249,7 +249,7 @@ impl ReleaseOps {
     fn holds_a_record(data: &Data, vars: &Function) -> bool {
         (0..vars.count()).any(|v| {
             matches!(vars.tp(v).base(), Type::Reference(r, _)
-                if data.def(*r).name.starts_with("__closure_")
+                if data.def(*r).label().starts_with("__closure_")
                     && data.drop_cascade_nr(*r) != u32::MAX)
         })
     }
@@ -344,7 +344,7 @@ impl ReleaseOps {
         let Type::Reference(r, _) = vars.tp(*v).base() else {
             return None;
         };
-        if !data.def(*r).name.starts_with("__closure_") {
+        if !data.def(*r).label().starts_with("__closure_") {
             return None;
         }
         let c = data.drop_cascade_nr(*r);
@@ -1023,12 +1023,12 @@ pub(super) fn capture_store_adopters(
             continue;
         };
         let record = *record;
-        if !data.def(record).name.starts_with("__closure_") {
+        if !data.def(record).label().starts_with("__closure_") {
             continue;
         }
         // loft#1874 — a fn field's UNION record carries every lambda's captures; this local's
         // build writes only its own, and an attribute it does not write is not its question.
-        let united = data.def(record).name.starts_with("__closure_u_");
+        let united = data.def(record).label().starts_with("__closure_u_");
         for a in 0..data.attributes(record) {
             if !capture_attr_is_cascade_relevant(data, record, a) {
                 continue;
@@ -1433,7 +1433,7 @@ pub(super) fn closure_record_leaves_frame(
     d_nr: u32,
     v: u16,
 ) -> bool {
-    matches!(function.tp(v).base(), Type::Reference(r, _) if data.def(*r).name.starts_with("__closure_"))
+    matches!(function.tp(v).base(), Type::Reference(r, _) if data.def(*r).label().starts_with("__closure_"))
         && (record_store_leaves_frame(data, function, d_nr, v)
             || record_held_by_a_leaving_record(data, function, d_nr, v))
 }
@@ -1706,7 +1706,7 @@ pub(super) fn closure_records_of_source(
         }
         // The record itself, delivered directly.
         Type::Reference(record, _)
-            if data.def(*record).name.starts_with("__closure_") && !out.contains(&v) =>
+            if data.def(*record).label().starts_with("__closure_") && !out.contains(&v) =>
         {
             out.push(v);
         }
@@ -1900,7 +1900,7 @@ pub(super) fn record_adopts_capture(
     // name and reads the handle from its enclosing closure record; adopting there
     // would free an outer cell when the enclosing lambda returns (loft#1236).
     if let Type::Reference(cell, _) = data.attr_type(record, a)
-        && data.def(cell).name.starts_with("__cell_")
+        && data.def(cell).label().starts_with("__cell_")
         && function.var(crate::variables::VarName::written(
             &data.attr_name(record, a),
         )) != u16::MAX

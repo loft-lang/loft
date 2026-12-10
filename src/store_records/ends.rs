@@ -511,7 +511,7 @@ impl Run<'_> {
             let crate::data::Type::Reference(d, _) = function.tp(v).base() else {
                 continue;
             };
-            let name = self.data.def(*d).name();
+            let name = self.data.def(*d).label();
             if !name.starts_with("__closure_") {
                 continue;
             }

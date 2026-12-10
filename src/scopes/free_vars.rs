@@ -182,7 +182,7 @@ impl Scopes<'_> {
                     let Type::Reference(rec_def, _) = function.tp(v) else {
                         continue;
                     };
-                    if !data.def(*rec_def).name.starts_with("__closure_")
+                    if !data.def(*rec_def).label().starts_with("__closure_")
                         || !record_store_leaves_frame(data, function, self.d_nr, v)
                         || link_delivered.contains(&v)
                     {

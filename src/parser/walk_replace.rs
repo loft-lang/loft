@@ -884,7 +884,7 @@ impl Parser {
         }
 
         let updated_vars = std::mem::replace(&mut self.vars, saved_vars);
-        self.data.definitions[d_nr as usize].variables = updated_vars;
+        self.data.set_body(d_nr, updated_vars);
         self.data.definitions[d_nr as usize].code = code;
         self.context = prev_context;
         self.first_pass = prev_first_pass;

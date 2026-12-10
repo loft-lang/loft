@@ -24,7 +24,7 @@ pub fn synth_upgrade_drain(e: el::El) {
   if len(loads) == 0 {
     return;
   }
-  drain = el::def_nr(e, "n___upgrade_drain");
+  drain = el::made_nr(e, "n___upgrade_drain");
   callers: vector<integer> = [];
   for d in e.b.data.definitions {
     if d#index != drain && calls_unwrapped(d.code[0] ?? ir::NdNull, loads, drain) {
@@ -180,7 +180,7 @@ fn has_upgrade_routines(e: el::El) -> boolean {
 // `synth_drain_fn` with no fill and no routine: `fn __upgrade_drain(ok: boolean) -> boolean`,
 // `loop { k = owed_next(); if k < 0 { break } }` then `if owed_finish() { ok } else { false }`.
 fn drain_fn(e: el::El) -> integer {
-  f = el::add_def(e, "n___upgrade_drain", el::def(e, el::def_nr(e, "n_store_load")).position, el::DT_FUNCTION);
+  f = el::add_made_def(e, "n___upgrade_drain", el::def(e, el::def_nr(e, "n_store_load")).position, el::DT_FUNCTION);
   el::set_returned(e, f, ir::TyBoolean);
   e.b.data.definitions[f].attributes += [el::attribute("ok", ir::TyBoolean)];
   vars = el_vars::new_vars("__upgrade_drain", el::def(e, f).position.file);

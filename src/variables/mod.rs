@@ -559,7 +559,7 @@ impl<'a> VarName<'a> {
 
 /// `LOFT_NAME_KIND=1` (C23-R7): report every lookup or bind that found its name in the
 /// other kind's table — a site that names the wrong kind — with the site that asked.
-fn name_kind_check() -> bool {
+pub(crate) fn name_kind_check() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LOFT_NAME_KIND").is_some_and(|v| v != "0"))
 }
@@ -757,6 +757,10 @@ pub struct Function {
     /// store's records into another value (`literal_host`, loft#2118).
     ref_named: Vec<u16>,
     pub name: String,
+    /// C23-R7 — the definition this is the body of is the compiler's (`Definition::made`):
+    /// [`crate::data::Data::fn_def_nr`] finds it by its kind, so a program's function of the
+    /// same name is never taken for it.
+    pub made_def: bool,
     pub file: String,
     /// Per-prefix counters for `unique()` temp names (`_<prefix>_<n>`).
     /// Per-PREFIX (not one shared counter) so a temp family created on only
@@ -1184,6 +1188,7 @@ impl Function {
             ref_evacuations: Vec::new(),
             ref_named: Vec::new(),
             name: name.to_string(),
+            made_def: false,
             file: file.to_string(),
             unique: HashMap::new(),
             loop_binds: HashMap::new(),
@@ -1617,6 +1622,7 @@ impl Function {
             ref_evacuations: other.ref_evacuations.clone(),
             ref_named: other.ref_named.clone(),
             name: other.name.clone(),
+            made_def: other.made_def,
             file: other.file.clone(),
             current_loop: u16::MAX,
             unique: HashMap::new(),

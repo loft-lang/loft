@@ -76,7 +76,7 @@ impl Parser {
                 let n = self.data.def(d_nr).name();
                 if let Some(stripped) = n.strip_prefix("n_") {
                     // Skip synthetic lambda names — they're not user-typeable.
-                    if stripped.starts_with("__lambda_") {
+                    if self.data.def(d_nr).made {
                         None
                     } else {
                         Some(stripped.to_string())

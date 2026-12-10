@@ -144,7 +144,7 @@ fn def_decline(e: el::El, d: integer, taken: vector<integer>) -> boolean {
 // `Definition::is_corpus_entry_point`: a program function with no authored parameter that
 // answers nothing, which a harness may call on its own.
 fn corpus_entry(def: ir::Definition) -> boolean {
-  if !starts_with(def.name, "n_") || starts_with(def.name, "n___lambda_") || starts_with(def.name, "n___dflt_") {
+  if !starts_with(def.name, "n_") || starts_with(ir::def_label(def), "n___lambda_") || starts_with(ir::def_label(def), "n___dflt_") {
     return false;
   }
   for a in def.attributes {

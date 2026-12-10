@@ -2936,7 +2936,7 @@ pub fn tail_syntax(e: el::El, body: integer) -> integer {
 // borrowing it; the second pass reads it as a renamed buffer (`MergeAttr`).
 pub fn lambda_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) {
   d = e.context;
-  dflt_fn = starts_with(el::def(e, d).name, "n___dflt_") || el::def(e, d).name.contains("___dflt_");
+  dflt_fn = starts_with(ir::def_label(el::def(e, d)), "n___dflt_") || ir::def_label(el::def(e, d)).contains("___dflt_");
   if !e.first_pass || (!e.declared_lambdas.contains(el::def(e, d).name) && !dflt_fn) || hidden_buffer_held(e, d) || attr_nr(el::def(e, d), "__retbuf") >= 0 {
     return;
   }
@@ -3000,8 +3000,8 @@ pub fn lambda_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::T
 // no bare variable, `RetPromotion::Grow`); a tail call grows its hidden buffer (`lambda_grow`).
 pub fn lambda_ref_pass1(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) {
   d = e.context;
-  dflt_fn = starts_with(el::def(e, d).name, "n___dflt_") || el::def(e, d).name.contains("___dflt_");
-  if !e.first_pass || (!starts_with(el::def(e, d).name, "n___lambda_") && !dflt_fn) || hidden_buffer_held(e, d) || attr_nr(el::def(e, d), "__retbuf") >= 0 {
+  dflt_fn = starts_with(ir::def_label(el::def(e, d)), "n___dflt_") || ir::def_label(el::def(e, d)).contains("___dflt_");
+  if !e.first_pass || (!starts_with(ir::def_label(el::def(e, d)), "n___lambda_") && !dflt_fn) || hidden_buffer_held(e, d) || attr_nr(el::def(e, d), "__retbuf") >= 0 {
     return;
   }
   bl = match code { NdBlock { block } => block[0], _ => return };

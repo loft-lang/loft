@@ -343,7 +343,7 @@ fn decide(
         _ => return None,
     };
     let why = if through
-        && (data.def(target).name.starts_with("n___lambda_")
+        && (data.def(target).label().starts_with("n___lambda_")
             || data.def(target).closure_record() != u32::MAX)
     {
         Err("a function value holding a lambda")

@@ -130,8 +130,11 @@ pub struct El {
   // `Parser::program_entry`: the program's main file, whose directory names the files beneath
   // it (`site_file`); empty for the standard library's own parse.
   pub entry: text = "",
-  // `Data::def_names`: `"{source}\t{name}"` -> definition number
+  // `Data::def_names`: `"{source}\t{name}"` -> definition number; a made definition's name
+  // ends in `MADE_KEY` there (C23-R7)
   pub names: hash<DefName[key]>,
+  // C23-R7 — `Data::minting_made`: the definitions `add_def` makes now are the compiler's
+  pub minting_made: boolean = false,
   // `Data::source`: 0 the standard library, 1 the program
   pub source: integer,
   pub first_pass: boolean,
@@ -607,6 +610,47 @@ fn key(source: integer, name: text) -> text {
   "{source}\t{name}"
 }
 
+// C23-R7 — `data::MADE_KEY` / `made_key`: what a made definition's index key ends in, a `#` no
+// identifier a program writes can hold.
+MADE_KEY = "#made";
+
+pub fn made_key(name: text, made: boolean) -> text {
+  if made { "{name}{MADE_KEY}" } else { name }
+}
+
+// C23-R7 — `Data::crossed` under `LOFT_NAME_KIND=1`: a name of one of the compiler's
+// definition families met on the wrong side of the kind (a written lookup that only a made
+// definition answers, a family name minted as written).  Reports; changes no answer.
+fn made_family(name: text) -> boolean {
+  n = if starts_with(name, "n_") { name[2..] } else { name };
+  starts_with(n, "__lambda_") || starts_with(n, "__closure_") || starts_with(n, "__dflt_") || starts_with(n, "__const_") || starts_with(n, "__cell_") || starts_with(n, "__fn_record") || starts_with(n, "__par_") || starts_with(n, "__upgrade_") || starts_with(n, "__iface_")
+}
+
+fn name_kind(el: El, what: text, name: text) {
+  if len(env_variable("LOFT_NAME_KIND") ?? "") > 0 {
+    eprintln("[name-kind] {what}: `{name}`");
+  }
+}
+
+// C23-R7 — `Data::made_nr`: the definition the compiler made under `name`; a program's
+// definition of the same name is `def_nr`'s, never this one's.
+pub fn made_nr(el: El, name: text) -> integer {
+  d = own_or_std(el, made_key(name, true));
+  if d < 0 && own_or_std(el, name) >= 0 {
+    name_kind(el, "made lookup of a written definition", name);
+  }
+  d
+}
+
+// C23-R7 — `Data::add_made_def`: `add_def` for a definition the compiler makes.
+pub fn add_made_def(el: El, name: text, position: ir::Position, def_type: integer) -> integer {
+  outer = el.minting_made;
+  el.minting_made = true;
+  d = add_def(el, name, position, def_type);
+  el.minting_made = outer;
+  d
+}
+
 // `Data::source_nr`: the definition `name` of `source`, or -1.
 // A name a `use` of this source imports but has not applied yet (`pending`, applied after
 // the file): Rust's `use` makes it visible at once, so it is no forward reference.
@@ -1062,6 +1106,9 @@ pub fn variant_of(el: El, d: integer, name: text) -> integer {
 // source made for itself.
 pub fn def_nr(el: El, name: text) -> integer {
   d = own_or_std(el, name);
+  if d < 0 && made_family(name) && own_or_std(el, made_key(name, true)) >= 0 {
+    name_kind(el, "written lookup of a made definition", name);
+  }
   if d >= 0 && def(el, d).source != STD_SOURCE {
     s = source_nr(el, STD_SOURCE, name);
     if s >= 0 && !def(el, s).pub_visible {
@@ -1138,8 +1185,11 @@ pub fn method_family(el: El, d: integer) -> integer {
 // `Data::add_def`: a new definition under the current source.  An enum variant keeps the first
 // definition of its name (two enums may share a variant name); any other kind is one name.
 pub fn add_def(el: El, name: text, position: ir::Position, def_type: integer) -> integer {
+  if !el.minting_made && made_family(name) && el.source != STD_SOURCE {
+    name_kind(el, "a compiler family minted as written", name);
+  }
   rec = len(el.b.data.definitions);
-  k = key(el.source, name);
+  k = key(el.source, made_key(name, el.minting_made));
   if el.names[k] == null {
     el.names += [DefName { key: k, nr: rec }];
   }
@@ -1182,7 +1232,8 @@ pub fn add_def(el: El, name: text, position: ir::Position, def_type: integer) ->
     returned_ref: false,
     native_answer_tp: NO_TYPE,
     op_hot: false,
-    op_cold: false
+    op_cold: false,
+    made: el.minting_made
   }];
   rec
 }
@@ -1271,7 +1322,7 @@ pub fn load_base(el: El, base: ir::Bundle, upto: integer, types_upto: integer) {
     el.b.types += [t];
   }
   for d in el.b.data.definitions {
-    k = key(d.source, d.name);
+    k = key(d.source, made_key(d.name, d.made));
     if el.names[k] == null {
       el.names += [DefName { key: k, nr: d#index }];
     }
@@ -1346,9 +1397,9 @@ pub fn std_count(b: ir::Bundle) -> integer {
 }
 
 // `next_lambda_name`'s root for a lambda made in the function named `ctx`: the function's own
-// name, or — inside a lambda `n___lambda_<root>_<k>` — that lambda's root.
-pub fn lambda_root(ctx: text) -> text {
-  if starts_with(ctx, "n___lambda_") {
+// name, or — inside a lambda `n___lambda_<root>_<k>` the compiler `made` — that lambda's root.
+pub fn lambda_root(ctx: text, made: boolean) -> text {
+  if made && starts_with(ctx, "n___lambda_") {
     rest = ctx[11..];
     cut = -1;
     for i in 0..len(rest) {
