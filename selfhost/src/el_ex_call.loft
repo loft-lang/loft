@@ -5077,8 +5077,31 @@ fn custom_format(e: el::El, t: ir::TypeT) -> boolean {
   false
 }
 
-// `owned_spec_text`: the spec of a hole whose type owns it, as written — its tokens spelled back.
+// `owned_spec_text`: the spec of a hole whose type owns it, as written — the characters from
+// its first token up to the `}` that closes the hole, read from the source line (a hole closes
+// on its own line, `@FR-F-Escape`), the character before it the `:` just read.  A float's
+// spelling (`6E2`, `0.00`) is the author's there and no token keeps it.  Where the line cannot
+// be named, the tokens spelled back stand in.
 fn owned_spec_text(e: el::El, from: integer, to: integer) -> text {
+  if from < to && from < len(e.p.line) {
+    ln = (e.p.line[from] ?? 0) - 1;
+    cl = (e.p.col[from] ?? 0) - 1;
+    if ln >= 0 && ln < len(e.lines) && cl > 0 {
+      chars: vector<character> = [for c in e.lines[ln]! { c }];
+      if cl <= len(chars) && chars[cl - 1] == ':' {
+        line_spec = "";
+        for i in cl..len(chars) {
+          if chars[i]! == '}' {
+            break;
+          }
+          line_spec += "{chars[i]!}";
+        }
+        if line_spec != "" {
+          return line_spec;
+        }
+      }
+    }
+  }
   out = "";
   for i in from..to {
     t = e.p.src[i]!;
