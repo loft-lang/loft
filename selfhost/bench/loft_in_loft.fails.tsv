@@ -475,8 +475,6 @@ loft-suite/rules/rewrites/R-InPlaceLiteral/1571-a-literal-written-in-place-reads
 loft-suite/rules/rewrites/R-SliceInto/a-slice-appended-into-a-place-is-the-fresh-clamped-value-its-bounds-read-first.loft	refused an operator with no builtin candidate: + on TyOptional, TyVector	refused (refused an operator with no builtin candidate: + on TyOptional, TyVector)
 loft-suite/rules/rewrites/R-TailSelf/a-tail-self-call-loops-with-the-callers-stores-borrowed.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/rewrites/R-TailSelf/a-tail-self-call-the-frame-cannot-jump-warns.loft	fault exit 1	refused (exit 1)
-# joined: loft-suite@c1c5191 A record update returns its fields in registers (@FR-R-ValueRecord)
-loft-suite/rules/rewrites/R-ValueRecord/a-record-update-returns-its-fields-in-registers.loft	agree	refused a tuple expected, a Ref found
 loft-suite/rules/rewrites/R-WalkPlain/a-fresh-value-handed-to-a-walking-function-is-apart.loft	fault FAIL test_a_built_record_holding_a_reference  —  assertion failed: the walk goes on with 3	fault test_a_built_record_holding_a_reference: FAIL test_a_built_record_holding_a_reference
 loft-suite/rules/rewrites/R-WalkPlain/a-walk-over-an-element-follows-the-holders-moves-at-an-index-it-keeps.loft	refused an `insert` into this collection or of this element: TyVector	refused (refused an `insert` into this collection or of this element: TyVector)
 loft-suite/rules/rewrites/R-WalkPlain/two-arguments-that-share-a-store-keep-the-walk-followed.loft	fault FAIL test_a_stored_reference  —  assertion failed: walk beside a stored reference to its r	fault test_a_stored_reference: FAIL test_a_stored_reference

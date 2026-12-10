@@ -7,9 +7,11 @@
 // hands them to) grows, reshapes, clears or overwrites — `src/scopes/disturbance.rs`'s
 // `disturbed_params_map` with the place helpers of `src/scopes/places.rs` and
 // `use_analysis::projection_walk` — and `namings_avoid_place` (`sites.rs`), the site question
-// asked of it.  Only what reaches a place is kept: the place and its depth (the composition of a
-// caller's place reads the depth); the cause, the element index and the span decide nothing a
-// view leaf asks.
+// asked of it, and the call-side refusal of `@FR-B-Ref-Reshape`.  Kept per place: its depth (the
+// composition of a caller's place reads it), the deepest depth a growth reaches, the cause and
+// whether the event is a hand-over to a function value (`ParamDisturbance`'s `at`, `cause` and
+// `opaque`, which the refusal reads); the element index and the span decide nothing either
+// reader asks.
 
 use ir;
 use loop_shape;
@@ -163,6 +165,19 @@ pub fn call_arg_place(b: ir::Bundle, arg: ir::Node) -> Place {
   }
 }
 
+// `ViewCause`, as `ParamDisturbance::cause` carries it.
+pub const REMOVED = 0;
+pub const GROWN = 1;
+pub const RELEASED = 2;
+pub const OVERWRITTEN = 3;
+
+// `ContainerAt::merge`: past this many element reads a deepest growth is unbounded.
+const DEEPEST_BOUND = 16;
+
+pub fn cause_name(c: integer) -> text {
+  if c == REMOVED { "Reshaped" } else if c == GROWN { "Grown" } else if c == RELEASED { "Released" } else { "Overwritten" }
+}
+
 // `compose_param_at`'s place and depth.
 fn compose(base: Place, inner_f: integer, inner_depth: integer) -> Place {
   field = if inner_depth == 0 || base.f == ANY || inner_f == ANY { add_offset(base.f, inner_f) } else { ANY };
@@ -170,26 +185,43 @@ fn compose(base: Place, inner_f: integer, inner_depth: integer) -> Place {
   Place { v: base.v, f: field, depth: if d > 255 { 255 } else { d } }
 }
 
-// One disturbed place of a function: its parameter slot, field and depth.
+// One disturbed place of a function: its parameter slot and field, the shallowest and the
+// deepest element reads its container sits below the slot, the cause, and whether the event
+// is a hand-over to a function value the compiler cannot see into.
 pub struct DPlace {
   pub d: integer,
   pub slot: integer,
   pub f: integer,
   pub depth: integer,
+  pub deepest: integer,
+  pub cause: integer,
+  pub opaque: boolean,
 }
 
-// Record `(slot, f)` at `depth` for `d` in `out`; true when it is new or its depth fell.
-fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer) -> boolean {
+// `record_param`: fold `(slot, f)` for `d` into `out` as `ParamDisturbance::merge` does — the
+// shallower depth, the deeper deepest (past `DEEPEST_BOUND` unbounded), a removal over any
+// other cause, an opaque hand-over sticking; true when anything changed.
+fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean) -> boolean {
   for e in out {
     if e.d == d && e.slot == slot && e.f == f {
-      if depth < e.depth {
-        out[e#index].depth = depth;
-        return true;
+      ndepth = if depth < e.depth { depth } else { e.depth };
+      ndeep = if deepest > e.deepest { deepest } else { e.deepest };
+      if ndeep > DEEPEST_BOUND {
+        ndeep = 255;
       }
-      return false;
+      ncause = if cause == REMOVED { REMOVED } else { e.cause };
+      nopaque = e.opaque || opaque;
+      if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque {
+        return false;
+      }
+      out[e#index].depth = ndepth;
+      out[e#index].deepest = ndeep;
+      out[e#index].cause = ncause;
+      out[e#index].opaque = nopaque;
+      return true;
     }
   }
-  out += [DPlace { d: d, slot: slot, f: f, depth: depth }];
+  out += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque }];
   true
 }
 
@@ -233,19 +265,19 @@ fn producers(b: ir::Bundle, def: ir::Definition, n: ir::Node, out: vector<intege
       nm = def_name(b, def_nr);
       // A clear of a field: a reshape of its elements.
       if nm == "OpClearVector" && len(args) > 0 {
-        add(out, named_place(b, args[0]!));
+        add(out, named_place(b, args[0]!), REMOVED);
       }
       // Growth.
       if (nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd") && len(args) > 0 {
         parent = named_place(b, args[0]!);
         if parent.v >= 0 {
           if nm.starts_with("OpPush") || nm != "OpNewRecord" {
-            add(out, parent);
+            add(out, parent, GROWN);
           } else {
             fld = if len(args) > 2 { int_of(args[2]!) } else { null };
             if fld != null {
               if fld == 65535 {
-                add(out, parent);
+                add(out, parent, GROWN);
               } else {
                 tp = -1;
                 if loop_shape::unspan(args[0]!) is NdVar {
@@ -256,7 +288,7 @@ fn producers(b: ir::Bundle, def: ir::Definition, n: ir::Node, out: vector<intege
                 }
                 off = field_position(b, tp, fld);
                 if tp >= 0 && off >= 0 {
-                  add(out, Place { v: parent.v, f: add_offset(parent.f, off), depth: parent.depth });
+                  add(out, Place { v: parent.v, f: add_offset(parent.f, off), depth: parent.depth }, GROWN);
                 }
               }
             }
@@ -265,43 +297,43 @@ fn producers(b: ir::Bundle, def: ir::Definition, n: ir::Node, out: vector<intege
       }
       // Reshapes.
       if nm == "OpRemove" && len(args) > 1 {
-        add(out, named_place(b, args[1]!));
+        add(out, named_place(b, args[1]!), REMOVED);
       }
       if (nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector") && len(args) > 0 {
-        add(out, named_place(b, args[0]!));
+        add(out, named_place(b, args[0]!), REMOVED);
       }
       if nm == "OpHashRemove" && len(args) > 0 {
         p = named_place(b, args[0]!);
         if p.v >= 0 && p.f == ANY && p.depth == 0 && is_keyed_type(def.variables.variables[p.v]!.type_def[0] ?? ir::TyVoid) {
-          add(out, p);
+          add(out, p, REMOVED);
         }
       }
-      // Released children.
+      // Released children (`released_children`, part of `reshaped_containers`).
       if (nm == "OpMoveChildRec" && len(args) > 0) {
-        add(out, named_place(b, args[0]!));
+        add(out, named_place(b, args[0]!), REMOVED);
       }
       if nm == "OpSetChildRec" && len(args) == 3 {
         vb = loop_shape::unspan(args[1]!);
         if (vb is NdBlock) || (vb is NdInsert) {
           p2 = named_place(b, args[0]!);
           if p2.v >= 0 {
-            add(out, Place { v: p2.v, f: p2.f, depth: if p2.depth < 255 { p2.depth + 1 } else { 255 } });
+            add(out, Place { v: p2.v, f: p2.f, depth: if p2.depth < 255 { p2.depth + 1 } else { 255 } }, OVERWRITTEN);
           }
         } else {
-          add(out, named_place(b, args[0]!));
+          add(out, named_place(b, args[0]!), REMOVED);
         }
       }
-      // Overwrites.
+      // Overwrites (`overwritten_records`).
       if nm == "OpCopyRecord" && len(args) == 3 {
         raw = int_of(args[2]!);
         if raw != null && raw >= 0 && raw <= 65535 && raw & 16384 == 0 {
-          add(out, named_place(b, args[1]!));
+          add(out, named_place(b, args[1]!), OVERWRITTEN);
         }
       }
       if nm == "OpChildRecInPlace" && len(args) == 2 {
         p3 = named_place(b, args[0]!);
         if p3.v >= 0 {
-          add(out, Place { v: p3.v, f: p3.f, depth: if p3.depth < 255 { p3.depth + 1 } else { 255 } });
+          add(out, Place { v: p3.v, f: p3.f, depth: if p3.depth < 255 { p3.depth + 1 } else { 255 } }, OVERWRITTEN);
         }
       }
     },
@@ -317,7 +349,7 @@ fn producers(b: ir::Bundle, def: ir::Definition, n: ir::Node, out: vector<intege
         };
         is_stack = match loop_shape::unspan(items[1]!) { NdCall { def_nr, args: _ } => def_name(b, def_nr) == "OpCreateStack", _ => false };
         if is_stack && !(tag_arg is NdNull) {
-          add(out, named_place(b, tag_arg));
+          add(out, named_place(b, tag_arg), REMOVED);
         }
       }
     },
@@ -332,9 +364,9 @@ fn el_kids(n: ir::Node) -> vector<ir::Node> {
   opt_vr_shape::raw_kids(n)
 }
 
-fn add(out: vector<integer>, p: Place) {
+fn add(out: vector<integer>, p: Place, cause: integer) {
   if p.v >= 0 {
-    out += [p.v, p.f, p.depth];
+    out += [p.v, p.f, p.depth, cause];
   }
 }
 
@@ -366,10 +398,15 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
     if len(def.attributes) > 0 && len(def.code) > 0 && !(def.code[0]! is NdNull) {
       raw: vector<integer> = [];
       producers(b, def, def.code[0]!, raw);
-      for r in raw {
-        if r#index % 3 == 0 && visible(def, r) {
-          if record(out, d, r, raw[r#index + 1]!, raw[r#index + 2]!) {
-            work += [d, r, raw[r#index + 1]!];
+      // `disturbed_param_places` records the growths, then the removals, then the overwrites:
+      // a place two events reach keeps the first one's cause unless the other is a removal.
+      for cause in [GROWN, REMOVED, OVERWRITTEN, RELEASED] {
+        for r in raw {
+          if r#index % 4 == 0 && raw[r#index + 3]! == cause && visible(def, r) {
+            dp = raw[r#index + 2]!;
+            if record(out, d, r, raw[r#index + 1]!, dp, dp, cause, false) {
+              work += [d, r, raw[r#index + 1]!];
+            }
           }
         }
       }
@@ -385,9 +422,15 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
     inner = work[len(work) - 1]!;
     work = work[0..len(work) - 3];
     depth = -1;
+    deepest = 0;
+    cause = REMOVED;
+    opaque = false;
     for e in out {
       if e.d == callee && e.slot == slot && e.f == inner {
         depth = e.depth;
+        deepest = e.deepest;
+        cause = e.cause;
+        opaque = e.opaque;
       }
     }
     if depth < 0 {
@@ -398,10 +441,19 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
         caller = fwd[x#index + 2]!;
         base = Place { v: fwd[x#index + 3]!, f: fwd[x#index + 4]!, depth: fwd[x#index + 5]! };
         p = compose(base, inner, depth);
-        if record(out, caller, p.v, p.f, p.depth) {
+        deep = base.depth + deepest;
+        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, cause, opaque) {
           work += [caller, p.v, p.f];
         }
       }
+    }
+  }
+  if env_variable("LOFT_TRACE_DISTURB") != null {
+    for e in out {
+      def = b.data.definitions[e.d]!;
+      pname = def.variables.variables[e.slot]!.name;
+      field = if e.f == ANY { "whole" } else { "+{e.f}" };
+      eprintln("[disturb] {def.name} {cause_name(e.cause)} through parameter `{pname}` ({field}, depth {e.depth})");
     }
   }
   out
