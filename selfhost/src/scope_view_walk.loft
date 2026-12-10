@@ -93,6 +93,9 @@ struct VW {
   // Whole-container `_mv_` bindings (`whole_container`, view_walk.rs:1541): -1 none.
   wc_c: vector<integer>,
   wc_f: vector<integer>,
+  // `variable_links`: a `&` link to a whole variable (`p = &d`), which names that variable and
+  // no place inside it, so not even a new value of the variable ends it.
+  vlink: vector<boolean>,
   // Per variable: -1 not shaken, else the provisional loop level of its record (0 confirmed),
   // and `shaken_by` its record in `dists`.
   shaken: vector<integer>,
@@ -274,6 +277,7 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     view_depth: [for _ in 0..n { -1 }],
     wc_c: [for _ in 0..n { -1 }],
     wc_f: [for _ in 0..n { -1 }],
+    vlink: [for _ in 0..n { false }],
     shaken: [for _ in 0..n { -1 }],
     shaken_by: [for _ in 0..n { -1 }],
     maybe_own: [for _ in 0..n { false }],
@@ -639,7 +643,8 @@ fn vdepth(w: VW, v: integer) -> integer {
 // provisional (`record_cause`).
 fn shake_at(w: VW, c: integer, f: integer, min: integer, reassigned: boolean) {
   for e in w.open {
-    if !reassigned && w.wc_c[e.view]! == c && w.wc_f[e.view]! == f {
+    // `names_container_itself`: a binding of the container itself is not inside it.
+    if w.vlink[e.view]! && w.wc_c[e.view]! == c || !reassigned && w.wc_c[e.view]! == c && w.wc_f[e.view]! == f {
       continue;
     }
     if e.c == c && (e.f == f || e.f == ANY || f == ANY) && vdepth(w, e.view) >= min {
@@ -1456,6 +1461,7 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   w.plain_binds[var] = false;
   w.open = [for e in w.open if e.view != var { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
   w.wc_c[var] = -1;
+  w.vlink[var] = false;
   w.wc_f[var] = -1;
   w.view_depth[var] = -1;
   t = scope_fn::tp(w.f, var);
@@ -2086,6 +2092,7 @@ fn inherit_linked_view(w: VW, b: ir::Bundle, v: integer, idx: integer, rhs: ir::
     copied_f += [ANY];
     w.wc_c[v] = src;
     w.wc_f[v] = ANY;
+    w.vlink[v] = true;
   }
   for c in copied_c {
     fld = copied_f[c#index]!;
