@@ -952,7 +952,23 @@ impl Summary {
             (Join(i), Arg(j) | Buf(j)) | (Arg(j) | Buf(j), Join(i)) if i == j => Join(i),
             (Buf(b), Arg(a)) | (Arg(a), Buf(b)) if b != a && buf_arg_summary() => BufArg(b, a),
             (BufArg(b, a), Buf(c)) | (Buf(c), BufArg(b, a)) if b == c => BufArg(b, a),
-            (BufArg(b, a), Arg(c)) | (Arg(c), BufArg(b, a)) if a == c => BufArg(b, a),
+            // The buffer handed back as it came is the buffer, as `Buf(i)` with `Arg(i)` says: a
+            // callee whose literal arms build into the buffer and one arm answers a parameter
+            // returns the mint, the buffer and the parameter, and in whichever order they are
+            // met — the two arguments collected in `Args` first — the answer is `BufArg`.
+            (BufArg(b, a), Arg(c)) | (Arg(c), BufArg(b, a)) if c == a || c == b => BufArg(b, a),
+            (BufArg(b, a), Args(m)) | (Args(m), BufArg(b, a))
+                if bit(a).zip(bit(b)).is_some_and(|(x, y)| m & !(x | y) == 0) =>
+            {
+                BufArg(b, a)
+            }
+            (Buf(b), Args(m)) | (Args(m), Buf(b))
+                if buf_arg_summary()
+                    && bit(b).is_some_and(|y| m & y != 0 && (m & !y).count_ones() == 1) =>
+            {
+                let rest = m & !bit(b).unwrap_or(0);
+                BufArg(b, rest.trailing_zeros() as u16)
+            }
             (Fresh, Slot(i, o) | JoinSlot(i, o)) | (Slot(i, o) | JoinSlot(i, o), Fresh) => {
                 JoinSlot(i, o)
             }
@@ -2335,6 +2351,32 @@ fn null_init_mints(
 mod tests {
     use super::*;
     use crate::data::{Type, v_block, v_if};
+
+    /// A callee whose arms build into its buffer and answer a parameter returns three things:
+    /// the store it mints into a null buffer, the buffer handed back, and the parameter.  The
+    /// answer is `BufArg` in every order they are met in; read as `Unknown` in one of them,
+    /// the store a caller's discarded answer leaked went unreported (`@FR-H-Free`).
+    #[test]
+    fn a_buffer_its_parameter_and_its_mint_join_in_any_order() {
+        use Summary::{Arg, Buf, BufArg};
+        let parts = [Buf(2), Arg(0), Arg(2)];
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let got = order
+                .iter()
+                .fold(Summary::Bottom, |acc, &i| acc.join(parts[i]));
+            assert_eq!(got, BufArg(2, 0), "order {order:?}");
+        }
+        // A third argument is not the buffer or the parameter: not followed.
+        assert_eq!(BufArg(2, 0).join(Arg(1)), Summary::Unknown);
+        assert_eq!(Buf(2).join(Summary::Args(0b011)), Summary::Unknown);
+    }
 
     /// A callee answering a stored reference's referent on one path and a fresh store on the
     /// other answers `JoinSlot` (loft#2511), whichever order the returns are met in; the same
