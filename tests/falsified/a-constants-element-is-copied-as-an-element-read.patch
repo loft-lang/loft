@@ -1,0 +1,13 @@
+diff --git a/src/use_analysis.rs b/src/use_analysis.rs
+index 0fd88d1473..fa90b0cc67 100644
+--- a/src/use_analysis.rs
++++ b/src/use_analysis.rs
+@@ -3846,7 +3846,7 @@ pub fn projection_container_var(data: &Data, value: &Value) -> Option<u16> {
+ /// apart.
+ #[must_use]
+ pub fn is_copyable_projection(data: &Data, value: &Value) -> bool {
+-    projection_container_var(data, value).is_some() || projection_of_constant(data, value)
++    projection_container_var(data, value).is_some()
+ }
+ 
+ /// Is `value` a projection read out of a top-level constant (`PTS[0]`, `PTS[1].x`)?  Its root
