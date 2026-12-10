@@ -634,7 +634,7 @@ Each is the owner's; the first two decide how far the rule reaches.
 ## Crossings the rules already settle
 
 Two crossings of the rulings above were run and need no ruling (`n01`–`n05`, both
-backends):
+backends); a third, the write that lands nowhere, was ruled on its own:
 
 - **A write through a shared name that stands for nothing.**  A nullable parameter whose
   argument is absent: heap.md `(H-WriteNull)` makes a write through it a step that
@@ -644,6 +644,13 @@ backends):
   afterwards (`n02`, VP-D10).  The default idiom `if p == null { p = Pos { … }; }` is an
   assignment the rule refuses; `q = p ?? Pos { … }` answers the same (`n03`: `7 7 3`),
   and a `&` parameter fills the caller's variable (`n04`: `7`).
+- **A write that lands nowhere.**  A write through a missing key (`w.units["zz"].hp = 5`),
+  past a vector's end (`v[7] = 9` on three elements) or through an absent optional
+  (`h.p.x = 4`) changes nothing and says nothing, on both backends, as `(H-WriteNull)`
+  says.  **Ruled (owner, 2026-12-10): that is fine** — `v[7] = 9 else { … }` is the
+  spelling for a program that wants to act on it.  What is left is the write the compiler
+  can see ALWAYS lands nowhere (a constant index past a vector whose length it knows), which
+  nothing reports today.
 - **A compound write in a generic body.**  `total += x` on a parameter of type `T` is
   refused (*"operator '+=' requires a concrete type"*, `n05`), so no generic body
   updates its own value for one `T` and its caller's for another.

@@ -492,7 +492,7 @@ pub enum NameKind {
     Made,
     /// Not decided yet: the name comes from a store that does not carry its kind (a parameter's
     /// attribute, a capture list), and is placed by its spelling as before.  Each one is owed
-    /// a kind (C23-R7, phase 0); the count of `VarName::spelled` sites only shrinks.
+    /// a kind (C23-R7); the count of `VarName::spelled` sites only shrinks.
     Spelled,
 }
 
@@ -552,7 +552,7 @@ impl<'a> VarName<'a> {
     }
 }
 
-/// `LOFT_NAME_KIND=1` (C23-R7, phase 0): report every lookup or bind that found its name in the
+/// `LOFT_NAME_KIND=1` (C23-R7): report every lookup or bind that found its name in the
 /// other kind's table — a site that names the wrong kind — with the site that asked.
 fn name_kind_check() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
