@@ -202,11 +202,12 @@ step that crosses a new high-water mark**:
   - *Library and runtime algorithms:* size output and scratch buffers from a sensible default at
     entry and reuse state across ticks or calls, so the inner loop runs over settled memory and
     grows only when a workload genuinely exceeds prior capacity.
-- **How it is measured:** `python3 bench/portal/alloc_steady.py` runs each bench's ship-lane
-  build at three repeat counts and reports, per routine, the OS heap calls made once while
-  warming and those made on every op, with a verdict (`full?` / `partial` / `none`);
-  `--sites N` names the loft functions behind the per-op calls, `--warm N` those behind the
-  one-time ones, and `--check` compares the table with `bench/portal/alloc_steady.tsv`.  What
+- **How it is measured:** `python3 bench/portal/alloc_steady.py --libs` runs the ship-lane
+  build of each in-repo bench and each library's own bench at three repeat counts and reports,
+  per routine, the OS heap calls made once while warming and those made on every op, with a
+  verdict (`full?` / `partial` / `none`); `--sites N` names the loft lines behind the per-op
+  calls, `--warm N` those behind the one-time ones, and `--check` compares the table with
+  `bench/portal/alloc_steady.tsv`.  What
   the measurement does not cover yet: [plans/244 § What of A0 is
   built](plans/244-steady-state-allocation-reuse.md#what-of-a0-is-built).
 

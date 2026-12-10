@@ -335,6 +335,11 @@ fn print_help() {
     println!("                                (default: .loft/<script>.c beside the script)");
     println!("  --emit-image <out.store>      write the program's compiled IR image and exit");
     println!("  --emit-run-image <out.store>  write the program's bytecode image and exit");
+    println!("  --emit-c <out.c>              write the program as one C unit and exit");
+    println!(
+        "  --emit-c-lines                with --emit-c: mark each statement with its loft line,"
+    );
+    println!("                                so a debugger or profiler names the loft source");
     println!("  --emit-c-bodies <out.c>       write the compiled standard-library bodies the loft");
     println!("                                runner's C shim includes, and exit");
     println!("  --native-c                    the same as --native (the C compiler: LOFT_CC,");
@@ -7524,6 +7529,9 @@ fn main() {
     let mut introspect_mode = false;
     // `--emit-c <out.c>`: write the program as C (the C backend) and exit.
     let mut emit_c: Option<String> = None;
+    // `--emit-c-lines`: the `--emit-c` unit marks each statement with its loft line (`#line`),
+    // so a tool that reads the binary's debug information names the loft source.
+    let mut emit_c_lines = false;
     // @PLN91 — `--emit-c-bodies <out.c>`: the compiled standard-library bodies the loft runner's
     // C runtime shim includes (`c::bodies`).
     let mut emit_c_bodies: Option<String> = None;
@@ -7714,6 +7722,8 @@ fn main() {
             emit_c = Some(out);
             i += 1;
             native_mode = false;
+        } else if a == "--emit-c-lines" {
+            emit_c_lines = true;
         } else if a == "--emit-c-bodies" {
             let Some(out) = argv.get(i).cloned() else {
                 eprintln!("loft: --emit-c-bodies needs the path to write the C bodies to");
@@ -9429,6 +9439,10 @@ fn main() {
         std::process::exit(2);
     }
 
+    if emit_c_lines && emit_c.is_none() {
+        eprintln!("loft: --emit-c-lines marks the unit --emit-c writes; give --emit-c <out.c> too");
+        std::process::exit(2);
+    }
     if file_name.is_empty() {
         for (flag, set) in [
             ("--emit-image", emit_image.is_some()),
@@ -11865,6 +11879,12 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
                 .and_then(|(data, db)| {
                     loft::c::emit_program(&data, &db, &expected).map_err(|r| r.message())
                 })
+        } else if emit_c_lines {
+            // The same unit with `#line` markers: the code is the unmarked unit's, and the
+            // binary's line table names the loft source.
+            loft::c::emit_program_with_source_lines(&p.data, &state.database, &expected)
+                .map(|c| loft::c::resolve_line_resets(&c, &out))
+                .map_err(|r| r.message())
         } else {
             loft::c::emit_program(&p.data, &state.database, &expected).map_err(|r| r.message())
         };

@@ -36,6 +36,9 @@ LOFT_C_LINT=1 loft --native-c p.loft  # compile afresh with -Wall -Wextra instea
 loft --emit-c out.c prog.loft      # write the C; exit 2 with "does not carry this program
                                    #   yet: <fn>: <why>" for a construct not carried
 cc -std=c11 out.c -o prog -lm && ./prog
+loft --emit-c out.c --emit-c-lines prog.loft   # the same code with a `#line` per statement:
+                                   #   built `-g`, a profiler, a debugger or the allocation probe
+                                   #   (bench/portal/alloc_steady.py) names the loft line
 python3 scripts/c_sweep.py         # every corpus program: C against the interpreter
 python3 scripts/c_sweep.py --asan  # the same, built with AddressSanitizer + UBSan
 python3 scripts/c_sweep.py --poison  # the store poison modes, against the interpreter's
