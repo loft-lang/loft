@@ -1984,8 +1984,12 @@ fn work_twin(x: Cx, d: integer) -> text {
     enter = "    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n";
     leave = "    cx->dv_frame = dvo;\n";
   }
+  // A body that holds texts for a halt gives them back on its way out (`hold_bracket`).
+  holds = written.inner.find("LOFT_HOLD(") != null;
+  mark = if holds { "    LOFT_HOLD_MARK(hm);\n" } else { "" };
+  back = if holds { "    LOFT_HOLD_BACK(hm);\n" } else { "" };
   x.gen_decls += "{inner_sig};\n{sig};\n";
-  x.gen_bodies += "\n{inner_sig} {{\n{written.inner}}}\n\n{sig} {{\n{push}{enter}    {inner}({calls.join(", ")});\n{leave}    loft_frame_pop(cx);\n}}\n";
+  x.gen_bodies += "\n{inner_sig} {{\n{written.inner}}}\n\n{sig} {{\n{push}{mark}{enter}    {inner}({calls.join(", ")});\n{leave}{back}    loft_frame_pop(cx);\n}}\n";
   name
 }
 

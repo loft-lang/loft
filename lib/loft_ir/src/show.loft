@@ -72,34 +72,26 @@ fn fields_refusal(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: vec
 }
 
 // `loft_nl`: a new line indented `ind` steps.
-fn nl(o: &text, ind: integer) {
-  o += "\n";
+// A new line and the indentation of level `ind`.
+fn nl_text(ind: integer) -> text {
+  out = "\n";
   for _ in 0..ind {
-    o += "  ";
+    out += "  ";
   }
+  out
 }
 
 // One render's state (`RefRender`, `RENDER_TAIL` and `RENDER_CLOSERS` of `database/format.rs`).
 // `on`: the value can reach a stored reference, so every reference is written as a pointer
 // (`@FR-F-Render-Ref`): `path` is where the walk is, `at_*` the pointer of every record it has
 // written (the first one wins), `targets` every reference it met as store, record, position and
-// type.  A chain of out-of-line children is a loop, not a recursion (`@FR-L-OutOfLine`): the last
-// field's child waits in `tail_*` for `write`'s loop, and the closing text of every frame it
-// leaves waits in `closers` until the chain ends.
+// type.
 struct Ctx {
   on: boolean,
   path: vector<text>,
   at_key: vector<integer>,
   at_ptr: vector<text>,
   targets: vector<integer>,
-  tail_rec: integer,
-  // Where in `tail_rec` the chained value starts: 8, or a tagged child's payload (`@C182`).
-  tail_pos: integer,
-  tail_tp: integer,
-  tail_ind: integer,
-  tail_path: vector<text>,
-  tail_pathed: boolean,
-  closers: vector<text>,
   // The bytes a leaf is rendered through (`crt::show_leaf_in`), kept for the whole walk.
   buf: vector<u8>,
 }
@@ -186,7 +178,7 @@ fn place_of(c: Ctx, s: integer, r: integer, p: integer) -> text? {
 // under `$refs` — an object gains it as its last member, any other value is wrapped as
 // `{"$value": …, "$refs": […]}`.  A value that reaches no reference renders as it is.
 pub fn render(ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
-  c = Ctx { on: reaches_reference(ts, tp, []), path: [], at_key: [], at_ptr: [], targets: [], tail_rec: 0, tail_pos: 8, tail_tp: 0, tail_ind: 0, tail_path: [], tail_pathed: false, closers: [], buf: [for _ in 0..64 { 0 as u8 }] };
+  c = Ctx { on: reaches_reference(ts, tp, []), path: [], at_key: [], at_ptr: [], targets: [], buf: [for _ in 0..64 { 0 as u8 }] };
   if !c.on {
     write(c, ts, tp, at, fmt, ind, o);
     return;
@@ -259,60 +251,78 @@ pub fn render(ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: integer, i
   o += rest;
 }
 
-// `ShowDb::write`: the value, and then every out-of-line child its last fields chained to — a
-// loop, so a chain of any length takes no call per link — and the closing texts that waited.
-fn write(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
+// One step of a render, in the order its text is written (`@FR-F-Render-Child`): a text, a
+// value of type `tp` at `at` to write at indentation `ind`, a path segment entered or left, or a
+// reference field (`target` its type).  A value's step expands into the steps of its parts when
+// it is reached, so data of any depth takes no call per level, and every record and reference is
+// met in the order its text comes — the order the pointers and `$refs` are numbered in.
+struct Job {
+  kind: integer,
+  text: text,
+  tp: integer,
+  at: crt::Pos,
+  ind: integer,
+  target: integer,
+}
+
+J_TEXT = 0;
+J_VALUE = 1;
+J_PUSH = 2;
+J_POP = 3;
+J_REF = 4;
+
+fn step(kind: integer, txt: text, tp: integer, at: crt::Pos, ind: integer, target: integer) -> Job {
+  Job { kind: kind, text: txt, tp: tp, at: at, ind: ind, target: target }
+}
+
+fn nowhere() -> crt::Pos {
+  crt::Pos { s: 65535, r: 0, p: 0 }
+}
+
+fn tx(out: vector<Job>, txt: text) {
+  out += [step(J_TEXT, txt, 0, nowhere(), 0, 0)];
+}
+
+// The value of type `tp` at `at` as one step, inside path segment `seg` when the render keeps a
+// path; `is_ref`: a reference field, written as a marker when it names a record.
+fn part(c: Ctx, out: vector<Job>, seg: text, tp: integer, at: crt::Pos, ind: integer, is_ref: boolean, target: integer) {
   if c.on {
-    write_pathed(c, ts, tp, at, fmt, ind, o);
-  } else {
-    write_chain(c, ts, tp, at, fmt, ind, o);
+    out += [step(J_PUSH, seg, 0, nowhere(), 0, 0)];
+  }
+  out += [step(if is_ref { J_REF } else { J_VALUE }, "", tp, at, ind, target)];
+  if c.on {
+    out += [step(J_POP, "", 0, nowhere(), 0, 0)];
   }
 }
 
-// `write` with a path kept: the chain written, then the path it started at put back.  Apart, so
-// a value written without a path makes no copy of one.
-fn write_pathed(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
-  saved: vector<text> = [];
-  for seg in c.path {
-    saved += [seg];
-  }
-  write_chain(c, ts, tp, at, fmt, ind, o);
-  c.path = saved;
-}
-
-fn write_chain(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
-  mark = len(c.closers);
-  write_one(c, ts, tp, at, fmt, ind, o);
-  while c.tail_rec != 0 {
-    rec = c.tail_rec;
-    tpos = c.tail_pos;
-    ttp = c.tail_tp;
-    tind = c.tail_ind;
-    c.tail_rec = 0;
-    if c.on && c.tail_pathed {
-      // A chained child is written at the path its field had.
-      c.path = c.tail_path;
-      c.tail_pathed = false;
+// `ShowDb::write`: the value, its parts written from a list of steps rather than by calls, so
+// data of any depth renders (`@FR-F-Render-Child`).
+fn write(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
+  jobs: vector<Job> = [step(J_VALUE, "", tp, at, ind, 0)];
+  while len(jobs) > 0 {
+    k = jobs[len(jobs) - 1]!;
+    jobs.remove(len(jobs) - 1);
+    if k.kind == J_TEXT {
+      o += k.text;
+    } else if k.kind == J_PUSH {
+      c.path += [k.text];
+    } else if k.kind == J_POP {
+      c.path.remove(len(c.path) - 1);
+    } else if k.kind == J_VALUE || !reference_marker(c, k.at, k.target, o) {
+      parts: vector<Job> = [];
+      write_one(c, ts, k.tp, k.at, fmt, k.ind, o, parts);
+      i = len(parts) - 1;
+      while i >= 0 {
+        jobs += [parts[i]!];
+        i -= 1;
+      }
     }
-    write_one(c, ts, ttp, crt::Pos { s: at.s, r: rec, p: tpos }, fmt, tind, o);
-  }
-  while len(c.closers) > mark {
-    o += c.closers[len(c.closers) - 1] ?? "";
-    c.closers.remove(len(c.closers) - 1);
   }
 }
 
-// `write_close`: a frame's closing text — at once, or after the chain its last field started.
-fn close(c: Ctx, o: &text, closing: text) {
-  if c.tail_rec != 0 {
-    c.closers += [closing];
-  } else {
-    o += closing;
-  }
-}
-
-// One value (`ShowDb::write_one`, `loft_show{tp}`).
-fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
+// One value (`ShowDb::write_one`, `loft_show{tp}`): a leaf written to `o`, anything with parts
+// as the steps that write it, appended to `out`.
+fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text, out: vector<Job>) {
   s = at.s;
   r = at.r;
   p = at.p;
@@ -340,71 +350,71 @@ fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: int
     }
   }
   match t.parts[0]! {
-    PtStruct { fields } => show_fields(c, ts, fields, at, fmt, ind, complex, o),
+    PtStruct { fields } => show_fields(c, ts, fields, at, fmt, ind, complex, out),
     PtEnumValue { value: _, fields } => {
       if fmt & 2 != 0 {
-        o += "{{\"{t.name}\":";
-        show_fields(c, ts, fields, at, fmt, ind, complex, o);
-        close(c, o, "}}");
+        tx(out, "{{\"{t.name}\":");
+        show_fields(c, ts, fields, at, fmt, ind, complex, out);
+        tx(out, "}}");
       } else {
-        show_fields(c, ts, fields, at, fmt, ind, complex, o);
+        show_fields(c, ts, fields, at, fmt, ind, complex, out);
       }
     }
-    PtEnum { values: _ } => show_enum(c, ts, t, at, fmt, ind, o),
+    PtEnum { values: _ } => show_enum(c, ts, t, at, fmt, ind, o, out),
     PtVector { content } => {
       if crt::vec_absent(s, r, p) {
         o += "null";
       } else {
-        show_list(c, ts, content, at, fmt, ind, false, o);
+        show_list(c, ts, content, at, fmt, ind, false, out);
       }
     }
     PtArray { content } => {
       if crt::vec_absent(s, r, p) {
         o += "null";
       } else {
-        show_list(c, ts, content, at, fmt, ind, true, o);
+        show_list(c, ts, content, at, fmt, ind, true, out);
       }
     }
     PtHash { content, fields: _ } => {
       if crt::vec_absent(s, r, p) {
         o += "null";
       } else {
-        show_hash(c, ts, tp, content, at, fmt, ind, o);
+        show_hash(c, ts, tp, content, at, fmt, ind, out);
       }
     }
     PtIndex { content, keys: _ } => {
       if crt::vec_absent(s, r, p) {
         o += "null";
       } else {
-        show_keyed_iter(c, ts, 1, tp, content, at, fmt, ind, o);
+        show_keyed_iter(c, ts, 1, tp, content, at, fmt, ind, out);
       }
     }
     PtSorted { content, keys: _ } => {
       if crt::vec_absent(s, r, p) {
         o += "null";
       } else {
-        show_keyed_iter(c, ts, 2, ts[content]!.size, content, at, fmt, ind, o);
+        show_keyed_iter(c, ts, 2, ts[content]!.size, content, at, fmt, ind, out);
       }
     }
     PtOrdered { content, keys: _ } => {
       if crt::vec_absent(s, r, p) {
         o += "null";
       } else {
-        show_keyed_iter(c, ts, 3, 0, content, at, fmt, ind, o);
+        show_keyed_iter(c, ts, 3, 0, content, at, fmt, ind, out);
       }
     }
     PtRadix { content, fields: _ } => {
       if crt::vec_absent(s, r, p) {
         o += "null";
       } else {
-        show_radix(c, ts, content, at, fmt, ind, o);
+        show_radix(c, ts, content, at, fmt, ind, out);
       }
     }
     PtTrie { content, key: _ } => {
       if crt::vec_absent(s, r, p) {
         o += "null";
       } else {
-        show_radix(c, ts, content, at, fmt, ind, o);
+        show_radix(c, ts, content, at, fmt, ind, out);
       }
     }
     PtByte { start, nullable } => { o += crt::show_leaf_in(c.buf, crt::SHOW_BYTE, s, r, p, fmt, start, nullable); }
@@ -417,7 +427,7 @@ fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: int
       child = crt::get_w(8, s, r, p, 0, 0) ?? 0;
       if child != 0 && child_is_value(ts, content) {
         // An out-of-line child that is a value of its own: the record it names.
-        write(c, ts, content, crt::Pos { s: s, r: child, p: 8 }, fmt, ind, o);
+        out += [step(J_VALUE, "", content, crt::Pos { s: s, r: child, p: 8 }, ind, 0)];
       } else {
         o += crt::show_leaf_in(c.buf, crt::SHOW_CHILD, s, r, p, fmt, 0, false);
       }
@@ -429,36 +439,6 @@ fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: int
 // `Stores::child_rec_is_value`: a child record of a type the program names, not a closure's.
 fn child_is_value(ts: vector<ir::DbType>, content: integer) -> boolean {
   ptypes::child_rec_is_value(ts, content)
-}
-
-// `ShowDb::child_value_at` (`@C182`): where the value of the child record `rec` of type
-// `content` lives, as `[position, type]` — a tagged `__nullable<S>`'s payload when its tag says
-// present, nothing when it says absent, and the record itself for any other type.
-fn child_value_at(ts: vector<ir::DbType>, content: integer, s: integer, rec: integer) -> vector<integer> {
-  t = ts[content]!;
-  if !t.name.starts_with("__nullable<") {
-    return [8, content];
-  }
-  values = match t.parts[0]! { PtEnum { values: vs } => vs, _ => [] };
-  v = crt::get_w(crt::W_BYTE, s, rec, 8, 0, 0) ?? 0;
-  if v <= 0 || v > len(values) {
-    return [];
-  }
-  vt = values[v - 1];
-  if vt == null || vt.nr == 65535 {
-    return [];
-  }
-  match ts[vt.nr]!.parts[0]! {
-    PtEnumValue { value: _, fields } => {
-      for f in fields {
-        if f.name == "payload" {
-          return [8 + f.position, f.content];
-        }
-      }
-    }
-    _ => {}
-  }
-  []
 }
 
 // A reference field as a marker its target's pointer replaces at the end of the render
@@ -486,103 +466,50 @@ fn shown_field(f: const ir::DbField) -> boolean {
   f.name != "enum" && !f.name.starts_with("#") && (f.other_indexes[0] ?? 0) != 65535
 }
 
-fn show_fields(c: Ctx, ts: vector<ir::DbType>, fields: vector<ir::DbField>, at: crt::Pos, fmt: integer, ind: integer, complex: boolean, o: &text) {
+fn show_fields(c: Ctx, ts: vector<ir::DbType>, fields: vector<ir::DbField>, at: crt::Pos, fmt: integer, ind: integer, complex: boolean, out: vector<Job>) {
   // The shown fields are read where they lie: a list of them would copy each record.
-  last = -1;
+  any = false;
   for f in fields {
     if shown_field(f) {
-      last = f#index;
+      any = true;
     }
   }
-  any = last >= 0;
   pretty = fmt & 1 != 0;
   json = fmt & 2 != 0;
   lines = pretty && (json || complex);
-  o += "{{";
-  if lines && json && any {
-    nl(o, ind + 1);
-  } else if pretty {
-    o += " ";
-  }
+  tx(out, if lines && json && any { "{{{nl_text(ind + 1)}" } else if pretty { "{{ " } else { "{{" });
   first = true;
   for f in fields {
     if !shown_field(f) {
       continue;
     }
+    lead = "";
     if !first {
-      o += ",";
-      if lines {
-        nl(o, ind + 1);
-      } else if pretty {
-        o += " ";
-      }
+      lead = if lines { ",{nl_text(ind + 1)}" } else if pretty { ", " } else { "," };
     }
     first = false;
-    o += if json { "\"{f.name}\":" } else { "{f.name}:" };
-    if pretty {
-      o += " ";
-    }
-    // The field's name is its segment of the path.
-    if c.on {
-      c.path += [f.name];
-      is_ref = match ts[f.content]?.parts[0] {
-        PtDbRef => true,
-        _ => false,
-      };
-      if is_ref && reference_marker(c, crt::moved(at, f.position), f.target, o) {
-        c.path.remove(len(c.path) - 1);
-        continue;
-      }
-    }
-    // The LAST field's out-of-line child is rendered by `write`'s loop.
-    if f#index == last {
-      content = match ts[f.content]?.parts[0] {
-        PtChildRec { content: ct } => ct,
-        _ => -1,
-      };
-      if content >= 0 && child_is_value(ts, content) {
-        child = crt::get_w(8, at.s, at.r, at.p + f.position, 0, 0) ?? 0;
-        // A linked tagged child continues the chain at its payload when present; an absent one
-        // renders `null` in place (`@C182`).
-        value_at: vector<integer> = if child != 0 { child_value_at(ts, content, at.s, child) } else { [] };
-        if len(value_at) == 2 {
-          c.tail_rec = child;
-          c.tail_pos = value_at[0] ?? 8;
-          c.tail_tp = value_at[1] ?? content;
-          c.tail_ind = ind + 1;
-          if c.on {
-            c.tail_path = [];
-            for seg in c.path {
-              c.tail_path += [seg];
-            }
-            c.tail_pathed = true;
-            c.path.remove(len(c.path) - 1);
-          }
-          continue;
-        }
-      }
-    }
-    write(c, ts, f.content, crt::moved(at, f.position), fmt, ind + 1, o);
-    if c.on {
-      c.path.remove(len(c.path) - 1);
-    }
+    name = if json { "\"{f.name}\":" } else { "{f.name}:" };
+    tx(out, if pretty { "{lead}{name} " } else { "{lead}{name}" });
+    // The field's name is its segment of the path; a reference field is a marker.
+    is_ref = c.on && (match ts[f.content]?.parts[0] {
+      PtDbRef => true,
+      _ => false,
+    });
+    part(c, out, f.name, f.content, crt::moved(at, f.position), ind + 1, is_ref, f.target);
   }
   closing = "";
   if lines && any {
-    closing += "\n";
-    for _ in 0..ind {
-      closing += "  ";
-    }
+    closing = nl_text(ind);
   } else if pretty && !lines {
-    closing += " ";
+    closing = " ";
   }
-  close(c, o, "{closing}}}");
+  tx(out, "{closing}}}");
 }
 
 // An enum `t` by its tag byte: the variant's name, and a struct variant's fields after it; JSON
 // wraps a variant as `{"Name": …}`.  A `__nullable<S>` renders the value its present variant
 // carries.
-fn show_enum(c: Ctx, ts: vector<ir::DbType>, t: ir::DbType, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
+fn show_enum(c: Ctx, ts: vector<ir::DbType>, t: ir::DbType, at: crt::Pos, fmt: integer, ind: integer, o: &text, out: vector<Job>) {
   name = t.name;
   if name == "JsonValue" && (fmt & 2 != 0) {
     ptold: vector<boolean> = [false, false];
@@ -612,7 +539,7 @@ fn show_enum(c: Ctx, ts: vector<ir::DbType>, t: ir::DbType, at: crt::Pos, fmt: i
         PtEnumValue { value: _, fields } => {
           for f in fields {
             if f.name == "payload" {
-              write(c, ts, f.content, crt::moved(at, f.position), fmt, ind, o);
+              out += [step(J_VALUE, "", f.content, crt::moved(at, f.position), ind, 0)];
             }
           }
         }
@@ -638,44 +565,35 @@ fn show_enum(c: Ctx, ts: vector<ir::DbType>, t: ir::DbType, at: crt::Pos, fmt: i
     }
   }
   if fmt & 2 != 0 {
-    o += "{{\"{vt.name}\":";
     if payload {
-      show_fields(c, ts, fields, at, fmt, ind, complex, o);
-      close(c, o, "}}");
+      tx(out, "{{\"{vt.name}\":");
+      show_fields(c, ts, fields, at, fmt, ind, complex, out);
+      tx(out, "}}");
     } else {
-      o += "{{}}}}";
+      o += "{{\"{vt.name}\":{{}}}}";
     }
+  } else if payload {
+    tx(out, "{vt.name} ");
+    show_fields(c, ts, fields, at, fmt, ind, complex, out);
   } else {
     o += vt.name;
-    if payload {
-      o += " ";
-      show_fields(c, ts, fields, at, fmt, ind, complex, o);
-    }
   }
 }
 
 // `loft_show_list`/`loft_show_refs`'s layout: `[`, the elements with `,` between (a new line
-// before each in pretty when the element is a struct), `]`.
-fn open_element(i: integer, fmt: integer, complex_elem: boolean, struct_elem: boolean, ind: integer, o: &text) {
+// before each in pretty when the element is a struct), `]`.  The text before element `i`.
+fn open_element(i: integer, fmt: integer, complex_elem: boolean, struct_elem: boolean, ind: integer) -> text {
   pretty = fmt & 1 != 0;
   if i == 0 {
-    if pretty {
-      if complex_elem {
-        nl(o, ind + 1);
-      } else {
-        o += " ";
-      }
+    if !pretty {
+      return "";
     }
-  } else {
-    o += ",";
-    if pretty {
-      if struct_elem {
-        nl(o, ind + 1);
-      } else {
-        o += " ";
-      }
-    }
+    return if complex_elem { nl_text(ind + 1) } else { " " };
   }
+  if !pretty {
+    return ",";
+  }
+  if struct_elem { ",{nl_text(ind + 1)}" } else { ", " }
 }
 
 fn is_struct(ts: vector<ir::DbType>, tp: integer) -> boolean {
@@ -690,121 +608,74 @@ fn is_struct(ts: vector<ir::DbType>, tp: integer) -> boolean {
   }
 }
 
-fn show_list(c: Ctx, ts: vector<ir::DbType>, elem: integer, at: crt::Pos, fmt: integer, ind: integer, is_array: boolean, o: &text) {
+// A collection's elements, each at its place in `places` (`[s, r, p, s, r, p, …]`), as the
+// steps that write them between `[` and `]`.
+fn show_elements(c: Ctx, ts: vector<ir::DbType>, elem: integer, places: vector<integer>, fmt: integer, ind: integer, out: vector<Job>) {
   e = ts[elem]!;
   complex_elem = fmt & 1 != 0 && e.complex;
   struct_elem = is_struct(ts, elem);
-  o += "[";
+  for i in 0..len(places) / 3 {
+    tx(out, "{if i == 0 { "[" } else { "" }}{open_element(i, fmt, complex_elem, struct_elem, ind)}");
+    part(c, out, "{i}", elem, crt::Pos { s: places[3 * i] ?? 65535, r: places[3 * i + 1] ?? 0, p: places[3 * i + 2] ?? 0 }, ind + 1, false, 0);
+  }
+  tx(out, "{if len(places) == 0 { "[" } else { "" }}{if fmt & 1 != 0 { " " } else { "" }}]");
+}
+
+fn show_list(c: Ctx, ts: vector<ir::DbType>, elem: integer, at: crt::Pos, fmt: integer, ind: integer, is_array: boolean, out: vector<Job>) {
+  size = ts[elem]!.size;
   got = crt::null_ref();
+  places: vector<integer> = [];
   for i in 0..crt::vec_len(at.s, at.r, at.p) {
-    open_element(i, fmt, complex_elem, struct_elem, ind, o);
     if is_array {
       crt::array_get(got, at.s, at.r, at.p, i);
     } else {
-      crt::vec_get(got, at.s, at.r, at.p, e.size, i);
+      crt::vec_get(got, at.s, at.r, at.p, size, i);
     }
-    if c.on {
-      c.path += ["{i}"];
-    }
-    write(c, ts, elem, crt::Pos { s: got[0] ?? 65535, r: got[1] ?? 0, p: got[2] ?? 0 }, fmt, ind + 1, o);
-    if c.on {
-      c.path.remove(len(c.path) - 1);
-    }
+    places += [got[0] ?? 65535, got[1] ?? 0, got[2] ?? 0];
   }
-  if fmt & 1 != 0 {
-    o += " ";
-  }
-  o += "]";
+  show_elements(c, ts, elem, places, fmt, ind, out);
 }
 
 // A hash in key order (`hash::records_sorted`), its entries held outside the store, as the Rust
 // renderer holds them.
-fn show_hash(c: Ctx, ts: vector<ir::DbType>, tp: integer, elem: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
-  e = ts[elem]!;
-  complex_elem = fmt & 1 != 0 && e.complex;
-  struct_elem = is_struct(ts, elem);
-  o += "[";
-  refs = crt::hash_refs(at.s, at.r, at.p, tp);
-  for i in 0..len(refs) / 3 {
-    open_element(i, fmt, complex_elem, struct_elem, ind, o);
-    if c.on {
-      c.path += ["{i}"];
-    }
-    write(c, ts, elem, crt::Pos { s: refs[3 * i] ?? 65535, r: refs[3 * i + 1] ?? 0, p: refs[3 * i + 2] ?? 0 }, fmt, ind + 1, o);
-    if c.on {
-      c.path.remove(len(c.path) - 1);
-    }
-  }
-  if fmt & 1 != 0 {
-    o += " ";
-  }
-  o += "]";
+fn show_hash(c: Ctx, ts: vector<ir::DbType>, tp: integer, elem: integer, at: crt::Pos, fmt: integer, ind: integer, out: vector<Job>) {
+  show_elements(c, ts, elem, crt::hash_refs(at.s, at.r, at.p, tp), fmt, ind, out);
 }
 
-fn show_keyed_iter(c: Ctx, ts: vector<ir::DbType>, on: integer, arg: integer, elem: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
-  e = ts[elem]!;
-  complex_elem = fmt & 1 != 0 && e.complex;
-  struct_elem = is_struct(ts, elem);
-  o += "[";
+fn show_keyed_iter(c: Ctx, ts: vector<ir::DbType>, on: integer, arg: integer, elem: integer, at: crt::Pos, fmt: integer, ind: integer, out: vector<Job>) {
   st = crt::keyed_iterate(at.s, at.r, at.p, on, arg, 0, 0);
   oa: vector<integer> = [0, 0, 0, 0];
-  i = 0;
+  places: vector<integer> = [];
   while true {
     crt::keyed_step(oa, st, at.s, at.r, at.p, on, arg);
     st = oa[3] ?? 0;
-    ep = crt::Pos { s: oa[0] ?? 65535, r: oa[1] ?? 0, p: oa[2] ?? 0 };
-    if ep.r == 0 {
+    if (oa[1] ?? 0) == 0 {
       break;
     }
-    open_element(i, fmt, complex_elem, struct_elem, ind, o);
-    if c.on {
-      c.path += ["{i}"];
-    }
-    write(c, ts, elem, ep, fmt, ind + 1, o);
-    if c.on {
-      c.path.remove(len(c.path) - 1);
-    }
-    i += 1;
+    places += [oa[0] ?? 65535, oa[1] ?? 0, oa[2] ?? 0];
   }
-  if fmt & 1 != 0 {
-    o += " ";
-  }
-  o += "]";
+  show_elements(c, ts, elem, places, fmt, ind, out);
 }
 
-fn show_radix(c: Ctx, ts: vector<ir::DbType>, elem: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
-  e = ts[elem]!;
-  complex_elem = fmt & 1 != 0 && e.complex;
-  struct_elem = is_struct(ts, elem);
-  o += "[";
+// A spatial or a trie in key order: a snapshot's elements, which are the collection's own
+// records, so they are still there when the steps write them after the snapshot is freed.
+fn show_radix(c: Ctx, ts: vector<ir::DbType>, elem: integer, at: crt::Pos, fmt: integer, ind: integer, out: vector<Job>) {
   oa: vector<integer> = [0, 0, 0, 0];
   none: vector<integer> = [];
   crt::radix_snap(oa, at.s, at.r, at.p, 0, 0, none, null);
   sx = crt::Pos { s: oa[0] ?? 65535, r: oa[1] ?? 0, p: oa[2] ?? 0 };
   it = crt::scratch_iterate(sx.s, sx.r, sx.p);
-  i = 0;
+  places: vector<integer> = [];
   while true {
     crt::scratch_step(oa, it, sx.s, sx.r, sx.p, false);
     it = oa[3] ?? 0;
-    ep = crt::Pos { s: oa[0] ?? 65535, r: oa[1] ?? 0, p: oa[2] ?? 0 };
-    if ep.r == 0 {
+    if (oa[1] ?? 0) == 0 {
       break;
     }
-    open_element(i, fmt, complex_elem, struct_elem, ind, o);
-    if c.on {
-      c.path += ["{i}"];
-    }
-    write(c, ts, elem, ep, fmt, ind + 1, o);
-    if c.on {
-      c.path.remove(len(c.path) - 1);
-    }
-    i += 1;
+    places += [oa[0] ?? 65535, oa[1] ?? 0, oa[2] ?? 0];
   }
   if sx.r != 0 {
     crt::free_scratch(sx.s, sx.r, sx.p);
   }
-  if fmt & 1 != 0 {
-    o += " ";
-  }
-  o += "]";
+  show_elements(c, ts, elem, places, fmt, ind, out);
 }
