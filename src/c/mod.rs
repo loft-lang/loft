@@ -4636,9 +4636,13 @@ fn c_binding(cx: &Cx, d: u32) -> Result<(String, String), String> {
         match arg {
             CArg::Scalar => args.push(format!("({ct}) a{i}")),
             CArg::TextPointer => {
-                let _ = writeln!(body, "    char *s{i} = loft_cstr_own(cx, a{i});");
+                // Up to 512 bytes in the call's frame (plans/244 C1, `loft_cstr_in`).
+                let _ = writeln!(
+                    body,
+                    "    char r{i}[512];\n    char *s{i} = loft_cstr_in(cx, a{i}, r{i}, sizeof r{i});"
+                );
                 args.push(format!("s{i}"));
-                frees.push(format!("    free(s{i});"));
+                frees.push(format!("    loft_scratch_end(s{i}, r{i});"));
             }
             // A vector crosses as its element pointer, and a count where the C signature has
             // one (@C107), exactly as the interpreter's `c_call` hands them.
