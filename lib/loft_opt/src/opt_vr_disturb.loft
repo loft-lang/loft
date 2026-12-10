@@ -21,6 +21,7 @@ use binds;
 use opt_length;
 use opt_vr_shape;
 use opt_vr_leaves;
+use opt_vr_fnvalue;
 
 pub const ANY = 4294967295;
 
@@ -258,7 +259,7 @@ fn type_def_nr(t: ir::TypeT) -> integer {
 }
 
 // The producers of one body (`disturbed_param_places`), into `out` as `[v, f, depth, …]`.
-fn producers(b: ir::Bundle, def: ir::Definition, n: ir::Node, out: vector<integer>) {
+fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer>) {
   u = loop_shape::unspan(n);
   match u {
     NdCall { def_nr, args } => {
@@ -281,7 +282,7 @@ fn producers(b: ir::Bundle, def: ir::Definition, n: ir::Node, out: vector<intege
               } else {
                 tp = -1;
                 if loop_shape::unspan(args[0]!) is NdVar {
-                  td = type_def_nr(def.variables.variables[opt_vr_shape::var_of(args[0]!)]!.type_def[0] ?? ir::TyVoid);
+                  td = type_def_nr(vars.variables[opt_vr_shape::var_of(args[0]!)]!.type_def[0] ?? ir::TyVoid);
                   tp = if td >= 0 { b.data.definitions[td]!.known_type } else { -1 };
                 } else if len(args) > 1 {
                   tp = int_of(args[1]!) ?? -1;
@@ -304,7 +305,7 @@ fn producers(b: ir::Bundle, def: ir::Definition, n: ir::Node, out: vector<intege
       }
       if nm == "OpHashRemove" && len(args) > 0 {
         p = named_place(b, args[0]!);
-        if p.v >= 0 && p.f == ANY && p.depth == 0 && is_keyed_type(def.variables.variables[p.v]!.type_def[0] ?? ir::TyVoid) {
+        if p.v >= 0 && p.f == ANY && p.depth == 0 && is_keyed_type(vars.variables[p.v]!.type_def[0] ?? ir::TyVoid) {
           add(out, p, REMOVED);
         }
       }
@@ -356,7 +357,7 @@ fn producers(b: ir::Bundle, def: ir::Definition, n: ir::Node, out: vector<intege
     _ => {},
   }
   for k in el_kids(u) {
-    producers(b, def, k, out);
+    producers(b, vars, k, out);
   }
 }
 
@@ -390,6 +391,9 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
   work: vector<integer> = [];
   // The forward edges `[callee, slot, caller, base_v, base_f, base_depth, …]`.
   fwd: vector<integer> = [];
+  have_targets = false;
+  targets = opt_vr_fnvalue::Targets { callee: [], caller: [], start: [], count: [], codes: [], taken: [] };
+  ops = own::ops_of(b);
   for def in b.data.definitions {
     d = def#index;
     if !binds::is_loft_defined(def) {
@@ -397,7 +401,8 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
     }
     if len(def.attributes) > 0 && len(def.code) > 0 && !(def.code[0]! is NdNull) {
       raw: vector<integer> = [];
-      producers(b, def, def.code[0]!, raw);
+      producers(b, def.variables, def.code[0]!, raw);
+      released_slots(b, def.code[0]!, false, raw);
       // `disturbed_param_places` records the growths, then the removals, then the overwrites:
       // a place two events reach keeps the first one's cause unless the other is a removal.
       for cause in [GROWN, REMOVED, OVERWRITTEN, RELEASED] {
@@ -411,6 +416,17 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
         }
       }
       fw_walk(b, def, d, def.code[0]!, fwd);
+      if def.closure_record >= 0 && def.closure_record < opt_vr_fnvalue::NONE {
+        capture_places(b, d, out, work, fwd);
+      }
+      if has_fn_var(def.variables) {
+        if !have_targets {
+          targets = opt_vr_fnvalue::targets_of(b);
+          ops = own::ops_of(b);
+          have_targets = true;
+        }
+        through_fn_values(b, d, own::function_defs(b, d, ops), targets, out, work, fwd);
+      }
     }
   }
   for _ in 0..1000000 {
@@ -451,12 +467,241 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
   if env_variable("LOFT_TRACE_DISTURB") != null {
     for e in out {
       def = b.data.definitions[e.d]!;
-      pname = def.variables.variables[e.slot]!.name;
+      pname = if e.slot >= opt_vr_fnvalue::CAPTURE { "capture+{(e.slot - opt_vr_fnvalue::CAPTURE) * 4}" } else { def.variables.variables[e.slot]!.name };
       field = if e.f == ANY { "whole" } else { "+{e.f}" };
       eprintln("[disturb] {def.name} {cause_name(e.cause)} through parameter `{pname}` ({field}, depth {e.depth})");
     }
   }
   out
+}
+
+// port: disturbance.rs fn homed_payload_pos — the payload's byte offset in a `__nullable<τ>` slot
+// (schema row `kt`) whose payload is a record of its own: the `Some` variant's `payload` field
+// holds a child record (`PtChildRec`, the layout `Data::payload_has_home` gives it).  -1 for an
+// inline payload.
+fn homed_payload_pos(b: ir::Bundle, kt: integer) -> integer {
+  syn = -1;
+  for def in b.data.definitions {
+    if def.known_type == kt && def.name.starts_with("__nullable<") {
+      syn = def#index;
+      break;
+    }
+  }
+  if syn < 0 {
+    return -1;
+  }
+  for c in b.data.definitions {
+    if c.parent != syn || c.def_type != 4 || c.name != "Some" {
+      continue;
+    }
+    skt = c.known_type;
+    if skt < 0 || skt >= len(b.types) || len(b.types[skt].parts) == 0 {
+      return -1;
+    }
+    fields: vector<ir::DbField> = match b.types[skt].parts[0]! { PtStruct { fields } => fields, PtEnumValue { value: _, fields } => fields, _ => [] };
+    for fl in fields {
+      if fl.name == "payload" {
+        ct = fl.content;
+        homed = ct >= 0 && ct < len(b.types) && len(b.types[ct].parts) > 0 && (b.types[ct].parts[0]! is PtChildRec);
+        return if homed { fl.position } else { -1 };
+      }
+    }
+    return -1;
+  }
+  -1
+}
+
+fn same_slot(p: Place, q: Place) -> boolean {
+  p.v == q.v && p.f == q.f && p.depth == q.depth
+}
+
+// port: disturbance.rs fn value_write_clears — does the `OpClearKeyed` at `ops[i]` open a VALUE
+// write: the first `OpSetEnum` of the same slot after it writes a present discriminant?  Such a
+// slot is overwritten, not emptied.
+fn opens_value_write(b: ir::Bundle, ops: vector<ir::Node>, i: integer) -> boolean {
+  slot = match loop_shape::unspan(ops[i]!) {
+    NdCall { def_nr, args } => if def_name(b, def_nr) == "OpClearKeyed" && len(args) > 0 { named_place(b, args[0]!) } else { no_place() },
+    _ => no_place(),
+  };
+  if slot.v < 0 {
+    return false;
+  }
+  for k in i + 1..len(ops) {
+    match loop_shape::unspan(ops[k]!) {
+      NdCall { def_nr, args } => {
+        if def_name(b, def_nr) == "OpSetEnum" && len(args) > 0 && same_slot(named_place(b, args[0]!), slot) {
+          return len(args) > 2 && match loop_shape::unspan(args[2]!) { NdEnum { ord, tp: _ } => ord != 0, _ => false };
+        }
+      },
+      _ => {},
+    }
+  }
+  false
+}
+
+// port: disturbance.rs fn cleared_tagged_slots, as `disturbed_param_places` reads it
+// (`@FR-H-Removed`, `@FR-B-OutOfLine`): a null written into a tagged `__nullable<τ>` slot whose
+// payload is a record of its own frees that record, so a view of the payload ends — the place
+// `(slot, field + payload offset)`, RELEASED.  A slot that a value write clears first stays.
+fn released_slots(b: ir::Bundle, n: ir::Node, value_write: boolean, raw: vector<integer>) {
+  u = loop_shape::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      if def_name(b, def_nr) == "OpClearKeyed" && len(args) == 2 && !value_write {
+        kt = int_of(args[1]!) ?? -1;
+        if kt >= 0 && kt < len(b.types) && b.types[kt].name.starts_with("__nullable<") {
+          p = named_place(b, args[0]!);
+          pos = homed_payload_pos(b, kt);
+          if p.v >= 0 && pos >= 0 && p.f != ANY {
+            raw += [p.v, p.f + pos, p.depth, RELEASED];
+          }
+        }
+      }
+    },
+    _ => {},
+  }
+  ops: vector<ir::Node> = match u {
+    NdBlock { block } => block[0]!.operators,
+    NdInsert { items } => items,
+    _ => {
+      for k in el_kids(u) {
+        released_slots(b, k, false, raw);
+      }
+      return;
+    },
+  };
+  for op in ops {
+    released_slots(b, op, opens_value_write(b, ops, op#index), raw);
+  }
+}
+
+fn has_fn_var(f: ir::Function) -> boolean {
+  for x in f.variables {
+    if opt_vr_fnvalue::is_fn_type(x.type_def[0] ?? ir::TyVoid) {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_param(f: ir::Function, v: integer) -> boolean {
+  v >= 0 && v < len(f.variables) && f.variables[v]!.argument
+}
+
+// port: disturbance.rs fn closure_capture_places — a closure's events on what it CAPTURED,
+// read off its capture view, each place's slot the capture's; and the calls that hand a
+// captured place on, as forward edges.
+fn capture_places(b: ir::Bundle, d: integer, out: vector<DPlace>, work: vector<integer>, fwd: vector<integer>) {
+  cv = opt_vr_fnvalue::capture_view(b, d);
+  if cv == null {
+    return;
+  }
+  raw: vector<integer> = [];
+  producers(b, cv.vars, cv.code, raw);
+  for cause in [GROWN, REMOVED, OVERWRITTEN, RELEASED] {
+    for r in raw {
+      if r#index % 4 == 0 && raw[r#index + 3]! == cause {
+        slot = opt_vr_fnvalue::slot_of(cv, r);
+        if slot >= 0 {
+          dp = raw[r#index + 2]!;
+          if record(out, d, slot, raw[r#index + 1]!, dp, dp, cause, false) {
+            work += [d, slot, raw[r#index + 1]!];
+          }
+        }
+      }
+    }
+  }
+  cap_fw_walk(b, cv, d, cv.code, fwd);
+}
+
+fn cap_fw_walk(b: ir::Bundle, cv: opt_vr_fnvalue::CapView, d: integer, n: ir::Node, fwd: vector<integer>) {
+  u = loop_shape::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[def_nr]!) {
+        for a in args {
+          p = call_arg_place(b, a);
+          slot = opt_vr_fnvalue::slot_of(cv, p.v);
+          if slot >= 0 {
+            fwd += [def_nr, a#index, d, slot, p.f, p.depth];
+          }
+        }
+      }
+    },
+    _ => {},
+  }
+  for k in el_kids(u) {
+    cap_fw_walk(b, cv, d, k, fwd);
+  }
+}
+
+// port: disturbance.rs fn through_fn_values — the calls through a FUNCTION VALUE in `d`'s body.
+// A value that holds one definition, or a parameter every call hands named functions
+// (`fn_param_targets`), forwards those definitions' facts to the parameters it is handed and to
+// the ones a closure captured; a value that may hold any may grow or remove from every heap
+// value it is handed, so each place rooted at `d`'s own parameter is answered, opaque.
+fn through_fn_values(b: ir::Bundle, d: integer, defs: own::Defs, targets: opt_vr_fnvalue::Targets, out: vector<DPlace>, work: vector<integer>, fwd: vector<integer>) {
+  def = b.data.definitions[d]!;
+  fv_walk(b, def, d, def.code[0]!, defs, targets, out, work, fwd);
+}
+
+fn forward_args(b: ir::Bundle, f: ir::Function, t: integer, d: integer, args: vector<ir::Node>, fwd: vector<integer>) {
+  for a in args {
+    p = call_arg_place(b, a);
+    if is_param(f, p.v) {
+      fwd += [t, a#index, d, p.v, p.f, p.depth];
+    }
+  }
+}
+
+fn fv_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, defs: own::Defs, targets: opt_vr_fnvalue::Targets, out: vector<DPlace>, work: vector<integer>, fwd: vector<integer>) {
+  u = loop_shape::unspan(n);
+  match u {
+    NdCallRef { var: fv, args } => {
+      f = def.variables;
+      t0 = own::fnref_target(defs, fv);
+      target = if t0 != null && t0 >= 0 && t0 < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[t0]!) { t0 } else { -1 };
+      handed: vector<integer> = [];
+      if target < 0 && is_param(f, fv) && env_variable("LOFT_NO_FN_PARAM_TARGETS") == null {
+        handed = opt_vr_fnvalue::targets(b, targets, d, fv) ?? [];
+      }
+      if target < 0 && len(handed) > 0 {
+        for t in handed {
+          forward_args(b, f, t, d, args, fwd);
+        }
+      } else if target >= 0 {
+        forward_args(b, f, target, d, args, fwd);
+        for c in defs.cap_fn {
+          if c == fv {
+            off = defs.cap_off[c#index] ?? 0;
+            cvar = defs.cap_var[c#index] ?? -1;
+            if is_param(f, cvar) && off >= 0 {
+              fwd += [target, opt_vr_fnvalue::CAPTURE + off / 4, d, cvar, ANY, 0];
+            }
+          }
+        }
+      } else {
+        params = opt_vr_fnvalue::fn_params(f.variables[fv]!.type_def[0] ?? ir::TyVoid);
+        for a in args {
+          i = a#index;
+          if i >= len(params) || !opt_vr_fnvalue::may_be_disturbed(b, params[i]!) {
+            continue;
+          }
+          p = call_arg_place(b, a);
+          if is_param(f, p.v) {
+            pc = compose(p, ANY, 0);
+            if record(out, d, pc.v, pc.f, pc.depth, pc.depth, REMOVED, true) {
+              work += [d, pc.v, pc.f];
+            }
+          }
+        }
+      }
+    },
+    _ => {},
+  }
+  for k in el_kids(u) {
+    fv_walk(b, def, d, k, defs, targets, out, work, fwd);
+  }
 }
 
 fn fw_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, fwd: vector<integer>) {

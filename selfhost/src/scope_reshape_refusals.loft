@@ -7,8 +7,13 @@
 // into it, where the callee disturbs the container while the reference names an element of it.
 // Checked at the call site, the only place the two arguments are known to name one store.
 //
+// A call through a FUNCTION VALUE (`CallRef`, `@C187`) is the same call: where one definition is
+// all the value can hold, that definition's places answer, its captures included; where it may
+// hold any, every heap value it is handed may be grown or removed from.
+//
 // Where the port differs from Rust:
-// - a call through a function value (`CallRef`, `@C187`) is not checked yet;
+// - the image does not carry `is_amp_container_link`, so a `&` container link handed to a
+//   function value nothing is known of counts as a plain variable, a copy, and is not refused;
 // - the places are `opt_vr_disturb::params_map`'s alone.  Rust also unions `removed_params_map`,
 //   the removals through a bare `&vector` parameter, which the disturbance map carries too
 //   while `LOFT_NO_CALLEE_DISTURB` is unset;
@@ -20,6 +25,7 @@ use ir;
 use scope_fn;
 use own;
 use opt_vr_disturb;
+use opt_vr_fnvalue;
 use scope_view_walk;
 use scope_param_handoff;
 use cgen_names;
@@ -423,30 +429,54 @@ struct Ctx {
   f: ir::Function,
   file: text,
   body: ir::Node,
-  copies: vector<integer>
+  copies: vector<integer>,
+  // `collect_fnref_targets` and `collect_fnref_captures` of the body (`own::function_defs`).
+  defs: own::Defs
 }
 
-// port: reshape_refusals.rs fn def_reshape_hazards, producer (2), for a direct call.
-fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, out: vector<scope_param_handoff::HandoffRefusal>) {
+// The definition a function value holds, or -1 (none known, or two).
+fn fn_value_target(cx: Ctx, fv: integer) -> integer {
+  t = own::fnref_target(cx.defs, fv);
+  if t == null || t < 0 || t >= len(cx.b.data.definitions) { -1 } else { t }
+}
+
+// port: reshape_refusals.rs fn def_reshape_hazards, producer (2): a call handed a container and a
+// reference into it.  `via` is the function value a `CallRef` calls through, -1 for a direct call;
+// `callee` is -1 where that value's definition is not known.
+fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, via: integer, out: vector<scope_param_handoff::HandoffRefusal>) {
   b = cx.b;
   f = cx.f;
-  if callee < 0 || callee >= len(b.data.definitions) {
+  known = callee >= 0 && callee < len(b.data.definitions);
+  if !known && via < 0 {
     return;
   }
-  cdef = b.data.definitions[callee]!;
+  cdef = if known { b.data.definitions[callee]! } else { b.data.definitions[cx.d_nr]! };
+  // The parameter types the call hands its arguments to: the definition's, or the function
+  // value's own type where the definition is not known.
+  unknown_params: vector<ir::TypeT> = if !known { opt_vr_fnvalue::fn_params(f.variables[via]!.type_def[0] ?? ir::TyVoid) } else { [] };
   places: vector<CPlace> = [];
   opaque: vector<integer> = [];
-  for e in cx.dmap {
-    if e.d != callee {
-      continue;
+  if known {
+    for e in cx.dmap {
+      if e.d != callee {
+        continue;
+      }
+      // A container inside an element of the parameter is left to the materialise; only a
+      // removal keeps the reach it had when the map named the whole parameter.
+      if e.depth == 0 || e.cause == opt_vr_disturb::REMOVED || e.cause == opt_vr_disturb::RELEASED {
+        places += [CPlace { slot: e.slot, f: e.f, cause: e.cause, depth: e.depth, deepest: e.deepest }];
+      }
+      if e.opaque {
+        opaque += [e.slot, e.f];
+      }
     }
-    // A container inside an element of the parameter is left to the materialise; only a
-    // removal keeps the reach it had when the map named the whole parameter.
-    if e.depth == 0 || e.cause == opt_vr_disturb::REMOVED || e.cause == opt_vr_disturb::RELEASED {
-      places += [CPlace { slot: e.slot, f: e.f, cause: e.cause, depth: e.depth, deepest: e.deepest }];
-    }
-    if e.opaque {
-      opaque += [e.slot, e.f];
+  } else {
+    // Nothing is known of the callee: every heap value it is handed may be grown or removed
+    // from, the removal being the one the author can act on.
+    for pt in unknown_params {
+      if opt_vr_fnvalue::may_be_disturbed(b, pt) {
+        places += [CPlace { slot: pt#index, f: ANY, cause: opt_vr_disturb::REMOVED, depth: 0, deepest: 0 }];
+      }
     }
   }
   if len(places) == 0 {
@@ -465,10 +495,23 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, o
   reported: vector<integer> = [];
   for pl in places {
     k = pl.slot;
-    if k < 0 || k >= len(args) {
-      continue;
+    captured = k >= opt_vr_fnvalue::CAPTURE;
+    // The place the callee disturbs, as the caller names it: an argument, or a local the
+    // closure captured.
+    base = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
+    if !captured {
+      if k < 0 || k >= len(args) {
+        continue;
+      }
+      base = opt_vr_disturb::call_arg_place(b, args[k]!);
+    } else if via >= 0 {
+      off = (k - opt_vr_fnvalue::CAPTURE) * 4;
+      for c in cx.defs.cap_fn {
+        if c == via && (cx.defs.cap_off[c#index] ?? -1) == off {
+          base = opt_vr_disturb::Place { v: cx.defs.cap_var[c#index] ?? -1, f: ANY, depth: 0 };
+        }
+      }
     }
-    base = opt_vr_disturb::call_arg_place(b, args[k]!);
     if base.v < 0 {
       continue;
     }
@@ -480,12 +523,15 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, o
     at_deepest = base.depth + pl.deepest;
     for arg in args {
       j = arg#index;
-      if j == k || scope_fn::has(reported, k * 65536 + j) || j >= len(cdef.attributes) {
+      if j == k || scope_fn::has(reported, k * 65536 + j) {
         continue;
       }
       // Only a parameter that can NAME an element is a hazard; a scalar `&` parameter links to
       // the element itself (@FR-B-Ref-Lvalue), and a `&text` one handed a text place too.
-      ptype = cdef.attributes[j]!.typedef[0] ?? ir::TyVoid;
+      if known && j >= len(cdef.attributes) || !known && j >= len(unknown_params) {
+        continue;
+      }
+      ptype = if known { cdef.attributes[j]!.typedef[0] ?? ir::TyVoid } else { unknown_params[j]! };
       ref_inner = match scope_fn::base(ptype) { TyRefVar { inner } => inner, _ => ir::TyVoid };
       is_link = scope_fn::base(ptype) is TyRefVar;
       text_place_link = is_link && (scope_fn::base(ref_inner) is TyText) && is_store_text_arg(b, arg);
@@ -499,6 +545,11 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, o
         continue;
       }
       tv = target_var(b, arg);
+      // @C187 — an unknown callee is answered for the reference the CALL names: a projection,
+      // or a `&` link.  A plain variable is a copy wherever a write can reach it.
+      if !known && tv >= 0 && !(f.variables[tv]!.amp_link || is_place_link(f, tv)) {
+        continue;
+      }
       if tv >= 0 && scope_fn::has(cx.copies, tv) {
         continue;
       }
@@ -513,28 +564,66 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, o
           continue;
         }
       }
-      if len(cdef.code) > 0 && !(scope_fn::unspan(cdef.code[0]!) is NdNull) && scope_view_walk::param_dead(b, cdef.code[0]!, cdef.variables, cx.dmap, j, k, pl.f) {
+      if known && param_dead(cx, callee, k, j, pl.f) {
         continue;
       }
       reported += [k * 65536 + j];
-      out += [scope_param_handoff::HandoffRefusal { file: cx.file, line: line, message: message(cx, cdef, pl, k, j, pv, opaque) }];
+      out += [scope_param_handoff::HandoffRefusal { file: cx.file, line: line, message: message(cx, known, cdef, via, pl, k, j, pv, opaque) }];
     }
   }
 }
 
-fn message(cx: Ctx, cdef: ir::Definition, pl: CPlace, k: integer, j: integer, pv: integer, opaque: vector<integer>) -> text {
+// `view_walk::is_place_link`: a local `&` link to a scalar or text place.
+fn is_place_link(f: ir::Function, v: integer) -> boolean {
+  !f.variables[v]!.argument && (scope_fn::base(f.variables[v]!.type_def[0] ?? ir::TyVoid) is TyRefVar)
+}
+
+// `param_dead_at_disturbance`: is parameter `j` of the callee dead wherever it disturbs place
+// `(k, fld)`?  A captured place is a variable of the closure's capture view.
+fn param_dead(cx: Ctx, callee: integer, k: integer, j: integer, fld: integer) -> boolean {
+  cdef = cx.b.data.definitions[callee]!;
+  if len(cdef.code) == 0 || (scope_fn::unspan(cdef.code[0]!) is NdNull) {
+    return false;
+  }
+  if k < opt_vr_fnvalue::CAPTURE {
+    return scope_view_walk::param_dead(cx.b, cdef.code[0]!, cdef.variables, cx.dmap, j, k, fld);
+  }
+  cv = opt_vr_fnvalue::capture_view(cx.b, callee);
+  if cv == null {
+    return false;
+  }
+  c = opt_vr_fnvalue::var_of_slot(cv!, k);
+  c >= 0 && scope_view_walk::param_dead(cx.b, cv!.code, cv!.vars, cx.dmap, j, c, fld)
+}
+
+fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPlace, k: integer, j: integer, pv: integer, opaque: vector<integer>) -> text {
   cname = scope_fn::name(cx.f, pv);
-  fname = "`{cgen_names::original_name(cdef)}`";
-  cparam = "`{cdef.attributes[k]!.name}`";
-  vparam = "`{cdef.attributes[j]!.name}`";
-  head = "cannot pass both `{cname}` and a reference into it to {fname}";
+  captured = k >= opt_vr_fnvalue::CAPTURE;
+  // The callee as the call names it, and its parameters as the reason names them.
+  to = "";
+  fname = "";
+  if via < 0 {
+    to = "`{cgen_names::original_name(cdef)}`";
+    fname = to;
+  } else {
+    g = scope_fn::name(cx.f, via);
+    to = "`{g}`";
+    fname = if !known { to } else if cdef.name.starts_with("n___lambda_") { "the lambda `{g}` holds" } else { "`{cgen_names::original_name(cdef)}`, which `{g}` holds," };
+  }
+  cparam = if known && !captured && k < len(cdef.attributes) { "`{cdef.attributes[k]!.name}`" } else { "`{cname}`" };
+  vparam = if known && j < len(cdef.attributes) { "`{cdef.attributes[j]!.name}`" } else { "the reference" };
+  head = if captured { "cannot pass a reference into `{cname}`, which {to} captures, to {to}" } else { "cannot pass both `{cname}` and a reference into it to {to}" };
   is_opaque = false;
   for o in opaque {
     if o#index % 2 == 0 && o == pl.slot && opaque[o#index + 1]! == pl.f {
       is_opaque = true;
     }
   }
-  reason = if is_opaque {
+  // An overwrite moves no element: it releases the old value's records, so the cure is a value
+  // that does not live inside the container.
+  reason = if !known {
+    "{fname} holds a function this call cannot see into, which may grow or remove from `{cname}` while the reference names an element of it, so a write through the reference would be lost. Pass the INDEX instead and read the element again after the call"
+  } else if is_opaque {
     cp = if pl.f == ANY { cparam } else { "a part of {cparam}" };
     "{fname} hands {cp} to a function value it cannot see into, which may grow or remove from it while {vparam} still references an element of it, so a write through {vparam} would be lost. Pass the INDEX instead and read the element again after the call"
   } else if pl.cause == opt_vr_disturb::RELEASED {
@@ -554,7 +643,12 @@ fn message(cx: Ctx, cdef: ir::Definition, pl: CPlace, k: integer, j: integer, pv
 fn walk_lined(cx: Ctx, n: ir::Node, line: integer, out: vector<scope_param_handoff::HandoffRefusal>) {
   u = scope_fn::unspan(n);
   match u {
-    NdCall { def_nr, args } => check_call(cx, def_nr, args, line, out),
+    NdCall { def_nr, args } => check_call(cx, def_nr, args, line, -1, out),
+    NdCallRef { var, args } => {
+      if env_variable("LOFT_NO_FN_VALUE_RESHAPE") == null {
+        check_call(cx, fn_value_target(cx, var), args, line, var, out);
+      }
+    },
     _ => {}
   }
   stmts: vector<ir::Node> = match u {
@@ -578,6 +672,15 @@ fn walk_lined(cx: Ctx, n: ir::Node, line: integer, out: vector<scope_param_hando
   }
 }
 
+fn has_fn_var(f: ir::Function) -> boolean {
+  for x in f.variables {
+    if opt_vr_fnvalue::is_fn_type(x.type_def[0] ?? ir::TyVoid) {
+      return true;
+    }
+  }
+  false
+}
+
 // The call-site refusals of `@FR-B-Ref-Reshape` for every definition from `std_end` on, sorted
 // by line and message, duplicates dropped.
 pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_param_handoff::HandoffRefusal> {
@@ -586,13 +689,15 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_param_hand
     return out;
   }
   dmap = opt_vr_disturb::params_map(b);
+  ops = own::ops_of(b);
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
     if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
       continue;
     }
     code = def.code[0]!;
-    cx = Ctx { b: b, dmap: dmap, d_nr: d_nr, f: def.variables, file: def.position.file, body: code, copies: own_copies(b, code, def.variables) };
+    defs = if has_fn_var(def.variables) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
+    cx = Ctx { b: b, dmap: dmap, d_nr: d_nr, f: def.variables, file: def.position.file, body: code, copies: own_copies(b, code, def.variables), defs: defs };
     mine: vector<scope_param_handoff::HandoffRefusal> = [];
     walk_lined(cx, code, def.position.line, mine);
     // Sorted by line, then message; a repeat dropped.
