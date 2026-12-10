@@ -342,6 +342,23 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
       el_vars::set_skip_free(vars, cell, "slot_cell_argument");
       return ir::NdInsert { items: [el_ir::v_set(cell, el::cl(e, "OpSlotTag", [slot_field])), el::cl(e, "OpCreateStack", [ir::NdVar { n: cell }])] };
     }
+    // `Parser::call_args`' refusal (`@FR-F-ParamRef`, `@FR-H-WriteLocked-Static`): a `&`
+    // argument is a PLACE of the caller — a variable or what one reads into.  A literal, a
+    // call's answer, a projection off either, a branch and a constant or its element or field
+    // are not: the callee's write would land in a temporary, or in the read-only constant
+    // store.  A text argument keeps its work copy, as Rust's arm does; a tuple parameter is
+    // refused by its own arm below.
+    tuple_param = match el_types::base(inner) { TyTuple => true, TyReference { n: tpn } => starts_with(el::def(e, tpn).name, "__tuple<"), _ => false };
+    // (A scalar field or element — `p.x`, a narrow one included — is a place when what it is
+    // read off is one: `is_amp_place`'s getter arm.)
+    get_base = match place { NdCall { def_nr: gbd, args: gba } => if starts_with(el::def(e, gbd).name, "OpGet") && len(gba) > 0 { el_ir::unspan(gba[0]!) } else { ir::NdNull }, _ => ir::NdNull };
+    on_place = !(get_base is NdNull) && (is_place_read(e, get_base) || place_root(e, get_base) >= 0);
+    if !(el_types::base(inner) is TyText) && !tuple_param && !on_place && !is_place_read(e, place) && place_root(e, place) < 0 && !calls(e, place, "OpRefFromChildRec") {
+      if !e.first_pass {
+        el::diag_error(e, -1, "Cannot pass a literal or expression to a '&' parameter — assign to a variable first");
+      }
+      return arg;
+    }
     is_place = calls(e, place, "OpGetField") || calls(e, place, "OpGetVector");
     same = !el_types::is_unknown(at) && !(at is TyOptional) && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
     narrow = match el_types::base(at) { TyInteger { spec } => spec.forced_size > 0, _ => false };

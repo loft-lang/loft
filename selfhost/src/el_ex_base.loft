@@ -1060,6 +1060,44 @@ pub fn same_expression(a: ir::Node, b: ir::Node) -> boolean {
   }
 }
 
+// `Value::is_place_read` (`@FR-F-ParamRef`, `@FR-B-Ref-Lvalue`): a variable, a field or element
+// read off one, or a call answering a place (`-> &T`), so the read names a place of the caller.
+// A constant's element (`OpConstRef` at its root), a call's record and a literal's element are
+// no place.  Everything not named here is a computed value, and none of those is a place.
+pub fn is_place_read(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar => true,
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref {
+        return true;
+      }
+      nm = el::def(e, def_nr).name;
+      (nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef") && len(args) > 0 && is_place_read(e, args[0]!)
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if (bl.name != "place_ref_call" && bl.name != "place_ref_ret") || len(bl.operators) < 2 {
+        return false;
+      }
+      i = len(bl.operators) - 2;
+      while i >= 0 {
+        match el_ir::unspan(bl.operators[i]!) {
+          NdSet { inner: rhs } => {
+            r = el_ir::unspan(rhs);
+            if r is NdCall || r is NdCallRef {
+              return is_place_read(e, r);
+            }
+          },
+          _ => {}
+        }
+        i -= 1;
+      }
+      false
+    },
+    _ => false
+  }
+}
+
 // The variable a projection place reads into (`w` of `w.a[i].p`), through repeatable
 // projections only (`is_repeatable_place`), or -1.
 pub fn place_root(e: el::El, n: ir::Node) -> integer {
