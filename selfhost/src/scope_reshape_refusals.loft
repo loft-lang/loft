@@ -2,23 +2,31 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-B-Ref-Reshape`, `@FR-B-Disturb` — the call half of `src/scopes/reshape_refusals.rs`
-// (`def_reshape_hazards`, producer 2): a DIRECT call handed both a container and a reference
-// into it, where the callee disturbs the container while the reference names an element of it.
-// Checked at the call site, the only place the two arguments are known to name one store.
+// `@FR-B-Ref-Reshape`, `@FR-B-Disturb`, `@FR-H-View-Drop` — `src/scopes/reshape_refusals.rs`
+// (`def_reshape_hazards`), both producers:
+// (1) a `&` link this frame holds, or a plain view of a member that owns a droppable, still used
+//     where its container is disturbed: the walk's answer (`scope_view_walk::view_ends`), worded
+//     by the disturbance that ended the view;
+// (2) a call handed both a container and a reference into it, where the callee disturbs the
+//     container while the reference names an element of it.  Checked at the call site, the only
+//     place the two arguments are known to name one store.
 //
 // A call through a FUNCTION VALUE (`CallRef`, `@C187`) is the same call: where one definition is
 // all the value can hold, that definition's places answer, its captures included; where it may
 // hold any, every heap value it is handed may be grown or removed from.
 //
 // Where the port differs from Rust:
-// - the image does not carry `is_amp_container_link`, so a `&` container link handed to a
-//   function value nothing is known of counts as a plain variable, a copy, and is not refused;
+// - producer (1) runs the copy rule's walk not at all: a droppable plain bind written through,
+//   or read after its place is written (`its plain bind gives it its own copy`), is not refused;
+// - producer (1)'s walk is `scope_view_walk`'s, which spares less than Rust's (that file's
+//   header): a sparing it lacks shows as a program the port refuses and Rust compiles;
+// - the image does not carry `is_amp_container_link`, so a `&` container link counts as a plain
+//   variable: producer (1) does not refuse it, and handed to a function value nothing is known
+//   of it is a copy;
 // - the places are `opt_vr_disturb::params_map`'s alone.  Rust also unions `removed_params_map`,
 //   the removals through a bare `&vector` parameter, which the disturbance map carries too
 //   while `LOFT_NO_CALLEE_DISTURB` is unset;
-// - `param_dead_at_disturbance` is `scope_view_walk::param_dead`, whose walk spares less than
-//   Rust's (that file's header);
+// - `param_dead_at_disturbance` is `scope_view_walk::param_dead`, on the same walk;
 // - no growth hazards are kept for `by_index`, which the port does not have.
 
 use ir;

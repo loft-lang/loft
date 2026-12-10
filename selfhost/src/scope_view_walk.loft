@@ -9,10 +9,17 @@
 // answer may be yes (its materialise legs are not transcribed) and carries it where the answer
 // is no, so this walk must never answer empty where Rust's does not.
 //
+// Each disturbance is recorded as Rust's `Disturbance` is (`Dist`: the act, the line, the callee,
+// the container, the sentence flags), with `record_cause`'s order between two of them, because
+// the same walk answers the in-frame refusal of `@FR-B-Ref-Reshape` (`view_ends`).  There a view
+// this walk condemns and Rust's spares is a program refused that Rust compiles, so a sparing the
+// corpus needs is ported as it shows up.
+//
 // The walk is Rust's — the frames, the in-order statement walk, the value-branch `Set`, the `if`
 // arms from one state, the loop walked from its head shake and again from its back edge, the
-// provisional loop-head records, `record_target`, `note_uses` — with every SPARING left out, so
-// what it answers is a superset of Rust's answer:
+// provisional loop-head records, `record_target`, `note_uses` — with the sparings left out but
+// one, so what it answers is a superset of Rust's answer.  The one kept: a `&` link to a whole
+// variable (`variable_links`) names the variable, so nothing done to it ends the link.  Left out:
 // - a place is matched on its variable and field, a field unknown anywhere is `ANY`; the literal
 //   key (loft#1460), the literal element index, the whole-container link (loft#1543) and the
 //   slot-handle restore of a payload clear spare nothing here;
