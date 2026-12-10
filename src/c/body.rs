@@ -1825,6 +1825,9 @@ impl FnWriter<'_> {
         for v in tabs {
             self.line(ind, &format!("loft_stab_free(cx, &st{v});"));
         }
+        if self.tr_frame_marked() {
+            self.line(ind, "loft_ta_back(cx, loft_tmf);");
+        }
         self.line(ind, EPILOGUE_MARK);
     }
 

@@ -1308,6 +1308,18 @@ impl FnWriter<'_> {
         self
     }
 
+    /// `(R-Transient)`: the frame gives its arena mark back at every root's free.  A loft local
+    /// lives until its function returns, and the IR frees a root's backing store rather than
+    /// the root, so the free that reaches the writer is the return: a SITE that marked the
+    /// arena gives it back there, after its answer is held (nothing it answers lives in the
+    /// arena: a site only reads).  A TWIN does not — its answer, or the caller's buffer it
+    /// fills, is built after its own mark — and its roots go when its caller's frame does.
+    pub(super) fn tr_frame_marked(&self) -> bool {
+        self.tr
+            .as_ref()
+            .is_some_and(|t| !t.builds && !t.roots.is_empty())
+    }
+
     pub(super) fn tr_is(&self, v: u16) -> bool {
         self.tr.as_ref().is_some_and(|t| t.vars.contains_key(&v))
     }
