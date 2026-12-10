@@ -4842,7 +4842,9 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       if bl.name == "field_iter" && len(bl.operators) == 1 && match el_ir::unspan(bl.operators[0]!) { NdCall { def_nr: fcd, args: fca } => fcd == 0 && len(fca) == 5 && el_ir::unspan(fca[0]!) == ir::NdInt { n: -2147483641 }, _ => false } {
         return "";
       }
-      if bl.name == "materialized_view_return" && mat_ret && row == el::NO_TYPE && len(bl.operators) == 4 {
+      // (A copy of a generic struct over the variable, `Bag<T>` — its row retargeted to the
+      // closed instance's, `generic_rows` — carries as a copy of a bound record does.)
+      if bl.name == "materialized_view_return" && (mat_ret || el_types::type_mentions(e, bl.result[0] ?? ir::TyVoid, h)) && row == el::NO_TYPE && len(bl.operators) == 4 {
         if bl.operators[2]! is NdCall { args } {
           if len(args) > 0 {
             mv_r = instance_carried(e, args[0]!, h, row, tv, flags: flags);

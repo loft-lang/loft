@@ -473,6 +473,21 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
         wrap_rows += [el::def(e, wd).known_type, el::def(e, wmd).known_type];
       }
     }
+    // A record of a generic struct over the variable (`q: Bag<T>`) is the closed instance's
+    // record (`Bag<integer>`): a row the template baked for it (a materialised copy's
+    // `OpDatabase` / `OpCopyRecord`) names the instance's row.
+    gsd = match el_types::base(v.type_def[0] ?? ir::TyVoid) { TyReference { n: gn } => gn, _ => -1 };
+    gcd = match el_types::base(t) { TyReference { n: gc } => gc, _ => -1 };
+    if gsd >= 0 && gcd >= 0 && gsd != gcd && el_types::type_mentions(e, el_types::base(v.type_def[0] ?? ir::TyVoid), h) {
+      if el::def(e, gcd).known_type == el_schema::NO_TYPE {
+        el_schema::lay_out_late(e, gcd);
+      }
+      gsk = el::def(e, gsd).known_type;
+      gck = el::def(e, gcd).known_type;
+      if gsk != el::NO_TYPE && gck != el::NO_TYPE && gsk != gck && !wrap_rows.contains(gsk) {
+        wrap_rows += [gsk, gck];
+      }
+    }
     c = v;
     c.type_def = [t];
     f.variables += [c];
