@@ -3577,7 +3577,10 @@ pub(crate) fn populate_struct_from_jsonvalue(
             // the value the document supplied is dropped with no error at all (`u8?` 42
             // reads back `0`, `u16?` 300 reads back `null`).  The failure here is always
             // silent, which is why the set is spelled out rather than defaulted.
-            match unwrap_long(stores, &sub, item_discr, &struct_name, &field.name) {
+            // A number the width cannot hold is absent, as one that is no number is.
+            match unwrap_long(stores, &sub, item_discr, &struct_name, &field.name)
+                .filter(|n| stores.narrow_fits(content_kt, *n) != Some(false))
+            {
                 Some(n) => {
                     stores.write_narrow_value(content_kt, n, &slot);
                 }
@@ -3979,7 +3982,9 @@ fn populate_vector_from_jarray(
             // ⚠ Same silent-loss hazard, one level down: a width missing here leaves the
             // freshly-appended zero bytes, so `vector<u8?>` `[1,null,3]` reads back
             // `[0,0,0]` without an error.
-            match unwrap_long(stores, &item, item_discr, "vector", &elem_name) {
+            match unwrap_long(stores, &item, item_discr, "vector", &elem_name)
+                .filter(|n| stores.narrow_fits(elem_kt, *n) != Some(false))
+            {
                 Some(n) => {
                     stores.write_narrow_value(elem_kt, n, &elm);
                 }
