@@ -6757,7 +6757,10 @@ fn run_asan(
 /// stack under AddressSanitizer with gcc 15, two C frames a level), a tuple's texts, and a lazy driver's CONTAINED fault, twenty
 /// times, under a caller whose own text must survive each one.  Beside them a passing test whose
 /// generic loop moves a callback's `(integer, text)` into one local per pass: on the build before
-/// the fix every pass but the last left the old tuple's text allocated.
+/// the fix every pass but the last left the old tuple's text allocated.  And a halt after a
+/// call of a function whose answer is written into the caller's buffer (its `__wr` twin): the
+/// twin's held texts must leave the held list as it returns, or the halt frees through a
+/// frame that has ended (AddressSanitizer: stack-use-after-scope in `loft_release_held`).
 const HALTS: &str = r#"
 fn down(n: integer) -> text {
   own = "level {n}";
@@ -6807,6 +6810,16 @@ fn test_a_contained_fault_keeps_the_callers_texts() {
   assert(after == "caller 42 still 9", "got {after}");
   two = w.people[2];
   assert(two != null && two.nm == "ok-2", "the next fetch inserts");
+}
+
+fn quoted(t: text) -> text {
+  t.replace("'", "\"").replace("<", "{{").replace(">", "}}")
+}
+
+// @EXPECT_FAIL: after quoted {"k":5}
+fn test_a_halt_after_an_answer_written_into_the_callers_buffer() {
+  q = quoted("<'k':5>");
+  assert(len(q) < 0, "after quoted {q}");
 }
 
 fn test_after_them() {
