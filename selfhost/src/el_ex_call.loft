@@ -4866,6 +4866,16 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     // the null sentinel where the first word is zero, the record otherwise.  A dense one
     // (`v[1]`, a range loop's `v[i]`) is read through the nullable twin of its getter
     // (`rewrite_outer_arith_to_nullable`); its absence is the test around `__ncc_N` alone.
+    // The tag test and the read both name the slot, so a slot whose index runs code
+    // (`v[step(c)] ?? d`) is computed once into a view of the root first (`(E-Once)`, P5-D6).
+    spre: vector<ir::Node> = [];
+    if !dbref_slot && (x.tp is TyOptional || computed_index_below(e, slot)) && !el_ex_name::repeatable_place(e, el_ir::unspan(slot)) {
+      sw = el_vars::work_ref(vars, pt);
+      el_vars::set_skip_free(vars, sw, "enum_slot_once");
+      el_vars::mark_inline(vars, sw, "enum_slot_once");
+      spre = [el_ir::v_set(sw, slot)];
+      slot = ir::NdVar { n: sw };
+    }
     plain = el::cl(e, "OpGetField", [slot, off, kt]);
     // (An element reached through a computed index anywhere on the way — `ds[k].returned[0]` —
     // is in flight, `τ?`, whatever the read's own type kept.)
@@ -4881,7 +4891,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     // The join VIEWS the slot's root, so a call default gets its home in this frame
     // (`join-arm-owner`, the call's own buffer reused: `materialise_owned_call`), a bind's too.
     pdc = el_ex_null::own_join_arm(e, vars, d.code, pt);
-    return ex(el_ir::v_block([el_ir::v_set(ph, read), el_ir::v_if(el::cl(e, "OpNot", [absent]), hv, pdc)], pt, "ncc"), pt);
+    return ex(el_ir::v_block(spre + [el_ir::v_set(ph, read), el_ir::v_if(el::cl(e, "OpNot", [absent]), hv, pdc)], pt, "ncc"), pt);
   }
   if !match el_ir::unspan(x.code) { NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op"), _ => false } {
     el::refuse(e, "a struct-enum `??` on something other than a local or a loft call: {node_kind(e, x.code)}");
