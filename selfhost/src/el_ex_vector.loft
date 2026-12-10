@@ -2208,6 +2208,9 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
   ok_first = fresh || slice_or_vec_block || built_in_dest || self_concat || match first {
     NdVar { n } => n != dest,
     NdCall { def_nr: _ } => dest < 0 || !el_ir::reads_var(first, dest),
+    // (…and so is a generic struct's field, the `tvfield` read each instance closes into that
+    // `OpGetField`.)
+    NdBlock { block: fb } => fb[0].name == "tvfield" && (dest < 0 || !el_ir::reads_var(first, dest)),
     _ => false
   };
   if !e.first_pass && (!ok_first || (!is_scalar(elm) && !(elm is TyText) && struct_ref(e, elm) < 0)) {
