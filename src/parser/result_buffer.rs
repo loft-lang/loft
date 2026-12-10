@@ -240,6 +240,7 @@ impl Parser {
             .add_attribute(&mut self.lexer, def_nr, &name, buf_tp);
         let attr = &mut self.data.definitions[def_nr as usize].attributes[attr_nr];
         attr.hidden = true;
+        attr.name_made = self.vars.name_kind(buf) == crate::variables::NameKind::Made;
         attr.work_buffer = true;
         self.vars.become_argument(buf);
         self.vars.retire_work_buffer_ref(buf);

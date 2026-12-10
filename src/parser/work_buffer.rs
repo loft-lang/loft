@@ -151,6 +151,7 @@ impl Parser {
                     let a = self.data.add_attribute(&mut self.lexer, d, &name, buf_tp);
                     let attr = &mut self.data.definitions[d as usize].attributes[a];
                     attr.hidden = true;
+                    attr.name_made = self.vars.name_kind(r) == crate::variables::NameKind::Made;
                     attr.work_buffer = true;
                     self.vars.become_argument(r);
                     self.vars.retire_work_buffer_ref(r);
@@ -483,6 +484,7 @@ impl Parser {
         let a = self.data.add_attribute(&mut self.lexer, d, &name, buf_tp);
         let attr = &mut self.data.definitions[d as usize].attributes[a];
         attr.hidden = true;
+        attr.name_made = self.vars.name_kind(v) == crate::variables::NameKind::Made;
         attr.work_buffer = true;
         self.vars.become_argument(v);
         // The rebound-parameter road for a null: the witness snapshots what the caller

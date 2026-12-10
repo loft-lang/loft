@@ -769,7 +769,8 @@ fn roles_of(
     if rec.is_empty() {
         return Err("no variable of an apart type".into());
     }
-    let rb = crate::opt::attrs::ret_buffer_attr(def).map(|i| vars.var(&def.attributes()[i].name));
+    let rb =
+        crate::opt::attrs::ret_buffer_attr(def).map(|i| vars.var(def.attributes()[i].var_name()));
     let mut g = Gate {
         data,
         types,

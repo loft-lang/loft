@@ -1107,7 +1107,7 @@ impl Parser {
         // (`close_cursor_breaks`, or its type says `#break`) — pass its own flag.
         let own = cursor.filter(|_| level.is_none()).map(|v| {
             let n = format!("__brk_{}", self.vars.name(v));
-            self.vars.var(&n)
+            self.vars.var(crate::variables::VarName::made(&n))
         });
         if let Some(flag) = own.filter(|f| *f != u16::MAX) {
             self.break_checks.push((flag, u16::MAX));
@@ -1186,7 +1186,7 @@ impl Parser {
                 && self.vars.exists(v)
                 && self.vars.is_argument(v)
                 && self.vars.loop_of_cursor(v).is_none()
-                && self.break_cursor(self.vars.name(v)).is_some()
+                && self.break_cursor(self.vars.var_name(v)).is_some()
             {
                 let name = self.vars.name(v).to_string();
                 self.cursor_param_edges

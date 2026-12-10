@@ -342,6 +342,7 @@ pub(crate) const FN_INLINE_REFS: u32 = 16; // vector<integer> (inline_ref_vars)
 pub(crate) const NAMENR_STRIDE: u32 = 16;
 pub(crate) const NAMENR_NR: u32 = 0; // integer (var_nr)
 pub(crate) const NAMENR_NAME: u32 = 8; // text
+pub(crate) const NAMENR_MADE: u32 = 12; // boolean (C23-R7: the compiler's name)
 
 /// `Definition` record (element of `Data.definitions` = `vector<Definition>`).
 /// Inlines `Position` (`DEF_POSITION` base) and `Function` (`DEF_VARIABLES`
@@ -1844,6 +1845,7 @@ mod tests {
         assert_eq!(u32::from(stores.size(ids.name_nr)), NAMENR_STRIDE);
         assert_eq!(pos(ids.name_nr, "nr"), NAMENR_NR);
         assert_eq!(pos(ids.name_nr, "name"), NAMENR_NAME);
+        assert_eq!(pos(ids.name_nr, "made"), NAMENR_MADE);
 
         // Definition record (inlines Position + Function).
         assert_eq!(u32::from(stores.size(ids.definition)), DEFINITION_STRIDE);

@@ -1281,7 +1281,7 @@ pub(crate) fn retbuf_only_writer(
     if !all_scalar_record(data, record) {
         return false;
     }
-    let buf = def.variables().var(&def.attributes()[attr].name);
+    let buf = def.variables().var(def.attributes()[attr].var_name());
     if buf == u16::MAX {
         return false;
     }

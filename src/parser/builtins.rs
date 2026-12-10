@@ -387,14 +387,21 @@ impl Parser {
         }
         if d_nr == u32::MAX {
             if !self.first_pass {
-                if self.vars.name_exists(first_id)
+                if self
+                    .vars
+                    .name_exists(crate::variables::VarName::written(first_id))
                     && matches!(
-                        self.vars.tp(self.vars.var(first_id)).base(),
+                        self.vars
+                            .tp(self.vars.var(crate::variables::VarName::written(first_id)))
+                            .base(),
                         Type::Function(..)
                     )
                 {
                     self.refuse_par_worker_value(&format!("`{first_id}` holds a function value"));
-                } else if self.vars.name_exists(first_id) {
+                } else if self
+                    .vars
+                    .name_exists(crate::variables::VarName::written(first_id))
+                {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
@@ -725,7 +732,11 @@ impl Parser {
             .add_attribute(&mut self.lexer, w_d_nr, "e", elem_tp.clone());
         self.data.set_returned(w_d_nr, ret_type.clone());
         let mut wvars = crate::variables::Function::new(&wname, pos.file.as_str());
-        let e_var = wvars.add_variable("e", elem_tp, &mut self.lexer);
+        let e_var = wvars.add_variable(
+            crate::variables::VarName::written("e"),
+            elem_tp,
+            &mut self.lexer,
+        );
         wvars.become_argument(e_var);
         wvars.defined(e_var);
         let base_ref = if linked_array {
@@ -755,8 +766,17 @@ impl Parser {
                 .add_attribute(&mut self.lexer, w_d_nr, &pname, ptype.clone());
             if src_hidden {
                 self.data.definitions[w_d_nr as usize].attributes[a].hidden = true;
+                self.data.definitions[w_d_nr as usize].attributes[a].name_made =
+                    self.data.def(worker_d_nr).attributes()[i].name_made;
             }
-            let pvar = wvars.add_variable(&pname, &ptype, &mut self.lexer);
+            let pvar = wvars.add_variable(
+                crate::variables::VarName::new(
+                    &pname,
+                    self.data.def(worker_d_nr).attributes[i].name_kind(),
+                ),
+                &ptype,
+                &mut self.lexer,
+            );
             wvars.become_argument(pvar);
             wvars.defined(pvar);
             call_args.push(Value::Var(pvar));
@@ -795,7 +815,11 @@ impl Parser {
             .add_attribute(&mut self.lexer, w_d_nr, "e", elem_tp.clone());
         self.data.set_returned(w_d_nr, ret_type.clone());
         let mut wvars = crate::variables::Function::new(&wname, pos.file.as_str());
-        let e_var = wvars.add_variable("e", elem_tp, &mut self.lexer);
+        let e_var = wvars.add_variable(
+            crate::variables::VarName::written("e"),
+            elem_tp,
+            &mut self.lexer,
+        );
         wvars.become_argument(e_var);
         wvars.defined(e_var);
         let deref_rec = self.cl("OpGetRef", &[Value::Var(e_var), Value::Int(0)]);
@@ -810,8 +834,17 @@ impl Parser {
                 .add_attribute(&mut self.lexer, w_d_nr, &pname, ptype.clone());
             if src_hidden {
                 self.data.definitions[w_d_nr as usize].attributes[a].hidden = true;
+                self.data.definitions[w_d_nr as usize].attributes[a].name_made =
+                    self.data.def(worker_d_nr).attributes()[i].name_made;
             }
-            let pvar = wvars.add_variable(&pname, &ptype, &mut self.lexer);
+            let pvar = wvars.add_variable(
+                crate::variables::VarName::new(
+                    &pname,
+                    self.data.def(worker_d_nr).attributes[i].name_kind(),
+                ),
+                &ptype,
+                &mut self.lexer,
+            );
             wvars.become_argument(pvar);
             wvars.defined(pvar);
             call_args.push(Value::Var(pvar));
@@ -853,7 +886,11 @@ impl Parser {
             .add_attribute(&mut self.lexer, w_d_nr, "e", e_ref_tp.clone());
         self.data.set_returned(w_d_nr, ret_type.clone());
         let mut wvars = crate::variables::Function::new(&wname, pos.file.as_str());
-        let e_var = wvars.add_variable("e", &e_ref_tp, &mut self.lexer);
+        let e_var = wvars.add_variable(
+            crate::variables::VarName::written("e"),
+            &e_ref_tp,
+            &mut self.lexer,
+        );
         wvars.become_argument(e_var);
         wvars.defined(e_var);
 
@@ -880,8 +917,17 @@ impl Parser {
                 .add_attribute(&mut self.lexer, w_d_nr, &pname, ptype.clone());
             if src_hidden {
                 self.data.definitions[w_d_nr as usize].attributes[a].hidden = true;
+                self.data.definitions[w_d_nr as usize].attributes[a].name_made =
+                    self.data.def(worker_d_nr).attributes()[i].name_made;
             }
-            let pvar = wvars.add_variable(&pname, &ptype, &mut self.lexer);
+            let pvar = wvars.add_variable(
+                crate::variables::VarName::new(
+                    &pname,
+                    self.data.def(worker_d_nr).attributes[i].name_kind(),
+                ),
+                &ptype,
+                &mut self.lexer,
+            );
             wvars.become_argument(pvar);
             wvars.defined(pvar);
             call_args.push(Value::Var(pvar));
@@ -986,10 +1032,13 @@ impl Parser {
 
     /// Is `var.field` a field of function type on a local's struct?
     fn var_field_holds_function(&self, var: &str, field: &str) -> bool {
-        if !self.vars.name_exists(var) {
+        if !self
+            .vars
+            .name_exists(crate::variables::VarName::written(var))
+        {
             return false;
         }
-        let v = self.vars.var(var);
+        let v = self.vars.var(crate::variables::VarName::written(var));
         let Some(d) = self.vars.tp(v).base().heap_def_nr() else {
             return false;
         };

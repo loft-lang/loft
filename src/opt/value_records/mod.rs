@@ -535,7 +535,7 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
                     let v = cdef
                         .attributes()
                         .get(*idx)
-                        .map_or(u16::MAX, |a| cvars.var(&a.name));
+                        .map_or(u16::MAX, |a| cvars.var(a.var_name()));
                     let empty = HashSet::new();
                     let offs = view_offs.get(tp).unwrap_or(&empty);
                     if v == u16::MAX
@@ -806,7 +806,7 @@ impl PresenceWalk<'_> {
             .find(|(idx, _)| {
                 def.attributes()
                     .get(**idx)
-                    .is_some_and(|a| vars.var(&a.name) == v)
+                    .is_some_and(|a| vars.var(a.var_name()) == v)
             })
             .map(|(idx, key)| (*idx, *key))
     }

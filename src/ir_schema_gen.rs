@@ -400,6 +400,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t14, "name", t5);
     db.field(t15, "name", t5);
     db.field(t15, "nr", 0);
+    db.field(t15, "made", t4);
     db.field(t16, "min", 0);
     db.field(t16, "max", 0);
     db.field(t16, "not_null", t4);

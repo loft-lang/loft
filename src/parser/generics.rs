@@ -1155,10 +1155,10 @@ impl Parser {
             .collect();
         // Which parameters are HIDDEN (a record return's `__retbuf`, a text return's buffer):
         // `Argument` carries no such flag, so it rides beside the list and is set below.
-        let tmpl_hidden: Vec<bool> = self.data.definitions[g_nr as usize]
+        let tmpl_hidden: Vec<(bool, bool)> = self.data.definitions[g_nr as usize]
             .attributes
             .iter()
-            .map(|a| a.hidden)
+            .map(|a| (a.hidden, a.name_made))
             .collect();
         let tmpl_vars = self.data.definitions[g_nr as usize].variables.clone();
         let tmpl_pos = self.data.definitions[g_nr as usize].position;
@@ -1227,7 +1227,7 @@ impl Parser {
         if !self.data.width32_source(self.data.def(g_nr).source) {
             self.data.mark_wide_instance(d_nr);
         }
-        for (a, hidden) in tmpl_attrs.iter().zip(&tmpl_hidden) {
+        for (a, (hidden, name_made)) in tmpl_attrs.iter().zip(&tmpl_hidden) {
             let a_nr = self
                 .data
                 .add_attribute(&mut self.lexer, d_nr, &a.name, a.typedef.clone());
@@ -1240,6 +1240,7 @@ impl Parser {
             // value record drops it, and a variant decision that forwards its leaves' hidden
             // buffers minted an undeclared one for the instance (@PLN165 B7).
             self.data.definitions[d_nr as usize].attributes[a_nr].hidden = *hidden;
+            self.data.definitions[d_nr as usize].attributes[a_nr].name_made = *name_made;
         }
         self.data.set_returned(d_nr, new_returned.clone());
         self.data.definitions[d_nr as usize].returned_ref = tmpl_ret_ref;
@@ -1408,7 +1409,8 @@ impl Parser {
         let rec = self.data.def(d).closure_record();
         if inst == u32::MAX {
             let pos = self.data.definitions[d as usize].position;
-            let attrs: Vec<(String, Type, Value, bool, bool)> = self.data.definitions[d as usize]
+            let attrs: Vec<(String, Type, Value, bool, bool, bool)> = self.data.definitions
+                [d as usize]
                 .attributes
                 .iter()
                 .map(|a| {
@@ -1418,6 +1420,7 @@ impl Parser {
                         a.value.clone(),
                         a.value_const,
                         a.hidden,
+                        a.name_made,
                     )
                 })
                 .collect();
@@ -1435,7 +1438,7 @@ impl Parser {
                 self.instantiate_closure_record(rec, &owner, &bindings)
             };
             self.data.definitions[inst as usize].closure_record = rec_inst;
-            for (a_name, a_tp, a_value, a_const, a_hidden) in attrs {
+            for (a_name, a_tp, a_value, a_const, a_hidden, a_made) in attrs {
                 let a_tp = match a_tp.base() {
                     Type::Reference(r, _) if *r == rec && rec != u32::MAX => {
                         Type::Reference(rec_inst, crate::data::Deps::none())
@@ -1448,6 +1451,7 @@ impl Parser {
                 self.data.set_attr_value(inst, a_nr, a_value);
                 self.data.definitions[inst as usize].attributes[a_nr].value_const = a_const;
                 self.data.definitions[inst as usize].attributes[a_nr].hidden = a_hidden;
+                self.data.definitions[inst as usize].attributes[a_nr].name_made = a_made;
             }
             self.data.set_returned(inst, returned);
         }
@@ -2055,7 +2059,7 @@ impl Parser {
             }
             let name = self.vars.name(p).to_string();
             let shadow = self.vars.add_variable(
-                &format!("__tp_{name}"),
+                crate::variables::VarName::made(&format!("__tp_{name}")),
                 &Type::Text(Deps::none()),
                 &mut self.lexer,
             );
@@ -2149,7 +2153,7 @@ impl Parser {
         self.closure_param = if self.data.def(d_nr).closure_record() == u32::MAX {
             u16::MAX
         } else {
-            self.vars.var("__closure")
+            self.vars.var(crate::variables::VarName::made("__closure"))
         };
         let outer_assign_target = std::mem::replace(&mut self.assign_target, u16::MAX);
         let before_work: std::collections::HashSet<u16> =

@@ -197,7 +197,11 @@ impl Parser {
             .iter()
             .enumerate()
             .filter(|(i, _)| *i < 64 && mask & (1 << i) != 0)
-            .map(|(_, a)| self.data.definitions[nd as usize].variables.var(&a.name))
+            .map(|(_, a)| {
+                self.data.definitions[nd as usize]
+                    .variables
+                    .var(a.var_name())
+            })
             .filter(|v| *v != u16::MAX)
             .collect();
         let saved_ctx = self.context;

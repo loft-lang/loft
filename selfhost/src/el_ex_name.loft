@@ -1595,7 +1595,7 @@ pub fn promote_monomorph_record_return(e: el::El, d: integer) {
     return;
   }
   pv = el_vars::load(el::def(e, d).variables);
-  rb = el_vars::var(pv, "__retbuf");
+  rb = el_vars::var(pv, "__retbuf", el_vars::Made);
   if rb < 0 {
     return;
   }

@@ -658,7 +658,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
         doff = el_schema::field_position(e, el::def(e, t).known_type, fbase);
         if fba >= 0 && doff != el::NO_TYPE && any_closure_drop(e, h) {
           ftp = el::def(e, t).attributes[fba]!.typedef[0] ?? ir::TyVoid;
-          hv = el_vars::add_variable(vars, "__held_fn", ftp);
+          hv = el_vars::add_variable(vars, "__held_fn", ftp, el_vars::Made);
           el_vars::set_skip_free(vars, hv, "push_closure_releases");
           release += [el_ir::v_set(hv, el_ir::v_block([el::cl(e, "OpGetInt4", [me, ir::NdInt { n: doff }]), slot], ftp, "fn_ref_field_read")), el::cl(e, "OpDropFnRef", [ir::NdVar { n: hv }])];
         }
@@ -737,9 +737,9 @@ fn vector_element(t: ir::TypeT) -> ir::TypeT {
 // `elements_loop_from`: each element of the vector at `field` from `start` handed to `tg` where it is
 // present (`__dc_i<idx>`, `__dc_e<idx>`, the element a view that frees nothing).
 fn elements_loop(e: el::El, vars: el_vars::Vars, field: ir::Node, idx: integer, elem: ir::TypeT, tg: integer, start: ir::Node = ir::NdInt { n: 0 }) -> ir::Node {
-  iv = el_vars::add_variable(vars, "__dc_i{idx}", el::def(e, el::def_nr(e, "integer")).returned[0] ?? ir::TyVoid);
+  iv = el_vars::add_variable(vars, "__dc_i{idx}", el::def(e, el::def_nr(e, "integer")).returned[0] ?? ir::TyVoid, el_vars::Made);
   ev_tp = if el_types::base(elem) is TyIterator { ir::TyReference { n: el::source_nr(e, el::STD_SOURCE, "iterator"), dep: [] } } else { el_types::without_deps(elem) };
-  ev = el_vars::add_variable(vars, "__dc_e{idx}", ev_tp);
+  ev = el_vars::add_variable(vars, "__dc_e{idx}", ev_tp, el_vars::Made);
   el_vars::set_skip_free(vars, ev, "elements_loop_from");
   i = ir::NdVar { n: iv };
   past_end = el::cl(e, "OpLeInt", [el::cl(e, "OpLengthVector", [field]), i]);

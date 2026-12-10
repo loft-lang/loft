@@ -228,7 +228,7 @@ fn live_buffer_verdict(
     let Some(buf) = def
         .hidden_return_buffer_attr()
         .and_then(|i| def.attributes().get(i))
-        .map(|a| vars.var(&a.name))
+        .map(|a| vars.var(a.var_name()))
         .filter(|&v| v != u16::MAX)
     else {
         return Err("no buffer");

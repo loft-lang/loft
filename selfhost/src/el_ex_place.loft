@@ -861,7 +861,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "decline_place:{lvdecl}");
         rw = rmark;
         while rw < vars.work_ref {
-          rwv = el_vars::var(vars, "__ref_{rw + 1}");
+          rwv = el_vars::var(vars, "__ref_{rw + 1}", el_vars::Made);
           if rwv >= 0 && !vars.vars[rwv].argument {
             el_vars::set_skip_free(vars, rwv, "mark_skip_free_by_name");
           }
@@ -869,7 +869,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         }
         rp = rmark_p2;
         while rp < vars.work_ref_p2 {
-          rpv = el_vars::var(vars, "__ref_p2_{rp + 1}");
+          rpv = el_vars::var(vars, "__ref_p2_{rp + 1}", el_vars::Made);
           if rpv >= 0 && !vars.vars[rpv].argument {
             el_vars::set_skip_free(vars, rpv, "mark_skip_free_by_name");
           }

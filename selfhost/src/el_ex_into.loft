@@ -135,7 +135,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             // Fall back to `update_value` (mints a fresh copy from any base expression).
             rw_u = ref_mark_u;
             while rw_u < vars.work_ref {
-              rwv_u = el_vars::var(vars, "__ref_{rw_u + 1}");
+              rwv_u = el_vars::var(vars, "__ref_{rw_u + 1}", el_vars::Made);
               if rwv_u >= 0 && !vars.vars[rwv_u].argument {
                 el_vars::set_skip_free(vars, rwv_u, "mark_skip_free_by_name");
               }
@@ -143,7 +143,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             }
             rp_u = p2_mark_u;
             while rp_u < vars.work_ref_p2 {
-              rpv_u = el_vars::var(vars, "__ref_p2_{rp_u + 1}");
+              rpv_u = el_vars::var(vars, "__ref_p2_{rp_u + 1}", el_vars::Made);
               if rpv_u >= 0 && !vars.vars[rpv_u].argument {
                 el_vars::set_skip_free(vars, rpv_u, "mark_skip_free_by_name");
               }
@@ -438,7 +438,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
           el::refuse(e, "a literal of a droppable rebinding a local a call in it reads (the abandoned attempt's staging)");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
-        el_vars::work_ref(vars, el_vars::tp(vars, el_vars::var(vars, "__ref_{ref_mark + 1}")));
+        el_vars::work_ref(vars, el_vars::tp(vars, el_vars::var(vars, "__ref_{ref_mark + 1}", el_vars::Made)));
         staged = true;
       }
     }

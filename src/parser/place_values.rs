@@ -48,24 +48,31 @@ impl Parser {
         let pos = *self.lexer.pos();
         let returned = def.returned().clone();
         let param = def.returned_ref_param;
-        let params: Vec<(String, Type, bool)> = def
+        let params: Vec<(String, Type, bool, crate::variables::NameKind)> = def
             .attributes
             .iter()
-            .map(|a| (a.name.clone(), a.typedef.clone(), a.hidden))
+            .map(|a| (a.name.clone(), a.typedef.clone(), a.hidden, a.name_kind()))
             .collect();
         let t_nr = self
             .data
             .add_def(&name, &pos, crate::data::DefType::Function);
         let mut tvars = crate::variables::Function::new(&name, pos.file.as_str());
         let mut args = Vec::with_capacity(params.len());
-        for (pname, ptype, hidden) in &params {
+        for (pname, ptype, hidden, kind) in &params {
             let a = self
                 .data
                 .add_attribute(&mut self.lexer, t_nr, pname, ptype.clone());
             if *hidden {
                 self.data.definitions[t_nr as usize].attributes[a].hidden = true;
             }
-            let v = tvars.add_variable(pname, ptype, &mut self.lexer);
+            self.data.definitions[t_nr as usize].attributes[a].name_made =
+                *kind == crate::variables::NameKind::Made;
+            let kind = *kind;
+            let v = tvars.add_variable(
+                crate::variables::VarName::new(pname, kind),
+                ptype,
+                &mut self.lexer,
+            );
             tvars.become_argument(v);
             tvars.defined(v);
             args.push(Value::Var(v));

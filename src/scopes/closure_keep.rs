@@ -1825,7 +1825,9 @@ impl ConfinementWalk {
             if !old && !super::capture_adoption::capture_attr_is_cascade_relevant(data, record, a) {
                 return false;
             }
-            let c = function.var(&super::capture_builds::capture_name(data, record, a));
+            let c = function.var(crate::variables::VarName::spelled(
+                &super::capture_builds::capture_name(data, record, a),
+            ));
             c != u16::MAX
                 && self.sets.get(&c).is_some_and(|ids| {
                     ids.contains(&loop_id) && (old || ids.iter().any(|&i| i != loop_id))

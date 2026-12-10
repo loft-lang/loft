@@ -321,7 +321,7 @@ fn admit(
         && data
             .def(d_nr)
             .hidden_return_buffer_attr()
-            .is_some_and(|i| func.var(&data.def(d_nr).attributes()[i].name) == local);
+            .is_some_and(|i| func.var(data.def(d_nr).attributes()[i].var_name()) == local);
     if (func.is_argument(local) && !own_buffer) || func.is_compiler_generated(local) {
         return Err("the local is a parameter or a compiler temp");
     }
@@ -370,7 +370,11 @@ fn admit(
     if func.is_view_elided(local) {
         return Err("the local's bind was elided to a view");
     }
-    if func.var(&format!("__own_{}", func.name(local))) != u16::MAX {
+    if func.var(crate::variables::VarName::made(&format!(
+        "__own_{}",
+        func.name(local)
+    ))) != u16::MAX
+    {
         return Err("the local carries an owner witness");
     }
     if callee.attributes()[buf_idx].typedef.base().heap_def_nr() != Some(td) {
@@ -578,7 +582,7 @@ fn callee_safe(
             {
                 return Err("the parameter receiving the local is not by value");
             }
-            let p = vars.var(&attr.name);
+            let p = vars.var(attr.var_name());
             if p == u16::MAX || !vars.is_argument(p) {
                 return Err("the callee's parameter has no variable");
             }
@@ -673,7 +677,7 @@ fn buffer_var(data: &Data, f: u32) -> Option<u16> {
         return None;
     }
     let vars = def.variables();
-    let v = vars.var(name);
+    let v = vars.var(crate::variables::VarName::made(name));
     (v != u16::MAX && vars.is_argument(v) && (name == "__retbuf" || vars.is_compiler_generated(v)))
         .then_some(v)
 }

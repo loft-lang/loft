@@ -13,7 +13,8 @@ use super::{
 
 impl Parser {
     // Determine if there need to be special enum functions that call enum_value variants.
-    pub fn create_var(&mut self, name: &str, var_type: &Type) -> u16 {
+    #[track_caller]
+    pub fn create_var(&mut self, name: crate::variables::VarName, var_type: &Type) -> u16 {
         if self.context == u32::MAX {
             return u16::MAX;
         }
@@ -45,7 +46,11 @@ impl Parser {
         if self.context == u32::MAX {
             return u16::MAX;
         }
-        self.vars.loop_variable(name, var_type, &mut self.lexer)
+        self.vars.loop_variable(
+            crate::variables::VarName::written(name),
+            var_type,
+            &mut self.lexer,
+        )
     }
 
     pub(super) fn var_usages(&mut self, vnr: u16, plus: bool) {
@@ -825,7 +830,7 @@ impl Parser {
         // p += 1; }; }` reported both "Cannot modify const parameter 'p' from a closure" and
         // "'p' is const but is never modified".
         for name in self.data.def(self.context).scalars_to_box() {
-            let v = self.vars.var(name);
+            let v = self.vars.var(crate::variables::VarName::spelled(name));
             if v != u16::MAX {
                 written.insert(v);
             }

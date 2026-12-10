@@ -784,7 +784,7 @@ impl Parser {
 
     fn local_record_tuple_elems(&self, context: u32, local: &str) -> Option<Vec<Type>> {
         let vars = &self.data.def(context).variables;
-        let v = vars.var(local);
+        let v = vars.var(crate::variables::VarName::written(local));
         if v == u16::MAX {
             return None;
         }
@@ -884,7 +884,7 @@ impl Parser {
                 {
                     continue;
                 }
-                let (name, elems) = (attr.name.clone(), elems.clone());
+                let (name, kind, elems) = (attr.name.clone(), attr.name_kind(), elems.clone());
                 let linked = self.ref_var_type(Type::Tuple(elems));
                 let Type::RefVar(target) = &linked else {
                     continue;
@@ -895,7 +895,7 @@ impl Parser {
                 crate::typedef::lay_out_late(&mut self.data, &mut self.database, *t);
                 self.data.definitions[d as usize].attributes[a].typedef = linked.clone();
                 let vars = &mut self.data.definitions[d as usize].variables;
-                let v = vars.var(&name);
+                let v = vars.var(crate::variables::VarName::new(&name, kind));
                 if v != u16::MAX {
                     vars.set_type(v, linked);
                 }
@@ -1300,6 +1300,7 @@ impl Parser {
                 continue;
             }
             let name = vars.name(v).to_string();
+            let name_made = vars.name_kind(v) == crate::variables::NameKind::Made;
             if def.attr_names.contains_key(&name) {
                 continue;
             }
@@ -1307,6 +1308,7 @@ impl Parser {
                 .data
                 .add_attribute(&mut self.lexer, d, &name, buf_tp.clone());
             self.data.definitions[d as usize].attributes[a].hidden = true;
+            self.data.definitions[d as usize].attributes[a].name_made = name_made;
             let f = &mut self.data.definitions[d as usize].variables;
             f.mark_nullable_text_buffer(v);
             f.set_type(v, buf_tp.clone());
@@ -1380,6 +1382,7 @@ impl Parser {
                     self.data
                         .add_attribute(&mut self.lexer, *caller, &flag_name, flag_tp.clone());
                 self.data.definitions[*caller as usize].attributes[a].hidden = true;
+                self.data.definitions[*caller as usize].attributes[a].name_made = true;
                 let f = &mut self.data.definitions[*caller as usize].variables;
                 let v = f.add_temp_var(&flag_name, &flag_tp);
                 if v != u16::MAX {
@@ -1510,6 +1513,7 @@ impl Parser {
                 .data
                 .add_attribute(&mut self.lexer, d, "__retbuf", ret.clone());
             self.data.definitions[d as usize].attributes[a].hidden = true;
+            self.data.definitions[d as usize].attributes[a].name_made = true;
             let f = &mut self.data.definitions[d as usize].variables;
             let v = f.add_temp_var("__retbuf", &ret);
             if v != u16::MAX {

@@ -1201,13 +1201,13 @@ fn marks_inside(n: ir::Node, out: &vector<integer>) {
 
 fn add_temp(f: &ir::Function, name: text, t: ir::TypeT) -> integer {
   for nn in f.names {
-    if nn.name == name {
+    if nn.name == name && nn.made {
       f.variables[nn.nr].type_def = [t];
       return nn.nr;
     }
   }
   v = len(f.variables);
-  f.names += [ir::NameNr { name: name, nr: v }];
+  f.names += [ir::NameNr { name: name, nr: v, made: true }];
   f.variables += [el_vars::fresh_variable(name, t)];
   v
 }

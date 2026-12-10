@@ -61,7 +61,7 @@ pub fn table(data: &Data, d: u32) -> Option<Vec<i64>> {
     if param.hidden || !plain_integer(&param.typedef) || !plain_integer(def.returned()) {
         return None;
     }
-    let p = def.variables().var(&param.name);
+    let p = def.variables().var(param.var_name());
     if p == u16::MAX {
         return None;
     }

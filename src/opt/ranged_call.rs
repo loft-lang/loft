@@ -108,7 +108,7 @@ pub fn param_seeds(data: &Data, d: u32) -> Ranges {
     let vars = def.variables();
     let mut seeds = Ranges::default();
     for at in def.attributes() {
-        let v = vars.var(&at.name);
+        let v = vars.var(at.var_name());
         if v != u16::MAX && is_integer(vars.tp(v)) && !at.hidden {
             seeds.vars.insert(v, (-L, L));
         }

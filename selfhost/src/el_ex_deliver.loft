@@ -3458,7 +3458,7 @@ fn fill_forwarder_binds(e: el::El, vars: el_vars::Vars, bl: ir::Block, v: intege
   if rec_tp < 0 {
     return null;
   }
-  fwd = el_vars::add_variable(vars, "__fwd", ir::TyVector { inner: elm, dep: [] });
+  fwd = el_vars::add_variable(vars, "__fwd", ir::TyVector { inner: elm, dep: [] }, el_vars::Made);
   el_vars::set_defined(vars, fwd);
   out = bl;
   out.operators = [for o in bl.operators { rewrite_forwarder_bind(e, o, v, fwd, rec_tp) }];

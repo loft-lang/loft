@@ -2188,7 +2188,7 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   }
   fwd: vector<integer> = [];
   for h in hidden {
-    v = el_vars::add_variable(vars, "__fwd_{h#index}", h.typedef[0] ?? ir::TyVoid);
+    v = el_vars::add_variable(vars, "__fwd_{h#index}", h.typedef[0] ?? ir::TyVoid, el_vars::Made);
     el_vars::become_argument(vars, v);
     fwd += [v];
   }

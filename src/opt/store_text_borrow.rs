@@ -513,7 +513,7 @@ fn own_call_work(body: &Value, to: &Value, data: &Data) -> Option<u16> {
     let wi = callee.attributes().iter().position(|a| {
         a.hidden && matches!(a.typedef.base(), Type::RefVar(t) if matches!(t.base(), Type::Text(_)))
     })?;
-    let out = callee.variables().var(&callee.attributes()[wi].name);
+    let out = callee.variables().var(callee.attributes()[wi].var_name());
     if out == u16::MAX {
         return None;
     }

@@ -617,8 +617,15 @@ impl Parser {
             // Guarded on the report, so a diverging argument alone never hides a real
             // unknown function.
             Type::Never
-        } else if self.vars.name_exists(name)
-            && matches!(self.vars.tp(self.vars.var(name)).base(), Type::Never)
+        } else if self
+            .vars
+            .name_exists(crate::variables::VarName::written(name))
+            && matches!(
+                self.vars
+                    .tp(self.vars.var(crate::variables::VarName::written(name)))
+                    .base(),
+                Type::Never
+            )
         {
             // A local whose binding already failed holds no value (its type is poisoned
             // `never`, the way an errored assignment's is): the binding's diagnostic names
