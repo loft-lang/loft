@@ -76,6 +76,19 @@ All notable changes to the loft language and interpreter.
   `rules/iteration/I-Index/2851-a-walk-follows-a-record-leaving-its-linked-group-through-a-keyed-member.loft`,
   `rules/iteration/I-Index/2852-a-walk-over-a-keyed-lookup-follows-a-move-through-the-same-lookup.loft`.
 
+### The allocation census holds what a routine asks of the OS heap (@PLN244)
+
+- `bench/portal/alloc_steady.py` (`make alloc-census`, a step of the Linux corpus leg and of
+  `make ci`): each bench is built as the ship lane builds it with a probe between the unit
+  and libc, and per routine the OS heap calls made on every op once warm (`S`) and the blocks
+  left behind (`L`) are compared with `bench/portal/alloc_steady.tsv`.  On a PR that table
+  may not ask more than the base branch's: a higher `S` or `L`, or a new routine that is not
+  clean, fails unless `bench/portal/alloc_steady.raised.tsv` gives the row and a reason.
+- A library PR holds its package's `bench/bench.loft` against the same bench on its base
+  (`library-ci-reusable.yml`); its reasons go in the package's `bench/alloc_raised.tsv`.
+- `loft --emit-c <out.c> --emit-c-lines` writes the unit with `#line` markers, so a C-level
+  tool names the loft line; the unit is otherwise the same.
+
 ### The walk census holds the loops that step plainly (@PLN241)
 
 - `scripts/walk_census.py` (`make walk-census`, a step of the Linux corpus leg): each

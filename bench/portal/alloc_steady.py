@@ -5,7 +5,9 @@
 
     python3 bench/portal/alloc_steady.py [--only 13,07] [--routine split,join] [--sites N]
                                          [--libs] [--package DIR[=NAME]]... [--no-suite]
-                                         [--bless] [--check] [--loft BIN] [--cc CC] [--keep]
+                                         [--bless] [--check] [--ratchet-vs REF]
+                                         [--against DIR] [--whole-process] [--jobs N]
+                                         [--loft BIN] [--cc CC] [--keep] [--self-test]
 
 Builds each bench as the ship lane builds it (`stats.py`'s `cship`: `loft --emit-c` under the
 release-pass probe, `-O3`), links `alloc_probe.c` between the unit and libc, and runs it at
@@ -45,7 +47,18 @@ change no code.
 `--libs` adds every library's own bench that a checkout holds (`make perf-libs`), and
 `--package DIR` one library's; a library's lane is its package name.  A library whose native
 part is a `[c] shim` has that C counted with the unit; one that opens a shared library is
-counted only up to the call into it.
+counted up to the call into it, and in full under `--whole-process`.
+
+`--ratchet-vs REF` is the gate on a change: the table may not ask more than the table at git
+REF does.  A routine REF knows may not have a higher S or L, and one it does not know must be
+clean; a row that has to rise is given with its reason in `alloc_steady.raised.tsv`
+(`lane, routine, S, L, reason`, tab-separated: the figures it may reach).  `--package P
+--against B` is the same gate for one library, whose base is the same bench measured at its
+base checkout `B` and whose reasons are in `P/bench/alloc_raised.tsv`.
+
+`--whole-process` (glibc) makes the probe the process's own `malloc`, so the calls libc and
+a shared library make for the program are counted as well.  Those differ between libc
+versions, so it is a report and the table keeps the program's own calls.
 
 A bench whose clock readings do not pair with its rows (a routine that reads the clock
 itself) is reported and skipped; so is one the C backend does not carry.
@@ -411,17 +424,20 @@ def main():
             ap.error("--against compares one --package, with --no-suite")
         base_dir, _, base_name = a.against.partition("=")
         against_lane = units[0][1]
-        try:
-            base_rows = measure(os.path.abspath(base_dir), base_name or against_lane, a)
-        except (Skip, subprocess.TimeoutExpired) as e:
-            # A base without a bench, or one this compiler no longer builds, allows nothing
-            # but clean routines.
-            print(f"base not measured ({e}): every routine must be clean")
+        if not os.path.exists(os.path.join(base_dir, "bench", "bench.loft")):
+            # A package whose base has no bench: every routine is new, and must be clean.
             base_rows = []
+        else:
+            try:
+                base_rows = measure(os.path.abspath(base_dir), base_name or against_lane, a)
+            except (Skip, subprocess.TimeoutExpired) as e:
+                # A base bench this build cannot measure gives nothing to hold the package to.
+                print(f"the base was not measured ({e}): nothing to compare with")
     rows, skipped = [], []
     pool = concurrent.futures.ThreadPoolExecutor(a.jobs)
     pending = [pool.submit(measure, pkg_dir, bench, a) for pkg_dir, bench in units]
-    print(f"{'lane':<26}{'routine':<22}{'I':>8}{'S':>10}{'W':>7}{'kB/op':>10}{'L':>5}  verdict")
+    if units:
+        print(f"{'lane':<26}{'routine':<22}{'I':>8}{'S':>10}{'W':>7}{'kB/op':>10}{'L':>5}  verdict")
     for (pkg_dir, bench), job in zip(units, pending):
         try:
             got = job.result()
@@ -442,7 +458,8 @@ def main():
                 print(f"{'':<26}  {fmt(calls):>7} once {nbytes / 1024:>9.1f} kB  {fn}  via {via}")
         sys.stdout.flush()
     count = collections.Counter(r["verdict"] for r in rows)
-    print(f"\n{len(rows)} routines: {count['clean']} clean, {count['none']} none")
+    if units:
+        print(f"\n{len(rows)} routines: {count['clean']} clean, {count['none']} none")
     for bench, why in skipped:
         print(f"skipped {bench}: {why}")
     table = [HEADER] + [tsv_line(r) for r in rows]
@@ -485,6 +502,7 @@ def main():
         fig = lambda rs: {key(r): (r["S"], r["L"], r["verdict"]) for r in rs}  # noqa: E731
         bad = worse(fig(rows), fig(base_rows),
                     raised(os.path.join(units[0][0], "bench", "alloc_raised.tsv")))
+        # A bench the base could run and this one cannot has not got better.
         bad += [f"{bench}: not measured ({why})" for bench, why in skipped if base_rows]
         for line in bad:
             print(f"asks more of the OS heap than its base: {line}")

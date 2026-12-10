@@ -722,6 +722,24 @@ jobs:
           LOFT_BIN: ./target/debug/loft
         run: python3 scripts/walk_census.py
 
+      # A bench routine that calls the OS heap on every op where it did not, or leaves more
+      # blocks behind: every answer stays right and a timing on a shared runner cannot be
+      # trusted to show it, but the count of calls is the program's own
+      # (`bench/portal/alloc_steady.py`).  The table must be what this build measures, and on
+      # a PR no row may ask more than the same row on the base branch.  Under a minute.
+      - name: Allocation census
+        if: ${{ runner.os == 'Linux' && (matrix.shard == 'corpus' || matrix.shard == '' || matrix.shard == null) }}
+        env:
+          LOFT_BIN: ./target/debug/loft
+        run: |
+          python3 bench/portal/alloc_steady.py --self-test
+          base=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+            base="--ratchet-vs FETCH_HEAD"
+          fi
+          python3 bench/portal/alloc_steady.py --check $base
+
       # no-default-features clippy only needs to run on one OS — ubuntu
       # covers it at a fraction of the Windows job's time.  Clippy, not
       # `cargo build`: it validates the no-default-features compile without
