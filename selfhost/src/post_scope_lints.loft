@@ -15,6 +15,7 @@ use binds;
 use diagnostics;
 use scope_param_handoff;
 use scope_nested_refs;
+use scope_reshape_refusals;
 
 struct VarMove {
   name: text,
@@ -1344,6 +1345,10 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   }
   for hr in scope_param_handoff::handoff_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", hr.message, hr.file, hr.line, 1);
+  }
+  // `@FR-B-Ref-Reshape` — a call handed both a container and a reference into it.
+  for rr in scope_reshape_refusals::call_refusals(b, std_end) {
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", rr.message, rr.file, rr.line, 1);
   }
   for nr in scope_nested_refs::nested_ref_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", nr.message, nr.file, nr.line, 1);
