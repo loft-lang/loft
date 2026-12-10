@@ -595,7 +595,15 @@ fn ncr_tail_holds_own_store(b: ir::Bundle, u: ir::Node, f: ir::Function) -> inte
         match scope_fn::unspan(op) {
           NdSet { var: x, inner } => if x == t && out == 0 {
             tp = scope_fn::tp(f, t);
-            if scope_fn::is_record(tp) {
+            // `FirstArm::ElementCopy` (`@FR-O-Proxy`): a projection bound to a temp that owns
+            // (no deps, no witness that stripped them) is materialised into a store of its own —
+            // `_ncr_N = OpRefFromChildRec(OpGetField(g!, …))` for `g!.left!`.
+            element_copy = scope_fn::is_record(tp) && len(scope_fn::deps(f, t)) == 0
+              && (scope_fn::owner_witness(f, t) < 0 || binds::copies_captured_projection(f, t))
+              && binds::projection_container_var(b, inner) != null;
+            if element_copy {
+              out = 1;
+            } else if scope_fn::is_record(tp) {
               out = match scope_fn::unspan(inner) {
                 // A loft call: a call join, adopt or copy.  `OpCopyRecord`: a record copy.  Any
                 // other operator over a view (deps) matches no arm that holds a store.
