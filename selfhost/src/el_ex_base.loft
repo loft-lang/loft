@@ -3834,7 +3834,7 @@ fn operator_form_of(spelled: text, n: integer) -> text {
 // A program's own type an operand names (a struct or an enum outside the standard library and
 // not a type variable's placeholder); -1 for any other.
 pub fn programs_own_type(e: el::El, t: ir::TypeT) -> integer {
-  d = match el_types::base(t) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+  d = match el_types::base(el_types::unlink(t)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
   if d < 0 || el::def(e, d).source == el::STD_SOURCE || el_types::is_type_var_placeholder(e, d) {
     return -1;
   }
@@ -3847,8 +3847,8 @@ fn operator_cure(e: el::El, spelled: text, types: vector<ir::TypeT>) -> text {
   if len(types) == 0 || programs_own_type(e, types[0]!) < 0 {
     return "";
   }
-  t = el_convert::source_type_name(e, el_types::base(types[0]!));
-  u = if len(types) > 1 { el_convert::source_type_name(e, el_types::base(types[1]!)) } else { t };
+  t = el_convert::source_type_name(e, el_types::base(el_types::unlink(types[0]!)));
+  u = if len(types) > 1 { el_convert::source_type_name(e, el_types::base(el_types::unlink(types[1]!))) } else { t };
   form = operator_form_of(spelled, len(types));
   if form == "compare" && spelled != "<=>" {
     return "; declare `operator compare(self: {t}, other: {u}) -> Ordering`";

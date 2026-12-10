@@ -1228,7 +1228,7 @@ pub fn op_left_enum(e: el::El, form: text, tp: ir::TypeT) -> ir::TypeT {
   if form == "" || el_types::is_unknown(tp) {
     return tp;
   }
-  ut = el_types::unrewritten(tp);
+  ut = el_types::unlink(tp);
   ub = el_types::base(ut);
   vd = match ub { TyReference { n } => if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { n } else { -1 }, _ => -1 };
   if vd < 0 || find_op_method(e, form, ut) >= 0 {
@@ -1240,7 +1240,8 @@ pub fn op_left_enum(e: el::El, form: text, tp: ir::TypeT) -> ir::TypeT {
 
 // `Parser::operator_member` / `operator_unary` (`@FR-Op-Back`, `@FR-Op-Left`): the `operator
 // <form>` of the LEFT (or only) operand's own record or enum type taking `arity` operands, or
-// -1.  A plain method of the name backs nothing (`@FR-Op-Mark`), which Rust refuses; a template
+// -1.  An operand is asked under its `&` link (`el_types::unlink`): the link is how it is
+// BOUND, not what it holds (P5-G3).  A plain method of the name backs nothing (`@FR-Op-Mark`), which Rust refuses; a template
 // member and an overload set are not carried.
 pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> integer {
   if el_types::is_unknown(rt) {
@@ -1251,12 +1252,12 @@ pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> 
   // under the bare name (the library's `compare` carries a program's two `operator compare`),
   // chosen among as `a.compare(b)` would choose (`@FR-Disp-Select`); none applying, or no set,
   // leaves the receiver's own key.  Two applying is no operator.
-  lrec = match el_types::base(el_types::unrewritten(lt)) { TyReference { n: _ } => true, TyEnum { n: _ } => true, _ => false };
+  lrec = match el_types::base(el_types::unlink(lt)) { TyReference { n: _ } => true, TyEnum { n: _ } => true, _ => false };
   opk = el::op_key(form);
-  key = if form == "" || el_types::is_unknown(lt) || !lrec { -1 } else { find_op_method(e, form, el_types::unrewritten(lt)) };
+  key = if form == "" || el_types::is_unknown(lt) || !lrec { -1 } else { find_op_method(e, form, el_types::unlink(lt)) };
   set = if key >= 0 { el::def_nr(e, opk) } else { -1 };
   if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC {
-    ch = el_dispatch::select_static(e, set, el_dispatch::routed([el_types::unrewritten(lt), el_types::unrewritten(rt)]));
+    ch = el_dispatch::select_static(e, set, el_dispatch::routed([el_types::unlink(lt), el_types::unlink(rt)]));
     if ch == -2 {
       return -1;
     }
@@ -1294,11 +1295,11 @@ pub fn operator_of(e: el::El, form: text, lt0: ir::TypeT, arity: integer) -> int
     return -1;
   }
   lt = op_left_enum(e, form, lt0);
-  left = match el_types::base(el_types::unrewritten(lt)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+  left = match el_types::base(el_types::unlink(lt)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
   if left < 0 {
     return -1;
   }
-  d = find_op_method(e, form, el_types::unrewritten(lt));
+  d = find_op_method(e, form, el_types::unlink(lt));
   if d < 0 {
     return -1;
   }
@@ -1308,7 +1309,7 @@ pub fn operator_of(e: el::El, form: text, lt0: ir::TypeT, arity: integer) -> int
 // `operator_of`'s checks on the member `d` it found: the left operand's own method, written
 // `operator`, no template; -1 otherwise.
 fn operator_def(e: el::El, d: integer, form: text, lt: ir::TypeT, arity: integer) -> integer {
-  left = match el_types::base(el_types::unrewritten(lt)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+  left = match el_types::base(el_types::unlink(lt)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
   def = el::def(e, d);
   visible = [for a in def.attributes if !a.hidden { a }];
   own = len(visible) == arity && match el_types::base(visible[0].typedef[0] ?? ir::TyVoid) { TyReference { n } => n == left, TyEnum { n } => n == left, _ => false };

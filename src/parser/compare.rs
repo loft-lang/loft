@@ -989,7 +989,7 @@ impl Parser {
         let Some(left) = types.first() else {
             return false;
         };
-        let (Type::Reference(d, _) | Type::Enum(d, _, _)) = left.base() else {
+        let (Type::Reference(d, _) | Type::Enum(d, _, _)) = left.peel_link() else {
             return false;
         };
         !self.data.def(*d).is_stdlib() && !self.data.is_type_var_placeholder(*d)
@@ -1003,10 +1003,10 @@ impl Parser {
         if !self.programs_own_left(types) {
             return String::new();
         }
-        let t = types[0].base().source_name(&self.data);
+        let t = types[0].peel_link().source_name(&self.data);
         let u = types
             .get(1)
-            .map_or_else(|| t.clone(), |r| r.base().source_name(&self.data));
+            .map_or_else(|| t.clone(), |r| r.peel_link().source_name(&self.data));
         match (spelled, types.len()) {
             ("<" | "<=" | ">" | ">=", 2) => {
                 format!("; declare `operator compare(self: {t}, other: {u}) -> Ordering`")

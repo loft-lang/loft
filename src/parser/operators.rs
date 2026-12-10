@@ -1615,13 +1615,16 @@ impl Parser {
         // without allocating, since every `<` and `+` in a program comes through here.
         // A struct literal's type carries the `Rewritten` marker (built in place); the operand
         // is the type under it, or `M { c: 5 } < b` misses `M`'s method.
+        // A `&` link is how an operand is BOUND, not what it holds: `p + d` on `p: &V2` is
+        // `V2`'s `plus` (`@FR-Op-Left`, `@FR-B-Ref-Uniform`, @PLN236 P5-G3), ranked on the type
+        // the link names on either side.
         if !matches!(
-            types[0].peel_rewritten().base(),
+            types[0].peel_link(),
             Type::Reference(_, _) | Type::Enum(_, _, _)
         ) {
             return None;
         }
-        let mut peeled: Vec<Type> = types.iter().map(Type::unrewritten).collect();
+        let mut peeled: Vec<Type> = types.iter().map(Self::operand_unlinked).collect();
         if let Some(e) = self.op_left_enum(form, &peeled[0]) {
             peeled[0] = e;
         }
@@ -1730,16 +1733,26 @@ impl Parser {
         })
     }
 
+    /// An operand's type as the operator lookup ranks it: under its `Rewritten` marker and its
+    /// `&` link, its `τ?` kept (an absent right operand is honoured, `@FR-Op-Left`).
+    fn operand_unlinked(tp: &Type) -> Type {
+        let shape = tp.peel_link().clone();
+        if tp.link_nullable() {
+            Type::optional(shape)
+        } else {
+            shape
+        }
+    }
+
     pub(crate) fn operator_unary(&mut self, form: &str, symbol: &str, tp: &Type) -> Option<u32> {
         if self.default || tp.is_unknown() {
             return None;
         }
-        let operand = tp.peel_rewritten();
-        let (Type::Reference(own, _) | Type::Enum(own, _, _)) = operand.base() else {
+        let (Type::Reference(own, _) | Type::Enum(own, _, _)) = tp.peel_link() else {
             return None;
         };
         let mut own = *own;
-        let mut operand = operand.unrewritten();
+        let mut operand = Self::operand_unlinked(tp);
         if let Some(e) = self.op_left_enum(form, &operand) {
             if let Type::Enum(d, _, _) = e.base() {
                 own = *d;
