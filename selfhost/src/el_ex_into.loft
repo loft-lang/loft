@@ -3129,6 +3129,15 @@ pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fi
           }
           return null;
         }
+        // `@FR-B-Copy` — an update is `d = base; d.f = e;`, so a key field named in it is a key
+        // write; its cure is not the bare write's "create a record" (the update IS one) but the
+        // literal that names every field.
+        if !def.attributes[a]!.mutable {
+          if !e.first_pass {
+            el::diag_error(e, e.p.nodes[fi].at, "an update keeps its base's key field {def.name}.{fname} — to place a record under another key, name every field: `{def.name} {{ {fname}: …, … }}`");
+          }
+          return null;
+        }
         if def.attributes[a]!.const_field {
           if !e.first_pass {
             el::diag_error(e, e.p.nodes[fi].at, "cannot reassign const field '{fname}' of {if def.def_type == el::DT_ENUM_VALUE { "variant" } else { "struct" }} '{def.name}' — const fields are write-once-at-construction");

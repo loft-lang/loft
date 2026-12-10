@@ -95,6 +95,9 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // other source of it is refused by name, as is a reversed walk that destructures or runs `par`.
   rev = false;
   unordered = false;
+  if el_ex_pattern::rev_text_slice(e, vars, source) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   match e.p.nodes[source] {
     SIterWrap { kind, e: inner } => {
       if inner == null || par != null || destructure || (kind != "rev" && kind != "unordered") {
@@ -1691,7 +1694,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     // (A `_` walk's counter is a unique `_index_N`, as the vector walk's is.)
-    rw = el_ex_pattern::range_walk(e, vars, if src_id == "_" { "_" } else { id }, source);
+    // (`rev` reaches the walk only for its `rev(a..)` refusal: a reversed range is refused below.)
+    rw = el_ex_pattern::range_walk(e, vars, if src_id == "_" { "_" } else { id }, source, rev: rev);
     if rw == null {
       return ex(ir::NdNull, ir::TyVoid);
     }

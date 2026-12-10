@@ -1162,16 +1162,13 @@ fn resolve_declared(
         registry_index::api_line_floor(constraint_str)
     };
     let resolved = match &line {
-        Some(l) => registry_index::Resolution {
-            best: registry_index::find_in_api_line(
-                pkg,
-                constraint_str,
-                opts.allow_prerelease,
-                Some(l),
-            ),
-            withheld: Vec::new(),
-            dragging: Vec::new(),
-        },
+        Some(l) => registry_index::find_in_api_line(
+            pkg,
+            constraint_str,
+            opts.allow_prerelease,
+            Some(l),
+            &|dep| kept_version(index, graph, held, dep, opts.allow_prerelease),
+        ),
         None => registry_index::find_compatible_version_kept(
             pkg,
             constraint_str,

@@ -877,6 +877,18 @@ fn walk_fn_syn_diags(
       walk_fn_syn_diags(cx, b, def, rn, is_gen, false, st);
     }
     SRange { lo, hi } => {
+      // `@FR-I-Cursor`: `as` binds tighter than `..`, so `a..b as iterator<T>` casts the end.
+      if hi != null {
+        match cx.p.nodes[hi!]! {
+          SAs { at: cast_at, tp: cast_tp } => {
+            if is_iterator_syn_type(cx.p, cast_tp) {
+              el::diag_error(cx, cast_at, "`as` binds tighter than `..`, so this casts the range's end alone — put the range in parentheses to make it a cursor: `(a..b) as iterator<T>`, `(a..) as iterator<T>`");
+              return;
+            }
+          },
+          _ => {}
+        }
+      }
       if lo != null { walk_fn_syn_diags(cx, b, def, lo!, is_gen, false, st); }
       if hi != null { walk_fn_syn_diags(cx, b, def, hi!, is_gen, false, st); }
     }

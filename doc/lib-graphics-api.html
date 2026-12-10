@@ -23,144 +23,14 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>graphics API</h1>
 <article>
-<p><a href="lib-graphics.html">← graphics</a> · version 0.15.0</p>
-<p class="lib-legend">123 public items, in source order. Generated from the registry index, which re-derives them from the package source at publish time — so a signature here is the one that version actually ships.</p>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">rgba</span>(cr: <span class="ty"><a href="stdlib-types.html">integer</a></span>, cg: <span class="ty"><a href="stdlib-types.html">integer</a></span>, cb: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ca: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">u32</a></span></code></pre>
-<p>Pack RGBA channels into a <code>u32</code> using bitwise ops. Layout: bits 24..31 = alpha, 16..23 = red, 8..15 = green, 0..7 = blue. Each channel is MASKED to 8 bits, so an out-of-range argument wraps rather than saturating or being refused.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">rgb</span>(cr: <span class="ty"><a href="stdlib-types.html">integer</a></span>, cg: <span class="ty"><a href="stdlib-types.html">integer</a></span>, cb: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">u32</a></span></code></pre>
-<p>Opaque colour: the same pack with alpha 255.  <code>rgb(255, 0, 0)</code> is 0xFFFF0000 — NOT the 0xFF0000 a reader reaches for, which has alpha 0.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">color_r</span>(color: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
-<p>The channels back out of a packed colour, matching <code>rgba</code>'s layout — red, green, blue, then alpha off the high byte.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">color_g</span>(color: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
-<p>Green.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">color_b</span>(color: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
-<p>Blue.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">color_a</span>(color: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
-<p>Alpha.  255 is opaque; a colour written as a bare 0xRRGGBB literal reads 0 here, which is what makes it composite to nothing.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Canvas</span> { const width: <span class="ty"><a href="stdlib-types.html">integer</a></span>, const height: <span class="ty"><a href="stdlib-types.html">integer</a></span>, const data: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u32</a></span>&gt; }</code></pre>
-<p>A 2D pixel canvas: one packed 0xAARRGGBB <code>u32</code> a pixel, 4 bytes, stored row-major: data[y * width + x].  A colour is a <code>u32</code>: an <code>integer</code> outside 0..=4294967295 handed to one reads 0, the language's checked narrowing into a <code>u32</code>.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">canvas</span>(cw: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ch: <span class="ty"><a href="stdlib-types.html">integer</a></span>, fill_color: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="en">Canvas</span></code></pre>
-<p>Create a canvas filled with a solid color.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">get_pixel</span>(self: const <span class="en">Canvas</span>, gx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, gy: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">u32</a></span></code></pre>
-<p>Get pixel color at (x, y). Returns 0 if out of bounds — and 0 is a COLOUR the canvas can hold (<code>rgba(0, 0, 0, 0)</code>), so the answer cannot serve as a bounds test.  Bound with <code>width</code>/<code>height</code>.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_pixel</span>(self: <span class="en">Canvas</span>, sx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, sy: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Set pixel color at (x, y). No-op if out of bounds.  STORES the colour byte for byte, alpha included — it does not composite; <code>blend_pixel</code> does.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-collections.html">clear</a></span>(self: <span class="en">Canvas</span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Fill the entire canvas with a solid color.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">blend</span>(dst: <span class="ty"><a href="stdlib-types.html">u32</a></span>, src: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">u32</a></span></code></pre>
-<p>Alpha-blend src over dst. Both are 0xAARRGGBB packed <code>u32</code> colours. Uses standard &quot;src over&quot; compositing: out = src * alpha + dst * (1 - alpha). The arithmetic is on the channels (<code>integer</code>, 0..255); only the result is packed again.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">blend_pixel</span>(self: <span class="en">Canvas</span>, bx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Draw a pixel with alpha blending at (x, y) — the compositing counterpart to <code>set_pixel</code>, and the one a caller reaching for alpha usually meant.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">fill_rect</span>(self: <span class="en">Canvas</span>, rx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ry: <span class="ty"><a href="stdlib-types.html">integer</a></span>, rw: <span class="ty"><a href="stdlib-types.html">integer</a></span>, rh: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Fill a rectangle with a solid color. Clipped to canvas bounds.  Like every solid primitive here it STORES the colour (see <code>set_pixel</code>); a rectangle drawn in a half-transparent colour is not a translucent overlay.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">hline</span>(self: <span class="en">Canvas</span>, hx0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, hx1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, hy: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Draw a horizontal line from (x0, y) to (x1, y). Clipped.  The end is EXCLUSIVE — <code>[x0, x1)</code> — and a reversed span draws nothing rather than being normalised.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">vline</span>(self: <span class="en">Canvas</span>, vx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, vy0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, vy1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Draw a vertical line from (x, y0) to (x, y1). Clipped.  Exclusive end and no normalisation, exactly like <code>hline</code>.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_rect</span>(self: <span class="en">Canvas</span>, drx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, dry: <span class="ty"><a href="stdlib-types.html">integer</a></span>, drw: <span class="ty"><a href="stdlib-types.html">integer</a></span>, drh: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Draw a rectangle outline (1px border). Clipped.  Built from four half-open spans, so (x, y, w, h) covers x .. x + w - 1 by y .. y + h - 1.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_line</span>(self: <span class="en">Canvas</span>, lx0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ly0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, lx1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ly1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Draw a line from (x0, y0) to (x1, y1) using Bresenham's algorithm. Handles all octants. Each pixel is set (no blending).</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_circle</span>(self: <span class="en">Canvas</span>, ccx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ccy: <span class="ty"><a href="stdlib-types.html">integer</a></span>, radius: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Draw a circle outline using the midpoint algorithm. Center at (cx, cy) with the given radius. Clipped via set_pixel.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">fill_circle</span>(self: <span class="en">Canvas</span>, fcx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, fcy: <span class="ty"><a href="stdlib-types.html">integer</a></span>, radius: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Fill a circle (solid disk). Center at (cx, cy), given radius.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">fill_ellipse</span>(self: <span class="en">Canvas</span>, fex: <span class="ty"><a href="stdlib-types.html">integer</a></span>, fey: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ferx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, fery: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Fill an axis-aligned ellipse (solid). Center (cx, cy), radii (rx, ry).</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_ellipse</span>(self: <span class="en">Canvas</span>, ecx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ecy: <span class="ty"><a href="stdlib-types.html">integer</a></span>, erx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ery: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Draw an axis-aligned ellipse outline. Center (cx, cy), radii (rx, ry).</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_bezier</span>(self: <span class="en">Canvas</span>, bx0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, bx1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, bx2: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by2: <span class="ty"><a href="stdlib-types.html">integer</a></span>, bx3: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by3: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Draw a cubic Bezier curve from (bx0,by0) to (bx3,by3) with control points (bx1,by1) and (bx2,by2). Uses adaptive subdivision — splits until segments are flat enough, then draws with Bresenham lines. Flatness threshold: max deviation of control points from the chord.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_aa_line</span>(self: <span class="en">Canvas</span>, ax0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ay0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ax1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ay1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Draw an anti-aliased line using Xiaolin Wu's algorithm. Uses blend_pixel for sub-pixel coverage.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">fill_triangle</span>(self: <span class="en">Canvas</span>, tx0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ty0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, tx1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ty1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, tx2: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ty2: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Fill a triangle with vertices (tx0,ty0), (tx1,ty1), (tx2,ty2). Uses flat-top/flat-bottom decomposition with scanline fill.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Coord</span> { px: <span class="ty"><a href="stdlib-types.html">integer</a></span>, py: <span class="ty"><a href="stdlib-types.html">integer</a></span> }</code></pre>
-<p>A point on the canvas, in pixels.</p>
-<p>Exists because a polygon is a LIST of them and <code>fill_triangle</code>'s six loose integers do not generalise — six is already the edge of what a caller gets right in order, and a polygon has no fixed count.</p>
-<p>NOT called <code>Point</code>: <code>mesh3d::LightType</code> has a <code>Point</code> variant and <code>graphics</code> depends on mesh3d, so the name is taken and the collision is a hard error (&quot;struct 'Point' conflicts with a enumvalue of the same name&quot;). <code>Vertex</code> is mesh3d's too. Reach for <code>Coord</code> in 2-D graphics code and the 3-D names stay where they belong.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">fill_polygon</span>(self: <span class="en">Canvas</span>, pts: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Coord</span>&gt;, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Fill a closed polygon under the EVEN-ODD rule.</p>
-<p>The polygon closes itself: the last point joins the first, so a triangle is three points and not four. Fewer than three points draws nothing.</p>
-<p>Even-odd means a point is inside when a ray from it crosses the outline an odd number of times, so a self-intersecting outline leaves its overlap EMPTY — the classic five-point star is a pentagon-shaped hole with five filled arms. That is a choice, not a bug: the alternative (non-zero winding) fills the middle, and the two disagree on exactly the shapes people draw deliberately.</p>
-<p>Matches <code>fill_triangle</code> pixel for pixel on a triangle, which is the reason the row rule below is inclusive rather than the half-open rule a scanline filler usually takes. See the note on <code>polygon_crossings</code>.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">resize_lanczos</span>(self: const <span class="en">Canvas</span>, ow: <span class="ty"><a href="stdlib-types.html">integer</a></span>, oh: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en">Canvas</span></code></pre>
-<p>Resample this canvas to <code>ow</code> x <code>oh</code> with a Lanczos-3 filter.</p>
-<p>Byte-identical to Pillow's <code>Image.resize(..., Image.LANCZOS)</code>, which is the point: the <code>.draw</code> corpus renders at 3x and downscales with exactly that, so a renderer that resamples any other way cannot be pixel-compared against it however good it looks (@PLN146 W0 finding 5).</p>
-<p>**Alpha is premultiplied across the resample and undone after**, because Pillow defines <code>resize</code> on an image with alpha as <code>convert(&quot;RGBa&quot;) -&gt; resize -&gt; convert(&quot;RGBA&quot;)</code>. That is a contract, not an optimisation: resampling straight RGBA lets a transparent texel's colour bleed into its neighbours, and the two disagree on any edge where alpha varies. Both roundings are Pillow's and neither is the obvious one — <code>(v*a + 127)/255</code> going in, a TRUNCATING divide coming out, and alpha 0 passes its colour through untouched rather than going black.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">resize_bicubic</span>(self: const <span class="en">Canvas</span>, ow: <span class="ty"><a href="stdlib-types.html">integer</a></span>, oh: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en">Canvas</span></code></pre>
-<p>Resample with a BICUBIC filter — Pillow's <code>Image.resize</code> default.</p>
-<p>The default is the reason this exists: <code>resize(size)</code> with no <code>resample=</code> argument is bicubic, and code that builds a small image and enlarges it (a gradient computed at 100x100, say) takes that path without naming it. Read the call site's filter off the ARGUMENT LIST and it looks like there isn't one.</p>
-<p>⚠ Bicubic has negative lobes, so an ENLARGEMENT overshoots: a hard 40→200 step upscaled 4x spans 28..212 in Pillow and here alike. That is the filter, not a defect — clamping it away would be the defect.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">save_png</span>(self: const <span class="en">Canvas</span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
-<p>Save canvas as a PNG file. Automatically uses RGBA if any pixel has alpha &lt; 255, otherwise uses RGB. Returns true on success.</p>
-<p>The PNG is imaging's (a C shim over lodepng), so it is the same file on every target.  A relative path resolves against the program's own directory, as loft's file I/O does.  False when the canvas is not whole (fewer pixels than width x height) or the file cannot be written.</p>
-</div>
+<p><a href="lib-graphics.html">← graphics</a> · version 0.16.1</p>
+<p class="lib-legend">79 public items, in source order. Generated from the registry index, which re-derives them from the package source at publish time — so a signature here is the one that version actually ships.</p>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">enum</span> <span class="en">Event</span> { <span class="en">KeyDown</span> { <span class="kw">pub</span> key: <span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="kw">pub</span> mods: <span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="kw">pub</span> repeat: <span class="ty"><a href="stdlib-types.html">boolean</a></span> }, <span class="en">KeyUp</span> { <span class="kw">pub</span> key: <span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="kw">pub</span> mods: <span class="ty"><a href="stdlib-types.html">integer</a></span> }, <span class="en">Text</span> { <span class="kw">pub</span> content: <span class="ty"><a href="stdlib-types.html">text</a></span> }, <span class="en">MouseDown</span> { <span class="kw">pub</span> button: <span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="kw">pub</span> x: <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="kw">pub</span> y: <span class="ty"><a href="stdlib-types.html">float</a></span> }, <span class="en">MouseUp</span> { <span class="kw">pub</span> button: <span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="kw">pub</span> x: <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="kw">pub</span> y: <span class="ty"><a href="stdlib-types.html">float</a></span> }, <span class="en">MouseMove</span> { <span class="kw">pub</span> x: <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="kw">pub</span> y: <span class="ty"><a href="stdlib-types.html">float</a></span> }, <span class="en">Wheel</span> { <span class="kw">pub</span> delta: <span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="kw">pub</span> x: <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="kw">pub</span> y: <span class="ty"><a href="stdlib-types.html">float</a></span> }, <span class="en">TouchBegin</span> { <span class="kw">pub</span> id: <span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="kw">pub</span> x: <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="kw">pub</span> y: <span class="ty"><a href="stdlib-types.html">float</a></span> }, <span class="en">TouchMove</span> { <span class="kw">pub</span> id: <span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="kw">pub</span> x: <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="kw">pub</span> y: <span class="ty"><a href="stdlib-types.html">float</a></span> }, <span class="en">TouchEnd</span> { <span class="kw">pub</span> id: <span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="kw">pub</span> x: <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="kw">pub</span> y: <span class="ty"><a href="stdlib-types.html">float</a></span> }, <span class="en">Resize</span> { <span class="kw">pub</span> width: <span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="kw">pub</span> height: <span class="ty"><a href="stdlib-types.html">integer</a></span> } }</code></pre>
 <p>A window's <code>events()</code> answers what arrived since its last poll as a vector of <code>Event</code>s, oldest first.  Each variant carries its own fields, so nothing is latched and nothing is read through a separate accessor: <code>match ev { KeyDown { key, mods, repeat } =&gt; …, Text { content } =&gt; … }</code>. <code>key</code> is a KEY_* code (ASCII lower-cased for a character key), <code>mods</code> a MOD_* bitmask, <code>button</code> 1 = left, 2 = right, 4 = middle, <code>delta</code> positive scrolls up, positions are pixels from the window's top-left corner.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Window</span> { dev: gpu::<span class="en">Device</span>, kept: <span class="en">Kept</span>, pass: <span class="en">Pass</span>, into: <span class="ty"><a href="stdlib-types.html">integer</a></span>, into_w: <span class="ty"><a href="stdlib-types.html">integer</a></span>, into_h: <span class="ty"><a href="stdlib-types.html">integer</a></span>, wipe_quad: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;gpu::<span class="en">Buffer</span>&gt;, wipes: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Wipe</span>&gt; }</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Window</span> { dev: gpu::<span class="en">Device</span>, wipe_quad: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;gpu::<span class="en">Buffer</span>&gt;, wipes: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Wipe</span>&gt;, kits: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Kit</span>&gt;, passes: <span class="ty"><a href="stdlib-types.html">integer</a></span>, open_pass: <span class="ty"><a href="stdlib-types.html">integer</a></span>, refused: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt; }</code></pre>
 <p>An open window.  <code>close</code> ends it early; otherwise it closes when its owner dies.</p>
 </div>
 <div class="item">
@@ -225,55 +95,19 @@
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-collections.html">clear</a></span>(self: <span class="en">Window</span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
-<p>Clear what the window draws into to <code>color</code> (0xAARRGGBB), and its depth to the far end. While <code>GL_SCISSOR_TEST</code> is on, only inside the scissor.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">swap</span>(self: <span class="en">Window</span>)</code></pre>
-<p>Show the frame drawn.</p>
+<p>Clear the whole window to <code>color</code> (0xAARRGGBB) and the far depth: a pass of its own, which ends at once.  A pass still open ends first.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">capture</span>(self: <span class="en">Window</span>) -&gt; <span class="en">Canvas</span></code></pre>
-<p>The window's frame as it is drawn so far, the top row first.  Read it before <code>swap</code>.  A read ends drawing into a framebuffer: name it again with <code>render_to</code> to go on.</p>
+<p>The window's frame as it is drawn so far, the top row first: read it once the passes ended, before <code>present</code>.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">close</span>(self: <span class="en">Window</span>)</code></pre>
 <p>Close the window now.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">enable</span>(self: <span class="en">Window</span>, cap: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
-<p>Turn a capability on: <code>GL_DEPTH_TEST</code>, <code>GL_BLEND</code>, <code>GL_CULL_FACE</code> or <code>GL_SCISSOR_TEST</code>.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">disable</span>(self: <span class="en">Window</span>, cap: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
-<p>And off.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">enabled</span>(self: const <span class="en">Window</span>, cap: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
-<p>Whether a capability is on — for code that changes one and hands the window back as it found it.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">blend</span>(self: <span class="en">Window</span>, src: <span class="ty"><a href="stdlib-types.html">integer</a></span>, dst: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
-<p>How a blended draw combines with the frame: <code>w.blend(BLEND_SRC_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA)</code>.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">cull</span>(self: <span class="en">Window</span>, face: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
-<p>Which faces <code>GL_CULL_FACE</code> drops: 0 the back (counter-clockwise is the front), 1 the front.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">depth_write</span>(self: <span class="en">Window</span>, on: <span class="ty"><a href="stdlib-types.html">boolean</a></span>)</code></pre>
-<p>Whether draws write the depth buffer (they still test it while <code>GL_DEPTH_TEST</code> is on).</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">viewport</span>(self: <span class="en">Window</span>, x: <span class="ty"><a href="stdlib-types.html">integer</a></span>, y: <span class="ty"><a href="stdlib-types.html">integer</a></span>, width: <span class="ty"><a href="stdlib-types.html">integer</a></span>, height: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
-<p>The rectangle draws map onto, origin bottom-left.  A resize puts it back to the whole window.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">scissor</span>(self: <span class="en">Window</span>, x: <span class="ty"><a href="stdlib-types.html">integer</a></span>, y: <span class="ty"><a href="stdlib-types.html">integer</a></span>, width: <span class="ty"><a href="stdlib-types.html">integer</a></span>, height: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
-<p>The rectangle <code>GL_SCISSOR_TEST</code> clips to, origin bottom-left.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Shader</span> { vertex: <span class="ty"><a href="stdlib-types.html">text</a></span>, fragment: <span class="ty"><a href="stdlib-types.html">text</a></span>, uniforms: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Uniform</span>&gt;, block: gpu::<span class="en">Block</span>, units: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, others: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;gpu::<span class="en">Source</span>&gt;, made: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Made</span>&gt; }</code></pre>
-<p>A GLSL program, and the values its uniforms hold.</p>
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Shader</span> { vertex: <span class="ty"><a href="stdlib-types.html">text</a></span>, fragment: <span class="ty"><a href="stdlib-types.html">text</a></span>, uniforms: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Uniform</span>&gt;, block: gpu::<span class="en">Block</span>, others: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;gpu::<span class="en">Source</span>&gt;, made: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Made</span>&gt; }</code></pre>
+<p>A compiled GLSL program and where each named uniform went.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">shader</span>(self: <span class="en">Window</span>, vertex: <span class="ty"><a href="stdlib-types.html">text</a></span>, fragment: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="en">Shader</span>?</code></pre>
@@ -288,31 +122,7 @@
 <p>The two stages of a shader as this library hands them to <code>gpu</code>: its uniforms in one block, its samplers named <code>tex0</code>, <code>tex1</code>, ….  For the tool that writes a shader's SPIR-V (<code>tools/rewritten.loft</code>, run by <code>gpu_vulkan/spirv.py</code>).  Empty for a shader it cannot carry.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_float</span>(self: <span class="en">Shader</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, v: <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
-<p>Set a <code>float</code> uniform <code>name</code> of this shader; a name the program does not declare is ignored, and so is a value that is not the uniform's size.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_vec2</span>(self: <span class="en">Shader</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
-<p>Set a <code>vec2</code> uniform <code>name</code> of this shader; an undeclared or differently sized uniform is ignored.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_vec3</span>(self: <span class="en">Shader</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, z: <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
-<p>Set a <code>vec3</code> uniform <code>name</code> of this shader; an undeclared or differently sized uniform is ignored.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_vec4</span>(self: <span class="en">Shader</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, z: <span class="ty"><a href="stdlib-types.html">float</a></span>, w: <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
-<p>Set a <code>vec4</code> uniform <code>name</code> of this shader; an undeclared or differently sized uniform is ignored.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_mat4</span>(self: <span class="en">Shader</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, m: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt;)</code></pre>
-<p>Set a column-major <code>mat4</code> uniform <code>name</code> from the first 16 floats of <code>m</code>; fewer than 16 floats is ignored.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_int</span>(self: <span class="en">Shader</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, v: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
-<p>Set an <code>int</code> uniform.  A sampler takes none: a draw is given its textures.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">GpuMesh</span> { buffer: gpu::<span class="en">Buffer</span>, order: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;gpu::<span class="en">IndexBuffer</span>&gt;, inputs: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, vertices: <span class="ty"><a href="stdlib-types.html">integer</a></span>, per_copy: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; }</code></pre>
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">GpuMesh</span> { buffer: gpu::<span class="en">Buffer</span>, order: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;gpu::<span class="en">IndexBuffer</span>&gt;, inputs: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, vertices: <span class="ty"><a href="stdlib-types.html">integer</a></span>, per_copy: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, layout: <span class="ty"><a href="stdlib-types.html">i64</a></span>, copies: <span class="ty"><a href="stdlib-types.html">i64</a></span> }</code></pre>
 <p>Vertices on the GPU, <code>stride</code> floats each: position (location 0); from 6 floats a normal (1); at exactly 8 a texture coordinate (2); from 10 a colour, RGBA (2); from 14 an anchor (3) and a birth time (4).</p>
 </div>
 <div class="item">
@@ -348,24 +158,132 @@
 <p>Replace the records with <code>data</code>.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw</span>(self: const <span class="en">GpuMesh</span>, w: <span class="en">Window</span>, shader: <span class="en">Shader</span>, t0: const <span class="en">Texture</span>? = <span class="kw">null</span>, t1: const <span class="en">Texture</span>? = <span class="kw">null</span>)</code></pre>
-<p>Draw every vertex of this mesh as triangles with <code>shader</code>, into what <code>w</code> draws into, with the render state <code>w</code> was told.  <code>t0</code> and <code>t1</code> are the textures the shader's first and second sampler read.</p>
+<pre><code><span class="kw">pub</span> <span class="kw">enum</span> <span class="en">Depth</span> { <span class="en">Off</span>, <span class="en">Test</span>, <span class="en">TestWrite</span>, <span class="en">Write</span> }</code></pre>
+<p>How a material's draws test and write the depth: not at all, test only, test and write (a window's start), or write without a test.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_mode</span>(self: const <span class="en">GpuMesh</span>, w: <span class="en">Window</span>, shader: <span class="en">Shader</span>, mode: <span class="ty"><a href="stdlib-types.html">integer</a></span>, t0: const <span class="en">Texture</span>? = <span class="kw">null</span>, t1: const <span class="en">Texture</span>? = <span class="kw">null</span>)</code></pre>
-<p>The same as <code>mode</code>: <code>DRAW_TRIANGLES</code>, <code>DRAW_LINES</code> or <code>DRAW_POINTS</code>.</p>
+<pre><code><span class="kw">pub</span> <span class="kw">enum</span> <span class="en">Blend</span> { <span class="en">Off</span>, <span class="en">Alpha</span>, <span class="en">Factors</span> { <span class="kw">pub</span> source: <span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="kw">pub</span> destination: <span class="ty"><a href="stdlib-types.html">integer</a></span> } }</code></pre>
+<p>How a material's draws combine with the frame: replace it, over it by the source's alpha, or by two <code>BLEND_*</code> factors.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_indexed</span>(self: const <span class="en">GpuMesh</span>, w: <span class="en">Window</span>, shader: <span class="en">Shader</span>, mode: <span class="ty"><a href="stdlib-types.html">integer</a></span>, t0: const <span class="en">Texture</span>? = <span class="kw">null</span>, t1: const <span class="en">Texture</span>? = <span class="kw">null</span>)</code></pre>
-<p>Draw through the list <code>indices</code> gave.</p>
+<pre><code><span class="kw">pub</span> <span class="kw">enum</span> <span class="en">Cull</span> { <span class="en">Off</span>, <span class="en">Back</span>, <span class="en">Front</span> }</code></pre>
+<p>Which faces a material's draws drop: none, the back (counter-clockwise is the front), the front.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_instanced</span>( self: const <span class="en">GpuMesh</span>, w: <span class="en">Window</span>, shader: <span class="en">Shader</span>, records: const <span class="en">InstanceBuffer</span>, copies: <span class="ty"><a href="stdlib-types.html">integer</a></span>, first: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">0</span>, t0: const <span class="en">Texture</span>? = <span class="kw">null</span>, t1: const <span class="en">Texture</span>? = <span class="kw">null</span> )</code></pre>
-<p>Draw the mesh <code>copies</code> times, each copy reading its record of <code>records</code> from float <code>first</code> on, by the inputs <code>instance_attrib</code> declared.</p>
+<pre><code><span class="kw">pub</span> <span class="kw">enum</span> <span class="en">Primitive</span> { <span class="en">Triangles</span>, <span class="en">Lines</span>, <span class="en">Points</span> }</code></pre>
+<p>What a material's vertices make: triangles, lines or points.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Texture</span> { t: gpu::<span class="en">Texture</span> }</code></pre>
-<p>An image on the GPU.</p>
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Material</span> { shader: <span class="ty">reference</span>&lt;<span class="en">Shader</span>&gt;, block: gpu::<span class="en">Block</span>, textures: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Bound</span>&gt;, depth: <span class="en">Depth</span>, blend: <span class="en">Blend</span>, cull: <span class="en">Cull</span>, primitive: <span class="en">Primitive</span>, bias: <span class="ty"><a href="stdlib-types.html">integer</a></span> }</code></pre>
+<p>A shader with its own values for its uniforms, its textures by sampler name, and its render state.  Two materials of one shader share its pipelines and nothing else.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">material</span>(self: <span class="en">Shader</span>) -&gt; <span class="en">Material</span></code></pre>
+<p>A material of this shader: no uniform set, no texture, depth tested and written, no blending, no culling, triangles.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_float</span>(self: <span class="en">Material</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, v: <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>Set a <code>float</code> uniform of this material; a name its shader does not declare is ignored.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_vec2</span>(self: <span class="en">Material</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>Set a <code>vec2</code> uniform of this material.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_vec3</span>(self: <span class="en">Material</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, z: <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>Set a <code>vec3</code> uniform of this material.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_vec4</span>(self: <span class="en">Material</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, z: <span class="ty"><a href="stdlib-types.html">float</a></span>, w: <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>Set a <code>vec4</code> uniform of this material.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_mat4</span>(self: <span class="en">Material</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, m: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt;)</code></pre>
+<p>Set a column-major <code>mat4</code> uniform of this material from the first 16 floats of <code>m</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_int</span>(self: <span class="en">Material</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, v: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
+<p>Set an <code>int</code> uniform of this material (a sampler takes a texture instead: <code>texture</code>).</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">texture</span>(self: <span class="en">Material</span>, sampler: <span class="ty"><a href="stdlib-types.html">text</a></span>, t: gpu::<span class="en">Texture</span>)</code></pre>
+<p>The texture the sampler <code>sampler</code> of the shader reads.  A name the shader declares as no sampler is ignored.  The texture must last as long as the material.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Pass</span> { win: <span class="ty">reference</span>&lt;<span class="en">Window</span>&gt;, into: <span class="ty"><a href="stdlib-types.html">integer</a></span>, width: <span class="ty"><a href="stdlib-types.html">integer</a></span>, height: <span class="ty"><a href="stdlib-types.html">integer</a></span>, blend: <span class="ty"><a href="stdlib-types.html">boolean</a></span>, serial: <span class="ty"><a href="stdlib-types.html">integer</a></span> }</code></pre>
+<p>Drawing into the window or a framebuffer, from <code>w.pass(colour)</code>, <code>w.pass_keep()</code> or <code>w.pass_into(target, colour)</code> until the value ends: the pass ends with it.  A second pass, a <code>present</code> or one of the window's own draws while it lasts is refused, as <code>refusals</code> says.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">pass</span>(self: <span class="en">Window</span>, colour: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="en">Pass</span></code></pre>
+<p>A pass into the window, cleared to <code>colour</code> (0xAARRGGBB) and the far depth.  A pass that is still open ends first, so <code>p = w.pass(…)</code> again begins the next pass; the earlier value's calls are refused from then on.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">pass_keep</span>(self: <span class="en">Window</span>) -&gt; <span class="en">Pass</span></code></pre>
+<p>A pass into the window that keeps what it holds.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">pass_into</span>(self: <span class="en">Window</span>, target: const gpu::<span class="en">Target</span>, colour: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="en">Pass</span></code></pre>
+<p>A pass into <code>target</code>, cleared to <code>colour</code> and the far depth.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">pass_into_keep</span>(self: <span class="en">Window</span>, target: const gpu::<span class="en">Target</span>) -&gt; <span class="en">Pass</span></code></pre>
+<p>A pass into <code>target</code> that keeps what it holds.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw</span>(self: <span class="en">Pass</span>, mesh: const <span class="en">GpuMesh</span>, m: <span class="en">Material</span>)</code></pre>
+<p>Draw every vertex of <code>mesh</code> with <code>m</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_indexed</span>(self: <span class="en">Pass</span>, mesh: const <span class="en">GpuMesh</span>, m: <span class="en">Material</span>)</code></pre>
+<p>Draw through the list the mesh's <code>indices</code> gave.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_instanced</span>(self: <span class="en">Pass</span>, mesh: const <span class="en">GpuMesh</span>, m: <span class="en">Material</span>, records: const <span class="en">InstanceBuffer</span>, copies: <span class="ty"><a href="stdlib-types.html">integer</a></span>, first: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">0</span>)</code></pre>
+<p>Draw <code>mesh</code> <code>copies</code> times, each copy reading its record of <code>records</code> from float <code>first</code> on, by the inputs <code>instance_attrib</code> declared.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_all</span>(self: <span class="en">Pass</span>, set: const <span class="en">GroupMeshes</span>, m: <span class="en">Material</span>)</code></pre>
+<p>Draw every group of <code>set</code> with <code>m</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">viewport</span>(self: <span class="en">Pass</span>, x: <span class="ty"><a href="stdlib-types.html">integer</a></span>, y: <span class="ty"><a href="stdlib-types.html">integer</a></span>, width: <span class="ty"><a href="stdlib-types.html">integer</a></span>, height: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
+<p>The rectangle draws map onto, origin bottom-left, until the pass ends.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">scissor</span>(self: <span class="en">Pass</span>, x: <span class="ty"><a href="stdlib-types.html">integer</a></span>, y: <span class="ty"><a href="stdlib-types.html">integer</a></span>, width: <span class="ty"><a href="stdlib-types.html">integer</a></span>, height: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
+<p>Clip draws to a rectangle, origin bottom-left, until <code>no_scissor</code> or the pass ends.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">no_scissor</span>(self: <span class="en">Pass</span>)</code></pre>
+<p>Draw on the whole target again.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-collections.html">clear</a></span>(self: <span class="en">Pass</span>, colour: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
+<p>Clear the pass's target to <code>colour</code> and the far depth — inside the scissor while one is set. The viewport is the whole target after it.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">blending</span>(self: <span class="en">Pass</span>, on: <span class="ty"><a href="stdlib-types.html">boolean</a></span>)</code></pre>
+<p>Whether painting combines with what the pass holds by its alpha (how a pass starts) or replaces it, alpha and all — for a picture painted into a texture to be shown later.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">rect</span>(self: <span class="en">Pass</span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, wide: <span class="ty"><a href="stdlib-types.html">float</a></span>, high: <span class="ty"><a href="stdlib-types.html">float</a></span>, colour: <span class="ty"><a href="stdlib-types.html">u32</a></span>)</code></pre>
+<p>A filled rectangle at (x, y) of <code>wide</code> x <code>high</code> pixels in <code>colour</code> (0xAARRGGBB).</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">image</span>(self: <span class="en">Pass</span>, t: const gpu::<span class="en">Texture</span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, wide: <span class="ty"><a href="stdlib-types.html">float</a></span>, high: <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>A texture stretched over (x, y) of <code>wide</code> x <code>high</code> pixels; fully transparent texels are not drawn.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">sprite</span>(self: <span class="en">Pass</span>, sheet: const <span class="en">Sprites</span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, wide: <span class="ty"><a href="stdlib-types.html">float</a></span>, high: <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty">index</span>: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
+<p>Sprite <code>index</code> of <code>sheet</code> over (x, y) of <code>wide</code> x <code>high</code> pixels.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">sprite_at</span>(self: <span class="en">Pass</span>, sheet: <span class="en">Sprites</span>, mvp: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt;, <span class="ty">index</span>: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
+<p>Sprite <code>index</code> of <code>sheet</code> placed in a 3-D scene through <code>mvp</code>, which maps the unit quad onto the target (16 floats, column-major): tested against the depth drawn so far and written to it. The sheet draws so into the window only.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">present</span>(self: <span class="en">Window</span>)</code></pre>
+<p>Show the frame drawn: no pass may be open.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">texture</span>(self: <span class="en">Window</span>, width: <span class="ty"><a href="stdlib-types.html">integer</a></span>, height: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en">Texture</span></code></pre>
@@ -373,55 +291,23 @@
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">depth_texture</span>(self: <span class="en">Window</span>, width: <span class="ty"><a href="stdlib-types.html">integer</a></span>, height: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en">Texture</span></code></pre>
-<p>An empty depth texture: the depth of a framebuffer, or a shadow map.</p>
+<p>An empty depth texture: the depth of a target, or a shadow map.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">texture_from</span>(self: <span class="en">Window</span>, image: const <span class="en">Canvas</span>) -&gt; <span class="en">Texture</span></code></pre>
 <p>A canvas as a colour texture, its top row at texture coordinate 0.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">width</span>(self: const <span class="en">Texture</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
-<p>The texture's width in pixels.</p>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">framebuffer</span>(self: <span class="en">Window</span>, colour: const <span class="en">Texture</span>) -&gt; <span class="en">Target</span></code></pre>
+<p>A target that draws into <code>colour</code>, with no depth.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">height</span>(self: const <span class="en">Texture</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
-<p>The texture's height in pixels.</p>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">framebuffer_with_depth</span>(self: <span class="en">Window</span>, colour: const <span class="en">Texture</span>, depth: const <span class="en">Texture</span>) -&gt; <span class="en">Target</span></code></pre>
+<p>A target that draws into <code>colour</code> and keeps its depth in <code>depth</code>, of one size.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">put</span>(self: const <span class="en">Texture</span>, x: <span class="ty"><a href="stdlib-types.html">integer</a></span>, y: <span class="ty"><a href="stdlib-types.html">integer</a></span>, image: const <span class="en">Canvas</span>)</code></pre>
-<p>Write <code>image</code> into the texture with its top-left at (x, y).</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-vector-aggregates.html">filter</a></span>(self: const <span class="en">Texture</span>, nearest: <span class="ty"><a href="stdlib-types.html">boolean</a></span>)</code></pre>
-<p>Sample the nearest pixel (<code>true</code>) or between pixels.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mipmaps</span>(self: const <span class="en">Texture</span>)</code></pre>
-<p>Build the smaller copies a shrunk texture is sampled from.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Framebuffer</span> { target: gpu::<span class="en">Target</span>, into: <span class="ty"><a href="stdlib-types.html">integer</a></span>, w: <span class="ty"><a href="stdlib-types.html">integer</a></span>, h: <span class="ty"><a href="stdlib-types.html">integer</a></span> }</code></pre>
-<p>Something to draw into other than the window: a colour texture, a colour and a depth texture, or a depth texture alone.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">framebuffer</span>(self: <span class="en">Window</span>, colour: const <span class="en">Texture</span>) -&gt; <span class="en">Framebuffer</span></code></pre>
-<p>A framebuffer that draws into <code>colour</code>, with no depth.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">framebuffer_with_depth</span>(self: <span class="en">Window</span>, colour: const <span class="en">Texture</span>, depth: const <span class="en">Texture</span>) -&gt; <span class="en">Framebuffer</span></code></pre>
-<p>A framebuffer that draws into <code>colour</code> and keeps its depth in <code>depth</code>, of one size.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">depth_framebuffer</span>(self: <span class="en">Window</span>, depth: const <span class="en">Texture</span>) -&gt; <span class="en">Framebuffer</span></code></pre>
-<p>A framebuffer of a depth texture alone: no colour is drawn.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">render_to</span>(self: <span class="en">Window</span>, target: const <span class="en">Framebuffer</span>)</code></pre>
-<p>Draw into <code>target</code> from now on, keeping what it holds, until <code>render_to_window</code>, <code>swap</code> or <code>capture</code>.  The viewport stays the one the window was told, or the window's own size.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">render_to_window</span>(self: <span class="en">Window</span>)</code></pre>
-<p>Draw into the window again.</p>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">depth_framebuffer</span>(self: <span class="en">Window</span>, depth: const <span class="en">Texture</span>) -&gt; <span class="en">Target</span></code></pre>
+<p>A target of a depth texture alone: no colour is drawn.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">load_texture</span>(self: <span class="en">Window</span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="en">Texture</span>?</code></pre>
@@ -429,51 +315,19 @@
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">text_texture</span>(self: <span class="en">Window</span>, font: const <span class="en">Font</span>, content: <span class="ty"><a href="stdlib-types.html">text</a></span>, size: <span class="ty"><a href="stdlib-types.html">float</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span>) -&gt; <span class="en">Texture</span></code></pre>
-<p><code>content</code> drawn with <code>font</code> at <code>size</code> pixels to the em, in <code>color</code>, as a texture: the text with 2 pixels of transparent margin around it, for <code>Painter.image</code>.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Painter</span> { flat: <span class="en">Shader</span>, tex: <span class="en">Shader</span>, quad: <span class="en">GpuMesh</span>, proj: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt; }</code></pre>
-<p>Shaders and a unit quad for drawing at pixel positions.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">painter</span>(self: <span class="en">Window</span>) -&gt; <span class="en">Painter</span>?</code></pre>
-<p>A painter for this window, sized to it.  Null when its shaders do not compile.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">resize</span>(self: <span class="en">Painter</span>, width: <span class="ty"><a href="stdlib-types.html">integer</a></span>, height: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
-<p>Draw for a target of <code>width</code> x <code>height</code> pixels from now on — after a <code>Resize</code>.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">rect</span>( self: <span class="en">Painter</span>, w: <span class="en">Window</span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, wide: <span class="ty"><a href="stdlib-types.html">float</a></span>, high: <span class="ty"><a href="stdlib-types.html">float</a></span>, r: <span class="ty"><a href="stdlib-types.html">float</a></span>, g: <span class="ty"><a href="stdlib-types.html">float</a></span>, b: <span class="ty"><a href="stdlib-types.html">float</a></span>, a: <span class="ty"><a href="stdlib-types.html">float</a></span> )</code></pre>
-<p>A filled rectangle at (x, y) of <code>wide</code> x <code>high</code> pixels, channels 0.0-1.0; the alpha blends where the window has <code>GL_BLEND</code> on.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">image</span>(self: <span class="en">Painter</span>, w: <span class="en">Window</span>, t: const <span class="en">Texture</span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, wide: <span class="ty"><a href="stdlib-types.html">float</a></span>, high: <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
-<p>A texture stretched over (x, y) of <code>wide</code> x <code>high</code> pixels; fully transparent texels are not drawn.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">sprite</span>( self: <span class="en">Painter</span>, w: <span class="en">Window</span>, sheet: <span class="en">Sprites</span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, wide: <span class="ty"><a href="stdlib-types.html">float</a></span>, high: <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty">index</span>: <span class="ty"><a href="stdlib-types.html">integer</a></span> )</code></pre>
-<p>Sprite <code>index</code> of <code>sheet</code> over (x, y) of <code>wide</code> x <code>high</code> pixels.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Sprites</span> { texture: <span class="en">Texture</span>, shader: <span class="en">Shader</span>, quad: <span class="en">GpuMesh</span>, const cols: <span class="ty"><a href="stdlib-types.html">integer</a></span>, const rows: <span class="ty"><a href="stdlib-types.html">integer</a></span> }</code></pre>
-<p>A canvas atlas on the GPU, cut into a grid of <code>cols</code> x <code>rows</code> sprites; sprite 0 is the top left, counting along the rows.</p>
+<p><code>content</code> drawn with <code>font</code> at <code>size</code> pixels to the em, in <code>color</code>, as a texture: the text with 2 pixels of transparent margin around it, for <code>Pass.image</code>.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">sprites</span>(self: <span class="en">Window</span>, atlas: const <span class="en">Canvas</span>, cols: <span class="ty"><a href="stdlib-types.html">integer</a></span>, rows: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en">Sprites</span>?</code></pre>
-<p>Upload <code>atlas</code> as a sprite sheet of <code>cols</code> x <code>rows</code> cells.  Null when its shader does not compile.</p>
+<p>Upload <code>atlas</code> as a sprite sheet of <code>cols</code> x <code>rows</code> cells, sampled between its pixels.  Null when the backend has no shader for it.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw</span>(self: <span class="en">Sprites</span>, w: <span class="en">Window</span>, mvp: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt;, <span class="ty">index</span>: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
-<p>Draw sprite <code>index</code> through <code>mvp</code>, which maps the unit quad onto the target (16 floats, column-major).</p>
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">GroupMeshes</span> { slots: <span class="ty">hash</span>&lt;<span class="en">GroupSlot</span>[gk]&gt;, meshes: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">GpuMesh</span>&gt;, const stride: <span class="ty"><a href="stdlib-types.html">integer</a></span> }</code></pre>
+<p>A mesh in groups, each re-uploaded on its own: after an edit only the groups whose geometry changed go to the GPU again (<code>upsert</code>), every other keeps its buffer.  All groups share one vertex layout (<code>stride</code> floats); a material says what shape they make.  Each group records its world XZ bounds.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">GroupMeshes</span> { slots: <span class="ty">hash</span>&lt;<span class="en">GroupSlot</span>[gk]&gt;, meshes: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">GpuMesh</span>&gt;, const stride: <span class="ty"><a href="stdlib-types.html">integer</a></span>, const mode: <span class="ty"><a href="stdlib-types.html">integer</a></span> }</code></pre>
-<p>A mesh in groups, each re-uploaded on its own: after an edit only the groups whose geometry changed go to the GPU again (<code>upsert</code>), every other keeps its buffer.  All groups share one vertex layout (<code>stride</code> floats) and one draw mode.  Each group records its world XZ bounds.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">group_meshes</span>(stride: <span class="ty"><a href="stdlib-types.html">integer</a></span>, mode: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en">GroupMeshes</span></code></pre>
-<p>An empty set for vertices of <code>stride</code> floats, drawn as <code>mode</code> (<code>DRAW_TRIANGLES</code>, …).</p>
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">group_meshes</span>(stride: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en">GroupMeshes</span></code></pre>
+<p>An empty set for vertices of <code>stride</code> floats.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">upsert</span>( self: <span class="en">GroupMeshes</span>, w: <span class="en">Window</span>, gk: <span class="ty"><a href="stdlib-types.html">i64</a></span>, verts: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt;, min_x: <span class="ty"><a href="stdlib-types.html">single</a></span>, min_z: <span class="ty"><a href="stdlib-types.html">single</a></span>, max_x: <span class="ty"><a href="stdlib-types.html">single</a></span>, max_z: <span class="ty"><a href="stdlib-types.html">single</a></span> )</code></pre>
@@ -486,46 +340,6 @@
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">count</span>(self: const <span class="en">GroupMeshes</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
 <p>How many groups the set holds.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_all</span>(self: const <span class="en">GroupMeshes</span>, w: <span class="en">Window</span>, shader: <span class="en">Shader</span>)</code></pre>
-<p>Draw every group with <code>shader</code>.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Font</span> { units_per_em: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ascender: <span class="ty"><a href="stdlib-types.html">integer</a></span>, descender: <span class="ty"><a href="stdlib-types.html">integer</a></span>, line_gap: <span class="ty"><a href="stdlib-types.html">integer</a></span>, advances: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, cmap: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">CmapRange</span>&gt;, kern: <span class="ty">hash</span>&lt;<span class="en">KernPair</span>[key]&gt;, data: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt; }</code></pre>
-<p>A TrueType face.  Obtain one from <code>load_font</code>; its fields are the font's own numbers, in font units (<code>units_per_em</code> of them to the em).</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">load_font</span>(path: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="en">Font</span>?</code></pre>
-<p>Read a TrueType font file.  Null when the file is missing or is not a TrueType font. A relative path resolves against the program's own directory (<code>source_dir()</code>), as <code>gl_load_font</code> does, so a bundled font travels with the program.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">measure</span>(self: const <span class="en">Font</span>, content: <span class="ty"><a href="stdlib-types.html">text</a></span>, size: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span></code></pre>
-<p>The width of <code>content</code> in pixels at <code>size</code> pixels to the em: each glyph's advance plus the kerning between neighbours, as text drawn at that size lays out.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">ascent</span>(self: const <span class="en">Font</span>, size: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span></code></pre>
-<p>The distance in pixels from the baseline up to the top of the glyphs at <code>size</code> pixels to the em.  Text drawn top-anchored at <code>y</code> has its baseline at <code>y + ascent(size)</code>.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">line_height</span>(self: const <span class="en">Font</span>, size: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
-<p>The distance in pixels from one baseline to the next at <code>size</code> pixels to the em: ascent, descent and line gap, rounded up to whole pixels.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Glyph</span> { xmin: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ymin: <span class="ty"><a href="stdlib-types.html">integer</a></span>, width: <span class="ty"><a href="stdlib-types.html">integer</a></span>, height: <span class="ty"><a href="stdlib-types.html">integer</a></span>, advance: <span class="ty"><a href="stdlib-types.html">single</a></span>, coverage: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt; }</code></pre>
-<p>The coverage of one glyph at one size: <code>width</code> x <code>height</code> bytes 0-255 from its top-left, placed <code>xmin</code> right of the pen and its bottom <code>ymin</code> above the baseline.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">rasterize</span>(self: const <span class="en">Font</span>, c: <span class="ty"><a href="stdlib-types.html">character</a></span>, size: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Glyph</span></code></pre>
-<p>The coverage of character <code>c</code> at <code>size</code> pixels to the em.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">rasterize_text</span>(self: const <span class="en">Font</span>, content: <span class="ty"><a href="stdlib-types.html">text</a></span>, size: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Glyph</span></code></pre>
-<p><code>content</code> as one coverage bitmap, <code>width</code> x <code>height</code> from its top-left: glyphs on one baseline (<code>ascent</code> down), each kerned against the one before it — the layout 0.9 drew text with.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_text</span>( self: <span class="en">Canvas</span>, font: const <span class="en">Font</span>, content: <span class="ty"><a href="stdlib-types.html">text</a></span>, size: <span class="ty"><a href="stdlib-types.html">float</a></span>, x: <span class="ty"><a href="stdlib-types.html">integer</a></span>, y: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">u32</a></span> )</code></pre>
-<p>Draw <code>content</code> with <code>font</code> at <code>size</code> pixels to the em, its top-left at (x, y), blending <code>color</code> by each pixel's coverage.</p>
 </div>
 
   </article>

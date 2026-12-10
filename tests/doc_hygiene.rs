@@ -4497,11 +4497,9 @@ fn vector_shift_sites_notify_active_walks() {
 /// 766-row baseline passes.
 #[test]
 fn loft_in_loft_fails_tsv_only_shrinks() {
-    // The port's 674 plus 81 programs #2862's language changes moved past it = 755; the
-    // #2865 join's run then lists 80 of them passing and 16 cells its own changes added = 691;
-    // the port's next batch (36/36 docs introspect parity, casts, slices, updates) passes 24 more,
-    // and on the joined tree one of this join's cells too = 666.
-    const MAX_LIL_FAILS: usize = 666;
+    // The programs loft-in-loft does not yet answer as Rust loft does.  A change ports its Rust
+    // side to selfhost/ with it, so the list only shrinks (plans/91 § After parity).
+    const MAX_LIL_FAILS: usize = 656;
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let tsv = root.join("selfhost/bench/loft_in_loft.fails.tsv");
