@@ -11,6 +11,8 @@
 // and the function is reported `unscoped: <fn>: <the first refusal>`.
 
 use ir;
+use ir_pass_tree;
+use scope_variants;
 use own;
 use scope_fn;
 use scope_backings;
@@ -1090,6 +1092,23 @@ fn is_insert_call_tail(n: ir::Node) -> boolean {
 
 // port: scan.rs fn scan_inner
 pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> ir::Node {
+  // @PLN239 P4 S5 — a bound move's let-go (`scope_variants::LET_GO`): the local handed its store
+  // to the callee and lets it go with a bare null, which releases nothing.  No re-init and no
+  // rebind; the local is in scope, so each null is spelled as this pass now names the local.
+  match val {
+    NdBlock { block } => if block[0]!.name == scope_variants::LET_GO {
+      bl = block[0]!;
+      ops2: vector<ir::Node> = [];
+      for op in bl.operators {
+        ops2 += [match op {
+          NdSet { var: ov, inner } => ir::NdSet { var: mapped(s, ov), inner: inner },
+          _ => op
+        }];
+      }
+      return ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops2)] };
+    },
+    _ => {}
+  }
   match val {
     NdVar { n: ov } => ir::NdVar { n: mapped(s, ov) },
     NdSet { var: ov, inner } => {

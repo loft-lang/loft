@@ -22,6 +22,15 @@ Caches two content-addressed layers under `target/selfhost-tools/verdict-cache-v
      - when `D_cgen` changes, programs whose emitted `got.c` SHA-256 is unchanged skip `cc` + run.
 
 Set `LOFT_NO_VERDICT_CACHE=1` to bypass all reads and writes.
+
+`LOFT_LIL_KEEP_STAGES=1` (`lil_check.py --keep-stages`) keys `lil_check`'s own stage records
+(`lil_raw`, `lil_raw_mid`, `lil_closed*`, `lil_def_*`) on what the self-hosted stages read
+instead of on the Rust binary that built them: the tools' `.loft` closures, `default/`,
+`src/c/` and the stdlib image (`set_std_digest`).  They live under `stages/<epoch>/`, so a Rust
+rebuild that leaves those inputs alone keeps them.  The assumption it opts into: a change to
+the Rust compiler outside `default/` and `src/c/` does not change what the self-hosted tools
+compute.  `lil_check.py --cache-audit N` re-derives every Nth cached verdict to check it.
+The records that compare against Rust's output carry that output's digest (`lil_check`).
 """
 import argparse
 import hashlib
@@ -46,10 +55,98 @@ _MEMO_LOCK = threading.Lock()
 _CLOSURES_MEMO = {}
 _PROG_MEMO = {}
 _FILE_LOCKS = {}
+_STD_DIGEST = ""
+# `(kind, key)` of every stage record this process wrote: what `lil_check --cache-report` counts
+# as filled this run rather than carried from an earlier one.
+_WRITTEN = set()
 
 
 def enabled():
     return not os.environ.get("LOFT_NO_VERDICT_CACHE")
+
+
+def keep_stages():
+    """`LOFT_LIL_KEEP_STAGES`: stage records keyed on the stages' inputs, not the Rust binary."""
+    return os.environ.get("LOFT_LIL_KEEP_STAGES", "") not in ("", "0")
+
+
+def set_std_digest(digest):
+    """The stdlib image every stage reads; part of the stage key under `keep_stages()`."""
+    global _STD_DIGEST
+    with _MEMO_LOCK:
+        _STD_DIGEST = digest
+
+
+# `(path, stage, outcome, why)` → the caller's report (`lil_check --cache-report`); off by default.
+OBSERVER = None
+_LSIG = {}
+
+
+def observe(path, stage, outcome, why=""):
+    if OBSERVER is not None:
+        OBSERVER(path, stage, outcome, why)
+
+
+def _observe_rec(path, stage, kind, pk, ok, why):
+    """Report one record lookup: `carried` / `filled` on a hit, `ran` with `why` on a miss."""
+    if OBSERVER is None:
+        return
+    if ok:
+        observe(path, stage, "filled" if written_this_run(kind, pk) else "carried")
+    else:
+        observe(path, stage, "ran", why)
+
+
+def legacy_sig(root, loft, env, path, libs, timeout=300):
+    """`keep_stages()`: the digest of what a legacy-plain program's self-host stages read from
+    the Rust build — its run and program images — and of the interpreter output they are judged
+    against.  `None` when Rust timed out: nothing is cached on it.  Memoized per process."""
+    cl = closures(root, loft, env)
+    memo_key = (os.path.realpath(path), tuple(libs), cl["oracle"])
+    with _MEMO_LOCK:
+        if memo_key in _LSIG:
+            return _LSIG[memo_key]
+    src_dir = os.path.dirname(path)
+    h = hashlib.sha256(b"legacy\0")
+    ok_img, run_pair, store_pair, err_tail = front_images_oracle(root, loft, path, libs, src_dir, env, timeout)
+    h.update(repr((ok_img, err_tail)).encode("utf-8"))
+    for pair in (run_pair, store_pair):
+        for part in (pair or (b"", b"")):
+            h.update(_sha256_bytes(part or b"").encode("utf-8"))
+    sig = None
+    with tempfile.TemporaryDirectory(prefix="loft-lsig-") as job_tmp:
+        rc, out, _ = interpret_oracle(root, loft, path, libs, src_dir, (), {**env, "TMPDIR": job_tmp}, timeout, job_tmp=job_tmp)
+    if rc != -9:
+        h.update(f"{rc}\0{out}".encode("utf-8", errors="replace"))
+        sig = h.hexdigest()[:24]
+    with _MEMO_LOCK:
+        _LSIG[memo_key] = sig
+    return sig
+
+
+def _legacy_loc(root, loft, env, path, libs):
+    """`(cl, verdict file, pk)` of a legacy-plain program's records; under `keep_stages()` the
+    program key carries `legacy_sig`, and `None` when that could not be taken."""
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    if not cl.get("keep"):
+        return cl, _verdict_file(root, cl["oracle"], pk), pk
+    lsig = legacy_sig(root, loft, env, path, libs)
+    if lsig is None:
+        return None
+    pk = _sha256_bytes(f"{pk}|{lsig}".encode("utf-8"))[:24]
+    return cl, _stage_verdict_file(root, cl, pk), pk
+
+
+def _note_written(kind, key):
+    with _MEMO_LOCK:
+        _WRITTEN.add((kind, key))
+
+
+def written_this_run(kind, key):
+    """Did this process write the stage record `(kind, key)`?"""
+    with _MEMO_LOCK:
+        return (kind, key) in _WRITTEN
 
 
 def cache_root(root=ROOT):
@@ -140,7 +237,8 @@ def closures(root, loft, env):
     except OSError:
         loft_sig = (loft_abs, 0, 0)
     sw = _relevant_switches(env)
-    memo_key = (os.path.abspath(root), loft_sig, sw)
+    keep = keep_stages()
+    memo_key = (os.path.abspath(root), loft_sig, sw, keep, _STD_DIGEST if keep else "")
     with _MEMO_LOCK:
         cached = _CLOSURES_MEMO.get(memo_key)
     if cached is not None:
@@ -152,6 +250,16 @@ def closures(root, loft, env):
     _walk_digest(ho, root, os.path.join(root, "default"))
     _walk_digest(ho, root, os.path.join(root, "src", "c"))
     oracle_d = ho.hexdigest()[:24]
+    # The base of every tool closure: the Rust binary's oracle epoch, or under `keep_stages()`
+    # only what the self-hosted stages read of it.
+    if keep:
+        hs = hashlib.sha256(b"keep-stages\0")
+        _walk_digest(hs, root, os.path.join(root, "default"))
+        _walk_digest(hs, root, os.path.join(root, "src", "c"))
+        hs.update(_STD_DIGEST.encode("utf-8"))
+        stage_d = hs.hexdigest()[:24]
+    else:
+        stage_d = oracle_d
 
     libs = scratch.selfhost_lib_dirs(root)
     psw = _parser_switches(env)
@@ -167,7 +275,7 @@ def closures(root, loft, env):
         if not entries:
             return "none"
         h = hashlib.sha256()
-        h.update(oracle_d.encode("utf-8"))
+        h.update(stage_d.encode("utf-8"))
         h.update(repr(extra).encode("utf-8"))
         all_sources = set()
         for entry in entries:
@@ -183,6 +291,8 @@ def closures(root, loft, env):
     vm_rel = os.path.join("selfhost", "bench", "lil_vm.loft")
     res = {
         "oracle": oracle_d,
+        "stage": stage_d,
+        "keep": keep,
         "elab": closure_hash(elab_rel, extra=psw),
         "scope": closure_hash(mid_rel, extra=(ssw, scope_port)),
         "mid": closure_hash(mid_rel, extra=(rsw, scope_port)),
@@ -199,14 +309,16 @@ def closures(root, loft, env):
         "cgen_slot": f"cgen_run:{_tag((rsw, cgen_assume))}",
     }
     _prune_old_epochs(root, oracle_d)
+    if keep:
+        _prune_old_epochs(root, stage_d, tops=("stages",))
     with _MEMO_LOCK:
         _CLOSURES_MEMO[memo_key] = res
     return res
 
 
-def _prune_old_epochs(root, current_oracle):
+def _prune_old_epochs(root, current_oracle, tops=("oracle", "verdicts")):
     croot = cache_root(root)
-    for sub in ("oracle", "verdicts"):
+    for sub in tops:
         top = os.path.join(croot, sub)
         if not os.path.isdir(top):
             continue
@@ -329,17 +441,14 @@ def ensure_std_store(root, loft, env, dest_path):
         if pair is not None:
             write_image_pair(dest_path, pair)
             return True
-        tmp_dir = os.path.dirname(os.path.abspath(dest_path))
-        os.makedirs(tmp_dir, exist_ok=True)
-        empty = os.path.join(tmp_dir, f".empty-{os.getpid()}.loft")
-        with open(empty, "w", encoding="utf-8") as fh:
-            fh.write("fn main() {}\n")
-        try:
-            subprocess.run([loft, empty], env={**env, "LOFT_EMIT_PARSED": dest_path},
-                           capture_output=True, timeout=180)
-        finally:
-            if os.path.exists(empty):
-                os.unlink(empty)
+        os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+        # The image records the empty program's path: one fixed path keeps it the same bytes
+        # for the same Rust build, which `keep_stages()` keys the stage records on.
+        empty = os.path.join(cache_root(root), "std-src", "empty.loft")
+        if not os.path.isfile(empty):
+            _atomic_write_bytes(empty, b"fn main() {}\n")
+        subprocess.run([loft, empty], env={**env, "LOFT_EMIT_PARSED": dest_path},
+                       capture_output=True, timeout=180, cwd=root)
         if not os.path.isfile(dest_path):
             return False
         _write_zlib_pickle(cpath, read_image_pair(dest_path))
@@ -482,10 +591,27 @@ def _verdict_file(root, oracle_key, pk):
     return os.path.join(cache_root(root), "verdicts", oracle_key, pk[:2], f"{pk}.json")
 
 
+def _stage_verdict_file(root, cl, pk):
+    """Where `lil_check`'s stage records for program `pk` live: `stages/<epoch>/` under
+    `keep_stages()`, else the oracle epoch's verdict file, as before."""
+    if cl.get("keep"):
+        return os.path.join(cache_root(root), "stages", cl["stage"], "verdicts", pk[:2], f"{pk}.json")
+    return _verdict_file(root, cl["oracle"], pk)
+
+
+def _stage_art_path(root, cl, kind, key):
+    if cl.get("keep"):
+        return os.path.join(cache_root(root), "stages", cl["stage"], "art", kind, key[:2], f"{key}.zp")
+    return _oracle_path(root, cl["oracle"], kind, key)
+
+
 def read_verdicts(root, oracle_key, pk):
+    return _read_vfile(_verdict_file(root, oracle_key, pk))
+
+
+def _read_vfile(vpath):
     if not enabled():
         return {}
-    vpath = _verdict_file(root, oracle_key, pk)
     if not os.path.isfile(vpath):
         return {}
     with _lock_for(vpath):
@@ -497,9 +623,12 @@ def read_verdicts(root, oracle_key, pk):
 
 
 def update_verdicts(root, oracle_key, pk, updates):
+    _update_vfile(_verdict_file(root, oracle_key, pk), updates)
+
+
+def _update_vfile(vpath, updates):
     if not enabled():
         return
-    vpath = _verdict_file(root, oracle_key, pk)
     with _lock_for(vpath):
         cur = {}
         if os.path.isfile(vpath):
@@ -569,13 +698,23 @@ def set_scope_verdict(root, loft, env, path, libs, verdict, fns):
 
 
 def get_front_verdict(root, loft, env, path, libs=()):
-    """Check cached `front` verdict, including cross-tool `elab` refusal / exact-IR bridge."""
-    cl = closures(root, loft, env)
-    pk = prog_digest(path, libs)
-    all_v = read_verdicts(root, cl["oracle"], pk)
+    """Check cached `front` verdict, including cross-tool `elab` refusal / exact-IR bridge.
+    Under `keep_stages()` only the front's own record answers: the `elab` bridge compares with
+    Rust's pre-scope IR, which `legacy_sig` does not digest."""
+    loc = _legacy_loc(root, loft, env, path, libs)
+    if loc is None:
+        observe(path, "l-front", "ran", "Rust run timed out")
+        return None, None
+    cl, vfile, pk = loc
+    all_v = _read_vfile(vfile)
     frec = all_v.get(cl["front_slot"])
     if frec and frec.get("d") == cl["front"]:
+        _observe_rec(path, "l-front", cl["front_slot"], pk, True, "")
         return frec.get("fv"), frec.get("what", [""])
+    _observe_rec(path, "l-front", cl["front_slot"], pk, False,
+                 "self-host tool changed" if frec else ("no record (or Rust images changed)" if cl.get("keep") else "no record"))
+    if cl.get("keep"):
+        return None, None
     erec = all_v.get("elab")
     if erec and erec.get("d") == cl["elab"]:
         ev = erec.get("v")
@@ -591,16 +730,24 @@ def get_front_verdict(root, loft, env, path, libs=()):
 def can_fast_verify_via_elab(root, loft, env, path, libs=()):
     """True when `D_backend` already passed `run_front` on Rust's exact pre-scope IR for `path`."""
     cl = closures(root, loft, env)
+    if cl.get("keep"):
+        return False
     pk = prog_digest(path, libs)
     brec = read_verdicts(root, cl["oracle"], pk).get(cl["backend_slot"])
     return bool(brec and brec.get("d") == cl["backend"] and brec.get("fv") == "agree")
 
 
 def set_front_verdict(root, loft, env, path, libs, fv, what, *, exact_elab=False):
-    cl = closures(root, loft, env)
-    pk = prog_digest(path, libs)
-    all_v = read_verdicts(root, cl["oracle"], pk)
+    loc = _legacy_loc(root, loft, env, path, libs)
+    if loc is None:
+        return
+    cl, vfile, pk = loc
     updates = {cl["front_slot"]: {"d": cl["front"], "fv": fv, "what": what}}
+    _note_written(cl["front_slot"], pk)
+    if cl.get("keep"):
+        _update_vfile(vfile, updates)
+        return
+    all_v = read_verdicts(root, cl["oracle"], pk)
     erec = all_v.get("elab")
     is_exact = exact_elab or bool(erec and erec.get("d") == cl["elab"] and erec.get("v") == "agree")
     if fv == "agree" and is_exact:
@@ -610,11 +757,15 @@ def set_front_verdict(root, loft, env, path, libs, fv, what, *, exact_elab=False
     update_verdicts(root, cl["oracle"], pk, updates)
 
 
-def get_cgen_run_verdict(root, loft, env, path):
+def get_cgen_run_verdict(root, loft, env, path, quiet=False):
     cl = closures(root, loft, env)
     pk = prog_digest(path)
     rec = read_verdicts(root, cl["oracle"], pk).get(cl["cgen_slot"])
-    if rec and rec.get("d") == cl["cgen"]:
+    ok = bool(rec and rec.get("d") == cl["cgen"])
+    if not quiet:
+        _observe_rec(path, "l-cgen", cl["cgen_slot"], pk, ok,
+                     "no record for this Rust build" if not rec else "cgen tool changed")
+    if ok:
         return rec.get("cv"), rec.get("cwhat", "")
     return None, None
 
@@ -623,13 +774,18 @@ def set_cgen_run_verdict(root, loft, env, path, cv, cwhat):
     cl = closures(root, loft, env)
     pk = prog_digest(path)
     update_verdicts(root, cl["oracle"], pk, {cl["cgen_slot"]: {"d": cl["cgen"], "cv": cv, "cwhat": cwhat}})
+    _note_written(cl["cgen_slot"], pk)
 
 
 def get_cgen_unit_exec(root, loft, env, path, got_c_sha):
+    """The run of a generated C unit, keyed on the unit's bytes: under `keep_stages()` it
+    outlives a Rust rebuild, as the run depends on the unit, `src/c/` and the C compiler."""
     cl = closures(root, loft, env)
     pk = prog_digest(path)
-    rec = read_verdicts(root, cl["oracle"], pk).get("cgen_unit_exec")
-    if rec and rec.get("c_sha") == got_c_sha:
+    rec = _read_vfile(_stage_verdict_file(root, cl, pk)).get("cgen_unit_exec")
+    ok = bool(rec and rec.get("c_sha") == got_c_sha)
+    _observe_rec(path, "l-cc", "cgen_unit_exec", pk, ok, "unit changed" if rec else "no record")
+    if ok:
         return rec.get("nrc"), rec.get("nout", ""), rec.get("nerr", "")
     return None
 
@@ -639,33 +795,65 @@ def set_cgen_unit_exec(root, loft, env, path, got_c_sha, nrc, nout, nerr):
         return
     cl = closures(root, loft, env)
     pk = prog_digest(path)
-    update_verdicts(root, cl["oracle"], pk, {
+    _update_vfile(_stage_verdict_file(root, cl, pk), {
         "cgen_unit_exec": {"c_sha": got_c_sha, "nrc": nrc, "nout": nout, "nerr": nerr}
     })
+    _note_written("cgen_unit_exec", pk)
 
 
-def get_lil_defined_verdict(root, loft, env, path, libs=()):
+def lil_def_digests(cl, osig=""):
+    """The keys of a program's final verdicts: the front's, and the compiler half's.  Under
+    `keep_stages()` both carry `osig`, the digest of the Rust output they were judged against."""
+    tail = f"|{osig}" if cl.get("keep") else ""
+    return f"{cl['front']}{tail}", f"{cl['front']}:{cl['cgen']}{tail}"
+
+
+def lil_def_why(rec, want):
+    """Why a final-verdict record does not answer: `no record`, or the key field that moved."""
+    if not rec:
+        return "no record"
+    got = rec.get("d", "")
+    if got == want:
+        return ""
+    if "|" in want and got.split("|")[0] == want.split("|")[0]:
+        return "Rust output changed"
+    return "self-host tool changed"
+
+
+def get_lil_defined_verdict(root, loft, env, path, libs=(), osig=""):
     cl = closures(root, loft, env)
+    if cl.get("keep") and osig is None:
+        return None, None
     pk = prog_digest(path, libs)
-    all_v = read_verdicts(root, cl["oracle"], pk)
+    all_v = _read_vfile(_stage_verdict_file(root, cl, pk))
     frec = all_v.get("lil_def_front")
     crec = all_v.get("lil_def_comp")
-    fr = frec.get("v") if frec and frec.get("d") == cl["front"] else None
-    co_dig = f"{cl['front']}:{cl['cgen']}"
-    co = crec.get("v") if crec and crec.get("d") == co_dig else None
+    fd, cd = lil_def_digests(cl, osig)
+    fr = frec.get("v") if frec and frec.get("d") == fd else None
+    co = crec.get("v") if crec and crec.get("d") == cd else None
     return fr, co
 
 
-def set_lil_defined_verdict(root, loft, env, path, libs, fr, co):
+def lil_defined_why(root, loft, env, path, libs=(), osig=""):
+    """`lil_def_why` of the front's final verdict for a program."""
     cl = closures(root, loft, env)
     pk = prog_digest(path, libs)
+    return lil_def_why(_read_vfile(_stage_verdict_file(root, cl, pk)).get("lil_def_front"), lil_def_digests(cl, osig)[0])
+
+
+def set_lil_defined_verdict(root, loft, env, path, libs, fr, co, osig=""):
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    fd, cd = lil_def_digests(cl, osig)
     updates = {}
     if fr is not None:
-        updates["lil_def_front"] = {"d": cl["front"], "v": fr}
+        updates["lil_def_front"] = {"d": fd, "v": fr}
     if co is not None:
-        updates["lil_def_comp"] = {"d": f"{cl['front']}:{cl['cgen']}", "v": co}
+        updates["lil_def_comp"] = {"d": cd, "v": co}
     if updates:
-        update_verdicts(root, cl["oracle"], pk, updates)
+        _update_vfile(_stage_verdict_file(root, cl, pk), updates)
+        for k in updates:
+            _note_written(k, pk)
 
 
 def image_pair_sha(path, prefix=b""):
@@ -714,19 +902,28 @@ def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp=
     return rc, out, err
 
 
+def _lil_raw_key(cl, pk, elab_sig):
+    return _sha256_bytes(f"{cl['elab']}|{pk}|{elab_sig}".encode("utf-8"))[:24]
+
+
 def get_lil_raw_artifact(root, loft, env, path, libs, elab_sig):
     """Return `(row_line, raw_pair, raw_sha)` when `D_elab` and `elab_sig` match, else `None`."""
     cl = closures(root, loft, env)
     pk = prog_digest(path, libs)
-    key = _sha256_bytes(f"{cl['elab']}|{pk}|{elab_sig}".encode("utf-8"))[:24]
-    return _read_zlib_pickle(_oracle_path(root, cl["oracle"], "lil_raw", key))
+    return _read_zlib_pickle(_stage_art_path(root, cl, "lil_raw", _lil_raw_key(cl, pk, elab_sig)))
+
+
+def lil_raw_written_this_run(root, loft, env, path, libs, elab_sig):
+    cl = closures(root, loft, env)
+    return written_this_run("lil_raw", _lil_raw_key(cl, prog_digest(path, libs), elab_sig))
 
 
 def set_lil_raw_artifact(root, loft, env, path, libs, elab_sig, row_line, raw_pair, raw_sha):
     cl = closures(root, loft, env)
     pk = prog_digest(path, libs)
-    key = _sha256_bytes(f"{cl['elab']}|{pk}|{elab_sig}".encode("utf-8"))[:24]
-    _write_zlib_pickle(_oracle_path(root, cl["oracle"], "lil_raw", key), (row_line, raw_pair, raw_sha))
+    key = _lil_raw_key(cl, pk, elab_sig)
+    _write_zlib_pickle(_stage_art_path(root, cl, "lil_raw", key), (row_line, raw_pair, raw_sha))
+    _note_written("lil_raw", key)
 
 
 def get_lil_closed_artifact(root, loft, env, closed_sha):
@@ -734,14 +931,14 @@ def get_lil_closed_artifact(root, loft, env, closed_sha):
     if not closed_sha:
         return None
     cl = closures(root, loft, env)
-    return _read_zlib_pickle(_oracle_path(root, cl["oracle"], "lil_closed", closed_sha))
+    return _read_zlib_pickle(_stage_art_path(root, cl, "lil_closed", closed_sha))
 
 
 def set_lil_closed_artifact(root, loft, env, closed_sha, closed_pair):
     if not closed_sha:
         return
     cl = closures(root, loft, env)
-    cpath = _oracle_path(root, cl["oracle"], "lil_closed", closed_sha)
+    cpath = _stage_art_path(root, cl, "lil_closed", closed_sha)
     if not os.path.isfile(cpath):
         _write_zlib_pickle(cpath, closed_pair)
 
@@ -750,40 +947,59 @@ def get_lil_stage_chain(root, loft, env, path, libs=()):
     """Return `(cl, verdicts_dict)` for content-addressed stage lookup in `lil_check`."""
     cl = closures(root, loft, env)
     pk = prog_digest(path, libs)
-    return cl, read_verdicts(root, cl["oracle"], pk)
+    return cl, _read_vfile(_stage_verdict_file(root, cl, pk))
 
 
 def update_lil_stage_chain(root, loft, env, path, libs, updates):
     cl = closures(root, loft, env)
     pk = prog_digest(path, libs)
-    update_verdicts(root, cl["oracle"], pk, updates)
+    _update_vfile(_stage_verdict_file(root, cl, pk), updates)
+    for k in updates:
+        _note_written(k, pk)
+
+
+def stage_written_this_run(path, libs, kind):
+    """Did this process write stage record `kind` of the program?"""
+    return written_this_run(kind, prog_digest(path, libs))
 
 
 def get_legacy_raw_artifact(root, loft, env, path, libs=()):
     """Return `(rc_el, err_el, raw_pair, raw_sha)` when `D_elab` matches for a legacy-plain file."""
-    cl = closures(root, loft, env)
-    pk = prog_digest(path, libs)
+    loc = _legacy_loc(root, loft, env, path, libs)
+    if loc is None:
+        return None
+    cl, _, pk = loc
     key = _sha256_bytes(f"{cl['elab']}|{pk}".encode("utf-8"))[:24]
-    return _read_zlib_pickle(_oracle_path(root, cl["oracle"], "leg_raw", key))
+    hit = _read_zlib_pickle(_stage_art_path(root, cl, "leg_raw", key))
+    _observe_rec(path, "l-elab", "leg_raw", key, hit is not None, "no record for this elaborator and program")
+    return hit
 
 
 def set_legacy_raw_artifact(root, loft, env, path, libs, rc_el, err_el, raw_pair, raw_sha):
     if rc_el == -9:
         return
-    cl = closures(root, loft, env)
-    pk = prog_digest(path, libs)
+    loc = _legacy_loc(root, loft, env, path, libs)
+    if loc is None:
+        return
+    cl, _, pk = loc
     key = _sha256_bytes(f"{cl['elab']}|{pk}".encode("utf-8"))[:24]
-    _write_zlib_pickle(_oracle_path(root, cl["oracle"], "leg_raw", key), (rc_el, err_el, raw_pair, raw_sha))
+    _write_zlib_pickle(_stage_art_path(root, cl, "leg_raw", key), (rc_el, err_el, raw_pair, raw_sha))
+    _note_written("leg_raw", key)
 
 
 def get_legacy_by_closed(root, loft, env, path, libs, closed_sha):
     """Return `(fv, what)` when `closed_sha` and `D_vm` match the last legacy-plain run."""
     if not closed_sha:
         return None, None
-    cl = closures(root, loft, env)
-    pk = prog_digest(path, libs)
-    rec = read_verdicts(root, cl["oracle"], pk).get("legacy_closed_vm")
-    if rec and rec.get("closed") == closed_sha and rec.get("vm_d") == cl["vm"]:
+    loc = _legacy_loc(root, loft, env, path, libs)
+    if loc is None:
+        return None, None
+    cl, vfile, pk = loc
+    rec = _read_vfile(vfile).get("legacy_closed_vm")
+    ok = bool(rec and rec.get("closed") == closed_sha and rec.get("vm_d") == cl["vm"])
+    _observe_rec(path, "l-vm", "legacy_closed_vm", pk, ok,
+                 "no record" if not rec else ("vm tool changed" if rec.get("vm_d") != cl["vm"] else "closed image changed"))
+    if ok:
         return rec.get("fv"), rec.get("what", [""])
     return None, None
 
@@ -791,9 +1007,12 @@ def get_legacy_by_closed(root, loft, env, path, libs, closed_sha):
 def set_legacy_by_closed(root, loft, env, path, libs, closed_sha, fv, what):
     if not closed_sha or (fv == "fault" and what == ["timeout"]):
         return
-    cl = closures(root, loft, env)
-    pk = prog_digest(path, libs)
-    update_verdicts(root, cl["oracle"], pk, {
+    loc = _legacy_loc(root, loft, env, path, libs)
+    if loc is None:
+        return
+    cl, vfile, pk = loc
+    _note_written("legacy_closed_vm", pk)
+    _update_vfile(vfile, {
         "legacy_closed_vm": {"closed": closed_sha, "vm_d": cl["vm"], "fv": fv, "what": what},
     })
 
@@ -802,10 +1021,15 @@ def get_legacy_by_raw(root, loft, env, path, libs, raw_sha):
     """Return `(fv, what)` when `raw_sha` and `D_backend` match the last legacy-plain run."""
     if not raw_sha:
         return None, None
-    cl = closures(root, loft, env)
-    pk = prog_digest(path, libs)
-    rec = read_verdicts(root, cl["oracle"], pk).get("legacy_raw_backend")
-    if rec and rec.get("raw") == raw_sha and rec.get("bd") == cl["backend"]:
+    loc = _legacy_loc(root, loft, env, path, libs)
+    if loc is None:
+        return None, None
+    cl, vfile, pk = loc
+    rec = _read_vfile(vfile).get("legacy_raw_backend")
+    ok = bool(rec and rec.get("raw") == raw_sha and rec.get("bd") == cl["backend"])
+    _observe_rec(path, "l-mid", "legacy_raw_backend", pk, ok,
+                 "no record" if not rec else ("middle or vm tool changed" if rec.get("bd") != cl["backend"] else "elaborated image changed"))
+    if ok:
         return rec.get("fv"), rec.get("what", [""])
     return None, None
 
@@ -813,9 +1037,12 @@ def get_legacy_by_raw(root, loft, env, path, libs, raw_sha):
 def set_legacy_by_raw(root, loft, env, path, libs, raw_sha, fv, what):
     if not raw_sha or (fv == "fault" and what == ["timeout"]):
         return
-    cl = closures(root, loft, env)
-    pk = prog_digest(path, libs)
-    update_verdicts(root, cl["oracle"], pk, {
+    loc = _legacy_loc(root, loft, env, path, libs)
+    if loc is None:
+        return
+    cl, vfile, pk = loc
+    _note_written("legacy_raw_backend", pk)
+    _update_vfile(vfile, {
         "legacy_raw_backend": {"raw": raw_sha, "bd": cl["backend"], "fv": fv, "what": what},
     })
 
@@ -824,8 +1051,11 @@ def get_lil_c_exec(root, loft, env, path, libs, c_key, exec_sig):
     """Return cached compiler-half verdict keyed by emitted-C hash `c_key` and `exec_sig`."""
     cl = closures(root, loft, env)
     pk = prog_digest(path, libs)
-    rec = read_verdicts(root, cl["oracle"], pk).get("lil_c_exec")
-    if rec and rec.get("c_key") == c_key and rec.get("sig") == exec_sig:
+    rec = _read_vfile(_stage_verdict_file(root, cl, pk)).get("lil_c_exec")
+    ok = bool(rec and rec.get("c_key") == c_key and rec.get("sig") == exec_sig)
+    _observe_rec(path, "cc", "lil_c_exec", pk, ok,
+                 "no record" if not rec else ("unit changed" if rec.get("c_key") != c_key else "run settings changed"))
+    if ok:
         return rec.get("v")
     return None
 
@@ -836,9 +1066,10 @@ def set_lil_c_exec(root, loft, env, path, libs, c_key, exec_sig, verdict):
         return
     cl = closures(root, loft, env)
     pk = prog_digest(path, libs)
-    update_verdicts(root, cl["oracle"], pk, {
+    _update_vfile(_stage_verdict_file(root, cl, pk), {
         "lil_c_exec": {"c_key": c_key, "sig": exec_sig, "v": verdict},
     })
+    _note_written("lil_c_exec", pk)
 
 
 def _dir_stats(top):

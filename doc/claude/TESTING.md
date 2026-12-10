@@ -920,6 +920,27 @@ self-hosted CLI wrapper (`selfhost/bench/lil_loft.py`):
 the rule live in `selfhost/bench/loft_in_loft.fails.tsv`, enforced as a shrink-only ceiling by
 `tests/doc_hygiene.rs`.
 
+**The verdict cache** (`selfhost/bench/verdict_cache.py`) answers a program whose stages saw
+the same inputs before.  By default every record is keyed on the Rust binary, so a Rust rebuild
+re-runs the whole corpus.  `--keep-stages` keys the self-hosted stages' records on what they
+read instead: their `.loft` sources, `default/`, `src/c/`, the stdlib image, and Rust's own run
+of the program (a defined program's `--tests` output; a legacy-plain program's images and
+`--interpret` output).  After a rebuild only Rust's runs, the tool builds and the legacy C
+generator's runs repeat.  The assumption it opts into: a Rust change outside `default/` and
+`src/c/` changes no self-hosted stage's answer.  `--cache-report` prints per stage what was
+carried from an earlier run, filled this run, or ran, and the key field that moved
+(`--cache-report-tsv FILE`: one line per program and stage).  `--cache-audit N` re-checks every
+Nth cached answer with the cache off; any difference fails the run.
+
+**Where a run's time goes.**  An uncached program spends most of its time in the two stage
+tools, `lil_elab --batch-tests` and `lil_middle --batch-close`; Rust's own runs are a small
+share.  Any edit under `selfhost/` or `lib/loft_*` changes those tools, so the next run is
+uncached: iterate on the cells a change is about (`lil_check.py <file.loft>…`, `--changed
+[BASE]`, `--shard K/N`), and run the whole corpus once, at the end, with `--write`.  The tools
+build at the semantics tier (`-O1`, named frames); `LOFT_LIL_STAGE_TOOL_BUILD=ship` builds them
+at the shipped tier (`-O3`), which takes several times longer to build and runs a shard well
+over a third faster.  It pays for a whole-corpus run, not for a handful of cells.
+
 ### Known language quirks affecting test authoring
 
 The following behaviours differ from what one might naively expect:

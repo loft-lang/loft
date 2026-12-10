@@ -24,6 +24,7 @@ use scope;
 use scope_pure;
 use scope_pure_reuse;
 use scope_param_handoff;
+use scope_variants;
 use binds;
 use own;
 use scope_value_struct;
@@ -74,6 +75,10 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   free = scope_pure::effect_free(b);
   // `@C188`, `@FR-F-ParamRebind` — a plain heap parameter handed to a `&` parameter its callee
   // writes whole is rebound to a copy of its own first, on the parser's bodies before any fact is read.
+  // @PLN239 P4 S4–S5c — a local stored back or bound from a call names its callee's MOVED or
+  // COPY variant where the move cannot be observed; on the parser's final bodies, before any
+  // rewrite of this pass, and the variants are checked with the rest (they come after `from`).
+  scope_variants::rewrite_program(b, from);
   scope_param_handoff::rewrite_program(b, from);
   // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites; the
   // clauses not carried refuse their function.
