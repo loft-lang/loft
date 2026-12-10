@@ -641,7 +641,8 @@ operand's hoisted call, to a temp that views what it answers (`(E-Left)`, `(F-Ar
 operand matrix then reads 1,403 of 1,420 right on each backend; the 17 left are P5-G5.
 P5-D1: a compound write to a loop variable is built apart as `e = e + d` is (@C194).  P5-D3:
 an `e` is an exponent only where a digit follows it, so a width before a spec starting with
-`e` is a width (`@FR-F-Spec`).
+`e` is a width (`@FR-F-Spec`).  P5-D2: the value-struct copy pass leaves a `&` link's bind a view — a
+local spelled `&`, and the carrier of a place handed to a `&` parameter (`@FR-B-Ref-Lvalue`).
 
 **A variant against its enum (P5-G5).**  The matrix's enum kind is refused in 17 cells,
 none an operator's fault.  A local bound to a variant literal has the VARIANT's type,
@@ -680,7 +681,7 @@ Not filed; each is for the builder stream.
 | P5-D8 | Defect (crash) — fixed on `main` before this pass re-measured | the interpreter, in a text function with a local text formed from a literal of a type with its own `to_text` | `hole/h05` |
 | P5-T1 | Defect (tool) | `loft fmt --write` splits the form `<=>` into `<= >`: the formatted source does not compile | scratch |
 | P5-G5 | Gap | a value typed as a VARIANT against one typed as its enum: `==` and `!=` are refused both ways, and the enum's `to_<type>` does not reach it, where its `plus` does | `resolve/r04`; 17 matrix cells |
-| P5-D2 | Defect (silent) | a `&V` parameter, or a local link `r = &place`, given a value-struct ELEMENT or FIELD writes a copy: the place keeps its value and nothing is said; with a `&` parameter the C backend refuses the program instead (*"the C backend does not carry this program yet: main: a link to the construct Insert"*).  A local is written.  `(B-Ref-Lvalue)` names an element and a field as places | `value/v04`, `v05` |
+| P5-D2 | Defect (silent) — **fixed** 2026-12-10, `b5cab83b1d`; guard `B-Ref-Lvalue/a-value-struct-element-or-field-is-a-place-a-link-names.loft` | a `&V` parameter, or a local link `r = &place`, given a value-struct ELEMENT or FIELD writes a copy: the place keeps its value and nothing is said; with a `&` parameter the C backend refuses the program instead (*"the C backend does not carry this program yet: main: a link to the construct Insert"*).  A local is written.  `(B-Ref-Lvalue)` names an element and a field as places | `value/v04`, `v05` |
 | P5-D3 | Defect (refusal) — **fixed** 2026-12-10, `15c3a79953`; guard `F-Spec/a-width-before-a-types-own-spec-starting-with-e-is-a-width.loft` | a format hole with a WIDTH before a spec of the type's own that starts with `e` or `E` — `"{m:>8eur}"`, `"{m:8e}"` — is refused with *"Problem parsing float"*: the width and the letter are read as one number.  `{m:eur}`, `{m:>12date}` and `{m:*>8x}` answer.  `(F-Spec)`: the rest reaches the operator as written | `docs/k11` |
 | P5-D4 | Defect (configuration) | at `--width 32` `operator to_integer` and `operator to_float` are refused (*"answers a type it names"*; *"answers `single`, whose conversion is `to_single`"*), and `to_i32` is refused at both widths: a conversion to the plain integer has no spelling at 32 bits, and one source cannot hold both widths.  `time` defines `operator to_integer` | `cross/x18` at `--width 32` — a decision, not a defect: [§ A conversion at 32 bits](#a-conversion-at-32-bits-p5-d4--ruled-c26-b) (C26) |
 | P5-D1 | Defect (leak) — **fixed** 2026-12-10, `7e20e9582b`; guard `I-Item/a-loop-variable-rebound-by-a-compound-operator-gets-a-record-of-its-own.loft` | `for e in v { e += d; }` rebinds as P4-R1 rules and leaves one store a round unreleased (*"NEVER FREED: 2 stores"* under the store checks; the static checker reports it) | `use/u11` |
