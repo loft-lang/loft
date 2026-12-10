@@ -575,6 +575,8 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   lroots = e.lambda_roots;
   lnext = e.lambda_next;
   got: vector<Binding> = [];
+  e.lit_unbound = -1;
+  conflicted = false;
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: fname, e: fe } => {
@@ -585,6 +587,8 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
           bind_type_vars(e, el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid, vt, b);
           if b.ok {
             got += [b];
+          } else {
+            conflicted = true;
           }
         }
       },
@@ -638,12 +642,30 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
       }
     }
     if bound == null {
+      if !conflicted {
+        e.lit_unbound = v;
+      }
       return -1;
     }
     args += [el_types::without_deps(bound!)];
   }
   inst = el_types::instance_def(e, template, args);
   if inst >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, inst, el::def(e, d).name) } else { inst }
+}
+
+// `parse_object`'s refusal of a generic literal no field value binds (`@FR-E-Record`): the
+// binding type is the TYPE the literal builds, and a generic enum's variant has none of its own
+// (`P<integer>` names nothing), so the cure names its enum.  "" where `literal_instance` left
+// every variable bound (or a field bound one two ways).
+pub fn unbound_literal_note(e: el::El, d: integer) -> text {
+  if e.lit_unbound < 0 || d < 0 {
+    return "";
+  }
+  name = el::def(e, d).name;
+  typed = if el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 { el::def(e, el::def(e, d).parent).name } else { name };
+  tvn = el::def(e, e.lit_unbound).name;
+  spelled = tvn[0..(tvn.find("#") ?? len(tvn))];
+  "`{name} {{ … }}` cannot tell what {spelled} is — no field value names it; give the binding its type, `x: {typed}<integer> = {name} {{ … }}`"
 }
 
 // `parse_object`'s forward construction (loft#801): on the first pass a `Name { … }` whose
@@ -680,7 +702,7 @@ pub fn forward_literal(e: el::El, vars: el_vars::Vars, name: text, member: text,
   true
 }
 
-pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, fields: vector<integer>, base: integer?) -> Ex {
+pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, fields: vector<integer>, base: integer?, lit_at: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_object");
   }
@@ -733,6 +755,12 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
     }
     if li >= 0 && (el::def(e, li).def_type == el::DT_STRUCT || el::def(e, li).def_type == el::DT_ENUM_VALUE) {
       d = li;
+    } else if li < 0 && unbound_literal_note(e, d) != "" {
+      if !e.first_pass {
+        // At the literal's name, as Rust reports it.
+        el::diag_error(e, lit_at, unbound_literal_note(e, d));
+      }
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     } else {
       el::refuse(e, "a literal of something other than a declared struct");
       return ex(ir::NdNull, if li >= 0 { el::def(e, li).returned[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } });

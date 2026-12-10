@@ -875,7 +875,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       el_ex_into::defer_forward_literal_fields(e, vars, name, fields);
       ex(ir::NdNull, ir::TyUnknown { n: 0 })
     } else {
-      el_ex_object::object_expr(e, vars, name, member, fields, base)
+      el_ex_object::object_expr(e, vars, name, member, fields, base, lit_at: sla)
     },
     SFor { at: _ } => el_ex_loop::for_expr(e, vars, n),
     SWhile { cond, body } => el_ex_pattern::while_expr(e, vars, cond, body),

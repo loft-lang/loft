@@ -269,6 +269,16 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       _ => {}
     }
   }
+  // (A struct literal tail under a result that is an instance of a generic struct or enum —
+  // `fn f<T>(…) -> Pair<T> { Pair { n: 1, ..o } }` — takes its instance from the result, as
+  // Rust's `expected` hands it: `literal_instance` reads it.)
+  if ttail >= 0 && e.p.nodes[ttail] is SStructLit {
+    rin = match el_types::base(result) { TyReference { n: rn0 } => rn0, TyEnum { n: re0, is_ref } => if is_ref { re0 } else { -1 }, _ => -1 };
+    if rin >= 0 && el::def(e, rin).instance_of >= 0 {
+      vars.expect_node = ttail;
+      vars.expect = el_types::without_deps(result);
+    }
+  }
   b = el_ex_assign::parse_block(e, vars, body, "return from block", result);
   vars.expect_node = kept_node;
   vars.expect = kept_tp.tp;
