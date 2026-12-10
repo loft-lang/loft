@@ -6882,7 +6882,11 @@ impl Parser {
                         // (`@FR-B-View`), and writing through it reaches the element.
                         let spelled = cast_subject.and_then(|v| {
                             let n = self.vars.name(v).to_string();
-                            (self.vars.var(&n) == v).then_some(n)
+                            (self
+                                .vars
+                                .var(crate::variables::VarName::new(&n, self.vars.name_kind(v)))
+                                == v)
+                                .then_some(n)
                         });
                         if let Some(n) = spelled {
                             let vn = rt.source_name(&self.data);
@@ -7785,7 +7789,7 @@ impl Parser {
             {
                 continue;
             }
-            let var = self.vars.var(&a.name);
+            let var = self.vars.var(a.var_name());
             if var == u16::MAX
                 || self.vars.uses(var) == 0
                 || !matches!(self.vars.tp(var), Type::RefVar(inner) if matches!(**inner, Type::Reference(_, _)))

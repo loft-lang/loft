@@ -3091,6 +3091,7 @@ mod tests {
             nullable: true,
             primary: false,
             hidden: false,
+            name_made: false,
             work_buffer: false,
             pub_field: false,
             value: Value::Int(7),

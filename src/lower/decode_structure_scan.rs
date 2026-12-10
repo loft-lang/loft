@@ -502,7 +502,7 @@ impl<'a> CScan<'a> {
     fn producer_call(&mut self, args: &'a [Value]) {
         let def = self.data.def(self.pd);
         for (i, expr) in args.iter().enumerate() {
-            let pv = def.variables().var(&def.attributes()[i].name);
+            let pv = def.variables().var(def.attributes()[i].var_name());
             if pv == self.p.frame {
                 let ok = matches!(expr.unspan(), Value::Var(y) if self.c.frame == Some(*y));
                 if !ok {
@@ -1443,7 +1443,7 @@ fn consumer(
         } else {
             let rb = crate::opt::attrs::ret_buffer_attr(def)
                 .ok_or("answers a position without a buffer")?;
-            c.retbuf = Some(vars.var(&def.attributes()[rb].name));
+            c.retbuf = Some(vars.var(def.attributes()[rb].var_name()));
         }
     }
     for v in 0..vars.count() {

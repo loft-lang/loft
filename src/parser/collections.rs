@@ -980,7 +980,10 @@ impl Parser {
                         "{}#iter_state",
                         iter_base.strip_suffix("#index").unwrap_or(iter_base)
                     );
-                    let state_var = self.create_var(&iter_state_name, &crate::data::I64);
+                    let state_var = self.create_var(
+                        crate::variables::VarName::written(&iter_state_name),
+                        &crate::data::I64,
+                    );
                     self.vars.defined(state_var);
                     // Tell the loop which local its cursor is, so `#remove` reads it instead
                     // of rebuilding the name (loft#1272).
@@ -2869,7 +2872,7 @@ impl Parser {
     /// whose type is a cursor (a generator, or a type with `operator next`) and that no loop
     /// binds as its element (that is `x#break`, the loop's own).  `None` leaves `#break` to the
     /// element spelling.
-    pub(crate) fn break_cursor(&self, name: &str) -> Option<u16> {
+    pub(crate) fn break_cursor(&self, name: crate::variables::VarName) -> Option<u16> {
         let v = self.vars.var(name);
         if v == u16::MAX || self.vars.loop_nr(name).is_some() {
             return None;
@@ -2903,8 +2906,8 @@ impl Parser {
         }
         let flag_name = format!("__brk_{name}");
         // Declared by the parameter's type (`declare_break_flags`): any function may break.
-        let declared =
-            self.vars.var(&flag_name) != u16::MAX && self.vars.tp(cursor).declares_break();
+        let declared = self.vars.var(crate::variables::VarName::made(&flag_name)) != u16::MAX
+            && self.vars.tp(cursor).declares_break();
         if !declared && self.data.def(self.context).pub_visible {
             if !self.first_pass {
                 let cure = self.break_declaration(cursor);
@@ -2928,13 +2931,14 @@ impl Parser {
             return Value::Null;
         }
         let flag_tp = Type::RefVar(Box::new(Type::Boolean));
-        let mut flag = self.vars.var(&flag_name);
+        let mut flag = self.vars.var(crate::variables::VarName::made(&flag_name));
         if flag == u16::MAX && self.first_pass {
             let a =
                 self.data
                     .add_attribute(&mut self.lexer, self.context, &flag_name, flag_tp.clone());
             self.data.definitions[self.context as usize].attributes[a].hidden = true;
-            flag = self.create_var(&flag_name, &flag_tp);
+            self.data.definitions[self.context as usize].attributes[a].name_made = true;
+            flag = self.create_var(crate::variables::VarName::made(&flag_name), &flag_tp);
             if flag != u16::MAX {
                 self.vars.become_argument(flag);
                 self.var_usages(flag, false);
@@ -2989,9 +2993,9 @@ impl Parser {
         // shifts with how many looks came before, and pass 1 makes none where it cannot see
         // the cursor's type yet — two passes then gave one name two types.
         let name = format!("__peek{c}");
-        let mut seen = self.vars.var(&name);
+        let mut seen = self.vars.var(crate::variables::VarName::made(&name));
         if seen == u16::MAX {
-            seen = self.create_var(&name, &seen_tp);
+            seen = self.create_var(crate::variables::VarName::made(&name), &seen_tp);
         } else if self.vars.tp(seen) != &seen_tp {
             self.change_var_type(seen, &seen_tp);
         }
@@ -3094,10 +3098,17 @@ impl Parser {
             self.vars.name(loop_var).to_string()
         };
         let count_var = format!("{base}#count");
-        let count = if self.vars.name_exists(&count_var) {
-            self.vars.var(&count_var)
+        let count = if self
+            .vars
+            .name_exists(crate::variables::VarName::written(&count_var))
+        {
+            self.vars
+                .var(crate::variables::VarName::written(&count_var))
         } else {
-            self.create_var(&count_var, &self.count_type())
+            self.create_var(
+                crate::variables::VarName::written(&count_var),
+                &self.count_type(),
+            )
         };
         // loft#794 — register the counter on the loop `name` iterates, which is
         // not necessarily the loop being parsed: `for p { for q { p#count } }`
@@ -3140,7 +3151,10 @@ impl Parser {
         }
         matches!(self.lexer.peek().has, LexItem::Identifier(ref s)
             if matches!(s.as_str(), "index" | "count" | "first" | "last" | "remove"))
-            && self.vars.loop_nr(name).is_some()
+            && self
+                .vars
+                .loop_nr(crate::variables::VarName::written(name))
+                .is_some()
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
@@ -3166,7 +3180,7 @@ impl Parser {
         let base = base.as_str();
         // detect #fields for compile-time field iteration.
         if self.lexer.has_keyword("fields") {
-            let var = self.vars.var(name);
+            let var = self.vars.var(crate::variables::VarName::written(name));
             let var_type = if var == u16::MAX {
                 Type::Unknown(0)
             } else {
@@ -3190,7 +3204,7 @@ impl Parser {
             return;
         }
         if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "index")
-            && let Some(cursor) = self.break_cursor(name)
+            && let Some(cursor) = self.break_cursor(crate::variables::VarName::written(name))
         {
             // `@FR-I-Keep` — `it#index` on a CURSOR: the position of the item last taken.
             self.lexer.has_keyword("index");
@@ -3248,10 +3262,11 @@ use #count instead"
                 // An integer in its place, so the expression around it reports nothing more.
                 *code = Value::Int(0);
                 *t = self.count_type();
-            } else if self
-                .positionless_loops
-                .contains(&(self.context, self.vars.var(&format!("{base}#index"))))
-            {
+            } else if self.positionless_loops.contains(&(
+                self.context,
+                self.vars
+                    .var(crate::variables::VarName::written(&format!("{base}#index"))),
+            )) {
                 // `x#index` is the position to give to `v[i]` to read the same element; a
                 // generator or a type's own `next()` yields values without one.  Refused here
                 // — the companion variable exists for every loop, so reading it compiled to an
@@ -3266,8 +3281,11 @@ use #count instead"
                 *t = self.count_type();
             } else {
                 let i_name = &format!("{base}#index");
-                if self.vars.name_exists(i_name) {
-                    let v = self.vars.var(i_name);
+                if self
+                    .vars
+                    .name_exists(crate::variables::VarName::written(i_name))
+                {
+                    let v = self.vars.var(crate::variables::VarName::written(i_name));
                     self.vars.mark_loop_word(v);
                     *t = self.vars.tp(v).clone();
                     *code = Value::Var(v);
@@ -3300,7 +3318,7 @@ use #count instead"
             *code = Value::Int(0);
             *t = self.count_type();
         } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "after")
-            && let Some(cursor) = self.break_cursor(name)
+            && let Some(cursor) = self.break_cursor(crate::variables::VarName::written(name))
         {
             // `@FR-I-Keep`, `@FR-I-Text` — `it#after` on a text cursor (`iterator<character[#index]>`).
             self.lexer.has_keyword("after");
@@ -3364,8 +3382,11 @@ use #count instead"
             {
                 *t = self.count_type();
                 *code = self.cl("OpCursorNextPos", &[Value::Var(loop_cur)]);
-            } else if self.vars.name_exists(&n_name) {
-                let v = self.vars.var(&n_name);
+            } else if self
+                .vars
+                .name_exists(crate::variables::VarName::written(&n_name))
+            {
+                let v = self.vars.var(crate::variables::VarName::written(&n_name));
                 self.vars.mark_loop_word(v);
                 *t = self.vars.tp(v).clone();
                 *code = Value::Var(v);
@@ -3379,7 +3400,7 @@ use #count instead"
                 *t = Type::Unknown(0);
             }
         } else if self.lexer.peek_token("break")
-            && let Some(cursor) = self.break_cursor(name)
+            && let Some(cursor) = self.break_cursor(crate::variables::VarName::written(name))
         {
             // `@FR-I-Break` — `c#break` names a loop by the CURSOR it steps.
             self.lexer.has_token("break");
@@ -3403,7 +3424,7 @@ use #count instead"
             // level is a real jump, and the one that used to be handed over (the chain
             // length, from a walk with no not-found answer) underflowed `Scopes::scan`'s
             // `loops.len() - lv - 1` into an internal compiler error.
-            *code = match self.vars.loop_nr(name) {
+            *code = match self.vars.loop_nr(crate::variables::VarName::written(name)) {
                 Some(lv) => Value::Break(lv),
                 None => self.not_a_loop_variable(name, "break"),
             };
@@ -3415,13 +3436,13 @@ use #count instead"
             if !self.in_loop {
                 diagnostic!(self.lexer, Level::Error, "Cannot continue outside a loop");
             }
-            *code = match self.vars.loop_nr(name) {
+            *code = match self.vars.loop_nr(crate::variables::VarName::written(name)) {
                 Some(lv) => Value::Continue(lv),
                 None => self.not_a_loop_variable(name, "continue"),
             };
             *t = Type::Never;
         } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "count")
-            && let Some(cursor) = self.break_cursor(name)
+            && let Some(cursor) = self.break_cursor(crate::variables::VarName::written(name))
         {
             // `@FR-I-Keep` — `g#count` on a CURSOR (not a loop's element): the items taken from
             // it by any holder, kept by a cursor whose type says `#count`.
@@ -3457,7 +3478,7 @@ use #count instead"
                 }
             }
         } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "last")
-            && let Some(cursor) = self.break_cursor(name)
+            && let Some(cursor) = self.break_cursor(crate::variables::VarName::written(name))
         {
             // `@FR-I-Peek` — `c#last` on a CURSOR: nothing follows the items taken so far.
             self.lexer.has_keyword("last");
@@ -3506,7 +3527,7 @@ use #count instead"
                 }
             }
         } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "remove")
-            && let Some(cursor) = self.break_cursor(name)
+            && let Some(cursor) = self.break_cursor(crate::variables::VarName::written(name))
         {
             // `@FR-I-Remove` — `it#remove` on a CURSOR: removes the item `it` gave last.
             self.lexer.has_keyword("remove");
@@ -3641,7 +3662,10 @@ use #count instead"
                 // back to the historical name-based lookup, which those shapes still satisfy.
                 let state_name = if on & 63 >= 1 && on & 63 <= 3 {
                     let state_key = format!("{base}#iter_state");
-                    if self.vars.name_exists(&state_key) {
+                    if self
+                        .vars
+                        .name_exists(crate::variables::VarName::written(&state_key))
+                    {
                         state_key
                     } else {
                         format!("{base}#index")
@@ -3649,7 +3673,8 @@ use #count instead"
                 } else {
                     format!("{base}#index")
                 };
-                self.vars.var(&state_name)
+                self.vars
+                    .var(crate::variables::VarName::written(&state_name))
             } else {
                 recorded
             };
@@ -4626,9 +4651,14 @@ use #count instead"
                 self.create_unique("count", &self.count_type())
             } else {
                 let count_name = format!("{}#count", self.vars.name(*var));
-                let c = self.vars.var(&count_name);
+                let c = self
+                    .vars
+                    .var(crate::variables::VarName::written(&count_name));
                 if c == u16::MAX {
-                    self.create_var(&count_name, &self.count_type())
+                    self.create_var(
+                        crate::variables::VarName::written(&count_name),
+                        &self.count_type(),
+                    )
                 } else {
                     c
                 }
@@ -4747,7 +4777,7 @@ use #count instead"
     /// first.  That replaces loft#690's diagnostic, which existed because `add_variable`
     /// handed the second loop the FIRST binding.
     pub(crate) fn refuse_loop_shadow(&mut self, id: &str, src_id: &str) {
-        let existing_var = self.vars.var(src_id);
+        let existing_var = self.vars.var(crate::variables::VarName::written(src_id));
         if id != "_"
             && existing_var != u16::MAX
             && self.first_pass
@@ -4816,7 +4846,8 @@ use #count instead"
     /// The spelling [`Self::ended_spelling`] kept, given back after the loop's body.
     pub(crate) fn restore_loop_spelling(&mut self, spelling: Option<(String, u16)>) {
         if let Some((name, prior)) = spelling {
-            self.vars.set_name(&name, prior);
+            self.vars
+                .set_name(crate::variables::VarName::written(&name), prior);
         }
     }
 
@@ -4833,13 +4864,22 @@ use #count instead"
         let var_tp = self.struct_value_loop_type(in_type, &expr, var_tp);
         // For text loops: {id}#next drives the loop; {id}#index is saved per-iteration.
         let (iter_var, pre_var) = if walks_text(in_type) {
-            let pos_var = self.create_var(&format!("{id}#next"), &self.count_type());
+            let pos_var = self.create_var(
+                crate::variables::VarName::written(&format!("{id}#next")),
+                &self.count_type(),
+            );
             self.vars.defined(pos_var);
-            let index_var = self.create_var(&format!("{id}#index"), &self.count_type());
+            let index_var = self.create_var(
+                crate::variables::VarName::written(&format!("{id}#index")),
+                &self.count_type(),
+            );
             self.vars.defined(index_var);
             (pos_var, Some(index_var))
         } else {
-            let iv = self.create_var(&format!("{id}#index"), &self.count_type());
+            let iv = self.create_var(
+                crate::variables::VarName::written(&format!("{id}#index")),
+                &self.count_type(),
+            );
             self.vars.defined(iv);
             (iv, None)
         };
@@ -4860,7 +4900,7 @@ use #count instead"
         // The name stays bound to this slot for the body (the caller rebinds it around
         // `parse_block` and restores the outer one after), because `_` IS readable —
         // `for _ in 0..4 { r = r + _ }` is pinned in `anon-loop-counters.loft`.
-        let prior = self.vars.var(src_id);
+        let prior = self.vars.var(crate::variables::VarName::written(src_id));
         let for_var = if id == "_" {
             self.create_unique("_", &var_tp)
         } else {
@@ -4872,7 +4912,8 @@ use #count instead"
         // variables were split per loop (loft#915) — unless the spelling named an ended
         // binding before it, which the loop gives back after its body (`ended_spelling`).
         if id != src_id {
-            self.vars.set_name(src_id, for_var);
+            self.vars
+                .set_name(crate::variables::VarName::written(src_id), for_var);
         }
         self.vars.defined(for_var);
         // loft#1585 — a loop over a COLLECTION of generator handles binds each element's
@@ -5001,7 +5042,10 @@ use #count instead"
         let ivar = if id == "_" {
             self.create_unique("index", &self.count_type())
         } else {
-            self.create_var(&format!("{id}#index"), &self.count_type())
+            self.create_var(
+                crate::variables::VarName::written(&format!("{id}#index")),
+                &self.count_type(),
+            )
         };
         self.vars.defined(ivar);
         prelude.push(v_set(ivar, Value::Int(-1)));
@@ -5293,7 +5337,8 @@ use #count instead"
                             self.create_loop_var(&id, &bind_tp)
                         };
                         if id != *name {
-                            self.vars.set_name(name, var);
+                            self.vars
+                                .set_name(crate::variables::VarName::written(name), var);
                         }
                         // A later `for a` over the same name is a sequential loop, not
                         // a shadow of a local (the guard asks `was_loop_var`).
@@ -5749,7 +5794,8 @@ use #count instead"
             // the outer one again afterwards, so a later `_ = call()` keeps its own
             // slot instead of retyping the loop's.
             let outer_discard: Option<u16> = if id == "_" && for_var != u16::MAX {
-                self.vars.set_name("_", for_var)
+                self.vars
+                    .set_name(crate::variables::VarName::written("_"), for_var)
             } else {
                 None
             };
@@ -5990,7 +6036,8 @@ use #count instead"
             if id == "_"
                 && let Some(prev) = outer_discard
             {
-                self.vars.set_name("_", prev);
+                self.vars
+                    .set_name(crate::variables::VarName::written("_"), prev);
             }
             self.restore_loop_spelling(spelling);
             // P235 step 3: prepend the destructure Set ops so each
@@ -6240,9 +6287,11 @@ use #count instead"
         // reads its store at the wrong stride → silent garbage.  A loop-keyed name
         // is unique per loop and identical across both passes, so no collision.
         let mk = |p: &mut Self, name: &str, tp: &Type| -> u16 {
-            let v = p
-                .vars
-                .add_variable(&format!("_par_{name}_l{loop_nr}"), tp, &mut p.lexer);
+            let v = p.vars.add_variable(
+                crate::variables::VarName::made(&format!("_par_{name}_l{loop_nr}")),
+                tp,
+                &mut p.lexer,
+            );
             p.vars.defined(v);
             v
         };
@@ -6504,7 +6553,11 @@ use #count instead"
 
         // Build wrapper variable table
         let mut wrapper_vars = Function::new(&wrapper_name, wrapper_file.as_str());
-        let t_var = wrapper_vars.add_variable("t", tuple_tp, &mut self.lexer);
+        let t_var = wrapper_vars.add_variable(
+            crate::variables::VarName::written("t"),
+            tuple_tp,
+            &mut self.lexer,
+        );
         wrapper_vars.become_argument(t_var);
         wrapper_vars.defined(t_var);
 
@@ -6599,7 +6652,11 @@ use #count instead"
                     &ex_name,
                     w_param_tp.clone(),
                 );
-                let ex_var = wrapper_vars.add_variable(&ex_name, &w_param_tp, &mut self.lexer);
+                let ex_var = wrapper_vars.add_variable(
+                    crate::variables::VarName::written(&ex_name),
+                    &w_param_tp,
+                    &mut self.lexer,
+                );
                 wrapper_vars.become_argument(ex_var);
                 wrapper_vars.defined(ex_var);
                 wrapper_call_args.push(Value::Var(ex_var));
@@ -6630,8 +6687,17 @@ use #count instead"
                 .add_attribute(&mut self.lexer, wrapper_d_nr, &pname, ptype.clone());
             if src_hidden {
                 self.data.definitions[wrapper_d_nr as usize].attributes[a].hidden = true;
+                self.data.definitions[wrapper_d_nr as usize].attributes[a].name_made =
+                    self.data.def(work_d_nr).attributes()[attr_i].name_made;
             }
-            let pvar = wrapper_vars.add_variable(&pname, &ptype, &mut self.lexer);
+            let pvar = wrapper_vars.add_variable(
+                crate::variables::VarName::new(
+                    &pname,
+                    self.data.def(work_d_nr).attributes[attr_i].name_kind(),
+                ),
+                &ptype,
+                &mut self.lexer,
+            );
             wrapper_vars.become_argument(pvar);
             wrapper_vars.defined(pvar);
             wrapper_call_args.push(Value::Var(pvar));
@@ -6752,7 +6818,10 @@ use #count instead"
         // The body reads the name the program wrote; point it at this loop's binding
         // and leave it there, the same as the sequential form (loft#915).
         if elem_var != src_elem_var {
-            self.vars.set_name(src_elem_var, elem_var_nr);
+            self.vars.set_name(
+                crate::variables::VarName::written(src_elem_var),
+                elem_var_nr,
+            );
         }
         self.vars.defined(elem_var_nr);
         if matches!(elem_tp, Type::Integer(_)) {
@@ -6803,7 +6872,8 @@ use #count instead"
                                     self.create_loop_var(&id, &elem_types[i])
                                 };
                                 if id != *name {
-                                    self.vars.set_name(name, var);
+                                    self.vars
+                                        .set_name(crate::variables::VarName::written(name), var);
                                 }
                                 self.vars.served_as_loop_var(var);
                                 self.pending_loop_binders.push(var);
@@ -6866,7 +6936,11 @@ use #count instead"
                     && !matches!(val.unspan(), Value::Var(_))
                 {
                     let ex_name = format!("_par_ex{loop_nr}_{j}");
-                    let ex_var = self.vars.add_variable(&ex_name, tp, &mut self.lexer);
+                    let ex_var = self.vars.add_variable(
+                        crate::variables::VarName::made(&ex_name),
+                        tp,
+                        &mut self.lexer,
+                    );
                     self.vars.defined(ex_var);
                     let rhs = std::mem::replace(val, Value::Var(ex_var));
                     let set_ex = v_set(ex_var, rhs);
@@ -7378,7 +7452,10 @@ use #count instead"
         };
 
         // Create index variable (b#index).
-        let idx_var = self.create_var(&format!("{result_name}#index"), &self.count_type());
+        let idx_var = self.create_var(
+            crate::variables::VarName::written(&format!("{result_name}#index")),
+            &self.count_type(),
+        );
         self.vars.defined(idx_var);
         self.vars.in_use(idx_var, true);
 
@@ -7444,16 +7521,20 @@ use #count instead"
         // name reuses the same entry on both passes.
         let b_var_name = format!("_{result_name}_par{loop_nr}");
         let b_type = self.par_result_borrows(b_type, elem_var, &extra_args);
-        let b_var = self
-            .vars
-            .add_variable(&b_var_name, &b_type, &mut self.lexer);
+        let b_var = self.vars.add_variable(
+            crate::variables::VarName::made(&b_var_name),
+            &b_type,
+            &mut self.lexer,
+        );
         // `@FR-O-Borrow-Final`: the entry pass 1 made keeps pass 1's type; the borrow is this
         // pass's, at the same shape.
         if self.vars.tp(b_var).without_deps() == b_type.without_deps() {
             self.vars.set_type(b_var, b_type.clone());
         }
         self.vars.defined(b_var);
-        let prior_name_target = self.vars.set_name(result_name, b_var);
+        let prior_name_target = self
+            .vars
+            .set_name(crate::variables::VarName::written(result_name), b_var);
         if matches!(b_type, Type::Integer(_) | Type::Unknown(_)) {
             self.vars.in_use(b_var, true);
         }
@@ -7491,9 +7572,12 @@ use #count instead"
         // Restore prior `result_name` alias (or remove ours if none).
         match prior_name_target {
             Some(nr) => {
-                self.vars.set_name(result_name, nr);
+                self.vars
+                    .set_name(crate::variables::VarName::written(result_name), nr);
             }
-            None => self.vars.remove_name(result_name),
+            None => self
+                .vars
+                .remove_name(crate::variables::VarName::written(result_name)),
         }
 
         // loft#1040 — the route cannot be picked here when the types it is picked FROM are
@@ -8849,7 +8933,8 @@ use #count instead"
         let loop_var = self.create_loop_var(loop_var_name, &field_type);
         self.vars.served_as_loop_var(loop_var);
         if loop_var_name != src_var_name {
-            self.vars.set_name(src_var_name, loop_var);
+            self.vars
+                .set_name(crate::variables::VarName::written(src_var_name), loop_var);
         }
         self.vars.defined(loop_var);
 
@@ -8948,7 +9033,9 @@ use #count instead"
         // with no scalar payload is skipped below and not counted), one set per block.
         let count_var = {
             let name = format!("{}#count", self.vars.name(loop_var));
-            self.vars.name_exists(&name).then(|| self.vars.var(&name))
+            self.vars
+                .name_exists(crate::variables::VarName::written(&name))
+                .then(|| self.vars.var(crate::variables::VarName::written(&name)))
         };
         let mut ordinal = 0;
 
@@ -10092,8 +10179,12 @@ impl Parser {
             return Err("a filtered loop knows its last match only by testing the rest");
         }
         if matches!(in_type.base(), Type::Text(_)) {
-            let next_var = self.vars.var(&format!("{id}#next"));
-            let index_var = self.vars.var(&format!("{id}#index"));
+            let next_var = self
+                .vars
+                .var(crate::variables::VarName::written(&format!("{id}#next")));
+            let index_var = self
+                .vars
+                .var(crate::variables::VarName::written(&format!("{id}#index")));
             return match text {
                 Some(t) if next_var != u16::MAX => {
                     // `c#next` is a BYTE offset: the end is the slice's end or the text's size.
@@ -10477,7 +10568,10 @@ impl Parser {
             // Named by the walk's place in the source: two loops of one name may walk keys of
             // different types, a nested one shares the name, and both passes must agree.
             let at = *self.lexer.pos();
-            let v = self.create_var(&format!("{base}#at{i}@{}:{}", at.line, at.pos), &tp);
+            let v = self.create_var(
+                crate::variables::VarName::made(&format!("{base}#at{i}@{}:{}", at.line, at.pos)),
+                &tp,
+            );
             self.vars.defined(v);
             let init = self.null_value(&tp);
             setup.push(v_set(v, init));
@@ -10699,7 +10793,7 @@ impl Parser {
             let tp = self.vars.tp(for_var).clone();
             let at = *self.lexer.pos();
             let name = format!("__cur_{}#@{}:{}", self.vars.name(for_var), at.line, at.pos);
-            let step = self.create_var(&name, &tp);
+            let step = self.create_var(crate::variables::VarName::made(&name), &tp);
             self.vars.defined(step);
             self.vars.set_skip_free(step);
             self.vars.served_as_loop_var(step);
@@ -10897,7 +10991,10 @@ impl Parser {
             }
             let tp = self.data.attr_type(el, f_nr).clone();
             let at = *self.lexer.pos();
-            let v = self.create_var(&format!("{base}#end{i}@{}:{}", at.line, at.pos), &tp);
+            let v = self.create_var(
+                crate::variables::VarName::made(&format!("{base}#end{i}@{}:{}", at.line, at.pos)),
+                &tp,
+            );
             self.vars.defined(v);
             setup.push(v_set(
                 v,

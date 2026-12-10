@@ -444,7 +444,7 @@ fn decide(
         && data
             .def(caller)
             .hidden_return_buffer_attr()
-            .is_some_and(|i| function.var(&data.def(caller).attributes()[i].name) == v);
+            .is_some_and(|i| function.var(data.def(caller).attributes()[i].var_name()) == v);
     if own_buffer && fills_plain_retbuf(data, function, v, *f) {
         return Err(REBIND_SITE);
     }
@@ -881,7 +881,7 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
             if mask & (1u64 << i) == 0 {
                 continue;
             }
-            let p = def.variables.var(&def.attributes[i].name);
+            let p = def.variables.var(def.attributes[i].var_name());
             if let Some(td) = copied_record(def.variables.tp(p)) {
                 params.push((p, td, data.def(td).known_type()));
             }
@@ -914,7 +914,7 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         if def.returned_ref_param != u16::MAX
             && def
                 .variables
-                .var(&def.attributes[usize::from(def.returned_ref_param)].name)
+                .var(def.attributes[usize::from(def.returned_ref_param)].var_name())
                 == p
         {
             def.returned_ref_param = u16::MAX;
@@ -929,7 +929,7 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
 fn retbuf_var(data: &Data, f: u32) -> Option<u16> {
     let def = data.def(f);
     let attr = def.hidden_return_buffer_attr()?;
-    let v = def.variables.var(&def.attributes[attr].name);
+    let v = def.variables.var(def.attributes[attr].var_name());
     (v != u16::MAX).then_some(v)
 }
 
@@ -1142,7 +1142,7 @@ fn answers_params_whole(
         return Err("the return may answer another parameter");
     }
     let masked = masked_params(data, f, mask);
-    let p = def.variables.var(&attrs[i].name);
+    let p = def.variables.var(attrs[i].var_name());
     if def
         .code
         .any_node(&mut |n| crate::use_analysis::writes_slot_here(n, p, data, false))
@@ -1180,7 +1180,7 @@ fn masked_params(data: &Data, f: u32, mask: u64) -> Vec<u16> {
     let def = data.def(f);
     (0..def.attributes.len().min(64))
         .filter(|&i| mask & (1u64 << i) != 0)
-        .map(|i| def.variables.var(&def.attributes[i].name))
+        .map(|i| def.variables.var(def.attributes[i].var_name()))
         .collect()
 }
 
@@ -1369,7 +1369,7 @@ fn answers_param_whole_in(
 ) -> Result<(), &'static str> {
     let def = data.def(f);
     let attrs = def.attributes();
-    let p = def.variables.var(&attrs[i].name);
+    let p = def.variables.var(attrs[i].var_name());
     if def.returned().depend().iter().any(|&d| {
         d != u16::MAX
             && usize::from(d) != i
@@ -1489,7 +1489,7 @@ fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         if mask & (1u64 << i) == 0 || i >= def.attributes.len() {
             continue;
         }
-        let p = def.variables.var(&def.attributes[i].name);
+        let p = def.variables.var(def.attributes[i].var_name());
         let tp = def.variables.tp(p).clone();
         let own = def.variables.add_unique("mv", &tp, scope);
         // The local is read wherever the parameter was, so it carries the parameter's count:

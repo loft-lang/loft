@@ -389,7 +389,7 @@ fn admit(
 fn own_return_buffer(data: &Data, d_nr: u32) -> Option<u16> {
     let def = data.def(d_nr);
     let idx = def.hidden_return_buffer_attr()?;
-    let name = &def.attributes().get(idx)?.name;
+    let name = def.attributes().get(idx)?.var_name();
     let v = def.variables().var(name);
     (v != u16::MAX).then_some(v)
 }
@@ -434,7 +434,7 @@ pub(crate) fn callee_keeps_an_offered_record(data: &Data, fn_nr: u32, buf_idx: u
     let Some(attr) = def.attributes().get(buf_idx) else {
         return false;
     };
-    let buf = def.variables().var(&attr.name);
+    let buf = def.variables().var(attr.var_name());
     let database = data.def_nr("OpDatabase");
     let offered = data.def_nr("OpConvBoolFromRef");
     mints_behind_offer(data, def.code(), buf, false, database, offered)
@@ -507,7 +507,7 @@ fn chain_writes_buffer_inner(
     if attr.name != "__retbuf" && !attr.name.starts_with("__ref_") {
         return false;
     }
-    let buf_var = def.variables().var(&attr.name);
+    let buf_var = def.variables().var(attr.var_name());
     if buf_var == u16::MAX || !def.variables().is_argument(buf_var) {
         return false;
     }

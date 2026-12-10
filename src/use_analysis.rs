@@ -1184,7 +1184,7 @@ fn caller_stores_stable(
             .attributes()
             .iter()
             .filter(|a| a.hidden)
-            .map(|a| function.var(&a.name))
+            .map(|a| function.var(a.var_name()))
             .filter(|&v| v != u16::MAX)
             .collect()
     };

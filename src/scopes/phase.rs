@@ -1195,8 +1195,7 @@ pub(crate) fn var_mentions_in(node: &Value) -> HashMap<u16, usize> {
 pub(super) fn hidden_return_buffer_var(d_nr: u32, function: &Function, data: &Data) -> Option<u16> {
     let def = data.def(d_nr);
     let idx = def.hidden_return_buffer_attr()?;
-    let name = def.attributes().get(idx)?.name.clone();
-    let v = function.var(&name);
+    let v = function.var(def.attributes().get(idx)?.var_name());
     (v != u16::MAX).then_some(v)
 }
 
@@ -1265,7 +1264,7 @@ fn amp_rebind_params(code: &Value, function: &Function, data: &Data, d_nr: u32) 
         data.def(d_nr)
             .attributes()
             .iter()
-            .any(|a| a.hidden && function.var(&a.name) == v)
+            .any(|a| a.hidden && function.var(a.var_name()) == v)
     }
     fn walk(n: &Value, w: &mut Walk) {
         if let Value::Call(callee, args) = n.unspan() {

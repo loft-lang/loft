@@ -1844,8 +1844,9 @@ fn resolve_receiver_type(data: &Data, receiver: &str, cursor_line: u32) -> Optio
     }
     let var_type_in = |f: u32| {
         let vars = data.def(f).variables();
-        if vars.name_exists(receiver) {
-            let tn = data.type_def_nr(vars.var_type(vars.var(receiver)));
+        if vars.name_exists(crate::variables::VarName::written(receiver)) {
+            let tn = data
+                .type_def_nr(vars.var_type(vars.var(crate::variables::VarName::written(receiver))));
             if is_type(tn) {
                 return Some(tn);
             }

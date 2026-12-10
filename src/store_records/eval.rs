@@ -638,7 +638,10 @@ impl Run<'_> {
             // (`handed_off_drop`).  An argument's hook is its caller's, out of sight here.  A
             // copy whose source's drop a hand-off flag guards (`__hoff_<src>`, set as the copy
             // runs) is the move it stands for: the source's hook does not run.
-            let moved = function.var(&format!("__hoff_{}", function.name(*src))) != u16::MAX;
+            let moved = function.var(crate::variables::VarName::made(&format!(
+                "__hoff_{}",
+                function.name(*src)
+            ))) != u16::MAX;
             for k in Self::stores_of(&Self::pts(st, *src)) {
                 st.dropped.insert(k);
                 if !own_lease && !moved {
@@ -649,7 +652,7 @@ impl Run<'_> {
         }
         if own_lease
             || matches!(val.unspan(), Value::Var(src)
-                if function.var(&format!("__hoff_{}", function.name(*src))) != u16::MAX)
+                if function.var(crate::variables::VarName::made(&format!("__hoff_{}", function.name(*src)))) != u16::MAX)
         {
             return;
         }

@@ -288,12 +288,13 @@ fn build(data: &mut Data, callee: u32, shape: &Shape, name: &str) -> (u32, u16, 
     code.renumber_frame_var(p, el);
     vars.renumber_frame_in_types(p, el);
     let index = format!("__ix_{orig}");
-    vars.rename_binding(p, &index);
-    vars.rename_binding(el, &orig);
+    vars.rename_binding(p, crate::variables::VarName::made(&index));
+    vars.rename_binding(el, crate::variables::VarName::new(&orig, vars.name_kind(p)));
     vars.set_type(p, I32.clone());
     vars.set_amp_link(el);
     let a = &mut def.attributes[j];
     a.name.clone_from(&index);
+    a.name_made = true;
     a.typedef = I32.clone();
     def.attr_names.remove(&orig);
     def.attr_names.insert(index, j);

@@ -12,6 +12,6 @@ pub use crate::ir_shape::ret_buffer_attr;
 pub fn retbuf_var(data: &Data, def_nr: u32) -> Option<u16> {
     let def = data.def(def_nr);
     let attr = def.hidden_return_buffer_attr()?;
-    let v = def.variables().var(&def.attributes()[attr].name);
+    let v = def.variables().var(def.attributes()[attr].var_name());
     (v != u16::MAX).then_some(v)
 }

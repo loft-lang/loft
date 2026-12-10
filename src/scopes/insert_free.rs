@@ -72,7 +72,7 @@ pub(super) fn any_text_return_buffer(function: &Function, data: &Data, d_nr: u32
         .filter(|a| {
             a.hidden && matches!(&a.typedef, Type::RefVar(t) if matches!(**t, Type::Text(_)))
         })
-        .map(|a| function.var(&a.name))
+        .map(|a| function.var(a.var_name()))
         .find(|&v| v != u16::MAX)
 }
 
@@ -106,7 +106,7 @@ pub(super) fn text_return_buffer_for(
         .filter(|a| {
             a.hidden && matches!(&a.typedef, Type::RefVar(t) if matches!(**t, Type::Text(_)))
         })
-        .map(|a| function.var(&a.name))
+        .map(|a| function.var(a.var_name()))
         .find(|&v| v != u16::MAX && !read.contains(&v))
 }
 

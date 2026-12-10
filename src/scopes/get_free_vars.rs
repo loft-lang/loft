@@ -514,7 +514,7 @@ impl Scopes<'_> {
                     deps.entries().any(|e| match e {
                         crate::data::DepEntry::Attr(a) => {
                             (a as usize) < def.attributes.len()
-                                && function.var(&def.attributes[a as usize].name) == v
+                                && function.var(def.attributes[a as usize].var_name()) == v
                         }
                         crate::data::DepEntry::CalleeFrame(w) => w == v,
                     })

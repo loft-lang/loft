@@ -896,6 +896,9 @@ fn read_attribute(stores: &Stores, r: Record) -> Attribute {
         nullable: r.field_bool(stores, ds::ATTR_NULLABLE),
         primary: r.field_bool(stores, ds::ATTR_PRIMARY),
         hidden: r.field_bool(stores, ds::ATTR_HIDDEN),
+        // C23-R7 — not stored: a hidden buffer read back is placed by its spelling.
+        name_made: r.field_bool(stores, ds::ATTR_HIDDEN)
+            && r.field_str(stores, ds::ATTR_NAME).starts_with('_'),
         work_buffer: r.field_bool(stores, ds::ATTR_WORK_BUFFER),
         pub_field: r.field_bool(stores, ds::ATTR_PUB_FIELD),
         value: read_node_child(stores, r.field_vec(ds::ATTR_VALUE)),

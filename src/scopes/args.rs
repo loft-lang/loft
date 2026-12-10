@@ -1611,7 +1611,7 @@ impl Scopes<'_> {
             return None;
         }
         let callee_vars = &data.definitions[outer_call as usize].variables;
-        let param_var = callee_vars.var(&attrs[arg_idx].name);
+        let param_var = callee_vars.var(attrs[arg_idx].var_name());
         if param_var == u16::MAX || !matches!(callee_vars.tp(param_var), Type::RefVar(_)) {
             return None;
         }

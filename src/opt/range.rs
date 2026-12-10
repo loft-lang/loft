@@ -449,7 +449,7 @@ fn call_range<F: RangeFacts + ?Sized>(
     let mut rv2 = Ranges::default();
     let mut key: Vec<Option<Range>> = Vec::with_capacity(args.len());
     for (at, arg) in attrs.iter().zip(args) {
-        let p = vars.var(&at.name);
+        let p = vars.var(at.var_name());
         if p == u16::MAX {
             return None;
         }

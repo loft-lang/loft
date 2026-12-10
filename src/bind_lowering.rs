@@ -841,7 +841,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
             .def(d_nr)
             .attributes()
             .iter()
-            .any(|a| a.hidden && function.var(&a.name) == v);
+            .any(|a| a.hidden && function.var(a.var_name()) == v);
     // Enforces @FR-O-Detach — this is the site that gets the order right, and the
     // one the other three are measured against: the free is DEFERRED past the
     // assignment when the RHS reads `v`, rather than the slot being prepared first.

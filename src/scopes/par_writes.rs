@@ -656,7 +656,7 @@ mod par_deep_tests {
         d.definitions[bad as usize].purity = Purity::Impure(ImpureCategory::ParentWrite);
         let worker = d.add_def("worker", &pos(), DefType::Function);
         let v = d.definitions[worker as usize].variables.add_variable(
-            "local_v",
+            crate::variables::VarName::written("local_v"),
             &Type::Boolean,
             &mut lex,
         );
@@ -674,9 +674,11 @@ mod par_deep_tests {
 
         let helper = d.add_def("set_n", &pos(), DefType::Function);
         d.add_attribute(&mut lex, helper, "self", ref_tp.clone());
-        let h_self = d.definitions[helper as usize]
-            .variables
-            .add_variable("self", &ref_tp, &mut lex);
+        let h_self = d.definitions[helper as usize].variables.add_variable(
+            crate::variables::VarName::written("self"),
+            &ref_tp,
+            &mut lex,
+        );
         d.definitions[helper as usize]
             .variables
             .become_argument(h_self);
@@ -688,24 +690,30 @@ mod par_deep_tests {
         // Worker 1 calls helper(local_box): untainted -> None.
         let w_ok = d.add_def("w_local", &pos(), DefType::Function);
         d.add_attribute(&mut lex, w_ok, "e", ref_tp.clone());
-        let w_ok_e = d.definitions[w_ok as usize]
-            .variables
-            .add_variable("e", &ref_tp, &mut lex);
+        let w_ok_e = d.definitions[w_ok as usize].variables.add_variable(
+            crate::variables::VarName::written("e"),
+            &ref_tp,
+            &mut lex,
+        );
         d.definitions[w_ok as usize]
             .variables
             .become_argument(w_ok_e);
-        let w_ok_local = d.definitions[w_ok as usize]
-            .variables
-            .add_variable("b", &ref_tp, &mut lex);
+        let w_ok_local = d.definitions[w_ok as usize].variables.add_variable(
+            crate::variables::VarName::written("b"),
+            &ref_tp,
+            &mut lex,
+        );
         d.definitions[w_ok as usize].code = Value::Call(helper, vec![Value::Var(w_ok_local)]);
         assert!(worker_calls_parent_write_deep(&d, w_ok).is_none());
 
         // Worker 2 calls helper(e): tainted -> Some("w_param → set_n writes captured `self`").
         let w_bad = d.add_def("w_param", &pos(), DefType::Function);
         d.add_attribute(&mut lex, w_bad, "e", ref_tp.clone());
-        let w_bad_e = d.definitions[w_bad as usize]
-            .variables
-            .add_variable("e", &ref_tp, &mut lex);
+        let w_bad_e = d.definitions[w_bad as usize].variables.add_variable(
+            crate::variables::VarName::written("e"),
+            &ref_tp,
+            &mut lex,
+        );
         d.definitions[w_bad as usize]
             .variables
             .become_argument(w_bad_e);

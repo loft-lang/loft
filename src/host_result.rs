@@ -292,7 +292,7 @@ fn admit(data: &Data, d_nr: u32, ops: &Ops) -> Result<Shape, &'static str> {
         return Err(NO_SELF_CALL);
     }
     let vars = def.variables();
-    let buf = vars.var(&def.attributes()[buf_at].name);
+    let buf = vars.var(def.attributes()[buf_at].var_name());
     if buf == u16::MAX || !vars.is_argument(buf) {
         return Err("the buffer is not a parameter");
     }
@@ -342,7 +342,10 @@ fn admit(data: &Data, d_nr: u32, ops: &Ops) -> Result<Shape, &'static str> {
     if !once_per_path(code, d_nr, &mut Vec::new()) {
         return Err("a result bound twice on one path, or in a loop");
     }
-    let entry = vars.var(&format!("__rbw_{}", vars.name(buf)));
+    let entry = vars.var(crate::variables::VarName::made(&format!(
+        "__rbw_{}",
+        vars.name(buf)
+    )));
     let entry = (entry != u16::MAX).then_some(entry);
     // Every answer is a result, a literal, the copy of a result into the buffer, or null.
     let mut answer_vals: Vec<&Value> = Vec::new();
@@ -812,7 +815,7 @@ fn split_store_body(data: &mut Data, d_nr: u32, ops: &Ops, shape: &Shape) -> u32
             if i == shape.buf_at {
                 Value::Call(ops.store_buf, vec![Value::Var(store)])
             } else {
-                Value::Var(def.variables.var(&a.name))
+                Value::Var(def.variables.var(a.var_name()))
             }
         })
         .collect();

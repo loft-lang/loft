@@ -4599,6 +4599,10 @@ pub struct Attribute {
     /// Hidden return-mechanism parameter added by `text_return` or `ref_return`.
     /// Not a user-declared parameter — should be excluded from dep propagation.
     pub hidden: bool,
+    /// C23-R7 — the compiler made this name (`__retbuf`, `__brk_x`, a closure's `x__own`); a
+    /// program's parameter or a local promoted to a hidden buffer keeps the program's name.
+    /// Each site that adds a hidden attribute says which.
+    pub name_made: bool,
     /// `@FR-R-WorkBuffer` — this hidden parameter is a WORK BUFFER: a vector local of the
     /// body that never leaves its frame, promoted to storage the caller supplies.  Hidden
     /// and compound like a return buffer, but not one: it carries no result, so every
@@ -4646,6 +4650,33 @@ pub struct Attribute {
     /// (a round-trip defaults it to `false`, which is fine: patterns compile in-session, after
     /// the enum is parsed and before any store handoff).
     pub lexeme: bool,
+}
+
+impl Argument {
+    /// C23-R7 — a parameter the parser read from a parameter list: the program's name.
+    #[must_use]
+    pub fn var_name(&self) -> crate::variables::VarName<'_> {
+        crate::variables::VarName::written(&self.name)
+    }
+}
+
+impl Attribute {
+    /// C23-R7 — this parameter's name as its variable is bound: a hidden parameter is the
+    /// compiler's (a return buffer, a work buffer), every other the program's.
+    #[must_use]
+    pub fn var_name(&self) -> crate::variables::VarName<'_> {
+        crate::variables::VarName::new(&self.name, self.name_kind())
+    }
+
+    /// C23-R7 — whose name this parameter's is (see [`Self::var_name`]).
+    #[must_use]
+    pub fn name_kind(&self) -> crate::variables::NameKind {
+        if self.name_made {
+            crate::variables::NameKind::Made
+        } else {
+            crate::variables::NameKind::Written
+        }
+    }
 }
 
 impl Debug for Attribute {
@@ -5425,7 +5456,7 @@ impl Definition {
             return None;
         }
         let a = self.hidden_return_buffer_attr()?;
-        let v = self.variables.var(&self.attributes[a].name);
+        let v = self.variables.var(self.attributes[a].var_name());
         (v != u16::MAX).then_some(v)
     }
 
@@ -8051,6 +8082,7 @@ impl Data {
             nullable: true,
             primary: false,
             hidden: false,
+            name_made: false,
             work_buffer: false,
             pub_field: false,
             value: Value::Null,
@@ -12741,6 +12773,7 @@ impl Data {
         a.init = f.init;
         a.nullable = f.nullable;
         a.hidden = f.hidden;
+        a.name_made = f.name_made;
         a.value = f.value.clone();
         a.check = f.check.clone();
         a.check_message = f.check_message.clone();

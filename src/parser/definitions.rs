@@ -525,6 +525,8 @@ impl Parser {
         // because a body that returns a LITERAL is given none while its branching twin is:
         // reading only the first left the arm that needed a destination without one, which
         // `--native` renders as `let _ret = ;` (loft#1430).
+        // C23-R7 — the parameters from here on are the compiler's names.
+        let first_hidden = args.len();
         if let Some(hidden) = nrs
             .iter()
             .map(|nr| {
@@ -595,6 +597,9 @@ impl Parser {
             return;
         }
         self.data.mark_synthetic(fn_nr, "enum_dispatcher");
+        for attr in &mut self.data.definitions[fn_nr as usize].attributes[first_hidden..] {
+            attr.name_made = true;
+        }
         self.context = fn_nr;
         self.vars = Function::new(&name, self.data.def(from_nr).position().file.as_str());
         let mut returned = self.data.def(from_nr).returned().clone();
@@ -607,8 +612,13 @@ impl Parser {
         if ret_ref {
             self.data.definitions[fn_nr as usize].returned_ref_param = p_attr;
         }
-        for a in &args {
-            let v_nr = self.create_var(&a.name, &a.typedef);
+        for (i, a) in args.iter().enumerate() {
+            let kind = if i < first_hidden {
+                crate::variables::NameKind::Written
+            } else {
+                crate::variables::NameKind::Made
+            };
+            let v_nr = self.create_var(crate::variables::VarName::new(&a.name, kind), &a.typedef);
             if v_nr != u16::MAX {
                 self.vars.become_argument(v_nr);
             }
@@ -622,8 +632,13 @@ impl Parser {
         // returns a literal — and is therefore given no accumulator — is called with an
         // argument it does not have: *"Too many parameters for We.lab3"* (loft#1430).
         let mut forwarded = ForwardedArgs::default();
-        for a in &args[1..] {
-            let v = self.vars.var(&a.name);
+        for (i, a) in args.iter().enumerate().skip(1) {
+            let kind = if i < first_hidden {
+                crate::variables::NameKind::Written
+            } else {
+                crate::variables::NameKind::Made
+            };
+            let v = self.vars.var(crate::variables::VarName::new(&a.name, kind));
             if v == u16::MAX {
                 continue;
             }
@@ -3791,7 +3806,7 @@ impl Parser {
         if self.fn_has_body {
             for (a_nr, a) in arguments.iter().enumerate() {
                 if self.first_pass {
-                    let v_nr = self.create_var(&a.name, &a.typedef);
+                    let v_nr = self.create_var(a.var_name(), &a.typedef);
                     if v_nr != u16::MAX {
                         self.vars.become_argument(v_nr);
                         self.var_usages(v_nr, false);
@@ -3873,7 +3888,8 @@ impl Parser {
                     self.data
                         .add_attribute(&mut self.lexer, self.context, "__retbuf", ret.clone());
                 self.data.definitions[self.context as usize].attributes[a].hidden = true;
-                let v = self.create_var("__retbuf", &ret);
+                self.data.definitions[self.context as usize].attributes[a].name_made = true;
+                let v = self.create_var(crate::variables::VarName::made("__retbuf"), &ret);
                 if v != u16::MAX {
                     self.vars.become_argument(v);
                     self.var_usages(v, false);
@@ -3897,9 +3913,11 @@ impl Parser {
                     {
                         let name = self.vars.name(v).to_string();
                         let tp = self.vars.tp(v).clone();
-                        let shadow =
-                            self.vars
-                                .add_variable(&format!("__tp_{name}"), &tp, &mut self.lexer);
+                        let shadow = self.vars.add_variable(
+                            crate::variables::VarName::made(&format!("__tp_{name}")),
+                            &tp,
+                            &mut self.lexer,
+                        );
                         self.vars.set_promoted_from(shadow, v);
                         if self.vars.is_value_const(v) {
                             self.vars.set_value_const(shadow);
@@ -3907,7 +3925,10 @@ impl Parser {
                         if self.vars.is_const_binding(v) {
                             self.vars.set_const_binding(shadow);
                         }
-                        self.vars.remap_name(&name, shadow);
+                        self.vars.remap_name(
+                            crate::variables::VarName::new(&name, self.vars.name_kind(v)),
+                            shadow,
+                        );
                         self.vars.defined(shadow);
                     }
                 }
@@ -3917,7 +3938,10 @@ impl Parser {
                 self.tuple_param_seeds.clear();
                 for (shadow, original) in self.vars.promoted_text_args() {
                     let orig_name = self.vars.name(original).to_string();
-                    self.vars.remap_name(&orig_name, shadow);
+                    self.vars.remap_name(
+                        crate::variables::VarName::new(&orig_name, self.vars.name_kind(original)),
+                        shadow,
+                    );
                     // `@FR-F-ParamTuple` — a tuple shadow with a heap member is seeded with the
                     // whole-tuple bind's copy, and takes that copy's type BEFORE the body is
                     // read, as a user's `u = t` would: the members then name the frame-local
@@ -4708,10 +4732,12 @@ impl Parser {
                     if a.typedef.is_unknown() {
                         continue;
                     }
-                    if self.vars.var(&a.name) != u16::MAX {
+                    if self.vars.var(a.var_name()) != u16::MAX {
                         continue;
                     }
-                    let v = self.vars.add_variable(&a.name, &a.typedef, &mut self.lexer);
+                    let v = self
+                        .vars
+                        .add_variable(a.var_name(), &a.typedef, &mut self.lexer);
                     if v != u16::MAX {
                         self.vars.become_argument(v);
                         self.vars.defined(v);
@@ -4887,7 +4913,8 @@ impl Parser {
                 Value::Null
             };
             for (name, _, _) in &injected {
-                self.vars.remove_name(name);
+                self.vars
+                    .remove_name(crate::variables::VarName::written(name));
             }
             // @PLN86 §7.2 (F7) — an optional `group#default` lock after the parameter
             // (its default): `count: int = 1 spawn.count#default`.  Consumed on BOTH
@@ -4959,11 +4986,12 @@ impl Parser {
                     flag_tp.clone(),
                 );
                 self.data.definitions[self.context as usize].attributes[a].hidden = true;
-            } else if self.vars.var(&flag_name) != u16::MAX {
+                self.data.definitions[self.context as usize].attributes[a].name_made = true;
+            } else if self.vars.var(crate::variables::VarName::made(&flag_name)) != u16::MAX {
                 continue;
             }
             // A lambda's variable table is made again on each pass; its attributes are not.
-            let v = self.create_var(&flag_name, &flag_tp);
+            let v = self.create_var(crate::variables::VarName::made(&flag_name), &flag_tp);
             if v != u16::MAX {
                 self.vars.become_argument(v);
                 self.var_usages(v, false);
@@ -7601,6 +7629,7 @@ impl Parser {
                 ))),
             );
             self.data.definitions[t_stub_nr as usize].attributes[a].hidden = true;
+            self.data.definitions[t_stub_nr as usize].attributes[a].name_made = true;
         }
         let buf_tp = t_ret_type.ret_promo_base().clone();
         if !child_ret_ref
@@ -7615,6 +7644,7 @@ impl Parser {
                 .data
                 .add_attribute(&mut self.lexer, t_stub_nr, "__retbuf", buf_tp.clone());
             self.data.definitions[t_stub_nr as usize].attributes[a].hidden = true;
+            self.data.definitions[t_stub_nr as usize].attributes[a].name_made = true;
             // Mirror ref_return's finalisation on concrete
             // implementations ("returned = {__retbuf}"): the
             // stub RETURNS its retbuf, so the returned type's
@@ -8419,7 +8449,7 @@ impl Parser {
         }
         for (a_nr, a) in sub_args.iter().enumerate() {
             if self.first_pass {
-                let v_nr = self.create_var(&a.name, &a.typedef);
+                let v_nr = self.create_var(a.var_name(), &a.typedef);
                 if v_nr != u16::MAX {
                     self.vars.become_argument(v_nr);
                     self.var_usages(v_nr, false);
@@ -8456,7 +8486,8 @@ impl Parser {
                 .data
                 .add_attribute(&mut self.lexer, tmpl_nr, "__retbuf", ret.clone());
             self.data.definitions[tmpl_nr as usize].attributes[a].hidden = true;
-            let v = self.create_var("__retbuf", &ret);
+            self.data.definitions[tmpl_nr as usize].attributes[a].name_made = true;
+            let v = self.create_var(crate::variables::VarName::made("__retbuf"), &ret);
             if v != u16::MAX {
                 self.vars.become_argument(v);
                 self.var_usages(v, false);
@@ -8474,9 +8505,11 @@ impl Parser {
                 {
                     let name = self.vars.name(v).to_string();
                     let tp = self.vars.tp(v).clone();
-                    let shadow =
-                        self.vars
-                            .add_variable(&format!("__tp_{name}"), &tp, &mut self.lexer);
+                    let shadow = self.vars.add_variable(
+                        crate::variables::VarName::made(&format!("__tp_{name}")),
+                        &tp,
+                        &mut self.lexer,
+                    );
                     self.vars.set_promoted_from(shadow, v);
                     if self.vars.is_value_const(v) {
                         self.vars.set_value_const(shadow);
@@ -8484,7 +8517,10 @@ impl Parser {
                     if self.vars.is_const_binding(v) {
                         self.vars.set_const_binding(shadow);
                     }
-                    self.vars.remap_name(&name, shadow);
+                    self.vars.remap_name(
+                        crate::variables::VarName::new(&name, self.vars.name_kind(v)),
+                        shadow,
+                    );
                     self.vars.defined(shadow);
                 }
             }
@@ -8493,7 +8529,10 @@ impl Parser {
             self.tuple_param_seeds.clear();
             for (shadow, original) in self.vars.promoted_text_args() {
                 let orig_name = self.vars.name(original).to_string();
-                self.vars.remap_name(&orig_name, shadow);
+                self.vars.remap_name(
+                    crate::variables::VarName::new(&orig_name, self.vars.name_kind(original)),
+                    shadow,
+                );
                 if let Type::Tuple(elems) = self.vars.tp(original).base().clone()
                     && Self::tuple_carries_heap(self.vars.tp(original))
                 {
@@ -9492,7 +9531,7 @@ impl Parser {
         // order `call_args` passes them, so index `k` here is `call_args[k]` there.
         for (a_nr, a) in params.iter().enumerate() {
             if self.first_pass {
-                let v_nr = self.create_var(&a.name, &a.typedef);
+                let v_nr = self.create_var(a.var_name(), &a.typedef);
                 if v_nr != u16::MAX {
                     self.vars.become_argument(v_nr);
                     self.var_usages(v_nr, false);
@@ -9728,10 +9767,18 @@ impl Parser {
                 .add_attribute(&mut self.lexer, c_nr, "n", int_tp.clone());
             let file = self.data.def(d_nr).position().file;
             let mut vars = Function::new(&name, file.as_str());
-            let self_var = vars.add_variable("self", &self_tp, &mut self.lexer);
+            let self_var = vars.add_variable(
+                crate::variables::VarName::written("self"),
+                &self_tp,
+                &mut self.lexer,
+            );
             vars.become_argument(self_var);
             vars.defined(self_var);
-            let n_var = vars.add_variable("n", &int_tp, &mut self.lexer);
+            let n_var = vars.add_variable(
+                crate::variables::VarName::written("n"),
+                &int_tp,
+                &mut self.lexer,
+            );
             vars.become_argument(n_var);
             vars.defined(n_var);
             let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -9751,7 +9798,11 @@ impl Parser {
         let file = self.data.def(t).position().file;
         let mut vars = Function::new(&name, file.as_str());
         let self_tp = self.cascade_self_type(t);
-        let self_var = vars.add_variable("self", &self_tp, &mut self.lexer);
+        let self_var = vars.add_variable(
+            crate::variables::VarName::written("self"),
+            &self_tp,
+            &mut self.lexer,
+        );
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -9846,7 +9897,11 @@ impl Parser {
                 if target == u32::MAX {
                     continue;
                 }
-                let self_var = self.data.def(target).variables.var("self");
+                let self_var = self
+                    .data
+                    .def(target)
+                    .variables
+                    .var(crate::variables::VarName::written("self"));
                 let code = &mut self.data.definitions[target as usize].code;
                 let armed = matches!(code, Value::Block(bl)
                     if matches!(bl.operators.first(), Some(Value::Call(d, _)) if *d == enter));
@@ -10085,7 +10140,11 @@ impl Parser {
             .data
             .add_attribute(&mut self.lexer, f_nr, "self", self_tp.clone());
         let mut vars = Function::new(&name, pos.file.as_str());
-        let self_var = vars.add_variable("self", &self_tp, &mut self.lexer);
+        let self_var = vars.add_variable(
+            crate::variables::VarName::written("self"),
+            &self_tp,
+            &mut self.lexer,
+        );
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -10231,7 +10290,7 @@ impl Parser {
         let mut vars = Function::new(&name, pos.file.as_str());
         let mut args = Vec::new();
         for (n, t) in &params {
-            let v = vars.add_variable(n, t, &mut self.lexer);
+            let v = vars.add_variable(crate::variables::VarName::written(n), t, &mut self.lexer);
             vars.become_argument(v);
             vars.defined(v);
             args.push(Value::Var(v));
@@ -10394,9 +10453,17 @@ impl Parser {
             .data
             .add_attribute(&mut self.lexer, f_nr, "ok", Type::Boolean);
         let mut vars = Function::new("__upgrade_drain", pos.file.as_str());
-        let ok = vars.add_variable("ok", &Type::Boolean, &mut self.lexer);
+        let ok = vars.add_variable(
+            crate::variables::VarName::written("ok"),
+            &Type::Boolean,
+            &mut self.lexer,
+        );
         vars.become_argument(ok);
-        let k = vars.add_variable("k", &crate::data::I64, &mut self.lexer);
+        let k = vars.add_variable(
+            crate::variables::VarName::written("k"),
+            &crate::data::I64,
+            &mut self.lexer,
+        );
         vars.defined(k);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
         let outer_context = self.context;
@@ -10561,7 +10628,11 @@ impl Parser {
         let file = self.data.def(t).position().file;
         let mut vars = Function::new(&name, file.as_str());
         let self_tp = self.cascade_self_type(t);
-        let self_var = vars.add_variable("self", &self_tp, &mut self.lexer);
+        let self_var = vars.add_variable(
+            crate::variables::VarName::written("self"),
+            &self_tp,
+            &mut self.lexer,
+        );
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -10897,12 +10968,16 @@ impl Parser {
             .def(self.data.def_nr("integer"))
             .returned()
             .clone();
-        let i_var = self
-            .vars
-            .add_variable(&format!("__dc_i{idx}"), &int_tp, &mut self.lexer);
-        let e_var = self
-            .vars
-            .add_variable(&format!("__dc_e{idx}"), elem_tp, &mut self.lexer);
+        let i_var = self.vars.add_variable(
+            crate::variables::VarName::made(&format!("__dc_i{idx}")),
+            &int_tp,
+            &mut self.lexer,
+        );
+        let e_var = self.vars.add_variable(
+            crate::variables::VarName::made(&format!("__dc_e{idx}")),
+            elem_tp,
+            &mut self.lexer,
+        );
         self.vars.set_skip_free(e_var);
         let len = self.cl("OpLengthVector", std::slice::from_ref(field));
         let past_end = self.cl("OpLeInt", &[len, Value::Var(i_var)]);
@@ -11014,7 +11089,11 @@ impl Parser {
         let name = self.data.def(w_nr).name.clone();
         let file = self.data.def(w_nr).position().file;
         let mut vars = Function::new(&name, file.as_str());
-        let self_var = vars.add_variable("self", tp, &mut self.lexer);
+        let self_var = vars.add_variable(
+            crate::variables::VarName::written("self"),
+            tp,
+            &mut self.lexer,
+        );
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -11082,7 +11161,11 @@ impl Parser {
         let file = self.data.def(t).position().file;
         let mut vars = Function::new(&name, file.as_str());
         let self_tp = self.cascade_self_type(t);
-        let self_var = vars.add_variable("self", &self_tp, &mut self.lexer);
+        let self_var = vars.add_variable(
+            crate::variables::VarName::written("self"),
+            &self_tp,
+            &mut self.lexer,
+        );
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -11109,12 +11192,20 @@ impl Parser {
         // The declaration's own answer, so the body and the signature cannot disagree about
         // what `self` is — a collection's cascade takes the collection (D-heap-13).
         let self_tp = self.cascade_self_type(t);
-        let self_var = vars.add_variable("self", &self_tp, &mut self.lexer);
+        let self_var = vars.add_variable(
+            crate::variables::VarName::written("self"),
+            &self_tp,
+            &mut self.lexer,
+        );
         vars.become_argument(self_var);
         vars.defined(self_var);
         let path = except.then(|| {
             let mut arg = |n: &str| {
-                let v = vars.add_variable(n, &crate::data::I32, &mut self.lexer);
+                let v = vars.add_variable(
+                    crate::variables::VarName::written(n),
+                    &crate::data::I32,
+                    &mut self.lexer,
+                );
                 vars.become_argument(v);
                 vars.defined(v);
                 v
@@ -11122,7 +11213,11 @@ impl Parser {
             let (skip, depth) = (arg("skip"), arg("depth"));
             // `at` names the one ELEMENT the closure captured (`mk(vs[0])`), by reference: an
             // element walk skips it; a path-only except is handed the null reference.
-            let at = vars.add_variable("at", &Self::except_at_type(&self.data), &mut self.lexer);
+            let at = vars.add_variable(
+                crate::variables::VarName::written("at"),
+                &Self::except_at_type(&self.data),
+                &mut self.lexer,
+            );
             vars.become_argument(at);
             vars.defined(at);
             (skip, depth, at)
@@ -11322,7 +11417,11 @@ impl Parser {
                 && self.data.any_closure_drop()
             {
                 let fn_tp = self.data.attr_type(t, a);
-                let tmp = self.vars.add_variable("__held_fn", &fn_tp, &mut self.lexer);
+                let tmp = self.vars.add_variable(
+                    crate::variables::VarName::made("__held_fn"),
+                    &fn_tp,
+                    &mut self.lexer,
+                );
                 // `@FR-H-FreeTwice` — `__held_fn` only NAMES the slot's record, which this
                 // release frees; as a fn-ref local it would take a scope-end release of its own,
                 // a second `OpDropFnRef` + `OpFreeRef` of the same record (loft#1869's `rebound`).

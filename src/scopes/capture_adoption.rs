@@ -63,7 +63,9 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
             let delivered = claimed_into_delivered(data, function, d_nr);
             for group in adopters.values_mut() {
                 group.retain(|&(local, record, a)| {
-                    let c = function.var(&super::capture_builds::capture_name(data, record, a));
+                    let c = function.var(crate::variables::VarName::spelled(
+                        &super::capture_builds::capture_name(data, record, a),
+                    ));
                     let stays = !record_store_leaves_frame(data, function, d_nr, local)
                         && !delivered.contains(&local);
                     let borrows = c != u16::MAX
@@ -435,7 +437,7 @@ impl ReleaseOps {
                 continue;
             }
             let name = data.attr_name(r, a);
-            let x = vars.var(&name);
+            let x = vars.var(crate::variables::VarName::spelled(&name));
             if x == u16::MAX || x == v || vars.is_argument(x) {
                 continue;
             }
@@ -710,7 +712,7 @@ fn vector_param_with_owner_slot(data: &Data, function: &Function, record: u32, a
     if data.attr(record, &format!("{name}__own")) == usize::MAX {
         return false;
     }
-    let v = function.var(&name);
+    let v = function.var(crate::variables::VarName::spelled(&name));
     v != u16::MAX
         && function.is_argument(v)
         && matches!(function.tp(v).peel_link().base(), Type::Vector(..))
@@ -1045,7 +1047,7 @@ pub(super) fn capture_store_adopters(
             // record by IDENTITY and the slot never enters the one-store grouping below.  With
             // no witness nothing writes it, and it leaves the cascade.
             if let Some(cap) = super::capture_builds::owner_slot_capture(data, record, a) {
-                let c = function.var(&cap);
+                let c = function.var(crate::variables::VarName::spelled(&cap));
                 // @C180 — a captured PARAMETER's owner slot is filled by the CALLER, where the
                 // closure outlives the argument's owner (`capture_takeover`): the record's.
                 if c != u16::MAX && function.is_argument(c) {
@@ -1134,7 +1136,11 @@ pub(super) fn per_run_capture_owners(
     for group in adopters.values() {
         let holds = |&(_, record, a): &(u16, u32, usize)| {
             let attr = super::capture_builds::capture_name(data, record, a);
-            attr == name || builds.backing.get(&function.var(&attr)) == Some(&v)
+            attr == name
+                || builds
+                    .backing
+                    .get(&function.var(crate::variables::VarName::spelled(&attr)))
+                    == Some(&v)
         };
         if group.iter().any(holds) && group_leaver_is_per_run(data, function, d_nr, group) {
             return group.iter().copied().filter(holds).collect();
@@ -1148,7 +1154,11 @@ pub(super) fn per_run_capture_owners(
         .flat_map(|g| g.iter().copied())
         .filter(|&(_, record, a)| {
             let attr = super::capture_builds::capture_name(data, record, a);
-            attr == name || builds.backing.get(&function.var(&attr)) == Some(&v)
+            attr == name
+                || builds
+                    .backing
+                    .get(&function.var(crate::variables::VarName::spelled(&attr)))
+                    == Some(&v)
         })
         .collect();
     if union.len() > 1 && assigned_once(data.def(d_nr).code(), v) && {
@@ -1254,7 +1264,10 @@ pub(super) fn owning_record_locals(
             let attr = super::capture_builds::capture_name(data, record, a);
             if attr == name
                 || arg_name.as_deref() == Some(attr.as_str())
-                || builds.backing.get(&function.var(&attr)) == Some(&v)
+                || builds
+                    .backing
+                    .get(&function.var(crate::variables::VarName::spelled(&attr)))
+                    == Some(&v)
             {
                 locals.push(local);
             }
@@ -1303,7 +1316,11 @@ pub(super) fn shared_slot_keeps_frame_release(
             && shared_owner_slot(group, adoption_owner_index(data, function, d_nr, group))
             && group.iter().any(|&(_, record, a)| {
                 let attr = super::capture_builds::capture_name(data, record, a);
-                attr == name || builds.backing.get(&function.var(&attr)) == Some(&v)
+                attr == name
+                    || builds
+                        .backing
+                        .get(&function.var(crate::variables::VarName::spelled(&attr)))
+                        == Some(&v)
             })
     })
 }
@@ -1333,7 +1350,9 @@ fn adopted_store_key(
         u16::MAX,
         (u32::from(record_local) << 16) | (a as u32 & 0xFFFF),
     );
-    let capture = function.var(&super::capture_builds::capture_name(data, record, a));
+    let capture = function.var(crate::variables::VarName::spelled(
+        &super::capture_builds::capture_name(data, record, a),
+    ));
     // `@FR-L-CapOne` — a capture the loop re-assigns still names ONE store between two of its
     // assignments, on every pass: two records built there (`h.f`, `h.g` over `v`) coexist and
     // adopt it, so the build walk's generation groups them like any other pair.  The stores of
@@ -1506,7 +1525,7 @@ pub(super) fn claimed_into_delivered(data: &Data, function: &Function, d_nr: u32
     let def = data.def(d_nr);
     let retbuf = def
         .hidden_return_buffer_attr()
-        .map_or(u16::MAX, |a| function.var(&def.attributes()[a].name));
+        .map_or(u16::MAX, |a| function.var(def.attributes()[a].var_name()));
     body.walk(&mut |n| {
         if let Value::Set(w, value) = n.unspan()
             && let Value::Call(op, args) = value.unspan()
@@ -1876,7 +1895,9 @@ pub(super) fn record_adopts_capture(
     // would free an outer cell when the enclosing lambda returns (loft#1236).
     if let Type::Reference(cell, _) = data.attr_type(record, a)
         && data.def(cell).name.starts_with("__cell_")
-        && function.var(&data.attr_name(record, a)) != u16::MAX
+        && function.var(crate::variables::VarName::spelled(
+            &data.attr_name(record, a),
+        )) != u16::MAX
     {
         return true;
     }
@@ -1887,7 +1908,9 @@ pub(super) fn record_adopts_capture(
     if builds.pass_confined.contains(&record) {
         return false;
     }
-    let v = function.var(&super::capture_builds::capture_name(data, record, a));
+    let v = function.var(crate::variables::VarName::spelled(
+        &super::capture_builds::capture_name(data, record, a),
+    ));
     // An unresolvable name defaults to BORROW: an unfreed store is a leak the
     // store checker reports, while an extra free silently corrupts a caller.
     // A parameter never enters the scope-exit sweep at all (`variables()`:

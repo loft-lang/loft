@@ -224,6 +224,8 @@ impl Variable {
 #[allow(clippy::struct_excessive_bools)]
 pub struct Variable {
     name: String,
+    /// C23-R7 — whose name `name` is: the program's or the compiler's.
+    kind: NameKind,
     type_def: Type,
     source: (u32, u32),
     /// The line of the first assignment that gave this variable a nullable value, or 0: what
@@ -470,6 +472,98 @@ pub struct Variable {
     /// codegen then panics with "Incorrect var __ref_N[65535]" when it tries
     /// to emit the call's arg.
     pub caller_hidden_buf: bool,
+}
+
+/// C23-R7 — whose a variable name is.  A name the program wrote and a label the compiler made
+/// are two namespaces: `__work_1` written by a program is a variable of the program's, never
+/// the compiler's text buffer.  Every constructor, rebinding and lookup says which it means.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NameKind {
+    /// An identifier the program wrote (a local, a parameter, a loop or pattern variable).
+    Written,
+    /// A label the compiler made (`__work_N`, `_elm_N`, `__ref_N`, a hidden parameter).
+    Made,
+    /// Not decided yet: the name comes from a store that does not carry its kind (a parameter's
+    /// attribute, a capture list), and is placed by its spelling as before.  Each one is owed
+    /// a kind (C23-R7, phase 0); the count of `VarName::spelled` sites only shrinks.
+    Spelled,
+}
+
+/// A variable name and whose it is (C23-R7).
+#[derive(Clone, Copy, Debug)]
+pub struct VarName<'a> {
+    pub text: &'a str,
+    pub kind: NameKind,
+}
+
+impl<'a> VarName<'a> {
+    /// A name of a kind decided elsewhere (a variable's own, an attribute's).
+    #[must_use]
+    pub const fn new(text: &'a str, kind: NameKind) -> Self {
+        VarName { text, kind }
+    }
+    /// A name the program wrote.
+    #[must_use]
+    pub const fn written(text: &'a str) -> Self {
+        VarName {
+            text,
+            kind: NameKind::Written,
+        }
+    }
+    /// A label the compiler made.
+    #[must_use]
+    pub const fn made(text: &'a str) -> Self {
+        VarName {
+            text,
+            kind: NameKind::Made,
+        }
+    }
+    /// A name whose kind is not carried to this site yet: placed by its spelling (see
+    /// [`NameKind::Spelled`]).
+    #[must_use]
+    pub const fn spelled(text: &'a str) -> Self {
+        VarName {
+            text,
+            kind: NameKind::Spelled,
+        }
+    }
+    /// The same kind for another text (a key derived from this name, `x#bind`).
+    #[must_use]
+    pub const fn with_text<'b>(&self, text: &'b str) -> VarName<'b> {
+        VarName {
+            text,
+            kind: self.kind,
+        }
+    }
+    /// Whether this name lives in the compiler's table.
+    fn in_made_table(&self) -> bool {
+        match self.kind {
+            NameKind::Written => false,
+            NameKind::Made => true,
+            NameKind::Spelled => self.text.starts_with('_'),
+        }
+    }
+}
+
+/// `LOFT_NAME_KIND=1` (C23-R7, phase 0): report every lookup or bind that found its name in the
+/// other kind's table — a site that names the wrong kind — with the site that asked.
+fn name_kind_check() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_NAME_KIND").is_some_and(|v| v != "0"))
+}
+
+#[track_caller]
+fn name_kind_crossed(n: VarName, what: &str) {
+    if n.kind != NameKind::Spelled && name_kind_check() {
+        let at = std::panic::Location::caller();
+        eprintln!(
+            "name-kind: {what} {:?} `{}` at {}:{}",
+            n.kind,
+            n.text,
+            at.file(),
+            at.line()
+        );
+    }
 }
 
 /// The name an author WROTE for a compiler-renamed binding, for a message the author reads.
@@ -800,7 +894,8 @@ pub struct Function {
     /// bindings when that loop is entered.
     loop_ord: u16,
     loop_ord_of: HashMap<u16, u16>,
-    body_binds: HashMap<(u16, String), u16>,
+    /// Each body binding's variable and the kind of its name (C23-R7).
+    body_binds: HashMap<(u16, String), (u16, NameKind)>,
     /// The dead-assignment lint's pending writes as each open loop found them (`start_loop`):
     /// a loop body may run zero times, so a write before the loop is never shown dead by one
     /// inside it, and the state comes back at `finish_loop` (loft#2676).
@@ -925,7 +1020,10 @@ pub struct Function {
     /// [`Self::mark_self_dropping_buffer`].  Set and read by the scope pass only.
     self_dropping_buffers: BTreeSet<u16>,
     // The names store only the last known instance of this variable in the function.
+    /// C23-R7 — the names the program wrote, each bound to its variable.
     names: HashMap<String, u16>,
+    /// C23-R7 — the labels the compiler made, each bound to its variable.
+    made_names: HashMap<String, u16>,
     // Scope numbers that correspond to loop bodies (Value::Loop), i.e. scopes whose
     // variables are freed by OpFreeStack when the loop exits.  If-block scopes
     // (Value::Block) are NOT in this set; their variables live until function return.
@@ -1107,6 +1205,7 @@ impl Function {
             buffer_witnessed_vars: BTreeSet::new(),
             self_dropping_buffers: BTreeSet::new(),
             names: HashMap::new(),
+            made_names: HashMap::new(),
             loop_scopes: HashSet::new(),
             loop_seq_ranges: HashMap::new(),
             scope_origins: HashMap::new(),
@@ -1186,7 +1285,12 @@ impl Function {
     /// sort is free of behaviour change.
     #[must_use]
     pub(crate) fn snapshot_names(&self) -> Vec<(&str, u16)> {
-        let mut out: Vec<(&str, u16)> = self.names.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+        let mut out: Vec<(&str, u16)> = self
+            .names
+            .iter()
+            .chain(self.made_names.iter())
+            .map(|(k, &v)| (k.as_str(), v))
+            .collect();
         out.sort_unstable_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
         out
     }
@@ -1224,6 +1328,7 @@ impl Function {
             .into_iter()
             .map(|r| Variable {
                 name: r.name,
+                kind: NameKind::Spelled,
                 type_def: r.type_def,
                 stack_pos: r.stack_pos,
                 uses: r.uses,
@@ -1278,7 +1383,9 @@ impl Function {
                 created_in_loop: u16::MAX,
             })
             .collect();
-        f.names = names.into_iter().collect();
+        for (n, v) in names {
+            f.bind(VarName::spelled(&n), v);
+        }
         f.inline_ref_vars = inline_refs.into_iter().collect();
         // A snapshot is taken AFTER `scopes::check` ran (the stored `code`
         // already carries its free-ops); mark the reconstructed function
@@ -1409,6 +1516,9 @@ impl Function {
         self.names.clear();
         self.names.clone_from(&other.names);
         other.names.clear();
+        self.made_names.clear();
+        self.made_names.clone_from(&other.made_names);
+        other.made_names.clear();
         self.loop_scopes.clear();
         self.loop_scopes.clone_from(&other.loop_scopes);
         self.loop_seq_ranges.clear();
@@ -1438,6 +1548,7 @@ impl Function {
         table
             .names
             .keys()
+            .chain(table.made_names.keys())
             .filter_map(|n| n.strip_prefix(prefix))
             .filter(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
             .filter_map(|rest| rest.parse::<u16>().ok())
@@ -1523,6 +1634,7 @@ impl Function {
             buffer_witnessed_vars: other.buffer_witnessed_vars.clone(),
             self_dropping_buffers: other.self_dropping_buffers.clone(),
             names: other.names.clone(),
+            made_names: other.made_names.clone(),
             loop_scopes: other.loop_scopes.clone(),
             loop_seq_ranges: other.loop_seq_ranges.clone(),
             scope_origins: other.scope_origins.clone(),
@@ -1545,14 +1657,14 @@ impl Function {
         // the loop's own variable, at the same moment.
         let ord = self.loop_ord;
         self.loop_ord = self.loop_ord.saturating_add(1);
-        let rebind: Vec<(String, u16)> = self
+        let rebind: Vec<(String, u16, NameKind)> = self
             .body_binds
             .iter()
             .filter(|((o, _), _)| *o == ord)
-            .map(|((_, n), v)| (n.clone(), *v))
+            .map(|((_, n), &(v, k))| (n.clone(), v, k))
             .collect();
-        for (n, v) in rebind {
-            self.names.insert(n, v);
+        for (n, v, kind) in rebind {
+            self.bind(VarName { text: &n, kind }, v);
         }
         self.loop_ord_of.insert(self.loops.len() as u16, ord);
         self.loops.push(Iterator {
@@ -1939,7 +2051,8 @@ impl Function {
         None
     }
 
-    pub fn loop_nr(&self, variable: &str) -> Option<u16> {
+    #[track_caller]
+    pub fn loop_nr(&self, variable: VarName) -> Option<u16> {
         let target = self.var(variable);
         if target == u16::MAX {
             return None;
@@ -2058,7 +2171,7 @@ impl Function {
                 }
                 let at = *lexer.pos();
                 let name = format!("__cur_{}#@{}:{}", self.name(var_nr), at.line, at.pos);
-                let step = self.add_variable(&name, &tp, lexer);
+                let step = self.add_variable(VarName::made(&name), &tp, lexer);
                 self.defined(step);
                 self.set_skip_free(step);
                 self.served_as_loop_var(step);
@@ -2159,6 +2272,22 @@ impl Function {
             }
         }
         hwm
+    }
+
+    /// C23-R7 — variable `var_nr`'s own name with its kind, to bind or look it up again.
+    #[must_use]
+    pub fn var_name(&self, var_nr: u16) -> VarName<'_> {
+        let v = &self.variables[var_nr as usize];
+        VarName {
+            text: &v.name,
+            kind: v.kind,
+        }
+    }
+
+    /// C23-R7 — whose name variable `var_nr` has.
+    #[must_use]
+    pub fn name_kind(&self, var_nr: u16) -> NameKind {
+        self.variables[var_nr as usize].kind
     }
 
     pub fn name(&self, var_nr: u16) -> &str {
@@ -3060,8 +3189,86 @@ impl Function {
         var_nr < self.variables.len() as u16
     }
 
-    pub fn name_exists(&self, name: &str) -> bool {
-        self.names.contains_key(name)
+    /// The two tables, the one `n` names first (C23-R7).
+    fn tables(&self, n: VarName) -> (&HashMap<String, u16>, &HashMap<String, u16>) {
+        if n.in_made_table() {
+            (&self.made_names, &self.names)
+        } else {
+            (&self.names, &self.made_names)
+        }
+    }
+
+    /// The variable `n` is bound to.  Phase 0 (C23-R7): a name missing from its own kind's
+    /// table is found in the other, as the one table answered, and reported under
+    /// `LOFT_NAME_KIND`.
+    #[track_caller]
+    fn find(&self, n: VarName) -> Option<u16> {
+        let (own, other) = self.tables(n);
+        if let Some(&v) = own.get(n.text) {
+            return Some(v);
+        }
+        let v = *other.get(n.text)?;
+        name_kind_crossed(n, "found");
+        Some(v)
+    }
+
+    /// Bind `n` to `v`, answering what the name was bound to.  Phase 0 (C23-R7): the same text
+    /// in the other table is unbound, as the one table's insert replaced it — reported under
+    /// `LOFT_NAME_KIND`.
+    #[track_caller]
+    fn bind(&mut self, n: VarName, v: u16) -> Option<u16> {
+        let made = n.in_made_table();
+        let other = if made {
+            &mut self.names
+        } else {
+            &mut self.made_names
+        };
+        let crossed = other.remove(n.text);
+        if crossed.is_some() {
+            name_kind_crossed(n, "rebound");
+        }
+        let own = if made {
+            &mut self.made_names
+        } else {
+            &mut self.names
+        };
+        own.insert(n.text.to_string(), v).or(crossed)
+    }
+
+    /// Unbind `n`.  Phase 0 (C23-R7): a name missing from its own kind's table is unbound in
+    /// the other.
+    #[track_caller]
+    fn unbind(&mut self, n: VarName) {
+        let made = n.in_made_table();
+        let own = if made {
+            &mut self.made_names
+        } else {
+            &mut self.names
+        };
+        if own.remove(n.text).is_none() {
+            let other = if made {
+                &mut self.names
+            } else {
+                &mut self.made_names
+            };
+            if other.remove(n.text).is_some() {
+                name_kind_crossed(n, "unbound");
+            }
+        }
+    }
+
+    /// The variable a text is bound to in either table, for the readers that ask for a
+    /// spelling of either kind (capture analysis offers both).
+    fn find_any(&self, text: &str) -> Option<u16> {
+        self.names
+            .get(text)
+            .or_else(|| self.made_names.get(text))
+            .copied()
+    }
+
+    #[track_caller]
+    pub fn name_exists(&self, name: VarName) -> bool {
+        self.find(name).is_some()
     }
 
     pub fn arguments(&self) -> Vec<u16> {
@@ -3074,11 +3281,9 @@ impl Function {
         arg
     }
 
-    pub fn var(&self, name: &str) -> u16 {
-        if let Some(nr) = self.names.get(name) {
-            return *nr;
-        }
-        u16::MAX
+    #[track_caller]
+    pub fn var(&self, name: VarName) -> u16 {
+        self.find(name).unwrap_or(u16::MAX)
     }
 
     /// Return all variable names and their types for capture analysis.
@@ -3100,7 +3305,7 @@ impl Function {
             .enumerate()
             .filter_map(|(i, v)| {
                 let spelling = v.name.split('#').next().unwrap_or(&v.name);
-                let current = self.names.get(spelling).map(|&n| n as usize);
+                let current = self.find_any(spelling).map(|n| n as usize);
                 let offered = if spelling.len() == v.name.len() {
                     current.is_none_or(|n| n == i)
                 } else {
@@ -3112,6 +3317,7 @@ impl Function {
         let mut aliases: Vec<(u16, String)> = self
             .names
             .iter()
+            .chain(self.made_names.iter())
             .filter_map(|(alias, &idx)| {
                 let v = self.variables.get(idx as usize)?;
                 let spelling = v.name.split('#').next().unwrap_or(&v.name);
@@ -3134,13 +3340,15 @@ impl Function {
     /// Set a name→variable mapping, returning the previous mapping (if any).
     /// Used by match arm bindings (S15) to alias a user-visible field name
     /// to a per-arm unique variable.
-    pub fn set_name(&mut self, name: &str, var_nr: u16) -> Option<u16> {
-        self.names.insert(name.to_string(), var_nr)
+    #[track_caller]
+    pub fn set_name(&mut self, name: VarName, var_nr: u16) -> Option<u16> {
+        self.bind(name, var_nr)
     }
 
     /// Remove a name→variable mapping.
-    pub fn remove_name(&mut self, name: &str) {
-        self.names.remove(name);
+    #[track_caller]
+    pub fn remove_name(&mut self, name: VarName) {
+        self.unbind(name);
     }
 
     /// The name the `for` loop now being parsed binds its variable under (loft#915).
@@ -3191,14 +3399,14 @@ impl Function {
     /// the second `for i` the name `i#1`), nothing re-points a `#`-suffixed name, and `#`
     /// cannot occur in a loft identifier — so the key denotes exactly this loop on both
     /// passes.
-    pub fn loop_variable(&mut self, name: &str, type_def: &Type, lexer: &mut Lexer) -> u16 {
+    #[track_caller]
+    pub fn loop_variable(&mut self, name: VarName, type_def: &Type, lexer: &mut Lexer) -> u16 {
         // Binding the name is part of creating the loop's variable, on BOTH the create and
         // the reuse path.  Pass 2 opens with the name pointing wherever pass 1 left it —
         // at the LAST loop that bound it — so a reuse that only answered the slot number
         // would leave this loop's body reading the last loop's variable.
-        let key = format!("{name}#bind");
-        if let Some(nr) = self.names.get(&key) {
-            let nr = *nr;
+        let key = format!("{}#bind", name.text);
+        if let Some(nr) = self.find(name.with_text(&key)) {
             // loft#950 — adopt pass 2's type when it carries DEPS the stored one lacks, not
             // only when pass 1 left the slot unknown.
             //
@@ -3225,12 +3433,12 @@ impl Function {
                 self.trace_type_change(nr, type_def, "loop_variable(reuse)");
                 self.variables[nr as usize].type_def = type_def.clone();
             }
-            self.names.insert(name.to_string(), nr);
+            self.bind(name, nr);
             return nr;
         }
         let v = self.new_var(name, type_def, lexer);
-        self.names.insert(name.to_string(), v);
-        self.names.insert(key, v);
+        self.bind(name, v);
+        self.bind(name.with_text(&key), v);
         v
     }
 
@@ -3392,9 +3600,10 @@ impl Function {
     /// captured loop variables and generated temps (`i#index`, `_elm_2`, `_vector_1`) and
     /// re-pointed their names at every loop entry, which is `loop_variable`'s job and not
     /// this one's.
+    #[track_caller]
     pub fn body_local_binding(
         &mut self,
-        name: &str,
+        name: VarName,
         old_var: u16,
         type_def: &Type,
         lexer: &mut Lexer,
@@ -3409,21 +3618,22 @@ impl Function {
         let old_loop = self.created_in_loop(old_var);
         if let Some(&old_ord) = self.loop_ord_of.get(&old_loop) {
             self.body_binds
-                .entry((old_ord, name.to_string()))
-                .or_insert(old_var);
+                .entry((old_ord, name.text.to_string()))
+                .or_insert((old_var, name.kind));
         }
-        let key = (ord, name.to_string());
-        if let Some(&nr) = self.body_binds.get(&key) {
+        let key = (ord, name.text.to_string());
+        if let Some(&(nr, _)) = self.body_binds.get(&key) {
             if self.variables[nr as usize].type_def.is_unknown() {
                 self.trace_type_change(nr, type_def, "body_local_binding(reuse)");
                 self.variables[nr as usize].type_def = type_def.clone();
             }
-            self.names.insert(name.to_string(), nr);
+            self.bind(name, nr);
             return nr;
         }
-        let v = self.new_var(&format!("{name}#b{ord}"), type_def, lexer);
-        self.names.insert(name.to_string(), v);
-        self.body_binds.insert(key, v);
+        let split = format!("{}#b{ord}", name.text);
+        let v = self.new_var(name.with_text(&split), type_def, lexer);
+        self.bind(name, v);
+        self.body_binds.insert(key, (v, name.kind));
         v
     }
 
@@ -3463,10 +3673,9 @@ impl Function {
             || name == "_vplace"
             || (name.starts_with("mv_")
                 && self
-                    .names
-                    .get(&full)
-                    .is_some_and(|v| self.variables[*v as usize].blind_capture)))
-            && let Some(&v) = self.names.get(&full)
+                    .find(VarName::made(&full))
+                    .is_some_and(|v| self.variables[v as usize].blind_capture)))
+            && let Some(v) = self.find(VarName::made(&full))
             && (name == "vec" || name == "_vplace" || !type_def.is_unknown())
             && (if name == "vec" || name == "_vplace" {
                 self.variables[v as usize].type_def != *type_def
@@ -3478,7 +3687,7 @@ impl Function {
             self.variables[v as usize].type_def = type_def.clone();
         }
         self.adopt_remint_deps(&full, type_def);
-        self.add_variable(&full, type_def, lexer)
+        self.add_variable(VarName::made(&full), type_def, lexer)
     }
 
     /// `@FR-O-Borrow-Final`: a temp re-minted at the SAME shape takes this pass's borrows.  A temp's name is
@@ -3489,7 +3698,7 @@ impl Function {
     /// an owner and freed the parameter's store twice).  Only the deps are adopted: a shape that
     /// differs stays pass 1's, which the families in `unique` rely on (a capture's local `τ?`).
     fn adopt_remint_deps(&mut self, full: &str, type_def: &Type) {
-        if let Some(&v) = self.names.get(full)
+        if let Some(v) = self.find(VarName::made(full))
             && !type_def.is_unknown()
             && self.variables[v as usize].type_def != *type_def
             && self.variables[v as usize].type_def.without_deps() == type_def.without_deps()
@@ -3552,7 +3761,7 @@ impl Function {
             Some(&nr) => {
                 let full = format!("_{family}_{nr}");
                 self.adopt_remint_deps(&full, type_def);
-                self.add_variable(&full, type_def, lexer)
+                self.add_variable(VarName::made(&full), type_def, lexer)
             }
             None => self.unique(late, type_def, lexer),
         }
@@ -3602,10 +3811,11 @@ impl Function {
         }
     }
 
-    pub fn add_variable(&mut self, name: &str, type_def: &Type, lexer: &mut Lexer) -> u16 {
+    #[track_caller]
+    pub fn add_variable(&mut self, var_name: VarName, type_def: &Type, lexer: &mut Lexer) -> u16 {
+        let name = var_name.text;
         // Due to 2 passes through the code, we will add the same variable a second time.
-        if let Some(nr) = self.names.get(name) {
-            let nr = *nr;
+        if let Some(nr) = self.find(var_name) {
             let existing = &self.variables[nr as usize].type_def;
             // Refine an unknown; and for GENERATED temps (`__`-prefixed) let PASS 2 WIN
             // on a type CONFLICT: the `__ncc_N`/`__work_N` counters can diverge across
@@ -3629,15 +3839,15 @@ impl Function {
             }
             return nr;
         }
-        self.new_var(name, type_def, lexer)
+        self.new_var(var_name, type_def, lexer)
     }
 
     /// Create a temporary variable during scope analysis (no Lexer needed).
     /// Reuses an existing variable if the name already exists (two-pass stability).
     /// Used to lift inline struct-returning call arguments.
+    #[track_caller]
     pub fn add_temp_var(&mut self, name: &str, type_def: &Type) -> u16 {
-        if let Some(nr) = self.names.get(name) {
-            let nr = *nr;
+        if let Some(nr) = self.find(VarName::made(name)) {
             let existing = &self.variables[nr as usize].type_def;
             // Same pass-2-wins rule as `add_variable` (see there): a generated
             // temp's cross-pass identity is name+type, so a conflicting re-add
@@ -3651,9 +3861,10 @@ impl Function {
             return nr;
         }
         let v = self.variables.len() as u16;
-        self.names.insert(name.to_string(), v);
+        self.bind(VarName::made(name), v);
         self.variables.push(Variable {
             name: name.to_string(),
+            kind: NameKind::Made,
             type_def: type_def.clone(),
             source: (0, 0),
             scope: u16::MAX,
@@ -3714,6 +3925,7 @@ impl Function {
         let v = self.variables.len() as u16;
         self.variables.push(Variable {
             name: self.variables[var as usize].name.clone(),
+            kind: self.variables[var as usize].kind,
             type_def: self.variables[var as usize].type_def.clone(),
             source: self.variables[var as usize].source,
             scope: u16::MAX,
@@ -3787,14 +3999,17 @@ impl Function {
         v
     }
 
-    fn new_var(&mut self, name: &str, type_def: &Type, lexer: &mut Lexer) -> u16 {
+    #[track_caller]
+    fn new_var(&mut self, var_name: VarName, type_def: &Type, lexer: &mut Lexer) -> u16 {
+        let name = var_name.text;
         let v = self.variables.len() as u16;
-        if !self.names.contains_key(name) {
-            self.names.insert(name.to_string(), v);
+        if self.find(var_name).is_none() {
+            self.bind(var_name, v);
         }
         let in_loop = self.current_loop;
         self.variables.push(Variable {
             name: name.to_string(),
+            kind: var_name.kind,
             type_def: type_def.clone(),
             source: lexer.at(),
             scope: u16::MAX,
@@ -3857,6 +4072,7 @@ impl Function {
         let v = self.variables.len() as u16;
         self.variables.push(Variable {
             name: format!("_{prefix}_{v}"),
+            kind: NameKind::Made,
             type_def: type_def.clone(),
             source: (0, 0),
             scope,
@@ -4744,8 +4960,8 @@ impl Function {
         // name → index: the two names now resolve to the swapped slots.
         let na = self.variables[a as usize].name.clone();
         let nb = self.variables[b as usize].name.clone();
-        self.names.insert(na, a);
-        self.names.insert(nb, b);
+        self.rebind_own_name(&na, a);
+        self.rebind_own_name(&nb, b);
         swap_in_bset(&mut self.work_texts, a, b);
         swap_in_bset(&mut self.work_refs, a, b);
         swap_in_bset(&mut self.work_buffer_refs, a, b);
@@ -5477,7 +5693,7 @@ impl Function {
         if (v as usize) >= self.variables.len() {
             return None;
         }
-        let w = self.var(&Self::entry_witness_name(self.name(v)));
+        let w = self.var(VarName::made(&Self::entry_witness_name(self.name(v))));
         (w != u16::MAX).then_some(w)
     }
 
@@ -5552,8 +5768,21 @@ impl Function {
             .collect()
     }
 
-    pub fn remap_name(&mut self, name: &str, new_var: u16) {
-        self.names.insert(name.to_string(), new_var);
+    #[track_caller]
+    pub fn remap_name(&mut self, name: VarName, new_var: u16) {
+        self.bind(name, new_var);
+    }
+
+    /// Bind a variable's own name, in the table that holds that text (C23-R7): the swap and
+    /// the restore keep each name in its kind.  A text in neither is placed by its spelling.
+    fn rebind_own_name(&mut self, text: &str, v: u16) {
+        if let Some(slot) = self.made_names.get_mut(text) {
+            *slot = v;
+        } else if let Some(slot) = self.names.get_mut(text) {
+            *slot = v;
+        } else {
+            self.bind(VarName::spelled(text), v);
+        }
     }
 
     pub fn rename(&mut self, v: u16, new_name: &str) {
@@ -5562,13 +5791,17 @@ impl Function {
 
     /// Rename variable `v` AND the binding that finds it: the old name then names nothing, so
     /// the next bind of it makes a new variable (`Parser::withdraw_written_text_buffer`).
-    pub fn rename_binding(&mut self, v: u16, new_name: &str) {
+    #[track_caller]
+    pub fn rename_binding(&mut self, v: u16, new_name: VarName) {
         let old = self.variables[v as usize].name.clone();
         if self.names.get(&old) == Some(&v) {
             self.names.remove(&old);
         }
-        self.names.insert(new_name.to_string(), v);
-        self.variables[v as usize].name = new_name.to_string();
+        if self.made_names.get(&old) == Some(&v) {
+            self.made_names.remove(&old);
+        }
+        self.bind(new_name, v);
+        self.variables[v as usize].name = new_name.text.to_string();
     }
 
     pub fn mark_used(&mut self, v: u16) {
@@ -5957,7 +6190,7 @@ impl Function {
             self.work_kvb,
             self.work_fmt,
         );
-        for name in self.names.keys() {
+        for name in self.names.keys().chain(self.made_names.keys()) {
             if let Some(k) = index(name, "__work_") {
                 text = text.max(k);
             }
@@ -5996,10 +6229,10 @@ impl Function {
     pub fn work_text(&mut self, lexer: &mut Lexer) -> u16 {
         let n = format!("__work_{}", self.work_text + 1);
         self.work_text += 1;
-        let v = if let Some(nr) = self.names.get(&n) {
-            *nr
+        let v = if let Some(nr) = self.find(VarName::made(&n)) {
+            nr
         } else {
-            self.add_variable(&n, &Type::Text(Deps::none()), lexer)
+            self.add_variable(VarName::made(&n), &Type::Text(Deps::none()), lexer)
         };
         self.work_texts.insert(v);
         v
@@ -6022,10 +6255,10 @@ impl Function {
     pub fn work_text_p2(&mut self, lexer: &mut Lexer) -> u16 {
         let n = format!("__work_p2_{}", self.work_text_p2 + 1);
         self.work_text_p2 += 1;
-        let v = if let Some(nr) = self.names.get(&n) {
-            *nr
+        let v = if let Some(nr) = self.find(VarName::made(&n)) {
+            nr
         } else {
-            self.add_variable(&n, &Type::Text(Deps::none()), lexer)
+            self.add_variable(VarName::made(&n), &Type::Text(Deps::none()), lexer)
         };
         self.work_texts.insert(v);
         v
@@ -6054,10 +6287,10 @@ impl Function {
     pub fn caller_text_buf(&mut self, lexer: &mut Lexer) -> u16 {
         let n = format!("__work_c{}", self.work_ctext + 1);
         self.work_ctext += 1;
-        let v = if let Some(nr) = self.names.get(&n) {
-            *nr
+        let v = if let Some(nr) = self.find(VarName::made(&n)) {
+            nr
         } else {
-            self.add_variable(&n, &Type::Text(Deps::none()), lexer)
+            self.add_variable(VarName::made(&n), &Type::Text(Deps::none()), lexer)
         };
         self.work_texts.insert(v);
         v
@@ -6089,7 +6322,7 @@ impl Function {
     }
 
     fn mark_skip_free_by_name(&mut self, n: &str) {
-        let v_nr = self.var(n);
+        let v_nr = self.var(crate::variables::VarName::made(&n));
         // A name inside the abandoned range can belong to the return-buffer ARGUMENT
         // that `work_refs` stepped over rather than to a work-ref of this construction.
         // The caller owns that buffer, so its free discipline is not ours to change.
@@ -6127,8 +6360,8 @@ impl Function {
         let v = loop {
             let n = format!("__ref_{}", self.work_ref + 1);
             self.work_ref += 1;
-            let Some(&nr) = self.names.get(&n) else {
-                break self.add_variable(&n, tp, lexer);
+            let Some(nr) = self.find(VarName::made(&n)) else {
+                break self.add_variable(VarName::made(&n), tp, lexer);
             };
             if self.retypes_argument(nr, tp) || self.argument_of_another_site(nr, lexer) {
                 continue;
@@ -6198,8 +6431,8 @@ impl Function {
         let v = loop {
             let n = format!("__ref_p2_{}", self.work_ref_p2 + 1);
             self.work_ref_p2 += 1;
-            let Some(&nr) = self.names.get(&n) else {
-                break self.add_variable(&n, tp, lexer);
+            let Some(nr) = self.find(VarName::made(&n)) else {
+                break self.add_variable(VarName::made(&n), tp, lexer);
             };
             if self.retypes_argument(nr, tp) {
                 continue;
@@ -6285,12 +6518,11 @@ impl Function {
         let tp = &tp.without_deps();
         let n = format!("__kvb_{}", self.work_kvb + 1);
         self.work_kvb += 1;
-        let v = if let Some(nr) = self.names.get(&n) {
-            let nr = *nr;
+        let v = if let Some(nr) = self.find(VarName::made(&n)) {
             self.set_type(nr, tp.clone());
             nr
         } else {
-            self.add_variable(&n, tp, lexer)
+            self.add_variable(VarName::made(&n), tp, lexer)
         };
         self.work_refs.insert(v);
         v
@@ -6307,12 +6539,11 @@ impl Function {
     pub fn work_format(&mut self, tp: &Type, lexer: &mut Lexer) -> u16 {
         let n = format!("__fmt_{}", self.work_fmt + 1);
         self.work_fmt += 1;
-        let v = if let Some(nr) = self.names.get(&n) {
-            let nr = *nr;
+        let v = if let Some(nr) = self.find(VarName::made(&n)) {
             self.set_type(nr, tp.clone());
             nr
         } else {
-            self.add_variable(&n, tp, lexer)
+            self.add_variable(VarName::made(&n), tp, lexer)
         };
         self.work_refs.insert(v);
         v
@@ -6322,7 +6553,7 @@ impl Function {
     pub fn work_vec_db(&mut self, tp: &Type, lexer: &mut Lexer) -> u16 {
         let n = format!("__vdb_{}", self.work_vdb + 1);
         self.work_vdb += 1;
-        let v = self.add_variable(&n, tp, lexer);
+        let v = self.add_variable(VarName::made(&n), tp, lexer);
         self.work_refs.insert(v);
         v
     }
@@ -6728,7 +6959,7 @@ impl Function {
         w.strip_prefix("__own_") == Some(n)
             // A rebind parameter's release sits under its witness's guard and names the
             // returned store as its own (`v` is freed unless it is what the call hands back).
-            || self.names.contains_key(&format!("__rbw_{n}"))
+            || self.find(VarName::made(&format!("__rbw_{n}"))).is_some()
             || n.starts_with("__lift_")
             || n.starts_with("_written_back_")
     }
@@ -7554,8 +7785,12 @@ mod loop_binding_dep_tests {
         let bare = Type::Reference(7, Deps::none());
         let with_dep = Type::Reference(7, Deps::frame1(3));
 
-        let first = f.loop_variable("wc", &bare, &mut lexer);
-        let again = f.loop_variable("wc", &with_dep, &mut lexer);
+        let first = f.loop_variable(crate::variables::VarName::written("wc"), &bare, &mut lexer);
+        let again = f.loop_variable(
+            crate::variables::VarName::written("wc"),
+            &with_dep,
+            &mut lexer,
+        );
         assert_eq!(first, again, "the same loop must reuse its binding slot");
         assert!(
             f.tp(again).deps_ref().is_some_and(|d| !d.is_empty()),
@@ -7572,8 +7807,12 @@ mod loop_binding_dep_tests {
         let with_dep = Type::Reference(7, Deps::frame1(3));
         let bare = Type::Reference(7, Deps::none());
 
-        let v = f.loop_variable("wc", &with_dep, &mut lexer);
-        let again = f.loop_variable("wc", &bare, &mut lexer);
+        let v = f.loop_variable(
+            crate::variables::VarName::written("wc"),
+            &with_dep,
+            &mut lexer,
+        );
+        let again = f.loop_variable(crate::variables::VarName::written("wc"), &bare, &mut lexer);
         assert_eq!(v, again);
         assert!(
             f.tp(again).deps_ref().is_some_and(|d| !d.is_empty()),
@@ -7600,7 +7839,7 @@ mod loop_binding_dep_tests {
         let mut lexer = Lexer::default();
         let mut f = Function::new("t", "t.loft");
         let one = Type::Vector(Box::new(Type::Float), Deps::frame1(3));
-        let v = f.loop_variable("pick", &one, &mut lexer);
+        let v = f.loop_variable(crate::variables::VarName::written("pick"), &one, &mut lexer);
 
         // The join's union: this value borrows BOTH 3 and 4.
         let both = Type::Vector(Box::new(Type::Float), Deps::frame(vec![3, 4]));
@@ -7623,7 +7862,11 @@ mod loop_binding_dep_tests {
         let mut lexer = Lexer::default();
         let mut f = Function::new("t", "t.loft");
         let with_dep = Type::Vector(Box::new(Type::Float), Deps::frame1(3));
-        let v = f.loop_variable("held", &with_dep, &mut lexer);
+        let v = f.loop_variable(
+            crate::variables::VarName::written("held"),
+            &with_dep,
+            &mut lexer,
+        );
 
         let bare = Type::Vector(Box::new(Type::Float), Deps::none());
         f.change_var_type(v, &bare, &crate::data::Data::new(), &mut lexer);

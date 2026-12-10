@@ -859,7 +859,7 @@ fn issue_685_mutated_scalar_param_is_boxed_like_a_local() {
         let d_nr = p.data.def_nr(fname);
         assert_ne!(d_nr, u32::MAX, "#685: {fname} must be defined");
         let vars = &p.data.def(d_nr).variables;
-        let v = vars.var("n");
+        let v = vars.var(loft::VarName::written("n"));
         assert_ne!(v, u16::MAX, "#685: {fname} must bind the name `n`");
         assert!(
             matches!(vars.tp(v), loft::data::Type::Reference(d, _)

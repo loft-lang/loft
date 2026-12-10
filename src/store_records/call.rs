@@ -545,7 +545,10 @@ impl Run<'_> {
             }
         }
         let function = &self.data.def(self.d_nr).variables;
-        let flag = function.var(&format!("__hoff_{}", function.name(v)));
+        let flag = function.var(crate::variables::VarName::made(&format!(
+            "__hoff_{}",
+            function.name(v)
+        )));
         if flag == u16::MAX || st.flags.get(&flag) != Some(&true) {
             return;
         }
@@ -596,7 +599,10 @@ impl Run<'_> {
         }
         // A value handed on (its hand-off flag may be true here) is freed bare: its lease went
         // with it to the structure that took it.
-        let flag = function.var(&format!("__hoff_{}", function.name(v)));
+        let flag = function.var(crate::variables::VarName::made(&format!(
+            "__hoff_{}",
+            function.name(v)
+        )));
         if flag != u16::MAX && st.flags.get(&flag) != Some(&false) {
             return;
         }

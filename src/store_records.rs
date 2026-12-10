@@ -2435,7 +2435,7 @@ mod tests {
                    fn main() { t(S2 { a: 2 }, true); }\n";
         let found = findings(src, "n_t", |data, d| {
             let vars = &data.def(d).variables;
-            let var = |name: &str| Value::Var(vars.var(name));
+            let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let tp = Value::Int(i32::from(data.def(data.def_nr("S2")).known_type()));
             v_block(
                 vec![
@@ -2474,13 +2474,13 @@ mod tests {
                    fn main() { remint_q(); look(Bag { n: 2 }); }\n";
         let found = findings(src, "n_remint_q", |data, d| {
             let vars = &data.def(d).variables;
-            let var = |name: &str| Value::Var(vars.var(name));
+            let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let bag = Value::Int(i32::from(data.def(data.def_nr("Bag")).known_type()));
             v_block(
                 vec![
                     call(data, "OpDatabase", vec![var("q"), bag.clone()]),
                     crate::data::v_set(
-                        vars.var("h"),
+                        vars.var(crate::variables::VarName::written("h")),
                         call(
                             data,
                             "OpGetField",
@@ -2515,12 +2515,12 @@ mod tests {
                    fn main() { b = Bag { m: [], n: 1 }; remint_b(b); }\n";
         let found = findings(src, "n_remint_b", |data, d| {
             let vars = &data.def(d).variables;
-            let var = |name: &str| Value::Var(vars.var(name));
+            let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let bag = Value::Int(i32::from(data.def(data.def_nr("Bag")).known_type()));
             v_block(
                 vec![
                     crate::data::v_set(
-                        vars.var("h"),
+                        vars.var(crate::variables::VarName::written("h")),
                         call(
                             data,
                             "OpGetField",
@@ -2557,7 +2557,7 @@ mod tests {
                    fn main() { t(true); }\n";
         let found = findings(src, "n_t", |data, d| {
             let vars = &data.def(d).variables;
-            let var = |name: &str| Value::Var(vars.var(name));
+            let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let tp = Value::Int(i32::from(data.def(data.def_nr("S1")).known_type()));
             v_block(
                 vec![

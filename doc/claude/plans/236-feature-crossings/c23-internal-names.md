@@ -273,6 +273,26 @@ reads.  Whether a program may assign one is a question of its own, below.
 
 The hooks are the third group and are ruled already: an `operator` definition (C23-R1).
 
+#### The build order — each phase compared before the next
+
+| phase | the change | compared against | goes red when |
+|---|---|---|---|
+| 0 | `VarName { text, kind: NameKind::{Written, Made, Spelled} }` on every constructor, lookup and `set_name`; two tables in `Function` (`names`, `made_names`); a lookup that misses its own table falls back to the other and says so under `LOFT_NAME_KIND=1`; `Attribute::name_made` carries a hidden parameter's kind | `scripts/introspect_diff.sh` against the build before: every corpus file byte-identical | a table operation that sees one map where it saw one before (`highest_minted` reading `names` only re-used `__ref_1` in a generic instance: the G-Mono tuple cell) |
+| 1 | the fallback goes | `names/n01`–`n03`, `n05` answer as written; the sentinel sweep at 0 crossings first | a site whose kind is wrong now misses its variable |
+| 2 | the readers of a `_` / `__` prefix and `is_compiler_generated` read the kind | `inside/v02`–`v04` answer as `v01` | a reader still taking `_e` for the compiler's |
+| 3 | compiler-made definitions (`__lambda_…`, `__tuple…`) carry the kind | `names/n04` | a program's `__lambda_main_0` reaching the lambda |
+
+`Spelled` is debt: a name whose kind is still read from its `_` prefix (a capture list, a
+closure record's field, a boxed scalar, a table read back from an image), exempt from the
+sentinel; its sites are counted (`grep -c 'VarName::spelled'`) and go to 0.  Each phase is
+mirrored in the self-hosted front end (`el_vars`) and its probes graduate to suite cells
+that pass `selfhost/bench/lil_check.py`.
+
+Phase 0 built 2026-12-10: byte-identical on the corpus (3283 files, IR and C), 0 crossings
+under `LOFT_NAME_KIND=1` over it, 32 `spelled` sites.  It changes no answer, so no
+loft-in-loft comparison can see it; its self-hosted mirror (the kind in `el_vars`' `VarName`
+and a second table) lands with phase 1, the first phase that does.
+
 ### What keeps it so
 
 Two guards, each a reading of source and neither a run-time check.  A generated program
