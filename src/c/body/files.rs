@@ -245,6 +245,14 @@ impl FnWriter<'_> {
         Ok(true)
     }
 
+    /// How many variants plain enum `tp` has: its bytes 1 to that name one.
+    fn enum_count(&self, tp: u16) -> usize {
+        match self.cx.stores.types.get(tp as usize).map(|t| &t.parts) {
+            Some(Parts::Enum(values)) => values.len(),
+            _ => 0,
+        }
+    }
+
     /// Is type `tp` a plain enum, written and read as its one byte?
     fn plain_enum(&self, tp: u16) -> bool {
         matches!(
@@ -395,7 +403,11 @@ impl FnWriter<'_> {
                     format!("{name} = (int64_t) {};", take(w))
                 }
             }
-            _ if self.plain_enum(tp) => format!("{name} = loft_d[0];"),
+            // A byte that names no variant reads as null (`Stores::write_data`).
+            _ if self.plain_enum(tp) => format!(
+                "{name} = loft_d[0] <= {} ? loft_d[0] : 0;",
+                self.enum_count(tp)
+            ),
             _ => {
                 self.cx.ser_type(tp)?;
                 format!("loft_de{tp}(cx, {name}, loft_le, loft_d, (size_t) loft_n);")

@@ -448,8 +448,10 @@ impl Stores {
                         offset += self.binary_size(f.content);
                     }
                 }
-                Parts::Enum(_) => {
-                    store.set_byte(r.rec, r.pos, 0, i32::from(data[0]));
+                // A byte that names no variant reads as null: 1 to the variant count name one.
+                Parts::Enum(values) => {
+                    let named = usize::from(data[0]) <= values.len();
+                    store.set_byte(r.rec, r.pos, 0, if named { i32::from(data[0]) } else { 0 });
                 }
                 // @FR-L-Narrow-Decode — the file bytes are the VALUE modulo the width; the one
                 // value in the declared range `[min, min + 2^bits)` they name is the one stored.

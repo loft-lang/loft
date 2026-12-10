@@ -11069,13 +11069,15 @@ impl FnWriter<'_> {
                 };
                 let tp = u16::try_from(Self::literal(tp, "type")?)
                     .map_err(|_| "a type out of range".to_string())?;
+                // A byte past the last variant (one read from a file or an image) has no name:
+                // it renders as null, as the interpreter's `enum_val` answers.
                 let names = self.cx.enum_names(tp);
                 let v = self.expr(v, ind)?;
                 let t = self.temp(CType::Enum);
                 self.line(ind, &format!("{t} = {};", as_enum(v)?));
                 Ok(E::new(
                     format!(
-                        "({t} == 0 || {t} == 255 ? loft_null_text(cx) : loft_lit(cx, {names}[{t}], strlen({names}[{t}])))"
+                        "({t} == 0 || {t} >= sizeof {names} / sizeof *{names} ? loft_null_text(cx) : loft_lit(cx, {names}[{t}], strlen({names}[{t}])))"
                     ),
                     K::View,
                 ))
