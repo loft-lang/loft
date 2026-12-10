@@ -2459,14 +2459,17 @@ impl Parser {
             );
             return;
         };
-        if self.data.def(own).source != self.data.def(self.context).source {
+        // An instance of a generic struct (`Pair<T>`, `Pair<integer>`) is minted wherever it is
+        // first spelled; its home is its template's (`@FR-Op-Home`, @PLN236 P5-G1).
+        let home = self.data.method_family(own);
+        if self.data.def(home).source != self.data.def(self.context).source {
             diagnostic!(
                 self.lexer,
                 Level::Error,
                 "`operator {fn_name}` on `{}` can only be defined where `{}` is declared; call \
                  an ordinary method by name instead",
-                self.data.def(own).name(),
-                self.data.def(own).name()
+                self.data.def(home).name(),
+                self.data.def(home).name()
             );
             return;
         }

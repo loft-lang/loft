@@ -118,7 +118,9 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
     el::diag_error(e, at, "`operator {name}` takes `self` as the operand itself, not a `&` link to it: write `self: {plain}` — `operator {name}(self: {plain}, …)`");
     return;
   }
-  own = named_def(first);
+  // (An instance of a generic struct is minted wherever it is spelled; its home is its
+  // template's, `@FR-Op-Home`, P5-G1.)
+  own = el::method_family(e, named_def(first));
   if own >= 0 && el::def(e, own).source == el::STD_SOURCE {
     own = -1;
   }

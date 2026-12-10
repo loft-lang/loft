@@ -4495,12 +4495,9 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
   }
   td = el::def(e, tn);
   // port: data.rs key_type_name — a variant keys on its own name, as any type does.  An
-  // instance keys on its template, and its member slot is the template's (`method_family`):
-  // not carried, refused by name.
+  // instance keys on its template, `t_4Grid_at`, and its member slot is the template's
+  // (`method_family`).
   if td.instance_of >= 0 {
-    // Refused, but keyed as Rust keys it — on the template, `t_4Grid_at` — so the method and
-    // its instances register as Rust's do (register, then refuse).
-    el::refuse(e, "a method receiver that is a generic instance");
     td = el::def(e, td.instance_of);
   }
   // The standard library's types come with the image, their members included; a library's

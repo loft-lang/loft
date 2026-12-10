@@ -1663,9 +1663,11 @@ impl Parser {
             key
         };
         // The LEFT operand's own method (`@FR-Op-Left`), not a member some conversion reached.
-        let own = self.data.visible_params(chosen).first().is_some_and(
-            |t| matches!(t.base(), Type::Reference(d, _) | Type::Enum(d, _, _) if *d == left),
-        );
+        let own = self
+            .data
+            .visible_params(chosen)
+            .first()
+            .is_some_and(|t| self.names_own_type(t, left));
         if !own || self.data.visible_params(chosen).len() != 2 {
             return None;
         }
@@ -1730,6 +1732,15 @@ impl Parser {
         })
     }
 
+    /// Does an `operator` member's `self` type `t` name the type `own`?  An instance of a
+    /// generic struct is minted wherever it is spelled, so a member written for the template
+    /// (`self: Pair<T>`) names one instance and the operand (`Pair<integer>`) another: both
+    /// are the template's, whose members they share (`Data::method_family`, @PLN236 P5-G1).
+    pub(crate) fn names_own_type(&self, t: &Type, own: u32) -> bool {
+        matches!(t.base(), Type::Reference(d, _) | Type::Enum(d, _, _)
+            if self.data.method_family(*d) == self.data.method_family(own))
+    }
+
     /// An operand's type as the operator lookup ranks it: under its `Rewritten` marker and its
     /// `&` link, its `τ?` kept (an absent right operand is honoured, `@FR-Op-Left`).
     fn operand_unlinked(tp: &Type) -> Type {
@@ -1767,9 +1778,7 @@ impl Parser {
             }
         }
         let takes = self.data.visible_params(m);
-        let mine = takes.first().is_some_and(
-            |t| matches!(t.base(), Type::Reference(d, _) | Type::Enum(d, _, _) if *d == own),
-        );
+        let mine = takes.first().is_some_and(|t| self.names_own_type(t, own));
         if !mine || takes.len() != 1 {
             return None;
         }

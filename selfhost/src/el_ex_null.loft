@@ -1312,7 +1312,10 @@ fn operator_def(e: el::El, d: integer, form: text, lt: ir::TypeT, arity: integer
   left = match el_types::base(el_types::unlink(lt)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
   def = el::def(e, d);
   visible = [for a in def.attributes if !a.hidden { a }];
-  own = len(visible) == arity && match el_types::base(visible[0].typedef[0] ?? ir::TyVoid) { TyReference { n } => n == left, TyEnum { n } => n == left, _ => false };
+  // (`Parser::names_own_type`: a generic struct's member names the template's instance, the
+  // operand another instance; both are the template's, P5-G1.)
+  fam = el::method_family(e, left);
+  own = len(visible) == arity && match el_types::base(visible[0].typedef[0] ?? ir::TyVoid) { TyReference { n } => el::method_family(e, n) == fam, TyEnum { n } => el::method_family(e, n) == fam, _ => false };
   if !own {
     return -1;
   }

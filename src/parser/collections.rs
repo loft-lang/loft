@@ -3994,8 +3994,7 @@ use #count instead"
         // substitutes `Self` with the holder — so require it to name THIS definition.  A
         // struct's genuine `t_<LEN><Type>_to_text` names itself and still routes; a stub
         // belonging to a same-named type variable does not.
-        if !matches!(self.data.attr_type(stub_nr, 0), Type::Reference(r, _) | Type::Enum(r, _, _) if r == d_nr)
-        {
+        if !self.names_own_type(&self.data.attr_type(stub_nr, 0), d_nr) {
             return None;
         }
         // `@FR-Op-Mark` (@PLN182) — `"{x}"` reaches only an `operator to_text`; a plain
@@ -4010,6 +4009,19 @@ use #count instead"
                  `operator`: declare it `operator to_text(self: {t}) -> text`"
             );
             return None;
+        }
+        // `@FR-Op-Back`: a generic struct's `operator to_text<T>(self: Pair<T>)` is a template,
+        // called as its instance for this type, as `a + b` calls one (`operator_instance`).
+        // Before the instance can be made (the first pass) the field dump stands in.
+        if self.data.def_type(stub_nr) == DefType::Generic {
+            let mut types = vec![Type::Reference(d_nr, crate::data::Deps::none())];
+            if self.data.visible_params(stub_nr).len() == 2 {
+                types.push(Type::Text(crate::data::Deps::none()));
+            }
+            match self.operator_instance(stub_nr, "to_text", &types) {
+                Ok(m) if m != u32::MAX => stub_nr = m,
+                _ => return None,
+            }
         }
         // Classify the stub's params by TYPE, not arity.  A `to_text` may or may
         // not carry a user `spec: text` param (@PLN99 Arc B — the value owns its
