@@ -200,7 +200,16 @@ def sites(exe, name, r2, r6, top, warm, src_dir):
     charged = collections.defaultdict(lambda: [0.0, 0.0])
     for stack, (calls, nbytes) in per.items():
         flat = [fr for addr in stack for fr in frames.get(addr, [])]
-        via = next((fn for fn, _ in flat if fn.startswith("loft_")), "-")
+        # The runtime routines the call went through, innermost first, up to the loft
+        # function that asked: which of them took the memory, and for what.
+        chain = []
+        for fn, _ in flat:
+            if not RUNTIME.match(fn):
+                break
+            fn = CLONE.sub("", fn)
+            if fn.startswith("loft_") and fn not in chain:
+                chain.append(fn)
+        via = " < ".join(chain[:4]) or "-"
         # The innermost loft LINE where the unit carries them (`--emit-c-lines`), else the
         # innermost function the C backend wrote.
         line = next((at for _, at in flat if at.rsplit(":", 1)[0].endswith(".loft")), None)
@@ -283,6 +292,9 @@ def main():
                     help="emit the unit without loft line markers: sites name functions only")
     ap.add_argument("--routine", help="only these routines, comma-separated")
     ap.add_argument("--sites", type=int, default=3)
+    ap.add_argument("--sites-tsv", type=argparse.FileType("w"), metavar="FILE",
+                    help="also write the steady-state sites there: lane, routine, calls per "
+                         "op, bytes per call, loft line, loft function, runtime chain")
     ap.add_argument("--warm", type=int, default=0, metavar="N",
                     help="also list the N functions that claim most while warming")
     ap.add_argument("--bless", action="store_true", help=f"rewrite {os.path.relpath(TSV, ROOT)}")
@@ -319,6 +331,9 @@ def main():
                   f"{'  (S differs between n=2..6 and n=6..14)' if r['uneven'] else ''}")
             for fn, via, calls, nbytes in r["sites"]:
                 print(f"{'':<26}  {fmt(calls):>10}/op {nbytes / 1024:>9.1f} kB  {fn}  via {via}")
+                if a.sites_tsv:
+                    a.sites_tsv.write(f"{r['lane']}\t{r['routine']}\t{fmt(calls)}\t"
+                                      f"{nbytes / calls:.0f}\t{fn.replace('  ', chr(9))}\t{via}\n")
             for fn, via, calls, nbytes in r["warm"]:
                 print(f"{'':<26}  {fmt(calls):>7} once {nbytes / 1024:>9.1f} kB  {fn}  via {via}")
         sys.stdout.flush()
