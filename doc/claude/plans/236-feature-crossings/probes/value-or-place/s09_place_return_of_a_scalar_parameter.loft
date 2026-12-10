@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § The other uses of the link).
+// A place return of a scalar parameter: refused, the parameter is a copy in the callee's frame.
+// A text parameter is refused the same way, and a local as rooted in a frame that is freed.
+// TODAY: error: 'w' cannot return a place from by-value parameter 'n' — it is a copy in 'w's frame; declare `n: &…` or return by value
+fn w(n: integer) -> &integer { n }
+fn main() { a = 1; w(a) = 9; println("{a}"); }

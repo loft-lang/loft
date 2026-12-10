@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 3).
+// The walk removes its variable's own element: writes before the removal reached the element,
+// the write after it lands nowhere, and nothing is said.  The other elements are written.
+// TODAY: [11,111,211] | 2 11 211
+struct U { n: integer, dead: boolean }
+fn main() {
+  v = [U { n: 0, dead: false }, U { n: 100, dead: true }, U { n: 200, dead: false }];
+  seen = [];
+  for u in v { u.n += 1; if u.dead { v.remove(u#index); } u.n += 10; seen += [u.n]; }
+  println("{seen} | {len(v)} {v[0].n} {v[1].n}");
+}

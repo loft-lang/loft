@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 12).
+// A `&` parameter replaced on one path only: accepted.
+// TODAY: 1 9
+struct Pos { x: integer, tags: vector<integer> }
+fn maybe(p: &Pos, go: boolean) { if go { p = Pos { x: 9, tags: [] }; } }
+fn main() { a = Pos { x: 1, tags: [] }; maybe(a, false); b = Pos { x: 1, tags: [] }; maybe(b, true); println("{a.x} {b.x}"); }

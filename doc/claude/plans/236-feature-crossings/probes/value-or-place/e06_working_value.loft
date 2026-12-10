@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md).
+// The shape of dryopea/src/catalogue.loft `cat_rotor`: a builder takes a part, uses the
+// parameter as its working value and answers the result.  `limb` adds one limb to the part it
+// is given and answers it.  The caller's part gains the first limb (written through the
+// parameter before the rebind) and not the second.
+// TODAY: caller 1 | answer 2
+struct Part { limbs: vector<integer> }
+fn limb(p: Part, n: integer) -> Part { p.limbs += [n]; p }
+fn rotor(p: Part) -> Part { p = limb(p, 1); limb(p, 2) }
+fn main() {
+  base = Part { limbs: [] };
+  r = rotor(base);
+  println("caller {len(base.limbs)} | answer {len(r.limbs)}");
+}

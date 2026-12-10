@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 8).
+// A link to a record loop variable, written whole: the vector keeps its elements (the
+// interpreter also reports two stores not freed at exit).
+// TODAY: 1 2
+struct Pos { x: integer }
+fn main() { v = [Pos { x: 1 }, Pos { x: 2 }]; for u in v { l = &u; l = Pos { x: 9 }; } println("{v[0].x} {v[1].x}"); }

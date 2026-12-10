@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § The other uses of the link).
+// s12 with a local link re-pointed over the two parameters, which keep their arguments.
+// TODAY: 5 10
+struct Pos { x: integer }
+fn f(a: &Pos, b: &Pos) { l = &a; l = Pos { x: 5 }; l = &b; l = Pos { x: 9 }; l.x += 1; }
+fn main() { p = Pos { x: 1 }; q = Pos { x: 2 }; f(p, q); println("{p.x} {q.x}"); }

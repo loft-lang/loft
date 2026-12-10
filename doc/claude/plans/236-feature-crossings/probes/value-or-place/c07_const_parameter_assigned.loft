@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 5).
+// A `const` parameter assigned whole: accepted today, the caller keeps its record.
+// TODAY: 7 1
+struct Pos { x: integer }
+fn f2(a: const Pos) -> integer { a = Pos { x: 7 }; a.x }
+fn main() { p = Pos { x: 1 }; println("{f2(p)} {p.x}"); }

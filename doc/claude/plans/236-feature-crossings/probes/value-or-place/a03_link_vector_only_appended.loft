@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 12).
+// A `&` vector parameter that is only appended to: accepted, and nothing is said.
+// TODAY: [1,7]
+struct Pos { x: integer, tags: vector<integer> }
+fn app(v: &vector<integer>) { v += [7]; }
+fn main() { a = [1]; app(a); println("{a}"); }
