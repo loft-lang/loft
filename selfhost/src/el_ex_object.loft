@@ -702,7 +702,7 @@ pub fn forward_literal(e: el::El, vars: el_vars::Vars, name: text, member: text,
   true
 }
 
-pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, fields: vector<integer>, base: integer?, lit_at: integer = -1) -> Ex {
+pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, fields: vector<integer>, base: integer?, lit_at: integer = -1, lit_node: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_object");
   }
@@ -755,7 +755,10 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
     }
     if li >= 0 && (el::def(e, li).def_type == el::DT_STRUCT || el::def(e, li).def_type == el::DT_ENUM_VALUE) {
       d = li;
-    } else if li < 0 && unbound_literal_note(e, d) != "" {
+    } else if li < 0 && unbound_literal_note(e, d) != "" && lit_node >= 0 && vars.read_into == lit_node && vars.bind_rhs {
+      // (Only a bind's own value: a field's or an element's literal takes its instance from
+      // the place it is written into, `@FR-G-Type` — which the port does not bind yet, so it
+      // is refused below rather than told to annotate.)
       if !e.first_pass {
         // At the literal's name, as Rust reports it.
         el::diag_error(e, lit_at, unbound_literal_note(e, d));

@@ -219,7 +219,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     }
     if li >= 0 && (el::def(e, li).def_type == el::DT_STRUCT || el::def(e, li).def_type == el::DT_ENUM_VALUE) {
       d = li;
-    } else if li < 0 && el_ex_object::unbound_literal_note(e, d) != "" {
+    } else if li < 0 && v >= 0 && el_ex_object::unbound_literal_note(e, d) != "" {
       if !e.first_pass {
         el::diag_error(e, lat, el_ex_object::unbound_literal_note(e, d));
       }
