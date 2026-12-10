@@ -1,0 +1,12 @@
+--- a/src/parser/call_args.rs
++++ b/src/parser/call_args.rs
+@@ -250,8 +250,7 @@
+             // place — a field or element read off one, a store-text link, a tuple local's
+             // member — is linked (`is_amp_place`, the `&` bind's own test).
+             if let Type::RefVar(inner) = &tp
+-                && !(matches!(inner.as_ref(), Type::Text(_))
+-                    && Self::is_amp_place(&actual_code, &self.data))
++                && !matches!(inner.as_ref(), Type::Text(_))
+                 && !matches!(&actual_code, Value::Var(_))
+                 && !scalar_place
+                 && !callref_place
