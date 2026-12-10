@@ -653,6 +653,11 @@ fn op_label(op_code: u16) -> &'static str {
     }
 }
 
+/// What a bus error usually means in a loft program: a read of a mapped file's page that the
+/// file no longer covers.
+const BUS_HINT: &str = "  A program ends this way when it reads a part of a file mapped with \
+     `file_map` that the file no longer holds: the file was shortened while the vector lived.\n";
+
 /// The fatal-signal report, called INSIDE the signal handler (`platform::on_fatal_signal`)
 /// with the signal's name.  Names every running interpreter ([`RUNNING`]) — one, unless `par`
 /// workers or a host run beside the program — by its last op and position.  Async-signal-safe:
@@ -686,6 +691,9 @@ fn report_fatal(sig_name: &'static str) {
     if told == 0 {
         // Still useful: it confirms the signal fired.
         let _ = w.str("  last op:  (none — crash outside interpreter)\n");
+    }
+    if sig_name == "SIGBUS" {
+        let _ = w.str(BUS_HINT);
     }
     let _ = w.str("===\n");
     let bytes = w.as_bytes();

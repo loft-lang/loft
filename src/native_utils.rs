@@ -854,11 +854,22 @@ pub(crate) fn link_directive(source: &str) -> Option<bool> {
 pub(crate) fn report_crash(status: std::process::ExitStatus, file: &str) -> Option<i32> {
     let crash = crate::platform::crash_of(status)?;
     eprintln!("error: the program crashed: {}", crash.what);
-    if crash.memory {
+    if crash.bus {
         eprintln!(
-            "  A compiled program ends this way when a recursion goes deeper than its stack \
-             holds.\n  `loft --interpret {file}` stops such a recursion at {} calls and names \
-             the line it is on.",
+            "  A compiled program ends this way when it reads a part of a file mapped with \
+             `file_map` that the file no longer holds: the file was shortened while the vector \
+             lived."
+        );
+    }
+    if crash.memory {
+        let lead = if crash.bus {
+            "It also ends this way"
+        } else {
+            "A compiled program ends this way"
+        };
+        eprintln!(
+            "  {lead} when a recursion goes deeper than its stack holds.\n  `loft --interpret \
+             {file}` stops such a recursion at {} calls and names the line it is on.",
             loft::limits::MAX_CALL_DEPTH
         );
     }
