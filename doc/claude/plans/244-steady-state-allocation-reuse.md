@@ -63,7 +63,18 @@ register of deviations, not as a rule to adhere to.**  A place that does not mee
 rules is not rewritten for it; it is ANNOTATED, and the annotation carries the mitigation — what
 keeps the deviation safe (a recursion whose depth its input bounds, a claim that only happens at
 a new high-water mark, a loop a store's size ends).  The standard is then answered by a list:
-every deviation, at its site, with its mitigation, and no deviation without one.  That work is a
+every deviation, at its site, with its mitigation, and no deviation without one.
+
+**Why a register and not a gate:** it is read when the need arises.  When a routine turns out
+to be the source of a problem, its entries say at once which rules it deviates from and what was
+relied on to keep that safe — so the choice between replacing it with a better implementation
+and strengthening its mitigations is made from what is written down, not from a fresh audit.
+Two requirements follow: the register is looked up **by routine** (one query lists a routine's
+deviations with their mitigations, and those of what it calls), and a mitigation is written to
+be judged later — it names the condition it relies on, so a reader can tell whether the problem
+at hand broke that condition.
+
+That work is a
 plan of its own; what this plan contributes to it is Rule 3's measured half — a routine whose
 verdict is **none** is the place such an annotation goes, and `--lines` names the line.  The
 annotation's form is not settled here; the precedent is `@no-split: <why>`, a marker at the
