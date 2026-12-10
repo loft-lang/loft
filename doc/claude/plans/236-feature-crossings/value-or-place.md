@@ -21,6 +21,7 @@ interpreter and `--native` agree on every measured answer below.
 - [What the rule changes](#what-the-rule-changes)
 - [What must be built first](#what-must-be-built-first)
 - [Still open](#still-open)
+- [The other uses of the link](#the-other-uses-of-the-link)
 - [What other languages do](#what-other-languages-do)
 - [Found on the way](#found-on-the-way)
 - [Measured and assumed](#measured-and-assumed)
@@ -502,6 +503,46 @@ Each is the owner's; the first two decide how far the rule reaches.
    closure of a loop variable, and a link to a PART of a binder name (`l = &p.inner`),
    which names a place of the caller's and is not this question.
 
+## The other uses of the link
+
+Point 8's ruling reads `&` as *the syntax that allows to override the original*.  The
+owner asked what the uses of `&` beyond a parameter are for, and whether a strict `&`
+wants another spelling for them; a re-point is not in question (*"first we overrode 'a'
+and now 'b' is valid"*, `s08`: `5 9`).  Each use, what it is for, and how often it is
+written in `lib/` and `selfhost/` of this repository (a `grep`; tests apart; the libraries
+and the consumers are not in this count), with `s01`–`s08` on both backends:
+
+| The use | What it is for | Written | Against *override the original* |
+|---|---|---|---|
+| a `&` parameter | the callee may replace the caller's value | 363 functions | the meaning itself |
+| a local link to a PART, `e = &counts[name]` | one name for a place written more than once | 35 | holds: the part is overridden, and without the `&` the bind is a copy (`(B-Copy)`) |
+| a local link to a whole local, `b = &a` | a second name for a local | 5, all in the self-host's kernels and cells, which are test programs | holds, and says nothing `a` does not |
+| a place-returning function, `-> &T` | a place computed by a function: `first(w).x += 10`, `first(w) = …`, `l = &first(w)` answer as the place written out does (`s02`, `s03`: `11 50 51`) | 0; 15 in tests | holds — the call is the place.  **But** its body may return a plain parameter WHOLE, and `whole(a) = Pos { x: 9 }` then replaces the caller's record with no `&` in the signature (`s01`: `9`): the route point 8 closed, open again |
+| a read-only place, `-> const &T` | a read that takes no copy | 0; 3 in tests | **nothing is overridden.**  A read and a plain bind answer as `-> T` does (`s04`: `1 1 \| 1 1`); only a `const` link bound to the call tells them apart, by reading the source as it is now (`s05`: `7`) |
+| a stored reference, a `reference<T>` field | a record that names a record of another collection | 2 struct fields, both in self-host kernels; the standard library answers `vector<reference<T>>` from its ordering functions | **another thing under the same sign**: binding.md calls it *"a DIFFERENT type former"*.  The `&` at the store changes nothing — with it and without, the same pointer (`s06`: `111 12 \| 111 12`) |
+| a `&` parameter re-pointed, `a = &b` in the callee | — | not counted | the parameter is cut from its argument and stays a link: the first argument is left, the second replaced (`s07`: `1 9`) |
+
+Three of these do not fit the strict reading, and one question follows from each:
+
+- **`-> const &T`** is a pointer in the sense the owner rules out: no override, only
+  *do not copy*.  `(B-View)` already makes a bind a view wherever the copy cannot be
+  observed, and C17 does the same across a call, so *do not copy* is the compiler's to
+  decide and `-> T` says everything a reader needs.  **Recommended: withdraw `-> const
+  &T`.**  What goes with it is `s05`, a read-only name that follows its source.
+- **The `&` at a `reference<T>` store** is optional and changes nothing.  **Recommended:
+  refuse it there**, so that `&` has one meaning and `(B-Ref-AnnotationOnly)` loses its
+  one exception; the field's type already says a pointer is stored.
+- **`-> &T`** fits, and nothing outside the tests writes one.  It carries most of the
+  rules a link needs beyond a binding (`(B-RefType-Return)`: one root parameter on every
+  exit, a place in every position).  Two answers: **keep it**, with point 8's sentence
+  read for its body — it returns a part, or a `&` parameter, never a plain parameter
+  whole — or **withdraw it** and write the place out, as `s03` does.  **Recommended: keep
+  it with that sentence** if a consumer uses it; that is not measured here.
+
+A re-pointed `&` PARAMETER (`s07`) is the owner's to place: it is the re-point the owner
+accepts for a local, and it is also a parameter that stops standing for what it was
+handed, which point 2's argument calls a change of type.
+
 ## What other languages do
 
 From the languages' definitions, not from a run.
@@ -551,6 +592,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
 - **Measured, point 3**: `d01`–`d12`, the same build and backends.
 - **Measured, point 5**: `c01`–`c07`, the same build and backends.
+- **Measured, the other uses of the link**: `s01`–`s08`, the same build and backends.
 - **Measured, point 8**: `l01`–`l14`, the same build and backends.
 - **Measured, point 7**: `k01`–`k07`, the same build and backends.
 - **Measured, point 6**: `t01`–`t03` and `r01`, the same build and backends.
