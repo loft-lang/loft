@@ -24,6 +24,7 @@ fn get_inner(w: Wrapper, idx: integer) -> Inner {
   Inner { n: -1 }
 }
 
+#test
 fn test_variant_22_chained() {
   h = Holder {
     w: Wrapper { w: Container { items: [Inner { n: 7 }, Inner { n: 11 }] } },

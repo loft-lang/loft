@@ -18,6 +18,7 @@
 // Phase-A fix target: free a native-vector-returning builtin's temporary result at
 // statement-end on the interpreter without rc.
 
+#test
 fn test_t9_split_temp() {
   // unbound split() temporary, interpreter, RC_OFF -> leaks store #16 today
   assert(len("x-y-z".split('-')) == 3, "split temp len");

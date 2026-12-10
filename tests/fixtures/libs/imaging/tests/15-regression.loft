@@ -29,6 +29,7 @@ fn make_test_image(name: text, w: integer, h: integer) -> Image {
 }
 
 // Pixel.value() packs RGB into a 24-bit integer (0xRRGGBB).
+#test
 fn test_pixel_value_packed() {
   px = Pixel{r: 0x12, g: 0x34, b: 0x56};
   assert(px.value() == 0x123456, "packed 0x123456, got {px.value()}");
@@ -45,12 +46,14 @@ fn test_pixel_value_packed() {
 }
 
 // Loading a missing file returns null (Format.NotExists → png() returns null).
+#test
 fn test_load_missing_returns_null() {
   bad = file("no_such_file_a8b3c7d.png").png();
   assert(bad == null, "missing file → null");
 }
 
 // save_png + load_png is byte-exact for small RGB images.
+#test
 fn test_save_load_roundtrip_small() {
   orig = make_test_image("rt4.png", 4, 4);
   ok = orig.save_png("_tmp_rt4.png");
@@ -68,6 +71,7 @@ fn test_save_load_roundtrip_small() {
 }
 
 // Width ≠ height is preserved across save/load (no row/column swap).
+#test
 fn test_save_load_non_square() {
   orig = make_test_image("rt83.png", 8, 3);
   ok = orig.save_png("_tmp_rt83.png");
@@ -79,6 +83,7 @@ fn test_save_load_non_square() {
 }
 
 // Extreme pixel values (0 and 255 in each channel) round-trip exactly.
+#test
 fn test_extreme_pixel_values() {
   img = Image { name: "extremes.png", width: 2, height: 2, data: [] };
   img.data += [Pixel{r: 0,   g: 0,   b: 0}];
@@ -100,6 +105,7 @@ fn test_extreme_pixel_values() {
 }
 
 // A solid-colour image round-trips every pixel to the same value.
+#test
 fn test_solid_color_image() {
   img = Image { name: "solid.png", width: 5, height: 5, data: [] };
   for _ in 0..25 {
@@ -117,6 +123,7 @@ fn test_solid_color_image() {
 }
 
 // Pixel addressing is row-major: index = y * width + x.
+#test
 fn test_pixel_index_addressing() {
   // 3x2 image; (x,y) = (2,1) is at index 1*3+2 = 5.
   img = Image { name: "addr.png", width: 3, height: 2, data: [] };
@@ -138,6 +145,7 @@ fn test_pixel_index_addressing() {
 }
 
 // save_png on a 0x0 image fails fast — n_save_png guards w/h/data_rec.
+#test
 fn test_save_empty_image_returns_false() {
   empty = Image { name: "empty.png", width: 0, height: 0, data: [] };
   ok = empty.save_png("_tmp_empty.png");
@@ -146,6 +154,7 @@ fn test_save_empty_image_returns_false() {
 
 // save_png to a path inside a non-existent directory returns false
 // (the PNG encoder reports the I/O error back to the caller).
+#test
 fn test_save_bad_path_returns_false() {
   img = make_test_image("bad.png", 2, 2);
   ok = img.save_png("no_such_dir_qx9z/out.png");

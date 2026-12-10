@@ -27,6 +27,7 @@ enum Pq2 { NoneB, Item { v: integer = 42 } }
 enum Pr1 { Item { n: integer = 7, w: text = "w" }, NoneC }
 enum Pr2 { NoneD, Item { s: text = "s" } }
 
+#test
 fn test_the_later_enums_variant_carries_its_own_defaults() {
   b = Pq2.Item;
   got = match b { Pq2::Item { v } => v, _ => -1 };
@@ -35,6 +36,7 @@ fn test_the_later_enums_variant_carries_its_own_defaults() {
   assert(match c { Pq2::NoneB => true, _ => false }, "Pq2.NoneB");
 }
 
+#test
 fn test_the_earlier_enums_variant_carries_its_own_defaults() {
   b = Pr1.Item;
   got = match b { Pr1::Item { n, w } => "{n} {w}", _ => "other" };

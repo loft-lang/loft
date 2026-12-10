@@ -636,8 +636,12 @@ subject adopts the subject's deps, so it borrows what it views and is never rele
 owner; a value struct still copies (`@FR-O-Borrow-Final`, switch `LOFT_NO_HOLE_SUBJECT_BORROWS`).
 P5-D6 and P5-D9: `is_repeatable_place` asks that every operand beside a projection's base only
 reads, and the literal written into a place that runs code is built apart and copied in
-(`(E-Once)`).  The operand matrix then reads 1,265 of 1,420 right on each backend; the rest
-is P5-D5 (138 cells) and P5-G5 (17).
+(`(E-Once)`).  P5-D5: a record operand built where it stands is bound ahead of a later
+operand's hoisted call, to a temp that views what it answers (`(E-Left)`, `(F-Args)`).  The
+operand matrix then reads 1,403 of 1,420 right on each backend; the 17 left are P5-G5.
+P5-D1: a compound write to a loop variable is built apart as `e = e + d` is (@C194).  P5-D3:
+an `e` is an exponent only where a digit follows it, so a width before a spec starting with
+`e` is a width (`@FR-F-Spec`).
 
 **A variant against its enum (P5-G5).**  The matrix's enum kind is refused in 17 cells,
 none an operator's fault.  A local bound to a variant literal has the VARIANT's type,
@@ -672,14 +676,14 @@ Not filed; each is for the builder stream.
 | P5-D7 | Defect (silent, corrupts) — **fixed** 2026-12-10, `40df611728`; guard `O-Borrow-Final/a-format-holes-subject-held-aside-borrows-what-it-views.loft` | a hole, `as text` or `println` over a type with its own `operator to_text`, whose subject is discharged (`!`, `?`, `??`) or lies inside a call's result, frees the store the subject lives in; later reads and writes of the owner reach whatever took the store | `hole/h02`, `h03`, `h04` |
 | P5-D9 | Defect (silent) — **fixed** 2026-12-10, `b7154e4dc5`; guard `E-Once/an-index-that-runs-code-is-reduced-once-in-every-form.loft` | `(E-Once)`: eight forms over enum-with-fields elements and `E?` slots run a place's index two or three times; an element written with a literal puts its fields and its tag in two elements | `once/c01`–`c07`, `c10` |
 | P5-D6 | Defect (silent) — **fixed** with P5-D9 | the same hole over an indexed place runs the index three times | `hole/h01`; 8 matrix cells |
-| P5-D5 | Defect (silent) | `(E-Left)`, `(F-Args)`: an earlier operand or argument that builds its record where it stands runs after a later call that answers a record | `eval/v01`, `v02`; 132 matrix cells |
+| P5-D5 | Defect (silent) — **fixed** 2026-12-10, `2dbd134f7d`; guard `E-Left/a-built-record-operand-runs-before-a-later-call.loft` | `(E-Left)`, `(F-Args)`: an earlier operand or argument that builds its record where it stands runs after a later call that answers a record | `eval/v01`, `v02`; 132 matrix cells |
 | P5-D8 | Defect (crash) — fixed on `main` before this pass re-measured | the interpreter, in a text function with a local text formed from a literal of a type with its own `to_text` | `hole/h05` |
 | P5-T1 | Defect (tool) | `loft fmt --write` splits the form `<=>` into `<= >`: the formatted source does not compile | scratch |
 | P5-G5 | Gap | a value typed as a VARIANT against one typed as its enum: `==` and `!=` are refused both ways, and the enum's `to_<type>` does not reach it, where its `plus` does | `resolve/r04`; 17 matrix cells |
 | P5-D2 | Defect (silent) | a `&V` parameter, or a local link `r = &place`, given a value-struct ELEMENT or FIELD writes a copy: the place keeps its value and nothing is said; with a `&` parameter the C backend refuses the program instead (*"the C backend does not carry this program yet: main: a link to the construct Insert"*).  A local is written.  `(B-Ref-Lvalue)` names an element and a field as places | `value/v04`, `v05` |
-| P5-D3 | Defect (refusal) | a format hole with a WIDTH before a spec of the type's own that starts with `e` or `E` — `"{m:>8eur}"`, `"{m:8e}"` — is refused with *"Problem parsing float"*: the width and the letter are read as one number.  `{m:eur}`, `{m:>12date}` and `{m:*>8x}` answer.  `(F-Spec)`: the rest reaches the operator as written | `docs/k11` |
+| P5-D3 | Defect (refusal) — **fixed** 2026-12-10, `15c3a79953`; guard `F-Spec/a-width-before-a-types-own-spec-starting-with-e-is-a-width.loft` | a format hole with a WIDTH before a spec of the type's own that starts with `e` or `E` — `"{m:>8eur}"`, `"{m:8e}"` — is refused with *"Problem parsing float"*: the width and the letter are read as one number.  `{m:eur}`, `{m:>12date}` and `{m:*>8x}` answer.  `(F-Spec)`: the rest reaches the operator as written | `docs/k11` |
 | P5-D4 | Defect (configuration) | at `--width 32` `operator to_integer` and `operator to_float` are refused (*"answers a type it names"*; *"answers `single`, whose conversion is `to_single`"*), and `to_i32` is refused at both widths: a conversion to the plain integer has no spelling at 32 bits, and one source cannot hold both widths.  `time` defines `operator to_integer` | `cross/x18` at `--width 32` — a decision, not a defect: [§ A conversion at 32 bits](#a-conversion-at-32-bits-p5-d4--ruled-c26-b) (C26) |
-| P5-D1 | Defect (leak) | `for e in v { e += d; }` rebinds as P4-R1 rules and leaves one store a round unreleased (*"NEVER FREED: 2 stores"* under the store checks; the static checker reports it) | `use/u11` |
+| P5-D1 | Defect (leak) — **fixed** 2026-12-10, `7e20e9582b`; guard `I-Item/a-loop-variable-rebound-by-a-compound-operator-gets-a-record-of-its-own.loft` | `for e in v { e += d; }` rebinds as P4-R1 rules and leaves one store a round unreleased (*"NEVER FREED: 2 stores"* under the store checks; the static checker reports it) | `use/u11` |
 | P5-G1 | Gap | no operator can be put on a generic struct: `operator plus<T: Addable>(self: Pair<T>, …)` and `operator plus(self: Pair<integer>, …)` are both refused with *"can only be defined where `Pair<…>` is declared"*, in the source that declares it; the first names the type `Pair<T#3>`.  A generic FUNCTION over the same struct is admitted.  `(Op-Home)` admits a type of the same source | `design/d01` |
 | P5-G3 | Gap | a `&T` parameter of a program's type cannot be a LEFT operand: `p + d`, `-p`, `p < d` and `p += d` are refused with *"No matching operator '+' on '&V2' and 'V2'"*.  As the right operand, under `as`, under `==`, and for a built-in `T` it answers; a local link (`r = &u.pos; r += d`) does too.  `(Op-Left)` asks the operand's type, and `&` is its binding | `cross/x05`, `x05b` |
 | P5-G4 | Gap | a file-scope constant of a program's type (`ORIGIN`, `UNIT`, `ZERO`) is refused, plain struct and value struct alike, with its cure — a function of no arguments | `cross/x21` |

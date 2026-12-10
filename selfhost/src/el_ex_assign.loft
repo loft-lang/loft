@@ -29,6 +29,7 @@ use el_ex_place;
 use el_ex_object;
 use el_ex_builtin;
 use el_ex_call;
+use el_ex_format;
 use el_ex_null;
 use el_ex_match;
 use el_ex_cast;
@@ -882,8 +883,8 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SString { parts } => {
       // (`@FR-F-Target`: a template whose expected type is a struct with a `lit` method builds
       // that value, `interpolation_target`.)
-      tg = if n == vars.expect_node { el_ex_call::interpolation_target(e, vars.expect) } else { -1 };
-      if tg >= 0 && len(parts) >= 1 { el_ex_call::template_object(e, vars, parts, tg) } else { el_ex_call::string_expression(e, vars, parts) }
+      tg = if n == vars.expect_node { el_ex_format::interpolation_target(e, vars.expect) } else { -1 };
+      if tg >= 0 && len(parts) >= 1 { el_ex_format::template_object(e, vars, parts, tg) } else { el_ex_format::string_expression(e, vars, parts) }
     },
     SIntrinsic { at, kind, args } => el_ex_builtin::intrinsic(e, vars, at, kind, args),
     SMember { at, e: re, name, args, call } => tuple_field_copy(e, vars, n, el_ex_object::member(e, vars, at, re, name, args, call)),
@@ -963,7 +964,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // (Whether the cast is a bind's value, read into its destination: `cast_bind_read`.)
       vars.cast_bind_read = n == vars.read_into && vars.bind_rhs;
       outer_aen = vars.expect_node;
-      if vars.expect_node == n && ae != null && el_ex_call::interpolation_target(e, vars.expect) >= 0 {
+      if vars.expect_node == n && ae != null && el_ex_format::interpolation_target(e, vars.expect) >= 0 {
         vars.expect_node = ae!;
       }
       ax = el_ex_cast::cast_expr(e, vars, ae, at_tp);
@@ -975,7 +976,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         ex(ir::NdNull, ir::TyUnknown { n: 0 })
       } else {
         outer_pen = vars.expect_node;
-        if vars.expect_node == n && el_ex_call::interpolation_target(e, vars.expect) >= 0 {
+        if vars.expect_node == n && el_ex_format::interpolation_target(e, vars.expect) >= 0 {
           vars.expect_node = pe!;
         }
         px = expression(e, vars, pe!);

@@ -5,17 +5,18 @@
 //
 // THREE runners, and they do not use one rule:
 //
-//   `loft --tests` / `loft test` (src/test_runner.rs), and the native entry-point
-//   generator (src/main.rs) which is kept in step with it deliberately: a file that
-//   names any `test_*` has said which functions are tests, so those are the whole set.
-//   A file that names none keeps arity — every zero-parameter function runs, `main`
-//   and value-returning ones included, and a parameter is the only way out.
+//   `loft --tests` / `loft test` (src/test_runner.rs), and a program without `main` run
+//   directly, on either backend (`Data::narrow_to_tests`, @FR-F-Test): a file that marks
+//   any function `#test` has said which functions are tests, so those are the whole set
+//   (this release, a file that marks none still narrows to its `test_*`).  A file with
+//   no test keeps arity — every zero-parameter function runs, `main` and value-returning
+//   ones included, and a parameter is the only way out.
 //
 //   The wrap harness that runs THIS file: `main` if there is one, otherwise every
 //   zero-parameter function that returns Void, with no name filter at all
 //   (`entry_point_names`, the P147 return filter).
 //
-// This file has no `main` and does name a `test_*`, so the two runners disagree about
+// This file has no `main` and does mark a test, so the two runners disagree about
 // it on purpose: `--tests` reports `(1 fn: test_the_ordinary_shape)`, and the wrap
 // harness runs that one AND `records_that_it_ran`.
 //
@@ -30,13 +31,14 @@
 // because the four runners disagree about whether it is an entry point at all — see its
 // comment.
 
-// @FTR-056 — which functions a run picks up: the `test_*` a file names are the whole set, and where a file names none, a parameter is what opts out
+// @FTR-056 — which functions a run picks up: the functions a file marks `#test` are the whole set, and where a file has no test, a parameter is what opts out
+#test
 fn test_the_ordinary_shape() {
-  assert(1 + 1 == 2, "a test named test_* runs, which is the undisputed half");
+  assert(1 + 1 == 2, "a marked test runs, which is the undisputed half");
 }
 
 // No `test_` prefix, no parameters, returns nothing — an entry point under the WRAP harness,
-// which applies no name filter, and not one under `--tests`, which sees the `test_*` above.
+// which applies no name filter, and not one under `--tests`, which sees the marked test above.
 // A helper that asserts a precondition is an ordinary thing to write, and which runner is
 // asking decides whether it becomes a test.
 fn records_that_it_ran() {
@@ -55,7 +57,7 @@ fn not_a_test_by_arity(unused: integer) {
 
 // Returns a value and takes none, and the four runners do NOT agree about it:
 //
-//   `--tests` and the shipped native generator skip it, because this file names a `test_*`.
+//   `--tests` and the shipped native generator skip it, because this file marks a test.
 //   `tests/wrap.rs` skips it, because its P147 filter excludes value-returning entry points
 //   — calling one discards the store it answers, which leaks.
 //   `tests/native.rs` RUNS it: the native corpus harness has neither filter.

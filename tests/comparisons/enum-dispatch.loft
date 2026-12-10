@@ -49,6 +49,7 @@ enum Event {
   Heal { amt: integer },
 }
 
+#test
 fn test_dispatch_reads_both_arguments() {
   r = Rock { n: 1 };
   p = Paper { n: 2 };
@@ -66,11 +67,13 @@ fn test_dispatch_reads_both_arguments() {
 // That pair is the honest comparison entry.  A Rust reader is told `match` is not compulsory;
 // what they are not told, unless it is written here, is that skipping it is a warning.
 // @EXPECT_WARNING: Warning[variant-field-unchecked]
+#test
 fn test_a_payload_is_a_named_field_read_directly() {
   e: Event = Shot { dmg: 7 };
   assert(e.dmg == 7, "the payload is read straight off the value");
 }
 
+#test
 fn test_the_checked_read_is_the_one_the_lint_names() {
   e: Event = Shot { dmg: 7 };
   got = -1;
@@ -78,6 +81,7 @@ fn test_the_checked_read_is_the_one_the_lint_names() {
   assert(got == 7, "`is` establishes the variant and binds the field — no warning");
 }
 
+#test
 fn test_match_is_available_but_not_required() {
   e: Event = Shot { dmg: 7 };
   said = match e {
@@ -98,6 +102,7 @@ fn shot_or_zero(e: Event) -> integer {
   dmg
 }
 
+#test
 fn test_empty_stub_warns_and_is_not_narrows() {
   s: Shape = Rect { w: 2.0, h: 3.0 };
   assert(s.stub_metric() == 0.0, "empty-body stub answers 0.0 and warns [empty-body-return]");

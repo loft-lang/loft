@@ -5,6 +5,6 @@
 linux-debug	medium	877663
 linux-debug	stdlib	272830
 linux-debug	tiny	23384
-linux-release	medium	877663
-linux-release	stdlib	272830
-linux-release	tiny	23384
+linux-release	medium	880376
+linux-release	stdlib	273081
+linux-release	tiny	23493

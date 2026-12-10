@@ -21,6 +21,7 @@ fn first_leaves(ns: vector<Node>) -> integer {
   total
 }
 
+#test
 fn test_bind_or_leave() {
   assert(pair_sum(Pair { l: 2, r: 3 }) == 5, "a pair");
   assert(pair_sum(Leaf { v: 1 }) == null, "not a pair: left with null");

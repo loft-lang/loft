@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 C23 probe — what the name `test_…` means (c23-named-hooks.md § test_).
 // a program with main and a helper named test_mode: a run answers main; `--tests` runs test_mode as a test.
-// TODAY (interpreter): main false
-// TODAY (--native): main false
+// EXPECT: main false
+#test
 fn test_mode() -> boolean { false }
 fn main() { println("main {test_mode()}"); }

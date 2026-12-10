@@ -107,6 +107,7 @@ fn join_compiled(s: state::State, t: text, sep: character, with: text) -> text {
   "{dest}|{plain}"
 }
 
+#test
 fn test_a_body_on_records_waits_for_the_type_table() {
   s = machine();
   assert(crt::body_find("t_4text_split") >= 0, "split is carried");
@@ -120,6 +121,7 @@ fn test_a_body_on_records_waits_for_the_type_table() {
 
 // A program whose types are not the ones the bodies were written against — here the text
 // type a byte wider — is not served: the loft body runs.  Its own table loaded, it is.
+#test
 fn test_a_body_on_records_refuses_another_type_table() {
   s = machine();
   rows: vector<types::Row> = [];
@@ -138,6 +140,7 @@ fn test_a_body_on_records_refuses_another_type_table() {
   assert(split_compiled(s, "a,b", ',') != null, "the program's own table: the compiled body answers");
 }
 
+#test
 fn test_the_compiled_splits_answer_what_the_loft_bodies_answer() {
   s = machine();
   s.load_table();
@@ -159,6 +162,7 @@ fn test_the_compiled_splits_answer_what_the_loft_bodies_answer() {
   assert(n == 56, "every cell ran: {n}");
 }
 
+#test
 fn test_the_compiled_join_reads_the_vector_a_compiled_split_made() {
   s = machine();
   s.load_table();

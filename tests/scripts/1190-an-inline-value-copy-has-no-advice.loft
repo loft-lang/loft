@@ -52,6 +52,7 @@ value struct Wrapped { at: Stamp, id: integer }
 value struct Heapy { xs: vector<integer>, n: integer }
 struct Recorded { ms: integer }
 
+#test
 fn test_an_inline_value_in_a_vector_is_not_advised() {
   a = Stamp { ms: 1, tick: 10 };
   b = Stamp { ms: 2, tick: 20 };
@@ -63,6 +64,7 @@ fn test_an_inline_value_in_a_vector_is_not_advised() {
   assert(a.ms == 1 && b.ms == 2, "sources {a.ms},{b.ms}");
 }
 
+#test
 fn test_an_inline_value_in_a_field_is_not_advised() {
   s = Stamp { ms: 7, tick: 70 };
   w = Wrapped { at: s, id: 3 };
@@ -70,6 +72,7 @@ fn test_an_inline_value_in_a_field_is_not_advised() {
   assert(s.tick == 70, "source {s.tick}");
 }
 
+#test
 fn test_an_inline_value_nested_two_deep_is_not_advised() {
   s = Stamp { ms: 4, tick: 40 };
   w = Wrapped { at: s, id: 1 };
@@ -78,6 +81,7 @@ fn test_an_inline_value_nested_two_deep_is_not_advised() {
   assert(w.id == 1, "source {w.id}");
 }
 
+#test
 fn test_the_copy_is_still_a_copy() {
   // Silencing the notice must not turn the copy into an alias: the element is independent.
   a = Stamp { ms: 1, tick: 10 };
@@ -87,6 +91,7 @@ fn test_the_copy_is_still_a_copy() {
   assert(a.ms == 99, "and the source took the write: {a.ms}");
 }
 
+#test
 fn test_a_value_struct_that_owns_a_vector_keeps_its_notice() {
   // CONTROL — the marker says INLINE, not FREE.  This copy duplicates a store.
   a = Heapy { xs: [1, 2], n: 1 };
@@ -95,6 +100,7 @@ fn test_a_value_struct_that_owns_a_vector_keeps_its_notice() {
   assert(a.n == 1, "the source survives read-only, so the notice is right");
 }
 
+#test
 fn test_a_plain_struct_keeps_its_notice() {
   // CONTROL — a plain struct lives in a record reached by a `DbRef`, so the copy allocates one
   // even with all-scalar fields.

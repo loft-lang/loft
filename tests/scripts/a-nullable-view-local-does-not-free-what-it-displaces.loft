@@ -48,6 +48,7 @@ fn view_arg_field_then_mint(q: Out) -> integer {
   assert(d.v == 11, "the local reads its mint: got {d.v}");
   q.inner.v
 }
+#test
 fn test_a_view_of_an_argument_field_is_not_freed_at_a_reassignment() {
   q = Out { inner: In { v: 71 }, w: 1 };
   got = view_arg_field_then_mint(q);
@@ -66,6 +67,7 @@ fn view_local_field_then_view_arg(q: Out) -> integer {
   assert(d.v == 71, "the local reads the last view (q.inner): got {d.v}");
   o.inner.v
 }
+#test
 fn test_a_view_of_a_local_field_is_not_freed_at_a_reassignment() {
   q = Out { inner: In { v: 71 }, w: 1 };
   got = view_local_field_then_view_arg(q);
@@ -83,6 +85,7 @@ fn view_elem_then_view_arg(q: Out) -> integer {
   assert(d.v == 71, "the local reads the last view (q.inner): got {d.v}");
   vs[1].v
 }
+#test
 fn test_a_view_of_a_vector_element_is_not_freed_at_a_reassignment() {
   q = Out { inner: In { v: 71 }, w: 1 };
   got = view_elem_then_view_arg(q);
@@ -97,6 +100,7 @@ fn view_arg_field_reassigned_in_a_loop(q: Out) -> integer {
   f1 = In { v: 777 };
   q.inner.v
 }
+#test
 fn test_a_view_reassigned_in_a_loop_is_not_freed() {
   q = Out { inner: In { v: 71 }, w: 1 };
   got = view_arg_field_reassigned_in_a_loop(q);
@@ -113,6 +117,7 @@ fn whole_value_param_bind(p: In) -> integer {
   d.v = 99;
   p.v
 }
+#test
 fn test_a_whole_value_parameter_bind_still_frees() {
   got = whole_value_param_bind(In { v: 7 });
   assert(got == 7, "a whole-value bind copies, so the caller's p is untouched: got {got}");
@@ -126,6 +131,7 @@ fn view_then_owned_mint_in_a_loop(q: Out) -> integer {
   for i in 0..5 { d = mk(i); }
   d?.v ?? -1
 }
+#test
 fn test_a_view_then_owned_mint_keeps_its_witness() {
   q = Out { inner: In { v: 71 }, w: 1 };
   got = view_then_owned_mint_in_a_loop(q);

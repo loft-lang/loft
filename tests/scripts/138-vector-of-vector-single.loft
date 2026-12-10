@@ -16,6 +16,7 @@
 // @FR-H-NewRec: each fresh element of `[a, b]` is written before any read, so `vv[1][2]` reads
 //   6.0f, not a stale sentinel.
 
+#test
 fn test_p380_vov_single() {
   a: vector<single> = [1.0f, 2.0f, 3.0f];
   b: vector<single> = [4.0f, 5.0f, 6.0f];
@@ -32,6 +33,7 @@ fn test_p380_vov_single() {
 fn vov_single_make() -> vector<single> {
   [7.0f, 8.0f, 9.0f]
 }
+#test
 fn test_p380_vov_single_call() {
   a = vov_single_make();
   b = vov_single_make();
@@ -41,6 +43,7 @@ fn test_p380_vov_single_call() {
 }
 
 // Siblings that must stay correct (8-byte element types).
+#test
 fn test_p380_vov_integer() {
   a: vector<integer> = [1, 2, 3];
   b: vector<integer> = [4, 5, 6];
@@ -48,6 +51,7 @@ fn test_p380_vov_integer() {
   assert(vv[1][2] == 6, "int 12={vv[1][2]}");
   assert(vv[0][1] == 2, "int 01={vv[0][1]}");
 }
+#test
 fn test_p380_vov_float() {
   a: vector<float> = [1.0, 2.0, 3.0];
   b: vector<float> = [4.0, 5.0, 6.0];

@@ -396,13 +396,12 @@ pub fn source_name(x: Cx, file: text) -> text {
 // The number of the definition named `name`, -1 for none.
 
 // `test_functions`: the program's tests, the way `loft --tests` picks them — its own
-// zero-parameter functions (`MAIN_SOURCE`, not compiler-written, no iterator result), only the
-// `test_*` ones when it names any.
+// zero-parameter functions (`MAIN_SOURCE`, not compiler-written, no `#native` import, no iterator
+// result), narrowed to its tests (`ir::narrow_to_tests`, @FR-F-Test).
 pub fn test_functions(b: ir::Bundle) -> vector<integer> {
   fns: vector<integer> = [];
-  named = false;
   for d in b.data.definitions {
-    if d.def_type != 1 || d.source != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") || d.name.starts_with("n___dflt_") || len(d.attributes) != 0 {
+    if d.def_type != 1 || d.source != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") || d.name.starts_with("n___dflt_") || len(d.attributes) != 0 || d.native != "" {
       continue;
     }
     iterates = len(d.returned) > 0 && (match cgen_types::base(d.returned[0]!) { TyIterator { step: _, inner: _ } => true, _ => false });
@@ -410,20 +409,8 @@ pub fn test_functions(b: ir::Bundle) -> vector<integer> {
       continue;
     }
     fns += [d#index];
-    if d.name.starts_with("n_test_") {
-      named = true;
-    }
   }
-  if !named {
-    return fns;
-  }
-  tests: vector<integer> = [];
-  for f in fns {
-    if b.data.definitions[f]!.name.starts_with("n_test_") {
-      tests += [f];
-    }
-  }
-  tests
+  ir::narrow_to_tests(b.data, fns)
 }
 
 // The roots of the program's unit: its `main`, or — a program without one — its tests.

@@ -52,6 +52,7 @@ fn with_effects() -> text {
   "{r} {log}"
 }
 
+#test
 fn test_comprehensions() {
   assert(squares(5, 3) == 4505, "squares {squares(5, 3)}");
   assert(halves() == 3.0, "halves {halves()}");

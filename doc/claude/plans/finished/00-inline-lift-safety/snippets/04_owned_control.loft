@@ -15,6 +15,7 @@ fn make_inner(x: integer) -> Inner {
   Inner { n: x }
 }
 
+#test
 fn test_variant_04_owned_control() {
   assert(make_inner(5).n == 5, "owned; got {make_inner(5).n}");
 }

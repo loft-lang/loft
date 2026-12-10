@@ -20,6 +20,7 @@ struct Mixed { a: u8, b: u32, c: u16 }
 
 // @FTR-068 — the widths the raw store actually gives each field kind, and the record
 // layout they add up to
+#test
 fn test_sizeof_scalar_widths() {
   // Instrument 1 — a declared width is part of the type's contract.
   assert(sizeof(u8) == 1, "sizeof(u8)");
@@ -32,6 +33,7 @@ fn test_sizeof_scalar_widths() {
   assert(sizeof(single) == 4, "sizeof(single)");
 }
 
+#test
 fn test_vector_allocated_size_per_scalar() {
   // Instrument 2 — `size(v)` is length x stride, so it exposes the element
   // stride the store actually reserved.
@@ -47,6 +49,7 @@ fn test_vector_allocated_size_per_scalar() {
   assert(size(vo) == 4, "vector<boolean> x4 is 4 bytes");
 }
 
+#test
 fn test_record_packs_mixed_widths() {
   // Instrument 3, record half — the oracle.  Five fields of four different
   // widths round-trip exactly; the record packs to 7 (u32, u16, u8) and pads to 8,
@@ -61,6 +64,7 @@ fn test_record_packs_mixed_widths() {
   assert(v[1].a == 4 && v[1].b == 5 && v[1].c == 6, "record element 1 round-trips");
 }
 
+#test
 fn test_record_small_field_mix() {
   s = Small { a: 250, b: 65000, c: 'Z', d: 2.5f };
   assert(s.a == 250, "u8 field");

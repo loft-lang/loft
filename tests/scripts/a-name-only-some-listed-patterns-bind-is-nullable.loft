@@ -58,6 +58,7 @@ fn sub(r: Rec) -> text { match r { Ra { u }, Rs { i: Sp { x }, k } => "{u ?? -1}
 fn shared_sub(r: Rec) -> text { match r { Ry { y }, Rs { i: Sq { y } } => "[{y}]", _ => "o" } }
 fn later_sub(r: Rec) -> text { match r { Rs { i: Sp { x } }, Ra { u }, Rs { i: Sq { y } } => "{x ?? 0}|{u ?? 0}|{y ?? \"-\"}", _ => "o" } }
 
+#test
 fn test_a_name_the_other_pattern_lacks_reads_null() {
   got = "{both(Ra { u: 3 })} {both(Rb { w: 4 })} {both(Rc { u: 1, w: 2 })}";
   assert(got == "3007 100004 -1", "two partial names: {got}");
@@ -69,11 +70,13 @@ fn test_a_name_the_other_pattern_lacks_reads_null() {
   assert(got == "hi|-1 -|9", "a text capture: {got}");
 }
 
+#test
 fn test_a_guard_reads_the_nullable_names() {
   got = "{guarded(Ra { u: 9 })} {guarded(Rb { w: 2 })} {guarded(Rb { w: 6 })} {guarded(Rc { u: 9, w: 9 })}";
   assert(got == "true false true false", "guard: {got}");
 }
 
+#test
 fn test_heap_captures_read_null_in_the_pattern_that_lacks_them() {
   for n in 0..3 {
     got = "{heap(Rp { p: P { x: 4, y: n }, tag: \"pt\" })} {heap(Rl { items: [7, 8 + n, 9], tag: \"ls\" })} {heap(Rn { tag: \"nm\" })}";
@@ -82,6 +85,7 @@ fn test_heap_captures_read_null_in_the_pattern_that_lacks_them() {
   }
 }
 
+#test
 fn test_a_later_patterns_sub_pattern_may_capture() {
   got = "{sub(Ra { u: 3 })} {sub(Rs { i: Sp { x: 7 }, k: 2 })} {sub(Rs { i: Sq { y: \"b\" }, k: 3 })}";
   assert(got == "3:-2:-3 -1:7:2 o", "sub-pattern capture: {got}");
@@ -97,11 +101,13 @@ fn opt(e: Opt) -> text {
   match e { Oa { p }, Ob { q }, Oc { p, q } => "{if p == null { -1 } else { p.x }}/{q ?? -2}" }
 }
 
+#test
 fn test_a_partial_name_over_a_nullable_field() {
   got = "{opt(Oa { p: Pt { x: 3 } })} {opt(Oa { p: null })} {opt(Ob { q: 5 })} {opt(Oc { p: Pt { x: 8 }, q: 9 })} {opt(Oc { p: null, q: 1 })}";
   assert(got == "3/-2 -1/-2 -1/5 8/9 -1/1", "nullable field: {got}");
 }
 
+#test
 fn test_the_names_end_with_the_arm() {
   u = 555;
   w = "outer";

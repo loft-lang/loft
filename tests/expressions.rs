@@ -544,12 +544,12 @@ fn coroutine_create_basic() {
     // A generator function should return an iterator without executing the body.
     code!(
         "fn count() -> iterator<integer> { yield 1; yield 2; yield 3; }
-         fn test_count() -> integer {
+         fn first_count() -> integer {
             gen = count();
             next(gen)
          }"
     )
-    .expr("test_count()")
+    .expr("first_count()")
     .result(Value::Int(1));
 }
 

@@ -103,6 +103,7 @@ fn iv(db: ByIndex, k: integer) -> integer { e = db.rows[k]; if e != null { e.v }
 
 // 40 keys, so the table is rebuilt several times on the way: every key found with its
 // own value, every absent key null, the length exact.
+#test
 fn test_158_hash_insert_find_miss() {
   db = ByHash { rows: [] };
   for i in 0..40 { db.rows += [E { id: (i * 7) % 101, val: i + 1000, tag: "t{i}" }]; }
@@ -124,6 +125,7 @@ fn test_158_hash_insert_find_miss() {
 
 // A duplicate key DISPLACES (latest insert wins): the length stays, the value and the
 // text are the new record's, the neighbours are untouched.
+#test
 fn test_158_hash_duplicate_displaces() {
   db = ByHash { rows: [] };
   for i in 1..21 { db.rows += [E { id: i, val: i, tag: "old{i}" }]; }
@@ -138,6 +140,7 @@ fn test_158_hash_duplicate_displaces() {
 }
 
 // Remove, miss, re-insert under the same key, find.
+#test
 fn test_158_hash_remove_reinsert() {
   db = ByHash { rows: [] };
   for i in 0..30 { db.rows += [E { id: i, val: i * 2, tag: "" }]; }
@@ -151,6 +154,7 @@ fn test_158_hash_remove_reinsert() {
 }
 
 // The find-or-insert loop a word count is: every first sight is a MISS, then an insert.
+#test
 fn test_158_hash_text_find_or_insert() {
   db = ByWord { rows: [] };
   words = ["pear", "fig", "pear", "plum", "fig", "pear", "kiwi", "plum", "pear"];
@@ -170,6 +174,7 @@ fn test_158_hash_text_find_or_insert() {
 }
 
 // A compound key has no one-field form: the probe compares record against record.
+#test
 fn test_158_hash_compound_key() {
   db = ByPair { rows: [] };
   for q in 0..6 { for r in 0..5 { db.rows += [C { q: q, r: r, v: q * 10 + r }]; } }
@@ -184,6 +189,7 @@ fn test_158_hash_compound_key() {
 }
 
 // `u8` is a width the one-field forms do not list, `i32` is one they do.
+#test
 fn test_158_hash_narrow_keys() {
   n = ByNarrow { rows: [] };
   for i in 0..25 { n.rows += [N { w: (i * 5 + 3) & 127, v: i }]; }
@@ -209,6 +215,7 @@ fn test_158_hash_narrow_keys() {
 
 // A `vector` + `hash` group: entries are records, the hash only indexes them, and a
 // duplicate key leaves the vector holding both while the hash names the latest.
+#test
 fn test_158_hash_in_a_group() {
   g = Grp { all: [], by_id: [] };
   for i in 0..20 { g.all += [G { id: i * 3, v: i }]; }
@@ -224,6 +231,7 @@ fn test_158_hash_in_a_group() {
 
 // 30 keys out of order: the walk is ascending, every key is found, every absent key is
 // null, a duplicate displaces, a removed key misses and comes back.
+#test
 fn test_158_index_integer() {
   db = ByIndex { rows: [] };
   for i in 0..30 { db.rows += [I { id: (i * 11) % 31, v: i, tag: "i{i}" }]; }
@@ -249,6 +257,7 @@ fn test_158_index_integer() {
 }
 
 // A range's two ends are boundary descents through the same comparator.
+#test
 fn test_158_index_ranges() {
   db = ByIndex { rows: [] };
   for i in 0..20 { db.rows += [I { id: i * 2, v: i, tag: "" }]; }
@@ -265,6 +274,7 @@ fn test_158_index_ranges() {
 }
 
 // A descending key: the comparator carries the direction, once.
+#test
 fn test_158_index_descending() {
   db = ByDesc { rows: [] };
   for i in 0..12 { db.rows += [D { id: (i * 5) % 13, v: i }]; }
@@ -280,6 +290,7 @@ fn test_158_index_descending() {
 
 // A text key: the lookup compares through the pre-resolved form, the insert through the
 // general one (its descent rebalances the store it would have borrowed the text from).
+#test
 fn test_158_index_text() {
   db = ByName { rows: [] };
   for n in ["mole", "ant", "yak", "bee", "emu", "cat", "owl", "eel"] {
@@ -296,6 +307,7 @@ fn test_158_index_text() {
 }
 
 // A compound index: the full key is a point lookup, a partial key an iterator.
+#test
 fn test_158_index_compound() {
   db = ByTwo { rows: [] };
   for a in [3, 1, 2] { for b in [9, 2, 4] { db.rows += [P { a: a, b: b, v: a * 100 + b }]; } }
@@ -310,6 +322,7 @@ fn test_158_index_compound() {
 }
 
 // An inline `sorted`: a duplicate is replaced in place.
+#test
 fn test_158_sorted_inline() {
   db = Inline { rows: [] };
   for i in 0..25 { db.rows += [S { id: (i * 7) % 29, v: i }]; }
@@ -337,6 +350,7 @@ fn test_158_sorted_inline() {
 }
 
 // `ordered`, the by-reference twin: searched through the same comparator.
+#test
 fn test_158_ordered_by_reference() {
   db = ByRef { rows: [] };
   ix = ByRefIx { tree: [] };

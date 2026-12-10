@@ -25,6 +25,7 @@ fn fill(out: &text, n: integer) { out = tag("f", n); }
 
 // m1: a local reused across passes takes each pass's result — the last is "p9", 2 bytes;
 //     the total size over the passes is 10 × 2 = 20
+#test
 fn test_a_local_reused_across_passes() {
   x = "";
   total = 0;
@@ -37,6 +38,7 @@ fn test_a_local_reused_across_passes() {
 }
 
 // m2: a caller's text through a `&` parameter — "f42"
+#test
 fn test_a_callers_text() {
   out = "before";
   fill(out, 42);
@@ -45,12 +47,14 @@ fn test_a_callers_text() {
 }
 
 // m3: a tuple member — ("t7", 7)
+#test
 fn test_a_tuple_member() {
   pair = (tag("t", 7), 7);
   assert(pair.0 == "t7" && pair.1 == 7, "m3 {pair.0}");
 }
 
 // m4: the target read by the call — "a" then "a1" then "a12"
+#test
 fn test_the_target_read_by_its_call() {
   x = "a";
   x = tag(x, 1);
@@ -60,6 +64,7 @@ fn test_the_target_read_by_its_call() {
 }
 
 // m5: a null result and an empty one
+#test
 fn test_a_null_and_an_empty_result() {
   x = "kept";
   assert(x.size() == 4, "m5 before");
@@ -76,12 +81,14 @@ struct Two { a: text, b: text }
 fn pair(x: text, y: text) -> text { "{x}|{y}" }
 
 // m6: a record literal with two text fields from calls — "a1", "b2"
+#test
 fn test_two_fields_from_calls() {
   r = Two { a: tag("a", 1), b: tag("b", 2) };
   assert(r.a == "a1" && r.b == "b2", "m6 {r.a} {r.b}");
 }
 
 // m7: one call with two text arguments from calls — "c3|d4", 5 bytes
+#test
 fn test_two_arguments_from_calls() {
   got = pair(tag("c", 3), tag("d", 4));
   assert(got == "c3|d4", "m7 {got}");
@@ -89,6 +96,7 @@ fn test_two_arguments_from_calls() {
 }
 
 // m8: a comparison of two call results, and a format of two — false, then "e5e6"
+#test
 fn test_two_results_in_one_expression() {
   same = tag("e", 5) == tag("e", 6);
   assert(!same, "m8 compare");

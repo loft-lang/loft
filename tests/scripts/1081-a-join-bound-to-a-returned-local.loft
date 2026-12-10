@@ -88,6 +88,7 @@ fn keep_or_new1081(m: boolean, src: vector<float>) -> vector<float> {
   v
 }
 
+#test
 fn test_a_returned_join_arm_survives_the_next_call() {
   r1 = pick1081(true, 1.0, 2.0);
   r2 = pick1081(true, 30.0, 40.0);
@@ -100,6 +101,7 @@ fn test_a_returned_join_arm_survives_the_next_call() {
   assert((r3[1] ?? -1.0) == 600.0, "r3[1] is 600.0, got {r3[1] ?? -1.0}");
 }
 
+#test
 fn test_the_other_arm_is_the_same_shape() {
   s1 = pick1081(false, 7.0, 0.0);
   s2 = pick1081(false, 9.0, 0.0);
@@ -108,6 +110,7 @@ fn test_the_other_arm_is_the_same_shape() {
   assert(len(s1) == 1, "the one-element arm stays one element, got {len(s1)}");
 }
 
+#test
 fn test_the_two_arms_interleaved() {
   a1 = pick1081(true, 11.0, 12.0);
   b1 = pick1081(false, 21.0, 0.0);
@@ -120,6 +123,7 @@ fn test_the_two_arms_interleaved() {
   assert(len(a1) == 2 && len(b1) == 1, "arm lengths 2 and 1, got {len(a1)} and {len(b1)}");
 }
 
+#test
 fn test_a_match_join_is_the_same_join() {
   m1 = pick_match1081(0, 3.0, 4.0);
   m2 = pick_match1081(0, 50.0, 60.0);
@@ -128,6 +132,7 @@ fn test_a_match_join_is_the_same_join() {
   assert((m2[1] ?? -1.0) == 60.0, "m2[1] is 60.0, got {m2[1] ?? -1.0}");
 }
 
+#test
 fn test_call_shaped_arms_are_the_same_shape() {
   c1 = pick_calls1081(true, 5.0, 6.0);
   c2 = pick_calls1081(true, 70.0, 80.0);
@@ -138,6 +143,7 @@ fn test_call_shaped_arms_are_the_same_shape() {
   assert((c3[0] ?? -1.0) == 90.0, "c3[0] is 90.0, got {c3[0] ?? -1.0}");
 }
 
+#test
 fn test_a_record_element_type_is_the_same_shape() {
   p1 = pick_struct1081(true, 1.5, 2.5);
   p2 = pick_struct1081(true, 80.5, 90.5);
@@ -146,6 +152,7 @@ fn test_a_record_element_type_is_the_same_shape() {
   assert((p2[0] ?? P1081 { px: -1.0 }).px == 80.5, "p2[0].px is 80.5");
 }
 
+#test
 fn test_a_borrow_arm_neither_leaks_nor_steals_its_source() {
   src: vector<float> = [4.0, 5.0, 6.0];
   k1 = keep_or_new1081(false, src);
@@ -158,6 +165,7 @@ fn test_a_borrow_arm_neither_leaks_nor_steals_its_source() {
   assert((src[0] ?? -1.0) == 4.0, "src[0] is still 4.0, got {src[0] ?? -1.0}");
 }
 
+#test
 fn test_the_shapes_without_a_returned_join_stay_clean() {
   n1 = pick_noif1081(5.0);
   n2 = pick_noif1081(6.0);
@@ -178,6 +186,7 @@ fn test_the_shapes_without_a_returned_join_stay_clean() {
   assert(sum_local1081(false, 2.0, 3.0) == 2.0, "unreturned join sums the short arm");
 }
 
+#test
 fn test_many_calls_do_not_accumulate_stores() {
   // Per-CALL, not once: the leak was one vector per evaluation, so a loop is what makes
   // it unmistakable in the leak report — and the sum is what makes an over-free visible.

@@ -2971,6 +2971,9 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     if e.first_pass || el_types::is_unknown(rc.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
+    // @C194 for a compound write: a loop variable rebound to the operator's answer gets a
+    // record of its own, built apart as for `e = e + d` (@PLN236 P5-D1, `@FR-I-Item`).
+    rc = el_ex_bind::rebind_loop_var_apart(e, vars, v, rc, false);
     return ex(el_ir::v_set(v, rc.code), ir::TyVoid);
   }
   // `keyed_local_fill`: a vector of the collection's records added to a keyed local

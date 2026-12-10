@@ -40,6 +40,7 @@ fn wrap<T: Printable>(x: T) -> text {
 }
 
 // @EXPECT_FAIL: outer t1 is below zero
+#test
 fn test_a_halt_at_the_frame_top() {
   a = "outer {tail(1)}";
   m: text? = "maybe {tail(3)}";
@@ -47,6 +48,7 @@ fn test_a_halt_at_the_frame_top() {
 }
 
 // @EXPECT_FAIL: outer t1 in loop 2 branch t2
+#test
 fn test_a_halt_in_a_loop_body_and_a_branch() {
   a = "outer {tail(1)}";
   for k in 0..3 {
@@ -59,24 +61,28 @@ fn test_a_halt_in_a_loop_body_and_a_branch() {
 }
 
 // @EXPECT_FAIL: deep says deep 1
+#test
 fn test_a_halt_in_a_callee_beneath_its_caller() {
   mine = "caller {deep(1)}";
   assert(len(mine) > 0, "{mine}");
 }
 
 // @EXPECT_FAIL: wrapped <42>
+#test
 fn test_a_halt_in_a_generic_instance() {
   r = "r {wrap(42)}";
   assert(len(r) > 0, r);
 }
 
 // @EXPECT_FAIL: stop built 3 more
+#test
 fn test_a_panic_holding_texts() {
   t = "built {1 + 2}";
   u = "{t} more";
   panic("stop {u}");
 }
 
+#test
 fn test_the_next_function_computes_its_texts() {
   b = "second {tail(2)}";
   c = "{b}!";

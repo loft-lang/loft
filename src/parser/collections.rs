@@ -2799,6 +2799,19 @@ impl Parser {
             if self.assign_target_discounted == *nr {
                 self.assign_target_taken = true;
             }
+            // @C194 for a COMPOUND write: `e += d` on a loop variable composes `e + d`, a record
+            // of its own the variable is rebound to, so it is built apart as `e = e + d` is —
+            // bound directly, the operator's fresh store was dropped every round (@PLN236 P5-D1,
+            // `@FR-I-Item`).
+            if op != "="
+                && matches!(
+                    composed.base(),
+                    Type::Reference(..) | Type::Enum(_, true, _)
+                )
+            {
+                let mut rebound = composed.clone();
+                self.rebind_loop_var_apart(*nr, &mut code, &mut rebound);
+            }
             v_set(*nr, code)
         } else {
             if !self.first_pass {
@@ -3816,6 +3829,10 @@ use #count instead"
     /// stands BEFORE the call, so the user function does not run at all; the subject is read
     /// once — a non-repeatable one (a call result) is bound to a local first.  Null is the
     /// handle's store-number sentinel or a `rec` of 0 (`nullref`, `DbRef::or_null`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the hole's list, start text, subject, format, type, call and output state are each read and none follows from another"
+    )]
     fn append_user_text_unless_null(
         &mut self,
         list: &mut Vec<Value>,

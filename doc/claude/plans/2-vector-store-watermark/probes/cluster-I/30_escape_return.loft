@@ -3,4 +3,5 @@ fn f(n: integer) -> vector<integer> {
   z: vector<integer> = [9];
   z
 }
+#test
 fn test_30() { v = f(5); assert(v.len() == 3 && v[0] == 1, "returned vec survives"); }

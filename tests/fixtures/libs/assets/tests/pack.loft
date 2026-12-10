@@ -46,6 +46,7 @@ fn clean(base: text) {
   }
 }
 
+#test
 fn test_a_written_pack_reads_back_identical() {
   base = base_for("roundtrip");
   clean(base);
@@ -82,6 +83,7 @@ fn test_a_written_pack_reads_back_identical() {
   clean(base);
 }
 
+#test
 fn test_one_key_reads_without_the_rest_of_the_pack() {
   base = base_for("paged");
   clean(base);
@@ -107,6 +109,7 @@ fn test_one_key_reads_without_the_rest_of_the_pack() {
   clean(base);
 }
 
+#test
 fn test_a_key_the_pack_does_not_have_answers_false() {
   base = base_for("absent");
   clean(base);
@@ -122,6 +125,7 @@ fn test_a_key_the_pack_does_not_have_answers_false() {
   clean(base);
 }
 
+#test
 fn test_one_base_drives_both_halves_as_a_url() {
   base = base_for("url");
   clean(base);
@@ -153,6 +157,7 @@ fn test_one_base_drives_both_halves_as_a_url() {
   clean(base);
 }
 
+#test
 fn test_the_two_halves_are_separate_files() {
   base = base_for("split");
   clean(base);

@@ -3,6 +3,7 @@ use moros_editor::*;
 
 // ── Basic stamp ──────────────────────────────────────────────────
 
+#test
 fn test_flat_stencil_replace() {
   m = map_empty();
   st = stencil_flat();
@@ -12,6 +13,7 @@ fn test_flat_stencil_replace() {
   assert(h.h_material == 3, "material {h.h_material}");
 }
 
+#test
 fn test_house_small_stamp() {
   m = map_empty();
   st = stencil_house_small();
@@ -28,6 +30,7 @@ fn test_house_small_stamp() {
 
 // ── Merge modes ──────────────────────────────────────────────────
 
+#test
 fn test_overlay_skips_zeros() {
   m = map_empty();
   // Pre-paint hex (5,5) with material 42.
@@ -39,6 +42,7 @@ fn test_overlay_skips_zeros() {
   assert(h.h_height == 5, "overlay wrote height {h.h_height}");
 }
 
+#test
 fn test_overlay_preserves_nonzero_existing() {
   m = map_empty();
   // Pre-set wall_n = 99 on (5,5).
@@ -49,6 +53,7 @@ fn test_overlay_preserves_nonzero_existing() {
   assert(h.h_wall_n == 99, "wall_n preserved {h.h_wall_n}");
 }
 
+#test
 fn test_heights_only_mode() {
   m = map_empty();
   map_paint_material(m, 3, 3, 0, 50);
@@ -58,6 +63,7 @@ fn test_heights_only_mode() {
   assert(h.h_material == 50, "material preserved {h.h_material}");
 }
 
+#test
 fn test_structure_only_mode() {
   m = map_empty();
   map_set_height(m, 3, 3, 0, 77);
@@ -69,6 +75,7 @@ fn test_structure_only_mode() {
 
 // ── Stencil with undo ────────────────────────────────────────────
 
+#test
 fn test_stencil_stamp_with_undo() {
   m = map_empty();
   s = undo_empty();
@@ -83,6 +90,7 @@ fn test_stencil_stamp_with_undo() {
   assert(map_get_hex(m, 11, 10, 0).h_material == 0, "ring reverted");
 }
 
+#test
 fn test_stencil_stamp_undo_redo() {
   m = map_empty();
   s = undo_empty();
@@ -95,6 +103,7 @@ fn test_stencil_stamp_undo_redo() {
 
 // ── Multi-stencil + mixed ops ────────────────────────────────────
 
+#test
 fn test_two_stencils_then_undo_each() {
   m = map_empty();
   s = undo_empty();

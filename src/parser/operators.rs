@@ -2510,6 +2510,10 @@ impl Parser {
 
     /// The operand of an expression: a prefix `&<place>` or whatever [`Self::parse_part`]
     /// reads: what every binary operator stands between.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per prefix form of an operand, read in the order the grammar tries them"
+    )]
     fn parse_primary(&mut self, var_tp: &Type, code: &mut Value, parent_tp: &mut Type) -> Type {
         // @C81 — `&` stays one token; its position decides reference or bitwise-and.
         // @PLN87 B-Ref-AnnotationOnly — the FIRST primary of a binding RHS (or of a

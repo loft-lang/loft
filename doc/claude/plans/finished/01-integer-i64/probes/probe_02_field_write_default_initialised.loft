@@ -6,6 +6,7 @@ struct P02S {
   v: integer = 0,
 }
 
+#test
 fn test_probe_02_field_write_default_initialised() {
   p02_s = P02S { v: 5 };
   p02_a = 2147483647;

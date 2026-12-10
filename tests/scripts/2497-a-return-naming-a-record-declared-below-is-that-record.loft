@@ -106,6 +106,7 @@ struct Memo { name: text, n: integer }
 
 enum Shape { Dot, Sq { side: integer } }
 
+#test
 fn test_a_walk_and_a_bind_over_the_answer() {
   decls: vector<text> = [];
   hold(decls, 3);
@@ -114,6 +115,7 @@ fn test_a_walk_and_a_bind_over_the_answer() {
     "{len(decls)} {first(3)} {first(5)}");
 }
 
+#test
 fn test_each_way_of_building_the_answer() {
   a = 0;
   for m in c_inf(4) { a += m.n; }
@@ -130,6 +132,7 @@ fn test_each_way_of_building_the_answer() {
     "{a} {b} {c_count(9)} {d} {e} {f}");
 }
 
+#test
 fn test_a_par_walk_over_the_answer() {
   rows: vector<Memo> = [Memo { name: "a", n: 1 }, Memo { name: "b", n: 2 }, Memo { name: "c", n: 3 }];
   assert(par_total(rows) == 12, "par_total: {par_total(rows)}");

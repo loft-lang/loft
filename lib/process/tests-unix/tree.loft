@@ -27,6 +27,7 @@ fn still_there(pid: text) -> boolean {
   true
 }
 
+#test
 fn test_a_stop_takes_what_it_started() {
   d = temp_dir() ?? "/tmp";
   pidfile = "{d}/loft_process_start_{now()}.pid";
@@ -45,6 +46,7 @@ fn test_a_stop_takes_what_it_started() {
   delete(pidfile);
 }
 
+#test
 fn test_a_timeout_stops_the_tree() {
   // sh prints its background sleep's pid, then waits for it.  The sleep's output goes
   // elsewhere, so a timeout that stopped only sh would return at once and leave it running.
@@ -62,6 +64,7 @@ fn test_a_timeout_stops_the_tree() {
   assert(y.ok && y.stdout == "fed", "input reaches a run with a timeout: {y.stdout}");
 }
 
+#test
 fn test_a_program_path_reaches_its_file() {
   d = temp_dir() ?? "/tmp";
   f = "{d}/loft_process_tree_{now()}.txt";

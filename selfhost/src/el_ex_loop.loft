@@ -25,6 +25,7 @@ use el_trace;
 use own;
 use el_ex_assign;
 use el_ex_call;
+use el_ex_format;
 use el_ex_null;
 use el_ex_pattern;
 use el_ex_vector;
@@ -3402,7 +3403,7 @@ fn vector_call_source(e: el::El, n: integer) -> boolean {
 // when the appender counts; a filter continues the walk where it does not hold.  Carried for
 // one binding over a vector local or an integer range, no `par`; null (refused by name)
 // otherwise.
-pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack: boolean, f: el_ex_call::Fmt) -> vector<ir::Node>? {
+pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack: boolean, f: el_ex_format::Fmt) -> vector<ir::Node>? {
   binds: vector<text> = [];
   source = -1;
   par: integer? = null;
@@ -3656,7 +3657,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   app = "OpAppendText";
   steps: vector<ir::Node> = head;
   steps += [el_ir::v_set(val, b.code), el_ir::v_if(el::cl(e, "OpLtInt", [ir::NdInt { n: 0 }, ir::NdVar { n: cnt }]), el::cl(e, app, [ir::NdVar { n: w }, ir::NdText { s: "," }]), ir::NdNull), el_ir::v_set(cnt, el::cl(e, "OpAddInt", [ir::NdVar { n: cnt }, ir::NdInt { n: 1 }]))];
-  el_ex_call::append_spec(e, vars, steps, w, ir::NdVar { n: val }, vt, stack, f);
+  el_ex_format::append_spec(e, vars, steps, w, ir::NdVar { n: val }, vt, stack, f);
   out_fmt: vector<ir::Node> = [el::cl(e, app, [ir::NdVar { n: w }, ir::NdText { s: "[" }]), ir::NdInsert { items: init }];
   out_fmt += extra;
   out_fmt += [el_ir::v_set(cnt, ir::NdInt { n: 0 }), el_ir::v_loop(steps, "Append Iter"), el::cl(e, app, [ir::NdVar { n: w }, ir::NdText { s: "]" }])];

@@ -1,6 +1,7 @@
 // Probe 09 — array indexing with a nullable key.  `v[null]` or
 // `v[i32::MIN]` — does the vector read validate the index?
 
+#test
 fn test_probe_09_index_key_null() {
   p09_v = [10, 20, 30];
   p09_a = 2147483647;

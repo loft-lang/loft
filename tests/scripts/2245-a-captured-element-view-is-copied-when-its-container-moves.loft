@@ -30,6 +30,7 @@ fn grown(k: integer) -> fn() -> integer {
   f
 }
 
+#test
 fn test_a_growth_that_moves_the_block() {
   // Every fill level from a fresh vector to past its second growth: some appends fit, the
   // ones at a full block move it, and every one must leave the closure reading 2 * 100 + 2.
@@ -39,6 +40,7 @@ fn test_a_growth_that_moves_the_block() {
   }
 }
 
+#test
 fn test_a_closure_called_in_the_same_frame() {
   for k in 2..30 {
     vs: vector<S> = [];
@@ -58,6 +60,7 @@ fn removed() -> fn() -> integer {
   f
 }
 
+#test
 fn test_a_removal_that_renumbers() {
   f = removed();
   assert(f() == 202, "got {f()}");
@@ -71,11 +74,13 @@ fn keyed() -> fn() -> integer {
   f
 }
 
+#test
 fn test_a_hash_that_grows() {
   f = keyed();
   assert(f() == 20, "got {f()}");
 }
 
+#test
 fn test_an_undisturbed_capture_keeps_its_view() {
   vs = [S { v: 1, w: [1] }, S { v: 2, w: [1, 2] }];
   y = vs[1];

@@ -25,6 +25,7 @@ fn ret(a: u8) -> u16 { a }
 fn reti(a: i8) -> i16 { a }
 fn maybe(a: u8) -> u8? { if a > 250 { null } else { a } }
 
+#test
 fn test_widening_is_implicit_at_every_site() {
   a: u8 = 255;
   b: i8 = -128;

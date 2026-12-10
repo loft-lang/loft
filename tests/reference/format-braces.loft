@@ -7,6 +7,7 @@
 struct Rgb { r: integer, g: integer, b: integer }
 operator to_text(self: Rgb) -> text { "{{r:{self.r},g:{self.g},b:{self.b}}}" }
 
+#test
 fn test_a_doubled_brace_is_a_literal_brace() {
   p = Rgb { r: 128, g: 0, b: 64 };
   // CORRECT — double braces produce literal { and }

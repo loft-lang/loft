@@ -17,6 +17,7 @@ fn svr_identity() -> SvMat {
   SvMat { vals: [1.0, 0.0, 0.0, 1.0] }
 }
 
+#test
 fn test_p104_direct_return() {
   svr_m = svr_identity();
   assert(svr_m.vals.len() == 4, "has 4 elements");
@@ -34,6 +35,7 @@ struct SvOuter {
   items: vector<SvInner>,
 }
 
+#test
 fn test_p105_inline_struct_in_vector() {
   svo = SvOuter {};
   svo.items += [
@@ -57,6 +59,7 @@ struct SvSegList {
   segs: vector<SvSeg>,
 }
 
+#test
 fn test_p105_nested_struct_in_vector() {
   sl = SvSegList {};
   sl.segs += [
@@ -83,6 +86,7 @@ struct SvV2Top {
   items: vector<SvV2Outer>,
 }
 
+#test
 fn test_p106_nested_vector_in_vector_element() {
   t = SvV2Top {};
   o = SvV2Outer {
@@ -96,6 +100,7 @@ fn test_p106_nested_vector_in_vector_element() {
 }
 
 // C54: ** operator works
+#test
 fn test_c54_exponentiation() {
   sv_val = 25.0;
   sv_root = sv_val**0.5;

@@ -3,6 +3,7 @@ use moros_editor::*;
 
 // ── Core undo stack ───────────────────────────────────────────────
 
+#test
 fn test_undo_empty() {
   s = undo_empty();
   assert(undo_depth(s) == 0, "empty depth");
@@ -10,6 +11,7 @@ fn test_undo_empty() {
   assert(!in_batch(s), "not in batch");
 }
 
+#test
 fn test_paint_then_undo() {
   m = map_empty();
   s = undo_empty();
@@ -29,6 +31,7 @@ fn test_paint_then_undo() {
   assert(redo_depth(s) == 1, "redo has the undone edit");
 }
 
+#test
 fn test_multiple_undos() {
   m = map_empty();
   s = undo_empty();
@@ -51,6 +54,7 @@ fn test_multiple_undos() {
 
 // ── Redo ─────────────────────────────────────────────────────────
 
+#test
 fn test_redo_after_single_undo() {
   m = map_empty();
   s = undo_empty();
@@ -64,6 +68,7 @@ fn test_redo_after_single_undo() {
   assert(redo_depth(s) == 0, "redo drained");
 }
 
+#test
 fn test_redo_cleared_on_new_edit() {
   m = map_empty();
   s = undo_empty();
@@ -77,6 +82,7 @@ fn test_redo_cleared_on_new_edit() {
 
 // ── Batch ────────────────────────────────────────────────────────
 
+#test
 fn test_batch_undo_reverts_all() {
   m = map_empty();
   s = undo_empty();
@@ -99,6 +105,7 @@ fn test_batch_undo_reverts_all() {
   assert(redo_depth(s) == 3, "redo has 3 entries");
 }
 
+#test
 fn test_batch_redo_reapplies_all() {
   m = map_empty();
   s = undo_empty();
@@ -114,6 +121,7 @@ fn test_batch_redo_reapplies_all() {
   assert(undo_depth(s) == 2, "undo stack has batch back");
 }
 
+#test
 fn test_mixed_standalone_and_batch() {
   m = map_empty();
   s = undo_empty();
@@ -141,6 +149,7 @@ fn test_mixed_standalone_and_batch() {
 
 // ── Recording editors ────────────────────────────────────────────
 
+#test
 fn test_set_height_with_undo() {
   m = map_empty();
   s = undo_empty();
@@ -150,6 +159,7 @@ fn test_set_height_with_undo() {
   assert(map_get_hex(m, 2, 3, 0).h_height == 0, "height undone");
 }
 
+#test
 fn test_adjust_height_with_undo() {
   m = map_empty();
   s = undo_empty();
@@ -162,6 +172,7 @@ fn test_adjust_height_with_undo() {
   assert(map_get_hex(m, 0, 0, 0).h_height == 3, "5-2=3");
 }
 
+#test
 fn test_place_and_remove_item_with_undo() {
   m = map_empty();
   s = undo_empty();
@@ -181,6 +192,7 @@ fn test_place_and_remove_item_with_undo() {
   assert(h3.h_item == 5, "place restored");
 }
 
+#test
 fn test_set_wall_with_undo() {
   m = map_empty();
   s = undo_empty();
@@ -197,6 +209,7 @@ fn test_set_wall_with_undo() {
 
 // ── Interaction: undo after heterogeneous edits ──────────────────
 
+#test
 fn test_mixed_edit_types_undo_in_reverse() {
   m = map_empty();
   s = undo_empty();

@@ -35,11 +35,13 @@ fn clean(d: text) {
 }
 
 // @FR-Path-Sep — the separator a program would build paths with.
+#test
 fn test_the_separator_is_a_slash() {
   assert(path_sep() == '/', "path_sep() answers {path_sep()}");
 }
 
 // @FR-Path-Sep — a directory loft hands the program: `/` only, no trailing separator.
+#test
 fn test_given_directories_carry_no_backslash() {
   for g in [temp_dir() ?? "", cache_dir() ?? "", directory(), source_dir()] {
     assert(!g.contains("\\"), "{g} holds a backslash");
@@ -48,6 +50,7 @@ fn test_given_directories_carry_no_backslash() {
 }
 
 // @FR-Path-Sep — the paths a directory listing hands back.
+#test
 fn test_a_listing_hands_back_slash_paths() {
   d = scratch("list");
   file("{d}/b.txt").write("b");
@@ -60,6 +63,7 @@ fn test_a_listing_hands_back_slash_paths() {
 }
 
 // @FR-Path-Case — a name means exactly its spelling; a second spelling is refused.
+#test
 fn test_case_is_part_of_the_name() {
   d = scratch("case");
   file("{d}/b.txt").write("lower");
@@ -72,6 +76,7 @@ fn test_case_is_part_of_the_name() {
 
 // @FR-Path-Name / @FR-Path-Refuse — a name some platform cannot hold is refused on every
 // platform, with the operation's own failure answer.
+#test
 fn test_a_name_is_written_the_same_everywhere() {
   d = scratch("names");
   for n in ["aux.txt", "a:b.txt", "q?.txt", "trail.", "LPT1", "x*y", "a|b"] {
@@ -86,6 +91,7 @@ fn test_a_name_is_written_the_same_everywhere() {
 // A file the program has read from can still be moved and deleted (Windows
 // refuses both while a handle is open), and `move` refuses an existing target on every
 // platform (its contract: FileResult.Other).
+#test
 fn test_a_read_file_can_be_moved_and_deleted() {
   d = scratch("held");
   write_bytes("{d}/held.bin", [48 as u8, 49 as u8, 50 as u8, 51 as u8]);
@@ -102,6 +108,7 @@ fn test_a_read_file_can_be_moved_and_deleted() {
 }
 
 // @FR-Path-Sep — a backslash separates, on every platform.
+#test
 fn test_a_backslash_separates() {
   d = scratch("sep");
   file("{d}/x.txt").write("x");
@@ -113,6 +120,7 @@ fn test_a_backslash_separates() {
 }
 
 // The environment's names as a program reads them.
+#test
 fn test_the_path_variable_is_spelled_path() {
   n = 0;
   for e in env_variables() { if e.name == "PATH" { n += 1; } }
@@ -121,6 +129,7 @@ fn test_the_path_variable_is_spelled_path() {
 
 // UTF-8 everywhere: a name and a content outside ASCII round-trip on every platform.  loft
 // text is UTF-8; Windows names are UTF-16 on disk, and the conversion is the runtime's.
+#test
 fn test_a_unicode_name_and_content_round_trip() {
   d = scratch("utf8");
   name = "ünï_ß_日本_😀.txt";

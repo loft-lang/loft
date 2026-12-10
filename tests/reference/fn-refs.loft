@@ -10,6 +10,7 @@ fn double_score(s: const Score) -> integer { s.value * 2 }
 fn double_it(x: integer) -> integer { x * 2 }
 fn apply(f: fn(integer) -> integer, x: integer) -> integer { f(x) }
 
+#test
 fn test_a_bare_name_is_a_fn_value() {
   some_score = Score { value: 21 };
   f = double_score;             // type: fn(const Score) -> integer
@@ -24,6 +25,7 @@ fn double(x: integer) -> integer { x * 2 }
 fn is_pos(x: integer) -> boolean { x > 0 }
 fn add(a: integer, b: integer) -> integer { a + b }
 
+#test
 fn test_named_refs_and_lambdas_are_interchangeable() {
   nums = [1, -2, 3];
   items = [1, 2, 3];

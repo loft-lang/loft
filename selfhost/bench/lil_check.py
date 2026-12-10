@@ -1511,12 +1511,18 @@ def main():
     ap.add_argument("--cache-audit", type=int, default=0, metavar="N",
                     help="re-derive every N-th verdict the cache answered, without the cache, and report any that differ")
     ap.add_argument("--write", action="store_true",
-                    help="update loft_in_loft.fails.tsv (prune newly passing programs and refresh reasons)")
+                    help="update loft_in_loft.fails.tsv (prune newly passing programs and refresh reasons); "
+                         "builds the stage tools at -O3 unless LOFT_LIL_STAGE_TOOL_BUILD says otherwise")
     o = ap.parse_args()
     if o.no_verdict_cache:
         os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
     if o.keep_stages:
         os.environ["LOFT_LIL_KEEP_STAGES"] = "1"
+    # A `--write` run rewrites the holdout list, so it runs the whole corpus or its failing
+    # part: the stage tools build at the shipped tier (`-O3`), whose longer build the faster
+    # run pays back.  An explicit `LOFT_LIL_STAGE_TOOL_BUILD` (`semantics` for `-O1`) is kept.
+    if o.write:
+        os.environ.setdefault("LOFT_LIL_STAGE_TOOL_BUILD", "ship")
     if o.cache_report_tsv and not o.cache_report:
         sys.exit("--cache-report-tsv needs --cache-report")
     STATS.on = bool(o.cache_report or o.cache_audit)

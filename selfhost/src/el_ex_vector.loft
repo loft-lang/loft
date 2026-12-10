@@ -24,6 +24,7 @@ use el_expressions;
 use el_ex_assign;
 use el_ex_place;
 use el_ex_call;
+use el_ex_format;
 use el_ex_null;
 use el_ex_pattern;
 use el_ex_object;
@@ -2500,7 +2501,7 @@ pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, ac
   if stack && dispatch_tp is TyCharacter {
     render += [el::cl(e, "OpAppendStackCharacter", [w, x.code])];
   } else {
-    el_ex_call::append_spec(e, vars, render, acc, x.code, x.tp, stack, el_ex_call::plain_fmt());
+    el_ex_format::append_spec(e, vars, render, acc, x.code, x.tp, stack, el_ex_format::plain_fmt());
   }
   if e.first_pass {
     for op in render {

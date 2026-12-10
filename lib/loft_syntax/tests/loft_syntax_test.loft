@@ -8,6 +8,7 @@ use syntax;
 use script;
 use diagnostics;
 
+#test
 fn test_parse_tokens_and_desugar_script() {
   src = [
     KwFn, Ident { name: "twice" }, LParen, Ident { name: "n" }, Colon, Ident { name: "integer" }, RParen,

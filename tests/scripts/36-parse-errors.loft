@@ -18,6 +18,7 @@
 // that arrived, which the older "should be <wanted> on <where>" wording did not.
 
 // @EXPECT_ERROR: expected integer, got boolean on argument 1 of call to pe_def
+#test
 fn test_wrong_parameter() {
   pe_def(true);
 }
@@ -36,6 +37,7 @@ fn pe_empty_ret(a: integer) -> integer {
 }
 
 // @EXPECT_ERROR: expected integer, got text on else
+#test
 fn test_wrong_if() {
   if 1 > 0 { 2 } else { "a" };
 }
@@ -43,17 +45,20 @@ fn test_wrong_if() {
 // --- Unknown names ---
 
 // @EXPECT_ERROR: Unknown variable 'a'
+#test
 fn test_unknown_var() {
   a == 1;
 }
 
 // @EXPECT_ERROR: Unknown variable 'cound'
+#test
 fn test_typo_var_name() {
   count = 0;
   cound + 1;
 }
 
 // @EXPECT_ERROR: Unknown variable 'a'
+#test
 fn test_use_before_define() {
   if a == 1 { panic("x"); }
   a = 1;
@@ -64,6 +69,7 @@ enum PEType {
 }
 
 // @EXPECT_ERROR: Unknown cast
+#test
 fn test_wrong_cast() {
   PEType.PEV1 as float;
 }
@@ -78,12 +84,14 @@ enum PENext {
 }
 
 // @EXPECT_ERROR: expected PEEType, got boolean on argument 1 of call to pe_typed_fn
+#test
 fn test_wrong_boolean() {
   pe_typed_fn(true);
 }
 fn pe_typed_fn(t: PEEType) {}
 
 // @EXPECT_ERROR: expected PENext, got PEEType on argument 1 of call to pe_next_fn
+#test
 fn test_mixed_enums() {
   pe_next_fn(PEEType.PEVal);
 }
@@ -103,6 +111,7 @@ struct PEKeyN {
 }
 
 // @EXPECT_ERROR: Cannot write to key field
+#test
 fn test_key_field() {
   s = PEKeyN { d: [
     PEKeyT { n: "a", v: 12 },
@@ -124,6 +133,7 @@ fn test_key_field() {
 // each of those shapes in `tests/scripts/934-unresolved-name-reports-itself.loft`; this
 // line keeps the comparison, which is where it was filed from.
 // @EXPECT_ERROR: Unknown variable 'PEUnknown'
+#test
 fn test_undefined_enum() {
   v: PEEType = PEVal;
   v > PEUnknown;
@@ -134,11 +144,13 @@ fn test_undefined_enum() {
 // forward reference resolves and gets its size), but it was accepted silently and
 // `sizeof` answered `null` (loft#933).
 // @EXPECT_ERROR: Expect a variable or type after sizeof
+#test
 fn test_unknown_sizeof() {
   sizeof();
 }
 
 // @EXPECT_ERROR: Undefined type PEUnknownType — sizeof needs a variable or a declared type
+#test
 fn test_sizeof_undeclared_name() {
   sizeof(PEUnknownType);
 }
@@ -146,6 +158,7 @@ fn test_sizeof_undeclared_name() {
 // `type_name` reads its argument the same way and was silent in the same case, rendering
 // `null` as if that were the name of a type.
 // @EXPECT_ERROR: Undefined type PEUnknownName — type_name needs a variable or a declared type
+#test
 fn test_type_name_undeclared_name() {
   type_name(PEUnknownName);
 }
@@ -153,12 +166,14 @@ fn test_type_name_undeclared_name() {
 // --- Loop mutation guards ---
 
 // @EXPECT_ERROR: Cannot add elements
+#test
 fn test_add_to_iterated_vector() {
   v = [1, 2, 3];
   for _e in v { v += [4]; }
 }
 
 // @EXPECT_ERROR: Cannot add elements
+#test
 fn test_add_to_outer_loop() {
   v = [1, 2, 3];
   for _e in v {
@@ -169,6 +184,7 @@ fn test_add_to_outer_loop() {
 // --- If-expression errors ---
 
 // @EXPECT_ERROR: If-expression produces a value but has no else
+#test
 fn test_if_expr_without_else() {
   x = if true { 42 };
   println("{x}");
@@ -200,6 +216,7 @@ struct PEIdxDb {
 // it was written against is separately named as a for-loop iterator rather than a value.
 // @EXPECT_ERROR: Cannot assign null to a partial-key lookup
 // @EXPECT_ERROR: a keyed partial-key match is a `for`-loop iterator, not a value
+#test
 fn test_partial_key_null_assign() {
   db = PEIdxDb { pe_map: [
     PEIdxElm { pe_id: 1, pe_cat: "a", pe_score: 10 },
@@ -214,6 +231,7 @@ fn pe_ref_fill(pe_rv: &vector<integer>) {
 }
 
 // @EXPECT_ERROR: Cannot pass a literal or expression to a '&' parameter
+#test
 fn test_literal_to_ref_param() {
   pe_ref_fill([]);
 }
@@ -221,6 +239,7 @@ fn test_literal_to_ref_param() {
 // --- P85c: struct / enum / named fn inside a function body ---
 
 // @EXPECT_ERROR: 'struct' definitions must be at file scope
+#test
 fn test_p85c_struct_inside_fn() {
   struct PeInner {
     pe_v: integer,
@@ -229,6 +248,7 @@ fn test_p85c_struct_inside_fn() {
 }
 
 // @EXPECT_ERROR: 'enum' definitions must be at file scope
+#test
 fn test_p85c_enum_inside_fn() {
   enum PeInner {
     PeA,
@@ -238,6 +258,7 @@ fn test_p85c_enum_inside_fn() {
 }
 
 // @EXPECT_ERROR: 'fn' definitions must be at file scope
+#test
 fn test_p85c_named_fn_inside_fn() {
   fn pe_inner() -> integer {
     5
@@ -265,6 +286,7 @@ struct PeParS {
 // never gets a type and the body's `x.a` reads an unresolved name.
 // @EXPECT_ERROR: par(...) requires a vector
 // @EXPECT_ERROR: Unknown variable 'x'
+#test
 fn test_par_over_non_iterable() {
   s = PeParS { a: 1 };
   for x in s par(r = pe_double(x.a), 2) { print("{r}"); }
@@ -282,6 +304,7 @@ fn pe_capturing(x: integer) -> fn(integer) -> integer {
 // never established, which is the cascade.
 // @EXPECT_ERROR: cannot return a capturing closure
 // @EXPECT_ERROR: Field of unknown variable
+#test
 fn test_par_capturing_closure() {
   for i in 0..3 par(f = pe_capturing(i), 2) { print("{f(10)}"); }
 }
@@ -297,6 +320,7 @@ fn pe_takes_int(v: integer) -> integer { return v * 100; }
 // A constant where the element belongs: the worker ran on the ELEMENT, so `w` held the
 // item (1, 2) and never 5.
 // @EXPECT_ERROR: its first argument is the loop element
+#test
 fn test_par_first_arg_constant() {
   rows = [1, 2];
   for a in rows par(w = pe_double(5), 2) { print("{w}"); }
@@ -305,6 +329,7 @@ fn test_par_first_arg_constant() {
 // A different variable of the same type — the type check cannot separate this one, only
 // the identity of the argument can.
 // @EXPECT_ERROR: its first argument is the loop element
+#test
 fn test_par_first_arg_other_variable() {
   other = 50;
   rows = [1, 2];
@@ -319,6 +344,7 @@ fn test_par_first_arg_other_variable() {
 // compiled and answered `tag * 100`.
 // @EXPECT_ERROR: its first argument is the loop element
 // @EXPECT_ERROR: receives the loop element, but expected integer, got PeSq
+#test
 fn test_par_first_arg_element_field() {
   rows = [PeSq { tag: 1, n: 7 }, PeSq { tag: 2, n: 9 }];
   for a in rows par(w = pe_takes_int(a.n), 2) { print("{w}"); }
@@ -329,6 +355,7 @@ fn test_par_first_arg_element_field() {
 // accepted it and reinterpreted the record.  `formal/concurrency.md` (C-Det) makes the
 // two forms observably equal, so the par path has to refuse what the sequential one does.
 // @EXPECT_ERROR: receives the loop element, but expected integer, got PeSq
+#test
 fn test_par_first_param_type_mismatch() {
   rows = [PeSq { tag: 1, n: 7 }];
   for a in rows par(w = pe_takes_int(a), 2) { print("{w}"); }
@@ -336,6 +363,7 @@ fn test_par_first_param_type_mismatch() {
 
 // No parameter at all, so nothing can receive the element.
 // @EXPECT_ERROR: it declares no parameters
+#test
 fn test_par_worker_without_parameters() {
   rows = [1, 2];
   for a in rows par(w = pe_ctx(), 2) { print("{w}"); }

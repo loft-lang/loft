@@ -37,20 +37,24 @@ fn size_of(self: P) -> integer { 2 + self.x * 0 }
 fn size_of(self: Res) -> integer { 1 + len(self.log) }
 fn total<T: Sized>(v: vector<T>) -> integer { s = 0; for e in v { s += e.size_of(); } s }
 
+#test
 fn test_free() { assert(twice(21) == 42, "twice: got {twice(21)}"); }
 
+#test
 fn test_self_method() {
   p = P { x: 3, y: 4 };
   assert(p.norm1() == 7, "norm1 method: got {p.norm1()}");
   assert(norm1(p) == 7, "norm1 as a free call: got {norm1(p)}");
 }
 
+#test
 fn test_both() {
   p = P { x: 3, y: 4 };
   assert(p.magnitude() == 25, "both as method: got {p.magnitude()}");
   assert(magnitude(p) == 25, "both as free fn: got {magnitude(p)}");
 }
 
+#test
 fn test_nullable_overload() {
   p = P { x: 1, y: 2 };
   q: P? = null;
@@ -60,18 +64,21 @@ fn test_nullable_overload() {
   assert(r.label() == "some 5", "present τ? receiver takes the τ? overload: got {r.label()}");
 }
 
+#test
 fn test_base_fallback() {
   r: P? = P { x: 5, y: 6 };
   a = r.area();
   assert(a == 30, "τ? receiver falls back to the τ method: got {a}");
 }
 
+#test
 fn test_stdlib_type_extended() {
   s = "hi";
   assert(s.shout() == "hi!", "user method on text: got {s.shout()}");
   assert(shout(s) == "hi!", "and as a free call: got {shout(s)}");
 }
 
+#test
 fn test_operator_method() {
   a = P { x: 1, y: 2 };
   b = P { x: 10, y: 20 };
@@ -79,12 +86,14 @@ fn test_operator_method() {
   assert(c.x == 11 && c.y == 22, "user OpAdd: got {c.x},{c.y}");
 }
 
+#test
 fn test_to_text_hook() {
   p = P { x: 7, y: 8 };
   s = "{p}";
   assert(s == "<7;8>", "to_text hook: got {s}");
 }
 
+#test
 fn test_bound_stubs() {
   ps: vector<P> = [P { x: 0, y: 0 }, P { x: 1, y: 1 }];
   rs: vector<Res> = [Res { id: 1, log: "abc" }];

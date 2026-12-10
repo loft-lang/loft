@@ -9,6 +9,7 @@ struct Row { nr: integer, name: text, v: integer }
 struct Entry { name: text, value: integer }
 struct Table { data: hash<Entry[name]> }
 
+#test
 fn test_assigning_null_at_a_key_removes_the_element() {
   h: hash<Item[key]> = [Item { key: 1, n: "a" }, Item { key: 2, n: "b" }];
   idx: index<Row[nr, name]> = [Row { nr: 1, name: "x", v: 5 }];
@@ -22,6 +23,7 @@ fn test_assigning_null_at_a_key_removes_the_element() {
   assert(len(h) == 1 and len(idx) == 0 and len(s) == 0, "each removal went by its key");
 }
 
+#test
 fn test_a_sorted_walk_goes_in_key_order_and_rev_reverses_it() {
   sorted_col: sorted<Item[key]> = [Item { key: 3, n: "c" }, Item { key: 1, n: "a" }, Item { key: 2, n: "b" }];
   fwd = "";
@@ -31,6 +33,7 @@ fn test_a_sorted_walk_goes_in_key_order_and_rev_reverses_it() {
   assert(fwd == "abc" and bwd == "cba", "key order both ways");
 }
 
+#test
 fn test_a_lookup_is_a_test_and_a_miss_is_null() {
   h: hash<Item[key]> = [Item { key: 4, n: "d" }];
   idx: index<Row[nr, name]> = [Row { nr: 42, name: "foo", v: 5 }];
@@ -43,6 +46,7 @@ fn test_a_lookup_is_a_test_and_a_miss_is_null() {
   assert(idx[42, "bar"] == null, "a miss is null");
 }
 
+#test
 fn test_the_key_comes_from_the_declared_type() {
   // As a local variable — the type annotation supplies the key:
   h: hash<Entry[name]> = [];
@@ -59,6 +63,7 @@ fn test_the_key_comes_from_the_declared_type() {
   assert((t.data["y"].value ?? -1) == 2, "the field's declared key serves the lookup");
 }
 
+#test
 fn test_assignment_replaces_a_collection_field_and_plus_equals_appends() {
   t = Table { data: [Entry { name: "x", value: 1 }] };
   t.data = [Entry { name: "y", value: 2 }];  // REPLACES — the old contents are freed

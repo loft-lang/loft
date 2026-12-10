@@ -6,11 +6,13 @@
 // @FR-F-Rec: `first`/`second` recurse mutually, each call in its own frame (12).
 
 // @EXPECT_WARNING: Division by constant zero
+#test
 fn test_div_by_const_zero() {
   r = 2 / 0 ?? null;
 }
 
 // @EXPECT_WARNING: Modulo by constant zero
+#test
 fn test_rem_by_const_zero() {
   r = 5 % 0 ?? null;
 }
@@ -19,6 +21,7 @@ fn append_ch(ch: character) -> text {
   "abc_de" + ch
 }
 
+#test
 fn test_append_fn() {
   // Uses text + character (workaround for #90: text first)
   assert(append_ch('x') == "abc_dex", "append fn");
@@ -30,6 +33,7 @@ fn append_str(ch: character) -> text {
   s
 }
 
+#test
 fn test_append_str() {
   assert(append_str('x') == "abc_dex", "append str");
 }
@@ -44,6 +48,7 @@ fn routine() -> integer {
   b
 }
 
+#test
 fn test_continue_loop() {
   assert(routine() == 13, "continue loop");
 }
@@ -62,6 +67,7 @@ fn void_routine(a: integer) {
 //
 // Labelling names a loop VARIABLE, so a `while` — which has none — cannot be named.
 // It can still be escaped: see the companion below.
+#test
 fn test_inner_loop() {
   s = "";
   for i in 0..10 {
@@ -77,6 +83,7 @@ fn test_inner_loop() {
   );
 }
 
+#test
 fn test_labelled_break_leaves_a_while() {
   // A `while` cannot be NAMED by a labelled form (it has no loop variable), but a
   // labelled break crosses one on its way out of the `for` that encloses it.
@@ -112,6 +119,7 @@ fn second(s: ExState, c: integer) -> integer {
   if s != ExHalt { first(s, c + 1) } else { 1 + c }
 }
 
+#test
 fn test_recursion() {
   assert(first(ExStart, 0) == 12, "recursion");
 }

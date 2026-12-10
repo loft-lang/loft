@@ -41,6 +41,7 @@ fn always_borrow(s: M, i: integer) -> M { s }
 fn always_mint(s: M, i: integer) -> M { M { x: i } }
 
 // The defect: the borrow arm hands back the destination's own store.
+#test
 fn test_a_conditional_borrow_assigned_into_its_own_binding() {
   c: M = M { x: 5 };
   c = cond(c, 2);            // mints x=2
@@ -50,6 +51,7 @@ fn test_a_conditional_borrow_assigned_into_its_own_binding() {
 
 // The same over a loop: the mint iterations were always right, so a spot check of one
 // iteration would have passed while every borrow iteration read 0.
+#test
 fn test_every_borrow_iteration_keeps_the_previous_value() {
   c: M = M { x: 5 };
   seen = 0;
@@ -68,6 +70,7 @@ fn test_every_borrow_iteration_keeps_the_previous_value() {
 // and the bind can go, which would leave the cell with no prior store to displace — a control
 // that no longer controls anything.  (`d: M = c` would not have shared `c`'s store either:
 // `@FR-B-Copy` makes that bind a COPY.)
+#test
 fn test_a_different_local_from_the_witness_still_materialises() {
   c: M = M { x: 5 };
   d: M = M { x: 99 };
@@ -78,6 +81,7 @@ fn test_a_different_local_from_the_witness_still_materialises() {
 
 // The borrow arm returns a store that is NOT the destination's — the copy leg is correct
 // here and must stay reached.
+#test
 fn test_a_borrow_of_another_local_is_still_copied() {
   c: M = M { x: 5 };
   t: M = M { x: 77 };
@@ -86,6 +90,7 @@ fn test_a_borrow_of_another_local_is_still_copied() {
 }
 
 // A fresh destination — clean before the fix, and must stay clean.
+#test
 fn test_a_fresh_destination_is_unaffected() {
   a: M = M { x: 5 };
   b = cond(a, 3);
@@ -93,12 +98,14 @@ fn test_a_fresh_destination_is_unaffected() {
 }
 
 // The two unconditional shapes, which take the plain-return arm rather than the witnessed one.
+#test
 fn test_an_unconditional_borrow_passes_through() {
   c: M = M { x: 5 };
   c = always_borrow(c, 3);
   assert(c.x == 5, "unconditional borrow: got {c.x}, want 5");
 }
 
+#test
 fn test_an_unconditional_mint_still_displaces() {
   c: M = M { x: 5 };
   c = always_mint(c, 3);

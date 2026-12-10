@@ -18,6 +18,7 @@ fn greet(name: text?) -> text {
   shout(name)                         // name reads as text here
 }
 
+#test
 fn test_a_null_test_that_leaves_narrows() {
   assert(describe("ada") == "ada!", "present");
   assert(describe(null) == "nobody", "absent");

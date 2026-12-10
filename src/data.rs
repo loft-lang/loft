@@ -4974,6 +4974,9 @@ pub struct Definition {
     /// name, as the bare call always has.  A marker on the declaration, never a name test.
     /// Persisted through the IR store (`DEF_BUILTIN`), mirrored in `selfhost/src/ir.loft`.
     pub builtin: bool,
+    /// @FR-F-Test (C23-R10) — written `#test`: a zero-parameter function the test runner and a
+    /// program without `main` run as a test.  Persisted through the IR store (`DEF_TEST_MARK`).
+    pub test_mark: bool,
     /// @PLN182 — written `operator` in place of `fn`: a call of this method is what an
     /// operator form on its `self` type reaches (`a < b` → `compare`).  A plain `fn` of the
     /// same name is an ordinary method.  Persisted through the IR store (`DEF_OPERATOR_FORM`), so
@@ -8132,6 +8135,7 @@ impl Data {
             instance_of: u32::MAX,
             instance_args: Vec::new(),
             builtin: false,
+            test_mark: false,
             operator_form: false,
             returned_const: false,
             returned_ref: false,
@@ -13681,6 +13685,40 @@ impl Data {
 
     /// Get the corresponding number from a definition on name.
     /// This will test both the own source file or the standard library data.
+    /// @FR-F-Test (C23-R10) — the functions a program without `main` runs, the same on every
+    /// backend (C23-D1): the program's own zero-parameter functions, narrowed to its tests
+    /// ([`Self::narrow_to_tests`]).  A `#native` import has no loft body, and an iterator
+    /// is a generator, not a run.
+    #[must_use]
+    pub fn program_tests(&self) -> Vec<u32> {
+        let mut fns: Vec<u32> = (0..self.definitions())
+            .filter(|&d| {
+                let def = self.def(d);
+                matches!(def.def_type, DefType::Function)
+                    && def.source == MAIN_SOURCE
+                    && def.name.starts_with("n_")
+                    && !def.is_compiler_written_fn()
+                    && def.native.is_empty()
+                    && def.attributes.is_empty()
+                    && !matches!(def.returned.base(), Type::Iterator(..))
+            })
+            .collect();
+        self.narrow_to_tests(&mut fns);
+        fns
+    }
+
+    /// @FR-F-Test (C23-R10) — of a file's runnable functions, the tests: the ones marked
+    /// `#test` when it marks any.  A file that marks none narrows to its zero-parameter
+    /// `test_*` functions, each drawing `test-by-name` advice; with neither, every function
+    /// stays — a script run through its functions.
+    pub fn narrow_to_tests(&self, fns: &mut Vec<u32>) {
+        if fns.iter().any(|&d| self.def(d).test_mark) {
+            fns.retain(|&d| self.def(d).test_mark);
+        } else if fns.iter().any(|&d| self.def(d).name.starts_with("n_test_")) {
+            fns.retain(|&d| self.def(d).name.starts_with("n_test_"));
+        }
+    }
+
     #[must_use]
     pub fn def_nr(&self, name: &str) -> u32 {
         let d = self
@@ -13690,12 +13728,12 @@ impl Data {
         // `@FR-F-Std` (C23-R6) — a stdlib item that is not `pub` is the compiler's: a program
         // or library may define the same name for itself ([`Self::written_nr`] reaches that),
         // and the compiler's lookup still answers the stdlib's.
-        if d != u32::MAX && self.definitions[d as usize].source != STD_SOURCE {
-            if let Some(s) = self.def_names.get(name, STD_SOURCE)
-                && !self.definitions[s as usize].pub_visible
-            {
-                return s;
-            }
+        if d != u32::MAX
+            && self.definitions[d as usize].source != STD_SOURCE
+            && let Some(s) = self.def_names.get(name, STD_SOURCE)
+            && !self.definitions[s as usize].pub_visible
+        {
+            return s;
         }
         d
     }

@@ -7,6 +7,7 @@
 
 use web;
 
+#test
 fn test_pack_u8_roundtrip() {
   web::pack_reset();
   web::pack_u8(0x41);
@@ -17,6 +18,7 @@ fn test_pack_u8_roundtrip() {
   assert(s[1] == 'B', "byte 1 = B");
 }
 
+#test
 fn test_pack_u16_le() {
   web::pack_reset();
   web::pack_u16_le(0x4142);
@@ -27,6 +29,7 @@ fn test_pack_u16_le() {
   assert(s[1] == 'A', "byte 1 = A (0x41)");
 }
 
+#test
 fn test_pack_u32_le() {
   web::pack_reset();
   web::pack_u32_le(0x41424344);
@@ -36,6 +39,7 @@ fn test_pack_u32_le() {
   assert(s[3] == 'A', "byte 3 = A");
 }
 
+#test
 fn test_pack_reset_clears() {
   web::pack_reset();
   web::pack_u8(0x41);

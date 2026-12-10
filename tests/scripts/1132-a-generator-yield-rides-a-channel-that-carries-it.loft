@@ -30,6 +30,7 @@ struct Ck { k: integer, v: integer }
 
 // A KEYED collection yielded from a loop body: the lazy lowering's `__y` placeholder must be
 // typed by the same `data::is_dbref` its channel selection used.
+#test
 fn test_a_keyed_yield_from_a_loop_body() {
   seen = 0;
   elements = 0;
@@ -53,6 +54,7 @@ fn keyed_gen(n: integer) -> iterator<hash<Ck[k]>> {
 // elements' images FLAT, is `native_yield_channel.rs`'s to pin), so the values are the
 // author's, not the last iteration's.  A per-element check, because a length can never
 // witness an element.
+#test
 fn test_a_by_value_tuple_from_a_loop_body() {
   ints = 0;
   floats = 0.0;
@@ -77,6 +79,7 @@ fn tuple_gen(k: integer) -> iterator<(integer, float, boolean, character)> {
 // A tuple with a BOOLEAN member, straight-line.  The consumer rebuilds the tuple into a
 // Variable position, where @PLN17 says a boolean is the tri-state `u8`; reading the slot back
 // as a bare `bool` typed the rebuild against nothing.
+#test
 fn test_a_boolean_tuple_member_reads_back() {
   seen = 0;
   for t in bool_gen() {

@@ -1,6 +1,7 @@
 // Tests for slope + wall-direction recording editors.
 use moros_editor::*;
 
+#test
 fn test_wall_dir_with_undo_local() {
   m = map_empty();
   s = undo_empty();
@@ -12,6 +13,7 @@ fn test_wall_dir_with_undo_local() {
   assert(map_get_hex(m, 5, 5, 0).h_wall_ne == 0, "NE wall undone");
 }
 
+#test
 fn test_wall_dir_with_undo_neighbour() {
   m = map_empty();
   s = undo_empty();
@@ -23,6 +25,7 @@ fn test_wall_dir_with_undo_neighbour() {
   assert(map_get_hex(m, 5, 6, 0).h_wall_n == 0, "S wall undone on neighbour");
 }
 
+#test
 fn test_slope_path_with_undo() {
   m = map_empty();
   s = undo_empty();
@@ -37,6 +40,7 @@ fn test_slope_path_with_undo() {
   assert(undo_depth(s) == 0, "all undone");
 }
 
+#test
 fn test_slope_path_with_undo_redo() {
   m = map_empty();
   s = undo_empty();

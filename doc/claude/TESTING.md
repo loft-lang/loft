@@ -413,8 +413,9 @@ on each backend — a move in a cell nobody expected is the finding.
    annotated `@EXPECT_FAIL` tolerate panics.
 
    **The CLI runner's rule is not this one** (loft#1010).  `loft --tests` / `loft test`
-   run only the `test_*` functions of a file that names any; only a file that names none
-   has every zero-parameter function run and counted, `main` included
+   run only the `#test` functions of a file that marks any (`@FR-F-Test`; in this release
+   a file that marks none still narrows to its `test_*`); only a file with neither has every
+   zero-parameter function run and counted, `main` included
    ([LOFT_TEST.md § Writing tests](LOFT_TEST.md#writing-tests)).  The two rules are not
    interchangeable, which is why loft#1010 is a decision rather than a patch.
 6. In debug builds, writes a bytecode dump to `tests/dumps/<filename>.txt` first.
@@ -808,7 +809,7 @@ refused.  The C's coverage is what makes it stable, so a test:
 **The comprehensive language suite lives OUTSIDE this repository** (@PLN193):
 `loft-lang/loft-suite`, one cell per program under the formal rule it cites
 (`rules/<chapter>/<rule>/<file>.loft`), with the inherited unclaimed corpus in its `attic/`.
-Every cell is a self-contained loft program — its `fn main()` or its `test_*` functions
+Every cell is a self-contained loft program — its `fn main()` or its `#test` functions
 assert correct behaviour, no HTML generation, no `@NAME`/`@TITLE` headers — run through
 `loft --tests` on both backends, with the leak gate armed (`LOFT_LEAK_CHECK=1`).  It runs
 here by `make suite ARGS="@FR-B-Copy --mode both"` against the checkout beside this tree,
@@ -937,9 +938,10 @@ tools, `lil_elab --batch-tests` and `lil_middle --batch-close`; Rust's own runs 
 share.  Any edit under `selfhost/` or `lib/loft_*` changes those tools, so the next run is
 uncached: iterate on the cells a change is about (`lil_check.py <file.loft>…`, `--changed
 [BASE]`, `--shard K/N`), and run the whole corpus once, at the end, with `--write`.  The tools
-build at the semantics tier (`-O1`, named frames); `LOFT_LIL_STAGE_TOOL_BUILD=ship` builds them
-at the shipped tier (`-O3`), which takes several times longer to build and runs a shard well
-over a third faster.  It pays for a whole-corpus run, not for a handful of cells.
+build at the semantics tier (`-O1`, named frames), except in a `--write` run, which builds them
+at the shipped tier (`-O3`): several times longer to build, a shard well over a third faster,
+which pays for a whole-corpus run and not for a handful of cells.
+`LOFT_LIL_STAGE_TOOL_BUILD` overrides either way (`ship` or `semantics`).
 
 ### Known language quirks affecting test authoring
 

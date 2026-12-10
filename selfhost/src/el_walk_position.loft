@@ -2262,6 +2262,10 @@ fn walk_decline_reason(
   if has_cursor_remove { return "move_cursor"; }
   if len(src_places) == 0 { return ""; }
 
+  // `@FR-I-Remove` — the plain step answers a walk's own removal by stepping the index back,
+  // which a second removal in one pass would read as the element before: one that can run
+  // twice is a move the plain walk follows (`el_walk_places`), which knows the element is
+  // gone and removes nothing then.
   has_whole_last = false;
   if !kind.is_slice {
     for s in raw_body {
@@ -2269,6 +2273,9 @@ fn walk_decline_reason(
         has_whole_last = true;
         break;
       }
+    }
+    if !has_whole_last && el_walk_places::own_removal_may_repeat(raw_body, kind.iter_var, env.op_ids.op_remove) {
+      has_whole_last = true;
     }
   }
 

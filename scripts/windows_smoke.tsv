@@ -218,6 +218,7 @@ selfhost/bench/cgen_one.sh	--help
 selfhost/bench/cgen_run.sh	--help
 selfhost/bench/cgen_survey.py	--help
 selfhost/bench/fill_speed.sh	--help
+selfhost/bench/holdout_worklist.py	--help
 selfhost/bench/lil_check.py	--help
 selfhost/bench/lil_front_driver.py	--help
 selfhost/bench/lil_loft.py	--help

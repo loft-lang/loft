@@ -33,6 +33,7 @@ pub fn p178_router(dummy: integer, tools: &P178FakeTools) -> P178Ui {
   rc
 }
 
+#test
 fn test_captures_correctly() {
   ft = P178FakeTools { ft_cur: 0 };
   p178_router(99, ft);

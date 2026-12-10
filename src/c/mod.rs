@@ -6098,27 +6098,10 @@ pub fn has_entry(data: &Data) -> bool {
     data.def_nr("n_main") < data.definitions() || !test_functions(data).is_empty()
 }
 
-/// The program's tests, the way `loft --tests` picks them: its own zero-parameter functions,
-/// only the `test_*` ones when it names any.
+/// The program's tests, the way `loft --tests` picks them (@FR-F-Test, C23-D1: the
+/// interpreter's run of a program without `main` asks the same question).
 fn test_functions(data: &Data) -> Vec<u32> {
-    let mut fns: Vec<u32> = (0..data.definitions())
-        .filter(|&d| {
-            let def = data.def(d);
-            matches!(def.def_type(), DefType::Function)
-                && def.source == crate::data::MAIN_SOURCE
-                && def.name().starts_with("n_")
-                && !def.is_compiler_written_fn()
-                && def.attributes().is_empty()
-                && !matches!(def.returned().base(), Type::Iterator(..))
-        })
-        .collect();
-    if fns
-        .iter()
-        .any(|&d| data.def(d).name().starts_with("n_test_"))
-    {
-        fns.retain(|&d| data.def(d).name().starts_with("n_test_"));
-    }
-    fns
+    data.program_tests()
 }
 
 /// A program without `main` is run as its tests: a C `main` that runs each, catches a failed
