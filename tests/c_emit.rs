@@ -10076,3 +10076,167 @@ fn a_unit_with_loft_lines_is_the_plain_unit_plus_its_line_markers() {
         "the refusal names the flag it belongs to"
     );
 }
+
+/// Emit `src` as C, compile it with `flags` and run it with `args`: its standard output.
+fn c_run(name: &str, src: &str, flags: &[&str], args: &[&str]) -> (String, String) {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch(name);
+    let file = dir.join(format!("{name}.loft"));
+    fa::write(&file, src).expect("write program");
+    let c = dir.join(format!("{name}.c"));
+    let emit = loft::platform::process::harness_command(loft)
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(&file)
+        .output()
+        .expect("run loft --emit-c");
+    assert!(
+        emit.status.success(),
+        "{name} is carried: {}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let exe = dir.join(format!("{name}-{}", flags.len()));
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=gnu11", "-O2"])
+        .args(flags)
+        .arg(&c)
+        .arg("-o")
+        .arg(&exe)
+        .args(["-lm", "-pthread", "-ldl"])
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "{name}: cc rejected the C:\n{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let out = loft::platform::process::harness_command(&exe)
+        .args(args)
+        .current_dir(&dir)
+        .output()
+        .expect("run the C program");
+    assert!(out.status.success(), "{name}: the C program failed");
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        fa::read_to_string(&c).expect("read the unit"),
+    )
+}
+
+/// plans/244 C1 and C2: a call's scratch is in its frame up to a bound — a split table's 32
+/// pieces, a struct parse's 8 frames, a prepend's 256 bytes, a `#c` text argument's 512 — and a
+/// buffer past it comes from the context's kept blocks, at the block's real size.  Each case
+/// runs just below, at and past its bound, three times over, so the later rounds are served by
+/// blocks the first ones gave back; the answers are hand-computed, with the kept blocks on and
+/// with them off (`-DLOFT_POISON` turns them off, as it turns off the text pool).
+#[test]
+fn a_scratch_past_its_frame_room_and_a_kept_block_answer_as_the_heap_did() {
+    if !have_cc() {
+        return;
+    }
+    let src = "pub fn c_strlen(s: text) -> integer;   #c \"strlen\" \"size_t(const char*)\"\n\
+        struct N1 { x: integer, n: N2 }\n struct N2 { x: integer, n: N3 }\n\
+        struct N3 { x: integer, n: N4 }\n struct N4 { x: integer, n: N5 }\n\
+        struct N5 { x: integer, n: N6 }\n struct N6 { x: integer, n: N7 }\n\
+        struct N7 { x: integer, n: N8 }\n struct N8 { x: integer, n: N9 }\n\
+        struct N9 { x: integer, n: N10 }\n struct N10 { x: integer }\n\
+        pub enum Op { Ins { pub at: integer, pub str: text }, Del { pub from: integer } }\n\
+        fn reps(k: integer) -> text {\n  r = \"\";\n  for _ in 0..k { r += \"a\"; }\n  return r;\n}\n\
+        fn pieces(k: integer) -> text {\n  r = \"\";\n  for i in 0..k {\n    if i > 0 { r += \",\"; }\n    r += \"p{i}\";\n  }\n  return r;\n}\n\
+        fn split_ends(t: text) -> text {\n  parts = t.split(',');\n  return \"{len(parts)}:{parts[0]}:{parts[-1]}\";\n}\n\
+        fn grp(k: integer, base: integer) -> vector<Op> {\n  ops: vector<Op> = [];\n  \
+          for i in 0..k { ops += [Ins { at: base + i, str: \"s{base + i}\" }]; }\n  ops\n}\n\
+        fn at_of(o: Op) -> integer {\n  if o is Ins { at } { return at; }\n  -1\n}\n\
+        fn prepend(k: integer) -> text {\n  result: vector<Op> = [];\n  for round in 0..2 {\n    \
+          g = grp(if round == 0 { 3 } else { k }, if round == 0 { 1000 } else { 0 });\n    \
+          tmp: vector<Op> = [];\n    tmp += g;\n    tmp += result;\n    result = tmp;\n  }\n  \
+          return \"{len(result)}:{at_of(result[0])}:{at_of(result[k - 1])}:{at_of(result[k])}:{at_of(result[-1])}\";\n}\n\
+        fn nest(depth: integer, k: integer) -> text {\n  \
+          if k == depth { return \"{{\\\"x\\\":{k}}}\"; }\n  \
+          return \"{{\\\"x\\\":{k},\\\"n\\\":\" + nest(depth, k + 1) + \"}}\";\n}\n\
+        fn main() {\n  for _ in 0..3 {\n    \
+          for k in [0, 511, 512, 513, 9000] { println(\"strlen {k} {c_strlen(reps(k))}\"); }\n    \
+          for k in [31, 32, 33, 65, 700] { println(\"split {k} {split_ends(pieces(k))}\"); }\n    \
+          for k in [1, 33, 200] { println(\"prepend {k} {prepend(k)}\"); }\n    \
+          v = N1.parse(nest(10, 1));\n    \
+          println(\"nest {v.x} {v.n.x} {v.n.n.n.n.n.n.n.n.x} {v.n.n.n.n.n.n.n.n.n.x}\");\n  }\n}\n";
+    let mut want = String::new();
+    for _ in 0..3 {
+        for k in [0, 511, 512, 513, 9000] {
+            let _ = writeln!(want, "strlen {k} {k}");
+        }
+        for k in [31, 32, 33, 65, 700] {
+            let _ = writeln!(want, "split {k} {k}:p0:p{}", k - 1);
+        }
+        for k in [1, 33, 200] {
+            let _ = writeln!(want, "prepend {k} {}:0:{}:1000:1002", k + 3, k - 1);
+        }
+        want.push_str("nest 1 2 9 10\n");
+    }
+    for flags in [&[][..], &["-DLOFT_POISON"][..]] {
+        let (out, unit) = c_run("frame-scratch", src, flags, &[]);
+        assert_eq!(out, want, "{flags:?}");
+        // Each bound is reached through the path it guards, or the case proves nothing.
+        for path in [
+            "loft_cstr_in(cx",
+            "loft_stab_fill(cx",
+            "loft_vec_prepend(cx",
+            "loft_record_from_text(cx",
+        ] {
+            assert!(unit.contains(path), "the unit reaches {path}");
+        }
+    }
+}
+
+/// `(R-Transient)`: a site that marks the arena gives the mark back when it returns.  The IR
+/// frees a root's backing store, not the root, so the release at the root's free never came,
+/// and every call left its runs in the arena: a function called once per frame grew the
+/// process by a block each call.  Counted with the allocation probe (Linux): the blocks still
+/// live when the program ends are the same after 10 calls and after 40.  Hand-computed:
+/// `straight` answers 3000 and `in_if` 3000 + 2999, so 8999 a round.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_site_gives_its_arena_back_when_it_returns() {
+    if !have_cc() {
+        return;
+    }
+    let src = "struct Run { str: text, style: integer }\n\
+        fn runs(k: integer) -> vector<Run> {\n  out: vector<Run> = [];\n  \
+          for i in 0..k { out += [Run { str: \"r{i}\", style: i }]; }\n  return out;\n}\n\
+        fn straight(k: integer) -> integer {\n  r = runs(k);\n  return len(r);\n}\n\
+        fn in_if(k: integer) -> integer {\n  t = 0;\n  if k > 0 {\n    r = runs(k);\n    \
+          t = len(r) + (r[k - 1]?).style;\n  }\n  return t;\n}\n\
+        fn main(args: vector<text>) {\n  n = (args[0] as integer?) ?? 0;\n  s = 0;\n  \
+          for _ in 0..n { s += straight(3000) + in_if(3000); }\n  println(\"{s}\");\n}\n";
+    let probe = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("bench/portal/alloc_probe.c");
+    let probe = probe.to_string_lossy().into_owned();
+    let flags = [
+        "-no-pie",
+        probe.as_str(),
+        "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=clock_gettime",
+    ];
+    let live_after = |n: &str| {
+        let dir = scratch("arena-back");
+        let trace = dir.join(format!("probe-{n}.txt"));
+        // SAFETY: the test sets the probe's output file and spawns; nothing reads it meanwhile.
+        unsafe { std::env::set_var("LOFT_ALLOC_PROBE_OUT", &trace) };
+        let (out, unit) = c_run("arena-back", src, &flags, &[n]);
+        unsafe { std::env::remove_var("LOFT_ALLOC_PROBE_OUT") };
+        assert_eq!(out, format!("{}\n", 8999 * n.parse::<i64>().unwrap()));
+        assert_eq!(
+            unit.matches("loft_ta_mark_t loft_tmf").count(),
+            2,
+            "both sites read their runs from the arena"
+        );
+        fa::read_to_string(&trace)
+            .expect("the probe's trace")
+            .lines()
+            .filter_map(|l| l.strip_prefix("I "))
+            .map(|l| l.split(' ').nth(3).unwrap().parse::<i64>().unwrap())
+            .sum::<i64>()
+    };
+    assert_eq!(
+        live_after("10"),
+        live_after("40"),
+        "the blocks live at the end do not grow with the calls"
+    );
+}
