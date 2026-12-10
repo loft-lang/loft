@@ -8429,7 +8429,8 @@ impl Stores {
                     } else {
                         0
                     };
-                    let new_sub = self.copy_flat_subrecord(reader, src_sub, store_nr, esz);
+                    let new_sub =
+                        self.copy_flat_subrecord(reader, src_sub, store_nr, esz, ftp == 5);
                     self.allocations[store_nr as usize].set_u32_raw(dst_rec, dst_off, new_sub);
                 }
             } else if matches!(
@@ -8544,7 +8545,9 @@ impl Stores {
     ///
     /// 0 — the field reads as absent — for a source the image does not hold whole, or whose
     /// length runs past its own record: the copy never claims more than its source holds, and
-    /// the length it keeps never names bytes the copy did not take (loft#2177).
+    /// the length it keeps never names bytes the copy did not take (loft#2177).  A `text`
+    /// whose bytes are not UTF-8 reads as absent too (`@FR-S-Sound`, as the whole-image walk
+    /// refuses it).
     #[cfg(paged_store)]
     fn copy_flat_subrecord<P: crate::paged_reader::PageProvider>(
         &mut self,
@@ -8552,6 +8555,7 @@ impl Stores {
         src_rec: u32,
         store_nr: u16,
         elem_size: u32,
+        text: bool,
     ) -> u32 {
         // loft#783 — the size word (fld 0) and the length (fld 4) are ADJACENT, and every
         // flat sub-record needs both. Read as ONE 8-byte request instead of two 4-byte
@@ -8591,8 +8595,6 @@ impl Stores {
         } else {
             ssz
         };
-        let new = self.allocations[store_nr as usize].claim(want.max(2));
-        self.allocations[store_nr as usize].zero_fill(new);
         // loft#729 — fetch the record's body ONCE, then unpack it locally.
         // Reading it word by word issued one `resolve` per 4 bytes: on a real
         // 162 MB store a single 42-key viewport made 1 073 065 of them and
@@ -8608,6 +8610,20 @@ impl Stores {
         } else {
             reader.resolve(u64::from(src_rec) * 8 + 4, body)
         };
+        if text {
+            let bytes = if wordwise {
+                reader.str_bytes(src_rec)
+            } else {
+                buf.get(4..4 + head_len as usize)
+                    .map(<[u8]>::to_vec)
+                    .unwrap_or_default()
+            };
+            if std::str::from_utf8(&bytes).is_err() {
+                return 0;
+            }
+        }
+        let new = self.allocations[store_nr as usize].claim(want.max(2));
+        self.allocations[store_nr as usize].zero_fill(new);
         let mut sf = 4u32;
         while sf + 4 <= want * 8 {
             let i = (sf - 4) as usize;
@@ -8634,7 +8650,7 @@ impl Stores {
         store_nr: u16,
     ) -> u32 {
         let esize = u32::from(self.size(elem_tp));
-        let new_inner = self.copy_flat_subrecord(reader, src_inner, store_nr, esize);
+        let new_inner = self.copy_flat_subrecord(reader, src_inner, store_nr, esize, false);
         let length = reader.u32_at(src_inner, 4);
         if esize == 0 || new_inner == 0 {
             return new_inner;
