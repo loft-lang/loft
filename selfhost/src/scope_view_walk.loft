@@ -935,7 +935,12 @@ fn callees(w: VW, b: ir::Bundle, n: ir::Node) {
                   saved_by += [w.shaken_by[vw]!];
                 }
               }
-              shake_deeper(w, base.v, cf, if cd > MAXD { MAXD } else { cd }, true);
+              // A whole record the callee writes ends the views at every slot inside it, not
+              // only at the place's offset (`overwritten_slots` over the fact's span).
+              slots: vector<integer> = if e.span >= 0 && base.depth == 0 { overwritten_slots(w, base.v, cf, e.span) } else { [cf] };
+              for sl in slots {
+                shake_deeper(w, base.v, sl, if cd > MAXD { MAXD } else { cd }, true);
+              }
               for vw in saved_v {
                 w.shaken[vw] = saved_sh[vw#index]!;
                 w.shaken_by[vw] = saved_by[vw#index]!;
