@@ -6,7 +6,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 # @PLN236 — the value or the place: one rule under eight rulings
 
 **Status: analysis with the owner's direction of 2026-12-10, on `tuxedo-loft2` at
-`8328a3f2`.  The direction is not yet a numbered ruling and nothing here is built.**  Five
+`8328a3f2`; the cells of point 2 on `a3d38b08`.  The direction is not yet a numbered ruling
+and nothing here is built.**  Point 1 is ruled; four
 points are still the owner's ([§ Still open](#still-open)), two gaps have to close before
 the rule can be built ([§ What must be built first](#what-must-be-built-first)), and four
 defects are for the builder stream ([§ Found on the way](#found-on-the-way)).  The
@@ -172,7 +173,7 @@ fn extend_path(route: Path, more: Path) { route += more; }   // Path defines `op
 **Today `vector 2 | path 1`**: `(Op-Compound)` makes the second `route = route + more`, a
 whole write, and the caller's path keeps its length.  **Under the rule** `⊕=` updates the
 value the name stands for, so the caller's path grows as its vector does: `vector 2 |
-path 2`.  That is point 1 of [§ Still open](#still-open).
+path 2`.  Ruled so: point 1 of [§ Still open](#still-open).
 
 ### 6. A parameter as a working value — `e06_working_value.loft`
 
@@ -265,19 +266,41 @@ The refusal's message has to name a spelling that compiles.  Two do not, today:
 
 Each is the owner's; the first two decide how far the rule reaches.
 
-1. **A compound write to a shared record whose `+` the program defines** (program 5; a
-   loop variable's `e += d`).  The rule's wording gives *"updates the caller's"*: the
-   operator's answer is written into the place, as an append is.  That is what makes a
-   program's own collection behave as a vector does, and it turns
-   `for e in v { e += d; }` from a rebind nothing reads into an update of each element.
-   The alternative is to refuse it on a plain name and ask for `&`, since the whole
-   record is replaced.  **Recommended: updates the caller's.**
-2. **Loop variables and pattern captures.**  The owner's sentences name a parameter.  A
-   record-typed loop variable or capture is shared in the same way, and by the type
-   argument its assignment is refused too (program 1).  A scalar loop variable used as a
-   working value (`for x in v { x = x * 2 }`) is a value of its own with no `&` form to
-   mistake it for.  **Recommended: refuse the record-typed ones; leave the scalar loop
-   variable assignable**, or refuse it too for one rule on every binder name — seven sites.
+1. **Ruled (owner, 2026-12-10): a compound write to a shared record whose `+` the program
+   defines updates the caller's** (program 5; a loop variable's `e += d`, `b11`).  The
+   operator's answer is written into the place, as an append is: a program's own
+   collection behaves as a vector does, and `for e in v { e += d; }` updates each element.
+   The consequence the owner accepted: such a `+=` can replace the whole record through a
+   plain name, so `&` adds *"may be the target of `=`"* and no longer *"may be replaced"*.
+2. **Loop variables and pattern captures.**  The owner's sentences name a parameter.
+   Three answers, each run on both backends (`b01`–`b11`):
+
+   | | `=` on a record-typed one | `=` on a scalar or text one | What the cells show |
+   |---|---|---|---|
+   | P — every binder name follows the parameter | refused | refused | the cures answer as today: a local for a working value (`b02`: `15 [1,2,3]`, as `b01`), the index for a vector's element (`b08`: `1 1 1 10`), the subject's field for a capture (`b09`: `18 18 x`) |
+   | T — by type | refused | allowed | a scalar one is a value of its own and nothing is lost (`b01`, `b10`); a range's walk does not follow an assignment to its variable (`b03`: `[0,3,2,3,4,5]`) |
+   | N — parameters only | rebinds, as P4-R1 | allowed | program 1 keeps `1 0 1` and its keyed twin `1 0 0` (`b06`); with point 1 ruled, `p += q` then writes the element and `p = p + q` leaves it |
+
+   What the cells add:
+   - **A keyed collection has no spelling that replaces an element inside its walk.**
+     Writing it by its key disturbs the walk, the loop variable becomes a copy for every
+     element, and no counter lands (`b07`: `0 0 10`, with `view-copied` and `lost-write`).
+     Under P and T the refusal's message can name `v[e#index] = …` for a vector and field
+     writes for a keyed collection, and nothing else; this is where point 3 meets point 2.
+   - **Text is a value on every binder but one.**  A text parameter, a text loop variable
+     and a text capture of a struct's field are values of their own (`b04`); a text
+     capture of an enum variant's payload is a view, and `+=` on it changes the subject
+     (`b05`: `ay` against `a`).  LOFT_CONTROL.md states the view for every text capture.
+     The rule's table lists text as a value type, so the table or that sentence gives way
+     (VP-D4).
+   - **Cost.**  P4's census of loop variables found no whole write to a record-typed one
+     and seven to a scalar or a text, five of them tests; pattern captures are not counted.
+
+   **Recommended: P.**  The owner refused `n = 3` on an integer parameter *"because of the
+   same rule"*, and a scalar parameter is as much a value of its own as a scalar loop
+   variable is; T would make the loop variable the exception to that sentence.  P is one
+   sentence — *only a local or a link is the target of `=`* — it closes point 4, and it
+   costs the two non-test sites of the seven.
 3. **`(I-Item)`'s disturbance clause.**  When the collection is disturbed while the loop
    variable is in use, the variable *"keeps the value it had"* and a later write *"reaches
    x's own copy"*: a shared name becomes a value of its own at run time, by another route.
@@ -326,6 +349,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
 | VP-D1 | Defect (silent) | a whole write to a vector parameter or loop variable whose right side is a `+` with a vector on its left writes the place, against P4-R1 and against the warning on the same line | `e04` |
 | VP-D2 | Defect (port) | `fresh_through` removes from its `set_fresh` parameter with a whole write where the Rust original calls `retain` on a `&mut Vec`: after a removal the caller keeps the removed variable and loses every later add.  Read, not run: no failing program was built | `selfhost/src/el_ex_assign.loft:4036`; `e02` is its shape |
 | VP-D3 | Defect (store) | a compound write to a by-value record parameter through the program's operator ends with *"a store was freed twice"* on the interpreter under the store checks; `--native` answers.  P5-D1's cure covers the loop variable only | `e05` |
+| VP-D4 | Defect or rule | a text capture is a value of its own from a struct's field and a view from an enum variant's payload; LOFT_CONTROL.md § match states the view for both | `b05` |
 | VP-M1 | Message | *"a parameter's assignment stays in this function"* is printed on the two shapes of VP-D1, where it does not | `e04` |
 
 ## Measured and assumed
@@ -334,8 +358,11 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   (store checks on) and `--native`, on `tuxedo-loft2` at `8328a3f2`; that a variable's
   type cannot change and that a scalar parameter's compound write is local; the two
   refusals of [§ What must be built first](#what-must-be-built-first).
+- **Measured, point 2**: `b01`–`b11` on the interpreter and `--native`, on
+  `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
 - **Counted, as upper bounds**: the census rows, as said above them.
 - **Assumed**: every *under the rule* answer that is not marked run; the cost of point 5,
   which rests on C24-R1's own reading of `writes_vector`; the other languages' rows.
-- **Not crossed**: a pattern capture (the rule names it; no cell here writes one), a keyed
+- **Not crossed**: a whole capture at the arm root, a loop variable in a generic body, a
+  sorted or an index as the walked collection, a keyed
   collection as the parameter's type, `par`, and the closures of P17.
