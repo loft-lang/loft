@@ -1091,6 +1091,19 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       _ => {}
     }
   }
+  // A dense vector element is no nullable slot, whatever its index proves (`@PLN25`): a whole
+  // struct-enum value written there is copied in as into an element the index proves
+  // (`copy_ref`), its place computed once (`(E-Once)`, P5-D9).
+  if op == "=" && pt is TyOptional && el_types::struct_enum_def(el_types::base(pt)) >= 0 && !(x.tp is TyOptional) {
+    // (An enum element is read through its handle, `OpGetField(OpGetVector(v, …), 0, <enum>)`.)
+    dsp = el_ir::unspan(p.code);
+    if calls(e, dsp, "OpGetField") {
+      dsp = match dsp { NdCall { args: dfa } => el_ir::unspan(dfa[0] ?? ir::NdNull), _ => dsp };
+    }
+    if calls(e, dsp, "OpGetVector") && match dsp { NdCall { args: dsa } => !(place_type(e, vars, dsa[0] ?? ir::NdNull) is TyOptional), _ => false } {
+      pt = el_types::base(pt);
+    }
+  }
   if pt is TyOptional && !calls(e, el_ir::unspan(p.code), "OpGetDbRef") {
     pb = el_types::base(pt);
     rd_place = el_ir::unspan(p.code);
@@ -1173,7 +1186,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       if fsed >= 0 && x.tp is TyNull {
         return ex(el::cl(e, "OpSetInt4", [fowner, fpos, ir::NdInt { n: 0 }]), ir::TyVoid);
       }
-      if fsed >= 0 && (x.tp is TyOptional) && (el_ir::unspan(x.code) is NdVar) {
+      if fsed >= 0 && (x.tp is TyOptional) {
         fxbase = el_types::base(x.tp);
         f_is_enum = el_types::struct_enum_def(fxbase) == fsed;
         f_is_var = match fxbase { TyReference { n: fvn } => fvn >= 0 && el::def(e, fvn).def_type == el::DT_ENUM_VALUE && el::def(e, fvn).parent == fsed, _ => false };
@@ -1181,8 +1194,23 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
           if e.first_pass {
             return ex(ir::NdNull, ir::TyVoid);
           }
-          fabsent = if f_is_var { el::cl(e, "OpRefIsNull", [x.code]) } else { el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [x.code, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }])) };
-          return ex(el_ir::v_if(fabsent, el::cl(e, "OpSetInt4", [fowner, fpos, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [x.code, rd_place, ir::NdInt { n: el::def(e, fsed).known_type }])), ir::TyVoid);
+          // `name_maybe_absent_source`: read twice — the null test, then the copy — so a source
+          // that is no place to repeat (`es[step(c)]`, a call) is named once first: a borrow,
+          // unless a call gives its store away and the name owns it (`(E-Once)`, `(L-Null)`).
+          fpre: vector<ir::Node> = [];
+          fxc = x.code;
+          if !(el_ir::unspan(x.code) is NdVar) && !el_ex_name::repeatable_place(e, el_ir::unspan(x.code)) {
+            fnw = el_vars::work_ref(vars, fxbase);
+            if !(el_ir::unspan(x.code) is NdCall && el_ex_link::gives_away_its_store(e, x.code)) {
+              el_vars::set_skip_free(vars, fnw, "maybe_absent_source");
+            }
+            el_vars::mark_inline(vars, fnw, "maybe_absent_source");
+            fpre = [el_ir::v_set(fnw, x.code)];
+            fxc = ir::NdVar { n: fnw };
+          }
+          fabsent = if f_is_var { el::cl(e, "OpRefIsNull", [fxc]) } else { el_ir::v_if(el::cl(e, "OpRefIsNull", [fxc]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [fxc, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }])) };
+          fwrite = el_ir::v_if(fabsent, el::cl(e, "OpSetInt4", [fowner, fpos, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [fxc, rd_place, ir::NdInt { n: el::def(e, fsed).known_type }]));
+          return ex(if len(fpre) == 0 { fwrite } else { ir::NdInsert { items: fpre + [fwrite] } }, ir::TyVoid);
         }
       }
       if pb is TyVector && x.tp is TyNull {

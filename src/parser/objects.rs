@@ -8297,7 +8297,12 @@ impl Parser {
                 *code = Value::Var(w);
             }
         } else if !self.first_pass
-            && (!self.is_field(code) || declined_place)
+            // The in-place road emits the place once per field write and once for a variant's
+            // reset, so a place that runs code (`es[step(c)]`) is built apart and copied in:
+            // `(E-Once)`, P5-D9 — the fields went to one element and the tag to the next.
+            && (!self.is_field(code)
+                || declined_place
+                || !Self::reads_only_value(&self.data, code))
             && (!self.is_captured_dbref(code) || self.reads_a_pointer_field(code))
             && !self.builds_into_element(code, td_nr)
         {

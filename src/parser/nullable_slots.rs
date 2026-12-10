@@ -561,14 +561,35 @@ impl Parser {
                         .get(2)
                         .is_some_and(|r| Self::is_repeatable_place(data, r))
             }
+            // The base must be a place, and every other operand — the index, a field's
+            // position — free to compute again: `v[step(c)]` is no place to repeat, since each
+            // evaluation calls `step` and reads another element (`(E-Once)`, P5-D6).
             Value::Call(d, args) => {
                 crate::use_analysis::is_projection_op(data, *d)
                     && args
                         .first()
                         .is_some_and(|a| Self::is_repeatable_place(data, a))
+                    && args[1..].iter().all(|a| Self::reads_only_value(data, a))
             }
             _ => false,
         }
+    }
+
+    /// Does computing `v` again give the same value and change nothing?  No `Set`, no user
+    /// function (which may write or answer differently each time), no call through a fn-ref,
+    /// and only the operators that read ([`crate::pure_reuse::reads_only`]).  The fallback is
+    /// `true` for every leaf — a literal, a variable — since reading one twice reads it once.
+    pub(super) fn reads_only_value(data: &crate::data::Data, v: &Value) -> bool {
+        !v.any_node(&mut |n| match n {
+            Value::Set(..) | Value::CallRef(..) | Value::Yield(_) | Value::Parallel(_) => true,
+            Value::Call(d, _) => {
+                (*d as usize) >= data.definitions.len() || {
+                    let name = data.def(*d).name();
+                    !name.starts_with("Op") || !crate::pure_reuse::reads_only(name)
+                }
+            }
+            _ => false,
+        })
     }
 
     /// Is `v` a projection chain rooted in a bare-variable discharge — `x!.f`, `(x ?? return).f`?
