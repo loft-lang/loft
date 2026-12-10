@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN236 — the value or the place: one rule under eight rulings
 
-**Status: ruled in eleven points (owner, 2026-12-10), a twelfth open; nothing here is built, and the
+**Status: ruled in twelve points (owner, 2026-12-10); nothing here is built, and the
 steps to build it are in [value-or-place-build.md](value-or-place-build.md).**  Measured
 on `tuxedo-loft2`: the six programs at `8328a3f2`, every later cell at `a3d38b08`.  The
 rulings are not yet numbered decisions ([§ Still open](#still-open) holds each with its
@@ -589,7 +589,18 @@ Each is the owner's; the first two decide how far the rule reaches.
    link to it gives no power the function lacks; and without it the re-point has only
    parts and `&` parameters to move between.
 
-12. **A `&` that replaces nothing: a permission, or a claim?**  `&` is *the syntax that
+12. **A `&` that replaces nothing: a permission, or a claim?**  **Ruled (owner,
+   2026-12-10): a permission, and one diagnostic in place of the refusal.**  The refusal
+   dates from when `&` was written before a type to ask for a link in place of a copy;
+   *"if without the & it would function the same that is the same case.  But perhaps we
+   can make everything a warning now.  Because it is more an aid for the programmer (be
+   aware that you are allowing things here that you probably do not want)."*  So the test
+   is one — would the program mean the same without the `&`? — and it is said of `a01`,
+   `a02` and `a03` alike, in words of meaning.  An implementation of an interface method
+   whose receiver is `&Self` does not pass that test (`a06`: without the `&` it does not
+   satisfy the interface), so nothing is said of `a05` and it compiles.  The owner said
+   *warning*; by DIAGNOSTICS.md's two tiers a diagnostic that no wrong answer follows
+   from is *advice*, which never gates — the tier is the owner's to confirm.  `&` is *the syntax that
    allows to override the original*.  What a signature with `&` says of a body that never
    does (`a01`–`a06`, both backends):
 
