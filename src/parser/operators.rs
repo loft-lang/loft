@@ -2338,8 +2338,17 @@ impl Parser {
                         steps.push(v_set(tmp, code));
                         Value::Var(tmp)
                     };
-                    steps.push(self.cl("OpSeekFile", &[args[0].clone(), pos.clone()]));
-                    steps.push(self.cl("OpSetInt", &[args[0].clone(), args[1].clone(), pos]));
+                    // The operator is `seek`'s other spelling: a negative (or null) position
+                    // changes nothing, as `seek` answers false for it (loft#2874).
+                    let seek = vec![
+                        self.cl("OpSeekFile", &[args[0].clone(), pos.clone()]),
+                        self.cl("OpSetInt", &[args[0].clone(), args[1].clone(), pos.clone()]),
+                    ];
+                    steps.push(Value::If(
+                        Box::new(self.cl("OpLeInt", &[Value::Int(0), pos])),
+                        Box::new(v_block(seek, Type::Void, "seek")),
+                        Box::new(Value::Null),
+                    ));
                     return Value::Insert(steps);
                 }
                 self.cl("OpSetInt", &[args[0].clone(), args[1].clone(), code])

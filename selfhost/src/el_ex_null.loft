@@ -559,7 +559,10 @@ pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rh
       steps += [el_ir::v_set(tn, v)];
       pos = ir::NdVar { n: tn };
     }
-    steps += [el::cl(e, "OpSeekFile", [f, pos]), el::cl(e, "OpSetInt", [f, ir::NdInt { n: field_position(e, fd, "next") }, pos])];
+    // The operator is `seek`'s other spelling: a negative (or null) position changes nothing
+    // (loft#2874).
+    seek = [el::cl(e, "OpSeekFile", [f, pos]), el::cl(e, "OpSetInt", [f, ir::NdInt { n: field_position(e, fd, "next") }, pos])];
+    steps += [el_ir::v_if(el::cl(e, "OpLeInt", [ir::NdInt { n: 0 }, pos]), el_ir::v_block(seek, ir::TyVoid, "seek"), ir::NdNull)];
     return ex(ir::NdInsert { items: steps }, ir::TyVoid);
   }
   if attr == "offset" {
