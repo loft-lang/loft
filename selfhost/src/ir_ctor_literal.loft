@@ -16,6 +16,7 @@ use cgen_types;
 use opt_vr_shape;
 use ir_pass_tree;
 use ir_loop_records;
+use ir_leaf_inline;
 
 // What a constructor's body writes, over its own variable numbers (`Ctor`).
 struct Ctor {
@@ -82,12 +83,22 @@ fn non_line_unspanned(ops: vector<ir::Node>) -> vector<ir::Node> {
 
 // port: ctor_literal.rs fn scalar_expr — an operator over variables and literals that neither
 // writes nor reads a store.
-fn scalar_expr(b: ir::Bundle, v: ir::Node) -> boolean {
+fn scalar_expr(b: ir::Bundle, v: ir::Node, pre_inline: boolean) -> boolean {
   u = scope_fn::unspan(v);
   match u {
     NdVar { n: _ } => true,
     NdCall { def_nr, args } => {
       n = name(b, def_nr);
+      // Before the IR phase a call of a scalar leaf is one too: `@FR-R-InlineLeaf` replaces it
+      // by the `Inline` block read below after it.
+      if pre_inline && !n.starts_with("Op") && ir_leaf_inline::is_scalar_leaf(b, def_nr) {
+        for a in args {
+          if !scalar_expr(b, a, pre_inline) {
+            return false;
+          }
+        }
+        return true;
+      }
       fam = false;
       for f in FAMILIES {
         if n.starts_with(f) {
@@ -98,7 +109,7 @@ fn scalar_expr(b: ir::Bundle, v: ir::Node) -> boolean {
         return false;
       }
       for a in args {
-        if !scalar_expr(b, a) {
+        if !scalar_expr(b, a, pre_inline) {
           return false;
         }
       }
@@ -112,9 +123,9 @@ fn scalar_expr(b: ir::Bundle, v: ir::Node) -> boolean {
       if len(ops) != 1 {
         return false;
       }
-      scalar_expr(b, ops[0]!)
+      scalar_expr(b, ops[0]!, pre_inline)
     },
-    NdIf { cond, t, f } => scalar_expr(b, cond) && scalar_expr(b, t) && scalar_expr(b, f),
+    NdIf { cond, t, f } => scalar_expr(b, cond, pre_inline) && scalar_expr(b, t, pre_inline) && scalar_expr(b, f, pre_inline),
     _ => literal(u),
   }
 }
@@ -194,7 +205,7 @@ fn any_foreign_var(v: ir::Node, allowed: vector<integer>) -> boolean {
 }
 
 // port: ctor_literal.rs fn check_writes — the literal group's writes.
-fn check_writes(b: ir::Bundle, writes: vector<ir::Node>, buf: integer, params: vector<integer>, fv: ir::Function) -> boolean {
+fn check_writes(b: ir::Bundle, writes: vector<ir::Node>, buf: integer, params: vector<integer>, fv: ir::Function, pre_inline: boolean) -> boolean {
   scalar_params: vector<integer> = [];
   for p in params {
     if !is_vector(tp(fv, p)) {
@@ -243,7 +254,7 @@ fn check_writes(b: ir::Bundle, writes: vector<ir::Node>, buf: integer, params: v
     if int_n(a[1]!) == null {
       return false;
     }
-    if !scalar_expr(b, a[2]!) {
+    if !scalar_expr(b, a[2]!, pre_inline) {
       return false;
     }
     if any_foreign_var(a[2]!, scalar_params) {
@@ -260,7 +271,7 @@ fn check_writes(b: ir::Bundle, writes: vector<ir::Node>, buf: integer, params: v
 
 // port: ctor_literal.rs fn admit — the constructor a call of `d` is replaced by; null where it
 // is none.
-fn admit(b: ir::Bundle, d: integer) -> Ctor? {
+fn admit(b: ir::Bundle, d: integer, pre_inline: boolean) -> Ctor? {
   def = b.data.definitions[d]!;
   if def.def_type != 1 || len(def.code) == 0 {
     return null;
@@ -308,7 +319,7 @@ fn admit(b: ir::Bundle, d: integer) -> Ctor? {
   }
   t = mint_type(b, group[0]!, buf) ?? return null;
   writes = group[1..len(group) - 1];
-  if !check_writes(b, writes, buf, params[0..bi], fv) {
+  if !check_writes(b, writes, buf, params[0..bi], fv, pre_inline) {
     return null;
   }
   for u in unused {
@@ -398,7 +409,7 @@ fn literal_pushes(b: ir::Bundle, blk: ir::Node, field: ir::Node, vtp: integer, t
           if !small {
             out += [ir::NdCall { def_nr: op, args: [field, a[1]!, a[2]!] }];
           }
-        } else if n.starts_with("OpPush") && len(a) == 2 && is_var(a[0]!, view) && scalar_expr(b, a[1]!) && !mentions(a[1]!, view) {
+        } else if n.starts_with("OpPush") && len(a) == 2 && is_var(a[0]!, view) && scalar_expr(b, a[1]!, false) && !mentions(a[1]!, view) {
           out += [ir::NdCall { def_nr: op, args: [field, a[1]!] }];
         } else {
           return null;
@@ -601,7 +612,7 @@ fn expand(b: ir::Bundle, stmt: ir::Node, c: Ctor, site: Site, scope: integer, bo
     if is_vec_lit {
       lit_p += [p];
       lit_a += [a];
-    } else if scalar_expr(b, a) || literal(a) {
+    } else if scalar_expr(b, a, false) || literal(a) {
       m.from += [p];
       m.to += [ua];
     } else {
@@ -787,8 +798,18 @@ fn blocked(n: ir::Node) -> boolean {
 
 // port: ctor_literal.rs fn rewrite_program — `@FR-R-CtorLiteral` over the whole program; answers
 // the number of calls rewritten.
+// port: ctor_literal.rs fn is_constructor — would a call of `d` become its literal?  The
+// variant pass asks it on the parser's bodies (`scope_variants::loop_kept`).
+pub fn is_constructor(b: ir::Bundle, d: integer) -> boolean {
+  runs(b) && admit(b, d, true) != null
+}
+
+fn runs(b: ir::Bundle) -> boolean {
+  (env_variable("LOFT_NO_CTOR_LITERAL") ?? "0") == "0" && !b.open_world
+}
+
 pub fn rewrite_program(b: ir::Bundle) -> integer {
-  if (env_variable("LOFT_NO_CTOR_LITERAL") ?? "0") != "0" || b.open_world {
+  if !runs(b) {
     return 0;
   }
   ctors: vector<Ctor> = [];
@@ -796,7 +817,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     if def.def_type != 1 || !def.name.starts_with("n_") {
       continue;
     }
-    c = admit(b, def#index);
+    c = admit(b, def#index, false);
     if c != null {
       ctors += [c!];
     }

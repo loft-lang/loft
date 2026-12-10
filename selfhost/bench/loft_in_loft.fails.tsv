@@ -146,7 +146,6 @@ loft-suite/rules/closures/L-CapOwn/2504-a-capture-relayed-by-a-nested-lambda-sta
 loft-suite/rules/closures/L-CapOwn/2747-a-closure-over-an-element-takes-the-store-and-the-siblings-release-at-the-owners-end.loft	refused a vector literal item of a type with a drop hook	pass
 loft-suite/rules/closures/L-CapOwn/2747-a-closure-that-outlives-the-owner-of-a-field-or-element-it-captured-takes-that-store-over.loft	refused a vector literal item of a type with a drop hook	pass
 loft-suite/rules/closures/L-CapOwn/2747-a-taken-owner-that-holds-more-than-the-captured-member-releases-the-rest-at-its-end.loft	refused a vector literal item of a type with a drop hook	pass
-loft-suite/rules/closures/L-CapOwn/2835-a-closure-over-a-view-the-loop-binds-again-borrows-it.loft	fault exit -11	fault test_a_loop_variable_captured_in_one_pass: error: assertion failed: the vector outlives the loop: got , want one:1 two:20 t
 loft-suite/rules/closures/L-CapOwn/explicit-return-call-args-and-rebound-captured-fns-release-once.loft	fault exit 1	pass
 loft-suite/rules/closures/L-CapOwn/unbound-and-chained-closures-release-captured-closures-once.loft	fault exit 1	pass
 loft-suite/rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	refused a vector slice bound to a local that has a store	refused (refused a vector slice bound to a local that has a store)
@@ -235,8 +234,6 @@ loft-suite/rules/heap/H-Copy-Refuse/a-nested-tuple-member-returned-releases-once
 loft-suite/rules/heap/H-Copy-Refuse/a-parameter-copy-handed-on-to-another-local-is-released-by-the-caller-only-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-Copy-Refuse/a-returned-tuple-member-is-not-the-return-buffer-refused.loft	refused a `return` of a record that is not a literal: other	refused (refused a `return` of a record that is not a literal: other)
 loft-suite/rules/heap/H-CopySelf/a-value-delivered-onto-or-from-inside-its-own-place-keeps-its-value.loft	refused a vector field of this record bound whole: the record is not a local	refused (refused a vector field of this record bound whole: the record is not a local)
-loft-suite/rules/heap/H-Drop/2741-a-coalesce-read-inline-releases-at-its-statements-end.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-Drop/2765-a-member-of-a-struct-literal-temp-bound-is-released-once.loft	fault FAIL test_a_bound_member_returned_is_released_once  —  a store was freed twice: store #1 (	fault test_a_bound_member_returned_is_released_once: FAIL test_a_bound_member_returned_is_released_once
 loft-suite/rules/heap/H-Drop/a-compaction-of-droppable-elements-keeps-the-written-frees.loft	fault FAIL test_every_record_released_once_in_written_order  —  assertion failed: originals once	fault test_every_record_released_once_in_written_order: error: assertion failed: originals once: C1,C2,C3,C4,D101,D102,D103,D104,K13,D10
 loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft	refused a match arm of another type: TyTuple for TyTuple	refused (refused a match arm of another type: TyTuple for TyTuple)
@@ -328,7 +325,6 @@ loft-suite/rules/iteration/I-Cursor/a-slice-is-a-cursor-wherever-a-cursor-goes.l
 loft-suite/rules/iteration/I-Cursor/every-source-a-for-walks-is-a-cursor-by-as-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/iteration/I-Cursor/every-source-a-for-walks-is-a-cursor-by-as.loft	refused a variable attribute: #break	refused (refused a variable attribute: #break)
 loft-suite/rules/iteration/I-Empty/2676-a-write-before-a-loop-is-read-when-the-body-runs-zero-times.loft	refused a call that is not of a function by its bare name: a local of type TyUnknown	refused (refused a call that is not of a function by its bare name: a local of type TyUnknown)
-loft-suite/rules/iteration/I-For/1695-a-loop-over-a-collection-field-walks-the-value-it-started-with.loft	refused a write that replaces a vector a loop walks (the walk takes a copy)	refused (refused a write that replaces a vector a loop walks (the walk takes a copy))
 loft-suite/rules/iteration/I-For/a-for-ends-where-its-source-ends-and-a-format-for-walks-what-a-statement-walks.loft	refused a formatted value of this type: TyVoid	refused (refused a formatted value of this type: TyVoid)
 loft-suite/rules/iteration/I-For/an-append-to-a-link-parameter-during-its-walk-is-refused.loft	fault exit 1	refused (exit 1)
 # joined: loft-suite@013d6b0 I-Index: a walk follows a record leaving its linked group through a keyed member (loft#2851) and a move through its keyed lookup (loft#2852)
@@ -337,17 +333,6 @@ loft-suite/rules/iteration/I-Index/2851-a-walk-follows-a-record-leaving-its-link
 loft-suite/rules/iteration/I-Index/2852-a-walk-over-a-keyed-lookup-follows-a-move-through-the-same-lookup.loft	refused an append to a collection that is not a field of a record: a value of TyReference	refused (refused an append to a collection that is not a field of a record: a value of TyReference)
 # joined: loft-suite@1d99630 I-Position, I-Index: the receipt heads its fields
 loft-suite/rules/iteration/I-Index/x-index-after-the-own-removal-is-where-x-was-removed.loft	fault exit 1	pass
-# joined: loft-suite@945aecd I-Item: a loop variable rebound to a value that may be absent gets a record of its own, or null
-loft-suite/rules/iteration/I-Item/a-loop-variable-over-a-vector-of-optional-records-takes-a-dense-record.loft	refused a local that changes type: `x` is __nullable<S>, the value S	refused (refused a local that changes type: `x` is __nullable<S>, the value S)
-# joined: loft-suite@e16e7bb I-Item: a loop variable rebound to a call or a variable gets a record of its own
-loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own.loft	fault exit -11	fault test_a_call_on_some_iterations: FAIL test_a_call_on_some_iterations
-# joined: loft-suite@945aecd I-Item: a loop variable rebound to a value that may be absent gets a record of its own, or null
-loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-value-that-may-be-absent-gets-a-record-of-its-own-or-null.loft	refused a local that changes type: `x#1` is S, the value __nullable<S>?	refused (refused a local that changes type: `x#1` is S, the value __nullable<S>?)
-loft-suite/rules/iteration/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view.loft	fault FAIL test_the_later_duplicates_dropped_then_the_current_one_marked  —  assertion failed: e	fault test_the_later_duplicates_dropped_then_the_current_one_marked: FAIL test_the_later_duplicates_dropped_then_the_current_one_marked
-loft-suite/rules/iteration/I-Index/a-walks-index-follows-a-move-before-its-element.loft	refused a write that replaces a vector a loop walks (the walk takes a copy)	refused (refused a write that replaces a vector a loop walks (the walk takes a copy))
-loft-suite/rules/iteration/I-Index/a-walks-index-follows-a-move-before-its-linked-element.loft	fault FAIL test_a_removal_before_the_linked_element  —  assertion failed: the write lands on `e`	refused a null without a type
-# joined: loft-suite@1d99630 I-Position, I-Index: the receipt heads its fields
-loft-suite/rules/iteration/I-Item/a-loop-variable-follows-its-element-across-a-move-before-it.loft	fault FAIL test_a_removal_before_then_a_write  —  assertion failed: every write lands in its ele	refused a null without a type
 loft-suite/rules/iteration/I-Item/a-whole-write-to-a-loop-variable-nothing-reads-is-told.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/iteration/I-Item/a-whole-write-to-a-plain-name-rebinds-it-and-leaves-the-place.loft	refused a rebound parameter of a heap type: `e` from SStructLit	refused (refused a rebound parameter of a heap type: `e` from SStructLit)
 loft-suite/rules/iteration/I-Keep/a-count-cannot-be-made-up-afterwards-refused.loft	fault exit 1	refused (exit 1)
@@ -365,7 +350,6 @@ loft-suite/rules/iteration/I-Position/2833-a-walk-over-an-unwrap-a-default-or-a-
 # joined: loft-suite@2fa0f6d I-Position: P5's crossings graduated; receipts for the 2840, generator and crossing cells
 loft-suite/rules/iteration/I-Position/2840-a-walk-follows-a-move-a-closure-over-the-walked-vector-makes.loft	fault FAIL test_a_named_function_that_runs_the_closure  —  assertion failed: through run: got 1	fault test_a_named_function_that_runs_the_closure: FAIL test_a_named_function_that_runs_the_closure
 loft-suite/rules/iteration/I-Position/a-callee-that-walks-the-same-vector-leaves-the-callers-walk-running.loft	agree	fault test_a_recursion_three_walks_deep: error: assertion failed: three walks of one vector: got 0:1 0:2 1:2 2:3 2:4 , wa
-loft-suite/rules/iteration/I-Position/a-reorder-under-a-running-walk-halts.loft	fault exit -11	pass
 loft-suite/rules/iteration/I-Position/a-reorder-under-a-visible-walk-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/iteration/I-Position/a-walk-follows-a-removal-through-a-function-value-that-may-hold-any-function.loft	fault FAIL test_a_local_bound_from_a_function_and_a_parameter  —  assertion failed: the walk fol	fault test_a_local_bound_from_a_function_and_a_parameter: FAIL test_a_local_bound_from_a_function_and_a_parameter
 # joined: loft-suite@2fa0f6d I-Position: P5's crossings graduated; receipts for the 2840, generator and crossing cells
