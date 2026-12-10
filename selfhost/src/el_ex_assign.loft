@@ -44,6 +44,7 @@ use el_ex_into;
 use el_ex_proof;
 use el_ex_iter_attr;
 use el_walk_replace;
+use el_diag;
 
 // `Deps::callee_frame1`'s tag: a dep naming a slot of the callee's frame, not the caller's.
 pub CALLEE_FRAME = 32768;
@@ -1031,8 +1032,11 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     },
     // `@FR-I-Cursor` — a range written where a value goes (`r = 0..20;`, `r = (0..20);`) is no
     // value: Rust's `parse_block` / `parse_parenthesised` refusal.
-    SRange { at: rat } => {
-      if !e.first_pass {
+    // (A range whose end is cast to a cursor, `a..b as iterator<T>`, is refused once, by the
+    // parentheses message, as Rust's `range_end_casts_to_cursor` has it.)
+    SRange { at: rat, hi: rhi } => {
+      end_cast = rhi != null && match e.p.nodes[rhi!] { SAs { tp: ctp } => el_diag::is_iterator_syn_type(e.p, ctp), _ => false };
+      if !e.first_pass && !end_cast {
         el::diag_error(e, rat, "a range is not a value — iterate it in a `for` loop or cast it to a cursor with `(a..b) as iterator<integer>`");
       }
       ex(ir::NdNull, ir::TyNever)

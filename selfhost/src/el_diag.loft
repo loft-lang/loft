@@ -158,7 +158,7 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
   }
 }
 
-fn is_iterator_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
+pub fn is_iterator_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
   if tp_idx == null {
     return false;
   }
