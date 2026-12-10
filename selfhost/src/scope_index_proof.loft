@@ -8,8 +8,9 @@
 // the state they had.  Recognised by the builder's block names, not by shape.  Rust keys a
 // followed move by its node's address; a node here has none, so a move is keyed by the
 // variable its `Set` writes (`_walk_removed_N`, the insert's own target), which the builder
-// makes unique per move.  The other half of `index_proof.rs`, a removal proved by an `ix < k`
-// fact (`Prover`), is not here: such a removal still copies the loop variable.
+// makes unique per move.  The other half, `Prover`: a removal `v.remove(k)` where a condition
+// proves `ix < k` for a walk index `ix` lies after the walk's current element, so it moves
+// nothing the loop variables name either.
 
 use ir;
 use scope_fn;
@@ -288,7 +289,207 @@ pub fn of(b: ir::Bundle, code: ir::Node, f: ir::Function) -> Proven {
     return p;
   }
   followed(b, code, p);
+  live: vector<integer> = [];
+  prove(b, p, code, live);
   p
+}
+
+// ---- The fact walk (`Prover`): which `ix < k` hold where, in source order.  A fact is
+// `ix * 65536 + k`.
+
+fn is_walk_ix(p: Proven, v: integer) -> boolean {
+  v >= 0 && v < len(p.walked_v) && p.walked_v[v]! >= 0
+}
+
+fn fact_ix(fc: integer) -> integer { fc / 65536 }
+fn fact_k(fc: integer) -> integer { fc % 65536 }
+
+// `ix < k` (`OpLtInt(ix, k)`, or `k > ix` as `OpGtInt(k, ix)`), `ix` a walk index; -1 none.
+fn fact(b: ir::Bundle, p: Proven, cond: ir::Node) -> integer {
+  match scope_fn::unspan(cond) {
+    NdCall { def_nr, args } => {
+      if len(args) < 2 {
+        return -1;
+      }
+      x = var_of(args[0]!);
+      y = var_of(args[1]!);
+      if x < 0 || y < 0 {
+        return -1;
+      }
+      nm = scope_args::def_name(b, def_nr);
+      ix = if nm == "OpLtInt" { x } else if nm == "OpGtInt" { y } else { -1 };
+      k = if nm == "OpLtInt" { y } else { x };
+      if ix >= 0 && is_walk_ix(p, ix) && ix != k { ix * 65536 + k } else { -1 }
+    },
+    _ => -1
+  }
+}
+
+// The facts a condition proves where it holds: a comparison, or each side of `a && b`
+// (`if a { b } else { false }`).
+fn facts(b: ir::Bundle, p: Proven, cond: ir::Node) -> vector<integer> {
+  match scope_fn::unspan(cond) {
+    NdIf { cond: a, t, f } => if (scope_fn::unspan(f) is NdBoolean) && !(match scope_fn::unspan(f) { NdBoolean { b: x } => x, _ => true }) {
+      out = facts(b, p, a);
+      out += facts(b, p, t);
+      return out;
+    },
+    _ => {}
+  }
+  one = fact(b, p, cond);
+  if one >= 0 { [one] } else { [] }
+}
+
+// Does `t` leave its loop: a `break`, alone or in a block?
+fn breaks(t: ir::Node) -> boolean {
+  u = scope_fn::unspan(t);
+  if u is NdBreak {
+    return true;
+  }
+  for o in block_ops(u) {
+    if scope_fn::unspan(o) is NdBreak {
+      return true;
+    }
+  }
+  false
+}
+
+// A loop's head test `if !(ix < k) { break }`: what holds on the rest of its body.
+fn head_facts(b: ir::Bundle, p: Proven, ops: vector<ir::Node>) -> vector<integer> {
+  for o in ops {
+    u = scope_fn::unspan(o);
+    if u is NdLine {
+      continue;
+    }
+    return match u {
+      NdIf { cond, t } => match scope_fn::unspan(cond) {
+        NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpNot" && breaks(t) && len(args) > 0 { facts(b, p, args[0]!) } else { [] },
+        _ => []
+      },
+      _ => []
+    };
+  }
+  []
+}
+
+// Is `rhs` `v - 1`?
+fn lowers(b: ir::Bundle, v: integer, rhs: ir::Node) -> boolean {
+  match scope_fn::unspan(rhs) {
+    NdCall { def_nr, args } => scope_args::def_name(b, def_nr) == "OpMinInt" && len(args) == 2 && var_of(args[0]!) == v
+      && (match scope_fn::unspan(args[1]!) { NdInt { n } => n == 1, _ => false }),
+    _ => false
+  }
+}
+
+// `OpCreateStack(Var(x))` / `OpVarRef(Var(x))`: `x` is handed by reference; -1 otherwise.
+fn by_reference(b: ir::Bundle, arg: ir::Node) -> integer {
+  match scope_fn::unspan(arg) {
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      if (nm == "OpCreateStack" || nm == "OpVarRef") && len(args) > 0 { var_of(args[0]!) } else { -1 }
+    },
+    _ => -1
+  }
+}
+
+// The variables `n` writes (a `Set` target, a variable handed by reference) into `all`, and
+// those it writes other than as `ix - 1` into `other`.
+fn writes(b: ir::Bundle, n: ir::Node, all: vector<integer>, other: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: v, inner } => {
+      all += [v];
+      if !lowers(b, v, inner) {
+        other += [v];
+      }
+    },
+    NdCall { args } => for a in args {
+      r = by_reference(b, a);
+      if r >= 0 {
+        all += [r];
+        other += [r];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    writes(b, c, all, other);
+  }
+}
+
+fn keep_facts(live: vector<integer>, gone: vector<integer>) -> vector<integer> {
+  [for fc in live if !scope_fn::has(gone, fact_ix(fc)) && !scope_fn::has(gone, fact_k(fc)) { fc }]
+}
+
+fn prove_all(b: ir::Bundle, p: Proven, ops: vector<ir::Node>, live: vector<integer>) {
+  for o in ops {
+    prove(b, p, o, live);
+  }
+}
+
+fn reset(live: vector<integer>, to: vector<integer>) {
+  live.clear();
+  live += to;
+}
+
+fn prove(b: ir::Bundle, p: Proven, n: ir::Node, live: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdBlock { block } => if len(block) > 0 { prove_all(b, p, block[0]!.operators, live) },
+    NdInsert { items } => prove_all(b, p, items, live),
+    NdLoop { block } => {
+      // Its body runs again: what it writes anywhere ends a fact from outside, but a walk index
+      // lowered by one keeps every `ix < k`.
+      all: vector<integer> = [];
+      other: vector<integer> = [];
+      writes(b, u, all, other);
+      written = [for v in all if !is_walk_ix(p, v) || scope_fn::has(other, v) { v }];
+      reset(live, keep_facts(live, written));
+      if len(block) > 0 {
+        inner = [for fc in live { fc }];
+        inner += head_facts(b, p, block[0]!.operators);
+        prove_all(b, p, block[0]!.operators, inner);
+      }
+    },
+    NdIf { cond, t, f } => {
+      prove(b, p, cond, live);
+      then = [for fc in live { fc }];
+      then += facts(b, p, cond);
+      prove(b, p, t, then);
+      els = [for fc in live { fc }];
+      prove(b, p, f, els);
+      reset(live, [for fc in live if scope_fn::has(then, fc) && scope_fn::has(els, fc) { fc }]);
+    },
+    NdSet { var: v, inner } => {
+      prove(b, p, inner, live);
+      // A removal under a fact `ix < k` on its index lies after the walk's current element.
+      match scope_fn::unspan(inner) {
+        NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpRemoveVector" && len(args) > 2 && v >= 0 && v < len(p.set_ix) {
+          k = var_of(args[2]!);
+          for fc in live {
+            if k >= 0 && fact_k(fc) == k {
+              p.set_ix[v] = fact_ix(fc);
+              break;
+            }
+          }
+        },
+        _ => {}
+      }
+      // `ix -= 1` keeps every `ix < k`; any other write of `ix` or `k` ends the fact.
+      low = lowers(b, v, inner);
+      reset(live, [for fc in live if (fact_ix(fc) != v || low) && fact_k(fc) != v { fc }]);
+    },
+    NdCall { args } => {
+      for a in args {
+        prove(b, p, a, live);
+      }
+      refs = [for a in args if by_reference(b, a) >= 0 { by_reference(b, a) }];
+      reset(live, keep_facts(live, refs));
+    },
+    _ => for c in scope_fn::children(u) {
+      prove(b, p, c, live);
+    }
+  }
 }
 
 // The walk index every move in `n` is followed for: -1 none seen yet, -2 a move not followed
