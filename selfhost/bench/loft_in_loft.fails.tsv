@@ -14,17 +14,14 @@ loft-suite/rules/binding/B-Disturb/a-disturbance-ends-the-places-inside-its-cont
 loft-suite/rules/binding/B-Disturb/a-field-write-through-a-stepped-link-ends-nothing-at-or-above-it.loft	fault FAIL test_an_owned_local_inserted_into_one_step_down  —  assertion failed: 5 + 3 + 1: got	fault test_an_owned_local_inserted_into_one_step_down: FAIL test_an_owned_local_inserted_into_one_step_down
 loft-suite/rules/binding/B-Disturb/a-growth-ends-the-places-one-element-read-below-its-container.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Disturb/a-growth-leaves-a-place-inside-a-collection-an-element-holds.loft	fault FAIL test_a_link_into_an_inner_vector_across_an_outer_append  —  assertion failed: the wri	fault test_a_link_into_an_inner_vector_across_an_outer_append: error: assertion failed: the write lands: got one:1 two:2 three:3, want one:1 tw
-loft-suite/rules/binding/B-Disturb/a-link-below-a-field-written-through-a-whole-variable-link-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Disturb/a-nullable-local-written-null-ends-a-link-into-it.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Disturb/growing-or-emptying-a-vector-ends-the-places-inside-it.loft	fault FAIL test_growing_a_container_ends_the_places_inside_it  —  assertion failed: the write la	fault test_growing_a_container_ends_the_places_inside_it: FAIL test_growing_a_container_ends_the_places_inside_it
-loft-suite/rules/binding/B-OutOfLine/a-call-handed-a-holder-and-the-payload-it-nulls-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-OutOfLine/a-link-any-depth-below-a-field-written-whole-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-OutOfLine/a-link-from-an-enum-local-walks-its-variants.loft	refused a link re-pointed at a place of another type: TyEnum	refused (refused a link re-pointed at a place of another type: TyEnum)
 loft-suite/rules/binding/B-OutOfLine/a-link-from-an-inline-field-into-a-child-is-refused.loft	refused a whole-value write through a `&` link to a record place	refused (refused a whole-value write through a `&` link to a record place)
 loft-suite/rules/binding/B-OutOfLine/a-link-that-never-steps-reads-its-locals-own-type.loft	fault FAIL test_a_link_that_steps_still_walks  —  assertion failed: the walk: 9 null	fault test_a_link_that_steps_still_walks: FAIL test_a_link_that_steps_still_walks
 loft-suite/rules/binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field.loft	refused an out-of-line field given a value that is no literal, local or fresh call of its record	refused (refused an out-of-line field given a value that is no literal, local or fresh call of its record)
 loft-suite/rules/binding/B-OutOfLine/a-link-to-a-parameter-steps-into-its-fields.loft	fault FAIL test_a_walk_from_a_link_parameter  —  assertion failed: the last node's value: got 9,	fault test_a_walk_from_a_link_parameter: FAIL test_a_walk_from_a_link_parameter
-loft-suite/rules/binding/B-OutOfLine/a-null-write-under-a-link-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Alias/a-link-composes-with-tuples-repoints-and-ref-params.loft	refused a `&` to a tuple member that is not a scalar of a tuple local	refused (refused a `&` to a tuple member that is not a scalar of a tuple local)
 loft-suite/rules/binding/B-Ref-AnnotationOnly/a-prefix-link-beside-a-reference-field-is-a-parse-error-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Intro/a-reference-needs-a-place-not-a-constructed-temporary.loft	fault exit 1	refused (exit 1)
@@ -35,22 +32,12 @@ loft-suite/rules/binding/B-Ref-Lvalue/a-stored-tuple-is-a-place-a-link-names.lof
 loft-suite/rules/binding/B-Ref-Lvalue/a-tuple-member-is-a-place-a-link-names.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
 loft-suite/rules/binding/B-Ref-Repoint/167-a-text-link-keeps-its-kind.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Repoint/a-record-link-to-a-variable-re-pointed-to-a-keyed-element-is-refused.loft	refused a link re-pointed at a place of another type: TyOptional	refused (refused a link re-pointed at a place of another type: TyOptional)
-loft-suite/rules/binding/B-Ref-Reshape/167-a-scalar-or-text-link-refuses-a-disturbance-of-its-container.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Reshape/167-a-scalar-or-text-link-survives-what-does-not-disturb-it.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-Ref-Reshape/a-callee-that-hands-its-container-to-a-function-value-it-cannot-see-into-is-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-Ref-Reshape/a-function-parameter-a-call-the-load-cannot-see-may-reach-holds-any-function.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-Ref-Reshape/a-function-parameter-handed-a-writer-anywhere-is-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-Ref-Reshape/a-keyed-link-refuses-a-reassigned-container.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Reshape/a-link-across-a-vectors-growth-or-removal-is-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-Ref-Reshape/a-link-and-a-plain-parameter-refuse-a-disturbance-a-view-would-survive-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-Ref-Reshape/a-link-by-key-across-an-add-it-cannot-follow-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Reshape/a-link-by-key-follows-its-element-across-an-add-under-another-key.loft	fault FAIL test_a_hash_add_under_another_key  —  assertion failed: the write landed in two: got	fault test_a_hash_add_under_another_key: FAIL test_a_hash_add_under_another_key
 loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-a-removal-in-its-block.loft	fault FAIL test_a_removal_before_the_element  —  assertion failed: the write lands in the elemen	fault test_a_removal_before_the_element: error: assertion failed: the write lands in the element p named: got two:2 three
 loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft	fault FAIL test_an_element_of_a_local  —  assertion failed: the write lands: got one:1 two:2 thr	fault test_an_element_of_a_local: FAIL test_an_element_of_a_local
-loft-suite/rules/binding/B-Ref-Reshape/a-link-into-a-container-named-through-a-field-or-element-is-refused-across-its-disturbance.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-Ref-Reshape/a-link-into-what-an-overwrite-releases-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
-loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
 loft-suite/rules/binding/B-Ref-StoredRef/2166-a-link-into-an-inline-record-field-is-refused.loft	refused a record place given a value of another type: TyRefVar	refused (refused a record place given a value of another type: TyRefVar)
 loft-suite/rules/binding/B-Ref-StoredRef/a-prefix-link-is-legal-only-into-a-reference-field-refused.loft	fault exit 1	refused (exit 1)
@@ -75,7 +62,6 @@ loft-suite/rules/binding/B-RefType-Return/place-return-link-temp-refused.loft	re
 loft-suite/rules/binding/B-RefType-Return/place-return-local-refused.loft	refused a `&` return that does not name a place in one parameter	refused (refused a `&` return that does not name a place in one parameter)
 loft-suite/rules/binding/B-RefType-Return/place-return-mismatch-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-RefType-Return/place-return-records.loft	refused a `&` argument that is not a local	pass
-loft-suite/rules/binding/B-RefType-Return/place-return-reshape-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-RefType-Return/place-return-scalars-and-text.loft	refused an assignment to a place that is not a plain local: NdBlock {block:[{nam	pass
 loft-suite/rules/binding/B-RefType-Return/place-return-temp-refused.loft	refused a `&` return that does not name a place in one parameter	refused (refused a `&` return that does not name a place in one parameter)
 loft-suite/rules/binding/B-RefType-Return/place-return-text-kind-refused.loft	refused a `&` reference to something other than a scalar or a vector place: TyText	refused (refused a `&` reference to something other than a scalar or a vector place: TyText)
@@ -162,7 +148,6 @@ loft-suite/rules/collections/Col-Group/a-null-element-of-a-linked-group-is-in-no
 loft-suite/rules/collections/Col-Group/a-write-through-any-member-of-a-linked-group-reaches-every-member.loft	refused a vector of nullable records beside a keyed collection of them in one struct	refused (refused a vector of nullable records beside a keyed collection of them in one struct)
 loft-suite/rules/collections/Col-Inline/a-dense-table-answers-alike-at-every-stride-and-churn.loft	refused a field of something other than a plain struct: `S16`, an unknown definition	refused (refused a field of something other than a plain struct: `S16`, an unknown definition)
 loft-suite/rules/collections/Col-Inline/a-dense-table-crosses-views-copies-closures-and-workers.loft	refused a removal from a keyed field whose holder is no local or field	refused (refused a removal from a keyed field whose holder is no local or field)
-loft-suite/rules/collections/Col-Inline/a-link-to-a-dense-table-entry-across-a-growth-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/collections/Col-Insert-Absent/an-insert-makes-an-absent-collection-present.loft	refused an omitted field of this type: a nullable TyHash	refused (refused an omitted field of this type: a nullable TyHash)
 loft-suite/rules/collections/Col-Insert/2563-a-calls-result-is-a-whole-collection-too.loft	refused an operator with no builtin candidate: + on TyHash, TyHash	refused (refused an operator with no builtin candidate: + on TyHash, TyHash)
 loft-suite/rules/collections/Col-Insert/2685-an-append-from-a-nullable-source-leaves-its-destination-non-null.loft	fault exit 1	refused (exit 1)

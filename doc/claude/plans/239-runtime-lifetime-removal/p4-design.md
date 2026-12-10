@@ -787,35 +787,35 @@ The sub-steps, each gated alone:
   became an `OpReplaceKeyed` into the place, as its concrete twin's.  The three emitters are
   gone; the runtime half (the count, `free_displaced`'s test) is S6e's.  Meaning change: e1's
   `k_opt` is refused (`freeze:broken`, CHANGELOG); `k_fn` compiles and answers as before.
-  *Open — the port of the call arm.*  The self-host parses the 11 call-arm cells that Rust
-  refuses (`grep -l "EXPECT_ERROR: cannot pass"` over B-Ref-Reshape, B-Disturb, B-OutOfLine
-  and F-ParamRef).  Stage 1 is built: `opt_vr_disturb::params_map` carries each place's cause,
-  deepest depth and opaque bit, merged as `ParamDisturbance::merge` does.  It prints the same
-  `LOFT_TRACE_DISTURB` lines as Rust on 8 of the 12 B-Ref-Reshape refusal cells.  The other 4
-  miss only Rust's lines through a function value, an opaque callee or a closure capture.
-  Stage 2 is built: `scope_reshape_refusals::call_refusals`, the direct-call arm of
-  `def_reshape_hazards`.  It runs beside the nested-reference refusals in
-  `post_scope_lints`.  Its `param_dead_at_disturbance` is `scope_view_walk::param_dead`: the
-  port's walk seeded with the parameter as Rust's is.  That walk spares less than Rust's, so
-  its answer is checked against the programs Rust spares.  On the corpus, Rust spares 13 calls
-  in 6 programs (11 direct ones, in 4); every one of those programs still compiles on the
-  port.  Of the 13 cells, one already passed and 3 now refuse as Rust does.  The other 9 need
-  one of:
-  - producer 1, the in-frame `&` link (2 cells);
-  - stage 3's `CallRef` arm, a call through a function value (1 cell);
-  - a route missing from the disturbance map (4 cells);
-  - a fix for the port's front end, which refuses "a `&` argument that is not a local" before
-    the arm runs (2 cells).
+  *The port of the refusals — stages 1–3 and producer 1 built.*  `opt_vr_disturb::params_map`
+  carries each place's cause, deepest depth and opaque bit, merged as `ParamDisturbance::merge`
+  does, with the four routes Rust's map has beyond the direct call:
+  - a callee that calls a function value: the definitions a function parameter can hold
+    (`opt_vr_fnvalue::targets_of`, `fn_param_targets`) forward their places;
+  - a callee that hands a place to a function value it cannot see into: an opaque removal;
+  - a closure capture: the closure's body read on its capture view (`capture_view`);
+  - a null written into a tagged slot whose payload is a record of its own: Released.  The
+    bundle's schema says which payload that is (its `payload` field is a `PtChildRec`).
 
-  The map is missing four routes:
-  - a callee that calls a function value;
-  - a callee that hands a place to a function value it cannot see into (opaque);
-  - a closure capture;
-  - a null written into a tagged slot whose payload has a home (`cleared_tagged_slots`).
+  `scope_reshape_refusals` holds both producers of `def_reshape_hazards`.  Producer 2, the call
+  handed a container and a reference into it, covers direct calls and calls through a function
+  value (`CallRef`).  Producer 1, the in-frame `&` link, reads `scope_view_walk::view_ends`: the
+  port's walk now records each disturbance as Rust's `Disturbance` (act, line, callee, flags) in
+  `record_cause`'s order.  That walk spares less than Rust's, so the full gate is the check that
+  it refuses nothing Rust compiles; the one program it did (a link to a whole variable,
+  B-Ref-Read) brought Rust's `variable_links` sparing into the walk.  On the gate, 15 refusal
+  cells pass that did not, and no passing program broke.
 
-  The last one needs a fact the bundle does not carry: which payload has a home
-  (`payload_has_home`, known only to the elaborator).
-  Next: stage 3, the four map routes and the `CallRef` arm; then producer 1.
+  Still held, with what each needs:
+  - B-Disturb growth one element below its container: three growth refusals (`e_inner`,
+    `e_slot`, `e_cut`), Rust's growth reach through nested containers;
+  - B-OutOfLine link any depth below a field written whole: two Released refusals through a
+    second link level;
+  - H-View-Drop plain bind whose copy is observed: the copy rule's second walk (Written,
+    WrittenThrough), with Rust's write-back sparing, which the port's walk lacks;
+  - B-Disturb nullable local written null, B-Ref-Reshape link across a vector's growth or
+    removal, H-View-Drop view of a droppable member, and the two `& argument that is not a
+    local` cells: front-end gaps, before the refusals run.
 - **S6d — text (q14, q16): settled by `(F-ParamText)`, built.**  A `text` parameter is the
   argument's value at the call, so q14 answers `old+fresh` and q16 `[old]` — the (V) column.
   The q5 analysis's sentence "a `const text` that may share a `&text` place reads through the
