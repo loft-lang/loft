@@ -4546,6 +4546,14 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
     b.types += [at];
     return;
   }
+  // A nullable shape binds through what it holds (`vector<T>?` against `vector<integer>`): an
+  // absent value (`null`) names no type and binds nothing.
+  if p is TyOptional {
+    if !(a is TyNull || a is TyVoid || a is TyNever || el_types::is_unknown(a)) {
+      bind_type_vars(e, el_types::base(p), el_types::base(a), b);
+    }
+    return;
+  }
   // The parts are the parameters' own, so the recursion is a jump.
   match p {
     TyVector { inner: pi } => {
