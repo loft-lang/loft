@@ -5260,7 +5260,10 @@ static loft_ref loft_vec_insert(loft_cx *cx, loft_ref v, uint32_t size, int64_t 
  * if it has to grow; a negative count reserves nothing. */
 static void loft_vec_reserve(loft_cx *cx, loft_ref v, int64_t count, uint32_t size) {
     if (v.store_nr == 0xFFFF || v.rec == 0 || v.pos == 0) return;
+    /* `@FR-Col-Capacity`: a reservation is a hint (vector::reserve_vector) — a count whose
+     * bytes no store can hold reserves nothing. */
     if (count < 0 || count > (int64_t) UINT32_MAX) return;
+    if (size != 0 && (uint32_t) count > (UINT32_MAX - 15) / size) return;
     loft_store_t *s = loft_store_of(cx, v);
     uint32_t words = loft_vec_cap_words(cx, (uint32_t) count, size);
     uint32_t r = loft_collection_rec(cx, s, v.rec, v.pos);
@@ -5331,6 +5334,7 @@ static void loft_vec_reserve_more(loft_cx *cx, loft_ref v, int64_t extra, uint32
     if (r != 0 && !s->read_only) {
         int32_t claimed;
         memcpy(&claimed, loft_at(cx, s, r, 0), 4);
+        if (size != 0 && count > (UINT32_MAX - 15) / size) return;
         if (claimed >= (int32_t) loft_vec_cap_words(cx, count, size)) return;
     }
     loft_vec_reserve(cx, v, (int64_t) count, size);
