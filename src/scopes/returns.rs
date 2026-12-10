@@ -165,6 +165,57 @@ pub(super) fn returned_var_null_unified(expr: &Value, null_nr: u32) -> u16 {
     }
 }
 
+/// `LOFT_NO_TUPLE_FN_DELIVERY=1` (STORE_RECORDS.md § The checks): a tuple in return position
+/// delivers none of its closure members, so the frame releases the records the caller is handed.
+pub(super) fn tuple_fn_delivery_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_FN_DELIVERY").is_some())
+}
+
+/// `@FR-L-CapOwn` — the fn-ref LOCALS a tuple in result position hands out as members:
+/// `return (g, 3)` delivers `g`'s closure to the caller as `return g` does, so the frame must
+/// not release it.  Only fn-typed locals: a heap member is copied into the tuple's own backing
+/// (`@FR-T-Cons`), which answers its delivery on its own.
+pub(super) fn collect_tuple_fn_members(
+    expr: &Value,
+    data: &Data,
+    function: &crate::variables::Function,
+    out: &mut Vec<u16>,
+) {
+    match expr.unspan() {
+        Value::Tuple(members) => {
+            for m in members {
+                let mut found = Vec::new();
+                collect_return_sources(m, data, &mut found);
+                for v in found {
+                    if v < function.count()
+                        && matches!(function.tp(v).base(), Type::Function(..))
+                        && !out.contains(&v)
+                    {
+                        out.push(v);
+                    }
+                }
+                collect_tuple_fn_members(m, data, function, out);
+            }
+        }
+        Value::Block(bl) => {
+            if let Some(last) = last_non_free_result(&bl.operators, data) {
+                collect_tuple_fn_members(last, data, function, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(last) = last_non_free_result(ops, data) {
+                collect_tuple_fn_members(last, data, function, out);
+            }
+        }
+        Value::Return(inner) => collect_tuple_fn_members(inner, data, function, out),
+        Value::If(_, t, f) => {
+            collect_tuple_fn_members(t, data, function, out);
+            collect_tuple_fn_members(f, data, function, out);
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn collect_return_sources(expr: &Value, data: &Data, out: &mut Vec<u16>) {
     match expr {
         Value::Var(v) => {

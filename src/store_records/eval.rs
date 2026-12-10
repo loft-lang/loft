@@ -470,6 +470,8 @@ impl Run<'_> {
                     }
                     None => {
                         for value in &vals {
+                            self.tuple_handed
+                                .extend(Self::stores_of(&value.pts).iter().map(|k| k.site));
                             Self::hand_on(&mut s, value);
                         }
                     }

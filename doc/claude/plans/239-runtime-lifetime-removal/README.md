@@ -194,10 +194,18 @@ recursion moves its subtree in and out and costs 145 µs against 142 µs for its
   move covers every shape a move can (p5-p8-design.md § S4 records), S9's copy the rest — an
   owner used after the escape, and an owner whose end still owes hooks.  Its guard cells stay as
   P5's target answers, re-asserted where D1 changes them (c8, e6).
-- **Shipped defects this plan makes sound by construction** (fix or file per the bug policy
-  meanwhile, measured on a fresh `origin/main`): a closure copy kept in a `vector<fn>`
-  (corruption) or a returned tuple (use after free); a callee replacing a field while the
-  caller holds a copy (leak).
+- **Shipped defects this plan makes sound by construction**, measured on `origin/main` @
+  5ea498bc26 and fixed meanwhile on both backends and in loft-in-loft:
+  - a closure read from a field into a `vector<fn>` — a capturing one is refused (`@FR-L-Escape`),
+    a plain one is stored through a temporary (cells under `L-Escape`);
+  - a closure as a tuple member — a returned tuple hands out its closure members
+    (`@FR-L-CapOwn`), and a member owns its own copy of a field's or a call's closure
+    (`@FR-L-CapKeep`; cells under `L-CapOwn`, `L-CapKeep`);
+  - a callee replacing a field while the caller holds a copy — no defect on main: the copy
+    shares the captures and both are released once.
+
+  Open: loft#2869, a tuple bound whole from a call keeps its closure member with nothing to
+  release it.  Its checker half is owed in STORE_RECORDS.md § Open work.
 
 ## Documentation
 

@@ -4406,6 +4406,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   if len(recs) == 0 && len(xs) > 0 && el_types::base(in_t) is TyFunction {
     at = ir::NdVar { n: elm };
     for x in xs {
+      // A collection takes non-capturing fns only (@C116).
+      if !e.first_pass && el_ex_object::fn_ref_source_captures(e, x.code) {
+        el::diag_error(e, -1, el_ex_object::CAPTURING_IN_COLLECTION);
+      }
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
       fw = el_ex_object::fn_number_write(e, vars, at, ir::NdInt { n: 0 }, x.code, in_t);
       if fw == null {

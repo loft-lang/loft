@@ -868,13 +868,53 @@ pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Nod
     },
     _ => {}
   }
-  if !(el_ir::unspan(val) is NdInt) {
+  // A named function, a call's answer and a fn read out of a struct field (`[p.f]`, a whole fn
+  // value as a call's is) go through the temporary (`fn_ref_slot_through_temp`).
+  through_temp = match el_ir::unspan(val) {
+    NdInt { n: _ } => true,
+    NdCall { def_nr: _, args: _ } => true,
+    NdBlock { block: vb } => vb[0].name == "fn_ref_field_read" || vb[0].name == "fn_ref_field_base",
+    _ => false
+  };
+  if !through_temp {
     return null;
   }
   tmp = el_vars::create_unique(vars, "__fn_ref_tmp", el_types::with_deps(el_types::base(ft), []));
   el_vars::set_defined(vars, tmp);
   el_vars::set_skip_free(vars, tmp, "fn_ref_slot_dnr");
   el_ir::v_block([el_ir::v_set(tmp, val), el::cl(e, "OpSetInt4", [r, pos, ir::NdFnRefDnr { n: tmp }])], ir::TyVoid, "fn_number_write")
+}
+
+// port: vectors.rs refuse_capturing_closure_in_collection (@C116, `@FR-L-Escape`).
+pub const CAPTURING_IN_COLLECTION = "a capturing closure cannot be stored in a collection: a collection has one element layout and each capture set is its own record shape — hold it in a struct field, or store a non-capturing fn that reads the state from a struct field";
+
+// port: vectors.rs fn_ref_source_captures — may this fn value bring a closure (@C116)?  A fn-ref
+// naming its record, a call whose returned fn carries one, and a fn read out of a struct field
+// whose closure half is a record read rather than the null sentinel (a field that can hold a
+// capture).  A lambda literal and a closure local are not asked here: the collection write
+// holds neither.
+pub fn fn_ref_source_captures(e: el::El, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdFnRef { def_nr: _, var, t: _ } => var >= 0 && var != el::NO_TYPE,
+    NdCall { def_nr: cd, args: _ } => match el_types::base(el::def(e, cd).returned[0] ?? ir::TyUnknown { n: 0 }) {
+      TyFunction { args: _, result: _, dep, consts: _ } => len(dep) > 0,
+      _ => false
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "fn_ref_field_base" {
+        return len(bl.operators) > 0 && fn_ref_source_captures(e, bl.operators[len(bl.operators) - 1]!);
+      }
+      if bl.name != "fn_ref_field_read" || len(bl.operators) < 2 {
+        return false;
+      }
+      match el_ir::unspan(bl.operators[1]!) {
+        NdCall { def_nr: sd, args: sa } => !(el::def(e, sd).name == "OpNullRefSentinel" && len(sa) == 0),
+        _ => true
+      }
+    },
+    _ => false
+  }
 }
 
 // The capturing lambda the syntax node `n` is, as `closure_value` just read it; -1 otherwise.
@@ -1927,7 +1967,9 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     et = elems[i] ?? ir::TyVoid;
     nm = match e.p.nodes[pl] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
     etb = el_types::base(et);
-    if nm == "" || !(el_convert::plain_scalar(etb) || etb is TyText || el_types::is_collection(etb) || etb is TyReference || el_convert::struct_enum(etb)) {
+    // (A fn member is bound as its read, `g = tmp.0`: the local owns the closure the call handed
+    // back, as `g = mkf()` does.)
+    if nm == "" || !(el_convert::plain_scalar(etb) || etb is TyText || el_types::is_collection(etb) || etb is TyReference || el_convert::struct_enum(etb) || etb is TyFunction) {
       el::refuse(e, "a destructure into a place that is not a name, or of a member that is not a plain scalar");
       return ex(ir::NdNull, ir::TyVoid);
     }

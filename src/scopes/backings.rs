@@ -280,6 +280,11 @@ pub(super) fn member_backing(function: &Function, member: &Type) -> Option<u16> 
     let [b] = member.depend()[..] else {
         return None;
     };
+    // A dependency the member carries from a call (`??`, the callee's own buffer: `(mkf(), 1)`)
+    // names no variable of this function, so nothing here backs it.
+    if b >= function.count() {
+        return None;
+    }
     let n = function.name(b);
     if n.starts_with("__vdb_") || n.starts_with("__ref_") {
         return Some(b);

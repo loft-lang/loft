@@ -7736,6 +7736,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         match p.unspan() {
             Value::FnRef(_, clos_var, _) => *clos_var != u16::MAX,
             Value::Var(v) => self.vars.closure_var_of(*v).is_some(),
+            // `@FR-L-Escape` (@C116) — a fn read out of a struct field: its closure half is the
+            // null sentinel where the field holds a plain fn (four bytes, no closure record
+            // beside it), and a read of that record where the field can hold a capture.  The
+            // read is the field's layout, so it answers exactly, for `h.f` as for `get().f`.
+            Value::Block(bl) if bl.name == "fn_ref_field_base" => bl
+                .operators
+                .last()
+                .is_some_and(|r| self.fn_ref_source_captures(r)),
+            Value::Block(bl) if bl.name == "fn_ref_field_read" => {
+                let sentinel = self.data.def_nr("OpNullRefSentinel");
+                !matches!(bl.operators.get(1).map(Value::unspan),
+                    Some(Value::Call(d, a)) if *d == sentinel && a.is_empty())
+            }
             Value::Call(d_nr, _) => matches!(
                 self.data.def(*d_nr).returned(),
                 Type::Function(_, _, deps, ..) if !deps.is_empty()
@@ -7781,22 +7794,32 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // so the store write is the variable's projection: a library artifact numbers
             // its own functions, and the projection is where it writes the program's
             // number instead (@PLN199 G0b-2).
-            Value::Int(_) | Value::Call(_, _) => {
-                let fn_type = if let Type::Function(params, ret, _, consts) = in_t {
-                    Type::Function(params.clone(), ret.clone(), Deps::none(), *consts)
-                } else {
-                    in_t.clone()
-                };
-                let tmp = self.create_unique("__fn_ref_tmp", &fn_type);
-                self.vars.defined(tmp);
-                self.vars.set_skip_free(tmp);
-                if !self.first_pass {
-                    self.change_var_type(tmp, &fn_type);
-                }
-                (Value::FnRefDnr(tmp), vec![v_set(tmp, src.clone())])
+            // A fn read out of a struct field (`[p.f]`) is a twenty-byte value as a call's is,
+            // so it takes the same temporary; written whole into the four-byte slot it left
+            // the rest on the interpreter's stack.  A field that can hold a capture never
+            // reaches here (`fn_ref_source_captures`, @C116), so the temporary's closure half
+            // is null and it frees nothing.
+            Value::Block(bl)
+                if bl.name == "fn_ref_field_read" || bl.name == "fn_ref_field_base" =>
+            {
+                self.fn_ref_slot_through_temp(src, in_t)
             }
+            Value::Int(_) | Value::Call(_, _) => self.fn_ref_slot_through_temp(src, in_t),
             _ => (src.clone(), Vec::new()),
         }
+    }
+
+    /// The four bytes of a fn value that is not a local, through a `skip_free` temporary of
+    /// its fn type: the slot is written from the temporary's projection (`FnRefDnr`).
+    fn fn_ref_slot_through_temp(&mut self, src: &Value, in_t: &Type) -> (Value, Vec<Value>) {
+        let fn_type = in_t.without_deps();
+        let tmp = self.create_unique("__fn_ref_tmp", &fn_type);
+        self.vars.defined(tmp);
+        self.vars.set_skip_free(tmp);
+        if !self.first_pass {
+            self.change_var_type(tmp, &fn_type);
+        }
+        (Value::FnRefDnr(tmp), vec![v_set(tmp, src.clone())])
     }
 
     pub(crate) fn is_field(&self, val: &Value) -> bool {
@@ -8911,6 +8934,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             );
             return Some(owned);
         }
+        // `LOFT_NO_TUPLE_FN_LOCAL=1` (STORE_RECORDS.md § The checks) keeps the member's read.
+        if matches!(tp.base(), Type::Function(..))
+            && !crate::env_once!(crate::keys::env_set("LOFT_NO_TUPLE_FN_LOCAL"))
+        {
+            return self.tuple_member_fn_local(val, tp);
+        }
         // `@FR-T-Cons`: a heap element is COPIED into the tuple.  The source is a heap LOCAL,
         // or a member read off a tuple local — the whole-tuple bind and the destructure lower
         // onto this same copy (loft#1361), so the member of a tuple PARAMETER copies too:
@@ -9013,6 +9042,40 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             _ => return None,
         };
         self.owned_heap_copy(val, src, tp)
+    }
+
+    /// `@FR-L-CapKeep`, `@FR-T-Cons` — a fn member that brings a closure record no local of
+    /// this frame names: a copy of a struct field's closure (`(h.f, 1)`) or one a call hands
+    /// back (`(mkf(), 1)`).  The member is bound to a fn local first, which owns the record as
+    /// `g = h.f` and `g = mkf()` do, and the tuple names that local as `(g, 1)` does; the
+    /// local's own release, and its stand-down when a return hands the tuple out, are then
+    /// the ones every fn local has.  A field read alone was a view of the host's record,
+    /// which an overwrite of the field or the host's release freed under the tuple.
+    ///
+    /// `None` for every other member: a lambda literal's record is the frame's own, a local
+    /// releases through itself, and a field that cannot hold a capture has nothing to copy.
+    fn tuple_member_fn_local(&mut self, val: &mut Value, tp: &Type) -> Option<Type> {
+        let src = match val.unspan() {
+            Value::Block(b) if b.name == "fn_ref_field_read" => self.fn_ref_field_copy(val)?,
+            Value::Call(d, _)
+                if matches!(self.data.def(*d).def_type, DefType::Function)
+                    && matches!(self.data.def(*d).returned().base(), Type::Function(..)) =>
+            {
+                val.unspan().clone()
+            }
+            _ => return None,
+        };
+        let own = tp.without_deps();
+        let w = self.create_unique("__tuple_fn", &own);
+        self.vars.defined(w);
+        self.change_var_type(w, &own);
+        let member = own.depending(w);
+        *val.unspan_mut() = crate::data::v_block(
+            vec![v_set(w, src), Value::Var(w)],
+            member.clone(),
+            "tuple_member_copy",
+        );
+        Some(member)
     }
 
     /// Can the compound value `v` — an `if`, a `match`, a block, a `??` — answer a NAMED place

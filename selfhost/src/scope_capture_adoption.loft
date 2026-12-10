@@ -1602,6 +1602,9 @@ fn returned_closure_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
         delivered += [e];
       },
       NdReturn { inner } => delivered += [inner],
+      // A tuple in return position delivers each member: `(fn() { … }, 3)` hands the caller the
+      // closure as a bare `fn() { … }` would, and its record leaves with it.
+      NdTuple { items: members } => delivered += members,
       _ => scope_free_vars::collect_return_sources(s, v, sources)
     }
   }

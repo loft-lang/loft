@@ -221,6 +221,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
   rebound_sources: vector<integer> = [];
   if is_return {
     collect_return_sources(s, expr, sources);
+    collect_tuple_fn_members(s, f, expr, sources);
     if return_has_null_arm(expr, s.ops.null_ref_sentinel) {
       live_here = scope_scan::variables(s, to_scope);
       for v in sources {
@@ -1409,6 +1410,44 @@ pub fn collect_return_sources(s: scope_scan::Scopes, n: ir::Node, out: vector<in
       collect_return_sources(s, f, out);
     },
     NdSpan { inner } => collect_return_sources(s, inner, out),
+    _ => {}
+  }
+}
+
+// port: returns.rs fn collect_tuple_fn_members — `@FR-L-CapOwn`: the fn-ref LOCALS a tuple in
+// result position hands out as members (`return (g, 3)` delivers `g`'s closure as `return g`
+// does).  Only fn-typed locals: a heap member is copied into the tuple's own backing.
+pub fn collect_tuple_fn_members(s: scope_scan::Scopes, f: ir::Function, n: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdTuple { items } => {
+      for m in items {
+        found: vector<integer> = [];
+        collect_return_sources(s, m, found);
+        for v in found {
+          if v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && !scope_fn::has(out, v) {
+            out += [v];
+          }
+        }
+        collect_tuple_fn_members(s, f, m, out);
+      }
+    },
+    NdBlock { block } => {
+      l = last_non_free_result(s, block[0].operators);
+      if l >= 0 {
+        collect_tuple_fn_members(s, f, block[0].operators[l]!, out);
+      }
+    },
+    NdInsert { items } => {
+      l = last_non_free_result(s, items);
+      if l >= 0 {
+        collect_tuple_fn_members(s, f, items[l]!, out);
+      }
+    },
+    NdReturn { inner } => collect_tuple_fn_members(s, f, inner, out),
+    NdIf { t, f: e } => {
+      collect_tuple_fn_members(s, f, t, out);
+      collect_tuple_fn_members(s, f, e, out);
+    },
     _ => {}
   }
 }

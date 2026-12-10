@@ -372,6 +372,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       }
       return ex(cw2!, ir::TyVoid);
     }
+    // A vector element is a four-byte slot with no closure half (@C116): the literal's refusal.
+    elem_slot = match el_ir::unspan(fargs[0]!) { NdCall { def_nr: ed, args: _ } => el::def(e, ed).name == "OpGetVector", _ => false };
+    if !e.first_pass && elem_slot && el_ex_object::fn_ref_source_captures(e, fx.code) {
+      el::diag_error(e, -1, el_ex_object::CAPTURING_IN_COLLECTION);
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     fw = el_ex_object::fn_number_write(e, vars, fargs[0]!, fargs[1]!, if e.first_pass && !(el_ir::unspan(fx.code) is NdVar) { ir::NdInt { n: 0 } } else { fx.code }, p.tp);
     if fw == null {
       el::refuse(e, "a function-valued field given something other than a named function");
