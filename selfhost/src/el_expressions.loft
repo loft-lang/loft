@@ -2546,11 +2546,12 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
     return;
   }
   tail = body_tail(code);
-  // (A match the program wrapped in a plain block, `{ match … }`, is the tail all the same: Rust's
-  // `tail` reads a block's last statement recursively.  A block ending in a local of its own
-  // stays: `nested_block_local_tail`.)
+  // (A match or a call the program wrapped in a plain block, `{ match … }`, `{ mk(n) }`, is the
+  // tail all the same: Rust's `tail` reads a block's last statement recursively, and a call's
+  // hidden `__ref_N` is renamed as at the bare tail.  A block ending in a local of its own stays:
+  // `nested_block_local_tail`.)
   inner_tail = user_block_tail(tail);
-  if inner_tail is NdIf || match inner_tail { NdBlock { block: ib } => ib[0].name == "scalar_match" || ib[0].name == "match", _ => false } {
+  if inner_tail is NdIf || inner_tail is NdCall || match inner_tail { NdBlock { block: ib } => ib[0].name == "scalar_match" || ib[0].name == "match", _ => false } {
     tail = inner_tail;
   }
   // The first pass keeps a record match's arms in a `scalar_match` block around the chain.
