@@ -1688,7 +1688,7 @@ fn field_init_expr(e: el::El, mods: vector<integer>) -> integer? {
 fn computed_value(e: el::El, cx: integer, ft: ir::TypeT) -> ir::Node? {
   vars = el_vars::new_vars("__default", e.file);
   for pad in 0..e.dflt_vars {
-    el_vars::add_variable(vars, "__dflt_slot_{pad}", ir::TyVoid);
+    el_vars::add_variable(vars, "__dflt_slot_{pad}", ir::TyVoid, el_vars::Made);
   }
   if len(vars.vars) == 0 {
     el_vars::add_variable(vars, "$", ir::TyReference { n: e.context, dep: [] });
@@ -1991,7 +1991,7 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   vars = el_vars::new_vars("__default", e.file);
   // (The file's one default table: this default's variables follow the earlier defaults'.)
   for pad in 0..e.dflt_vars {
-    el_vars::add_variable(vars, "__dflt_slot_{pad}", ir::TyVoid);
+    el_vars::add_variable(vars, "__dflt_slot_{pad}", ir::TyVoid, el_vars::Made);
   }
   x = el_ex_assign::expression(e, vars, init);
   e.dflt_vars = len(vars.vars);
@@ -2965,7 +2965,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
     ra = el::attribute("__retbuf", el_types::without_deps(rp));
     ra.hidden = true;
     e.b.data.definitions[tmpl_nr].attributes += [ra];
-    rb = el_vars::add_variable(vars, "__retbuf", el_types::without_deps(rp));
+    rb = el_vars::add_variable(vars, "__retbuf", el_types::without_deps(rp), el_vars::Made);
     el_vars::become_argument(vars, rb);
   }
   seeds: vector<ir::Node> = [];
@@ -3607,7 +3607,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       a = el::attribute("__retbuf", el_types::without_deps(rp));
       a.hidden = true;
       e.b.data.definitions[d].attributes += [a];
-      rb = el_vars::add_variable(vars, "__retbuf", el_types::without_deps(rp));
+      rb = el_vars::add_variable(vars, "__retbuf", el_types::without_deps(rp), el_vars::Made);
       el_vars::become_argument(vars, rb);
     }
     // `parse_lambda_body` (pass 2): a lambda with a closure record reads its captures through a
@@ -3623,14 +3623,15 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       if !has {
         e.b.data.definitions[e.context].attributes += [el::attribute("__closure", ct)];
       }
-      cv = el_vars::add_variable(vars, "__closure", ct);
+      cv = el_vars::add_variable(vars, "__closure", ct, el_vars::Made);
       el_vars::become_argument(vars, cv);
       e.closure_var = cv;
       // (Pass 2 reads a capture through the closure record: the first pass's placeholder of its
       // name no longer resolves.)
       for pc in e.captures {
-        if vars.names[pc.name] != null && el_vars::capture_placeholder(vars, pc.name) == vars.names[pc.name].nr {
-          vars.names[pc.name].nr = -1;
+        held = el_vars::var(vars, pc.name);
+        if held >= 0 && el_vars::capture_placeholder(vars, pc.name) == held {
+          el_vars::set_name(vars, pc.name, -1);
         }
       }
     }
@@ -3657,7 +3658,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         hv = el_vars::var(vars, ha.name);
         match ha.typedef {
           TyTuple { elems: hpe } => {
-            if hv >= 0 && len([for hm in hpe if tuple_elem_carries_heap(hm) { hm }]) > 0 && el_vars::var(vars, "__tp_{ha.name}") < 0 {
+            if hv >= 0 && len([for hm in hpe if tuple_elem_carries_heap(hm) { hm }]) > 0 && el_vars::var(vars, "__tp_{ha.name}", el_vars::Made) < 0 {
               el_vars::promote_tuple_param(vars, hv);
             }
           },
@@ -4448,7 +4449,7 @@ pub fn reserve_late_return_buffers(e: el::El) {
     a.hidden = true;
     e.b.data.definitions[d#index].attributes += [a];
     vars = el_vars::load(d.variables);
-    v = el_vars::add_variable(vars, "__retbuf", rt);
+    v = el_vars::add_variable(vars, "__retbuf", rt, el_vars::Made);
     el_vars::become_argument(vars, v);
     el_vars::in_use(vars, v, true);
     e.b.data.definitions[d#index].variables = el_vars::stored(vars);

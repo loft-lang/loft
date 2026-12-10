@@ -217,7 +217,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
       at = extra_tps[j] ?? ir::TyVoid;
       if !el_types::is_unknown(at) && is_dbref_extra(el_types::base(at)) && !(el_ir::unspan(extras[j]!) is NdVar) {
         kept = [for dep_v in el_types::deps(at) if dep_v >= 0 && dep_v < el_vars::count(vars) && !starts_with(el_vars::name_of(vars, dep_v), "__ref_p2_") { dep_v }];
-        ex_v = el_vars::add_variable(vars, "_par_ex{w.loop_nr}_{j}", el_types::with_deps(el_types::without_deps(at), kept));
+        ex_v = el_vars::add_variable(vars, "_par_ex{w.loop_nr}_{j}", el_types::with_deps(el_types::without_deps(at), kept), el_vars::Made);
         el_vars::set_defined(vars, ex_v);
         ex_inits += [el_ir::v_set(ex_v, extras[j]!)];
         extras[j] = ir::NdVar { n: ex_v };

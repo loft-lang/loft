@@ -491,7 +491,7 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
           }
           if reads {
             tp = el::def(e, def_nr).attributes[len(args) - 1]!.typedef[0];
-            tmp = el_vars::add_variable(vars, "__stg_p2_{el_vars::count(vars)}", tp);
+            tmp = el_vars::add_variable(vars, "__stg_p2_{el_vars::count(vars)}", tp, el_vars::Made);
             staged += [el_ir::v_set(tmp, args[-1])];
             x = ir::NdCall { def_nr: def_nr, args: args[..-1] + [ir::NdVar { n: tmp }] };
           }

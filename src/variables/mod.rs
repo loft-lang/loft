@@ -1284,14 +1284,18 @@ impl Function {
     /// The order is non-load-bearing (debug symbols, looked up by name), so the
     /// sort is free of behaviour change.
     #[must_use]
-    pub(crate) fn snapshot_names(&self) -> Vec<(&str, u16)> {
-        let mut out: Vec<(&str, u16)> = self
+    pub(crate) fn snapshot_names(&self) -> Vec<(&str, u16, bool)> {
+        let mut out: Vec<(&str, u16, bool)> = self
             .names
             .iter()
-            .chain(self.made_names.iter())
-            .map(|(k, &v)| (k.as_str(), v))
+            .map(|(k, &v)| (k.as_str(), v, false))
+            .chain(self.made_names.iter().map(|(k, &v)| (k.as_str(), v, true)))
             .collect();
-        out.sort_unstable_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
+        out.sort_unstable_by(|a, b| {
+            a.1.cmp(&b.1)
+                .then_with(|| a.0.cmp(b.0))
+                .then_with(|| a.2.cmp(&b.2))
+        });
         out
     }
 
@@ -1309,7 +1313,7 @@ impl Function {
         name: &str,
         file: &str,
         vars: Vec<RestoredVar>,
-        names: Vec<(String, u16)>,
+        names: Vec<(String, u16, bool)>,
         inline_refs: Vec<u16>,
     ) -> Function {
         let mut f = Function::new(name, file);
@@ -1383,8 +1387,19 @@ impl Function {
                 created_in_loop: u16::MAX,
             })
             .collect();
-        for (n, v) in names {
-            f.bind(VarName::spelled(&n), v);
+        for (n, v, made) in names {
+            let kind = if made {
+                NameKind::Made
+            } else {
+                NameKind::Written
+            };
+            // A variable takes the kind of the entry that binds its own name.
+            if let Some(var) = f.variables.get_mut(v as usize)
+                && var.name == n
+            {
+                var.kind = kind;
+            }
+            f.bind(VarName::new(&n, kind), v);
         }
         f.inline_ref_vars = inline_refs.into_iter().collect();
         // A snapshot is taken AFTER `scopes::check` ran (the stored `code`
@@ -3198,9 +3213,11 @@ impl Function {
         }
     }
 
-    /// The variable `n` is bound to.  Phase 0 (C23-R7): a name missing from its own kind's
-    /// table is found in the other, as the one table answered, and reported under
-    /// `LOFT_NAME_KIND`.
+    /// `@FR-B-Name` — the variable `n` is bound to, in its own kind's table only (C23-R7): a
+    /// program's identifier never finds the compiler's variable of that spelling, nor the
+    /// reverse.  A `Spelled` name, whose kind no site carries yet, still looks in both.  Under
+    /// `LOFT_NAME_KIND` a miss the other table would have answered is reported: a site that
+    /// names the wrong kind.
     #[track_caller]
     fn find(&self, n: VarName) -> Option<u16> {
         let (own, other) = self.tables(n);
@@ -3208,35 +3225,33 @@ impl Function {
             return Some(v);
         }
         let v = *other.get(n.text)?;
-        name_kind_crossed(n, "found");
-        Some(v)
-    }
-
-    /// Bind `n` to `v`, answering what the name was bound to.  Phase 0 (C23-R7): the same text
-    /// in the other table is unbound, as the one table's insert replaced it — reported under
-    /// `LOFT_NAME_KIND`.
-    #[track_caller]
-    fn bind(&mut self, n: VarName, v: u16) -> Option<u16> {
-        let made = n.in_made_table();
-        let other = if made {
-            &mut self.names
-        } else {
-            &mut self.made_names
-        };
-        let crossed = other.remove(n.text);
-        if crossed.is_some() {
-            name_kind_crossed(n, "rebound");
+        if n.kind == NameKind::Spelled {
+            return Some(v);
         }
-        let own = if made {
+        name_kind_crossed(n, "missed");
+        None
+    }
+
+    /// Bind `n` to `v` in its own kind's table, answering what the name was bound to there.
+    /// The same text in the other table is another variable and stays (C23-R7).
+    fn bind(&mut self, n: VarName, v: u16) -> Option<u16> {
+        let own = if n.in_made_table() {
             &mut self.made_names
         } else {
             &mut self.names
         };
-        own.insert(n.text.to_string(), v).or(crossed)
+        own.insert(n.text.to_string(), v)
     }
 
-    /// Unbind `n`.  Phase 0 (C23-R7): a name missing from its own kind's table is unbound in
-    /// the other.
+    /// The variable a text names in `n`'s table, else in the other: for a reader that asks
+    /// which variable a spelling names whatever its kind (capture analysis).
+    fn find_quiet(&self, n: VarName) -> Option<u16> {
+        let (own, other) = self.tables(n);
+        own.get(n.text).or_else(|| other.get(n.text)).copied()
+    }
+
+    /// Unbind `n` in its own kind's table; a `Spelled` name missing there is unbound in the
+    /// other, as [`Self::find`] would have found it there.
     #[track_caller]
     fn unbind(&mut self, n: VarName) {
         let made = n.in_made_table();
@@ -3245,25 +3260,19 @@ impl Function {
         } else {
             &mut self.names
         };
-        if own.remove(n.text).is_none() {
-            let other = if made {
-                &mut self.names
-            } else {
-                &mut self.made_names
-            };
-            if other.remove(n.text).is_some() {
-                name_kind_crossed(n, "unbound");
-            }
+        if own.remove(n.text).is_some() {
+            return;
         }
-    }
-
-    /// The variable a text is bound to in either table, for the readers that ask for a
-    /// spelling of either kind (capture analysis offers both).
-    fn find_any(&self, text: &str) -> Option<u16> {
-        self.names
-            .get(text)
-            .or_else(|| self.made_names.get(text))
-            .copied()
+        let other = if made {
+            &mut self.names
+        } else {
+            &mut self.made_names
+        };
+        if n.kind == NameKind::Spelled {
+            other.remove(n.text);
+        } else if other.contains_key(n.text) {
+            name_kind_crossed(n, "missed unbinding");
+        }
     }
 
     #[track_caller]
@@ -3305,7 +3314,11 @@ impl Function {
             .enumerate()
             .filter_map(|(i, v)| {
                 let spelling = v.name.split('#').next().unwrap_or(&v.name);
-                let current = self.find_any(spelling).map(|n| n as usize);
+                // The binding of the spelling, in the variable's own table first: a variable
+                // given a name of the other kind (`set_name`) is still the one it names.
+                let current = self
+                    .find_quiet(VarName::new(spelling, v.kind))
+                    .map(|n| n as usize);
                 let offered = if spelling.len() == v.name.len() {
                     current.is_none_or(|n| n == i)
                 } else {
@@ -5773,16 +5786,10 @@ impl Function {
         self.bind(name, new_var);
     }
 
-    /// Bind a variable's own name, in the table that holds that text (C23-R7): the swap and
-    /// the restore keep each name in its kind.  A text in neither is placed by its spelling.
+    /// Bind variable `v`'s own name, in its kind's table (C23-R7).
     fn rebind_own_name(&mut self, text: &str, v: u16) {
-        if let Some(slot) = self.made_names.get_mut(text) {
-            *slot = v;
-        } else if let Some(slot) = self.names.get_mut(text) {
-            *slot = v;
-        } else {
-            self.bind(VarName::spelled(text), v);
-        }
+        let kind = self.variables[v as usize].kind;
+        self.bind(VarName::new(text, kind), v);
     }
 
     pub fn rename(&mut self, v: u16, new_name: &str) {
@@ -5802,6 +5809,7 @@ impl Function {
         }
         self.bind(new_name, v);
         self.variables[v as usize].name = new_name.text.to_string();
+        self.variables[v as usize].kind = new_name.kind;
     }
 
     pub fn mark_used(&mut self, v: u16) {

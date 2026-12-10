@@ -379,7 +379,7 @@ pub fn kind_name(t: ir::TypeT) -> text {
 // generated temp's type changed), else a new variable with that name.
 pub fn add_temp_var(f: ir::Function, nm: text, t: ir::TypeT) -> integer {
   for n in f.names {
-    if n.name == nm {
+    if n.name == nm && n.made {
       nr = n.nr;
       existing = tp(f, nr);
       if existing is TyUnknown || (nm.starts_with("__") && !(t is TyUnknown) && "{existing}" != "{t}") {
@@ -389,7 +389,7 @@ pub fn add_temp_var(f: ir::Function, nm: text, t: ir::TypeT) -> integer {
     }
   }
   v = len(f.variables);
-  f.names += [ir::NameNr { name: nm, nr: v }];
+  f.names += [ir::NameNr { name: nm, nr: v, made: true }];
   f.variables += [temp_variable(nm, t)];
   v
 }
@@ -484,7 +484,7 @@ pub fn copy_function(f: ir::Function) -> ir::Function {
     name: f.name,
     file: f.file,
     variables: [for v in f.variables { copy_var(v) }],
-    names: [for n in f.names { ir::NameNr { name: n.name, nr: n.nr } }],
+    names: [for n in f.names { ir::NameNr { name: n.name, nr: n.nr, made: n.made } }],
     inline_refs: [for x in f.inline_refs { x }]
   }
 }

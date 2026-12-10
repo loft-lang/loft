@@ -643,6 +643,28 @@ reports every use of a variable outside its scope as `store-out-of-scope`, on th
 program's IR (`src/scope_check.rs`, [STORE_RECORDS.md](../STORE_RECORDS.md) § The
 checks).
 
+### A name the program writes reaches only what the program bound
+
+```
+  (B-Name)       a function's variables are named in two namespaces: the program's, which
+                 holds every name the program writes (a local, a parameter, a loop
+                 variable, a pattern binding), and the compiler's, which holds the variables
+                 the compiler makes (a text work buffer, a return buffer, an element
+                 temporary).  A name the program writes binds and reads in the program's
+                 namespace only, whatever its spelling: a program's `__work_1` or `__ref_1`
+                 is its own local, and the compiler's buffer of that label stays the
+                 compiler's (C23-R7).
+```
+
+**In words.** The compiler names what it makes, and those names are spelled like identifiers,
+so the namespace they live in is what keeps them apart, not their spelling. A program may
+call a local anything an identifier allows, and it answers as it would under any other name.
+The kind of a name lives in the compiler's types (`VarName`, `NameKind` in
+`src/variables/mod.rs`); a site still placed by its spelling is `NameKind::Spelled`, the
+debt counted in [plans/236 c23-internal-names.md](../plans/236-feature-crossings/c23-internal-names.md).
+A name with a leading `_` still reads as the compiler's to the readers of that prefix, which
+the plan's next phase moves onto the kind.
+
 ---
 
 ## Deviations

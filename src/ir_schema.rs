@@ -1198,14 +1198,19 @@ fn write_variables(out: &mut String, f: &crate::variables::Function) {
     // Sort the names map by var_nr for a deterministic emission (HashMap
     // iteration order is otherwise unstable → would break golden / re-encode).
     let mut names = f.snapshot_names();
-    names.sort_by_key(|&(_, nr)| nr);
-    for (i, (name, nr)) in names.iter().enumerate() {
+    names.sort_by_key(|&(_, nr, _)| nr);
+    for (i, (name, nr, made)) in names.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
         out.push_str("{\"name\":");
         write_str(out, name);
-        let _ = write!(out, ",\"nr\":{nr}}}");
+        // C23-R7: written only for the compiler's names, so a program's entry reads as before.
+        if *made {
+            let _ = write!(out, ",\"nr\":{nr},\"made\":true}}");
+        } else {
+            let _ = write!(out, ",\"nr\":{nr}}}");
+        }
     }
     out.push_str("],\"inline_refs\":");
     let mut refs = f.snapshot_inline_refs();
@@ -1363,7 +1368,11 @@ fn variables_from_parsed(
     };
     let mut names = Vec::with_capacity(name_items.len());
     for it in name_items {
-        names.push((as_str(field(it, "name")?)?, as_u16(field(it, "nr")?)?));
+        let made = match field(it, "made") {
+            Ok(v) => as_bool(v)?,
+            Err(_) => false,
+        };
+        names.push((as_str(field(it, "name")?)?, as_u16(field(it, "nr")?)?, made));
     }
     let inline_refs = dep_list(field(p, "inline_refs")?)?;
     Ok(crate::variables::Function::from_snapshot(

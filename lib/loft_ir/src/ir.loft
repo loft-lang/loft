@@ -51,6 +51,8 @@ pub struct NameNr {
   // one Function.names entry (variable name -> var_nr)
   pub name: text,
   pub nr: integer, // u16
+  // C23-R7: the name is the compiler's (`Function::made_names`), not one the program wrote
+  pub made: boolean,
 }
 
 pub struct IntegerSpec {

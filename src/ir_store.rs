@@ -423,10 +423,11 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
     // names: name -> var_nr.  Store order is irrelevant — the reader collects
     // into a HashMap and the JSON oracle re-sorts on emit.
     let names = parent.field_recvec(base + ds::FN_NAMES, ds::NAMENR_STRIDE);
-    for (name, nr) in f.snapshot_names() {
+    for (name, nr, made) in f.snapshot_names() {
         let e = names.push(stores);
         e.set_field_int(stores, ds::NAMENR_NR, i64::from(nr));
         e.set_field_str(stores, ds::NAMENR_NAME, name);
+        e.set_field_bool(stores, ds::NAMENR_MADE, made);
     }
     // inline_ref_vars: the compile-derived set, as a vector<integer>.
     let refs = parent.field_recvec(base + ds::FN_INLINE_REFS, ds::INT_STRIDE);

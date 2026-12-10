@@ -2601,7 +2601,7 @@ pub fn promote_assigned_text_params(e: el::El, vars: el_vars::Vars, code: ir::No
       continue;
     }
     nm = el_vars::name_of(vars, p);
-    shadow = el_vars::add_variable(vars, "__tp_{nm}", ir::TyText { dep: [] });
+    shadow = el_vars::add_variable(vars, "__tp_{nm}", ir::TyText { dep: [] }, el_vars::Made);
     out = rename_var(out, p, shadow);
     match out {
       NdBlock { block } => {

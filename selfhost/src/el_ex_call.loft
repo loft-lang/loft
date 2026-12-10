@@ -500,7 +500,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     el_schema::int_store(e, 0, false);
   }
   for n in tv.names {
-    f.names += [ir::NameNr { name: n.name, nr: n.nr }];
+    f.names += [ir::NameNr { name: n.name, nr: n.nr, made: n.made }];
   }
   el_ex_object::drop_scalar_deps(f);
   // A match payload binding a `T` field was decided a view of the subject; bound to `text` it
@@ -718,7 +718,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       jtmp = len(jf.variables);
       e.b.data.definitions[d].returned = [el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyVoid)];
       jf.variables += [el_vars::fresh_variable("___ret_join_{jk}", el::def(e, d).returned[0] ?? ir::TyVoid)];
-      jf.names += [ir::NameNr { name: "___ret_join_{jk}", nr: jtmp }];
+      jf.names += [ir::NameNr { name: "___ret_join_{jk}", nr: jtmp, made: true }];
       match jc {
         NdBlock { block } => {
           bl = block[0];

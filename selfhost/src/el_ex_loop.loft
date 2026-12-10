@@ -618,8 +618,8 @@ pub fn destructure_members(e: el::El, vars: el_vars::Vars, binds: vector<text>, 
     // A spelling an earlier plain binding holds is renamed by Rust's block-scope rebinding
     // (`rebind_after_block`), which is not carried: refused by name.  A member is marked by a
     // `<name>#member` entry, which the stored table keeps across the passes as it keeps `#bind`.
-    held = vars.names[nm];
-    if nm != "_" && held != null && !vars.loop_vars.contains(held!.nr) && vars.names["{el_vars::name_of(vars, held!.nr)}#member"] == null {
+    held = el_vars::var(vars, nm, el_vars::Written);
+    if nm != "_" && held >= 0 && !vars.loop_vars.contains(held) && el_vars::var(vars, "{el_vars::name_of(vars, held)}#member", el_vars::Written) < 0 {
       el::refuse(e, "a destructured member reusing an earlier binding's name: {nm}");
       return [];
     }
@@ -999,13 +999,13 @@ fn par_range(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, par: i
   }
   rw = rwo!;
   int_t = el_ex_base::count_type(e);
-  mat = el_vars::add_variable(vars, "_par_mat_l{loop_nr}", ir::TyVector { inner: int_t, dep: [] });
+  mat = el_vars::add_variable(vars, "_par_mat_l{loop_nr}", ir::TyVector { inner: int_t, dep: [] }, el_vars::Made);
   el_vars::set_defined(vars, mat);
   x = ex(ir::NdNull, ir::TyVector { inner: int_t, dep: [] });
   if !e.first_pass {
-    mi = el_vars::add_variable(vars, "_par_mat_index_l{loop_nr}", int_t);
+    mi = el_vars::add_variable(vars, "_par_mat_index_l{loop_nr}", int_t, el_vars::Made);
     el_vars::set_defined(vars, mi);
-    me = el_vars::add_variable(vars, "_par_mat_e_l{loop_nr}", int_t);
+    me = el_vars::add_variable(vars, "_par_mat_e_l{loop_nr}", int_t, el_vars::Made);
     el_vars::set_defined(vars, me);
     celm = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [mat] });
     comp = el_vars::create_unique(vars, "comp", int_t);
@@ -1052,17 +1052,17 @@ fn par_text(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, loo
     ptok = match e.p.nodes[par] { SPar { at: pat } => pat, _ => 0 };
     el_schema::make_vector_def(e, ct, nm, el::pos_at(e, ptok + 1), true);
   }
-  mat = el_vars::add_variable(vars, "_par_mat_l{loop_nr}", ir::TyVector { inner: ct, dep: [] });
+  mat = el_vars::add_variable(vars, "_par_mat_l{loop_nr}", ir::TyVector { inner: ct, dep: [] }, el_vars::Made);
   el_vars::set_defined(vars, mat);
   mx = ex(ir::NdNull, ir::TyVector { inner: ct, dep: [] });
   if !e.first_pass {
-    pos = if walks_txt { el_vars::add_variable(vars, "_par_mat_next_l{loop_nr}", int_t) } else { -1 };
+    pos = if walks_txt { el_vars::add_variable(vars, "_par_mat_next_l{loop_nr}", int_t, el_vars::Made) } else { -1 };
     if pos >= 0 {
       el_vars::set_defined(vars, pos);
     }
-    idx = el_vars::add_variable(vars, "_par_mat_index_l{loop_nr}", int_t);
+    idx = el_vars::add_variable(vars, "_par_mat_index_l{loop_nr}", int_t, el_vars::Made);
     el_vars::set_defined(vars, idx);
-    me = el_vars::add_variable(vars, "_par_mat_e_l{loop_nr}", ct);
+    me = el_vars::add_variable(vars, "_par_mat_e_l{loop_nr}", ct, el_vars::Made);
     el_vars::set_defined(vars, me);
     tv = -1;
     res = -1;
@@ -1153,7 +1153,7 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
     ptok = match e.p.nodes[par] { SPar { at: pat } => pat, _ => 0 };
     el_schema::make_vector_def(e, ir::TyReference { n: el_d, dep: [] }, nm, el::pos_at(e, ptok + 1), true);
   }
-  mat = el_vars::add_variable(vars, "_par_mat_l{loop_nr}", ir::TyVector { inner: elem, dep: [] });
+  mat = el_vars::add_variable(vars, "_par_mat_l{loop_nr}", ir::TyVector { inner: elem, dep: [] }, el_vars::Made);
   el_vars::set_defined(vars, mat);
   mx = ex(ir::NdNull, ir::TyVector { inner: elem, dep: [] });
   vdep = mat;
@@ -1165,9 +1165,9 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
     db = el_vars::work_vec_db(vars, ir::TyReference { n: r!.main_def, dep: [] });
     vdep = db;
     el_vars::set_var_type(vars, mat, ir::TyVector { inner: elem, dep: [db] });
-    idx = el_vars::add_variable(vars, "_par_mat_index_l{loop_nr}", el_ex_base::count_type(e));
+    idx = el_vars::add_variable(vars, "_par_mat_index_l{loop_nr}", el_ex_base::count_type(e), el_vars::Made);
     el_vars::set_defined(vars, idx);
-    me = el_vars::add_variable(vars, "_par_mat_e_l{loop_nr}", elem);
+    me = el_vars::add_variable(vars, "_par_mat_e_l{loop_nr}", elem, el_vars::Made);
     el_vars::set_defined(vars, me);
     state = el_vars::add_variable(vars, "{el_vars::name_of(vars, idx)}#iter_state", el_ex_base::count_type(e));
     el_vars::set_defined(vars, state);

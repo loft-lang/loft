@@ -983,6 +983,7 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
             (
                 e.field_str(stores, ds::NAMENR_NAME).to_string(),
                 e.field_int(stores, ds::NAMENR_NR) as u16,
+                e.field_bool(stores, ds::NAMENR_MADE),
             )
         })
         .collect();

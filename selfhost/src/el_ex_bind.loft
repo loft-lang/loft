@@ -813,7 +813,7 @@ pub fn empty_cast_bind(e: el::El, vars: el_vars::Vars, n: integer, op: text, tar
   if e.cast_decls.contains(n) {
     return name;
   }
-  if e.first_pass && vars.names[name] == null {
+  if e.first_pass && el_vars::var(vars, name, el_vars::Written) < 0 {
     e.cast_decls += [n];
     return name;
   }

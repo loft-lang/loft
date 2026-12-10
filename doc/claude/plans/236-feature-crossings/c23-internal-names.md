@@ -293,6 +293,15 @@ under `LOFT_NAME_KIND=1` over it, 32 `spelled` sites.  It changes no answer, so 
 loft-in-loft comparison can see it; its self-hosted mirror (the kind in `el_vars`' `VarName`
 and a second table) lands with phase 1, the first phase that does.
 
+Phase 1 built 2026-12-10: the fallback is gone for `Written` and `Made`; `n01`–`n03`, `v05`
+and `v07` answer as written on both backends and on both self-hosted halves, graduated to
+`rules/binding/B-Name/` under the new rule `(B-Name)` in [formal/binding.md](../../formal/binding.md).
+The stored name table carries the kind (`NameNr::made`, 12 bytes in), so a table read back from
+an image — and the self-hosted front end's table between its two passes — keeps it.  In the
+self-hosted front end a `Spelled` name lives in the program's table (most of its sites are
+still `Spelled`, and most of those name a program's variable), and every literal compiler
+label it binds or looks up is `Made`.  `inside/v06` belongs with `v02`–`v04` (phase 2).
+
 ### What keeps it so
 
 Two guards, each a reading of source and neither a run-time check.  A generated program

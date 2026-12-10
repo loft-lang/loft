@@ -115,7 +115,7 @@ pub fn flip(e: el::El, vars: el_vars::Vars) -> vector<ir::Node> {
       continue;
     }
     if vars.vars[v].argument {
-      sh = el_vars::add_variable(vars, "__bx_{n.name}", el_vars::tp(vars, v));
+      sh = el_vars::add_variable(vars, "__bx_{n.name}", el_vars::tp(vars, v), el_vars::Made);
       el_vars::set_var_type(vars, sh, ir::TyReference { n: cd, dep: [] });
       el_vars::set_defined(vars, sh);
       el_vars::in_use(vars, v, true);
