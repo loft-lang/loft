@@ -3846,7 +3846,11 @@ use #count instead"
             );
             let copies =
                 matches!(param.base(), Type::Reference(d, _) if self.data.is_value_struct(*d));
-            let tp = if copies {
+            // `LOFT_NO_HOLE_SUBJECT_BORROWS=1` (BOTH_BACKEND_SWITCHES.md): the parameter's type
+            // alone, the holder an owner, as before P5-D7.
+            let tp = if copies
+                || crate::env_once!(std::env::var_os("LOFT_NO_HOLE_SUBJECT_BORROWS").is_some())
+            {
                 param
             } else {
                 param.with_deps_of(subject_tp)
