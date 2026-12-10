@@ -880,6 +880,27 @@ compiler:
 So the red line holds under clang, and gcc's +15 % is the code shape gcc gives the unchanged
 runtime lines (the same split `insert_text` shows: gcc 20 592 → 21 834, clang 20 404 → 19 954),
 not a variant decision.  No answer moved.
+*The self-host port (S4–S5c).*  `selfhost/src/scope_variants.loft` ports `variants.rs` and runs
+first in `scope_check::check`, as Rust's runs before the scope pass.  The readers of a moved
+variant come with it:
+- `binds::moves_in`, which makes the bind free nothing (`re_bind_of`);
+- the moved exit in `scope_free_vars`;
+- `rhs_moves` in both fn-ref rebinds;
+- the `LET_GO` arm in `scope_scan`;
+- the moved-parameter decline in `ir_loop_records`.
+
+The port deviates from Rust in three ways:
+- it marks a candidate by an offset;
+- a mask holds 63 bits;
+- it keeps no twin table.
+
+Over the 12 `239-*` programs and the five variant cells, its `LOFT_MOVED_VARIANT=report` lines
+take the same sites as Rust's: 50 copied and 33 moved.  The remaining differences are all
+declines:
+- Rust also reports 7 declines in standard-library functions the port does not visit.
+- `n_shape_tails` and the rebound-parameter sites (`t = mk(k)`) give a different reason.  In
+  both, the port's front end shapes the bind differently, and the elab gate already reports
+  those programs as differing.
 
 **S7 — function values answer their buffer by type (S).** A function value's code pointer names
 a body whose every exit answers an owned value in the caller's buffer (the copy body, made for
