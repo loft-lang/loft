@@ -380,7 +380,9 @@ impl FnWriter<'_> {
             (2, _) => format!("{name} = loft_f32(cx, (uint32_t) {});", take(4)),
             (3, _) => format!("{name} = loft_f64(cx, {});", take(8)),
             (4, _) => format!("{name} = loft_d[0];"),
-            (6, _) => format!("{name} = (uint32_t) {};", take(4)),
+            // A character is a Unicode scalar value; any other word reads as null, as
+            // `Stores::write_data` decodes it.
+            (6, _) => format!("{name} = loft_char_of(cx, (int64_t) {});", take(4)),
             (_, Some((w, signed))) => {
                 let bits = u32::from(w) * 8;
                 if signed {
