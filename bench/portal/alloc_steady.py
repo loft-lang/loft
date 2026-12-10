@@ -20,10 +20,12 @@ routine's timed loop; the three runs give, per routine:
 
 and a verdict against NASA/JPL rule 3 (no allocation after initialisation):
 
-    full?    no OS call in the loop at all (the runtime's own recycled stores and pooled
-             texts are not counted yet, so `full` is not claimed)
-    partial  claims while warming, then none: older allocations serve every later call
-    none     the OS heap is called on every op, or live blocks grow
+    clean  once warm, no call reaches the OS heap and live blocks do not grow: the routine
+           claims nothing, or older allocations serve every later op
+    none   the OS heap is called on every op, or live blocks grow
+
+Only OS heap calls are counted.  What a routine asks of the runtime's own recycled stores
+and pooled texts costs time, not OS memory: that is the performance portal's question.
 
 Every run is given the same hash seed (`LOFT_HASH_SEED`, unless the caller set one): a
 hash table's growth depends on it, and with it the counts are the program's, not the
@@ -241,7 +243,7 @@ def measure(pkg_dir, bench, a):
             w = max(0.0, i - 2 * s)
             kb = (r6[name]["bytes"] - r2[name]["bytes"]) / 4 / 1024
             leak = r14[name]["live"] - r2[name]["live"]
-            verdict = "none" if s > 0 or s_late > 0 or leak > 0 else "partial" if w > 0 else "full?"
+            verdict = "none" if s > 0 or s_late > 0 or leak > 0 else "clean"
             row = dict(lane=bench, routine=name, I=i, S=max(s, s_late), W=w, kb=kb, L=leak,
                        verdict=verdict, uneven=s != s_late, sites=[], warm=[])
             if row["S"] > 0 and a.sites:
@@ -315,8 +317,7 @@ def main():
                 print(f"{'':<26}  {fmt(calls):>7} once {nbytes / 1024:>9.1f} kB  {fn}  via {via}")
         sys.stdout.flush()
     count = collections.Counter(r["verdict"] for r in rows)
-    print(f"\n{len(rows)} routines: {count['full?']} full?, {count['partial']} partial, "
-          f"{count['none']} none")
+    print(f"\n{len(rows)} routines: {count['clean']} clean, {count['none']} none")
     for bench, why in skipped:
         print(f"skipped {bench}: {why}")
     table = [HEADER] + [tsv_line(r) for r in rows]
