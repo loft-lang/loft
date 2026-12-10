@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN236 — the value or the place: one rule under eight rulings
 
-**Status: ruled in eleven points (owner, 2026-12-10); nothing here is built, and the
+**Status: ruled in eleven points (owner, 2026-12-10), a twelfth open; nothing here is built, and the
 steps to build it are in [value-or-place-build.md](value-or-place-build.md).**  Measured
 on `tuxedo-loft2`: the six programs at `8328a3f2`, every later cell at `a3d38b08`.  The
 rulings are not yet numbered decisions ([§ Still open](#still-open) holds each with its
@@ -366,7 +366,8 @@ Each is the owner's; the first two decide how far the rule reaches.
    record here that is stored elsewhere … semantics leans towards letting const be a
    limitation inside the function and not 'we get a copy of a small part of something
    else'."*  So `const` is a promise the function makes — it does not write through the
-   name — and not a guarantee it is given.  A `const` name cannot be written through (the
+   name — and not a guarantee it is given.  Kept (owner) with its first half on
+   `(E-Left)`: an argument is evaluated before a later one runs.  A `const` name cannot be written through (the
    write, and handing it to a parameter that is not `const`, are refused), so what tells
    *shares* from *holds the contents it was handed* is a write by another route.  There
    are two kinds of route, and the cells keep them apart (`c01`–`c07`, both backends):
@@ -588,6 +589,30 @@ Each is the owner's; the first two decide how far the rule reaches.
    link to it gives no power the function lacks; and without it the re-point has only
    parts and `&` parameters to move between.
 
+12. **A `&` that replaces nothing: a permission, or a claim?**  `&` is *the syntax that
+   allows to override the original*.  What a signature with `&` says of a body that never
+   does (`a01`–`a06`, both backends):
+
+   | The body | Today |
+   |---|---|
+   | only reads the `&` parameter | refused: *"has & but is never modified; remove the &"* (`a01`) |
+   | writes its parts, never the whole | accepted, with the advice `slow-reference-parameter` (`a02`) |
+   | only appends to a `&` vector | accepted, nothing said (`a03`), though the append reaches the caller without `&` |
+   | replaces it on one path | accepted (`a04`: `1 9`) |
+   | implements an interface whose receiver is `&Self`, and only reads | refused as `a01` is (`a05`); without the `&` it is refused as not satisfying the interface (`a06`).  **A type whose method replaces nothing cannot implement that interface** |
+
+   Two answers:
+
+   | | `a01` | `a02`, `a03` | `a05` | What `&` says |
+   |---|---|---|---|---|
+   | UP — a permission | accepted | accepted | accepted | *this function may replace the original*: a statement of the SIGNATURE, to its callers.  A body that uses none of it is told so as advice, in those words |
+   | UC — a claim | refused | refused | refused, unless an implementation is excepted | *this function replaces the original*: the body decides whether the signature is legal, and an interface needs an exception from it |
+
+   **Recommended: UP.**  The rule is the signature's and the body is checked against it,
+   not the other way round; UC is a signature read off the body, and `a05` with `a06`
+   shows where that ends.  Under UP the three tiers of today become one advice, said
+   wherever no path replaces — `a03` included — and the refusal of `a01` goes.
+
 ## Crossings the rules already settle
 
 Two crossings of the rulings above were run and need no ruling (`n01`–`n05`, both
@@ -756,6 +781,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
 - **Measured, point 3**: `d01`–`d12`, the same build and backends.
 - **Measured, point 5**: `c01`–`c07`, the same build and backends.
+- **Measured, point 12**: `a01`–`a06`, the same build and backends.
 - **Measured, point 11 and the settled crossings**: `w01`, `w02`, `n01`–`n05`, the same
   build and backends.
 - **Measured, point 10**: `x01`–`x06`, the same build and backends.
