@@ -13728,12 +13728,12 @@ impl Data {
         // `@FR-F-Std` (C23-R6) — a stdlib item that is not `pub` is the compiler's: a program
         // or library may define the same name for itself ([`Self::written_nr`] reaches that),
         // and the compiler's lookup still answers the stdlib's.
-        if d != u32::MAX && self.definitions[d as usize].source != STD_SOURCE {
-            if let Some(s) = self.def_names.get(name, STD_SOURCE)
-                && !self.definitions[s as usize].pub_visible
-            {
-                return s;
-            }
+        if d != u32::MAX
+            && self.definitions[d as usize].source != STD_SOURCE
+            && let Some(s) = self.def_names.get(name, STD_SOURCE)
+            && !self.definitions[s as usize].pub_visible
+        {
+            return s;
         }
         d
     }

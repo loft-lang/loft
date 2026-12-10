@@ -758,6 +758,10 @@ pub fn image_round_trip(_data: &Data, _stores: &Stores) -> std::io::Result<(Data
 /// If a stored `def_type` / `purity` code is out of range — only possible on a
 /// record not written by [`crate::ir_store`] (a corrupt or foreign store).
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one read per stored Definition field"
+)]
 pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
     let name = r.field_str(stores, ds::DEF_NAME).to_string();
     let position = Position {

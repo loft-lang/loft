@@ -3829,6 +3829,10 @@ use #count instead"
     /// stands BEFORE the call, so the user function does not run at all; the subject is read
     /// once — a non-repeatable one (a call result) is bound to a local first.  Null is the
     /// handle's store-number sentinel or a `rec` of 0 (`nullref`, `DbRef::or_null`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the hole's list, start text, subject, format, type, call and output state are each read and none follows from another"
+    )]
     fn append_user_text_unless_null(
         &mut self,
         list: &mut Vec<Value>,

@@ -3123,7 +3123,8 @@ impl Parser {
         let own = |d: &crate::data::Definition| {
             d.source == src && matches!(d.def_type, DefType::Function) && d.name.starts_with("n_")
         };
-        if (0..self.data.definitions()).any(|d| own(self.data.def(d)) && self.data.def(d).test_mark) {
+        if (0..self.data.definitions()).any(|d| own(self.data.def(d)) && self.data.def(d).test_mark)
+        {
             return;
         }
         let named: Vec<(String, crate::lexer::Position)> = (0..self.data.definitions())
@@ -3137,7 +3138,7 @@ impl Parser {
             })
             .map(|d| {
                 let def = self.data.def(d);
-                let at = self.fn_name_at.get(&d).cloned().unwrap_or_else(|| def.position.clone());
+                let at = self.fn_name_at.get(&d).copied().unwrap_or(def.position);
                 (def.name[2..].to_string(), at)
             })
             .collect();
@@ -3686,7 +3687,7 @@ impl Parser {
         self.file += 1;
         self.line = 0;
         loop {
-            let mark_at = self.lexer.peek_pos().clone();
+            let mark_at = *self.lexer.peek_pos();
             let marked = self.has_test_mark();
             let is_pub = std::mem::take(&mut self.pub_taken) || self.lexer.has_token("pub");
             self.test_mark = marked || self.has_test_mark();
