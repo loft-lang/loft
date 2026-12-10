@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Crossings the rules already settle).
+// A nullable parameter given its default by an assignment, and by a new name with `??`.
+// TODAY: 7 7 3 true
+struct Pos { x: integer }
+fn f(p: Pos?) -> integer { if p == null { p = Pos { x: 7 }; } p.x }
+fn g(p: Pos?) -> integer { q = p ?? Pos { x: 7 }; q.x }
+fn main() { n: Pos? = null; a = f(n); b = g(n); c = g(Pos { x: 3 }); println("{a} {b} {c} {n == null}"); }

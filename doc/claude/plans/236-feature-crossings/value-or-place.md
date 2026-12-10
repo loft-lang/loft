@@ -7,8 +7,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 **Status: analysis with the owner's direction of 2026-12-10, on `tuxedo-loft2` at
 `8328a3f2`; the cells of point 2 on `a3d38b08`.  The direction is not yet a numbered ruling
-and nothing here is built.**  The five points first put and points 6 to 9 are ruled or closed; one the
-cells raised, point 10, is still the owner's ([§ Still open](#still-open)), two gaps have to close before
+and nothing here is built.**  The five points first put and points 6 to 10 are ruled or closed; one the
+cells raised, point 11, is still the owner's ([§ Still open](#still-open)), two gaps have to close before
 the rule can be built ([§ What must be built first](#what-must-be-built-first)), and four
 defects are for the builder stream ([§ Found on the way](#found-on-the-way)).  The
 interpreter and `--native` agree on every measured answer below.
@@ -21,6 +21,7 @@ interpreter and `--native` agree on every measured answer below.
 - [What the rule changes](#what-the-rule-changes)
 - [What must be built first](#what-must-be-built-first)
 - [Still open](#still-open)
+- [Crossings the rules already settle](#crossings-the-rules-already-settle)
 - [The other uses of the link](#the-other-uses-of-the-link)
 - [What other languages do](#what-other-languages-do)
 - [Found on the way](#found-on-the-way)
@@ -538,7 +539,8 @@ Each is the owner's; the first two decide how far the rule reaches.
    scalar is refused with a reason P17-R1 withdrew (`f07`), and the closure's `=` on a
    record loop variable goes with the ruling of point 2 (`f05`).
 
-10. **Should a loop variable have a link form?**  A parameter is written three ways —
+10. **Should a loop variable have a link form?**  **Ruled (owner, 2026-12-10): FN** —
+   no link form.  A parameter is written three ways —
    plain, `&`, `const` — and the `&` one is *the syntax that allows to override the
    original*.  A loop variable has the plain form only (`x01`: `for &x in v` and
    `for x: &integer in v` are refused), and under point 2 its `=` is refused.  What
@@ -562,6 +564,38 @@ Each is the owner's; the first two decide how far the rule reaches.
    so the form would serve the cells of this doc; every case has a spelling that runs;
    and a second kind of loop variable is a complexity the owner has not asked for.  FL
    is the answer if the parameter's three forms are to hold for every binder name.
+
+11. **A link to a WHOLE local, `b = &a`.**  Point 8's sentence admits it: *a link is
+   made of a local, of a part, or of a link.*  The owner accepts its re-point (*"first we
+   overrode 'a' and now 'b' is valid"*), and asked that a place of the callee's frame
+   never be returned.  What is left is whether the form itself stays.  It is written five
+   times in `lib/` and `selfhost/`, all in test programs.
+
+   | | `l = &a; if second { l = &b; } l = Pos { x: 9 }; l.x += 3;` | What it takes |
+   |---|---|---|
+   | WK — it stays | `1 12 \| 12 2` (`w01`): the target is chosen once and written twice | nothing; the re-point the owner accepts needs two things to point at, and a local is one |
+   | WR — a link is made of a part or of a link only | refused; each target is written out in its branch (`w02`: `1 12 \| 12 2`) | one refusal.  `l = &a` over a `&` parameter stays (`s14`), so the choosing link survives for the callers' values and not for the function's own |
+
+   **Recommended: WK.**  A local is the one name its function may always override, so a
+   link to it gives no power the function lacks; and without it the re-point has only
+   parts and `&` parameters to move between.
+
+## Crossings the rules already settle
+
+Two crossings of the rulings above were run and need no ruling (`n01`–`n05`, both
+backends):
+
+- **A write through a shared name that stands for nothing.**  A nullable parameter whose
+  argument is absent: heap.md `(H-WriteNull)` makes a write through it a step that
+  changes nothing, and a field write and an append do that (`n01`: the arguments stay
+  absent).  Point 1's compound write is a write into the place, so it follows: the
+  caller's stays absent, and the name too.  Today the name holds a record of its own
+  afterwards (`n02`, VP-D10).  The default idiom `if p == null { p = Pos { … }; }` is an
+  assignment the rule refuses; `q = p ?? Pos { … }` answers the same (`n03`: `7 7 3`),
+  and a `&` parameter fills the caller's variable (`n04`: `7`).
+- **A compound write in a generic body.**  `total += x` on a parameter of type `T` is
+  refused (*"operator '+=' requires a concrete type"*, `n05`), so no generic body
+  updates its own value for one `T` and its caller's for another.
 
 ## The other uses of the link
 
@@ -668,6 +702,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
 | VP-D7 | Defect (silent) | a compound write with the program's operator on a keyed place (`c[k] += r`) leaves the element found under neither its old key nor the answer's | `k06` |
 | VP-D8 | Defect (leak) | a link to a record loop variable written whole leaves two stores unfreed at exit on the interpreter | `l03` |
 | VP-D9 | Defect (crash) | a closure that writes a scalar loop variable it captures: the interpreter panics (`fn_call_ref`), `--native` refuses the program as not carried | `f09` |
+| VP-D10 | Defect | point 1's compound write through an absent argument gives the name a record of its own, and the interpreter reports a store not freed | `n02` |
 | VP-D6 | Doc | LOFT_DECLARATIONS.md says a plain bind of a `-> &T` call views the record and warns that changing `-> T` to `-> &T` turns callers' binds into views; the bind copies (@C181), as the rule's table needs | `r01` |
 | VP-D5 | Rule text | `(I-Item)` says a write made before the disturbance reaches the collection; that holds only where the variable is not used after it (`d10`).  Where it is, the variable is a copy from its bind and that write is lost too, as `(H-Materialise)` says | `d02`, `d03`, `d10` |
 | VP-M1 | Message | *"a parameter's assignment stays in this function"* is printed on the two shapes of VP-D1, where it does not | `e04` |
@@ -682,6 +717,8 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
 - **Measured, point 3**: `d01`–`d12`, the same build and backends.
 - **Measured, point 5**: `c01`–`c07`, the same build and backends.
+- **Measured, point 11 and the settled crossings**: `w01`, `w02`, `n01`–`n05`, the same
+  build and backends.
 - **Measured, point 10**: `x01`–`x06`, the same build and backends.
 - **Measured, point 9**: `f01`–`f09`, the same build and backends.
 - **Measured, the other uses of the link**: `s01`–`s14`, the same build and backends.
