@@ -207,9 +207,13 @@ step that crosses a new high-water mark**:
   per routine, the OS heap calls made once while warming and those made on every op, with a
   verdict (`clean` / `none`); `--sites N` names the loft lines behind the per-op
   calls, `--warm N` those behind the one-time ones, and `--check` compares the table with
-  `bench/portal/alloc_steady.tsv`.  What
-  the measurement does not cover yet: [plans/244 § What of A0 is
-  built](plans/244-steady-state-allocation-reuse.md#what-of-a0-is-built).
+  `bench/portal/alloc_steady.tsv`.
+- **How it is held:** `make alloc-census` (in `make ci`, and a step of the PR's Linux corpus
+  leg) fails when a routine calls the OS heap more often per op, or leaves more blocks behind,
+  than its row on the base branch; a library PR holds its own bench against the same bench on
+  its base.  A row that must rise is written down with its reason
+  ([plans/244 § The measurement and the
+  gate](plans/244-steady-state-allocation-reuse.md#the-measurement-and-the-gate-a0)).
 
 ---
 

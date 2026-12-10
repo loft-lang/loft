@@ -9,7 +9,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 Next (`@PLN244`, [loft-lang/plans#244](https://github.com/loft-lang/plans/issues/244)) — full
 `61`-suite (`229`-routine) compiled `cship` steady-state allocation census completed and decomposed
-into five root mechanisms; **not started**.  **Priority:** subordinate to pure language correctness
+into twelve families; the measurement and its gate (**A0**) are built, the cures are **not started**.  **Priority:** subordinate to pure language correctness
 (`@PLN236`, `@PLN239`, `@PLN203`, and semantic/lifetime defects) — `@PLN244` never preempts
 correctness fixes and never trades safety, lifetime diagnostics, or readable library code for a
 lower allocation count.
@@ -90,8 +90,8 @@ condition.
 That work is a plan of its own, and the annotation's exact spelling is settled there.  What this
 plan contributes is Rule 3's measured half: a routine whose verdict is **none** is one the
 validation will ask an annotation for, and `--sites` names the line the mitigation has to speak
-to.  The `waiver=loft#<issue>` receipt in `alloc_steady.tsv` answers another question — whether
-a PR may raise a count — and is no mitigation.
+to.  A row of `alloc_steady.raised.tsv` answers another question — whether a PR may raise a
+count — and is no mitigation.
 
 **Verdicts for Rule 3.**  Each measured routine gets one of two:
 
@@ -231,53 +231,25 @@ a rewrite that applies is the better cure, and the cache is for what it cannot r
 again — `nth_word` splits its line once per word asked for.  That is time, not memory: the
 performance portal's question.
 
-## Two-phase Near-NASA measurement, `0–100` score, and PR anti-raise gate
+## The measurement and the gate (A0)
 
-Every benchmark routine across all `61` suites already brackets its timed loop `for r in 0..n` with
-`t0 = ticks()` and `ticks() - t0`.  Hooking `loft_ticks(cx)` alongside
-`-Wl,--wrap=malloc,calloc,realloc,free` — and flushing idle recycled pools (`cx->tp_blocks` and
-`!s->live` store buffers in [`loft_rt.h`](../../../src/c/loft_rt.h)) at each routine's `t0` so
-earlier routines in a suite cannot mask cold-start allocations — excludes fixture setup before `t0`
-and `row()` printing after `t1` with zero `.loft` harness edits.  Running each binary at `n = 2, 6,
-14` gives five deterministic, machine-independent counts (even `11_par` and `19_stdlib_par` pin `4`
-threads in source):
+Every benchmark routine brackets its timed loop `for r in 0..n` with `t0 = ticks()` and
+`ticks() - t0`.  [`alloc_steady.py`](../../../bench/portal/alloc_steady.py) builds each bench
+as the ship lane does, links a probe between the unit and libc, and runs it at `n = 2, 6, 14`.
+The counts are the program's own: two runs, the debug and the release compiler, and gcc and
+clang all give the same table.
 
-- **`I` (`init_2ops`):** OS `malloc + calloc + realloc` calls in `[t0, t1]` at `n = 2` (both `r & 1` parities).
-- **`S` (`steady_per_op`):** recurring OS allocations per op later, `(allocs(6) - allocs(2)) / 4`, cross-checked against `(allocs(14) - allocs(6)) / 8`.
-- **`W = max(0, I - 2S)` (true one-time warm-up claims):** subtracting `2S` isolates the exact allocations claimed once at startup and reused forever after.
-- **`P` (`parked_blocks`):** high-water blocks retained after `n = 2` (`W / max(P, 1)` directly scores initial default-capacity fit: `1.0` = sized right on first claim; `2.0` = default `800 B` + `1` resize; `6+` = geometric doubling climb).
-- **`L` (`leak_drift`):** `live_blocks(14) - live_blocks(2)` (`L > 0` flags a post-warm-up leak).
+- **`I`:** OS `malloc + calloc + realloc` calls in the loop at `n = 2` (both `r & 1` parities).
+- **`S`:** the calls made on every op once warm, `(calls(6) - calls(2)) / 4`, cross-checked
+  against `(calls(14) - calls(6)) / 8`.
+- **`W = max(0, I - 2S)`:** the calls made once while warming, which later ops reuse.
+- **`kB/op`:** the bytes asked for on every op once warm.
+- **`L`:** live blocks the loop leaves behind at `n = 14`, less at `n = 2` (`L > 0` is a leak).
 
-**Each claim is charged to the loft line that made it.**  A row's count says that a routine
-claims memory, not where.  `LOFT_ALLOC_TRACE` already writes every store event with the source
-line it ran at ([`loft_store.h`](../../../src/c/loft_store.h)); **A0** gives the wrapped OS calls
-the same line, so the report lists, per routine, the lines that claim in the steady-state
-window with their `S` — a closure inside an otherwise clean routine shows as its own
-line.
-
-**Banded `0–100` score:** keeps steady-state OS freedom strictly primary (every **clean** routine
-scores `>= 80`; every `S > 0` routine is capped at `<= 75`; any `L > 0` scores `0`):
-
-- **`0`:** `L > 0`.
-- **`100`:** `W = 0`, `S = 0` — no OS claim in the loop at all.
-- **`80–99` (`S = 0`, `W > 0`):** `99 - min(19, round(3 * log2(1 + max(0, W - P))))` — how well the starting capacity fits (`split_walk` `W=2, P=2` = **`99`**; `record_append` `W=2, P=1` & `push` `W=3, P=2` = **`96`**; `stage/render_stage` `W=29, P=15` = **`87`**).
-- **`1–75` (`S > 0`):** `max(1, round(75 - 12 * log10(1 + S) - 3 * log10(1 + steady_kb_per_op)))` (`join` `W=2, S=1` = **`67`**; `split` `W=0, S=6` = **`61`**; `string_build` `W=9, P=9, S=10` = **`51`**; `sha256_small` `S=50,000` = **`8`**; `form_read` `S=91,117` = **`2`**).
-
-**PR gate that prevents raising the allocation ceiling (or dropping the score):** because counts are
-deterministic (unlike `ns/op` timings on shared GitHub runners), **A0** wires them directly into PR
-CI across both repository surfaces:
-
-1. **Main `loft` PRs ([`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) Linux `corpus` leg + `make alloc-census` in `make ci`):** runs `python3 bench/portal/alloc_steady.py --core --check --ratchet-vs origin/main` over all `23` in-repo `bench/*` suites (`95` routines, `~15 s` parallel, right beside `rewrite_census.py` and `walk_census.py`).
-2. **Library PRs ([`.github/workflows/library-ci-reusable.yml`](../../../.github/workflows/library-ci-reusable.yml)):** when `${{ matrix.package }}/bench/bench.loft` exists, runs `alloc_steady.py --package ${{ matrix.package }} --check --ratchet-vs origin/main` (`~2 s` per package) on every `loft-libs-*` PR.
-3. **Anti-raise baseline diff check (`--ratchet-vs <base-ref>`):** compares **both** live counts against `bench/portal/alloc_steady.tsv` **and** the PR's `alloc_steady.tsv` against `<base-ref>:alloc_steady.tsv`.  `--bless` on a PR may only **tighten** rows (`S` or `W` falls, `score` rises, or a new routine enters **clean**); any commit that raises `S`, lowers `score`, or adds a new **none** routine fails the PR unless the TSV row carries an explicit `waiver=loft#<issue>` receipt with a reason.
-
-### What of A0 is built
-
-`python3 bench/portal/alloc_steady.py --libs` measures the in-repo benches (`bench/NN_*`) and
-every library bench a checkout holds — `229` routines — and `--check`s them against
-`bench/portal/alloc_steady.tsv`; `--sites N` names the loft LINES behind a routine's
-steady-state calls and `--warm N` those behind its one-time ones.  A call stack is **initial**
-or **later** by one test: its count is the same at `n = 2` and `n = 6`, or it grows with `n`.
+A call stack is **initial** or **later** by one test: its count is the same at `n = 2` and
+`n = 6`, or it grows with `n`.  `--sites N` names the loft LINES behind a routine's later
+calls and `--warm N` those behind its initial ones, with the runtime routines the call went
+through; a closure inside an otherwise clean routine is listed at its own line.
 
 - The probe ([`alloc_probe.c`](../../../bench/portal/alloc_probe.c)) stands between the ship
   lane's unchanged unit and libc, so no runtime header carries a hook.
@@ -287,16 +259,48 @@ or **later** by one test: its count is the same at `n = 2` and `n = 6`, or it gr
   same one.
 - A row is paired with its loop by time: the interval between two clock readings is as long
   as the time the row printed, since both come from the same two readings.
-- Every run gets one hash seed (`LOFT_HASH_SEED`): a hash table's growth depends on its seed,
-  and without it a count moved between runs.
+- Every run gets one hash seed (`LOFT_HASH_SEED`): a hash table's growth depends on its seed.
+- `--whole-process` makes the probe the process's own `malloc` (glibc), so the calls libc
+  and a library's shared native part make are counted too.  Over the `229` routines it moves
+  no `S` and no `L`; two routines' `I` rise by `4` (`glb/save_glb`, `glb/save_scene_glb`).  It
+  is a report: those calls differ between libc versions, so the table keeps the program's own.
 
-Still owed by A0, in the order they matter:
+**The gate.**  A routine may get better freely and worse only with a written reason.  *Worse*
+is a higher `S` or `L` than the same routine's base row, or a routine the base does not know
+that is not **clean** — so a rename does not launder a row.
 
-1. **The cold flush at `t0`** — a routine that runs after another in the same bench finds its
-   pools warm, so its `I` and `W` are understated; `S` is not affected.
-2. **A library's native part that is a shared library** is counted only up to the call into
-   it; a `[c] shim` is compiled with the unit and counted.
-3. The `P` figure, the score, the `--ratchet-vs` gate and its wiring into CI.
+| Where | Command | Base |
+|---|---|---|
+| `make alloc-census`, and inside `make ci` | `alloc_steady.py --check --ratchet-vs origin/main` | the table on `origin/main` |
+| loft PR, Linux `corpus` leg ([`ci.yml`](../../../.github/workflows/ci.yml)), under a minute | `alloc_steady.py --check`, and on a PR `--ratchet-vs` its base branch | the table on the base branch |
+| library PR ([`library-ci-reusable.yml`](../../../.github/workflows/library-ci-reusable.yml)), a package with `bench/bench.loft` | `alloc_steady.py --no-suite --package P --against <base checkout>/P` | the same bench, measured on the PR's base |
+
+- `--check` fails when a measured row differs from
+  [`alloc_steady.tsv`](../../../bench/portal/alloc_steady.tsv) in any figure, so the table is
+  always what the tree measures; `make alloc-census-bless` rewrites it.
+- `--ratchet-vs REF` then compares that table with the one at `REF`.  A row that must rise
+  is given in `bench/portal/alloc_steady.raised.tsv` — lane, routine, the `S` and `L` it may
+  reach, and the reason — and for a library in its package's `bench/alloc_raised.tsv`.  A row
+  without a reason does not count.
+- A library bench is held against its own base, measured in the same job, and not against
+  loft's table: that table's library rows are as old as the checkout they were blessed from.
+- `alloc_steady.py --self-test` runs the comparison's own cases.
+
+**Left out on purpose.**
+
+- *A cold flush of the runtime's pools before each routine.*  A routine that runs after
+  another in the same bench finds its pools warm, so its `I` and `W` are lower than they
+  would be alone.  `S`, `L` and the verdict do not depend on it, and they are all the gate
+  reads; a flush would put a hook in the runtime for two figures nothing acts on.
+- *A `0–100` score and the parked-block figure it needed.*  Above `S = 0` the score ranked
+  clean routines by how well their first capacity fits, which is a speed question
+  ([@PLN210](https://github.com/loft-lang/plans/issues/210)); below it, it was `S` and
+  `kB/op` in another unit.  The gate reads `S` and `L` directly.
+
+### What of A0 is built
+
+All of it: the measurement over the in-repo benches and every library bench a checkout holds
+(`--libs`), line attribution, the table, and the gate in the three places above.
 
 ## Composition matrix
 
@@ -329,7 +333,7 @@ axes so optimizing steady-state allocations never lowers an existing project bar
 
 | Item | Effort | Scope & design | Verify (goes red if wrong) | Status |
 |---|---|---|---|---|
-| **A0 — Two-phase Near-NASA score & PR anti-raise ratchet** | S | Add `bench/portal/alloc_steady.py` + `bench/portal/alloc_steady.tsv` measuring `(I, W, P, S, L, verdict, score)` via the cold-flushed `loft_ticks(cx)` window (`n = 2, 6, 14`) plus corpus `% Near-NASA`, median, and P10 score, and `--sites N` listing the loft source lines that claim in the steady-state window; wire `--core --check --ratchet-vs origin/main` into `ci.yml` / `make ci` and `--package` into `library-ci-reusable.yml`. | Planting a per-iteration `malloc`, a live-block leak, OR editing `alloc_steady.tsv` on a branch to raise `S` or lower `score` without `waiver=loft#<id>` fails `alloc_steady.py --check --ratchet-vs origin/main`; a closure planted in a clean routine that claims per call is named by `--sites` at its own line; the counts of a build with line attribution equal those of one without; baseline records `186 / 229` (`81.2%`) at `score >= 80`. | Next |
+| **A0 — Measurement and gate** | S | `bench/portal/alloc_steady.py` + `alloc_steady.tsv`: `(I, S, W, kB/op, L, verdict)` per routine at `n = 2, 6, 14`, `--sites N` naming the loft lines behind the steady-state calls, `--check --ratchet-vs` in `make ci` and `ci.yml`, `--package … --against` in `library-ci-reusable.yml` ([§ The measurement and the gate](#the-measurement-and-the-gate-a0)). | A row of the table edited to a higher `S` fails `--ratchet-vs` and passes with its reason given; a per-op allocation planted in a clean library routine fails `--against`, named at its loft line; a new bench with a routine that is not clean fails; the comparison's own cases are `--self-test`; the counts with line markers equal those without. | Done |
 | **A1 — C1: a call's scratch lives in its frame** | S | One helper for inline room with a heap fall-back in `src/c/`; the split table's index (F1), the struct parser's frame stack (F4), the prepend scratch (F7), the `#c` text copy up to `512 B` (F3, in `src/c/mod.rs`), and file paths (F9) if it is one line per site. | `hex_form/form_read`, `hex_body/rig_read`, `map_json`, `zttext/invert` and `crypto/sha256_small` become **clean**; `markdown/render` falls to `17`/op; a call past each bound still answers right (a split of `33` pieces, a struct nested `9` deep, a `513 B` text) on both backends and under ASan. | Next |
 | **A2 — C2: settled buffers kept by their context** | M | Kept large text blocks with capacity adoption in `src/c/loft_text.h` (F5), kept arena spill blocks (F8), a taken-and-given scratch for the ordered hash walk (F10), parking for frame-local record arrays (F11), and the large remainder of F1 and F3; every one bounded and off under `LOFT_TP_OFF`.  First: the F5 reason census, so that a rewrite takes the sites it can. | `07_string_build`, `html/escape_html_blob`, `crypto/base64_to_bytes`, `13_stdlib_text/{format_num,replace,join}`, `zttext/flow_layout_full`, `15_stdlib_keyed/hash_walk` and `catalog_churn` become **clean**; a `@falsified-at` use-after-free probe still faults under `--poison`; `live_bytes(n=64) == live_bytes(n=2)`. | Next |
 | **A3 — C3: `par` state built once per context** | M | A worker pool, job tables and result buffers kept on the starter's `loft_cx` (F6, `src/c/loft_keyed.h`), preserving `@FR-C-Own`; a job-owned buffer for a worker's text results (F2), after its design question is answered. | The six `par` routines become **clean**; `tests/par_contexts.rs` (TSan + `no_state_is_a_thread_local`) passes. | Next |
@@ -367,9 +371,8 @@ Run at the **mid-plan checkpoint** (after **A0–A2**) and in full before **clos
 
 ## Phase ordering
 
-1. **A0** first: pins the `229`-routine steady-state allocation and `n=64` live-byte ratchet so
-   every later sub-arc ratchets `alloc_steady.tsv` strictly downward and no unrelated PR introduces
-   new **none** routines.
+1. **A0** first: pins the `229`-routine table, so every later sub-arc moves
+   `alloc_steady.tsv` strictly downward and no unrelated PR introduces a new **none** routine.
 2. **A1 → A2 → A6 (mid-plan validation checkpoint):** A1 first — it keeps nothing, so it needs
    no bound and no sanitizer switch, and it removes the three largest families but one by call
    count (F1, F3, F4).  A2 after it, starting with the reason census for F5.  Both are verified

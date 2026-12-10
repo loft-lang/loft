@@ -108,6 +108,13 @@ make rewrite-census                      # which REWRITES still fire where they 
                                          #   and writer, and so does a rule applied by another set of
                                          #   phases (`scripts/rule_phases.py`); seconds, exact, in `make ci`
                                          #   and on the PR.  `-bless` records a deliberate decline
+make alloc-census                        # what each bench routine asks of the OS HEAP once warm
+                                         #   against `bench/portal/alloc_steady.tsv`, and that table
+                                         #   against `origin/main`'s (BASE=<ref>): a routine that calls
+                                         #   the heap more per op, or leaves more blocks behind, fails
+                                         #   with the loft line that calls; 20 s, in `make ci` and on
+                                         #   the PR.  ARGS="--libs" adds the library benches;
+                                         #   `-bless` rewrites the table (PERFORMANCE.md)
 make walk-census                         # which LOOPS still step plainly: each selfhost entry
                                          #   program's walks left on the run-time table against
                                          #   `bench/portal/walk_census.tsv` — a new one fails (a change
