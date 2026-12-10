@@ -254,12 +254,19 @@ static void loft_pg_relocate(loft_cx *cx, loft_pg *r, const loft_tdesc *T, uint1
             }
         } else if (ft->kind == LOFT_T_STRUCT) {
             loft_pg_relocate(cx, r, T, store_nr, dst_rec, at, f->type);
+        } else if (ft->kind == LOFT_T_SCALAR && ft->enum_top) {
+            /* A plain enum's byte that names no variant reads as null (`@FR-S-Paged`). */
+            uint8_t *b = loft_at(cx, &cx->stores[store_nr], dst_rec, at);
+            if (*b != 255 && *b > ft->enum_top) *b = 0;
         } else if (ft->kind == LOFT_T_ENUM) {
             /* An enum: its tag byte (1 is the first variant, 0 null), and a struct-enum
-             * variant's payload at the same position, as `copy_claims` walks it. */
-            int e = (int) *loft_at(cx, &cx->stores[store_nr], dst_rec, at) - 1;
+             * variant's payload at the same position, as `copy_claims` walks it; a tag that
+             * names no variant reads as null. */
+            uint8_t *b = loft_at(cx, &cx->stores[store_nr], dst_rec, at);
+            int e = (int) *b - 1;
             if (e >= 0 && e < (int) ft->n && ft->variants[e] != 0xFFFF)
                 loft_pg_relocate(cx, r, T, store_nr, dst_rec, at, ft->variants[e]);
+            else if (*b != 255 && e >= (int) ft->n) *b = 0;
         } else if (ft->kind == LOFT_T_VECTOR) {
             sub = loft_u32(cx, &cx->stores[store_nr], dst_rec, at);
             if (sub != 0) {

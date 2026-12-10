@@ -8399,6 +8399,22 @@ impl Stores {
         tp: u16,
         store_nr: u16,
     ) {
+        // An enum field: a byte that names no variant reads as null
+        // (`@FR-S-Paged`), and a variant's payload is its fields at the same position, as
+        // `copy_claims` walks it (loft#2178).
+        if let Parts::Enum(values) = &self.types[tp as usize].parts {
+            let store = &mut self.allocations[store_nr as usize];
+            let byte = store.get_byte(dst_rec, dst_fb, 0);
+            if byte != 255 && usize::try_from(byte).is_ok_and(|b| b > values.len()) {
+                store.set_byte(dst_rec, dst_fb, 0, 0);
+            }
+            if let Some(variant) = self.enum_variant_at(tp, store_nr, dst_rec, dst_fb) {
+                self.relocate_ptr_fields(
+                    reader, dst_rec, dst_fb, src_rec, src_fb, variant, store_nr,
+                );
+            }
+            return;
+        }
         let fields = match &self.types[tp as usize].parts {
             Parts::Struct(f) | Parts::EnumValue(_, f) => f.clone(),
             _ => return,
@@ -8439,12 +8455,8 @@ impl Stores {
             ) {
                 // Inline nested struct: same records, deeper bases.
                 self.relocate_ptr_fields(reader, dst_rec, dst_off, src_rec, src_off, ftp, store_nr);
-            } else if let Some(variant) = self.enum_variant_at(ftp, store_nr, dst_rec, dst_off) {
-                // An enum: its payload is the variant's fields at the same position, as
-                // `copy_claims` walks it (loft#2178).
-                self.relocate_ptr_fields(
-                    reader, dst_rec, dst_off, src_rec, src_off, variant, store_nr,
-                );
+            } else if matches!(self.types[ftp as usize].parts, Parts::Enum(_)) {
+                self.relocate_ptr_fields(reader, dst_rec, dst_off, src_rec, src_off, ftp, store_nr);
             } else if let Parts::Vector(elem_tp) = self.types[ftp as usize].parts {
                 // vector<struct>: copy the inner record + recurse each element.
                 let src_sub = self.src_ptr(reader, dst_rec, dst_off, src_rec, src_off, store_nr);

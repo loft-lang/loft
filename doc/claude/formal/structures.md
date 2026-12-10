@@ -200,6 +200,8 @@ it may place blocks differently, but it must write each kind of block the same w
                   length, a child record's and a table's size lie inside the block that holds
                   them;
                 - a text's bytes are UTF-8;
+                - an enum's byte — a plain enum's, or a variant's tag — names a variant or is
+                  null (0 or 255);
                 - an index's tree (S-Index) has the SHAPE every descent, step and insert can
                   follow: each node number names a node of its arena, no node is reached
                   twice, a node holds no more slots than it has, an inner node's separator is
@@ -438,7 +440,8 @@ image writer may lay them out again for locality without any reader noticing.
                  past the end of the image reads as 0, and every walk is bounded by the counts
                  in the bytes it read.  It never walks the whole image, so each value it copies
                  out is held to S-Sound's checks for that value: a text or a vector whose length
-                 runs past its record, and a text whose bytes are not UTF-8, read as absent.
+                 runs past its record, a text whose bytes are not UTF-8, and an enum byte that
+                 names no variant, read as absent.
   (S-Paged-Same) a paged lookup answers, for every key, the record a whole-image load of the
                  same image answers for that key, with the same field values — the storage-
                  independence half of Col-Axis.  Each key field is decoded by the reader of its

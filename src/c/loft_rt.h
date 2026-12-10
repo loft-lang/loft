@@ -4718,6 +4718,8 @@ typedef struct loft_tdesc_s {
     uint8_t nk;
     uint8_t linked;            /* Type::linked: a sibling or a stored reference names it by record */
     uint8_t file;              /* `@FR-H-Handle`: 2 a `File` record, 1 a type that can hold one */
+    uint8_t enum_top;          /* a plain enum's variant count: its bytes 1 to this name one, 0 and
+                                * 255 are null; 0 for any other type */
 } loft_tdesc;
 
 /* The program's type table, bound at start (`loft_bind_tables`) for what a store's FREE walks:

@@ -1537,8 +1537,13 @@ impl<'a> Cx<'a> {
             } else {
                 u8::from(self.stores.type_holds_file(tp))
             };
+            // A plain enum's variant count, which a loaded image's bytes are held to.
+            let enum_top = match &t.parts {
+                Parts::Enum(values) if values.iter().all(|(v, _)| *v == u16::MAX) => values.len(),
+                _ => 0,
+            };
             let row = format!(
-                "{}, {}, {keys}, {}, {file} }}",
+                "{}, {}, {keys}, {}, {file}, {enum_top} }}",
                 row.strip_suffix(" }").unwrap_or(&row),
                 u8::from(self.stores.type_owns_heap(tp)),
                 u8::from(self.stores.is_linked(tp))
