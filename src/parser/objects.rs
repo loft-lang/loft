@@ -3342,6 +3342,7 @@ impl Parser {
                         self.vars
                             .unique("const_view", &const_tp.without_deps(), &mut self.lexer);
                     self.vars.set_skip_free(anchor);
+                    self.vars.const_views.insert(anchor);
                     // A constant returned whole is COPIED into the caller's buffer: the
                     // return ladder binds an anchor (`classify_ret_promotion_inner`), never
                     // renames it into the buffer, which would return the constant itself.

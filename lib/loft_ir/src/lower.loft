@@ -2808,7 +2808,7 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
       arm = "R2c";
     } else if owned_ref && hd != null
         && (!reads_v || (stash && !binds::reads_var_unless_exiting(x, var)))
-        && !rhs_is_new_record && binds::projection_container_var(b, x) != null {
+        && !rhs_is_new_record && binds::is_copyable_projection(b, x) {
       arm = "R2d";
     } else if owned_ref && stash && reads_v && !rhs_is_new_record && hd != null
         && binds::answers_a_view_to_copy(b, l.own_ops, l.def_nr, x) {
@@ -3103,7 +3103,7 @@ fn set_first(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
       return;
     }
   }
-  if hd != null && binds::has_no_deps(t) && binds::owner_witness(f, var) == null && binds::projection_container_var(b, x) != null {
+  if hd != null && binds::has_no_deps(t) && binds::owner_witness(f, var) == null && binds::is_copyable_projection(b, x) {
     note_first(l, b, f, var, x, "", "F4");
     elem_copy(l, b, var, x, hd!, binds::value_can_exit(x));
     return;

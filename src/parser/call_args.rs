@@ -441,7 +441,25 @@ impl Parser {
             // loft#1729, @FR-R-Const — a top-level constant's use site is a VIEW of the
             // write-locked constant store, and a callee that writes its by-value parameter
             // writes through it: `(R-Const)` makes that hand-off B-Copy's copy.
-            if accepted && self.constant_arg_needs_copy(d_nr, nr, &actual_code, &tp) {
+            if accepted
+                && self.constant_arg_needs_copy(d_nr, nr, &actual_code, &tp)
+                && !matches!(tp.base(), Type::Vector(_, _))
+            {
+                // A record read out of the constant (`bump(PTS[0])`): bound to a temp of the
+                // caller's that owns its store, which the element copy fills (`bind_lowering`'s
+                // F4: no deps, a projection of the constant), and handed to the callee.
+                let param = tp.base().without_deps();
+                let tmp = self.create_unique("__blk_val", &param);
+                if tmp != u16::MAX {
+                    self.vars.defined(tmp);
+                    let read = std::mem::replace(&mut actual_code, Value::Null);
+                    actual_code = v_block(
+                        vec![v_set(tmp, read), Value::Var(tmp)],
+                        param,
+                        "Record copy",
+                    );
+                }
+            } else if accepted && self.constant_arg_needs_copy(d_nr, nr, &actual_code, &tp) {
                 let param = tp.base().without_deps();
                 let tmp = self.materialize_collection_value(&mut actual_code, &param);
                 // A VALUE, typed by the temp's own deps — the buffer the copy lives in — the

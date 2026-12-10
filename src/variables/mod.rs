@@ -842,6 +842,12 @@ pub struct Function {
     /// closure capture of one owns the copy, not the container it was bound from, so the
     /// capture analysis (`capture_builds::bind_views_root`) reads it as no view (loft#2245).
     pub materialised_views: std::collections::HashSet<u16>,
+    /// The anchors a read of a top-level CONSTANT depends on (`Parser`'s `OpConstRef` use
+    /// site): the constant store, read-only, that every value read out of the constant borrows.
+    /// The read's IR root is the `OpConstRef` call, which names no variable, so the copy rule's
+    /// walk opens a bind whose deps name one of these as a view of it (`@FR-B-View-Base`).
+    /// Carried like `text_payload_views`.
+    pub const_views: std::collections::HashSet<u16>,
     /// A payload binding onto a VECTOR member of a linked group whose writes the parser spells
     /// against the ORIGIN FIELD (`Parser::resolved_group_write`, `(Col-Group)`), with the
     /// collection type the binding's own spelling passes.  The field spelling does not name the
@@ -1182,6 +1188,7 @@ impl Function {
             author_binds: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
+            const_views: std::collections::HashSet::new(),
             group_write_views: HashMap::new(),
             tuple_backings: HashMap::new(),
             tuple_backings_seen: std::collections::HashSet::new(),
@@ -1482,6 +1489,7 @@ impl Function {
         self.keyed_views.clone_from(&other.keyed_views);
         self.materialised_views
             .clone_from(&other.materialised_views);
+        self.const_views.clone_from(&other.const_views);
         self.group_write_views.clone_from(&other.group_write_views);
         // CARRIED for the same reason, and read by the same pass.
         self.tuple_backings.clear();
@@ -1610,6 +1618,7 @@ impl Function {
             author_binds: other.author_binds.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
+            const_views: other.const_views.clone(),
             group_write_views: other.group_write_views.clone(),
             tuple_backings: other.tuple_backings.clone(),
             tuple_backings_seen: std::collections::HashSet::new(),

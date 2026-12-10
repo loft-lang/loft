@@ -2545,8 +2545,16 @@ pub fn collect_rebinds_owned(e: el::El, f: integer, code: ir::Node, n: integer, 
 // `Parser::constant_arg_needs_copy` (loft#1729): argument `nr` of a call to `callee` is a
 // top-level vector constant's view handed to a by-value vector parameter of a loft function that
 // may write it — asked on both passes; a callee parsed at or after the caller is assumed to write.
+//
+// A PART of the constant (`bump(PTS[0])`) is the constant's as the whole is (heap.md
+// `(H-WriteLocked-Static)`): a record element copies as a vector does (`record_arg_copy`).
 fn constant_arg_needs_copy(e: el::El, callee: integer, nr: integer, arg: ir::Node, pt: ir::TypeT) -> boolean {
-  if !calls(e, el_ir::unspan(arg), "OpConstRef") || !(el_types::base(pt) is TyVector) || e.context < 0 {
+  whole = calls(e, el_ir::unspan(arg), "OpConstRef");
+  if !whole && !binds::projection_of_constant(e.b, arg) {
+    return false;
+  }
+  copies = if (el_types::base(pt) is TyVector) { whole } else { el_types::base(pt) is TyReference || el_types::struct_enum_def(pt) >= 0 };
+  if !copies || e.context < 0 {
     return false;
   }
   cd = el::def(e, callee);
@@ -2569,6 +2577,16 @@ fn constant_arg_copy(e: el::El, vars: el_vars::Vars, arg: ir::Node, pt: ir::Type
     NdInsert { items } => el_ir::v_block(items, m.tp, "Vector"),
     _ => arg
   }
+}
+
+// The record arm of `call_args`' constant copy: a record read out of the constant bound to a temp
+// of the caller's that owns its store, which the element copy fills (`FirstArm::ElementCopy`: no
+// deps, a projection of the constant), and handed to the callee.
+fn record_arg_copy(vars: el_vars::Vars, arg: ir::Node, pt: ir::TypeT) -> ir::Node {
+  param = el_types::without_deps(el_types::base(pt));
+  tmp = el_vars::create_unique(vars, "__blk_val", param);
+  el_vars::set_defined(vars, tmp);
+  el_ir::v_block([el_ir::v_set(tmp, arg), ir::NdVar { n: tmp }], param, "Record copy")
 }
 
 // `Parser::materialize_collection_value`: a collection value copied into a fresh `___blk_val_N`
@@ -2941,7 +2959,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       // loft#1729, `@FR-R-Const`: a constant's view handed to a parameter the callee may write
       // travels as a copy (`constant_arg_needs_copy`, `materialize_collection_value`).
       if constant_arg_needs_copy(e, d, a#index, c!, pt) {
-        conv += [constant_arg_copy(e, vars, c!, pt)];
+        conv += [if (el_types::base(pt) is TyVector) { constant_arg_copy(e, vars, c!, pt) } else { record_arg_copy(vars, c!, pt) }];
         continue;
       }
       conv += [c!];

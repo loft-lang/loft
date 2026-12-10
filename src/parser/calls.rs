@@ -837,10 +837,17 @@ impl Parser {
         arg: &Value,
         param: &Type,
     ) -> bool {
-        if !self.is_const_view(arg) {
+        // A PART of the constant (`bump(PTS[0])`) is the constant's as the whole is
+        // (heap.md `(H-WriteLocked-Static)`): a record element copies as a vector does.
+        let whole = self.is_const_view(arg);
+        if !whole && !crate::use_analysis::projection_of_constant(&self.data, arg) {
             return false;
         }
-        if !matches!(param.base(), Type::Vector(_, _)) || self.context == u32::MAX {
+        let copies = match param.base() {
+            Type::Vector(_, _) => whole,
+            other => other.heap_def_nr().is_some(),
+        };
+        if !copies || self.context == u32::MAX {
             return false;
         }
         let def = self.data.def(callee);

@@ -938,7 +938,7 @@ fn read_field_groups(stores: &Stores, parent: Record) -> Vec<LinkedFieldGroup> {
 /// The variable flags `Function::from_snapshot` does not take: each store field with the setter
 /// that restores it once the function is built.  A flag stored and not listed here is lost on
 /// a cached run, so a new one is added to this table and to its writer together.
-const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 10] = [
+const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 11] = [
     (ds::VAR_ARM_CONSUMED, Function::set_arm_consumed),
     (ds::VAR_WAS_LOOP_VAR, Function::served_as_loop_var),
     (ds::VAR_PLACE_BUFFER, Function::mark_place_buffer),
@@ -955,6 +955,9 @@ const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 10] = [
     ),
     (ds::VAR_PATTERN_CAPTURE, |f, v| {
         f.pattern_captures.insert(v);
+    }),
+    (ds::VAR_CONST_VIEW, |f, v| {
+        f.const_views.insert(v);
     }),
 ];
 

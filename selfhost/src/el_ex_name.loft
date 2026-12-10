@@ -763,6 +763,9 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
     vct = el_types::without_deps(el_types::unrewritten(el::def(e, d).returned[0]));
     anchor = el_vars::create_unique(vars, "const_view", vct);
     el_vars::set_skip_free(vars, anchor, "parse_constant_value");
+    if !vars.const_views.contains(anchor) {
+      vars.const_views += [anchor];
+    }
     return ex(el::cl(e, "OpConstRef", [ir::NdInt { n: d }]), el_types::with_deps(vct, [anchor]));
   }
   // A constant the first pass could not type yet (its value read at file scope before what it

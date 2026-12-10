@@ -2534,6 +2534,7 @@ impl ViewWalk<'_> {
                 }
                 if places.is_empty() {
                     self.inherit_linked_view(*v, idx, rhs);
+                    self.open_const_view(*v, idx);
                 }
                 let mut deepest: Option<u8> = None;
                 let mut index = crate::use_analysis::root_element_index(self.data, rhs);
@@ -2562,6 +2563,22 @@ impl ViewWalk<'_> {
                     self.view_index.insert(*v, i);
                 }
                 self.note_plain_bind(*v, rhs);
+            }
+        }
+    }
+
+    /// `@FR-B-View-Base` — a value read out of a top-level constant (`p = PTS[0]`) is a
+    /// projection off a borrowed base, the constant store, and binds as any projection does.
+    /// Its IR root is the `OpConstRef` call, which names no variable, so no place reaches it;
+    /// the anchor its deps name (`Function::const_views`) stands for the base.  Nothing can
+    /// disturb a constant, so the copy rule's own events (a write through the bind, an identity
+    /// comparison) are the ones that reach such a view.
+    fn open_const_view(&mut self, v: u16, idx: usize) {
+        for anchor in self.function.tp(v).depend() {
+            if self.function.const_views.contains(&anchor)
+                && !self.open[idx].contains(&(v, anchor, ANY_FIELD))
+            {
+                self.open[idx].push((v, anchor, ANY_FIELD));
             }
         }
     }

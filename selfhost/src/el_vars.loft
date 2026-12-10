@@ -225,6 +225,9 @@ pub struct Vars {
   // `Function::pattern_captures` (`@FR-P-Cap-View`): a pattern's captures, views the copy rule
   // leaves out; kept across passes.
   pub pattern_captures: vector<integer>,
+  // `Function::const_views` (`@FR-B-View-Base`): the anchors a read of a top-level constant
+  // depends on, which the copy rule's walk opens a bind of the constant against.
+  pub const_views: vector<integer>,
   // The `x#count` counter a body asked of an open loop (`Function::loop_count_of`), by its loop
   // variable.
   pub loop_counts: vector<LoopCounter>,
@@ -1768,6 +1771,11 @@ pub fn stored(v: Vars) -> ir::Function {
   for c in v.pattern_captures {
     if c >= 0 && c < len(f.variables) {
       f.variables[c].pattern_capture = true;
+    }
+  }
+  for c in v.const_views {
+    if c >= 0 && c < len(f.variables) {
+      f.variables[c].const_view = true;
     }
   }
   for n in v.names {

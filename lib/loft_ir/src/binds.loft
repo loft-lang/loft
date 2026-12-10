@@ -903,6 +903,37 @@ pub fn projection_container_var(b: ir::Bundle, value: ir::Node) -> integer? {
   projection_container_walk(b, value, [], [])
 }
 
+// src/use_analysis.rs fn is_copyable_projection — a projection a record COPY can be read from:
+// one rooted at a variable (`projection_container_var`), or one rooted at a top-level constant
+// (`projection_of_constant`).  Both are places a plain bind views (`@FR-B-View-Base`), and the
+// arms that take the copy ask here, so the two roots cannot drift apart.
+pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
+  projection_container_var(b, value) != null || projection_of_constant(b, value)
+}
+
+// src/use_analysis.rs fn projection_of_constant — a projection read out of a top-level constant
+// (`PTS[0]`): its root is the `OpConstRef` call, which names no variable.  False for the whole
+// constant (no projection) and for every other root.
+pub fn projection_of_constant(b: ir::Bundle, value: ir::Node) -> boolean {
+  cur = unspan_node(value);
+  projected = false;
+  while true {
+    if call_args(b, cur, "OpConstRef") != null {
+      return projected;
+    }
+    next = match cur {
+      NdCall { def_nr, args } => if own::is_projection_op(b, def_nr) && len(args) > 0 { args[0] } else { null },
+      _ => null
+    };
+    if next == null {
+      return false;
+    }
+    projected = true;
+    cur = unspan_node(next!);
+  }
+  false
+}
+
 fn slot_read_var(b: ir::Bundle, v: integer, slot_vars: vector<integer>, slot_reads: vector<ir::Node>) -> integer? {
   at = len(slot_vars) - 1;
   while at >= 0 {
@@ -2216,7 +2247,7 @@ pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   if copies_captured_projection(f, v) && has_no_deps(tp) && !own::is_skip_free(f, v)
       && !owned_r && !buffer_kept && !s1 && !reads_v && !new_record {
     hd0 = own::heap_def_nr(tp);
-    if hd0 != null && projection_container_var(b, value) != null {
+    if hd0 != null && is_copyable_projection(b, value) {
       rb.arm = "R2d";
       rb.rec = hd0!;
       return rb;
@@ -2270,7 +2301,7 @@ pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   on_exit_only = reads_v && stashed && !reads_var_unless_exiting(value, v);
   kept_copies = buffer_kept && has_no_deps(tp);
   if (owned_r || kept_copies) && hd != null && (!reads_v || on_exit_only) && !new_record
-      && projection_container_var(b, value) != null {
+      && is_copyable_projection(b, value) {
     rb.arm = "R2d";
     rb.rec = hd!;
     return rb;

@@ -254,7 +254,7 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
     if let Some(rec) = tp.base().heap_def_nr()
         && tp.depend().is_empty()
         && (function.owner_witness(v).is_none() || function.copies_captured_projection(v))
-        && crate::use_analysis::projection_container_var(data, value).is_some()
+        && crate::use_analysis::is_copyable_projection(data, value)
     {
         return FirstArm::ElementCopy { d_nr: rec };
     }
@@ -1262,7 +1262,7 @@ fn re_arm(
         && !rb.rhs_reads_v
         && !rb.rhs_is_new_record
         && let Some(rec) = tp.base().heap_def_nr()
-        && crate::use_analysis::projection_container_var(data, value).is_some()
+        && crate::use_analysis::is_copyable_projection(data, value)
     {
         return ReArm::ElementCopy { d_nr: rec };
     }
@@ -1348,7 +1348,7 @@ fn re_arm(
         && let Some(rec) = tp.base().heap_def_nr()
         && (!rb.rhs_reads_v || reads_v_on_exit_only)
         && !rb.rhs_is_new_record
-        && crate::use_analysis::projection_container_var(data, value).is_some()
+        && crate::use_analysis::is_copyable_projection(data, value)
     {
         return ReArm::ElementCopy { d_nr: rec };
     }

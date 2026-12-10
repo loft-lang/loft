@@ -3838,6 +3838,42 @@ pub fn projection_container_var(data: &Data, value: &Value) -> Option<u16> {
     projection_container_place(data, value).map(|(v, _)| v)
 }
 
+/// Is `value` a projection a record COPY can be read from: a chain rooted at a variable
+/// ([`projection_container_var`]), or one rooted at a top-level constant
+/// ([`projection_of_constant`])?  Both are places a plain bind views (`@FR-B-View-Base`), so
+/// where the scope pass stripped the bind's deps both copy.  The arms that take that copy
+/// (`bind_lowering`, the C writer's `element_copy`) ask here, so the two roots cannot drift
+/// apart.
+#[must_use]
+pub fn is_copyable_projection(data: &Data, value: &Value) -> bool {
+    projection_container_var(data, value).is_some() || projection_of_constant(data, value)
+}
+
+/// Is `value` a projection read out of a top-level constant (`PTS[0]`, `PTS[1].x`)?  Its root
+/// is the `OpConstRef` call, which names no variable, so [`projection_container_var`] cannot
+/// answer for it; it is the same place to every rule all the same (`@FR-B-View-Base`, and
+/// heap.md `(H-WriteLocked-Static)`: a part of a constant handed to a writing parameter is a
+/// copy, as the whole is).
+///
+/// Fallback (`false`): the whole constant (no projection) is `Parser::is_const_view`'s
+/// question, and any other root is not a constant.
+#[must_use]
+pub fn projection_of_constant(data: &Data, value: &Value) -> bool {
+    let const_ref = data.def_nr("OpConstRef");
+    let mut cur = value.unspan();
+    let mut projected = false;
+    loop {
+        match cur {
+            Value::Call(d, _) if *d == const_ref => return projected,
+            Value::Call(d, args) if is_projection_op(data, *d) && !args.is_empty() => {
+                projected = true;
+                cur = args[0].unspan();
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// The offset [`projection_container_place`] reports for a chain that projects through no
 /// field, so the place is the variable itself.
 pub const ANY_FIELD: u32 = u32::MAX;

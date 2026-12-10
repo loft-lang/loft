@@ -6745,7 +6745,7 @@ impl FnWriter<'_> {
             && (self.vars.owner_witness(v).is_none() || self.vars.copies_captured_projection(v))
             && (!self.vars.is_skip_free(v)
                 || crate::env_once!(std::env::var_os("LOFT_C_SKIPFREE_ELEMENT_COPY").is_some()))
-            && crate::use_analysis::projection_container_var(self.cx.data, x).is_some())
+            && crate::use_analysis::is_copyable_projection(self.cx.data, x))
         .then(|| self.cx.data.def(d).known_type())
     }
 

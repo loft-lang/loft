@@ -585,7 +585,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     _ => false
   };
   if (scope_fn::is_record(t) || scope_fn::base(t) is TyVector) && scope_scan::get(s.views_to_materialise, v) >= 0 {
-    mat_c = if is_loop_view {
+    // `@FR-B-View-Base` — a read out of a top-level constant has an `OpConstRef` root, no
+    // variable; the walk names the anchor that stands for the constant store as its container.
+    mat_c = if is_loop_view || scope_fn::is_const_view(f, scope_scan::get(s.views_to_materialise, v)) {
       scope_scan::get(s.views_to_materialise, v)
     } else {
       binds::projection_container_var(b, unspanned)

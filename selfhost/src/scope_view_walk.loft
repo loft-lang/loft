@@ -1597,6 +1597,7 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   view_place_in(b, rhs, w.f, Env { vars: [], vals: [], steps: w.steps }, 0, places);
   if len(places) == 0 {
     inherit_linked_view(w, b, var, idx, rhs);
+    open_const_view(w, var, idx);
   }
   for p in places {
     r = resolve(w, p.v, p.f);
@@ -2154,6 +2155,19 @@ fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: 
 }
 
 // `@FR-B-Ref-Intro`, `@FR-B-Ref-Repoint` — a link bound from another open link or local inherits its places.
+// port: view_walk.rs fn open_const_view (`@FR-B-View-Base`) — a value read out of a top-level
+// constant (`p = PTS[0]`) is a projection off a borrowed base, the constant store.  Its IR root
+// is the `OpConstRef` call, which names no variable; the anchor its deps name
+// (`Function::const_views`) stands for the base.  Nothing can disturb a constant, so the copy
+// rule's own events are the ones that reach such a view.
+fn open_const_view(w: VW, v: integer, idx: integer) {
+  for anchor in own::tp_depend(w.f, v) {
+    if anchor >= 0 && scope_fn::is_const_view(w.f, anchor) && !has_entry(w.open, idx, v, anchor, ANY) {
+      w.open += [Entry { frame: idx, view: v, c: anchor, f: ANY }];
+    }
+  }
+}
+
 fn inherit_linked_view(w: VW, b: ir::Bundle, v: integer, idx: integer, rhs: ir::Node) {
   src = -1;
   match scope_fn::unspan(rhs) {

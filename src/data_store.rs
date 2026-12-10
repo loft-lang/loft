@@ -329,6 +329,10 @@ pub(crate) const VAR_PLACE_ARGUMENT_LINK: u32 = 79;
 /// `Function::pattern_captures`, per variable (`@FR-P-Cap-View`): a pattern's capture is a view,
 /// never a plain bind, so the copy rule leaves it out; the loft port's scope pass reads it.
 pub(crate) const VAR_PATTERN_CAPTURE: u32 = 80;
+/// `Function::const_views`, per variable (`@FR-B-View-Base`): the anchor a read of a top-level
+/// constant depends on, which the copy rule's walk opens a bind of it against; the loft port's
+/// scope pass reads it.
+pub(crate) const VAR_CONST_VIEW: u32 = 81;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in
 /// `Definition`, never stored in a vector).
@@ -1831,6 +1835,7 @@ mod tests {
             VAR_PLACE_ARGUMENT_LINK
         );
         assert_eq!(pos(ids.variable, "pattern_capture"), VAR_PATTERN_CAPTURE);
+        assert_eq!(pos(ids.variable, "const_view"), VAR_CONST_VIEW);
         assert_eq!(pos(ids.variable, "viewed"), VAR_VIEWED);
         assert_eq!(pos(ids.variable, "join_owners"), VAR_JOIN_OWNERS);
 

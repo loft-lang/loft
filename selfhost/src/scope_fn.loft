@@ -77,6 +77,13 @@ pub fn was_loop_var(f: ir::Function, v: integer) -> boolean {
   if x == null { false } else { x.was_loop_var }
 }
 
+// port: `Function::const_views` (`@FR-B-View-Base`) — is `v` the anchor a read of a top-level
+// constant depends on?
+pub fn is_const_view(f: ir::Function, v: integer) -> boolean {
+  x = f.variables[v];
+  if x == null { false } else { x.const_view }
+}
+
 // port: `Function::pattern_captures` (`@FR-P-Cap-View`) — is `v` a pattern's capture?
 pub fn is_pattern_capture(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
@@ -543,6 +550,7 @@ pub fn copy_var(v: ir::Variable) -> ir::Variable {
   n.arm_consumed = v.arm_consumed;
   n.was_loop_var = v.was_loop_var;
   n.pattern_capture = v.pattern_capture;
+  n.const_view = v.const_view;
   n.place_buffer = v.place_buffer;
   n.ref_home = v.ref_home;
   n.viewed = [for d in v.viewed { d }];

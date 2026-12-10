@@ -248,6 +248,10 @@ pub struct Variable {
   // `@FR-P-Cap-View` — a pattern's capture (`Function::pattern_captures`): a view, never a plain
   // bind, so the copy rule leaves it out; read by the scope pass
   pub pattern_capture: boolean,
+  // `@FR-B-View-Base` — the anchor a read of a top-level constant depends on
+  // (`Function::const_views`): the copy rule's walk opens a bind of the constant against it;
+  // read by the scope pass
+  pub const_view: boolean,
   // @PLN91 — the deps each earlier bind of it ended with (`Variable::viewed`, the parse's
   // record of what a rebind on one path leaves live on another): read by the scope pass
   pub viewed: vector<integer>,

@@ -1666,7 +1666,12 @@ impl Scopes<'_> {
             Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
         ) || keyed_view)
             && let Some(cause) = self.views_to_materialise.get(&v).copied()
-            && let Some(container) = if is_loop_view {
+            // `@FR-B-View-Base` — a read out of a top-level constant has an `OpConstRef` root,
+            // no variable; the walk names the anchor that stands for the constant store
+            // (`Function::const_views`) as its container.
+            && let Some(container) = if is_loop_view
+                || function.const_views.contains(&cause.container)
+            {
                 Some(cause.container)
             } else {
                 base_container_var(unspanned_value, data)

@@ -2151,7 +2151,7 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
     }
   }
   unwitnessed = binds::has_no_deps(tp) && (binds::owner_witness(f, v) == null || binds::copies_captured_projection(f, v));
-  if hd != null && unwitnessed && binds::projection_container_var(g.b, value) != null {
+  if hd != null && unwitnessed && binds::is_copyable_projection(g.b, value) {
     elem_copy(g, v, value, hd!, binds::value_can_exit(value));
     return;
   }
