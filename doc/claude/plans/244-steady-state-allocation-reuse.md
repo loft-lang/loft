@@ -58,6 +58,18 @@ that claims memory on every call; only a run shows it.
 coverage — which routines no benchmark exercises is not a question this plan answers.  Both
 can be taken up later without changing what is measured here.
 
+**Where this leads (owner): the full standard is held against loft and its libraries as a
+register of deviations, not as a rule to adhere to.**  A place that does not meet one of the ten
+rules is not rewritten for it; it is ANNOTATED, and the annotation carries the mitigation — what
+keeps the deviation safe (a recursion whose depth its input bounds, a claim that only happens at
+a new high-water mark, a loop a store's size ends).  The standard is then answered by a list:
+every deviation, at its site, with its mitigation, and no deviation without one.  That work is a
+plan of its own; what this plan contributes to it is Rule 3's measured half — a routine whose
+verdict is **none** is the place such an annotation goes, and `--lines` names the line.  The
+annotation's form is not settled here; the precedent is `@no-split: <why>`, a marker at the
+site that a guard reads, and for a measured row the `waiver=loft#<issue>` receipt in
+`alloc_steady.tsv`.
+
 **Compliance classes for Rule 3.**  Each measured routine gets one of three verdicts, read off
 the grade defined under [Two-phase Near-NASA measurement](#two-phase-near-nasa-measurement-0100-score-and-pr-anti-raise-gate):
 
