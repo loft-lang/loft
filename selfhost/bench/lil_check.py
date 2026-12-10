@@ -706,6 +706,128 @@ def _run_cgen_half(f, libs, loft, cgen, st_path, got_c, cenv, exec_env, exec_cwd
     )
 
 
+class CacheStats:
+    """What each stage of each program took from the cache (`--cache-report`): `carried` (a
+    record from an earlier run), `filled` (one this run wrote, mostly the batched prewarm) or
+    `ran`, with the key field that made it run."""
+
+    # The defined route's own stages, then the legacy-plain route's (`l-`, the record lookups
+    # `verdict_cache` reports through its observer); `cc` is a compiled unit's run.
+    STAGES = ("verdict", "elab", "mid", "vm", "cgen", "cc",
+              "l-front", "l-elab", "l-mid", "l-vm", "l-cgen", "l-cc")
+
+    def __init__(self):
+        import threading
+        self.lock = threading.Lock()
+        self.rows = []
+        self.on = False
+
+    def note(self, f, stage, outcome, why=""):
+        if not self.on:
+            return
+        with self.lock:
+            self.rows.append((f, stage, outcome, why))
+
+    def answered(self):
+        """The programs whose final verdict a cache record gave."""
+        with self.lock:
+            return {r[0] for r in self.rows if r[1] in ("verdict", "l-front") and r[2] != "ran"}
+
+    def hit(self, f, stage, written):
+        self.note(f, stage, "filled" if written else "carried")
+
+    def table(self):
+        lines = []
+        with self.lock:
+            rows = list(self.rows)
+        for st in self.STAGES:
+            got = [r for r in rows if r[1] == st]
+            if not got:
+                continue
+            c = sum(1 for r in got if r[2] == "carried")
+            fl = sum(1 for r in got if r[2] == "filled")
+            ran = [r for r in got if r[2] == "ran"]
+            whys = {}
+            for r in ran:
+                whys[r[3] or "?"] = whys.get(r[3] or "?", 0) + 1
+            why = ", ".join(f"{k} {v}" for k, v in sorted(whys.items(), key=lambda kv: -kv[1]))
+            lines.append(f"  {st:<8} {c:>8} {fl:>7} {len(ran):>6}   {why}")
+        return lines
+
+    def write(self, path, base):
+        with self.lock:
+            rows = sorted(self.rows)
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("program\tstage\toutcome\twhy\n")
+            for f, st, out, why in rows:
+                fh.write(f"{os.path.relpath(f, base)}\t{st}\t{out}\t{why}\n")
+
+
+STATS = CacheStats()
+# `--keep-stages`: each defined program's `_oracle_sig`, taken for all of them at once up front.
+OSIG = {}
+
+
+def _take_oracle_sigs(paths, loft, env, suite, tmp, timeout, jobs):
+    """`--keep-stages`: run Rust on every program (or read its cached run) in parallel before
+    the checks, so the stage keys that carry its output are ready; `(programs, seconds)`."""
+    import time
+    t0 = time.monotonic()
+    front_env = {**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
+
+    def one(f):
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                src = fh.read()
+        except OSError:
+            return
+        if _is_legacy_plain(f, suite):
+            verdict_cache.legacy_sig(ROOT, loft, front_env, f, tuple(elab_gate.lib_dirs(src)), timeout)
+        else:
+            OSIG[f] = _oracle_sig(f, tuple(elab_gate.lib_dirs(src, f)), loft, src, env, suite, tmp, timeout)
+    with cf.ThreadPoolExecutor(jobs) as ex:
+        list(ex.map(one, [p for p in paths if os.path.isfile(p)]))
+    return len(paths), time.monotonic() - t0
+
+
+def _rec_why(rec, fields):
+    """Why a stage record does not answer: `no record`, or the first key field that moved —
+    `fields` is `[(name, recorded key, wanted value, why)]`."""
+    if not rec:
+        return "no record"
+    for name, want, why in fields:
+        if rec.get(name) != want:
+            return why
+    return ""
+
+
+def _sig_why(rec_sig, want_sig, keep):
+    """A run signature that moved: the Rust output its last element digests, or the run's
+    settings."""
+    if keep and isinstance(rec_sig, list) and rec_sig[:-1] == want_sig[:-1]:
+        return "Rust output changed"
+    return "run settings changed"
+
+
+def _oracle_sig(f, libs, loft, src, env, suite, tmp, timeout):
+    """`--keep-stages`: the digest of Rust's own run of the program (`rc`, stdout), which every
+    verdict compares against; `None` when it timed out, so nothing is cached on it."""
+    is_script = SCRIPT_ANN.search(src) is not None
+    is_diag = DIAGNOSTIC_ANN.search(src) is not None
+    cell_timeout = min(timeout, 30) if is_diag else timeout
+    suite_abs = os.path.abspath(suite) if suite else ""
+    run_cwd = suite_abs if (suite_abs and f.startswith(suite_abs + os.sep)) else ROOT
+    job_tmp = tempfile.mkdtemp(prefix="osig-", dir=tmp)
+    try:
+        cenv = {**_cell_env_for(src, env), "TMPDIR": job_tmp}
+        rc, out, _ = verdict_cache.tests_oracle(ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
+    finally:
+        shutil.rmtree(job_tmp, ignore_errors=True)
+    if rc == -9:
+        return None
+    return hashlib.sha256(f"{rc}\0{out}".encode("utf-8", errors="replace")).hexdigest()[:24]
+
+
 def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suite, *,
                              cacheable=True, skip_cgen_on_hold=False, stages=None):
     if not stages:
@@ -718,14 +840,21 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
     with open(f, encoding="utf-8", errors="replace") as fh:
         src = fh.read()
     libs = tuple(elab_gate.lib_dirs(src, f))
+    keep = use_vc and verdict_cache.keep_stages()
+    osig = (OSIG[f] if f in OSIG else _oracle_sig(f, libs, loft, src, env, suite, tmp, timeout)) if keep else ""
+    if keep and osig is None:
+        use_vc = False
+        STATS.note(f, "verdict", "ran", "Rust run timed out")
     if use_vc:
-        cfr, cco = verdict_cache.get_lil_defined_verdict(ROOT, loft, env, f, libs)
+        cfr, cco = verdict_cache.get_lil_defined_verdict(ROOT, loft, env, f, libs, osig=osig)
         if cfr is not None and (cco is not None or (skip_cgen_on_hold and cfr != "agree")):
+            STATS.hit(f, "verdict", verdict_cache.stage_written_this_run(f, libs, "lil_def_front"))
             return cfr, (cco if cco is not None else "skipped (front held)")
+        STATS.note(f, "verdict", "ran", verdict_cache.lil_defined_why(ROOT, loft, env, f, libs, osig=osig) or "compiler half missing")
     ignore_file, ignore_fns, fail_file, fail_fns, user_args, src_test_fns = _parse_test_meta(src)
     if ignore_file:
         if use_vc:
-            verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, "agree", "pass")
+            verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, "agree", "pass", osig=osig)
         return "agree", "pass"
 
     is_diag = DIAGNOSTIC_ANN.search(src) is not None
@@ -746,9 +875,11 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
         raw_hit = verdict_cache.get_lil_raw_artifact(ROOT, loft, env, f, libs, esig) if use_vc else None
         raw_path_disk = ""
         if raw_hit is not None:
+            STATS.hit(f, "elab", verdict_cache.lil_raw_written_this_run(ROOT, loft, env, f, libs, esig))
             row_line_norm, raw_pair, raw_sha = raw_hit
             row = _parse_stage_row(row_line_norm)
         else:
+            STATS.note(f, "elab", "ran", "no record for this elaborator and program")
             m1_path = os.path.join(job_tmp, "m1.tsv")
             rc_el, out_el, err_el = _proc(
                 [elab_exe, "--batch-tests", job_tmp, m1_path, std, f], cenv, cell_timeout, cwd=run_cwd,
@@ -766,7 +897,7 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                     front, _ = _eval_vm_output(is_script, check_df, rc_w, out_w, rc_el, out_el, err_el)
                     comp = "skipped (front held)" if (skip_cgen_on_hold and front != "agree") else f"refused (exit {rc_el})"
                 if use_vc and "timeout" not in front and "timeout" not in comp:
-                    verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, None if comp.startswith("skipped") else comp)
+                    verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, None if comp.startswith("skipped") else comp, osig=osig)
                 return front, comp
             with open(m1_path, encoding="utf-8", errors="replace") as mfh:
                 first_line = (mfh.read().splitlines() or [""])[0]
@@ -817,18 +948,22 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                         rc_sim = row["stop_code"] if row["stop_code"] != 0 else 1
                         comp = f"refused (exit {rc_sim})"
             if use_vc and "timeout" not in front and "timeout" not in comp:
-                verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, None if comp.startswith("skipped") else comp)
+                verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, None if comp.startswith("skipped") else comp, osig=osig)
             return front, comp
 
         # ── Stage 2 (`lil_middle`, keyed by `raw_sha` + `D_mid`) ──
         mid_rec = vdict.get("lil_raw_mid") if use_vc else None
         closed_path_disk = ""
         if mid_rec and mid_rec.get("raw") == raw_sha and mid_rec.get("mid_d") == cl.get("mid"):
+            STATS.hit(f, "mid", verdict_cache.stage_written_this_run(f, libs, "lil_raw_mid"))
             mid_stop = mid_rec.get("stop", "")
             closed_sha = mid_rec.get("closed", "")
             peeled_fns = set(mid_rec.get("peeled", ()))
             m2_cols = mid_rec.get("cols") or row["raw_cols"]
         else:
+            STATS.note(f, "mid", "ran", _rec_why(mid_rec, [
+                ("mid_d", cl.get("mid"), "middle tool changed"), ("raw", raw_sha, "elaborated image changed"),
+            ]) if use_vc else "cache off")
             if not raw_path_disk:
                 raw_path_disk = os.path.join(job_tmp, "s_0.raw.store")
                 verdict_cache.write_image_pair(raw_path_disk, raw_pair)
@@ -877,9 +1012,10 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                 front = f"oracle-fail exit {rc_w}" if rc_w != 0 else f"fault {mid_stop}"
             comp = "skipped (front held)" if skip_cgen_on_hold else f"refused ({mid_stop})"
             if use_vc and "timeout" not in front and "timeout" not in comp:
-                stage_updates["lil_def_front"] = {"d": cl["front"], "v": front}
+                fd, cd = verdict_cache.lil_def_digests(cl, osig)
+                stage_updates["lil_def_front"] = {"d": fd, "v": front}
                 if not comp.startswith("skipped"):
-                    stage_updates["lil_def_comp"] = {"d": f"{cl['front']}:{cl['cgen']}", "v": comp}
+                    stage_updates["lil_def_comp"] = {"d": cd, "v": comp}
                 verdict_cache.update_lil_stage_chain(ROOT, loft, env, f, libs, stage_updates)
             return front, comp
 
@@ -904,13 +1040,17 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
             return cp
 
         # ── Stage 3A (`lil_vm` + cached Rust `tests_oracle`, keyed by `closed_sha` + `D_vm`) ──
-        vm_sig = [is_script, list(_exec_env_sig(cenv, check_df))]
+        vm_sig = [is_script, list(_exec_env_sig(cenv, check_df))] + ([osig] if keep else [])
         vm_rec = vdict.get("lil_closed_vm") if use_vc else None
         out_w_cached = None
         if vm_rec and vm_rec.get("closed") == closed_sha and vm_rec.get("vm_d") == cl.get("vm") and vm_rec.get("sig") == vm_sig:
+            STATS.hit(f, "vm", verdict_cache.stage_written_this_run(f, libs, "lil_closed_vm"))
             front = vm_rec["fr"]
             discovered_fns = vm_rec.get("disc")
         else:
+            STATS.note(f, "vm", "ran", (_rec_why(vm_rec, [
+                ("vm_d", cl.get("vm"), "vm tool changed"), ("closed", closed_sha, "closed image changed"),
+            ]) or _sig_why(vm_rec.get("sig"), vm_sig, keep)) if use_vc else "cache off")
             cp_path = _ensure_closed_on_disk()
             m2_run = os.path.join(job_tmp, "m2_run.tsv")
             with open(m2_run, "w", encoding="utf-8", newline="\n") as mfh:
@@ -929,7 +1069,7 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
 
         if skip_cgen_on_hold and front != "agree":
             if use_vc and "timeout" not in front:
-                stage_updates["lil_def_front"] = {"d": cl["front"], "v": front}
+                stage_updates["lil_def_front"] = {"d": verdict_cache.lil_def_digests(cl, osig)[0], "v": front}
                 verdict_cache.update_lil_stage_chain(ROOT, loft, env, f, libs, stage_updates)
             return front, "skipped (front held)"
 
@@ -939,11 +1079,15 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
         # ── Stage 3B (`cgen`, keyed by `closed_sha` + `D_cgen`, reusing the SAME closed `.store`!) ──
         cand_fns = discovered_fns if discovered_fns is not None else src_test_fns
         native_fns = [fn for fn in cand_fns if fn not in ignore_fns and fn not in fail_fns and fn not in peeled_fns]
-        comp_sig = [is_script, bool(fail_file), list(user_args), list(native_fns), list(_exec_env_sig(cenv, check_df))]
+        comp_sig = [is_script, bool(fail_file), list(user_args), list(native_fns), list(_exec_env_sig(cenv, check_df))] + ([osig] if keep else [])
         cg_rec = vdict.get("lil_closed_cgen") if use_vc else None
         if cg_rec and cg_rec.get("closed") == closed_sha and cg_rec.get("cgen_d") == cl.get("cgen") and cg_rec.get("sig") == comp_sig:
+            STATS.hit(f, "cgen", verdict_cache.stage_written_this_run(f, libs, "lil_closed_cgen"))
             comp = cg_rec["co"]
         else:
+            STATS.note(f, "cgen", "ran", (_rec_why(cg_rec, [
+                ("cgen_d", cl.get("cgen"), "cgen tool changed"), ("closed", closed_sha, "closed image changed"),
+            ]) or _sig_why(cg_rec.get("sig"), comp_sig, keep)) if use_vc else "cache off")
             if is_script and out_w_cached is None:
                 _, out_w_cached, _ = (
                     verdict_cache.tests_oracle(ROOT, loft, f, libs, True, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
@@ -966,8 +1110,9 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                 }
 
         if use_vc and "timeout" not in front and "timeout" not in comp:
-            stage_updates["lil_def_front"] = {"d": cl["front"], "v": front}
-            stage_updates["lil_def_comp"] = {"d": f"{cl['front']}:{cl['cgen']}", "v": comp}
+            fd, cd = verdict_cache.lil_def_digests(cl, osig)
+            stage_updates["lil_def_front"] = {"d": fd, "v": front}
+            stage_updates["lil_def_comp"] = {"d": cd, "v": comp}
             verdict_cache.update_lil_stage_chain(ROOT, loft, env, f, libs, stage_updates)
         return front, comp
     finally:
@@ -1156,7 +1301,7 @@ def _prewarm_batches(file_paths, loft, stages, std, tmp, env, timeout, suite, jo
                 lp_groups.setdefault(libs, []).append((f, can_fast))
         else:
             libs = tuple(elab_gate.lib_dirs(src, f))
-            cfr, cco = verdict_cache.get_lil_defined_verdict(ROOT, loft, env, f, libs)
+            cfr, cco = verdict_cache.get_lil_defined_verdict(ROOT, loft, env, f, libs, osig=OSIG.get(f, ""))
             if cfr is not None and (cco is not None or (skip_cgen_on_hold and cfr != "agree")):
                 continue
             ignore_file, _, _, _, _, _ = _parse_test_meta(src)
@@ -1209,7 +1354,7 @@ def check(f, loft, runner, cgen, std, tmp, env, timeout, *, suite=None, cacheabl
         front = "agree" if fv == "agree" else f"{fv} {what[0] if what else ''}".strip()
         if skip_cgen_on_hold and front != "agree":
             if cacheable_cgen and verdict_cache.enabled():
-                ccv, ccwhat = verdict_cache.get_cgen_run_verdict(ROOT, loft, env, f)
+                ccv, ccwhat = verdict_cache.get_cgen_run_verdict(ROOT, loft, env, f, quiet=True)
                 if ccv is not None:
                     return front, _fmt_comp(ccv, ccwhat)
             return front, "skipped (front held)"
@@ -1288,6 +1433,51 @@ def resolve_candidates(raw_items, suite):
     return entries, skipped
 
 
+def _audit(o, names, target_paths, results, runner, cgen, std, tmp, env, suite, stages):
+    """`--cache-audit N`: every N-th program whose verdict the cache answered, checked again
+    with the cache off; `(checked, [(name, cached, fresh)])`.  The run then reports the fresh
+    verdicts and fails when any differ."""
+    answered = STATS.answered()
+    pick = [n for n in names if target_paths[n] in answered][::o.cache_audit]
+    differ = []
+    observer, STATS.on, verdict_cache.OBSERVER = verdict_cache.OBSERVER, False, None
+    os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
+    try:
+        with cf.ThreadPoolExecutor(o.jobs) as ex:
+            futs = {
+                ex.submit(check, target_paths[n], o.loft, runner, cgen, std, tmp, env, o.timeout, suite=suite,
+                          cacheable_cgen=False, skip_cgen_on_hold=o.skip_cgen_on_hold, stages=stages): n
+                for n in pick
+            }
+            for fut in cf.as_completed(futs):
+                n = futs[fut]
+                fresh = fut.result()
+                if fresh != results[n]:
+                    differ.append((n, results[n], fresh))
+    finally:
+        del os.environ["LOFT_NO_VERDICT_CACHE"]
+        STATS.on, verdict_cache.OBSERVER = True, observer
+    return len(pick), sorted(differ)
+
+
+def _report_cache(o, audit, suite, oracle_phase):
+    keyed = "the stages' own inputs (--keep-stages)" if verdict_cache.keep_stages() else "the Rust build"
+    print(f"cache, stage records keyed on {keyed}:")
+    if oracle_phase:
+        print(f"  Rust's own runs of {oracle_phase[0]} program(s), the keys' input: {oracle_phase[1]:.0f} s")
+    print(f"  {'stage':<8} {'carried':>8} {'filled':>7} {'ran':>6}   why it ran")
+    for line in STATS.table():
+        print(line)
+    if o.cache_report_tsv:
+        STATS.write(o.cache_report_tsv, suite)
+        print(f"  per program: {o.cache_report_tsv}")
+    if audit is not None:
+        checked, differ = audit
+        print(f"audit: {checked} cached verdict(s) re-derived without the cache, {len(differ)} differ")
+        for n, cached, fresh in differ:
+            print(f"AUDIT\t{n}\tcached: {cached[0]} / {cached[1]}\tfresh: {fresh[0]} / {fresh[1]}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("files", nargs="*", help="candidate or corpus programs to check")
@@ -1311,11 +1501,27 @@ def main():
     ap.add_argument("--skip-cgen-on-hold", action="store_true",
                     help="skip the compiler half when the interpreter half does not agree")
     ap.add_argument("--no-verdict-cache", action="store_true", help="bypass the cross-tool verdict cache")
+    ap.add_argument("--keep-stages", action="store_true",
+                    help="key the self-host stage records on what the stages read (their sources, default/, src/c, "
+                         "the stdlib image, Rust's output), not on the Rust binary: a Rust rebuild keeps them")
+    ap.add_argument("--cache-report", action="store_true",
+                    help="print per stage what came from the cache and why the rest ran")
+    ap.add_argument("--cache-report-tsv", metavar="FILE", default="",
+                    help="with --cache-report: also write one line per program and stage to FILE")
+    ap.add_argument("--cache-audit", type=int, default=0, metavar="N",
+                    help="re-derive every N-th verdict the cache answered, without the cache, and report any that differ")
     ap.add_argument("--write", action="store_true",
                     help="update loft_in_loft.fails.tsv (prune newly passing programs and refresh reasons)")
     o = ap.parse_args()
     if o.no_verdict_cache:
         os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
+    if o.keep_stages:
+        os.environ["LOFT_LIL_KEEP_STAGES"] = "1"
+    if o.cache_report_tsv and not o.cache_report:
+        sys.exit("--cache-report-tsv needs --cache-report")
+    STATS.on = bool(o.cache_report or o.cache_audit)
+    if STATS.on:
+        verdict_cache.OBSERVER = STATS.note
     cand_args = list(o.files) + list(o.candidates)
     if o.changed and (o.shard or o.discover or o.only_failing or cand_args):
         sys.exit("--changed cannot be combined with --shard, --discover, --only-failing, or candidate files")
@@ -1380,8 +1586,15 @@ def main():
         std = os.path.join(tmp, "std.store")
         if not verdict_cache.ensure_std_store(ROOT, o.loft, {**env, "LOFT_NO_TEXT_BORROW": "1"}, std):
             sys.exit("the empty program wrote no image")
+        if verdict_cache.keep_stages():
+            verdict_cache.set_std_digest(verdict_cache.image_pair_sha(std))
         target_paths = {n: (explicit_paths.get(n) or os.path.abspath(path_of(n, suite))) for n in names}
+        oracle_phase = None
+        if verdict_cache.keep_stages() and verdict_cache.enabled():
+            oracle_phase = _take_oracle_sigs(
+                [target_paths[n] for n in names], o.loft, env, suite, tmp, o.timeout, o.jobs)
         if not pre_cgen:
+            verdict_cache.OBSERVER = None
             prewarm_targets = [
                 target_paths[n]
                 for n in names
@@ -1391,6 +1604,8 @@ def main():
                 prewarm_targets, o.loft, stages, std, tmp, env,
                 o.timeout, suite, o.jobs, o.skip_cgen_on_hold,
             )
+            if STATS.on:
+                verdict_cache.OBSERVER = STATS.note
         results = {}
         with cf.ThreadPoolExecutor(o.jobs) as ex:
             futs = {
@@ -1406,8 +1621,13 @@ def main():
             }
             for fut in cf.as_completed(futs):
                 results[futs[fut]] = fut.result()
+        audit = _audit(o, names, target_paths, results, runner, cgen, std, tmp, env, suite, stages) if o.cache_audit > 0 else None
+        for n, _, fresh in (audit[1] if audit else ()):
+            results[n] = fresh
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    if o.cache_report or o.cache_audit:
+        _report_cache(o, audit, suite, oracle_phase)
 
     passing = {n for n, (fr, co) in results.items() if fr == "agree" and co == "pass"}
     unexpected = []
@@ -1458,6 +1678,9 @@ def main():
     extra = f", {len(skipped)} skipped" if skipped else ""
     print(f"{len(passing)} of {len(names)} program(s) pass both halves{suffix}; "
           f"{len(unexpected)} unexpected failure(s), {len(held)} known failing, {len(fixed)} newly fixed{extra}")
+    if audit and audit[1]:
+        print(f"{len(audit[1])} cached verdict(s) differ from a fresh check: the cache is not to be trusted")
+        return 1
     return 1 if unexpected else 0
 
 
