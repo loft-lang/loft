@@ -899,6 +899,7 @@
 22_expr	-	c	R-NonSentinelParam/twin	4
 22_expr	-	c	R-Range	26
 22_expr	-	c	R-RangedCall	5
+22_expr	-	c	R-Rebind	4
 22_expr	-	c	R-RefParam	30
 22_expr	-	c	R-RetAdopt	3
 22_expr	-	c	R-Rotate	13
