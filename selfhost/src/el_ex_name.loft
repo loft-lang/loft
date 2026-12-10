@@ -1353,6 +1353,30 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
     }
     return ir::NdInsert { items: vclears + [el::cl(e, "OpAppendVector", [el_ir::unspan(read), val, ir::NdInt { n: row }])] };
   }
+  // A keyed field written whole: released (`OpClearKeyed`), then filled by each record's key
+  // from a vector value (`OpFillKeyed`, loft#1159) or replaced from a keyed one
+  // (`OpReplaceKeyed`); `[]` only releases it.  A value reading the record it is written into
+  // is staged in a vector of its own first, as the vector arm above stages it.
+  if keyed_kind(fb) && !(fb is TyVector) {
+    knr = el_schema::keyed_type(e, fb);
+    rd = el_ir::unspan(read);
+    kclear = el::cl(e, "OpClearKeyed", [rd, ir::NdInt { n: knr }]);
+    kempty = (el_ir::unspan(val) is NdNull) || match el_ir::unspan(val) { NdInsert { items } => len([for io in items if !(el_ir::unspan(io) is NdNull) { 1 }]) == 0, _ => false };
+    if kempty {
+      return kclear;
+    }
+    vtp = match el_ir::unspan(val) { NdBlock { block: vb } => vb[0].result[0] ?? ir::TyVoid, _ => ir::TyVoid };
+    if !(el_types::base(vtp) is TyVector) {
+      return el::cl(e, "OpReplaceKeyed", [val, rd, ir::NdInt { n: knr }]);
+    }
+    kelem = match el_types::base(vtp) { TyVector { inner } => inner, _ => ir::TyVoid };
+    kroot = place_root(e, el_ir::unspan(recv));
+    if kroot < 0 || el_ir::reads_var(val, kroot) {
+      ktmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: el_types::without_deps(kelem), dep: [] });
+      return ir::NdInsert { items: [el_ir::v_set(ktmp, ir::NdNull), el::cl(e, "OpAppendVector", [ir::NdVar { n: ktmp }, val, ir::NdInt { n: el_ex_vector::append_row(e, kelem) }]), kclear, el::cl(e, "OpFillKeyed", [recv, ir::NdVar { n: ktmp }, ir::NdInt { n: knr }, ir::NdInt { n: el::def(e, cd).known_type }, ir::NdInt { n: fnr }])] };
+    }
+    return ir::NdInsert { items: [kclear, el::cl(e, "OpFillKeyed", [recv, val, ir::NdInt { n: knr }, ir::NdInt { n: el::def(e, cd).known_type }, ir::NdInt { n: fnr }])] };
+  }
   if (fb is TyReference && !el_types::is_pointer(ft)) || el_types::struct_enum_def(fb) >= 0 {
     kd = if fb is TyReference { struct_ref(e, fb) } else { el_types::struct_enum_def(fb) };
     if kd >= 0 && el::def(e, kd).known_type != el_schema::NO_TYPE {
@@ -1360,6 +1384,27 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
     }
   }
   el_ex_place::place_write(e, el_ir::unspan(read), val) ?? el_ex_object::set_field(e, cd, fnr, recv, val)
+}
+
+// A keyed field of a generic struct's literal, written at its instance (`@FR-B-Copy`): an update
+// (`over`) holds the base's copy and releases it before a fill (`OpClearKeyed`), a fresh record starts
+// the field empty (`OpSetInt4`, its claim zeroed).  A plain vector value — the template's
+// literal, read before the field's type was closed — is filled in by each record's key
+// (`OpFillKeyed`, loft#1159); a keyed value is replaced in (`OpReplaceKeyed`); `[]` is the
+// empty field.
+fn open_keyed_field_write(e: el::El, parent_kt: integer, r: ir::Node, a: integer, fpos: integer, at: ir::TypeT, fval: ir::Node, ftp: ir::TypeT, over: boolean) -> vector<ir::Node> {
+  knr = el_schema::keyed_type(e, el_types::base(at));
+  kto = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: knr }]);
+  out: vector<ir::Node> = [if over { el::cl(e, "OpClearKeyed", [kto, ir::NdInt { n: knr }]) } else { el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }]) }];
+  empty = (el_ir::unspan(fval) is NdNull) || match el_ir::unspan(fval) { NdInsert { items } => len([for io in items if !(el_ir::unspan(io) is NdNull) { 1 }]) == 0, _ => false };
+  if empty {
+    return out;
+  }
+  if el_types::base(ftp) is TyVector {
+    return out + [el::cl(e, "OpFillKeyed", [r, fval, ir::NdInt { n: knr }, ir::NdInt { n: parent_kt }, ir::NdInt { n: a }])];
+  }
+  // (`OpReplaceKeyed` releases what the field held itself.)
+  (if over { [] } else { out }) + [el::cl(e, "OpReplaceKeyed", [fval, kto, ir::NdInt { n: knr }])]
 }
 
 pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
@@ -1422,9 +1467,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                   list += [el::cl(e, "OpReplaceVector", [vto, fval, ir::NdInt { n: erow }])];
                 }
               } else if keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyVector) {
-                knr = el_schema::keyed_type(e, el_types::base(at));
-                kto = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: knr }]);
-                list += [el::cl(e, "OpReplaceKeyed", [fval, kto, ir::NdInt { n: knr }])];
+                list += open_keyed_field_write(e, def.known_type, r, a, fpos, at, fval, ftp, true);
               } else if el_types::is_pointer(at) {
                 list += [el::cl(e, "OpSetDbRef", [r, ir::NdInt { n: fpos }, if ftp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { fval }])];
               } else if el_types::base(at) is TyText {
@@ -1443,6 +1486,8 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 conv_s = stored(e, vars, ex(fval, ftp), at) ?? fval;
                 list += [el_ex_object::set_field(e, cd, a, r, conv_s)];
               }
+            } else if keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyVector) {
+              list += open_keyed_field_write(e, def.known_type, r, a, fpos, at, fval, ftp, false);
             } else {
               if el_types::base(at) is TyVector {
                 list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];

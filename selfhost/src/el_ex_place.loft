@@ -636,6 +636,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     place = el_ir::unspan(p.code);
     kt = match place { NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 { args[2]! } else { ir::NdNull }, _ => ir::NdNull };
+    // (A generic struct's keyed field is its deferred `tvfield` read: the instance releases it,
+    // `lower_open_field_set`.)
+    if el_ir::is_null(kt) && match place { NdBlock { block: tvb } => tvb[0].name == "tvfield", _ => false } {
+      return ex(place_write(e, place, ir::NdNull) ?? ir::NdNull, ir::TyVoid);
+    }
     if el_ir::is_null(kt) {
       el::refuse(e, "an empty literal into a keyed place that is not a field");
       return ex(ir::NdNull, ir::TyVoid);
