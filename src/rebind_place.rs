@@ -51,6 +51,7 @@ use std::collections::HashSet;
 use crate::data::{Block, Data, DefType, Type, Value};
 use crate::database::Stores;
 use crate::variables::Function;
+use crate::variables::VarName;
 
 /// Rewrite every admitted rebind of function `d_nr`; a no-op under the switch.
 pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
@@ -370,11 +371,7 @@ fn admit(
     if func.is_view_elided(local) {
         return Err("the local's bind was elided to a view");
     }
-    if func.var(crate::variables::VarName::made(&format!(
-        "__own_{}",
-        func.name(local)
-    ))) != u16::MAX
-    {
+    if func.var(VarName::made(&format!("__own_{}", func.name(local)))) != u16::MAX {
         return Err("the local carries an owner witness");
     }
     if callee.attributes()[buf_idx].typedef.base().heap_def_nr() != Some(td) {
@@ -677,7 +674,7 @@ fn buffer_var(data: &Data, f: u32) -> Option<u16> {
         return None;
     }
     let vars = def.variables();
-    let v = vars.var(crate::variables::VarName::made(name));
+    let v = vars.var(VarName::made(name));
     (v != u16::MAX && vars.is_argument(v) && (name == "__retbuf" || vars.is_compiler_generated(v)))
         .then_some(v)
 }

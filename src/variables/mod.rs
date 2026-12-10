@@ -6355,7 +6355,7 @@ impl Function {
     }
 
     fn mark_skip_free_by_name(&mut self, n: &str) {
-        let v_nr = self.var(crate::variables::VarName::made(&n));
+        let v_nr = self.var(crate::variables::VarName::made(n));
         // A name inside the abandoned range can belong to the return-buffer ARGUMENT
         // that `work_refs` stepped over rather than to a work-ref of this construction.
         // The caller owns that buffer, so its free discipline is not ours to change.

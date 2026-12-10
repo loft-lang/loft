@@ -7,6 +7,7 @@ use super::{
     is_upper, rename, v_block, v_if,
 };
 use crate::data::AliasFact;
+use crate::variables::VarName;
 
 /// What a synthesised dispatcher (@F20) hands to the arm it calls.
 ///
@@ -3911,7 +3912,7 @@ impl Parser {
                         .add_attribute(&mut self.lexer, self.context, "__retbuf", ret.clone());
                 self.data.definitions[self.context as usize].attributes[a].hidden = true;
                 self.data.definitions[self.context as usize].attributes[a].name_made = true;
-                let v = self.create_var(crate::variables::VarName::made("__retbuf"), &ret);
+                let v = self.create_var(VarName::made("__retbuf"), &ret);
                 if v != u16::MAX {
                     self.vars.become_argument(v);
                     self.var_usages(v, false);
@@ -3936,7 +3937,7 @@ impl Parser {
                         let name = self.vars.name(v).to_string();
                         let tp = self.vars.tp(v).clone();
                         let shadow = self.vars.add_variable(
-                            crate::variables::VarName::made(&format!("__tp_{name}")),
+                            VarName::made(&format!("__tp_{name}")),
                             &tp,
                             &mut self.lexer,
                         );
@@ -4935,8 +4936,7 @@ impl Parser {
                 Value::Null
             };
             for (name, _, _) in &injected {
-                self.vars
-                    .remove_name(crate::variables::VarName::written(name));
+                self.vars.remove_name(VarName::written(name));
             }
             // @PLN86 §7.2 (F7) — an optional `group#default` lock after the parameter
             // (its default): `count: int = 1 spawn.count#default`.  Consumed on BOTH
@@ -5009,11 +5009,11 @@ impl Parser {
                 );
                 self.data.definitions[self.context as usize].attributes[a].hidden = true;
                 self.data.definitions[self.context as usize].attributes[a].name_made = true;
-            } else if self.vars.var(crate::variables::VarName::made(&flag_name)) != u16::MAX {
+            } else if self.vars.var(VarName::made(&flag_name)) != u16::MAX {
                 continue;
             }
             // A lambda's variable table is made again on each pass; its attributes are not.
-            let v = self.create_var(crate::variables::VarName::made(&flag_name), &flag_tp);
+            let v = self.create_var(VarName::made(&flag_name), &flag_tp);
             if v != u16::MAX {
                 self.vars.become_argument(v);
                 self.var_usages(v, false);
@@ -8509,7 +8509,7 @@ impl Parser {
                 .add_attribute(&mut self.lexer, tmpl_nr, "__retbuf", ret.clone());
             self.data.definitions[tmpl_nr as usize].attributes[a].hidden = true;
             self.data.definitions[tmpl_nr as usize].attributes[a].name_made = true;
-            let v = self.create_var(crate::variables::VarName::made("__retbuf"), &ret);
+            let v = self.create_var(VarName::made("__retbuf"), &ret);
             if v != u16::MAX {
                 self.vars.become_argument(v);
                 self.var_usages(v, false);
@@ -8528,7 +8528,7 @@ impl Parser {
                     let name = self.vars.name(v).to_string();
                     let tp = self.vars.tp(v).clone();
                     let shadow = self.vars.add_variable(
-                        crate::variables::VarName::made(&format!("__tp_{name}")),
+                        VarName::made(&format!("__tp_{name}")),
                         &tp,
                         &mut self.lexer,
                     );
@@ -9789,18 +9789,10 @@ impl Parser {
                 .add_attribute(&mut self.lexer, c_nr, "n", int_tp.clone());
             let file = self.data.def(d_nr).position().file;
             let mut vars = Function::new(&name, file.as_str());
-            let self_var = vars.add_variable(
-                crate::variables::VarName::written("self"),
-                &self_tp,
-                &mut self.lexer,
-            );
+            let self_var = vars.add_variable(VarName::written("self"), &self_tp, &mut self.lexer);
             vars.become_argument(self_var);
             vars.defined(self_var);
-            let n_var = vars.add_variable(
-                crate::variables::VarName::written("n"),
-                &int_tp,
-                &mut self.lexer,
-            );
+            let n_var = vars.add_variable(VarName::written("n"), &int_tp, &mut self.lexer);
             vars.become_argument(n_var);
             vars.defined(n_var);
             let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -9820,11 +9812,7 @@ impl Parser {
         let file = self.data.def(t).position().file;
         let mut vars = Function::new(&name, file.as_str());
         let self_tp = self.cascade_self_type(t);
-        let self_var = vars.add_variable(
-            crate::variables::VarName::written("self"),
-            &self_tp,
-            &mut self.lexer,
-        );
+        let self_var = vars.add_variable(VarName::written("self"), &self_tp, &mut self.lexer);
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -9923,7 +9911,7 @@ impl Parser {
                     .data
                     .def(target)
                     .variables
-                    .var(crate::variables::VarName::written("self"));
+                    .var(VarName::written("self"));
                 let code = &mut self.data.definitions[target as usize].code;
                 let armed = matches!(code, Value::Block(bl)
                     if matches!(bl.operators.first(), Some(Value::Call(d, _)) if *d == enter));
@@ -10162,11 +10150,7 @@ impl Parser {
             .data
             .add_attribute(&mut self.lexer, f_nr, "self", self_tp.clone());
         let mut vars = Function::new(&name, pos.file.as_str());
-        let self_var = vars.add_variable(
-            crate::variables::VarName::written("self"),
-            &self_tp,
-            &mut self.lexer,
-        );
+        let self_var = vars.add_variable(VarName::written("self"), &self_tp, &mut self.lexer);
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -10312,7 +10296,7 @@ impl Parser {
         let mut vars = Function::new(&name, pos.file.as_str());
         let mut args = Vec::new();
         for (n, t) in &params {
-            let v = vars.add_variable(crate::variables::VarName::written(n), t, &mut self.lexer);
+            let v = vars.add_variable(VarName::written(n), t, &mut self.lexer);
             vars.become_argument(v);
             vars.defined(v);
             args.push(Value::Var(v));
@@ -10475,17 +10459,9 @@ impl Parser {
             .data
             .add_attribute(&mut self.lexer, f_nr, "ok", Type::Boolean);
         let mut vars = Function::new("__upgrade_drain", pos.file.as_str());
-        let ok = vars.add_variable(
-            crate::variables::VarName::written("ok"),
-            &Type::Boolean,
-            &mut self.lexer,
-        );
+        let ok = vars.add_variable(VarName::written("ok"), &Type::Boolean, &mut self.lexer);
         vars.become_argument(ok);
-        let k = vars.add_variable(
-            crate::variables::VarName::written("k"),
-            &crate::data::I64,
-            &mut self.lexer,
-        );
+        let k = vars.add_variable(VarName::written("k"), &crate::data::I64, &mut self.lexer);
         vars.defined(k);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
         let outer_context = self.context;
@@ -10650,11 +10626,7 @@ impl Parser {
         let file = self.data.def(t).position().file;
         let mut vars = Function::new(&name, file.as_str());
         let self_tp = self.cascade_self_type(t);
-        let self_var = vars.add_variable(
-            crate::variables::VarName::written("self"),
-            &self_tp,
-            &mut self.lexer,
-        );
+        let self_var = vars.add_variable(VarName::written("self"), &self_tp, &mut self.lexer);
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -10991,12 +10963,12 @@ impl Parser {
             .returned()
             .clone();
         let i_var = self.vars.add_variable(
-            crate::variables::VarName::made(&format!("__dc_i{idx}")),
+            VarName::made(&format!("__dc_i{idx}")),
             &int_tp,
             &mut self.lexer,
         );
         let e_var = self.vars.add_variable(
-            crate::variables::VarName::made(&format!("__dc_e{idx}")),
+            VarName::made(&format!("__dc_e{idx}")),
             elem_tp,
             &mut self.lexer,
         );
@@ -11111,11 +11083,7 @@ impl Parser {
         let name = self.data.def(w_nr).name.clone();
         let file = self.data.def(w_nr).position().file;
         let mut vars = Function::new(&name, file.as_str());
-        let self_var = vars.add_variable(
-            crate::variables::VarName::written("self"),
-            tp,
-            &mut self.lexer,
-        );
+        let self_var = vars.add_variable(VarName::written("self"), tp, &mut self.lexer);
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -11183,11 +11151,7 @@ impl Parser {
         let file = self.data.def(t).position().file;
         let mut vars = Function::new(&name, file.as_str());
         let self_tp = self.cascade_self_type(t);
-        let self_var = vars.add_variable(
-            crate::variables::VarName::written("self"),
-            &self_tp,
-            &mut self.lexer,
-        );
+        let self_var = vars.add_variable(VarName::written("self"), &self_tp, &mut self.lexer);
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -11214,20 +11178,12 @@ impl Parser {
         // The declaration's own answer, so the body and the signature cannot disagree about
         // what `self` is — a collection's cascade takes the collection (D-heap-13).
         let self_tp = self.cascade_self_type(t);
-        let self_var = vars.add_variable(
-            crate::variables::VarName::written("self"),
-            &self_tp,
-            &mut self.lexer,
-        );
+        let self_var = vars.add_variable(VarName::written("self"), &self_tp, &mut self.lexer);
         vars.become_argument(self_var);
         vars.defined(self_var);
         let path = except.then(|| {
             let mut arg = |n: &str| {
-                let v = vars.add_variable(
-                    crate::variables::VarName::written(n),
-                    &crate::data::I32,
-                    &mut self.lexer,
-                );
+                let v = vars.add_variable(VarName::written(n), &crate::data::I32, &mut self.lexer);
                 vars.become_argument(v);
                 vars.defined(v);
                 v
@@ -11236,7 +11192,7 @@ impl Parser {
             // `at` names the one ELEMENT the closure captured (`mk(vs[0])`), by reference: an
             // element walk skips it; a path-only except is handed the null reference.
             let at = vars.add_variable(
-                crate::variables::VarName::written("at"),
+                VarName::written("at"),
                 &Self::except_at_type(&self.data),
                 &mut self.lexer,
             );
@@ -11439,11 +11395,9 @@ impl Parser {
                 && self.data.any_closure_drop()
             {
                 let fn_tp = self.data.attr_type(t, a);
-                let tmp = self.vars.add_variable(
-                    crate::variables::VarName::made("__held_fn"),
-                    &fn_tp,
-                    &mut self.lexer,
-                );
+                let tmp =
+                    self.vars
+                        .add_variable(VarName::made("__held_fn"), &fn_tp, &mut self.lexer);
                 // `@FR-H-FreeTwice` — `__held_fn` only NAMES the slot's record, which this
                 // release frees; as a fn-ref local it would take a scope-end release of its own,
                 // a second `OpDropFnRef` + `OpFreeRef` of the same record (loft#1869's `rebound`).

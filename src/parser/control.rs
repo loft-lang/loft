@@ -13,6 +13,7 @@
 
 use crate::data::Deps;
 use crate::data::IntegerSpec;
+use crate::variables::VarName;
 use std::collections::HashSet;
 
 /// Which kind of return site `ref_return` is processing: a BODY-TAIL
@@ -1035,8 +1036,7 @@ impl Parser {
             .into_iter()
             .rev()
         {
-            self.vars
-                .set_name(crate::variables::VarName::written(&name), before);
+            self.vars.set_name(VarName::written(&name), before);
         }
         self.fit_armed = outer_fit;
         if cc.is_some() {
@@ -2316,11 +2316,9 @@ impl Parser {
         self.variant_proven.truncate(vp_base);
         for (name, old) in block_capture_aliases.into_iter().rev() {
             if let Some(old_nr) = old {
-                self.vars
-                    .set_name(crate::variables::VarName::written(&name), old_nr);
+                self.vars.set_name(VarName::written(&name), old_nr);
             } else {
-                self.vars
-                    .remove_name(crate::variables::VarName::written(&name));
+                self.vars.remove_name(VarName::written(&name));
             }
         }
         // @PLN187 — a block's value carries its last expression's fact.
@@ -5172,7 +5170,7 @@ impl Parser {
         if def.returned().base().heap_def_nr() != Some(buf_def) {
             return None;
         }
-        let v = self.vars.var(crate::variables::VarName::made("__retbuf"));
+        let v = self.vars.var(VarName::made("__retbuf"));
         (v != u16::MAX && self.vars.is_argument(v)).then_some(v)
     }
 
@@ -5442,11 +5440,10 @@ impl Parser {
             }
             let tp = self.data.attr_type(*d, last);
             let n = self.vars.count();
-            let tmp = self.vars.add_variable(
-                crate::variables::VarName::made(&format!("__stg_p2_{n}")),
-                &tp,
-                &mut self.lexer,
-            );
+            let stg = format!("__stg_p2_{n}");
+            let tmp = self
+                .vars
+                .add_variable(VarName::made(&stg), &tp, &mut self.lexer);
             let val = std::mem::replace(&mut args[last], Value::Var(tmp));
             staged.push(v_set(tmp, val));
         }
@@ -5648,7 +5645,7 @@ impl Parser {
         if def.returned().base().heap_def_nr() != Some(buf_def) {
             return None;
         }
-        let v = self.vars.var(crate::variables::VarName::made(name));
+        let v = self.vars.var(VarName::made(name));
         let (tail, body) = l.split_last()?;
         (v != u16::MAX
             && self.vars.is_argument(v)
@@ -5816,10 +5813,7 @@ impl Parser {
         let Some((buf_attr, buf_var)) = self.return_buffer() else {
             return;
         };
-        let fwd = self.create_var(
-            crate::variables::VarName::made("__fwd"),
-            &Type::Reference(td, Deps::none()),
-        );
+        let fwd = self.create_var(VarName::made("__fwd"), &Type::Reference(td, Deps::none()));
         if fwd == u16::MAX {
             return;
         }
@@ -5866,7 +5860,7 @@ impl Parser {
             return;
         };
         let fwd = self.create_var(
-            crate::variables::VarName::made("__fwd"),
+            VarName::made("__fwd"),
             &Type::Vector(Box::new(elm_ty.clone()), Deps::none()),
         );
         if fwd == u16::MAX {
@@ -5930,7 +5924,7 @@ impl Parser {
             return;
         }
         let fwd = self.create_var(
-            crate::variables::VarName::made("__fwd"),
+            VarName::made("__fwd"),
             &Type::Vector(elm.clone(), Deps::none()),
         );
         if fwd == u16::MAX {
@@ -7325,11 +7319,9 @@ impl Parser {
         }
         for (name, old) in &is_aliases {
             if let Some(old_nr) = old {
-                self.vars
-                    .set_name(crate::variables::VarName::written(name), *old_nr);
+                self.vars.set_name(VarName::written(name), *old_nr);
             } else {
-                self.vars
-                    .remove_name(crate::variables::VarName::written(name));
+                self.vars.remove_name(VarName::written(name));
             }
         }
         // …and the ELSE branch with what it proves where it fails (`if v == null { … } else {
@@ -7653,11 +7645,9 @@ impl Parser {
             }
             for (name, old) in neg_aliases.into_iter().rev() {
                 if let Some(old_nr) = old {
-                    self.vars
-                        .set_name(crate::variables::VarName::written(&name), old_nr);
+                    self.vars.set_name(VarName::written(&name), old_nr);
                 } else {
-                    self.vars
-                        .remove_name(crate::variables::VarName::written(&name));
+                    self.vars.remove_name(VarName::written(&name));
                 }
             }
         } else {
@@ -8287,7 +8277,7 @@ impl Parser {
                 // runtime fn-ref dispatch pushes it adaptively (no static injection).
                 self.data.definitions[self.context as usize].attributes[a].hidden = true;
                 self.data.definitions[self.context as usize].attributes[a].name_made = true;
-                let v = self.create_var(crate::variables::VarName::made("__work_ret"), &work_tp);
+                let v = self.create_var(VarName::made("__work_ret"), &work_tp);
                 if v != u16::MAX {
                     self.vars.become_argument(v);
                 }
@@ -14167,7 +14157,7 @@ impl Parser {
                 .def(self.context)
                 .attr_names
                 .contains_key("__retbuf")
-            && self.vars.var(crate::variables::VarName::made("__retbuf")) != u16::MAX;
+            && self.vars.var(VarName::made("__retbuf")) != u16::MAX;
         if allow_rename
             && !lambda_binds_reserved_buffer
             && let Some(&buf_attr) = self.data.def(self.context).attr_names.get("__retbuf")
@@ -14623,8 +14613,7 @@ impl Parser {
                         def.attributes[buf_attr].name_made = made;
                         def.attr_names.remove("__retbuf");
                         def.attr_names.insert(n.to_string(), buf_attr);
-                        let placeholder =
-                            self.vars.var(crate::variables::VarName::made("__retbuf"));
+                        let placeholder = self.vars.var(VarName::made("__retbuf"));
                         if placeholder != u16::MAX {
                             self.vars.retire_argument(placeholder);
                             // loft#1651 — a retired placeholder OWNS NOTHING from here on.
@@ -15514,7 +15503,7 @@ impl Parser {
                 // inject OpAppendVector to copy the elements into __ref_1 and return
                 // __ref_1 instead.
                 if let Type::Vector(elm_tp, dep) = &t {
-                    let ref1_var = self.vars.var(crate::variables::VarName::made("__ref_1"));
+                    let ref1_var = self.vars.var(VarName::made("__ref_1"));
                     // `__ref_1` is the promoted-local name after ref_return renames
                     // the signature-time `__retbuf` placeholder.  When a function
                     // returns a PARAMETER directly (`return v`) without going through
@@ -15960,11 +15949,8 @@ impl Parser {
                 return tp;
             }
             // Check for zero-argument fn-ref call
-            if self
-                .vars
-                .name_exists(crate::variables::VarName::written(name))
-            {
-                let v_nr = self.vars.var(crate::variables::VarName::written(name));
+            if self.vars.name_exists(VarName::written(name)) {
+                let v_nr = self.vars.var(VarName::written(name));
                 // Through the LINK as well as bare (`@FR-B-Ref-Uniform`).  A `&fn(…)` local
                 // names a fn-ref slot and is callable; read bare this matched nothing and the
                 // call fell through to `Unknown function` (loft#1455).
@@ -16882,7 +16868,7 @@ impl Parser {
     /// same thing, so this is the second spelling of one question rather than a second
     /// question (loft#1280).
     fn fnref_param_hint(&self, name: &str, arg_idx: usize) -> Option<Type> {
-        let v_nr = self.vars.var(crate::variables::VarName::written(name));
+        let v_nr = self.vars.var(VarName::written(name));
         let tp = if v_nr == u16::MAX {
             // A fn-ref reached only through the capture context — the same lookup
             // `try_fn_ref_call` makes before the variable exists in this scope.
@@ -16928,15 +16914,12 @@ impl Parser {
             .find(|(n, t)| n == name && matches!(t, Type::Function(..)))
             .cloned()
             .map(|(_, t)| t);
-        if !self
-            .vars
-            .name_exists(crate::variables::VarName::written(name))
-        {
+        if !self.vars.name_exists(VarName::written(name)) {
             let ctype = outer_fnref_type.clone()?;
             if !self.captured_names.iter().any(|(n, _)| n == name) {
                 self.captured_names.push((name.to_string(), ctype.clone()));
             }
-            let v_nr = self.create_var(crate::variables::VarName::written(name), &ctype);
+            let v_nr = self.create_var(VarName::written(name), &ctype);
             self.var_usages(v_nr, true);
         } else if outer_fnref_type.is_some() && !self.captured_names.iter().any(|(n, _)| n == name)
         {
@@ -16946,7 +16929,7 @@ impl Parser {
                 self.captured_names.push((name.to_string(), ctype));
             }
         }
-        let v_nr = self.vars.var(crate::variables::VarName::written(name));
+        let v_nr = self.vars.var(VarName::written(name));
         // Through the LINK as well as bare — see the zero-argument twin (loft#1455).
         let slot_tp = Self::fn_slot_type(self.vars.tp(v_nr)).clone();
         let through_link = matches!(self.vars.tp(v_nr), Type::RefVar(_));
