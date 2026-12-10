@@ -58,28 +58,41 @@ that claims memory on every call; only a run shows it.
 coverage — which routines no benchmark exercises is not a question this plan answers.  Both
 can be taken up later without changing what is measured here.
 
-**Where this leads (owner): the full standard is held against loft and its libraries as a
-register of deviations, not as a rule to adhere to.**  A place that does not meet one of the ten
+**Where this leads (owner): the full standard is held against loft and its libraries as
+annotated deviations, not as a rule to adhere to.**  A place that does not meet one of the ten
 rules is not rewritten for it; it is ANNOTATED, and the annotation carries the mitigation — what
 keeps the deviation safe (a recursion whose depth its input bounds, a claim that only happens at
-a new high-water mark, a loop a store's size ends).  The standard is then answered by a list:
-every deviation, at its site, with its mitigation, and no deviation without one.
+a new high-water mark, a loop a store's size ends).
 
-**Why a register and not a gate:** it is read when the need arises.  When a routine turns out
-to be the source of a problem, its entries say at once which rules it deviates from and what was
-relied on to keep that safe — so the choice between replacing it with a better implementation
-and strengthening its mitigations is made from what is written down, not from a fresh audit.
-Two requirements follow: the register is looked up **by routine** (one query lists a routine's
-deviations with their mitigations, and those of what it calls), and a mitigation is written to
-be judged later — it names the condition it relies on, so a reader can tell whether the problem
-at hand broke that condition.
+**The annotations live in the source of the routine, and nowhere else.**  There is no separate
+register to keep in step with the code: the annotation sits on the routine it speaks for — a
+loft routine, a C runtime function, a Rust one — moves with it, is reviewed in the diff that
+changes it, and is deleted with it.  A listing of every deviation is GENERATED from the source
+when someone wants one; it is never edited.  The precedent is `@no-split: <why>`: a marker in
+the source that a guard reads.
 
-That work is a
-plan of its own; what this plan contributes to it is Rule 3's measured half — a routine whose
-verdict is **none** is the place such an annotation goes, and `--lines` names the line.  The
-annotation's form is not settled here; the precedent is `@no-split: <why>`, a marker at the
-site that a guard reads, and for a measured row the `waiver=loft#<issue>` receipt in
-`alloc_steady.tsv`.
+**A validation points out where an annotation is missing.**  For each rule it can detect a
+deviation from, it reports three things: a deviating routine with no annotation, an annotation
+with no mitigation text, and an annotation on a routine that no longer deviates (a stale one
+reads as a risk that is not there).  It can only ask for what it can detect: a static rule's
+deviations come from the source, and Rule 3's come from the measurement in this plan — so for
+Rule 3 a missing annotation is reported for the routines a benchmark runs, and a routine nothing
+measures is not flagged.
+
+**Why annotate instead of gate:** the annotations are read when the need arises.  When a
+routine turns out to be the source of a problem, they say at once which rules it deviates from
+and what was relied on to keep that safe — so the choice between replacing it with a better
+implementation and strengthening its mitigations is made from what is written down, not from a
+fresh audit.  Two requirements follow: the lookup is **by routine** (one query lists a routine's
+annotations and those of what it calls), and a mitigation is written to be judged later — it
+names the condition it relies on, so a reader can tell whether the problem at hand broke that
+condition.
+
+That work is a plan of its own, and the annotation's exact spelling is settled there.  What this
+plan contributes is Rule 3's measured half: a routine whose verdict is **none** is one the
+validation will ask an annotation for, and `--lines` names the line the mitigation has to speak
+to.  The `waiver=loft#<issue>` receipt in `alloc_steady.tsv` answers another question — whether
+a PR may raise a count — and is no mitigation.
 
 **Compliance classes for Rule 3.**  Each measured routine gets one of three verdicts, read off
 the grade defined under [Two-phase Near-NASA measurement](#two-phase-near-nasa-measurement-0100-score-and-pr-anti-raise-gate):
