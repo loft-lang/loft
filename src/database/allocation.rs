@@ -3281,6 +3281,7 @@ impl Stores {
             const_texts: self.const_texts.clone(),
             last_json_errors: Vec::new(),
             child_copies: Vec::new(),
+            copy_eager: 0,
             child_copy_depth: 0,
             child_releases: Vec::new(),
             child_release_depth: 0,
@@ -3792,15 +3793,24 @@ impl Stores {
             "keystone element count disagrees with the vector length header (tp={tp})"
         );
         for child in children {
-            self.copy_claims(
-                &child.child,
-                &DbRef {
-                    store_nr: to.store_nr,
-                    rec: into,
-                    pos: child.child.pos,
-                },
-                child.child_tp,
-            );
+            let into = DbRef {
+                store_nr: to.store_nr,
+                rec: into,
+                pos: child.child.pos,
+            };
+            self.copy_element(&child.child, &into, child.child_tp);
+        }
+    }
+
+    /// The claims of one collection element.  `@FR-F-Render-Child` — the element's walk is
+    /// left to [`Self::copy_claims`]'s loop, so data nested through vectors takes no stack per
+    /// level; it runs now while a record whose group views are indexed after its fields
+    /// (`relink_group_views`) is being copied, since the views read what the elements hold.
+    fn copy_element(&mut self, from: &DbRef, into: &DbRef, tp: u16) {
+        if self.copy_eager > 0 {
+            self.copy_claims(from, into, tp);
+        } else {
+            self.child_copies.push((*from, *into, tp));
         }
     }
 
@@ -3881,7 +3891,7 @@ impl Stores {
                 size,
             );
             self.store_mut(to).set_u32_raw(into, 8 + 4 * i, new);
-            self.copy_claims(
+            self.copy_element(
                 &DbRef {
                     store_nr: rec.store_nr,
                     rec: elm,
@@ -4194,6 +4204,12 @@ impl Stores {
     /// which is the state the source settled to (`(Col-Group-Dup)`).  A view displaces by
     /// unlinking only, so nothing the owner holds is freed.  A record type with no group
     /// has no field naming a sibling and returns at once.
+    fn has_group_views(&self, tp: u16) -> bool {
+        matches!(&self.types[tp as usize].parts,
+            Parts::Struct(fields) | Parts::EnumValue(_, fields)
+                if fields.iter().any(|f| !f.other_indexes.is_empty()))
+    }
+
     fn relink_group_views(&mut self, to: &DbRef, tp: u16) {
         let (Parts::Struct(fields) | Parts::EnumValue(_, fields)) = &self.types[tp as usize].parts
         else {
@@ -4264,6 +4280,10 @@ impl Stores {
         if !self.type_owns_heap(tp) {
             return;
         }
+        // A record with group views indexes them over its copied fields below, so the
+        // elements those fields hold are copied before that, not left to the loop.
+        let eager = self.has_group_views(tp);
+        self.copy_eager += u32::from(eager);
         // Index by `i`, re-borrowing the row per field rather than cloning `fields`
         // on every record copy.
         for i in 0..n {
@@ -4295,6 +4315,7 @@ impl Stores {
             }
             self.copy_claims(&from, &into, f.content);
         }
+        self.copy_eager -= u32::from(eager);
         self.relink_group_views(to, tp);
         self.lease_if_file(to, tp);
     }

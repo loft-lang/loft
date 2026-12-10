@@ -712,6 +712,9 @@ pub struct Stores {
     /// so a chain of any length takes no stack per link.
     pub child_copies: Vec<(DbRef, DbRef, u16)>,
     pub child_copy_depth: u32,
+    /// How many records with group views the copy is inside: their elements are copied at
+    /// once, not left to the loop ([`Stores::copy_claims`]).
+    pub copy_eager: u32,
     /// `@FR-L-OutOfLine` / `@FR-F-Render-Child` — the release twin: the child records a release
     /// has reached and not yet torn down (the child, its content type, its record), and whether a
     /// release of one is already running — that outermost one walks them as a loop.
@@ -1004,6 +1007,7 @@ impl Clone for Stores {
             const_texts: Vec::new(),
             last_json_errors: Vec::new(),
             child_copies: Vec::new(),
+            copy_eager: 0,
             child_copy_depth: 0,
             child_releases: Vec::new(),
             child_release_depth: 0,
@@ -1873,6 +1877,7 @@ impl Stores {
             const_texts: Vec::new(),
             last_json_errors: Vec::new(),
             child_copies: Vec::new(),
+            copy_eager: 0,
             child_copy_depth: 0,
             child_releases: Vec::new(),
             child_release_depth: 0,
