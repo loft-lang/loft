@@ -1857,16 +1857,16 @@ fn followed_removal_node(
   }
   r = add_unique_var(f, "walk_removed", ir::TyBoolean, scope);
   vector_node = args[0]!;
-  own_var = -1;
+  is_own = -1;
   if lv.valid {
-    own_var = add_unique_var(f, "walk_own", ir::TyBoolean, scope);
+    is_own = add_unique_var(f, "walk_own", ir::TyBoolean, scope);
     len_call = ir::NdCall { def_nr: ids.len_op, args: [vector_node] };
     at = el_ir::v_if(
       ir::NdCall { def_nr: ids.lt, args: [ir::NdVar { n: k }, ir::NdInt { n: 0 }] },
       ir::NdCall { def_nr: ids.add, args: [ir::NdVar { n: k }, len_call] },
       ir::NdVar { n: k }
     );
-    ops += [el_ir::v_set(own_var, ir::NdCall { def_nr: ids.eq, args: [at, ir::NdVar { n: index_var }] })];
+    ops += [el_ir::v_set(is_own, ir::NdCall { def_nr: ids.eq, args: [at, ir::NdVar { n: index_var }] })];
     read = element_at_node(e, vector_node, lv, index_var);
     keep_v = ir::NdVar { n: lv.keep };
     copy_ops: vector<ir::Node> = [
@@ -1874,19 +1874,19 @@ fn followed_removal_node(
       el::cl(e, "OpDatabase", [keep_v, lv.kt]),
       el::cl(e, "OpCopyRecord", [read, keep_v, lv.kt])
     ];
-    ops += [el_ir::v_if(ir::NdVar { n: own_var }, el_ir::v_block(copy_ops, ir::TyVoid, "walk follow"), ir::NdNull)];
+    ops += [el_ir::v_if(ir::NdVar { n: is_own }, el_ir::v_block(copy_ops, ir::TyVoid, "walk follow"), ir::NdNull)];
     kept = true;
   }
   ops += [el_ir::v_set(r, ir::NdCall { def_nr: ids.remove, args: args })];
   fix = removal_fixup(k, vector_node, index_var, own_kind, own_var, ids);
   ops += [el_ir::v_if(ir::NdVar { n: r }, el_ir::v_block([fix], ir::TyVoid, "walk follow"), ir::NdNull)];
-  if lv.valid && own_var >= 0 {
+  if lv.valid && is_own >= 0 {
     kept_ops: vector<ir::Node> = [for vw in lv.views {
       el_ir::v_set(vw, el::cl(e, "OpGetField", [ir::NdVar { n: lv.keep }, ir::NdInt { n: 0 }, lv.kt]))
     }];
     reaim = reaim_ops(e, vector_node, lv, index_var);
     ops += [el_ir::v_block([el_ir::v_if(
-      ir::NdVar { n: own_var },
+      ir::NdVar { n: is_own },
       el_ir::v_block(kept_ops, ir::TyVoid, "walk follow"),
       el_ir::v_block(reaim, ir::TyVoid, "walk follow")
     )], ir::TyVoid, "walk follow reaim")];
