@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md).
+// Helpers over a list of walls, each written the way a programmer first writes it.  The caller
+// starts with one wall; the answer is how many it holds after each helper.
+// `empty_out` and `reset_to` leave the caller's list; the two spellings of "add one" both grow it;
+// `copy_plus` replaces the caller's list with another list's walls plus one.
+// TODAY: add += 2 | add = + 2 | empty_out 1 | reset_to 1 | copy_plus 5
+fn add_compound(walls: vector<integer>, w: integer) { walls += [w]; }
+fn add_plain(walls: vector<integer>, w: integer) { walls = walls + [w]; }
+fn empty_out(walls: vector<integer>) { walls = []; }
+fn reset_to(walls: vector<integer>, other: vector<integer>) { walls = other; }
+fn copy_plus(walls: vector<integer>, other: vector<integer>, w: integer) { walls = other + [w]; }
+fn main() {
+  other = [4, 4, 4, 4];
+  a = [1]; add_compound(a, 7);
+  b = [1]; add_plain(b, 7);
+  c = [1]; empty_out(c);
+  d = [1]; reset_to(d, other);
+  e = [1]; copy_plus(e, other, 7);
+  println("add += {len(a)} | add = + {len(b)} | empty_out {len(c)} | reset_to {len(d)} | copy_plus {len(e)}");
+}

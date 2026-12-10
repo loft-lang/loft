@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md).
+// A program's own collection type next to a vector: the same helper, `route += step`.
+// The vector parameter grows the caller's vector; the `Path` parameter, whose `+` the program
+// defines, grows a record of the helper's own and the caller's path keeps its length.
+// TODAY: vector 2 | path 1
+struct Path { steps: vector<integer> }
+operator plus(self: Path, o: Path) -> Path { r = Path { steps: [] }; for s in self.steps { r.steps += [s]; } for s in o.steps { r.steps += [s]; } r }
+fn extend_vector(route: vector<integer>, more: vector<integer>) { route += more; }
+fn extend_path(route: Path, more: Path) { route += more; }
+fn main() {
+  v = [1]; extend_vector(v, [7]);
+  p = Path { steps: [1] }; extend_path(p, Path { steps: [7] });
+  println("vector {len(v)} | path {len(p.steps)}");
+}
