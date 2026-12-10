@@ -7,8 +7,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 **Status: analysis with the owner's direction of 2026-12-10, on `tuxedo-loft2` at
 `8328a3f2`; the cells of point 2 on `a3d38b08`.  The direction is not yet a numbered ruling
-and nothing here is built.**  The five points first put and point 6 are ruled or closed; one the cells
-raised, point 7, is still the owner's ([§ Still open](#still-open)), two gaps have to close before
+and nothing here is built.**  The five points first put and points 6 and 7 are ruled or closed; one the
+cells raised, point 8, is still the owner's ([§ Still open](#still-open)), two gaps have to close before
 the rule can be built ([§ What must be built first](#what-must-be-built-first)), and four
 defects are for the builder stream ([§ Found on the way](#found-on-the-way)).  The
 interpreter and `--native` agree on every measured answer below.
@@ -422,7 +422,8 @@ Each is the owner's; the first two decide how far the rule reaches.
    what `n += 1` does.  What it costs is a change no diagnostic announces; the programs
    that write an enum variant's text through its capture are not counted.
 
-7. **Point 1's compound write on a record whose type has key fields.**  Point 1 writes
+7. **Point 1's compound write on a record whose type has key fields.**  **Ruled (owner,
+   2026-12-10): KK** — the place keeps its key fields.  Point 1 writes
    the operator's answer into the place a shared name stands for.  The answer is a whole
    record, key fields included, and the place may be an element of a keyed collection
    — which a callee cannot know of its parameter.  What the rules and the build say of a
@@ -448,6 +449,38 @@ Each is the owner's; the first two decide how far the rule reaches.
    **Recommended: KK.**  It is the answer the owner gave for `=` on a keyed place
    (2026-09-28, loft#1716), it needs no knowledge the callee lacks, and it leaves the
    usual operator working.  What it gives up is said in its row.
+
+8. **A whole write that reaches a binder name by another route.**  The rule refuses
+   `p = …` on a parameter, a loop variable and a capture.  Three routes reach the same
+   name without that statement: a link bound to it (`l = &p; l = …`), a `&` parameter it
+   is handed to (`set(p)`), and a closure that captures it.  Today (`l01`–`l08`, both
+   backends):
+
+   | The route | a record parameter | a scalar parameter | a record loop variable |
+   |---|---|---|---|
+   | a link bound to the name, written whole | cut from the caller's: `9 1` (`l01`) | its own value changes: `3 1` (`l02`) | the vector keeps its elements: `1 2` (`l03`) |
+   | the name handed to a `&` parameter that writes it whole | cut: `9 1` (`l06`) | `3 1` (`l07`) | **the element is replaced**: `9 9` (`l08`) |
+   | a closure that assigns the captured name | refused: *"the replacement would reach the caller, where a rebind of a parameter is local to this function"* (`l04`) | `3 1` (`l05`) | — |
+
+   So the cut the rule refuses is reachable by two routes, the loop variable answers two
+   ways by the route, and the one refusal that exists gives as its reason the rebind the
+   rule withdraws.  Two answers:
+
+   | | `l01`, `l06` | `l02`, `l05`, `l07` | `l03`, `l08` | What it means |
+   |---|---|---|---|---|
+   | LR — refused by every route | refused | refused | refused | the rule's sentence is about the NAME and not about one statement: a link to a binder name is not written whole and is not handed to a `&` parameter, and a closure does not assign one.  `l04` stays, with a new reason |
+   | LP — the route writes what the name stands for | `9 9`: the caller's record is replaced | `3 1`, as today | `9 9` both | `(B-Ref-Write)` as written, with the rule's table: a link to a shared name links the place.  A function replaces its caller's record with no `&` in its signature, and `n = 3` is one `&` away |
+
+   The cures under LR compile today and answer as computed by hand: the forwarding
+   function says `&` itself (`l09`: `9 9`), the element is linked by its place
+   (`l10`: `9 9`), a local is the working value (`l11`: `3 1 \| 9 1`).
+
+   **Recommended: LR.**  Point 1 already lets `⊕=` replace a record through a plain name;
+   LP would add `=` by one more token and leave the refusal of `p = …` a matter of
+   spelling.  Under LR what a signature without `&` promises is still: no `=` reaches the
+   caller's record.  Not crossed: a pattern capture on the three routes, a capture in a
+   closure of a loop variable, and a link to a PART of a binder name (`l = &p.inner`),
+   which names a place of the caller's and is not this question.
 
 ## What other languages do
 
@@ -483,6 +516,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
 | VP-D3 | Defect (store) | a compound write to a by-value record parameter through the program's operator ends with *"a store was freed twice"* on the interpreter under the store checks; `--native` answers.  P5-D1's cure covers the loop variable only | `e05` |
 | VP-D4 | Defect or rule | a text capture is a value of its own from a struct's field; from an enum variant's payload it is written through and not read through; LOFT_CONTROL.md § match states the view for both — [§ Still open](#still-open), point 6 | `b05`, `t01`, `t02` |
 | VP-D7 | Defect (silent) | a compound write with the program's operator on a keyed place (`c[k] += r`) leaves the element found under neither its old key nor the answer's | `k06` |
+| VP-D8 | Defect (leak) | a link to a record loop variable written whole leaves two stores unfreed at exit on the interpreter | `l03` |
 | VP-D6 | Doc | LOFT_DECLARATIONS.md says a plain bind of a `-> &T` call views the record and warns that changing `-> T` to `-> &T` turns callers' binds into views; the bind copies (@C181), as the rule's table needs | `r01` |
 | VP-D5 | Rule text | `(I-Item)` says a write made before the disturbance reaches the collection; that holds only where the variable is not used after it (`d10`).  Where it is, the variable is a copy from its bind and that write is lost too, as `(H-Materialise)` says | `d02`, `d03`, `d10` |
 | VP-M1 | Message | *"a parameter's assignment stays in this function"* is printed on the two shapes of VP-D1, where it does not | `e04` |
@@ -497,6 +531,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
 - **Measured, point 3**: `d01`–`d12`, the same build and backends.
 - **Measured, point 5**: `c01`–`c07`, the same build and backends.
+- **Measured, point 8**: `l01`–`l11`, the same build and backends.
 - **Measured, point 7**: `k01`–`k07`, the same build and backends.
 - **Measured, point 6**: `t01`–`t03` and `r01`, the same build and backends.
 - **Counted, as upper bounds**: the census rows, as said above them.

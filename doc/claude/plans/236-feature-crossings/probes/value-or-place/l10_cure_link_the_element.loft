@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 8).
+// Cure: link the element by its place and hand that on.
+// TODAY: 9 9
+struct Pos { x: integer }
+fn set(q: &Pos) { q = Pos { x: 9 }; }
+fn main() { v = [Pos { x: 1 }, Pos { x: 2 }]; for u in v { l = &v[u#index]; set(l); } println("{v[0].x} {v[1].x}"); }
