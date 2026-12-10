@@ -957,7 +957,7 @@ fn walk_drop_offsets(b: ir::Bundle, n: ir::Node, free_ref: integer, get_dbref: i
     NdSpan { pos: _, inner } => { walk_drop_offsets(b, inner, free_ref, get_dbref, out); }
     NdCall { def_nr, args } => {
       nm = if def_nr >= 0 && def_nr < len(b.data.definitions) { b.data.definitions[def_nr]!.name } else { "" };
-      if (def_nr == free_ref || nm.ends_with("_OpDrop") || nm.ends_with("_OpDropAll")) && len(args) > 0 {
+      if (def_nr == free_ref || nm.ends_with("_#drop") || nm.ends_with("_OpDropAll")) && len(args) > 0 {
         match binds::unspan_node(args[0]!) {
           NdCall { def_nr: gd, args: ga } => {
             if gd == get_dbref && len(ga) >= 2 {
@@ -1561,7 +1561,7 @@ pub fn rb_displaces_owned(rb: SrReBind) -> boolean {
 
 pub fn any_drop_hook_of(b: ir::Bundle) -> boolean {
   for d in b.data.definitions {
-    if d.def_type == 1 && d.name.ends_with("_OpDrop") {
+    if d.def_type == 1 && d.name.ends_with("_#drop") {
       return true;
     }
   }

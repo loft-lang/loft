@@ -54,8 +54,16 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
                before x — the compiler writes the fix-up beside the move, so a use reads
                nothing at run time; the removal of x itself leaves x#index the position x
                was removed at.  A move inside a callee is not followed.  (A text's or text
-               slice's c#index and c#next are its byte offsets in the underlying text t,
-               (I-Text).)
+               slice's c#index and c#after are its byte offsets in the underlying text t,
+               (I-Text).)  The word is the loop's on every value a loop walks: on a File loop
+               variable f, f#index is the loop's position, and the File's own offset is
+               f#offset — a `#` word has one meaning on every value.
+  (I-LoopWord) x#index, x#count, x#first, x#last and a text loop's x#after are values the
+               loop answers, never places: assigning one (`=`, `+=`), handing it to a `&`
+               parameter and linking it (`i = &x#index`) are refused when the program is
+               built.  A jump through a vector is written with `while` and an index of the
+               program's own.  (A File's f#after is no loop word: it is the File's seek
+               position, and `f#after = pos` seeks.)
   (I-Count)    in the body, x#count is the number of passes of THIS loop before this one, and
                x#first ≡ x#count == 0 — on every loop: a collection, a slice, a range, a text,
                a keyed collection, a generator, a type's `operator next`, a filtered loop (its
@@ -380,9 +388,10 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         a positioned source (vector, slice, text, text slice, `rev`):
                                         `it#index` is the position of the item last TAKEN (`null`
                                         before the first take and after the end; never a peeked one,
-                                        I-Peek), on a text cursor `it#next` is the byte offset past
+                                        I-Peek), on a text cursor `it#after` is the byte offset past
                                         that codepoint (`it#index + width`, I-Text), and in `for x in
-                                        it` `x#index` and `c#next` read them.
+                                        it` `x#index` and `c#after` read them.  `it#next` is no
+                                        position (I-After).
                                         `#remove` is KEPT on a cursor made by `as` from a mutable
                                         collection (vector, slice, sorted, index, hash, spatial,
                                         trie): `it#remove` and `x#remove` in `for x in it` remove
@@ -406,10 +415,15 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         to right — one iteration PER CODEPOINT, NOT per grapheme
                                         cluster.  The cursor is a BYTE position advanced by the
                                         codepoint's UTF-8 width (1–4), so `c#index` is that
-                                        codepoint's starting byte offset in t and `c#next = c#index
-                                        + width`.  Over a slice `t[a..b]`, `c#index` and `c#next`
-                                        are the byte offsets in `t` (`t[c#index..c#next] == "{c}"`),
+                                        codepoint's starting byte offset in t and `c#after = c#index
+                                        + width`.  Over a slice `t[a..b]`, `c#index` and `c#after`
+                                        are the byte offsets in `t` (`t[c#index..c#after] == "{c}"`),
                                         matching `v[a..b]` under (I-Index).
+  (I-After)    x#after is the position after the item last taken: a text loop variable's
+                                        and a text cursor's byte offset, and a File's position
+                                        the next read or write lands at.  `#next` names no
+                                        position on any value: it is refused, naming `#after`,
+                                        and is kept for the step of a cursor.
 ```
 
 **In words.** A range `a..b` yields the half-open integer sequence (never includes `b`); an
@@ -436,7 +450,7 @@ one: `for c in "e" + U+0301 + "X"` runs **three** times with `c#index = 0, 1, 3`
 accent is its own codepoint at byte 1, 2 bytes wide), because loft iterates **codepoints, not
 grapheme clusters**. This is the load-bearing text choice — it is what both backends must agree
 on (a grapheme-cluster walk in either one would be a divergence). The cursor is a byte position
-that jumps by each codepoint's UTF-8 width (a 4-byte emoji advances by 4), so `c#index`/`c#next`
+that jumps by each codepoint's UTF-8 width (a 4-byte emoji advances by 4), so `c#index`/`c#after`
 expose byte offsets and the offset sequence is not `0,1,2,…` for non-ASCII text. Same cursor
 shape as a vector, differing only in `elem` (decode one codepoint) and the stride (its width).
 

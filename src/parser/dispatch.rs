@@ -444,6 +444,13 @@ impl Parser {
             Selection::NoneApplicable => return false,
             Selection::NotDecidable => self.data.select_fn(source, name, types),
         };
+        // `@FR-F-Std` (C23-R6): the name as the program wrote it — its own definition where the
+        // stdlib's of that name is private.
+        let d = if self.default || source != u16::MAX {
+            d
+        } else {
+            self.data.written_or_own(d, &format!("n_{name}"))
+        };
         // A program's GENERIC is as much a definition as its function: `fn reverse<T>(v:
         // vector<T>)` is what `reverse(a)` reaches.  Accepting only a `Function` left the
         // special form to answer a call the first pass had typed through the program's

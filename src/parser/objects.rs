@@ -1163,7 +1163,8 @@ impl Parser {
             // parse_assign a function-ref where its target belongs.
             if !self.first_pass && self.vars.tp(index_var).is_unknown() && !self.at_binding_name() {
                 let prefixed = format!("n_{nm}");
-                let fn_d_nr = self.data.def_nr(&prefixed);
+                // `@FR-F-Std`: a function the program names, not a private stdlib item.
+                let fn_d_nr = self.written_def(&prefixed);
                 if fn_d_nr != u32::MAX && matches!(self.data.def_type(fn_d_nr), DefType::Function) {
                     // Suppress "never read" warning on the pass-1 placeholder.
                     self.var_usages(index_var, true);
@@ -1737,7 +1738,8 @@ impl Parser {
             // local variable that shadows the function name.
             let fn_d_nr = {
                 let prefixed = format!("n_{nm}");
-                let nr = self.data.def_nr(&prefixed);
+                // `@FR-F-Std`: a function the program names, not a private stdlib item.
+                let nr = self.written_def(&prefixed);
                 if nr == u32::MAX {
                     // @P335: the RAW fallback resolves names stored un-prefixed,
                     // but must NOT match a FUNCTION — otherwise a user identifier
@@ -2177,14 +2179,43 @@ impl Parser {
         } else if self.lexer.has_keyword("size") {
             *code = self.cl("OpSizeFile", &[Value::Var(var_nr)]);
             *t = crate::data::I64.clone();
-        } else if self.lexer.has_keyword("index") {
-            // Read the current field at offset 8 (pre-2c layout restored now that i32 is 4B)
+        } else if self.lexer.has_keyword("offset") {
+            // `f#offset` (C23-R11): where the last read started, the `current` field at offset 8.
             *code = self.cl("OpGetInt", &[Value::Var(var_nr), Value::Int(8)]);
             *t = crate::data::I64.clone();
-        } else if self.lexer.has_keyword("next") {
-            // Read the next field at offset 16 (pre-2c layout restored)
+        } else if self.lexer.has_keyword("after") {
+            // `f#after` (C23-R9): where the next read or write lands, the `next` field at offset
+            // 16; `f#after = pos` seeks (`call_to_set_op`).
             *code = self.cl("OpGetInt", &[Value::Var(var_nr), Value::Int(16)]);
             *t = crate::data::I64.clone();
+        } else if self.lexer.peek_token("next")
+            || matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "next" || s == "index")
+        {
+            // `#next` and `#index` were a File's two positions; a loop has both words, so a File
+            // reads them as `#after` and `#offset`, one meaning per word.
+            let word = self.lexer.has_identifier().unwrap_or_default();
+            let now = if word == "next" { "after" } else { "offset" };
+            let what = if word == "next" {
+                "the position the next read or write lands at"
+            } else {
+                "where the last read started"
+            };
+            let name = self.vars.written_name(var_nr).to_string();
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{name}#{word}` is a loop's word; {what} in a File is `{name}#{now}`"
+                );
+            }
+            *code = Value::Int(0);
+            *t = crate::data::I64.clone();
+            if self.lexer.peek_token("=") {
+                self.lexer.has_token("=");
+                let mut dropped = Value::Null;
+                let _ = self.expression(&mut dropped);
+                *t = Type::Void;
+            }
         } else if self.lexer.has_keyword("read") {
             // Size argument is optional: `f#read(n) as T` reads n bytes,
             // `f#read as T` derives n from T's fixed byte width.  Bare
@@ -4368,7 +4399,7 @@ impl Parser {
         if text.is_empty() {
             return;
         }
-        let d_nr = self.type_method(target, "lit");
+        let d_nr = self.type_method(target, crate::data::Data::LIT_KEY);
         if d_nr == u32::MAX {
             return;
         }
@@ -4384,8 +4415,8 @@ impl Parser {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "{nm}'s `fn lit` takes {} parameters — a format target's is \
-                     `fn lit(self: {nm}, s: text)`, and every literal run reaches it",
+                    "{nm}'s `operator lit` takes {} parameters — a format target's is \
+                     `operator lit(self: {nm}, s: text)`, and every literal run reaches it",
                     self.data.attributes(d_nr)
                 );
             }
@@ -4477,7 +4508,7 @@ impl Parser {
             );
         }
         let nm = self.data.def(target).name().to_string();
-        let d_nr = self.type_method(target, &format!("hole_{kind}"));
+        let d_nr = self.type_method(target, &crate::data::Data::hole_key(&kind));
         if d_nr == u32::MAX || self.data.attributes(d_nr) != 2 {
             if !self.first_pass {
                 diagnostic!(

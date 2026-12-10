@@ -17,6 +17,7 @@ use el_tret;
 use el_buffers;
 use el_store_text;
 use el_walk_position;
+use el_walk_replace;
 use el_refhome;
 use el_drop;
 use el_upgrade;
@@ -69,6 +70,7 @@ fn settle(e: el::El) {
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
+  el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
   el_refhome::check_stored_reference_homes(e);
   el_drop::synth_copy_cascades(e);

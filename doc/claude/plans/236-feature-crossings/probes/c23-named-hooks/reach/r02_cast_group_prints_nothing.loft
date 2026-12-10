@@ -3,4 +3,5 @@
 // @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
 // `OpCast(3)` compiles and prints an empty line.
 // TODAY: (an empty line)
+// AFTER C23-R6: error: Unknown function OpCast
 fn main() { x = OpCast(3); println("{x}"); }

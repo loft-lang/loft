@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @C121 — a copy of a droppable takes its own lease or is refused.
 
-//! @PLN163 P4 (`@FR-H-Copy-Lease`) — A COPY OF A TYPE THAT DECLARES `OpCopy` TAKES A LEASE.
+//! @PLN163 P4 (`@FR-H-Copy-Lease`) — A COPY OF A TYPE THAT DECLARES `operator copy` TAKES A LEASE.
 //!
-//! `(H-Copy-Lease)`: a copy copies the bytes and then runs `OpCopy` on the NEW structure, and a
-//! struct holding such a member gets a synthesized cascade — its own `OpCopy` first, then its
+//! `(H-Copy-Lease)`: a copy copies the bytes and then runs `operator copy` on the NEW structure, and a
+//! struct holding such a member gets a synthesized cascade — its own `operator copy` first, then its
 //! members'.  Two structures, two leases, two drops.  A MOVE runs nothing, and neither does a
 //! byte move such as a vector's growth.
 //!
@@ -22,8 +22,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 const PRELUDE: &str = "struct H { id: integer }\n\
-                       fn OpDrop(self: H) { println(\"D{self.id}\"); }\n\
-                       fn OpCopy(self: H) { println(\"C{self.id}\"); self.id += 100; }\n\
+                       operator drop(self: H) { println(\"D{self.id}\"); }\n\
+                       operator copy(self: H) { println(\"C{self.id}\"); self.id += 100; }\n\
                        fn mk(i: integer) -> H { H { id: i } }\n\
                        struct S { h: H, n: integer }\n";
 
@@ -131,8 +131,8 @@ fn a_copy_of_a_leasing_type_runs_its_hook_and_drops_twice() {
         (
             "own_hook_first",
             "struct S2 { h: H, n: integer }\n\
-             fn OpDrop(self: S2) { println(\"DS{self.n}\"); }\n\
-             fn OpCopy(self: S2) { println(\"CS{self.n}\"); self.n += 100; }\n\
+             operator drop(self: S2) { println(\"DS{self.n}\"); }\n\
+             operator copy(self: S2) { println(\"CS{self.n}\"); self.n += 100; }\n\
              fn cp(p: S2) { x = p; println(\"R{x.n} {x.h.id}\"); }\n\
              fn main() { s = S2 { h: mk(1), n: 5 }; cp(s); println(\"back\"); }",
             "CS5 C1 R105 101 DS105 D101 back DS5 D1",
@@ -359,14 +359,14 @@ fn an_enum_or_lambda_return_leases_like_a_record() {
     check(&cells);
 }
 
-/// A member without `OpCopy` still refuses the whole copy: two structures would share the member's
+/// A member without `operator copy` still refuses the whole copy: two structures would share the member's
 /// resource and release it twice.
 #[test]
 fn a_copy_that_cannot_lease_stays_refused() {
     check(&[(
         "member_without_hook",
         "struct K { id: integer }\n\
-         fn OpDrop(self: K) { println(\"DK{self.id}\"); }\n\
+         operator drop(self: K) { println(\"DK{self.id}\"); }\n\
          struct S3 { h: H, k: K }\n\
          fn cp(p: S3) { x = p; println(\"R{x.h.id}\"); }\n\
          fn main() { s = S3 { h: mk(1), k: K { id: 7 } }; cp(s); println(\"back\"); }",
@@ -493,7 +493,7 @@ fn an_elided_copy_reads_its_own_value_when_the_callers_store_is_written() {
 /// structure it would have made, and neither hook may rely on running for an elided copy
 /// (@PLN163 P6).  Every route that elides a copy is asked, with the transparent-link widening
 /// (`LOFT_LINK_WIDEN`, the one switch that widens elision) OFF and ON, on both backends, and each
-/// must print the trace written here by hand: where the copy is KEPT its `OpCopy` runs and both
+/// must print the trace written here by hand: where the copy is KEPT its `operator copy` runs and both
 /// structures drop once, where it is ELIDED (a read through a parameter's member) neither hook
 /// runs for it, and the widening changes no trace.  Measured 2026-09-25: it elides no leasing copy
 /// today — the rule is permissive, so that is compliance, and this cell holds it there.

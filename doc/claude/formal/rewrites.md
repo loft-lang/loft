@@ -1055,7 +1055,7 @@ elements (cells s1–s4).  So does a `File` parameter the body names only as the
 scalar read (`(R-InPlace)`'s read clause, `hoist::names_beside_file_reads`), while every root
 is a vector of scalars: the read writes the File record's own cursor fields in place, never a
 vector's length, and claims nothing, and a record is never an element of such a vector.  Any
-other mention — `bf#next`, `bf` handed to a call — keeps the header (cells f1–f4; the
+other mention — `bf#after`, `bf` handed to a call — keeps the header (cells f1–f4; the
 crawler's `binary_read` −29.4 %).
 Sites: `hoist::range_counters`, `hoist::plain_for_body`, `hoist::push_loop`,
 `hoist::push_window_ok`, `Output::push_reserve` / `push_window_close` /
@@ -1656,12 +1656,12 @@ frees only a store the frame replaced it with.  Switch `LOFT_NO_EXIT_RELEASE`; c
 `writes::exit_tail_frees`, `writes::blocks_header_hoist`.
 
 **The read clause**.  `OpReadFile(f, OpCreateStack(t), n, tp)` with a
-scalar `t` sets `t` and the File record's `#next` and `#pos` (and its handle number on the
+scalar `t` sets `t` and the File record's `#after` and `#pos` (and its handle number on the
 first read), each in place; nothing is claimed, grown or freed, so no header, base or record
 address can go stale across it.  `OpCreateStack(t)` of a scalar local is on the list with it:
 taking the address writes nothing, and whatever writes through it is judged on its own.  The
 scalar tier gets no exemption — `body_writes` still answers "untyped" for the read, because
-it advances `f#next`, which is a field a loop may hoist: typing it as writing nothing reads
+it advances `f#after`, which is a field a loop may hoist: typing it as writing nothing reads
 `[2,2,2,2]` for `[2,4,6,8]` in cell r3 (the patch receipt).  A text read builds a text and a
 vector or record read fills a value in a store; each stays a writer.  Switch `LOFT_NO_WRITE_HOIST` (the tier); cells
 `tests/scripts/158-scalar-file-read.loft`; pin `tests/scalar_file_read.rs`.  Sites:
@@ -3364,9 +3364,9 @@ fields, which (R-DecodeView) answers with a span, not this rule.
 
 ```
   (R-CharWalk)   in `for c in T { … }` where T is a text VARIABLE, the walk's step — bind
-                 `c` to the character at `c#next` and advance `c#next` by its width —
+                 `c` to the character at `c#after` and advance `c#after` by its width —
                  takes an ASCII byte other than NUL in ONE move: `c` is that byte and
-                 `c#next` steps by one, which is exactly what the character read, the
+                 `c#after` steps by one, which is exactly what the character read, the
                  width and the checked add answer for such a byte; every other byte (a
                  multi-byte lead, a continuation, a NUL — whose read notes a fault — or
                  an index at or past the end) takes the step as written.  And where no
@@ -3593,9 +3593,9 @@ exactly as the append copies them.  No guard is needed: the conditions are all s
   (R-TypedRead)  `OpReadFile(f, OpCreateStack(t), n, τ)` into an `integer` local t, where
                  τ is a fixed-width integer and n its width — `integer` / `long` 8 signed,
                  a byte or short type 1 or 2 with the sign its range gives, a 4-byte type
-                 signed — reads through the same format test, `#next` and handle as the
+                 signed — reads through the same format test, `#after` and handle as the
                  generic read, decoding W = n bytes at sign S fixed at the site, the bytes
-                 taken by value.  A short read leaves t unchanged and `#next` where it
+                 taken by value.  A short read leaves t unchanged and `#after` where it
                  was, as the generic read does.  `boolean`, `character`, text, a
                  float, a collection, an n that is not τ's width and a slot that is not an
                  `i64` local keep the generic read.  Native only; the interpreter's read is
@@ -3612,7 +3612,7 @@ generic one's, arm for arm, so the answer cannot differ; what moved is when it i
 
 **The float clause** (C, @PLN219).  `OpReadFile(f, OpCreateStack(t), 8, float)` into a float
 local `t` is typed the same way: the eight bytes in the file's byte order, decoded as the
-generic read decodes a `float` (`loft_f64`), a short read leaving `t` and `#next` as they were.
+generic read decodes a `float` (`loft_f64`), a short read leaving `t` and `#after` as they were.
 So `(R-FileHold)` admits a loop of float reads, which read through the held cursor
 (`loft_fcur_readf`).  A `single`, and a float into a slot that is not a float local, keep the
 generic read.  Measured: hex_field `doc_read` 8.64× → 3.84× Rust (C) — the per-value `fread`
@@ -3628,10 +3628,10 @@ with its lock and `ferror` was half the routine.  Guard
                  an iterator, a struct-enum — and every mention of f in L is the file
                  operand of an `(R-TypedRead)` read, and L holds no call through a function
                  value, no function value built, no `yield` and no parallel body, then the
-                 reads of f in L move `#index` and `#next` in two locals, and f's record is
+                 reads of f in L move `#offset` and `#after` in two locals, and f's record is
                  given both when L is left: at its end, a `break`, a `return` out of it and
                  an unwinding panic alike.  Each read decodes as `(R-TypedRead)` does; a
-                 short read leaves its local unchanged and `#next` where it was.  While f's
+                 short read leaves its local unchanged and `#after` where it was.  While f's
                  record names no open handle or no position — a file not read yet, an
                  absent one, a directory — nothing is held: the read goes through the
                  record, which opens the handle, and the hold begins after it.  A loop
@@ -3639,7 +3639,7 @@ with its lock and `ferror` was half the routine.  Guard
 ```
 
 **In words.**  A read moves the cursor in the `File` record: it resolves the record's store,
-reads its format, handle and `#next`, and writes `#index` and `#next` back, per value.  What
+reads its format, handle and `#after`, and writes `#offset` and `#after` back, per value.  What
 makes those writes necessary is somebody else looking at the record between two reads, and
 that is a question about TYPES: a `File` record is reached through a value whose type holds a
 `File`, and a call reaches only what its arguments reach.  So when f is the only such value the
@@ -7961,7 +7961,7 @@ build is checked by `tests/leaf_inline.rs`.  Built: gridmesh `emit_segment` 17.5
 statement), `file_uses` (nothing but reads), `appender_site` (the call) and `expand` (the
 file in place).  Why it pays: behind a call the file is an argument, and a loop that hands
 its file to a call cannot hold the cursor (`(R-FileHold)`); inlined, the read is the loop's
-own.  A leaf that asks its file for anything else — `bf#next`, a seek, a text read — keeps
+own.  A leaf that asks its file for anything else — `bf#after`, a seek, a text read — keeps
 its call.  The call-site restriction is the appender clause's, for the same reason.
 `LOFT_NO_INLINE_READER=1` keeps every reader's calls.  Guard:
 `tests/scripts/a-file-read-loop-holds-its-cursor.loft`, pins `tests/leaf_inline.rs`.

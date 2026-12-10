@@ -38,7 +38,7 @@ pub fn releases_first_arg(b: ir::Bundle, d: integer) -> boolean {
   if name == "OpFreeRef" || name == "OpFreeRefTag" || name == "OpFreeRecordIn" || name == "OpFreeRefIfDistinct" || name == "OpFreeRefOrHandUp" || name == "OpFreeText" {
     return true;
   }
-  d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.def_type == 1 && (name.ends_with("_OpDrop") || name.ends_with("_OpDropAll") || name.ends_with("_OpDropAllExcept"))
+  d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.def_type == 1 && (name.ends_with("_#drop") || name.ends_with("_OpDropAll") || name.ends_with("_OpDropAllExcept"))
 }
 
 // ---- the values an expression may produce (`leaves`) ---------------------------------------
@@ -457,7 +457,7 @@ pub fn copy_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
     return opt_names::NONE;
   }
   d = b.data.definitions[type_def]!;
-  opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_OpCopy")
+  opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_#copy")
 }
 
 // port: data.rs fn drop_hook_nr — the type's own `OpDrop`, else NONE.
@@ -466,7 +466,7 @@ fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
     return opt_names::NONE;
   }
   d = b.data.definitions[type_def]!;
-  opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_OpDrop")
+  opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_#drop")
 }
 
 // port: lease.rs struct CopyReach — what a copy of a value meets inside it, at any depth: a

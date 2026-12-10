@@ -65,7 +65,7 @@ pub fn admit(b: ir::Bundle, from: integer, settled: vector<boolean>) -> vector<i
   if any_unsettled {
     for g in fresh {
       nm = b.data.definitions[g]!.name;
-      if nm.ends_with("_OpDrop") || nm.ends_with("_OpDropAll") || nm.ends_with("_OpCopy") || nm.ends_with("_OpCopyAll") {
+      if nm.ends_with("_#drop") || nm.ends_with("_OpDropAll") || nm.ends_with("_#copy") || nm.ends_with("_OpCopyAll") {
         calls += [CallRec { callee: g, caller: g, args: [], clean: false, unknown: true }];
       }
     }

@@ -1430,7 +1430,7 @@ fn native_os_temp_dir_dest(_nh: integer, stk: integer, sp0: integer, io: vector<
   sp = sp0;
   crt::slot_ref(io, stk, sp - 16);
   sp -= 16;
-  crt::ref_text_append(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, os_temp_dir());
+  crt::ref_text_append(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, temp_dir() ?? "");
   sp
 }
 
@@ -1850,7 +1850,7 @@ fn native_program_directory_dest(nh: integer, stk: integer, sp0: integer, io: ve
 
 fn native_os_cache_dir_dest(_nh: integer, stk: integer, sp0: integer, io: vector<integer>, _tb: vector<u8>) -> integer {
   crt::slot_ref(io, stk, sp0 - 16);
-  crt::ref_text_append(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, os_cache_dir());
+  crt::ref_text_append(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, cache_dir() ?? "");
   sp0 - 16
 }
 

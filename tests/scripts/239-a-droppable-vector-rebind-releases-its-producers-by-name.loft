@@ -48,7 +48,7 @@ fn check(nm: text, want: text) {
   assert(got == want, "{nm}: {got}");
 }
 
-fn OpDrop(self: Ch) { note("D{self.id}"); }
+operator drop(self: Ch) { note("D{self.id}"); }
 fn mk(id: integer) -> vector<Ch> { note("M{id}"); [Ch { id: id }] }
 fn grow(w: vector<Ch>, i: integer) -> vector<Ch> { id = i + 10 * len(w); note("M{id}"); [Ch { id: id }] }
 fn add(v: &vector<Ch>, id: integer) { v += [Ch { id: id }]; }

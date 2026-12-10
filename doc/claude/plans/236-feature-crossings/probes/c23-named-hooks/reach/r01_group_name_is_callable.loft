@@ -3,4 +3,5 @@
 // @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
 // an operator group name of the stdlib's table is callable from a program.
 // TODAY: 3
+// AFTER C23-R6: error: Unknown function OpAdd
 fn main() { x = OpAdd(1, 2); println("{x}"); }

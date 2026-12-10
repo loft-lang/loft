@@ -494,8 +494,9 @@ pub fn null_test_of(test: ir::Node, v: integer) -> boolean {
 }
 
 // `Parser::file_op`'s plain reads of a file local: `#format` (its `Format`), `#exists` (that
-// format is not `NotExists`), `#size` (`OpSizeFile`), `#index` / `#next` (the `current` / `next`
-// fields).  `#read` and the other attributes are refused by name.
+// format is not `NotExists`), `#size` (`OpSizeFile`), `#offset` / `#after` (the `current` / `next`
+// fields).  `#index` and `#next` are a loop's words, refused by `el_diag`; `#read` and the other
+// attributes are refused by name.
 pub fn file_attr(e: el::El, vars: el_vars::Vars, fv: integer, attr: text) -> Ex {
   el_vars::in_use(vars, fv, true);
   f = ir::NdVar { n: fv };
@@ -504,8 +505,11 @@ pub fn file_attr(e: el::El, vars: el_vars::Vars, fv: integer, attr: text) -> Ex 
   if attr == "size" {
     return ex(el::cl(e, "OpSizeFile", [f]), el::def(e, el::def_nr(e, "OpSizeFile")).returned[0]);
   }
+  if attr == "offset" || attr == "after" {
+    return ex(el::cl(e, "OpGetInt", [f, ir::NdInt { n: field_position(e, fd, if attr == "offset" { "current" } else { "next" }) }]), el::def(e, el::def_nr(e, "OpSizeFile")).returned[0]);
+  }
   if attr == "index" || attr == "next" {
-    return ex(el::cl(e, "OpGetInt", [f, ir::NdInt { n: field_position(e, fd, if attr == "index" { "current" } else { "next" }) }]), el::def(e, el::def_nr(e, "OpSizeFile")).returned[0]);
+    return ex(ir::NdInt { n: 0 }, el::def(e, el::def_nr(e, "OpSizeFile")).returned[0]);
   }
   if attr == "format" || attr == "exists" {
     fmt_d = el::def_nr(e, "Format");
@@ -525,8 +529,8 @@ pub fn file_attr(e: el::El, vars: el_vars::Vars, fv: integer, attr: text) -> Ex 
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
 }
 
-// `call_to_set_op`'s file arms: `#format` sets the field (`OpSetEnum`), `#next` seeks and
-// stores the position (`OpSeekFile`, `OpSetInt`), `#index` stores the `current` field, `#size`
+// `call_to_set_op`'s file arms: `#format` sets the field (`OpSetEnum`), `#after` seeks and
+// stores the position (`OpSeekFile`, `OpSetInt`), `#offset` stores the `current` field, `#size`
 // is `set_file_size`.
 pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rhs: integer) -> Ex {
   it = el::def(e, el::def_nr(e, "OpSizeFile")).returned[0];
@@ -546,7 +550,7 @@ pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rh
   }
   // (The position is evaluated ONCE, into a `__next_N` — loft#2575: a seek on a file with no
   // handle moves `#next` itself; a literal or a variable reads the same twice and stands.)
-  if attr == "next" {
+  if attr == "after" {
     steps: vector<ir::Node> = [];
     pos = v;
     if !(el_ir::unspan(v) is NdInt || el_ir::unspan(v) is NdVar) {
@@ -558,7 +562,7 @@ pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rh
     steps += [el::cl(e, "OpSeekFile", [f, pos]), el::cl(e, "OpSetInt", [f, ir::NdInt { n: field_position(e, fd, "next") }, pos])];
     return ex(ir::NdInsert { items: steps }, ir::TyVoid);
   }
-  if attr == "index" {
+  if attr == "offset" {
     return ex(el::cl(e, "OpSetInt", [f, ir::NdInt { n: field_position(e, fd, "current") }, v]), ir::TyVoid);
   }
   sz = el::def_nr(e, "t_4File_set_file_size");
@@ -694,7 +698,9 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
     el_vars::mark_user_named(vars, mv, "parse_var_inner");
   }
   fv = el_vars::var(vars, var);
-  if fv >= 0 && el_ex_pattern::is_file(e, el_vars::tp(vars, fv)) {
+  // `@FR-I-Index` (C23-R11): a loop word on a File that is the loop's own variable is the loop's.
+  file_loop = attr == "break" || attr == "continue" || ((attr == "index" || attr == "count" || attr == "first" || attr == "last" || attr == "remove") && fv >= 0 && vars.active_loops.contains(fv));
+  if fv >= 0 && !file_loop && el_ex_pattern::is_file(e, el_vars::tp(vars, fv)) {
     if attr == "read" && tp != null {
       return file_read(e, vars, fv, arg, tp!);
     }
@@ -727,11 +733,15 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
       return ex(ir::NdCall { def_nr: pf, args: [ir::NdVar { n: fv }] }, el::def(e, pf).returned[0] ?? ir::TyUnknown { n: 0 });
     }
   }
-  // (`x#next` likewise: a text walk's position past `x`, the loop's own `x#next`.)
-  if (attr == "index" || attr == "next") && arg == null && tp == null {
+  // (`x#after` likewise: a text walk's position past `x`, the loop's own local `x#next`.  A
+  // `x#next` is refused by `el_diag`, naming `#after`.)
+  if attr == "next" && arg == null && tp == null {
+    return ex(ir::NdInt { n: 0 }, count_type(e));
+  }
+  if (attr == "index" || attr == "after") && arg == null && tp == null {
     lv = el_vars::var(vars, var);
     if lv >= 0 {
-      idx = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#{attr}");
+      idx = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#{if attr == "after" { "next" } else { attr }}");
       if idx >= 0 {
         el_vars::in_use(vars, idx, true);
         return ex(ir::NdVar { n: idx }, count_type(e));

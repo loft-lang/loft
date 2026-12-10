@@ -195,6 +195,19 @@ among them (`LOFT_NO_ANSWER_SLOT_GUARDS=1`); `n_flag_num` stays, correctly — `
 buffer.  Cell: `rules/ownership/O-Buffer/a-call-read-on-any-path-answering-only-its-buffer-…`
 (9 guards decided, a keeping twin), falsified on the interpreter by dropping the callee clause.
 
+*The pass's compile time (2026-12-09).*  `opt::buffer_guards` took 328 s of the self-host
+stage `lil_elab`'s 390 s `close_program`: each body-wide question was asked per guard — the
+always-null test per pair, the minted pair's slot writes per pair, `decide_list`'s search for
+the binding statement re-walking every earlier statement per guard, `answer_slots` walking the
+body twice per binding.  Each is now gathered in one walk per function and read per guard
+(`Writes`, `always_null_slots`, `SlotWrites`; the write rule has one home,
+`use_analysis::slots_written_here`).  5.7 s; the optimised IR of 2867 programs (the corpus and
+the suite) byte-identical.  `opt::loop_record` took the next 41 s, all in `loop_records`: each
+candidate's walk lowered every `Set(dst, call)` again (`call_bind_owns_store` →
+`bind_lowering::first_arm`), an answer that reads the node, not the candidate.  Asked once per
+node now: 5.4 s, the same 2867 programs byte-identical; `close_program` 390 s → 31 s, its
+largest part `value_record` (12 s).  `LOFT_TIMING` splits `loop_record` by step.
+
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
 slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
@@ -774,6 +787,16 @@ The sub-steps, each gated alone:
   became an `OpReplaceKeyed` into the place, as its concrete twin's.  The three emitters are
   gone; the runtime half (the count, `free_displaced`'s test) is S6e's.  Meaning change: e1's
   `k_opt` is refused (`freeze:broken`, CHANGELOG); `k_fn` compiles and answers as before.
+  *Open — the port of the call arm.*  The self-host parses the 11 call-arm cells that Rust
+  refuses (`grep -l "EXPECT_ERROR: cannot pass"` over B-Ref-Reshape, B-Disturb, B-OutOfLine
+  and F-ParamRef).  Stage 1 is built: `opt_vr_disturb::params_map` carries each place's cause,
+  deepest depth and opaque bit, merged as `ParamDisturbance::merge` does.  It prints the same
+  `LOFT_TRACE_DISTURB` lines as Rust on 8 of the 12 B-Ref-Reshape refusal cells.  The other 4
+  miss only Rust's lines through a function value, an opaque callee or a closure capture.
+  Next: stage 2, the arm for direct calls (`def_reshape_hazards`).  Then stage 3, those
+  three routes.  Then a faithful seeded walk for `param_dead_at_disturbance`.  The port's
+  `scope_view_walk` is a superset walk, so it can stand in for a materialise but not for a
+  refusal.
 - **S6d — text (q14, q16): settled by `(F-ParamText)`, built.**  A `text` parameter is the
   argument's value at the call, so q14 answers `old+fresh` and q16 `[old]` — the (V) column.
   The q5 analysis's sentence "a `const text` that may share a `&text` place reads through the
@@ -803,6 +826,60 @@ The sub-steps, each gated alone:
 Found on the way: loft#2839 — a plain parameter handed to `&` and on to a function value that
 writes it whole changed the caller's record (@C188 read the hand-on as no write); refused now,
 with @C188's two cures (`c88699f7cb`).
+
+*The variants against the portal (2026-12-10, `tuxedo-performance` @ 783ccd1ffc against the
+laptop row of 2026-12-05, c914b28fbc).*  Two routines doubled, each from one variant decision
+that does not weigh what it displaces; every answer hash is unchanged.
+- `zttext/delete_range` 2.1x (cship 551k -> 1204k ns): `d = delete_range(d, a, b)` took the copy
+  variant (`decide_copy`'s `relax`, a stored-back rebind).  The call used to hand `d` as its own
+  return buffer, so `Doc { buf: d.buf, … }` replaced the 100 000-character vector with itself;
+  the variant's caller hands a buffer of its own and the vector is copied each call.
+  `LOFT_NO_COPY_VARIANT=1`: +118 % -> +35 %, the rest gcc code shape (clang +2 %).  `relax`'s
+  ground — the variant removes a protect bracket — went with S6e: no bracket is left to remove.
+- `hex_recover/forms_upto` 1.9x (262k -> 456k): `cf = form_canon(ef)` took the moved variant, so
+  `loop_records` declines `ef` ("handed to a moved parameter") and the record and its two
+  vectors are minted and freed per pass of a six-deep nest instead of refilled.
+  `LOFT_NO_MOVED_VARIANT=1`: +74 % -> -0 %.
+- *Not the compiler:* `stage/*` and `graphics/blend_pixel` (the library's u32 colours, #135:
+  the 12-05 source on today's compiler matches the row); `record_append` +46 %,
+  `insert_text`, `enum_match` (identical C for the routine; gcc emits other code for unchanged
+  runtime lines — under clang the new unit is as fast or faster); `text2d/*` +18 % on the ship
+  lane only, the checked lane unchanged (gcc shape, unconfirmed).
+
+**S5c — a variant takes a site only where it costs less than what it displaces (S) — BUILT.**
+Both rewrites a variant displaced are decided after it, on the settled IR, so the variant pass
+asks each one's own admission in the form the parser's bodies already answer:
+- *`@FR-R-Rebind`:* `decide` answers a stored-back rebind into a callee that fills a plain
+  `__retbuf` as R-Rebind's site BEFORE its ownership questions.  On the parser's body a local
+  first bound from a call that may answer its argument (`do_d = delete_range(d, 0, 0)`) still
+  names that argument, so `owns_store` declined the site and handed it to `decide_copy`.
+- *`@FR-R-LoopRecord`:* `decide_bound` leaves a record the loop keeps (`variants::loop_kept`):
+  an author's dense struct local (`loop_records::record_candidate`, the clause loop_records
+  asks too) mentioned only inside one outermost loop, minted there by a literal or bound once
+  from a constructor `@FR-R-CtorLiteral` turns into its literal.  `ctor_literal::is_constructor`
+  answers on the parser's body: a scalar leaf's call in a field value is the `Inline` block
+  `@FR-R-InlineLeaf` makes of it (`leaf_inline::is_scalar_leaf`), and the rewrite's own gate
+  (`runs`: not under the test runner, not an open world) holds.  A record bound from any other
+  call is the callee's to build every pass, and the move stays.
+*Cells:* `tests/scripts/239-a-variant-leaves-a-rebind-and-a-loop-record.loft`, its decisions
+pinned by `answer_guards::a_variant_leaves_a_rebind_and_a_loop_record` (falsified at
+5eaddd59b3, each half); S5's own pin moved for m2/m4/m5, whose `fm_new` loop records are kept
+when the program compiles whole and moved under `--tests` (no `@FR-R-CtorLiteral` there) —
+unobservable, `answer_guards::a_loop_record_left_shared_answers_as_the_move_does` runs them
+whole on both backends under `LOFT_STRICT_STORES=1` and `LOFT_POISON=1`, the corpus under
+`--tests`.  *Measured* (2026-12-10): `forms_upto` 250k ns on the portal's `--ship` lane, 6 %
+under the 12-05 row.  `delete_range` 714k there, under the no-copy-variant build (778k) and
+26 % over the row; the zttext bench unit (`-O3`, median of 7, µs per run) splits that by
+compiler:
+
+| `delete_range` | 12-05 unit | before S5c | S5c |
+|---|---|---|---|
+| gcc | 14 365 | 25 016 (+74 %) | 16 506 (+15 %) |
+| clang | 19 092 | 26 688 (+40 %) | 18 284 (−4 %) |
+
+So the red line holds under clang, and gcc's +15 % is the code shape gcc gives the unchanged
+runtime lines (the same split `insert_text` shows: gcc 20 592 → 21 834, clang 20 404 → 19 954),
+not a variant decision.  No answer moved.
 
 **S7 — function values answer their buffer by type (S).** A function value's code pointer names
 a body whose every exit answers an owned value in the caller's buffer (the copy body, made for

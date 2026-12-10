@@ -29,6 +29,7 @@ use el_ex_loop;
 use el_ex_pattern;
 use el_ex_name;
 use el_ex_into;
+use el_diag;
 
 pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
@@ -2585,7 +2586,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
           }
         }
         hint_lambda(e, vars, hd, len(list), ae!, sofar: types);
-        if vars.lambda_node < 0 && source < 0 && len(list) >= 1 && el::def_nr(e, "n_{name}") < 0 {
+        if vars.lambda_node < 0 && source < 0 && len(list) >= 1 && el::written_nr(e, "n_{name}") < 0 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
         eh = argument_element_hint(e, hd, len(list), ae!);
@@ -2720,6 +2721,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     lits = [for t in types { t#index < len(args) && literal_argument(e, args[t#index]!) }];
   }
   d = if set >= 0 || has_dflt { el_dispatch::select(e, set, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), only: source, literals: lits) } else { find_fn(e, name, routed_receiver(first, types), source) };
+  // (`@FR-F-Std`: a name the program wrote reaches the standard library's `pub` items only.)
+  d = if source < 0 { el::written_or_own(e, d, "n_{name}") } else { d };
   // loft#2331 (`@FR-B-Scope`): pass 1 has not registered a function this file declares BELOW
   // the call, so the name reached another file's definition of it (a library's own
   // `type_named(a, b)` matched against the standard library's).  While the file still declares
@@ -2794,7 +2797,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       el::diag_error(e, -1, "`next` steps a cursor — a generator, or a type with `operator next` — and `{el_convert::source_type_name(e, el_types::base(first))}` is neither");
       return ex(ir::NdNull, ir::TyNever);
     }
-    el::refuse(e, "a call of an unknown function: {name}");
+    el_diag::unknown_function(e, at, name, el_vars::var(vars, name) >= 0);
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if hinted_literal(e, d, args, 0, built) {
@@ -3890,7 +3893,12 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   if d < 0 {
     if !e.first_pass {
-      el::refuse(e, "a method call: {name}");
+      hook_msg = el_ex_call::hook_called_by_name(e, name, x.tp);
+      if hook_msg != "" {
+        el::diag_error(e, at, hook_msg);
+      } else {
+        el::refuse(e, "a method call: {name}");
+      }
     }
     note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -4405,7 +4413,7 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
       return -1;
     }
   }
-  if free < 0 && len(el::possible(e, name)) > 0 {
+  if free < 0 && e.source == el::STD_SOURCE && len(el::possible(e, name)) > 0 {
     el::refuse(e, "a call that falls back to a builtin operator");
   }
   free

@@ -31,6 +31,9 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   // record the sweep's own release would destroy.  One hook per owner (`guarded_hooks`).
   guarded: vector<ir::Node> = [];
   guarded_hooks: vector<integer> = [];
+  // loft#2835 — the record slots a pass's guarded frees read, cleared after them: the record is
+  // held by the fn-ref the build bound, and the next pass asks of its own.
+  pass_records: vector<integer> = [];
   vars = claimants_after_their_tuples(s, scope_scan::variables(s, to_scope));
   // loft#2145 — the view locals among them a `&` callee may have rebound.
   view_rebound: vector<integer> = [];
@@ -145,7 +148,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       continue;
     }
     if (scope_fn::is_record(t) || scope_fn::base(t) is TyVector || scope_fn::is_keyed(t)) && !(scope_fn::base(t) is TyRefVar) {
-      record_release(s, b, f, v, ret_var, delivered, link_delivered, ls, guarded, guarded_hooks);
+      record_release(s, b, f, v, ret_var, delivered, link_delivered, ls, guarded, guarded_hooks, pass_records);
       continue;
     }
     // A generator HANDLE owns its coroutine frame (loft#835): released unless it is a view of a
@@ -218,6 +221,9 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     ls += guarded;
   }
   pair_literal_buffers(s, b, f, ls, delivered.sources);
+  for r in pass_records {
+    ls += [scope_fn::v_set(r, ir::NdNull)];
+  }
   ls
 }
 
@@ -596,7 +602,7 @@ fn owns_text_copy(f: ir::Function, v: integer) -> boolean {
 }
 
 // The heap leg of `get_free_vars` for one RECORD or VECTOR local.
-fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, guarded: vector<ir::Node>, guarded_hooks: vector<integer>) {
+fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, guarded: vector<ir::Node>, guarded_hooks: vector<integer>, pass_records: vector<integer>) {
   // `closure_keep`, `outer_collection_backing`, `outer_tuple_backings`: a closure record, a
   // vector, a tuple's members — refused where they are made.
   dep = scope_fn::deps(f, v);
@@ -670,7 +676,10 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     return;
   }
   // @FR-L-CapOwn, loft#1464 / loft#2281 — per-run capture owners or conditional builds.
-  per_run: vector<integer> = if !emit && captured_ref && s.closure_keep.gated {
+  // Both guarded releases below stand in for the frame's OWN release, so they exist only where
+  // it does (`@FR-L-CapOwn`): a captured view names a store another binding owns.
+  stands_in = env_variable("LOFT_NO_CAPTURED_VIEW_BORROWS") != null || ((owns || is_work_ref) && !scope_fn::is_skip_free(f, v));
+  per_run: vector<integer> = if !emit && captured_ref && stands_in && s.closure_keep.gated {
     scope_capture_adoption::per_run_capture_owners(s, b, f, s.capture_build_backing, v)
   } else {
     []
@@ -699,9 +708,16 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     }
     rets = scope_tuple_members::sorted_ints(rets);
     guarded += [scope_capture_builds::free_unless_leaver_holds(s, v, owners, rets, owner_hook(s, b, f, v, guarded_hooks))];
-  } else if !emit && captured_ref && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
+  } else if !emit && captured_ref && stands_in && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
     records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
     if len(records) > 0 {
+      // loft#2835 — a local the loop binds again holds a store of its own each pass: the record
+      // slot ends with the pass, so a record there is this pass's.
+      if env_variable("LOFT_NO_PASS_CAPTURE_RECORD") == null && scope_fn::has(s.capture_build_backing.rebound_in_loop, v) {
+        for r in records {
+          scope_scan::set_add(pass_records, r);
+        }
+      }
       guarded += [scope_capture_builds::free_unless_record_built(s, v, records, -1, owner_hook(s, b, f, v, guarded_hooks))];
     }
   }

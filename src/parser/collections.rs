@@ -3095,15 +3095,47 @@ impl Parser {
             *code = self.cl("OpEqInt", &[Value::Var(count), Value::Int(0)]);
             *t = Type::Boolean;
         } else {
+            self.vars.mark_loop_word(count);
             *code = Value::Var(count);
             *t = self.count_type();
         }
+        // `@FR-I-LoopWord` — `x#first = …` has no local to mark; refused by the same wording.
+        if is_first && self.lexer.peek_token("=") {
+            self.take_loop_word_assignment(code, t, &format!("{name}#first"));
+        }
+    }
+
+    /// `@FR-I-LoopWord` — `x#first = e` and `x#last = e` have no local to write: refuse the
+    /// assignment here and take it, so the one mistake gives one error.
+    fn take_loop_word_assignment(&mut self, code: &mut Value, t: &mut Type, word: &str) {
+        if !self.first_pass {
+            self.refuse_loop_word(word);
+        }
+        self.lexer.has_token("=");
+        let mut dropped = Value::Null;
+        let _ = self.expression(&mut dropped);
+        *code = Value::Null;
+        *t = Type::Void;
+    }
+
+    /// Is the word after `name#` a loop word that `name`, a File, answers as a loop variable?
+    /// `#break` and `#continue` always are; `#index`, `#count`, `#first`, `#last` and `#remove`
+    /// when `name` is the variable of a loop.
+    fn file_loop_word(&self, name: &str) -> bool {
+        if self.lexer.peek_token("break") || self.lexer.peek_token("continue") {
+            return true;
+        }
+        matches!(self.lexer.peek().has, LexItem::Identifier(ref s)
+            if matches!(s.as_str(), "index" | "count" | "first" | "last" | "remove"))
+            && self.vars.loop_nr(name).is_some()
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn iter_op(&mut self, code: &mut Value, name: &str, t: &mut Type, index_var: u16) {
         // File variables handle their own # operations before iterator operations.
-        if self.is_file_var(index_var) {
+        // `@FR-I-Index` (C23-R11) — a loop word on a File that is the loop's own variable is
+        // the loop's; every other word after a File is the File's own (`#offset`, `#after`, …).
+        if self.is_file_var(index_var) && !self.file_loop_word(name) {
             self.file_op(code, t, index_var);
             return;
         }
@@ -3223,6 +3255,7 @@ use #count instead"
                 let i_name = &format!("{base}#index");
                 if self.vars.name_exists(i_name) {
                     let v = self.vars.var(i_name);
+                    self.vars.mark_loop_word(v);
                     *t = self.vars.tp(v).clone();
                     *code = Value::Var(v);
                 } else {
@@ -3235,11 +3268,29 @@ use #count instead"
                     *t = Type::Unknown(0);
                 }
             }
-        } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "next")
+        } else if self.lexer.peek_token("next")
+            || matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "next")
+        {
+            // `@FR-I-After` — the position after the item last taken is `#after`; `#next` is kept
+            // for the step of a cursor, so a program that still reads it as the position is
+            // refused rather than handed a step.
+            self.lexer.has_keyword("next");
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{name}#next` is no longer a position: the byte offset after the item last \
+                     taken is `{name}#after` (`t[{name}#index..{name}#after]`); `#next` is kept for \
+                     the step of a cursor"
+                );
+            }
+            *code = Value::Int(0);
+            *t = self.count_type();
+        } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "after")
             && let Some(cursor) = self.break_cursor(name)
         {
-            // `@FR-I-Keep`, `@FR-I-Text` — `it#next` on a text cursor (`iterator<character[#index]>`).
-            self.lexer.has_keyword("next");
+            // `@FR-I-Keep`, `@FR-I-Text` — `it#after` on a text cursor (`iterator<character[#index]>`).
+            self.lexer.has_keyword("after");
             *t = self.count_type();
             match self.vars.tp(cursor).peel_link().base() {
                 Type::Iterator(inner, _, keeps)
@@ -3254,7 +3305,7 @@ use #count instead"
                         diagnostic!(
                             self.lexer,
                             Level::Error,
-                            "`{name}#next` is the byte offset past a text codepoint, and `{tp}` \
+                            "`{name}#after` is the byte offset past a text codepoint, and `{tp}` \
                              is not a text cursor (`iterator<character[#index]>`)"
                         );
                     }
@@ -3266,7 +3317,7 @@ use #count instead"
                         diagnostic!(
                             self.lexer,
                             Level::Error,
-                            "`{name}#next` reads the byte offset past the codepoint `{name}` gave \
+                            "`{name}#after` reads the byte offset past the codepoint `{name}` gave \
                              last, and `{tp}` keeps no position — make it `iterator<character[#index]>`"
                         );
                     }
@@ -3278,14 +3329,16 @@ use #count instead"
                         diagnostic!(
                             self.lexer,
                             Level::Error,
-                            "`{name}#next` is only valid on a text loop variable or text cursor, \
+                            "`{name}#after` is only valid on a text loop variable or text cursor, \
                              not `{tp}`"
                         );
                     }
                     *code = Value::Int(0);
                 }
             }
-        } else if self.lexer.has_keyword("next") {
+        } else if self.lexer.has_keyword("after") {
+            // `@FR-I-Text` — a text loop's `x#after`: the byte offset after the character `x`.
+            // Its local keeps the name `{base}#next` the loop lowerings give it.
             let loop_cur = self.vars.loop_cursor_of_var(index_var);
             let n_name = format!("{base}#next");
             if loop_cur != u16::MAX
@@ -3300,13 +3353,14 @@ use #count instead"
                 *code = self.cl("OpCursorNextPos", &[Value::Var(loop_cur)]);
             } else if self.vars.name_exists(&n_name) {
                 let v = self.vars.var(&n_name);
+                self.vars.mark_loop_word(v);
                 *t = self.vars.tp(v).clone();
                 *code = Value::Var(v);
             } else {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "Incorrect #next variable on {} (only valid in text loops)",
+                    "Incorrect #after variable on {} (only valid in text loops)",
                     name
                 );
                 *t = Type::Unknown(0);
@@ -3408,6 +3462,10 @@ use #count instead"
             // `@FR-I-Last` — the loop's end test with its position stepped once more,
             // computed where it is read.
             *t = Type::Boolean;
+            if self.lexer.peek_token("=") {
+                self.take_loop_word_assignment(code, t, &format!("{name}#last"));
+                return;
+            }
             match self
                 .loop_lasts
                 .iter()
@@ -3666,8 +3724,8 @@ use #count instead"
             diagnostic!(
                 self.lexer,
                 Level::Error,
-                "Unknown loop attribute '{name}#{attr}'; use #index, #count, #first, #last, #remove, or \
-                 #break"
+                "Unknown loop attribute '{name}#{attr}'; use #index, #count, #first, #last, #after, \
+                 #remove, or #break"
             );
             *t = Type::Unknown(0);
         }

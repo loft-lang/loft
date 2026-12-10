@@ -35,6 +35,7 @@
 
 use crate::data::{Data, DefType, Type, Value};
 use crate::fxhash::FxHashMap as HashMap;
+use crate::fxhash::FxHashSet as HashSet;
 use crate::use_analysis::Own;
 use crate::variables::Function;
 
@@ -59,13 +60,14 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
         let mut decisions: Vec<Option<Moved>> = Vec::new();
         {
             let function = &data.def(caller).variables;
-            sites(
+            let kept = loop_kept(data, caller);
+            let cx = SiteCx {
                 data,
                 caller,
                 function,
-                data.def(caller).code(),
-                &mut decisions,
-            );
+                loop_kept: &kept,
+            };
+            sites(&cx, data.def(caller).code(), &mut decisions);
         }
         if decisions.iter().all(Option::is_none) {
             continue;
@@ -127,13 +129,80 @@ struct Moved {
 
 /// One decision per `Set` node, in the order [`retarget`] meets them: the callee and the mask
 /// of the parameter moved, or none.
-fn sites(
-    data: &Data,
+/// `@FR-R-LoopRecord`'s candidates on the parser's body, before the scope pass declares
+/// anything: each record local (`loop_records::record_candidate`) every mention of which lies
+/// inside one outermost loop, minted in place by a record literal (`loop_records::
+/// mint_type_of`) or bound once from a constructor `@FR-R-CtorLiteral` turns into its literal
+/// (`ctor_literal::is_constructor`) — the mint the loop's refill keeps.  A record bound from any
+/// other call is the callee's to build every pass, and the move stays the cheaper form there.
+/// A body that yields or runs `par` keeps nothing.
+fn loop_kept(data: &Data, caller: u32) -> HashSet<u16> {
+    let def = data.def(caller);
+    let vars = def.variables();
+    let body = def.code();
+    let mut kept = HashSet::default();
+    if body.any_node(&mut |n| matches!(n, Value::Yield(_) | Value::Parallel(_))) {
+        return kept;
+    }
+    // Per local, the outermost loop around each of its mentions; `None` for one outside all.
+    let mut at: HashMap<u16, Option<usize>> = HashMap::default();
+    fn walk(n: &Value, outer: Option<usize>, at: &mut HashMap<u16, Option<usize>>) {
+        let n = n.unspan();
+        let mention = match n {
+            Value::Var(v) | Value::Set(v, _) => Some(*v),
+            _ => None,
+        };
+        if let Some(v) = mention {
+            let e = at.entry(v).or_insert(outer);
+            if *e != outer {
+                *e = None;
+            }
+        }
+        let outer = match n {
+            Value::Loop(lp) if outer.is_none() && lp.name != "tail_self" => {
+                Some(std::ptr::from_ref(n) as usize)
+            }
+            _ => outer,
+        };
+        n.for_each_child(&mut |c| walk(c, outer, at));
+    }
+    walk(body, None, &mut at);
+    // The calls that bind each local, by the definition they call.
+    let mut binds: HashMap<u16, Vec<u32>> = HashMap::default();
+    body.walk(&mut |n| {
+        if let Value::Set(v, rhs) = n
+            && let Value::Call(d, _) = rhs.unspan()
+        {
+            binds.entry(*v).or_default().push(*d);
+        }
+    });
+    for (v, outer) in at {
+        if outer.is_none() || crate::opt::loop_records::record_candidate(data, vars, v).is_none() {
+            continue;
+        }
+        let built = match binds.get(&v).map(Vec::as_slice) {
+            Some([d]) => crate::ctor_literal::is_constructor(data, *d),
+            Some(_) => false,
+            None => crate::opt::loop_records::mint_type_of(data, caller, v).is_some(),
+        };
+        if built {
+            kept.insert(v);
+        }
+    }
+    kept
+}
+
+/// What every site of one caller is decided against.
+struct SiteCx<'a> {
+    data: &'a Data,
     caller: u32,
-    function: &Function,
-    node: &Value,
-    out: &mut Vec<Option<Moved>>,
-) {
+    function: &'a Function,
+    /// The records a loop of the caller may keep across its passes ([`loop_kept`]).
+    loop_kept: &'a HashSet<u16>,
+}
+
+fn sites(cx: &SiteCx, node: &Value, out: &mut Vec<Option<Moved>>) {
+    let (data, caller, function) = (cx.data, cx.caller, cx.function);
     // `@FR-O-Move` — the parser's `return_source` block binds a call's answer and copies it
     // into the buffer it handed that call (re-minted first), having read from the shared
     // callee that the answer is never that buffer (`copy_source_may_be_buffer`).  A variant
@@ -174,7 +243,7 @@ fn sites(
                     })
                 })
         } else {
-            decide_bound(data, caller, function, *v, val, node).or_else(|moved| {
+            decide_bound(cx, *v, val, node).or_else(|moved| {
                 decide_copy(data, caller, function, Some(*v), val, false).map_err(|copied| {
                     if copied == "not a join" {
                         moved
@@ -223,7 +292,7 @@ fn sites(
             }
         }
     }
-    node.for_each_child(&mut |c| sites(data, caller, function, c, out));
+    node.for_each_child(&mut |c| sites(cx, c, out));
 }
 
 /// A call or operator whose answer holds no store: a scalar.  A call answer it reads is a
@@ -382,6 +451,19 @@ fn decide(
     if function.is_argument(v) || !(is_record(function.tp(v)) || fn_ref) {
         return Err("not a record local");
     }
+    // `@FR-R-Rebind` takes a dense local handed to a callee that fills an unpromoted
+    // `__retbuf`: the local's own record is the buffer, written in place, which costs no store
+    // where the move frees one and mints another, and no copy where the copy variant makes
+    // one (`d = delete_range(d, …)`).  Its other conditions are read only on the settled IR —
+    // the ownership the questions below ask included: on the parser's body a local first bound
+    // from a call that may answer its argument still names that argument, and the bind's copy
+    // settles it — so every such site is left to it, asked before anything that would decline
+    // the site and hand it to the copy variant instead.  A variant is made only where that
+    // rewrite cannot take the call (a nullable local, a callee with no such buffer), so no
+    // variant is left that nothing calls.
+    if !fn_ref && fills_plain_retbuf(data, function, v, *f) {
+        return Err(REBIND_SITE);
+    }
     // A fn-ref another local of the frame may share (`g = f`, a closure record the frame
     // built) is P5's (`(L-CapKeep)`): the move is taken only where `v` is the closure's one name.
     if fn_ref && fnref_shared(function, v) {
@@ -390,12 +472,8 @@ fn decide(
     if !owns_store(function, v, fn_ref) {
         return Err("the local does not own its store");
     }
-    // `@FR-R-Rebind` takes a dense local handed to a callee that fills an unpromoted
-    // `__retbuf`: the local's own record is the buffer, written in place, which costs no store
-    // where the move frees one and mints another.  Its other conditions are read only on the
-    // settled IR, so every such site is left to it, and a variant is made only where that
-    // rewrite cannot take the call (a nullable local, a callee with no such buffer) — so no
-    // variant is left that nothing calls.
+    // A fn-ref local handed to such a callee is left as a record local is, once it owns its
+    // closure.
     if fills_plain_retbuf(data, function, v, *f) {
         return Err(REBIND_SITE);
     }
@@ -501,14 +579,8 @@ fn handed_at(
 /// (`OpBindOrCopy`).  Declined: a type that owns a droppable, whose hook the callee's exit
 /// would run before the caller's later statements (`(H-Drop)`: at `t`'s block end); a view of
 /// `t` held by another local; and the store-back's own refusals.
-fn decide_bound(
-    data: &Data,
-    caller: u32,
-    function: &Function,
-    u: u16,
-    val: &Value,
-    at: &Value,
-) -> Result<Moved, &'static str> {
+fn decide_bound(cx: &SiteCx, u: u16, val: &Value, at: &Value) -> Result<Moved, &'static str> {
+    let (data, caller, function) = (cx.data, cx.caller, cx.function);
     if crate::keys::bound_move_off() {
         return Err("LOFT_NO_BOUND_MOVE");
     }
@@ -534,6 +606,15 @@ fn decide_bound(
     };
     if !owns_store(function, t, false) {
         return Err("the local does not own its store");
+    }
+    // `@FR-R-LoopRecord` keeps a record a loop declares afresh on every pass, minted once and
+    // refilled: the moved parameter would own it from the call on and free it, so every pass
+    // mints the record and its vectors again — more than the join's test the move removes
+    // (`forms_upto`'s `cf = form_canon(ef)`).  A variant takes a site only where it costs less
+    // than what it displaces, and whether the loop keeps the record is read only on the settled
+    // IR, so every candidate is left to it.
+    if cx.loop_kept.contains(&t) {
+        return Err("a record the loop may keep across its passes");
     }
     if data.type_owns_droppable_anywhere(function.tp(t).base()) {
         return Err("the store owns a droppable: its hook runs at the local's end");

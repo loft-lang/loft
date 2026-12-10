@@ -1,12 +1,12 @@
 // `@FR-R-FileHold` — a loop that reads scalars from one `File`, and in which nothing else
 // can see that `File`'s record, moves the cursor in locals and gives the record `#index` and
-// `#next` back when the loop is left.  Every cell reads a file of sixteen little-endian i16
+// `#after` back when the loop is left.  Every cell reads a file of sixteen little-endian i16
 // values `3 * i - 50` (bytes CE FF D1 FF D4 FF D7 FF …; sum -440) and asserts the VALUES it
 // read and the CURSOR the record shows afterwards — the cursor is what a hold that missed
 // an exit, or held a file something else could see, gets wrong.
 //
 // Predictions: h1–h5, h10, h11, h13 (inner loop), h16–h18, h20 and h23 (inner loop) hold;
-// h6 (`f#next` read in the loop), h7 (a seek in it), h8 (a second name for the file), h9 (a
+// h6 (`f#after` read in the loop), h7 (a seek in it), h8 (a second name for the file), h9 (a
 // call handed the file), h12 (two files), h15 (a structure with a file in it, written in
 // the loop) and h24 (a `return` in the loop that releases the file) do not; h25's inner loop,
 // in a generator, holds.  The
@@ -21,7 +21,7 @@
 //   is h6's.
 //   WITNESS: under the patch native prints `h6 -182 [2,2,2,2]` where this file says
 //   `h6 -182 [2,4,6,8]`: the first read opens the file through the record, every later one
-//   moves the guard, and `f#next` reads the record.
+//   moves the guard, and `f#after` reads the record.
 //   HOLDS: the interpreter is exact on both trees; h1–h5 are exact on both; leak, panic and
 //   free-refusal are clean on both — only native's h6 and what follows it move.
 
@@ -64,8 +64,8 @@ fn read_all(bf: File, n: integer) -> vector<integer> {
 fn h1() {
   f = open("h1");
   v = read_all(f, 5);
-  println("h1 {v} {f#next ?? -1} {f#index ?? -1}");
-  assert("{v}" == "[-50,-47,-44,-41,-38]" && f#next == 10 && f#index == 8, "h1");
+  println("h1 {v} {f#after ?? -1} {f#offset ?? -1}");
+  assert("{v}" == "[-50,-47,-44,-41,-38]" && f#after == 10 && f#offset == 8, "h1");
 }
 
 // h2 — the read written in a counted loop: all sixteen, the cursor at the end of the file.
@@ -73,8 +73,8 @@ fn h2() {
   f = open("h2");
   out: vector<integer> = [];
   for _i in 0..N { out += [f#read(2) as i16 as integer]; }
-  println("h2 {len(out)} {total(out)} {f#next ?? -1} {f#index ?? -1}");
-  assert(len(out) == 16 && total(out) == -440 && f#next == 32 && f#index == 30, "h2");
+  println("h2 {len(out)} {total(out)} {f#after ?? -1} {f#offset ?? -1}");
+  assert(len(out) == 16 && total(out) == -440 && f#after == 32 && f#offset == 30, "h2");
 }
 
 // h3 — a `break` leaves the loop after the fifth read; the next read is the sixth value.
@@ -86,11 +86,11 @@ fn h3() {
     s += x;
     if x > -40 { break; }
   }
-  at = f#next ?? -1;
-  was = f#index ?? -1;
+  at = f#after ?? -1;
+  was = f#offset ?? -1;
   y = f#read(2) as i16 as integer;
-  println("h3 {s} {at} {was} {y} {f#next ?? -1}");
-  assert(s == -220 && at == 10 && was == 8 && y == -35 && f#next == 12, "h3");
+  println("h3 {s} {at} {was} {y} {f#after ?? -1}");
+  assert(s == -220 && at == 10 && was == 8 && y == -35 && f#after == 12, "h3");
 }
 
 fn first_over(bf: File, limit: integer) -> integer {
@@ -105,8 +105,8 @@ fn first_over(bf: File, limit: integer) -> integer {
 fn h4() {
   f = open("h4");
   x = first_over(f, -45);
-  at = f#next ?? -1;
-  was = f#index ?? -1;
+  at = f#after ?? -1;
+  was = f#offset ?? -1;
   y = read_one(f);
   println("h4 {x} {at} {was} {y}");
   assert(x == -44 && at == 6 && was == 4 && y == -41, "h4");
@@ -122,8 +122,8 @@ fn h5() {
     x = f#read(2) as i16;
     if x == null { nulls += 1; } else { s += x as integer; }
   }
-  println("h5 {s} {nulls} {f#next ?? -1} {f#index ?? -1}");
-  assert(s == -440 && nulls == 4 && f#next == 32 && f#index == 32, "h5");
+  println("h5 {s} {nulls} {f#after ?? -1} {f#offset ?? -1}");
+  assert(s == -440 && nulls == 4 && f#after == 32 && f#offset == 32, "h5");
 }
 
 // h6 — the cursor read inside the loop that moves it: 2 4 6 8.
@@ -133,7 +133,7 @@ fn h6() {
   at: vector<integer> = [];
   for _i in 0..4 {
     s += f#read(2) as i16 as integer;
-    at += [f#next ?? -1];
+    at += [f#after ?? -1];
   }
   println("h6 {s} {at}");
   assert(s == -182 && "{at}" == "[2,4,6,8]", "h6");
@@ -144,11 +144,11 @@ fn h7() {
   f = open("h7");
   out: vector<integer> = [];
   for k in 0..4 {
-    f#next = k * 8;
+    f#after = k * 8;
     out += [f#read(2) as i16 as integer];
   }
-  println("h7 {out} {f#next ?? -1} {f#index ?? -1}");
-  assert("{out}" == "[-50,-38,-26,-14]" && f#next == 26 && f#index == 24, "h7");
+  println("h7 {out} {f#after ?? -1} {f#offset ?? -1}");
+  assert("{out}" == "[-50,-38,-26,-14]" && f#after == 26 && f#offset == 24, "h7");
 }
 
 /// `a` and `b` name ONE file record when the caller passes the same file twice.
@@ -157,7 +157,7 @@ fn read_and_ask(a: File, b: File) -> text {
   at: vector<integer> = [];
   for _i in 0..3 {
     s += a#read(2) as i16 as integer;
-    at += [b#next ?? -1];
+    at += [b#after ?? -1];
   }
   "{s} {at}"
 }
@@ -170,7 +170,7 @@ fn h8() {
   assert(r == "-141 [2,4,6]", "h8");
 }
 
-fn where_is(bf: const File) -> integer { bf#next ?? -1 }
+fn where_is(bf: const File) -> integer { bf#after ?? -1 }
 
 // h9 — a call handed the file inside the loop sees the cursor after each read.
 fn h9() {
@@ -191,8 +191,8 @@ fn h10() {
   x = f#read(2) as i16 as integer;
   out: vector<integer> = [];
   for _i in 0..4 { out += [f#read(2) as i16 as integer]; }
-  println("h10 {x} {out} {f#next ?? -1} {f#index ?? -1}");
-  assert(x == -50 && "{out}" == "[-47,-44,-41,-38]" && f#next == 10 && f#index == 8, "h10");
+  println("h10 {x} {out} {f#after ?? -1} {f#offset ?? -1}");
+  assert(x == -50 && "{out}" == "[-47,-44,-41,-38]" && f#after == 10 && f#offset == 8, "h10");
 }
 
 // h11 — every width and sign, and the other byte order, each in its own loop over the
@@ -218,13 +218,13 @@ fn h11() {
   i64s: vector<integer> = [];
   for _i in 0..2 { i64s += [g#read(8) as integer]; }
   println("h11 {u8s} {i8s} {u16s} {be} {i32s} {i64s}");
-  println("h11 {a#next ?? -1} {b#next ?? -1} {c#next ?? -1} {d#next ?? -1} {e#next ?? -1} {g#next ?? -1} {g#index ?? -1}");
+  println("h11 {a#after ?? -1} {b#after ?? -1} {c#after ?? -1} {d#after ?? -1} {e#after ?? -1} {g#after ?? -1} {g#offset ?? -1}");
   assert("{u8s}" == "[206,255,209,255]" && "{i8s}" == "[-50,-1,-47,-1]", "h11 bytes");
   assert("{u16s}" == "[65486,65489]" && "{be}" == "[-12545,-11777]", "h11 shorts");
   assert("{i32s}" == "[-3014706,-2621484]", "h11 i32");
   assert("{i64s}" == "[-11259183755034674,-7881432494112806]", "h11 i64");
-  assert(a#next == 4 && b#next == 4 && c#next == 4 && d#next == 4 && e#next == 8, "h11 cursors");
-  assert(g#next == 16 && g#index == 8, "h11 i64 cursor");
+  assert(a#after == 4 && b#after == 4 && c#after == 4 && d#after == 4 && e#after == 8, "h11 cursors");
+  assert(g#after == 16 && g#offset == 8, "h11 i64 cursor");
 }
 
 // h12 — two files read in one loop: each keeps its own cursor.
@@ -241,8 +241,8 @@ fn h12() {
     t += g#read(2) as i16 as integer;
   }
   x = g#read(2) as i16 as integer;
-  println("h12 {s} {t} {x} {f#next ?? -1} {g#next ?? -1}");
-  assert(s == -141 && t == 309 && x == 109 && f#next == 6 && g#next == 8, "h12");
+  println("h12 {s} {t} {x} {f#after ?? -1} {g#after ?? -1}");
+  assert(s == -141 && t == 309 && x == 109 && f#after == 6 && g#after == 8, "h12");
 }
 
 // h13 — an inner loop reads two values a row; the outer loop asks for the cursor after it.
@@ -254,7 +254,7 @@ fn h13() {
     s = 0;
     for _c in 0..2 { s += f#read(2) as i16 as integer; }
     rows += [s];
-    at += [f#next ?? -1];
+    at += [f#after ?? -1];
   }
   println("h13 {rows} {at}");
   assert("{rows}" == "[-97,-85,-73]" && "{at}" == "[4,8,12]", "h13");
@@ -277,8 +277,8 @@ fn h15() {
     s += g#read(2) as i16 as integer;
     src.count += 1;
   }
-  println("h15 {s} {src.count} {g#next ?? -1}");
-  assert(s == -220 && src.count == 5 && g#next == 10, "h15");
+  println("h15 {s} {src.count} {g#after ?? -1}");
+  assert(s == -220 && src.count == 5 && g#after == 10, "h15");
 }
 
 // h16 — two widths in one loop: an i16 then an i32, twice.
@@ -289,8 +289,8 @@ fn h16() {
     out += [f#read(2) as i16 as integer];
     out += [f#read(4) as i32 as integer];
   }
-  println("h16 {out} {f#next ?? -1} {f#index ?? -1}");
-  assert("{out}" == "[-50,-2818095,-41,-2228262]" && f#next == 12 && f#index == 8, "h16");
+  println("h16 {out} {f#after ?? -1} {f#offset ?? -1}");
+  assert("{out}" == "[-50,-2818095,-41,-2228262]" && f#after == 12 && f#offset == 8, "h16");
 }
 
 // h17 — a loop that runs no pass: a file never read has no position, an open one keeps its.
@@ -299,11 +299,11 @@ fn h17() {
   n = 0;
   s = 0;
   for _i in 0..n { s += f#read(2) as i16 as integer; }
-  fresh = f#next ?? -1;
+  fresh = f#after ?? -1;
   x = f#read(2) as i16 as integer;
   for _i in 0..n { s += f#read(2) as i16 as integer; }
-  println("h17 {s} {fresh} {x} {f#next ?? -1} {f#index ?? -1}");
-  assert(s == 0 && fresh == -1 && x == -50 && f#next == 2 && f#index == 0, "h17");
+  println("h17 {s} {fresh} {x} {f#after ?? -1} {f#offset ?? -1}");
+  assert(s == 0 && fresh == -1 && x == -50 && f#after == 2 && f#offset == 0, "h17");
 }
 
 // h18 — the helper's value masked where it is read: CE D1 D4 D7.
@@ -311,8 +311,8 @@ fn h18() {
   f = open("h18");
   s = 0;
   for _i in 0..4 { s += read_one(f) & 255; }
-  println("h18 {s} {f#next ?? -1}");
-  assert(s == 842 && f#next == 8, "h18");
+  println("h18 {s} {f#after ?? -1}");
+  assert(s == 842 && f#after == 8, "h18");
 }
 
 // h20 — a `continue` past the odd values of the first eight.
@@ -324,8 +324,8 @@ fn h20() {
     if x % 2 != 0 { continue; }
     s += x;
   }
-  println("h20 {s} {f#next ?? -1} {f#index ?? -1}");
-  assert(s == -164 && f#next == 16 && f#index == 14, "h20");
+  println("h20 {s} {f#after ?? -1} {f#offset ?? -1}");
+  assert(s == -164 && f#after == 16 && f#offset == 14, "h20");
 }
 
 // h23 — the variable names another file on each outer pass; the inner loop reads two.
@@ -340,7 +340,7 @@ fn h23() {
     f = file(p);
     f#format = LittleEndian;
     for _i in 0..2 { s += f#read(2) as i16 as integer; }
-    ends += [f#next ?? -1];
+    ends += [f#after ?? -1];
   }
   println("h23 {s} {ends}");
   assert(s == 106 && "{ends}" == "[4,4]", "h23");

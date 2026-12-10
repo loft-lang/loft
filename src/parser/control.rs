@@ -15886,6 +15886,17 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Std` (C23-R6) — the definition a name the source WROTE reaches: in the standard
+    /// library any of its own, elsewhere the source's own and then the stdlib's `pub` items
+    /// ([`crate::data::Data::written_nr`]).  The compiler's own lookups stay `def_nr`.
+    pub(crate) fn written_def(&self, key: &str) -> u32 {
+        if self.default {
+            self.data.def_nr(key)
+        } else {
+            self.data.written_nr(key)
+        }
+    }
+
     pub(crate) fn parse_call(
         &mut self,
         val: &mut Value,
@@ -15990,11 +16001,12 @@ impl Parser {
                 def.clear();
                 def.push_str("n_");
                 def.push_str(name);
-                let d = self.data.def_nr(&def);
+                let d = self.written_def(&def);
                 self.last_forward_call = (d == u32::MAX).then(|| def.clone());
                 self.last_forward_value = self.forward_value(d, &def);
                 self.call_def_name = def;
             }
+            self.written_call = true;
             return self.call(val, source, name, &list, &Vec::new(), &[], &[], name_pos);
         }
         // The callee as the call names it: a qualified `pkg::f(…)` is `pkg`'s `f`, not a
@@ -16002,7 +16014,12 @@ impl Parser {
         let fn_def_nr = if self.first_pass {
             None
         } else {
-            let d_nr = self.data.source_nr(source, &format!("n_{name}"));
+            let key = format!("n_{name}");
+            let d_nr = if source == u16::MAX {
+                self.written_def(&key)
+            } else {
+                self.data.source_nr(source, &key)
+            };
             (d_nr != u32::MAX).then_some(d_nr)
         };
         let mut arg_idx = 0usize;
@@ -16232,7 +16249,7 @@ impl Parser {
             def.clear();
             def.push_str("n_");
             def.push_str(name);
-            named = self.data.def_nr(&def);
+            named = self.written_def(&def);
             self.last_forward_call = (named == u32::MAX).then(|| def.clone());
             self.last_forward_value = self.forward_value(named, &def);
             self.call_def_name = def;
@@ -16817,6 +16834,7 @@ impl Parser {
             tps.push(Type::Text(Deps::none()));
             args.push(Value::Int(call_pos.line as i32));
             tps.push(Type::Integer(IntegerSpec::wide()));
+            self.written_call = true;
             return self.call(
                 val, source, name, &args, &tps, named_args, arg_pos, name_pos,
             );
@@ -16824,6 +16842,7 @@ impl Parser {
         if let Some(tp) = self.try_fn_ref_call(val, name, list, types, name_pos) {
             return tp;
         }
+        self.written_call = true;
         self.call(
             val, source, name, list, types, named_args, arg_pos, name_pos,
         )

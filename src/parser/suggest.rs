@@ -64,6 +64,14 @@ impl Parser {
             .user_fn_d_nrs()
             .iter()
             .filter_map(|&d_nr| {
+                // `@FR-F-Std` — a private standard-library function is no name the program
+                // can call, so it is never offered as the one it meant.
+                if !self.default
+                    && self.data.def(d_nr).source == crate::data::STD_SOURCE
+                    && !self.data.def(d_nr).pub_visible
+                {
+                    return None;
+                }
                 let n = self.data.def(d_nr).name();
                 if let Some(stripped) = n.strip_prefix("n_") {
                     // Skip synthetic lambda names — they're not user-typeable.

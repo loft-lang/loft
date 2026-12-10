@@ -12,6 +12,7 @@ use ir;
 use lex::*;
 use syntax::*;
 use diagnostics;
+use el_walk_rec;
 
 // One `(source, name)` key of the definition table (`Data::def_names`).
 pub struct DefName {
@@ -291,9 +292,9 @@ pub struct El {
   // `fill.loft` from them; the Rust compiler skips the annotation).
   pub loft_ops: vector<LoftOp>,
   pub referenced_locals: vector<integer>,
-  // `Parser::loop_sources_replaced` (`"{context}:{name}"`): root variables of walked collection
-  // places that a body write replaces whole — pass 2 materialises the walked source first.
-  pub loop_sources_replaced: vector<text>,
+  // `Function::walk_replace` of each body the second pass read (`@FR-I-Replace`), by definition:
+  // what `isolate_replaced_walk_sources` rewrites once every body exists.
+  pub walk_replace: vector<el_walk_rec::WalkReplaceFn> = [],
   // `@FR-O-Borrow-Final` (`Parser::pass1_ended`, `unsettled_calls`, `ret_site_unsettled`,
   // `unsettled_sites`, `Variable::unresolved_pass1_read`): pass-1/pass-2 return and view facts.
   pub pass1_ended: vector<integer>,
@@ -432,7 +433,6 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     speculative: [],
     loft_ops: [],
     referenced_locals: [],
-    loop_sources_replaced: [],
     pass1_ended: [],
     unsettled_calls: 0,
     ret_site_unsettled: false,
@@ -1056,12 +1056,56 @@ pub fn variant_of(el: El, d: integer, name: text) -> integer {
   -1
 }
 
+// `Data::def_nr`, the compiler's lookup (`@FR-F-Std`, C23-R6): a standard-library item that
+// is not `pub` is the compiler's, so it wins over a definition of the same name the current
+// source made for itself.
 pub fn def_nr(el: El, name: text) -> integer {
+  d = own_or_std(el, name);
+  if d >= 0 && def(el, d).source != STD_SOURCE {
+    s = source_nr(el, STD_SOURCE, name);
+    if s >= 0 && !def(el, s).pub_visible {
+      return s;
+    }
+  }
+  d
+}
+
+// `Data::own_or_std`: the current source's own binding of `name`, else the standard library's.
+pub fn own_or_std(el: El, name: text) -> integer {
   d = source_nr(el, el.source, name);
   if d >= 0 || el.source == STD_SOURCE {
     return d;
   }
   source_nr(el, STD_SOURCE, name)
+}
+
+// `Data::written_nr` (`@FR-F-Std`): the definition a name a program WROTE reaches — the
+// source's own first, then the standard library's only when it is `pub`.
+pub fn written_nr(el: El, name: text) -> integer {
+  if el.source == STD_SOURCE {
+    return def_nr(el, name);
+  }
+  own = source_nr(el, el.source, name);
+  if own >= 0 {
+    return own;
+  }
+  s = source_nr(el, STD_SOURCE, name);
+  if s >= 0 && def(el, s).pub_visible { s } else { -1 }
+}
+
+// `Parser::written_def` (`@FR-F-Std`): a lookup of a name the source WROTE, in `source` when
+// the call qualifies it.
+pub fn look_written(el: El, source: integer, name: text) -> integer {
+  if source < 0 { written_nr(el, name) } else { source_nr(el, source, name) }
+}
+
+// `Data::written_or_own`: `d` as a program's call reaches it — a private standard-library
+// definition leaves the name to the source's own `key`, or to none.
+pub fn written_or_own(el: El, d: integer, key: text) -> integer {
+  if d < 0 || el.source == STD_SOURCE || def(el, d).source != STD_SOURCE || def(el, d).pub_visible {
+    return d;
+  }
+  source_nr(el, el.source, key)
 }
 
 // `Parser::cl`: a call of the definition named `op`.
@@ -1144,7 +1188,7 @@ pub fn set_returned(el: El, d: integer, tp: ir::TypeT) {
 // `Data::is_operator_form_name` / `Data::op_key` (`@FR-Op-Name`, @C176): an `operator` definition
 // is registered and looked up under `#<form>` so the bare name stays free for user functions.
 pub fn is_operator_form_name(name: text) -> boolean {
-  name == "compare" || name == "plus" || name == "minus" || name == "times" || name == "divided_by" || name == "remainder" || name == "negate" || name == "next" || name.starts_with("to_")
+  name == "compare" || name == "plus" || name == "minus" || name == "times" || name == "divided_by" || name == "remainder" || name == "negate" || name == "next" || name == "drop" || name == "copy" || name == "lit" || name.starts_with("to_") || name.starts_with("hole_")
 }
 
 pub fn op_key(form: text) -> text {

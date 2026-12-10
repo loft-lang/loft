@@ -1257,7 +1257,7 @@ fn test_a_drop_runs_where_the_value_dies_and_a_struct_literal_stops_the_sharing(
 
 struct Lease947 { id: integer, path: text }
 struct Hold947 { log: vector<integer> }
-fn OpDrop(self: Lease947) { note947(self.path, "{self.id} "); }
+operator drop(self: Lease947) { note947(self.path, "{self.id} "); }
 fn note947(p: text, m: text) { old = file(p).content() ?? ""; f = file(p); f.write(old + m); }
 fn lease947(p: text, id: integer) -> Lease947 { return Lease947 { id: id, path: p }; }
 fn log947(p: text) -> text { return file(p).content() ?? ""; }

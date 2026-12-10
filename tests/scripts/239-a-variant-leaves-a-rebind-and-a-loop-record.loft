@@ -1,0 +1,83 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-Rebind`, `@FR-R-LoopRecord`, `@FR-O-Move` — a variant takes a call only where it costs
+// less than what it displaces (@PLN239 P4 S5c).
+//
+//   edits: `dd = cut(dd, a, b)`, the plain spelling of an update, stored back into a local
+//     first bound from `cut(d, 0, 0)`, a callee that may answer its argument.  `@FR-R-Rebind`
+//     hands the call `dd`'s own record as its buffer, so the exit `Doc { buf: d.buf, … }`
+//     copies `buf` onto itself.  The copy variant would hand a buffer of its own and copy the
+//     whole `buf` into it on every call: the site stays the shared callee's.  The first bind
+//     is a join (`cut(d, 0, 0)` answers `d`), which the copy variant still takes.
+//   upto: `cf = canon(ef)` in a loop, `ef` built afresh on every pass.  `@FR-R-LoopRecord`
+//     keeps `ef`'s record and its two vectors across the passes; the moved variant would own
+//     `ef` from the call on and free it, so every pass would mint the three again: `ef` is
+//     not handed to it.
+//
+// The decisions are pinned by tests/answer_guards.rs
+// (`a_variant_leaves_a_rebind_and_a_loop_record`); the values by the main below.
+//
+// @falsified-at: none — the decision guard is the Rust test, which reads the bytecode; the
+//   asserts here hold on every build, the costs being the only thing a wrong decision moves.
+
+struct Piece { start: integer, count: integer }
+struct Doc { buf: vector<integer>, pieces: vector<Piece> }
+
+fn cut(d: Doc, a: integer, b: integer) -> Doc {
+  if b <= a { return d; }
+  np: vector<Piece> = [];
+  for p in d.pieces {
+    if p.start < a || p.start >= b { np += [Piece { start: p.start, count: p.count }]; }
+  }
+  Doc { buf: d.buf, pieces: np }
+}
+
+fn edits(d: Doc) -> Doc {
+  dd = cut(d, 0, 0);
+  for k in 0..4 {
+    dd = cut(dd, k * 3, k * 3 + 2);
+  }
+  dd
+}
+
+struct Form { h0: integer, lens: vector<integer>, turns: vector<integer> }
+
+fn form_new(h: integer, l: vector<integer>, t: vector<integer>) -> Form { Form { h0: h, lens: l, turns: t } }
+
+fn canon(f: Form) -> Form {
+  if len(f.lens) == 0 { return f; }
+  form_new(f.h0 + 1, [for x in f.lens { x * 2 }], f.turns)
+}
+
+fn upto(m: integer) -> integer {
+  s = 0;
+  for a in 1..m + 1 {
+    for b in 0..12 {
+      ef = form_new(b, [a, b, 3], [b, a, 4]);
+      if b % 2 == 0 {
+        cf = canon(ef);
+        s += cf.h0 + cf.lens[1]!;
+      }
+    }
+  }
+  s
+}
+
+fn main() {
+  d = Doc { buf: [for i in 0..100 { i * 7 }], pieces: [for i in 0..20 { Piece { start: i, count: 1 } }] };
+  r = edits(d);
+  // The four cuts [0,2) [3,5) [6,8) [9,11) drop starts 0 1 3 4 6 7 9 10: twelve pieces left,
+  // 2 + 5 + 8 + 11 + (12 + … + 19 = 124) = 150.  The buffer is shared whole: 100 values, the
+  // last 99 * 7.  `d` is the caller's and keeps its twenty pieces.
+  starts = 0;
+  for p in r.pieces { starts += p.start; }
+  assert(len(r.pieces) == 12 && starts == 150, "edits: {len(r.pieces)} pieces from {starts}");
+  assert(len(r.buf) == 100 && r.buf[99]! == 693, "edits: the buffer {len(r.buf)}");
+  assert(len(d.pieces) == 20 && d.buf[1]! == 7, "edits: the caller's doc {len(d.pieces)}");
+  // Per `a`, the even `b` (0 2 … 10) add `cf.h0 + cf.lens[1]` = (b + 1) + 2b = 3b + 1:
+  // 3 * 30 + 6 = 96, three times.
+  u = upto(3);
+  assert(u == 288, "upto: {u}");
+  println("ok {len(r.pieces)} {starts} {u}");
+}

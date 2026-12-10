@@ -14,6 +14,8 @@ init	unreached: a field expression run once when a record is built; it sees only
 virtual	unreached: the older spelling of `computed`
 read	unreached: `f#read(n)` takes a byte count; the prelude has no file
 format	unreached: `f#format = e` takes a value; the prelude has no file
+after	unreached: `f#after = e` seeks a file to a position; the prelude has no file (a text loop's `c#after` takes none)
+offset	unreached: `f#offset = e` sets where a file's last read started; the prelude has no file
 lock	unreached: `d#lock = e` takes a boolean; a locked store would stop the cell's own writes
 parse	unreached: `T.parse(e)` takes a text; the prelude has no text that parses to one of its records
 from	unreached: `yield from e` takes a generator; no slot type carries one yet

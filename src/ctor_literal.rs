@@ -87,10 +87,19 @@ fn literal(v: &Value) -> bool {
 
 /// An operator over variables and literals that neither writes nor reads a store: the
 /// operator families of integer, float and boolean arithmetic, comparison and conversion.
-/// Evaluating one earlier or later, or twice, answers the same.
-fn scalar_expr(data: &Data, v: &Value) -> bool {
+/// Evaluating one earlier or later, or twice, answers the same.  Before the IR phase
+/// (`pre_inline`) a call of a scalar leaf over such expressions is one too: `@FR-R-InlineLeaf`
+/// replaces it by the `Inline` block this reads after it.
+fn scalar_expr(data: &Data, v: &Value, pre_inline: bool) -> bool {
     match v.unspan() {
         Value::Var(_) => true,
+        Value::Call(d, args)
+            if pre_inline
+                && !name(data, *d).starts_with("Op")
+                && crate::leaf_inline::is_scalar_leaf(data, *d) =>
+        {
+            args.iter().all(|a| scalar_expr(data, a, pre_inline))
+        }
         Value::Call(op, args) => {
             const FAMILIES: [&str; 22] = [
                 "OpAdd", "OpMin", "OpMul", "OpDiv", "OpRem", "OpConv", "OpEq", "OpNe", "OpLt",
@@ -100,7 +109,7 @@ fn scalar_expr(data: &Data, v: &Value) -> bool {
             let n = name(data, *op);
             FAMILIES.iter().any(|f| n.starts_with(f))
                 && !n.contains("Text")
-                && args.iter().all(|a| scalar_expr(data, a))
+                && args.iter().all(|a| scalar_expr(data, a, pre_inline))
         }
         Value::Block(b) if b.name == "Inline" => {
             b.operators
@@ -111,9 +120,13 @@ fn scalar_expr(data: &Data, v: &Value) -> bool {
                 && b.operators
                     .iter()
                     .filter(|o| !matches!(o, Value::Line(_)))
-                    .all(|o| scalar_expr(data, o))
+                    .all(|o| scalar_expr(data, o, pre_inline))
         }
-        Value::If(c, t, e) => scalar_expr(data, c) && scalar_expr(data, t) && scalar_expr(data, e),
+        Value::If(c, t, e) => {
+            scalar_expr(data, c, pre_inline)
+                && scalar_expr(data, t, pre_inline)
+                && scalar_expr(data, e, pre_inline)
+        }
         other => literal(other),
     }
 }
@@ -153,6 +166,7 @@ fn check_writes(
     buf: u16,
     params: &[u16],
     fv: &crate::variables::Function,
+    pre_inline: bool,
 ) -> Result<(), &'static str> {
     let scalar_params: Vec<u16> = params
         .iter()
@@ -189,7 +203,7 @@ fn check_writes(
             return Err("a write at a computed offset");
         }
         let val = &a[2];
-        if !scalar_expr(data, val) {
+        if !scalar_expr(data, val, pre_inline) {
             return Err("a field computed by more than operators");
         }
         let mut bad = false;
@@ -215,7 +229,22 @@ fn check_writes(
 }
 
 /// The constructor a call of `d` is replaced by, or why not.
-fn admit(data: &Data, d: u32) -> Result<Ctor, &'static str> {
+/// Is `d` a constructor this rewrite replaces at a declaring call (its body is the literal
+/// group over its parameters)?  The variant pass asks it on the parser's bodies
+/// (`variants::loop_kept`): a local such a call declares in a loop is the record
+/// `@FR-R-LoopRecord` keeps across the passes once the call is its literal.
+pub(crate) fn is_constructor(data: &Data, d: u32) -> bool {
+    runs(data) && admit(data, d, true).is_ok()
+}
+
+/// Does the rewrite run on this program: not switched off, not an open world (a library
+/// image others link against) and not a program whose entries are observed one by one (the
+/// test runner's)?
+fn runs(data: &Data) -> bool {
+    !off() && !data.open_world && !data.observes_entries
+}
+
+fn admit(data: &Data, d: u32, pre_inline: bool) -> Result<Ctor, &'static str> {
     let def = data.def(d);
     if def.def_type != DefType::Function {
         return Err("not a function");
@@ -280,7 +309,7 @@ fn admit(data: &Data, d: u32) -> Result<Ctor, &'static str> {
         return Err("no mint");
     };
     let tp = mint_type(data, prologue, buf)?;
-    check_writes(data, writes, buf, &params[..bi], fv)?;
+    check_writes(data, writes, buf, &params[..bi], fv, pre_inline)?;
     if unused
         .iter()
         .any(|u| writes.iter().any(|w| mentions(w, *u)))
@@ -386,7 +415,7 @@ fn literal_pushes(
                     _ if n.starts_with("OpPush")
                         && a.len() == 2
                         && is_var(&a[0], *view)
-                        && scalar_expr(data, &a[1])
+                        && scalar_expr(data, &a[1], false)
                         && !mentions(&a[1], *view) =>
                     {
                         out.push(Value::Call(*op, vec![field.clone(), a[1].clone()]));
@@ -571,7 +600,7 @@ fn expand(
             Value::Block(b) if b.name == "Vector" => {
                 literal_args.insert(*p, a.clone());
             }
-            _ if scalar_expr(data, a) || literal(a) => {
+            _ if scalar_expr(data, a, false) || literal(a) => {
                 map.insert(*p, a.unspan().clone());
             }
             _ => return Err("an argument other than operators, a vector literal or a variable"),
@@ -710,7 +739,7 @@ fn admitted_sites(
 
 /// `@FR-R-CtorLiteral` over the whole program; answers the number of calls rewritten.
 pub fn rewrite_program(data: &mut Data, stores: &crate::database::Stores) -> usize {
-    if off() || data.open_world || data.observes_entries {
+    if !runs(data) {
         return 0;
     }
     let mut ctors: HashMap<u32, Ctor> = HashMap::new();
@@ -718,7 +747,7 @@ pub fn rewrite_program(data: &mut Data, stores: &crate::database::Stores) -> usi
         if data.def(d).def_type != DefType::Function || !data.def(d).name().starts_with("n_") {
             continue;
         }
-        match admit(data, d) {
+        match admit(data, d, false) {
             Ok(c) => {
                 ctors.insert(d, c);
             }

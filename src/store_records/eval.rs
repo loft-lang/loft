@@ -659,7 +659,7 @@ impl Run<'_> {
             u32::MAX,
             format!(
                 "`{name}` is a copy the code generator makes of a `{ty}`, which owns a droppable \
-                 and declares no OpCopy: the copy and its source each run the drop hook"
+                 and declares no `operator copy`: the copy and its source each run the drop hook"
             ),
         );
     }

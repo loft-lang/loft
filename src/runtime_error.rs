@@ -244,8 +244,8 @@ impl RuntimeErrorKind {
                 "a store was freed twice: {detail} (a defect in the loft compiler; please report it)"
             ),
             RuntimeErrorKind::ValueReleasedTwice { detail } => format!(
-                "a value was released twice: its OpDrop ran again on {detail} — by a call of \
-                 `OpDrop` in the program, or by a defect in the loft compiler (please report it)"
+                "a value was released twice: its `operator drop` ran again on {detail} — a defect \
+                 in the loft compiler (please report it)"
             ),
         }
     }
