@@ -865,10 +865,21 @@ fn branch_arm_stores(v: &Value, function: &Function, out: &mut Vec<u16>) {
                 out.push(*x);
             }
         }
+        // An arm's block whose tail is a block or a branch answers what that tail answers: a
+        // `??` inside an arm (`if p { f() ?? g() } else { h() }`) is a block ending in a branch
+        // whose default arm ends in its owner, and that owner is a store the local may hold
+        // (loft#2877, `@FR-H-FreeTwice`).  `LOFT_NO_ARM_TAIL_STORES=1` stops at the arm's block.
         Value::Block(bl) => {
-            if let Some(tail @ Value::If(..)) = bl.operators.last().map(Value::unspan) {
-                branch_arm_stores(tail, function, out);
-            } else {
+            match bl.operators.last().map(Value::unspan) {
+                Some(tail @ Value::If(..)) => branch_arm_stores(tail, function, out),
+                Some(tail @ (Value::Block(_) | Value::Var(_)))
+                    if crate::keys::arm_tail_stores() =>
+                {
+                    branch_arm_stores(tail, function, out);
+                }
+                _ => {}
+            }
+            if !matches!(bl.operators.last().map(Value::unspan), Some(Value::If(..))) {
                 for d in bl.result.depend() {
                     if !out.contains(&d) {
                         out.push(d);

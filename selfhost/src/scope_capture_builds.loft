@@ -1021,6 +1021,10 @@ fn branch_arm_stores(v: ir::Node, f: ir::Function, out: vector<integer>) {
         if tail is NdIf {
           tail_if = true;
           branch_arm_stores(tail, f, out);
+        } else if (tail is NdBlock || tail is NdVar) && env_variable("LOFT_NO_ARM_TAIL_STORES") == null {
+          // An arm's block whose tail is a block or a temp answers what that tail answers: a
+          // `??` inside an arm leaves its default arm's owner in the local (loft#2877).
+          branch_arm_stores(tail, f, out);
         }
       }
       if !tail_if {
