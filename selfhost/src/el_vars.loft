@@ -364,6 +364,10 @@ pub struct Vars {
   pub last_closure_w: integer = -1,
   pub clos_fn: vector<integer>,
   pub clos_w: vector<integer>,
+  // `Parser::closure_captures` (`@FR-L-CapTuple`): each closure record built and an outer
+  // local it captured, pairwise.
+  pub cap_of_w: vector<integer>,
+  pub cap_of_v: vector<integer>,
   // the cast being read is the left side of a `??`, which makes a narrowing one checked
   pub dn4_coalesce: boolean = false,
   // A `??`'s subject that is a text parse to an enum built nothing on the first pass: Rust's

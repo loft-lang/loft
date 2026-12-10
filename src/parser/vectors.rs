@@ -1104,6 +1104,9 @@ impl Parser {
                             *t = (**pointee).clone();
                         }
                     }
+                    if !self.first_pass {
+                        self.refuse_shared_capture_in_tuple(&values, &types);
+                    }
                     for (i, v) in values.iter_mut().enumerate() {
                         if !self.first_pass {
                             crate::parser::widen_bare_fn_ref(v, &types[i]);
@@ -2975,6 +2978,8 @@ or build a local and use that."
             if !displaced.is_empty() {
                 alloc_steps.splice(0..0, displaced);
             }
+            self.closure_captures
+                .insert((self.first_pass, self.context, w), captured_var_nrs.clone());
             self.last_closure_captured_vars = captured_var_nrs;
             // Block result: push d_nr (4B via OpConstInt) + closure DbRef (12B via OpVarRef).
             // Together these 16 bytes constitute the fn-ref slot value.
@@ -7741,6 +7746,88 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
         }
         true
+    }
+
+    /// `@FR-L-CapTuple` — the outer locals a tuple member's closure shares with its frame: a
+    /// lambda literal's or a fn local's captures, or the arguments a factory call captures.
+    /// Scalars are copied at the build (`@FR-L-CapScalar`), so only shared values count.  Only
+    /// a member that IS a closure, or a nested tuple holding one, counts: a call that answers
+    /// a plain value keeps nothing of the lambdas in its arguments.
+    fn tuple_member_captures(&self, member: &Value, tp: &Type) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        if !matches!(tp.base(), Type::Function(..) | Type::Tuple(_)) {
+            return out;
+        }
+        let of_record = |w: u16, out: &mut Vec<u16>| {
+            if let Some(cs) = self
+                .closure_captures
+                .get(&(self.first_pass, self.context, w))
+            {
+                out.extend(cs.iter().copied());
+            }
+        };
+        match member.unspan() {
+            Value::Var(f) => {
+                if let Some(w) = self.vars.closure_var_of(*f) {
+                    of_record(w, &mut out);
+                }
+            }
+            Value::Call(d, args)
+                if matches!(self.data.def(*d).returned().base(), Type::Function(..)) =>
+            {
+                for i in crate::capture_takeover::captured_params(&self.data, *d) {
+                    if let Some(Value::Var(x)) = args.get(i).map(Value::unspan) {
+                        out.push(*x);
+                    }
+                }
+            }
+            other => other.walk(&mut |n| {
+                if let Value::FnRef(_, w, _) = n
+                    && *w != u16::MAX
+                {
+                    of_record(*w, &mut out);
+                }
+            }),
+        }
+        out.retain(|v| {
+            *v < self.vars.count()
+                && !matches!(
+                    self.vars.tp(*v).base(),
+                    Type::Integer(..)
+                        | Type::Float
+                        | Type::Single
+                        | Type::Boolean
+                        | Type::Character
+                        | Type::Text(_)
+                        | Type::Enum(_, false, _)
+                )
+        });
+        out
+    }
+
+    /// `@FR-L-CapTuple` — refuse a tuple literal two of whose members are closures sharing one
+    /// captured value: a tuple's members are released separately, so no one of them can own it.
+    fn refuse_shared_capture_in_tuple(&mut self, values: &[Value], types: &[Type]) {
+        let mut seen: Vec<u16> = Vec::new();
+        for (m, tp) in values.iter().zip(types) {
+            let caps = self.tuple_member_captures(m, tp);
+            if let Some(&shared) = caps.iter().find(|c| seen.contains(c)) {
+                let name = self.vars.name(shared).to_string();
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "two closures in one tuple capture `{name}`: a tuple's members are released \
+                     separately, so they cannot share it — return one closure that takes a \
+                     selector argument, or a struct that holds `{name}` with methods"
+                );
+                return;
+            }
+            for c in caps {
+                if !seen.contains(&c) {
+                    seen.push(c);
+                }
+            }
+        }
     }
 
     pub(crate) fn refuse_capturing_closure_in_collection(&mut self) {

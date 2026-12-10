@@ -811,6 +811,8 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     relayed = cv < 0 && e.closure_var >= 0 && e.closure_rec >= 0;
     if cv >= 0 {
       el_vars::set_captured(vars, cv, "emit_lambda_code_in");
+      vars.cap_of_w += [w];
+      vars.cap_of_v += [cv];
     }
     if relayed {
       oa = attr_nr(el::def(e, e.closure_rec), oslot);

@@ -182,6 +182,15 @@ assert(add5(10) == 15, "the captured `n` survives the return");
   vectors take the unambiguous `xs += [elem]` push form).  Two closures that
   capture the same collection both mutate the one shared store (@PLN93 / #511).
 
+**Two closures over one value do not travel in one tuple.**  A tuple whose members
+include two closures that capture the same struct or collection is refused, whether
+the members are lambdas, fn locals or calls that answer a closure, and whether the
+tuple is returned or kept: a tuple's members are released one by one, so neither
+closure can be the one that frees the shared value (`@FR-L-CapTuple`).  Return one
+closure that takes a selector argument, or a struct that holds the value with plain
+methods.  Closures over different values, or over scalars (each closure keeps its own
+copy), are allowed.
+
 **Who frees a shared capture (#682).**  A struct-reference or collection capture
 travels as a DbRef, so exactly one owner must reclaim the store.  Which one depends
 on where the capture came from, and the language does the bookkeeping for you:

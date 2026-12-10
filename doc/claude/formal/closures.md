@@ -170,6 +170,16 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  and not only with its sibling: `if p { return |…| e.a; } return |…| e.a;`
                  builds one record inside the arm and one after it, never in opposite arms, and
                  the arm's return is what says the second cannot follow the first.
+  (L-CapTuple)   a tuple LITERAL with two or more closure members that capture one shared value
+                 is REFUSED.  A tuple's members are released one by one, so (L-CapOne) has no
+                 owner to pick: whichever member owned the value, a member released before the
+                 others would free it under them.  A member counts by what it captures, however
+                 it is spelled — a lambda literal, a fn local holding one, or a call to a
+                 function that answers a closure over its argument — and the tuple counts
+                 whether it is returned or kept in the frame.  A SCALAR capture is copied into
+                 each record (L-CapScalar) and is not shared.  The cures the refusal names: one
+                 closure that takes a selector argument, or a struct that holds the value with
+                 plain methods.
   (L-CapRef)     capturing a `&T` parameter (calls.md F-ParamRef) captures its POINTEE: the
                  `&` is a channel to the CALLER's slot, so the share-or-copy question is asked
                  of what it points at.  A `&S` / `&vector<τ>` is then SHARED by (L-CapHeap) —

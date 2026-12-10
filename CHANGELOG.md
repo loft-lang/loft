@@ -16,6 +16,13 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**Two closures over one value no longer travel in one tuple.**  `(fn() { v += [1]; },
+fn() -> integer { len(v) })`, and the same tuple built from fn locals or from calls that
+answer closures over `v`, is refused: the tuple's members are released separately, and the
+program freed `v` twice.  Return one closure that takes a selector argument, or a struct
+that holds `v` with plain methods.  Closures over different values, or over scalars, are
+unchanged.
+
 **A bind copies; `&` is the link.**  `c = o.inner`, `e = v[i]`, `e = v[i]?`, `a = vv[0]` and
 `e = first(s)` — and `u = t.next` on a recursive record — now give `c` its own value, as `d = v` always did: a write through `c` no longer
 reaches `o`, and a later write to `o.inner` no longer shows in `c` — in this function or in one it calls.  Write `c = &o.inner` where
