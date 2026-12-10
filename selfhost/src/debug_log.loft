@@ -1382,7 +1382,7 @@ fn emit_introspect_slots(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolea
   sops = scope::ops_of(b);
   r = "";
   for d in b.data.definitions {
-    if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") {
+    if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
     if !all_fns && report::is_stdlib(d.position.file) {
@@ -1405,7 +1405,7 @@ fn emit_introspect_types(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolea
   }
   r = "";
   for d in b.data.definitions {
-    if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") {
+    if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
     if !all_fns && report::is_stdlib(d.position.file) {
@@ -1445,7 +1445,7 @@ pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Strea
     } else if !all_fns {
       user_fns: vector<text> = [];
       for d in b.data.definitions {
-        if d.def_type == 1 && (d.name.starts_with("n_") || d.name.starts_with("t_")) && !d.name.starts_with("n___lambda_") && !report::is_stdlib(d.position.file) {
+        if d.def_type == 1 && (d.name.starts_with("n_") || d.name.starts_with("t_")) && !ir::def_label(d).starts_with("n___lambda_") && !report::is_stdlib(d.position.file) {
           user_fns += [d.name];
         }
       }

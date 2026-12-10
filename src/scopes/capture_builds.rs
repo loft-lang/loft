@@ -182,7 +182,7 @@ fn captured_only_by_confined(
     // or not (it is the cell's only owner): the frame's release would be a second one, and
     // the next pass's displaced record released the store again after the frame had handed
     // its number to the new cell (LOFT_POISON: the pass read a poisoned counter).
-    if matches!(function.tp(v).base(), Type::Reference(r, _) if data.def(*r).name.starts_with("__cell_"))
+    if matches!(function.tp(v).base(), Type::Reference(r, _) if data.def(*r).label().starts_with("__cell_"))
     {
         return false;
     }
@@ -195,7 +195,7 @@ fn captured_only_by_confined(
         let Type::Reference(record, _) = function.tp(w).base() else {
             continue;
         };
-        if !data.def(*record).name.starts_with("__closure_")
+        if !data.def(*record).label().starts_with("__closure_")
             || data.attr(*record, name) == usize::MAX
         {
             continue;
@@ -246,7 +246,7 @@ pub(super) fn escaping_record_holds(
             return false;
         };
         let record = *record;
-        if !data.def(record).name.starts_with("__closure_") {
+        if !data.def(record).label().starts_with("__closure_") {
             return false;
         }
         let a = data.attr(record, name);
@@ -298,7 +298,7 @@ pub(super) fn escaping_record_holds_buffer(
             return false;
         };
         let record = *record;
-        if !data.def(record).name.starts_with("__closure_") {
+        if !data.def(record).label().starts_with("__closure_") {
             return false;
         }
         let a = data.attr(record, function.name(capture));
@@ -747,7 +747,7 @@ pub(super) fn reassigned_join_capture_slot(
         let Type::Reference(record, _) = function.tp(w).base() else {
             continue;
         };
-        if !data.def(*record).name.starts_with("__closure_") {
+        if !data.def(*record).label().starts_with("__closure_") {
             continue;
         }
         if (0..data.attributes(*record)).any(|a| data.attr_name(*record, a) == name) {
@@ -794,7 +794,7 @@ pub(super) fn rebound_capture_slots(
         let Type::Reference(record, _) = function.tp(w).base() else {
             continue;
         };
-        if data.def(*record).name.starts_with("__closure_")
+        if data.def(*record).label().starts_with("__closure_")
             && built_with.pass_confined.contains(record)
             && (0..data.attributes(*record)).any(|a| data.attr_name(*record, a) == name)
         {
@@ -1004,7 +1004,7 @@ fn capture_is_adopted(data: &Data, function: &Function, builds: &CaptureBuilds, 
             continue;
         };
         let record = *record;
-        if !data.def(record).name.starts_with("__closure_") {
+        if !data.def(record).label().starts_with("__closure_") {
             continue;
         }
         for a in 0..data.attributes(record) {
@@ -1524,7 +1524,7 @@ pub(crate) fn has_owner_slot(data: &Data, function: &Function, v: u16) -> bool {
     (0..function.next_var()).any(|w| {
         is_record_local(function, w)
             && matches!(function.tp(w).base(), Type::Reference(rec, _)
-                if data.def(*rec).name.starts_with("__closure_")
+                if data.def(*rec).label().starts_with("__closure_")
                     && data.attr(*rec, &own) != usize::MAX)
     })
 }
@@ -1655,7 +1655,7 @@ fn adopting_record(data: &Data, function: &Function, c: u16) -> Option<u16> {
     (0..function.next_var()).find(|&w| {
         is_record_local(function, w)
             && matches!(function.tp(w).base(), Type::Reference(r, _)
-                if data.def(*r).name.starts_with("__closure_")
+                if data.def(*r).label().starts_with("__closure_")
                     && (0..data.attributes(*r)).any(|a| capture_name(data, *r, a) == name))
     })
 }

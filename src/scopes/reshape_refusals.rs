@@ -1169,7 +1169,7 @@ pub(super) fn def_reshape_hazards(
                     (Some(fv), c) => {
                         let g = function.written_name(fv);
                         let held = match c {
-                            Some(c) if c.name().starts_with("n___lambda_") => {
+                            Some(c) if c.label().starts_with("n___lambda_") => {
                                 format!("the lambda `{g}` holds")
                             }
                             Some(c) => format!("`{}`, which `{g}` holds,", c.original_name()),

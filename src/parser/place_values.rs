@@ -89,7 +89,7 @@ impl Parser {
             "place_value_twin",
         );
         self.data.definitions[t_nr as usize].code = body;
-        self.data.definitions[t_nr as usize].variables = tvars;
+        self.data.set_body(t_nr, tvars);
         self.data.def_used(t_nr);
         self.data.def_used(d_nr);
         t_nr

@@ -44,7 +44,7 @@ pub fn capture_attr_is_cascade_relevant(b: ir::Bundle, record: integer, a: integ
 pub fn frame_decided_cascades(b: ir::Bundle, records: vector<integer>) -> vector<boolean> {
   out: vector<boolean> = [for d in b.data.definitions { false }];
   for d in b.data.definitions {
-    if !d.name.starts_with("__closure_") || !scope_fn::has(records, d#index) {
+    if !ir::def_label(d).starts_with("__closure_") || !scope_fn::has(records, d#index) {
       continue;
     }
     relevant = false;
@@ -237,7 +237,7 @@ fn closure_record_of(b: ir::Bundle, f: ir::Function, w: integer) -> integer {
     return -1;
   }
   match scope_fn::tp(f, w) {
-    TyReference { n } => if b.data.definitions[n]!.name.starts_with("__closure_") { n } else { -1 },
+    TyReference { n } => if ir::def_label(b.data.definitions[n]!).starts_with("__closure_") { n } else { -1 },
     _ => -1
   }
 }
@@ -699,7 +699,7 @@ pub fn cascade_before_record_frees(b: ir::Bundle, ops: scope_scan::Ops, settled:
 fn holds_a_record(b: ir::Bundle, f: ir::Function) -> boolean {
   for v in 0..scope_fn::count(f) {
     match scope_fn::base(scope_fn::tp(f, v)) {
-      TyReference { n: r } => if b.data.definitions[r]!.name.starts_with("__closure_") && opt_names::drop_cascade_nr(b, r) != opt_names::NONE {
+      TyReference { n: r } => if ir::def_label(b.data.definitions[r]!).starts_with("__closure_") && opt_names::drop_cascade_nr(b, r) != opt_names::NONE {
         return true;
       },
       _ => {}
@@ -802,7 +802,7 @@ fn owed(b: ir::Bundle, rx: ReleaseOps, f: ir::Function, op: ir::Node) -> integer
         return -1;
       }
       match scope_fn::base(scope_fn::tp(f, v!)) {
-        TyReference { n: r } => if b.data.definitions[r]!.name.starts_with("__closure_") {
+        TyReference { n: r } => if ir::def_label(b.data.definitions[r]!).starts_with("__closure_") {
           c = opt_names::drop_cascade_nr(b, r);
           if c != opt_names::NONE {
             return v! * 4294967296 + c;
@@ -1295,10 +1295,10 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
       TyReference { n } => n,
       _ => -1
     };
-    if record < 0 || !b.data.definitions[record]!.name.starts_with("__closure_") {
+    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
       continue;
     }
-    united = b.data.definitions[record]!.name.starts_with("__closure_u_");
+    united = ir::def_label(b.data.definitions[record]!).starts_with("__closure_u_");
     for at in b.data.definitions[record]!.attributes {
       a = at#index;
       if !capture_attr_is_cascade_relevant(b, record, a) {
@@ -1404,7 +1404,7 @@ fn record_held_by_a_leaving_record(s: scope_scan::Scopes, b: ir::Bundle, f: ir::
 // this frame: its own store delivered, or held through a captured fn-ref by a record that is?
 pub fn closure_record_leaves_frame(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   closure = match scope_fn::base(scope_fn::tp(f, v)) {
-    TyReference { n: r } => b.data.definitions[r]!.name.starts_with("__closure_"),
+    TyReference { n: r } => ir::def_label(b.data.definitions[r]!).starts_with("__closure_"),
     _ => false
   };
   closure && (record_store_leaves_frame(s, b, f, v) || record_held_by_a_leaving_record(s, b, f, v))
@@ -1664,7 +1664,7 @@ pub fn closure_records_of_source(b: ir::Bundle, f: ir::Function, v: integer, out
         out += [w];
       }
     },
-    TyReference { n: record } => if b.data.definitions[record]!.name.starts_with("__closure_") && !scope_fn::has(out, v) {
+    TyReference { n: record } => if ir::def_label(b.data.definitions[record]!).starts_with("__closure_") && !scope_fn::has(out, v) {
       out += [v];
     },
     _ => {}
@@ -1777,7 +1777,7 @@ fn records_of_link_write(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, 
 pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, record: integer, a: integer) -> boolean {
   at = b.data.definitions[record]!.attributes[a]!;
   match scope_fn::base(at.typedef[0] ?? ir::TyVoid) {
-    TyReference { n: cell } => if cell >= 0 && b.data.definitions[cell]!.name.starts_with("__cell_") && scope_fn::var(f, at.name) >= 0 {
+    TyReference { n: cell } => if cell >= 0 && ir::def_label(b.data.definitions[cell]!).starts_with("__cell_") && scope_fn::var(f, at.name) >= 0 {
       return true;
     },
     _ => {}

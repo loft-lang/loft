@@ -986,7 +986,7 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
   // empty in the new one.
   releases: vector<ir::Node> = [];
   unwritten: vector<integer> = [];
-  if starts_with(el::def(e, rd).name, "__closure_u_") {
+  if starts_with(ir::def_label(el::def(e, rd)), "__closure_u_") {
     written: vector<integer> = [];
     for op in bl.operators {
       match el_ir::unspan(op) {
@@ -1078,8 +1078,8 @@ pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
     return;
   }
   union = ra;
-  if !starts_with(el::def(e, ra).name, "__closure_u_") {
-    union = el::add_def(e, "__closure_u_{el::def(e, ra).name}", el::def(e, ra).position, el::DT_STRUCT);
+  if !starts_with(ir::def_label(el::def(e, ra)), "__closure_u_") {
+    union = el::add_made_def(e, "__closure_u_{el::def(e, ra).name}", el::def(e, ra).position, el::DT_STRUCT);
     e.b.data.definitions[union].returned = [ir::TyReference { n: union, dep: [] }];
     merge_closure_attrs(e, union, ra, a);
   }
@@ -4715,7 +4715,7 @@ fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, list:
   for k in len(list)..np {
     ka = el::def(e, d).attributes[k];
     kv = if ka == null { ir::NdNull } else { el_ir::unspan(ka!.value[0] ?? ir::NdNull) };
-    khoist = match kv { NdCall { def_nr: hdn, args: hda } => len(hda) == 0 && starts_with(el::def(e, hdn).name, "n___dflt_"), _ => false };
+    khoist = match kv { NdCall { def_nr: hdn, args: hda } => len(hda) == 0 && starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_"), _ => false };
     if !(kv is NdInt || kv is NdLong || kv is NdFloat || kv is NdSingle || kv is NdBoolean || kv is NdText || khoist) {
       return false;
     }
@@ -4723,7 +4723,7 @@ fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, list:
   for k in len(list)..np {
     ka = el::def(e, d).attributes[k]!;
     kv = el_ir::unspan(ka.value[0] ?? ir::NdNull);
-    khd = match kv { NdCall { def_nr: hdn, args: hda } => if len(hda) == 0 && starts_with(el::def(e, hdn).name, "n___dflt_") { hdn } else { -1 }, _ => -1 };
+    khd = match kv { NdCall { def_nr: hdn, args: hda } => if len(hda) == 0 && starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_") { hdn } else { -1 }, _ => -1 };
     if khd >= 0 {
       khc = el_ex_call::call_args(e, vars, khd, [], []);
       list += [if khc == null { ir::NdNull } else { khc!.code }];

@@ -489,7 +489,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // heap result otherwise keeps the type its return path gave the tail.
   // (A variant the tail answers is of the enum the result names: `-> Own?` over a `Borrowed`.)
   nullable_over_tail = match result { TyOptional { inner } => (el_types::is_equal(e, el_types::without_deps(inner), el_types::without_deps(b.tp)) || (el_ex_deliver::variant_parent(e, b.tp) >= 0 && el_ex_deliver::variant_parent(e, b.tp) == el_types::struct_enum_def(inner))) && !(b.tp is TyOptional), _ => false };
-  variant_over_tail = starts_with(dd.name, "n___lambda_") && !(result is TyOptional) && len(el_types::deps(result)) == 0 && el_ex_deliver::variant_parent(e, b.tp) >= 0 && el_ex_deliver::variant_parent(e, b.tp) == el_types::struct_enum_def(result);
+  variant_over_tail = starts_with(ir::def_label(dd), "n___lambda_") && !(result is TyOptional) && len(el_types::deps(result)) == 0 && el_ex_deliver::variant_parent(e, b.tp) >= 0 && el_ex_deliver::variant_parent(e, b.tp) == el_types::struct_enum_def(result);
   // (A tuple tail of another spelling than the declared one — an `if` its arms joined to a
   // narrower spelling, `(integer?, integer)` under `-> (u8?, u8)`, or a literal `(1, 2)` under
   // `-> (integer?, integer)` — types the body as the declared tuple: `block_result`.)
@@ -575,7 +575,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
   }
   // (A boxed tuple's body is delivered above: none of the record delivery below applies.)
-  lambda = !place_ret && starts_with(el::def(e, e.context).name, "n___lambda_");
+  lambda = !place_ret && starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_");
   rb = if btd >= 0 { -1 } else if lambda && !e.first_pass && el_vars::var(vars, "__retbuf", el_vars::Made) < 0 { el_ex_null::return_buffer(e, vars) } else { el_vars::var(vars, "__retbuf", el_vars::Made) };
   // A lambda answering a record has no buffer on the first pass (it is reserved between the
   // passes): a parameter at its tail is what the result borrows, by attribute number.
@@ -1389,7 +1389,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         }
         // (A hoisted default's body is typed by the buffer as it is named now, not by the
         // retired placeholder: `default_value_fn` types it after the delivery.)
-        brb = if (starts_with(el::def(e, e.context).name, "n___dflt_") || el::def(e, e.context).name.contains("___dflt_")) && el_ex_null::return_buffer(e, vars) >= 0 { el_ex_null::return_buffer(e, vars) } else { rb };
+        brb = if (starts_with(ir::def_label(el::def(e, e.context)), "n___dflt_") || ir::def_label(el::def(e, e.context)).contains("___dflt_")) && el_ex_null::return_buffer(e, vars) >= 0 { el_ex_null::return_buffer(e, vars) } else { rb };
         if len(bl.operators) > 0 {
           bl.result = [if used_ret_join { result } else { el_types::with_deps(el_types::without_deps(result), [brb]) }];
         }
@@ -1470,7 +1470,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   }
   // A hoisted default's record body is typed by its buffer as that variable is named now
   // (`default_value_fn` types the block after the delivery), not in attribute numbering.
-  if !e.first_pass && (starts_with(el::def(e, e.context).name, "n___dflt_") || el::def(e, e.context).name.contains("___dflt_")) && el_types::base(result) is TyReference && el_ex_null::return_buffer(e, vars) >= 0 && attr_nr(el::def(e, e.context), "__retbuf") < 0 {
+  if !e.first_pass && (starts_with(ir::def_label(el::def(e, e.context)), "n___dflt_") || ir::def_label(el::def(e, e.context)).contains("___dflt_")) && el_types::base(result) is TyReference && el_ex_null::return_buffer(e, vars) >= 0 && attr_nr(el::def(e, e.context), "__retbuf") < 0 {
     code = el_ex_null::block_typed(code, el_types::with_deps(el_types::without_deps(result), [el_ex_null::return_buffer(e, vars)]));
   }
   fin = finish_body(e, vars, code);
@@ -2151,7 +2151,7 @@ fn place_param(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
 // pass 2) is not ported, so a body it may rewrite is refused rather than answered unpromoted.
 pub fn work_buffer_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
   d = el::def(e, e.context);
-  if d.name == "n_main" || starts_with(d.name, "n___lambda_") {
+  if d.name == "n_main" || starts_with(ir::def_label(d), "n___lambda_") {
     return false;
   }
   authored = false;
@@ -2343,7 +2343,7 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       }
       // (…and a lambda's compiler temp on the first pass too, once the lambda holds a hidden text
       // buffer — its `__work_ret`, or a local a `return` promoted: the temp is copied into it.)
-      if e.first_pass && starts_with(el::def(e, d).name, "n___lambda_") && starts_with(el_vars::label(vars, v), "_") && len([for pa2 in el::def(e, d).attributes if pa2.hidden && ((pa2.typedef[0] ?? ir::TyVoid) is TyRefVar) { pa2 }]) > 0 {
+      if e.first_pass && starts_with(ir::def_label(el::def(e, d)), "n___lambda_") && starts_with(el_vars::label(vars, v), "_") && len([for pa2 in el::def(e, d).attributes if pa2.hidden && ((pa2.typedef[0] ?? ir::TyVoid) is TyRefVar) { pa2 }]) > 0 {
         continue;
       }
       na = el::attribute(nm, stack);
@@ -2361,7 +2361,7 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
   // P227: every text-returning LAMBDA carries one hidden `&text` work buffer, `__work_ret`, so
   // the fn-ref dispatch hands every such lambda exactly one — made on the first pass where the
   // body promoted none, found again on the second.
-  if starts_with(el::def(e, d).name, "n___lambda_") {
+  if starts_with(ir::def_label(el::def(e, d)), "n___lambda_") {
     held = false;
     for ha in el::def(e, d).attributes {
       if ha.hidden && (ha.typedef[0]) is TyRefVar && own::attr_label(ha) != "__work_ret" {

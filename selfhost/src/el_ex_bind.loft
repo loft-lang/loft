@@ -334,7 +334,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   // its own minted (`OpClearVector`, `OpAppendVector`).
   // (From a FIELD's read, or a lambda's grown buffer: a copy of another vector local in a plain
   // function keeps its own store in Rust, the buffer filled at the tail.)
-  if !e.first_pass && (field_read || starts_with(el::def(e, e.context).name, "n___lambda_")) && param && hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
+  if !e.first_pass && (field_read || starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_")) && param && hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
     bnm = el_types::elem_name(e, elm);
     brec = match el_types::base(elm) {
       TyReference { n } => el::def(e, n).known_type,

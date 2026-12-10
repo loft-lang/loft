@@ -454,7 +454,7 @@ fn read_data_with(stores: &Stores, root: DbRef, bodies: bool) -> Data {
             if let Some(c) = data
                 .definitions
                 .iter()
-                .position(|c| c.name == name && c.source == source)
+                .position(|c| c.made && c.name == name && c.source == source)
             {
                 data.definitions[i as usize].literal_const = c as u32;
             }
@@ -786,6 +786,7 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
             for &[a, b, c, d] in evs.as_chunks::<4>().0 {
                 f.add_ref_evacuation(a, b, c, d);
             }
+            f.made_def = r.field_bool(stores, ds::DEF_MADE);
             f
         },
         attributes,
@@ -835,6 +836,7 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
         returned_const: r.field_bool(stores, ds::DEF_RETURNED_CONST), // @FR-Const-Foreign
         returned_ref: r.field_bool(stores, ds::DEF_RETURNED_REF),     // @FR-B-RefType-Return
         test_mark: r.field_bool(stores, ds::DEF_TEST_MARK),           // @FR-F-Test
+        made: r.field_bool(stores, ds::DEF_MADE),                     // C23-R7
         returned_ref_param: u16::MAX,
         returned_ref_ool: false,
         store_facts: r.field_str(stores, ds::DEF_STORE_FACTS).to_string(), // @PLN237

@@ -431,7 +431,7 @@ fn shared_vector(e: el::El, t: integer, name: text) -> ir::TypeT? {
 fn cascade_shared_vectors(e: el::El, t: integer, h: Hook) -> vector<integer> {
   r: vector<integer> = [];
   d = el::def(e, t);
-  if !starts_with(d.name, "__closure_") || d.known_type == el::NO_TYPE {
+  if !starts_with(ir::def_label(d), "__closure_") || d.known_type == el::NO_TYPE {
     return r;
   }
   for a in d.attributes {
@@ -616,7 +616,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
     // the holder's end runs none of its hooks.  A closure record's capture is one it owns: its
     // release stays unconditional.
     pointer = match el_types::base(at.typedef[0] ?? ir::TyVoid) { TyReference { n: _, dep: pd } => pd.contains(el_types::MARKER), _ => false };
-    if !h.forward && pointer && !starts_with(el::def(e, t).name, "__closure_") {
+    if !h.forward && pointer && !starts_with(ir::def_label(el::def(e, t)), "__closure_") {
       call = el_ir::v_if(el::cl(e, "OpDistinctStore", [field!, me]), ir::NdNull, call);
     }
     ops += [el_ir::v_if(live, call, ir::NdNull)];
@@ -647,7 +647,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
       held = match el_types::base(el::def(e, t).attributes[a]!.typedef[0] ?? ir::TyVoid) { TyReference { n: hn } => hn, _ => -1 };
       // (An adopted closure RECORD — a captured function value's whose lambda is known —
       // releases what it adopted through its own cascade first.)
-      if held >= 0 && starts_with(el::def(e, held).name, "__closure_") {
+      if held >= 0 && starts_with(ir::def_label(el::def(e, held)), "__closure_") {
         hc = target(e, held, h);
         if hc >= 0 {
           release += [ir::NdCall { def_nr: hc, args: [slot] }];
@@ -687,7 +687,7 @@ fn any_closure_drop(e: el::El, h: Hook) -> boolean {
 fn cascade_fn_fields(e: el::El, t: integer) -> vector<integer> {
   r: vector<integer> = [];
   d = el::def(e, t);
-  if d.def_type != el::DT_STRUCT || starts_with(d.name, "__closure_") || d.known_type == el::NO_TYPE {
+  if d.def_type != el::DT_STRUCT || starts_with(ir::def_label(d), "__closure_") || d.known_type == el::NO_TYPE {
     return r;
   }
   for a in d.attributes {
@@ -710,7 +710,7 @@ fn cascade_fn_fields(e: el::El, t: integer) -> vector<integer> {
 fn cascade_captures(e: el::El, t: integer) -> vector<integer> {
   r: vector<integer> = [];
   d = el::def(e, t);
-  if d.def_type != el::DT_STRUCT || !starts_with(d.name, "__closure_") || d.known_type == el::NO_TYPE {
+  if d.def_type != el::DT_STRUCT || !starts_with(ir::def_label(d), "__closure_") || d.known_type == el::NO_TYPE {
     return r;
   }
   for a in d.attributes {

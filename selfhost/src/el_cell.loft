@@ -64,7 +64,7 @@ pub fn cell_name(e: el::El, t: ir::TypeT) -> text {
 // `boxed_cell_def`: the cell a type points at, or -1 — the one home for "is this a boxed scalar?".
 pub fn cell_of(e: el::El, t: ir::TypeT) -> integer {
   match t {
-    TyReference { n, dep: _ } => if n >= 0 && starts_with(el::def(e, n).name, "__cell_") { n } else { -1 },
+    TyReference { n, dep: _ } => if n >= 0 && starts_with(ir::def_label(el::def(e, n)), "__cell_") { n } else { -1 },
     _ => -1
   }
 }
@@ -76,11 +76,11 @@ pub fn ensure_cell(e: el::El, t: ir::TypeT, pos: ir::Position) -> integer {
   if nm == "" {
     return -1;
   }
-  d = el::def_nr(e, nm);
+  d = el::made_nr(e, nm);
   if d >= 0 {
     return d;
   }
-  d = el::add_def(e, nm, pos, el::DT_STRUCT);
+  d = el::add_made_def(e, nm, pos, el::DT_STRUCT);
   e.b.data.definitions[d].returned = [ir::TyReference { n: d, dep: [] }];
   vt = value_type(t);
   a = el::attribute("value", vt);
@@ -110,7 +110,7 @@ pub fn flip(e: el::El, vars: el_vars::Vars) -> vector<ir::Node> {
     if v < 0 || cell_of(e, el_vars::tp(vars, v)) >= 0 {
       continue;
     }
-    cd = el::def_nr(e, cell_name(e, el_vars::tp(vars, v)));
+    cd = el::made_nr(e, cell_name(e, el_vars::tp(vars, v)));
     if cd < 0 {
       continue;
     }

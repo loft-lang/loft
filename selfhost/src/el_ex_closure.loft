@@ -70,13 +70,13 @@ fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<int
     el::refuse(e, why);
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  root = el::lambda_root(el::def(e, e.context).name);
+  root = el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made);
   lk = el::lambda_take(e, root);
   nm = "n___lambda_{root}_{lk}";
   rec_nm = "__closure_{root}_{lk}";
   vars.lambdas += 1;
   vars.lambda_recs += [rec_nm];
-  if e.first_pass && el::def_nr(e, nm) < 0 {
+  if e.first_pass && el::made_nr(e, nm) < 0 {
     own: vector<text> = names;
     for pn in params {
       match e.p.nodes[pn] {
@@ -85,7 +85,7 @@ fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<int
       }
     }
     cnames = captured_names(e, vars, body!, own);
-    ld = el::add_def(e, nm, el::pos_at(e, lambda_after(e, at, if ret != null { ret } else { ret_at }, body)), el::DT_FUNCTION);
+    ld = el::add_made_def(e, nm, el::pos_at(e, lambda_after(e, at, if ret != null { ret } else { ret_at }, body)), el::DT_FUNCTION);
     // Rust reads the refused lambda's body, so the lambdas nested in it are registered where they
     // are met, before this one's closure record (which follows the body's end).
     otyped: vector<el::Capture> = [];
@@ -240,8 +240,8 @@ fn register_nested_lambdas(e: el::El, vars: el_vars::Vars, n: integer, root: tex
               _ => {}
             }
           }
-          if e.first_pass && el::def_nr(e, nm) < 0 {
-            ld = el::add_def(e, nm, el::pos_at(e, lambda_after(e, lat, lret, lb)), el::DT_FUNCTION);
+          if e.first_pass && el::made_nr(e, nm) < 0 {
+            ld = el::add_made_def(e, nm, el::pos_at(e, lambda_after(e, lat, lret, lb)), el::DT_FUNCTION);
             register_nested_lambdas(e, vars, lb!, root, scope + own + scope_names(e, lb!), ntyped);
             ncap = names_captured_in(e, vars, lb!, own, scope);
             if len(ncap) > 0 {
@@ -260,7 +260,7 @@ fn register_nested_lambdas(e: el::El, vars: el_vars::Vars, n: integer, root: tex
                 e.b.data.definitions[ld].closure_record = rd;
               } else {
                 end = match e.p.nodes[lb!] { SBlock { end: be } => be, _ => 0 };
-                rd = el::add_def(e, rec_nm, el::pos_at(e, end + 1), el::DT_STRUCT);
+                rd = el::add_made_def(e, rec_nm, el::pos_at(e, end + 1), el::DT_STRUCT);
                 e.b.data.definitions[rd].returned = [ir::TyReference { n: rd, dep: [] }];
                 e.b.data.definitions[ld].closure_record = rd;
               }
@@ -419,7 +419,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           if vars.vars[cv].argument && !withdrawn && (vars.vars[cv].value_const || el_vars::tp(vars, cv) is TyRefVar || hidden_param(e, vars, cv)) {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a parameter written by it", ret_at: ret);
           }
-          if starts_with(el::def(e, e.context).name, "n___lambda_") || starts_with(el::def(e, e.context).name, "__lambda_") {
+          if starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a lambda's local written by a nested lambda", ret_at: ret);
           }
           written += [c];
@@ -456,7 +456,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       }
       // (`next_lambda_name`: numbered in the enclosing FUNCTION's sequence, a lambda inside a
       // lambda as its sibling — `__lambda_f_1` beside `__lambda_f_0`.)
-      root = if e.context < 0 { "" } else { el::lambda_root(el::def(e, e.context).name) };
+      root = if e.context < 0 { "" } else { el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made) };
       lk = el::lambda_take(e, root);
       nm = if root == "" { "__lambda_{lk}" } else { "__lambda_{root}_{lk}" };
       rec_nm = if root == "" { "__closure_{lk}" } else { "__closure_{root}_{lk}" };
@@ -474,9 +474,9 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       e.captures = caps;
       // (A lambda written into a fn field beside another shares that field's UNION record,
       // `unite_field_closure_records`: its captures are read at the union's positions.)
-      own_ld = el::def_nr(e, "n_{nm}");
+      own_ld = el::made_nr(e, "n_{nm}");
       united = if own_ld >= 0 && el::def(e, own_ld).closure_record != el::NONE { el::def(e, own_ld).closure_record } else { -1 };
-      e.closure_rec = if len(caps) > 0 && !e.first_pass { if united >= 0 { united } else { el::def_nr(e, rec_nm) } } else { -1 };
+      e.closure_rec = if len(caps) > 0 && !e.first_pass { if united >= 0 { united } else { el::made_nr(e, rec_nm) } } else { -1 };
       // `resolve_forward_captures`: a field pass 1 left `Unknown(0)` takes the capture's pass-2
       // type, and the record is laid out here, before the body reads it (`lay_out_late`).
       if e.closure_rec >= 0 {
@@ -501,13 +501,13 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         el_schema::lay_out_late(e, fr);
       }
       e.closure_var = -1;
-      key = el_definitions::parse_function(e, at, nm, params, ret, body, ret_const: ret_const, short_names: if short { names } else { [] }, hint: hint, short: short, ret_amp: ret_amp);
+      key = el_definitions::parse_function(e, at, nm, params, ret, body, made: true, ret_const: ret_const, short_names: if short { names } else { [] }, hint: hint, short: short, ret_amp: ret_amp);
       e.captures = saved_caps;
       e.closure_rec = saved_rec;
       e.closure_var = saved_var;
       e.context = ctx;
       e.type_vars = tvs;
-      d = if key == "" { -1 } else { el::def_nr(e, key) };
+      d = if key == "" { -1 } else { el::made_nr(e, key) };
       if d < 0 {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -654,7 +654,7 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
   for c in caps {
     cells += [if written.contains(c.name) { el_cell::ensure_cell(e, c.tp, el::pos_at(e, end + 1)) } else { -1 }];
   }
-  rd = el::add_def(e, rec_nm, el::pos_at(e, end + 1), el::DT_STRUCT);
+  rd = el::add_made_def(e, rec_nm, el::pos_at(e, end + 1), el::DT_STRUCT);
   e.b.data.definitions[rd].returned = [ir::TyReference { n: rd, dep: [] }];
   for c in caps {
     ensure_tuple_defs(e, c.tp, el::pos_at(e, end + 1));
@@ -738,7 +738,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     }
     return ex(ir::NdNull, lambda_value_type(e, d));
   }
-  rd = el::def_nr(e, rec_nm);
+  rd = el::made_nr(e, rec_nm);
   // (A fn field's union record stands in for the lambda's own.)
   if el::def(e, d).closure_record >= 0 && el::def(e, d).closure_record != el::NONE {
     rd = el::def(e, d).closure_record;
@@ -912,11 +912,11 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
 // `Parser::fn_record_def` (loft#1869): the record type a captured function value's closure half
 // is typed with when the lambda it holds is a run-time fact; it owns nothing.
 pub fn fn_record_def(e: el::El, pos: ir::Position) -> integer {
-  d = el::def_nr(e, "__fn_record");
+  d = el::made_nr(e, "__fn_record");
   if d >= 0 {
     return d;
   }
-  d = el::add_def(e, "__fn_record", pos, el::DT_STRUCT);
+  d = el::add_made_def(e, "__fn_record", pos, el::DT_STRUCT);
   e.b.data.definitions[d].returned = [ir::TyReference { n: d, dep: [] }];
   d
 }
@@ -1028,8 +1028,8 @@ fn forward_capture(e: el::El, vars: el_vars::Vars, c: text) -> boolean {
   if e.context < 0 {
     return false;
   }
-  froot = el::lambda_root(el::def(e, e.context).name);
-  rd = el::def_nr(e, "__closure_{froot}_{el::lambda_peek(e, froot)}");
+  froot = el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made);
+  rd = el::made_nr(e, "__closure_{froot}_{el::lambda_peek(e, froot)}");
   if rd < 0 {
     return false;
   }

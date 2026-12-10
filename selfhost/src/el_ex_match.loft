@@ -2203,7 +2203,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     out = fixed_arms;
     result = if nullable || result is TyOptional { ir::TyOptional { inner: rt } } else { rt };
   }
-  if len(vars.cursor) == 0 && starts_with(el::def(e, e.context).name, "n___lambda_") && !bind && is_tail_match && el_types::base(result) is TyReference {
+  if len(vars.cursor) == 0 && starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") && !bind && is_tail_match && el_types::base(result) is TyReference {
     lam_nullable = false;
     lam_arms: vector<SMArm> = [];
     for a in out {

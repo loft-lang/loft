@@ -277,7 +277,7 @@ pub fn has_owner_slot(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   for w in 0..scope_fn::count(f) {
     if is_record_local(f, w) {
       rec = reference_def(f, w);
-      if rec >= 0 && b.data.definitions[rec]!.name.starts_with("__closure_") && attr(b, rec, own_name) >= 0 {
+      if rec >= 0 && ir::def_label(b.data.definitions[rec]!).starts_with("__closure_") && attr(b, rec, own_name) >= 0 {
         return true;
       }
     }
@@ -327,7 +327,7 @@ fn captured_only_by_confined(b: ir::Bundle, f: ir::Function, builds: CaptureBuil
     return false;
   }
   match scope_fn::base(scope_fn::tp(f, v)) {
-    TyReference { n: r } => if b.data.definitions[r]!.name.starts_with("__cell_") {
+    TyReference { n: r } => if ir::def_label(b.data.definitions[r]!).starts_with("__cell_") {
       return false;
     },
     _ => {}
@@ -342,7 +342,7 @@ fn captured_only_by_confined(b: ir::Bundle, f: ir::Function, builds: CaptureBuil
       TyReference { n } => n,
       _ => -1
     };
-    if record < 0 || !b.data.definitions[record]!.name.starts_with("__closure_") || attr(b, record, nm) < 0 {
+    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") || attr(b, record, nm) < 0 {
       continue;
     }
     if !scope_fn::has(builds.pass_confined, record) {
@@ -369,7 +369,7 @@ pub fn escaping_record_holds(b: ir::Bundle, f: ir::Function, d_nr: integer, witn
       continue;
     }
     match scope_fn::tp(f, w) {
-      TyReference { n: record } => if b.data.definitions[record]!.name.starts_with("__closure_") {
+      TyReference { n: record } => if ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
         a = attr(b, record, nm);
         if a >= 0 && scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) {
           return true;
@@ -391,7 +391,7 @@ pub fn escaping_record_holds_buffer(s: scope_scan::Scopes, b: ir::Bundle, f: ir:
       continue;
     }
     match scope_fn::tp(f, record_var) {
-      TyReference { n: record } => if b.data.definitions[record]!.name.starts_with("__closure_") {
+      TyReference { n: record } => if ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
         a = attr(b, record, scope_fn::name(f, capture));
         if a >= 0 && scope_capture_adoption::record_adopts_capture(b, f, builds, record, a) && scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) {
           return true;
@@ -475,7 +475,7 @@ fn capture_is_adopted(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, c: 
       TyReference { n } => n,
       _ => -1
     };
-    if record < 0 || !b.data.definitions[record]!.name.starts_with("__closure_") {
+    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
       continue;
     }
     for at in b.data.definitions[record]!.attributes {
@@ -548,7 +548,7 @@ pub fn reassigned_join_capture_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir:
       TyReference { n } => n,
       _ => -1
     };
-    if record < 0 || !b.data.definitions[record]!.name.starts_with("__closure_") {
+    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
       continue;
     }
     if attr(b, record, nm) >= 0 {
@@ -575,7 +575,7 @@ pub fn rebound_capture_slots(b: ir::Bundle, f: ir::Function, builds: CaptureBuil
       continue;
     }
     match scope_fn::base(scope_fn::tp(f, w)) {
-      TyReference { n: record } => if b.data.definitions[record]!.name.starts_with("__closure_") && scope_fn::has(builds.pass_confined, record) && attr(b, record, nm) >= 0 {
+      TyReference { n: record } => if ir::def_label(b.data.definitions[record]!).starts_with("__closure_") && scope_fn::has(builds.pass_confined, record) && attr(b, record, nm) >= 0 {
         slots += [w * 65536 + scope_handles::position(b, b.data.definitions[record]!.known_type, nm)];
       },
       _ => {}

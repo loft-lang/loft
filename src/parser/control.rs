@@ -918,7 +918,7 @@ impl Parser {
             && self
                 .data
                 .def(self.context)
-                .name()
+                .label()
                 .starts_with("n___lambda_")
     }
 
@@ -8124,7 +8124,7 @@ impl Parser {
     fn holds_text_work_buf(&self) -> bool {
         self.data
             .def(self.context)
-            .name()
+            .label()
             .starts_with("n___lambda_")
             && self.data.def(self.context).text_work_buffers() > 0
     }
@@ -8273,7 +8273,7 @@ impl Parser {
             let is_lambda = self
                 .data
                 .def(self.context)
-                .name()
+                .label()
                 .starts_with("n___lambda_");
             if self.first_pass && is_lambda && !self.holds_text_work_buf() {
                 let work_tp = Type::RefVar(Box::new(Type::Text(Deps::none())));

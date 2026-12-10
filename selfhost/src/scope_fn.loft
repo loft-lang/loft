@@ -531,10 +531,11 @@ pub fn copy_var(v: ir::Variable) -> ir::Variable {
   n
 }
 
-// port: data.rs fn def_nr — the definition named `nm`, -1 for none.
+// port: data.rs fn def_nr — the definition named `nm`, -1 for none; a made one is not found by
+// name (C23-R7).
 pub fn def_nr(b: ir::Bundle, nm: text) -> integer {
   for d in b.data.definitions {
-    if d.name == nm {
+    if d.name == nm && !d.made {
       return d#index;
     }
   }

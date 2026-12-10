@@ -210,7 +210,7 @@ fn trace_copy_verdicts(
     data: &Data,
     out: &HashMap<u16, Disturbance>,
 ) {
-    let d_nr = data.def_nr(&function.name);
+    let d_nr = data.fn_def_nr(function);
     let fname = if d_nr == u32::MAX {
         function.name.clone()
     } else {
@@ -821,7 +821,7 @@ impl ViewWalk<'_> {
         } else {
             (HashMap::default(), HashMap::default())
         };
-        let d_nr = data.def_nr(&function.name);
+        let d_nr = data.fn_def_nr(function);
         let param_aliases: HashMap<u16, Vec<u16>> = (0..function.count())
             .filter(|&v| function.is_argument(v))
             .filter_map(|v| {

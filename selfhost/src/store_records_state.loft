@@ -1033,7 +1033,7 @@ pub fn cascade_frees(r: Run, sk: integer) -> vector<integer>? {
     if cd < 0 || cd >= len(r.b.data.definitions) {
       continue;
     }
-    nm = r.b.data.definitions[cd]!.name;
+    nm = ir::def_label(r.b.data.definitions[cd]!);
     if !nm.starts_with("__closure_") {
       continue;
     }
@@ -1058,7 +1058,7 @@ pub fn cascade_frees(r: Run, sk: integer) -> vector<integer>? {
     return null;
   }
   for d in r.b.data.definitions {
-    if d.known_type == rec_tp && d.name.starts_with("__closure_") {
+    if d.known_type == rec_tp && ir::def_label(d).starts_with("__closure_") {
       drop_nm = "t_{len(d.name)}{d.name}_OpDropAll";
       dd = scope_fn::def_nr(r.b, drop_nm);
       if dd < 0 || len(r.b.data.definitions[dd]!.code) == 0 {

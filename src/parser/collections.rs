@@ -6545,7 +6545,7 @@ use #count instead"
         );
         let wrapper_d_nr = self
             .data
-            .add_def(&wrapper_name, &wrapper_pos, DefType::Function);
+            .add_made_def(&wrapper_name, &wrapper_pos, DefType::Function);
         let _ = self
             .data
             .add_attribute(&mut self.lexer, wrapper_d_nr, "t", tuple_tp.clone());
@@ -6711,7 +6711,7 @@ use #count instead"
         };
         let body = v_block(ops, ret_type.clone(), "destructure_wrapper");
         self.data.definitions[wrapper_d_nr as usize].code = body;
-        self.data.definitions[wrapper_d_nr as usize].variables = wrapper_vars;
+        self.data.set_body(wrapper_d_nr, wrapper_vars);
         self.data.def_used(wrapper_d_nr);
 
         (wrapper_d_nr, ret_type, extra_vals, extra_types)
@@ -7194,11 +7194,13 @@ use #count instead"
         // `add_fn` mangles to `n_<name>`, so the lookup has to spell the MANGLED name —
         // asking for the source name found nothing on the second pass and minted a
         // `#dup`, which the H5 cross-pass guard reports as a real divergence.
-        let existing = self.data.def_nr(PAR_MARKER_FN);
+        let existing = self.data.made_nr(PAR_MARKER_FN);
         if existing != u32::MAX {
             return existing;
         }
-        let d_nr = self.data.add_fn(&mut self.lexer, "__par_template", &[]);
+        let d_nr = self
+            .data
+            .add_made_fn(&mut self.lexer, "__par_template", &[]);
         if d_nr != u32::MAX {
             // VOID, so the emitted stub is valid Rust.  It is never called: every
             // monomorph replaces the marker before anything reads the body again, and a

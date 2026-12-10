@@ -1504,7 +1504,7 @@ fn member_writes(e: el::El, code: ir::Node, p: integer, aliases: vector<integer>
   hit = match el_ir::unspan(code) {
     NdCall { def_nr, args } => {
       callee = el::def(e, def_nr);
-      if starts_with(callee.name, "n___lambda_") {
+      if starts_with(ir::def_label(callee), "n___lambda_") {
         return true;
       }
       first = opt_length::writes_first(callee.name);

@@ -5028,6 +5028,11 @@ pub struct Definition {
     /// @FR-F-Test (C23-R10) — written `#test`: a zero-parameter function the test runner and a
     /// program without `main` run as a test.  Persisted through the IR store (`DEF_TEST_MARK`).
     pub test_mark: bool,
+    /// C23-R7 — the compiler made this definition (a lambda, its closure record, a parameter
+    /// default's function, ...): it is filed under [`made_key`] in the name index, so no name a
+    /// program writes reaches it, and a program may define the same name for itself.
+    /// Persisted through the IR store (`DEF_MADE`).
+    pub made: bool,
     /// @PLN182 — written `operator` in place of `fn`: a call of this method is what an
     /// operator form on its `self` type reaches (`a < b` → `compare`).  A plain `fn` of the
     /// same name is an ordinary method.  Persisted through the IR store (`DEF_OPERATOR_FORM`), so
@@ -5105,7 +5110,7 @@ impl Definition {
     /// collection it built (@PLN206 D31).  Every runner's selection asks this one question.
     #[must_use]
     pub fn is_compiler_written_fn(&self) -> bool {
-        self.name.starts_with("n___lambda_") || self.name.starts_with("n___dflt_")
+        self.label().starts_with("n___lambda_") || self.label().starts_with("n___dflt_")
     }
 
     /// Is `def` a CORPUS ENTRY POINT — a function a `tests/scripts/` harness may call on its own
@@ -5176,6 +5181,14 @@ impl Definition {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// C23-R7 — the name when the compiler made this definition, else `""`: what every test of
+    /// a compiler family's prefix (`n___lambda_`, `__closure_`, `__cell_`, ...) reads, so a
+    /// program's definition of such a name is an ordinary one.  Messages read [`Self::name`].
+    #[must_use]
+    pub fn label(&self) -> &str {
+        if self.made { &self.name } else { "" }
     }
 
     /// `#native "symbol"` extern symbol, or empty.
@@ -6333,6 +6346,20 @@ impl PassAny {
 /// was declared under.
 pub const RETIRED: &str = "_retired";
 
+/// C23-R7 — what a made definition's name index key ends in: a `#` no identifier a program
+/// writes can hold, so a written name never reaches the compiler's definition.
+pub const MADE_KEY: &str = "#made";
+
+/// The name index key of a definition named `name`, made by the compiler when `made`.
+#[must_use]
+pub fn made_key(name: &str, made: bool) -> std::borrow::Cow<'_, str> {
+    if made {
+        std::borrow::Cow::Owned(format!("{name}{MADE_KEY}"))
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    }
+}
+
 #[allow(dead_code)]
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone)]
@@ -6398,6 +6425,9 @@ pub struct Data {
     lazy_drivers: LazyDriverCache,
     /// Index on definitions on name
     def_names: DefIndex,
+    /// C23-R7 — the definitions [`Self::add_def`] makes now are the compiler's
+    /// ([`Self::add_made`]).
+    minting_made: bool,
     use_names: HashMap<String, u16>,
     /// loft#925 — libraries already parsed into this `Data` before the program
     /// parse begins, re-seeded into `use_names` by every [`reset`](Self::reset).
@@ -7457,6 +7487,7 @@ impl Data {
             walk_replaced: HashMap::new(),
             lazy_drivers: LazyDriverCache::default(),
             def_names: DefIndex::default(),
+            minting_made: false,
             use_names: HashMap::new(),
             preloaded_uses: HashMap::new(),
             width32_sources: std::collections::BTreeSet::new(),
@@ -7711,10 +7742,11 @@ impl Data {
             // @PLN22 Phase 1 — mirror add_def: an enum variant keeps a FIRST-wins
             // flat key (reachable as a type/constructor); a later same-key variant
             // does not overwrite it.  Every other def kind is unique per source.
+            let key = made_key(&def.name, def.made);
             if def.def_type == DefType::EnumValue {
-                self.def_names.insert_if_absent(&def.name, def.source, d_nr);
+                self.def_names.insert_if_absent(&key, def.source, d_nr);
             } else {
-                self.def_names.insert(&def.name, def.source, d_nr);
+                self.def_names.insert(&key, def.source, d_nr);
             }
             if def.is_operator() {
                 if def.op_code != u16::MAX {
@@ -8139,14 +8171,15 @@ impl Data {
         // (see parse_constant_value).  That way adding a second enum with the same
         // variant name can never silently break an existing bare assignment.
         // Every OTHER def kind keeps the flat key + the hard dual-definition guard.
+        let key = made_key(name, self.minting_made);
         if def_type == DefType::EnumValue {
-            self.def_names.insert_if_absent(name, self.source, rec);
+            self.def_names.insert_if_absent(&key, self.source, rec);
         } else {
             assert!(
-                !self.def_names.contains(name, self.source),
+                !self.def_names.contains(&key, self.source),
                 "Dual definition of {name} at {position}"
             );
-            self.def_names.insert(name, self.source, rec);
+            self.def_names.insert(&key, self.source, rec);
         }
         let new_def = Definition {
             bound_holder: false,
@@ -8172,7 +8205,11 @@ impl Data {
             known_type: u16::MAX,
             code_position: 0,
             code_length: 0,
-            variables: Function::new(name, position.file.as_str()),
+            variables: {
+                let mut f = Function::new(name, position.file.as_str());
+                f.made_def = self.minting_made;
+                f
+            },
             pub_visible: false,
             null_safe: false,
             op_priority: OP_NORMAL,
@@ -8188,6 +8225,7 @@ impl Data {
             instance_args: Vec::new(),
             builtin: false,
             test_mark: false,
+            made: self.minting_made,
             operator_form: false,
             returned_const: false,
             returned_ref: false,
@@ -8230,11 +8268,12 @@ impl Data {
     ) -> u32 {
         let rec = self.definitions();
         let mut def = self.definitions[of as usize].clone();
+        let key = made_key(name, def.made);
         assert!(
-            !self.def_names.contains(name, def.source),
+            !self.def_names.contains(&key, def.source),
             "Dual definition of {name}"
         );
-        self.def_names.insert(name, def.source, rec);
+        self.def_names.insert(&key, def.source, rec);
         def.name = name.to_string();
         def.variables.name = name.to_string();
         def.parent = u32::MAX;
@@ -9186,7 +9225,7 @@ impl Data {
         let mut targets = HashSet::new();
         for d in 0..self.definitions() {
             if !matches!(self.def_type(d), DefType::Struct | DefType::EnumValue)
-                || self.def(d).name.starts_with("__closure_")
+                || self.def(d).label().starts_with("__closure_")
             {
                 continue;
             }
@@ -10865,7 +10904,12 @@ impl Data {
         let Ok(arity) = arity_s.parse::<usize>() else {
             return u32::MAX;
         };
-        let key = Self::iface_default_fn_name(self.def(iface_nr).name(), arity, method);
+        // C23-R7 — the default's template is the compiler's: filed under its made key.
+        let key = made_key(
+            &Self::iface_default_fn_name(self.def(iface_nr).name(), arity, method),
+            true,
+        )
+        .into_owned();
         let src = self.def(iface_nr).source;
         let d = self.source_nr(src, &key);
         if d == u32::MAX {
@@ -11404,7 +11448,15 @@ impl Data {
                 }
             }
         }
-        let mut d_nr = own(self, &name); // @C97: a library's mangled name is scoped to its own source
+        // @C97: a library's mangled name is scoped to its own source.  A made function's
+        // incumbent is a made one (C23-R7).
+        let mut d_nr = if self.minting_made {
+            self.def_names
+                .get(&made_key(&name, true), self.source)
+                .unwrap_or(u32::MAX)
+        } else {
+            own(self, &name)
+        };
         // `Disp-Key` (@PLN162): a second definition of a name whose parameter types differ
         // from the incumbent's is an OVERLOAD, not a redefinition.  It is keyed by its full
         // parameter spelling, and the name's bare `Dynamic` dispatcher carries every overload
@@ -13786,11 +13838,15 @@ impl Data {
     }
 
     #[must_use]
+    #[track_caller]
     pub fn def_nr(&self, name: &str) -> u32 {
         let d = self
             .def_names
             .get_or_std(name, self.source)
             .unwrap_or(u32::MAX);
+        if d == u32::MAX {
+            return self.crossed(name, true);
+        }
         // `@FR-F-Std` (C23-R6) — a stdlib item that is not `pub` is the compiler's: a program
         // or library may define the same name for itself ([`Self::written_nr`] reaches that),
         // and the compiler's lookup still answers the stdlib's.
@@ -13801,6 +13857,77 @@ impl Data {
         {
             return s;
         }
+        d
+    }
+
+    /// C23-R7 — the definition the compiler made under `name` ([`Self::add_made`]): its
+    /// lambdas, their closure records, a parameter default's function.  A program's definition
+    /// of the same name is [`Self::def_nr`]'s, never this one's.
+    #[must_use]
+    #[track_caller]
+    pub fn made_nr(&self, name: &str) -> u32 {
+        match self
+            .def_names
+            .get_or_std(&made_key(name, true), self.source)
+        {
+            Some(d) => d,
+            None => self.crossed(name, false),
+        }
+    }
+
+    /// Install `function` as the body of definition `d`, carrying `d`'s kind
+    /// ([`Function::made_def`]), so [`Self::fn_def_nr`] finds `d` again from the body alone.
+    pub fn set_body(&mut self, d: u32, mut function: Function) {
+        function.made_def = self.definitions[d as usize].made;
+        self.definitions[d as usize].variables = function;
+    }
+
+    /// C23-R7 — the definition `function` is the body of, found by its kind.
+    #[must_use]
+    #[track_caller]
+    pub fn fn_def_nr(&self, function: &Function) -> u32 {
+        if function.made_def {
+            self.made_nr(&function.name)
+        } else {
+            self.def_nr(&function.name)
+        }
+    }
+
+    /// C23-R7 — a lookup of one kind that missed: none, and under `LOFT_NAME_KIND=1` a report
+    /// with the site that asked when the other kind's table holds `name` (a site asking for the
+    /// wrong kind misses its definition).
+    #[track_caller]
+    fn crossed(&self, name: &str, written: bool) -> u32 {
+        let other = self
+            .def_names
+            .get_or_std(&made_key(name, written), self.source)
+            .unwrap_or(u32::MAX);
+        if other != u32::MAX && crate::variables::name_kind_check() {
+            eprintln!(
+                "[name-kind] definition `{name}` asked as {} found {} at {}",
+                if written { "written" } else { "made" },
+                if written { "made" } else { "written" },
+                std::panic::Location::caller()
+            );
+        }
+        u32::MAX
+    }
+
+    /// C23-R7 — [`Self::add_def`] for a definition the compiler makes: [`Self::made_nr`] finds
+    /// it and [`Self::def_nr`] does not, so a program may define the same name for itself.
+    pub fn add_made_def(&mut self, name: &str, position: &Position, def_type: DefType) -> u32 {
+        let outer = std::mem::replace(&mut self.minting_made, true);
+        let d = self.add_def(name, position, def_type);
+        self.minting_made = outer;
+        d
+    }
+
+    /// C23-R7 — [`Self::add_fn`] for a function the compiler makes (a lambda, a parameter
+    /// default's function, a `par` worker), as [`Self::add_made_def`].
+    pub fn add_made_fn(&mut self, lexer: &mut Lexer, fn_name: &str, arguments: &[Argument]) -> u32 {
+        let outer = std::mem::replace(&mut self.minting_made, true);
+        let d = self.add_fn(lexer, fn_name, arguments);
+        self.minting_made = outer;
         d
     }
 
@@ -13999,11 +14126,13 @@ impl Data {
         debug_assert!(!self.definitions[d as usize].name.ends_with(RETIRED));
         let name = self.definitions[d as usize].name.clone();
         let source = self.definitions[d as usize].source;
-        self.def_names.remove(&name, source);
-        self.def_names.remove(&name, STD_SOURCE);
+        let made = self.definitions[d as usize].made;
+        self.def_names.remove(&made_key(&name, made), source);
+        self.def_names.remove(&made_key(&name, made), STD_SOURCE);
         self.definitions[d as usize].name = format!("{name}{RETIRED}");
         let renamed = self.definitions[d as usize].name.clone();
-        self.def_names.insert_if_absent(&renamed, source, d);
+        self.def_names
+            .insert_if_absent(&made_key(&renamed, made), source, d);
     }
 
     /// The name definition `d` was declared under — its name, less the suffix a retirement

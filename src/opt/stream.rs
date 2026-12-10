@@ -1312,7 +1312,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         let n = rewrite(&pass, &mut vars, &mut code, &mut Vec::new(), 0);
         data.definitions[d as usize].code = code;
         if n > 0 {
-            data.definitions[d as usize].variables = vars;
+            data.set_body(d, vars);
             data.definitions[d as usize].variables.reset_intervals();
             crate::scopes::compute_function_intervals(data, d);
             crate::scopes::assign_function_slots(data, d);

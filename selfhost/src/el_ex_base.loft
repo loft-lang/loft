@@ -566,7 +566,7 @@ pub fn rename_onto(e: el::El, vars: el_vars::Vars, rb: integer, v: integer) {
   // (A lambda's late buffer, reserved between the passes, is never renamed onto a local: Rust's
   // `ref_return` ran on the first pass, when the lambda had no buffer, and its delivery keeps
   // `__retbuf` — an early literal returned as built, a capture copied in.)
-  if starts_with(el::def(e, d).name, "n___lambda_") {
+  if starts_with(ir::def_label(el::def(e, d)), "n___lambda_") {
     la = attr_nr(el::def(e, d), "__retbuf");
     lrt = el::def(e, d).returned[0];
     if la >= 0 && !el_types::deps(lrt).contains(la) {
@@ -1686,7 +1686,7 @@ pub fn interface_default_fn(e: el::El, child_nr: integer) -> integer {
     return -1;
   }
   method = tail[us + 1..len(tail)];
-  key = iface_default_fn_name(el::def(e, iface_nr).name, arity, method);
+  key = el::made_key(iface_default_fn_name(el::def(e, iface_nr).name, arity, method), true);
   src = el::def(e, iface_nr).source;
   d = el::source_nr(e, src, key);
   if d >= 0 { d } else { el::any_source_nr(e, key) }

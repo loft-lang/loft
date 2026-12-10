@@ -57,7 +57,7 @@ pub(crate) fn copy_moves_drop_from(
     if v == src
         || (!buffer_dst
             && function.is_argument(v)
-            && !promoted_ret_buffer(data, data.def_nr(&function.name), function, v))
+            && !promoted_ret_buffer(data, data.fn_def_nr(function), function, v))
         || function.is_captured(v)
         || function.is_captured(src)
     {
@@ -77,7 +77,7 @@ pub(crate) fn copy_moves_drop_from(
     // ..r }; return r`, whose statement then refills it (`value_moves_its_target`).
     let caller_slot = function.is_argument(src)
         && (self_update_refill_off()
-            || !promoted_ret_buffer(data, data.def_nr(&function.name), function, src));
+            || !promoted_ret_buffer(data, data.fn_def_nr(function), function, src));
     if caller_slot || (function.holds_caller_record(src) && !function.is_argument(src)) {
         return None;
     }
@@ -703,7 +703,7 @@ fn copy_record_handoff(args: &[Value], function: &Function, data: &Data) -> Opti
             // a copy into it moves the release the same way (loft#1934: `return b` of a
             // `-> S?` whose other local took the buffer copied `b` into it and still ran
             // `b`'s drop).
-            || promoted_ret_buffer(data, data.def_nr(&function.name), function, *dst))
+            || promoted_ret_buffer(data, data.fn_def_nr(function), function, *dst))
     {
         let src = match function.tp(src).depend().as_slice() {
             [w] if *w != src

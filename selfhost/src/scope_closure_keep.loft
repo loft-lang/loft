@@ -326,7 +326,7 @@ pub fn one_holder_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vec
 pub fn all_closure_build_lines(b: ir::Bundle) -> vector<text> {
   out: vector<text> = [];
   for d in b.data.definitions {
-    if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") || len(d.variables.variables) == 0 || len(d.code) == 0 {
+    if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || len(d.variables.variables) == 0 || len(d.code) == 0 {
       out += [""];
     } else {
       out += [closure_build_lines(b, d.variables, d.code[0]!)];
@@ -498,7 +498,7 @@ fn holder_confined(w: CWalk, g: integer, lp: integer) -> boolean {
 }
 
 fn is_closure_record(b: ir::Bundle, record: integer) -> boolean {
-  record >= 0 && b.data.definitions[record]!.name.starts_with("__closure_")
+  record >= 0 && ir::def_label(b.data.definitions[record]!).starts_with("__closure_")
 }
 
 // port: closure_keep.rs fn ConfinementWalk::confined

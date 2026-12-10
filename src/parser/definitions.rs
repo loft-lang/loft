@@ -679,7 +679,7 @@ impl Parser {
         };
         ls.push(Value::Return(Box::new(null)));
         self.data.definitions[fn_nr as usize].code = v_block(ls, returned, "dynamic_fn");
-        self.data.definitions[self.context as usize].variables = self.vars.clone();
+        self.data.set_body(self.context, self.vars.clone());
     }
 
     pub(crate) fn enum_fn(&mut self) {
@@ -1552,7 +1552,7 @@ impl Parser {
             }
             let name = format!("__const_{}", self.data.def(d_nr).name());
             let pos = *self.data.def(d_nr).position();
-            let c_nr = self.data.add_def(&name, &pos, DefType::Constant);
+            let c_nr = self.data.add_made_def(&name, &pos, DefType::Constant);
             self.data.set_returned(c_nr, tp);
             self.data.definitions[c_nr as usize].code = literal;
             self.data.definitions[c_nr as usize].synthetic = Some("literal_const");
@@ -8372,7 +8372,9 @@ impl Parser {
         };
         let key = crate::data::Data::iface_default_fn_name(iface_name, sub_args.len(), method_name);
         let tmpl_nr = if self.first_pass {
-            let d = self.data.add_def(&key, self.lexer.pos(), DefType::Generic);
+            let d = self
+                .data
+                .add_made_def(&key, self.lexer.pos(), DefType::Generic);
             self.data.definitions[d as usize].bounds = vec![iface_nr];
             for a in &sub_args {
                 let a_nr = self
@@ -8391,8 +8393,9 @@ impl Parser {
             self.pending_param_facts.clear();
             d
         } else {
-            let d = match self.data.source_nr(self.data.source, &key) {
-                u32::MAX => self.data.any_source_nr(&key),
+            let made = crate::data::made_key(&key, true);
+            let d = match self.data.source_nr(self.data.source, &made) {
+                u32::MAX => self.data.any_source_nr(&made),
                 found => found,
             };
             if d != u32::MAX {
@@ -9319,7 +9322,7 @@ impl Parser {
     /// definition pass 1 never minted — is rejected separately, because a definition may
     /// not first appear in pass 2.
     fn default_hoisted_in_pass_1(&self, fn_name: &str) -> bool {
-        !self.first_pass && self.data.def_nr(&format!("n_{fn_name}")) != u32::MAX
+        !self.first_pass && self.data.made_nr(&format!("n_{fn_name}")) != u32::MAX
     }
 
     /// The definition pass 1 minted for this default, under either key it could carry.
@@ -9329,14 +9332,14 @@ impl Parser {
     /// Which of the two pass 1 used depends on the tree pass 1 parsed, and pass 2 does
     /// not have that tree — so try both.
     fn minted_default_nr(&self, dflt_fn: &str, arguments: &[Argument]) -> u32 {
-        let plain = self.data.def_nr(&format!("n_{dflt_fn}"));
+        let plain = self.data.made_nr(&format!("n_{dflt_fn}"));
         if plain != u32::MAX {
             return plain;
         }
         let Some(key) = self.data.fn_key(dflt_fn, arguments) else {
             return u32::MAX;
         };
-        self.data.def_nr(&key)
+        self.data.made_nr(&key)
     }
 
     /// The signature pass 1 gave this default's function, as `(parameters, call
@@ -9516,9 +9519,9 @@ impl Parser {
         let outer_loop = self.in_loop;
         self.in_loop = false;
         self.context = if self.first_pass {
-            self.data.add_fn(&mut self.lexer, fn_name, params)
+            self.data.add_made_fn(&mut self.lexer, fn_name, params)
         } else {
-            self.data.def_nr(&stored_name)
+            self.data.made_nr(&stored_name)
         };
         if self.context == u32::MAX {
             self.context = outer_context;
@@ -10052,7 +10055,7 @@ impl Parser {
         let mut excepts: Vec<(u32, u32)> = Vec::new();
         for &t in targets {
             if self.data.def_type(t) != DefType::Struct
-                || self.data.def(t).name().starts_with("__closure_")
+                || self.data.def(t).label().starts_with("__closure_")
                 || (self.cascade_fields(t).is_empty()
                     && self.cascade_vectors(t).is_empty()
                     && self.cascade_shared_vectors(t).is_empty()
@@ -10184,7 +10187,7 @@ impl Parser {
         // what declares the body's work-refs and work-texts at its entry.
         self.finish_body(v_block(vec![write], Type::Void, "block"), Type::Void);
         let built = std::mem::replace(&mut self.vars, outer_vars);
-        self.data.definitions[f_nr as usize].variables = built;
+        self.data.set_body(f_nr, built);
         self.context = outer_context;
         self.data.def_used(f_nr);
     }
@@ -10311,7 +10314,7 @@ impl Parser {
         let call = Value::Call(r.routine, args);
         self.finish_body(v_block(vec![call], Type::Void, "block"), Type::Void);
         let built = std::mem::replace(&mut self.vars, outer_vars);
-        self.data.definitions[f_nr as usize].variables = built;
+        self.data.set_body(f_nr, built);
         self.context = outer_context;
         self.data.def_used(f_nr);
         self.data.def_used(r.routine);
@@ -10329,7 +10332,7 @@ impl Parser {
         let pos = *self.data.def(self.data.def_nr("n_store_load")).position();
         let f_nr = self
             .data
-            .add_def("n___upgrade_register", &pos, DefType::Function);
+            .add_made_def("n___upgrade_register", &pos, DefType::Function);
         self.data.set_returned(f_nr, Type::Void);
         let vars = Function::new("__upgrade_register", pos.file.as_str());
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -10342,7 +10345,7 @@ impl Parser {
             .collect();
         self.finish_body(v_block(body, Type::Void, "block"), Type::Void);
         let built = std::mem::replace(&mut self.vars, outer_vars);
-        self.data.definitions[f_nr as usize].variables = built;
+        self.data.set_body(f_nr, built);
         self.context = outer_context;
         self.data.def_used(f_nr);
         f_nr
@@ -10373,7 +10376,7 @@ impl Parser {
         if loads.is_empty() {
             return;
         }
-        let mut drain = self.data.def_nr("n___upgrade_drain");
+        let mut drain = self.data.made_nr("n___upgrade_drain");
         let callers: Vec<u32> = (0..self.data.definitions())
             .filter(|&d| d != drain && Self::calls_unwrapped(&self.data.def(d).code, &loads, drain))
             .collect();
@@ -10385,7 +10388,7 @@ impl Parser {
             self.synth_upgrade_routines();
             drain = self.synth_drain_fn();
         }
-        let mut register = self.data.def_nr("n___upgrade_register");
+        let mut register = self.data.made_nr("n___upgrade_register");
         if register == u32::MAX {
             register = self.synth_upgrade_register();
         }
@@ -10457,7 +10460,7 @@ impl Parser {
         let pos = *self.data.def(self.data.def_nr("n_store_load")).position();
         let f_nr = self
             .data
-            .add_def("n___upgrade_drain", &pos, DefType::Function);
+            .add_made_def("n___upgrade_drain", &pos, DefType::Function);
         self.data.set_returned(f_nr, Type::Boolean);
         let _ = self
             .data
@@ -10525,7 +10528,7 @@ impl Parser {
         ];
         self.finish_body(v_block(body, Type::Boolean, "block"), Type::Boolean);
         let built = std::mem::replace(&mut self.vars, outer_vars);
-        self.data.definitions[f_nr as usize].variables = built;
+        self.data.set_body(f_nr, built);
         self.context = outer_context;
         self.data.def_used(f_nr);
         f_nr
@@ -10683,7 +10686,7 @@ impl Parser {
         let built = std::mem::replace(&mut self.vars, outer_vars);
         self.context = outer_context;
         self.data.definitions[c_nr as usize].code = body;
-        self.data.definitions[c_nr as usize].variables = built;
+        self.data.set_body(c_nr, built);
         self.data.def_used(c_nr);
     }
 
@@ -10853,7 +10856,7 @@ impl Parser {
     /// @C75 — the struct owns what its closures adopted: its drop cascade releases their records.
     pub(crate) fn cascade_fn_fields(&self, d_nr: u32) -> Vec<(u16, u32)> {
         let def = self.data.def(d_nr);
-        if def.name.starts_with("__closure_") {
+        if def.label().starts_with("__closure_") {
             return Vec::new();
         }
         let kt = def.known_type();
@@ -10885,7 +10888,7 @@ impl Parser {
     /// [`Self::cascade_captures`] with the definition each slot's store holds.
     fn cascade_captures_held(&self, d_nr: u32) -> Vec<(u16, u32, String)> {
         let def = self.data.def(d_nr);
-        if def.def_type != DefType::Struct || !def.name.starts_with("__closure_") {
+        if def.def_type != DefType::Struct || !def.label().starts_with("__closure_") {
             return Vec::new();
         }
         let kt = def.known_type();
@@ -11344,7 +11347,7 @@ impl Parser {
             // A CLOSURE record's capture is not such a field: the capture it releases is one
             // it owns, in whatever store it adopted (`@FR-L-CapOwn`), so that release stays
             // unconditional.
-            if pointer && !self.data.def(t).name().starts_with("__closure_") {
+            if pointer && !self.data.def(t).label().starts_with("__closure_") {
                 let elsewhere = self.cl("OpDistinctStore", &[field.clone(), Value::Var(self_var)]);
                 call = Value::If(Box::new(elsewhere), Box::new(Value::Null), Box::new(call));
             }
@@ -11409,7 +11412,7 @@ impl Parser {
             // adopted first: through its own cascade where the lambda is known, and where it is
             // a run-time fact through the d_nr beside it, as a fn-ref local's release is.
             let mut release = vec![];
-            if self.data.def(held).name.starts_with("__closure_") {
+            if self.data.def(held).label().starts_with("__closure_") {
                 let inner = self.data.drop_cascade_nr(held);
                 if inner != u32::MAX {
                     release.push(Value::Call(inner, vec![slot.clone()]));
@@ -11517,7 +11520,7 @@ impl Parser {
         let built = std::mem::replace(&mut self.vars, outer_vars);
         self.context = outer_context;
         self.data.definitions[c_nr as usize].code = body;
-        self.data.definitions[c_nr as usize].variables = built;
+        self.data.set_body(c_nr, built);
         self.data.def_used(c_nr);
     }
 }

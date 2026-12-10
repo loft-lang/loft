@@ -395,7 +395,13 @@ pub fn disambiguated_fn_ident(
             h ^= u32::from(b);
             h = h.wrapping_mul(0x0100_0193);
         }
-        format!("{name}_m{h:08x}")
+        // C23-R7 — a function the compiler made beside a program's function of the same name
+        // (`fn __lambda_main_0` beside the lambda) is told apart by its kind, not its file.
+        if def.made && data.any_source_nr(name) != u32::MAX {
+            format!("{name}_made_m{h:08x}")
+        } else {
+            format!("{name}_m{h:08x}")
+        }
     } else {
         name.to_string()
     };

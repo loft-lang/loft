@@ -149,7 +149,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
         TyReference { n } => n,
         _ => -1
       };
-      if rec < 0 || !scope_args::def_name(b, rec).starts_with("__closure_") || !scope_capture_adoption::record_store_leaves_frame(s, b, f, v) || scope_fn::has(link_delivered, v) {
+      if rec < 0 || !ir::def_label(b.data.definitions[rec]!).starts_with("__closure_") || !scope_capture_adoption::record_store_leaves_frame(s, b, f, v) || scope_fn::has(link_delivered, v) {
         continue;
       }
       shared = false;
