@@ -7,8 +7,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 **Status: analysis with the owner's direction of 2026-12-10, on `tuxedo-loft2` at
 `8328a3f2`; the cells of point 2 on `a3d38b08`.  The direction is not yet a numbered ruling
-and nothing here is built.**  The five points first put and points 6, 7 and 8 are ruled or closed; one the
-cells raised, point 9, is still the owner's ([§ Still open](#still-open)), two gaps have to close before
+and nothing here is built.**  The five points first put and points 6 to 9 are ruled or closed; one the
+cells raised, point 10, is still the owner's ([§ Still open](#still-open)), two gaps have to close before
 the rule can be built ([§ What must be built first](#what-must-be-built-first)), and four
 defects are for the builder stream ([§ Found on the way](#found-on-the-way)).  The
 interpreter and `--native` agree on every measured answer below.
@@ -288,11 +288,14 @@ Each is the owner's; the first two decide how far the rule reaches.
    | N — parameters only | rebinds, as P4-R1 | allowed | program 1 keeps `1 0 1` and its keyed twin `1 0 0` (`b06`); with point 1 ruled, `p += q` then writes the element and `p = p + q` leaves it |
 
    What the cells add:
-   - **A keyed collection has no spelling that replaces an element inside its walk.**
-     Writing it by its key disturbs the walk, the loop variable becomes a copy for every
-     element, and no counter lands (`b07`: `0 0 10`, with `view-copied` and `lost-write`).
-     Under P and T the refusal's message can name `v[e#index] = …` for a vector and field
-     writes for a keyed collection, and nothing else; this is where point 3 meets point 2.
+   - **A keyed element is replaced inside its walk through a link, not by its key.**
+     Writing it by its key (`c[k] = …`) disturbs the walk, the loop variable becomes a
+     copy for every element, and no counter lands (`b07`: `0 0 10`, with `view-copied`
+     and `lost-write`).  A link by the key written whole (`l = &c[u.name]; l = …`)
+     replaces the element, keeps its key and disturbs nothing (`x05`: `1 1 10`; a sorted
+     collection and a vector by index, `x06`).  This line first said no spelling exists;
+     the link was not tried then.  The refusal's message names `v[e#index] = …` for a
+     vector and the link for every kind.
    - **Text is a value on every binder but one.**  A text parameter, a text loop variable
      and a text capture of a struct's field are values of their own (`b04`); a text
      capture of an enum variant's payload is a view, and `+=` on it changes the subject
@@ -504,6 +507,7 @@ Each is the owner's; the first two decide how far the rule reaches.
    which names a place of the caller's and is not this question.
 
 9. **A closure that writes a parameter, a loop variable or a capture it captures.**
+   **Ruled (owner, 2026-12-10): CM** — the closure may write what the body may.
    P17-R1 rules that a written capture is a link, the `&` inferred.  Point 8 rules that
    such a name is not the source of a `&`.  The two meet where a closure writes a
    captured binder name, which the function's own body may write with `⊕=` and by field
@@ -533,6 +537,31 @@ Each is the owner's; the first two decide how far the rule reaches.
    inferred link carries none.  Beside the question, for the build: a captured `&`
    scalar is refused with a reason P17-R1 withdrew (`f07`), and the closure's `=` on a
    record loop variable goes with the ruling of point 2 (`f05`).
+
+10. **Should a loop variable have a link form?**  A parameter is written three ways —
+   plain, `&`, `const` — and the `&` one is *the syntax that allows to override the
+   original*.  A loop variable has the plain form only (`x01`: `for &x in v` and
+   `for x: &integer in v` are refused), and under point 2 its `=` is refused.  What
+   overrides an element inside a walk today (`x02`–`x06`, both backends):
+
+   | The element | The spelling | Answer |
+   |---|---|---|
+   | a scalar or a text of a vector | `v[x#index] = x * 2`; `l = &v[x#index]; l = …`; a walk by index | `[2,4,6]` each (`x03`); a text `["a!","b!"]` (`x04`) |
+   | a record of a vector | `v[u#index] = …` (`b08`); `l = &v[u#index]; l = …` (`x06`) | `1 1 1 10`; `1 1 10` |
+   | a record of a hash or a sorted | `l = &c[u.name]; l = …` (`x05`, `x06`) | `1 1 10`; by the key itself the walk is disturbed (`b07`) |
+   | — | `x *= 2` on a scalar loop variable | the vector keeps `[1,2,3]` (`x02`); `never-read` is said only where nothing reads `x` after |
+
+   Two answers:
+
+   | | `for &u in units { if u.hp == 0 { u = respawn(u); } u.turns += 1; }` | What it takes |
+   |---|---|---|
+   | FN — no link form | refused; the element is linked or indexed in the body, as above | nothing new.  The refusal of point 2 names two spellings, both run |
+   | FL — `for &x in c` | the element is replaced and the counter lands: what `x05` and `x06` answer with the link written in the body | a new form with the rules a link in a walk already has (`(B-Ref-Reshape)`, `(Col-Assign)` for a key); `x *= 2` on a `&` scalar then writes the element |
+
+   **Recommended: FN.**  No program in P4's census writes a record loop variable whole,
+   so the form would serve the cells of this doc; every case has a spelling that runs;
+   and a second kind of loop variable is a complexity the owner has not asked for.  FL
+   is the answer if the parameter's three forms are to hold for every binder name.
 
 ## The other uses of the link
 
@@ -653,6 +682,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
 - **Measured, point 3**: `d01`–`d12`, the same build and backends.
 - **Measured, point 5**: `c01`–`c07`, the same build and backends.
+- **Measured, point 10**: `x01`–`x06`, the same build and backends.
 - **Measured, point 9**: `f01`–`f09`, the same build and backends.
 - **Measured, the other uses of the link**: `s01`–`s14`, the same build and backends.
 - **Measured, point 8**: `l01`–`l14`, the same build and backends.
