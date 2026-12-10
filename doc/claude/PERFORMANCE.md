@@ -205,7 +205,7 @@ step that crosses a new high-water mark**:
 - **How it is measured:** `python3 bench/portal/alloc_steady.py --libs` runs the ship-lane
   build of each in-repo bench and each library's own bench at three repeat counts and reports,
   per routine, the OS heap calls made once while warming and those made on every op, with a
-  verdict (`full?` / `partial` / `none`); `--sites N` names the loft lines behind the per-op
+  verdict (`clean` / `none`); `--sites N` names the loft lines behind the per-op
   calls, `--warm N` those behind the one-time ones, and `--check` compares the table with
   `bench/portal/alloc_steady.tsv`.  What
   the measurement does not cover yet: [plans/244 § What of A0 is
