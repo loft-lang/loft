@@ -33,6 +33,40 @@ way.
 - **Design:** ✓ (all `61` core and `loft-bench-libs` suites measured post-warm-up; every Tier C offender attributed to its exact C runtime or library site)
 - **Last touched:** 2026-12-09
 
+## The ten NASA/JPL rules, and the part this plan measures
+
+The bar is JPL's ten rules for safety-critical code ("The Power of Ten").  The whole set is
+listed so that the scope is a choice a reader can see; **this plan evaluates Rule 3 only, and
+only by running the routine** — a routine's verdict is what its memory did in a measured
+window, never what its source suggests.  A source that reads clean can still hold a closure
+that claims memory on every call; only a run shows it.
+
+| # | The rule | Loft's reading | Evaluated here |
+|---|---|---|---|
+| 1 | Simple control flow: no `goto`, no `setjmp`/`longjmp`, no direct or indirect recursion | Recursion is **allowed**; **unbounded** recursion is not | Memory side only: a recursive routine is measured like any other, so its claims must settle at its prior high-water depth.  Proving a depth bound is static work, outside this plan |
+| 2 | Every loop has a fixed upper bound | A property of the source | No |
+| 3 | No dynamic memory allocation after initialisation | Never imposed on the surface; the engine and the shipped libraries target the **near-NASA steady state** — claim at a new high-water mark, reuse older allocations below it | **Yes — the subject of this plan** |
+| 4 | No function longer than one printed page (about 60 lines) | A property of the source | No |
+| 5 | At least two assertions per function, on average | A property of the source | No |
+| 6 | Every data object declared at the smallest possible scope | A property of the source | No |
+| 7 | A caller checks every non-void return value; a callee checks its parameters | A property of the source | No |
+| 8 | The preprocessor only includes headers and defines simple macros | Applies to the C runtime only | No |
+| 9 | Pointers restricted: one level of dereference, no function pointers | Applies to the C runtime only | No |
+| 10 | All warnings on from the first day, zero warnings, a static analyser run daily | A property of the project's gates | No |
+
+**Out of scope, on purpose:** static analysis of rules 1, 2 and 4–10, and a claim of full
+coverage — which routines no benchmark exercises is not a question this plan answers.  Both
+can be taken up later without changing what is measured here.
+
+**Compliance classes for Rule 3.**  Each measured routine gets one of three verdicts, read off
+the grade defined under [Two-phase Near-NASA measurement](#two-phase-near-nasa-measurement-0100-score-and-pr-anti-raise-gate):
+
+| Verdict | Grade | What the run showed |
+|---|---|---|
+| **full** | `N0` | no claim after initialisation at all: `W = 0`, `S = 0`, `0` internal `stores/op` |
+| **partial** | `N1`, `N2` | the near-NASA target: every steady-state claim is served by an older allocation, so `S = 0` and `L = 0` |
+| **none** | `N3`, `N4`, `LEAK` | the OS heap is hit on every steady-state call (`S > 0`), or live blocks drift (`L > 0`) |
+
 ## Probed baseline and single-home invariant
 
 **Invariant:** once a routine has warmed its working contexts over both input parities (`r = 0, 1`),
@@ -105,6 +139,23 @@ threads in source):
 - **`P` (`parked_blocks`):** high-water blocks retained after `n = 2` (`W / max(P, 1)` directly scores initial default-capacity fit: `1.0` = sized right on first claim; `2.0` = default `800 B` + `1` resize; `6+` = geometric doubling climb).
 - **`L` (`leak_drift`):** `live_blocks(14) - live_blocks(2)` (`L > 0` flags a post-warm-up leak).
 
+**Reuse of older allocations is reported, not inferred.**  `S = 0` alone does not say whether a
+routine reuses memory or simply claims none, and `S > 0` does not say how much of the routine
+already reuses.  Two more figures per routine answer that:
+
+- **`C` (`claims_per_op`):** every claim in the steady-state window per op, whoever serves it —
+  OS `malloc`/`calloc`/`realloc`, a recycled `loft_store_t` slot, a pooled text block.
+- **`U = (C - S) / C` (`reuse_share`):** the share of those claims an older allocation served
+  (`-` when `C = 0`, the `N0` case).  `U = 1.0` is the near-NASA target; a routine at `S > 0`
+  with `U = 0.98` has one unpooled path left, and one at `U = 0.0` reuses nothing.
+
+**Each claim is charged to the loft line that made it.**  A row's count says that a routine
+claims memory, not where.  `LOFT_ALLOC_TRACE` already writes every store event with the source
+line it ran at ([`loft_store.h`](../../../src/c/loft_store.h)); **A0** gives the wrapped OS calls
+the same line, so the report lists, per routine, the lines that claim in the steady-state
+window with their `S` and `C` — a closure inside an otherwise clean routine shows as its own
+line.
+
 **Banded `0–100` Near-NASA Score (`N0`–`N4` / `LEAK`):** keeps steady-state OS freedom strictly
 primary (every `S = 0, L = 0` routine scores `>= 80`; every `S > 0` routine is capped at `<= 75`;
 any `L > 0` scores `0`):
@@ -153,7 +204,7 @@ axes so optimizing steady-state allocations never lowers an existing project bar
 
 | Item | Effort | Scope & design | Verify (goes red if wrong) | Status |
 |---|---|---|---|---|
-| **A0 — Two-phase Near-NASA score & PR anti-raise ratchet** | S | Add `bench/portal/alloc_steady.py` + `bench/portal/alloc_steady.tsv` measuring `(I, W, P, S, stores/op, L, grade, score)` via the cold-flushed `loft_ticks(cx)` window (`n = 2, 6, 14`) plus corpus `% Near-NASA`, median, and P10 score; wire `--core --check --ratchet-vs origin/main` into `ci.yml` / `make ci` and `--package` into `library-ci-reusable.yml`. | Planting a per-iteration `malloc`, a live-block leak, OR editing `alloc_steady.tsv` on a branch to raise `S` / `stores/op` or lower `score` without `waiver=loft#<id>` fails `alloc_steady.py --check --ratchet-vs origin/main`; baseline records `186 / 229` (`81.2%`) at `score >= 80`. | Next |
+| **A0 — Two-phase Near-NASA score & PR anti-raise ratchet** | S | Add `bench/portal/alloc_steady.py` + `bench/portal/alloc_steady.tsv` measuring `(I, W, P, S, C, U, stores/op, L, grade, verdict, score)` via the cold-flushed `loft_ticks(cx)` window (`n = 2, 6, 14`) plus corpus `% Near-NASA`, median, and P10 score, and `--lines <routine>` listing the loft source lines that claim in the steady-state window; wire `--core --check --ratchet-vs origin/main` into `ci.yml` / `make ci` and `--package` into `library-ci-reusable.yml`. | Planting a per-iteration `malloc`, a live-block leak, OR editing `alloc_steady.tsv` on a branch to raise `S` / `stores/op` or lower `score` without `waiver=loft#<id>` fails `alloc_steady.py --check --ratchet-vs origin/main`; a closure planted in a clean routine that claims per call is named by `--lines` at its own line; the counts of a build with line attribution equal those of one without; baseline records `186 / 229` (`81.2%`) at `score >= 80`. | Next |
 | **A1 — `#c` `text` stack/high-water-scratch marshalling** | S | In `src/c/mod.rs`, marshal short `#c` `text` arguments (`<= 512` bytes) via a stack `char` buffer and longer ones via a take/give high-water scratch buffer on `loft_cx` (falling back to `malloc` only if re-entrantly held), keeping public library signatures untouched per `(Perf-Cure)`. | `crypto/sha256_small` (`50,000 → 0` OS allocs/op), `crypto/sha256_1m` (`4 → 0`), and `pluginabi/req_state_b64` (`64 → 0`) move to Tier B; `#c` embedded-NUL and callback re-entrancy guards pass on both backends + ASan. | Next |
 | **A2 — High-water large-text buffer cache past 4 KiB** | S | Extend `loft_cx` / `src/c/loft_text.h` above `4,096` bytes with a bounded multi-slot large-text high-water cache (honouring `LOFT_TP_OFF` under ASan/`LOFT_POISON`) so freed large texts retain their settled capacity instead of climbing from `16` bytes every call. | `07_string_build`, `html/escape_html_blob`, `markdown/{render,extract_headings}`, `text2d/wrap`, and `13_stdlib_text/{format_num,replace,join}` reach `0` steady-state OS allocs/op; `map_json` and `zttext/flow_layout_full` OS `malloc`s and `cship` ratios drop on `gcc` and `clang`; `@falsified-at` UAF probe faults under `--poison`. | Next |
 | **A3 — Persistent `par` worker pool & retained worker `loft_cx` high-water buffers** | M | Replace per-`par` `pthread_create` + `loft_cx_end` teardown in `src/c/loft_keyed.h` with a per-`loft_cx` persistent worker pool whose worker `loft_cx` contexts retain their high-water `stores` table, `ta_base`, `tp_blocks`, and per-worker work-text parks across `par` loops (synced on the initiator before dispatch per `@FR-C-Own`, freed when the starter `loft_cx` ends). | `11_par/par`, `19_stdlib_par/par_{map_float,reduce,records}` (`6 → 0`), `par_small` (`1,536 → 0`), and `par_text` (`99,951 → 0`) reach `0` steady-state OS allocs/op; `tests/par_contexts.rs` (TSan + `no_state_is_a_thread_local`) passes; `11_par` `cship` ratio improves. | Next |
@@ -217,6 +268,15 @@ Run at the **mid-plan checkpoint** (after **A0–A2**) and in full before **clos
    persistent workers covers all non-nested `par` loops with zero spawns; nested `par` inside a
    worker (`@FR-C-Nest`) can either run inline when the outer pool is saturated or keep its current
    on-demand spawn path so thread count stays bounded.
+
+3. **Line attribution in an optimised unit (A0):** the `cship` lane inlines, so the line a wrapped
+   OS call is charged to must come from the unit's own line tracking, as `LOFT_ALLOC_TRACE`'s
+   store events do, and not from the return address.  Open: whether that tracking can be on in
+   the measured build without changing a count — A0's verify row is the check.
+4. **Recursive routines (Rule 1's memory side):** a recursion's claims settle only when the
+   measured calls stay at or below the depth already reached.  Open: whether the benchmark rows
+   with recursion (`01_fibonacci`, `21_tree`, `22_expr`) hold their depth constant across
+   `n = 2, 6, 14`, or need a depth figure beside `S` to read their verdict.
 
 ## Cross-arc dependencies
 
