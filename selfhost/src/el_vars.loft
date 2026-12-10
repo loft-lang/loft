@@ -957,6 +957,9 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
       TyCharacter => true,
       TyText { dep: _ } => true,
       TyReference { n: rn } => rn > 0 && e.b.data.definitions[rn].def_type == el::DT_STRUCT,
+      // A struct enum's handle (`is_dbref`'s `Enum(_, true)`), the tagged `__nullable<S>` a walk
+      // of a `vector<S?>` binds among them: `for x in v { x = null; }`.
+      TyEnum { is_ref } => is_ref,
       _ => false
     };
     if widen {
