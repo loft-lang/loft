@@ -7,7 +7,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 **Status: analysis with the owner's direction of 2026-12-10, on `tuxedo-loft2` at
 `8328a3f2`; the cells of point 2 on `a3d38b08`.  The direction is not yet a numbered ruling
-and nothing here is built.**  Point 1 is ruled, and point 2 for a loop variable; four
+and nothing here is built.**  Points 1 and 2 are ruled and point 4 closed with them; two
 points are still the owner's ([§ Still open](#still-open)), two gaps have to close before
 the rule can be built ([§ What must be built first](#what-must-be-built-first)), and four
 defects are for the builder stream ([§ Found on the way](#found-on-the-way)).  The
@@ -276,8 +276,8 @@ Each is the owner's; the first two decide how far the rule reaches.
    2026-12-10): P** — *"being a loop variable is also part of its type so cutting that
    would be a type change too."*  Read here as the parameter's rule on every type: `=` on
    a loop variable is refused, a scalar one included, as `n = 3` is on an integer
-   parameter, and `x += 1` stays.  **Open: a pattern capture**, which the sentence does
-   not name; by the same argument it follows.
+   parameter, and `x += 1` stays.  **Ruled the same day for a pattern capture:** it
+   follows too.
    The three answers that were put, each run on both backends (`b01`–`b11`):
 
    | | `=` on a record-typed one | `=` on a scalar or text one | What the cells show |
@@ -301,18 +301,48 @@ Each is the owner's; the first two decide how far the rule reaches.
    - **Cost.**  P4's census of loop variables found no whole write to a record-typed one
      and seven to a scalar or a text, five of them tests; pattern captures are not counted.
 
-   **Recommended, and still so for a capture: P.**  The owner refused `n = 3` on an integer parameter *"because of the
+   **Recommended: P.**  The owner refused `n = 3` on an integer parameter *"because of the
    same rule"*, and a scalar parameter is as much a value of its own as a scalar loop
    variable is; T would make the loop variable the exception to that sentence.  P is one
    sentence — *only a local or a link is the target of `=`* — it closes point 4, and it
    costs the two non-test sites of the seven.
-3. **`(I-Item)`'s disturbance clause.**  When the collection is disturbed while the loop
-   variable is in use, the variable *"keeps the value it had"* and a later write *"reaches
-   x's own copy"*: a shared name becomes a value of its own at run time, by another route.
-   Either that is refused as well, or the rule states it as its one exception.
+3. **`(I-Item)`'s disturbance clause.**  As written, the variable is a view until the
+   collection is disturbed and a value of its own after: a write before lands, a write
+   after does not.  That is a binding that changes in the body.  The build does something
+   else, in three ways by the route (`d01`–`d09`, both backends):
+
+   | The disturbance | Today |
+   |---|---|
+   | the walked vector grown by its own name | refused: *"Cannot add elements to 'v' while it is being iterated"* (`d01`) |
+   | the same growth inside a call; a keyed element replaced by its key | accepted; the variable is a copy **for the whole body**, decided from the body and not at run time: no write lands, the one before the disturbance included, in an iteration that disturbs nothing included (`d02`: `0 0 0 500 4`, where the text gives `11 1 11 500 4`; `d03`).  `view-copied` and `lost-write` are said |
+   | the walk removes its variable's own element (C14) | the variable stays a view; for the removed element the writes before land, the write after lands nowhere, at run time, and nothing is said (`d04`) |
+
+   A body that only reads its variable while a call grows the collection is accepted
+   without a word, and the walk visits the added element (`d05`: `[0,1,2,500]`).
+
+   Three answers for the second row:
+
+   | | A write through a disturbed loop variable | A body that only reads | Against the rule |
+   |---|---|---|---|
+   | W — the variable is bound read only | refused; `lost-write` becomes the error | as today | holds: the binding is decided once for the name, from the whole body, as P17-R1 decides a capture; no write is lost |
+   | D — the disturbance is refused on every route | — | refused too (`d05`) | holds, and no binding is chosen by effect; the first row's refusal on every route the compiler sees |
+   | E — the build as it is, stated as the exception | lands in the copy, with a warning | as today | holds only in the letter: the binding is fixed, and it is one the body chose without the author asking |
+
+   The cures compile today and answer as computed by hand: a walk by index (`d06`) and
+   collect-then-apply (`d07`), both `11 11 11 500 4`; for a keyed collection collect the
+   replacements (`d08`) or write the fields (`d09`), both `1 1 10`.
+
+   Whatever is chosen, `(I-Item)`'s *"a write made BEFORE the disturbance reaches the
+   collection"* describes no build and is the changing binding the rule refuses: it goes
+   (VP-D5).  The third row is a question of its own: after `v.remove(u#index)` the
+   variable names no element, on that path only.
+
+   **Recommended: W**, and for the third row the same refusal on the path after the
+   removal.  D is the stricter reading of *"not as a by effect"* and costs the reading
+   bodies, which are not counted.
 4. **A generic body.**  In `fn f<T>(p: T) { p = … }` the parameter is refused under the
    rule whatever `T` is, and so is a loop variable over `vector<T>` under point 2's
-   ruling: nothing is open here unless a capture is ruled by type.
+   ruling: closed.
 5. **Is a `const` binding a value?**  A `const` name cannot be written through, so the
    only program that tells *shares* from *holds the contents it was handed* is one where
    another route writes the place during the call (program 3).  If it holds the contents,
@@ -355,6 +385,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
 | VP-D2 | Defect (port) | `fresh_through` removes from its `set_fresh` parameter with a whole write where the Rust original calls `retain` on a `&mut Vec`: after a removal the caller keeps the removed variable and loses every later add.  Read, not run: no failing program was built | `selfhost/src/el_ex_assign.loft:4036`; `e02` is its shape |
 | VP-D3 | Defect (store) | a compound write to a by-value record parameter through the program's operator ends with *"a store was freed twice"* on the interpreter under the store checks; `--native` answers.  P5-D1's cure covers the loop variable only | `e05` |
 | VP-D4 | Defect or rule | a text capture is a value of its own from a struct's field and a view from an enum variant's payload; LOFT_CONTROL.md § match states the view for both | `b05` |
+| VP-D5 | Rule text | `(I-Item)` says a write made before the disturbance reaches the collection; the loop variable is a copy for the whole body and that write is lost | `d02`, `d03` |
 | VP-M1 | Message | *"a parameter's assignment stays in this function"* is printed on the two shapes of VP-D1, where it does not | `e04` |
 
 ## Measured and assumed
@@ -365,9 +396,12 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
   refusals of [§ What must be built first](#what-must-be-built-first).
 - **Measured, point 2**: `b01`–`b11` on the interpreter and `--native`, on
   `tuxedo-loft2` at `a3d38b08`; each cell's `// TODAY:` line is what both print.
+- **Measured, point 3**: `d01`–`d09`, the same build and backends.
 - **Counted, as upper bounds**: the census rows, as said above them.
 - **Assumed**: every *under the rule* answer that is not marked run; the cost of point 5,
   which rests on C24-R1's own reading of `writes_vector`; the other languages' rows.
-- **Not crossed**: a whole capture at the arm root, a loop variable in a generic body, a
+- **Not crossed**: a removal the compiler proves lies after the variable's position
+  (@C190) and a move the variable follows (C13); how many bodies read a disturbed loop
+  variable; a whole capture at the arm root, a loop variable in a generic body, a
   sorted or an index as the walked collection, a keyed
   collection as the parameter's type, `par`, and the closures of P17.
