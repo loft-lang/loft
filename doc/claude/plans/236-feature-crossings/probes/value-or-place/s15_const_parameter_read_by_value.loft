@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Measured by the compiler).
+// A read through a `const` parameter returned by value, where the libraries write `-> const &T`.
+// TODAY: 1 2 | 1
+struct Node { v: integer }
+struct Stage { nodes: vector<Node> }
+fn node_ref(self: const Stage, idx: integer) -> Node { self.nodes[idx] }
+fn total(s: const Stage) -> integer { s.node_ref(0).v + s.node_ref(1).v }
+fn main() { s = Stage { nodes: [Node { v: 1 }, Node { v: 2 }] }; a = s.node_ref(0); s.nodes[0].v = 7; println("{a.v} {s.node_ref(1).v} | {total(Stage { nodes: [Node { v: 0 }, Node { v: 1 }] })}"); }
