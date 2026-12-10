@@ -3170,7 +3170,11 @@ locals as arena structs (`lt_<group>`, one member per `(offset, kind)` the twins
 vectors of records as arena vectors; a producer answers a record or a `vector` of records (the
 latter through its `main_vector` record, whose field 0 the twin answers).  A ROOT SITE binds a
 local from a producer whose twin can be written.  The frame takes ONE arena mark at entry and
-gives it back at every root's bind and free: sound because each root is bound once, every read
+gives it back at every root's bind and free.  The IR frees a root's backing store, not the
+root, and a loft local lives until its function returns, so the free a site's writer sees is
+its RETURN: the epilogue of a site that marked gives the mark back, after its answer is held
+(guard `tests/c_emit.rs::a_site_gives_its_arena_back_when_it_returns`); a twin keeps it, its
+answer being built after its own mark.  Sound because each root is bound once, every read
 of it — and of a local derived from it, `v[i]?` included, whose miss reads a zero record nothing
 writes — lies in the block of its bind and after it, and the roots' spans from bind to last read
 are apart; a site that fails this keeps the store form.  A buffer the caller handed the

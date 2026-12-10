@@ -9,7 +9,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 Next (`@PLN244`, [loft-lang/plans#244](https://github.com/loft-lang/plans/issues/244)) — full
 `61`-suite (`229`-routine) compiled `cship` steady-state allocation census completed and decomposed
-into twelve families; the measurement and its gate (**A0**) are built, the cures are **not started**.  **Priority:** subordinate to pure language correctness
+into twelve families; the measurement and its gate (**A0**), the frame scratch (**A1**) and the
+kept blocks (**A2**) are built: `215` of `229` routines are **clean**, and no routine leaves a
+block behind.  Next: the mid-plan **A6** checkpoint, then **A3** (`par`).  **Priority:** subordinate to pure language correctness
 (`@PLN236`, `@PLN239`, `@PLN203`, and semantic/lifetime defects) — `@PLN244` never preempts
 correctness fixes and never trades safety, lifetime diagnostics, or readable library code for a
 lower allocation count.
@@ -297,6 +299,50 @@ that is not **clean** — so a rename does not launder a row.
   ([@PLN210](https://github.com/loft-lang/plans/issues/210)); below it, it was `S` and
   `kB/op` in another unit.  The gate reads `S` and `L` directly.
 
+### What A1 and A2 built
+
+| | Before | After |
+|---|---:|---:|
+| routines **clean** | `188` | `215` |
+| routines with `L > 0` | `4` | `0` |
+
+- **One helper for C1** (`loft_scratch`, `loft_scratch_grow`, `loft_scratch_end` in
+  [`loft_text.h`](../../../src/c/loft_text.h)): the split table holds `32` pieces in itself,
+  the struct parse `8` frames in its own frame, a prepend `256 B`, a `#c` text argument
+  `512 B` (`loft_cstr_in`, emitted by both writers).  Past the room the helper takes a kept
+  block.  As predicted: `form_read`, `rig_read`, `map_json`, `sha256_small` clean,
+  `markdown/render` `659 → 17` before A2.
+- **One store for C2** (`loft_keep_take` / `loft_keep_give`): every buffer an op grows and
+  gives back — a text past the pool's `4 KiB`, an arena spill block, the split index and the
+  parser frames past their room, the sorted hash walk's scratch, a frame-local record array, a
+  long `#c` text — is kept by its context, at most `16` blocks and `16 MiB`, the smallest
+  dropped first.  The taker adopts the block's real size.  Off where the text pool is off
+  (sanitizers, `LOFT_POISON`, `-DLOFT_NO_TEXT_POOL`) and under `-DLOFT_NO_KEEP` alone.  One
+  store rather than one cache per family: the rule is the same for each, and the store is the
+  one place its bound and its switch live.
+- **Best fit, not the largest block.**  The plan asked the first request past `4 KiB` to get
+  the kept block, so a text never climbs again.  Handing out the largest block lets a small
+  text that is then kept long pin a large block on every op, so memory grows; the smallest
+  block that is large enough cannot.  A climbing text is served from kept blocks, so it makes
+  no OS call; the copies of the climb are a speed question ([@PLN210](https://github.com/loft-lang/plans/issues/210)).
+  For the same reason the F5 reason census was not run: whether `(R-Destination)` should take
+  those sites is now a question of copies, not of OS calls.
+- **The arena leak** (`L > 0` of `zttext/flow_layout_full`, `catalog_churn`, `zttext/invert`,
+  `zttext/patch`) was a compiler defect, not a cache to add: a `(R-Transient)` site never gave
+  its arena mark back when it returned, so each call left its last results in the arena.  The
+  site's epilogue now gives it back, in both writers.
+- **F9 file paths** stay for A4: the resolved path is returned on the heap to `21` callers, so
+  frame room is not one line per site, and it precedes a system call.
+- **Checked:** every bound crossed, below, at and past, repeated so kept blocks are reused, on
+  both backends, under ASan and with the store off (`tests/c_emit.rs`); the arena guard fails
+  without the fix (`70` against `250` live blocks); the programs that reach the changed
+  loft-in-loft writer paths pass both halves.  Not yet: the `LOFT_MEMORY_LIMIT` and wall-clock
+  gates of the A6 checkpoint.
+
+What is still **none**: the six `par` routines and `11_par/par` (A3), F9 (`glb/save_*`,
+`hex_field/doc_read`, `18_consumer_crawler/binary_{read,map}`), F12
+(`gridmesh/collect_dirty_inputs`, `hex_field/stencil_rotate`) and `22_expr/expr_render` (A4).
+
 ### What of A0 is built
 
 All of it: the measurement over the in-repo benches and every library bench a checkout holds
@@ -334,8 +380,8 @@ axes so optimizing steady-state allocations never lowers an existing project bar
 | Item | Effort | Scope & design | Verify (goes red if wrong) | Status |
 |---|---|---|---|---|
 | **A0 — Measurement and gate** | S | `bench/portal/alloc_steady.py` + `alloc_steady.tsv`: `(I, S, W, kB/op, L, verdict)` per routine at `n = 2, 6, 14`, `--sites N` naming the loft lines behind the steady-state calls, `--check --ratchet-vs` in `make ci` and `ci.yml`, `--package … --against` in `library-ci-reusable.yml` ([§ The measurement and the gate](#the-measurement-and-the-gate-a0)). | A row of the table edited to a higher `S` fails `--ratchet-vs` and passes with its reason given; a per-op allocation planted in a clean library routine fails `--against`, named at its loft line; a new bench with a routine that is not clean fails; the comparison's own cases are `--self-test`; the counts with line markers equal those without. | Done |
-| **A1 — C1: a call's scratch lives in its frame** | S | One helper for inline room with a heap fall-back in `src/c/`; the split table's index (F1), the struct parser's frame stack (F4), the prepend scratch (F7), the `#c` text copy up to `512 B` (F3, in `src/c/mod.rs`), and file paths (F9) if it is one line per site. | `hex_form/form_read`, `hex_body/rig_read`, `map_json`, `zttext/invert` and `crypto/sha256_small` become **clean**; `markdown/render` falls to `17`/op; a call past each bound still answers right (a split of `33` pieces, a struct nested `9` deep, a `513 B` text) on both backends and under ASan. | Next |
-| **A2 — C2: settled buffers kept by their context** | M | Kept large text blocks with capacity adoption in `src/c/loft_text.h` (F5), kept arena spill blocks (F8), a taken-and-given scratch for the ordered hash walk (F10), parking for frame-local record arrays (F11), and the large remainder of F1 and F3; every one bounded and off under `LOFT_TP_OFF`.  First: the F5 reason census, so that a rewrite takes the sites it can. | `07_string_build`, `html/escape_html_blob`, `crypto/base64_to_bytes`, `13_stdlib_text/{format_num,replace,join}`, `zttext/flow_layout_full`, `15_stdlib_keyed/hash_walk` and `catalog_churn` become **clean**; a `@falsified-at` use-after-free probe still faults under `--poison`; `live_bytes(n=64) == live_bytes(n=2)`. | Next |
+| **A1 — C1: a call's scratch lives in its frame** | S | One helper for inline room with a heap fall-back in `src/c/`; the split table's index (F1), the struct parser's frame stack (F4), the prepend scratch (F7), the `#c` text copy up to `512 B` (F3, in `src/c/mod.rs`), and file paths (F9) if it is one line per site. | `hex_form/form_read`, `hex_body/rig_read`, `map_json`, `zttext/invert` and `crypto/sha256_small` become **clean**; `markdown/render` falls to `17`/op; a call past each bound still answers right (a split of `33` pieces, a struct nested `9` deep, a `513 B` text) on both backends and under ASan. | Done ([§ What A1 and A2 built](#what-a1-and-a2-built)) |
+| **A2 — C2: settled buffers kept by their context** | M | Kept large text blocks with capacity adoption in `src/c/loft_text.h` (F5), kept arena spill blocks (F8), a taken-and-given scratch for the ordered hash walk (F10), parking for frame-local record arrays (F11), and the large remainder of F1 and F3; every one bounded and off under `LOFT_TP_OFF`.  First: the F5 reason census, so that a rewrite takes the sites it can. | `07_string_build`, `html/escape_html_blob`, `crypto/base64_to_bytes`, `13_stdlib_text/{format_num,replace,join}`, `zttext/flow_layout_full`, `15_stdlib_keyed/hash_walk` and `catalog_churn` become **clean**; a `@falsified-at` use-after-free probe still faults under `--poison`; `live_bytes(n=64) == live_bytes(n=2)`. | Done ([§ What A1 and A2 built](#what-a1-and-a2-built)) |
 | **A3 — C3: `par` state built once per context** | M | A worker pool, job tables and result buffers kept on the starter's `loft_cx` (F6, `src/c/loft_keyed.h`), preserving `@FR-C-Own`; a job-owned buffer for a worker's text results (F2), after its design question is answered. | The six `par` routines become **clean**; `tests/par_contexts.rs` (TSan + `no_state_is_a_thread_local`) passes. | Next |
 | **A4 — What is left** | S | Re-measure; for each routine still **none** (F12, `expr_render`, whatever the cures missed) either a cure from the same three rules or the annotation with its mitigation. | No routine reads **none** without an annotation at its site. | Next |
 | **A6 — Mid-plan & closing validation pass + standing `M-perf-pass` bar** | S | Run the five-gate bar-preservation audit twice — as a mid-plan checkpoint after **A2** and as a closing gate after **A4** — and wire `alloc_steady.py --check` into `M-perf-pass` ([RELEASE.md](../RELEASE.md)) so new stdlib and library routines cannot silently lower the bar after `@PLN244` closes. | All five validation gates below pass on `gcc` and `clang` with zero loosened `(Perf-Weight)` / `alloc_steady.tsv` thresholds, zero Valgrind/ASan/TSan leaks or masked UAFs, and zero un-advised `(Perf-Teach)` library rewrites. | Next |
@@ -386,10 +432,9 @@ Run at the **mid-plan checkpoint** (after **A0–A2**) and in full before **clos
 
 ## Open design questions
 
-1. **Cap on large-text high-water retention in `loft_cx` (A2):** keeping 2–4 large text buffers per
-   `loft_cx` up to `4 MiB` each bounds worst-case idle retention per context to `<= 16 MiB` while
-   covering every corpus and benchmark workload (`07_string_build` peaks at `4 MiB`); confirm
-   against `LOFT_MEMORY_LIMIT` test ceilings before raising further.
+1. **The kept blocks' bound (A2):** built as `16` blocks and `16 MiB` per context, which covers
+   every benchmark routine; the A6 checkpoint confirms it against the `LOFT_MEMORY_LIMIT`
+   ceilings before it is raised.
 2. **Nested `par` worker pool sizing (A3):** a top-level `loft_main_cx` pool of `N = cpu_threads - 1`
    persistent workers covers all non-nested `par` loops with zero spawns; nested `par` inside a
    worker (`@FR-C-Nest`) can either run inline when the outer pool is saturated or keep its current

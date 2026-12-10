@@ -76,6 +76,23 @@ All notable changes to the loft language and interpreter.
   `rules/iteration/I-Index/2851-a-walk-follows-a-record-leaving-its-linked-group-through-a-keyed-member.loft`,
   `rules/iteration/I-Index/2852-a-walk-over-a-keyed-lookup-follows-a-move-through-the-same-lookup.loft`.
 
+### A call's scratch in its frame, settled buffers kept by their context (@PLN244)
+
+- A split table holds its first `32` pieces in itself, a struct parse its first `8` frames in
+  its own frame, a prepend `256 B` and a `#c` text argument `512 B` in the call's frame
+  (`loft_scratch` in `loft_text.h`; the `#c` argument through `loft_cstr_in`/`loft_cstr_end`,
+  emitted by both writers).
+- A context keeps the buffers its ops grow and give back — texts past the pool's `4 KiB`, arena
+  spill blocks, the sorted hash walk's scratch, frame-local record arrays, a scratch past its
+  frame room — at most `16` blocks and `16 MiB`, the smallest kept block that is large enough
+  handed out and its real size adopted (`loft_keep_take`/`loft_keep_give`).  Off where the text
+  pool is off, and under `-DLOFT_NO_KEEP`.
+- `(R-Transient)`: a site gives its arena mark back when it returns.  It never did, so a
+  function called once per op grew the process by a spill block per call; guard
+  `tests/c_emit.rs::a_site_gives_its_arena_back_when_it_returns`.
+- Over the benches: `215` of `229` routines make no OS heap call once warm (from `188`), and
+  none leaves a block behind (from `4`).
+
 ### The allocation census holds what a routine asks of the OS heap (@PLN244)
 
 - `bench/portal/alloc_steady.py` (`make alloc-census`, a step of the Linux corpus leg and of
