@@ -1126,9 +1126,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           _ => {}
         }
       }
-      mtail_refs = match body_tail(code) {
-        NdBlock { block: mtb } => if (mtb[0].name == "scalar_match" || mtb[0].name == "match") && len(mtb[0].operators) > 0 { el_ir::unspan(mtb[0].operators[-1]!) } else { body_tail(code) },
-        _ => body_tail(code)
+      // (Through a plain block the program wrote around it, `{ match … }`: Rust's `tail` reads
+      // the last statement of a block recursively.)
+      mtail_at = user_block_tail(body_tail(code));
+      mtail_refs = match mtail_at {
+        NdBlock { block: mtb } => if (mtb[0].name == "scalar_match" || mtb[0].name == "match") && len(mtb[0].operators) > 0 { el_ir::unspan(mtb[0].operators[-1]!) } else { mtail_at },
+        _ => mtail_at
       };
       if built == null && mtail_refs is NdIf && match_arms_diverge(mtail_refs) {
         built = code;
@@ -3078,6 +3081,15 @@ fn materialize_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, kt:
     _ => {}
   }
   null
+}
+
+// The last statement of the plain blocks the program wrote around `n` (`{ { x } }` → `x`),
+// unspanned; `n` itself when it is no such block.
+fn user_block_tail(n: ir::Node) -> ir::Node {
+  match n {
+    NdBlock { block } => if block[0].name == "block" && len(block[0].operators) > 0 { user_block_tail(el_ir::unspan(el_ir::last(block[0].operators))) } else { n },
+    _ => n
+  }
 }
 
 // The last statement of a body block, unspanned; null for an empty body or no block.
