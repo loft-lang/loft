@@ -756,6 +756,23 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
     }
   }
   kind = if d < 0 { "`{name}` is not declared" } else { "`{name}` is {el::def_type_name(el::def(e, d).def_type)}" };
+  // `@FR-H-ConstRecord` — a struct-valued constant is the one element of a constant vector, read
+  // in place: `OpConstRef(d)[0]` (`OpVectorRef` for a linked record), the IR of `C[0]` for a vector
+  // constant `C`, borrowing the same skip-free `const_view` anchor.  Asked of the type, so both
+  // passes mint the anchor.
+  csn = if d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && len(el::def(e, d).returned) > 0 { match el_types::base(el_types::unrewritten(el::def(e, d).returned[0]!)) { TyReference { n: rn } => if el::def(e, rn).def_type == el::DT_STRUCT { rn } else { -1 }, _ => -1 } } else { -1 };
+  if csn >= 0 {
+    cst: ir::TypeT = ir::TyReference { n: csn, dep: [] };
+    cvt: ir::TypeT = ir::TyVector { inner: cst, dep: [] };
+    canchor = el_vars::create_unique(vars, "const_view", cvt);
+    el_vars::set_skip_free(vars, canchor, "parse_constant_value");
+    if !vars.const_views.contains(canchor) {
+      vars.const_views += [canchor];
+    }
+    cat = el::cl(e, "OpConstRef", [ir::NdInt { n: d }]);
+    cread = if el_ex_base::linked_record(e, cst) { el::cl(e, "OpVectorRef", [cat, ir::NdInt { n: 0 }]) } else { el::cl(e, "OpGetVector", [cat, ir::NdInt { n: max(el_ex_base::record_size(e, cst), 0) }, ir::NdInt { n: 0 }]) };
+    return ex(cread, el_types::with_deps(cst, [canchor]));
+  }
   // A vector constant (`parse_var_inner`'s constant arm, loft#1686): a view of the constant
   // store, `OpConstRef(d)`, borrowing a skip-free `const_view` anchor of this function that is
   // never assigned — nothing in this frame owns what it reads.

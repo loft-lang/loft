@@ -3489,18 +3489,18 @@ fn unknown_type_typed_decl_diagnoses_not_panics() {
         .error("Expect token ; at unknown_type_typed_decl_diagnoses_not_panics:1:10");
 }
 
-// @PLN — routing-feedback finding 2: a struct-valued file-scope constant is rejected
-// (its record can't be materialised at each use → null on interp, E0308 on native);
-// the diagnostic points at the zero-arg-fn idiom that works on both backends.
+// `@FR-H-ConstRecord` — a struct constant holds what a constant vector's element holds: a
+// field that holds a record is refused at the declaration, with a function of no arguments
+// named as the cure.
 #[test]
-fn struct_valued_constant_rejected() {
-    code!("struct Point { x: integer } POINT_NONE = Point { x: 1 }; fn test() { a = POINT_NONE; }")
+fn struct_constant_with_a_nested_record_rejected() {
+    code!("struct Point { x: integer } struct Line { a: Point, b: integer } L = Line { a: Point { x: 1 }, b: 2 }; fn test() { assert(L.b == 2, \"b\"); }")
         .error(
-            "a struct-valued constant ('POINT_NONE') is not supported — a record cannot be \
-             materialised at each use site (it reads `null` on --interpret and fails to \
-             compile on --native).  Wrap it in a zero-argument function instead: \
-             `fn point_none() -> Point { … }`, then call `point_none()` at \
-             struct_valued_constant_rejected:1:57",
+            "constant 'L' has a nested record in `Line.a`, which a constant cannot hold — a \
+             struct constant is pre-built in the constant store from its literal fields, and \
+             anything they do not describe reads back empty.  Use a zero-argument function \
+             instead: `fn l() -> Line { … }`, then call `l()` at \
+             struct_constant_with_a_nested_record_rejected:1:103",
         );
 }
 

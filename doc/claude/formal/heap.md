@@ -204,6 +204,16 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
                    for a host, under the program's no-write contract.  THE RISK: a new way
                    for a store to become read-only at run time, which no release build would
                    test — each source is listed in @C179 with its build-time guard.
+  (H-ConstRecord)  a file-scope constant of a struct type (`ORIGIN = V2 { x: 0, y: 0 }`, a
+                   `value struct` alike) is the ONE element of a constant vector: built in the
+                   constant store from its literal's fields as a vector constant's element is,
+                   and read at every use as that element (`C[0]`).  So a read reads it in
+                   place, and a bind, a writing parameter, a return or a field initialiser
+                   takes a COPY of it ((B-View-Base), (H-WriteLocked-Static)).  It holds what
+                   such an element can hold: a field that holds a record or a collection, or a
+                   value known only at run time, is refused at the declaration, with a function
+                   of no arguments named as the cure.  A use above the declaration reads it as
+                   one below does.
   (H-Write-Else)  an assignment STATEMENT may end in `else { B }`: `place = v else { B }`
                    (and `place op= v else { B }`).  The place and `v` are each evaluated ONCE,
                    the write is attempted, and B runs exactly when it did NOT take — (H-WriteNull)

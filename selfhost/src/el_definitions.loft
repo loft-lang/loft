@@ -15,6 +15,7 @@ use el_retpromo;
 use el_expressions;
 use el_ex_object;
 use el_ex_base;
+use consts;
 use el_ex_assign;
 use el_dispatch;
 use el_op_def;
@@ -2202,6 +2203,40 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     }
     return;
   }
+  // `@FR-H-ConstRecord` — a struct-valued constant is pre-built as the one element of a constant
+  // vector (`Parser::struct_constant_as_vector`): its construction's field writes become a
+  // one-element vector literal's, the `main_vector<T>` wrapper registered at the `;` on both
+  // passes as Rust's `vector_def` does there.  The use site reads that element.
+  csn = match el_types::base(el_types::unrewritten(x.tp)) { TyReference { n: rn } => if el::def(e, rn).def_type == el::DT_STRUCT { rn } else { -1 }, _ => -1 };
+  if csn >= 0 {
+    cst: ir::TypeT = ir::TyReference { n: csn, dep: [] };
+    cnm = el_types::elem_name(e, cst);
+    if cnm != "" && el_schema::wants_vector_def(e, cnm) {
+      csemi = at;
+      while csemi < len(e.p.src) && !(e.p.src[csemi] is Semi) {
+        csemi += 1;
+      }
+      el_schema::make_vector_def(e, cst, cnm, el::pos_at(e, csemi), true);
+    }
+    el::set_returned(e, d, if e.first_pass { x.tp } else { el_types::without_deps(x.tp) });
+    e.b.data.definitions[d].code = [x.code];
+    if e.first_pass {
+      return;
+    }
+    rows = el_ex_base::vector_rows(e, cst, value!, false);
+    built = if rows == null { null } else { struct_constant_as_vector(e, x.code, cst, rows!) };
+    if built == null {
+      el::refuse(e, "a struct constant not built from its literal fields");
+      return;
+    }
+    e.b.data.definitions[d].code = [built!];
+    // (Rust's `const_vector_blocker`: a field the constant store cannot write — a value known
+    // only at run time, a nullable field — is refused, never pre-built empty.)
+    if consts::literal(e.b, d) == null {
+      el::refuse(e, "a struct constant with a field the constant store cannot build");
+    }
+    return;
+  }
   // A VECTOR constant is pre-built in the constant store and read through `OpConstRef` at each
   // use (`parse_constant_value`'s constant arm): its definition holds the literal and its type.
   // Undeclared, the literal's own type stands, deps and all (Rust's `set_returned(c_nr, tp)`).
@@ -2209,6 +2244,11 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
   if el_types::base(ctp) is TyVector && el_types::base(x.tp) is TyVector {
     el::set_returned(e, d, ctp);
     e.b.data.definitions[d].code = [x.code];
+    // (Rust's `const_vector_blocker`: an element the constant store cannot build is refused,
+    // never read back as null.)
+    if !e.first_pass && consts::literal(e.b, d) == null {
+      el::refuse(e, "a vector constant with an element the constant store cannot build");
+    }
     return;
   }
   el::set_returned(e, d, el_types::without_deps(ctp));
@@ -2246,6 +2286,54 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
 
 // The constant's definition (`DefType::Constant`), made on the first pass where the parser
 // stands on the `;`, found again on the second; -1 where the name is taken.
+// `Parser::struct_constant_as_vector`: a struct construction's block (`r = null`,
+// `OpDatabase(r, T)`, the field writes, `r`) as a one-element vector literal's (`OpDatabase(r,
+// main_vector<T>)`, `OpNewRecord`, the same writes, `OpFinishRecord`), or null for anything but
+// writes of the record it builds.
+fn struct_constant_as_vector(e: el::El, code: ir::Node, st: ir::TypeT, rows: el_ex_base::VecRows) -> ir::Node? {
+  ops = match el_ir::unspan(code) {
+    NdBlock { block } => block[0]!.operators,
+    _ => { return null; }
+  };
+  rec = -1;
+  writes: vector<ir::Node> = [];
+  for o in ops {
+    u = el_ir::unspan(o);
+    ok = match u {
+      NdSet { var: _, inner } => el_ir::unspan(inner) is NdNull,
+      NdCall { def_nr, args } => {
+        nm = el::def(e, def_nr).name;
+        first = if len(args) > 0 { match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 } } else { -1 };
+        if nm == "OpDatabase" && first >= 0 {
+          rec = first;
+          true
+        } else if starts_with(nm, "OpSet") && rec >= 0 && first == rec {
+          writes += [o];
+          true
+        } else {
+          false
+        }
+      },
+      NdVar { n } => rec >= 0 && n == rec,
+      _ => false
+    };
+    if !ok {
+      return null;
+    }
+  }
+  if rec < 0 {
+    return null;
+  }
+  r = ir::NdVar { n: rec };
+  steps: vector<ir::Node> = [
+    el::cl(e, "OpDatabase", [r, ir::NdInt { n: rows.main_known }]),
+    el_ir::v_set(rec, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: rows.vec_known }, ir::NdInt { n: 65535 }]))
+  ];
+  steps += writes;
+  steps += [el::cl(e, "OpFinishRecord", [r, r, ir::NdInt { n: rows.vec_known }, ir::NdInt { n: 65535 }]), r];
+  el_ir::v_block(steps, ir::TyVector { inner: st, dep: [] }, "Vector")
+}
+
 fn constant_def(e: el::El, at: integer, name: text) -> integer {
   semi = at;
   while semi < len(e.p.src) && !(e.p.src[semi] is Semi) {
@@ -2253,6 +2341,14 @@ fn constant_def(e: el::El, at: integer, name: text) -> integer {
   }
   d = el::def_nr(e, name);
   if e.first_pass {
+    // `@FR-F-Order` — a read above the declaration (`P.x`, a struct constant's field) left a stub for the name:
+    // the constant adopts it, as a type alias does.
+    if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source == e.source {
+      e.b.data.definitions[d].def_type = el::DT_CONSTANT;
+      e.b.data.definitions[d].position = el::pos_at(e, semi);
+      e.adopted += [d];
+      return d;
+    }
     if d >= 0 {
       el::refuse(e, "a constant over an existing name");
       return -1;

@@ -3326,6 +3326,34 @@ impl Parser {
                 // from the constant store into a fresh runtime store.
                 // On pass 1 const_ref is None but we still emit the same IR
                 // shape so create_unique runs on both passes (counter sync).
+                // `@FR-H-ConstRecord` — a struct-valued constant is the one element of a
+                // constant vector, read in place: `OpConstRef(k)[0]`, the very IR of `C[0]` for a
+                // vector constant `C`, its anchor the same skip-free `const_view` borrow.  So a
+                // bind, an argument, a return and a field initialiser copy it where they copy a
+                // constant's element, and nothing frees the constant store.  Asked of the TYPE
+                // (not the body, which pass 1 may hold unbuilt) so both passes mint the anchor.
+                if let Type::Reference(s_nr, _) = const_tp.peel_rewritten().base()
+                    && self.data.def(*s_nr).def_type() == DefType::Struct
+                {
+                    let elem = const_tp.peel_rewritten().base().without_deps();
+                    let vec_tp = Type::Vector(Box::new(elem.clone()), crate::data::Deps::none());
+                    let anchor = self.vars.unique("const_view", &vec_tp, &mut self.lexer);
+                    self.vars.set_skip_free(anchor);
+                    self.vars.const_views.insert(anchor);
+                    let at = self.cl("OpConstRef", &[Value::Int(d_nr as i32)]);
+                    let known = self.data.def(*s_nr).known_type;
+                    *code = if known != u16::MAX && self.database.is_linked(known) {
+                        self.cl("OpVectorRef", &[at, Value::Int(0)])
+                    } else {
+                        let size = if known == u16::MAX {
+                            0
+                        } else {
+                            i32::from(self.database.size(known))
+                        };
+                        self.cl("OpGetVector", &[at, Value::Int(size), Value::Int(0)])
+                    };
+                    return elem.depending(anchor);
+                }
                 if matches!(const_tp, Type::Vector(_, _)) && matches!(const_code, Value::Block(_)) {
                     // Emit a simple Call to OpConstRef. The constant's DbRef
                     // will be deep-copied at the call site — the caller's

@@ -1988,6 +1988,68 @@ impl Parser {
     /// record of its own — an inner collection, a struct or enum field — has data those
     /// writes never mention, so it would be built empty.  Returns the phrase naming the
     /// offending part, for the diagnostic to place in a sentence.
+    /// `@FR-H-ConstRecord` — a struct construction's block (`Set(r, Null)`, `OpDatabase(r, T)`,
+    /// the field writes, `r`) as a one-element vector literal's (`OpDatabase(r, main_vector<T>)`,
+    /// `OpNewRecord`, the same writes, `OpFinishRecord`), the shape the constant-store builders
+    /// read — so a struct constant is pre-built the way a vector constant's element is.  `None`
+    /// for an initialiser that is not that block, or that does anything but write a field of
+    /// the record it builds: nothing else is a field the element could hold.
+    fn struct_constant_as_vector(&mut self, val: &Value, elem: &Type) -> Option<Value> {
+        let vec_def = self.data.vector_def(&mut self.lexer, elem);
+        let Value::Block(bl) = val.unspan() else {
+            return None;
+        };
+        let db_nr = self.data.def_nr("OpDatabase");
+        let mut rec = None;
+        let mut writes = Vec::new();
+        for op in &bl.operators {
+            match op.unspan() {
+                Value::Set(_, inner) if matches!(inner.unspan(), Value::Null) => {}
+                Value::Call(d, args) if *d == db_nr => {
+                    let Some(Value::Var(r)) = args.first().map(Value::unspan) else {
+                        return None;
+                    };
+                    rec = Some(*r);
+                }
+                Value::Call(d, args)
+                    if self.data.def(*d).name().starts_with("OpSet")
+                        && rec.is_some()
+                        && matches!(args.first().map(Value::unspan), Some(Value::Var(r)) if Some(*r) == rec) =>
+                {
+                    writes.push(op.clone());
+                }
+                Value::Var(r) if Some(*r) == rec => {}
+                _ => return None,
+            }
+        }
+        let r = rec?;
+        let wrapper = i32::from(self.data.def(vec_def).known_type);
+        let vec_kt = i32::from(self.vector_of(elem));
+        let mut ops = vec![
+            self.cl("OpDatabase", &[Value::Var(r), Value::Int(wrapper)]),
+            Value::Set(
+                r,
+                Box::new(self.cl(
+                    "OpNewRecord",
+                    &[Value::Var(r), Value::Int(vec_kt), Value::Int(65535)],
+                )),
+            ),
+        ];
+        ops.extend(writes);
+        ops.push(self.cl(
+            "OpFinishRecord",
+            &[
+                Value::Var(r),
+                Value::Var(r),
+                Value::Int(vec_kt),
+                Value::Int(65535),
+            ],
+        ));
+        ops.push(Value::Var(r));
+        let vec_tp = Type::Vector(Box::new(elem.clone()), crate::data::Deps::none());
+        Some(v_block(ops, vec_tp, "Vector"))
+    }
+
     fn const_elem_unsupported(&self, elem: &Type) -> Option<String> {
         if crate::parser::vectors::is_collection(elem.base()) {
             return Some("a collection as its element".to_string());
@@ -2138,27 +2200,35 @@ impl Parser {
             if let Some(want) = declared {
                 tp = self.constant_into_declared(&id, &mut val, &tp, want);
             }
-            // A struct-valued file-scope constant (`P = Point { … }`) is NOT supported: its
-            // value is the constructor's field-writes with no allocated record, so every use
-            // inlines writes into a null record — silently reading `null` on `--interpret`,
-            // panicking codegen on a plain bind, and failing to compile (`E0308`) on
-            // `--native`.  Scalars inline fine and scalar-element vector constants ride the
-            // `OpConstRef` const-store path; a heap record has neither.  Reject with the
-            // working idiom (a zero-arg fn re-materialises the record per call).  Full
-            // support = a const-store record builder (see the routing-feedback triage doc).
-            if !self.first_pass
-                && let Type::Reference(a_nr, _) = tp.base()
+            // `@FR-H-ConstRecord` — a struct-valued constant (`ORIGIN = V2 { x: 0, y: 0 }`, a
+            // `value struct` alike) is pre-built in the constant store as the ONE element of a
+            // constant vector, and each use reads that element (`OpConstRef(k)[0]`, the use
+            // site in `objects.rs`).  So it is a constant's element everywhere after: a bind
+            // or a writing parameter copies it (`@FR-B-View-Base`, `@FR-H-WriteLocked-Static`)
+            // and a read reads it in place.  Its initialiser's field writes become the
+            // element's, so it holds what a vector constant's element can, and is refused where
+            // one is (`refused_as_unbuildable`, below).
+            let mut struct_unbuildable: Option<String> = None;
+            // (Pass 1 types a construction `Rewritten`: peeled, so the wrapper is registered on
+            // both passes and the type pass lays it out.)
+            if let Type::Reference(a_nr, _) = tp.peel_rewritten().base()
+                && self.data.def(*a_nr).def_type() == DefType::Struct
             {
-                let type_name = self.data.def(*a_nr).name().to_string();
-                let fn_name = id.to_lowercase();
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "a struct-valued constant ('{id}') is not supported — a record cannot be \
-                     materialised at each use site (it reads `null` on --interpret and fails \
-                     to compile on --native).  Wrap it in a zero-argument function instead: \
-                     `fn {fn_name}() -> {type_name} {{ … }}`, then call `{fn_name}()`"
-                );
+                let elem = tp.peel_rewritten().base().without_deps();
+                let built = self.struct_constant_as_vector(&val, &elem);
+                if !self.first_pass {
+                    struct_unbuildable = self
+                        .const_elem_unsupported(&elem)
+                        .map(|what| format!("has {what}, which a constant cannot hold"))
+                        .or_else(|| match &built {
+                            None => Some("is not built from its fields".to_string()),
+                            Some(v) => crate::const_literal::const_vector_blocker(v, &self.data)
+                                .map(|what| format!("is built from {what}")),
+                        });
+                }
+                if let Some(v) = built {
+                    val = v;
+                }
             }
             // loft#702 — the const store pre-builds a vector ELEMENT from the literal
             // field writes its initialiser emits, so it can hold only what those writes
@@ -2169,6 +2239,19 @@ impl Parser {
             // read length 0).  Say so here, where the reader can act on it, instead of at
             // whichever use first trusts the value.
             let mut refused_as_unbuildable = false;
+            if let Some(what) = struct_unbuildable {
+                refused_as_unbuildable = true;
+                let fn_name = id.to_lowercase();
+                let tn = tp.base().source_name(&self.data);
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "constant '{id}' {what} — a struct constant is pre-built in the constant \
+                     store from its literal fields, and anything they do not describe reads \
+                     back empty.  Use a zero-argument function instead: \
+                     `fn {fn_name}() -> {tn} {{ … }}`, then call `{fn_name}()`"
+                );
+            }
             if !self.first_pass
                 && let Type::Vector(elem, _) = tp.base()
             {
@@ -2316,10 +2399,28 @@ impl Parser {
                 if self.prelude_shadowed(&id) {
                     existing = u32::MAX;
                 }
+                if self.release_unseen_stub(existing, &id) {
+                    existing = u32::MAX;
+                }
                 if existing == u32::MAX {
                     let c_nr = self.data.add_def(&id, self.lexer.pos(), DefType::Constant);
                     self.data.set_returned(c_nr, tp);
                     self.data.definitions[c_nr as usize].code = val;
+                } else if self.data.def_type(existing) == DefType::Unknown
+                    && matches!(
+                        self.data.definitions[existing as usize].returned,
+                        Type::Unknown(_)
+                    )
+                {
+                    // `@FR-F-Order` — a read above the declaration (`P.x`, a struct constant's field) left a
+                    // stub for the name: the constant ADOPTS it, as `parse_struct` and an enum
+                    // variant do (loft#801, loft#1046), and pass 2 reads the use against it.
+                    let c = existing as usize;
+                    self.data.definitions[c].position = *self.lexer.pos();
+                    self.data.definitions[c].def_type = DefType::Constant;
+                    self.data.note_stub_adopted(existing);
+                    self.data.definitions[c].returned = tp;
+                    self.data.definitions[c].code = val;
                 } else {
                     let prev_pos = *self.data.def(existing).position();
                     let prev_kind = self.data.def(existing).def_type().described();
@@ -2354,15 +2455,10 @@ impl Parser {
                 // re-stored with it — `const N = later() * 2;` picks its operator from the
                 // callee's return type, which pass 1 does not have.
                 //
-                // Not the struct-valued kind.  That one is REFUSED at the declaration
-                // above — a record cannot be materialised at each use — so its stored IR
-                // is never pasted by a program that compiles, and re-storing it only
-                // moves the diagnostics of one that does not.
+                // The struct-valued kind too (`@FR-H-ConstRecord`): its body is the constant
+                // store's literal, built from pass 2's field offsets.
                 let c_nr = self.data.def_nr(&id);
-                if c_nr != u32::MAX
-                    && self.data.def(c_nr).def_type() == DefType::Constant
-                    && !matches!(tp.base(), Type::Reference(_, _))
-                {
+                if c_nr != u32::MAX && self.data.def(c_nr).def_type() == DefType::Constant {
                     // Written straight into the slot rather than through `set_returned`,
                     // which is set-once: `data.reset()` between passes keeps definitions,
                     // so pass 1's answer is still sitting there and this is a REPLACEMENT.

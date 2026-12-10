@@ -5369,8 +5369,8 @@ impl Parser {
         // the MISS path hands back a store `mk()` freshly allocated.  A struct LITERAL
         // default was always clean for the opposite reason — `parse_object` allocates it
         // into a work-ref this frame already frees — and the compiler's refusal of a
-        // struct-valued constant PRESCRIBES the call spelling, so the leaking form is the
-        // one it tells you to write.  [`Self::materialise_owned_call`] has the model; the
+        // constant it cannot pre-build PRESCRIBES the call spelling, so the leaking form is
+        // the one it tells you to write.  [`Self::materialise_owned_call`] has the model; the
         // same join shape written as an `if` or a `match` is loft#1019.
         // loft#1506 — the RECORD view-model below makes the join's result a borrow too,
         // so the default arm needs its own owner for the same reason.  Decided here
