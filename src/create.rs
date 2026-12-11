@@ -279,7 +279,7 @@ pub static OPERATORS: &[fn(&mut State)] = &["
             .def(d_nr)
             .attributes
             .iter()
-            .filter(|a| !(a.label().starts_with('_') || res.is_empty() || a.mutable))
+            .filter(|a| !(a.name.starts_with('_') || res.is_empty() || a.mutable))
             .map(|a| {
                 (
                     a.name.as_str(),
@@ -305,7 +305,9 @@ pub static OPERATORS: &[fn(&mut State)] = &["
             }
         }
         for a in data.def(d_nr).attributes.iter().rev() {
-            if a.label().starts_with('_') || res.is_empty() {
+            // `_value`, `_fnref`: an operand spelled with `_` in `default/` is read by the
+            // body itself (from the code stream), so the generated fn takes no argument for it.
+            if a.name.starts_with('_') || res.is_empty() {
                 continue;
             }
             let tp = data.rust_type(&a.typedef, &Context::Argument);

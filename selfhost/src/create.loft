@@ -14,7 +14,6 @@
 
 use ir;
 use el;
-use own;
 
 // `create.rs::operator_name`: `OpAddInt` -> `add_int`; `OpReturn` -> `op_return`.
 pub fn operator_name(op: text) -> text {
@@ -183,7 +182,7 @@ pub fn slots(e: el::El) -> vector<integer> {
 fn operator_fn(def: ir::Definition, body: text) -> text {
   out = "\npub fn {fn_name(def.name)}(s: state::State) {{\n";
   for a in def.attributes {
-    if !own::attr_label(a).starts_with("_") && !a.mutable {
+    if !a.name.starts_with("_") && !a.mutable {
       // An operand its template does not name is read unbound.
       named = if body.contains(a.name) { "{a.name} = " } else { "" };
       out += "  {named}s.code_{width(a.typedef[0] ?? ir::TyVoid)}();\n";
@@ -192,7 +191,7 @@ fn operator_fn(def: ir::Definition, body: text) -> text {
   k = len(def.attributes) - 1;
   while k >= 0 {
     a = def.attributes[k]!;
-    if !own::attr_label(a).starts_with("_") && a.mutable {
+    if !a.name.starts_with("_") && a.mutable {
       w = width(a.typedef[0] ?? ir::TyVoid);
       // A boolean is tri-state on the stack (0, 1, 255 for null): read as its byte.
       // An argument its template does not name is popped unbound (`let _ = @r` in `#rust`).
@@ -543,7 +542,7 @@ fn inline_arm(def: ir::Definition, slot: integer, whole: text) -> text {
   refs: vector<text> = [];
   for a in def.attributes {
     w = width(a.typedef[0] ?? ir::TyVoid);
-    if !own::attr_label(a).starts_with("_") && a.mutable && (w == "dbref" || w == "str") {
+    if !a.name.starts_with("_") && a.mutable && (w == "dbref" || w == "str") {
       refs += [a.name];
     }
   }
@@ -558,7 +557,7 @@ fn inline_arm(def: ir::Definition, slot: integer, whole: text) -> text {
     }
   }
   for a in def.attributes {
-    if !own::attr_label(a).starts_with("_") && !a.mutable {
+    if !a.name.starts_with("_") && !a.mutable {
       w = width(a.typedef[0] ?? ir::TyVoid);
       n = operand_bytes(w);
       if n == 0 {
@@ -583,7 +582,7 @@ fn inline_arm(def: ir::Definition, slot: integer, whole: text) -> text {
   while k >= 0 {
     a = def.attributes[k]!;
     wa = width(a.typedef[0] ?? ir::TyVoid);
-    if !own::attr_label(a).starts_with("_") && a.mutable && (wa == "dbref" || wa == "str") {
+    if !a.name.starts_with("_") && a.mutable && (wa == "dbref" || wa == "str") {
       popped += 16;
       for part in ["s", "r", "p", "at", "pos"] {
         if names_word(template, "{a.name}_{part}") {
@@ -597,7 +596,7 @@ fn inline_arm(def: ir::Definition, slot: integer, whole: text) -> text {
           };
         }
       }
-    } else if !own::attr_label(a).starts_with("_") && a.mutable {
+    } else if !a.name.starts_with("_") && a.mutable {
       w = slot_width(width(a.typedef[0] ?? ir::TyVoid));
       if w == "" {
         return "";
@@ -791,14 +790,14 @@ pub fn reads(e: el::El) -> vector<text> {
     def = e.b.data.definitions[d]!;
     line = def.name;
     for a in def.attributes {
-      if !own::attr_label(a).starts_with("_") && !a.mutable {
+      if !a.name.starts_with("_") && !a.mutable {
         line += " code {a.name}:{width(a.typedef[0] ?? ir::TyVoid)}";
       }
     }
     k = len(def.attributes) - 1;
     while k >= 0 {
       a = def.attributes[k]!;
-      if !own::attr_label(a).starts_with("_") && a.mutable {
+      if !a.name.starts_with("_") && a.mutable {
         line += " stack {a.name}:{width(a.typedef[0] ?? ir::TyVoid)}";
       }
       k -= 1;
