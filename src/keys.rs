@@ -4044,6 +4044,15 @@ pub fn release_after_cascade_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_RELEASE_AFTER_CASCADE"))
 }
 
+/// `LOFT_NO_CHECKED_I32_CAST=1` — `as i32?` and `as i32 ?? v` of a 64-bit integer check the
+/// range alone, which `integer` shares with `i32`, so they never answer null
+/// (`Parser::handle_operator`'s `as`, `@FR-I-Narrow-Opt`).
+#[must_use]
+pub fn checked_i32_cast_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CHECKED_I32_CAST"))
+}
+
 /// `LOFT_NO_CONVERSION_NARROW=1` — `x as σ` of a user type into a narrowed integer finds no
 /// conversion, as before C26 (`Parser::handle_operator`'s `as`, `@FR-Op-Conv`).
 #[must_use]
