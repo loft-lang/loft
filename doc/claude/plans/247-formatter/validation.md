@@ -81,17 +81,25 @@ its class is counted again.
 
 ## Rulings the owner makes
 
-Classes where both layouts are defensible and the tree is consistent about its choice.  Each
-has a recommendation; the ruling becomes a rule in FORMATTER.md, a golden test, and a verdict
-on its class.
+Classes where both layouts are defensible.  Each has a recommendation; the ruling becomes a
+rule in FORMATTER.md, a golden test, and a verdict on its class.
+
+**A recommendation is put to the owner with its alternatives verified.**  Each alternative
+is built as a variant of the formatter and run over the trees, so the ruling is made on what
+each one changes and costs; and each premise the recommendation rests on is probed, not
+stated.  `Q1` is prepared this way; `Q2`–`Q4` and the comment rulings are still
+recommendations from a read of the census, and are prepared the same way before they are
+ruled.
 
 - **`Q1` — a block of one statement: on one line, or broken?**  The formatter joins
   `if k == 88 { break; }`; the tree writes it on three lines 11,932 times.
   *Recommended: break a block that holds a statement; keep a block that is a value
-  (`if a { 1 } else { 2 }`) inline when it fits.*  A statement on its own line is a line the
-  debugger stops at (`loft debug prog.loft:12`) and a line a diff shows alone; it is how the
-  tree is written; and it is `rustfmt`'s rule.  The owner's rule *simple content does not
-  take a line for itself* then holds for values and data, not for statements.
+  (`if a { 1 } else { 2 }`) inline when it fits — after `D4`.*  A statement on its own line
+  is a line the debugger stops at and a line a diff shows alone, and it is `rustfmt`'s rule.
+  It is how `selfhost/` is written and not how `default/` and `tools/` are.  The four
+  alternatives, each built and run over the trees, and the premises probed:
+  [q1-statement-blocks.md](q1-statement-blocks.md).  The owner's rule *simple content does
+  not take a line for itself* then holds for values and data, not for statements.
 - **`Q2` — plain enum variants: one per line, or packed to the width?**  A token enum of 46
   plain variants in 4 lines becomes 46 lines (`selfhost/src/lex.loft:14`).  A vector of
   scalars is packed already.  *Recommended: variants with no fields pack like scalars; a
