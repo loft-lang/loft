@@ -73,6 +73,9 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("close/arg_copy");
     crate::opt::arg_copy::rewrite_program(data);
     laps.lap("arg_copy");
+    crate::timeout::checkpoint_phase("close/param_value_copy");
+    crate::opt::param_value_copy::rewrite_program(data);
+    laps.lap("param_value_copy");
     crate::timeout::checkpoint_phase("close/value_record");
     crate::value_record::rewrite_program(data, database);
     laps.lap("value_record");
@@ -1075,11 +1078,8 @@ fn format_op_args(
 /// Find the variable whose stack position matches `slot`.
 fn find_var_at_slot(vars: &Function, slot: u16) -> Option<String> {
     for i in 0..vars.count() {
-        if vars.stack(i) == slot {
-            let name = vars.name(i);
-            if !name.starts_with("__") {
-                return Some(name.to_string());
-            }
+        if vars.stack(i) == slot && !vars.label(i).starts_with("__") {
+            return Some(vars.name(i).to_string());
         }
     }
     None

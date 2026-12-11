@@ -1,10 +1,30 @@
 # C23 — A definition the compiler calls by its name
 
-**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2, and C23-R9: the step is `c#next`, the position `#after`, in two releases); C23-R10: a test is marked `#test`, its name means nothing; C23-D1 fixed with it.  Built: C23-R9's first release (`#after` on a text loop, a text cursor and a `File`; `#next` refused on each, naming `#after`) and C23-R11 (`f#offset`; `f#index` on a `File` that is no loop's variable refused), as `(I-After)` and `(I-Index)` in [formal/iteration.md](../../formal/iteration.md); `loft-libs-graphics` #147 and `loft-libs-world` #78 move off `f#next`.  C23-R1: `operator drop`, `operator copy`, `operator lit` and `operator hole_<kind>`, none called by name (`(Op-Hook)` in [formal/operators.md](../../formal/operators.md)); the old `fn` spelling keeps working for one release with `hook-written-as-fn` advice that `loft fix --apply` applies.  `loft-libs-graphics` moves to `operator drop` once a release carries it.  C23-R10: `#test` marks a test (`(F-Test)` in [formal/calls.md](../../formal/calls.md)); `loft --tests`, the interpreter's run of a program without `main` and the C backend's ask one rule (`Data::narrow_to_tests`), which fixes C23-D1; a file that marks none still runs its `test_*` this release with `test-by-name` advice and a `loft fix --apply` edit; this repository's and the suite's tests carry the mark (`tests/t01`–`t05`).  The published libraries and consumers take the mark once a release carries it.**  Measured on `main` at
+**Status: evaluated 2026-12-09; ruled the same day (C23-R1, C23-R2, and C23-R9: the step is `c#next`, the position `#after`, in two releases); C23-R10: a test is marked `#test`, its name means nothing; C23-D1 fixed with it.  Built: C23-R9's first release (`#after` on a text loop, a text cursor and a `File`; `#next` refused on each, naming `#after`) and C23-R11 (`f#offset`; `f#index` on a `File` that is no loop's variable refused), as `(I-After)` and `(I-Index)` in [formal/iteration.md](../../formal/iteration.md); `loft-libs-graphics` #147 and `loft-libs-world` #78 move off `f#next`.  C23-R1: `operator drop`, `operator copy`, `operator lit` and `operator hole_<kind>`, none called by name (`(Op-Hook)` in [formal/operators.md](../../formal/operators.md)); after the daily release of 2026-12-10 the old `fn OpDrop` / `fn OpCopy` spelling is refused (`hook-written-as-fn`, an error whose edit `loft fix --apply` makes), and `fn lit` / `fn hole_<kind>` are ordinary methods; the libraries moved to `operator drop` (branches + PRs of 2026-12-11).  C23-R10: `#test` marks a test (`(F-Test)` in [formal/calls.md](../../formal/calls.md)); `loft --tests`, the interpreter's run of a program without `main` and the C backend's ask one rule (`Data::narrow_to_tests`), which fixes C23-D1; a file that marks none runs every function — a name means nothing (built 2026-12-11, `test-by-name` gone); this repository's, the suite's and the libraries' tests carry the mark (`tests/t01`–`t05`).**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The cells are in
 [probes/c23-named-hooks/](probes/c23-named-hooks/); a cell with `// EXPECT:` has one right
 answer and runs under `probes/p5-user-operators/one.sh`, a cell with `// TODAY:` records what
 the build answers where the right answer waits on the ruling below.
+
+**What "a release" means for the steps held here (owner, 2026-12-10).**  A daily release counts
+([RELEASE.md § Release cadence](../../RELEASE.md#release-cadence)): a step held "for the release
+after" or "until a release carries it" may go once a daily build carries the step before it.  The PR of 2026-12-10 is that daily
+build for C23: after it the libraries' direction is settled, and the held steps continue on
+2026-12-11 —
+C23-R9's second half (`c#next` steps), the old `fn` hook spelling with its
+`hook-written-as-fn` advice, the unmarked `test_*` fallback with its `test-by-name` advice,
+and the libraries and consumers taking `#test` and `operator drop`.  Built 2026-12-11: all of
+them.  C23-R9's second half: `#next` after any place that holds a cursor is its step (`c#next`,
+`h.g#next`, `v[i]#next`, through a generic's bound too), on a generator as on a type with
+`operator next` (owner, 2026-12-11: the place form too, so the step has one spelling);
+`next(c)` and `c.next()` are refused (`step-written-as-call`, an edit `loft fix --apply` makes),
+and the suite's and this repository's 505 step calls moved.  The consumers' `#test` marks are
+pushed as branch `loft-2026-12-test-marks` in dryopea and tile-world-game (crawler had them);
+dryopea's `scripts/examples.sh` now steps over a `#test` line between a tag and its `fn`.  Counted in their trees on 2026-12-11: none writes `fn Op…` or a `fn lit` / `fn
+hole_<kind>` hook; dryopea has 102 test files and tile-world-game 176 that name `test_*`
+functions without `#test`, so each such file now runs every zero-parameter function, its helpers
+too (dryopea's `tests/20_a5_the_frame.loft` runs `pal()` and `grassy()`); the edit is a `#test`
+line above each `fn test_`; crawler marks its tests already.
 
 ## The question
 

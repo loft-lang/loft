@@ -261,6 +261,7 @@ fn write_attribute(stores: &mut Stores, r: &Record, a: &Attribute) {
     r.set_field_bool(stores, ds::ATTR_VALUE_CONST, a.value_const);
     r.set_field_bool(stores, ds::ATTR_WORK_BUFFER, a.work_buffer);
     r.set_field_bool(stores, ds::ATTR_PUB_FIELD, a.pub_field);
+    r.set_field_bool(stores, ds::ATTR_NAME_MADE, a.name_made);
     node_child(stores, r, ds::ATTR_VALUE, &a.value);
     node_child(stores, r, ds::ATTR_CHECK, &a.check);
     node_child(stores, r, ds::ATTR_CHECK_MESSAGE, &a.check_message);
@@ -411,6 +412,22 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
         r.set_field_bool(stores, ds::VAR_WALK_SCRATCH, f.is_walk_scratch(i as u16));
         r.set_field_bool(stores, ds::VAR_AMP_LINK, f.is_amp_link(i as u16));
         r.set_field_bool(stores, ds::VAR_MATERIALISED, f.is_materialised(i as u16));
+        r.set_field_bool(
+            stores,
+            ds::VAR_PLACE_ARGUMENT_LINK,
+            f.is_place_argument_link(i as u16),
+        );
+        r.set_field_bool(
+            stores,
+            ds::VAR_PATTERN_CAPTURE,
+            f.pattern_captures.contains(&(i as u16)),
+        );
+        r.set_field_bool(
+            stores,
+            ds::VAR_CONST_VIEW,
+            f.const_views.contains(&(i as u16)),
+        );
+        r.set_field_bool(stores, ds::VAR_MADE, f.made(i as u16));
         let viewed = r.field_recvec(ds::VAR_VIEWED, ds::INT_STRIDE);
         for d in f.viewed_of(i as u16) {
             viewed.push(stores).set_field_int(stores, 0, i64::from(*d));
@@ -423,10 +440,11 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
     // names: name -> var_nr.  Store order is irrelevant — the reader collects
     // into a HashMap and the JSON oracle re-sorts on emit.
     let names = parent.field_recvec(base + ds::FN_NAMES, ds::NAMENR_STRIDE);
-    for (name, nr) in f.snapshot_names() {
+    for (name, nr, made) in f.snapshot_names() {
         let e = names.push(stores);
         e.set_field_int(stores, ds::NAMENR_NR, i64::from(nr));
         e.set_field_str(stores, ds::NAMENR_NAME, name);
+        e.set_field_bool(stores, ds::NAMENR_MADE, made);
     }
     // inline_ref_vars: the compile-derived set, as a vector<integer>.
     let refs = parent.field_recvec(base + ds::FN_INLINE_REFS, ds::INT_STRIDE);
@@ -507,6 +525,7 @@ fn write_definition(
     r.set_field_bool(stores, ds::DEF_RETURNED_CONST, d.returned_const); // @FR-Const-Foreign
     r.set_field_bool(stores, ds::DEF_RETURNED_REF, d.returned_ref); // @FR-B-RefType-Return
     r.set_field_bool(stores, ds::DEF_TEST_MARK, d.test_mark); // @FR-F-Test
+    r.set_field_bool(stores, ds::DEF_MADE, d.made); // C23-R7
     r.set_field_str(stores, ds::DEF_STORE_FACTS, &d.store_facts); // @PLN237
     r.set_field_int(stores, ds::DEF_CLOSURE_RECORD, i64::from(d.closure_record));
     name_list(stores, r, ds::DEF_MUTATED_CAPTURES, &d.mutated_captures);
@@ -1478,7 +1497,7 @@ fn run_image_c_call(data: &Data, name: &str) -> Option<String> {
     for a in def
         .attributes()
         .iter()
-        .filter(|a| !a.name.starts_with("__") && !a.name.starts_with('#'))
+        .filter(|a| !a.label().starts_with("__") && !a.name.starts_with('#'))
     {
         args.push(match a.typedef.base() {
             Type::Boolean | Type::Enum(_, false, _) => 'b',
@@ -3091,6 +3110,7 @@ mod tests {
             nullable: true,
             primary: false,
             hidden: false,
+            name_made: false,
             work_buffer: false,
             pub_field: false,
             value: Value::Int(7),

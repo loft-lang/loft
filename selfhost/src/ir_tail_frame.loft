@@ -25,11 +25,6 @@ fn var_type(f: ir::Function, v: integer) -> ir::TypeT {
   if x == null { ir::TyVoid } else { x.type_def[0] ?? ir::TyVoid }
 }
 
-fn var_name(f: ir::Function, v: integer) -> text {
-  x = f.variables[v];
-  if x == null { "" } else { x.name }
-}
-
 // `data::is_scalar`
 pub fn is_scalar(t: ir::TypeT) -> boolean {
   match cgen_types::base(t) {
@@ -285,7 +280,7 @@ pub fn last_value(ops: vector<ir::Node>) -> integer {
 }
 
 fn is_delivery_place(x: integer, f: ir::Function) -> boolean {
-  x >= 0 && x < len(f.variables) && var_name(f, x).starts_with("__")
+  x >= 0 && x < len(f.variables) && scope_fn::fn_label(f, x).starts_with("__")
 }
 
 // `delivery`: `[m, j, x]`, empty for none.

@@ -21,6 +21,7 @@ use scope_witness;
 use scope_closure_keep;
 use scope_capture_builds;
 use scope_capture_adoption;
+use opt_names;
 
 // port: get_free_vars.rs fn get_free_vars
 pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_scope: integer, tp: ir::TypeT, ret_var: integer, delivered: scope_free_vars::Delivered) -> vector<ir::Node> {
@@ -100,7 +101,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
         continue;
       }
       hook = scope_drops::scope_end_drop(s, b, f, backing);
-      if scope_fn::base(scope_fn::tp(f, backing)) is TyVector || scope_fn::name(f, backing).starts_with("__vdb_") {
+      if scope_fn::base(scope_fn::tp(f, backing)) is TyVector || scope_fn::fn_label(f, backing).starts_with("__vdb_") {
         if hook != null || scope_fn::has(s.drop_transferred, backing) {
           if hook != null {
             ls += [hook!];
@@ -479,7 +480,7 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   adopted = scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, v);
   // `@FR-H-FreeTwice` — the return being swept releases this fn-ref's local records inside its
   // arms (`free_record_in_omitting_arms`).  `LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN=1`.
-  local_records = [for r in carried if r < scope_fn::count(f) && scope_fn::name(f, r).starts_with("___clos_") { r }];
+  local_records = [for r in carried if r < scope_fn::count(f) && scope_fn::fn_label(f, r).starts_with("___clos_") { r }];
   arm_released = len(local_records) > 0 && env_variable("LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN") == null;
   for r in local_records {
     if !scope_fn::has(s.arm_released_records, r) {
@@ -544,7 +545,7 @@ fn fnref_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: v
     v = rel.v;
     records: vector<integer> = [];
     for r in rel.items {
-      if r != v && r < scope_fn::count(f) && scope_fn::name(f, r).starts_with("___clos_") && find_release(ls, s.ops.free_ref, r) >= 0 {
+      if r != v && r < scope_fn::count(f) && scope_fn::fn_label(f, r).starts_with("___clos_") && find_release(ls, s.ops.free_ref, r) >= 0 {
         records += [r];
       }
     }
@@ -664,7 +665,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     || (scope_fn::has(link_delivered, v) && !scope_closure_keep::decides_link(s.closure_keep, v))
     || promoted_holds_v && !promoted_by_identity
     || scope_capture_adoption::closure_record_leaves_frame(s, b, f, v)) && !gated_record;
-  nm = scope_fn::name(f, v);
+  nm = scope_fn::fn_label(f, v);
   // A KEYED work-ref's null init mints a store of its own: a record work-ref is not one.
   // …or a KEYED work-ref, whose null init mints a store of its own (`keyed_null_mints`).
   keyed_owner = binds::owns_keyed_store(scope_fn::tp(f, v)) && binds::keyed_null_mints(f, v) && env_variable("LOFT_NO_KEYED_WORK_REF_OWNS") == null;
@@ -678,7 +679,8 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     || (len(dep) == 1 && dep[0] == v && scope_fn::is_keyed(scope_fn::tp(f, v)));
   // loft#323 — a captured heap store is OWNED by the closure record that adopted it
   // (`capture_adoption_owns_free`): its cascade is the release, so the frame's is suppressed.
-  captured_ref = scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, v);
+  captured_ref = scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, v)
+    && !scope_capture_adoption::shared_slot_keeps_frame_release(s, b, f, s.capture_build_backing, v);
   emit = (owns || is_work_ref) && !leaves_frame && !scope_fn::is_skip_free(f, v) && !scope_fn::has(s.free_transferred, v) && !captured_ref;
   // The identity-decided release of a local the returned argument may hold
   // (`promoted_by_identity` above): `OpFreeRefIfDistinct(v, ret)` frees it on the exits where
@@ -831,6 +833,17 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
       }
       ls += [scope_drops::lift_viewer_guard(s, v, free)];
     }
+  } else if scope_capture_builds::lift_viewed_capture(b, f, s.capture_build_backing, s.lift_viewers, v) >= 0 {
+    // loft#2756 — a temp a captured local views on one path: the closure record adopting the
+    // local releases that store from its build on, so the temp is let go with a null right after
+    // the build (`insert_lift_let_go`) and every exit releases it plainly — the store before the
+    // build, nothing after it (`@FR-H-FreeTwice`).
+    s.lift_let_go += [v, scope_capture_builds::lift_viewed_capture(b, f, s.capture_build_backing, s.lift_viewers, v)];
+    hook = scope_free_vars::unless_moved(s, b, delivered, v, scope_drops::scope_end_hook(s, b, f, v, delivered.arm_dropped));
+    if hook != null {
+      ls += [hook!];
+    }
+    ls += [scope_drops::free_ref(s, v)];
   } else if scope_capture_builds::join_capture_witness(b, f, s.capture_build_backing, v) >= 0 {
     // loft#1721 — one arm of a join a closure record adopted: released unless the capture holds
     // this store.
@@ -971,7 +984,9 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
       i += 1;
       continue;
     }
-    released_here = scope_fn::has(rebound_params, pw);
+    // loft#2766 — a CAPTURED adopter is released by the closure record that adopted it
+    // (`@FR-L-CapOwn`), so the buffer releases only where it holds another store.
+    released_here = scope_fn::has(rebound_params, pw) || scope_capture_builds::captured_adopter_released(b, f, s.capture_build_backing, pw);
     for op in ls {
       if frees_var(s, op, pw) {
         released_here = true;
@@ -1077,13 +1092,20 @@ fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   if len(sets) == 0 {
     return;
   }
+  rebound_fix = env_variable("LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN") == null;
+  // Every closure record a `fn` local is bound to anywhere in the body: a rebound fn-ref's
+  // capture may hold any of them.
+  all_fn_records: vector<scope_scan::VarList> = [];
+  if rebound_fix {
+    fn_records_walk(s.def_code, f, all_fn_records);
+  }
   adopted: vector<AdoptedRec> = [];
   for fs in sets {
-    if !scope_fn::name(f, fs.big).starts_with("___clos_") {
+    if !scope_fn::fn_label(f, fs.big).starts_with("___clos_") {
       continue;
     }
-    for r in scope_fn::deps(f, fs.h) {
-      if r != fs.big && r >= 0 && r < scope_fn::count(f) && scope_fn::name(f, r).starts_with("___clos_") {
+    for r in scope_fn::deps(f, fs.h) + scope_scan::list_of(all_fn_records, fs.h) {
+      if r != fs.big && r >= 0 && r < scope_fn::count(f) && scope_fn::fn_label(f, r).starts_with("___clos_") {
         dup = false;
         for ad in adopted {
           if ad.big == fs.big && ad.off == fs.off && ad.r == r {
@@ -1101,26 +1123,225 @@ fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   }
   confined = scope_closure_keep::pass_confined_records(b, f, s.def_code);
   store_live_nr = scope_fn::def_nr(b, "OpStoreLive");
+  valid: vector<AdoptedRec> = [];
   for ad in adopted {
-    is_conf = match scope_fn::base(scope_fn::tp(f, ad.big)) {
-      TyReference { n: rec } => scope_fn::has(confined, rec),
-      _ => false
-    };
-    if is_conf {
-      continue;
+    if plain_free_at(s, ls, ad.r) >= 0 && big_cascades(s, b, f, ls, confined, rebound_fix, ad.big) {
+      valid += [ad];
     }
-    big_at = plain_free_at(s, ls, ad.big);
-    r_at = plain_free_at(s, ls, ad.r);
-    if big_at <= 0 || r_at < 0 || !hook_of_var(ls[big_at - 1]!, ad.big) {
-      continue;
-    }
-    slot = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: ad.big }, ir::NdInt { n: ad.off }] };
-    hand_over = ir::NdIf {
-      cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: ad.r }, slot] },
-      t: ir::NdNull,
-      f: scope_fn::v_set(ad.r, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
-    };
-    live = ir::NdCall { def_nr: store_live_nr, args: [ir::NdVar { n: ad.big }] };
-    scope_scan::insert_node(ls, big_at - 1, ir::NdIf { cond: live, t: hand_over, f: ir::NdNull });
   }
+  // A `fn` local captured by a record and then rebound: the record's cascade releases what the
+  // local held at the build, so the local stands down where its closure is the captured one.
+  holder_handovers: vector<AdoptedRec> = [];
+  if rebound_fix {
+    for fs in sets {
+      if scope_fn::fn_label(f, fs.big).starts_with("___clos_") && fs.h < scope_fn::count(f)
+        && scope_fn::base(scope_fn::tp(f, fs.h)) is TyFunction && plain_free_at(s, ls, fs.h) >= 0
+        && big_cascades(s, b, f, ls, confined, rebound_fix, fs.big) {
+        dup = false;
+        for hh in holder_handovers {
+          if hh.big == fs.big && hh.off == fs.off && hh.r == fs.h {
+            dup = true;
+          }
+        }
+        if !dup {
+          holder_handovers += [AdoptedRec { big: fs.big, off: fs.off, r: fs.h }];
+        }
+      }
+    }
+  }
+  if len(valid) == 0 && len(holder_handovers) == 0 {
+    return;
+  }
+  // `LOFT_NO_CAPTURED_STAND_DOWN_ORDER=1` keeps each stand-down at `big`'s own hook.
+  if env_variable("LOFT_NO_CAPTURED_STAND_DOWN_ORDER") != null {
+    for ad in valid {
+      big_at = plain_free_at(s, ls, ad.big);
+      if big_at > 0 && hook_of_var(ls[big_at - 1]!, ad.big) {
+        scope_scan::insert_node(ls, big_at - 1, record_stand_down_stmt(s, store_live_nr, ad));
+      }
+    }
+    return;
+  }
+  // `@FR-L-CapOwn`, `@FR-H-FreeTwice` — order innermost-first (read-before-null): an entry
+  // `(big, _, r)` writes `r = null`, so an inner entry `(r, _, inner)` that still reads `r` runs
+  // before `r` is nulled; and every stand-down runs ahead of the earliest cascade or free of any
+  // participating record.
+  ordered: vector<AdoptedRec> = [];
+  while len(valid) > 0 {
+    pos = 0;
+    found = false;
+    for ad in valid {
+      if !found {
+        inner = false;
+        for o in valid {
+          if o.big == ad.r {
+            inner = true;
+          }
+        }
+        if !inner {
+          pos = ad#index;
+          found = true;
+        }
+      }
+    }
+    ordered += [valid[pos]!];
+    rest: vector<AdoptedRec> = [];
+    for ad in valid {
+      if ad#index != pos {
+        rest += [ad];
+      }
+    }
+    valid = rest;
+  }
+  first_at = -1;
+  for ad in ordered + holder_handovers {
+    for x in [ad.big, ad.r] {
+      p = stand_down_entry_at(s, f, ls, rebound_fix, x);
+      if p >= 0 && (first_at < 0 || p < first_at) {
+        first_at = p;
+      }
+    }
+  }
+  if first_at < 0 {
+    first_at = 0;
+  }
+  idx = 0;
+  for hh in holder_handovers {
+    scope_scan::insert_node(ls, first_at + idx, fnref_holder_stand_down_stmt(s, store_live_nr, hh));
+    idx += 1;
+  }
+  for ad in ordered {
+    scope_scan::insert_node(ls, first_at + idx, record_stand_down_stmt(s, store_live_nr, ad));
+    idx += 1;
+  }
+}
+
+// Does record `big`'s release run its cascade in `ls` — its hook just ahead of its plain free,
+// or (no free here) a record that leaves the frame and has a cascade?  A pass-confined record
+// borrows what it captured, so it cascades nothing.
+fn big_cascades(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vector<ir::Node>, confined: vector<integer>, rebound_fix: boolean, big: integer) -> boolean {
+  rec = match scope_fn::base(scope_fn::tp(f, big)) {
+    TyReference { n } => n,
+    _ => -1
+  };
+  if rec >= 0 && scope_fn::has(confined, rec) {
+    return false;
+  }
+  big_at = plain_free_at(s, ls, big);
+  if big_at >= 0 {
+    return big_at > 0 && hook_of_var(ls[big_at - 1]!, big);
+  }
+  rebound_fix && rec >= 0 && scope_capture_adoption::closure_record_leaves_frame(s, b, f, big)
+    && opt_names::drop_cascade_nr(b, rec) != opt_names::NONE
+}
+
+// The closure records each `fn` local is bound to (`Set(f, …FnRef(_, r)…)`), into `out`.
+fn fn_records_walk(n: ir::Node, f: ir::Function, out: vector<scope_scan::VarList>) {
+  match scope_fn::unspan(n) {
+    NdSet { var: fv, inner } => if fv >= 0 && fv < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, fv)) is TyFunction {
+      fn_record_refs(inner, f, fv, out);
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    fn_records_walk(c, f, out);
+  }
+}
+
+fn fn_record_refs(n: ir::Node, f: ir::Function, fv: integer, out: vector<scope_scan::VarList>) {
+  match scope_fn::unspan(n) {
+    NdFnRef { var: r } => if r >= 0 && r < scope_fn::count(f) {
+      scope_scan::list_add(out, fv, r);
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    fn_record_refs(c, f, fv, out);
+  }
+}
+
+// `If(OpDistinctStore(x, …), …)`: the stand-down `closure_keep` placed for `x`.
+fn keep_stand_down_of(s: scope_scan::Scopes, st: ir::Node, x: integer) -> boolean {
+  match scope_fn::unspan(st) {
+    NdIf { cond } => match scope_fn::unspan(cond) {
+      NdCall { def_nr, args } => def_nr == s.ops.distinct_store && len(args) > 0
+        && match scope_fn::unspan(args[0]!) { NdVar { n: y } => y == x, _ => false },
+      _ => false
+    },
+    _ => false
+  }
+}
+
+fn fklink_stmt(f: ir::Function, st: ir::Node) -> boolean {
+  match scope_fn::unspan(st) {
+    NdSet { var } => var >= 0 && var < scope_fn::count(f) && scope_fn::fn_label(f, var).starts_with("__fklink_"),
+    _ => false
+  }
+}
+
+fn drop_fn_of(s: scope_scan::Scopes, st: ir::Node, x: integer) -> boolean {
+  match scope_fn::unspan(st) {
+    NdCall { def_nr, args } => def_nr == s.ops.drop_fn_ref && len(args) == 1
+      && match scope_fn::unspan(args[0]!) { NdVar { n: y } => y == x, _ => false },
+    _ => false
+  }
+}
+
+// Where `x`'s release starts in `ls`: its plain free (or, rebound, the stand-down `closure_keep`
+// placed for it), stepping back over its hook or fn-ref drop, the `__fklink_` links ahead of it
+// and a kept stand-down; -1 for none.
+fn stand_down_entry_at(s: scope_scan::Scopes, f: ir::Function, ls: vector<ir::Node>, rebound_fix: boolean, x: integer) -> integer {
+  p = plain_free_at(s, ls, x);
+  if p < 0 && rebound_fix {
+    for st in ls {
+      if p < 0 && keep_stand_down_of(s, st, x) {
+        p = st#index;
+      }
+    }
+  }
+  if p < 0 {
+    return -1;
+  }
+  if p > 0 && (hook_of_var(ls[p - 1]!, x) || (rebound_fix && drop_fn_of(s, ls[p - 1]!, x))) {
+    p -= 1;
+  }
+  if rebound_fix {
+    while p > 0 && fklink_stmt(f, ls[p - 1]!) {
+      p -= 1;
+    }
+    if p > 0 && keep_stand_down_of(s, ls[p - 1]!, x) {
+      p -= 1;
+      while p > 0 && fklink_stmt(f, ls[p - 1]!) {
+        p -= 1;
+      }
+    }
+  }
+  p
+}
+
+// port: get_free_vars.rs fn fnref_holder_stand_down_stmt — while `big` is live, null the `fn`
+// local `h` (in `ad.r`) where `big`'s slot holds `h`'s closure.
+fn fnref_holder_stand_down_stmt(s: scope_scan::Scopes, store_live_nr: integer, ad: AdoptedRec) -> ir::Node {
+  slot = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: ad.big }, ir::NdInt { n: ad.off }] };
+  h_clos = ir::NdCall { def_nr: s.ops.fn_ref_closure, args: [ir::NdVar { n: ad.r }] };
+  hand_over = ir::NdIf {
+    cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [h_clos, slot] },
+    t: ir::NdNull,
+    f: scope_fn::v_set(ad.r, ir::NdNull)
+  };
+  live = ir::NdCall { def_nr: store_live_nr, args: [ir::NdVar { n: ad.big }] };
+  ir::NdIf { cond: live, t: hand_over, f: ir::NdNull }
+}
+
+// port: get_free_vars.rs fn record_stand_down_stmt — while `big` is live, null `r` where `big`'s
+// slot holds `r`'s store: `big`'s cascade is that store's one release.
+fn record_stand_down_stmt(s: scope_scan::Scopes, store_live_nr: integer, ad: AdoptedRec) -> ir::Node {
+  slot = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: ad.big }, ir::NdInt { n: ad.off }] };
+  hand_over = ir::NdIf {
+    cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: ad.r }, slot] },
+    t: ir::NdNull,
+    f: scope_fn::v_set(ad.r, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
+  };
+  live = ir::NdCall { def_nr: store_live_nr, args: [ir::NdVar { n: ad.big }] };
+  ir::NdIf { cond: live, t: hand_over, f: ir::NdNull }
 }

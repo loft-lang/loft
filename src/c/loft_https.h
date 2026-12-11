@@ -497,9 +497,11 @@ static int loft_ws_write_frame(loft_cx *cx, loft_stream *s, int opcode, const ch
 
 /* One frame of at most `cap` payload bytes: 1 with its opcode and payload, 0 when the stream
  * failed or ended, or the frame claims more than `cap` (refused before it is allocated, so a
- * peer cannot claim a length that aborts the process).  With `from_client` an unmasked frame
- * is refused too: RFC 6455 § 5.1 has a server close on one, since a client's masking is what
- * keeps a page from choosing the bytes an intermediary sees. */
+ * peer cannot claim a length that aborts the process).  The payload is read a piece at a
+ * time into `payload`, so the memory a frame takes follows the bytes the peer has sent, not
+ * the length its header claims, and the frame is held once.  With `from_client` an unmasked
+ * frame is refused too: RFC 6455 § 5.1 has a server close on one, since a client's masking is
+ * what keeps a page from choosing the bytes an intermediary sees. */
 static int loft_ws_read_frame(loft_cx *cx, loft_stream *s, int *opcode, loft_text *payload, uint64_t cap, int from_client) {
     uint8_t h[2];
     if (!loft_stream_read_exact(cx, s, h, 2)) return 0;
@@ -519,16 +521,13 @@ static int loft_ws_read_frame(loft_cx *cx, loft_stream *s, int *opcode, loft_tex
     uint8_t mask[4] = { 0, 0, 0, 0 };
     if ((h[1] & 0x80) && !loft_stream_read_exact(cx, s, mask, 4)) return 0;
     payload->len = 0;
-    if (len) {
-        char *p = (char *) malloc((size_t) len);
-        if (!p) { fputs("loft: out of memory\n", stderr); abort(); }
-        if (!loft_stream_read_exact(cx, s, p, (size_t) len)) {
-            free(p);
-            return 0;
-        }
-        for (uint64_t i = 0; i < len; i++) p[i] ^= (char) mask[i % 4];
-        loft_push(cx, payload, p, (size_t) len);
-        free(p);
+    char piece[16384];
+    for (uint64_t at = 0; at < len;) {
+        size_t n = len - at < sizeof piece ? (size_t) (len - at) : sizeof piece;
+        if (!loft_stream_read_exact(cx, s, piece, n)) return 0;
+        for (size_t i = 0; i < n; i++) piece[i] ^= (char) mask[(at + i) % 4];
+        loft_push(cx, payload, piece, n);
+        at += n;
     }
     *opcode = h[0] & 0x0F;
     return 1;

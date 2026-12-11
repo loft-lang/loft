@@ -298,12 +298,6 @@ typedef struct loft_store_t {
      * own file-backed store keeps 0 here (its mapping is `Store::file`). */
     size_t mapped;
     intptr_t map_file;
-    /* `src/database/closure_share.rs` — the closure-copy share count, the one reference count in
-     * the store layer and for that case ONLY: a fn-ref copied out of a struct field shares the
-     * stores its closure record owns, and the last holder releases them (loft#2273).  Raised by
-     * `loft_copy_closure` alone, taken back by `loft_free_ref` alone; nothing else may read or
-     * write it — find the store's owner instead. */
-    uint32_t closure_shares;
     /* `@FR-R-TableHandle`: the store's table generation — a new value whenever a table in it
      * changes shape or its content is replaced (`loft_h_reshaped`).  A handle resolved under
      * another value resolves again.  Never persisted. */
@@ -966,8 +960,9 @@ static void loft_resize_store(loft_cx *cx, loft_store_t *s, uint32_t to_size) {
     uint64_t inc64 = (uint64_t) s->size * 7;
     uint32_t inc = inc64 > UINT32_MAX ? UINT32_MAX / 3 : (uint32_t) (inc64 / 3);
     uint32_t size = to_size > inc ? to_size : inc;
+    if (size > (uint32_t) INT32_MAX) size = (uint32_t) INT32_MAX; /* the step stays inside the word limit */
     /* Where an address is 32 bits, the bytes of a store this size do not fit one. */
-    if ((uint64_t) size * 8 > (uint64_t) SIZE_MAX) { fputs("loft: store offset overflow\n", stderr); abort(); }
+    if ((uint64_t) size * 8 > (uint64_t) (SIZE_MAX / 2)) { fputs("loft: store offset overflow\n", stderr); abort(); }
     /* `Store::resize_store`: a mapped store grows its file, which reads zero past the old end,
      * and is not counted against the heap ceiling — its bytes are the file's. */
     if (s->mapped) {

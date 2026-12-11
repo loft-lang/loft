@@ -8,6 +8,7 @@
 
 use ir;
 use binds;
+use own;
 use opt_names;
 
 const FUNCTION = 1;
@@ -132,6 +133,11 @@ pub fn c_name(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
   for i in 0..file.size() {
     h = h ^ file.byte_at(i);
     h = (h * 16777619) & 4294967295;
+  }
+  // C23-R7 — a function the compiler made beside a program's function of the same name is told
+  // apart by its kind, not its file.
+  if def.made && own::def_nr(b, def.name) != own::UMAX {
+    return rust_fn_ident("{def.name}_made_m{h:08x}");
   }
   rust_fn_ident("{def.name}_m{h:08x}")
 }

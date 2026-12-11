@@ -8,59 +8,30 @@
 
 use super::{
     Data, DefType, HashMap, HashSet, Level, Parser, Type, Value, callee_param_reassigns,
-    callee_param_rebinds_owned, diagnostic_format, find_written_vars, v_block, v_if, v_set,
+    callee_param_rebinds_owned, diagnostic_format, find_written_vars, v_block, v_set,
 };
 
-/// loft#2284 — wrap the releases of a replaced fn-field record: when the record is one an
-/// earlier build of this frame made (a record local of the same type as `w_var`'s, compared by
-/// identity), empty that local and release nothing — the frame's own conditional release is the
-/// one.  Any other record gives up what it held as before.
-fn own_build_keeps_its_captures(
-    p: &mut Parser,
-    w_var: u16,
-    old: &Value,
-    releases: Vec<Value>,
-) -> Vec<Value> {
-    if releases.is_empty() {
-        return releases;
-    }
-    let Type::Reference(record, _) = p.vars.tp(w_var).base().clone() else {
-        return releases;
-    };
-    let earlier: Vec<u16> = (0..p.vars.count())
-        .filter(|&k| {
-            k != w_var
-                && p.vars.name(k).starts_with("___clos_")
-                && matches!(p.vars.tp(k).base(), Type::Reference(r, _) if *r == record)
-        })
-        .collect();
-    if earlier.is_empty() {
-        return releases;
-    }
-    let null = p.data.def_nr("OpNullRefSentinel");
-    let release_all = Value::Insert(releases);
-    let guarded = earlier.into_iter().fold(release_all, |rest, k| {
-        let same = p.cl("OpEqRef", &[old.clone(), Value::Var(k)]);
-        v_if(same, v_set(k, Value::Call(null, Vec::new())), rest)
-    });
-    vec![guarded]
-}
+/// The block of an assignment's capturing write into a fn field — `fn_ref_field_set` is a
+/// struct literal's, which initialises the field and replaces nothing.
+pub(crate) const FN_FIELD_REPLACE: &str = "fn_ref_field_replace";
 
-/// loft#1874 — for a lambda whose closure record is a fn field's UNION, the releases of the
-/// old record's capture slots this lambda's build does NOT write — `if old is live and the
-/// slot holds a store { free it }` — and those slots' positions, which the new record must
-/// start empty in.  The slots it does write are released against the new capture by the
-/// build's own leading ops, as for any rebuild.
-pub(super) fn displaced_union_captures(
-    p: &mut Parser,
+/// `@FR-L-Escape` — the cure every refusal of a non-inline closure source into a fn-ref struct
+/// field names: the field owns the record a lambda written in place builds, and only that one.
+pub(crate) const FN_FIELD_CURE: &str = "write the lambda inline in the struct literal or the \
+     field assignment, or keep the state it needs in a field beside a plain fn";
+
+/// loft#1874 — for a lambda whose closure record is a fn field's UNION, the capture slots its
+/// build does NOT write: the new record is claimed with whatever bytes the store held there
+/// (C137), and its cascade reads every capture slot of the union, so each starts empty.
+pub(super) fn unwritten_union_slots(
+    p: &Parser,
     lambda_d: u32,
     ops: &[Value],
     w_var: u16,
-    old: &Value,
-) -> (Vec<Value>, Vec<i32>) {
+) -> Vec<i32> {
     let record = p.data.def(lambda_d).closure_record();
-    if record == u32::MAX || !p.data.def(record).name.starts_with("__closure_u_") {
-        return (Vec::new(), Vec::new());
+    if record == u32::MAX || !p.data.def(record).label().starts_with("__closure_u_") {
+        return Vec::new();
     }
     let set_dbref = p.data.def_nr("OpSetDbRef");
     let mut written: Vec<i32> = Vec::new();
@@ -76,31 +47,38 @@ pub(super) fn displaced_union_captures(
         });
     }
     let kt = p.data.def(record).known_type();
-    let attrs: Vec<(String, Type)> = p
-        .data
+    p.data
         .def(record)
         .attributes()
         .iter()
-        .map(|a| (a.name.clone(), a.typedef.clone()))
-        .collect();
-    let mut out = Vec::new();
-    let mut unwritten = Vec::new();
-    for (name, tp) in attrs {
-        if !matches!(tp.base(), Type::Reference(_, deps) if !deps.is_empty()) {
-            continue;
-        }
-        let pos = i32::from(p.database.position(kt, &name));
-        if pos == i32::from(u16::MAX) || written.contains(&pos) {
-            continue;
-        }
-        unwritten.push(pos);
-        let slot = p.cl("OpGetDbRef", &[old.clone(), Value::Int(pos)]);
-        let held = p.cl("OpConvBoolFromRef", std::slice::from_ref(&slot));
-        let free = p.cl("OpFreeRef", &[slot]);
-        let live = p.cl("OpConvBoolFromRef", std::slice::from_ref(old));
-        out.push(v_if(live, v_if(held, free, Value::Null), Value::Null));
+        .filter(|a| matches!(a.typedef.base(), Type::Reference(_, deps) if !deps.is_empty()))
+        .map(|a| i32::from(p.database.position(kt, &a.name)))
+        .filter(|pos| *pos != i32::from(u16::MAX) && !written.contains(pos))
+        .collect()
+}
+
+/// loft#2884, `@FR-L-CapOwn` — the lambda build's release of the store a capture slot
+/// displaces, `OpFreeRefIfDistinct(slot, new)`, in a write into a fn field: the slot is
+/// emptied after it, because the displaced record's cascade (`___oldrec`) runs next and
+/// releases every slot it owns — this one is released once, here, or kept where the new
+/// capture is the store it already held.
+fn detach_refilled_slot(p: &mut Parser, op: &mut Value) {
+    let free_if = p.data.def_nr("OpFreeRefIfDistinct");
+    let get_dbref = p.data.def_nr("OpGetDbRef");
+    if let Value::If(_, then, _) = op.unspan_mut()
+        && let Value::Call(d, args) = then.unspan()
+        && *d == free_if
+        && let [held, _] = args.as_slice()
+        && let Value::Call(g, ga) = held.unspan()
+        && *g == get_dbref
+        && let [rec, pos] = ga.as_slice()
+    {
+        let (rec, pos) = (rec.clone(), pos.clone());
+        let null = p.cl("OpNullRefSentinel", &[]);
+        let detach = p.cl("OpSetDbRef", &[rec, pos, null]);
+        let release = (**then).clone();
+        **then = Value::Insert(vec![release, detach]);
     }
-    (out, unwritten)
 }
 
 /// Every read of variable `v` in `code` becomes `with`.
@@ -197,30 +175,33 @@ pub(super) fn emit_fn_ref_field_write(
                     matches!(op.unspan(), Value::Call(d, args) if *d == database
                         && matches!(args.first().map(Value::unspan), Some(Value::Var(x)) if *x == w_var))
                 });
+                let displaces = p.fn_field_displaces && crate::keys::field_write_release();
                 if let Some(at) = build_at {
                     for op in &mut ops[..at] {
                         replace_var(op, w_var, &old);
+                        if displaces {
+                            detach_refilled_slot(p, op);
+                        }
                     }
-                    // loft#1874 — a fn field's UNION record (`unite_field_closure_records`) may
-                    // hold another lambda's captures: each capture slot this build does not
-                    // write is released from the old record as well, so the closure it replaces
-                    // gives up what it held whichever lambda that was.
-                    let (releases, unwritten) =
-                        displaced_union_captures(p, lambda_d as u32, &ops, w_var, &old);
-                    // loft#2284, `@FR-L-CapOwn` — where the record this build replaces is one an
-                    // EARLIER build of this frame made (a `___clos_k` of the same union record,
-                    // by identity), the frame still owns what it captured and releases it at
-                    // its end, conditional on that record local
-                    // (`capture_builds::captures_of_displaced_records`); the local is emptied
-                    // instead, which is what tells that release it is the one.
-                    let releases = own_build_keeps_its_captures(p, w_var, &old, releases);
-                    let n = releases.len();
-                    for (i, r) in releases.into_iter().enumerate() {
-                        ops.insert(at + i, r);
+                    // `@FR-L-CapOwn` — replacing the record releases it: the record the field held
+                    // is bound as `___oldrec`, a view of the host, and the scope pass runs its
+                    // cascade right after the bind, once adoption has decided which slots it
+                    // OWNS (a captured parameter's it only borrows) and unless it is one this
+                    // frame built, whose captures the frame releases at its end (loft#2284).
+                    // So every slot it owns is released, the ones this build writes too
+                    // (loft#2884), whichever lambda and frame built it.
+                    let record = p.data.def(lambda_d as u32).closure_record();
+                    let unwritten = unwritten_union_slots(p, lambda_d as u32, &ops, w_var);
+                    // A struct literal's initialising write displaces nothing: the bind is an
+                    // assignment's alone (`Parser::fn_field_displaces`).
+                    let bound = usize::from(displaces);
+                    if displaces {
+                        ops.insert(
+                            at,
+                            p.bind_displaced_closure(&ref_code, field.clone(), record),
+                        );
                     }
-                    // …and the slots it does not write start as nothing: the new record is
-                    // claimed with whatever bytes the store held there (C137), and its cascade
-                    // reads every capture slot of the union.
+                    // …and the slots it does not write start as nothing (loft#1874).
                     let null = p.data.def_nr("OpNullRefSentinel");
                     for (i, pos) in unwritten.into_iter().enumerate() {
                         let clear = p.cl(
@@ -231,7 +212,7 @@ pub(super) fn emit_fn_ref_field_write(
                                 Value::Call(null, Vec::new()),
                             ],
                         );
-                        ops.insert(at + n + 1 + i, clear);
+                        ops.insert(at + bound + 1 + i, clear);
                     }
                 }
                 for op in &mut ops {
@@ -252,7 +233,14 @@ pub(super) fn emit_fn_ref_field_write(
             // `__closure_rec` vector at pos+4.  We need the host's
             // closure_rec field as a DbRef + the closure record's
             // known_type for `OpAppendVector`'s type parameter.
-            v_block(ops, Type::Void, "fn_ref_field_set")
+            // An assignment's write is `fn_ref_field_replace`: it replaces the record the field
+            // held, which the store records hold to its `___oldrec` release (loft#2884).
+            let name = if p.fn_field_displaces {
+                FN_FIELD_REPLACE
+            } else {
+                "fn_ref_field_set"
+            };
+            v_block(ops, Type::Void, name)
         }
         Value::Var(v) => {
             // Allow variable-to-field writes when both sides are non-capturing:
@@ -271,7 +259,7 @@ pub(super) fn emit_fn_ref_field_write(
                 false
             };
             let source_is_noncapturing =
-                matches!(p.vars.tp(v), Type::Function(..)) && p.vars.closure_var_of(v).is_none();
+                matches!(p.vars.tp(v), Type::Function(..)) && !p.fn_local_captures(v);
             if target_is_4b && source_is_noncapturing {
                 return p.cl("OpSetInt4", &[ref_code, pos_val, Value::FnRefDnr(v)]);
             }
@@ -288,9 +276,8 @@ pub(super) fn emit_fn_ref_field_write(
                 diagnostic!(
                     p.lexer,
                     Level::Error,
-                    "only inline lambda literals can be stored in fn-ref struct fields; \
-                     non-inline (variable / call) sources are not yet supported when the \
-                     source closure may capture (P215-deferred)"
+                    "a closure held in a variable cannot be stored in a struct field: {}",
+                    FN_FIELD_CURE
                 );
             }
             // Emit a no-op so the rest of construction proceeds.
@@ -303,8 +290,8 @@ pub(super) fn emit_fn_ref_field_write(
                 diagnostic!(
                     p.lexer,
                     Level::Error,
-                    "only inline lambda literals can be stored in fn-ref struct fields in this release; \
-                     bind the lambda directly inside the struct constructor"
+                    "a closure answered by a call cannot be stored in a struct field: {}",
+                    FN_FIELD_CURE
                 );
             }
             p.cl("OpSetInt4", &[ref_code, pos_val, Value::Int(0)])
@@ -322,20 +309,10 @@ pub(super) fn emit_fn_ref_field_write(
             // different arms of the same program.  The two spellings that WERE enumerated
             // got a diagnostic; the ones nobody thought of got the crash, which is the
             // difference this arm removes.
-            // loft#1869 — a closure record relaying a captured fn-ref from the record of the
-            // lambda it is built in: the d_nr half of that record's read lands here, and the
-            // closure half fills the `<name>__clos` capture beside it.
-            let relays_fn_ref = (d_nr as usize) < p.data.definitions.len()
-                && f_nr < p.data.def(d_nr).attributes().len()
-                && p.data
-                    .attr(d_nr, &format!("{}__clos", p.data.attr_name(d_nr, f_nr)))
-                    != usize::MAX;
             let d_nr_only = match other {
-                Value::Block(bl)
-                    if relays_fn_ref
-                        && bl.name == "fn_ref_field_read"
-                        && !bl.operators.is_empty() =>
-                {
+                // A fn read out of another struct's field: a plain one is four bytes, and one
+                // that can hold a closure was refused where it was read (`@FR-L-FieldCall`).
+                Value::Block(bl) if bl.name == "fn_ref_field_read" && !bl.operators.is_empty() => {
                     bl.operators[0].clone()
                 }
                 Value::FnRef(d, _, tp) => return p.fn_number_write(ref_code, pos_val, d, &tp),
@@ -350,10 +327,9 @@ pub(super) fn emit_fn_ref_field_write(
                         diagnostic!(
                             p.lexer,
                             Level::Error,
-                            "only inline lambda literals can be stored in fn-ref struct \
-                             fields; a non-inline source (a variable, a call, an \
-                             `if`/`match` arm) is not yet supported when the source \
-                             closure may capture (P215-deferred)"
+                            "a closure chosen by an `if`, `match` or `??` cannot be stored \
+                             in a struct field: {}",
+                            FN_FIELD_CURE
                         );
                     }
                     // Emit a no-op so the rest of construction proceeds, exactly as the
@@ -1038,12 +1014,12 @@ impl Parser {
         if ra == u32::MAX || rb == u32::MAX || ra == rb {
             return;
         }
-        let union = if self.data.def(ra).name.starts_with("__closure_u_") {
+        let union = if self.data.def(ra).label().starts_with("__closure_u_") {
             ra
         } else {
             let name = format!("__closure_u_{}", self.data.def(ra).name);
             let pos = *self.data.def(ra).position();
-            let u = self.data.add_def(&name, &pos, DefType::Struct);
+            let u = self.data.add_made_def(&name, &pos, DefType::Struct);
             self.merge_closure_attrs(u, ra, a);
             u
         };

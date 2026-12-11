@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § The other uses of the link).
+// A `const` link bound from a `-> const &T` call reads the source as it is now: the one use
+// that tells it from `-> T`.
+// TODAY: 7
+struct Pos { x: integer }
+struct W { items: vector<Pos> }
+fn view(w: W) -> const &Pos { w.items[0] }
+fn main() {
+  w = W { items: [Pos { x: 1 }] };
+  const l = &view(w); w.items[0].x = 7;
+  println("{l.x}");
+}

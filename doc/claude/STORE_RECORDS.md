@@ -250,6 +250,32 @@ A closure a callee builds and answers (`fn mkf(…) -> fn(…) { …; fn(…) { 
 `Fresh`) is a store of its own, as a fn-ref copied out of a field is: the fn-ref bound to it
 releases it or hands it on (`LOFT_RECORDS_NO_FN_FRESH=1` reads it as holding nothing, and
 leaves every factory-shared store unowned by any fn-ref).
+A callee's answer may hold a store the callee made: a closure in a field or a payload of the
+record it answers captured it (`fn mk() -> E { v = […]; F { f: fn() -> integer { len(v) } } }`).
+Its records say so (`LOFT_STORE_TABLE` prints `holding a store it made`), and each caller mints
+that store at the call, in a slot of every store the answer names (`Run::held_by_answer`).  A
+record copy moves it to the copy's store, a field's or an element's host included.  A cascade
+of a store holding it — the answer type's `_OpDropAll`, or a closure record's — ends it, and a
+free of the answer before any path ended it is a leak (`Run::end_held`): an enum drop that skips
+the variant holding the closure (`LOFT_NO_VARIANT_RELEASES_MEMBERS=1`, cell
+`L-CapOwn/2873-a-closure-in-an-enum-payload-is-released-with-its-variant`).
+`LOFT_RECORDS_NO_ANSWER_HOLDS=1` mints none.
+A plain bind's copy of a record whose fn field holds a closure record (`h2 = o.h`) copies the
+closure record with its slots, so the copy's store holds what its source's holds as well
+(`Run::share_closure_captures`): the two cascades end one store, a double end the heap graphs
+do not veto (`Run::copy_shared`) — the copy the copy rule refuses (`LOFT_NO_SETTLED_REFUSAL=1`,
+cell `H-View-Drop/2879-a-copy-of-a-struct-whose-closure-captured-a-store-is-refused`;
+`LOFT_RECORDS_NO_COPY_SHARES_CAPTURES=1` reads the copy as owning its own store only).  An
+ended store a named record's slot holds stays in the state, a record or not, so the second end
+is seen (`LOFT_RECORDS_NO_SLOT_STORE_KEPT=1` keeps only the record ones).
+A plain bind of a tuple local's member (`h2 = t.0`) is a projection of the tuple, copied where
+the copy is observed (`@FR-B-Copy`); with that cure off (`LOFT_NO_TUPLE_MEMBER_PLACE=1`, cell
+`B-Copy/2880-a-bind-of-a-tuple-member-copies-like-a-bind-of-a-field`) the binding aliases the
+member, and the records report its read after the member's release (`use-after-end`).
+The append that builds through a tuple member (`t.1 += [x]`) holds the member in an accumulator
+and writes it back only where the member was absent; that put fills, so it ends no view and the
+accumulator is not copied (`LOFT_NO_ABSENT_FILL=1` reads it as a reassignment, and the append is
+lost: cells `T-Cons/1698-…` and `T-Cons/2253-…`).
 A finding names the source line it was first seen at, and a re-free or a use after the end names
 the free that ended the store (`(ended at line L by OpFreeRefIfDistinct(x))`).  Which statement
 of a block is its value is one reading shared with the C writer
@@ -354,6 +380,19 @@ A store keeps a COVER: the variables that, on every path where it is live, name 
 under its key (an older generation stands for several).  A bind adds its name and a rebind drops
 it; a capture slot, a record field or a hand-over makes it unknown.  A certain free that empties
 it leaves the key not live: its names are all freed (`LOFT_RECORDS_NO_COVER=1`).
+A tuple value no tuple local takes (a function's answer, an argument) hands on what each member
+names, and a later free of one is a `wrong-end` (`@FR-L-CapOwn`).  The heap graphs do not follow
+a tuple's members (their value register reads unknown there), so they veto no finding about a
+store a handed tuple names.  The compiler's cure is a frame that delivers a returned tuple's
+closure members (`collect_tuple_fn_members`); `LOFT_NO_TUPLE_FN_DELIVERY=1` switches it off.
+A tuple whose fn members are lambdas, fn locals or fn answers answers the closure records it
+carries, and a tuple local bound from it holds them: a read of its fn member names what the
+tuple names, and a whole bind nothing releases is a `leak` (`@FR-L-CapKeep`).  The
+compiler's cure is a fn local per member, `__tfn_<t>_<i>`, that the frame's fn-local rules
+release (`tuple_fn_mirror`); `LOFT_NO_TUPLE_FN_MIRROR=1` switches it off, and
+`LOFT_RECORDS_NO_TUPLE_FN_FRESH=1` reads such an answer as holding nothing.  A fn-ref that
+stands down (`OpFnRefDetachShared`) while null on some path stands down there too: a null
+fn-ref releases nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alone).
 A tuple member's free retires every work-ref an assignment made that member's claimant, where
 it still names the store (a loop drops the per-assignment claimant, `tuple_claimants`);
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it.  A claimant is released after the tuple
@@ -478,7 +517,8 @@ parameter takes the direct rebind's entry witness (`Parser::rebind_param_through
 than the return is never promoted onto the return buffer (`classify_ret_promotion_inner`: the
 container a projection tail reads stays an inner work-ref); `LOFT_NO_RET_TYPE_MATCH=1` promotes
 it, and the caller's buffer is freed under a record of the wrong type.  The reference delivery
-asks the same question (`ls_can_be_record_buffer`): such a container is no candidate, so the tail
+asks the same question (`ls_can_be_record_buffer`), of a named local too (a `[a, ..]` binding of a
+nullable element is a `__nullable<S>` record): such a container is no candidate, so the tail
 is copied into the buffer and the container freed at exit; `LOFT_NO_RET_CONTAINER_COPY=1` keeps it
 a candidate, and a `??` tail answering its default leaks the container (`def(e, 0).ts[i] ?? TyV`).
 A vector field replaced from a
@@ -563,6 +603,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 `keys.rs`):
 
 - `LOFT_NO_HELD_FN_SKIP_FREE` — a captured fn-ref's record released by the cascade and the frame.
+- `LOFT_NO_FIELD_WRITE_RELEASE` — a fn field written again leaves the record it replaces unreleased (a leak).
 - `LOFT_NO_BORROWED_DISPLACED_STRIP` — a borrowing record keeps its parse-time displaced release.
 - `LOFT_NO_NULL_SLOT_GENERATION` — two builds over one null local never group; both own it.
 - `LOFT_NO_EVERY_BUILD_BACKING` — only the last build's backing is handed to a record.
@@ -852,6 +893,9 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Open work
 
+- **The loft-in-loft checker** (`selfhost/src/store_records_*.loft`) does not follow a callee's
+  fresh fn answer (`LOFT_RECORDS_NO_FN_FRESH`) nor the closure records a tuple answer carries
+  (`LOFT_RECORDS_NO_TUPLE_FN_FRESH`); no gate compares the two checkers yet.
 - **These defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
   - *A record linked into its holder through a helper* — cell `H-RefHome/2859-a-

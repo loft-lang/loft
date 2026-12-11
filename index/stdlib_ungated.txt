@@ -76,7 +76,6 @@ OpConvRefFromNull
 OpConvSingleFromInt
 OpConvSingleFromNull
 OpConvTextFromNull
-OpCopyClosure
 OpCopyRecord
 OpCopyRefOrNull
 OpCoroutineCreate
@@ -382,8 +381,8 @@ __iface_34#2_#minus
 __iface_34#2_OpMin
 __iface_37#2_scale
 __iface_39#1_#to_text
-__iface_547#1_children
-__iface_822#1_#next
+__iface_546#1_children
+__iface_821#1_#next
 i_7integer_n_sum
 n___cursor_text
 n___cursor_text_slice

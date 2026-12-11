@@ -385,3 +385,37 @@ Decided 2026-11-30 (owner, @PLN236 C11).
 data form).
 **Catalogue:** @F36 (format specifiers) · @F105 (the `to_text` hook) · `formal/formatting.md` `(F-Mode)`, `(F-Render)` ·
 `formal/interfaces.md` `(G-Sat-Print)`.
+
+## C198 — A value-struct parameter is the argument's value; `&` is the link
+
+**Decision.** A plain parameter of a `value struct` type, `self` included, holds the argument's
+value at the call, whatever the argument is read from: a local, an element, a field, a literal.
+A write through the parameter, to a field or whole, stays in the callee; a write that reaches
+the argument's place by another route while the call runs leaves the parameter as it was handed
+over.  `&V` is the only parameter that writes the caller's value.  The compiler passes the
+argument as a view of its place where nothing the call runs can write a store, and copies it
+at entry everywhere else, so a callee that only reads costs what it did.  A written parameter
+nothing reads after the write is reported (`lost-write`).  **Why.** A value struct is the
+kind for small values (`Vec3`, `Point`, `DateTime`): a bind of one already copies (@C181), and
+the call was the one place the same value wrote through, so a callee meant to compute a new
+point moved its argument too, and an operator that wrote an operand changed both sides of an
+expression.  One sentence now covers the kind, a scalar's rule (`(F-ParamScalar)`) and a
+tuple's (`(F-ParamTuple)`).
+
+**Revisit when.** A real consumer's profile is dominated by entry copies the store-write judge
+cannot rule out: that argues for a sharper judge, not for a link by default.  Decided
+2026-12-07 (the owner's ruling P5-R1, [p5-user-operators.md](plans/236-feature-crossings/p5-user-operators.md)),
+under `freeze:broken`.
+**Holds at:** `@C198` — `value_param_seed` in `src/parser/expressions.rs` (the parameter's
+shadow local and its copy at entry; `promote_value_params` in `src/parser/generics.rs` for a
+generic instance), `src/opt/param_value_copy.rs` (the copy dropped where
+`opt::writes::call_writes_store` finds no write and the body only reads the shadow),
+`param_record_readers` in `src/variables/mod.rs` (the shadow's reads count as the parameter's
+where a caller hands the parameter's record in as the return buffer), `is_value_param_shadow` in
+the same file (the shadow is the parameter's variable, not a compiler temp, to every bind that
+reads it), `report_lost_parameter_write` in
+`src/use_analysis.rs`, the `slow-reference-parameter` advice in `src/parser/operators.rs`;
+`(F-ParamValue)` in [formal/calls.md](formal/calls.md); guards: the `loft-suite` cells under
+`calls/F-ParamValue`.
+**Catalogue:** narrows @C181 (a value-struct parameter is no view) · @F95 (value structs) ·
+@F21 (references) · `formal/calls.md` `(F-ParamValue)`, `(F-ParamHeap)`

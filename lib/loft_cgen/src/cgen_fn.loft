@@ -906,7 +906,7 @@ fn char_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) 
 fn op_shape(name: text) -> text {
   ints = ["OpAddInt", "OpAddLong", "OpMinInt", "OpMinLong", "OpMulInt", "OpMulLong", "OpDivInt", "OpDivLong", "OpRemInt", "OpRemLong", "OpGetInt", "OpLengthVector", "OpLengthText", "OpSizeText", "OpTextSliceStart", "OpTextSliceEnd", "OpMinSingleInt", "OpBitNotSingleInt", "OpSizeStruct", "OpSizeHash", "OpMinSingleLong", "OpConvIntFromNull", "OpConvLongFromNull", "OpConvIntFromEnum", "OpLengthSorted", "OpRangeDefault", "OpGetByte", "OpGetByteNullable", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpLandInt", "OpLandLong", "OpLorInt", "OpLorLong", "OpEorInt", "OpEorLong", "OpSLeftInt", "OpSLeftLong", "OpSRightInt", "OpSRightLong", "OpConvIntFromCharacter", "OpLengthCharacter", "OpAddIntNullable", "OpMinIntNullable", "OpMulIntNullable", "OpDivIntNullable", "OpRemIntNullable", "OpCastIntFromText", "OpCastLongFromText", "OpCastIntFromFloat", "OpCastIntFromSingle", "OpFloatBits", "OpSingleBits", "OpWalkBegin", "OpWalkStep", "OpWalkItemAt", "OpCursorCount", "OpCursorIndex", "OpCursorNextPos"];
   bools = ["OpEqInt", "OpEqLong", "OpNeInt", "OpNeLong", "OpLtInt", "OpLtLong", "OpLeInt", "OpLeLong", "OpEqBool", "OpNeBool", "OpNot", "OpEqText", "OpNeText", "OpRefIsNull", "OpConvBoolFromInt", "OpConvBoolFromLong", "OpConvBoolFromEnum", "OpConvBoolFromRef", "OpGetBoolean", "OpVectorIsNull", "OpDistinctStore", "OpConvBoolFromText", "OpConvBoolFromCharacter", "OpConvBoolFromNull", "OpRemoveVector", "OpStoreLive", "OpEqContent", "OpNeContent", "OpEqRef", "OpNeRef", "OpEqFloat", "OpNeFloat", "OpLtFloat", "OpLeFloat", "OpEqSingle", "OpNeSingle", "OpLtSingle", "OpLeSingle", "OpConvBoolFromFloat", "OpConvBoolFromSingle", "OpWalkIsLast", "OpWalkLast"];
-  refs = ["OpPlaceRecord", "OpConstRef", "OpGetDbRef", "OpGetRef", "OpGetField", "OpGetVector", "OpGetVectorNullable", "OpNullRefSentinel", "OpInsertVector", "OpRefFromChildRec", "OpSlotTag", "OpGetStackRef", "OpStoreBuf", "OpStoreBufOnly", "OpChildRecInPlace", "OpChildRec", "OpCopyClosure", "OpCoroutineRetain", "OpWalkVec", "OpStepKey", "OpCursorKeepCount"];
+  refs = ["OpPlaceRecord", "OpConstRef", "OpGetDbRef", "OpGetRef", "OpGetField", "OpGetVector", "OpGetVectorNullable", "OpNullRefSentinel", "OpInsertVector", "OpRefFromChildRec", "OpSlotTag", "OpGetStackRef", "OpStoreBuf", "OpStoreBufOnly", "OpChildRecInPlace", "OpChildRec", "OpCoroutineRetain", "OpWalkVec", "OpStepKey", "OpCursorKeepCount"];
   enums = ["OpGetEnum", "OpCastEnumFromInt", "OpConvEnumFromNull", "OpConstEnum"];
   texts = ["OpGetText", "OpCastTextFromEnum", "OpCastEnumFromText", "OpCastVectorFromText", "OpConvTextFromNull", "OpCastTextFromBool", "OpGetTextSub"];
   floats = ["OpFloatFromBits", "OpAddFloat", "OpMinFloat", "OpMulFloat", "OpDivFloat", "OpDivFloatNullable", "OpRemFloat", "OpRemFloatNullable", "OpPowFloat", "OpMinSingleFloat", "OpAbsFloat", "OpConvFloatFromNull", "OpConvFloatFromInt", "OpConvFloatFromLong", "OpConvFloatFromSingle", "OpMathPiFloat", "OpMathEFloat", "OpMathFuncFloat", "OpMathFunc2Float", "OpGetFloat"];
@@ -1984,8 +1984,12 @@ fn work_twin(x: Cx, d: integer) -> text {
     enter = "    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n";
     leave = "    cx->dv_frame = dvo;\n";
   }
+  // A body that holds texts for a halt gives them back on its way out (`hold_bracket`).
+  holds = written.inner.find("LOFT_HOLD(") != null;
+  mark = if holds { "    LOFT_HOLD_MARK(hm);\n" } else { "" };
+  back = if holds { "    LOFT_HOLD_BACK(hm);\n" } else { "" };
   x.gen_decls += "{inner_sig};\n{sig};\n";
-  x.gen_bodies += "\n{inner_sig} {{\n{written.inner}}}\n\n{sig} {{\n{push}{enter}    {inner}({calls.join(", ")});\n{leave}    loft_frame_pop(cx);\n}}\n";
+  x.gen_bodies += "\n{inner_sig} {{\n{written.inner}}}\n\n{sig} {{\n{push}{mark}{enter}    {inner}({calls.join(", ")});\n{leave}{back}    loft_frame_pop(cx);\n}}\n";
   name
 }
 

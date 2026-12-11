@@ -9,7 +9,7 @@
 01_fibonacci	-	c	R-DischargeInto	1
 01_fibonacci	-	c	R-FormatAppend	2
 01_fibonacci	-	c	R-Fuse	44
-01_fibonacci	-	c	R-Fuse/jump	32
+01_fibonacci	-	c	R-Fuse/jump	33
 01_fibonacci	-	c	R-Fuse/text	37
 01_fibonacci	-	c	R-GuardFree	5
 01_fibonacci	-	c	R-Header	1
@@ -35,7 +35,7 @@
 02_sum_loop	-	c	R-DischargeInto	1
 02_sum_loop	-	c	R-FormatAppend	2
 02_sum_loop	-	c	R-Fuse	44
-02_sum_loop	-	c	R-Fuse/jump	32
+02_sum_loop	-	c	R-Fuse/jump	33
 02_sum_loop	-	c	R-Fuse/text	37
 02_sum_loop	-	c	R-GuardFree	5
 02_sum_loop	-	c	R-Header	1
@@ -62,7 +62,7 @@
 03_sieve	-	c	R-DischargeInto	1
 03_sieve	-	c	R-FormatAppend	2
 03_sieve	-	c	R-Fuse	47
-03_sieve	-	c	R-Fuse/jump	35
+03_sieve	-	c	R-Fuse/jump	36
 03_sieve	-	c	R-Fuse/text	37
 03_sieve	-	c	R-GuardFree	8
 03_sieve	-	c	R-Header	1
@@ -91,7 +91,7 @@
 04_collatz	-	c	R-DischargeInto	1
 04_collatz	-	c	R-FormatAppend	2
 04_collatz	-	c	R-Fuse	46
-04_collatz	-	c	R-Fuse/jump	35
+04_collatz	-	c	R-Fuse/jump	36
 04_collatz	-	c	R-Fuse/text	37
 04_collatz	-	c	R-GuardFree	8
 04_collatz	-	c	R-Header	1
@@ -121,7 +121,7 @@
 05_mandelbrot	-	c	R-DischargeInto	1
 05_mandelbrot	-	c	R-FormatAppend	2
 05_mandelbrot	-	c	R-Fuse	46
-05_mandelbrot	-	c	R-Fuse/jump	34
+05_mandelbrot	-	c	R-Fuse/jump	35
 05_mandelbrot	-	c	R-Fuse/text	37
 05_mandelbrot	-	c	R-GuardFree	6
 05_mandelbrot	-	c	R-Header	1
@@ -148,7 +148,7 @@
 06_newton_sqrt	-	c	R-DischargeInto	1
 06_newton_sqrt	-	c	R-FormatAppend	2
 06_newton_sqrt	-	c	R-Fuse	45
-06_newton_sqrt	-	c	R-Fuse/jump	33
+06_newton_sqrt	-	c	R-Fuse/jump	34
 06_newton_sqrt	-	c	R-Fuse/text	37
 06_newton_sqrt	-	c	R-GuardFree	7
 06_newton_sqrt	-	c	R-GuardedChain	1
@@ -177,7 +177,7 @@
 07_string_build	-	c	R-DischargeInto	1
 07_string_build	-	c	R-FormatAppend	3
 07_string_build	-	c	R-Fuse	44
-07_string_build	-	c	R-Fuse/jump	32
+07_string_build	-	c	R-Fuse/jump	33
 07_string_build	-	c	R-Fuse/text	37
 07_string_build	-	c	R-GuardFree	6
 07_string_build	-	c	R-Header	1
@@ -204,7 +204,7 @@
 08_word_count	-	c	R-FieldAppend/bare	18
 08_word_count	-	c	R-FormatAppend	2
 08_word_count	-	c	R-Fuse	44
-08_word_count	-	c	R-Fuse/jump	32
+08_word_count	-	c	R-Fuse/jump	33
 08_word_count	-	c	R-Fuse/text	38
 08_word_count	-	c	R-GuardFree	6
 08_word_count	-	c	R-Header	3
@@ -237,7 +237,7 @@
 09_matrix_mul	-	c	R-DischargeInto	1
 09_matrix_mul	-	c	R-FormatAppend	2
 09_matrix_mul	-	c	R-Fuse	46
-09_matrix_mul	-	c	R-Fuse/jump	34
+09_matrix_mul	-	c	R-Fuse/jump	35
 09_matrix_mul	-	c	R-Fuse/text	37
 09_matrix_mul	-	c	R-GuardFree	6
 09_matrix_mul	-	c	R-Header	5
@@ -269,7 +269,7 @@
 10_sort	-	c	R-FormatAppend	2
 10_sort	-	c	R-Fuse	52
 10_sort	-	c	R-Fuse/field	3
-10_sort	-	c	R-Fuse/jump	35
+10_sort	-	c	R-Fuse/jump	36
 10_sort	-	c	R-Fuse/text	37
 10_sort	-	c	R-GuardFree	7
 10_sort	-	c	R-GuardedChain	1
@@ -301,7 +301,7 @@
 11_par	-	c	R-DischargeInto	1
 11_par	-	c	R-FormatAppend	2
 11_par	-	c	R-Fuse	44
-11_par	-	c	R-Fuse/jump	34
+11_par	-	c	R-Fuse/jump	35
 11_par	-	c	R-Fuse/text	37
 11_par	-	c	R-GuardFree	6
 11_par	-	c	R-Header	1
@@ -340,7 +340,7 @@
 12_drawing	-	c	R-ForwardWalk	3
 12_drawing	-	c	R-Fuse	154
 12_drawing	-	c	R-Fuse/field	1
-12_drawing	-	c	R-Fuse/jump	70
+12_drawing	-	c	R-Fuse/jump	71
 12_drawing	-	c	R-Fuse/text	37
 12_drawing	-	c	R-GuardFree	12
 12_drawing	-	c	R-GuardedChain	5
@@ -392,7 +392,7 @@
 13_stdlib_text	-	c	R-FieldAppend/bare	5
 13_stdlib_text	-	c	R-FormatAppend	5
 13_stdlib_text	-	c	R-Fuse	80
-13_stdlib_text	-	c	R-Fuse/jump	55
+13_stdlib_text	-	c	R-Fuse/jump	56
 13_stdlib_text	-	c	R-Fuse/text	40
 13_stdlib_text	-	c	R-GuardFree	20
 13_stdlib_text	-	c	R-GuardedChain	3
@@ -435,7 +435,7 @@
 14_stdlib_vector	-	c	R-ForwardWalk	1
 14_stdlib_vector	-	c	R-Fuse	97
 14_stdlib_vector	-	c	R-Fuse/field	6
-14_stdlib_vector	-	c	R-Fuse/jump	61
+14_stdlib_vector	-	c	R-Fuse/jump	62
 14_stdlib_vector	-	c	R-Fuse/text	37
 14_stdlib_vector	-	c	R-GuardFree	33
 14_stdlib_vector	-	c	R-GuardedChain	4
@@ -482,7 +482,7 @@
 15_stdlib_keyed	-	c	R-FieldAppend/bare	1
 15_stdlib_keyed	-	c	R-FormatAppend	2
 15_stdlib_keyed	-	c	R-Fuse	92
-15_stdlib_keyed	-	c	R-Fuse/jump	52
+15_stdlib_keyed	-	c	R-Fuse/jump	53
 15_stdlib_keyed	-	c	R-Fuse/text	38
 15_stdlib_keyed	-	c	R-GuardFree	22
 15_stdlib_keyed	-	c	R-GuardedChain	10
@@ -532,7 +532,7 @@
 16_consumer_shapes	-	c	R-ForwardWalk	6
 16_consumer_shapes	-	c	R-Fuse	166
 16_consumer_shapes	-	c	R-Fuse/field	8
-16_consumer_shapes	-	c	R-Fuse/jump	94
+16_consumer_shapes	-	c	R-Fuse/jump	95
 16_consumer_shapes	-	c	R-Fuse/tag	3
 16_consumer_shapes	-	c	R-Fuse/text	37
 16_consumer_shapes	-	c	R-GuardFree	28
@@ -608,7 +608,7 @@
 17_consumer_moros_dryopea	-	c	R-FormatAppend	2
 17_consumer_moros_dryopea	-	c	R-ForwardWalk	22
 17_consumer_moros_dryopea	-	c	R-Fuse	203
-17_consumer_moros_dryopea	-	c	R-Fuse/jump	148
+17_consumer_moros_dryopea	-	c	R-Fuse/jump	149
 17_consumer_moros_dryopea	-	c	R-Fuse/tag	4
 17_consumer_moros_dryopea	-	c	R-Fuse/text	37
 17_consumer_moros_dryopea	-	c	R-GuardFree	71
@@ -686,7 +686,7 @@
 18_consumer_crawler	-	c	R-ForwardWalk	8
 18_consumer_crawler	-	c	R-Fuse	219
 18_consumer_crawler	-	c	R-Fuse/field	30
-18_consumer_crawler	-	c	R-Fuse/jump	142
+18_consumer_crawler	-	c	R-Fuse/jump	143
 18_consumer_crawler	-	c	R-Fuse/text	49
 18_consumer_crawler	-	c	R-GuardFree	50
 18_consumer_crawler	-	c	R-GuardedChain	12
@@ -753,7 +753,7 @@
 19_stdlib_par	-	c	R-ForwardWalk	2
 19_stdlib_par	-	c	R-Fuse	80
 19_stdlib_par	-	c	R-Fuse/field	1
-19_stdlib_par	-	c	R-Fuse/jump	53
+19_stdlib_par	-	c	R-Fuse/jump	54
 19_stdlib_par	-	c	R-Fuse/text	37
 19_stdlib_par	-	c	R-GuardFree	16
 19_stdlib_par	-	c	R-Header	1
@@ -795,7 +795,7 @@
 20_interpreter	-	c	R-ForwardWalk	1
 20_interpreter	-	c	R-Fuse	74
 20_interpreter	-	c	R-Fuse/field	13
-20_interpreter	-	c	R-Fuse/jump	43
+20_interpreter	-	c	R-Fuse/jump	44
 20_interpreter	-	c	R-Fuse/tag	25
 20_interpreter	-	c	R-Fuse/text	37
 20_interpreter	-	c	R-GuardFree	10
@@ -842,7 +842,7 @@
 21_tree	-	c	R-DischargeInto	1
 21_tree	-	c	R-FormatAppend	2
 21_tree	-	c	R-Fuse	96
-21_tree	-	c	R-Fuse/jump	47
+21_tree	-	c	R-Fuse/jump	48
 21_tree	-	c	R-Fuse/tag	4
 21_tree	-	c	R-Fuse/text	37
 21_tree	-	c	R-GuardFree	26
@@ -885,7 +885,7 @@
 22_expr	-	c	R-DischargeInto	1
 22_expr	-	c	R-FormatAppend	2
 22_expr	-	c	R-Fuse	60
-22_expr	-	c	R-Fuse/jump	35
+22_expr	-	c	R-Fuse/jump	36
 22_expr	-	c	R-Fuse/tag	13
 22_expr	-	c	R-Fuse/text	40
 22_expr	-	c	R-GuardFree	14
@@ -919,7 +919,7 @@
 23_lru	-	c	R-DischargeInto	1
 23_lru	-	c	R-FormatAppend	2
 23_lru	-	c	R-Fuse	52
-23_lru	-	c	R-Fuse/jump	33
+23_lru	-	c	R-Fuse/jump	34
 23_lru	-	c	R-Fuse/text	37
 23_lru	-	c	R-GuardFree	10
 23_lru	-	c	R-GuardedChain	1

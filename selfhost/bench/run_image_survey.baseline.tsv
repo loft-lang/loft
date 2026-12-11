@@ -106,7 +106,6 @@ front	refused	loft-suite/rules/closures/L-CapHeap/a-lambda-comprehension-over-a-
 front	refused	loft-suite/rules/closures/L-CapHeap/a-lambda-comprehension-over-a-constant-reads-its-captures.loft
 front	refused	loft-suite/rules/closures/L-CapKeep/1636-a-closure-kept-from-a-loop-pass-keeps-that-pass.loft
 front	refused	loft-suite/rules/closures/L-CapKeep/2272-a-fn-ref-bound-in-every-arm-keeps-the-arm-that-ran.loft
-front	unscoped	loft-suite/rules/closures/L-CapKeep/2273-a-fn-ref-copied-out-of-a-field-is-a-copy.loft
 front	refused	loft-suite/rules/closures/L-CapKeep/2357-a-capture-re-assigned-in-its-loop-keeps-the-store-its-build-named.loft
 front	refused	loft-suite/rules/closures/L-CapOne/2281-the-record-that-leaves-on-this-run-owns-the-capture.loft
 front	unscoped	loft-suite/rules/closures/L-CapOne/2363-an-owner-slot-passes-its-store-to-the-record-that-outlives-it.loft

@@ -6189,12 +6189,12 @@ So 'while !exhausted(g)' runs one iteration too many.  Drive the generator with 
 
 ```rust
   gen = count_up(10, 13);
-  a = next(gen);
-  b = next(gen);
-  c = next(gen);
+  a = gen#next;
+  b = gen#next;
+  c = gen#next;
   assert(a == 10 && b == 11 && c == 12, "manual next: {a},{b},{c}");
   assert(!exhausted(gen), "not yet exhausted, though no values remain");
-  past_end = next(gen);
+  past_end = gen#next;
   assert(past_end == null, "next past the last value answers null");
   assert(exhausted(gen), "and now it is exhausted");
 ```
@@ -9397,7 +9397,7 @@ Reads the whole file `path` as raw bytes.  A MISSING / unreadable file reads as 
 pub fn file_map(path: text) -> const vector<u8> ?fs#read
 ```
 
-Maps the whole file `path` READ-ONLY, without copying it: the vector's bytes ARE the file's, kept mapped for as long as the vector lives.  A MISSING / unreadable file maps as NULL, like read\_bytes.  Every read works as on any vector\<u8\>; a slice is a view. The vector is `const`: a WRITE, to it or a slice, is refused when the program is compiled — copy first (`w = v`, a bind copies) to change bytes.  For a file read once and whole, read\_bytes gives the same bytes at the cost of the copy.
+Maps the whole file `path` READ-ONLY, without copying it: the vector's bytes ARE the file's, kept mapped for as long as the vector lives.  A MISSING / unreadable file maps as NULL, like read\_bytes.  Every read works as on any vector\<u8\>; a slice is a view. The vector is `const`: a WRITE, to it or a slice, is refused when the program is compiled — copy first (`w = v`, a bind copies) to change bytes.  For a file read once and whole, read\_bytes gives the same bytes at the cost of the copy.  The mapping trusts other programs not to change the file while the vector lives: a rewrite shows through the vector, and a read past the end of a file another program shortened ends the program.  For a file others may change, use read\_bytes.
 
 ```rust
 pub fn write_bytes(path: text, bytes: const vector<u8>) -> boolean fs#update

@@ -396,7 +396,7 @@ impl Scopes<'_> {
                 }
                 let hook = self.scope_end_drop(function, backing, data);
                 if matches!(function.tp(backing).base(), Type::Vector(_, _))
-                    || function.name(backing).starts_with("__vdb_")
+                    || function.label(backing).starts_with("__vdb_")
                 {
                     // Emptied even where a hand-off stopped the hook: the copy that took the
                     // release holds the elements now, and a re-mint of this backing on the next
@@ -526,7 +526,7 @@ impl Scopes<'_> {
                     deps.entries().any(|e| match e {
                         crate::data::DepEntry::Attr(a) => {
                             (a as usize) < def.attributes.len()
-                                && function.var(&def.attributes[a as usize].name) == v
+                                && function.var(def.attributes[a as usize].var_name()) == v
                         }
                         crate::data::DepEntry::CalleeFrame(w) => w == v,
                     })
@@ -622,7 +622,7 @@ impl Scopes<'_> {
                     && crate::bind_lowering::keyed_null_mints(function, v)
                     && !crate::env_once!(std::env::var_os("LOFT_NO_KEYED_WORK_REF_OWNS").is_some());
                 let is_work_ref = {
-                    let n = function.name(v);
+                    let n = function.label(v);
                     (n.starts_with("__ref_") || n.starts_with("__rref_"))
                         && (dep.is_empty()
                             || dep.contains(&v)
@@ -1353,7 +1353,7 @@ impl Scopes<'_> {
                 let local_records: Vec<u16> = carried
                     .iter()
                     .copied()
-                    .filter(|&r| r < function.count() && function.name(r).starts_with("___clos_"))
+                    .filter(|&r| r < function.count() && function.label(r).starts_with("___clos_"))
                     .collect();
                 let arm_released = !local_records.is_empty()
                     && local_records
@@ -1380,9 +1380,9 @@ impl Scopes<'_> {
                     // over runs the hooks as well as freeing the store.  Which lambda it holds
                     // is a run-time fact, so the cascade is dispatched on its `d_nr`
                     // (loft#1609).  A local record releases through itself and needs no op.
-                    let local_record = carried
-                        .iter()
-                        .any(|&r| r < function.count() && function.name(r).starts_with("___clos_"));
+                    let local_record = carried.iter().any(|&r| {
+                        r < function.count() && function.label(r).starts_with("___clos_")
+                    });
                     // `@FR-L-CapKeep` — in a frame whose names are compared by store, the
                     // fn-ref stands down where a record or another live name holds the same
                     // store, and is otherwise the record's LAST name: its release is the whole
@@ -1748,7 +1748,7 @@ fn fnref_stand_down(
             .filter(|&r| {
                 r != *v
                     && r < function.count()
-                    && function.name(r).starts_with("___clos_")
+                    && function.label(r).starts_with("___clos_")
                     && find(ls, free, r).is_some()
             })
             .collect();
@@ -1885,7 +1885,7 @@ fn captured_record_stand_down(
     // (capturing record R, slot offset, the record r the captured fn-ref was built over).
     let mut adopted: Vec<(u16, i32, u16)> = Vec::new();
     for &(big, off, h) in sets {
-        if !function.name(big).starts_with("___clos_") {
+        if !function.label(big).starts_with("___clos_") {
             continue;
         }
         let extra = all_fn_records.get(&h).map_or(&[][..], Vec::as_slice);
@@ -1897,7 +1897,7 @@ fn captured_record_stand_down(
         {
             if r != big
                 && r < function.count()
-                && function.name(r).starts_with("___clos_")
+                && function.label(r).starts_with("___clos_")
                 && !adopted.contains(&(big, off, r))
             {
                 adopted.push((big, off, r));
@@ -1921,7 +1921,7 @@ fn captured_record_stand_down(
     };
     let fklink_stmt = |st: &Value| {
         matches!(st.unspan(), Value::Set(v, _)
-            if *v < function.count() && function.name(*v).starts_with("__fklink_"))
+            if *v < function.count() && function.label(*v).starts_with("__fklink_"))
     };
     // A record confined to one loop pass BORROWS what it captured (`@FR-L-CapOwn`): its cascade
     // releases nothing, so nothing is handed to it.
@@ -1946,7 +1946,7 @@ fn captured_record_stand_down(
     let mut holder_handovers: Vec<(u16, i32, u16)> = Vec::new();
     if rebound_fix {
         for &(big, off, h) in sets {
-            if function.name(big).starts_with("___clos_")
+            if function.label(big).starts_with("___clos_")
                 && h < function.count()
                 && matches!(function.tp(h).base(), Type::Function(..))
                 && plain_free(ls, h).is_some()

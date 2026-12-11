@@ -836,6 +836,10 @@ pub struct Parser {
     /// holds its old value while the loop runs — see
     /// [`Parser::comprehension_reads_target`].
     pub(crate) assign_target: u16,
+    /// `@FR-L-CapOwn` (loft#2884) — the fn-field write being parsed REPLACES the closure the
+    /// field held (an assignment, `h.f = …`), so the displaced record is released; a struct
+    /// literal's initialising write displaces nothing.
+    pub(crate) fn_field_displaces: bool,
     /// Whether [`Parser::assign_target`] is being REPLACED (`=`) rather than appended to.
     /// Meaningless while `assign_target` is `u16::MAX`.
     pub(crate) assign_replaces: bool,
@@ -1833,6 +1837,13 @@ pub struct Parser {
     // outer variable numbers captured by the most recently parsed lambda.
     // Consumed by try_fn_ref_call to mark them as read at call-injection time.
     pub(crate) last_closure_captured_vars: Vec<u16>,
+    /// `@FR-L-CapTuple` — per (pass, function, closure record local): the outer locals the
+    /// closure captured, so a tuple literal can tell two members that share one.
+    pub(crate) closure_captures: std::collections::HashMap<(bool, u32, u16), Vec<u16>>,
+    /// `@FR-L-CapFields` — per (function, host local): each closure field written and the shared
+    /// locals its closures captured, so a second field over one of them is refused.
+    pub(crate) field_closure_captures:
+        std::collections::HashMap<(u32, u16), Vec<(usize, Vec<u16>)>>,
     /// loft#1676 — per (function, local): how many closure builds captured it, and how many of
     /// those were yielded and took a copy (`yield_owned_closure`).  Equal counts mean the local
     /// is the generator's own again.
@@ -2320,6 +2331,7 @@ mod call_args;
 mod calls;
 mod closure_flow;
 mod closures;
+pub(crate) use closures::FN_FIELD_REPLACE;
 mod compare;
 mod condition_facts;
 mod contract;
@@ -2559,6 +2571,7 @@ impl Parser {
             eq_rhs_at: None,
             eq_amp_left: None,
             assign_target: u16::MAX,
+            fn_field_displaces: false,
             assign_replaces: false,
             build_snapshot_len: 0,
             rebind_lowered: u16::MAX,
@@ -2780,6 +2793,8 @@ impl Parser {
             last_closure_work_var: u16::MAX,
             last_closure_alloc: None,
             last_closure_captured_vars: vec![],
+            closure_captures: std::collections::HashMap::new(),
+            field_closure_captures: std::collections::HashMap::new(),
             closure_capture_builds: std::collections::HashMap::new(),
             capture_records: std::collections::HashMap::new(),
             yield_copied_captures: std::collections::HashMap::new(),
@@ -3123,58 +3138,6 @@ impl Parser {
                     break;
                 }
             }
-        }
-    }
-
-    /// @FR-F-Test (C23-R10) — in a file that marks no test, a zero-parameter `test_*` still
-    /// runs as one in this release: advice on each, with the mark as its edit.  The edit
-    /// keeps what runs, so it is mechanical; a helper the name made a test is renamed instead.
-    fn test_by_name_advice(&mut self) {
-        let src = self.data.source;
-        let own = |d: &crate::data::Definition| {
-            d.source == src && matches!(d.def_type, DefType::Function) && d.name.starts_with("n_")
-        };
-        if (0..self.data.definitions()).any(|d| own(self.data.def(d)) && self.data.def(d).test_mark)
-        {
-            return;
-        }
-        let named: Vec<(String, crate::lexer::Position)> = (0..self.data.definitions())
-            .filter(|&d| {
-                let def = self.data.def(d);
-                own(def)
-                    && def.name.starts_with("n_test_")
-                    && !def.is_compiler_written_fn()
-                    && def.attributes.is_empty()
-                    && !matches!(def.returned.base(), Type::Iterator(..))
-            })
-            .map(|d| {
-                let def = self.data.def(d);
-                let at = self.fn_name_at.get(&d).copied().unwrap_or(def.position);
-                (def.name[2..].to_string(), at)
-            })
-            .collect();
-        for (name, at) in named {
-            diagnostic_at!(
-                self.lexer,
-                &at,
-                Level::Advice,
-                code = "test-by-name",
-                "`{name}` runs as a test because of its name: mark it `#test` on the line above — \
-                 from the next release only a marked function is a test"
-            );
-            self.lexer.fix_last(crate::diagnostics::Fix {
-                kind: crate::diagnostics::FixKind::Mechanical,
-                title: format!("mark `{name}` `#test`"),
-                condition: None,
-                edit: Some(crate::diagnostics::Edit {
-                    line: at.line,
-                    col: 1,
-                    len: 0,
-                    text: "#test\n".to_string(),
-                }),
-                concept: "tests",
-                concept_ref: "@F89",
-            });
         }
     }
 
@@ -3894,9 +3857,6 @@ impl Parser {
             for d_nr in self.data.adopted_since(adopted_before).to_vec() {
                 self.data.def_mut(d_nr).pub_visible = is_pub;
             }
-        }
-        if !self.first_pass && !self.default {
-            self.test_by_name_advice();
         }
         let res = self.lexer.peek().clone();
         if res.has != LexItem::None && self.lexer.diagnostics().level() != Level::Fatal {

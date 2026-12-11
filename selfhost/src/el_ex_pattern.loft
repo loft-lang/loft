@@ -109,7 +109,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     branches += [el_ex_match::AltBranch { discs: [], caps: [] }];
   }
   if !optional && head_len > 0 {
-    el::refuse(e, "a multi-element alternation after fixed elements of a slice");
+    if !e.first_pass { el::diag_error(e, -1, "a multi-element alternation `( … | … )` is the whole slice pattern — it cannot follow fixed elements"); } // `@FR-P-Opt`
     return null;
   }
   // What follows the group: a rest, or (after an optional group) a fixed tail read from the end.
@@ -1033,6 +1033,13 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
               } else if rec_view {
                 rsrc = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(ft, if rsrc >= 0 { [rsrc] } else { [] });
+              } else if el_types::base(ft) is TyFunction && !e.first_pass && el_ex_object::fn_field_split(e, pd, fname) {
+                // port: match_expr.rs fn pattern_field_value (`@FR-L-FieldCall`)
+                el::diag_error(e, -1, "the closure in field `{fname}` cannot be bound by a pattern: a binding would outlive the record that holds it — match the field as `{fname}: _` and call it as `.{fname}(…)` on the matched value");
+                return null;
+              } else if el_types::base(ft) is TyFunction {
+                // (A field only plain fns are written to holds no record: it binds as its number.)
+                ft = el_types::without_deps(ft);
               } else if !el_convert::plain_scalar(el_types::base(ft)) && !(el_types::base(ft) is TyText) {
                 el::refuse(e, "a struct pattern binding of this type: {type_kind(ft)}");
                 return null;
@@ -1041,11 +1048,14 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
               if id == bname {
                 id = el_vars::loop_binding(vars, bname);
               }
-              bv = el_vars::loop_variable(vars, id, ft);
+              bv = el_vars::loop_variable(vars, id, ft, el_vars::Written);
               if !e.first_pass {
                 el_vars::set_var_type(vars, bv, ft);
               }
               el_vars::set_defined(vars, bv);
+              if bv >= 0 && !vars.pattern_captures.contains(bv) {
+                vars.pattern_captures += [bv];
+              }
               // (A vector, record, struct-enum or nullable-record field's binding is a view: it frees nothing, `mark_field_capture_view`.)
               if el_types::base(ft) is TyVector || nwrap >= 0 || nfirst || rec_view {
                 el_vars::set_skip_free(vars, bv, "mark_field_capture_view");
@@ -1224,7 +1234,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
         name = if member != "" { member } else { pname };
         a = attr_nr(el::def(e, sd), name);
         if a < 0 {
-          el::refuse(e, "a pattern that is not a variant of the enum: {name}");
+          if !e.first_pass { el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, sd).name}"); } // `@FR-M-Total`
           return null;
         }
         ord = match el::def(e, sd).attributes[a].value[0] {
@@ -1411,6 +1421,14 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 // the binding never frees, its type borrowing nothing.)
                 ft = el_types::without_deps(ft);
               } else if el_types::base(ft) is TyTuple {
+                ft = el_types::without_deps(ft);
+              } else if el_types::base(ft) is TyFunction && !e.first_pass && el_ex_object::fn_field_split(e, vd, el::def(e, vd).attributes[fa]!.name) {
+                // port: match_expr.rs fn pattern_field_value (`@FR-L-FieldCall`)
+                fname = el::def(e, vd).attributes[fa]!.name;
+                el::diag_error(e, -1, "the closure in field `{fname}` cannot be bound by a pattern: a binding would outlive the record that holds it — match the field as `{fname}: _` and call it as `.{fname}(…)` on the matched value");
+                return null;
+              } else if el_types::base(ft) is TyFunction {
+                // (A field only plain fns are written to holds no record: it binds as its number.)
                 ft = el_types::without_deps(ft);
               } else if !el_convert::plain_scalar(el_types::base(ft)) && !el_convert::plain_enum(el_types::base(ft)) {
                 el::refuse(e, "a variant field binding of this type: {type_kind(ft)}");
@@ -1804,7 +1822,7 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
         }
         a = attr_nr(el::def(e, n), name);
         if a < 0 {
-          el::refuse(e, "a pattern that is not a variant of the enum: {name}");
+          if !e.first_pass { el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, n).name}"); } // `@FR-M-Total`
           return null;
         }
         ord = 0;
@@ -2435,7 +2453,7 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   // (A `for _` statement over a range also declares the named counter `_#index` it never
   // reads: one more variable, seen where a variable's number is printed.)
   if h.id == "_" && rwo != null {
-    el_vars::add_variable(vars, "_#index", count_type(e));
+    el_vars::add_variable(vars, "_#index", count_type(e), el_vars::Written);
   }
   if rwo == null {
     return ex(ir::NdNull, ir::TyVoid);
@@ -2518,7 +2536,7 @@ pub fn unroll_fields_blocks(e: el::El, vars: el_vars::Vars, sd: integer, lv: int
   fv_enum = el::def_nr(e, "FieldValue");
   owned: vector<integer> = [];
   for t in set_targets(body_code) {
-    if !owned.contains(t) && el_vars::name_of(vars, t).starts_with("_mv_") && el_types::base(el_vars::tp(vars, t)) is TyText && len(el_types::deps(el_vars::tp(vars, t))) == 0 && !vars.vars[t].argument {
+    if !owned.contains(t) && el_vars::label(vars, t).starts_with("_mv_") && el_types::base(el_vars::tp(vars, t)) is TyText && len(el_types::deps(el_vars::tp(vars, t))) == 0 && !vars.vars[t].argument {
       owned += [t];
     }
   }
@@ -2647,7 +2665,7 @@ pub fn object_ops(e: el::El, vars: el_vars::Vars, d: integer, values: vector<ir:
 pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer) -> Ex {
   rwo = range_walk(e, vars, h.id, source, rev: true);
   if h.id == "_" && rwo != null {
-    el_vars::add_variable(vars, "_#index", count_type(e));
+    el_vars::add_variable(vars, "_#index", count_type(e), el_vars::Written);
   }
   if rwo == null {
     return ex(ir::NdNull, ir::TyVoid);
@@ -2683,7 +2701,7 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
 // A loop's index: `id#index`, or a fresh `_index_N` for a `_` binding unless `named`.
 pub fn loop_index(e: el::El, vars: el_vars::Vars, id: text, named: boolean = false, tp: ir::TypeT = ir::TyVoid) -> integer {
   int_t = if tp is TyVoid { count_type(e) } else { tp };
-  idx = if id == "_" && !named { el_vars::create_unique(vars, "index", int_t) } else { el_vars::add_variable(vars, "{id}#index", int_t) };
+  idx = if id == "_" && !named { el_vars::create_unique(vars, "index", int_t) } else { el_vars::add_variable(vars, "{id}#index", int_t, el_vars::Written) };
   el_vars::set_defined(vars, idx);
   idx
 }
@@ -3128,7 +3146,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             // build records it: the field's layout splits by it.)
             fld = el_ex_object::closure_lambda_at(e, vars, fe!);
             if fld >= 0 && d >= 0 {
-              el_ex_object::closure_field_write(e, vars, d, fname, ir::NdNull, fld, ir::NdNull, at);
+              el_ex_object::closure_field_write(e, vars, d, fname, ir::NdNull, fld, ir::NdNull, at, false);
             } else {
               el_ex_object::fn_number_write(e, vars, ir::NdNull, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }, at);
             }
@@ -4403,12 +4421,24 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   if len(recs) == 0 && len(xs) > 0 && el_types::base(in_t) is TyFunction {
     at = ir::NdVar { n: elm };
     for x in xs {
-      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
+      // A collection takes non-capturing fns only (@C116).
+      if !e.first_pass && el_ex_object::fn_ref_source_captures(e, vars, x.code) {
+        el::diag_error(e, -1, el_ex_object::CAPTURING_IN_COLLECTION);
+      }
       fw = el_ex_object::fn_number_write(e, vars, at, ir::NdInt { n: 0 }, x.code, in_t);
       if fw == null {
         el::refuse(e, "a vector item of a function type that is no named function or local");
         return refused_build();
       }
+      // (`fuse_scalar_append`: a write that needed no temporary — a local's `FnRefDnr` — is
+      // one push; a named function's number or a field read goes through a temporary and
+      // stays a record build.)
+      fpush = if e.first_pass { ir::NdNull } else { match fw! { NdCall { def_nr: fwd, args: fwa } => if el::def(e, fwd).name == "OpSetInt4" && len(fwa) == 3 { fwa[2]! } else { ir::NdNull }, _ => ir::NdNull } };
+      if !(fpush is NdNull) {
+        ls += [el::cl(e, "OpPushInt4", [w, fpush])];
+        continue;
+      }
+      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
       match fw! {
         NdBlock { block: fwb } => { ls += fwb[0].operators; },
         _ => { ls += [fw!]; }

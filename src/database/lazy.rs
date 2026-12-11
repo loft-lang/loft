@@ -255,7 +255,8 @@ impl Stores {
     /// owned, and what it inserted belongs to the collection — so they are
     /// merged into any enclosing window and nothing is freed. On a fault they
     /// are what the abandoned frames held, and freeing them is the teardown the
-    /// fault skipped.
+    /// fault skipped: everything the call made, released at its end, with no
+    /// owner chosen (@C196).
     ///
     /// Answers how many stores it freed, which is `0` on the normal path.
     pub fn lazy_watch_end(&mut self, outer: Option<Vec<u16>>, faulted: bool) -> usize {

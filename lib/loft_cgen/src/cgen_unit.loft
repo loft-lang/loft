@@ -269,7 +269,9 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
     frame_defs = "#define LOFT_FRAMES 1\n#define LOFT_SF_SIZE {b.types[sf]!.size}\n#define LOFT_SF_FUNCTION {field_at(b, sf, "function")}\n#define LOFT_SF_FILE {field_at(b, sf, "file")}\n#define LOFT_SF_LINE {field_at(b, sf, "line")}\n#define LOFT_SF_ARGS {field_at(b, sf, "arguments")}\n#define LOFT_SF_VARS {field_at(b, sf, "variables")}\n";
   }
   // `@FR-R-NoThreads`: a unit whose `par` sites all run in order keeps its tables plain.
-  no_threads = if x.threads || engine { "" } else { "#define LOFT_NO_THREADS 1\n" };
+  // `@FR-F-Render-Child`: a render or a typed read of a type that nests continues on a fresh
+  // thread stack (`loft_deep_call`), the third way loft code runs on a second thread.
+  no_threads = if x.threads || engine || deep_walks(x) { "" } else { "#define LOFT_NO_THREADS 1\n" };
   for tp in 0..len(x.shows) {
     if (x.shows[tp] ?? false) && tp < len(b.types) && b.types[tp]!.name == "JsonValue" {
       json_tree = true;
@@ -730,3 +732,53 @@ fn lazy_driver_table(x: Cx, why: &text) -> text {
   out + "static const loft_lazy_driver loft_lazy_driver_table[] = {{ {table} }};\nstatic const uint32_t loft_nlazy_driver_table = {len(rows)};\nstatic const char *const loft_lazy_driver_refusal_text = {refusal};\n"
 }
 
+// Does the unit render or typed-read a type that nests (`type_nests`)?
+fn deep_walks(x: Cx) -> boolean {
+  for tp in 0..len(x.shows) {
+    walked = x.shows[tp] || (tp < len(x.tables.parse) && x.tables.parse[tp]);
+    if walked && nests_to(x.b.types, tp, tp, []) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does a value of type `tp` hold, at some depth, a value of type `target`?  Such data nests as
+// deep as it is built or read.  A stored `reference<T>` is not followed: a render writes a
+// marker for it, not its target.
+fn nests_to(ts: vector<ir::DbType>, tp: integer, target: integer, seen: vector<integer>) -> boolean {
+  t = ts[tp];
+  if t == null {
+    return false;
+  }
+  next: vector<integer> = match t.parts[0]! {
+    PtStruct { fields } => [for f in fields { f.content }],
+    PtEnumValue { value: _, fields } => [for f in fields { f.content }],
+    PtEnum { values } => [for v in values { v.nr }],
+    PtVector { content } => [content],
+    PtArray { content } => [content],
+    PtSorted { content, keys: _ } => [content],
+    PtOrdered { content, keys: _ } => [content],
+    PtHash { content, fields: _ } => [content],
+    PtIndex { content, keys: _ } => [content],
+    PtRadix { content, fields: _ } => [content],
+    PtTrie { content, key: _ } => [content],
+    PtChildRec { content } => [content],
+    _ => [],
+  };
+  for c in next {
+    if c == 65535 {
+      continue;
+    }
+    if c == target {
+      return true;
+    }
+    if !seen.contains(c) {
+      seen += [c];
+      if nests_to(ts, c, target, seen) {
+        return true;
+      }
+    }
+  }
+  false
+}

@@ -1,0 +1,11 @@
+--- a/src/parser/objects.rs
++++ b/src/parser/objects.rs
+@@ -3352,7 +3352,7 @@
+                         };
+                         self.cl("OpGetVector", &[at, Value::Int(size), Value::Int(0)])
+                     };
+-                    return elem.depending(anchor);
++                    return elem;
+                 }
+                 if matches!(const_tp, Type::Vector(_, _)) && matches!(const_code, Value::Block(_)) {
+                     // Emit a simple Call to OpConstRef. The constant's DbRef

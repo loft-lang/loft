@@ -59,7 +59,6 @@ fn rust_offsets() -> Vec<(&'static str, usize)> {
         ("legacy_nul", offset_of!(Store, legacy_nul)),
         ("mapped", offset_of!(Store, mapped)),
         ("map_file", offset_of!(Store, map_file)),
-        ("closure_shares", offset_of!(Store, c_share_count)),
         ("hgen", offset_of!(Store, hgen)),
     ]
 }

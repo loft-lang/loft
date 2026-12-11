@@ -93,7 +93,9 @@ pub enum Syn {
   SSizeof { pub at: integer, pub kind: text, pub tp: integer?, pub e: integer? },
   SIntrinsic { pub at: integer, pub kind: text, pub args: vector<integer> },
   SVectorParse { pub at: integer, pub elem: text, pub args: vector<integer> },
-  SName { pub at: integer, pub name: text, pub member: text, pub via: text },
+  // `made`: the elaborator wrote this name for a variable the compiler made (a place it
+  // hoisted), so it is looked up among the compiler's names (C23-R7); a parsed name is false.
+  SName { pub at: integer, pub name: text, pub member: text, pub via: text, pub made: boolean },
   SVarAttr { pub at: integer, pub var: text, pub attr: text, pub arg: integer?, pub tp: integer? },
   SMatch { pub at: integer, pub subject: integer, pub arms: vector<integer> },
   SArm { pub at: integer, pub pats: vector<integer>, pub guard: integer?, pub body: integer? },
@@ -1922,6 +1924,8 @@ fn member_step(p: Syntax) -> integer? {
     [Dot, Ident { name }] => add(p, SMember { at: at, e: null, name: name, args: [], call: false }),
     [Quest] => add(p, SPostfix { at: at, op: "?", e: null }),
     [Bang] => add(p, SPostfix { at: at, op: "!", e: null }),
+    // `h.g#next`, `v[i]#next` (`@FR-I-Cursor`, C23-R9): the step of a cursor kept in a place.
+    [Hash, "next"] => add(p, SPostfix { at: at, op: "#next", e: null }),
     _ => null
   }
 }

@@ -13,6 +13,7 @@
 
 use crate::data::Deps;
 use crate::data::IntegerSpec;
+use crate::variables::VarName;
 use std::collections::HashSet;
 
 /// Which kind of return site `ref_return` is processing: a BODY-TAIL
@@ -918,7 +919,7 @@ impl Parser {
             && self
                 .data
                 .def(self.context)
-                .name()
+                .label()
                 .starts_with("n___lambda_")
     }
 
@@ -1035,7 +1036,7 @@ impl Parser {
             .into_iter()
             .rev()
         {
-            self.vars.set_name(&name, before);
+            self.vars.set_name(VarName::written(&name), before);
         }
         self.fit_armed = outer_fit;
         if cc.is_some() {
@@ -2342,9 +2343,9 @@ impl Parser {
         self.variant_proven.truncate(vp_base);
         for (name, old) in block_capture_aliases.into_iter().rev() {
             if let Some(old_nr) = old {
-                self.vars.set_name(&name, old_nr);
+                self.vars.set_name(VarName::written(&name), old_nr);
             } else {
-                self.vars.remove_name(&name);
+                self.vars.remove_name(VarName::written(&name));
             }
         }
         // @PLN187 — a block's value carries its last expression's fact.
@@ -2593,7 +2594,7 @@ impl Parser {
         }
         let name = self.vars.name(x);
         let def = self.data.def(self.context);
-        name != "__retbuf"
+        self.vars.label(x) != "__retbuf"
             && def
                 .attr_names
                 .get(name)
@@ -3081,9 +3082,6 @@ impl Parser {
             };
             if is_return && !needs_convert && !self.returns_a_place_that_may_be_missing(&l[last]) {
                 self.n_store_violation(t, result, "the return value", ret_at.as_ref());
-            }
-            if is_return && !self.data.def(self.context).returned_ref {
-                self.copy_returned_fn_field(&mut l[last]);
             }
             let converted = if needs_convert {
                 self.lexer.to((tail_pos.line, tail_pos.pos));
@@ -3804,7 +3802,7 @@ impl Parser {
                     .enumerate()
                     .filter(|(_, a)| {
                         !a.hidden
-                            && !a.name.starts_with("__")
+                            && !a.label().starts_with("__")
                             && Self::param_can_root_place(&a.typedef)
                     })
                     .map(|(i, _)| i as u16)
@@ -4142,7 +4140,7 @@ impl Parser {
                             let fn_name = self.data.def(self.context).original_name();
                             let vname = self.vars.written_name(v).to_string();
                             let is_cap = v == self.closure_param
-                                || self.vars.name(v) == "__closure"
+                                || self.vars.label(v) == "__closure"
                                 || self.captured_names.iter().any(|(n, _)| n == &vname);
                             if is_cap {
                                 self.lexer.pos_diagnostic(
@@ -4219,7 +4217,7 @@ impl Parser {
                                         && self.data.def(*d).returned_ref
                             )
                     });
-                if self.vars.is_argument(*v) && !self.vars.name(*v).starts_with("__") {
+                if self.vars.is_argument(*v) && !self.vars.label(*v).starts_with("__") {
                     PlaceRoot::Param(*v)
                 } else if !user_owned_local
                     && let Some((_, rhs)) = env
@@ -5091,14 +5089,16 @@ impl Parser {
         })
     }
 
-    /// `@FR-F-Ret` — is local `v` a compiler WORK-REF holding a record of another definition
-    /// than the return type `ret` names?  Such a record is never the return's buffer: the
+    /// `@FR-F-Ret` — is local `v` holding a record of another definition than the return type
+    /// `ret` names?  Such a record is never the return's buffer: the
     /// container a projection tail reads (`decode(n).items[0]` from a `-> In`, the `Dec` temp of
     /// the `inline_container`) renamed onto `__retbuf` had a `Dec` built in the caller's `In`
     /// buffer, and the displaced free released the caller's store.
     ///
-    /// Asked of a work-ref only: a parameter of another type is the attribute rung's (its dep
-    /// still merges).  A variant is its enum's record, and a record ENUM result is the same heap
+    /// A named local is asked too: a pattern binding of a nullable element (`[a, ..] => a` in a
+    /// `-> S?` lambda binds `a: __nullable<S>`) renamed onto the buffer made the caller's
+    /// vector the record the lambda freed.  A parameter of another type is the attribute
+    /// rung's (its dep still merges).  A variant is its enum's record, and a record ENUM result is the same heap
     /// record as a struct one (`heap_def_nr`): spelled for `Reference` alone, `-> T { def(e,
     /// 0).ts[0]! }` over a record enum `T` bound the call's `D` container as the buffer and
     /// freed the caller's store twice (loft#2515).  `LOFT_NO_RET_TYPE_MATCH=1` answers false.
@@ -5119,7 +5119,6 @@ impl Parser {
         v < self.vars.count()
             && matches!((self.vars.tp(v).heap_def_nr(), ret.heap_def_nr()),
                 (Some(vd), Some(rd)) if is_record(vd) && is_record(rd) && record_of(vd) != record_of(rd))
-            && self.vars.name(v).starts_with("__ref_")
             && !self.vars.is_argument(v)
             && !crate::env_once!(std::env::var_os("LOFT_NO_RET_TYPE_MATCH").is_some())
     }
@@ -5189,14 +5188,14 @@ impl Parser {
         }
         let def = self.data.def(self.context);
         let a_idx = def.hidden_return_buffer_attr()?;
-        if def.attributes()[a_idx].name != "__retbuf" {
+        if def.attributes()[a_idx].label() != "__retbuf" {
             return None;
         }
         let buf_def = def.attributes()[a_idx].typedef.heap_def_nr()?;
         if def.returned().base().heap_def_nr() != Some(buf_def) {
             return None;
         }
-        let v = self.vars.var("__retbuf");
+        let v = self.vars.var(VarName::made("__retbuf"));
         (v != u16::MAX && self.vars.is_argument(v)).then_some(v)
     }
 
@@ -5291,7 +5290,14 @@ impl Parser {
         def.attributes()
             .iter()
             .filter(|a| !a.hidden && a.typedef.base().heap_def_nr() == Some(td))
-            .map(|a| self.vars.var(&a.name))
+            .map(|a| self.vars.var(a.var_name()))
+            // `@FR-F-ParamValue` — during the parse a value-struct parameter's name names its
+            // shadow; the parameter is the one it stands for.
+            .map(|v| match v {
+                u16::MAX => v,
+                v if self.vars.promoted_from(v) != u16::MAX => self.vars.promoted_from(v),
+                v => v,
+            })
             .filter(|&v| v != u16::MAX && self.vars.is_argument(v))
             .collect()
     }
@@ -5384,9 +5390,9 @@ impl Parser {
         if params.is_empty() {
             return;
         }
-        let mut viewers: HashSet<u16> = params.iter().copied().collect();
+        let mut viewers: HashSet<u16> = HashSet::new();
         for &p in &params {
-            viewers.extend(self.vars.store_viewers(p));
+            viewers.extend(self.vars.param_record_readers(p));
         }
         let struct_tp = self.data.def(td).known_type();
         let vec_offs: HashSet<i32> = (0..self.data.attributes(td))
@@ -5466,9 +5472,10 @@ impl Parser {
             }
             let tp = self.data.attr_type(*d, last);
             let n = self.vars.count();
+            let stg = format!("__stg_p2_{n}");
             let tmp = self
                 .vars
-                .add_variable(&format!("__stg_p2_{n}"), &tp, &mut self.lexer);
+                .add_variable(VarName::made(&stg), &tp, &mut self.lexer);
             let val = std::mem::replace(&mut args[last], Value::Var(tmp));
             staged.push(v_set(tmp, val));
         }
@@ -5662,7 +5669,7 @@ impl Parser {
         }
         let def = self.data.def(self.context);
         let a_idx = def.hidden_return_buffer_attr()?;
-        let name = def.attributes()[a_idx].name.as_str();
+        let name = def.attributes()[a_idx].label();
         if !name.starts_with("__ref_") || name.starts_with("__ref_p2_") {
             return None;
         }
@@ -5670,7 +5677,7 @@ impl Parser {
         if def.returned().base().heap_def_nr() != Some(buf_def) {
             return None;
         }
-        let v = self.vars.var(name);
+        let v = self.vars.var(VarName::made(name));
         let (tail, body) = l.split_last()?;
         (v != u16::MAX
             && self.vars.is_argument(v)
@@ -5838,7 +5845,7 @@ impl Parser {
         let Some((buf_attr, buf_var)) = self.return_buffer() else {
             return;
         };
-        let fwd = self.create_var("__fwd", &Type::Reference(td, Deps::none()));
+        let fwd = self.create_var(VarName::made("__fwd"), &Type::Reference(td, Deps::none()));
         if fwd == u16::MAX {
             return;
         }
@@ -5885,7 +5892,7 @@ impl Parser {
             return;
         };
         let fwd = self.create_var(
-            "__fwd",
+            VarName::made("__fwd"),
             &Type::Vector(Box::new(elm_ty.clone()), Deps::none()),
         );
         if fwd == u16::MAX {
@@ -5948,7 +5955,10 @@ impl Parser {
         if !bound {
             return;
         }
-        let fwd = self.create_var("__fwd", &Type::Vector(elm.clone(), Deps::none()));
+        let fwd = self.create_var(
+            VarName::made("__fwd"),
+            &Type::Vector(elm.clone(), Deps::none()),
+        );
         if fwd == u16::MAX {
             return;
         }
@@ -6039,7 +6049,7 @@ impl Parser {
         // let the existing scope analysis handle the tail.
         let first = *terms.first()?;
         let all_work_refs = terms.iter().all(|&v| {
-            let n = self.vars.name(v);
+            let n = self.vars.label(v);
             n.starts_with("__ref_") || n.starts_with("__rref_")
         });
         if !all_work_refs {
@@ -6359,7 +6369,7 @@ impl Parser {
         if Self::args_read_var(args, i, cv) {
             return;
         }
-        let nm = self.vars.name(work_ref);
+        let nm = self.vars.label(work_ref);
         if !nm.starts_with("__ref_") && !nm.starts_with("__rref_") {
             return;
         }
@@ -6431,7 +6441,7 @@ impl Parser {
             if ework_ref == cv {
                 continue;
             }
-            let enm = self.vars.name(ework_ref);
+            let enm = self.vars.label(ework_ref);
             if !enm.starts_with("__ref_") && !enm.starts_with("__rref_") {
                 break;
             }
@@ -6680,7 +6690,7 @@ impl Parser {
         if work_ref == cv {
             return None;
         }
-        let nm = self.vars.name(work_ref);
+        let nm = self.vars.label(work_ref);
         (nm.starts_with("__ref_") || nm.starts_with("__rref_")).then_some(work_ref)
     }
 
@@ -6843,7 +6853,7 @@ impl Parser {
         let takes_buffer = def
             .attributes()
             .last()
-            .is_some_and(|a| a.hidden && a.name == "__retbuf")
+            .is_some_and(|a| a.hidden && a.label() == "__retbuf")
             && args.len() == def.attributes().len();
         if !takes_buffer
             || def.returns_borrowed_view()
@@ -7341,9 +7351,9 @@ impl Parser {
         }
         for (name, old) in &is_aliases {
             if let Some(old_nr) = old {
-                self.vars.set_name(name, *old_nr);
+                self.vars.set_name(VarName::written(name), *old_nr);
             } else {
-                self.vars.remove_name(name);
+                self.vars.remove_name(VarName::written(name));
             }
         }
         // …and the ELSE branch with what it proves where it fails (`if v == null { … } else {
@@ -7667,9 +7677,9 @@ impl Parser {
             }
             for (name, old) in neg_aliases.into_iter().rev() {
                 if let Some(old_nr) = old {
-                    self.vars.set_name(&name, old_nr);
+                    self.vars.set_name(VarName::written(&name), old_nr);
                 } else {
-                    self.vars.remove_name(&name);
+                    self.vars.remove_name(VarName::written(&name));
                 }
             }
         } else {
@@ -8129,14 +8139,14 @@ impl Parser {
             .find(|a| {
                 a.hidden && matches!(&a.typedef, Type::RefVar(t) if matches!(**t, Type::Text(_)))
             })
-            .map(|a| self.vars.var(&a.name))
+            .map(|a| self.vars.var(a.var_name()))
             .filter(|&v| v != u16::MAX)
     }
 
     fn holds_text_work_buf(&self) -> bool {
         self.data
             .def(self.context)
-            .name()
+            .label()
             .starts_with("n___lambda_")
             && self.data.def(self.context).text_work_buffers() > 0
     }
@@ -8243,6 +8253,8 @@ impl Parser {
                         // injection and keeps the buffer out of the fn-ref TYPE without
                         // the deps-based exclusion that wrongly dropped returned params.
                         self.data.definitions[self.context as usize].attributes[a].hidden = true;
+                        self.data.definitions[self.context as usize].attributes[a].name_made =
+                            self.vars.made(*v);
                         self.vars.become_argument(*v);
                         self.vars.mark_nullable_text_buffer(*v);
                         dep.push(a as u16);
@@ -8283,7 +8295,7 @@ impl Parser {
             let is_lambda = self
                 .data
                 .def(self.context)
-                .name()
+                .label()
                 .starts_with("n___lambda_");
             if self.first_pass && is_lambda && !self.holds_text_work_buf() {
                 let work_tp = Type::RefVar(Box::new(Type::Text(Deps::none())));
@@ -8296,7 +8308,8 @@ impl Parser {
                 // @P387 zero-cost: hidden like the text_return buffer above, so the
                 // runtime fn-ref dispatch pushes it adaptively (no static injection).
                 self.data.definitions[self.context as usize].attributes[a].hidden = true;
-                let v = self.create_var("__work_ret", &work_tp);
+                self.data.definitions[self.context as usize].attributes[a].name_made = true;
+                let v = self.create_var(VarName::made("__work_ret"), &work_tp);
                 if v != u16::MAX {
                     self.vars.become_argument(v);
                 }
@@ -8746,7 +8759,7 @@ impl Parser {
                 // return position stands under its presence guard (the return type is dense),
                 // so it is copied like a dense one.  `LOFT_NO_NULLABLE_PARAM_RETURN_COPY=1`.
                 p.vars.is_argument(*x)
-                    && !p.vars.name(*x).starts_with("__")
+                    && !p.vars.label(*x).starts_with("__")
                     && (!nullable
                         || !crate::env_once!(
                             std::env::var_os("LOFT_NO_NULLABLE_PARAM_RETURN_COPY").is_some()
@@ -10171,7 +10184,7 @@ impl Parser {
                 return false;
             };
             let vector = matches!(this.vars.tp(*b).base(), Type::Vector(_, _));
-            vector && this.vars.name(*b).starts_with("__ref_")
+            vector && this.vars.label(*b).starts_with("__ref_")
         }
         fn walk(op: &Value, v: u16, nested: bool, this: &Parser) -> bool {
             match op.unspan() {
@@ -10263,7 +10276,7 @@ impl Parser {
                         && matches!(def.returned().base(), Type::Vector(_, _))
                         && !args.iter().any(|a| {
                             matches!(a.unspan(), Value::Var(b)
-                                if this.vars.name(*b).starts_with("__ref_"))
+                                if this.vars.label(*b).starts_with("__ref_"))
                         })
                 }
                 _ => false,
@@ -10627,7 +10640,7 @@ impl Parser {
                     .tp(v)
                     .depend()
                     .iter()
-                    .any(|&d| d < self.vars.count() && self.vars.name(d) == "__closure")
+                    .any(|&d| d < self.vars.count() && self.vars.label(d) == "__closure")
         };
         if named(v) || from_closure(v) {
             return true;
@@ -10702,7 +10715,7 @@ impl Parser {
                     return matches!(
                         args.first().map(Value::unspan),
                         Some(Value::Var(v)) if *v < self.vars.count()
-                            && self.vars.name(*v) == "__closure"
+                            && self.vars.label(*v) == "__closure"
                     );
                 }
                 _ => return false,
@@ -10723,7 +10736,7 @@ impl Parser {
         // `__closure` in the value's own deps, with no local in between to ask.
         if ls
             .iter()
-            .any(|&d| d < self.vars.count() && self.vars.name(d) == "__closure")
+            .any(|&d| d < self.vars.count() && self.vars.label(d) == "__closure")
         {
             return true;
         }
@@ -12015,11 +12028,10 @@ impl Parser {
     /// is minted as `___tret_<n>` (`vars::unique` prefixes `_` and suffixes the
     /// dedup counter onto `__tret`), and a def carries at most one.
     fn def_has_tret_attr(&self) -> bool {
-        self.data
-            .def(self.context)
-            .attr_names
-            .keys()
-            .any(|k| k.starts_with("___tret"))
+        let def = self.data.def(self.context);
+        def.attr_names
+            .values()
+            .any(|&a| def.attributes()[a].label().starts_with("___tret"))
     }
 
     /// The `__acc` twin of [`Self::def_has_tret_attr`] — did PASS 1 promote this function's
@@ -12027,11 +12039,10 @@ impl Parser {
     /// (loft#1099): the accumulator changes the signature, so pass 2 must not reach a
     /// different answer than the one pass 1 already published to every caller.
     fn def_has_acc_attr(&self) -> bool {
-        self.data
-            .def(self.context)
-            .attr_names
-            .keys()
-            .any(|k| k.starts_with("___acc"))
+        let def = self.data.def(self.context);
+        def.attr_names
+            .values()
+            .any(|&a| def.attributes()[a].label().starts_with("___acc"))
     }
 
     fn tret_bind_ok(&self, tail: &Value, block: &[Value]) -> bool {
@@ -13484,7 +13495,7 @@ impl Parser {
                 !deps.is_empty()
                     && deps
                         .iter()
-                        .all(|&d| self.vars.exists(d) && self.vars.name(d).starts_with("__vdb"))
+                        .all(|&d| self.vars.exists(d) && self.vars.label(d).starts_with("__vdb"))
             }
         };
         let may_be_buffer = src.is_some_and(|s| s != w && !single_literal_backing(s));
@@ -13653,7 +13664,7 @@ impl Parser {
         let def = self.data.def(self.context);
         let a_idx = def.hidden_return_buffer_attr()?;
         let a = &def.attributes()[a_idx];
-        let v = self.vars.var(&a.name);
+        let v = self.vars.var(a.var_name());
         if v == u16::MAX {
             return None;
         }
@@ -13849,11 +13860,12 @@ impl Parser {
             return RetPromotion::SkipInnerRef;
         }
         let n = self.vars.name(v);
+        let label = self.vars.label(v);
         // loft#1936 — a CONSTANT's anchor (`_const_view_N`, minted at the constant's use site):
         // the value is a view of the write-locked constant store, never assigned to the
         // anchor, so the return must deliver a COPY into the buffer.  Renamed into the buffer
         // it would hand the constant itself to the caller, whose first write reaches the lock.
-        if n.starts_with("_const_view_")
+        if label.starts_with("_const_view_")
             && let Some((buf_attr, buf_var)) = self.return_buffer()
         {
             return RetPromotion::Bind {
@@ -13862,7 +13874,7 @@ impl Parser {
                 substitute: false,
             };
         }
-        let is_work_ref = n.starts_with("__ref_") || n.starts_with("__rref_");
+        let is_work_ref = label.starts_with("__ref_") || label.starts_with("__rref_");
         // A1b (@PLN90 W1, gated) — the tail borrows a temporary subject the fn
         // constructs. For the SITE-VALUE work-ref (g's buffer) suppress the Rename
         // and materialise into `__retbuf` (an owned copy); for the SUBJECT work-ref
@@ -14077,7 +14089,7 @@ impl Parser {
         // that nobody owned: ten calls, ten records, caught by `1200-a-nullable-record-local-\
         // frees-what-it-displaces`.  `owns_literal_backing_store` is the one home for which
         // names those are.
-        let is_literal_backing = crate::variables::owns_literal_backing_store(self.vars.name(v));
+        let is_literal_backing = crate::variables::owns_literal_backing_store(self.vars.label(v));
         // loft#1515 shape 2 — the rule this rung cites carries no VECTOR qualifier, and the
         // condition opened on one.  A RECORD return reaches it identically: `fn f(c) -> CfH
         // { src = mk_two(); return if c { src.h } else { … } }` renamed the `Two` local onto
@@ -14121,7 +14133,7 @@ impl Parser {
         // (loft#2233).  Unrenamed it takes the same `Bind` copy as `r = f(s); r ?? d`.
         let nullable_vector_local = !is_work_ref
             && matches!(ctx.ret.ret_promo_base(), Type::Vector(_, _))
-            && (self.vars.tp(v).peel_optional().1 || n.starts_with("__ncc_"));
+            && (self.vars.tp(v).peel_optional().1 || label.starts_with("__ncc_"));
         // A local renamed onto the buffer on PASS 2 for the first time, whose value lives in a
         // `__vdb` backing of its own (loft#2623: `w = v; w` in a function declared above the
         // struct its result names, so pass 1 could not resolve the return and never got here).
@@ -14139,7 +14151,7 @@ impl Parser {
                 .tp(v)
                 .depend()
                 .iter()
-                .any(|&d| d < self.vars.count() && self.vars.name(d).starts_with("__vdb_"));
+                .any(|&d| d < self.vars.count() && self.vars.label(d).starts_with("__vdb_"));
         let allow_rename = !(bound_already
             || renamed_too_late
             || nullable_vector_local
@@ -14176,7 +14188,7 @@ impl Parser {
                 .def(self.context)
                 .attr_names
                 .contains_key("__retbuf")
-            && self.vars.var("__retbuf") != u16::MAX;
+            && self.vars.var(VarName::made("__retbuf")) != u16::MAX;
         if allow_rename
             && !lambda_binds_reserved_buffer
             && let Some(&buf_attr) = self.data.def(self.context).attr_names.get("__retbuf")
@@ -14365,7 +14377,7 @@ impl Parser {
             .filter(|&w| {
                 w < self.vars.count()
                     && self.vars.is_argument(w)
-                    && !self.vars.name(w).starts_with("__")
+                    && !self.vars.label(w).starts_with("__")
             })
             .collect();
         (params.len() == ls.len() && !params.is_empty()).then_some(params)
@@ -14626,11 +14638,13 @@ impl Parser {
                         chain_site,
                     } => {
                         let n = self.vars.name(*v);
+                        let made = self.vars.made(*v);
                         let def = &mut self.data.definitions[self.context as usize];
                         def.attributes[buf_attr].name = n.to_string();
+                        def.attributes[buf_attr].name_made = made;
                         def.attr_names.remove("__retbuf");
                         def.attr_names.insert(n.to_string(), buf_attr);
-                        let placeholder = self.vars.var("__retbuf");
+                        let placeholder = self.vars.var(VarName::made("__retbuf"));
                         if placeholder != u16::MAX {
                             self.vars.retire_argument(placeholder);
                             // loft#1651 — a retired placeholder OWNS NOTHING from here on.
@@ -14661,7 +14675,7 @@ impl Parser {
                     } => {
                         // loft#2673 — pass 1 renamed the buffer onto a local the body still
                         // assigns (a `??` temp): a copy into it may read the buffer itself.
-                        let assigned = self.vars.name(buf_var) != "__retbuf"
+                        let assigned = self.vars.label(buf_var) != "__retbuf"
                             && body.iter().any(|op| assigns_var(op, buf_var));
                         if substitute {
                             for op in body.iter_mut() {
@@ -14887,6 +14901,8 @@ impl Parser {
                         );
                         // mark as hidden return-mechanism parameter
                         self.data.definitions[self.context as usize].attributes[a].hidden = true;
+                        self.data.definitions[self.context as usize].attributes[a].name_made =
+                            self.vars.made(*v);
                         self.vars.become_argument(*v);
                         dep.push(a as u16);
                         // Growth here is lambda-only (asserted in the classify
@@ -14987,13 +15003,13 @@ impl Parser {
                         attrs
                             .get(a as usize)
                             .filter(|at| !at.hidden)
-                            .map(|at| (a, at.name.clone()))
+                            .map(|at| (a, at.name.clone(), at.name_kind()))
                     })
                     .collect::<Vec<_>>()
             }
             .into_iter()
-            .filter(|(_, name)| {
-                let var = self.vars.var(name);
+            .filter(|(_, name, kind)| {
+                let var = self.vars.var(crate::variables::VarName::new(name, *kind));
                 // NOT in the tail-source `expanded` set — which justifies nothing once the
                 // tail was copied whole into the buffer (`tail_copied`): `fn base(t) -> T {
                 // match t { Opt { inner } => inner, _ => t } }` binds `inner`, and the copy
@@ -15006,7 +15022,7 @@ impl Parser {
                 // corruption when it was wrongly pruned).
                 (tail_copied || !expanded.contains(&var)) && !self.body_return_borrows(body, var)
             })
-            .map(|(a, _)| a)
+            .map(|(a, _, _)| a)
             .collect();
             // `@FR-F-Ret` — a mid-body `return` sees its own value only, so a dep it does not
             // justify may be one a LATER `return` does (`match v { … => { return mk(..); } … _
@@ -15243,9 +15259,6 @@ impl Parser {
             {
                 self.validate_convert("return", &t, &r_type, &expr_start.position);
             }
-            if !self.data.def(self.context).returned_ref {
-                self.copy_returned_fn_field(&mut v);
-            }
             // loft#822 — `convert` can UNBOX a stored tuple into its stack spelling, and
             // `t` still names the spelling the value had BEFORE that.  The delivery
             // classification below branches on `t`'s kind: left stale it sees a
@@ -15464,7 +15477,7 @@ impl Parser {
                         .iter()
                         .copied()
                         .filter(|w| {
-                            let nm = self.vars.name(*w);
+                            let nm = self.vars.label(*w);
                             nm.starts_with("__ref_") || nm.starts_with("__rref_")
                         })
                         .collect();
@@ -15518,7 +15531,7 @@ impl Parser {
                 // inject OpAppendVector to copy the elements into __ref_1 and return
                 // __ref_1 instead.
                 if let Type::Vector(elm_tp, dep) = &t {
-                    let ref1_var = self.vars.var("__ref_1");
+                    let ref1_var = self.vars.var(VarName::made("__ref_1"));
                     // `__ref_1` is the promoted-local name after ref_return renames
                     // the signature-time `__retbuf` placeholder.  When a function
                     // returns a PARAMETER directly (`return v`) without going through
@@ -15574,7 +15587,7 @@ impl Parser {
                                         // A vector's own backing (`__vdb_N`) and a
                                         // call's work ref are records too, and the local
                                         // that depends on one OWNS the vector.
-                                        let own = self.vars.name(d);
+                                        let own = self.vars.label(d);
                                         d != bv
                                             && !self.vars.is_argument(d)
                                             && !own.starts_with("__vdb_")
@@ -15598,7 +15611,7 @@ impl Parser {
                                 // through a tail temporary) has a fresh-store signature, under
                                 // which the raw literal is right and the caller frees it.
                                 || (!dep.is_empty()
-                                    && dep.iter().all(|&d| self.vars.name(d).starts_with("__vdb_"))
+                                    && dep.iter().all(|&d| self.vars.label(d).starts_with("__vdb_"))
                                     && r_type.deps_ref().is_some_and(|d| !d.is_empty()))
                                 // A top-level CONSTANT's view (`return NUMS`): the write-locked
                                 // constant store, which `(F-Ret)` must not hand out — a caller
@@ -15964,8 +15977,8 @@ impl Parser {
                 return tp;
             }
             // Check for zero-argument fn-ref call
-            if self.vars.name_exists(name) {
-                let v_nr = self.vars.var(name);
+            if self.vars.name_exists(VarName::written(name)) {
+                let v_nr = self.vars.var(VarName::written(name));
                 // Through the LINK as well as bare (`@FR-B-Ref-Uniform`).  A `&fn(…)` local
                 // names a fn-ref slot and is callable; read bare this matched nothing and the
                 // call fell through to `Unknown function` (loft#1455).
@@ -16378,6 +16391,95 @@ impl Parser {
         }
     }
 
+    /// `@FR-I-Cursor` — one step of the generator `list[0]` (its type `types[0]`): the advance
+    /// `g#next` lowers to, and `next(g)` (refused, still lowered).  `None` when the value is no
+    /// generator.
+    pub(crate) fn generator_step(
+        &mut self,
+        val: &mut Value,
+        list: &[Value],
+        types: &[Type],
+    ) -> Option<Type> {
+        // CO1.6a: next(gen) — advance a coroutine iterator.
+        // Encode value_size as second parameter so codegen can emit it.
+        // @P327 — same encoding as the for-loop's `iterator()` path
+        // in `parser/collections.rs`: high byte = channel tag
+        // (1 = unified `next_into` for tuple yields).  Without this,
+        // manual `next()` on `iterator<(integer, integer)>` routes
+        // through the legacy text channel (size 16 ≡ `&str`) and
+        // returns a `String` where Rust expected a tuple.
+        // A nullable handle is one too — an element read with a computed index
+        // (`next(tasks[i])`, loft#1585) — and a null one advances to done.
+        if let Type::Iterator(inner, ..) = types[0].peel_link().base() {
+            let yield_tp = (**inner).clone();
+            let byte_size = i32::from(crate::variables::size(
+                &yield_tp,
+                &crate::data::Context::Argument,
+            ));
+            // @PLAN16 phase 02 — same packed encoding as the
+            // for-loop's `iterator()` path; tag 1 = layout-driven
+            // tuple walk (kind codes appended as extra args), tag 2 =
+            // fn-ref.  `tuple_kinds` is the shared gate so the consumer
+            // and the generator's producer never diverge.
+            let tkinds = crate::coroutine_layout::tuple_kinds(&yield_tp);
+            // #401 — shared channel decision (float/single/enum get their
+            // own tags); the for-loop path uses the same helper, so manual
+            // `next()` no longer diverges (it dropped float/single/enum →
+            // native E0308 on `let var: f64 = coroutine_next_i64(..)`).
+            let channel_tag = crate::coroutine_layout::channel_tag(&yield_tp);
+            let value_size: i32 = (channel_tag << 8) | byte_size;
+            let op = self.data.def_nr("OpCoroutineNext");
+            let mut args = list.to_vec();
+            args.push(Value::Int(value_size));
+            if let Some(kinds) = &tkinds {
+                args.extend(kinds.iter().map(|k| Value::Int(k.code())));
+            }
+            // A TUPLE has no null of its own: an exhausted advance answers a present
+            // tuple whose every member is null — what a missed read of a tuple answers
+            // (`v[i]` past the end, `@FR-T-Absent`).  The channel cannot say so (the
+            // interpreter's null is chosen by byte size, and an `(integer, integer)` is
+            // a `Str`'s), so the advance is followed by the generator's own state: the
+            // handle is bound once, and an advance that found it done is replaced.
+            if let Type::Tuple(members) = yield_tp.base()
+                && !members.is_empty()
+                && !args.is_empty()
+            {
+                let members = members.clone();
+                let handle_tp = types[0].peel_link().clone();
+                let handle = self.create_unique("next_gen", &handle_tp);
+                self.vars.defined(handle);
+                // A view of the caller's handle: advancing it must not release it.
+                self.vars.set_skip_free(handle);
+                let got = self.create_unique("next_val", &yield_tp);
+                self.vars.defined(got);
+                // A pass-through: the tuple is handed to whoever binds this `next()`
+                // (`@FR-G-Own`), so this temporary releases nothing it holds.
+                self.vars.set_skip_free(got);
+                let source = std::mem::replace(&mut args[0], Value::Var(handle));
+                let done = self.cl("OpCoroutineExhausted", &[Value::Var(handle)]);
+                let nulls = Value::Tuple(members.iter().map(|m| self.null_value(m)).collect());
+                *val = v_block(
+                    vec![
+                        v_set(handle, source),
+                        v_set(got, Value::Call(op, args)),
+                        v_if(done, nulls, Value::Var(got)),
+                    ],
+                    yield_tp.clone(),
+                    "next_tuple",
+                );
+                self.expr_not_null = false;
+                return Some(yield_tp);
+            }
+            *val = Value::Call(op, args);
+            // The advance answers null once the generator is done, whatever the
+            // argument was: a handle read out of a field (`next(t.g)`, loft#1585) must
+            // not leave that field's not-null mark for a `??` to call redundant.
+            self.expr_not_null = false;
+            return Some(yield_tp);
+        }
+        None
+    }
+
     /// Dispatch a parsed call to the appropriate handler: diagnostics, special
     /// forms (`map/filter/reduce/sort/parallel_for`), fn-ref calls, or normal calls.
     #[allow(clippy::too_many_arguments)]
@@ -16678,83 +16780,11 @@ impl Parser {
             "count_if" => return self.parse_count_if(val, list, types),
             "next" if types.len() == 1 => {
                 self.state_route("call:next");
-                // CO1.6a: next(gen) — advance a coroutine iterator.
-                // Encode value_size as second parameter so codegen can emit it.
-                // @P327 — same encoding as the for-loop's `iterator()` path
-                // in `parser/collections.rs`: high byte = channel tag
-                // (1 = unified `next_into` for tuple yields).  Without this,
-                // manual `next()` on `iterator<(integer, integer)>` routes
-                // through the legacy text channel (size 16 ≡ `&str`) and
-                // returns a `String` where Rust expected a tuple.
-                // A nullable handle is one too — an element read with a computed index
-                // (`next(tasks[i])`, loft#1585) — and a null one advances to done.
-                if let Type::Iterator(inner, ..) = types[0].peel_link().base() {
-                    let yield_tp = (**inner).clone();
-                    let byte_size = i32::from(crate::variables::size(
-                        &yield_tp,
-                        &crate::data::Context::Argument,
-                    ));
-                    // @PLAN16 phase 02 — same packed encoding as the
-                    // for-loop's `iterator()` path; tag 1 = layout-driven
-                    // tuple walk (kind codes appended as extra args), tag 2 =
-                    // fn-ref.  `tuple_kinds` is the shared gate so the consumer
-                    // and the generator's producer never diverge.
-                    let tkinds = crate::coroutine_layout::tuple_kinds(&yield_tp);
-                    // #401 — shared channel decision (float/single/enum get their
-                    // own tags); the for-loop path uses the same helper, so manual
-                    // `next()` no longer diverges (it dropped float/single/enum →
-                    // native E0308 on `let var: f64 = coroutine_next_i64(..)`).
-                    let channel_tag = crate::coroutine_layout::channel_tag(&yield_tp);
-                    let value_size: i32 = (channel_tag << 8) | byte_size;
-                    let op = self.data.def_nr("OpCoroutineNext");
-                    let mut args = list.to_vec();
-                    args.push(Value::Int(value_size));
-                    if let Some(kinds) = &tkinds {
-                        args.extend(kinds.iter().map(|k| Value::Int(k.code())));
-                    }
-                    // A TUPLE has no null of its own: an exhausted advance answers a present
-                    // tuple whose every member is null — what a missed read of a tuple answers
-                    // (`v[i]` past the end, `@FR-T-Absent`).  The channel cannot say so (the
-                    // interpreter's null is chosen by byte size, and an `(integer, integer)` is
-                    // a `Str`'s), so the advance is followed by the generator's own state: the
-                    // handle is bound once, and an advance that found it done is replaced.
-                    if let Type::Tuple(members) = yield_tp.base()
-                        && !members.is_empty()
-                        && !args.is_empty()
-                    {
-                        let members = members.clone();
-                        let handle_tp = types[0].peel_link().clone();
-                        let handle = self.create_unique("next_gen", &handle_tp);
-                        self.vars.defined(handle);
-                        // A view of the caller's handle: advancing it must not release it.
-                        self.vars.set_skip_free(handle);
-                        let got = self.create_unique("next_val", &yield_tp);
-                        self.vars.defined(got);
-                        // A pass-through: the tuple is handed to whoever binds this `next()`
-                        // (`@FR-G-Own`), so this temporary releases nothing it holds.
-                        self.vars.set_skip_free(got);
-                        let source = std::mem::replace(&mut args[0], Value::Var(handle));
-                        let done = self.cl("OpCoroutineExhausted", &[Value::Var(handle)]);
-                        let nulls =
-                            Value::Tuple(members.iter().map(|m| self.null_value(m)).collect());
-                        *val = v_block(
-                            vec![
-                                v_set(handle, source),
-                                v_set(got, Value::Call(op, args)),
-                                v_if(done, nulls, Value::Var(got)),
-                            ],
-                            yield_tp.clone(),
-                            "next_tuple",
-                        );
-                        self.expr_not_null = false;
-                        return yield_tp;
-                    }
-                    *val = Value::Call(op, args);
-                    // The advance answers null once the generator is done, whatever the
-                    // argument was: a handle read out of a field (`next(t.g)`, loft#1585) must
-                    // not leave that field's not-null mark for a `??` to call redundant.
-                    self.expr_not_null = false;
-                    return yield_tp;
+                // `@FR-I-Cursor` (C23-R9) — the step a program writes is `g#next`; `next(g)` is
+                // refused and still lowered, so the refusal is all that is said.
+                if let Some(tp) = self.generator_step(val, list, types) {
+                    self.refuse_step_by_name(&list[0], name_pos, false);
+                    return tp;
                 }
                 if self.first_pass {
                     return Type::Unknown(0);
@@ -16883,7 +16913,7 @@ impl Parser {
     /// same thing, so this is the second spelling of one question rather than a second
     /// question (loft#1280).
     fn fnref_param_hint(&self, name: &str, arg_idx: usize) -> Option<Type> {
-        let v_nr = self.vars.var(name);
+        let v_nr = self.vars.var(VarName::written(name));
         let tp = if v_nr == u16::MAX {
             // A fn-ref reached only through the capture context — the same lookup
             // `try_fn_ref_call` makes before the variable exists in this scope.
@@ -16929,12 +16959,12 @@ impl Parser {
             .find(|(n, t)| n == name && matches!(t, Type::Function(..)))
             .cloned()
             .map(|(_, t)| t);
-        if !self.vars.name_exists(name) {
+        if !self.vars.name_exists(VarName::written(name)) {
             let ctype = outer_fnref_type.clone()?;
             if !self.captured_names.iter().any(|(n, _)| n == name) {
                 self.captured_names.push((name.to_string(), ctype.clone()));
             }
-            let v_nr = self.create_var(name, &ctype);
+            let v_nr = self.create_var(VarName::written(name), &ctype);
             self.var_usages(v_nr, true);
         } else if outer_fnref_type.is_some() && !self.captured_names.iter().any(|(n, _)| n == name)
         {
@@ -16944,7 +16974,7 @@ impl Parser {
                 self.captured_names.push((name.to_string(), ctype));
             }
         }
-        let v_nr = self.vars.var(name);
+        let v_nr = self.vars.var(VarName::written(name));
         // Through the LINK as well as bare — see the zero-argument twin (loft#1455).
         let slot_tp = Self::fn_slot_type(self.vars.tp(v_nr)).clone();
         let through_link = matches!(self.vars.tp(v_nr), Type::RefVar(_));
@@ -17245,7 +17275,7 @@ impl Parser {
                 let mut block: Vec<Value> = vec![val.clone()];
                 for aid in 0..n_attrs {
                     let cap_name = self.data.attr_name(closure_rec_d, aid).clone();
-                    let outer_v = self.vars.var(&cap_name);
+                    let outer_v = self.vars.var(crate::variables::VarName::written(&cap_name));
                     // Plan-22 phase 02d-iii.e + @P319 — skip the
                     // write-back for ALL shared-reference captures,
                     // i.e. those stored in the closure record via the

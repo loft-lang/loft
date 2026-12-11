@@ -836,7 +836,7 @@ const ALLOWED: &[&str] = &[
 fn param_var(data: &Data, d: u32, i: usize) -> Option<u16> {
     let def = data.def(d);
     let a = def.attributes().get(i)?;
-    let v = def.variables().var(&a.name);
+    let v = def.variables().var(a.var_name());
     (v != u16::MAX).then_some(v)
 }
 

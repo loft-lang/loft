@@ -1253,6 +1253,9 @@ fn as_int(w: W, e: E) -> text {
     "loft_w64(cx, {e.code})"
   } else if e.kind == K_BOOL || e.kind == K_CHAR {
     "((int64_t) ({e.code}))"
+  } else if e.kind == K_FN {
+    // The slot the bytecode writes is the integer's: a function value's definition number.
+    "(({e.code}).d)"
   } else {
     refuse(w, "an integer expected, a {kind_name(e.kind)} found");
     ""

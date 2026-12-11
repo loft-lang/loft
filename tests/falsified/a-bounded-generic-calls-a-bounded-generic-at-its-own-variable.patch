@@ -1,22 +1,12 @@
-diff --git b/src/parser/definitions.rs a/src/parser/definitions.rs
-index 565842d87..27c7bb1ca 100644
---- b/src/parser/definitions.rs
-+++ a/src/parser/definitions.rs
-@@ -7122,16 +7122,15 @@ impl Parser {
-         // `set_returned` asserts the slot is still unknown (it guards the signature-time
-         // write), so a re-derivation writes the field directly.
-         self.data.definitions[t_stub_nr as usize].returned = t_ret_type.clone();
-         if !child_ret_ref && matches!(t_ret_type.base(), crate::data::Type::Text(_)) {
--            let a = self.data.add_attribute(
-+            self.data.add_attribute(
-                 &mut self.lexer,
-                 t_stub_nr,
-                 "__work_1",
-                 crate::data::Type::RefVar(Box::new(crate::data::Type::Text(
+diff --git a/src/parser/definitions.rs b/src/parser/definitions.rs
+index 9b1b90ea50..08d910cf9e 100644
+--- a/src/parser/definitions.rs
++++ b/src/parser/definitions.rs
+@@ -7650,7 +7650,6 @@ impl Parser {
                      crate::data::Deps::none(),
                  ))),
              );
 -            self.data.definitions[t_stub_nr as usize].attributes[a].hidden = true;
+             self.data.definitions[t_stub_nr as usize].attributes[a].name_made = true;
          }
          let buf_tp = t_ret_type.ret_promo_base().clone();
-         if !child_ret_ref

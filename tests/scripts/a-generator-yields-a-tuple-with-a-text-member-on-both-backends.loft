@@ -33,7 +33,7 @@ fn main() {
   assert(s5 == "0t0x;1t1x;9nine;", "through yield from: {s5}");
   s6 = ""; for (a6, b6) in g2(10) { if a6 == 2 { break }; s6 += b6 }
   assert(s6 == "t0xt1x", "left early: {s6}");
-  it = g1(); x = next(it); y = next(it);
+  it = g1(); x = it#next; y = it#next;
   assert("{x.0}{x.1} {y.0}{y.1}" == "5p 6qq", "by next(): {x.0}{x.1} {y.0}{y.1}");
   s8 = 0; for (a8, b8) in g6() { s8 += len(b8) }
   assert(s8 == 111, "longer texts: {s8}");

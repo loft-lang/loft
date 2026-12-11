@@ -1,0 +1,10 @@
+--- a/src/parser/definitions.rs
++++ b/src/parser/definitions.rs
+@@ -2407,6 +2407,7 @@
+                     self.data.set_returned(c_nr, tp);
+                     self.data.definitions[c_nr as usize].code = val;
+                 } else if self.data.def_type(existing) == DefType::Unknown
++                    && false
+                     && matches!(
+                         self.data.definitions[existing as usize].returned,
+                         Type::Unknown(_)

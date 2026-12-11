@@ -366,7 +366,7 @@ fn terms_of(b: ir::Bundle, d_nr: integer) -> Terms {
       continue;
     }
     nm = f.variables[t]!.name;
-    if nm.starts_with("__own_") {
+    if own::label_of(f.variables[t]!).starts_with("__own_") {
       x = nm[6..len(nm)];
       temps = terms_add(temps, f, t, 0, "`{x}`");
       continue;
@@ -673,7 +673,7 @@ fn walk_body_prescan(r: Run, n: ir::Node, nid: integer, ps: PrescanState) {
       if (op == r.ops.free_ref || op == r.ops.free_if_distinct) && xv != null {
         x = xv!;
         if iset_has(ps.owned_reassigned, x)
-            || (x >= 0 && x < len(f.variables) && f.variables[x]!.name.starts_with("__lift_"))
+            || (x >= 0 && x < len(f.variables) && own::label_of(f.variables[x]!).starts_with("__lift_"))
             || (op == r.ops.free_ref && !env_on("LOFT_NO_FREE_RESET")) {
           r.resets[nid] = true;
           if op == r.ops.free_ref && binds::is_compiler_generated(f, x) {
@@ -752,7 +752,7 @@ fn standdown_guard_var(r: Run, f: ir::Function, c: ir::Node) -> integer? {
             fv = first_var(ba, 0);
             if cl == r.ops.fnref_closure && fv != null {
               v = fv!;
-              if !(keep_drop_cascade() && v >= 0 && v < len(f.variables) && f.variables[v]!.name.starts_with("__fkeep_")) {
+              if !(keep_drop_cascade() && v >= 0 && v < len(f.variables) && own::label_of(f.variables[v]!).starts_with("__fkeep_")) {
                 return v;
               }
             }
@@ -844,7 +844,7 @@ fn walk_released_records(r: Run, f: ir::Function, n: ir::Node) {
     NdCall { def_nr: op, args: a } => {
       vv = first_var(a, 0);
       if op == r.ops.free_ref && vv != null && vv! >= 0 && vv! < len(f.variables)
-          && f.variables[vv!]!.name.starts_with("___clos_") {
+          && own::label_of(f.variables[vv!]!).starts_with("___clos_") {
         r.released_records = iset_add(r.released_records, vv!);
       }
       for x in a { walk_released_records(r, f, x); }
@@ -914,7 +914,7 @@ fn walk_closure_records(r: Run, f: ir::Function, child_rec_op: integer, n: ir::N
   match n {
     NdSpan { pos: _, inner } => { walk_closure_records(r, f, child_rec_op, inner); }
     NdSet { var: g, inner: rhs } => {
-      if g >= 0 && g < len(f.variables) && f.variables[g]!.name.starts_with("___clos_") {
+      if g >= 0 && g < len(f.variables) && own::label_of(f.variables[g]!).starts_with("___clos_") {
         match binds::unspan_node(rhs) {
           NdCall { def_nr: d, args: _ } => {
             if d == child_rec_op {
@@ -976,6 +976,7 @@ fn run_fn(
   ops: SrOps,
   summaries: vector<Summary>,
   has_summary: vector<boolean>,
+  holds: vector<boolean>,
   d_nr: integer,
   facts_enabled: boolean,
   shapes_enabled: boolean
@@ -989,7 +990,7 @@ fn run_fn(
     if vr.argument {
       params += [vr#index];
     }
-    if vr.name.starts_with("___clos_") {
+    if own::label_of(vr).starts_with("___clos_") {
       records = iset_add(records, vr#index);
     }
   }
@@ -1028,9 +1029,11 @@ fn run_fn(
     defs: defs,
     summaries: summaries,
     has_summary: has_summary,
+    holds: holds,
     d_nr: d_nr,
     sub_size: sub_size,
     site_of: [for _ in 0..total_nodes { -1 }],
+    held_site_of: [for _ in 0..total_nodes { -1 }],
     sites: [],
     findings: [],
     line: 0,
@@ -1039,6 +1042,7 @@ fn run_fn(
     reminted: [],
     distinct_guards: [],
     answer: sum_bottom(),
+    answer_holds: false,
     imprecise: false,
     traced: fn_is_traced(def.name),
     facts_enabled: facts_enabled,
@@ -1049,6 +1053,7 @@ fn run_fn(
     params: params,
     first_sets: [for _ in 0..total_nodes { false }],
     moved_away: [],
+    copy_shared: [],
     has_tuple_target: false,
     tuple_target: 0,
     resets: [for _ in 0..total_nodes { false }],
@@ -1111,6 +1116,7 @@ fn run_fn(
     s = ev!.st;
     value = ev!.val;
     r.answer = summary_join(r.answer, summary_of(r, value.pts));
+    r.answer_holds = r.answer_holds || holds_own(s, value.pts);
     check_leaving(r, s, value, tail_var(body));
     hand_on(s, value);
     check_exit(r, s, "the end of the function");
@@ -1346,6 +1352,17 @@ fn site_label(r: Run, site: integer) -> text {
       }
       return "[the store `{fnm}(…)` answers{at}] ";
     }
+    if rec.origin_kind == OR_HELD {
+      fnm = if rec.origin_nr >= 0 && rec.origin_nr < len(r.b.data.definitions) {
+        r.b.data.definitions[rec.origin_nr]!.name
+      } else {
+        "?"
+      };
+      if fnm.starts_with("n_") {
+        fnm = fnm[2..];
+      }
+      return "[a store the answer of `{fnm}(…)` holds{at}] ";
+    }
     return "";
   }
   if rec.origin_kind == OR_MINT || rec.origin_kind == OR_MINT_INTO {
@@ -1364,6 +1381,14 @@ fn site_label(r: Run, site: integer) -> text {
       "?"
     };
     return "[store #{site}, answered by {fnm}] ";
+  }
+  if rec.origin_kind == OR_HELD {
+    fnm = if rec.origin_nr >= 0 && rec.origin_nr < len(r.b.data.definitions) {
+      r.b.data.definitions[rec.origin_nr]!.name
+    } else {
+      "?"
+    };
+    return "[store #{site}, held by the answer of {fnm}] ";
   }
   ""
 }
@@ -1481,6 +1506,7 @@ struct AnalyseBundleOut {
   ops: SrOps,
   summaries: vector<Summary>,
   has_summary: vector<boolean>,
+  holds: vector<boolean>,
   results: vector<FnAnalysis>,
 }
 
@@ -1496,6 +1522,7 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
   fns = reachable_closure(b, [for d in 0..n_defs if is_target[d]! { d }]);
   summaries: vector<Summary> = [for _ in 0..n_defs { sum_bottom() }];
   has_summary: vector<boolean> = [for _ in 0..n_defs { false }];
+  holds: vector<boolean> = [for _ in 0..n_defs { false }];
   for d in fns {
     has_summary[d] = true;
   }
@@ -1509,7 +1536,7 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
         tgt = is_target[d]!;
         sh_on = tgt && (shapes_gl || want_facts);
         fc_on = tgt && want_facts;
-        r = run_fn(b, ops, summaries, has_summary, d, fc_on, sh_on);
+        r = run_fn(b, ops, summaries, has_summary, holds, d, fc_on, sh_on);
         if tgt {
           sh = shape_out_of(r);
           lines: vector<text> = [];
@@ -1520,7 +1547,9 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
               detail = terms_say(terms, f.detail, f.line);
               txt = "store-{f.kind} {site_label(r, f.site)}{detail}{line_note(f.line)}";
               subj = first_backtick_subject(f.detail);
-              vetoed = if f.kind == "leak" {
+              vetoed = if iset_has(r.copy_shared, f.site) {
+                false
+              } else if f.kind == "leak" {
                 store_records_story::vetoes_leak(r, f.site)
               } else {
                 store_records_story::vetoes_finding(r, f.kind, subj, f.line)
@@ -1554,6 +1583,10 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
           summaries[d] = next_sum;
           changed = true;
         }
+        if r.answer_holds && !r.imprecise && !holds[d]! {
+          holds[d] = true;
+          changed = true;
+        }
       }
       if !changed {
         break;
@@ -1571,6 +1604,7 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
     ops: ops,
     summaries: summaries,
     has_summary: has_summary,
+    holds: holds,
     results: results
   }
 }
@@ -1852,7 +1886,8 @@ fn summary_debug(sum: Summary) -> text {
 
 fn print_records_table(r: Run, name: text, sum: Summary) {
   imp = if r.imprecise { " (imprecise: no findings)" } else { "" };
-  eprintln("[stores] fn {name}: answers {summary_debug(sum)}{imp}");
+  hold = if r.answer_holds { ", holding a store it made" } else { "" };
+  eprintln("[stores] fn {name}: answers {summary_debug(sum)}{hold}{imp}");
   for i in 0..len(r.sites) {
     sr = r.sites[i]!;
     hs = "";
@@ -2111,7 +2146,7 @@ pub fn observe(b: ir::Bundle, from: integer) {
         continue;
       }
       if shown {
-        r = run_fn(b, ab.ops, ab.summaries, ab.has_summary, d, false, false);
+        r = run_fn(b, ab.ops, ab.summaries, ab.has_summary, ab.holds, d, false, false);
         print_records_table(r, nm, ab.summaries[d]!);
       }
       if check && !fa.imprecise {

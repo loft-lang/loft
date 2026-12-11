@@ -193,7 +193,7 @@ fn walk(g: bgen::Gen, f: ir::Function, val: ir::Node, out: vector<integer>) {
       for a in args {
         at = a#index;
         x = own::var_of(a);
-        if at < len(attrs) && x >= 0 && attrs[at]!.name.starts_with("__retbuf") && temp(f, x) {
+        if at < len(attrs) && x >= 0 && own::attr_label(attrs[at]!).starts_with("__retbuf") && temp(f, x) {
           out += [x];
         }
       }

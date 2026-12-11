@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 10).
+// The same over a sorted collection by key and a vector by index.
+// TODAY: 1 1 10 | 1 1 10
+struct Unit { name: text, hp: integer, turns: integer }
+struct S { units: sorted<Unit[name]> }
+fn main() {
+  s = S { units: [Unit { name: "a", hp: 5, turns: 0 }, Unit { name: "b", hp: 0, turns: 0 }] };
+  for u in s.units { if u.hp == 0 { l = &s.units[u.name]; l = Unit { name: u.name, hp: 10, turns: u.turns }; } u.turns += 1; }
+  a = s.units["a"]; b = s.units["b"];
+  v = [Unit { name: "a", hp: 5, turns: 0 }, Unit { name: "b", hp: 0, turns: 0 }];
+  for u in v { if u.hp == 0 { l = &v[u#index]; l = Unit { name: u.name, hp: 10, turns: u.turns }; } u.turns += 1; }
+  println("{a.turns} {b.turns} {b.hp} | {v[0].turns} {v[1].turns} {v[1].hp}");
+}

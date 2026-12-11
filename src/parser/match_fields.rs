@@ -161,7 +161,7 @@ impl Parser {
         stmts.append(sub_binds);
         let mut copied: HashSet<String> = HashSet::new();
         for (name, _) in aliases.iter() {
-            let v_nr = self.vars.var(name);
+            let v_nr = self.vars.var(crate::variables::VarName::written(name));
             if v_nr == u16::MAX {
                 continue;
             }
@@ -1886,6 +1886,15 @@ impl Parser {
         let forms = crate::scopes::by_index_forms(&mut self.data, &self.database);
         crate::scopes::reaim_element_links(&mut self.data, &self.database);
         crate::scopes::withdraw_by_index(&mut self.data, &self.database, &forms);
+        // `@FR-H-View-Drop` — the parse unit is finished, so what every fn field's closure
+        // record holds is known: a struct whose closure adopted a store owns a droppable
+        // (`Data::owns_droppable`), and a copy of one this walk sees is refused.  Asked before
+        // `synth_drop_cascades` settled the fields, such a struct read as owning nothing and
+        // its copy shared the closure's store, freed by both (loft#2879).
+        // `LOFT_NO_SETTLED_REFUSAL=1` asks the unsettled answer again.
+        if !crate::env_once!(std::env::var_os("LOFT_NO_SETTLED_REFUSAL").is_some()) {
+            self.data.fn_fields_settled = self.data.definitions();
+        }
         self.refuse_reshape_under_reference();
     }
 

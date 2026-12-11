@@ -205,7 +205,7 @@ pub fn link_rebind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
       };
       match sw_tail {
         NdVar { n: sb } => {
-          if sb >= 0 && sb < len(f.variables) && own::var_name(f, sb).starts_with("__ref_p2_") {
+          if sb >= 0 && sb < len(f.variables) && own::var_label(f, sb).starts_with("__ref_p2_") {
             line(w, ind, "{w.names[sb]!} = loft_ref_null(cx);");
           }
         },
@@ -482,7 +482,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     } else if callee != null && binds::is_loft_defined(b.data.definitions[callee!]!) {
       cdef = b.data.definitions[callee!]!;
       if cdef.returned_ref {
-        elem_copy_first = first && len(own::tp_depend(f, var)) == 0 && binds::owner_witness(f, var) == null && !own::is_skip_free(f, var) && binds::projection_container_var(b, value) != null;
+        elem_copy_first = first && len(own::tp_depend(f, var)) == 0 && binds::owner_witness(f, var) == null && !own::is_skip_free(f, var) && binds::is_copyable_projection(b, value);
         if !(own::is_skip_free(f, var) || (first && (len(own::tp_depend(f, var)) > 0 || elem_copy_first))) {
           call_copy_ok = true;
           call_copy_frees = false;
@@ -546,7 +546,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
   hd = own::heap_def_nr(tp);
   // `element_copy` (+ `TupleElementCopy` on a first bind of `NdTupleGet`).
   tuple_elem_copy = first && (bare_value is NdTupleGet) && (env_variable("LOFT_C_OWN_TUPLE_MEMBER_BIND") ?? "0") == "0";
-  if hd != null && len(own::tp_depend(f, var)) == 0 && (binds::owner_witness(f, var) == null || binds::copies_captured_projection(f, var)) && !own::is_skip_free(f, var) && (tuple_elem_copy || binds::projection_container_var(b, value) != null) {
+  if hd != null && len(own::tp_depend(f, var)) == 0 && (binds::owner_witness(f, var) == null || binds::copies_captured_projection(f, var)) && !own::is_skip_free(f, var) && (tuple_elem_copy || binds::is_copyable_projection(b, value)) {
     bytes = b.data.definitions[hd!]!.known_type;
     e = cgen_fn::expr(x, w, value, ind);
     r = temp(w, "ref");

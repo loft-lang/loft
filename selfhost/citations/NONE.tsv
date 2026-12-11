@@ -35,7 +35,6 @@ src/cs_census.rs	host
 src/ctor_shape.rs	not ported
 src/data_ref.rs	runtime
 src/data_store.rs	runtime
-src/database/closure_share.rs	runtime
 src/database/field_groups.rs	runtime
 src/database/image_sound.rs	runtime
 src/database/journal.rs	runtime

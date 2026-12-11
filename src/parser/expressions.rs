@@ -1002,7 +1002,7 @@ impl Parser {
                     if self.vars.tp(v_nr).is_unknown()
                         && !self.vars.is_argument(v_nr)
                         && self.vars.is_defined(v_nr)
-                        && !self.vars.name(v_nr).starts_with('_')
+                        && !self.vars.label(v_nr).starts_with('_')
                     {
                         diagnostic!(
                             self.lexer,
@@ -1300,7 +1300,7 @@ impl Parser {
         let buf = args.iter().rev().find_map(|a| match a.unspan() {
             Value::Var(w)
                 if self.vars.is_caller_hidden_buf(*w)
-                    && self.vars.name(*w).starts_with("__ref_") =>
+                    && self.vars.label(*w).starts_with("__ref_") =>
             {
                 Some(*w)
             }
@@ -1930,9 +1930,11 @@ impl Parser {
         }
         for (name, old) in &while_is_aliases {
             if let Some(old_nr) = old {
-                self.vars.set_name(name, *old_nr);
+                self.vars
+                    .set_name(crate::variables::VarName::written(name), *old_nr);
             } else {
-                self.vars.remove_name(name);
+                self.vars
+                    .remove_name(crate::variables::VarName::written(name));
             }
         }
         self.forget_facts(while_facts);
@@ -2986,7 +2988,7 @@ use a separate collection or add after the loop"
                         if let Some(b) = args.iter().find_map(|a| match a.unspan() {
                             Value::Var(b)
                                 if self.vars.is_compiler_generated(*b)
-                                    && self.vars.name(*b).starts_with("__ref_")
+                                    && self.vars.label(*b).starts_with("__ref_")
                                     && matches!(self.vars.tp(*b).base(), Type::Vector(_, _)) =>
                             {
                                 Some(*b)
@@ -7634,30 +7636,15 @@ use a separate collection or add after the loop"
         // the CALLER's record; the next `k.cb` read hit poisoned memory
         // (d_nr = 0xDEADBEEF, the issue_313 cross-fn shape).  `skip_free` is
         // the established borrowed-fn-ref carrier (the vector-element read
-        // path marks its `__fn_ref_tmp` the same way).
-        //
-        // `@FR-B-Copy`, `@FR-L-CapKeep` — and where the field holds a closure record, the bind
-        // is a COPY of it instead (loft#2273): the local owns its own record, released by its
-        // own scope end, and an overwrite of the field or a release of the host leaves it alone.
+        // path marks its `__fn_ref_tmp` the same way).  Only a field that holds no closure
+        // record reaches here: a bind of one that does is refused at the read
+        // (`@FR-L-FieldCall`).
         if op == "="
             && var_nr != u16::MAX
             && matches!(&s_type, Type::Function(..))
             && matches!(code.unspan(), Value::Block(b) if b.name == "fn_ref_field_read")
         {
-            if let Some(copy) = self.fn_ref_field_copy(code) {
-                *code.unspan_mut() = copy;
-                // Pass 1 has no layout to tell a split field by, and marked the view there.
-                self.vars.clear_skip_free(var_nr);
-                // …and the copy depends on nothing: the host's dep the read carried would make
-                // the local a view of it, which a rebind then declines to release.  Pass 1 left
-                // that dep on the slot, and a bind only ever adds deps, so the slot is cleared
-                // here as `rebuild_call_deps` clears a call result's.
-                s_type = s_type.without_deps();
-                let own = self.vars.tp(var_nr).without_deps();
-                self.vars.set_type(var_nr, own);
-            } else {
-                self.vars.set_skip_free(var_nr);
-            }
+            self.vars.set_skip_free(var_nr);
         }
         // loft#1585 — the same for a generator handle read out of a field or an element
         // (`h = t.g`, `h = tasks[i]`): a VIEW of a member (`(B-View)`, `(H-View-Drop)`), so
@@ -8056,7 +8043,7 @@ use a separate collection or add after the loop"
             )
             && !matches!(code.unspan(), Value::Block(bl) if bl.name != "reduce")
             && self.vars.tp(var_nr).depend().iter().any(|&d| {
-                let nm = self.vars.name(d);
+                let nm = self.vars.label(d);
                 nm.starts_with("__vdb_") || nm.starts_with("__ref_")
             }) {
             Some((**elm).clone())
@@ -8792,9 +8779,12 @@ use a separate collection or add after the loop"
             // identifier, so the prefix before `#b` is exactly what the program wrote.
             let bound = self.vars.name(var_nr).to_string();
             let name = bound.split("#b").next().unwrap_or(&bound).to_string();
-            var_nr = self
-                .vars
-                .body_local_binding(&name, var_nr, &s_type, &mut self.lexer);
+            var_nr = self.vars.body_local_binding(
+                crate::variables::VarName::new(&name, self.vars.name_kind(var_nr)),
+                var_nr,
+                &s_type,
+                &mut self.lexer,
+            );
             // Bound HERE, in this loop's body (`@FR-B-Scope`): without the record the new
             // binding never ended, and a later loop could not take the spelling for its
             // variable ("shadows a local still in scope").
@@ -9121,7 +9111,7 @@ use a separate collection or add after the loop"
                 .tp(v_nr)
                 .depend()
                 .into_iter()
-                .filter(|&d| self.vars.name(d).starts_with("__vdb_"))
+                .filter(|&d| self.vars.label(d).starts_with("__vdb_"))
                 .collect();
             let cleared = self
                 .vars
@@ -11334,7 +11324,7 @@ use a separate collection or add after the loop"
     pub(crate) fn promote_text_param(&mut self, var_nr: u16) -> u16 {
         let name = self.vars.name(var_nr).to_string();
         let shadow = self.vars.add_variable(
-            &format!("__tp_{name}"),
+            crate::variables::VarName::made(&format!("__tp_{name}")),
             &Type::Text(Deps::none()),
             &mut self.lexer,
         );
@@ -11349,7 +11339,10 @@ use a separate collection or add after the loop"
         if self.vars.is_const_binding(var_nr) {
             self.vars.set_const_binding(shadow);
         }
-        self.vars.remap_name(&name, shadow);
+        self.vars.remap_name(
+            crate::variables::VarName::new(&name, self.vars.name_kind(var_nr)),
+            shadow,
+        );
         shadow
     }
 
@@ -11370,9 +11363,11 @@ use a separate collection or add after the loop"
         }
         let name = self.vars.name(root).to_string();
         let tp = self.vars.tp(root).clone();
-        let shadow = self
-            .vars
-            .add_variable(&format!("__tp_{name}"), &tp, &mut self.lexer);
+        let shadow = self.vars.add_variable(
+            crate::variables::VarName::made(&format!("__tp_{name}")),
+            &tp,
+            &mut self.lexer,
+        );
         self.vars.set_promoted_from(shadow, root);
         // The promoted local inherits the const axis, so the const guard still
         // fires on it — the same pairing the text promotion keeps (@PLN40).
@@ -11382,7 +11377,10 @@ use a separate collection or add after the loop"
         if self.vars.is_const_binding(root) {
             self.vars.set_const_binding(shadow);
         }
-        self.vars.remap_name(&name, shadow);
+        self.vars.remap_name(
+            crate::variables::VarName::new(&name, self.vars.name_kind(root)),
+            shadow,
+        );
         Some(shadow)
     }
 
@@ -11420,7 +11418,44 @@ use a separate collection or add after the loop"
         crate::parser::vectors::boxed_cell_def(&shadow_tp, &self.data)
             .and_then(|cell| self.boxed_cell_alloc_and_set(shadow, cell, Value::Var(original)))
             .or_else(|| self.tuple_param_seed(ops, shadow, original))
+            .or_else(|| self.value_param_seed(shadow, original))
             .unwrap_or_else(|| v_set(shadow, Value::Var(original)))
+    }
+
+    /// `@FR-F-ParamValue` (@C198) — the entry seed of a value-struct parameter's shadow: its
+    /// own record, a copy of the argument's (`shadow = null; OpDatabase; OpCopyRecord`), so a
+    /// write through the parameter stays in the callee and a write to the argument's place by
+    /// another route leaves it.  A `V?` parameter's copy is made only where the argument is
+    /// present: a copy of an absent value is absent (`@FR-B-Copy` over `@FR-L-Null`, loft#1472).
+    /// `opt::param_value_copy` drops the copy where no call of the function can write a store.
+    pub(super) fn value_param_seed(&mut self, shadow: u16, original: u16) -> Option<Value> {
+        let tp = self.vars.tp(original).clone();
+        if !self.is_value_param(&tp) {
+            return None;
+        }
+        let Type::Reference(d, _) = *tp.base() else {
+            return None;
+        };
+        let kt = i32::from(self.data.def(d).known_type());
+        let mint = self.cl("OpDatabase", &[Value::Var(shadow), Value::Int(kt)]);
+        let copy = self.cl(
+            "OpCopyRecord",
+            &[Value::Var(original), Value::Var(shadow), Value::Int(kt)],
+        );
+        let fill = if tp.peel_optional().1 {
+            vec![v_if(
+                self.cl("OpConvBoolFromRef", &[Value::Var(original)]),
+                Value::Insert(vec![mint, copy]),
+                Value::Null,
+            )]
+        } else {
+            vec![mint, copy]
+        };
+        Some(Value::Insert(
+            std::iter::once(v_set(shadow, Value::Null))
+                .chain(fill)
+                .collect(),
+        ))
     }
 
     /// `@FR-F-ParamTuple` — the entry seed of tuple shadow `shadow` of parameter `original`,
@@ -11468,6 +11503,14 @@ use a separate collection or add after the loop"
     /// Does a by-value tuple of this type hold a member a write can reach THROUGH — a record,
     /// a collection, at any tuple depth?  A `text` member is the tuple's own value
     /// (`promote_written_tuple_param`), and a scalar one is copied with the slot.
+    /// `@FR-F-ParamValue` (@C198) — is a by-value parameter of this type the callee's own value
+    /// record: a plain value struct, present or `V?` (`@FR-N-Shape`: the `?` is a presence bit
+    /// over the same record).  `LOFT_NO_PARAM_VALUE_COPY=1` leaves it the caller's view.
+    pub(crate) fn is_value_param(&self, tp: &Type) -> bool {
+        matches!(tp.base(), Type::Reference(d, _) if self.data.is_value_struct(*d))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_VALUE_COPY").is_some())
+    }
+
     pub(crate) fn tuple_carries_heap(tp: &Type) -> bool {
         match tp.base() {
             Type::Tuple(members) => members.iter().any(|m| {
@@ -15532,7 +15575,7 @@ use a separate collection or add after the loop"
             return false;
         }
         let deps = self.vars.tp(var).depend();
-        deps.len() == 1 && self.vars.name(deps[0]).starts_with("__vdb_")
+        deps.len() == 1 && self.vars.label(deps[0]).starts_with("__vdb_")
     }
 
     /// Append one element `src` to the vector `var_nr` as a fresh record `elm_var`: the
@@ -15785,7 +15828,7 @@ pub(crate) fn buffer_exits(
     let buf = callee
         .hidden_return_buffer_attr()
         .and_then(|i| callee.attributes().get(i))
-        .map(|a| cvars.var(&a.name))
+        .map(|a| cvars.var(a.var_name()))
         .filter(|&v| v != u16::MAX)?;
     let Value::Block(body) = callee.code.unspan() else {
         return None;

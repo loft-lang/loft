@@ -204,6 +204,16 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
                    for a host, under the program's no-write contract.  THE RISK: a new way
                    for a store to become read-only at run time, which no release build would
                    test — each source is listed in @C179 with its build-time guard.
+  (H-ConstRecord)  a file-scope constant of a struct type (`ORIGIN = V2 { x: 0, y: 0 }`, a
+                   `value struct` alike) is the ONE element of a constant vector: built in the
+                   constant store from its literal's fields as a vector constant's element is,
+                   and read at every use as that element (`C[0]`).  So a read reads it in
+                   place, and a bind, a writing parameter, a return or a field initialiser
+                   takes a COPY of it ((B-View-Base), (H-WriteLocked-Static)).  It holds what
+                   such an element can hold: a field that holds a record or a collection, or a
+                   value known only at run time, is refused at the declaration, with a function
+                   of no arguments named as the cure.  A use above the declaration reads it as
+                   one below does.
   (H-Write-Else)  an assignment STATEMENT may end in `else { B }`: `place = v else { B }`
                    (and `place op= v else { B }`).  The place and `v` are each evaluated ONCE,
                    the write is attempted, and B runs exactly when it did NOT take — (H-WriteNull)
@@ -815,7 +825,9 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              and a vector bound in both arms of an `if` is each arm's own, released at the end
              of the arm that ran from the backing that arm's bind filled (loft#1607).
   (H-Lease)  a structure whose type OWNS a droppable — the type declares `operator drop`, or holds
-             a member that does, at any depth — holds its OWN lease on the resource, and
+             a member that does, at any depth, or a fn field whose closure adopted a store
+             (closures.md L-CapOwn: the struct's release releases it, loft#2879) — holds its
+             OWN lease on the resource, and
              two structures are two drops.  A copy makes a second structure, so it takes a
              second lease (H-Copy-Lease) or is refused (H-Copy-Refuse); only a MOVE (H-Move)
              hands a value to a new owner without one.  Moving bytes without making a
@@ -851,7 +863,7 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              move it.
              Where (H-Move) moved it is where a name is spent: every position H-Move lists — a
              field, an element, a tuple member, an append, a return — spends the name from the
-             end of that statement, an iterator handle (G-Hold) included, so `next(g)` after
+             end of that statement, an iterator handle (G-Hold) included, so `g#next` after
              `v += [g]` is refused rather than driving a frame its holder owns (loft#2043).
              With (H-Copy-Refuse) it partitions the shapes that would release a resource
              twice: a COPY of a value the function does not own is refused where it is

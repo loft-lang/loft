@@ -308,11 +308,15 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         value until its fields are given.
   (I-Cursor)   a CURSOR — a generator, or a value whose type has `operator next` — is a
                                         place.  `for x in c` steps c itself, as a handler
-                                        holding c and a later `next(c)` see: after the loop c is
+                                        holding c and a later `c#next` see: after the loop c is
                                         where the loop left it (past its last item, or where a
-                                        `break` stopped it).  `next(c)` and its method spelling
-                                        `c.next()` step it once — the step form; `next` has no
-                                        symbol and `for` is the walk.  In a generic, a bound
+                                        `break` stopped it).  `p#next` steps the cursor held at
+                                        the place p once — a variable `c#next`, a field
+                                        `h.g#next`, an element `v[i]#next` — and answers its
+                                        item, null past the end; `for` is the walk.  `next(c)`
+                                        and `c.next()` are no step: they are refused, naming
+                                        `c#next`, so a type's `operator next` is reached only
+                                        by `#next` and `for` (Op-Name).  In a generic, a bound
                                         that declares `operator next` steps T the same way.  A
                                         value-`const` cursor is refused: walk a copy,
                                         `d = c; for x in d`.
@@ -391,7 +395,7 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         I-Peek), on a text cursor `it#after` is the byte offset past
                                         that codepoint (`it#index + width`, I-Text), and in `for x in
                                         it` `x#index` and `c#after` read them.  `it#next` is no
-                                        position (I-After).
+                                        position but the step (I-After, I-Cursor).
                                         `#remove` is KEPT on a cursor made by `as` from a mutable
                                         collection (vector, slice, sorted, index, hash, spatial,
                                         trie): `it#remove` and `x#remove` in `for x in it` remove
@@ -423,7 +427,7 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         and a text cursor's byte offset, and a File's position
                                         the next read or write lands at.  `#next` names no
                                         position on any value: it is refused, naming `#after`,
-                                        and is kept for the step of a cursor.
+                                        and on a cursor it is the step (I-Cursor).
 ```
 
 **In words.** A range `a..b` yields the half-open integer sequence (never includes `b`); an

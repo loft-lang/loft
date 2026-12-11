@@ -1514,7 +1514,7 @@ static uint32_t loft_vc_block(loft_cx *cx, const loft_store_t *s, uint32_t rec) 
 static int loft_vc_holds_numbers(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp) {
     if (tp >= nt) return 1;
     const loft_tdesc *d = &T[tp];
-    if (d->kind == LOFT_T_SCALAR) return 0;
+    if (d->kind == LOFT_T_SCALAR) return d->enum_top != 0;
     if (d->kind != LOFT_T_STRUCT) return 1;
     for (uint16_t i = 0; i < d->n; i++) {
         if (loft_vc_holds_numbers(cx, T, nt, d->fields[i].type)) return 1;
@@ -2202,10 +2202,19 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
         return;
     }
     case LOFT_T_ENUM: {
-        int e = (int) *loft_at(cx, s, r.rec, r.pos) - 1;
+        uint8_t b = *loft_at(cx, s, r.rec, r.pos);
+        int e = (int) b - 1;
         if (e >= 0 && e < d->n && d->variants[e] != 0xFFFF) loft_validate_claims(cx, T, nt, d->variants[e], r, problems);
+        else if (b != 0 && b != 255 && e >= d->n) LOFT_VC_BAD("enum byte %u at record %u names no variant", (unsigned) b, r.rec);
         return;
     }
+    case LOFT_T_SCALAR:
+        /* A plain enum's byte names a variant or is null. */
+        if (d->enum_top) {
+            uint8_t b = *loft_at(cx, s, r.rec, r.pos);
+            if (b != 0 && b != 255 && b > d->enum_top) LOFT_VC_BAD("enum byte %u at record %u names no variant", (unsigned) b, r.rec);
+        }
+        return;
     case LOFT_T_HASH: {
         /* The table's layout is checked whole before an entry of it is believed
          * (`loft_vc_hash_entries`): every entry it names then lies inside a record, and an insert

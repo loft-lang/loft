@@ -39,7 +39,7 @@ fn inline_literal_work_ref(rhs: &Value, function: &Function, data: &Data) -> Opt
     if av >= function.count() {
         return None;
     }
-    let name = function.name(av);
+    let name = function.label(av);
     if !name.starts_with("__ref_") && !name.starts_with("__rref_") {
         return None;
     }
@@ -146,7 +146,7 @@ pub(crate) fn capture_adoption_owns_free(
     !built_with.reassigned_after_build.contains(&v)
         && !rebound_fn_in_loop
         && !copied
-        && ((function.is_captured(v) && !captured_only_by_confined(data, function, built_with, v))
+        && ((function.is_captured(v) && !captured_only_by_borrowers(data, function, built_with, v))
             || backs_an_adopted_capture(data, function, built_with, v))
         && (crate::data::is_dbref(function.tp(v).base()) || fn_ref_half_captured(data, function, v))
 }
@@ -166,26 +166,28 @@ fn fn_ref_half_captured(data: &Data, function: &Function, v: u16) -> bool {
     })
 }
 
-/// loft#1610 — is every closure record that captures local `v` confined to one loop pass
-/// ([`pass_confined_records`])?  Then no record adopts `v` and the frame's release stands.  A
-/// local captured by no record this frame can see keeps the old answer (`false`).
-fn captured_only_by_confined(
+/// loft#1610 — is every closure record that captures local `v` one that BORROWS its captures:
+/// confined to one loop pass ([`pass_confined_records`]), or built in a fn field of a struct
+/// the frame hands to a call (loft#2885, `CaptureBuilds::handed_host`)?  Then no record adopts
+/// `v` and the frame's release stands.  A local captured by no record this frame can see keeps
+/// the old answer (`false`).
+fn captured_only_by_borrowers(
     data: &Data,
     function: &Function,
     built_with: &CaptureBuilds,
     v: u16,
 ) -> bool {
-    if built_with.pass_confined.is_empty() {
+    let handed = crate::keys::handed_host_borrows() && !built_with.handed_host.is_empty();
+    if built_with.pass_confined.is_empty() && !handed {
         return false;
     }
-    // A boxed `__cell_` a closure mutates is minted FOR the record, which adopts it confined
-    // or not (it is the cell's only owner): the frame's release would be a second one, and
-    // the next pass's displaced record released the store again after the frame had handed
-    // its number to the new cell (LOFT_POISON: the pass read a poisoned counter).
-    if matches!(function.tp(v).base(), Type::Reference(r, _) if data.def(*r).name.starts_with("__cell_"))
-    {
-        return false;
-    }
+    // A boxed `__cell_` a closure mutates is minted FOR the record, which adopts it when the
+    // record is confined to a pass (it is the cell's only owner there): the frame's release
+    // would be a second one, and the next pass's displaced record released the store again
+    // after the frame had handed its number to the new cell (LOFT_POISON: the pass read a
+    // poisoned counter).  A record in a handed struct borrows the cell as it borrows any
+    // capture: the callee may release that record while the frame still reads the cell.
+    let cell = matches!(function.tp(v).base(), Type::Reference(r, _) if data.def(*r).label().starts_with("__cell_"));
     let name = function.name(v);
     let mut any = false;
     for w in 0..function.next_var() {
@@ -195,12 +197,14 @@ fn captured_only_by_confined(
         let Type::Reference(record, _) = function.tp(w).base() else {
             continue;
         };
-        if !data.def(*record).name.starts_with("__closure_")
+        if !data.def(*record).label().starts_with("__closure_")
             || data.attr(*record, name) == usize::MAX
         {
             continue;
         }
-        if !built_with.pass_confined.contains(record) {
+        let borrows = (handed && built_with.handed_host.contains(record))
+            || (!cell && built_with.pass_confined.contains(record));
+        if !borrows {
             return false;
         }
         any = true;
@@ -246,7 +250,7 @@ pub(super) fn escaping_record_holds(
             return false;
         };
         let record = *record;
-        if !data.def(record).name.starts_with("__closure_") {
+        if !data.def(record).label().starts_with("__closure_") {
             return false;
         }
         let a = data.attr(record, name);
@@ -298,7 +302,7 @@ pub(super) fn escaping_record_holds_buffer(
             return false;
         };
         let record = *record;
-        if !data.def(record).name.starts_with("__closure_") {
+        if !data.def(record).label().starts_with("__closure_") {
             return false;
         }
         let a = data.attr(record, function.name(capture));
@@ -381,6 +385,7 @@ pub(crate) fn capture_build_backings(
     captures_built_in_a_loop(code, set_dbref, fn_closure, false, &mut out.rebuilt_in_loop);
     captures_rebound_in_a_loop(code, set_dbref, fn_closure, &mut out.rebound_in_loop);
     out.pass_confined = pass_confined_records(data, function, code);
+    out.handed_host = super::capture_adoption::handed_host_records(data, function, code);
     captures_built_conditionally(
         code,
         set_dbref,
@@ -747,7 +752,7 @@ pub(super) fn reassigned_join_capture_slot(
         let Type::Reference(record, _) = function.tp(w).base() else {
             continue;
         };
-        if !data.def(*record).name.starts_with("__closure_") {
+        if !data.def(*record).label().starts_with("__closure_") {
             continue;
         }
         if (0..data.attributes(*record)).any(|a| data.attr_name(*record, a) == name) {
@@ -794,7 +799,7 @@ pub(super) fn rebound_capture_slots(
         let Type::Reference(record, _) = function.tp(w).base() else {
             continue;
         };
-        if data.def(*record).name.starts_with("__closure_")
+        if data.def(*record).label().starts_with("__closure_")
             && built_with.pass_confined.contains(record)
             && (0..data.attributes(*record)).any(|a| data.attr_name(*record, a) == name)
         {
@@ -855,7 +860,7 @@ fn branch_arm_stores(v: &Value, function: &Function, out: &mut Vec<u16>) {
         // which then releases it instead of the frame; @FR-O-Override's never-free veto
         // answers first.
         Value::Var(x)
-            if function.name(*x).starts_with("__")
+            if function.label(*x).starts_with("__")
                 && !function.is_argument(*x)
                 && !function.is_skip_free(*x)
                 && function.tp(*x).depend().is_empty()
@@ -865,10 +870,21 @@ fn branch_arm_stores(v: &Value, function: &Function, out: &mut Vec<u16>) {
                 out.push(*x);
             }
         }
+        // An arm's block whose tail is a block or a branch answers what that tail answers: a
+        // `??` inside an arm (`if p { f() ?? g() } else { h() }`) is a block ending in a branch
+        // whose default arm ends in its owner, and that owner is a store the local may hold
+        // (loft#2877, `@FR-H-FreeTwice`).  `LOFT_NO_ARM_TAIL_STORES=1` stops at the arm's block.
         Value::Block(bl) => {
-            if let Some(tail @ Value::If(..)) = bl.operators.last().map(Value::unspan) {
-                branch_arm_stores(tail, function, out);
-            } else {
+            match bl.operators.last().map(Value::unspan) {
+                Some(tail @ Value::If(..)) => branch_arm_stores(tail, function, out),
+                Some(tail @ (Value::Block(_) | Value::Var(_)))
+                    if crate::keys::arm_tail_stores() =>
+                {
+                    branch_arm_stores(tail, function, out);
+                }
+                _ => {}
+            }
+            if !matches!(bl.operators.last().map(Value::unspan), Some(Value::If(..))) {
                 for d in bl.result.depend() {
                     if !out.contains(&d) {
                         out.push(d);
@@ -1004,7 +1020,7 @@ fn capture_is_adopted(data: &Data, function: &Function, builds: &CaptureBuilds, 
             continue;
         };
         let record = *record;
-        if !data.def(record).name.starts_with("__closure_") {
+        if !data.def(record).label().starts_with("__closure_") {
             continue;
         }
         for a in 0..data.attributes(record) {
@@ -1524,7 +1540,7 @@ pub(crate) fn has_owner_slot(data: &Data, function: &Function, v: u16) -> bool {
     (0..function.next_var()).any(|w| {
         is_record_local(function, w)
             && matches!(function.tp(w).base(), Type::Reference(rec, _)
-                if data.def(*rec).name.starts_with("__closure_")
+                if data.def(*rec).label().starts_with("__closure_")
                     && data.attr(*rec, &own) != usize::MAX)
     })
 }
@@ -1546,7 +1562,7 @@ fn filled_capture(data: &Data, fill: Option<&Value>) -> Option<(u16, bool)> {
 }
 
 pub(super) fn is_record_local(function: &Function, w: u16) -> bool {
-    !function.is_argument(w) && function.name(w).starts_with("___clos_")
+    !function.is_argument(w) && function.label(w).starts_with("___clos_")
 }
 
 /// The `Set(c, …)` nodes that give a NULL local its store under `if OpRefIsNull(c) { … }`
@@ -1655,7 +1671,7 @@ fn adopting_record(data: &Data, function: &Function, c: u16) -> Option<u16> {
     (0..function.next_var()).find(|&w| {
         is_record_local(function, w)
             && matches!(function.tp(w).base(), Type::Reference(r, _)
-                if data.def(*r).name.starts_with("__closure_")
+                if data.def(*r).label().starts_with("__closure_")
                     && (0..data.attributes(*r)).any(|a| capture_name(data, *r, a) == name))
     })
 }

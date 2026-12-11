@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Crossings the rules already settle).
+// The compound write with the program's operator through an absent argument: inside, the name
+// holds a record of its own afterwards (false); the caller's stays absent.  The interpreter
+// reports one store not freed at exit.
+// TODAY: false true
+struct Pos { x: integer }
+operator plus(self: Pos, o: Pos) -> Pos { Pos { x: self.x + o.x } }
+fn add(p: Pos?, o: Pos) -> boolean { p += o; p == null }
+fn main() { n: Pos? = null; r = add(n, Pos { x: 3 }); println("{r} {n == null}"); }

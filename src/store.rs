@@ -752,10 +752,6 @@ pub struct Store {
     mapped: usize,
     /// The C runtime's open mapped file.  0 here, as `mapped`.
     map_file: isize,
-    /// The C runtime's closure-copy share count (`loft_copy_closure`), at its offset.  Not the
-    /// interpreter's count, which `closure_share.rs` keeps beside the table: this stays 0, and a
-    /// hosted call is never made on a closure's store (`p3-p4-design.md`, failure path 5).
-    c_share_count: u32,
     /// The C runtime's table-handle generation (`@FR-R-TableHandle`, `loft_h_reshaped`).  The
     /// interpreter caches no table handle and leaves it 0.
     hgen: u64,
@@ -1461,7 +1457,6 @@ impl Store {
             placed: U32List::default(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined,
@@ -1656,7 +1651,6 @@ impl Store {
             placed: U32List::default(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined: true,
@@ -1786,7 +1780,6 @@ impl Store {
             placed: U32List::default(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined: true,
@@ -1910,7 +1903,6 @@ impl Store {
             placed: U32List::default(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined: true,
@@ -3229,9 +3221,19 @@ impl Store {
             MAX_STORE_WORDS,
             u64::from(MAX_STORE_WORDS) * 8
         );
-        // saturating_mul prevents u32 overflow when the store is very large
+        // saturating_mul prevents u32 overflow when the store is very large; the step never
+        // passes the word limit the request itself was held to.
         let inc = self.size.saturating_mul(7) / 3;
-        let size = if to_size > inc { to_size } else { inc };
+        let size = to_size.max(inc).min(MAX_STORE_WORDS);
+        // Where an address is 32 bits (wasm32, Tanmatsu), the bytes of a store this size do not
+        // fit one: refused before any `size as usize * 8` below can wrap to a smaller block than
+        // `size` claims (`loft_resize_store` refuses it the same way).
+        assert!(
+            (size as usize)
+                .checked_mul(8)
+                .is_some_and(|b| isize::try_from(b).is_ok()),
+            "store offset overflow: {size} words do not fit this target's address space"
+        );
         #[cfg(feature = "mmap")]
         if let Some(f) = &mut self.file {
             f.resize(size as usize * 8).expect("Resize");
@@ -3674,7 +3676,6 @@ impl Store {
             placed: U32List::default(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined: self.defined,
@@ -3722,7 +3723,6 @@ impl Store {
         // the original store (`LOFT_HOSTED_VERIFY`'s twin).
         c.claimed_end = self.claimed_end;
         c.frame_holds = self.frame_holds;
-        c.c_share_count = self.c_share_count;
         c.hgen = self.hgen;
         c
     }
@@ -3786,7 +3786,6 @@ impl Store {
             placed: self.placed.clone(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined: self.defined,
@@ -3850,7 +3849,6 @@ impl Store {
             placed: U32List::default(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined: self.defined,

@@ -1,0 +1,51 @@
+diff --git b/src/keys.rs a/src/keys.rs
+index a3271faa9e..f8fb5ed7b9 100644
+--- b/src/keys.rs
++++ a/src/keys.rs
+@@ -4007,17 +4007,6 @@ pub fn join_backing_disarm() -> bool {
+     *ON.get_or_init(|| !env_set("LOFT_NO_JOIN_BACKING_DISARM"))
+ }
+ 
+-/// `LOFT_NO_ARM_TAIL_STORES=1` — the stores a captured local's join may hold stop at a branch
+-/// arm whose tail is a block or a temp, as before loft#2877: the default arm's owner of a `??`
+-/// inside the arm (`if p { f() ?? g() } else { h() }`) is not among them, so it is released
+-/// plainly beside the closure record that adopted the same store
+-/// (`scopes::capture_builds::branch_arm_stores`).
+-#[must_use]
+-pub fn arm_tail_stores() -> bool {
+-    static ON: OnceLock<bool> = OnceLock::new();
+-    *ON.get_or_init(|| !env_set("LOFT_NO_ARM_TAIL_STORES"))
+-}
+-
+ /// `LOFT_NO_LIFT_VIEW_CAPTURE=1` — a temp a captured local VIEWS on one path (a `?? return`
+ /// chain's `_ncr_N`, the arm of the branch the local is bound from) releases its store and runs
+ /// its hook at the frame's end even where the closure record adopted that store, as before
+diff --git b/src/scopes/capture_builds.rs a/src/scopes/capture_builds.rs
+index d05a8116d8..9a98a3920f 100644
+--- b/src/scopes/capture_builds.rs
++++ a/src/scopes/capture_builds.rs
+@@ -865,21 +865,10 @@ fn branch_arm_stores(v: &Value, function: &Function, out: &mut Vec<u16>) {
+                 out.push(*x);
+             }
+         }
+-        // An arm's block whose tail is a block or a branch answers what that tail answers: a
+-        // `??` inside an arm (`if p { f() ?? g() } else { h() }`) is a block ending in a branch
+-        // whose default arm ends in its owner, and that owner is a store the local may hold
+-        // (loft#2877, `@FR-H-FreeTwice`).  `LOFT_NO_ARM_TAIL_STORES=1` stops at the arm's block.
+         Value::Block(bl) => {
+-            match bl.operators.last().map(Value::unspan) {
+-                Some(tail @ Value::If(..)) => branch_arm_stores(tail, function, out),
+-                Some(tail @ (Value::Block(_) | Value::Var(_)))
+-                    if crate::keys::arm_tail_stores() =>
+-                {
+-                    branch_arm_stores(tail, function, out);
+-                }
+-                _ => {}
+-            }
+-            if !matches!(bl.operators.last().map(Value::unspan), Some(Value::If(..))) {
++            if let Some(tail @ Value::If(..)) = bl.operators.last().map(Value::unspan) {
++                branch_arm_stores(tail, function, out);
++            } else {
+                 for d in bl.result.depend() {
+                     if !out.contains(&d) {
+                         out.push(d);

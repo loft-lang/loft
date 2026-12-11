@@ -185,7 +185,7 @@ fn admit(b: ir::Bundle, ops: vector<ir::Node>, code: ir::Node, f: ir::Function, 
   if !binds::is_loft_defined(callee) || (binds::hidden_return_buffer_attr(callee) ?? -1) != len(args) - 1 || own::returns_borrowed_view(callee) || !(peel_link(callee.returned[0] ?? ir::TyVoid) is TyVector) {
     return null;
   }
-  if !scope_fn::name(f, h).starts_with("__ref_") {
+  if !scope_fn::fn_label(f, h).starts_with("__ref_") {
     return null;
   }
   for x in [local, h] {

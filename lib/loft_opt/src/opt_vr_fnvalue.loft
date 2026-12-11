@@ -156,6 +156,7 @@ fn collect_calls(b: ir::Bundle, d: integer, n: ir::Node, t: Targets) {
 
 // fn note_taken — the definitions the program takes as a VALUE: an `FnRef`, or a definition
 // number where a function value is expected (`slot`: 1 a function slot, 0 another, -1 unknown).
+// A branch's answer and a block's last value take the slot of the `if` or the block.
 fn note_taken(b: ir::Bundle, def: ir::Definition, n: ir::Node, slot: integer, returns_fn: boolean, t: Targets) {
   match n {
     NdSpan { pos: _, inner } => note_taken(b, def, inner, slot, returns_fn, t),
@@ -187,6 +188,19 @@ fn note_taken(b: ir::Bundle, def: ir::Definition, n: ir::Node, slot: integer, re
       note_taken(b, def, inner, s, returns_fn, t);
     },
     NdReturn { inner } => note_taken(b, def, inner, if returns_fn { 1 } else { 0 }, returns_fn, t),
+    // A branch's answer and a block's last value stand in the slot the `if` or the block
+    // stands in; a condition is a boolean.
+    NdIf { cond, t: tn, f: fn_ } => {
+      note_taken(b, def, cond, 0, returns_fn, t);
+      note_taken(b, def, tn, slot, returns_fn, t);
+      note_taken(b, def, fn_, slot, returns_fn, t);
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      for op in ops {
+        note_taken(b, def, op, if op#index == len(ops) - 1 { slot } else { -1 }, returns_fn, t);
+      }
+    },
     _ => {
       for k in el_ir::children(n) {
         note_taken(b, def, k, -1, returns_fn, t);
@@ -335,7 +349,7 @@ pub fn capture_view(b: ir::Bundle, d: integer) -> CapView? {
   def = b.data.definitions[d]!;
   clos = -1;
   for x in def.variables.variables {
-    if x.argument && x.name == "__closure" {
+    if x.argument && own::label_of(x) == "__closure" {
       clos = x#index;
       break;
     }

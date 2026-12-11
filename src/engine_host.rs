@@ -847,6 +847,48 @@ fn ws_upgrade(
 #[cfg(not(target_arch = "wasm32"))]
 const MESSAGE_BUDGET: Duration = Duration::from_secs(5);
 
+/// How much one pump reads from one peer, and how much the event queue holds before a pump reads
+/// no more.  Frames past either wait in the socket, where TCP's own window slows the peer that
+/// sends them: one peer streaming frames neither holds the pump nor grows memory without bound,
+/// and nothing it sent is dropped (`loft_engine.h` keeps the same four numbers).
+#[cfg(not(target_arch = "wasm32"))]
+const PEER_FRAMES_PER_PUMP: usize = 64;
+#[cfg(not(target_arch = "wasm32"))]
+const PEER_BYTES_PER_PUMP: usize = 1 << 20;
+#[cfg(not(target_arch = "wasm32"))]
+const QUEUE_EVENTS_MAX: usize = 4096;
+#[cfg(not(target_arch = "wasm32"))]
+const QUEUE_BYTES_MAX: usize = 64 << 20;
+
+/// What a pump reads from one peer so far, and whether it may read another frame.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct PeerBudget {
+    frames: usize,
+    bytes: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PeerBudget {
+    fn open(&self, events: &std::collections::VecDeque<Event>, queued: usize) -> bool {
+        self.frames < PEER_FRAMES_PER_PUMP
+            && self.bytes < PEER_BYTES_PER_PUMP
+            && events.len() < QUEUE_EVENTS_MAX
+            && queued < QUEUE_BYTES_MAX
+    }
+
+    fn took(&mut self, payload: &str) {
+        self.frames += 1;
+        self.bytes += payload.len();
+    }
+}
+
+/// The payload bytes the queue holds.
+#[cfg(not(target_arch = "wasm32"))]
+fn queued_bytes(events: &std::collections::VecDeque<Event>) -> usize {
+    events.iter().map(|e| e.payload.len()).sum()
+}
+
 /// `read_exact` that also ends when `by` passes: `false` on a closed socket, a read error or
 /// a timeout, or a message still arriving at `by`.
 #[cfg(not(target_arch = "wasm32"))]
@@ -1193,14 +1235,18 @@ fn pump_kernel(k: &mut Kernel, ctl: &mut EngineCtl) -> i64 {
                 Err(_) => break,
             }
         }
-        // Drain ready frames from every connection (drain-to-empty per conn is
-        // safe here: the queue grows in memory, and the LOFT loop budget-drains
-        // the queue — the kernel never blocks on a quiet socket).
+        // Read ready frames from every connection, each within its budget (`PeerBudget`):
+        // the kernel never blocks on a quiet socket, and a busy one waits for the next pump.
+        let mut queued = queued_bytes(&k.events);
         for cid in 0..k.conns.len() {
-            while let Some(stream) = k.conns[cid].as_mut() {
+            let mut budget = PeerBudget::default();
+            while budget.open(&k.events, queued)
+                && let Some(stream) = k.conns[cid].as_mut()
+            {
                 match read_frame(stream, true) {
                     FrameRead::None => break,
                     FrameRead::Text(payload) => {
+                        budget.took(&payload);
                         // Debug control channel: `D!:`
                         // frames are kernel-handled (the game script never
                         // sees them), gated on LOFT_DEBUG_CONTROL=1 and a
@@ -1217,6 +1263,7 @@ fn pump_kernel(k: &mut Kernel, ctl: &mut EngineCtl) -> i64 {
                         if is_sync_msg(&ctl.sync_ids, &payload) {
                             conflate_ws(&ctl.sync_ids, &mut k.net[cid].slots, &payload);
                         } else {
+                            queued += payload.len();
                             k.events.push_back(Event {
                                 cid: cid as i64,
                                 kind: 1,
@@ -1970,11 +2017,14 @@ fn pump_client(c: &mut ClientKernel, ctl: &mut EngineCtl) -> i64 {
         // which are promoted sync samples riding the reliable channel in the
         // datagram seq space: they conflate (the tick reads the newest, and
         // an in-flight older datagram becomes stale), never queue.
-        while c.alive {
+        let mut queued = queued_bytes(&c.events);
+        let mut budget = PeerBudget::default();
+        while c.alive && budget.open(&c.events, queued) {
             let Some(conn) = c.conn.as_mut() else { break };
             match read_frame(conn, false) {
                 FrameRead::None => break,
                 FrameRead::Text(payload) => {
+                    budget.took(&payload);
                     if let Some(rest) = payload.strip_prefix("S:")
                         && let Some((seq_s, body)) = rest.split_once(':')
                         && let Ok(seq) = seq_s.parse::<i64>()
@@ -1988,6 +2038,7 @@ fn pump_client(c: &mut ClientKernel, ctl: &mut EngineCtl) -> i64 {
                         conflate_ws(&ctl.sync_ids, &mut c.slots, &payload);
                         continue;
                     }
+                    queued += payload.len();
                     c.events.push_back(Event {
                         cid: 0,
                         kind: 1,
@@ -2009,72 +2060,76 @@ fn pump_client(c: &mut ClientKernel, ctl: &mut EngineCtl) -> i64 {
                 }
             }
         }
-        // Datagrams: the ack and the server's sync traffic.
-        if let Some(udp) = c.udp.as_ref() {
-            // Measurement-only loss injection (`LOFT_UDP_DROP_NTH=N`): drops every
-            // Nth received sync datagram deterministically so sync-class degradation
-            // under packet loss can be exercised on loopback.  Read once; 0 = off.
-            static RECV_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let drop_nth: u64 = *crate::env_once!(@value u64,
-                std::env::var("LOFT_UDP_DROP_NTH")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0));
-            let mut buf = [0u8; 2048];
-            loop {
-                let len = match udp.recv(&mut buf) {
-                    Ok(l) => l,
-                    Err(ref e) if e.kind() == ErrorKind::WouldBlock => break,
-                    Err(_) => break,
-                };
-                // The server's datagrams carry this connection's cid and open under its
-                // key, each seq once; anything else changes nothing (see `seal`).
-                let d = &buf[..len];
-                let Some((cid, key)) = c.udp_seat.as_ref() else {
-                    break;
-                };
-                if seal::cid_of(d) != Some(*cid as usize) {
-                    continue;
-                }
-                let Some((kind, seq, payload)) = seal::open(key, seal::TO_CLIENT, d) else {
-                    continue;
-                };
-                if !matches!(kind, b'A' | b'S') || c.rx.admit(seq).is_none() {
-                    continue;
-                }
-                if kind == b'A' {
-                    c.udp_bound = true;
-                } else if let Ok(payload) = std::str::from_utf8(payload) {
-                    if drop_nth > 0 {
-                        let nth = RECV_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                        if nth.is_multiple_of(drop_nth) {
-                            continue; // injected loss — the datagram never existed
-                        }
-                    }
-                    conflate_slot(&ctl.sync_ids, &mut c.slots, seq, payload);
-                }
+        pump_client_datagrams(c, ctl);
+        added
+    }
+}
+
+/// The client's datagrams: the ack and the server's sync traffic in, the hello and the
+/// keepalive out.
+#[cfg(not(target_arch = "wasm32"))]
+fn pump_client_datagrams(c: &mut ClientKernel, ctl: &EngineCtl) {
+    if let Some(udp) = c.udp.as_ref() {
+        // Measurement-only loss injection (`LOFT_UDP_DROP_NTH=N`): drops every
+        // Nth received sync datagram deterministically so sync-class degradation
+        // under packet loss can be exercised on loopback.  Read once; 0 = off.
+        static RECV_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let drop_nth: u64 = *crate::env_once!(@value u64,
+            std::env::var("LOFT_UDP_DROP_NTH")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0));
+        let mut buf = [0u8; 2048];
+        loop {
+            let len = match udp.recv(&mut buf) {
+                Ok(l) => l,
+                Err(ref e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => break,
+            };
+            // The server's datagrams carry this connection's cid and open under its
+            // key, each seq once; anything else changes nothing (see `seal`).
+            let d = &buf[..len];
+            let Some((cid, key)) = c.udp_seat.as_ref() else {
+                break;
+            };
+            if seal::cid_of(d) != Some(*cid as usize) {
+                continue;
             }
-            // Hello until acked; keepalive once bound (the radio wake).
-            let now = c.now_us();
-            // Every datagram takes the next seq of the one outbound space.
-            if let Some((cid, key)) = c.udp_seat.as_ref() {
-                if !c.udp_bound && now - c.last_hello_us > HELLO_INTERVAL_US {
-                    c.out_seq += 1;
-                    let hello =
-                        seal::seal(key, seal::TO_LISTENER, b'H', *cid, c.out_seq as u64, b"");
-                    let _ = udp.send(&hello);
-                    c.last_hello_us = now;
+            let Some((kind, seq, payload)) = seal::open(key, seal::TO_CLIENT, d) else {
+                continue;
+            };
+            if !matches!(kind, b'A' | b'S') || c.rx.admit(seq).is_none() {
+                continue;
+            }
+            if kind == b'A' {
+                c.udp_bound = true;
+            } else if let Ok(payload) = std::str::from_utf8(payload) {
+                if drop_nth > 0 {
+                    let nth = RECV_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    if nth.is_multiple_of(drop_nth) {
+                        continue; // injected loss — the datagram never existed
+                    }
                 }
-                if c.udp_bound && now - c.last_keepalive_us > KEEPALIVE_INTERVAL_US {
-                    c.out_seq += 1;
-                    let keep =
-                        seal::seal(key, seal::TO_LISTENER, b'K', *cid, c.out_seq as u64, b"");
-                    let _ = udp.send(&keep);
-                    c.last_keepalive_us = now;
-                }
+                conflate_slot(&ctl.sync_ids, &mut c.slots, seq, payload);
             }
         }
-        added
+        // Hello until acked; keepalive once bound (the radio wake).
+        let now = c.now_us();
+        // Every datagram takes the next seq of the one outbound space.
+        if let Some((cid, key)) = c.udp_seat.as_ref() {
+            if !c.udp_bound && now - c.last_hello_us > HELLO_INTERVAL_US {
+                c.out_seq += 1;
+                let hello = seal::seal(key, seal::TO_LISTENER, b'H', *cid, c.out_seq as u64, b"");
+                let _ = udp.send(&hello);
+                c.last_hello_us = now;
+            }
+            if c.udp_bound && now - c.last_keepalive_us > KEEPALIVE_INTERVAL_US {
+                c.out_seq += 1;
+                let keep = seal::seal(key, seal::TO_LISTENER, b'K', *cid, c.out_seq as u64, b"");
+                let _ = udp.send(&keep);
+                c.last_keepalive_us = now;
+            }
+        }
     }
 }
 

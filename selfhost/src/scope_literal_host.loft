@@ -583,7 +583,7 @@ fn ref_named_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integ
         }
       } else if !nm.starts_with("Op") && b.data.definitions[def_nr]!.def_type == 1 && len(args) >= 2 {
         buf = ir_pass_tree::var_of(args[-1]!);
-        if buf != null && buf! < scope_fn::count(f) && scope_fn::name(f, buf!).starts_with("__ref_") {
+        if buf != null && buf! < scope_fn::count(f) && scope_fn::fn_label(f, buf!).starts_with("__ref_") {
           for i in 0..len(args) - 1 {
             if ref_links_param(b, def_nr, i, 0) {
               add_home_chain(f, ref_value_home(b, f, args[i]!), out);
@@ -628,7 +628,7 @@ fn ref_value_home(b: ir::Bundle, f: ir::Function, val: ir::Node) -> integer {
       k = len(args) - 1;
       while k >= 0 {
         w = ir_pass_tree::var_of(args[k]!);
-        if w != null && w! < scope_fn::count(f) && scope_fn::name(f, w!).starts_with("__ref") {
+        if w != null && w! < scope_fn::count(f) && scope_fn::fn_label(f, w!).starts_with("__ref") {
           return w!;
         }
         k -= 1;

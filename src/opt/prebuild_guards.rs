@@ -141,7 +141,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         }
         let vars = def.variables();
         let once: Vec<u16> = (0..vars.count())
-            .filter(|&w| vars.name(w).starts_with("___clos_") && !vars.is_argument(w))
+            .filter(|&w| vars.label(w).starts_with("___clos_") && !vars.is_argument(w))
             .filter(|&w| built_once(def.code(), w, data))
             .collect();
         if once.is_empty() {

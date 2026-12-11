@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 3).
+// The same growth inside a call: accepted, and the loop variable is a copy for the whole body.
+// No write lands, the one BEFORE the call included, in an iteration that grows nothing included
+// (advice view-copied, warning lost-write).  (I-Item) as written gives 11 1 11 500 4.
+// TODAY: 0 0 0 500 4
+struct U { n: integer, grow: boolean }
+struct W { v: vector<U> }
+fn grow(w: W) { w.v += [U { n: 500, grow: false }]; }
+fn main() {
+  w = W { v: [U { n: 0, grow: false }, U { n: 0, grow: true }, U { n: 0, grow: false }] };
+  for u in w.v { u.n += 1; if u.grow && len(w.v) < 4 { grow(w); } u.n += 10; }
+  println("{w.v[0].n} {w.v[1].n} {w.v[2].n} {w.v[3].n} {len(w.v)}");
+}

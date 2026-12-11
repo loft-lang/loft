@@ -103,6 +103,9 @@ struct VW {
   // `variable_links`: a `&` link to a whole variable (`p = &d`), which names that variable and
   // no place inside it, so not even a new value of the variable ends it.
   vlink: vector<boolean>,
+  // `slots_set`: a slot temp set since the link that re-reads it was last relinked
+  // (`link_relink`).
+  slots_set: vector<boolean>,
   // Per variable: -1 not shaken, else the provisional loop level of its record (0 confirmed),
   // and `shaken_by` its record in `dists`.
   shaken: vector<integer>,
@@ -120,6 +123,9 @@ struct VW {
   cause: integer,
   via: integer,
   opaque: boolean,
+  // Set while the walk is in the arm of `if OpVectorIsNull(t.i) { t.i = v }`: that put only
+  // fills an absent member (`absent_member_fills`).
+  absent_fill: boolean,
   line: integer,
   rebound: integer,
   loop_level: integer,
@@ -174,7 +180,7 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
   res: vector<integer> = [for _ in 0..n { -1 }];
   for o in w.out {
     v = o#index;
-    nm = scope_fn::name(f, v);
+    nm = scope_fn::fn_label(f, v);
     if o >= 0 && !nm.starts_with("_plink") && !nm.starts_with("__vplace") && !nm.starts_with("__ref_") {
       res[v] = w.dists[w.out_c[v]!]!.container;
     }
@@ -192,8 +198,8 @@ pub struct ViewEnd {
 // port: reshape_refusals.rs fn def_reshape_hazards, the walk of part (1): every view used after a
 // disturbance of its container, the copy rule off, with the body's function-value facts and the
 // definition's first line.
-pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, defs: own::Defs, line: integer) -> vector<ViewEnd> {
-  w = new_walk(b, code, f, dmap, false);
+pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, defs: own::Defs, line: integer, copy_on: boolean) -> vector<ViewEnd> {
+  w = new_walk(b, code, f, dmap, copy_on);
   w.defs = defs;
   w.line = line;
   walk_block(w, b, [code]);
@@ -285,6 +291,7 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     wc_c: [for _ in 0..n { -1 }],
     wc_f: [for _ in 0..n { -1 }],
     vlink: [for _ in 0..n { false }],
+    slots_set: [for _ in 0..n { false }],
     shaken: [for _ in 0..n { -1 }],
     shaken_by: [for _ in 0..n { -1 }],
     maybe_own: [for _ in 0..n { false }],
@@ -294,6 +301,7 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     cause: RESHAPED,
     via: -1,
     opaque: false,
+    absent_fill: false,
     line: 0,
     rebound: -1,
     loop_level: 0,
@@ -525,7 +533,7 @@ fn len_open(w: VW) -> integer {
 
 fn payload_sets(f: ir::Function, n: ir::Node, out: vector<integer>) {
   match n {
-    NdSet { var } => if scope_fn::name(f, var).starts_with("_mv_") { out += [var]; },
+    NdSet { var } => if scope_fn::fn_label(f, var).starts_with("_mv_") { out += [var]; },
     _ => {}
   }
   for c in scope_fn::children(n) {
@@ -591,15 +599,18 @@ fn walk_if(w: VW, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node) {
   before = snap(w);
   ends: vector<Snap> = [];
   returns: vector<boolean> = [];
+  fill = absent_member_fill(b, cond, t);
   for branch in [scope_fn::unspan(t), scope_fn::unspan(e)] {
     restore(w, before);
     returns += [arm_returns(branch)];
+    w.absent_fill = fill && len(ends) == 0;
     match branch {
       NdBlock { block } => scoped(w, b, block[0].operators),
       NdInsert { items } => scoped(w, b, items),
       NdIf => walk_stmt(w, b, branch),
       _ => leaf(w, b, branch)
     }
+    w.absent_fill = false;
     ends += [snap(w)];
   }
   if returns[0]! && !returns[1]! {
@@ -611,6 +622,29 @@ fn walk_if(w: VW, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node) {
   }
 }
 
+// port: view_walk.rs fn absent_member_fills — `@FR-B-Copy`, `@FR-B-Disturb`: the `if` is
+// `if OpVectorIsNull(t.i) { t.i = v }`, whose put only fills an absent member and so releases
+// nothing.  `LOFT_NO_ABSENT_FILL=1` reads the put as a reassignment again.
+fn absent_member_fill(b: ir::Bundle, cond: ir::Node, t: ir::Node) -> boolean {
+  if env_variable("LOFT_NO_ABSENT_FILL") != null {
+    return false;
+  }
+  match scope_fn::unspan(cond) {
+    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpVectorIsNull" && len(args) == 1 {
+      match scope_fn::unspan(args[0]!) {
+        NdTupleGet { var: gv, idx: gi } => match scope_fn::unspan(t) {
+          NdTuplePut { var: pv, idx: pi } => pv == gv && pi == gi,
+          _ => false
+        },
+        _ => false
+      }
+    } else {
+      false
+    },
+    _ => false
+  }
+}
+
 // port: view_walk.rs fn leaf — the statement's disturbances, then its uses, then its binding.
 fn leaf(w: VW, b: ir::Bundle, stmt: ir::Node) {
   note_binding_depth(w, stmt);
@@ -619,6 +653,7 @@ fn leaf(w: VW, b: ir::Bundle, stmt: ir::Node) {
     producers(w, b, stmt);
     shake_written_inline(w, b, stmt);
     established(w, b, stmt);
+    null_released(w, b, stmt);
     note_uses(w, b, stmt, []);
     callees(w, b, stmt);
     shake_written_by_calls(w, b, stmt);
@@ -857,6 +892,7 @@ fn disturb(w: VW, b: ir::Bundle, stmt: ir::Node) {
   }
   shake_written_inline(w, b, stmt);
   established(w, b, stmt);
+  null_released(w, b, stmt);
   callees(w, b, stmt);
   shake_written_by_calls(w, b, stmt);
 }
@@ -942,7 +978,9 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
           if off < 0 {
             shake_deeper(w, p.v, ANY, p.depth, false);
             p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
-          } else {
+          } else if p.depth == 0 {
+            // Below an element read the field is the ELEMENT's, not the root's: the place keeps
+            // the root's field it went through (`grown_containers`).
             p = opt_vr_disturb::Place { v: p.v, f: opt_vr_disturb::add_offset(p.f, off), depth: p.depth };
           }
         }
@@ -1020,7 +1058,10 @@ fn note_established(w: VW, v: integer) {
   t = opt_names::peel_link(scope_fn::tp(w.f, v));
   rec = match t { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
   coll = match t { TyVector => true, TyHash => true, TySorted => true, TyIndex => true, TyRadix => true, TyTrie => true, _ => false };
-  if rec || coll {
+  // `@FR-B-Copy` — a tuple holding a record or collection: a new tuple releases what its
+  // members held, so a view of a member ends (loft#2880).
+  tup = match t { TyTuple { elems } => any_dbref(elems), _ => false };
+  if rec || coll || tup {
     // `shake` — every open view of the variable, at any depth (`Reassigned`).
     w.cause = REASSIGNED;
     w.via = -1;
@@ -1032,6 +1073,26 @@ fn record_typed(f: ir::Function, v: integer) -> boolean {
   match scope_fn::base(scope_fn::tp(f, v)) {
     TyReference => true,
     TyEnum { is_ref } => is_ref,
+    TyTuple => true,
+    _ => false
+  }
+}
+
+// `data::is_dbref` over a tuple's members.
+fn any_dbref(elems: vector<ir::TypeT>) -> boolean {
+  for m in elems {
+    if is_dbref_type(m) {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_dbref_type(t: ir::TypeT) -> boolean {
+  match t {
+    TyReference => true,
+    TyEnum { is_ref } => is_ref,
+    TyVector => true, TyHash => true, TySorted => true, TyIndex => true, TyRadix => true, TyTrie => true,
     _ => false
   }
 }
@@ -1067,16 +1128,53 @@ fn established(w: VW, b: ir::Bundle, n: ir::Node) {
         },
         NdBlock => match scope_fn::unspan(opt_vr_shape::tail(rhs)) { NdVar { n: src } => record_typed(w.f, src), _ => false },
         NdInsert => match scope_fn::unspan(opt_vr_shape::tail(rhs)) { NdVar { n: src } => record_typed(w.f, src), _ => false },
+        NdTuple => true,
         _ => false
       };
       if establishes {
         note_established(w, var);
       }
     },
+    NdTuplePut { var: t, idx } => {
+      if in_range(w, t) && !w.absent_fill {
+        match opt_names::peel_link(scope_fn::tp(w.f, t)) {
+          TyTuple { elems } => if idx >= 0 && idx < len(elems) && is_dbref_type(elems[idx]!) {
+            note_established(w, t);
+          },
+          _ => {}
+        }
+      }
+    },
     _ => {}
   }
   for c in scope_fn::children(u) {
     established(w, b, c);
+  }
+}
+
+// `@FR-B-Disturb` — `t = null` on a nullable record local that OWNS its record (`t: Tree? =
+// mk()`): the record is released as by a new value, so a link into it ends.  A local that is
+// itself an open view (`cur = cur.next`'s absent arm) owns nothing and releases nothing.
+fn null_released(w: VW, b: ir::Bundle, stmt: ir::Node) {
+  match scope_fn::unspan(stmt) {
+    NdSet { var: t, inner } => match scope_fn::unspan(inner) {
+      NdCall { def_nr } => {
+        if scope_args::def_name(b, def_nr) != "OpNullRefSentinel" || !in_range(w, t) || scope_fn::is_argument(w.f, t) {
+          return;
+        }
+        for e in w.open {
+          if e.view == t {
+            return;
+          }
+        }
+        // `note_established` declines a compiler-made local and a type other than a record.
+        if match opt_names::peel_link(scope_fn::tp(w.f, t)) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false } {
+          note_established(w, t);
+        }
+      },
+      _ => {}
+    },
+    _ => {}
   }
 }
 
@@ -1433,6 +1531,12 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
     },
     _ => {}
   }
+  // The same for a link to an out-of-line field written whole (`n = T { … }`, `n = null`): the
+  // write goes through its slot temp, and the link then re-reads that slot.
+  relink = link_relink(w, b, stmt);
+  if relink >= 0 {
+    used += [relink];
+  }
   extra: vector<integer> = [];
   for x in used {
     for d in scope_fn::deps(w.f, x) {
@@ -1449,6 +1553,39 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
   }
 }
 
+// `@FR-B-Ref-Write`, `@FR-B-OutOfLine` — `stmt` is the relink after a whole write through a link
+// to an out-of-line field (the write into the slot temp, then `n = OpRefFromChildRec(slot)`): the
+// link re-reads the slot it was bound through, and nothing set that slot since.  A bind and a
+// re-point set the slot first.  The link `n`, which this statement uses and does not re-bind;
+// -1 for none.
+fn link_relink(w: VW, b: ir::Bundle, stmt: ir::Node) -> integer {
+  match scope_fn::unspan(stmt) {
+    NdSet { var: n, inner } => match scope_fn::unspan(inner) {
+      NdCall { def_nr, args } => {
+        if len(args) != 1 || scope_args::def_name(b, def_nr) != "OpRefFromChildRec" || !in_range(w, n) || scope_fn::is_compiler_generated(w.f, n) {
+          return -1;
+        }
+        match args[0]! {
+          NdVar { n: s } => {
+            if !in_range(w, s) || !scope_fn::is_compiler_generated(w.f, s) || w.slots_set[s]! {
+              return -1;
+            }
+            for e in w.open {
+              if e.view == n {
+                return n;
+              }
+            }
+            -1
+          },
+          _ => -1
+        }
+      },
+      _ => -1
+    },
+    _ => -1
+  }
+}
+
 // port: view_walk.rs fn record_target — a `Set` ends the old binding's troubles and opens the
 // view it binds.
 fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
@@ -1462,6 +1599,21 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
     _ => return
   }
   if !in_range(w, var) {
+    return;
+  }
+  relink = link_relink(w, b, stmt);
+  if scope_fn::is_compiler_generated(w.f, var) {
+    w.slots_set[var] = true;
+  } else {
+    match scope_fn::unspan(rhs) {
+      NdCall { args } => if len(args) == 1 {
+        match scope_fn::unspan(args[0]!) { NdVar { n: s } => if in_range(w, s) { w.slots_set[s] = false; }, _ => {} }
+      },
+      _ => {}
+    }
+  }
+  // A relink binds nothing: the link still names the place it named.
+  if relink >= 0 {
     return;
   }
   if is_place_link(w.f, var) && !link_set_repoints(b, w.f, var, rhs) {
@@ -1488,10 +1640,10 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   }
   // A binding the loop ITERATES is not materialised (`Function::is_iteration_source`): the
   // parser mints it as `_vector_N` at the three loop-source sites and nowhere else.
-  if !viewish || w.f.variables[var]!.iteration_source || (scope_fn::is_compiler_generated(w.f, var) && scope_fn::name(w.f, var).starts_with("_vector_")) {
+  if !viewish || w.f.variables[var]!.iteration_source || (scope_fn::is_compiler_generated(w.f, var) && scope_fn::fn_label(w.f, var).starts_with("_vector_")) {
     return;
   }
-  if scope_fn::name(w.f, var).starts_with("_mv_") {
+  if scope_fn::fn_label(w.f, var).starts_with("_mv_") {
     vp = view_source_place_depth(b, rhs);
     if vp != null && vp!.depth == 0 {
       w.wc_c[var] = vp!.v;
@@ -1509,6 +1661,7 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   view_place_in(b, rhs, w.f, Env { vars: [], vals: [], steps: w.steps }, 0, places);
   if len(places) == 0 {
     inherit_linked_view(w, b, var, idx, rhs);
+    open_const_view(w, var, idx);
   }
   for p in places {
     r = resolve(w, p.v, p.f);
@@ -1619,6 +1772,13 @@ fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: intege
           NdVar { n } => return VPlace { v: n, f: field, depth: elems },
           _ => { cur = next; },
         }
+      },
+      // `@FR-B-Copy` — a tuple local's member is a place inside the tuple, as a field is inside
+      // a record (loft#2880).  The member index is not added: two members read as one place.
+      NdTupleGet { var: t } => if env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null {
+        return VPlace { v: t, f: field, depth: elems };
+      } else {
+        return null;
       },
       _ => return null,
     }
@@ -1918,7 +2078,7 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
   // places are the source's.
   match inner {
     NdIf { t, f: el } => match scope_fn::unspan(el) {
-      NdVar { n: cp } => if scope_fn::name(f, cp).starts_with("__walk_cp_") {
+      NdVar { n: cp } => if scope_fn::fn_label(f, cp).starts_with("__walk_cp_") {
         inner = scope_fn::unspan(t);
       },
       _ => {}
@@ -1937,7 +2097,7 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
   match inner {
     NdVar { n: held } => if held >= 0 && held < len(f.variables) && f.variables[held]!.iteration_source {
       src = first_set_of(code, held);
-      from_copy = match scope_fn::unspan(src) { NdVar { n: cv } => scope_fn::name(f, cv).starts_with("__walk_cp_"), _ => false };
+      from_copy = match scope_fn::unspan(src) { NdVar { n: cv } => scope_fn::fn_label(f, cv).starts_with("__walk_cp_"), _ => false };
       if !(src is NdNull) && !from_copy {
         add_step_place(b, f, code, src, step, out);
       }
@@ -2030,7 +2190,10 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
     return;
   }
   c = p!.v;
-  if scope_fn::is_compiler_generated(f, c) && !((cgen_types::base(scope_fn::tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) {
+  // `@FR-B-Copy` — a TUPLE the lowering made for the author's own (a destructure's copy, a
+  // parameter's shadow): a member read off it is the author's projection (loft#2880).
+  made_tuple = (cgen_types::base(scope_fn::tp(f, c)) is TyTuple) && env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null;
+  if scope_fn::is_compiler_generated(f, c) && !((cgen_types::base(scope_fn::tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) && !made_tuple {
     return;
   }
   for o in out {
@@ -2066,6 +2229,19 @@ fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: 
 }
 
 // `@FR-B-Ref-Intro`, `@FR-B-Ref-Repoint` — a link bound from another open link or local inherits its places.
+// port: view_walk.rs fn open_const_view (`@FR-B-View-Base`) — a value read out of a top-level
+// constant (`p = PTS[0]`) is a projection off a borrowed base, the constant store.  Its IR root
+// is the `OpConstRef` call, which names no variable; the anchor its deps name
+// (`Function::const_views`) stands for the base.  Nothing can disturb a constant, so the copy
+// rule's own events are the ones that reach such a view.
+fn open_const_view(w: VW, v: integer, idx: integer) {
+  for anchor in own::tp_depend(w.f, v) {
+    if anchor >= 0 && scope_fn::is_const_view(w.f, anchor) && !has_entry(w.open, idx, v, anchor, ANY) {
+      w.open += [Entry { frame: idx, view: v, c: anchor, f: ANY }];
+    }
+  }
+}
+
 fn inherit_linked_view(w: VW, b: ir::Bundle, v: integer, idx: integer, rhs: ir::Node) {
   src = -1;
   match scope_fn::unspan(rhs) {
@@ -2141,7 +2317,7 @@ pub fn is_plain_bind(f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
   }
   nm = scope_fn::name(f, v);
   vr = f.variables[v]!;
-  if nm.starts_with("_") || scope_fn::is_compiler_generated(f, v) || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) || is_place_link(f, v) || vr.amp_link || scope_fn::was_loop_var(f, v) || nm.contains("#") {
+  if scope_fn::fn_label(f, v).starts_with("_") || scope_fn::is_compiler_generated(f, v) || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) || is_place_link(f, v) || vr.amp_link || scope_fn::was_loop_var(f, v) || scope_fn::is_pattern_capture(f, v) {
     return false;
   }
   // Keyed view / `&` container link (`h2 = &h` keeps deps, whereas plain `h2 = h` copies with no deps).
@@ -2333,7 +2509,7 @@ fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boolean>,
   links_reach_their_places(func, written);
   mask = 0;
   for v in written {
-    if v >= 0 && v < 60 && scope_fn::is_argument(func, v) && !(scope_fn::tp(func, v) is TyRefVar) && !scope_fn::name(func, v).starts_with("__") {
+    if v >= 0 && v < 60 && scope_fn::is_argument(func, v) && !(scope_fn::tp(func, v) is TyRefVar) && !scope_fn::fn_label(func, v).starts_with("__") {
       mask = mask | (1 << v);
     }
   }
@@ -2518,6 +2694,30 @@ fn shake_written_by_calls(w: VW, b: ir::Bundle, stmt: ir::Node) {
   }
 }
 
+// port: view_walk.rs `shake_places`' byte ranges — a write at `wf` covering `span` bytes, `depth`
+// element reads below its root, against view `e`: at the same record level the two ranges, a
+// write deeper than the view lands inside one of its slots, one shallower covers the view's.
+fn write_overlaps(w: VW, b: ir::Bundle, e: Entry, wf: integer, depth: integer, span: integer) -> boolean {
+  dv = if (w.view_depth[e.view] ?? -1) < 0 { 0 } else { w.view_depth[e.view]! };
+  vs = if depth >= dv { view_size(w, b, e.view) } else { 1 };
+  ws = if depth > dv { 1 } else { span };
+  e.f == ANY || wf == ANY || (e.f < wf + ws && wf < e.f + vs)
+}
+
+// port: view_walk.rs fn view_size — the bytes of the record view `v` names; unknown reads as
+// everything.
+fn view_size(w: VW, b: ir::Bundle, v: integer) -> integer {
+  d = own::heap_def_nr(scope_fn::base(scope_fn::tp(w.f, v))) ?? -1;
+  if d < 0 || d >= len(b.data.definitions) {
+    return ANY;
+  }
+  type_size(b, b.data.definitions[d]!.known_type)
+}
+
+fn type_size(b: ir::Bundle, kt: integer) -> integer {
+  if kt < 0 || kt >= len(b.types) { ANY } else { b.types[kt]!.size }
+}
+
 // `@FR-B-Copy` — shake plain binds whose place `stmt` writes inline by another route (`a.left.key = 9` after `ka = a.left`).
 fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
   if !w.copy_rule_on || !has_any_plain_bind(w) {
@@ -2528,10 +2728,13 @@ fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
     NdCall { def_nr, args } => {
       nm = scope_args::def_name(b, def_nr);
       p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
+      // The bytes the write covers (`place_writes`): a field set one, a whole record its size.
+      span = 1;
       if nm == "OpCopyRecord" && len(args) == 3 {
         raw = int_arg(args, 2);
         if raw != null && raw! >= 0 && raw! <= 65535 && (raw! & 16384) == 0 {
           p = arg_place(b, args, 1);
+          span = type_size(b, raw!);
         }
       } else if nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpMoveChildRec" || nm == "OpClearVector" || nm == "OpChildRecInPlace" || nm == "OpNewRecord" || nm == "OpHashRemove" {
         p = arg_place(b, args, 0);
@@ -2547,7 +2750,7 @@ fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
       if p.v >= 0 {
         r = resolve(w, p.v, p.f);
         for e in w.open {
-          if in_range(w, e.view) && w.plain_binds[e.view]! && p.v != e.view && e.c == r.c && (e.f == r.f || e.f == ANY || r.f == ANY) {
+          if in_range(w, e.view) && w.plain_binds[e.view]! && p.v != e.view && e.c == r.c && write_overlaps(w, b, e, r.f, p.depth, span) {
             record(w, w.shaken, w.shaken_by, e.view, copy_dist(w, WRITTEN, r.c));
           }
         }
@@ -2728,7 +2931,14 @@ fn lambda_written_fields(b: ir::Bundle, d_nr: integer, cw_done: vector<boolean>,
   if len(def.code) == 0 {
     return [];
   }
-  cp = scope_fn::var(def.variables, "__closure");
+  // The variable LABELLED `__closure` (`@FR-B-Name`): a program's own `__closure` is not it.
+  cp = -1;
+  for x in def.variables.variables {
+    if own::label_of(x) == "__closure" {
+      cp = x#index;
+      break;
+    }
+  }
   if cp < 0 {
     return [];
   }

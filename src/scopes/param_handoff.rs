@@ -213,7 +213,10 @@ fn hands_on_to_value(data: &Data, callee: u32, i: usize, seen: &mut Vec<(u32, us
     let Some(name) = def.attributes().get(i).map(|a| a.name.clone()) else {
         return false;
     };
-    let p = def.variables.var(&name);
+    let p = def.variables.var(crate::variables::VarName::new(
+        &name,
+        def.attributes()[i].name_kind(),
+    ));
     if p == u16::MAX {
         return false;
     }
@@ -268,7 +271,10 @@ fn into_first(data: &Data, callee: u32, i: usize, memo: &mut Memo) -> Option<boo
         memo.insert((callee, i), None);
         return None;
     };
-    let p = f.var(&name);
+    let p = f.var(crate::variables::VarName::new(
+        &name,
+        def.attributes()[i].name_kind(),
+    ));
     let writes_whole = p != u16::MAX
         && def.code.any_node(&mut |n| match n {
             // loft#2839 — a function value the parameter is handed to may write it whole
@@ -373,7 +379,7 @@ fn plain_heap_param(arg: &Value, data: &Data, d_nr: u32) -> Option<u16> {
     let hidden = def
         .attributes()
         .iter()
-        .any(|at| at.hidden && f.var(&at.name) == *p);
+        .any(|at| at.hidden && f.var(at.var_name()) == *p);
     (f.is_argument(*p)
         && !hidden
         && !f.is_compiler_generated(*p)
@@ -805,7 +811,7 @@ fn written_keyed_tp(
     }
     seen.push((callee, i));
     let def = data.def(callee);
-    let p = def.variables.var(&def.attributes().get(i)?.name);
+    let p = def.variables.var(def.attributes().get(i)?.var_name());
     let mut found = None;
     let mut hand_ons = Vec::new();
     def.code.walk(&mut |n| {

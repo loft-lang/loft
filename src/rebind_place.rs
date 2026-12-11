@@ -51,6 +51,7 @@ use std::collections::HashSet;
 use crate::data::{Block, Data, DefType, Type, Value};
 use crate::database::Stores;
 use crate::variables::Function;
+use crate::variables::VarName;
 
 /// Rewrite every admitted rebind of function `d_nr`; a no-op under the switch.
 pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
@@ -321,7 +322,7 @@ fn admit(
         && data
             .def(d_nr)
             .hidden_return_buffer_attr()
-            .is_some_and(|i| func.var(&data.def(d_nr).attributes()[i].name) == local);
+            .is_some_and(|i| func.var(data.def(d_nr).attributes()[i].var_name()) == local);
     if (func.is_argument(local) && !own_buffer) || func.is_compiler_generated(local) {
         return Err("the local is a parameter or a compiler temp");
     }
@@ -370,7 +371,7 @@ fn admit(
     if func.is_view_elided(local) {
         return Err("the local's bind was elided to a view");
     }
-    if func.var(&format!("__own_{}", func.name(local))) != u16::MAX {
+    if func.var(VarName::made(&format!("__own_{}", func.name(local)))) != u16::MAX {
         return Err("the local carries an owner witness");
     }
     if callee.attributes()[buf_idx].typedef.base().heap_def_nr() != Some(td) {
@@ -485,7 +486,7 @@ fn admit_callee(
     let Value::Var(buf) = args[buf_idx].unspan() else {
         return Err("the buffer argument is not the caller's work-ref");
     };
-    if !func.is_compiler_generated(*buf) || !func.name(*buf).starts_with("__ref_") {
+    if !func.is_compiler_generated(*buf) || !func.label(*buf).starts_with("__ref_") {
         return Err("the buffer argument is not the caller's work-ref");
     }
     Ok(buf_idx)
@@ -578,7 +579,11 @@ fn callee_safe(
             {
                 return Err("the parameter receiving the local is not by value");
             }
-            let p = vars.var(&attr.name);
+            // `@FR-F-ParamValue` — while the copy stands the name names the parameter's shadow.
+            let p = match vars.var(attr.var_name()) {
+                v if v != u16::MAX && vars.promoted_from(v) != u16::MAX => vars.promoted_from(v),
+                v => v,
+            };
             if p == u16::MAX || !vars.is_argument(p) {
                 return Err("the callee's parameter has no variable");
             }
@@ -591,14 +596,11 @@ fn callee_safe(
         .filter(|&aid| matches!(data.attr_type(td, aid).base(), Type::Vector(_, _)))
         .map(|aid| i32::from(database.position(struct_tp, &data.attr_name(td, aid))))
         .collect();
-    let mut viewers = if p_var == u16::MAX {
+    let viewers = if p_var == u16::MAX {
         HashSet::new()
     } else {
-        vars.store_viewers(p_var)
+        vars.param_record_readers(p_var)
     };
-    if p_var != u16::MAX {
-        viewers.insert(p_var);
-    }
     let Value::Block(body) = callee.code().unspan() else {
         return Err("the callee's body is not a block");
     };
@@ -666,14 +668,12 @@ const MAX_CHAIN_DEPTH: u8 = 4;
 /// are not exits.
 fn buffer_var(data: &Data, f: u32) -> Option<u16> {
     let def = data.def(f);
-    let name = def.attributes()[def.hidden_return_buffer_attr()?]
-        .name
-        .as_str();
+    let name = def.attributes()[def.hidden_return_buffer_attr()?].label();
     if name != "__retbuf" && (!name.starts_with("__ref_") || name.starts_with("__ref_p2_")) {
         return None;
     }
     let vars = def.variables();
-    let v = vars.var(name);
+    let v = vars.var(VarName::made(name));
     (v != u16::MAX && vars.is_argument(v) && (name == "__retbuf" || vars.is_compiler_generated(v)))
         .then_some(v)
 }
@@ -812,7 +812,7 @@ fn compose_at(
         || !vars.is_compiler_generated(*inner)
         || !vars.is_compiler_generated(work)
         || vars.is_argument(work)
-        || !vars.name(work).starts_with("__ref_")
+        || !vars.label(work).starts_with("__ref_")
     {
         return Ok(None);
     }
@@ -867,6 +867,23 @@ fn compose_at(
         .and_then(|()| callee_safe(data, database, *outer_fn, Some(slot), td, 1))
     {
         return fail(reason);
+    }
+    // `@FR-O-Buffer` — the composition makes the inner result the CALLER's buffer, and the
+    // inner result's own free (`OpFreeRefIfDistinct(inner, result)`) declines only where the
+    // outer call answers that same store.  An outer callee that answers a view of a
+    // parameter (`fn id(r: R) -> R { r }`) is copied out into a store of the caller's
+    // own, so that free would release the caller's buffer while the caller still holds it.
+    let outer = data.def(*outer_fn);
+    if crate::keys::compose_view_decline_enabled()
+        && outer.returned().depend().iter().any(|&d| {
+            d != u16::MAX
+                && !outer
+                    .attributes()
+                    .get(usize::from(d))
+                    .is_some_and(|a| a.hidden)
+        })
+    {
+        return fail("the outer callee answers a view of a parameter, which the caller copies");
     }
     Ok(Some(fb))
 }
@@ -990,8 +1007,8 @@ fn hand_at(
     let fail = |reason| Err((*g, reason));
     if !vars.is_compiler_generated(work)
         || vars.is_argument(work)
-        || !vars.name(work).starts_with("__ref_")
-        || vars.name(work).starts_with("__ref_p2_")
+        || !vars.label(work).starts_with("__ref_")
+        || vars.label(work).starts_with("__ref_p2_")
     {
         return fail("the call's buffer is not a work-ref");
     }

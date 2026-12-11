@@ -492,7 +492,10 @@ impl Parser {
                     if !self.lexer.peek_token("(") && !self.lexer.peek_token("{") {
                         // Not marked defined: pass 2 binds the name to a variable of its own
                         // pattern, and this one stays unknown and unread.
-                        let v = self.create_var(&name, &Type::Unknown(0));
+                        let v = self.create_var(
+                            crate::variables::VarName::written(&name),
+                            &Type::Unknown(0),
+                        );
                         if v != u16::MAX {
                             let before = self.name_capture(&name, v);
                             self.pattern_binds_pending.push((name, before));
@@ -1781,7 +1784,7 @@ impl Parser {
             .any(|op| self.lexer.peek_token(op))
         {
             let subject = match stable_subject.unspan() {
-                Value::Var(v) if !self.vars.name(*v).starts_with('_') => {
+                Value::Var(v) if !self.vars.label(*v).starts_with('_') => {
                     self.vars.name(*v).to_string()
                 }
                 _ => "…".to_string(),

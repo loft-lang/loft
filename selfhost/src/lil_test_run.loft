@@ -345,7 +345,7 @@ pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::
     if d.def_type != 1 || d.source != el::MAIN_SOURCE {
       continue;
     }
-    if !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") || d.name.starts_with("n___dflt_") {
+    if !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || ir::def_label(d).starts_with("n___dflt_") {
       continue;
     }
     if binds::base(d.returned[0] ?? ir::TyVoid) is TyIterator {
@@ -805,7 +805,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
       if cd.def_type != 1 || cd.source == el::STD_SOURCE || cd.native != "" {
         continue;
       }
-      if cd.name.starts_with("n___lambda_") || cd.name.starts_with("n___dflt_") || cd.name.starts_with("i_") || cd.name.find("<") != null {
+      if ir::def_label(cd).starts_with("n___lambda_") || ir::def_label(cd).starts_with("n___dflt_") || cd.name.starts_with("i_") || cd.name.find("<") != null {
         continue;
       }
       rel = coverage_rel_path(cd.position.file, f, pkg_root);

@@ -3054,6 +3054,63 @@ fn a_message_that_trickles_in_holds_the_kernel_no_longer_than_its_budget() {
     }
 }
 
+/// One pump reads at most a budget of frames and bytes from one peer, and the event queue has a
+/// ceiling past which a pump reads no more: frames past either wait in the socket, where TCP's
+/// window slows the peer that sends them.  A peer streaming small frames as fast as the socket
+/// takes them therefore neither holds the pump nor grows the queue: a well-behaved peer asking
+/// meanwhile is answered within a pump or two, where without the budget its question waits
+/// behind the whole flood.  Both kernels.
+///
+/// @falsified-at: f2e6275461 — by hand, the four budget numbers set to the type's maximum on
+/// both kernels: the interpreter's peer waited 48 s.  The C kernel on the control 5ea498bc26,
+/// flooded by the same frames: one pump held the loop 9 s of an 8 s flood, at 2.09 GB.
+#[test]
+fn a_peer_streaming_frames_does_not_hold_the_pump() {
+    if !fa::exists(loft_bin()) {
+        eprintln!("skipping: loft not built");
+        return;
+    }
+    for (base, interpret) in [(18194, true), (18195, false)] {
+        let leg = if interpret { "interpreter" } else { "C" };
+        let port = common::bind_port(base);
+        let (_guard, prog) = echo_kernel(port, interpret);
+        let peer = ws_connect(port);
+        ws_send(&peer, "ready");
+        assert_eq!(ws_recv(&peer), "got:ready", "{leg}: the kernel answers");
+
+        let flood = ws_connect(port);
+        let mut drain = flood.try_clone().expect("a second handle");
+        let draining = std::thread::spawn(move || {
+            let mut sink = [0u8; 65536];
+            while drain.read(&mut sink).is_ok_and(|n| n > 0) {}
+        });
+        let mut pour = flood.try_clone().expect("a third handle");
+        let pouring = std::thread::spawn(move || {
+            let mut frame = vec![0x81u8, 0x80 | 100, 0, 0, 0, 0];
+            frame.extend([b'x'; 100]);
+            let chunk = frame.repeat(1000);
+            let end = Instant::now() + Duration::from_secs(6);
+            while Instant::now() < end && pour.write_all(&chunk).is_ok() {}
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        let asked = Instant::now();
+        peer.set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        ws_send(&peer, "q");
+        assert_eq!(ws_recv(&peer), "got:q", "{leg}: the peer is answered");
+        let waited = asked.elapsed();
+        let _ = pouring.join();
+        let _ = flood.shutdown(std::net::Shutdown::Both);
+        let _ = draining.join();
+        assert!(
+            waited < Duration::from_secs(3),
+            "{leg}: a peer asking while another streams frames is answered within a pump or \
+             two; it waited {waited:?}"
+        );
+        let _ = fa::remove_file(&prog);
+    }
+}
+
 /// A kernel that answers every peer message `m` with `got:m` to that peer, on `port`: the
 /// interpreter's or the C.  Answers its guard and the program file.
 fn echo_kernel(port: u16, interpret: bool) -> (Guard, PathBuf) {

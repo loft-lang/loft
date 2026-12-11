@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 5).
+// e03's third and fourth forms with a bind in front: the answers of an operand that is a value.
+// TODAY: 1 true
+struct Pos { x: integer }
+fn add_const(a: const Pos, b: const Pos) -> Pos { Pos { x: a.x + b.x } }
+fn nudge(p: Pos) -> Pos { p.x += 900; Pos { x: 0 } }
+fn moved(p: Pos) -> Pos { p.x += 900; p }
+fn main() {
+  p = Pos { x: 1 }; q = p; c = add_const(q, nudge(p));
+  p = Pos { x: 1 }; q2 = p; changed = q2 != moved(p);
+  println("{c.x} {changed}");
+}

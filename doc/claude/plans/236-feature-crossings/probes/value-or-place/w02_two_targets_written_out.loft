@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 11).
+// w01 without a link: each target written out in its branch.
+// TODAY: 1 12 | 12 2
+struct Pos { x: integer }
+fn pick(second: boolean) -> text {
+  a = Pos { x: 1 }; b = Pos { x: 2 };
+  if second { b = Pos { x: 9 }; b.x += 3; } else { a = Pos { x: 9 }; a.x += 3; }
+  "{a.x} {b.x}"
+}
+fn main() { println("{pick(true)} | {pick(false)}"); }

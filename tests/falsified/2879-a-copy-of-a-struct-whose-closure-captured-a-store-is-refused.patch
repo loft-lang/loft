@@ -1,0 +1,142 @@
+diff --git b/lib/loft_ir/src/binds.loft a/lib/loft_ir/src/binds.loft
+index 468c7953c1..5f75ae8c3f 100644
+--- b/lib/loft_ir/src/binds.loft
++++ a/lib/loft_ir/src/binds.loft
+@@ -1002,8 +1002,6 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
+       av = own::var_of(args[0]!) ?? own::discharged_variable(args[0]!);
+       if av != null { slot_read_var(b, av!, slot_vars, slot_reads) } else { projection_container_walk(b, args[0], slot_vars, slot_reads) }
+     }
+-    // `@FR-B-Copy` — a tuple local's member is a place inside the tuple (loft#2880).
+-    NdTupleGet { var: t } => if env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null { t } else { null },
+     _ => null,
+   }
+ }
+diff --git b/lib/loft_opt/src/opt_vr_disturb.loft a/lib/loft_opt/src/opt_vr_disturb.loft
+index dae419d2b2..4b3515f9fc 100644
+--- b/lib/loft_opt/src/opt_vr_disturb.loft
++++ a/lib/loft_opt/src/opt_vr_disturb.loft
+@@ -116,8 +116,6 @@ fn projection_place(b: ir::Bundle, value: ir::Node) -> Place {
+           _ => { cur = next; },
+         }
+       },
+-      // `@FR-B-Copy` — a tuple local's member is a place inside the tuple (loft#2880).
+-      NdTupleGet { var: t } => return if env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null { Place { v: t, f: field, depth: elems } } else { no_place() },
+       _ => return no_place(),
+     }
+   }
+diff --git b/src/parser/match_fields.rs a/src/parser/match_fields.rs
+index b0b5ec13f7..52cebaff39 100644
+--- b/src/parser/match_fields.rs
++++ a/src/parser/match_fields.rs
+@@ -1890,15 +1890,6 @@ impl Parser {
+     }
+ 
+     fn refuse_reshape_under_reference(&mut self) {
+-        // `@FR-H-View-Drop` — the parse unit is finished, so what every fn field's closure
+-        // record holds is known: a struct whose closure adopted a store owns a droppable
+-        // (`Data::owns_droppable`), and a copy of one this walk sees is refused.  Asked before
+-        // `synth_drop_cascades` settled the fields, such a struct read as owning nothing and
+-        // its copy shared the closure's store, freed by both (loft#2879).
+-        // `LOFT_NO_SETTLED_REFUSAL=1` asks the unsettled answer again.
+-        if !crate::env_once!(std::env::var_os("LOFT_NO_SETTLED_REFUSAL").is_some()) {
+-            self.data.fn_fields_settled = self.data.definitions();
+-        }
+         for r in crate::scopes::reshape_refusals(&self.data, &self.database) {
+             let pos = crate::lexer::Position {
+                 file: crate::lexer::intern_file(&r.file),
+diff --git b/src/scopes/places.rs a/src/scopes/places.rs
+index 5f4cc0b9dc..e42a9b9575 100644
+--- b/src/scopes/places.rs
++++ a/src/scopes/places.rs
+@@ -313,14 +313,6 @@ fn view_place_in<'a>(
+                             ))
+                         || (matches!(function.tp(*c).base(), crate::data::Type::Vector(..))
+                             && !function.tp(*c).depend().is_empty())
+-                        // `@FR-B-Copy` — a TUPLE the lowering made for the author's own: a
+-                        // destructure's copy of the tuple (`(d, x) = t`) or a parameter's
+-                        // shadow.  A member read off it is the author's projection, so a write
+-                        // through the binding takes the copy (loft#2880).
+-                        || (matches!(function.tp(*c).base(), crate::data::Type::Tuple(_))
+-                            && !crate::env_once!(
+-                                std::env::var_os("LOFT_NO_TUPLE_MEMBER_PLACE").is_some()
+-                            ))
+                 })
+             {
+                 match out.iter_mut().find(|(p, _)| *p == place) {
+diff --git b/src/scopes/view_walk.rs a/src/scopes/view_walk.rs
+index 61e76c9bab..9d405d8fd0 100644
+--- b/src/scopes/view_walk.rs
++++ a/src/scopes/view_walk.rs
+@@ -3425,15 +3425,11 @@ fn established_stores(
+     // inline or in a callee it is passed on to, installs a new store in the caller's slot and
+     // releases the one its views name.  Asked of `.base()`, which keeps the `&`, a view of a
+     // `&` parameter's field survived `s = fresh()` and read the released record (loft#2358).
+-    // @FR-B-Copy — a TUPLE local holding a heap member is a container as well: its members
+-    // are places a view reads (`use_analysis::projection_place_of`), and a rebind releases them.
+     let note = |v: u16, out: &mut HashSet<u16>| {
+         if (matches!(
+             function.tp(v).peel_link(),
+             Type::Reference(_, _) | Type::Enum(_, true, _)
+-        ) || crate::data::is_collection(function.tp(v).peel_link())
+-            || matches!(function.tp(v).peel_link().base(), Type::Tuple(elems)
+-                if elems.iter().any(crate::data::is_dbref)))
++        ) || crate::data::is_collection(function.tp(v).peel_link()))
+             && !function.is_compiler_generated(v)
+         {
+             out.insert(v);
+@@ -3471,26 +3467,14 @@ fn established_stores(
+                 note(*t, &mut out);
+             }
+         }
+-        // A heap member put (`t.0 = H { … }`) releases the member it replaces: every view
+-        // rooted at the tuple ends, as at a rebind of the whole (the member index is not part
+-        // of a tuple place, `use_analysis::projection_place_of`).
+-        Value::TuplePut(t, i, _)
+-            if matches!(function.tp(*t).peel_link().base(), Type::Tuple(elems)
+-                if elems.get(usize::from(*i)).is_some_and(crate::data::is_dbref)) =>
+-        {
+-            note(*t, &mut out);
+-        }
+         Value::Set(t, rhs) => {
+             // `Set(v, Null)` is the in-place re-init prelude that PRECEDES an `OpDatabase`
+             // for the same var, not an establishment of its own.
+             let establishes = match rhs.unspan() {
+                 Value::Var(src) => matches!(
+                     function.tp(*src).base(),
+-                    Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Tuple(_)
++                    Type::Reference(_, _) | Type::Enum(_, true, _)
+                 ),
+-                // A tuple literal gives a tuple local new members (`note` keeps the tuples
+-                // holding a heap one).
+-                Value::Tuple(_) => true,
+                 Value::Call(f, _) => {
+                     // A native's result is established as a loft body's is; a method's too.
+                     let def = data.def(*f);
+diff --git b/src/use_analysis.rs a/src/use_analysis.rs
+index 881c1140a8..9b20ab3171 100644
+--- b/src/use_analysis.rs
++++ a/src/use_analysis.rs
+@@ -4107,23 +4107,6 @@ fn projection_walk_depth(
+                 continue;
+             }
+         }
+-        // `@FR-B-Copy` — a TUPLE local's member is a place inside the tuple, as a field is
+-        // inside a record: a chain that reaches `t.i` projects off `t` (`classify`'s `TupleGet`
+-        // arm answers the same `Borrowed { base: t }`).  Unanswered, `h = t.0` and
+-        // `c = t.0.v` named no container, so no write through them took the copy and the
+-        // binding stayed an alias of the member (loft#2880).  The member index is not added:
+-        // two members of one tuple read as one place, which can only take a copy more.
+-        if let Value::TupleGet(t, _) = cur.unspan()
+-            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_MEMBER_PLACE").is_some())
+-        {
+-            return Some((
+-                *t,
+-                field,
+-                elems,
+-                root_index.map(|i| (run_since_elem, i)),
+-                nearest,
+-            ));
+-        }
+         let Value::Call(d, args) = cur.unspan() else {
+             return None;
+         };

@@ -1,0 +1,318 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `src/opt/param_value_copy.rs` transcribed (`@FR-F-ParamValue`, @C198): a value-struct
+// parameter's entry copy is dropped where the view is the same value.  The parser gives every
+// plain value-struct parameter a shadow local (`__tp_<name>`) seeded with a copy at entry; a
+// function no call of which can write a store (`opt_writes::call_writes_store`, the judge
+// `@FR-F-ParamText`'s drop asks) cannot change the argument's place while it runs, so the copy
+// goes: the entry, the copy's releases, and its uses name the parameter again.  A copy is kept
+// where the body writes it, a closure captures it, or the entry is not the parser's seed.
+
+use ir;
+use scope_fn;
+use opt_writes;
+use ir_pass_tree;
+use scope_value_struct;
+
+struct Ops {
+  database: integer,
+  copy_record: integer,
+  free_ref: integer,
+  free_if_distinct: integer,
+  present: integer
+}
+
+fn is_var(v: ir::Node, n: integer) -> boolean {
+  match scope_fn::unspan(v) {
+    NdVar { n: x } => x == n,
+    _ => false
+  }
+}
+
+// port: variables/mod.rs fn param_copy_of — the value-struct parameter `v` is the shadow of, -1
+// for any other variable (a tuple's or a text's shadow included).
+pub fn param_copy_of(b: ir::Bundle, f: ir::Function, v: integer) -> integer {
+  p = scope_fn::promoted_from(f, v);
+  if p < 0 {
+    return -1;
+  }
+  t = match scope_fn::tp(f, v) { TyOptional { inner } => inner, _ => scope_fn::tp(f, v) };
+  match t {
+    TyReference { n } => if n >= 0 && b.data.definitions[n]!.value_struct { p } else { -1 },
+    _ => -1
+  }
+}
+
+fn is_seed_db(n: ir::Node, own: integer, ops: Ops) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => def_nr == ops.database && len(args) == 2 && is_var(args[0]!, own),
+    _ => false
+  }
+}
+
+fn is_seed_copy(n: ir::Node, own: integer, param: integer, ops: Ops) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => def_nr == ops.copy_record && len(args) == 3 && is_var(args[0]!, param) && is_var(args[1]!, own),
+    _ => false
+  }
+}
+
+// port: param_value_copy.rs fn is_guarded_fill — the `V?` seed's fill:
+// `if OpConvBoolFromRef(param) { mint; copy } else null`.
+fn is_guarded_fill(n: ir::Node, own: integer, param: integer, ops: Ops) -> boolean {
+  match scope_fn::unspan(n) {
+    NdIf { cond, t, f } => {
+      fill = scope_fn::children(scope_fn::unspan(t));
+      present = match scope_fn::unspan(cond) { NdCall { def_nr, args } => def_nr == ops.present && len(args) == 1 && is_var(args[0]!, param), _ => false };
+      present && (scope_fn::unspan(f) is NdNull) && len(fill) == 2 && is_seed_db(fill[0]!, own, ops) && is_seed_copy(fill[1]!, own, param, ops)
+    },
+    _ => false
+  }
+}
+
+// port: param_value_copy.rs fn strip_entry — where the entry `own = null; OpDatabase(own, kt);
+// OpCopyRecord(param, own, kt)` (or a `V?` parameter's `own = null; if present(param) { … }`)
+// starts in the body's head, and how many statements it takes; -1 where the head is neither.
+fn entry_len(code: ir::Node, own: integer, param: integer, ops: Ops) -> integer {
+  at = entry_at(code, own, param, ops);
+  if at < 0 {
+    return 0;
+  }
+  l = scope_fn::children(code);
+  if at + 3 <= len(l) && is_seed_db(l[at + 1]!, own, ops) && is_seed_copy(l[at + 2]!, own, param, ops) { 3 } else { 2 }
+}
+
+fn entry_at(code: ir::Node, own: integer, param: integer, ops: Ops) -> integer {
+  l: vector<ir::Node> = match code { NdBlock { block } => block[0]!.operators, NdInsert { items } => items, _ => [] };
+  for i in 0..len(l) {
+    match scope_fn::unspan(l[i]!) {
+      NdSet { var, inner } => if var == own && (scope_fn::unspan(inner) is NdNull) {
+        if i + 3 <= len(l) && is_seed_db(l[i + 1]!, own, ops) && is_seed_copy(l[i + 2]!, own, param, ops) {
+          return i;
+        }
+        if i + 2 <= len(l) && is_guarded_fill(l[i + 1]!, own, param, ops) {
+          return i;
+        }
+        return -1;
+      },
+      _ => {}
+    }
+  }
+  -1
+}
+
+fn without_entry(code: ir::Node, at: integer, n: integer) -> ir::Node {
+  kept: vector<ir::Node> = [];
+  ks = scope_fn::children(code);
+  for i in 0..len(ks) {
+    if i < at || i >= at + n {
+      kept += [ks[i]!];
+    }
+  }
+  ir_pass_tree::with_children(code, kept)
+}
+
+fn is_release(n: ir::Node, own: integer, ops: Ops) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => (def_nr == ops.free_ref || def_nr == ops.free_if_distinct) && len(args) > 0 && is_var(args[0]!, own),
+    _ => false
+  }
+}
+
+// port: param_value_copy.rs fn strip_frees — every release of `own`: `OpFreeRef(own)` and
+// `OpFreeRefIfDistinct(own, r)`.  A view the frame never owned has neither.
+fn strip_frees(n: ir::Node, own: integer, ops: Ops) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  listy = match n { NdBlock { block: _ } => true, NdLoop { block: _ } => true, NdInsert { items: _ } => true, _ => false };
+  kept: vector<ir::Node> = [];
+  for k in kids {
+    if listy && is_release(k, own, ops) {
+      continue;
+    }
+    kept += [strip_frees(k, own, ops)];
+  }
+  ir_pass_tree::with_children(n, kept)
+}
+
+fn writes_through(b: ir::Bundle, n: ir::Node, own: integer) -> text {
+  match scope_fn::unspan(n) {
+    NdSet { var } => if var == own {
+      return "a whole write";
+    },
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      first = len(args) > 0 && is_var(args[0]!, own);
+      second = len(args) > 1 && is_var(args[1]!, own);
+      if (first && (nm.starts_with("OpSet") || nm.starts_with("OpFree") || nm.starts_with("OpInitRef") || nm == "OpDatabase" || nm == "OpPutRef" || nm.starts_with("OpAppend") || nm.starts_with("OpClear"))) || (second && nm == "OpCopyRecord") {
+        return nm;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    s = writes_through(b, c, own);
+    if s != "" {
+      return s;
+    }
+  }
+  ""
+}
+
+// port: param_value_copy.rs fn own_written — the first site, entry and releases aside, that names
+// `own` anywhere but as a read, spelled for the trace; "" where every mention reads.
+fn own_written(b: ir::Bundle, code: ir::Node, own: integer) -> text {
+  written: vector<integer> = [];
+  scope_value_struct::find_field_written_vars(b, code, written);
+  if written.contains(own) {
+    return "a field write";
+  }
+  writes_through(b, code, own)
+}
+
+// port: param_value_copy.rs fn own_escapes — the first site that hands `own`'s store on, spelled
+// for the trace; "" where every mention is an argument of a call that reads through it.  A bare
+// mention (a tail, an arm, the value of a `Set`, a `return`) delivers the store itself, and so does
+// a reference stored by an `OpSet…`, `OpPut…`, `OpAppend…` or `OpInsert…` past its first argument;
+// an `if` arm and a value block's last operator stand where the expression around them stands.
+fn own_escapes(b: ir::Bundle, n: ir::Node, own: integer, arg_ok: boolean) -> text {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => return if x == own && !arg_ok { "it is handed on" } else { "" },
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      stores = nm.starts_with("OpSet") || nm.starts_with("OpPut") || nm.starts_with("OpAppend") || nm.starts_with("OpInsert");
+      for a in args {
+        stored = stores && a#index > 0;
+        if own_escapes(b, a, own, !stored) != "" {
+          return if stored { "{nm} stores it" } else { "it is handed on" };
+        }
+      }
+      return "";
+    },
+    NdIf { cond, t, f } => {
+      s = own_escapes(b, cond, own, false);
+      if s == "" {
+        s = own_escapes(b, t, own, arg_ok);
+      }
+      if s == "" {
+        s = own_escapes(b, f, own, arg_ok);
+      }
+      return s;
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      value = len(bl.result) > 0 && !(scope_fn::base(bl.result[0]!) is TyVoid);
+      last = len(bl.operators) - 1;
+      for o in bl.operators {
+        s = own_escapes(b, o, own, arg_ok && value && o#index == last);
+        if s != "" {
+          return s;
+        }
+      }
+      return "";
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    s = own_escapes(b, c, own, false);
+    if s != "" {
+      return s;
+    }
+  }
+  ""
+}
+
+fn trace_on() -> boolean {
+  (env_variable("LOFT_TRACE_PARAM_VALUE_COPY") ?? "") != ""
+}
+
+// port: param_value_copy.rs fn rewrite_program — the value-struct parameter copies no store write
+// can need dropped.  Every copy that may go is undone first and the verdicts are asked of that
+// program: the seed's mint and copy are writes the judge sees, so asked of the copied body every
+// function would keep its copy.  A function judged a writer gets its copied body back.
+pub fn rewrite_program(b: ir::Bundle) {
+  keep_all = (env_variable("LOFT_KEEP_PARAM_VALUE_COPY") ?? "0") != "0";
+  ops = Ops { database: scope_fn::def_nr(b, "OpDatabase"), copy_record: scope_fn::def_nr(b, "OpCopyRecord"), free_ref: scope_fn::def_nr(b, "OpFreeRef"), free_if_distinct: scope_fn::def_nr(b, "OpFreeRefIfDistinct"), present: scope_fn::def_nr(b, "OpConvBoolFromRef") };
+  undone_defs: vector<integer> = [];
+  undone_codes: vector<ir::Node> = [];
+  undone_owns: vector<integer> = [];
+  undone_params: vector<integer> = [];
+  undone_of: vector<integer> = [];
+  for d in b.data.definitions {
+    if d.def_type != 1 || len(d.code) == 0 {
+      continue;
+    }
+    f = d.variables;
+    code = d.code[0]!;
+    any = false;
+    verdicts = "";
+    for own in 0..scope_fn::count(f) {
+      param = param_copy_of(b, f, own);
+      if param < 0 {
+        continue;
+      }
+      nm = scope_fn::name(f, param);
+      at = entry_at(code, own, param, ops);
+      trial = code;
+      writer = "";
+      if at >= 0 {
+        trial = strip_frees(without_entry(code, at, entry_len(code, own, param, ops)), own, ops);
+        writer = own_written(b, trial, own);
+        if writer == "" {
+          writer = own_escapes(b, trial, own, false);
+        }
+      }
+      captured = scope_fn::is_captured(f, own);
+      if keep_all || captured || at < 0 || writer != "" {
+        why = if keep_all { "every copy kept" } else if captured { "a closure captures it" } else if writer != "" { "the body writes it ({writer})" } else { "its entry is not the seed" };
+        verdicts += "{if verdicts == "" { "" } else { "; " }}{nm} copied: {why}";
+        continue;
+      }
+      code = ir_pass_tree::renumber(trial, own, param);
+      any = true;
+      undone_owns += [own];
+      undone_params += [param];
+      undone_of += [d#index];
+    }
+    if trace_on() && verdicts != "" && !any {
+      eprintln("param_value_copy: {d.name} — {verdicts}");
+    }
+    if any {
+      undone_defs += [d#index];
+      undone_codes += [d.code[0]!];
+      b.data.definitions[d#index].code = [code];
+    }
+  }
+  w = opt_writes::new_writes(b);
+  for u in undone_defs {
+    original = undone_codes[u#index]!;
+    writes = opt_writes::call_writes_store(b, w, u);
+    if trace_on() {
+      eprintln("param_value_copy: {b.data.definitions[u]!.name} — {if writes { "copied: the call can write a store" } else { "views" }}");
+    }
+    if writes {
+      b.data.definitions[u].code = [original];
+      continue;
+    }
+    f = &b.data.definitions[u].variables;
+    for i in 0..len(undone_of) {
+      if undone_of[i]! == u {
+        own = undone_owns[i]!;
+        param = undone_params[i]!;
+        for x in 0..scope_fn::count(f) {
+          f.variables[x].type_def = [ir_pass_tree::renumber_type(scope_fn::tp(f, x), own, param)];
+        }
+        // The name the parser remapped to the shadow names the parameter again: a pass that
+        // finds the parameter by its name (`var_named`) meets the variable the body reads.
+        for ne in f.names {
+          if ne.nr == own {
+            f.names[ne#index].nr = param;
+          }
+        }
+      }
+    }
+  }
+}

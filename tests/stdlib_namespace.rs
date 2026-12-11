@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! `@FR-F-Std` (C23-R6) — the standard library's private items are not in a program's
 //! namespace.  A generated program defines a function under every name the stdlib declares
-//! without `pub` (its operator functions and the targets the compiler lowers to), each
-//! answering its index, and prints their sum: it compiles and answers on both backends, so
-//! the next private helper the stdlib gains cannot land in a program's namespace.
+//! without `pub` that a program can spell (lower case, `@FR-Op-Std`: the `Op…` operator
+//! functions are the stdlib's alone), each answering its index, and prints their sum: it
+//! compiles and answers on both backends, so the next private helper the stdlib gains cannot
+//! land in a program's namespace.
 use loft::file_access as fa;
 use std::path::PathBuf;
 
@@ -12,7 +13,8 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Every name a line of `default/*.loft` declares as a function without `pub`.
+/// Every name a line of `default/*.loft` declares as a function without `pub`, and a program
+/// could declare too: lower case (`@FR-Op-Std` refuses any other function name in a program).
 fn private_names() -> Vec<String> {
     let mut names = std::collections::BTreeSet::new();
     let mut files: Vec<PathBuf> = fa::read_dir(root().join("default"))
@@ -34,7 +36,10 @@ fn private_names() -> Vec<String> {
                 .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
                 .collect();
             let after = rest.trim_start()[name.len()..].trim_start();
-            if !name.is_empty() && (after.starts_with('(') || after.starts_with('<')) {
+            let spellable = name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+            if !name.is_empty() && spellable && (after.starts_with('(') || after.starts_with('<')) {
                 names.insert(name);
             }
         }
@@ -46,7 +51,7 @@ fn private_names() -> Vec<String> {
 fn a_program_defines_every_private_stdlib_name() {
     let names = private_names();
     assert!(
-        names.len() > 400,
+        names.len() > 40,
         "found only {} private stdlib functions: the scan no longer reads default/",
         names.len()
     );

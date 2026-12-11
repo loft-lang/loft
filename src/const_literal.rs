@@ -331,10 +331,13 @@ pub fn build_const_vectors(
         if data.def(d_nr).def_type() != DefType::Constant {
             continue;
         }
-        let Type::Vector(elem_tp, _) = data.def(d_nr).returned() else {
-            continue;
+        // A struct-valued constant is the one element of a constant vector
+        // (`@FR-H-ConstRecord`): its body is that vector's literal, its element the struct.
+        let elem_tp = match data.def(d_nr).returned() {
+            Type::Vector(elem_tp, _) => (**elem_tp).clone(),
+            Type::Reference(_, _) => data.def(d_nr).returned().without_deps(),
+            _ => continue,
         };
-        let elem_tp = (**elem_tp).clone();
         // @PLN11 G2/M6 — read the const body from the persistent store when
         // present (store-backed), else the native graph.
         let body = match program_store {

@@ -188,7 +188,10 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   (`d = v`, `d = self.data`, a struct-enum `c = e`) AND a PROJECTION
                   (`c = o.inner`, `e = v[i]`, `e = v[i]?`, `e = h[k]`, `a = vv[0]`,
                   `c = o.inner.deep`, a place return `e = first(s)`, an arm of a value
-                  branch): the binding holds the source's value AT THE BIND.  Nothing
+                  branch, a tuple local's member `h = t.0` and a path through it
+                  `c = t.0.v`, a destructured member `(d, x) = t` — a member is a place
+                  inside its tuple as a field is inside its record, loft#2880): the binding
+                  holds the source's value AT THE BIND.  Nothing
                   written after it — through the binding, or into the source place by any
                   route — is seen by the other side.  This is [heap.md](heap.md) H-Copy
                   (`fv = e.items; fv[0]=99` leaves `e.items[0]`; `c = o.i; c.v = 9` leaves
@@ -315,6 +318,9 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   one, a link into its elements ends.  The literal and the call spelling answer alike: `w.a = f()`
                   leaves the old elements freed, so a view into them cannot survive one
                   spelling and not the other.
+                  FILLING an absent member or field (`if t.1 == null { t.1 = v }`, the
+                  write-back of `t.1 += [x]`) overwrites nothing: the old value owned
+                  nothing, so no place ends (`scopes::view_walk::absent_member_fills`).
                   ANY growth disturbs, not only one that provably crosses the capacity:
                   whether it reallocates is an allocator fact the author cannot see, and
                   a rule that answered differently on either side of it would give one
@@ -642,6 +648,43 @@ block's `}` (`(H-Drop)`), and the read answers the released value.  The store-re
 reports every use of a variable outside its scope as `store-out-of-scope`, on the closed
 program's IR (`src/scope_check.rs`, [STORE_RECORDS.md](../STORE_RECORDS.md) § The
 checks).
+
+### A name the program writes reaches only what the program bound
+
+```
+  (B-Name)       a function's variables are named in two namespaces: the program's, which
+                 holds every name the program writes (a local, a parameter, a loop
+                 variable, a pattern binding), and the compiler's, which holds the variables
+                 the compiler makes (a text work buffer, a return buffer, an element
+                 temporary).  A name the program writes binds and reads in the program's
+                 namespace only, whatever its spelling: a program's `__work_1` or `__ref_1`
+                 is its own local, and the compiler's buffer of that label stays the
+                 compiler's (C23-R7).  Nor does its spelling give it a meaning: a local or
+                 parameter named `_e`, `_elm_1` or `__ref_1` is bound, copied, captured and
+                 freed as one named `e`.  The one thing a leading `_` says is "unused on
+                 purpose": a local, loop variable or parameter so named draws no
+                 `never-read` (C23-R12).  The same holds one level up: the functions and
+                 types the compiler makes (a lambda, its closure record, a boxed
+                 capture's cell, a parameter default's function, a constant's twin) are
+                 the compiler's definitions, and a name the program writes never reaches
+                 one.  A program's own `fn __lambda_main_0` or `struct __cell_integer` is
+                 its own, beside the compiler's of that name (C23-R7).
+```
+
+**In words.** The compiler names what it makes, and those names are spelled like identifiers,
+so the namespace they live in is what keeps them apart, not their spelling.  Every question
+the compiler asks of a name — is this an element temporary, a return buffer, one of mine —
+reads the variable's label (`Function::label`, `Attribute::label`), which is empty for a name
+the program wrote.  A program may call a local anything an identifier allows, and it
+answers as it would under any other name.  The kind of a name lives in the compiler's types
+(`VarName`, `NameKind` in `src/variables/mod.rs`) and in the image (`NameNr::made`,
+`Attribute::name_made`, `Variable::made`), so a function read back from a cache keeps it.
+A definition carries its kind the same way (`Definition::made`, in the image): the index
+files a made definition under a key no written name can spell, `Data::def_nr` answers a
+written name and `Data::made_nr` a made one, and the compiler's prefix tests read
+`Definition::label`, empty for the program's own.  Where two definitions of one name both
+reach the schema or the C writer, the second is registered under its qualified name and a
+made function's C symbol says it was made.
 
 ---
 

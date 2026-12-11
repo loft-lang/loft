@@ -582,7 +582,7 @@ impl Scopes<'_> {
                 let n = ops.len();
                 let is_p135_hoisted = n >= 2
                     && ops[..n - 1].iter().all(|v| {
-                        matches!(v, Value::Set(v_nr, _) if function.name(*v_nr).starts_with("__lift_"))
+                        matches!(v, Value::Set(v_nr, _) if function.label(*v_nr).starts_with("__lift_"))
                     });
                 // hoist Set(__ref_N, expr) preamble produced by the
                 // parser's `&T`-conversion path for non-Var sources.  The
@@ -1544,7 +1544,7 @@ impl Scopes<'_> {
     }
 
     fn is_ref_materialisation(v: &Value, function: &Function, data: &Data) -> bool {
-        let writes_work_ref = |op: &Value| matches!(op, Value::Set(v_nr, _) if function.name(*v_nr).starts_with("__ref_"));
+        let writes_work_ref = |op: &Value| matches!(op, Value::Set(v_nr, _) if function.label(*v_nr).starts_with("__ref_"));
         match v {
             Value::Set(_, _) => writes_work_ref(v),
             // The free targets the work-ref's PREVIOUS value and belongs with the write,
@@ -1611,7 +1611,7 @@ impl Scopes<'_> {
             return None;
         }
         let callee_vars = &data.definitions[outer_call as usize].variables;
-        let param_var = callee_vars.var(&attrs[arg_idx].name);
+        let param_var = callee_vars.var(attrs[arg_idx].var_name());
         if param_var == u16::MAX || !matches!(callee_vars.tp(param_var), Type::RefVar(_)) {
             return None;
         }

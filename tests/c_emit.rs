@@ -756,8 +756,8 @@ fn main() {
   for v in grid(3, 3) { s += v; }
   println("{s}");
   it = words("x", 5);
-  a = next(it);
-  b = next(it);
+  a = it#next;
+  b = it#next;
   println("{a} {b}");
 }
 "#;
@@ -6757,7 +6757,10 @@ fn run_asan(
 /// stack under AddressSanitizer with gcc 15, two C frames a level), a tuple's texts, and a lazy driver's CONTAINED fault, twenty
 /// times, under a caller whose own text must survive each one.  Beside them a passing test whose
 /// generic loop moves a callback's `(integer, text)` into one local per pass: on the build before
-/// the fix every pass but the last left the old tuple's text allocated.
+/// the fix every pass but the last left the old tuple's text allocated.  And a halt after a
+/// call of a function whose answer is written into the caller's buffer (its `__wr` twin): the
+/// twin's held texts must leave the held list as it returns, or the halt frees through a
+/// frame that has ended (AddressSanitizer: stack-use-after-scope in `loft_release_held`).
 const HALTS: &str = r#"
 fn down(n: integer) -> text {
   own = "level {n}";
@@ -6807,6 +6810,16 @@ fn test_a_contained_fault_keeps_the_callers_texts() {
   assert(after == "caller 42 still 9", "got {after}");
   two = w.people[2];
   assert(two != null && two.nm == "ok-2", "the next fetch inserts");
+}
+
+fn quoted(t: text) -> text {
+  t.replace("'", "\"").replace("<", "{{").replace(">", "}}")
+}
+
+// @EXPECT_FAIL: after quoted {"k":5}
+fn test_a_halt_after_an_answer_written_into_the_callers_buffer() {
+  q = quoted("<'k':5>");
+  assert(len(q) < 0, "after quoted {q}");
 }
 
 fn test_after_them() {
@@ -6869,6 +6882,82 @@ fn a_halted_c_test_releases_the_texts_its_frames_hold() {
         (code, out.trim_end()),
         (0, format!("dir {want}").as_str()),
         "{err}"
+    );
+}
+
+/// `@C196` — a test that halts leaves its frames by `longjmp`, past every scope-exit free; the
+/// test main releases, at that test's end, every store the test made and did not free:
+/// teardown, as a process exit is, with no owner chosen.  A test expected to fail passes by
+/// halting, so the exit leak report runs after it; on a build without the release the store
+/// its frame held is still live there.  The emitted unit compiles the expected failure in;
+/// `loft test --native` skips one, so this guard builds the unit itself.
+///
+/// @falsified-at fb0a76340e + this change and `loft_release_stores_since`'s free loop
+/// disabled: `Warning: 1 stores not freed at program exit: kt=… Big×1`.
+#[test]
+fn a_halted_c_test_releases_the_stores_its_frames_made() {
+    if !have_cc() {
+        eprintln!("skipped: no cc here");
+        return;
+    }
+    let dir = scratch("halt-stores");
+    let prog = dir.join("halt_stores.loft");
+    fa::write(
+        &prog,
+        r#"
+struct Big { v: vector<integer> }
+// @EXPECT_FAIL: halts holding
+fn test_halts_holding_a_store() {
+  b = Big { v: [for i in 0..100 { i }] };
+  t = "text {len(b.v)}";
+  assert(false, "halts holding {t}");
+}
+fn test_after() {
+  c = Big { v: [1, 2, 3] };
+  assert(len(c.v) == 3, "after");
+}
+"#,
+    )
+    .expect("write halt_stores.loft");
+    let c = dir.join("halt_stores.c");
+    let exe = dir.join("halt_stores");
+    let emit = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(&prog)
+        .output()
+        .expect("run loft --emit-c");
+    assert!(
+        emit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let inc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/c");
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=c11", "-O1"])
+        .arg(format!("-I{}", inc.display()))
+        .arg(&c)
+        .args(unit_links(&c))
+        .arg("-o")
+        .arg(&exe)
+        .arg("-lm")
+        .args(loft::platform::c_thread_link_args())
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let run = loft::platform::process::harness_command(&exe)
+        .env("LOFT_NATIVE_LEAK_CHECK", "1")
+        .output()
+        .expect("run the test unit");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        run.status.success() && err.contains("halts holding") && !err.contains("not freed"),
+        "exit {:?}\nstderr: {err}",
+        run.status.code()
     );
 }
 
@@ -10102,7 +10191,8 @@ fn c_run(name: &str, src: &str, flags: &[&str], args: &[&str]) -> (String, Strin
         .arg(&c)
         .arg("-o")
         .arg(&exe)
-        .args(["-lm", "-pthread", "-ldl"])
+        .arg("-lm")
+        .args(loft::platform::c_thread_link_args())
         .output()
         .expect("run cc");
     assert!(

@@ -4547,7 +4547,7 @@ fn every_rust_file_is_accounted_for_in_the_port_citations() {
 fn loft_in_loft_fails_tsv_only_shrinks() {
     // The programs loft-in-loft does not yet answer as Rust loft does.  A change ports its Rust
     // side to selfhost/ with it, so the list only shrinks (plans/91 § After parity).
-    const MAX_LIL_FAILS: usize = 602;
+    const MAX_LIL_FAILS: usize = 538;
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let tsv = root.join("selfhost/bench/loft_in_loft.fails.tsv");

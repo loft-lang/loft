@@ -8,6 +8,7 @@
 // difference.
 use ir;
 use ir_arg_copy;
+use ir_param_value_copy;
 use ir_value_record;
 use ir_leaf_inline;
 use ir_tail_self;
@@ -104,6 +105,7 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text) -> vect
   non_node: vector<ir::Node> = [];
   ir_capture_ownership::rewrite_program(b);
   ir_arg_copy::rewrite_program(b);
+  ir_param_value_copy::rewrite_program(b);
   s0 = snap_codes(b, upto); refused += ir_value_record::rewrite_program(b); refresh_live(b, upto, sops, s0, non_node, false, ivs);
   s1 = snap_codes(b, upto); ir_leaf_inline::rewrite_program(b); refresh_live(b, upto, sops, s1, non_node, false, ivs);
   s2 = snap_codes(b, upto); refused += ir_tail_self::rewrite_program(b); refresh_live(b, upto, sops, s2, non_node, false, ivs);
@@ -163,6 +165,9 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   // `@FR-F-ParamText` — a store-viewing text argument keeps its copy only where the call can
   // write a store.
   ir_arg_copy::rewrite_program(b);
+  // `@FR-F-ParamValue` (@C198) — a value-struct parameter keeps its entry copy only where the
+  // call can write a store.
+  ir_param_value_copy::rewrite_program(b);
   // `@FR-R-ValueRecord`, `@FR-R-ValueLocal` — a small record that only travels between loft
   // functions is carried as a tuple.
   refused += ir_value_record::rewrite_program(b);
@@ -249,7 +254,7 @@ pub fn fact_rows(b: ir::Bundle, closed: ir::Bundle, from: integer) -> vector<tex
     if p.no_prefill != d.no_prefill {
       rows += ["{d.name}: no_prefill rust '{p.no_prefill}' loft '{d.no_prefill}'"];
     }
-    if d.name.starts_with("__closure_") && d.known_type >= 0 && d.known_type < len(b.types) && d.known_type < len(closed.types) {
+    if ir::def_label(d).starts_with("__closure_") && d.known_type >= 0 && d.known_type < len(b.types) && d.known_type < len(closed.types) {
       mine = field_layout(b, d.known_type);
       want = field_layout(closed, d.known_type);
       if mine != want {

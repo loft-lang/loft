@@ -223,6 +223,11 @@ struct loft_cx {
     size_t child_njobs;
     size_t child_cap;
     int child_depth;
+    /* `@FR-F-Render-Child` — how many nesting levels a walk that recurses per level is in
+     * (`loft_deep_call`). */
+    uint32_t deep_level;
+    /* How many records with group views a copy is inside (`loft_copy_element`). */
+    int copy_eager;
     struct loft_show_closer *closers;
     size_t nclosers;
     size_t closers_cap;

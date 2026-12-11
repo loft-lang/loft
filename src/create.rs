@@ -305,6 +305,8 @@ pub static OPERATORS: &[fn(&mut State)] = &["
             }
         }
         for a in data.def(d_nr).attributes.iter().rev() {
+            // `_value`, `_fnref`: an operand spelled with `_` in `default/` is read by the
+            // body itself (from the code stream), so the generated fn takes no argument for it.
             if a.name.starts_with('_') || res.is_empty() {
                 continue;
             }

@@ -1,0 +1,237 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `src/scopes/tuple_fn_mirror.rs` transcribed (`@FR-L-CapKeep`, `@FR-L-CapOwn`): each
+// fn member of a tuple LOCAL gets a MIRROR, a fn local `__tfn_<t>_<i>` re-read after every write
+// of the tuple and read wherever the body reads the member, so the frame's fn-local rules decide
+// who releases the record the member holds.  A per-literal backing (`__tuple_fn_N`) a tuple
+// local is bound from is folded into the mirror; a parameter shadow's mirror depends on the
+// parameter.
+
+use ir;
+use scope_fn;
+use ir_pass_tree;
+
+MIRROR_PREFIX = "__tfn_";
+
+// One mirror: tuple local `t`, member `i`, the mirror local `m`.
+struct Mirror { t: integer, i: integer, m: integer }
+
+// port: tuple_fn_mirror.rs fn is_mirror
+pub fn is_mirror(f: ir::Function, v: integer) -> boolean {
+  scope_fn::is_compiler_generated(f, v) && scope_fn::name(f, v).starts_with(MIRROR_PREFIX)
+}
+
+// port: tuple_fn_mirror.rs fn mirrors_of — the mirrors of `t`, in member order.
+pub fn mirrors_of(f: ir::Function, t: integer) -> vector<integer> {
+  prefix = "{MIRROR_PREFIX}{t}_";
+  [for v in 0..scope_fn::count(f) if scope_fn::is_compiler_generated(f, v) && scope_fn::name(f, v).starts_with(prefix) { v }]
+}
+
+// `code.walk` pre-order: the locals a `Set` or `TuplePut` writes, first write first.
+fn written(n: ir::Node, out: &vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdSet { var } => if !scope_fn::has(out, var) { out += [var]; },
+    NdTuplePut { var } => if !scope_fn::has(out, var) { out += [var]; },
+    _ => {}
+  }
+  for c in scope_fn::children(scope_fn::unspan(n)) {
+    written(c, out);
+  }
+}
+
+// port: tuple_fn_mirror.rs fn mirror_tuple_fn_members
+pub fn mirror_tuple_fn_members(code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_TUPLE_FN_MIRROR") != null {
+    return code;
+  }
+  ws: vector<integer> = [];
+  written(code, ws);
+  mirrors: vector<Mirror> = [];
+  for t in ws {
+    if t >= scope_fn::count(f) || scope_fn::is_argument(f, t) {
+      continue;
+    }
+    whole = scope_fn::tp(f, t);
+    members: vector<ir::TypeT> = match scope_fn::base(whole) {
+      TyTuple { elems } => elems,
+      _ => []
+    };
+    if len(members) == 0 {
+      continue;
+    }
+    param = scope_fn::promoted_from(f, t);
+    is_param = param >= 0 && param < scope_fn::count(f) && scope_fn::is_argument(f, param);
+    plain: vector<ir::TypeT> = [];
+    changed = false;
+    for m in members {
+      if scope_fn::base(m) is TyFunction {
+        own = ir_pass_tree::without_deps(m);
+        if "{own}" != "{m}" {
+          changed = true;
+        }
+        plain += [own];
+        mt = if is_param { ir_pass_tree::with_deps(own, [param]) } else { own };
+        mv = scope_fn::add_temp_var(f, "{MIRROR_PREFIX}{t}_{m#index}", mt);
+        mirrors += [Mirror { t: t, i: m#index, m: mv }];
+      } else {
+        plain += [m];
+      }
+    }
+    if !is_param && changed {
+      tup = ir::TyTuple { elems: plain };
+      f.variables[t].type_def = [match whole { TyOptional => ir::TyOptional { inner: tup }, _ => tup }];
+    }
+  }
+  if len(mirrors) == 0 {
+    return code;
+  }
+  rewrite(code, mirrors, f)
+}
+
+fn mirror_of(ms: vector<Mirror>, t: integer, i: integer) -> integer {
+  for x in ms {
+    if x.t == t && x.i == i {
+      return x.m;
+    }
+  }
+  -1
+}
+
+fn mirrors_tuple(ms: vector<Mirror>, t: integer) -> boolean {
+  for x in ms {
+    if x.t == t {
+      return true;
+    }
+  }
+  false
+}
+
+// port: tuple_fn_mirror.rs fn refreshes — `mirror = t.i` per mirrored member, by member index.
+fn refreshes(t: integer, only: integer, ms: vector<Mirror>) -> vector<ir::Node> {
+  top = -1;
+  for x in ms {
+    if x.t == t && x.i > top {
+      top = x.i;
+    }
+  }
+  out: vector<ir::Node> = [];
+  for i in 0..top + 1 {
+    m = mirror_of(ms, t, i);
+    if m >= 0 && (only < 0 || only == i) {
+      out += [ir::NdSet { var: m, inner: ir::NdTupleGet { var: t, idx: i } }];
+    }
+  }
+  out
+}
+
+// port: tuple_fn_mirror.rs fn fold_backing — `{ __tuple_fn_N = src; __tuple_fn_N }` as `src`.
+fn fold_backing(member: ir::Node, f: ir::Function) -> ir::Node {
+  match scope_fn::unspan(member) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name != "tuple_member_copy" || len(bl.operators) != 2 {
+        return member;
+      }
+      match scope_fn::unspan(bl.operators[0]!) {
+        NdSet { var: w, inner: src } => match scope_fn::unspan(bl.operators[1]!) {
+          NdVar { n: r } => if w == r && scope_fn::fn_label(f, w).starts_with("__tuple_fn") {
+            return respan(member, src);
+          },
+          _ => {}
+        },
+        _ => {}
+      }
+      member
+    },
+    _ => member
+  }
+}
+
+// `*node.unspan_mut() = inner`: `inner` under `node`'s spans.
+fn respan(node: ir::Node, inner: ir::Node) -> ir::Node {
+  match node {
+    NdSpan { pos, inner: x } => ir::NdSpan { pos: pos, inner: respan(x, inner) },
+    _ => inner
+  }
+}
+
+// port: tuple_fn_mirror.rs fn mirrored_write — the write with its backings folded, and the
+// refreshes after it (-1 `only` for every member); null for any other node.
+struct Write { node: ir::Node, after: vector<ir::Node> }
+
+fn mirrored_write(node: ir::Node, ms: vector<Mirror>, f: ir::Function) -> Write? {
+  match scope_fn::unspan(node) {
+    NdSet { var: t, inner: rhs } => {
+      if scope_fn::unspan(rhs) is NdNull || !mirrors_tuple(ms, t) {
+        return null;
+      }
+      out = node;
+      match scope_fn::unspan(rhs) {
+        NdTuple { items } => {
+          folded: vector<ir::Node> = [for m in items { if mirror_of(ms, t, m#index) >= 0 { fold_backing(m, f) } else { m } }];
+          out = respan(node, ir::NdSet { var: t, inner: respan(rhs, ir::NdTuple { items: folded }) });
+        },
+        _ => {}
+      }
+      Write { node: out, after: refreshes(t, -1, ms) }
+    },
+    NdTuplePut { var: t, idx: i } => if mirror_of(ms, t, i) >= 0 { Write { node: node, after: refreshes(t, i, ms) } } else { null },
+    _ => null
+  }
+}
+
+// `op.unspan_mut().for_each_child_mut(rewrite)`.
+fn rewrite_kids(n: ir::Node, ms: vector<Mirror>, f: ir::Function) -> ir::Node {
+  u = scope_fn::unspan(n);
+  kids = scope_fn::children(u);
+  if len(kids) == 0 {
+    return n;
+  }
+  respan(n, ir_pass_tree::with_children(u, [for c in kids { rewrite(c, ms, f) }]))
+}
+
+// port: tuple_fn_mirror.rs fn rewrite
+fn rewrite(code: ir::Node, ms: vector<Mirror>, f: ir::Function) -> ir::Node {
+  match scope_fn::unspan(code) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      ops: vector<ir::Node> = [];
+      for op in bl.operators {
+        u = scope_fn::unspan(op);
+        if u is NdSet || u is NdTuplePut {
+          o = rewrite_kids(op, ms, f);
+          w = mirrored_write(o, ms, f);
+          if w == null {
+            ops += [o];
+          } else {
+            ops += [w!.node];
+            ops += w!.after;
+          }
+        } else {
+          ops += [rewrite(op, ms, f)];
+        }
+      }
+      return respan(code, ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] });
+    },
+    _ => {}
+  }
+  c = rewrite_kids(code, ms, f);
+  match scope_fn::unspan(c) {
+    NdTupleGet { var: t, idx: i } => {
+      m = mirror_of(ms, t, i);
+      if m >= 0 {
+        return respan(c, ir::NdVar { n: m });
+      }
+    },
+    _ => {}
+  }
+  w = mirrored_write(c, ms, f);
+  if w == null {
+    return c;
+  }
+  items: vector<ir::Node> = [scope_fn::unspan(w!.node)];
+  items += w!.after;
+  respan(c, ir::NdInsert { items: items })
+}

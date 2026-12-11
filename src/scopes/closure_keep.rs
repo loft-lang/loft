@@ -148,7 +148,7 @@ impl Scopes<'_> {
             .iter()
             .filter_map(|(rec, off, x)| {
                 let b = *self.capture_build_backing.backing.get(x)?;
-                (function.name(b).starts_with("__vdb_")).then(|| (*rec, off.clone(), b))
+                (function.label(b).starts_with("__vdb_")).then(|| (*rec, off.clone(), b))
             })
             .collect();
         let except: Vec<u16> = target.into_iter().collect();
@@ -321,7 +321,7 @@ impl Scopes<'_> {
                     let Some(&b) = self.capture_build_backing.backing.get(x) else {
                         continue;
                     };
-                    if !function.name(b).starts_with("__vdb_") {
+                    if !function.label(b).starts_with("__vdb_") {
                         continue;
                     }
                     let captured =
@@ -458,7 +458,7 @@ impl Scopes<'_> {
         let Some(Value::Var(b)) = args.first().map(Value::unspan) else {
             return Vec::new();
         };
-        if !function.name(*b).starts_with("__vdb_") {
+        if !function.label(*b).starts_with("__vdb_") {
             return Vec::new();
         }
         let sentinel = || Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
@@ -1029,6 +1029,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
             );
         }
     }
+    let mut mirrored = false;
     for v in 0..function.count() {
         if function.is_argument(v) {
             if let Type::RefVar(inner) = function.tp(v).base()
@@ -1039,8 +1040,14 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
             continue;
         }
         match function.tp(v).base() {
+            // A tuple member's mirror is one of the frame's names for its record
+            // (`tuple_fn_mirror`), whose release store identity decides.
+            Type::Function(..) if super::tuple_fn_mirror::is_mirror(function, v) => {
+                out.holders.push(v);
+                mirrored = true;
+            }
             Type::Function(..) if !function.is_compiler_generated(v) => out.holders.push(v),
-            Type::Reference(r, _) if function.name(v).starts_with("___clos_") => {
+            Type::Reference(r, _) if function.label(v).starts_with("___clos_") => {
                 if confined.contains(r) {
                     out.confined_records.push(v);
                 } else {
@@ -1052,7 +1059,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
     }
     let database = data.def_nr("OpDatabase");
     let mut built_in_loop = false;
-    let mut shared = false;
+    let mut shared = mirrored;
     let mut foreign: HashSet<u16> = HashSet::default();
     // The three `&mut` out-params are one answer taken in one pass; bundling them into a
     // struct would name a type that exists only to satisfy the count.  Same reading as the
@@ -1246,6 +1253,12 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
     });
     out.captures = captures;
     out.captured_fn_slots = captured_fn_slots;
+    // A mirror re-reads the tuple it stands for, so its bind is foreign by spelling; it owns
+    // what the tuple holds unless the tuple is a parameter's shadow, whose mirror depends on the
+    // parameter and only views the caller's record (`tuple_fn_mirror`).
+    foreign.retain(|h| {
+        !super::tuple_fn_mirror::is_mirror(function, *h) || !function.tp(*h).depend().is_empty()
+    });
     out.owning = out
         .holders
         .iter()
@@ -1301,7 +1314,7 @@ pub(crate) fn pass_confined_records(
     // the walk's sets is built, since this runs twice per function on every compile.
     if !(0..function.count()).any(|v| {
         matches!(function.tp(v).base(), Type::Function(..))
-            || function.name(v).starts_with("___clos_")
+            || function.label(v).starts_with("___clos_")
     }) {
         return HashSet::default();
     }
@@ -1334,7 +1347,7 @@ pub enum ClosureClass {
     reason = "one walk whose arms share its state; a split would pass that state through every part"
 )]
 pub fn closure_classes(data: &Data, function: &Function, code: &Value) -> Vec<(u16, ClosureClass)> {
-    if !(0..function.count()).any(|v| function.name(v).starts_with("___clos_")) {
+    if !(0..function.count()).any(|v| function.label(v).starts_with("___clos_")) {
         return Vec::new();
     }
     let mut walk = confinement_walk(data, function);
@@ -1437,7 +1450,7 @@ pub fn closure_classes(data: &Data, function: &Function, code: &Value) -> Vec<(u
             walk.sets
                 .keys()
                 .copied()
-                .filter(|&v| function.name(v).starts_with("___clos_")),
+                .filter(|&v| function.label(v).starts_with("___clos_")),
         )
         .filter(|r| !out.iter().any(|(o, _)| o == r))
         .collect();
@@ -1489,7 +1502,7 @@ fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
         // the frame kept `t`'s release while the record took it as adopted (loft#2155).
         keep_temps: (0..function.count())
             .filter(|&v| {
-                let n = function.name(v);
+                let n = function.label(v);
                 n.starts_with("__fkeep_")
                     || n.starts_with("__fklink_")
                     || (n.starts_with("__fdisp_") && crate::keys::fdisp_keep_temp())
@@ -1764,7 +1777,7 @@ impl ConfinementWalk {
                 && !self.read_as_value.contains(&f)
                 && !flowed_out.contains(&f)
                 && let Type::Reference(record, _) = function.tp(rec).base()
-                && data.def(*record).name.starts_with("__closure_")
+                && data.def(*record).label().starts_with("__closure_")
             {
                 out.insert(*record);
             }
@@ -1777,7 +1790,7 @@ impl ConfinementWalk {
                 && !self.builds.iter().any(|&(_, r, _)| r == rec)
                 && self.only_called(data, callee, arg)
                 && let Type::Reference(record, _) = function.tp(rec).base()
-                && data.def(*record).name.starts_with("__closure_")
+                && data.def(*record).label().starts_with("__closure_")
                 // A capture that loop assigns is another store every pass (`s = build(|i|
                 // s.a + i)`): what the record holds is settled by identity there
                 // (`rebound_captures`), not by this verdict.
@@ -1793,7 +1806,7 @@ impl ConfinementWalk {
                 && holder_confined(g, loop_id)
                 && returns_or_calls(data, callee, arg, &self.release_ops, &self.loft_fns)
                 && let Type::Reference(record, _) = function.tp(rec).base()
-                && data.def(*record).name.starts_with("__closure_")
+                && data.def(*record).label().starts_with("__closure_")
                 && !self.capture_set_in(data, function, *record, loop_id)
             {
                 out.insert(*record);
@@ -1825,7 +1838,9 @@ impl ConfinementWalk {
             if !old && !super::capture_adoption::capture_attr_is_cascade_relevant(data, record, a) {
                 return false;
             }
-            let c = function.var(&super::capture_builds::capture_name(data, record, a));
+            let c = function.var(crate::variables::VarName::written(
+                &super::capture_builds::capture_name(data, record, a),
+            ));
             c != u16::MAX
                 && self.sets.get(&c).is_some_and(|ids| {
                     ids.contains(&loop_id) && (old || ids.iter().any(|&i| i != loop_id))

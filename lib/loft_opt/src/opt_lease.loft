@@ -218,7 +218,7 @@ fn read(p: Pass, w: integer) -> boolean {
 
 fn names_prefix(p: Pass, arg: ir::Node, prefix: text) -> boolean {
   match loop_shape::unspan(arg) {
-    NdVar { n } => n >= 0 && n < len(p.f.variables) && p.f.variables[n]!.name.starts_with(prefix),
+    NdVar { n } => n >= 0 && n < len(p.f.variables) && own::label_of(p.f.variables[n]!).starts_with(prefix),
     _ => false,
   }
 }
@@ -234,7 +234,7 @@ fn is_scaffold(p: Pass, n: ir::Node) -> boolean {
       releases_first_arg(p.b, def_nr) || (name == "OpCopyRecord" && names_prefix(p, arg_at(args, 1), "__disp_")) || (name == "OpDatabase" && names_prefix(p, arg_at(args, 0), "__disp_"))
     },
     NdSet { var: w, inner } => {
-      name = if w >= 0 && w < len(p.f.variables) { p.f.variables[w]!.name } else { "" };
+      name = if w >= 0 && w < len(p.f.variables) { own::label_of(p.f.variables[w]!) } else { "" };
       name.starts_with("__hoff_") || name.starts_with("__disp_") || (match loop_shape::unspan(inner) { NdCall { def_nr, args: _ } => def_name(p.b, def_nr) == "OpNullRefSentinel", _ => false })
     },
     NdIf { cond, t, f } => {
@@ -313,7 +313,7 @@ fn is_guard(p: Pass, cond: ir::Node, t: ir::Node, f: ir::Node) -> boolean {
       }
       name == "OpConvBoolFromRef"
     },
-    NdVar { n: w } => w >= 0 && w < len(p.f.variables) && p.f.variables[w]!.name.starts_with("__hoff_"),
+    NdVar { n: w } => w >= 0 && w < len(p.f.variables) && own::label_of(p.f.variables[w]!).starts_with("__hoff_"),
     _ => false,
   }
 }

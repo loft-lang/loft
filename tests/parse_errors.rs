@@ -435,7 +435,8 @@ fn cross_type_eq_bool_float() {
 #[test]
 fn cross_type_eq_enum_int() {
     code!("enum Color { Red, Green, Blue }\nfn test() { c = Color.Green; b = c == 1; }")
-        .error("No matching operator '==' on 'Color' and 'integer' at cross_type_eq_enum_int:2:40");
+        .error("No matching operator '==' on 'Color' and 'integer' at cross_type_eq_enum_int:2:40")
+        .warning("Variable b is never read at cross_type_eq_enum_int:2:33");
 }
 
 #[test]
@@ -741,7 +742,11 @@ fn an_operator_no_overload_takes_is_refused() {
         "struct V { x: integer }\noperator minus(self: V, o: V) -> V { V { x: self.x - o.x } }\noperator minus(self: V, o: integer) -> V { V { x: self.x - o } }\nstruct W { x: integer }\noperator minus(self: W, o: integer) -> W { W { x: self.x - o } }\noperator minus(self: W, o: W) -> W { W { x: self.x - o.x } }\nfn test() { a = V { x: 1 }; b = a - \"t\"; c = W { x: 1 }; d = c - \"t\"; }"
     )
     .error("No matching operator '-' on 'V' and 'text'; declare `operator minus(self: V, other: text) -> …` at an_operator_no_overload_takes_is_refused:7:40")
-    .error("No matching operator '-' on 'W' and 'text'; declare `operator minus(self: W, other: text) -> …` at an_operator_no_overload_takes_is_refused:7:69");
+    .error("No matching operator '-' on 'W' and 'text'; declare `operator minus(self: W, other: text) -> …` at an_operator_no_overload_takes_is_refused:7:69")
+    // (A use on the program's own type is judged on the second pass, `@FR-Op-Back`, whose lints
+    // stand beside its errors.)
+    .warning("Variable b is never read at an_operator_no_overload_takes_is_refused:7:32")
+    .warning("Variable d is never read at an_operator_no_overload_takes_is_refused:7:61");
 }
 
 #[test]
@@ -753,7 +758,9 @@ fn an_operator_at_an_arity_its_type_lacks_is_refused() {
         "struct Un { x: integer }\nfn minus(self: Un) -> Un { Un { x: 0 - self.x } }\nstruct Bi { x: integer }\noperator minus(self: Bi, o: Bi) -> Bi { Bi { x: self.x - o.x } }\nfn test() { a = Un { x: 3 }; b = Un { x: 1 }; d = a - b; c = Bi { x: 2 }; e = -c; }"
     )
     .error("No matching operator '-' on 'Un' and 'Un'; declare `operator minus(self: Un, other: Un) -> …` at an_operator_at_an_arity_its_type_lacks_is_refused:5:56")
-    .error("No matching operator '-' on 'Bi'; declare `operator negate(self: Bi) -> …` at an_operator_at_an_arity_its_type_lacks_is_refused:5:81");
+    .error("No matching operator '-' on 'Bi'; declare `operator negate(self: Bi) -> …` at an_operator_at_an_arity_its_type_lacks_is_refused:5:81")
+    .warning("Variable d is never read at an_operator_at_an_arity_its_type_lacks_is_refused:5:50")
+    .warning("Variable e is never read at an_operator_at_an_arity_its_type_lacks_is_refused:5:78");
 }
 
 #[test]
@@ -1790,12 +1797,12 @@ fn outside_a_loop_keeps_its_own_message() {
 
 /// loft#996, C132 — a SLICE on a program's type is ONE refusal, never `Expect token ]` at the
 /// `..`: the refusal reads the rest of the bracket so the caller's `]` still matches.  A
-/// function named `OpIndex` beside it is an ordinary function and changes nothing.
+/// method `at` beside it is an ordinary method and changes nothing.
 #[test]
 fn opindex_slice_says_what_to_write() {
     code!(
         "struct Ring996 { data: vector<integer> }
-fn OpIndex(self: Ring996, i: integer) -> integer { return self.data[i] ?? 0; }
+fn at(self: Ring996, i: integer) -> integer { return self.data[i] ?? 0; }
 fn test() { r = Ring996 { data: [7, 8, 9] }; _x = r[0..2]; }"
     )
     .error(
@@ -2140,7 +2147,7 @@ fn an_interface_cannot_require_a_subscript() {
 fn assigning_through_op_index_is_refused() {
     code!(
         "struct Bits { words: vector<integer> }
-         fn OpIndex(self: Bits, i: integer) -> integer { self.words[i] ?? 0 }
+         fn at(self: Bits, i: integer) -> integer { self.words[i] ?? 0 }
          fn test() { b = Bits { words: [1,2] }; b[0] = 9; }"
     )
     .error(
@@ -3482,18 +3489,18 @@ fn unknown_type_typed_decl_diagnoses_not_panics() {
         .error("Expect token ; at unknown_type_typed_decl_diagnoses_not_panics:1:10");
 }
 
-// @PLN — routing-feedback finding 2: a struct-valued file-scope constant is rejected
-// (its record can't be materialised at each use → null on interp, E0308 on native);
-// the diagnostic points at the zero-arg-fn idiom that works on both backends.
+// `@FR-H-ConstRecord` — a struct constant holds what a constant vector's element holds: a
+// field that holds a record is refused at the declaration, with a function of no arguments
+// named as the cure.
 #[test]
-fn struct_valued_constant_rejected() {
-    code!("struct Point { x: integer } POINT_NONE = Point { x: 1 }; fn test() { a = POINT_NONE; }")
+fn struct_constant_with_a_nested_record_rejected() {
+    code!("struct Point { x: integer } struct Line { a: Point, b: integer } L = Line { a: Point { x: 1 }, b: 2 }; fn test() { assert(L.b == 2, \"b\"); }")
         .error(
-            "a struct-valued constant ('POINT_NONE') is not supported — a record cannot be \
-             materialised at each use site (it reads `null` on --interpret and fails to \
-             compile on --native).  Wrap it in a zero-argument function instead: \
-             `fn point_none() -> Point { … }`, then call `point_none()` at \
-             struct_valued_constant_rejected:1:57",
+            "constant 'L' has a nested record in `Line.a`, which a constant cannot hold — a \
+             struct constant is pre-built in the constant store from its literal fields, and \
+             anything they do not describe reads back empty.  Use a zero-argument function \
+             instead: `fn l() -> Line { … }`, then call `l()` at \
+             struct_constant_with_a_nested_record_rejected:1:103",
         );
 }
 
@@ -3909,6 +3916,41 @@ fn b_ref_reshape_callee_growth_under_an_amp_link_follows_the_element() {
            e = &v[0]; vgrow(v, 2); e.id = 7; v[0].id * 10 + len(v) }"
     )
     .result(Value::Int(72));
+}
+
+/// `@FR-B-Ref-Reshape` (@C187) — a function-value parameter handed only named readers answers
+/// with them, whatever integer constant the program writes in a branch.  A function value is
+/// spelled as its definition's number, so a constant equal to `walk`'s number used to mark
+/// `walk` as taken as a value: its `visit` could then hold any function and `named` was
+/// refused.  The number is read from the compiler, so the guard holds when definitions are
+/// renumbered.  Refused on main @ 2026.12.20261209 (`k` = 914); 14 * 1000 + 101 here.
+#[test]
+fn b_ref_reshape_a_constant_equal_to_a_definitions_number_takes_nothing() {
+    let prog = |k: &str| {
+        format!(
+            "struct El {{ v: integer, t: text }} \
+             struct Hold {{ els: vector<El> }} \
+             fn count(h: Hold, k: integer) -> integer {{ len(h.els) + k }} \
+             fn first(h: Hold, k: integer) -> integer {{ h.els[0].v * 10 + k }} \
+             fn walk(h: Hold, k: integer, visit: fn(Hold, integer) -> integer) -> integer {{ \
+               if k > 0 {{ walk(h, k - 1, visit) }} else {{ visit(h, 1) }} }} \
+             fn named(e: El, h: Hold) -> integer {{ \
+               r = walk(h, 2, count) + walk(h, 0, first); e.v += 100; r }} \
+             fn test() -> integer {{ \
+               a = Hold {{ els: [El {{ v: 1, t: \"one\" }}, El {{ v: 2, t: \"two\" }}] }}; \
+               k = if len(a.els) > 1 {{ {k} }} else {{ 2 }}; \
+               named(a.els[0], a) * 1000 + a.els[0].v + k - {k} }}"
+        )
+    };
+    // The stdlib as `code!` loads it (tests/common `cached_default`), so the numbers agree.
+    let mut p = loft::parser::Parser::new();
+    if !loft::startup_cache::warm_load_stdlib(&mut p, "default") {
+        p.parse_dir("default", true, false).unwrap();
+    }
+    p.parse_str(&prog("0"), "walk_number", false);
+    let walk = p.data.def_nr("n_walk");
+    assert_ne!(walk, u32::MAX, "the probe defines `walk`");
+    code!(&prog(&walk.to_string())).result(Value::Int(14101));
 }
 
 /// D-bind-48 (b) — the same growth one frame down, under a PLAIN view of a droppable.  This is
@@ -6253,24 +6295,20 @@ fn operator_conversion_between_two_foreign_types() {
 }
 
 /// @PLN182 P5b — `Divisible`'s `operator divided_by` member is met by a type's `operator
-/// divided_by` at the member's signature; a function named `OpDiv` meets nothing, and the
-/// refusal quotes the member to write.
+/// divided_by` at the member's signature; a plain method of that name meets nothing, and the
+/// refusal says which spelling the interface asks for.
 #[test]
 fn a_divided_by_member_is_met_by_an_operator_method_only() {
     code!(
         "interface Divisible { operator divided_by(self: Self, divisor: integer) -> integer }
          struct Score { value: integer }
-         fn OpDiv(self: Score, divisor: integer) -> integer { self.value / divisor ?? 0 }
+         fn divided_by(self: Score, divisor: integer) -> integer { self.value / divisor ?? 0 }
          fn halve<T: Divisible>(v: T, n: integer) -> integer { v / n ?? 0 }
          fn test() { assert(halve(Score { value: 42 }, 6) == 7, \"h\"); }"
     )
-    .advice(
-        "`fn OpDiv` is an ordinary function and does not define `/`: write `operator \
-         divided_by(self: T, other: U) -> V` at a_divided_by_member_is_met_by_an_operator_method_only:3:62",
-    )
     .error(
-        "'Score' does not satisfy interface 'Divisible': missing `operator divided_by(self: \
-         Score, divisor: integer) -> integer` at \
+        "'Score' does not satisfy interface 'Divisible': `divided_by` is a plain `fn`, and the \
+         interface asks for `operator divided_by` at \
          a_divided_by_member_is_met_by_an_operator_method_only:5:59",
     );
 }

@@ -682,3 +682,80 @@ fn a_halting_call_is_a_coalesce_default() {
         );
     }
 }
+
+/// `src` run as `loft <args…> p.loft` with the exit leak report armed on both backends
+/// (`LOFT_NATIVE_LEAK_CHECK` asks the C binary; the interpreter always reports); answers
+/// (exit code, stdout, stderr).
+fn run_leak_checked(args: &[&str], src: &str, tag: &str) -> (i32, String, String) {
+    let dir = std::env::temp_dir().join(format!("loft_teardown_{}_{tag}", std::process::id()));
+    fa::create_dir_all(&dir).expect("mkdir");
+    let path = dir.join("p.loft");
+    fa::write(&path, src).expect("write");
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .args(args)
+        .arg(&path)
+        .env("LOFT_TIMEOUT", "300")
+        .env("LOFT_NO_CACHE", "1")
+        .env("LOFT_NATIVE_LEAK_CHECK", "1")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("spawn loft");
+    let _ = fa::remove_dir_all(&dir);
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// A lazy driver whose frames hold a store and a text when it faults, two hundred times: each
+/// fault ends the driver call, the program goes on, and the next fetch inserts.
+const DRIVER_FAULTS: &str = r#"
+struct Row { id: integer, nm: text }
+struct Big { v: vector<integer> }
+struct World { rows: hash<Row[id]> = [] }
+fn lazy_fetch(coll: hash<Row[id]>, source: text, key_int: integer, key_text: text) -> integer {
+  mine = "driver {key_int} {source}";
+  b = Big { v: [for i in 0..100 { i }] };
+  assert(key_int != 1, "driver faults holding {mine} {len(b.v)}");
+  coll += [Row { id: key_int, nm: "ok-{key_int}" }];
+  1
+}
+fn main() {
+  w = World { };
+  _ = store_bind_lazy(w.rows, "duckdb:teardown");
+  misses = 0;
+  for _i in 0..200 { if w.rows[1] == null { misses += 1; } }
+  two = w.rows[2];
+  println("{misses} {two.nm}");
+}
+"#;
+
+/// `@C196` — a fault that abandons a lazy driver call releases, at that call's end, every store
+/// the call made and did not free: teardown, as a process exit is, and no run-time decision
+/// about an owner.  On a build without the release the abandoned frames' stores outlive them:
+/// two hundred `Big` stores at the program's exit, a leak the exit report names.  The test
+/// runner's half is `tests/c_emit.rs`
+/// (`a_halted_c_test_releases_the_stores_its_frames_made`).
+///
+/// @falsified-at fb0a76340e + this change and the C driver sweep (`loft_lazy.h`, the store loop
+/// after the `setjmp`) disabled: `200 stores not freed at program exit: kt=103 Big×200` on
+/// `--native`; with `lazy_watch_end`'s free loop disabled, the same on `--interpret`.
+#[test]
+fn a_fault_releases_what_the_abandoned_call_made_on_both_backends() {
+    let mut backends = vec!["--interpret"];
+    if have_rustc() {
+        backends.push("--native");
+    }
+    for backend in &backends {
+        let (code, stdout, stderr) = run_leak_checked(&[*backend], DRIVER_FAULTS, "drv");
+        assert!(
+            code == 0 && stdout.contains("200 ok-2"),
+            "[{backend}] driver program: exit {code}\nstdout: {stdout}\nstderr: {stderr}"
+        );
+        assert!(
+            !stderr.contains("not freed"),
+            "[{backend}] a contained driver fault left its stores behind\nstderr: {stderr}"
+        );
+    }
+}

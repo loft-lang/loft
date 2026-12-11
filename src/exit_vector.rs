@@ -101,7 +101,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
 pub(crate) fn own_return_buffer(data: &Data, d_nr: u32) -> Option<u16> {
     let def = data.def(d_nr);
     let idx = def.hidden_return_buffer_attr()?;
-    let name = &def.attributes().get(idx)?.name;
+    let name = def.attributes().get(idx)?.var_name();
     let v = def.variables().var(name);
     (v != u16::MAX && def.variables().is_argument(v)).then_some(v)
 }
@@ -248,7 +248,7 @@ fn find_mints(
         if let Value::Call(d, args) = stmt.unspan()
             && *d == ops.database
             && let [Value::Var(vdb), Value::Int(wtp)] = args.as_slice()
-            && function.name(*vdb).starts_with("__vdb_")
+            && function.label(*vdb).starts_with("__vdb_")
             && let Ok(wtp) = u16::try_from(*wtp)
             && let Some(next) = stmts.get(i + 1)
             && let Value::Set(v, init) = next.unspan()
@@ -298,7 +298,7 @@ fn wrapper_holds(data: &Data, function: &Function, vdb: u16, v: u16) -> bool {
         .def(*td)
         .attributes()
         .iter()
-        .filter(|a| !a.name.starts_with("__"));
+        .filter(|a| !a.label().starts_with("__"));
     let Some(field) = fields.next() else {
         return false;
     };

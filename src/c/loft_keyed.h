@@ -435,7 +435,7 @@ static void loft_show_refs(loft_cx *cx, loft_text *s, const loft_ref *e, uint32_
         }
         /* `@FR-F-Render-Ref` — a keyed element's segment is its POSITION in this list. */
         loft_rr_push_index(cx, i);
-        f(cx, s, e[i], fmt, ind + 1);
+        loft_show_nested(cx, s, f, e[i], fmt, ind + 1);
         loft_rr_pop(cx);
     }
     if (pretty) loft_push_char(cx, s, ' ');
@@ -1161,27 +1161,6 @@ static loft_ref loft_new_child_rec(loft_cx *cx, const loft_tdesc *T, uint16_t tp
     loft_fill(cx, db, image, n);
     loft_set_u32(cx, loft_store_of(cx, f), f.rec, f.pos, rec);
     return db;
-}
-
-/* OpCopyClosure (Stores::copy_closure_record, `src/database/closure_share.rs`): a fn-ref read out of
- * a struct field and kept, as a copy of the `tp` closure record at `src` in a fresh store.  Every
- * capture is shared; each store an OWNED slot (`owned`, the byte positions the generator listed
- * from `Stores::owned_capture_slots`) names gains one share, so the copy and its source each
- * release it once.  The only writer of `closure_shares` that raises it. */
-static loft_ref loft_copy_closure(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref src, const uint16_t *owned,
-                                  uint32_t n) {
-    if (src.store_nr == 0xFFFF || src.rec == 0) return loft_ref_null(cx);
-    loft_ref to = loft_ref_null(cx);
-    loft_database_typed(cx, &to, T[tp].size, tp);
-    loft_copy_bytes(cx, to, 0, src, 0, T[tp].size);
-    loft_copy_claims(cx, T, tp, src, to);
-    for (uint32_t i = 0; i < n; i++) {
-        loft_ref held = loft_get_dbref(cx, to, owned[i]);
-        if (held.store_nr != 0xFFFF && held.rec != 0 && held.store_nr < cx->nstores
-            && cx->stores[held.store_nr].live)
-            cx->stores[held.store_nr].closure_shares++;
-    }
-    return to;
 }
 
 /* OpSetChildRec (Stores::set_child_rec, `@FR-B-OutOfLine`): write the `tp` value `src` into the

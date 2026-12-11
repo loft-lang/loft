@@ -1,4 +1,4 @@
-uncarried	10
+uncarried	12
 port	selfhost/src/scope.loft
 port	selfhost/src/scope_free_vars.loft
 port	selfhost/src/scope_scan_set.loft

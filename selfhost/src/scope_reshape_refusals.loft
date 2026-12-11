@@ -16,8 +16,6 @@
 // hold any, every heap value it is handed may be grown or removed from.
 //
 // Where the port differs from Rust:
-// - producer (1) runs the copy rule's walk not at all: a droppable plain bind written through,
-//   or read after its place is written (`its plain bind gives it its own copy`), is not refused;
 // - producer (1)'s walk is `scope_view_walk`'s, which spares less than Rust's (that file's
 //   header): a sparing it lacks shows as a program the port refuses and Rust compiles;
 // - the image does not carry `is_amp_container_link`, so a `&` container link counts as a plain
@@ -617,7 +615,7 @@ fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPla
   } else {
     g = scope_fn::name(cx.f, via);
     to = "`{g}`";
-    fname = if !known { to } else if cdef.name.starts_with("n___lambda_") { "the lambda `{g}` holds" } else { "`{cgen_names::original_name(cdef)}`, which `{g}` holds," };
+    fname = if !known { to } else if ir::def_label(cdef).starts_with("n___lambda_") { "the lambda `{g}` holds" } else { "`{cgen_names::original_name(cdef)}`, which `{g}` holds," };
   }
   cparam = if known && !captured && k < len(cdef.attributes) { "`{cdef.attributes[k]!.name}`" } else { "`{cname}`" };
   vparam = if known && j < len(cdef.attributes) { "`{cdef.attributes[j]!.name}`" } else { "the reference" };
@@ -693,7 +691,11 @@ fn has_fn_var(f: ir::Function) -> boolean {
 // `Data::display_type_name`, for the types a view can have: a struct or enum by the name its
 // author wrote, a collection by its element.
 fn type_display(b: ir::Bundle, t: ir::TypeT) -> text {
-  match scope_fn::base(t) {
+  match t {
+    TyOptional { inner } => return "{type_display(b, inner)}?",
+    _ => {}
+  }
+  match t {
     TyReference { n } => def_display(b, n),
     TyEnum { n } => def_display(b, n),
     TyVector { inner } => "vector<{type_display(b, inner)}>",
@@ -763,7 +765,29 @@ fn no_collection(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolean 
 fn view_refusals(cx: Ctx, line: integer, out: vector<scope_param_handoff::HandoffRefusal>) {
   b = cx.b;
   f = cx.f;
-  ends = scope_view_walk::view_ends(b, cx.body, f, cx.dmap, cx.defs, line);
+  ends = scope_view_walk::view_ends(b, cx.body, f, cx.dmap, cx.defs, line, false);
+  // `@FR-H-View-Drop`, `@FR-B-Copy` — a plain bind of a droppable that is written through, or
+  // whose place is written while it is used, would be COPIED there, and that copy is the one
+  // this refusal exists to stop.  So the walk runs a second time with the copy rule's set, in
+  // a function that holds a droppable at all, for the views the disturbances above did not
+  // already end: a view both reach keeps the disturbance's message.
+  holds_droppable = false;
+  for v in f.variables {
+    if !holds_droppable && owns_droppable_settled(b, v.type_def[0] ?? ir::TyVoid) {
+      holds_droppable = true;
+    }
+  }
+  if holds_droppable && (env_variable("LOFT_NO_COPY_RULE") ?? "") == "" {
+    seen: vector<boolean> = [for _ in 0..scope_fn::count(f) { false }];
+    for e in ends {
+      seen[e.view] = true;
+    }
+    for e in scope_view_walk::view_ends(b, cx.body, f, cx.dmap, cx.defs, line, true) {
+      if !seen[e.view]! && (e.d.cause == scope_view_walk::WRITTEN || e.d.cause == scope_view_walk::WRITTEN_THROUGH) {
+        ends += [e];
+      }
+    }
+  }
   // In line order, then by view.
   for i in 1..len(ends) {
     j = i;
@@ -778,14 +802,25 @@ fn view_refusals(cx: Ctx, line: integer, out: vector<scope_param_handoff::Handof
     view = e.view;
     d = e.d;
     nm = scope_fn::name(f, view);
-    amp = !nm.starts_with("_plink") && !nm.starts_with("__vplace") && (f.variables[view]!.amp_link || is_place_link(f, view));
+    amp = !scope_fn::fn_label(f, view).starts_with("_plink") && !scope_fn::fn_label(f, view).starts_with("__vplace") && (f.variables[view]!.amp_link || is_place_link(f, view));
+    nm = scope_fn::written_name(f, view);
     vt = f.variables[view]!.type_def[0] ?? ir::TyVoid;
-    drops = opt_vr_leaves::owns_droppable(b, vt);
+    drops = owns_droppable_settled(b, vt);
     copy_event = d.cause == scope_view_walk::WRITTEN || d.cause == scope_view_walk::WRITTEN_THROUGH;
-    if (!amp && !drops) || (amp && copy_event) || copy_event {
+    if (!amp && !drops) || (amp && copy_event) {
       continue;
     }
-    container = scope_fn::name(f, d.container);
+    container = scope_fn::written_name(f, d.container);
+    tp = type_display(b, vt);
+    // `@FR-B-Copy` × `@FR-H-View-Drop` — a plain bind that is written through, or whose place is
+    // written while it is used, holds a copy of its own; for a droppable that copy cannot exist,
+    // so the program is refused at the write, and the `&` spelling that keeps the value in its
+    // place is the way out.
+    if copy_event {
+      event = if d.cause == scope_view_walk::WRITTEN_THROUGH { "is written through here" } else { "is read after `{container}` is written here" };
+      out += [scope_param_handoff::HandoffRefusal { file: cx.file, line: d.line, message: "`{nm}` {event}, so its plain bind gives it its own copy of `{tp}`, and a copy of a value that owns a resource is a second structure releasing that resource a second time. Bind it with `&` to work on the value in `{container}`" }];
+      continue;
+    }
     ct = opt_vr_fnvalue::peeled(f.variables[d.container]!.type_def[0] ?? ir::TyVoid);
     record_per_element = match scope_fn::base(ct) { TyHash => true, TyIndex => true, TyRadix => true, TyTrie => true, _ => false };
     cause = if d.rebuilt || (record_without_collection(b, ct) && d.cause == scope_view_walk::RESHAPED) { scope_view_walk::OVERWRITTEN } else { d.cause };
@@ -816,7 +851,6 @@ fn view_refusals(cx: Ctx, line: integer, out: vector<scope_param_handoff::Handof
       what = "overwrite the part of `{container}` that holds `{nm}`";
       why = "the write releases what the old value owned, so a write through `{nm}` would no longer reach `{container}`";
     }
-    tp = type_display(b, vt);
     if !amp {
       why = "`{nm}` would be given its own copy of `{tp}`, and a copy of a value that owns a resource is a second structure releasing that resource a second time";
     }
@@ -871,4 +905,15 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_param_hand
     }
   }
   out
+}
+
+// `@FR-H-View-Drop` — the refusal asks after the parse unit settled every fn field, so a struct
+// whose closure captured a store owns a droppable (loft#2879).  `LOFT_NO_SETTLED_REFUSAL=1`
+// asks the unsettled answer (`Parser::check_reshape_under_reference`).
+fn owns_droppable_settled(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  if env_variable("LOFT_NO_SETTLED_REFUSAL") != null {
+    opt_vr_leaves::owns_droppable_unsettled(b, t)
+  } else {
+    opt_vr_leaves::owns_droppable(b, t)
+  }
 }

@@ -1736,12 +1736,6 @@ impl Stores {
         if self.orphan_if_frame_held(db.store_nr) {
             return;
         }
-        // loft#2273 — a store a closure COPY shares with its source record is released by the
-        // last of them; this free only takes one share back.  The one use of that count:
-        // `closure_share.rs` says why there is no other.
-        if self.release_closure_share(db.store_nr) {
-            return;
-        }
         let al = db.store_nr;
         if !self.evacuated.is_empty() {
             self.evacuated.retain(|((old, _), _)| old.store_nr != al);
@@ -3245,7 +3239,6 @@ impl Stores {
             evacuated: Vec::new(),
             owed: super::upgrade::Owed::default(),
             upgrade_routines: self.upgrade_routines.clone(),
-            closure_shares: super::closure_share::ClosureShares::default(),
             lazy_driver_allocs: None,
             files: Vec::new(),
             max: (self.allocations.len() + scratch_stores) as u16,
@@ -3281,6 +3274,7 @@ impl Stores {
             const_texts: self.const_texts.clone(),
             last_json_errors: Vec::new(),
             child_copies: Vec::new(),
+            copy_eager: 0,
             child_copy_depth: 0,
             child_releases: Vec::new(),
             child_release_depth: 0,
@@ -3792,15 +3786,24 @@ impl Stores {
             "keystone element count disagrees with the vector length header (tp={tp})"
         );
         for child in children {
-            self.copy_claims(
-                &child.child,
-                &DbRef {
-                    store_nr: to.store_nr,
-                    rec: into,
-                    pos: child.child.pos,
-                },
-                child.child_tp,
-            );
+            let into = DbRef {
+                store_nr: to.store_nr,
+                rec: into,
+                pos: child.child.pos,
+            };
+            self.copy_element(&child.child, &into, child.child_tp);
+        }
+    }
+
+    /// The claims of one collection element.  `@FR-F-Render-Child` — the element's walk is
+    /// left to [`Self::copy_claims`]'s loop, so data nested through vectors takes no stack per
+    /// level; it runs now while a record whose group views are indexed after its fields
+    /// (`relink_group_views`) is being copied, since the views read what the elements hold.
+    fn copy_element(&mut self, from: &DbRef, into: &DbRef, tp: u16) {
+        if self.copy_eager > 0 {
+            self.copy_claims(from, into, tp);
+        } else {
+            self.child_copies.push((*from, *into, tp));
         }
     }
 
@@ -3881,7 +3884,7 @@ impl Stores {
                 size,
             );
             self.store_mut(to).set_u32_raw(into, 8 + 4 * i, new);
-            self.copy_claims(
+            self.copy_element(
                 &DbRef {
                     store_nr: rec.store_nr,
                     rec: elm,
@@ -4194,6 +4197,12 @@ impl Stores {
     /// which is the state the source settled to (`(Col-Group-Dup)`).  A view displaces by
     /// unlinking only, so nothing the owner holds is freed.  A record type with no group
     /// has no field naming a sibling and returns at once.
+    fn has_group_views(&self, tp: u16) -> bool {
+        matches!(&self.types[tp as usize].parts,
+            Parts::Struct(fields) | Parts::EnumValue(_, fields)
+                if fields.iter().any(|f| !f.other_indexes.is_empty()))
+    }
+
     fn relink_group_views(&mut self, to: &DbRef, tp: u16) {
         let (Parts::Struct(fields) | Parts::EnumValue(_, fields)) = &self.types[tp as usize].parts
         else {
@@ -4264,6 +4273,10 @@ impl Stores {
         if !self.type_owns_heap(tp) {
             return;
         }
+        // A record with group views indexes them over its copied fields below, so the
+        // elements those fields hold are copied before that, not left to the loop.
+        let eager = self.has_group_views(tp);
+        self.copy_eager += u32::from(eager);
         // Index by `i`, re-borrowing the row per field rather than cloning `fields`
         // on every record copy.
         for i in 0..n {
@@ -4295,6 +4308,7 @@ impl Stores {
             }
             self.copy_claims(&from, &into, f.content);
         }
+        self.copy_eager -= u32::from(eager);
         self.relink_group_views(to, tp);
         self.lease_if_file(to, tp);
     }
@@ -8378,6 +8392,22 @@ impl Stores {
         tp: u16,
         store_nr: u16,
     ) {
+        // An enum field: a byte that names no variant reads as null
+        // (`@FR-S-Paged`), and a variant's payload is its fields at the same position, as
+        // `copy_claims` walks it (loft#2178).
+        if let Parts::Enum(values) = &self.types[tp as usize].parts {
+            let store = &mut self.allocations[store_nr as usize];
+            let byte = store.get_byte(dst_rec, dst_fb, 0);
+            if byte != 255 && usize::try_from(byte).is_ok_and(|b| b > values.len()) {
+                store.set_byte(dst_rec, dst_fb, 0, 0);
+            }
+            if let Some(variant) = self.enum_variant_at(tp, store_nr, dst_rec, dst_fb) {
+                self.relocate_ptr_fields(
+                    reader, dst_rec, dst_fb, src_rec, src_fb, variant, store_nr,
+                );
+            }
+            return;
+        }
         let fields = match &self.types[tp as usize].parts {
             Parts::Struct(f) | Parts::EnumValue(_, f) => f.clone(),
             _ => return,
@@ -8408,7 +8438,8 @@ impl Stores {
                     } else {
                         0
                     };
-                    let new_sub = self.copy_flat_subrecord(reader, src_sub, store_nr, esz);
+                    let new_sub =
+                        self.copy_flat_subrecord(reader, src_sub, store_nr, esz, ftp == 5);
                     self.allocations[store_nr as usize].set_u32_raw(dst_rec, dst_off, new_sub);
                 }
             } else if matches!(
@@ -8417,12 +8448,8 @@ impl Stores {
             ) {
                 // Inline nested struct: same records, deeper bases.
                 self.relocate_ptr_fields(reader, dst_rec, dst_off, src_rec, src_off, ftp, store_nr);
-            } else if let Some(variant) = self.enum_variant_at(ftp, store_nr, dst_rec, dst_off) {
-                // An enum: its payload is the variant's fields at the same position, as
-                // `copy_claims` walks it (loft#2178).
-                self.relocate_ptr_fields(
-                    reader, dst_rec, dst_off, src_rec, src_off, variant, store_nr,
-                );
+            } else if matches!(self.types[ftp as usize].parts, Parts::Enum(_)) {
+                self.relocate_ptr_fields(reader, dst_rec, dst_off, src_rec, src_off, ftp, store_nr);
             } else if let Parts::Vector(elem_tp) = self.types[ftp as usize].parts {
                 // vector<struct>: copy the inner record + recurse each element.
                 let src_sub = self.src_ptr(reader, dst_rec, dst_off, src_rec, src_off, store_nr);
@@ -8523,7 +8550,9 @@ impl Stores {
     ///
     /// 0 — the field reads as absent — for a source the image does not hold whole, or whose
     /// length runs past its own record: the copy never claims more than its source holds, and
-    /// the length it keeps never names bytes the copy did not take (loft#2177).
+    /// the length it keeps never names bytes the copy did not take (loft#2177).  A `text`
+    /// whose bytes are not UTF-8 reads as absent too (`@FR-S-Sound`, as the whole-image walk
+    /// refuses it).
     #[cfg(paged_store)]
     fn copy_flat_subrecord<P: crate::paged_reader::PageProvider>(
         &mut self,
@@ -8531,6 +8560,7 @@ impl Stores {
         src_rec: u32,
         store_nr: u16,
         elem_size: u32,
+        text: bool,
     ) -> u32 {
         // loft#783 — the size word (fld 0) and the length (fld 4) are ADJACENT, and every
         // flat sub-record needs both. Read as ONE 8-byte request instead of two 4-byte
@@ -8570,8 +8600,6 @@ impl Stores {
         } else {
             ssz
         };
-        let new = self.allocations[store_nr as usize].claim(want.max(2));
-        self.allocations[store_nr as usize].zero_fill(new);
         // loft#729 — fetch the record's body ONCE, then unpack it locally.
         // Reading it word by word issued one `resolve` per 4 bytes: on a real
         // 162 MB store a single 42-key viewport made 1 073 065 of them and
@@ -8587,6 +8615,20 @@ impl Stores {
         } else {
             reader.resolve(u64::from(src_rec) * 8 + 4, body)
         };
+        if text {
+            let bytes = if wordwise {
+                reader.str_bytes(src_rec)
+            } else {
+                buf.get(4..4 + head_len as usize)
+                    .map(<[u8]>::to_vec)
+                    .unwrap_or_default()
+            };
+            if std::str::from_utf8(&bytes).is_err() {
+                return 0;
+            }
+        }
+        let new = self.allocations[store_nr as usize].claim(want.max(2));
+        self.allocations[store_nr as usize].zero_fill(new);
         let mut sf = 4u32;
         while sf + 4 <= want * 8 {
             let i = (sf - 4) as usize;
@@ -8613,7 +8655,7 @@ impl Stores {
         store_nr: u16,
     ) -> u32 {
         let esize = u32::from(self.size(elem_tp));
-        let new_inner = self.copy_flat_subrecord(reader, src_inner, store_nr, esize);
+        let new_inner = self.copy_flat_subrecord(reader, src_inner, store_nr, esize, false);
         let length = reader.u32_at(src_inner, 4);
         if esize == 0 || new_inner == 0 {
             return new_inner;

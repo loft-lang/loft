@@ -349,7 +349,7 @@ fn disturbance_walk(e: el::El, vars: el_vars::Vars, node: ir::Node, concrete: bo
 fn mint_loop_step_var(vars: el_vars::Vars, for_var: integer, pos: ir::Position) -> integer {
   tp = el_vars::tp(vars, for_var);
   name = "__cur_{el_vars::name_of(vars, for_var)}#@{pos.line}:{pos.pos}";
-  step = el_vars::add_variable(vars, name, tp);
+  step = el_vars::add_variable(vars, name, tp, el_vars::Made);
   el_vars::set_defined(vars, step);
   el_vars::set_skip_free(vars, step, "apply_loop_item_split");
   if !vars.loop_vars.contains(step) {
@@ -462,7 +462,7 @@ pub fn resume_by_key_step(
   ops += [keys, ir::NdInt { n: len(f_nrs) }];
   for fnr in f_nrs {
     ktp = tps[fnr#index]!;
-    v = el_vars::add_variable(vars, "{base}#at{fnr#index}@{pos.line}:{pos.pos}", ktp);
+    v = el_vars::add_variable(vars, "{base}#at{fnr#index}@{pos.line}:{pos.pos}", ktp, el_vars::Made);
     el_vars::set_defined(vars, v);
     init = el_convert::null_of(e, el_types::base(ktp)) ?? ir::NdNull;
     setup += [el_ir::v_set(v, init)];
@@ -535,7 +535,7 @@ pub fn resume_range(
       return plain;
     }
     ftp = el::def(e, el_d).attributes[fa]!.typedef[0]!;
-    v = el_vars::add_variable(vars, "{base}#end{i}@{pos.line}:{pos.pos}", ftp);
+    v = el_vars::add_variable(vars, "{base}#end{i}@{pos.line}:{pos.pos}", ftp, el_vars::Made);
     el_vars::set_defined(vars, v);
     setup += [el_ir::v_set(v, new_args[end_from + i]!)];
     new_args[end_from + i] = ir::NdVar { n: v };

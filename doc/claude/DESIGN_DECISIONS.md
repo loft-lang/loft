@@ -43,6 +43,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C159](DESIGN_DECISIONS_VALUES.md#c159--a-field-that-would-contain-its-host-is-laid-out-out-of-line-with-an-inline-fields-values) — A field that would contain its host is laid out out of line, with an inline field's values
 - [C160](DESIGN_DECISIONS_VALUES.md#c160--e-discharges-a-τ-with-no-default-the-value-or-a-halt-that-names-it) — `e!` discharges a `τ?` with no default: the value, or a halt that names it
 - [C171](DESIGN_DECISIONS_VALUES.md#c171--a-null-text-is-an-identity-never-a-content) — A null text is an identity, never a content
+- [C198](DESIGN_DECISIONS_VALUES.md#c198--a-value-struct-parameter-is-the-arguments-value--is-the-link) — A value-struct parameter is the argument's value; `&` is the link
 
 ## Binding, ownership and closures — [DESIGN_DECISIONS_OWNERSHIP.md](DESIGN_DECISIONS_OWNERSHIP.md)
 
@@ -139,6 +140,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C148](DESIGN_DECISIONS_FAILURE.md#c148--a-parsed-value-carries-its-own-parse-errors-wherever-the-whole-value-goes) — A parsed value carries its own parse errors, wherever the whole value goes
 - [C142](DESIGN_DECISIONS_FAILURE.md#c142--a-null-inside-a--hole-renders-plain-null-never-the-reason-it-is-null) — A null inside a `{…}` hole renders plain `null`, never the reason it is null
 - [C155](DESIGN_DECISIONS_FAILURE.md#c155--a-tail-self-call-the-frame-cannot-jump-stays-a-call-with-a-warning-never-silently) — A tail self-call the frame cannot jump stays a call with a warning, never silently
+- [C196](DESIGN_DECISIONS_FAILURE.md#c196--a-fault-that-abandons-a-call-releases-what-that-call-made-at-the-calls-end-teardown-not-a-decision-about-an-owner) — A fault that abandons a call releases what that call made, at the call's end: teardown, not a decision about an owner
 
 ## Backends, execution and libraries — [DESIGN_DECISIONS_PLATFORM.md](DESIGN_DECISIONS_PLATFORM.md)
 
@@ -174,4 +176,5 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C173](DESIGN_DECISIONS_PLATFORM.md#c173--a-library-loads-from-what-the-run-says-then-what-the-project-declares-then-what-lies-in-a-directory) — A library loads from what the run says, then what the project declares, then what lies in a directory
 - [C178](DESIGN_DECISIONS_PLATFORM.md#c178--every-loader-walks-what-it-loads-so-no-access-tests-a-length-a-write-tests-a-lock-only-where-a-lock-set-at-run-time-can-reach-it) — Every loader walks what it loads, so no access tests a length; a write tests a lock only where a lock set at run time can reach it
 - [C179](DESIGN_DECISIONS_PLATFORM.md#c179--lock-is-removed-a-value-is-made-read-only-by-const-refused-when-the-program-is-built) — `#lock` is removed: a value is made read-only by `const`, refused when the program is built
+- [C197](DESIGN_DECISIONS_PLATFORM.md#c197--file_map-trusts-other-programs-not-to-change-the-file-while-its-vector-lives) — `file_map` trusts other programs not to change the file while its vector lives
 - [C180](DESIGN_DECISIONS_OWNERSHIP.md#c180--a-closure-that-outlives-the-owner-of-a-parameter-it-captured-takes-that-store-over) — A closure that outlives the owner of a parameter it captured takes that store over

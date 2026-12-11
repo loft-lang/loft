@@ -308,7 +308,7 @@ pub(crate) fn exclusive_vector(data: &Data, d_nr: u32, whole: &Value, t: u16) ->
             .is_some_and(|a| a.work_buffer)
             || def
                 .hidden_return_buffer_attr()
-                .is_some_and(|i| vars.var(&def.attributes()[i].name) == t);
+                .is_some_and(|i| vars.var(def.attributes()[i].var_name()) == t);
         if !hidden {
             return false;
         }

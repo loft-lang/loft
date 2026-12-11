@@ -393,7 +393,7 @@ fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::
 
 // port: arm_lift.rs fn is_discharge_hoist
 pub fn is_discharge_hoist(f: ir::Function, v: integer) -> boolean {
-  nm = scope_fn::name(f, v);
+  nm = scope_fn::fn_label(f, v);
   nm.starts_with("__ncc_") || nm.starts_with("_ncr_")
 }
 
@@ -1103,7 +1103,7 @@ fn heap_call_return(b: ir::Bundle, val: ir::Node) -> ir::TypeT? {
 
 // port: args.rs fn is_ref_materialisation
 fn writes_work_ref(op: ir::Node, f: ir::Function) -> boolean {
-  match op { NdSet { var } => scope_fn::name(f, var).starts_with("__ref_"), _ => false }
+  match op { NdSet { var } => scope_fn::fn_label(f, var).starts_with("__ref_"), _ => false }
 }
 
 fn is_ref_materialisation(b: ir::Bundle, v: ir::Node, f: ir::Function) -> boolean {
@@ -1575,7 +1575,7 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
   is_p179 = k >= 2;
   for op in items[0..k - 1] {
     match op {
-      NdSet { var } => if !scope_fn::name(f, var).starts_with("__lift_") { is_p135 = false; },
+      NdSet { var } => if !scope_fn::fn_label(f, var).starts_with("__lift_") { is_p135 = false; },
       _ => { is_p135 = false; }
     }
     if !is_ref_materialisation(b, op, f) {

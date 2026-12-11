@@ -421,7 +421,7 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
       }
       locals = opt_vr_locals::value_locals_in(b, ops, caller, vr, admitted2, sp2);
       own_d = if admitted2[caller]! >= 0 { caller } else { -1 };
-      c = opt_vr_shape::Ctx { b: b, ops: ops, d: caller, admitted: admitted2, params: vr.params, locals: locals, own: own_d, sites: vr.sites, sp: sp2 };
+      c = opt_vr_shape::Ctx { b: b, ops: ops, d: caller, admitted: admitted2, params: vr.params, locals: locals, own: own_d, sites: vr.sites, sp: sp2, binds: opt_vr_shape::binds_of_body(b, caller) };
       // A twinned plan's operand sites keep the record form (`value_records_twinned`).
       top = if own_d >= 0 { opt_vr_sites::POS_TAIL } else { opt_vr_sites::POS_OPERAND };
       if twin_sites {

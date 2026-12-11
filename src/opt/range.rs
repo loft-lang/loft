@@ -449,7 +449,7 @@ fn call_range<F: RangeFacts + ?Sized>(
     let mut rv2 = Ranges::default();
     let mut key: Vec<Option<Range>> = Vec::with_capacity(args.len());
     for (at, arg) in attrs.iter().zip(args) {
-        let p = vars.var(&at.name);
+        let p = vars.var(at.var_name());
         if p == u16::MAX {
             return None;
         }
@@ -1586,7 +1586,7 @@ fn local_blocker<F: RangeFacts + ?Sized>(
         .collect();
     if !steps.is_empty() {
         let name = vars.name(nr);
-        if name.contains("#index") || name.starts_with("_index") {
+        if name.contains("#index") || vars.label(nr).starts_with("_index") {
             return "a counter whose range has an unranged end";
         }
         // A step by literals only (`n += 1`) is bounded by its loop's trips; a step by

@@ -210,7 +210,7 @@ fn trace_copy_verdicts(
     data: &Data,
     out: &HashMap<u16, Disturbance>,
 ) {
-    let d_nr = data.def_nr(&function.name);
+    let d_nr = data.fn_def_nr(function);
     let fname = if d_nr == u32::MAX {
         function.name.clone()
     } else {
@@ -220,7 +220,7 @@ fn trace_copy_verdicts(
         .iter()
         .filter(|(v, d)| {
             matches!(d.cause, ViewCause::Written | ViewCause::WrittenThrough)
-                && !function.name(**v).starts_with('_')
+                && !function.label(**v).starts_with('_')
         })
         .map(|(v, d)| {
             format!(
@@ -410,7 +410,7 @@ pub(super) fn copy_rule_locals(
 /// Not a `&` link, a loop variable (`@FR-I-Item`), a match capture (`@FR-P-Cap-View`) or
 /// anything else the lowering bound for itself.
 pub(super) fn plain_bind(f: &Function, v: u16, rhs: &Value) -> bool {
-    (f.author_binds.contains(&v) || !f.name(v).starts_with('_') && !f.is_compiler_generated(v))
+    (f.author_binds.contains(&v) || !f.label(v).starts_with('_') && !f.is_compiler_generated(v))
         && !matches!(f.tp(v).base(), Type::RefVar(_))
         && !is_place_link(f, v)
         && !f.is_amp_link(v)
@@ -479,9 +479,9 @@ pub(super) fn collect_views_to_materialise(
     }
     crate::rewrite_census::fired("R-WriteBack", spared.len());
     out.retain(|v, _| {
-        !function.name(*v).starts_with("_plink")
-            && !function.name(*v).starts_with("__vplace")
-            && !function.name(*v).starts_with("__ref_")
+        !function.label(*v).starts_with("_plink")
+            && !function.label(*v).starts_with("__vplace")
+            && !function.label(*v).starts_with("__ref_")
     });
     if crate::env_once!(std::env::var_os("LOFT_TRACE_COPY_VERDICT").is_some()) {
         trace_copy_verdicts(code, function, data, &out);
@@ -526,6 +526,9 @@ pub(super) struct ViewWalk<'a> {
     call_opaque: bool,
     function: &'a Function,
     data: &'a Data,
+    /// The member puts that only fill an absent member ([`absent_member_fills`]), found once
+    /// over the whole body: the walk hands an `if`'s arm over without its guard.
+    absent_fills: HashSet<*const Value>,
     /// One frame per open block: the views the block OWNS, and the container each one views.
     /// A view dies when the block that owns its VARIABLE closes — which is where the variable
     /// was first bound, not necessarily where this binding was written (see `bound_at`).
@@ -821,7 +824,7 @@ impl ViewWalk<'_> {
         } else {
             (HashMap::default(), HashMap::default())
         };
-        let d_nr = data.def_nr(&function.name);
+        let d_nr = data.fn_def_nr(function);
         let param_aliases: HashMap<u16, Vec<u16>> = (0..function.count())
             .filter(|&v| function.is_argument(v))
             .filter_map(|v| {
@@ -833,6 +836,7 @@ impl ViewWalk<'_> {
             call_opaque: false,
             function,
             data,
+            absent_fills: absent_member_fills(code, data),
             open: vec![seeds.to_vec()],
             bound_at: seeds.iter().map(|(v, _, _)| (*v, 0)).collect(),
             view_keys: HashMap::default(),
@@ -1053,7 +1057,7 @@ impl ViewWalk<'_> {
                     let mut payloads = Vec::new();
                     rhs.walk(&mut |n| {
                         if let Value::Set(p, _) = n
-                            && self.function.name(*p).starts_with("_mv_")
+                            && self.function.label(*p).starts_with("_mv_")
                         {
                             payloads.push(*p);
                         }
@@ -1578,7 +1582,13 @@ impl ViewWalk<'_> {
         }
         // A growth ends the views deeper than the container it grows (`shake_places_keyed`).
         self.disturb_grown(stmt);
-        let mut established = established_stores(stmt, self.function, self.data, Establish::Inline);
+        let mut established = established_stores(
+            stmt,
+            self.function,
+            self.data,
+            Establish::Inline,
+            &self.absent_fills,
+        );
         if let Some(t) = self.null_released(stmt) {
             established.insert(t);
         }
@@ -1753,7 +1763,13 @@ impl ViewWalk<'_> {
         // A callee's write is a callee's shake: on loft#2349's path it lands after the reads
         // an argument completes before the call, as a growth one frame down does.
         self.shake_written_by_calls(stmt);
-        let established = established_stores(stmt, self.function, self.data, Establish::Callees);
+        let established = established_stores(
+            stmt,
+            self.function,
+            self.data,
+            Establish::Callees,
+            &self.absent_fills,
+        );
         self.shake(&established, ViewCause::Reassigned, None);
     }
 
@@ -2520,7 +2536,7 @@ impl ViewWalk<'_> {
                 // of `items` saw the copy — `len(items)` answered 1 after `items += [121]` for a
                 // fused push into a variant's vector (the unfused append happened to be spared
                 // because its field NUMBER could not be placed on the enum's type).
-                let payload_view = self.function.name(*v).starts_with("_mv_");
+                let payload_view = self.function.label(*v).starts_with("_mv_");
                 if (self.function.is_amp_container_link(*v) || payload_view)
                     && let Some((place, false)) =
                         crate::use_analysis::view_source_place_indexed(self.data, rhs)
@@ -2534,6 +2550,7 @@ impl ViewWalk<'_> {
                 }
                 if places.is_empty() {
                     self.inherit_linked_view(*v, idx, rhs);
+                    self.open_const_view(*v, idx);
                 }
                 let mut deepest: Option<u8> = None;
                 let mut index = crate::use_analysis::root_element_index(self.data, rhs);
@@ -2562,6 +2579,22 @@ impl ViewWalk<'_> {
                     self.view_index.insert(*v, i);
                 }
                 self.note_plain_bind(*v, rhs);
+            }
+        }
+    }
+
+    /// `@FR-B-View-Base` — a value read out of a top-level constant (`p = PTS[0]`) is a
+    /// projection off a borrowed base, the constant store, and binds as any projection does.
+    /// Its IR root is the `OpConstRef` call, which names no variable, so no place reaches it;
+    /// the anchor its deps name (`Function::const_views`) stands for the base.  Nothing can
+    /// disturb a constant, so the copy rule's own events (a write through the bind, an identity
+    /// comparison) are the ones that reach such a view.
+    fn open_const_view(&mut self, v: u16, idx: usize) {
+        for anchor in self.function.tp(v).depend() {
+            if self.function.const_views.contains(&anchor)
+                && !self.open[idx].contains(&(v, anchor, ANY_FIELD))
+            {
+                self.open[idx].push((v, anchor, ANY_FIELD));
             }
         }
     }
@@ -3369,6 +3402,36 @@ fn slot_self_var(stmt: &Value, data: &Data, function: &Function) -> Option<u16> 
     if ambiguous { None } else { found }
 }
 
+/// `@FR-B-Copy`, `@FR-B-Disturb` — the member puts in `code` that only FILL an ABSENT member:
+/// `if OpVectorIsNull(t.i) { t.i = v }`, the write-back of a literal built through a local
+/// tuple's member (`t.1 += [x]` builds into an accumulator seeded with `t.1`).  The guard says
+/// the member held no store, so the put releases nothing and no view rooted at the tuple ends —
+/// the accumulator itself is such a view, and ending it at its own write-back copied it and lost
+/// the append.  `LOFT_NO_ABSENT_FILL=1` reads these puts as reassignments again.
+///
+/// Every other put is left out, which keeps it a reassignment: an omission can only end a view
+/// more, never keep one alive across a release.
+fn absent_member_fills<'a>(code: &'a Value, data: &Data) -> HashSet<*const Value> {
+    let mut out: HashSet<*const Value> = HashSet::default();
+    if crate::env_once!(std::env::var_os("LOFT_NO_ABSENT_FILL").is_some()) {
+        return out;
+    }
+    code.walk(&mut |n: &'a Value| {
+        if let Value::If(cond, then, _) = n
+            && let Value::Call(d, args) = cond.unspan()
+            && data.def(*d).name() == "OpVectorIsNull"
+            && let [arg] = &args[..]
+            && let Value::TupleGet(t, i) = arg.unspan()
+            && let put @ Value::TuplePut(pt, pi, _) = then.unspan()
+            && pt == t
+            && pi == i
+        {
+            out.insert(std::ptr::from_ref(put));
+        }
+    });
+    out
+}
+
 /// Which half of [`established_stores`] to answer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Establish {
@@ -3392,6 +3455,7 @@ fn established_stores(
     function: &Function,
     data: &Data,
     which: Establish,
+    absent_fills: &HashSet<*const Value>,
 ) -> HashSet<u16> {
     let mut out: HashSet<u16> = HashSet::default();
     // @FR-L-Null — `.base()` at each of the three record tests below: a `?` is a compile-time
@@ -3408,11 +3472,15 @@ fn established_stores(
     // inline or in a callee it is passed on to, installs a new store in the caller's slot and
     // releases the one its views name.  Asked of `.base()`, which keeps the `&`, a view of a
     // `&` parameter's field survived `s = fresh()` and read the released record (loft#2358).
+    // @FR-B-Copy — a TUPLE local holding a heap member is a container as well: its members
+    // are places a view reads (`use_analysis::projection_place_of`), and a rebind releases them.
     let note = |v: u16, out: &mut HashSet<u16>| {
         if (matches!(
             function.tp(v).peel_link(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
-        ) || crate::data::is_collection(function.tp(v).peel_link()))
+        ) || crate::data::is_collection(function.tp(v).peel_link())
+            || matches!(function.tp(v).peel_link().base(), Type::Tuple(elems)
+                if elems.iter().any(crate::data::is_dbref)))
             && !function.is_compiler_generated(v)
         {
             out.insert(v);
@@ -3450,14 +3518,28 @@ fn established_stores(
                 note(*t, &mut out);
             }
         }
+        // A heap member put (`t.0 = H { … }`) releases the member it replaces: every view
+        // rooted at the tuple ends, as at a rebind of the whole (the member index is not part
+        // of a tuple place, `use_analysis::projection_place_of`).  A put that only FILLS an
+        // absent member replaces nothing ([`absent_member_fills`]).
+        Value::TuplePut(t, i, _)
+            if matches!(function.tp(*t).peel_link().base(), Type::Tuple(elems)
+                if elems.get(usize::from(*i)).is_some_and(crate::data::is_dbref))
+                && !absent_fills.contains(&std::ptr::from_ref(v)) =>
+        {
+            note(*t, &mut out);
+        }
         Value::Set(t, rhs) => {
             // `Set(v, Null)` is the in-place re-init prelude that PRECEDES an `OpDatabase`
             // for the same var, not an establishment of its own.
             let establishes = match rhs.unspan() {
                 Value::Var(src) => matches!(
                     function.tp(*src).base(),
-                    Type::Reference(_, _) | Type::Enum(_, true, _)
+                    Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Tuple(_)
                 ),
+                // A tuple literal gives a tuple local new members (`note` keeps the tuples
+                // holding a heap one).
+                Value::Tuple(_) => true,
                 Value::Call(f, _) => {
                     // A native's result is established as a loft body's is; a method's too.
                     let def = data.def(*f);

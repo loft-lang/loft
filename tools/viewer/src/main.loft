@@ -73,7 +73,7 @@ fn main() {
     println("  remote:  ssh -N -L {port}:127.0.0.1:{port} <host>   then open the URL locally");
 
     while true {
-        req = srv.next();
+        req = srv#next;
         if req == null { continue; }
         route(req);
     }

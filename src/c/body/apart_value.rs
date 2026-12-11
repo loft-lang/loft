@@ -32,7 +32,7 @@ impl FnWriter<'_> {
             let def = self.cx.data.def(self.d);
             self.av_rb = def
                 .hidden_return_buffer_attr()
-                .map(|i| def.variables().var(&def.attributes()[i].name));
+                .map(|i| def.variables().var(def.attributes()[i].var_name()));
             if std::env::var("LOFT_TRACE_APART").is_ok_and(|v| v != "0") {
                 eprintln!(
                     "[apart] C {}{}: {} apart, {} dead",
