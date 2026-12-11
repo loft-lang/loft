@@ -90,7 +90,7 @@ rule in FORMATTER.md, a golden test, and a verdict on its class.
 is built as a variant of the formatter and run over the trees — or, when a run over all of
 them passes a few minutes, over a subset shown to have the proportions of the whole — so the
 ruling is made on what each one changes and costs; and each premise the recommendation rests on is probed, not
-stated.  `Q1`–`Q5` are prepared this way; `Q10`, `Q11` and the comment rulings are still
+stated.  `Q1`–`Q5` and `Q10` are prepared this way; `Q11` and the comment rulings are still
 recommendations from a read of the census, and are prepared the same way before they are
 ruled.
 
@@ -147,18 +147,22 @@ others and reports whether the two rules fit that structure.
   with the whole-tree figures counted from the source:
   [q4-bodies-and-definitions.md](q4-bodies-and-definitions.md).
 - **`Q5` — which files are the exemplars?**  Files that must come through unchanged.
-  *Recommended: the list is measured — every file the formatter leaves unchanged is an
-  exemplar and stays one, kept in a file that only grows — and a file the owner names is
-  added to it as a target.*  With `Q1`–`Q4` in one variant that list is 8 files of the code
+  **Ruled (owner, 2026-12-11): the list is measured — every file the formatter leaves
+  unchanged is an exemplar and stays one, kept in a file that only grows — and a file the
+  owner names is added to it as a target.**  With `Q1`–`Q4` in one variant that list is 8 files of the code
   that is not a test (1,083 lines).  The first recommendation, the four standard-library
   files the formatter left unchanged, is withdrawn: `Q1` changes `default/03_text.loft` in
   6 places.  The same run is the first of the rulings together: they halve what the
   formatter changes in `selfhost/src` (26,300 hunks to 13,094) and add a little in
   `default/`, `lib/` and `tools/` (1,461 to 1,661): [q5-exemplars.md](q5-exemplars.md).
-- **`Q10` — a variant, literal or call too wide for the line: one field per line, or fields
-  packed to the width?**  Found while measuring `Q2`: `selfhost/src/syntax.loft` `Syn` goes
-  from 115 lines to 289 because 28 variants pass 100 columns and each is broken a field per
-  line.  `rustfmt` breaks a field per line.  Not yet prepared.
+- **`Q10` — a call, parameter list, literal or vector too wide for the line: one element per
+  line, or packed to the width?**  *Recommended: one element per line, with the vector of
+  scalars packed as now.*  The code writes a container it breaks by hand one per line 490
+  times against 31; packing elements without a bracket saves 2.4% of the lines and packing
+  everything 4.3%, and the files stay 12% longer than written either way, because a wide
+  line becomes an opening line, its elements and a closing line under any rule.  Measured
+  on every fourth file of the code that is not a test:
+  [q10-wide-containers.md](q10-wide-containers.md).
 - **`Q11` — an element that spans lines as the only or the last element: does its container
   stay on the opening line?**  `walk(code, fn(n: ir::Node) {⏎ … ⏎});`, `[for v in values {⏎
   … ⏎}]`, `args: [⏎ … ⏎] }`.  The formatter writes 592 of these in the four trees (148 with
