@@ -1137,7 +1137,84 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     }
     .is_some_and(|witness| witness.is_none_or(|w| Some(w) == rb.buffer_witness));
     exchange_if_free(data, d_nr, value, &mut rb, first);
+    // @PLN239 P3 S5 — a slot that receives one store in the whole body holds only its null
+    // before that store's bind, on every run: the free that goes first frees nothing.
+    if matches!(rb.free, DisplacedFree::Pre { .. })
+        && !crate::keys::env_set("LOFT_NO_BOUND_ONCE")
+        && crate::use_analysis::bound_once(data, d_nr, || bound_once_locals(data, d_nr, function))
+            .contains(&v)
+    {
+        rb.free = DisplacedFree::None;
+    }
     rb
+}
+
+/// The locals of `d_nr` whose slot receives exactly one store in the whole body: one `Set` of a
+/// non-null value, outside every loop, and no other write of the slot but a reference's null
+/// bind or a free (`slots_written_here`, every spelling: a mint, a `&` argument, an init, a
+/// put).  The body runs that `Set` at most once per frame — a loop is the only way back, and a
+/// tail self-call is a loop by now (`opt::tail_self` wraps the body in one) — so before it the
+/// slot holds the null its declaration wrote.  An argument (the caller's value) and a captured
+/// local (another frame's) are never in it.  A non-reference's null bind mints an empty store
+/// (`first_arm`: the vector, keyed and tuple null arms), so it counts as a store.
+fn bound_once_locals(
+    data: &Data,
+    d_nr: u32,
+    function: &Function,
+) -> std::collections::HashSet<u16> {
+    fn walk(
+        data: &Data,
+        function: &Function,
+        node: &Value,
+        in_loop: bool,
+        stores: &mut std::collections::HashMap<u16, u32>,
+    ) {
+        let in_loop = in_loop || matches!(node, Value::Loop(_) | Value::Iter(..));
+        match node {
+            Value::Set(x, value) => {
+                // Only a reference's null bind writes the sentinel (`first_arm`'s `RefNull`):
+                // a vector's, a keyed collection's or a tuple's null bind mints an empty store.
+                let leaves_null = is_null_value(data, value)
+                    && *x < function.count()
+                    && matches!(
+                        function.tp(*x).base(),
+                        Type::Reference(_, _) | Type::Enum(_, true, _)
+                    );
+                if !leaves_null {
+                    *stores.entry(*x).or_default() += if in_loop || is_null_value(data, value) {
+                        2
+                    } else {
+                        1
+                    };
+                }
+            }
+            Value::Call(d, _) if data.def(*d).name().starts_with("OpFree") => {}
+            _ => crate::use_analysis::slots_written_here(node, data, false, &mut |w| {
+                if let Some(x) = w {
+                    *stores.entry(x).or_default() += 2;
+                } else {
+                    // A call through a function value may write any slot.
+                    *stores.entry(u16::MAX).or_default() += 2;
+                }
+            }),
+        }
+        node.for_each_child(&mut |c| walk(data, function, c, in_loop, stores));
+    }
+    let mut stores = std::collections::HashMap::new();
+    if d_nr == u32::MAX || d_nr as usize >= data.definitions() as usize {
+        return std::collections::HashSet::new();
+    }
+    walk(data, function, data.def(d_nr).code(), false, &mut stores);
+    if stores.contains_key(&u16::MAX) {
+        return std::collections::HashSet::new();
+    }
+    stores
+        .into_iter()
+        .filter(|&(x, n)| {
+            n == 1 && x < function.count() && !function.is_argument(x) && !function.is_captured(x)
+        })
+        .map(|(x, _)| x)
+        .collect()
 }
 
 /// The rebind exchanges the call's answer into the store `v` holds, in place of the displaced
