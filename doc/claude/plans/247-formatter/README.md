@@ -9,7 +9,8 @@ Plan id `@PLN247` — [loft-lang/plans#247](https://github.com/loft-lang/plans/i
 
 ## Status
 
-**Open — the validation pass (V) is the active phase; nothing of T, S or C is built.**
+**Open — every ruling is made (`Q1`–`Q11`) and the build is designed in steps
+([design.md](design.md)); none of it is built.**
 
 `loft fmt` (`tools/fmt/whole.loft`, [FORMATTER.md](../../FORMATTER.md)) is safe and is not yet
 a standard:
@@ -41,7 +42,8 @@ check.
 ## Effort + design
 
 - **Effort:** H over the four phases; V alone is M, in small steps.
-- **Design:** ✓ for V; ~ for T (a probe decides its shape); ✓ for S and C.
+- **Design:** ✓ — [design.md](design.md).  The probe phase T waited for is answered: the
+  formatter keeps its bracket tree and gains statements and operator chains.
 
 ## Composition matrix
 
@@ -58,28 +60,20 @@ the trees C formats.
 
 | Item | Source | Verify | Status |
 |---|---|---|---|
-| **V0** — the instruments: census, exemplars, one-layout, same-answer | [validation.md § Instruments](validation.md#instruments) | each is shown red on today's formatter before it is trusted | census built; three to build |
-| **V1** — defects: classes where the formatter is plainly wrong | [validation.md § Defects](validation.md#defects) | a `tests/host_call.rs` test per defect, red first; the class's count in the census | Open |
-| **V2** — rulings: classes where the rule is a choice | [validation.md § Rulings](validation.md#rulings-the-owner-makes) | the ruling's golden test; the class's count; the exemplars stay fixpoints | Open — waits on the owner per ruling |
-| **V3** — comments | [comments.md](comments.md) | a golden per rule; no comment's text changes (byte compare of every comment before and after) | Open |
-| **T0** — probe: can the embedded formatter run `selfhost/src/syntax.loft`? | § Phase T | the probe formats one file through the syntax tree inside `loft fmt`, or names what stops it | Open |
-| **T1** — the tree with its trivia, nothing re-laid | § Phase T | byte-identical round trip of every file in the tree | Blocked on T0 |
-| **T2** — today's rules on the new tree | § Phase T | old and new renderer byte-identical on every file | Blocked on T1 |
-| **T3** — statements and expressions break by rule | § Phase T | the one-layout instrument reads zero; no line over the budget but one unbreakable token | Blocked on T2 |
-| **S** — the token invariant checked by the compiler's lexer | § Phase S | `--write` refuses a file on a formatter with a known token defect (the `<=>` split) | Open |
-| **C** — cutover | § Phase C | the two CI jobs green, then required | Blocked on V, T, S |
+| **Stage 0** — the net: the token check on the compiler's lexer (S), the golden runner, the delta between two formatters, the exemplars, the comment check, the one-layout count | [design.md § Stage 0](design.md#stage-0--the-net-before-any-rule-changes) | each instrument is shown red before a green from it counts | census built; the rest open |
+| **Stage 1** — the chokepoints: one width test, one owner of the comma, `D1`, `D8` | [design.md § Stage 1](design.md#stage-1--the-chokepoints) | the step gate: a golden red first, a confined delta, a fixpoint, the token check, the ratchets | Open |
+| **Stage 2** — statements in the tree: `D4`, `D5`, `D3` | [design.md § Stage 2](design.md#stage-2--statements) | the same gate; byte-identical where no statement shares a line | Open |
+| **Stage 3** — the rulings on blocks and containers: `Q1`–`Q4`, `Q10`, `Q11` | [design.md § Stage 3](design.md#stage-3--the-rulings-on-blocks-and-containers) | the same gate; each ruling's predicted count | Open |
+| **Stage 4** — comments and blank lines: `Q6`–`Q9`, `D9` | [design.md § Stage 4](design.md#stage-4--comments-and-blank-lines) | the same gate; `loft def` answers the same documentation before and after | Open |
+| **Stage 5** — expressions join and break by rule: `D2` | [design.md § Stage 5](design.md#stage-5--expressions-join-and-break-by-rule) | the one-layout count is zero | Open — its rulings are still to be put |
+| **Stage 6** — cutover | § Phase C | the two CI jobs green, then required | Blocked on stages 0–5 |
 
 ## Phase ordering
 
-1. **V0, then V1** — the defects need no ruling and no new tree.
-2. **V2 and V3 on today's formatter**, for every ruling it can express.  A ruling that needs
-   a statement or an expression broken by rule waits for T3 and is marked so.
-3. **T0 → T3.**  T2 is the parallel run: the new renderer must reproduce the old one byte
-   for byte before it is allowed to do anything the old one could not.
-4. **V again**, over the classes T3 opened.
-5. **S**, then **C**.
-
-S is independent and small; it may land at any point before C.
+Stages 0, 1, 2, 3, 5, 6 in that order, stage 4 beside 3 and 5
+([design.md § Order](design.md#order-and-what-may-run-beside-what)).  Phase V below is the
+measuring the rulings were made on; phases T and S are the first sketch of what stages 2, 5
+and 0 now build.
 
 ## Phase V — the validation pass
 
@@ -99,6 +93,10 @@ an operator.
 names its first token and every token has its line and column, start and end.  It holds no
 comment; a comment is the source text between the end of one token and the start of the
 next, so the tree and the source together are lossless.
+
+**Answered ([design.md](design.md#what-was-probed-before-this-was-written)): the formatter
+cannot run on that tree as it is embedded, and does not need to.**  What follows is the
+question as it was put.
 
 - **T0, the probe.**  That tree is fed by the C runtime's lexer (`crt::lex`), and `loft fmt`
   runs its formatter interpreted through `loft::host`, in the CLI and in the language server.
@@ -132,8 +130,9 @@ message when they differ.
 ## Open design questions
 
 The rulings are in [validation.md § Rulings](validation.md#rulings-the-owner-makes) (`Q1`–`Q5`, `Q10`, `Q11`)
-and [comments.md § Rulings](comments.md#rulings-the-owner-makes) (`Q6`–`Q9`), each with a
-recommendation.  One is structural and belongs here:
+and [comments.md § Rulings](comments.md#rulings-the-owner-makes) (`Q6`–`Q9`), all ruled.  The
+rulings stage 5 needs are named in [design.md](design.md#stage-5--expressions-join-and-break-by-rule).
+One is structural and belongs here:
 
 - **Q0 — which trees are held to the format?**  The CI check reads `selfhost/` and `lib/` and
   the libraries.  The test corpus (`tests/scripts`, `tests/docs`, the language suite) is
@@ -167,6 +166,7 @@ recommendation.  One is structural and belongs here:
 ## See also
 
 - [FORMATTER.md](../../FORMATTER.md) — what the formatter does now.
+- [design.md](design.md) — the build, in steps.
 - [validation.md](validation.md), [comments.md](comments.md) — phase V;
   [q1-statement-blocks.md](q1-statement-blocks.md) — a ruling prepared with its alternatives.
 - `scripts/fmt_census.py` — the census.
