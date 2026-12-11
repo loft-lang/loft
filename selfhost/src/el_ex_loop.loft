@@ -55,6 +55,24 @@ pub fn in_token(e: el::El, at: integer) -> integer {
 }
 
 // `in_tok`: the `for`'s `in`, whose start names a destructuring loop's variable.
+// `Parser::nullable_collection_refusal` (`@FR-I-NullSrc`): a nullable collection or text has no
+// implicit unwrap, so walking it is the program's error naming both cures — `verb` what the
+// caller does with it, `capability` what the dense type can, `outcome` what a discharged absent
+// one yields.  True where it fired (reported on the second pass).
+pub fn nullable_collection_refusal(e: el::El, t: ir::TypeT, verb: text, capability: text, outcome: text) -> boolean {
+  inner = match t { TyOptional { inner: i } => i, _ => ir::TyVoid };
+  if !(inner is TyVector || inner is TySorted || inner is TyIndex || inner is TyHash || inner is TyRadix || inner is TyTrie || inner is TyText) {
+    return false;
+  }
+  if !e.first_pass {
+    txt = inner is TyText;
+    empty = if txt { "\"\"" } else { "[]" };
+    thing = if txt { "text" } else { "collection" };
+    el::diag_error(e, -1, "cannot {verb} {el_convert::source_type_name(e, t)} because it is NULLABLE — a `{el_convert::source_type_name(e, inner)}` {capability}, but there is no implicit unwrap.  Discharge it first: add `?` (the type's default, an empty {thing}) or `?? {empty}`; either spelling gives an absent {thing} {outcome}");
+  }
+  true
+}
+
 pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   binds: vector<text> = [];
   source = -1;
@@ -235,6 +253,9 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       }
     },
     _ => {}
+  }
+  if nullable_collection_refusal(e, x.tp, "iterate over", "is iterable", "zero iterations") {
+    return ex(ir::NdNull, ir::TyVoid);
   }
   match el_types::base(x.tp) {
     TyVector { inner: _ } => {},
@@ -1863,7 +1884,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
             e.b.data.definitions[cum].attributes += [el::attribute("vector", ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] })];
           }
         }
-        if !el_types::is_unknown(x.tp) {
+        if !el_types::is_unknown(x.tp) && !nullable_collection_refusal(e, x.tp, "iterate over", "is iterable", "zero iterations") {
           el::refuse(e, "a comprehension over this source: {type_kind(x.tp)}");
         }
         return ex(ir::NdNull, ir::TyVoid);
