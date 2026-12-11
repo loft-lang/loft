@@ -46,9 +46,6 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     SVecLit { items: its } => { items = its; },
     _ => {}
   }
-  if el_ex_into::refuses_hooked_items(e, items) {
-    return null;
-  }
   elm = -1;
   if len(items) > 0 {
     // `unique_elm_var`: the element borrows what the record's place borrows — the local when

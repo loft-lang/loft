@@ -119,9 +119,8 @@ loft-suite/rules/capabilities/Cap-Write/a-write-outside-its-right-is-refused.lof
 loft-suite/rules/closures/L-CapBox/a-captured-narrow-scalar-is-refused-what-its-type-refuses.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/closures/L-CapHeap/1725-a-reassigned-join-capture-keeps-the-store-its-record-holds.loft	fault FAIL test_r1  —  a store was freed twice: store #1 (a defect in the loft compiler; please	fault test_r1: FAIL test_r1
 loft-suite/rules/closures/L-CapOwn/2504-a-capture-relayed-by-a-nested-lambda-stays-its-owners.loft	refused a lambda answering a record or a collection beside a shared capture	refused (refused a lambda answering a record or a collection beside a shared capture)
-loft-suite/rules/closures/L-CapOwn/2747-a-closure-over-an-element-takes-the-store-and-the-siblings-release-at-the-owners-end.loft	refused a vector literal item of a type with a drop hook	pass
-loft-suite/rules/closures/L-CapOwn/2747-a-closure-that-outlives-the-owner-of-a-field-or-element-it-captured-takes-that-store-over.loft	refused a vector literal item of a type with a drop hook	pass
-loft-suite/rules/closures/L-CapOwn/2747-a-taken-owner-that-holds-more-than-the-captured-member-releases-the-rest-at-its-end.loft	refused a vector literal item of a type with a drop hook	pass
+loft-suite/rules/closures/L-CapOwn/2747-a-closure-over-an-element-takes-the-store-and-the-siblings-release-at-the-owners-end.loft	fault exit 1	pass
+loft-suite/rules/closures/L-CapOwn/2747-a-taken-owner-that-holds-more-than-the-captured-member-releases-the-rest-at-its-end.loft	fault exit 1	pass
 loft-suite/rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	refused a vector slice bound to a local that has a store	refused (refused a vector slice bound to a local that has a store)
 loft-suite/rules/closures/L-CapRef/a-captured-ref-parameter-shares-its-heap-pointee-and-copies-its-scalar-in-every-spelling.loft	refused a lambda that captures a local of its function: written by it, of this type TyVector	refused (refused a lambda that captures a local of its function: written by it, of this type TyVector)
 loft-suite/rules/closures/L-CapRef/a-closure-write-to-a-captured-ref-scalar-is-refused.loft	refused a lambda that captures a local of its function: a parameter written by it	refused (refused a lambda that captures a local of its function: a parameter written by it)
@@ -197,7 +196,6 @@ loft-suite/rules/heap/H-Copy-Refuse/1515-a-join-return-releases-each-arms-source
 loft-suite/rules/heap/H-Copy-Refuse/2751-a-member-of-a-struct-literal-temp-placed-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-Copy-Refuse/849-move-copy-source-drop-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-Copy-Refuse/a-copy-of-a-droppable-is-refused-however-deep-and-whoever-owns-it-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/heap/H-Copy-Refuse/a-link-a-view-and-an-argument-make-no-second-structure.loft	refused a vector literal item of a type with a drop hook	refused (refused a vector literal item of a type with a drop hook)
 loft-suite/rules/heap/H-Copy-Refuse/a-nested-tuple-member-returned-releases-once-refused.loft	refused a tuple member of this subject: TyTuple	refused (refused a tuple member of this subject: TyTuple)
 loft-suite/rules/heap/H-Copy-Refuse/a-parameter-copy-handed-on-to-another-local-is-released-by-the-caller-only-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-Copy-Refuse/a-returned-tuple-member-is-not-the-return-buffer-refused.loft	refused a `return` of a record that is not a literal: other	refused (refused a `return` of a record that is not a literal: other)
@@ -228,7 +226,6 @@ loft-suite/rules/heap/H-RefHome/a-stored-reference-cannot-outlive-the-record-it-
 loft-suite/rules/heap/H-RefHome/a-whole-write-of-a-tuple-member-a-stored-reference-names-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-Removed/a-null-written-into-a-nullable-slot-ends-the-record-a-reference-names.loft	refused a local that changes type: `l` is P?, the value __nullable<P>	pass
 loft-suite/rules/heap/H-View-Drop/a-view-of-a-droppable-left-undisturbed-releases-once.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/heap/H-View-Drop/a-view-of-a-member-that-owns-a-droppable-is-never-materialised-refused.loft	refused a vector literal item of a type with a drop hook	refused (refused a vector literal item of a type with a drop hook)
 loft-suite/rules/heap/H-View/a-projection-into-a-local-is-not-the-callers-store-to-free.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-Write-Else/a-place-discharged-with-a-record-always-lands.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-WriteOOB/a-write-to-a-place-that-names-nothing-lands-nowhere.loft	refused a vector field of this record bound whole: the record is not a local	refused (refused a vector field of this record bound whole: the record is not a local)
