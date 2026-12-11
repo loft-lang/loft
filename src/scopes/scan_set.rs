@@ -2720,6 +2720,23 @@ impl Scopes<'_> {
                         plain_release,
                     ));
                 }
+                // @PLN239 P3 S5 (A2) — a projection of a PARAMETER (`s = c[5]`): it lands in the
+                // store the parameter names, which the caller made before this frame ran, and
+                // the witness holds only a store a mint of `v` made in this frame
+                // (`@FR-O-Witness`).  So the two stores differ, and a projection that answered
+                // null names none: what the witness holds is displaced, released plainly.  A
+                // hidden parameter (`__retbuf`, `__ref_*`) is a hand-over the frame may place its
+                // own values in, so it keeps the test.  `LOFT_NO_WITNESS_PARAM_PROJECTION=1`
+                // keeps the identity test.
+                WitnessSet::Other
+                    if crate::use_analysis::projection_container_var(data, value)
+                        .is_some_and(|r| is_user_parameter(function, r))
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_NO_WITNESS_PARAM_PROJECTION").is_some()
+                        ) =>
+                {
+                    witness_ops.push(plain_release);
+                }
                 WitnessSet::Other => {
                     witness_ops.push(guarded_release);
                     // loft#2699, `@FR-O-Witness`, `@FR-O-Owner` — a `??` in a LOOP whose local
@@ -3514,6 +3531,14 @@ fn place_return_callref(function: &Function, value: &Value) -> bool {
         return false;
     };
     matches!(function.tp(*f).peel_link(), Type::Function(.., c) if c.ret_ref())
+}
+
+/// Is `r` a parameter the PROGRAM declared, not one the compiler added?  A hidden parameter is
+/// named `__…` (`__retbuf`, `__ref_*`, `__work_*`): a buffer the caller hands over for this
+/// frame's results, so this frame's own values may live in its store.  Anything else — a local,
+/// a hidden parameter — answers false, which keeps the caller's store-identity test.
+fn is_user_parameter(function: &Function, r: u16) -> bool {
+    function.is_argument(r) && !function.name(r).starts_with("__")
 }
 
 /// Is `value` the null a rebind to null binds (`x = null`: the sentinel, or a bare `Null`)?

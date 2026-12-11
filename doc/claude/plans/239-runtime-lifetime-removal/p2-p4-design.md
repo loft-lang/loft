@@ -527,6 +527,17 @@ cell told them apart). Hook-order probes (a walker stepping onto null, a view of
 projection) print the same order on and off, on both backends. The probes found #2890 (a drop
 cascade skips a member of the record's own type).
 
+*Record (2026-12-11) — the parameter-projection view site.*  The witness holds only a store a mint
+of the local made in this frame (`(O-Witness)`); a projection of a declared parameter (`s = c[5]`)
+lands in the store the parameter names, which the caller made before the frame ran. So the two
+differ, and a null projection names no store: the witness releases plainly
+(`LOFT_NO_WITNESS_PARAM_PROJECTION=1` restores the test). A hidden parameter (`__retbuf`,
+`__ref_*`) is excluded: the frame may place its own values in that store. −41 deciders in 10
+programs; probes (a field, an element on one arm in a loop, a recursive call whose parameter is
+the caller's minted local, an absent element) print the same hook order on and off, on both
+backends. What is left of the projection class is rooted at another LOCAL, which needs the
+flow fact: that local's reaching definitions never derive from the witnessed one.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no

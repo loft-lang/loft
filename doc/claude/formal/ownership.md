@@ -471,7 +471,9 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 computed, per O-Detach.  Two views answer that test statically: a rebind
                 to null names no store and releases it plainly, and a projection of the
                 local itself stays in the store the witness holds unless it answers null,
-                so a null test decides it; a mint that reads the local releases the same way
+                so a null test decides it; a projection of a declared parameter names a
+                store the caller made before the frame, never the witness's, and releases
+                it plainly; a mint that reads the local releases the same way
                 — and released at scope exit.  The local itself is never-free
                 (O-Override), and both backends translate the one fact (O-NoDiverge).  A
                 projection bound into such a local is always a VIEW: binding.md's

@@ -818,12 +818,11 @@ binding takes a deep copy and the copy and the temp each run the type's `OpDrop`
 **`LOFT_NO_LIFT_ARM_MOVE=1`** keeps an arm lift's copy as the lift's own: the binding assigned
 elsewhere too views it, and its frees decline where it names the lift (`OpDistinctStore`),
 instead of the copy moving into the owning binding (`scopes::arm_lift::lift_arm_moves`).
-**`LOFT_NO_WITNESS_NULL_PLAIN=1`** guards a witnessed local's rebind to null with the store
-identity test again (`OpDistinctStore(__own_x, x)`); by default that rebind releases the witness
-plainly, since `x` then names no store (`scopes::scan_set::is_null_rebind`).
-**`LOFT_NO_WITNESS_SELF_PROJECTION=1`** keeps the identity test at a witnessed local's rebind to
-a projection of itself (`cur = cur.next`); by default a null test of the local decides it, since a
-projection lands in its container's store unless it answers null.
+**`LOFT_NO_WITNESS_NULL_PLAIN=1`**, **`LOFT_NO_WITNESS_SELF_PROJECTION=1`** and
+**`LOFT_NO_WITNESS_PARAM_PROJECTION=1`** keep the identity test `OpDistinctStore(__own_x, x)` at a
+witnessed local's rebind to null, to a projection of itself (`cur = cur.next`: by default a null
+test decides) and to a projection of a declared parameter (`s = c[5]`: by default a plain
+release) — `scopes/scan_set.rs`.
 **`LOFT_NO_VIEW_WITNESS_BUFFER_HOOK=1`** lets a literal's buffer skip its hook for a witness that
 only views the chain's temp and releases nothing, so `r = f() ?? S { .. }` in a block or a loop
 body runs the literal's hook nowhere.  **`LOFT_NO_RETURNED_HOOK_GUARD=1`** leaves a hook bare

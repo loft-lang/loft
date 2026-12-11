@@ -1003,6 +1003,10 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       // port: scan_set.rs — a projection of the local itself lands in the witness's store
       // unless it answered null: a null test of the local (@PLN239 P3 S5).
       witness_ops += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] }, t: ir::NdNull, f: plain_release }];
+    } else if kind == scope_witness::SET_OTHER && is_param_projection(b, f, value) && env_variable("LOFT_NO_WITNESS_PARAM_PROJECTION") == null {
+      // port: scan_set.rs — a projection of a declared parameter names the caller's store,
+      // never the one the witness minted in this frame: released plainly (@PLN239 P3 S5).
+      witness_ops += [plain_release];
     } else if kind == scope_witness::SET_OTHER {
       witness_ops += [guarded_release];
       if env_variable("LOFT_NO_NCC_WITNESS_HANDOVER") == null && (scope_fn::reads_var(value, v) || scope_fn::reads_var(value, ov)) {
@@ -2211,4 +2215,11 @@ fn is_self_projection(b: ir::Bundle, value: ir::Node, v: integer, ov: integer) -
   }
   r = binds::projection_container_var(b, u);
   r != null && (r == v || r == ov)
+}
+
+// port: scan_set.rs fn is_user_parameter — a projection whose container is a parameter the
+// program declared (a hidden `__…` hand-over keeps the test).
+fn is_param_projection(b: ir::Bundle, f: ir::Function, value: ir::Node) -> boolean {
+  r = binds::projection_container_var(b, scope_fn::unspan(value));
+  r != null && scope_fn::is_argument(f, r!) && !scope_fn::name(f, r!).starts_with("__")
 }
