@@ -3036,23 +3036,6 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
 // The literal `n` written into field `fname` of the record `v` under construction (place `r`,
 // definition `d`): a vector field, or a keyed one (`hash`, `sorted`, `index`) whose records are
 // added through the record itself.
-// A literal item of a type that declares a drop hook, in a struct FIELD's vector literal, is built
-// apart in a store of its own and copied into its element (the copy's free-source bit releasing
-// the temporary) — not carried: refused by name rather than built in place.  A local's vector
-// literal builds such items in place, as the port does.
-pub fn refuses_hooked_items(e: el::El, items: vector<integer>) -> boolean {
-  if e.first_pass {
-    return false;
-  }
-  for it in items {
-    sd = struct_literal_def(e, it);
-    if sd >= 0 && el_types::hook_of(e, sd, "#drop") >= 0 {
-      el::refuse(e, "a vector literal item of a type with a drop hook");
-      return true;
-    }
-  }
-  false
-}
 
 // `Parser::rehome_variant_default`: a variant default's work ref `own` (an index of the
 // struct context's table) re-homed to `fresh`, a work ref of the construction — every `Var` read
