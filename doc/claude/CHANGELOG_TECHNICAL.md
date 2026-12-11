@@ -90,8 +90,21 @@ All notable changes to the loft language and interpreter.
 - `(R-Transient)`: a site gives its arena mark back when it returns.  It never did, so a
   function called once per op grew the process by a spill block per call; guard
   `tests/c_emit.rs::a_site_gives_its_arena_back_when_it_returns`.
-- Over the benches: `215` of `229` routines make no OS heap call once warm (from `188`), and
+- A `par` loop's job array, thread ids, worker tables and rows' buffer come from its starter's
+  kept blocks; a worker's text pool, kept blocks and arena block go back to the starter at the
+  job's end and to the worker in the same place next loop (outermost loop only); a row's text
+  result is copied into a slab its worker fills (`loft_par_text_in`, both writers), given back
+  when the rows' buffer is dropped.  `@FR-C-Adopt` names the memory that outlives a worker's
+  context.  Guard `tests/c_emit.rs::a_par_loops_text_results_outlive_a_nested_loop_and_its_parts_are_kept`.
+- `alloc_steady.py --horizon N`: a loop that holds more bytes after `N` ops than after `2` fails,
+  where the block count alone misses a kept block that grows.  `M-perf-pass` runs it.
+- Over the benches: `221` of `229` routines make no OS heap call once warm (from `188`), and
   none leaves a block behind (from `4`).
+- A walk over a fresh keyed collection, left by a `return` or run inside a format string, freed
+  the collection before the walk's snapshot, whose release then read the freed store (a
+  `LOFT_STRICT_STORES` C build reported it; the answer was right).  The scope sweep releases every
+  snapshot first (`LOFT_NO_SCRATCH_FIRST=1` keeps the old order), and the store records count the
+  release as a use.  Guard `tests/heap_sound.rs::a_walks_snapshot_is_released_before_the_collection_it_walks`.
 
 ### The allocation census holds what a routine asks of the OS heap (@PLN244)
 

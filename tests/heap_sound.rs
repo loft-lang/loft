@@ -587,3 +587,35 @@ fn a_coalesced_closure_result_is_released_every_pass() {
         ),
     ]);
 }
+
+/// `@FR-I-Snapshot`, `@FR-H-Read` — a walk over a fresh keyed collection keeps its snapshot in
+/// that collection's store, and the snapshot's release reads it, so the scope releases every
+/// snapshot before the collection.  Left by a `return` (an answer, a boolean, from a nested
+/// walk, over an `index`), or run inside a format string, the walk freed the collection first.
+/// The controls are a `break` and a collection bound to a local before the walk.
+///
+/// @falsified-at: 37ba8196fd + this change — `LOFT_NO_SCRATCH_FIRST=1`, the registration order:
+/// `--native` reports a use after free in `h_ret`, `h_bool`, `fmt_all` and `nest_ret`.
+#[test]
+fn a_walks_snapshot_is_released_before_the_collection_it_walks() {
+    let src = "struct C { name: text, n: integer }\n\
+        fn mk() -> hash<C[name]> { h: hash<C[name]> = []; \
+        h += [C { name: \"a\", n: 1 }, C { name: \"B\", n: 2 }]; h }\n\
+        fn mki() -> index<C[name]> { h: index<C[name]> = []; \
+        h += [C { name: \"a\", n: 3 }, C { name: \"B\", n: 4 }]; h }\n\
+        fn h_ret(stop: text) -> integer { for c in mk() { if c.name == stop { return c.n; } } 0 }\n\
+        fn h_bool(stop: text) -> boolean { for c in mk() { if c.name == stop { return false; } } true }\n\
+        fn fmt_all() -> text { \"{for c in mk() { c.n }}\" }\n\
+        fn nest_ret() -> integer { for c in mk() { for d in mk() { \
+        if c.n * d.n == 2 { return c.n * 10 + d.n; } } } 0 }\n\
+        fn i_ret(stop: text) -> integer { for c in mki() { if c.name == stop { return c.n; } } 0 }\n\
+        fn h_brk(stop: text) -> integer { r = 0; for c in mk() { if c.name == stop { r = c.n; break; } } r }\n\
+        fn h_local(stop: text) -> integer { m = mk(); for c in m { if c.name == stop { return c.n; } } 0 }\n\
+        fn main() { println(\"R{h_ret(\"a\")} {h_ret(\"z\")} {h_bool(\"a\")} {h_bool(\"z\")} \
+        {fmt_all()} {nest_ret()} {i_ret(\"B\")} {i_ret(\"q\")} {h_brk(\"B\")} {h_local(\"B\")}\"); }";
+    check(&[(
+        "walk_snapshot",
+        src.to_string(),
+        "R1 0 false true [2,1] 21 4 0 2 2",
+    )]);
+}
