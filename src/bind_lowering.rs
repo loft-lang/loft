@@ -250,11 +250,13 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
     // (@FR-O-Witness, loft#1336): its deps are empty only because a later copy stripped them.
     // Through `heap_def_nr` and `base()`, so a struct-enum or nullable element view
     // materialises too (loft#1693, loft#1456).
-    // A witnessed CAPTURE the copy rule materialised copies too: its witness exists because it
-    // is captured (`scopes::witness`), and its deps are empty because the walk stripped them.
+    // A witnessed local the copy rule MATERIALISED copies too — a capture, a walker that steps
+    // into its own record: its deps are empty because the walk stripped them
+    // (`Function::copies_witnessed_projection`).
     if let Some(rec) = tp.base().heap_def_nr()
         && tp.depend().is_empty()
-        && (function.owner_witness(v).is_none() || function.copies_captured_projection(v))
+        && (function.owner_witness(v).is_none()
+            || (function.copies_witnessed_projection(v) && !value.reads_var(v)))
         && crate::use_analysis::is_copyable_projection(data, value)
     {
         return FirstArm::ElementCopy { d_nr: rec };
@@ -1440,9 +1442,14 @@ fn re_arm(
     // plainly, the local aliased the container and the record's cascade released it.  A
     // WITNESSED capture copies too: the copy rule's materialised capture is witnessed
     // (`scopes::witness`), and the witness releases what the rebind displaces by identity.
-    let captured_copies = function.copies_captured_projection(v)
+    // So does every other witnessed local the copy rule materialised (a walker that steps into
+    // its own record, loft#2896): the never-free mark it carries is its witness's, as the C
+    // writer's `element_copy` reads it.
+    let witnessed_copies =
+        function.owner_witness(v).is_some() && function.copies_witnessed_projection(v);
+    let captured_copies = (function.copies_captured_projection(v) || witnessed_copies)
         && tp.depend().is_empty()
-        && !function.is_skip_free(v);
+        && (!function.is_skip_free(v) || witnessed_copies);
     if captured_copies
         && !rb.owned_ref
         && !rb.buffer_kept
