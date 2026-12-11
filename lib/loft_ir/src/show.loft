@@ -357,6 +357,8 @@ fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: int
         show_fields(c, ts, fields, at, fmt, ind, complex, out);
         tx(out, "}}");
       } else {
+        // `@FR-F-Render` — a variant held as itself is named as its enum names it, `V {…}`.
+        tx(out, "{t.name} ");
         show_fields(c, ts, fields, at, fmt, ind, complex, out);
       }
     }

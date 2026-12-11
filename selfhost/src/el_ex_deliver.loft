@@ -976,6 +976,12 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     bk = el_ex_copy::literal_backing(vars, rv);
     row = el_ex_vector::append_row(e, elem);
     rvdeps = el_types::deps(el_vars::tp(vars, rv));
+    // (A local bound from a call, `x = later(p); return x;`, lives in the call's own buffer
+    // `__ref_N`: the return buffer is renamed onto it as onto a literal's, so the callee fills
+    // the caller's buffer and the copy is a no-op — `n_below(p, __ref_1)`, loft#2692.)
+    if bk < 0 && len(rvdeps) == 1 && rvdeps[0] != rv && rvdeps[0] >= 0 && rvdeps[0] < len(vars.vars) && starts_with(el_vars::label(vars, rvdeps[0]), "__ref_") && !vars.vars[rvdeps[0]].argument {
+      bk = rvdeps[0];
+    }
     if bk < 0 && row >= 0 && rvdeps.contains(rv) {
       // port: control.rs ref_return + materialize_vector_return_into (loft#2694, @FR-F-Ret):
       // a returned join local whose deps name itself beside a call's `__ref_N` or literal's
