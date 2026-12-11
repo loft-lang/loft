@@ -4767,6 +4767,17 @@ impl State {
                     stack.add_op("OpVarInt", self);
                     self.code_add(var_pos);
                     tps.push(crate::data::I64.clone());
+                } else if stack.data.def(op).name() == "OpSetInt4"
+                    && let Value::Var(fv) = parameters[a_nr].unspan()
+                    && matches!(stack.function.tp(*fv).base(), Type::Function(..))
+                {
+                    // The same d_nr store from a fn-ref LOCAL: the tuple-fn mirror reads a
+                    // member through one (`__tfn_<t>_<i>`), and its slot starts with the d_nr
+                    // as an element's does.
+                    let var_pos = stack.position - stack.function.stack(*fv);
+                    stack.add_op("OpVarInt", self);
+                    self.code_add(var_pos);
+                    tps.push(crate::data::I64.clone());
                 } else {
                     // @PLN114 — this argument's value is pushed straight into the
                     // callee's frame block, so a tuple built here must land packed.
