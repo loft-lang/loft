@@ -33,7 +33,8 @@ fn late(t: N?, k: integer) -> N? {
   if k < t.k { t.left = late(t.left, k); } else if k > t.k { t.right = late(t.right, k); }
   t
 }
-fn rebound(t: N?, k: integer) -> N? {
+fn rebound(t_in: N?, k: integer) -> N? {
+  t = t_in;
   if t == null { return N { k: k }; }
   if k == 999 { t = N { k: 0 }; }
   if k < t.k { t.left = rebound(t.left, k); } else if k > t.k { t.right = rebound(t.right, k); }
@@ -46,7 +47,7 @@ fn through(t: N?, k: integer) -> N? {
   t
 }
 fn mk(k: integer) -> N { N { k: k } }
-fn reb(t: N?, k: integer) -> N? { if t == null { return N { k: k }; } t = mk(k); t }
+fn reb(t_in: N?, k: integer) -> N? { t = t_in; if t == null { return N { k: k }; } t = mk(k); t }
 
 #test
 fn test_static() {

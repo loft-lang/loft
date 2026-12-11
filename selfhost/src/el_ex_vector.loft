@@ -1287,7 +1287,8 @@ pub fn keyed_tail_literal(e: el::El, vars: el_vars::Vars, n: integer) -> Ex? {
 
 // `parse_vector` under a keyed hint `ct`: the literal built as that collection in a `__kvb_N` of
 // its own — nulled, given its store, each item a record of it — and answered ("Vector").
-pub fn keyed_literal(e: el::El, vars: el_vars::Vars, n: integer, ct: ir::TypeT) -> Ex? {
+pub fn keyed_literal(e: el::El, vars: el_vars::Vars, n: integer, ct_in: ir::TypeT) -> Ex? {
+  ct = ct_in;
   // (`parse_vector` with the element known mints its temp even for an empty `[]`, `unique_elm_var`:
   // it is minted after the accumulator, below.)
   empty = match e.p.nodes[n] { SVecLit { items } => len(items) == 0, _ => false };
@@ -1328,7 +1329,8 @@ pub fn keyed_literal(e: el::El, vars: el_vars::Vars, n: integer, ct: ir::TypeT) 
 // walks — `n_trie_prefix(c, tp, pre, limit)`, `n_spatial_range(c, tp, from…, has_till, till…,
 // limit)` with each coordinate tuple padded to three axes, an absent limit uncapped.  A trie
 // range with an upper bound (an interval, not a prefix) is refused by name.
-pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, hi: vector<integer>, limit: integer?) -> Ex {
+pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>, hi: vector<integer>, limit: integer?) -> Ex {
+  lo = lo_in;
   ct = x.tp;
   el_d = el_types::keyed_elem(ct);
   names = el_types::key_names(ct);
@@ -2498,7 +2500,8 @@ pub fn append_text(e: el::El, vars: el_vars::Vars, first: Ex, parts: vector<Ex>)
 // (`@FR-E-NullArg`): the rendering is guarded by the operand's null test, and the whole step by
 // the accumulator still being present.  An operand that is not a variable or a literal is bound
 // first in the Rust, which is refused by name here.
-pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, acc: integer, x: Ex) {
+pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, acc: integer, x_in: Ex) {
+  x = x_in;
   w = ir::NdVar { n: acc };
   // A promoted `&text` accumulator is written through (`OpAppendStackText`).
   stack = el_vars::tp(vars, acc) is TyRefVar;

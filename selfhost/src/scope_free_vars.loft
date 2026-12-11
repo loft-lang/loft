@@ -130,7 +130,8 @@ fn capture_slots_walk(n: ir::Node, record: integer, set_dbref: integer, out: vec
 }
 
 // port: free_vars.rs fn free_vars
-pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr: ir::Node, f: ir::Function, tp0: ir::TypeT, to_scope: integer) -> vector<ir::Node> {
+pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_in: ir::Node, f: ir::Function, tp0: ir::TypeT, to_scope: integer) -> vector<ir::Node> {
+  expr = expr_in;
   def = b.data.definitions[s.d_nr]!;
   def_ret = def.returned[0] ?? ir::TyVoid;
   tp = if to_scope == 1 && "{tp0}" == "{def_ret}" { text_buffer_in_frame(def, tp0, f) } else { tp0 };

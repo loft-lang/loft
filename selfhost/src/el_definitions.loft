@@ -4493,7 +4493,8 @@ fn scalar_place_read_to_field(e: el::El, n: ir::Node) -> ir::Node {
   }
 }
 
-fn finalize_place_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rt: ir::TypeT) -> ir::Node {
+fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rt: ir::TypeT) -> ir::Node {
+  code = code_in;
   // A generator's iterator lives in no caller store (`parse_return_type`).
   if el_types::base(rt) is TyIterator {
     if !e.first_pass {

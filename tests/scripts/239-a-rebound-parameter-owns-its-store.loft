@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN239 P4 S2 and S2b, `@FR-F-ParamRebind`: a heap parameter rebound in the body to a store
+// `@FR-F-ParamNoAssign`, `@FR-B-Copy`: each function below binds a local to its parameter and
+// gives the local the new values, so this file guards a local rebind's stores: every one
+// released once, the caller's never.  The parameter form it was written for, with its
+// receipts, is `tests/fixtures/239-a-rebound-parameter-owns-its-store.loft`.
+// The parameter form (@PLN239 P4 S2 and S2b): a heap parameter rebound in the body to a store
 // of the callee's own is released through its entry witness, which OWNS that store
 // (`opt::param_rebind`): null at entry, set after each rebind, and every guard
 // `OpFreeRefIfDistinct(c, w)` the plain `OpFreeRef(w)`.  The caller's store is never freed.
@@ -14,16 +18,6 @@
 // Every value is hand-computed; `LOFT_NO_PARAM_REBIND_OWNER=1`, `LOFT_STRICT_STORES=1`,
 // `LOFT_POISON=1` and `LOFT_NATIVE_LEAK_CHECK=1` answer the same.  IR pins:
 // `tests/answer_guards.rs`.
-//
-// @falsified-by: tests/falsified/239-a-rebound-parameter-owns-its-store.patch — interpret exit 1 -> 0, interpret leaked kt=104 Canvas×61, kt=20 main_vector<integer>×4, kt=107 hash<E[k]>×3, kt=105 Sq×2 -> clean, native exit 1 -> 0, native leaked kt=104 Canvas×61, kt=20 main_vector<integer>×4, kt=107 hash<E[k]>×3, kt=105 Sq×2 -> clean
-//   CHANNEL: leak, and the exit code it sets, on both backends.  The patch drops the
-//   witness's save after each rebind, so the plain frees release null.
-//   ARMED: LOFT_STRICT_STORES=1 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1
-//   WITNESS: the control leaks every rebound store: Canvas×61 (r1 4, r2 4, r3 2, r4 10, r5 8,
-//   r6 8, r7 8, r8 2, r10 3, k1 4, k2 4, r11 4 over the four calls), r9's vector×4, r14's
-//   hash×3 and r13's Sq×2.
-//   HOLDS: every assertion passes on both trees.  A rebind to another variable is a copy
-//   (`@C181`), so k1's and k2's stores are the callee's own, and the control leaks them.
 
 struct Canvas { data: vector<integer>, w: integer }
 enum Sh { Sq { s: integer }, Ci { r: integer } }
@@ -32,24 +26,28 @@ struct E { k: integer, v: integer }
 fn lit(t: integer) -> Canvas { Canvas { data: [t, t + 1], w: t } }
 fn pick(a: Canvas, b: Canvas, t: integer) -> Canvas { if t > 1 { a } else { b } }
 
-fn r1(c: Canvas, t: integer) -> integer {
+fn r1(c_in: Canvas, t: integer) -> integer {
+  c = c_in;
   z = c.w - 5;
   c = Canvas { data: [t, t, t], w: t * 2 + z };
   c.w + len(c.data)
 }
 
-fn r2(c: Canvas, t: integer) -> integer {
+fn r2(c_in: Canvas, t: integer) -> integer {
+  c = c_in;
   z = c.w - 5;
   c = lit(t + z);
   c.w + c.data[1]?
 }
 
-fn r3(c: Canvas, t: integer) -> integer {
+fn r3(c_in: Canvas, t: integer) -> integer {
+  c = c_in;
   if t % 2 == 0 { c = lit(t + 100); }
   c.w
 }
 
-fn r4(c: Canvas, t: integer) -> integer {
+fn r4(c_in: Canvas, t: integer) -> integer {
+  c = c_in;
   s = 0;
   for k in 0..10 {
     if k > t { break; }
@@ -59,7 +57,8 @@ fn r4(c: Canvas, t: integer) -> integer {
   s + c.w
 }
 
-fn r5(c: Canvas, t: integer) -> integer {
+fn r5(c_in: Canvas, t: integer) -> integer {
+  c = c_in;
   z = c.w - 5;
   c = lit(t + z);
   a = c.w;
@@ -67,7 +66,8 @@ fn r5(c: Canvas, t: integer) -> integer {
   a + c.w + len(c.data)
 }
 
-fn r6(c: Canvas, t: integer) -> integer {
+fn r6(c_in: Canvas, t: integer) -> integer {
+  c = c_in;
   s = 0;
   for k in 0..4 {
     if (k + t) % 2 == 0 { c = lit(k + 20); }
@@ -76,14 +76,17 @@ fn r6(c: Canvas, t: integer) -> integer {
   s
 }
 
-fn r7(c: Canvas, d: Canvas, t: integer) -> integer {
+fn r7(c_in: Canvas, d_in: Canvas, t: integer) -> integer {
+  d = d_in;
+  c = c_in;
   z = c.w - 5 + d.w - 7;
   c = lit(t + z);
   d = lit(t + 1);
   c.w + d.w
 }
 
-fn r8(c: Canvas, t: integer) -> integer {
+fn r8(c_in: Canvas, t: integer) -> integer {
+  c = c_in;
   if t > 1 {
     c = lit(t + 30);
     return c.w;
@@ -91,13 +94,15 @@ fn r8(c: Canvas, t: integer) -> integer {
   c.w
 }
 
-fn r9(v: vector<integer>, t: integer) -> integer {
+fn r9(v_in: vector<integer>, t: integer) -> integer {
+  v = v_in;
   z = len(v) - 1;
   v = [t + z, t, t];
   len(v) + v[0]?
 }
 
-fn r10(c: Canvas, t: integer) -> integer {
+fn r10(c_in: Canvas, t: integer) -> integer {
+  c = c_in;
   y = if t > 0 {
     c = lit(t);
     c.w + 1
@@ -109,38 +114,45 @@ fn r10(c: Canvas, t: integer) -> integer {
 
 fn step(c: Canvas, n: integer) -> Canvas { Canvas { data: [c.w], w: c.w + n } }
 
-fn r11(c: Canvas, t: integer) -> integer {
+fn r11(c_in: Canvas, t: integer) -> integer {
+  c = c_in;
   c = step(c, t);
   c.w + c.data[0]?
 }
 
-fn r12(c: Canvas?, t: integer) -> integer {
+fn r12(c_in: Canvas?, t: integer) -> integer {
+  c = c_in;
   if t % 2 == 1 { c = null; }
   c.w ?? -1
 }
 
-fn r13(e: Sh, t: integer) -> integer {
+fn r13(e_in: Sh, t: integer) -> integer {
+  e = e_in;
   if t > 1 { e = Sq { s: t * 3 }; }
   match e { Sq { s } => s, Ci { r } => r * 10 }
 }
 
-fn r14(h: hash<E[k]>, t: integer) -> integer {
+fn r14(h_in: hash<E[k]>, t: integer) -> integer {
+  h = h_in;
   if t != 1 { h = [E { k: t, v: t * 2 }, E { k: 9, v: 1 }]; }
   len(h) * 100 + (h[9].v ?? 0)
 }
 
-fn k1(c: Canvas, d: Canvas) -> integer {
+fn k1(c_in: Canvas, d: Canvas) -> integer {
+  c = c_in;
   z = c.w - 5;
   c = d;
   z + c.w
 }
 
-fn k2(c: Canvas, d: Canvas, t: integer) -> integer {
+fn k2(c_in: Canvas, d: Canvas, t: integer) -> integer {
+  c = c_in;
   c = pick(c, d, t);
   c.w
 }
 
-fn k3(c: Canvas, t: integer) -> Canvas {
+fn k3(c_in: Canvas, t: integer) -> Canvas {
+  c = c_in;
   z = c.w - 5;
   c = lit(t + z);
   c

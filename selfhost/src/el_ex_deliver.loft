@@ -58,7 +58,8 @@ fn slice_returns(ops: vector<ir::Node>) -> integer {
   r
 }
 
-pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
+pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
+  code = code_in;
   // A literal tail is read against the result's element (`-> vector<u8> { [104, 101] }` holds
   // bytes): a tail built at another element than the result names is not carried.
   if !e.first_pass {

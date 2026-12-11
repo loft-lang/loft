@@ -2,9 +2,9 @@
 // (VERIFICATION worklist Stage 1/2): scalar params COPY; heap params SHARE
 // (mutate-through visible); a whole-value param reassign is LOCAL; returns independent.
 struct E { h: integer }
-fn inc_scalar(n: integer) { n = n + 1; }                 // scalar copy — caller unchanged
+fn inc_scalar(n_in: integer) { n = n_in; n = n + 1; }                 // scalar copy — caller unchanged
 fn mutate_heap(e: E) { e.h = 99; }                       // heap share — caller sees it
-fn reassign_heap(v: vector<integer>) { v = [7, 7]; }     // whole reassign — local, no write-back
+fn reassign_heap(v_in: vector<integer>) { v = v_in; v = [7, 7]; }     // whole reassign — local, no write-back
 fn make() -> vector<integer> { [1, 2, 3] }               // independent return
 fn main() {
     // Every line below is a DIFFERENT answer under a different parameter contract, which

@@ -6,7 +6,7 @@
 // @FR-Slice-Value: a sub-vector is a fresh copy; writing it leaves the source alone.
 // @FR-F-ParamHeap: an element write through a vector parameter reaches the caller.
 // @FR-F-ParamGrow: an append through a vector parameter reaches the caller.
-// @FR-F-ParamRebind: replacing a plain vector parameter whole stays in the callee.
+// @FR-F-ParamNoAssign: a new whole vector in the callee takes a name of its own.
 // A vector is an ordered list of values that can grow and shrink while your program runs.
 // Every element must have the same type — you cannot mix integers and text in one vector.
 // Write a vector literal with square brackets: '[1, 2, 3]'.
@@ -45,8 +45,8 @@ fn append_one_v(v: vector<integer>, x: integer) {
 
 fn replace_all_plain(v: vector<integer>) -> integer {
   old = v[0] ?? 0;
-  v = [7, 7];
-  old + (v[0] ?? 0)
+  next = [7, 7];
+  old + (next[0] ?? 0)
 }
 
 fn replace_all(v: &vector<integer>) {
@@ -164,7 +164,7 @@ fn main() {
   append_one_v(grown, 4);
   assert(len(grown) == 4, "…and so does an append, with no '&' needed");
   kept: vector<integer> = [1, 2, 3];
-  assert(replace_all_plain(kept) == 8, "callee sees old[0]=1 then rebound [7, 7]");
+  assert(replace_all_plain(kept) == 8, "callee sees old[0]=1, then its own [7, 7]");
   assert(len(kept) == 3 and kept[0] == 1, "replacing the whole value stays inside the function");
   swapped: vector<integer> = [1, 2, 3];
   replace_all(swapped);

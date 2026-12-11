@@ -2370,6 +2370,7 @@ mod monomorph;
 mod nullable_slots;
 mod packages;
 mod parallel;
+mod param_assign;
 mod passes;
 mod place_values;
 mod places;
