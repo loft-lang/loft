@@ -862,6 +862,12 @@ impl Parser {
                     a.ref_pos
                 };
                 self.lexer.to(src);
+                // @PLN236 value-or-place census: a `&` the body only reads.
+                if crate::vp_census::on() {
+                    let at = *self.lexer.pos();
+                    let tp = a.typedef.source_name(&self.data);
+                    self.vp_report_named("amp-same:read", &a.name, &at, &tp);
+                }
                 // T1.6: a `&` TUPLE parameter — downgrade to warning (DIAGNOSTICS.md
                 // `needless-reference-parameter`); other RefVar types are an error (the & serves
                 // no purpose and misleads).  Both spellings `(T-Ref-Rep)` gives a `&(…)`: the

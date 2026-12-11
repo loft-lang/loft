@@ -1734,6 +1734,10 @@ pub struct Parser {
     /// the first point that has the ENCLOSING variable table back and can ask whether the
     /// captured name is a parameter (loft#1281).
     pub(crate) rebound_captures: std::collections::HashMap<u32, Vec<String>>,
+    /// @PLN236 value-or-place census: `(lambda, name, is "=", where)` for each `=` / `⊕=` on a
+    /// captured name, judged at the lambda's exit (`vp_closure_census`).  Empty unless
+    /// `LOFT_VP_CENSUS` is on.
+    pub(crate) vp_capture_assigns: Vec<(u32, String, bool, Position)>,
     /// Accumulates captured variable names and types during lambda body parsing.
     /// Reset at the start of each lambda; read after parsing to synthesize the closure record.
     pub(crate) captured_names: Vec<(String, Type)>,
@@ -2372,6 +2376,7 @@ mod suggest;
 mod type_intrinsics;
 pub(super) mod vectors;
 mod visibility;
+mod vp_census;
 mod walk_follow;
 mod walk_holder;
 pub(crate) mod walk_position;
@@ -2771,6 +2776,7 @@ impl Parser {
             last_closure_lambda: u32::MAX,
             capture_fn_lambda_saved: Vec::new(),
             rebound_captures: std::collections::HashMap::new(),
+            vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
             closure_shared_vectors: std::collections::HashMap::new(),

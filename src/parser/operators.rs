@@ -2722,6 +2722,20 @@ impl Parser {
                              or call result)"
                     );
                     self.amp_pending = false;
+                } else if crate::vp_census::on() {
+                    // @PLN236 value-or-place census: a link made of a binder, a `&` stored.
+                    let source = match code.unspan() {
+                        Value::Var(v) => *v,
+                        _ => u16::MAX,
+                    };
+                    if at_head == AmpHead::StoredRefField {
+                        self.vp_report("amp-store", source, "reference field");
+                    }
+                    if let Some(binder) = self.vp_binder(source)
+                        && binder != "linkparam"
+                    {
+                        self.vp_report(&format!("link-of:{binder}"), source, "bind");
+                    }
                 }
             }
             return t;
@@ -7901,9 +7915,11 @@ impl Parser {
                 continue;
             }
             let var = self.vars.var(a.var_name());
+            let collection = self.vp_amp_collection(var); // @PLN236 census: counted only
             if var == u16::MAX
                 || self.vars.uses(var) == 0
-                || !matches!(self.vars.tp(var), Type::RefVar(inner) if matches!(**inner, Type::Reference(_, _)))
+                || !(collection
+                    || matches!(self.vars.tp(var), Type::RefVar(inner) if matches!(**inner, Type::Reference(_, _))))
                 || (self.data.def(self.context).returned_ref
                     && (self.data.def(self.context).returned_ref_param == var
                         || self.data.def_type(self.context) == crate::data::DefType::Generic))
@@ -7984,6 +8000,9 @@ impl Parser {
                 continue;
             }
             self.lexer.to(self.vars.var_source(var));
+            if self.vp_amp_same(var, collection) {
+                continue;
+            }
             diagnostic!(
                 self.lexer,
                 Level::Advice,

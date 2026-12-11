@@ -5983,6 +5983,24 @@ use a separate collection or add after the loop"
         skip_validate: bool,
     ) -> Type {
         self.assign_value_deps = None;
+        // @PLN236 value-or-place census: `=` / `⊕=` on a binder.  A `&` parameter's `=` is
+        // counted after its value is read, which says whether it re-points; one on a
+        // closure's captured name at the lambda's exit.
+        self.vp_note_capture_assign(to, var_nr, op);
+        if !self.first_pass
+            && crate::vp_census::on()
+            && let Value::Var(tv) = to.unspan()
+            && let Some(binder) = self.vp_binder(*tv)
+            && !(binder == "linkparam" && op == "=")
+        {
+            let tv = *tv;
+            let kind = format!(
+                "assign:{binder}:{}",
+                if op == "=" { "set" } else { "compound" }
+            );
+            let tp = self.vars.tp(tv).source_name(&self.data);
+            self.vp_report(&kind, tv, &tp);
+        }
         // loft#2441 — a field the variants lay out at different offsets is READ through the
         // tag-switching getter (`variant_field_getter`); a write has no such route, so it is
         // refused rather than landing in another field's bytes.
@@ -6621,6 +6639,21 @@ use a separate collection or add after the loop"
         // reads it to tell a re-point of a `&` link from a write through it.
         let rhs_link = op == "=" && self.amp_pending;
         self.assign_rhs_link = rhs_link;
+        if !self.first_pass
+            && op == "="
+            && crate::vp_census::on()
+            && let Value::Var(tv) = to.unspan()
+            && self.vp_binder(*tv) == Some("linkparam")
+        {
+            let tv = *tv;
+            let kind = if rhs_link {
+                "repoint:linkparam"
+            } else {
+                "assign:linkparam:set"
+            };
+            let tp = self.vars.tp(tv).source_name(&self.data);
+            self.vp_report(kind, tv, &tp);
+        }
         if self.first_pass
             && op == "="
             && !rhs_link
