@@ -356,6 +356,7 @@ impl Scopes<'_> {
                         disturbance_site(data, self.d_nr, &cause),
                         self.copy_is_observable(v),
                         function.var_source(v),
+                        function.was_loop_var(v),
                     );
                 }
                 Value::Null

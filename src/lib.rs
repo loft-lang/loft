@@ -539,6 +539,7 @@ pub mod store_guard;
 pub mod timeout;
 pub mod triggers;
 pub mod verify_self;
+pub mod vp_census;
 pub mod walks;
 
 pub mod doc_catalogue;

@@ -3867,6 +3867,12 @@ impl Parser {
             self.data.definitions[self.context as usize].returned_fact = returned_fact;
             self.data.definitions[self.context as usize].returned_const = returned_const;
             self.data.definitions[self.context as usize].returned_ref = returned_ref;
+            // @PLN236 value-or-place census: `-> const &T` / `-> &const T`.
+            if returned_ref && returned_const && crate::vp_census::on() {
+                let at = *self.data.def(self.context).position();
+                let tp = self.data.def(self.context).returned.source_name(&self.data);
+                self.vp_report_named("return:const-amp", "", &at, &tp);
+            }
             if let Some((stub, args)) = self.pending_forward_return.take() {
                 self.forward_generic_returns
                     .push((self.context, stub, args));

@@ -2183,6 +2183,7 @@ or build a local and use that."
         self.capture_owner = outer_owner;
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (loft#1281).
+        self.vp_closure_census(d_nr);
         self.reject_rebound_heap_parameter_captures(d_nr);
         self.relay_nested_captures(&captured);
 
@@ -2663,6 +2664,7 @@ or build a local and use that."
         self.capture_owner = outer_owner;
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (loft#1281).
+        self.vp_closure_census(d_nr);
         self.reject_rebound_heap_parameter_captures(d_nr);
         self.relay_nested_captures(&captured);
 

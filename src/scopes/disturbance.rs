@@ -29,6 +29,7 @@ use crate::variables::Function;
 /// frame down is exactly that — nothing in `c_grow_callee` appends to `sc`.
 ///
 /// `bound` is the binding's own line and column, which the trace names.
+/// `loop_var` says the view is a loop variable, for the value-or-place census (@PLN236).
 /// `observable` is [`Scopes::copy_is_observable`]: a view nothing writes through reads the same
 /// values from its copy, so the author is told only of one that is written through.  Every
 /// copy is still named under `LOFT_TRACE_DISTURB=1`, which is how a guard sees one the
@@ -47,6 +48,7 @@ pub(super) fn report_materialised_view(
     at: (&str, u32),
     observable: bool,
     bound: (u32, u32),
+    loop_var: bool,
 ) {
     // The advice is the author's to read, so a payload binding is named as they wrote it.
     let vname = crate::variables::author_spelling(vname);
@@ -60,6 +62,23 @@ pub(super) fn report_materialised_view(
             bound.1,
             at.1,
             via.map_or(String::new(), |c| format!(" by `{c}`"))
+        );
+    }
+    // @PLN236 value-or-place census: a write through a view the disturbance copies out.
+    if observable
+        && crate::vp_census::on()
+        && !matches!(cause, ViewCause::Written | ViewCause::WrittenThrough)
+    {
+        crate::vp_census::report(
+            if loop_var {
+                "disturbed-write:loopvar"
+            } else {
+                "disturbed-write:local"
+            },
+            fname,
+            vname,
+            (at.0, at.1, 0),
+            &format!("{cause:?} {cname}, bound at {}:{}", bound.0, bound.1),
         );
     }
     if !observable || vname.starts_with('_') || cname.starts_with('_') {

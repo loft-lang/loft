@@ -219,6 +219,21 @@ impl Parser {
                     continue;
                 }
             }
+            // @PLN236 value-or-place census: a binder handed to a `&` parameter.
+            if !self.first_pass
+                && crate::vp_census::on()
+                && matches!(tp.base(), Type::RefVar(_))
+                && let Value::Var(v) = actual_code.unspan()
+                && let Some(binder) = self.vp_binder(*v)
+                && binder != "linkparam"
+            {
+                let detail = if self.data.attr_name(d_nr, nr) == "self" {
+                    "receiver"
+                } else {
+                    "arg"
+                };
+                self.vp_report(&format!("link-of:{binder}"), *v, detail);
+            }
             if matches!(tp.base(), Type::RefVar(_))
                 && !self.first_pass
                 && !self

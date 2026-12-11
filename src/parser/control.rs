@@ -4031,6 +4031,15 @@ impl Parser {
                 }
             }
             leaf => {
+                // @PLN236 value-or-place census: a place return of a whole binder.
+                if !self.first_pass
+                    && crate::vp_census::on()
+                    && let Value::Var(p) = leaf.unspan()
+                    && let Some(binder) = self.vp_binder(*p)
+                    && binder != "linkparam"
+                {
+                    self.vp_report_at(&format!("link-of:{binder}"), *p, at, "return");
+                }
                 if let Some((what, why)) = self.missing_place_exit(leaf, env) {
                     let fn_name = self.data.def(self.context).original_name();
                     let ret = self.fn_value_return(self.context);
