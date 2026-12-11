@@ -318,6 +318,9 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   one, a link into its elements ends.  The literal and the call spelling answer alike: `w.a = f()`
                   leaves the old elements freed, so a view into them cannot survive one
                   spelling and not the other.
+                  FILLING an absent member or field (`if t.1 == null { t.1 = v }`, the
+                  write-back of `t.1 += [x]`) overwrites nothing: the old value owned
+                  nothing, so no place ends (`scopes::view_walk::absent_member_fills`).
                   ANY growth disturbs, not only one that provably crosses the capacity:
                   whether it reallocates is an allocator fact the author cannot see, and
                   a rule that answered differently on either side of it would give one

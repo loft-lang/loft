@@ -526,6 +526,9 @@ pub(super) struct ViewWalk<'a> {
     call_opaque: bool,
     function: &'a Function,
     data: &'a Data,
+    /// The member puts that only fill an absent member ([`absent_member_fills`]), found once
+    /// over the whole body: the walk hands an `if`'s arm over without its guard.
+    absent_fills: HashSet<*const Value>,
     /// One frame per open block: the views the block OWNS, and the container each one views.
     /// A view dies when the block that owns its VARIABLE closes — which is where the variable
     /// was first bound, not necessarily where this binding was written (see `bound_at`).
@@ -833,6 +836,7 @@ impl ViewWalk<'_> {
             call_opaque: false,
             function,
             data,
+            absent_fills: absent_member_fills(code, data),
             open: vec![seeds.to_vec()],
             bound_at: seeds.iter().map(|(v, _, _)| (*v, 0)).collect(),
             view_keys: HashMap::default(),
@@ -1578,7 +1582,13 @@ impl ViewWalk<'_> {
         }
         // A growth ends the views deeper than the container it grows (`shake_places_keyed`).
         self.disturb_grown(stmt);
-        let mut established = established_stores(stmt, self.function, self.data, Establish::Inline);
+        let mut established = established_stores(
+            stmt,
+            self.function,
+            self.data,
+            Establish::Inline,
+            &self.absent_fills,
+        );
         if let Some(t) = self.null_released(stmt) {
             established.insert(t);
         }
@@ -1753,7 +1763,13 @@ impl ViewWalk<'_> {
         // A callee's write is a callee's shake: on loft#2349's path it lands after the reads
         // an argument completes before the call, as a growth one frame down does.
         self.shake_written_by_calls(stmt);
-        let established = established_stores(stmt, self.function, self.data, Establish::Callees);
+        let established = established_stores(
+            stmt,
+            self.function,
+            self.data,
+            Establish::Callees,
+            &self.absent_fills,
+        );
         self.shake(&established, ViewCause::Reassigned, None);
     }
 
@@ -3386,6 +3402,36 @@ fn slot_self_var(stmt: &Value, data: &Data, function: &Function) -> Option<u16> 
     if ambiguous { None } else { found }
 }
 
+/// `@FR-B-Copy`, `@FR-B-Disturb` — the member puts in `code` that only FILL an ABSENT member:
+/// `if OpVectorIsNull(t.i) { t.i = v }`, the write-back of a literal built through a local
+/// tuple's member (`t.1 += [x]` builds into an accumulator seeded with `t.1`).  The guard says
+/// the member held no store, so the put releases nothing and no view rooted at the tuple ends —
+/// the accumulator itself is such a view, and ending it at its own write-back copied it and lost
+/// the append.  `LOFT_NO_ABSENT_FILL=1` reads these puts as reassignments again.
+///
+/// Every other put is left out, which keeps it a reassignment: an omission can only end a view
+/// more, never keep one alive across a release.
+fn absent_member_fills<'a>(code: &'a Value, data: &Data) -> HashSet<*const Value> {
+    let mut out: HashSet<*const Value> = HashSet::default();
+    if crate::env_once!(std::env::var_os("LOFT_NO_ABSENT_FILL").is_some()) {
+        return out;
+    }
+    code.walk(&mut |n: &'a Value| {
+        if let Value::If(cond, then, _) = n
+            && let Value::Call(d, args) = cond.unspan()
+            && data.def(*d).name() == "OpVectorIsNull"
+            && let [arg] = &args[..]
+            && let Value::TupleGet(t, i) = arg.unspan()
+            && let put @ Value::TuplePut(pt, pi, _) = then.unspan()
+            && pt == t
+            && pi == i
+        {
+            out.insert(std::ptr::from_ref(put));
+        }
+    });
+    out
+}
+
 /// Which half of [`established_stores`] to answer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Establish {
@@ -3409,6 +3455,7 @@ fn established_stores(
     function: &Function,
     data: &Data,
     which: Establish,
+    absent_fills: &HashSet<*const Value>,
 ) -> HashSet<u16> {
     let mut out: HashSet<u16> = HashSet::default();
     // @FR-L-Null — `.base()` at each of the three record tests below: a `?` is a compile-time
@@ -3473,10 +3520,12 @@ fn established_stores(
         }
         // A heap member put (`t.0 = H { … }`) releases the member it replaces: every view
         // rooted at the tuple ends, as at a rebind of the whole (the member index is not part
-        // of a tuple place, `use_analysis::projection_place_of`).
+        // of a tuple place, `use_analysis::projection_place_of`).  A put that only FILLS an
+        // absent member replaces nothing ([`absent_member_fills`]).
         Value::TuplePut(t, i, _)
             if matches!(function.tp(*t).peel_link().base(), Type::Tuple(elems)
-                if elems.get(usize::from(*i)).is_some_and(crate::data::is_dbref)) =>
+                if elems.get(usize::from(*i)).is_some_and(crate::data::is_dbref))
+                && !absent_fills.contains(&std::ptr::from_ref(v)) =>
         {
             note(*t, &mut out);
         }

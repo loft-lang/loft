@@ -123,6 +123,9 @@ struct VW {
   cause: integer,
   via: integer,
   opaque: boolean,
+  // Set while the walk is in the arm of `if OpVectorIsNull(t.i) { t.i = v }`: that put only
+  // fills an absent member (`absent_member_fills`).
+  absent_fill: boolean,
   line: integer,
   rebound: integer,
   loop_level: integer,
@@ -298,6 +301,7 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     cause: RESHAPED,
     via: -1,
     opaque: false,
+    absent_fill: false,
     line: 0,
     rebound: -1,
     loop_level: 0,
@@ -595,15 +599,18 @@ fn walk_if(w: VW, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node) {
   before = snap(w);
   ends: vector<Snap> = [];
   returns: vector<boolean> = [];
+  fill = absent_member_fill(b, cond, t);
   for branch in [scope_fn::unspan(t), scope_fn::unspan(e)] {
     restore(w, before);
     returns += [arm_returns(branch)];
+    w.absent_fill = fill && len(ends) == 0;
     match branch {
       NdBlock { block } => scoped(w, b, block[0].operators),
       NdInsert { items } => scoped(w, b, items),
       NdIf => walk_stmt(w, b, branch),
       _ => leaf(w, b, branch)
     }
+    w.absent_fill = false;
     ends += [snap(w)];
   }
   if returns[0]! && !returns[1]! {
@@ -612,6 +619,29 @@ fn walk_if(w: VW, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node) {
     restore(w, ends[0]!);
   } else {
     restore(w, merge(ends[0]!, ends[1]!));
+  }
+}
+
+// port: view_walk.rs fn absent_member_fills — `@FR-B-Copy`, `@FR-B-Disturb`: the `if` is
+// `if OpVectorIsNull(t.i) { t.i = v }`, whose put only fills an absent member and so releases
+// nothing.  `LOFT_NO_ABSENT_FILL=1` reads the put as a reassignment again.
+fn absent_member_fill(b: ir::Bundle, cond: ir::Node, t: ir::Node) -> boolean {
+  if env_variable("LOFT_NO_ABSENT_FILL") != null {
+    return false;
+  }
+  match scope_fn::unspan(cond) {
+    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpVectorIsNull" && len(args) == 1 {
+      match scope_fn::unspan(args[0]!) {
+        NdTupleGet { var: gv, idx: gi } => match scope_fn::unspan(t) {
+          NdTuplePut { var: pv, idx: pi } => pv == gv && pi == gi,
+          _ => false
+        },
+        _ => false
+      }
+    } else {
+      false
+    },
+    _ => false
   }
 }
 
@@ -1106,7 +1136,7 @@ fn established(w: VW, b: ir::Bundle, n: ir::Node) {
       }
     },
     NdTuplePut { var: t, idx } => {
-      if in_range(w, t) {
+      if in_range(w, t) && !w.absent_fill {
         match opt_names::peel_link(scope_fn::tp(w.f, t)) {
           TyTuple { elems } => if idx >= 0 && idx < len(elems) && is_dbref_type(elems[idx]!) {
             note_established(w, t);
