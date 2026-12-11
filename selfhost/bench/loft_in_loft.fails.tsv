@@ -5,14 +5,14 @@
 lib/loft_syntax/tests/loft_syntax_test.loft	fault timeout	refused (fault timeout)
 lib/loft_testkit/tests/loft_testkit_test.loft	fault timeout	refused (fault timeout)
 loft-suite/rules/binding/B-Copy/a-binding-from-a-value-branch-copies-the-arm-it-takes.loft	refused a vector `if` an arm of which answers a variable	refused (refused a vector `if` an arm of which answers a variable)
-loft-suite/rules/binding/B-Copy/a-body-local-bound-in-two-loops-copies-in-each.loft	fault exit -11	fault test_two_loops_in_one_block: exit -11
+loft-suite/rules/binding/B-Copy/a-body-local-bound-in-two-loops-copies-in-each.loft	fault exit 245	fault test_two_loops_in_one_block: exit -11
 loft-suite/rules/binding/B-Copy/a-deferred-copy-keeps-the-value-it-was-bound-to-whatever-the-source-does.loft	refused an assignment to a nullable place: a field of TyReference given TyReference	refused (refused an assignment to a nullable place: a field of TyReference given TyReference)
 loft-suite/rules/binding/B-Copy/a-local-bound-to-a-vector-field-of-a-generic-instance-is-a-copy.loft	refused a local that changes type: `v` is vector<T#4>, the value vector<void>	refused (refused a local that changes type: `v` is vector<T#4>, the value vector<void>)
 loft-suite/rules/binding/B-Copy/a-projection-into-a-kept-local-in-a-loop-is-a-copy.loft	refused `if` arms of different types: TyOptional, TyReference	refused (refused `if` arms of different types: TyOptional, TyReference)
 loft-suite/rules/binding/B-Copy/a-record-update-copies-its-base-then-writes-the-named-fields.loft	refused a field write of this type: TyReference	refused (refused a field write of this type: TyReference)
-loft-suite/rules/binding/B-Disturb/a-disturbance-ends-the-places-inside-its-container-and-only-those.loft	fault FAIL test_an_element_slot_and_another_element  —  assertion failed: another element at a l	fault test_an_element_slot_and_another_element: FAIL test_an_element_slot_and_another_element
+loft-suite/rules/binding/B-Disturb/a-disturbance-ends-the-places-inside-its-container-and-only-those.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Disturb/a-field-write-through-a-stepped-link-ends-nothing-at-or-above-it.loft	fault FAIL test_an_owned_local_inserted_into_one_step_down  —  assertion failed: 5 + 3 + 1: got	fault test_an_owned_local_inserted_into_one_step_down: FAIL test_an_owned_local_inserted_into_one_step_down
-loft-suite/rules/binding/B-Disturb/a-growth-leaves-a-place-inside-a-collection-an-element-holds.loft	fault FAIL test_a_link_into_an_inner_vector_across_an_outer_append  —  assertion failed: the wri	fault test_a_link_into_an_inner_vector_across_an_outer_append: error: assertion failed: the write lands: got one:1 two:2 three:3, want one:1 tw
+loft-suite/rules/binding/B-Disturb/a-growth-leaves-a-place-inside-a-collection-an-element-holds.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Disturb/growing-or-emptying-a-vector-ends-the-places-inside-it.loft	fault FAIL test_growing_a_container_ends_the_places_inside_it  —  assertion failed: the write la	fault test_growing_a_container_ends_the_places_inside_it: FAIL test_growing_a_container_ends_the_places_inside_it
 loft-suite/rules/binding/B-OutOfLine/a-link-from-an-enum-local-walks-its-variants.loft	refused a link re-pointed at a place of another type: TyEnum	refused (refused a link re-pointed at a place of another type: TyEnum)
 loft-suite/rules/binding/B-OutOfLine/a-link-from-an-inline-field-into-a-child-is-refused.loft	refused a whole-value write through a `&` link to a record place	refused (refused a whole-value write through a `&` link to a record place)
@@ -25,16 +25,16 @@ loft-suite/rules/binding/B-Ref-Intro/a-reference-needs-a-place-not-a-constructed
 loft-suite/rules/binding/B-Ref-Lvalue/1602-a-ref-text-parameter-links-a-text-field-or-element.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
 loft-suite/rules/binding/B-Ref-Lvalue/2149-a-struct-enum-place-takes-a-write-through-a-link.loft	refused an assignment to a nullable place: a field of TyEnum given TyEnum	refused (refused an assignment to a nullable place: a field of TyEnum given TyEnum)
 loft-suite/rules/binding/B-Ref-Lvalue/a-place-asserted-present-is-a-place-a-link-names.loft	refused a `&` reference to something other than a scalar or a vector place: TyInteger	refused (refused a `&` reference to something other than a scalar or a vector place: TyInteger)
-loft-suite/rules/binding/B-Ref-Lvalue/a-stored-tuple-is-a-place-a-link-names.loft	refused a member of a boxed tuple that is no plain scalar, text or record	refused (refused a member of a boxed tuple that is no plain scalar, text or record)
+loft-suite/rules/binding/B-Ref-Lvalue/a-stored-tuple-is-a-place-a-link-names.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Lvalue/a-tuple-member-is-a-place-a-link-names.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
 loft-suite/rules/binding/B-Ref-Repoint/167-a-text-link-keeps-its-kind.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Repoint/a-record-link-to-a-variable-re-pointed-to-a-keyed-element-is-refused.loft	refused a link re-pointed at a place of another type: TyOptional	refused (refused a link re-pointed at a place of another type: TyOptional)
 loft-suite/rules/binding/B-Ref-Reshape/167-a-scalar-or-text-link-survives-what-does-not-disturb-it.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Reshape/a-link-across-a-vectors-growth-or-removal-is-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-Ref-Reshape/a-link-by-key-follows-its-element-across-an-add-under-another-key.loft	fault FAIL test_a_hash_add_under_another_key  —  assertion failed: the write landed in two: got	fault test_a_hash_add_under_another_key: FAIL test_a_hash_add_under_another_key
-loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-a-removal-in-its-block.loft	fault FAIL test_a_removal_before_the_element  —  assertion failed: the write lands in the elemen	fault test_a_removal_before_the_element: error: assertion failed: the write lands in the element p named: got two:2 three
-loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft	fault FAIL test_an_element_of_a_local  —  assertion failed: the write lands: got one:1 two:2 thr	fault test_an_element_of_a_local: FAIL test_an_element_of_a_local
-loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
+loft-suite/rules/binding/B-Ref-Reshape/a-link-by-key-follows-its-element-across-an-add-under-another-key.loft	fault exit 1	refused (exit 1)
+loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-a-removal-in-its-block.loft	fault exit 1	refused (exit 1)
+loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft	fault exit 1	refused (exit 1)
+loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft	refused a call that is not of a function by its bare name: a local of type TyUnknown	refused (refused a call that is not of a function by its bare name: a local of type TyUnknown)
 loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
 loft-suite/rules/binding/B-Ref-StoredRef/2166-a-link-into-an-inline-record-field-is-refused.loft	refused a record place given a value of another type: TyRefVar	refused (refused a record place given a value of another type: TyRefVar)
 loft-suite/rules/binding/B-Ref-StoredRef/a-prefix-link-is-legal-only-into-a-reference-field-refused.loft	fault exit 1	refused (exit 1)
@@ -50,15 +50,14 @@ loft-suite/rules/binding/B-Ref-Write/a-vector-link-follows-a-rebind-of-its-sourc
 loft-suite/rules/binding/B-Ref-Write/a-whole-write-through-a-link-to-a-local-copies-a-record-read-from-any-place.loft	fault FAIL test_a_link_to_a_local_copies_from_every_place  —  assertion failed: links 1-4	fault test_a_link_to_a_local_copies_from_every_place: FAIL test_a_link_to_a_local_copies_from_every_place
 loft-suite/rules/binding/B-RefType-Return/2709-out-of-line-slot-place-return.loft	fault exit 1	pass
 loft-suite/rules/binding/B-RefType-Return/2710-enum-mixed-place-and-value-return-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-RefType-Return/a-tuple-place-return-names-the-record-whatever-its-members.loft	refused a `&` argument that is not a local	pass
+loft-suite/rules/binding/B-RefType-Return/a-tuple-place-return-names-the-record-whatever-its-members.loft	refused a `&` return that does not name a place in one parameter	pass
 loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-of-a-lookup-draws-no-warning.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-of-a-place-that-may-be-missing-is-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-RefType-Return/place-return-const-refused.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
+loft-suite/rules/binding/B-RefType-Return/place-return-const-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-RefType-Return/place-return-generator-refused.loft	refused a `&` return that does not name a place in one parameter	refused (refused a `&` return that does not name a place in one parameter)
 loft-suite/rules/binding/B-RefType-Return/place-return-link-temp-refused.loft	refused a `&` reference to something other than a scalar or a vector place: TyReference	refused (refused a `&` reference to something other than a scalar or a vector place: TyReference)
 loft-suite/rules/binding/B-RefType-Return/place-return-local-refused.loft	refused a `&` return that does not name a place in one parameter	refused (refused a `&` return that does not name a place in one parameter)
 loft-suite/rules/binding/B-RefType-Return/place-return-mismatch-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-RefType-Return/place-return-records.loft	refused a `&` argument that is not a local	pass
 loft-suite/rules/binding/B-RefType-Return/place-return-scalars-and-text.loft	refused an assignment to a place that is not a plain local: NdBlock {block:[{nam	pass
 loft-suite/rules/binding/B-RefType-Return/place-return-temp-refused.loft	refused a `&` return that does not name a place in one parameter	refused (refused a `&` return that does not name a place in one parameter)
 loft-suite/rules/binding/B-RefType-Return/place-return-text-kind-refused.loft	refused a `&` reference to something other than a scalar or a vector place: TyText	refused (refused a `&` reference to something other than a scalar or a vector place: TyText)
@@ -78,30 +77,29 @@ loft-suite/rules/binding/Const-Value/a-field-write-through-a-generic-const-param
 loft-suite/rules/binding/Const-Value/a-link-a-view-and-a-discharge-of-a-const-value-read-as-the-value.loft	refused an assignment to a place that is not a plain local	refused (refused an assignment to a place that is not a plain local)
 loft-suite/rules/binding/Const-Value/a-value-const-binding-refuses-a-write-whatever-name-or-route-reaches-it-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/Const-VirtualReject/a-const-virtual-field-is-refused-as-redundant-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/P-Cap-View/a-capture-nested-in-a-capture-is-a-view-of-the-subjects-place.loft	fault FAIL test_a_capture_of_a_capture_written_through_a_ref_parameter  —  assertion failed: the	fault test_a_capture_of_a_capture_written_through_a_ref_parameter: error: assertion failed: the grandchild is the field's new value: got null, want
+loft-suite/rules/binding/P-Cap-View/a-capture-nested-in-a-capture-is-a-view-of-the-subjects-place.loft	fault FAIL test_a_capture_of_a_capture_written_through_a_ref_parameter  —  assertion failed: the	fault test_a_capture_of_a_capture_written_through_a_ref_parameter: FAIL test_a_capture_of_a_capture_written_through_a_ref_parameter
 loft-suite/rules/binding/P-Cap-View/a-pattern-capture-is-a-view-of-the-subjects-place-on-b-views-terms.loft	refused a struct pattern binding of this type: TyOptional	refused (refused a struct pattern binding of this type: TyOptional)
 loft-suite/rules/calls/F-Args/insert-takes-its-arguments-before-the-vector-grows.loft	refused an `insert` into this collection or of this element: TyVector	refused (refused an `insert` into this collection or of this element: TyVector)
 loft-suite/rules/calls/F-Arity/a-call-fills-every-parameter-and-no-more-refused.loft	refused an argument converted to its parameter: TyText to TyRefVar	refused (refused an argument converted to its parameter: TyText to TyRefVar)
 loft-suite/rules/calls/F-Arity/a-call-short-of-a-required-parameter-is-refused-refused.loft	refused a call with defaulted or hidden parameters: n_req	refused (refused a call with defaulted or hidden parameters: n_req)
 loft-suite/rules/calls/F-Block/1386-a-value-position-match-needs-a-value-from-every-arm.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/calls/F-Default-Field/a-field-default-reads-the-record-it-fills.loft	refused a field default of this kind: TyText	refused (refused a field default of this kind: TyText)
+loft-suite/rules/calls/F-Default-Field/a-field-default-reads-the-record-it-fills.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/calls/F-Order/a-link-into-a-list-answers-whatever-order-its-type-is-declared-in-above.loft	fault FAIL test_a_walk_from_the_local_removes_the_last_node  —  assertion failed: the last node	fault test_a_walk_from_the_local_removes_the_last_node: FAIL test_a_walk_from_the_local_removes_the_last_node
 loft-suite/rules/calls/F-Order/a-link-into-a-list-answers-whatever-order-its-type-is-declared-in-below.loft	refused a `&` reference to something other than a scalar or a vector place: TyUnknown	refused (refused a `&` reference to something other than a scalar or a vector place: TyUnknown)
 loft-suite/rules/calls/F-Order/a-null-through-a-link-to-a-non-null-local-is-refused-whatever-order-its-type-is-declared-in-above.loft	refused a local that changes type: `cur` is &L, the value null	refused (refused a local that changes type: `cur` is &L, the value null)
 loft-suite/rules/calls/F-Order/a-null-through-a-link-to-a-non-null-local-is-refused-whatever-order-its-type-is-declared-in-below.loft	refused a local that changes type: `cur` is null, the value &L	refused (refused a local that changes type: `cur` is null, the value &L)
 loft-suite/rules/calls/F-Order/items-used-above-their-declaration-enums-above.loft	refused a generic body calling a bound's method this binding answers with no builtin	refused (refused a generic body calling a bound's method this binding answers with no builtin)
 loft-suite/rules/calls/F-Order/items-used-above-their-declaration-enums-below.loft	refused a type with arguments, keys, a limit or a member: Tree	refused (refused a type with arguments, keys, a limit or a member: Tree)
-loft-suite/rules/calls/F-Order/items-used-above-their-declaration-functions-above.loft	refused a vector `return` of a local with no literal backing, or of an element with no row	refused (refused a vector `return` of a local with no literal backing, or of an element with no row)
 loft-suite/rules/calls/F-Order/items-used-above-their-declaration-functions-below.loft	refused a `return` with a value of this type: TyVector	refused (refused a `return` with a value of this type: TyVector)
 loft-suite/rules/calls/F-Order/items-used-above-their-declaration-recursive-types-above.loft	refused a `!` on this type: TyUnknown	refused (refused a `!` on this type: TyUnknown)
 loft-suite/rules/calls/F-Order/items-used-above-their-declaration-recursive-types-below.loft	refused a `!` on this type: TyUnknown	refused (refused a `!` on this type: TyUnknown)
 loft-suite/rules/calls/F-Order/items-used-above-their-declaration-structs-below.loft	refused a `return` with a value of this type: TyOptional	refused (refused a `return` with a value of this type: TyOptional)
 loft-suite/rules/calls/F-Order/items-used-above-their-declaration-tuple-signatures-above.loft	refused a tuple with a member of this type: TyEnum	refused (refused a tuple with a member of this type: TyEnum)
-loft-suite/rules/calls/F-Order/items-used-above-their-declaration-tuple-signatures-below.loft	refused a call returning a heap value: TyTuple	refused (refused a call returning a heap value: TyTuple)
+loft-suite/rules/calls/F-Order/items-used-above-their-declaration-tuple-signatures-below.loft	refused a `&` parameter of a tuple	refused (refused a `&` parameter of a tuple)
 loft-suite/rules/calls/F-ParamHeap/2735-a-walk-over-one-parameter-follows-a-removal-through-another-bound-to-the-same-vector.loft	fault FAIL test_a_call_through_the_sibling  —  assertion failed: walk a, shrink b: got 1:20,2:30	fault test_a_call_through_the_sibling: FAIL test_a_call_through_the_sibling
 loft-suite/rules/calls/F-ParamRebind/a-rebind-value-read-from-the-parameter-is-owned-or-viewed-as-the-value-is.loft	fault FAIL test_a_field_through_unwrap_in_a_line  —  a store was freed twice: store #2 (a defect	fault test_a_field_through_unwrap_in_a_line: FAIL test_a_field_through_unwrap_in_a_line
 loft-suite/rules/calls/F-ParamRebind/a-whole-write-through-a-link-to-a-plain-parameter-rebinds-the-callees-name-only.loft	fault FAIL test_a_link_to_a_plain_parameter_walks_without_releasing_the_callers_list  —  asserti	fault test_a_link_to_a_plain_parameter_walks_without_releasing_the_callers_list: FAIL test_a_link_to_a_plain_parameter_walks_without_releasing_the_callers_list
-loft-suite/rules/calls/F-ParamRef/a-whole-write-through-a-ref-parameter-lands-in-the-place-when-the-callee-makes-it.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
+loft-suite/rules/calls/F-ParamRef/a-whole-write-through-a-ref-parameter-lands-in-the-place-when-the-callee-makes-it.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/calls/F-ParamRef/two-ref-arguments-one-inside-the-other-are-refused-where-the-callee-writes-the-outer-whole.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
 loft-suite/rules/calls/F-Ret/2692-a-local-bound-from-a-later-callee-is-returned-whole.loft	refused a `return` with a value of this type: TyVector	refused (refused a `return` with a value of this type: TyVector)
 loft-suite/rules/calls/F-Ret/a-generic-returning-a-field-of-its-own-record-hands-up-a-copy.loft	refused a `return` with a value of this type: TyVector	refused (refused a `return` with a value of this type: TyVector)
@@ -119,7 +117,7 @@ loft-suite/rules/calls/F-Visible/what-has-no-pub-consent-is-refused-outside-its-
 loft-suite/rules/capabilities/Cap-Read/a-read-that-reveals-no-private-field-is-free.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/capabilities/Cap-Write/a-write-outside-its-right-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/closures/L-CapBox/a-captured-narrow-scalar-is-refused-what-its-type-refuses.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/closures/L-CapHeap/1725-a-reassigned-join-capture-keeps-the-store-its-record-holds.loft	fault FAIL test_r1  —  a store was freed twice: store #1 (a defect in the loft compiler; please	fault test_r1: error: a store was freed twice: store #0 (a defect in the loft compiler; please
+loft-suite/rules/closures/L-CapHeap/1725-a-reassigned-join-capture-keeps-the-store-its-record-holds.loft	fault FAIL test_r1  —  a store was freed twice: store #1 (a defect in the loft compiler; please	fault test_r1: FAIL test_r1
 loft-suite/rules/closures/L-CapOwn/2504-a-capture-relayed-by-a-nested-lambda-stays-its-owners.loft	refused a lambda answering a record or a collection beside a shared capture	refused (refused a lambda answering a record or a collection beside a shared capture)
 loft-suite/rules/closures/L-CapOwn/2747-a-closure-over-an-element-takes-the-store-and-the-siblings-release-at-the-owners-end.loft	refused a vector literal item of a type with a drop hook	pass
 loft-suite/rules/closures/L-CapOwn/2747-a-closure-that-outlives-the-owner-of-a-field-or-element-it-captured-takes-that-store-over.loft	refused a vector literal item of a type with a drop hook	pass
@@ -142,7 +140,7 @@ loft-suite/rules/collections/Col-Group/a-write-through-any-member-of-a-linked-gr
 loft-suite/rules/collections/Col-Inline/a-dense-table-answers-alike-at-every-stride-and-churn.loft	refused a field of something other than a plain struct: `S16`, an unknown definition	refused (refused a field of something other than a plain struct: `S16`, an unknown definition)
 loft-suite/rules/collections/Col-Inline/a-dense-table-crosses-views-copies-closures-and-workers.loft	refused a removal from a keyed field whose holder is no local or field	refused (refused a removal from a keyed field whose holder is no local or field)
 loft-suite/rules/collections/Col-Insert-Absent/an-insert-makes-an-absent-collection-present.loft	refused an omitted field of this type: a nullable TyHash	refused (refused an omitted field of this type: a nullable TyHash)
-loft-suite/rules/collections/Col-Insert/2563-a-calls-result-is-a-whole-collection-too.loft	refused an operator with no builtin candidate: + on TyHash, TyHash	refused (refused an operator with no builtin candidate: + on TyHash, TyHash)
+loft-suite/rules/collections/Col-Insert/2563-a-calls-result-is-a-whole-collection-too.loft	refused a compound assignment to a local of this type: TyHash	refused (refused a compound assignment to a local of this type: TyHash)
 loft-suite/rules/collections/Col-Insert/2685-an-append-from-a-nullable-source-leaves-its-destination-non-null.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/collections/Col-Insert/an-append-of-a-vector-through-a-keyed-reference-files-each-record-by-its-key.loft	refused a compound assignment to a local of this type: TyRefVar	refused (refused a compound assignment to a local of this type: TyRefVar)
 loft-suite/rules/collections/Col-Key/a-struct-key-field-is-refused.loft	fault exit 1	refused (exit 1)
@@ -158,7 +156,7 @@ loft-suite/rules/concurrency/C-Det/a-closure-or-fn-value-is-not-a-par-worker-ref
 loft-suite/rules/concurrency/C-Det/a-par-worker-handing-a-child-slot-to-a-writing-helper-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/concurrency/C-Det/a-par-worker-refuses-wrong-or-mutating-context-arguments.loft	refused a `par` extra argument converted to its parameter: TyBoolean to TyInteger	refused (refused a `par` extra argument converted to its parameter: TyBoolean to TyInteger)
 loft-suite/rules/concurrency/C-Det/a-par-worker-writing-through-a-link-to-a-child-is-refused.loft	refused a local field link handed to a `&` parameter of a record held out of line	refused (refused a local field link handed to a `&` parameter of a record held out of line)
-loft-suite/rules/concurrency/C-Det/par-workers-cross-const-views-keyed-stores-tuples-fns-and-narrow-rows.loft	refused a tuple bound whole with a member of this type: TyFunction	pass
+loft-suite/rules/concurrency/C-Det/par-workers-cross-const-views-keyed-stores-tuples-fns-and-narrow-rows.loft	refused a `par` loop over this source: TySorted	pass
 loft-suite/rules/concurrency/C-Det/par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/concurrency/C-Impure/1918-a-par-worker-writing-through-a-view-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/coroutines/G-Arg-Rebind/a-vector-cursor-or-generator-outliving-its-caller-keeps-its-source.loft	refused a tuple with a member of this type: TyIterator	refused (refused a tuple with a member of this type: TyIterator)
@@ -167,7 +165,7 @@ loft-suite/rules/coroutines/G-Hold/a-generator-held-in-a-field-or-an-element-is-
 loft-suite/rules/coroutines/G-Hold/a-moved-generator-is-not-read-again-however-it-was-moved-refused.loft	refused a tuple with a member of this type: TyIterator	refused (refused a tuple with a member of this type: TyIterator)
 loft-suite/rules/coroutines/G-Next/a-record-yielded-from-a-loop-is-handed-over-lazily.loft	refused an iterator of an element other than a plain scalar, a text, a record or a tuple of those	refused (refused an iterator of an element other than a plain scalar, a text, a record or a tuple of those)
 loft-suite/rules/coroutines/G-NoRefParam/a-generator-refuses-a-reference-to-a-record-a-text-or-self.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/coroutines/G-Own/2738-an-advance-is-an-owned-coalesce-subject.loft	fault FAIL test_a_projection_default_is_released_by_its_holder  —  a store was freed twice: stor	fault test_a_projection_default_is_released_by_its_holder: error: a store was freed twice: store #0 (a defect in the loft compiler; please
+loft-suite/rules/coroutines/G-Own/2738-an-advance-is-an-owned-coalesce-subject.loft	fault FAIL test_a_projection_default_is_released_by_its_holder  —  a store was freed twice: stor	fault test_a_projection_default_is_released_by_its_holder: FAIL test_a_projection_default_is_released_by_its_holder
 loft-suite/rules/coroutines/G-Own/2740-a-field-read-off-an-advance-releases-the-record.loft	fault FAIL test_generator  —  2 store(s) not freed at exit	fault test_vector: FAIL test_vector
 loft-suite/rules/coroutines/G-Own/a-link-in-a-generator-is-a-link-and-yielding-it-yields-its-value.loft	refused an iterator of an element other than a plain scalar, a text, a record or a tuple of those	refused (refused an iterator of an element other than a plain scalar, a text, a record or a tuple of those)
 loft-suite/rules/coroutines/G-Own/an-existing-droppable-is-not-yielded.loft	fault exit 1	refused (exit 1)
@@ -188,13 +186,13 @@ loft-suite/rules/formatting/F-Render/2730-a-struct-enum-value-renders-by-the-val
 loft-suite/rules/formatting/F-Spec/a-format-spec-the-renderer-cannot-execute-is-refused.loft	refused a format spec this port does not read: a width written as an expression	refused (refused a format spec this port does not read: a width written as an expression)
 loft-suite/rules/formatting/F-Spec/zero-padding-is-refused-on-a-record-or-a-collection.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/formatting/F-Spec/zero-padding-is-refused-on-every-scalar-that-is-not-a-number.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/formatting/F-Target-Kind/a-hole-reaches-its-method-as-a-call-does.loft	refused an argument converted to its parameter: TyInteger to TyText	refused (refused an argument converted to its parameter: TyInteger to TyText)
+loft-suite/rules/formatting/F-Target-Kind/a-hole-reaches-its-method-as-a-call-does.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/formatting/F-Target-Kind/a-hole-the-target-does-not-take-is-refused.loft	refused a format spec on a hole of a template that builds a value	refused (refused a format spec on a hole of a template that builds a value)
 loft-suite/rules/formatting/F-Target-Pos/every-position-with-an-expected-type-builds-the-target.loft	refused a field value its type converts: text to Q	refused (refused a field value its type converts: text to Q)
 loft-suite/rules/formatting/F-Target/a-lit-of-the-wrong-shape-is-refused.loft	refused a format target's `lit` of another shape	refused (refused a format target's `lit` of another shape)
 loft-suite/rules/grammar/G-Amp-Prefix/a-prefix-amp-outside-a-binding-is-refused.loft	refused a `&` reference to something other than a scalar or a vector place: TyInteger	refused (refused a `&` reference to something other than a scalar or a vector place: TyInteger)
 loft-suite/rules/grammar/G-Prec/an-absent-operand-is-refused-once-naming-the-token-before-it-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/heap/H-ClearRelease/a-reused-vector-or-place-releases-what-it-held.loft	fault exit 101	refused Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
+loft-suite/rules/heap/H-ClearRelease/a-reused-vector-or-place-releases-what-it-held.loft	fault exit 101	refused (exit 101)
 loft-suite/rules/heap/H-Copy-Refuse/1515-a-join-return-releases-each-arms-source-once-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-Copy-Refuse/2751-a-member-of-a-struct-literal-temp-placed-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-Copy-Refuse/849-move-copy-source-drop-refused.loft	fault exit 1	refused (exit 1)
@@ -205,7 +203,7 @@ loft-suite/rules/heap/H-Copy-Refuse/a-parameter-copy-handed-on-to-another-local-
 loft-suite/rules/heap/H-Copy-Refuse/a-returned-tuple-member-is-not-the-return-buffer-refused.loft	refused a `return` of a record that is not a literal: other	refused (refused a `return` of a record that is not a literal: other)
 loft-suite/rules/heap/H-CopySelf/a-value-delivered-onto-or-from-inside-its-own-place-keeps-its-value.loft	refused a vector field of this record bound whole: the record is not a local	refused (refused a vector field of this record bound whole: the record is not a local)
 loft-suite/rules/heap/H-Drop/2765-a-member-of-a-struct-literal-temp-bound-is-released-once.loft	fault FAIL test_a_bound_member_returned_is_released_once  —  a store was freed twice: store #1 (	fault test_a_bound_member_returned_is_released_once: FAIL test_a_bound_member_returned_is_released_once
-loft-suite/rules/heap/H-Drop/a-compaction-of-droppable-elements-keeps-the-written-frees.loft	fault FAIL test_every_record_released_once_in_written_order  —  assertion failed: originals once	fault test_every_record_released_once_in_written_order: error: assertion failed: originals once: C1,C2,C3,C4,D101,D102,D103,D104,K13,D10
+loft-suite/rules/heap/H-Drop/a-compaction-of-droppable-elements-keeps-the-written-frees.loft	fault FAIL test_every_record_released_once_in_written_order  —  assertion failed: originals once	fault test_every_record_released_once_in_written_order: FAIL test_every_record_released_once_in_written_order
 loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft	refused a match arm of another type: TyTuple for TyTuple	refused (refused a match arm of another type: TyTuple for TyTuple)
 loft-suite/rules/heap/H-Drop/a-self-update-runs-its-hook-once-on-the-record-it-ends-with.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-Free/a-discharged-call-answer-is-owned-by-its-binding.loft	refused a `return` of a record that is not a literal: if	refused (refused a `return` of a record that is not a literal: if)
@@ -219,7 +217,7 @@ loft-suite/rules/heap/H-LongRef/a-reference-taken-in-an-append-names-the-destina
 loft-suite/rules/heap/H-LongRef/a-stored-reference-into-a-tuple-element-of-a-vector-is-refused.loft	refused a call delivering into a vector buffer of this type: TyVector	refused (refused a call delivering into a vector buffer of this type: TyVector)
 loft-suite/rules/heap/H-Materialise/a-disturbed-keyed-view-keeps-the-value-at-its-bind.loft	unscoped view_walk::collect_views_to_materialise: a keyed collection view (keyed_payload_view)	refused (unscoped view_walk::collect_views_to_materialise: a keyed collection view (keyed_payload_view))
 loft-suite/rules/heap/H-Materialise/a-disturbed-loop-variable-keeps-its-value.loft	refused a method call: filter	refused (refused a method call: filter)
-loft-suite/rules/heap/H-Move/2737-a-returned-local-bound-to-an-owned-coalesce-moves.loft	fault FAIL test_an_enum_subject_moves_on_either_arm  —  assertion failed: enum: d1,G1,d1 G-1	fault test_an_enum_subject_moves_on_either_arm: error: assertion failed: enum: d1,G1,d1 G-1
+loft-suite/rules/heap/H-Move/2737-a-returned-local-bound-to-an-owned-coalesce-moves.loft	fault FAIL test_an_enum_subject_moves_on_either_arm  —  assertion failed: enum: d1,G1,d1 G-1	fault test_an_enum_subject_moves_on_either_arm: FAIL test_an_enum_subject_moves_on_either_arm
 loft-suite/rules/heap/H-RefElem/1972-a-collection-refuses-reference-elements.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-RefHome/2612-a-variant-literal-keeps-the-record-its-reference-names.loft	refused a variant field binding of this type: TyOptional	refused (refused a variant field binding of this type: TyOptional)
 loft-suite/rules/heap/H-RefHome/2621-a-copy-of-a-re-minted-holder-taken-before-its-record-moves-is-refused.loft	refused a stored reference to a record whose local is bound in a deeper block than its holder	refused (refused a stored reference to a record whose local is bound in a deeper block than its holder)
@@ -229,7 +227,7 @@ loft-suite/rules/heap/H-RefHome/a-record-a-stored-reference-names-lives-as-long-
 loft-suite/rules/heap/H-RefHome/a-stored-reference-cannot-outlive-the-record-it-names.loft	refused a stored reference to a record whose local is bound in a deeper block than its holder	refused (refused a stored reference to a record whose local is bound in a deeper block than its holder)
 loft-suite/rules/heap/H-RefHome/a-whole-write-of-a-tuple-member-a-stored-reference-names-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-Removed/a-null-written-into-a-nullable-slot-ends-the-record-a-reference-names.loft	refused a local that changes type: `l` is P?, the value __nullable<P>	pass
-loft-suite/rules/heap/H-View-Drop/a-view-of-a-droppable-left-undisturbed-releases-once.loft	fault FAIL test_a_hash_removal_of_another_key_keeps_the_view  —  assertion failed: c3 the view w	fault test_a_hash_removal_of_another_key_keeps_the_view: error: assertion failed: c3 the view wrote through after another key left: R1,N0
+loft-suite/rules/heap/H-View-Drop/a-view-of-a-droppable-left-undisturbed-releases-once.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-View-Drop/a-view-of-a-member-that-owns-a-droppable-is-never-materialised-refused.loft	refused a vector literal item of a type with a drop hook	refused (refused a vector literal item of a type with a drop hook)
 loft-suite/rules/heap/H-View/a-projection-into-a-local-is-not-the-callers-store-to-free.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-Write-Else/a-place-discharged-with-a-record-always-lands.loft	fault exit 1	refused (exit 1)
@@ -238,7 +236,7 @@ loft-suite/rules/interfaces/G-Check/a-missing-method-is-refused-at-the-instantia
 loft-suite/rules/interfaces/G-Companion/2711-non-struct-companion-and-place-return.loft	refused a `&` reference to something other than a scalar or a vector place: TyReference	pass
 loft-suite/rules/interfaces/G-Companion/companion-type-misuse-in-generic-signature-refused.loft	refused an unresolved or ambiguous associated type `T.Item`	refused (refused an unresolved or ambiguous associated type `T.Item`)
 loft-suite/rules/interfaces/G-Default/a-default-body-is-checked-at-its-interface-declaration-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/interfaces/G-Default/an-interface-method-carries-a-default-body.loft	refused a method receiver that is a generic instance	refused (refused a method receiver that is a generic instance)
+loft-suite/rules/interfaces/G-Default/an-interface-method-carries-a-default-body.loft	refused a named argument	refused (refused a named argument)
 loft-suite/rules/interfaces/G-Default/an-override-with-the-wrong-signature-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/interfaces/G-Default/an-unimported-library-interface-does-not-expose-its-default-methods-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/interfaces/G-Default/default-methods-cross-place-returns-enums-closures-and-late-types.loft	refused a call of an overload set with an argument of this type: TyRefVar	refused (refused a call of an overload set with an argument of this type: TyRefVar)
@@ -301,7 +299,7 @@ loft-suite/rules/iteration/I-Index/x-index-after-the-own-removal-is-where-x-was-
 loft-suite/rules/iteration/I-Item/a-whole-write-to-a-loop-variable-nothing-reads-is-told.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/iteration/I-Item/a-whole-write-to-a-plain-name-rebinds-it-and-leaves-the-place.loft	refused a rebound parameter of a heap type: `e` from SStructLit	refused (refused a rebound parameter of a heap type: `e` from SStructLit)
 loft-suite/rules/iteration/I-Keep/a-count-cannot-be-made-up-afterwards-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/iteration/I-Keep/a-cursor-keeps-the-count-it-was-made-to-keep.loft	fault exit 1	refused (exit 1)
+loft-suite/rules/iteration/I-Keep/a-cursor-keeps-the-count-it-was-made-to-keep.loft	fault FAIL test_made_by_the_return_type  —  assertion failed: return type: 0 0	fault test_made_by_the_return_type: FAIL test_made_by_the_return_type
 loft-suite/rules/iteration/I-Keep/a-cursor-keeps-the-position-its-source-is-indexed-with.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/iteration/I-Keep/a-position-cannot-be-made-up-or-invented-refused.loft	refused a variable attribute: #index	refused (refused a variable attribute: #index)
 loft-suite/rules/iteration/I-Map/2658-map-filter-reduce-take-every-source-a-for-walks.loft	fault exit 1	refused (exit 1)
@@ -309,11 +307,11 @@ loft-suite/rules/iteration/I-Map/2658b-a-text-is-not-a-combinator-source.loft	fa
 loft-suite/rules/iteration/I-Map/combinators-cross-closures-views-links-tuples-and-generators.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/iteration/I-NullSrc/a-call-declared-dense-that-answers-null-runs-no-round.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/iteration/I-Peek/a-peek-at-what-cannot-be-looked-into-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/iteration/I-Peek/a-peeked-item-stays-in-the-cursor.loft	fault exit -6	pass
+loft-suite/rules/iteration/I-Peek/a-peeked-item-stays-in-the-cursor.loft	fault exit 250	pass
 loft-suite/rules/iteration/I-Position/2833-a-walk-over-an-unwrap-a-default-or-a-choice-follows-the-moves-of-what-it-walks.loft	refused an `insert` into this collection or of this element: TyVector	refused (refused an `insert` into this collection or of this element: TyVector)
 # joined: loft-suite@2fa0f6d I-Position: P5's crossings graduated; receipts for the 2840, generator and crossing cells
 loft-suite/rules/iteration/I-Position/2840-a-walk-follows-a-move-a-closure-over-the-walked-vector-makes.loft	fault FAIL test_a_named_function_that_runs_the_closure  —  assertion failed: through run: got 1	fault test_a_named_function_that_runs_the_closure: FAIL test_a_named_function_that_runs_the_closure
-loft-suite/rules/iteration/I-Position/a-callee-that-walks-the-same-vector-leaves-the-callers-walk-running.loft	agree	fault test_a_recursion_three_walks_deep: error: assertion failed: three walks of one vector: got 0:1 0:2 1:2 2:3 2:4 , wa
+loft-suite/rules/iteration/I-Position/a-callee-that-walks-the-same-vector-leaves-the-callers-walk-running.loft	agree	fault test_a_recursion_three_walks_deep: FAIL test_a_recursion_three_walks_deep
 loft-suite/rules/iteration/I-Position/a-reorder-under-a-visible-walk-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/iteration/I-Position/a-walk-follows-a-removal-through-a-function-value-that-may-hold-any-function.loft	fault FAIL test_a_local_bound_from_a_function_and_a_parameter  —  assertion failed: the walk fol	fault test_a_local_bound_from_a_function_and_a_parameter: FAIL test_a_local_bound_from_a_function_and_a_parameter
 # joined: loft-suite@2fa0f6d I-Position: P5's crossings graduated; receipts for the 2840, generator and crossing cells
@@ -363,19 +361,18 @@ loft-suite/rules/matching/P-Rule/a-rule-runs-only-in-the-arm-tried-in-arm-order.
 loft-suite/rules/matching/P-Rule/a-sub-rule-reads-between-fixed-elements.loft	refused a vector match arm with alternatives or a guard	refused (refused a vector match arm with alternatives or a guard)
 loft-suite/rules/matching/P-Seq/a-tail-after-a-repetition-follows-the-run.loft	refused a cursor pattern element that is a rest, a group or a rule: a repetition with a separator or a rest	refused (refused a cursor pattern element that is a rest, a group or a rule: a repetition with a separator or a rest)
 loft-suite/rules/matching/WF-Pure/a-sub-rule-that-prints-or-reads-the-clock-is-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/operational/E-Asgn-Compound/1819-a-compound-assignment-computes-its-operator-on-both-operand-types.loft	refused a compound assignment to a local of this type: TyOptional	refused (refused a compound assignment to a local of this type: TyOptional)
+loft-suite/rules/operational/E-Asgn-Compound/1819-a-compound-assignment-computes-its-operator-on-both-operand-types.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/operational/E-Asgn-Compound/1819b-a-compound-result-the-place-cannot-hold-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/operational/E-Asgn-Discharge/a-coalesce-on-the-left-of-an-assignment-is-refused-naming-it.loft	refused a keyed write into a field or a nullable keyed local	refused (refused a keyed write into a field or a nullable keyed local)
-loft-suite/rules/operational/E-Eq/c91-an-identity-compare-refuses-what-it-cannot-ask.loft	refused an operator with no builtin candidate: == on TyRefVar, TyReference	refused (refused an operator with no builtin candidate: == on TyRefVar, TyReference)
+loft-suite/rules/operational/E-Eq/c91-an-identity-compare-refuses-what-it-cannot-ask.loft	refused an identity comparison of something other than two places of one heap type	refused (refused an identity comparison of something other than two places of one heap type)
 loft-suite/rules/operational/E-Is/is-not-and-alternation-mismatches-are-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/operational/E-Left/2503-a-vector-is-read-before-an-index-that-writes-it.loft	unscoped args::copy_written_vector_operands: a vector read beside an operand that may write it	refused (unscoped args::copy_written_vector_operands: a vector read beside an operand that may write it)
-loft-suite/rules/operational/E-NullArg/1945-a-concatenation-with-any-null-operand-is-null.loft	refused an operator with no builtin candidate: + on TyOptional, TyText	refused (refused an operator with no builtin candidate: + on TyOptional, TyText)
-loft-suite/rules/operational/E-Record/a-literal-assigned-to-the-record-it-reads-reads-the-old-record.loft	fault FAIL test_children_exchanged_in_a_local  —  assertion failed: both children kept, exchange	fault test_children_exchanged_in_a_local: free(): invalid pointer
+loft-suite/rules/operational/E-NullArg/1945-a-concatenation-with-any-null-operand-is-null.loft	fault exit 1	refused (exit 1)
+loft-suite/rules/operational/E-Record/a-literal-assigned-to-the-record-it-reads-reads-the-old-record.loft	fault FAIL test_children_exchanged_in_a_local  —  assertion failed: both children kept, exchange	fault test_children_exchanged_in_a_local: FAIL test_children_exchanged_in_a_local
 loft-suite/rules/operational/E-Uncomp-Seen/a-store-that-did-not-take-is-seen-only-beside-it.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/operators/Op-Conv/a-conversion-is-named-for-the-type-it-answers-or-backs-no-cast-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/operators/Op-Conv/x-as-text-is-the-format-hole.loft	fault FAIL test_enums_records_vectors  —  assertion failed: values: Blue {r:2} {x:1,y:2} [1,2,3]	pass
-loft-suite/rules/operators/Op-Home/an-operator-on-a-built-in-type-with-a-stdlib-method-says-only-the-refusal.loft	refused a method whose name its receiver already carries: #negate	refused (refused a method whose name its receiver already carries: #negate)
-loft-suite/rules/operators/Op-Iface/a-plain-to-text-does-not-meet-printable.loft	refused a formatted record whose `to_text` is no operator of its own	refused (refused a formatted record whose `to_text` is no operator of its own)
+loft-suite/rules/operators/Op-Home/an-operator-on-a-built-in-type-with-a-stdlib-method-says-only-the-refusal.loft	fault exit 1	refused (exit 1)
+loft-suite/rules/operators/Op-Iface/a-plain-to-text-does-not-meet-printable.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/operators/Op-Left/a-variant-on-the-left-with-an-operand-its-enum-does-not-take-is-refused.loft	refused an argument converted to its parameter: TyReference to TyEnum	refused (refused an argument converted to its parameter: TyReference to TyEnum)
 loft-suite/rules/operators/Op-Std/an-interface-cannot-require-a-subscript.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/ownership/O-Borrow-Final/obf_unresolved_picker_lib.loft	refused a `!` on this type: TyUnknown	refused (refused a `!` on this type: TyUnknown)
@@ -391,12 +388,12 @@ loft-suite/rules/ownership/O-Move/1101-a-projection-bound-to-a-local-then-return
 loft-suite/rules/ownership/O-Proxy/a-literal-after-a-map-keeps-its-first-element.loft	refused a `map` over or to an element of this kind: TyVector to TyInteger	refused (refused a `map` over or to an element of this kind: TyVector to TyInteger)
 loft-suite/rules/ownership/O-Proxy/a-vector-taken-from-another-variable-leaves-its-source.loft	refused a rebound parameter of a heap type: `x` from SIf	refused (refused a rebound parameter of a heap type: `x` from SIf)
 loft-suite/rules/ownership/O-Witness/2698-a-value-a-compiler-temp-holds-is-not-the-locals-to-free.loft	fault FAIL test_the_later_view  —  a store was freed twice: store #5 (a defect in the loft compi	fault test_the_later_view: FAIL test_the_later_view
-loft-suite/rules/rewrites/R-Const/2530-a-constant-built-with-temporaries-is-refused-not-pasted.loft	fault exit 1	refused (exit 1)
+loft-suite/rules/rewrites/R-Const/2530-a-constant-built-with-temporaries-is-refused-not-pasted.loft	refused a vector constant with an element the constant store cannot build	refused (refused a vector constant with an element the constant store cannot build)
 loft-suite/rules/rewrites/R-Demote/a-demoted-node-answers-what-the-copy-would-for-copies-and-every-cycle.loft	refused a field value its type converts: B to unknown?	refused (refused a field value its type converts: B to unknown?)
 loft-suite/rules/rewrites/R-ElemFirst/a-row-is-built-in-its-element-filling-its-own-vector.loft	refused a `?` default of this type: TyVector	refused (refused a `?` default of this type: TyVector)
 loft-suite/rules/rewrites/R-InPlace/a-link-is-rebound-and-hoisted-around-as-its-place-allows.loft	refused a whole-vector rebind of a vector local a `&` links (refilled in place)	refused (refused a whole-vector rebind of a vector local a `&` links (refilled in place))
 loft-suite/rules/rewrites/R-InPlaceLiteral/1571-a-literal-written-in-place-reads-the-old-value-through-any-view.loft	refused a record literal written into a field or an element: a field that is no plain scalar	refused (refused a record literal written into a field or an element: a field that is no plain scalar)
-loft-suite/rules/rewrites/R-SliceInto/a-slice-appended-into-a-place-is-the-fresh-clamped-value-its-bounds-read-first.loft	refused an operator with no builtin candidate: + on TyOptional, TyVector	refused (refused an operator with no builtin candidate: + on TyOptional, TyVector)
+loft-suite/rules/rewrites/R-SliceInto/a-slice-appended-into-a-place-is-the-fresh-clamped-value-its-bounds-read-first.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/rewrites/R-TailSelf/a-tail-self-call-loops-with-the-callers-stores-borrowed.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/rewrites/R-TailSelf/a-tail-self-call-the-frame-cannot-jump-warns.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/rewrites/R-WalkPlain/a-fresh-value-handed-to-a-walking-function-is-apart.loft	fault FAIL test_a_built_record_holding_a_reference  —  assertion failed: the walk goes on with 3	fault test_a_built_record_holding_a_reference: FAIL test_a_built_record_holding_a_reference
@@ -417,7 +414,7 @@ loft-suite/rules/types/C-Never/2260-a-halt-is-a-value-of-any-type-in-every-value
 loft-suite/rules/types/C-Num/a-field-store-converts-its-value.loft	refused a field default of this kind: TyTuple	refused (refused a field default of this kind: TyTuple)
 loft-suite/rules/types/C-Num/a-numeric-widening-reaches-a-local-and-a-stored-tuple.loft	refused a local that changes type: `g` is float, the value integer	refused (refused a local that changes type: `g` is float, the value integer)
 loft-suite/rules/types/C-Refl/a-vector-element-of-another-range-is-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/types/C-Tuple/a-heap-tuple-returned-from-a-call-widens-its-members.loft	refused a function returning a record from something other than a literal: call n_mk	refused (refused a function returning a record from something other than a literal: call n_mk)
+loft-suite/rules/types/C-Tuple/a-heap-tuple-returned-from-a-call-widens-its-members.loft	refused a boxed tuple answered by something other than a tuple literal: an owned local	refused (refused a boxed tuple answered by something other than a tuple literal: an owned local)
 loft-suite/rules/types/C-Tuple/a-tuple-converts-member-by-member.loft	refused an argument converted to its parameter: TyTuple to TyTuple	refused (refused an argument converted to its parameter: TyTuple to TyTuple)
 loft-suite/rules/types/C-Var/2441b-a-write-to-a-field-the-variants-place-apart-is-refused.loft	refused an assignment to a place that is not a plain local: NdBlock {block:[{nam	refused (refused an assignment to a place that is not a plain local: NdBlock {block:[{nam)
 loft-suite/rules/types/C-Var/a-tuple-member-is-typed-by-its-declaration-a-variant-one-included.loft	refused a local that changes type: `w` is (integer, Entity), the value (integer, Fireball)	refused (refused a local that changes type: `w` is (integer, Entity), the value (integer, Fireball))
@@ -427,7 +424,7 @@ loft-suite/rules/types/C-Var/sibling-variants-join-to-their-enum.loft	refused a 
 loft-suite/rules/types/D-Json/2557-a-jsonvalue-given-no-value-holds-jnull-wherever-the-null-is-written.loft	refused an omitted field of this type: TyEnum	refused (refused an omitted field of this type: TyEnum)
 loft-suite/rules/types/D-NoEnumF/a-parse-into-a-record-with-a-bare-enum-field-needs-its-default.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/types/D-NoEnumF/a-parse-whose-element-has-a-bare-enum-field-is-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/types/D-NoEnumF/a-variant-cast-needing-a-default-of-a-bare-enum-field-is-refused.loft	refused an omitted field of this type: TyEnum	refused (refused an omitted field of this type: TyEnum)
+loft-suite/rules/types/D-NoEnumF/a-variant-cast-needing-a-default-of-a-bare-enum-field-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/types/D-NoRef/1931-a-bare-pointer-field-has-no-default.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/types/I-Join/2545-an-empty-literal-arm-beside-a-late-typed-arm-takes-its-type.loft	refused a local that changes type: `m` is void, the value vector<integer>	refused (refused a local that changes type: `m` is void, the value vector<integer>)
 loft-suite/rules/types/I-Narrow-Opt/a-nullable-narrow-field-default-may-call-a-later-function.loft	refused a hoisted field default of this type: TyOptional	refused (refused a hoisted field default of this type: TyOptional)
@@ -441,7 +438,7 @@ loft-suite/rules/types/N-Decl/1380b-an-else-if-chain-arm-of-another-type-is-refu
 loft-suite/rules/types/N-Decl/1380d-a-match-arm-of-another-type-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/types/N-Decl/2240b-a-copy-of-a-narrow-constant-refuses-a-wide-element.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/types/N-Decl/2240d-a-narrow-constant-that-does-not-fit-is-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/types/N-Default/153-n-default-needs-a-default.loft	refused an omitted field of this type: TyEnum	refused (refused an omitted field of this type: TyEnum)
+loft-suite/rules/types/N-Default/153-n-default-needs-a-default.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/types/N-Div/2449-a-compound-divide-is-typed-like-its-written-out-form.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/types/N-Guard/a-compound-assignment-reads-its-place-as-the-guard-proved.loft	refused a compound assignment to a local of this type: TyOptional	refused (refused a compound assignment to a local of this type: TyOptional)
 loft-suite/rules/types/N-Guard/a-for-range-proves-its-end-and-counter-non-zero.loft	fault exit 1	refused (exit 1)
@@ -505,7 +502,7 @@ tests/scripts/1331-a-repointed-literal-accumulator-is-detached.loft	refused a la
 tests/scripts/1434-a-diagnostic-spells-a-keyed-type-as-the-source-does.loft	fault exit 1	refused (exit 1)
 tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft	refused a work-buffer candidate written and not read (the dead-store decline)	refused (refused a work-buffer candidate written and not read (the dead-store decline))
 tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft	fault exit 1	refused (exit 1)
-tests/scripts/2097-a-qualified-variant-is-its-own-enums-variant.loft	refused an operator with no builtin candidate: == on TyText, TyInteger	refused (refused an operator with no builtin candidate: == on TyText, TyInteger)
+tests/scripts/2097-a-qualified-variant-is-its-own-enums-variant.loft	fault exit 1	refused (exit 1)
 tests/scripts/239-a-droppable-vector-rebind-releases-its-producers-by-name.loft	fault exit 1	pass
 tests/scripts/2497-a-return-naming-a-record-declared-below-is-that-record.loft	refused a function returning a vector from this tail: a borrowing local	refused (refused a function returning a vector from this tail: a borrowing local)
 tests/scripts/25-nullable-sequences.loft	fault exit 1	refused (exit 1)
@@ -528,9 +525,9 @@ tests/scripts/947-feature-worked-examples.loft	refused a field of something othe
 tests/scripts/962-const-initialised-from-a-later-name.loft	fault exit 1	refused (exit 1)
 tests/scripts/a-consumer-definition-of-a-carried-signature-is-a-redefinition.loft	refused a function over an existing name: hit	refused (refused a function over an existing name: hit)
 tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft	fault exit 1	refused (exit 1)
-tests/scripts/a-lazy-reader-of-an-unbound-collection-answers-on-every-backend.loft	fault exit -11	pass
-tests/scripts/a-library-carries-generic-types-across-the-boundary.loft	refused a method receiver that is a generic instance	refused (refused a method receiver that is a generic instance)
-tests/scripts/a-library-carries-generics-across-the-boundary.loft	fault exit -6	refused OpFormatDatabase with an unexpected operand list
+tests/scripts/a-lazy-reader-of-an-unbound-collection-answers-on-every-backend.loft	fault exit 245	pass
+tests/scripts/a-library-carries-generic-types-across-the-boundary.loft	fault exit 1	refused (exit 1)
+tests/scripts/a-library-carries-generics-across-the-boundary.loft	fault exit 250	refused OpFormatDatabase with an unexpected operand list
 tests/scripts/a-library-function-value-refusals.loft	fault exit 1	refused (exit 1)
 tests/scripts/a-library-type-answers-its-operators-through-a-bare-use.loft	refused an argument converted to its parameter: TyReference to TyReference	refused (refused an argument converted to its parameter: TyReference to TyReference)
 tests/scripts/a-link-type-outside-a-variable-is-refused.loft	fault exit 1	refused (exit 1)
