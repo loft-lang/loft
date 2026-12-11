@@ -592,7 +592,11 @@ the record it points at, not a place of the holder's.
                  that never dies, unbounded in the call count.  The release arm is
                  gated on the SHAPE and the ELEMENT TYPE, both read from the
                  layout: the store's root record is a one-field `main_vector<T>`
-                 wrapper (what `OpDatabase` mints) and the element type OWNS HEAP.
+                 wrapper (what `OpDatabase` mints) and the element type OWNS HEAP
+                 — or the vector is BY REFERENCE (`array<T>` / `ordered<T[k]>`,
+                 an element a keyed collection links, @C145): its slots name
+                 records of their own in the store, so it owns heap whatever its
+                 element holds.
                  The wrapper's one field is at ONE position, `pos 8`, on every
                  backend and through every DbRef that names it — a vector local's
                  own mint, a buffer bound through `OpGetField(…, 0)`, a callee's

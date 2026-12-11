@@ -3005,6 +3005,12 @@ impl Stores {
         }
         // `LOFT_NO_CLEAR_RELEASE=1` restores the pre-fix pure length reset — the bisect
         // step for a double free or a wrong value at a cleared vector on either backend.
+        // `LOFT_NO_ARRAY_CLEAR_RELEASE=1` keeps that reset for a by-reference vector alone,
+        // whose element records it then leaves in the store (`@FR-H-ClearRelease`).
+        fn array_clear_release() -> bool {
+            static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *F.get_or_init(|| !std::env::var("LOFT_NO_ARRAY_CLEAR_RELEASE").is_ok_and(|v| v != "0"))
+        }
         fn release_enabled() -> bool {
             static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             *F.get_or_init(|| !std::env::var("LOFT_NO_CLEAR_RELEASE").is_ok_and(|v| v != "0"))
@@ -3044,7 +3050,11 @@ impl Stores {
         // so what the trace prints is what the release acts on.  Only a ROOT record (rec 1)
         // of a live store can be placed: a record that is not the root carries no type word.
         let root = !db.is_null() && db.rec == 1 && (db.store_nr as usize) < self.allocations.len();
-        let (kt, one_field_vector, elem) = if root {
+        // `by_ref`: an `array<T>` / `ordered<T[k]>` (a linked element laid out by reference,
+        // `@C145`) — its slots name records of their own in this store, so as the store's
+        // one-field root it owns heap whatever its element type holds, and its store is reset
+        // like any other; a slot is a 4-byte record number.
+        let (kt, one_field_vector, elem, by_ref) = if root {
             let kt = self.allocations[db.store_nr as usize].known_type;
             let one_field_vector = kt != u16::MAX
                 && (kt as usize) < self.types.len()
@@ -3072,20 +3082,22 @@ impl Stores {
             } else {
                 u16::MAX
             };
-            let is_vector = vec_tp != u16::MAX
-                && (vec_tp as usize) < self.types.len()
+            let parts = (vec_tp != u16::MAX && (vec_tp as usize) < self.types.len())
+                .then(|| &self.types[vec_tp as usize].parts);
+            let is_vector = matches!(parts, Some(crate::database::Parts::Vector(_)));
+            let by_ref = array_clear_release()
                 && matches!(
-                    self.types[vec_tp as usize].parts,
-                    crate::database::Parts::Vector(_)
+                    parts,
+                    Some(crate::database::Parts::Array(_) | crate::database::Parts::Ordered(..))
                 );
-            let elem = if is_vector {
+            let elem = if is_vector || by_ref {
                 self.content(vec_tp)
             } else {
                 u16::MAX
             };
-            (kt, one_field_vector, elem)
+            (kt, one_field_vector, elem, by_ref)
         } else {
-            (u16::MAX, false, u16::MAX)
+            (u16::MAX, false, u16::MAX, false)
         };
         if trace_enabled() {
             // On a multi-field root the positions the schema gives its fields, beside
@@ -3120,7 +3132,7 @@ impl Stores {
 
             if one_field_vector
                 && elem != u16::MAX
-                && self.owns_heap(elem)
+                && (by_ref || self.owns_heap(elem))
                 && crate::keys::store_reset_clear_enabled()
                 && self.allocations[db.store_nr as usize].root_owns_extent()
             {
@@ -3133,7 +3145,11 @@ impl Stores {
                 // one is true — so dropping the record instead would change what `if v`
                 // answers.  Both claims bump on a fresh store, so this is O(1) against the
                 // walk's delete per element.
-                let elem_size = u32::from(self.size(elem));
+                let elem_size = if by_ref {
+                    4
+                } else {
+                    u32::from(self.size(elem))
+                };
                 let words = 1 + u32::from(self.size(kt)).div_ceil(8);
                 // The reset skips the element walk, and with it each element's death: a
                 // `File` among them releases its handle here (`@FR-H-Handle`).
@@ -3179,7 +3195,10 @@ impl Stores {
                 }
                 return;
             }
-            if elem != u16::MAX && self.owns_heap(elem) {
+            // A by-reference vector anywhere else keeps the plain reset: as a field beside
+            // another collection over its element it is a member of a linked group
+            // (`@FR-Col-Group`), whose records the other members still hold.
+            if !by_ref && elem != u16::MAX && self.owns_heap(elem) {
                 let len = crate::vector::length_vector(db, &self.allocations);
                 let size = u32::from(self.size(elem));
                 let v_rec = self.store(db).collection_rec(db.rec, db.pos);
