@@ -2156,6 +2156,14 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
       }
       return append_text(e, vars, ex(ir::NdText { s: "" }, ir::TyText { dep: [] }), parts);
     }
+    // `@FR-E-Concat`: with anything but text, a character or an integer it is neither.
+    fbb = el_types::base(fb.tp);
+    if !(fbb is TyInteger) && !el_types::is_unknown(fbb) {
+      if !e.first_pass {
+        el::diag_error(e, -1, "`+` joins a character only with text or another character, and adds an integer to its code point; a {display_type_name(e, fbb)} is neither — write \"{{c}}{{x}}\" to put them side by side");
+      }
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
     first_b = fb;
   }
   acc = a;
