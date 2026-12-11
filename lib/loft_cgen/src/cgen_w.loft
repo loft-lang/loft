@@ -1259,7 +1259,7 @@ fn as_int(w: W, e: E) -> text {
   }
 }
 
-// @PLN204 — a value as a 32-bit integer: a 32-bit one as it is, any other narrowed
+// WIDTH32.md — a value as a 32-bit integer: a 32-bit one as it is, any other narrowed
 // (`loft_n32`, a value that does not fit reading null).
 fn as_int32(w: W, e: E) -> text {
   if e.kind == K_INT32 { e.code } else { "loft_n32(cx, {as_int(w, e)})" }

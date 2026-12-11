@@ -2,3 +2,5 @@ uncarried	7
 port	lib/loft_bgen/src/bgen.loft
 port	lib/loft_ir/src/ir.loft
 port	selfhost/src/sidecars.loft
+registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
+registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc

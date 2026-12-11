@@ -7,8 +7,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
-Active — P0 is built: `scripts/port_citations.py` and the registers in `selfhost/citations/`
-(§ What P0 built); P1 is next.  Tracked as [@PLN246](https://github.com/loft-lang/plans/issues/246).
+Active — P0 and P1 are built (§ What P0 built, § What P1 built); P2, the respelling, is next.  Tracked as [@PLN246](https://github.com/loft-lang/plans/issues/246).
 
 ## Goal
 
@@ -219,7 +218,7 @@ left, never prefixed.  `@FR-R-char_walk::CharWalk` is corrected here.
 | Item | What it builds | Verify — what goes red if it is done wrong | Status |
 |---|---|---|---|
 | **P0 — the instrument and the registers' frame** | The probe graduates to `scripts/port_citations.py`: the per-file check of § The register, `--file <rust file>` listing each candidate with what a script can know about it (the rule still exists in `formal/`; the issue is closed and a rule is cited beside it; the plan is finished), and `--against REF`.  Every Rust file a port file names gets its register with part 1 filled from the markers and headers, part 2 empty; every other Rust file gets its line in `NONE.tsv`, sorted into the three reasons by reading it (R3); the uncarried count per register is pinned.  Wired into `make ci` beside the loft-in-loft ratchet. | A planted rule citation in a Rust file raises that register's count by one; a planted register line with no reason, one whose citation the Rust file does not carry, and a link to a port file that does not exist, each fail; so does a new Rust file with no register and no line.  All five recorded as the guard's `@falsified-at`. | Done |
-| **P1 — the checkers read the port** | `rule_tags.py` scans `selfhost/src` and `lib/loft_*` (`CITE_DIRS`), so `sites <tag>` lists the port's sites and `check` resolves every port citation; `feature_coverage.sh` and `feature_hygiene.sh` list the port's files; a `@PLN<n>` in the port resolves to a plan file in the repo (R2). | `rule_tags.py check` goes red on `@FR-R-char_walk::CharWalk` before it is corrected; `sites B-Copy` lists port sites; the feature coverage count rises by the port's untagged files, which become the pin P3 lowers. | Open |
+| **P1 — the checkers read the port** | `rule_tags.py` scans `selfhost/src` and `lib/loft_*` (`CITE_DIRS`), so `sites <tag>` lists the port's sites and `check` resolves every port citation; `feature_coverage.sh` and `feature_hygiene.sh` list the port's files; a `@PLN<n>` in the port resolves to a plan file in the repo (R2). | `rule_tags.py check` goes red on `@FR-R-char_walk::CharWalk` before it is corrected; `sites B-Copy` lists port sites; the feature coverage count rises by the port's untagged files, which become the pin P3 lowers. | Done |
 | **P2 — one spelling per kind, in the port** | Every citation in the port is written as § One spelling per kind says. | The count of old spellings in the port is pinned at zero by a guard in `tests/doc_hygiene.rs` that fails on a planted `` `(B-Copy)` ``; `rule_tags.py sites` over the port rises by the number respelled and `check` resolves each one — a respelled name that is no rule goes red there. | Open |
 | **P3 — the catch-up, one Rust file at a time** | For each register: every candidate judged (§ What is carried) — carried to the port function whose lines it is about, deleted from the Rust, or given a register line.  The port functions touched get their own point, and the file's header its `@F` / `@I` tags and home doc.  One subsystem per batch, largest count first: the parser's files, then the scope pass, the IR and optimiser libraries, the two generators. | The register's uncarried count reaches zero and its pin is lowered in the same commit; the commit names how many were carried, removed and registered, and a batch with none removed is re-read — no subsystem has none that are historical.  `rule_tags.py check` stays clean; `lil_check.py` on the batch's files reads as before (a comment-only change emits the same bytecode and C). | Open |
 | **P4 — the pointers into the Rust go** | In each port file whose registers are at zero: the markers are deleted, the header says what the file does.  The 50 markers naming a function that no longer exists and the 25 unparsed ones go first — they point at nothing now. | A guard in `tests/doc_hygiene.rs` pins the count of port lines naming a `.rs` file, shrink-only, to zero at the end.  `--against` refuses a `.rs` name removed from a port file whose register is not at zero. | Open |
@@ -245,6 +244,20 @@ left, never prefixed.  `@FR-R-char_walk::CharWalk` is corrected here.
   generated `fill.loft`, the front-end driver, or an elaborator part whose sources P3 links.
 - **The pins**: run `scripts/port_citations.py table` for the count per register; the total
   covers every kind and every register, so it is larger than the baseline's rule column.
+
+## What P1 built
+
+- **`rule_tags.py`** scans the port (`selfhost/src`, `lib/loft_*/src`; a library's `tests/` stay
+  guards).  `check` found five port citations that name no rule: `@FR-R-char_walk::CharWalk`
+  (three sites, now `@FR-R-CharWalk`), `@FR-B-Ref` (a family, now `@FR-B-Ref-Intro`) and
+  `@FR-D-*` (now `@FR-N-Default`, as the Rust twin cites).  `sites B-Copy` lists 32 port sites.
+- **`feature_coverage.sh` and `feature_hygiene.sh`** list the port's files: 315 carry no
+  `@F`/`@I` tag and are the coverage baseline P3 lowers; no tag in the port dangles.
+- **R2 in `port_citations.py check`**: a `@PLN<n>` in the port names a plan with a file in
+  `plans/` or `plans/finished/`.  Six plans had none (18 sites).  `@PLN204` became
+  `WIDTH32.md`, `@PLN187` became `@C140` and `@PLN198` became `@FR-R-TextBorrow`, the
+  homes those plans left.  `@PLN212`, `@PLN10` and `@PLN13` were stamps and are deleted.
+  The Rust twins keep those tags with a register line saying why, so no pin rose.
 
 ## Phase ordering
 

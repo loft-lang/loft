@@ -383,7 +383,7 @@ fn typed_nulls(b: ir::Bundle, d: integer, args: vector<ir::Node>) -> vector<ir::
 
 // An operator call (`operator`): the plain form where the range proof holds, else the checked
 // helper; a comparison; the boolean operators.
-// @PLN204 — `OpNarrow32(x)`, the 32-bit regime's arithmetic (`narrow32`): `x` computed and
+// WIDTH32.md — `OpNarrow32(x)`, the 32-bit regime's arithmetic (`narrow32`): `x` computed and
 // narrowed to `int32_t`, a value that does not fit reading null.  An add, subtract, multiply,
 // divide or remainder of two 32-bit operands is written in 32 bits (`loft_add32` …), which
 // answers the same: the 64-bit operation of two `int32_t` values cannot overflow, so
@@ -2813,7 +2813,7 @@ fn assign_value(x: Cx, w: W, v: ir::Node, target: text, shape: text, ind: intege
         stmt(x, w, node, ind);
         return;
       }
-      // @PLN204 — a value stored into a 32-bit local is narrowed, so an operation of two
+      // WIDTH32.md — a value stored into a 32-bit local is narrowed, so an operation of two
       // 32-bit operands it stores is the 32-bit operation (`narrow32`): a loop's `i = i + 1`
       // runs in `int32_t`.
       if shape == "int32" && (node is NdCall || node is NdInt) {

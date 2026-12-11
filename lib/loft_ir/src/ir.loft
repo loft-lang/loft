@@ -173,14 +173,14 @@ pub struct Attribute {
   pub const_field: boolean, // @PLN40 — write-once struct field; last bool keeps prior offsets stable
   pub value_const: boolean, // C124 — a value-const field, or a `const` parameter read at every call
   pub work_buffer: boolean, // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
-  pub pub_field: boolean, // @PLN187 — a field declared `pub`
+  pub pub_field: boolean, // @C140 — a field declared `pub`
   pub value: vector<Node>,
   pub check: vector<Node>,
   pub check_message: vector<Node>,
   pub alias_d_nr: integer,
   pub assigned_lambda_d_nr: integer,
   pub links: text, // @PLN86 F8b — group#right member links; "" = unlinked
-  pub fact: text, // @PLN187 where the declared type names a `type` alias; "" = nowhere
+  pub fact: text, // @C140 where the declared type names a `type` alias; "" = nowhere
 }
 
 pub struct Variable {
@@ -310,13 +310,13 @@ pub struct Definition {
   pub instance_args: vector<TypeT>, // @PLN165 D3 that instance's type arguments, header order
   pub builtin: boolean, // @PLN165 arc E #builtin: a call selecting it lowers through the special form of its name
   pub operator_form: boolean, // @PLN182 written `operator`: what an operator form on its `self` type reaches
-  pub returned_fact: text, // @PLN187 where the declared result names a `type` alias; "" = nowhere
+  pub returned_fact: text, // @C140 where the declared result names a `type` alias; "" = nowhere
   pub returned_const: boolean, // @FR-Const-Foreign `-> const T`: the producer's data is value-const
   pub native_answer_tp: integer, // loft#2227 a #native heap answer's copy-out type id; 65535 = none
   pub op_hot: boolean, // `#hot`: a standard-library operator numbered in the first class (`Data::op_code`)
   pub op_cold: boolean, // `#cold`: one numbered in the last class; neither = the class between
   pub no_prefill: text, // @FR-R-CompleteWrite the mints whose literal writes every field; "" = none
-  pub width32: boolean, // @PLN204 the body is under the 32-bit regime (`Data::body_width32`)
+  pub width32: boolean, // WIDTH32.md the body is under the 32-bit regime (`Data::body_width32`)
   pub value_struct: boolean, // @PLN91 a `value struct` (`Data::is_value_struct`), read by the scope pass
   // @PLN91 `Function::ref_evacuations` (`@FR-H-RefHome`), four integers each — holder, field,
   // owner, type — read by the scope pass's `insert_evacuations`

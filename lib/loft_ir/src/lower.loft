@@ -245,7 +245,7 @@ pub enum Code {
   TextChar,
   // `OpLengthCharacter`: a character's UTF-8 byte length.
   CharLen,
-  // `OpTextWalkStep` (`@FR-R-char_walk::CharWalk`): a text walk's step, `a` the loop variable's slot, `b`
+  // `OpTextWalkStep` (`@FR-R-CharWalk`): a text walk's step, `a` the loop variable's slot, `b`
   // the walk in `Lowering.walks`.
   TextWalkStep,
   // S1.5: a loop's mark of the stack pointers, its drop, and a leave to the mark `a` loops out.
@@ -348,7 +348,7 @@ pub struct Lowering {
   pub owned_reassigned: vector<boolean>,
   pub own_ops: own::Ops,
   pub defs: own::Defs,
-  // The text walks of the loops being lowered (`@FR-R-char_walk::CharWalk`), and the fused steps' slots.
+  // The text walks of the loops being lowered (`@FR-R-CharWalk`), and the fused steps' slots.
   pub walks: vector<char_walk::CharWalk>,
   pub walk_slots: vector<WalkSlots>,
   // The tuple shapes the ops name (F-T1), each tuple variable's (-1 for any other), the
@@ -2702,7 +2702,7 @@ fn walk_step(l: Lowering, b: ir::Bundle, c: integer) -> boolean {
 
 // `generate_set_inner` (`codegen.rs:2467`).
 fn set_inner(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
-  // `@FR-R-char_walk::CharWalk`: a text walk's loop variable set from its step block is one fused step.
+  // `@FR-R-CharWalk`: a text walk's loop variable set from its step block is one fused step.
   if unspan(x) is NdBlock && walk_step(l, b, var) {
     note(l, "walk-step");
     return;
@@ -3066,7 +3066,7 @@ fn set_first(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   if base is TyText {
     // `gen_set_first_text` (`codegen.rs:1769`): the positional init — the empty text written at
     // the slot, which holds what an earlier frame left — then the set, which the empty literal
-    // needs none of.  A text view (@PLN198) owns no text and takes no init; the loft
+    // needs none of.  A text view (@FR-R-TextBorrow) owns no text and takes no init; the loft
     // interpreter holds every text loop variable as its own copy, so it never is one here.
     note_first(l, b, f, var, x, "", "first-text");
     emit(l, InitText, KText, slot_of(l, var), 0);

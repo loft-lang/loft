@@ -3079,7 +3079,7 @@ pub fn replace_field_reads(n: ir::Node, rec: integer, pos: integer, src: integer
   }
 }
 
-// `name: &T = place` (`@FR-B-Ref`): the local is a link to the place, typed `&T`, bound as
+// `name: &T = place` (`@FR-B-Ref-Intro`): the local is a link to the place, typed `&T`, bound as
 // `name = &place` binds it (`OpCreateStack` of a scalar local, the link itself copied where the
 // place already is one).
 pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, rhs: integer) -> Ex {

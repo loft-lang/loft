@@ -36,7 +36,8 @@ A `.loft` path is a port file no Rust file stands behind, its reason free text.
 one whose citation the Rust file no longer carries or a port file now carries; a link to a
 port file that is not in the tree; a port file nothing links to and `NONE.tsv` does not list;
 a Rust file with neither a register nor a line, or with both; a register or a line for a Rust
-file that is gone; a `.rs` reason that is not one of the three.
+file that is gone; a `.rs` reason that is not one of the three; a `@PLN<n>` in the port with no
+plan file in the repo (R2).
 """
 import collections
 import os
@@ -55,6 +56,7 @@ NONE = REG_DIR + "/NONE.tsv"
 RS_REASONS = ("runtime", "host", "not ported")
 
 COMMENT = re.compile(r"//.*")
+PLAN_TAG = re.compile(r"@PLN(\d+)\b")
 RS_NAME = re.compile(r"[A-Za-z_0-9/]+\.rs\b")
 # Each kind of citation, and how one is read and keyed.  A `LOFT_*` switch name is no
 # citation (plan 246 § What counts, and what goes) and is not read.
@@ -220,6 +222,12 @@ def measure(tree, rules):
             else:
                 problems.append(f"{reg}: {len(left)} citations left to judge, pinned at {pin}: "
                                 f"lower the pin (`scripts/port_citations.py pin {rs}`)")
+    for p, text in sorted(tree.port.items()):    # R2: a plan tag cites the plan's file
+        for n, line in enumerate(text.split("\n"), 1):
+            for num in PLAN_TAG.findall(comments(line)):
+                if plan_file(num) is None:
+                    problems.append(f"{p}:{n}: @PLN{num} has no plan file in the repo: point at "
+                                    "what explains the code, or delete the stamp (plan 246 R2)")
     none, bad = parse_none(tree.none)
     for n, line in bad:
         problems.append(f"{NONE}:{n}: not `<path>\\t<reason>`: {line!r}")
@@ -279,11 +287,23 @@ def write_pin(root, rs, n):
 # --- hints for one Rust file -------------------------------------------------------------
 
 def plan_file(n):
-    base = os.path.join(HERE, "..", "doc/claude/plans")
-    for name in os.listdir(base):
-        if re.match(rf"0*{n}[-.]", name):
+    """The file of plan `n` in the repo — `plans/<n>-<slug>.md`, or a `<n>-<slug>/` directory's
+    README (else its first `.md`) — open plans first, then `plans/finished/`; None if none."""
+    for sub in ("doc/claude/plans", "doc/claude/plans/finished"):
+        base = os.path.join(HERE, "..", sub)
+        if not os.path.isdir(base):
+            continue
+        names = sorted(os.listdir(base), key=lambda x: not x.endswith(".md"))
+        for name in names:
+            if not re.match(rf"0*{n}-", name):
+                continue
             p = os.path.join(base, name)
-            return p if os.path.isfile(p) else os.path.join(p, "README.md")
+            if os.path.isfile(p) and name.endswith(".md"):
+                return p
+            if os.path.isdir(p):
+                mds = sorted(f for f in os.listdir(p) if f.endswith(".md"))
+                if mds:
+                    return os.path.join(p, "README.md" if "README.md" in mds else mds[0])
     return None
 
 
@@ -342,6 +362,8 @@ def selftest(tree, rules):
          lambda t: t.regs.__setitem__(rs, t.regs[rs] + "\nport\tselfhost/src/no_such.loft\n")),
         ("a new Rust file with no register and no line",
          lambda t: t.rust.__setitem__("src/selftest_planted.rs", "// a planted file\n")),
+        ("a plan tag in the port with no plan file",
+         lambda t: t.port.__setitem__(port, t.port[port] + "\n// @PLN99999\n")),
         ("a port file nothing links to",
          lambda t: t.port.__setitem__("selfhost/src/selftest_planted.loft", "// planted\n")),
     ]
@@ -354,7 +376,6 @@ def selftest(tree, rules):
         ok = bool(problems)
         failed += 0 if ok else 1
         print(f"{'caught' if ok else 'MISSED'}  {what}" + (f": {problems[0]}" if ok else ""))
-    del port
     return failed
 
 

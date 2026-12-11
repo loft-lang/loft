@@ -21,3 +21,4 @@ port	selfhost/src/el_trace.loft
 port	selfhost/src/el_tret.loft
 port	selfhost/src/scope_free_vars.loft
 port	selfhost/src/scope_place_result.loft
+registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built

@@ -401,7 +401,7 @@ pub fn op_builds(e: el::El, op: ir::Node, v: integer) -> boolean {
   }
 }
 
-// `Parser::wrap_value_text_dest` (@PLN10): a call of a text-dest native (or of a native or
+// `Parser::wrap_value_text_dest`: a call of a text-dest native (or of a native or
 // C binding answering text) in VALUE position gets a `__work_p2_N` destination of its own —
 // the call stored into it in a "synth text dest" block answering it — so its result lives in a
 // freed temp.  A call that is itself the value a `Set` stores, or the text an `OpAppendText`

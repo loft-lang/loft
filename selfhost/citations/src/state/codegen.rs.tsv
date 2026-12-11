@@ -1,4 +1,4 @@
-uncarried	126
+uncarried	125
 port	lib/loft_bgen/src/bgen.loft
 port	lib/loft_bgen/src/bgen_loop.loft
 port	lib/loft_bgen/src/bgen_set.loft
@@ -9,3 +9,5 @@ port	lib/loft_ir/src/frame.loft
 port	lib/loft_ir/src/lower.loft
 port	lib/loft_ir/src/own.loft
 port	lib/loft_ir/src/ret_adopt.loft
+registered	@PLN10	no plan file in the repo (R2): a stamp
+registered	@PLN198	no plan file in the repo (R2): the port cites @FR-R-TextBorrow, the rule the plan built

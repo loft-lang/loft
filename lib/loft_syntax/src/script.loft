@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — port of `src/script.rs` (`@F48`, `@PLN13`, `doc/claude/plans/91-self-host/test-runner.md`
+// @PLN91 — port of `src/script.rs` (`@F48`, `doc/claude/plans/91-self-host/test-runner.md`
 // Sub-arc B): classify a beginner-style `.loft` script (loose top-level statements and no explicit
 // `fn main`) and desugar it to hoisted definitions plus one run-once `fn main()`, recording the
 // 1-based generated-line -> original-line table (`Desugared.line_map`).
