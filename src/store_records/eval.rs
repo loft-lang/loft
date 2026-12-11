@@ -62,15 +62,6 @@ impl Run<'_> {
         out
     }
 
-    /// [`Self::eval`]'s one step per IR shape.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per IR shape the records follow"
-    )]
-    #[expect(
-        clippy::many_single_char_names,
-        reason = "one arm per Value variant, each binding its fields by the IR's own short names"
-    )]
     /// loft#2884, `@FR-L-CapOwn` — an assignment's capturing write into a fn field builds the
     /// new closure record in the field's own slot (`___clos_N = OpChildRec(…)`), over the record
     /// the field held.  That record is released by its cascade, bound first as `___oldrec_N`
@@ -141,6 +132,15 @@ impl Run<'_> {
         }
     }
 
+    /// [`Self::eval`]'s one step per IR shape.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per IR shape the records follow"
+    )]
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "one arm per Value variant, each binding its fields by the IR's own short names"
+    )]
     fn eval_node(&mut self, v: &Value, st: State) -> Option<(State, Val)> {
         self.steps += 1;
         if self.steps > STEP_BUDGET {
