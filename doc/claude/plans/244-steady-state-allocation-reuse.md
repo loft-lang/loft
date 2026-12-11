@@ -125,6 +125,25 @@ field, a narrow type) and `assert`.  A loop with no end of its own carries an an
 assertions.  More diagnostics may move to the warning tier.  The Rust source is left as it
 is, its `debug_assert!`s included: the standard is held against loft code.
 
+**Rule 6, as ruled (owner, 2026-12-11).**  A record or collection parameter its routine never
+writes says `const`; one that does not is a warning, by the test a `&` nothing replaces is held
+to.  The count is taken first.
+
+### The rules held against our loft code — what was found
+
+Read on `tuxedo-main-next` at `d82d3e7b`, 2026-12-11; counts are text counts over `lib/` and
+`selfhost/src` unless said, tests apart, and the probes ran on the interpreter and `--native`
+of `tuxedo-loft2` at `a3d38b08`, which agree.
+
+| # | What holds today | What does not | Asked by the ruling |
+|---|---|---|---|
+| 1 | No `goto` in the language.  A development build stops a call chain at 10,000 frames, direct or mutual, naming the function | A ship build has no stop and crashes (CAVEATS.md); no routine says what bounds its depth; only a self tail call runs as a loop | an annotation on every recursive routine; @PLN177 for the ship build |
+| 2 | 9,738 `for` loops against 729 `while` (49 `while true`): the bounded form is nine in ten | nothing tells a `while` that ends from one that does not; a `for` over what a call grows runs on (probe: stopped by its own `break` at 100,000) | an annotation or assertions on every loop with no end of its own |
+| 3 | 229 routines measured, all clean; the census gates in `make ci` | the measured set is the benchmarks': `lib/` has 4,934 routines, `selfhost/src` 7,014; no project is measured per frame | per routine: measured, or annotated as not needing it |
+| 4 | Rust: `too_many_lines` at 100 gates, 247 functions carry a reason | no check on a loft routine: 321 are over 100 lines (100 in `lib/`, 221 in `selfhost/src`; 810 over 60), none says why.  A brace-matching script's count | the same bar and the same reason for a loft routine |
+| 5 | `e!` is written 13,230 times, 1.1 a routine; a read past the end, a division by zero and a value past a narrow type answer null or the default and cannot corrupt (probe) | a relation between values has no check (`mid(v, 2, 0)` answers `2`); 3 of 729 `while` loops have an assertion near them; a field's `limit(…)` is written 10 times and a field `assert` relating two fields nowhere; a step past a narrow type is an advice | no count; loops annotated or asserted; the advice reconsidered for the warning tier |
+| 6 | A local ends with its block (`local-out-of-scope`), nothing mutable sits at file level, a constant is not assigned (probe) | `const` is written on 5 parameters of 11,948 routines here; a read-only record parameter that does not say so is reported by nothing.  The refusal of an assignment to a constant reads *"Not implemented operation = for type integer"* | the warning above |
+
 That work is a plan of its own, and the annotation's exact spelling is settled there.  What this
 plan contributes is Rule 3's measured half: a routine whose verdict is **none** is one the
 validation will ask an annotation for, and `--sites` names the line the mitigation has to speak
