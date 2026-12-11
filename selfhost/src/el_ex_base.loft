@@ -2659,6 +2659,12 @@ pub fn is_value_param(e: el::El, t: ir::TypeT) -> boolean {
 // `sh`: its own record, a copy of parameter `pp`'s (`sh = null; OpDatabase; OpCopyRecord`), which
 // `ir_param_value_copy` drops where no call of the function can write a store.  A `V?`
 // parameter's copy is made only where the argument is present (`@FR-B-Copy` over `@FR-L-Null`).
+// The body takes it as ONE statement, `Insert[…]`, as Rust's does (`value_param_statement`).
+pub fn value_param_statement(e: el::El, vars: el_vars::Vars, sh: integer, pp: integer) -> vector<ir::Node> {
+  seed = value_param_seed(e, vars, sh, pp);
+  if len(seed) == 0 { [] } else { [ir::NdInsert { items: seed }] }
+}
+
 pub fn value_param_seed(e: el::El, vars: el_vars::Vars, sh: integer, pp: integer) -> vector<ir::Node> {
   pt = el_vars::tp(vars, pp);
   if !is_value_param(e, pt) {
@@ -2693,7 +2699,7 @@ pub fn promote_value_params(e: el::El, vars: el_vars::Vars, code: ir::Node) -> i
       el_vars::set_captured(vars, shadow, "a value-struct parameter's shadow");
     }
     out = rename_var(out, p, shadow);
-    seed = value_param_seed(e, vars, shadow, p);
+    seed = value_param_statement(e, vars, shadow, p);
     match out {
       NdBlock { block } => {
         bl = block[0];

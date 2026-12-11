@@ -1280,6 +1280,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             code = el_ex_deliver::stage_exits(e, vars, code, rb);
           }
         }
+      } else if el_ir::unspan(body_tail(code)) is NdCall && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 0 {
+        // `ref_return`'s `AsIs`: a call tail that borrows nothing (`ls` is empty) and takes no
+        // buffer — a template instance's answer — is returned as it is; the scope pass delivers
+        // it (`__ret_tail_N`).
       } else if !(kind == "null" && len(e.refused) > 0) {
         el::refuse(e, "a function returning a record from something other than a literal: {kind}");
       }
@@ -1793,7 +1797,9 @@ fn coalesce_bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body_tp: i
   block = match el_ir::unspan(raw_tail(code)) { NdBlock { block: nb } => nb[0].name == "ncc", _ => false };
   local = false;
   for d in el_types::deps(body_tp) {
-    if d >= 0 && d < len(vars.vars) && !vars.vars[d].argument && !(starts_with(el_vars::label(vars, d), "__ncc_") && len(el_types::deps(el_vars::tp(vars, d))) == 0) {
+    // (A value-struct parameter's shadow, `__tp_<name>`, stands for the parameter: no local of
+    // the frame, and the buffer may be renamed onto it.)
+    if d >= 0 && d < len(vars.vars) && !vars.vars[d].argument && !vars.promoted_shadows.contains(d) && !(starts_with(el_vars::label(vars, d), "__ncc_") && len(el_types::deps(el_vars::tp(vars, d))) == 0) {
       local = true;
     }
   }
@@ -2581,6 +2587,15 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   vars.match_tail = was_match;
   v = if tail is NdIf { arms_rename_candidate(e, vars, code, tail) } else { rename_candidate(e, vars, code, tail) };
   vars.match_tail = false;
+  // (Arms that hand back several locals — a `??` over two value-struct parameters' shadows,
+  // `__tp_o ?? __tp_self` — leave `ref_return`'s `ls` to the tail's own type: the one local it
+  // names is renamed, as Rust's `classify_ret_promotion` does.)
+  if v == -1 && tail is NdIf && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 1 {
+    tdv = el_types::deps(vars.tail_tp[0]!)[0]!;
+    if tdv >= 0 && tdv < len(vars.vars) {
+      v = rename_candidate(e, vars, code, ir::NdVar { n: tdv });
+    }
+  }
   // An owned `??` tail (`alt(x) ?? x`) holds its call's answer in `__ncc_N` (`deps == []`): on the
   // first pass `ls` is `[__ncc_N]`, which `classify_ret_promotion` renames onto the return buffer.
   if e.first_pass && v == -1 && (tail is NdNull) && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 1 {
@@ -3934,7 +3949,7 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
         }
         // `@FR-F-ParamValue` (@C198) — a value-struct shadow is seeded with its own copy.
         ops: vector<ir::Node> = [];
-        vseed = el_ex_base::value_param_seed(e, vars, sh, pp);
+        vseed = el_ex_base::value_param_statement(e, vars, sh, pp);
         for vs in vseed {
           ops += [vs];
         }
