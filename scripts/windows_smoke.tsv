@@ -3,6 +3,7 @@
 bench/pitfalls/pitfalls.py	--help
 bench/pitfalls/run.py	--help
 bench/portal/ab.py	--help
+bench/portal/alloc_steady.py	--help
 bench/portal/analysis/gap-sweep/mechanisms.py	--help
 bench/portal/analysis/gap-sweep/summary.py	--help
 bench/portal/analysis/gap-sweep/sweep.sh	--help

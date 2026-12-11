@@ -339,8 +339,9 @@ that is not **clean** — so a rename does not launder a row.
 - **F9 file paths** stay for A4: the resolved path is returned on the heap to `21` callers, so
   frame room is not one line per site, and it precedes a system call.
 - **Checked:** every bound crossed, below, at and past, repeated so kept blocks are reused, on
-  both backends, under ASan and with the store off (`tests/c_emit.rs`); the arena guard fails
-  without the fix (`70` against `250` live blocks); the programs that reach the changed
+  both backends, under ASan and with the store off (`tests/c_emit.rs`); the arena guard reads the
+  written C on every platform and rejects the unit as it was, and the census's `L` holds the
+  blocks (on the fix's own build, `70` against `250` live blocks without it); the programs that reach the changed
   loft-in-loft writer paths pass both halves.  Not yet: the `LOFT_MEMORY_LIMIT` and wall-clock
   gates of the A6 checkpoint.
 
