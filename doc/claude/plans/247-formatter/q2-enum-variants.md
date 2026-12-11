@@ -22,11 +22,13 @@ Each is one function, `render_enum`, called for the `{` that follows `enum Name`
 | **B** | an enum whose variants all have no fields, and that holds no comment, is packed to the width like a vector of scalars; any other enum is A |
 | **C** | inside any enum, a run of variants with no fields is packed to the width; a variant with fields, and a comment, takes its own line |
 | **D** | the whole definition on one line when it fits and holds no comment; otherwise A |
-| **E** | on one line when it has at most *N* variants, each with at most *M* fields, holds no comment, and fits; otherwise A |
+| **E** | on one line when it has at most *N* variants, each with at most *M* fields, holds no comment and no variant that spans lines, and fits; otherwise A |
 
 E is the owner's shape for an inline rule ([validation.md § Rulings](validation.md#rulings-the-owner-makes)):
 what the container holds and how many, and then that it fits — never that it fits alone.
-It was built with *N* and *M* as parameters and run at three settings.
+It was built with *N* and *M* as parameters and run at three settings.  A variant that is
+more than one line by nature breaks the definition whatever the bounds say: `enum E { A { x:
+integer, // why ⏎ y: integer }, B }` comes out one variant per line under D and E alike.
 
 ```loft
 // A                    // B and C                 // D
