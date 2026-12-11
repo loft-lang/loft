@@ -4,6 +4,8 @@
 // gives the local the new values, `null` among them; the caller's vector stays the caller's.
 // The parameter form it was written for, with its receipts, is
 // `tests/fixtures/2774-a-vector-parameter-rebound-to-null-keeps-the-callers-vector.loft`.
+// @falsified-at: none — the receipts measured the parameter form; they stay with it in the
+//   fixture, which runs under `LOFT_NO_VP_PARAM_ASSIGN=1`.
 // The parameter form (loft#2774): a vector parameter rebound to `null` rebinds the callee's
 // name only.  The caller's vector stays the caller's, and nothing frees it in the callee
 // (`Parser::rebind_local_heap_param` detaches the bind and witnesses it, as for every heap
