@@ -556,6 +556,9 @@ A rebind of a binding that views a lift lets go of the lift's store first (it is
 names it), so the code generator's displaced free finds nothing; a never-free binding (an owner
 witness's, a view) takes no displaced free (`bind_lowering::re_bind`'s `owned_ref`), so it lets
 go of nothing.  `LOFT_NO_LIFT_VIEW_NULL_SKIP=1` lets it go regardless.
+The same holds for a viewer whose ownership is decided per rebind: on the closed program, a
+let-go whose rebind `re_bind` answers with no displaced free, a plain bind or a slot-resetting
+copy, is removed (`opt::viewer_let_go`); `LOFT_NO_VIEWER_LET_GO_CUT=1` keeps it.
 A keyed TUPLE MEMBER is the tuple's to release: a null member's materialise (`t.0[k] = …`)
 mints through an accumulator that owns nothing (`Parser::keyed_place_materialise`,
 `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner), and a null literal member a later member

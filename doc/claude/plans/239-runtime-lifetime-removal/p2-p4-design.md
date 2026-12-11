@@ -586,6 +586,21 @@ and the Set overwrote the binding; the let-go branch beside it already asked the
 question. −9 deciders in 7 programs (census 7169 → 7160, `lift` 167).
 `LOFT_NO_LIFT_VIEW_NULL_SKIP=1`.
 
+*Record (2026-12-11) — the late let-go cut.*  The rest of the rebind nullings sit on locals
+whose deps or `skip_free` the scope pass cannot read as final: a later Set may strip the deps
+(B-View's materialise) and `param_rebind` may clear `skip_free`, so a scope-time answer could
+drop a let-go ahead of a rebind that does free. The question moved to the closed program
+(`opt::viewer_let_go`, after every rewrite, before `lift_reuse`): a let-go goes when the Set
+right after it gets `re_bind`'s `DisplacedFree::None`, arm R3 or R2c (R2c resets the slot before
+it copies), no exchange, no move into the callee, no S1 substitution, and the local no
+argument — the answer both writers and the store records read. Sabotaging the `re_bind` test
+(every let-go removed) fails the deferred-copy B-Copy cell with a double free, and the store
+checker reads it CAUGHT. −12 deciders in 5 programs (census 7160 → 7148, `lift` 155): 2698 −5,
+the B-Copy re-bind cell −3, 1752 −2, the value-branch cell −1, 2372 −1. What is left of the
+`lift` OpDistinctStore class (21 sites in 9 programs) is let-goes ahead of a rebind this test
+does not clear and the scope-end form `if OpDistinctStore(v, l) OpFreeRef(v)`. `LOFT_NO_VIEWER_LET_GO_CUT=1`; the
+port carries the pass (`ir_viewer_let_go`).
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no

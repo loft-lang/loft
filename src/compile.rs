@@ -201,6 +201,11 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     laps.lap("loop_record");
     // `@FR-R-LiftReuse` — the scalar lifts of different top-level statements share their
     // variables, on both backends.  Last: it renumbers variables the passes above name.
+    // @PLN239 P3 S5 — a lift viewer's let-go ahead of a rebind that frees nothing it displaces
+    // guards nothing; asked of `re_bind` on the closed program, so after every pass above.
+    crate::timeout::checkpoint_phase("close/viewer_let_go");
+    crate::opt::viewer_let_go::rewrite_program(data);
+    laps.lap("viewer_let_go");
     crate::timeout::checkpoint_phase("close/lift_reuse");
     crate::opt::lift_reuse::rewrite_program(data);
     laps.lap("lift_reuse");

@@ -1,0 +1,153 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 / @PLN239 P3 S5 — `src/opt/viewer_let_go.rs` transcribed: remove a lift viewer's let-go
+// (`if OpDistinctStore(v, l) null else v = null`) ahead of a rebind of `v` that, by `re_bind`,
+// frees nothing it displaces and leaves the old slot unread (a plain bind or a copy that resets
+// the slot first, no call writing into `v`, no move of `v` into the callee, not an argument).
+
+use ir;
+use scope_fn;
+use lower;
+use binds;
+use own;
+use ir_pass_tree;
+
+struct Count {
+  n: integer
+}
+
+struct Ctx {
+  b: ir::Bundle,
+  own_ops: own::Ops,
+  defs: own::Defs,
+  d: integer,
+  op_distinct: integer
+}
+
+// The local `op` lets go of one lift, or -1.
+fn let_go_of(cx: Ctx, op: ir::Node) -> integer {
+  match scope_fn::unspan(op) {
+    NdIf { cond, t, f } => {
+      if !(scope_fn::unspan(t) is NdNull) {
+        return -1;
+      }
+      v = -1;
+      match scope_fn::unspan(cond) {
+        NdCall { def_nr: dn, args } => if dn == cx.op_distinct && len(args) == 2 && ir_pass_tree::var_of(args[1]!) != null {
+          v = ir_pass_tree::var_of(args[0]!) ?? -1;
+        },
+        _ => {}
+      }
+      if v < 0 {
+        return -1;
+      }
+      match scope_fn::unspan(f) {
+        NdSet { var: x, inner } => if x == v && scope_fn::unspan(inner) is NdNull { return v; },
+        _ => {}
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+// The local every let-go in `op` releases (one, or an `Insert` of them), or -1.
+fn let_goes_of(cx: Ctx, op: ir::Node) -> integer {
+  match scope_fn::unspan(op) {
+    NdInsert { items } => {
+      if len(items) == 0 {
+        return -1;
+      }
+      v = let_go_of(cx, items[0]!);
+      for it in items {
+        if let_go_of(cx, it) != v {
+          return -1;
+        }
+      }
+      v
+    },
+    _ => let_go_of(cx, op)
+  }
+}
+
+// The value `op` rebinds `v` to (a `Set`, or an `Insert` starting with one), or null.
+fn rebind_value(op: ir::Node, v: integer) -> ir::Node? {
+  match scope_fn::unspan(op) {
+    NdSet { var: x, inner } => if x == v { inner } else { null },
+    NdInsert { items } => if len(items) > 0 { rebind_value(items[0]!, v) } else { null },
+    _ => null
+  }
+}
+
+fn frees_nothing(cx: Ctx, v: integer, value: ir::Node) -> boolean {
+  f = cx.b.data.definitions[cx.d]!.variables;
+  if scope_fn::is_argument(f, v) || binds::moves_in(cx.b, value, v) {
+    return false;
+  }
+  rb = binds::re_bind_of(cx.b, cx.own_ops, cx.defs, cx.d, v, value);
+  rb.free == "none" && !rb.s1 && (rb.arm == "R3" || rb.arm == "R2c")
+}
+
+fn patch_list(cx: Ctx, list: vector<ir::Node>, c: Count) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  i = 0;
+  total = len(list);
+  while i < total {
+    if i + 1 < total {
+      v = let_goes_of(cx, list[i]!);
+      if v >= 0 {
+        value = rebind_value(list[i + 1]!, v);
+        if value != null && frees_nothing(cx, v, value!) {
+          c.n += 1;
+          i += 1;
+          continue;
+        }
+      }
+    }
+    out += [list[i]!];
+    i += 1;
+  }
+  out
+}
+
+fn patch_node(cx: Ctx, v: ir::Node, c: Count) -> ir::Node {
+  kids = scope_fn::children(v);
+  at = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for k in kids { patch_node(cx, k, c) }]) };
+  match at {
+    NdBlock { block } => {
+      bl = block[0]!;
+      return ir::NdBlock { block: [ir_pass_tree::with_operators(bl, patch_list(cx, bl.operators, c))] };
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      return ir::NdLoop { block: [ir_pass_tree::with_operators(bl, patch_list(cx, bl.operators, c))] };
+    },
+    NdInsert { items } => {
+      return ir::NdInsert { items: patch_list(cx, items, c) };
+    },
+    _ => return at
+  }
+}
+
+pub fn rewrite_program(b: ir::Bundle) {
+  if env_variable("LOFT_NO_VIEWER_LET_GO_CUT") != null {
+    return;
+  }
+  op_distinct = lower::find(b, "OpDistinctStore") ?? -1;
+  if op_distinct < 0 {
+    return;
+  }
+  own_ops = own::ops_of(b);
+  for d in b.data.definitions {
+    if d.def_type != 1 || !binds::is_loft_defined(d) || len(d.code) == 0 {
+      continue;
+    }
+    cx = Ctx { b: b, own_ops: own_ops, defs: own::function_defs(b, d#index, own_ops), d: d#index, op_distinct: op_distinct };
+    c = Count { n: 0 };
+    code = patch_node(cx, d.code[0]!, c);
+    if c.n > 0 {
+      b.data.definitions[d#index].code = [code];
+    }
+  }
+}
