@@ -2812,7 +2812,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   while e.p.nodes[urhs] is SParen {
     match e.p.nodes[urhs] { SParen { e: upe } => if upe != null { urhs = upe!; } else { break; }, _ => {} }
   }
-  concat = match e.p.nodes[urhs] { SBin { op: bo } => bo == "+", _ => false } && !vars.vars[v].argument && !(el_vars::tp(vars, v) is TyRefVar);
+  // (…and so is the function's return buffer, the returned local renamed onto its hidden
+  // argument (`RetPromotion::Rename`): Rust's `orig_var` is that argument, and the chain is
+  // built into the caller's buffer.  Re-pointed at a store of its own, the caller's was lost.)
+  rba = if vars.vars[v].argument && !e.first_pass { el_ex_base::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v)) } else { -1 };
+  ret_buf = rba >= 0 && el::def(e, e.context).attributes[rba].hidden && el_types::deps(el::def(e, e.context).returned[0] ?? ir::TyVoid).contains(rba);
+  concat = match e.p.nodes[urhs] { SBin { op: bo } => bo == "+", _ => false } && (!vars.vars[v].argument || ret_buf) && !(el_vars::tp(vars, v) is TyRefVar);
   if concat {
     vars.concat_dest = v;
   }

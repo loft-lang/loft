@@ -7694,6 +7694,10 @@ use a separate collection or add after the loop"
                 || (matches!(code, Value::Block(_))
                     && self.value_writes_into(code, &Value::Var(var_nr))))
         {
+            // An operand after the literal that reads the destination (`walls = [9] + walls`)
+            // is read into a copy ahead of the clear (`@FR-B-Ref-Write`): read after it,
+            // `[9] + walls` gave `[9, 9]`.
+            let copies = self.copy_out_destination_reads(code, f_type, var_nr);
             let clear = self.cl("OpClearVector", &[Value::Var(var_nr)]);
             // After the build's snapshot of the destination, when it took one
             // (`build_snapshot_len`): the clear is the detach the snapshot must precede, as
@@ -7707,6 +7711,11 @@ use a separate collection or add after the loop"
                 }
                 _ => Value::Insert(vec![clear, code.clone()]),
             };
+            if !copies.is_empty()
+                && let Value::Insert(ls) = code
+            {
+                ls.splice(0..0, copies);
+            }
         }
         // @P376 — POISON an errored whole-RHS that resolves to `Unknown` (pass 2)
         // so the assigned variable doesn't cascade.  In the final pass an Unknown

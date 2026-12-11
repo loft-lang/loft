@@ -2190,8 +2190,9 @@ fn fresh_vector_block(n: ir::Node) -> boolean {
 pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts: vector<Ex>, lit_first: boolean = false) -> Ex {
   vt = el_types::without_deps(el_types::base(a.tp));
   elm = match vt { TyVector { inner } => inner, _ => ir::TyVoid };
+  // (`@FR-B-Ref-Uniform`: an operand reached through a `&` link is the vector it names.)
   for p in parts {
-    if !el_types::is_unknown(p.tp) && !el_types::is_equal(e, el_types::base(p.tp), vt) {
+    if !el_types::is_unknown(p.tp) && !el_types::is_equal(e, el_types::without_deps(el_types::peel_link(p.tp)), vt) {
       el::refuse(e, "a concatenation of vectors of different element types");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }

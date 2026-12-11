@@ -290,6 +290,58 @@ impl Parser {
         v_block(ls, res, "Vector")
     }
 
+    /// Is the concatenation `code + …` into the `&vector` `orig_var` a value of its own,
+    /// built in a fresh vector?  `@FR-B-Ref-Write` — one that does not start with the
+    /// destination (`walls = other + [w]`, `walls += a + b`) reads the destination as it was,
+    /// and the statement then replaces what the caller sees (`=`, `assign_refvar_vector`'s
+    /// clear and refill) or appends to it (`+=`).  Built into the destination it was refused.
+    /// A literal first operand is already built into the destination (`Value::Insert`) and
+    /// stays there; `copy_out_destination_reads` copies out the operands after it that read
+    /// the destination before the clear.  `LOFT_NO_AMP_CONCAT_VALUE=1` refuses again.
+    fn amp_concat_is_a_value(&self, code: &Value, orig_var: u16) -> bool {
+        orig_var != u16::MAX
+            && matches!(self.vars.tp(orig_var).base(), Type::RefVar(t) if matches!(t.base(), Type::Vector(_, _)))
+            && !matches!(code.unspan(), Value::Var(x) if *x == orig_var)
+            && !matches!(code, Value::Insert(_))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_AMP_CONCAT_VALUE").is_some())
+    }
+
+    /// The operands of `v += code + parts` with every one that reads `v` replaced by a copy
+    /// made first (the copies go on `ls`).  `@FR-E-Asgn-Compound` reduces the right side to a
+    /// value before the write, and `@FR-Col-Concat` makes `a + b` a new vector, but the
+    /// concatenation is built straight into `v`: read after the build started, an operand
+    /// sees `v` half-built (`v += v + [7]` gave `[1, 2, 7]`).  A first operand that IS `v`
+    /// appends its copy.  Any other statement keeps its operands.
+    fn copy_out_compound_reads(
+        &mut self,
+        code: &Value,
+        tp: &Type,
+        parts: &[(Value, Type)],
+        orig_var: u16,
+        rec_tp: i32,
+        ls: &mut Vec<Value>,
+    ) -> Vec<(Value, Type)> {
+        let mut own: Vec<(Value, Type)> = parts.to_vec();
+        if self.first_pass || orig_var == u16::MAX || self.append_dest != orig_var {
+            return own;
+        }
+        let rec = Value::Int(rec_tp);
+        for (val, _) in &mut own {
+            if self.value_may_read_vector_place(orig_var, val) {
+                let tmp = self.vector_copy_of(tp, val, &rec, ls);
+                *val = Value::Var(tmp);
+            }
+        }
+        if matches!(code.unspan(), Value::Var(x) if *x == orig_var) {
+            let tmp = self.vector_copy_of(tp, code, &rec, ls);
+            ls.push(self.cl(
+                "OpAppendVector",
+                &[Value::Var(orig_var), Value::Var(tmp), rec],
+            ));
+        }
+        own
+    }
+
     pub(crate) fn parse_append_vector(
         &mut self,
         code: &mut Value,
@@ -298,7 +350,19 @@ impl Parser {
         orig_var: u16,
         dest: Option<&Value>,
     ) -> Type {
+        if self.amp_concat_is_a_value(code, orig_var) {
+            return self.parse_append_vector(code, tp, parts, u16::MAX, None);
+        }
         let mut ls = Vec::new();
+        let rec_tp = if let Type::Vector(cont, _) = tp {
+            // @P314 — narrow-aware element type (see `append_elem_tp`).
+            let cont = (**cont).clone();
+            self.append_elem_tp(&cont)
+        } else {
+            i32::MIN
+        };
+        let parts_own = self.copy_out_compound_reads(code, tp, parts, orig_var, rec_tp, &mut ls);
+        let parts: &[(Value, Type)] = &parts_own;
         // Cluster I-d (@PLN85 cluster V / @PLN85 single-dep) — the store `orig_var` ends up
         // OWNING after this concat.  For `a = <call> + …` the first-operand adopt
         // (branch below) makes `a` hold the call's `["??"]` store, but `a`'s
@@ -317,13 +381,6 @@ impl Parser {
             && code.reads_var(orig_var)
             && !crate::env_once!(std::env::var_os("LOFT_NO_SELF_SLICE_DEPS").is_some()))
         .then(|| self.vars.tp(orig_var).depend());
-        let rec_tp = if let Type::Vector(cont, _) = tp {
-            // @P314 — narrow-aware element type (see `append_elem_tp`).
-            let cont = (**cont).clone();
-            self.append_elem_tp(&cont)
-        } else {
-            i32::MIN
-        };
         // @FR-Col-Concat — a first operand built straight into a FIELD destination (a
         // literal under `S { v: [1] + b }` or `s.v = [1] + b`) has already written its
         // elements there and answers nothing: the chain continues in that field, which is
@@ -6281,6 +6338,62 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 .contains(&(self.context, self.vars.name(vec).to_string()))
     }
 
+    /// The statements that copy out, ahead of a whole-value replace of the `&vector`
+    /// `var_nr`, each operand of `code`'s appends into `var_nr` that reads `var_nr` itself;
+    /// the operands are rewritten to read their copies.  The replace clears the destination
+    /// first, so an operand read after it sees the cleared store (`walls = [9] + walls`).
+    /// `create_vector` does the same for a local's trailing self-reference.  `@FR-B-Ref-Write`
+    pub(crate) fn copy_out_destination_reads(
+        &mut self,
+        code: &mut Value,
+        f_type: &Type,
+        var_nr: u16,
+    ) -> Vec<Value> {
+        let mut copies = Vec::new();
+        let Value::Insert(ls) = code else {
+            return copies;
+        };
+        let Type::RefVar(inner) = f_type.base() else {
+            return copies;
+        };
+        let vec_tp = inner.base().without_deps();
+        if !matches!(vec_tp, Type::Vector(_, _)) {
+            return copies;
+        }
+        let append_nr = self.data.def_nr("OpAppendVector");
+        for stmt in ls.iter_mut() {
+            if let Value::Call(d, args) = stmt
+                && *d == append_nr
+                && args.len() == 3
+                && matches!(args[0].unspan(), Value::Var(t) if *t == var_nr)
+                && self.value_may_read_vector_place(var_nr, &args[1])
+            {
+                let tmp = self.vector_copy_of(&vec_tp, &args[1], &args[2], &mut copies);
+                args[1] = Value::Var(tmp);
+            }
+        }
+        copies
+    }
+
+    /// A fresh vector of type `vec_tp` holding a copy of `val` (appended with element type
+    /// `rec`); the statements that make it are pushed onto `out`.
+    fn vector_copy_of(
+        &mut self,
+        vec_tp: &Type,
+        val: &Value,
+        rec: &Value,
+        out: &mut Vec<Value>,
+    ) -> u16 {
+        let tmp = self.create_unique("__trail_tmp", &vec_tp.without_deps());
+        self.vars.defined(tmp);
+        out.extend(self.vector_db(&vec_tp.content(), tmp));
+        out.push(self.cl(
+            "OpAppendVector",
+            &[Value::Var(tmp), val.clone(), rec.clone()],
+        ));
+        tmp
+    }
+
     /// May `val` read the shared vector place named by `vec` — directly, through a `&` link
     /// partner, or (when `vec` is a hoisted `-> &vector` place-return `__vplace_N`) through its
     /// receiver's roots or another user call?  `@FR-E-Asgn-Compound`, `@FR-I-Comp`
@@ -10247,6 +10360,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if s_type.is_unknown() || content.is_unknown() {
             return AppendSource::Whole;
         }
+        // A `&` link to a collection is a source of the collection it names (`v += walls` with
+        // `walls: &vector<T>`, `@FR-B-Ref-Read`): the append reads through the link.
+        let s_type = match s_type.base() {
+            Type::RefVar(_) if is_collection(s_type.peel_link()) => s_type.peel_link(),
+            _ => s_type,
+        };
         if s_type.is_equal(dest) {
             return AppendSource::Whole;
         }

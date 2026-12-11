@@ -3107,8 +3107,10 @@ impl Parser {
                 }
             }
             // Unwrap RefVar(Text) for the + text concatenation check
+            // `@FR-Op-Left` — a `&vector` on the left joins as the vector it names (`walls +
+            // [w]`, `@FR-Col-Concat`); the RefVar arm of the dispatch below reads it in place.
             let eff_type_for_plus = if let Type::RefVar(inner) = &current_type {
-                if matches!(**inner, Type::Text(_)) {
+                if matches!(**inner, Type::Text(_) | Type::Vector(_, _)) {
                     *inner.clone()
                 } else {
                     current_type.clone()
