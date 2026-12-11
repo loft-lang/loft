@@ -188,7 +188,7 @@ operand must be **addressable** (a variable, struct field, or vector element —
 | `a = &b` | ✅ | `&b` as the whole assignment RHS — bind a reference to `b`. |
 | `a: &T = b` | ✅ | the declared type says reference; `b` is the referent. |
 | `fn f(s: S) -> &T` | ✅ | the return type says place; the body returns a place in one parameter `s` (`@FR-B-RefType-Return`). |
-| `a = &first(s)` where `first` is `-> &T` | ✅ | `first(s)` is an addressable place in `s`. |
+| `a = &first(s)` where `first` is `-> &T` | ✅ | The call answers an addressable place in `s`. |
 | `a = &(1 + 2)`, `a = &f()` (`f` is `-> T`) | ❌ error | operand is a temporary, not addressable. |
 | `f(&x)`, `&x + 1`, `[&a]`, `return &x` | ❌ error | `&` used as a general operator / sub-expression. |
 | `f(x)` where the param is `&T` | ✅ | the reference comes from the parameter's TYPE — call without `&`. |
