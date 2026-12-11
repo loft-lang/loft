@@ -137,9 +137,12 @@ cites" can reach 100%, and none is asked for.
   a doc and its section, the guard that tests the function, a diagnostic code the function
   raises.  Each is a pointer a reader follows to the reason
   ([DOC_CONTRACT.md](../../DOC_CONTRACT.md), `doc-quality` § Stamp or pointer).
-- **Not carried as an obligation:** a plan tag that only says when a line was written (a
-  stamp), and a `LOFT_*` switch name — the port has the switch or it does not, and naming it
-  in a comment is not a citation.  Both stay in the table so the choice can be re-read (Q1).
+- **A plan tag is judged like an issue number (R2).**  With a rule, a decision or a doc cited
+  beside it, it is a stamp and goes.  Where it is the only pointer and the plan's file holds
+  the design, `@PLN<n>` is carried — a closed plan too — without the phase or step after it.
+  Where the comment already says all the plan would, it goes.
+- **Not carried:** a `LOFT_*` switch name — the port has the switch or it does not, and naming
+  it in a comment is not a citation.
 - **Removed from the port:** the `// port:` marker and every other `.rs` name.  What follows
   the marker's dash — the sentence saying what the function does or answers — is the start of
   the function's own point.
@@ -147,7 +150,7 @@ cites" can reach 100%, and none is asked for.
 ## The register — one per Rust file
 
 The gate is a register kept beside the port, one small file per Rust source file
-(`selfhost/citations/<path of the Rust file>.tsv`; Q3 settles the place).  It holds the two
+(`selfhost/citations/<path of the Rust file>.tsv`; Q2 settles the place).  It holds the two
 things a script cannot derive:
 
 1. **Which port files answer for this Rust file.**  This is the tie between the two
@@ -211,13 +214,11 @@ left, never prefixed.  `@FR-R-char_walk::CharWalk` is corrected here.
 
 ## Open design questions
 
-1. **Plan tags and switch names.**  Not carried, by the reading above.  A plan tag that is the
-   only pointer to a design (`@PLN239 P4 S1`) may be a live pointer; is it carried then?
-2. **The mirrored scope.**  Which Rust does the port answer for?  312 Rust files are the main
+1. **The mirrored scope.**  Which Rust does the port answer for?  312 Rust files are the main
    source of no port file.  The runtime rules (`H-…`, cited in `src/database`, `src/store.rs`
    and the C runtime's headers) have no port function where the port runs on the shared C
    runtime.  P0 needs the list: a Rust file with a register, or a line saying why it has none.
-3. **Where the registers live, and their form.**  The plan's reading: `selfhost/citations/`,
+2. **Where the registers live, and their form.**  The plan's reading: `selfhost/citations/`,
    one TSV per Rust file, mirroring the Rust path.  The other form is one block per Rust file
    in a single file — simpler to read whole, and a meeting point for every stream.
 
@@ -227,6 +228,12 @@ left, never prefixed.  `@FR-R-char_walk::CharWalk` is corrected here.
   is needed, and both sides then move to it.  Pointing at an older issue stays fine where the
   added value of a rule is low.  So an issue number is not a debt: no register line marks it
   "rule owed", and the catch-up does not grow `doc/claude/formal/` by default.
+
+- **R2 — plan tags (owner, 2026-12-11).**  A plan tag is carried only as the last pointer left:
+  nothing else cited beside it, and a plan file that holds the design.  The step name after
+  the tag (`@PLN229 B0`) is never carried.  Measured on main @ 7d213fce5: about 3,560 `@PLN`
+  sites in the Rust, 3,109 naming a closed plan, 650 with a rule or decision in the same
+  comment block, 1,103 with a step name.
 
 ## Cross-arc dependencies
 
