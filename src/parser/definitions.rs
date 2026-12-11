@@ -2644,67 +2644,57 @@ impl Parser {
         }
     }
 
-    /// What a retired `fn Op…` of `arity` parameters does now, and what to write instead: the
-    /// diagnostic's level, its effect, and its cure; `None` for a name that backs no operator.
-    fn retired_operator_cure(fn_name: &str, arity: usize) -> Option<(Level, &'static str, String)> {
+    /// What a program's `fn Op…` of `arity` parameters would have meant, and what to write
+    /// instead: the operator it does not define, and the cure; `None` for a name that backs no
+    /// operator.
+    fn retired_operator_cure(fn_name: &str, arity: usize) -> Option<(&'static str, String)> {
         Some(match fn_name {
             "OpLt" | "OpLe" | "OpGt" | "OpGe" => (
-                Level::Advice,
                 "does not define `<`, `<=`, `>` or `>=`",
                 "write `operator compare(self: T, other: T) -> Ordering`".to_string(),
             ),
             "OpAdd" => (
-                Level::Advice,
                 "does not define `+`",
                 "write `operator plus(self: T, other: U) -> V`".to_string(),
             ),
             "OpMin" if arity == 2 => (
-                Level::Advice,
                 "does not define `-`",
                 "write `operator minus(self: T, other: U) -> V`".to_string(),
             ),
             "OpMul" => (
-                Level::Advice,
                 "does not define `*`",
                 "write `operator times(self: T, other: U) -> V`".to_string(),
             ),
             "OpEq" | "OpNe" => (
-                Level::Warning,
                 "is not called by `==` or `!=`, which compare the type field by field",
                 // @C134 — no type redefines `==`: the cure is the name, never an operator.
-                "keep it as a named method (`same_second(self, other)`) and call it by name"
+                "give it a lower-case name (`same_second(self, other)`) and call it by name"
                     .to_string(),
             ),
             "OpNot" => (
-                Level::Warning,
                 "is not called by `!x`, which asks whether the value is present",
-                "call it by name where you meant it".to_string(),
+                "give it a lower-case name and call it where you meant it".to_string(),
             ),
             "OpIndex" => (
-                Level::Advice,
                 "does not define `x[i]`",
-                "call it by name, or give the type a named method".to_string(),
+                "give the type a named method".to_string(),
             ),
             "OpMin" => (
-                Level::Advice,
                 "does not define the unary `-`",
                 "write `operator negate(self: T) -> V`".to_string(),
             ),
             "OpDiv" => (
-                Level::Advice,
                 "does not define `/`",
                 "write `operator divided_by(self: T, other: U) -> V`".to_string(),
             ),
             "OpRem" => (
-                Level::Advice,
                 "does not define `%`",
                 "write `operator remainder(self: T, other: U) -> V`".to_string(),
             ),
             "OpPow" | "OpLand" | "OpLor" | "OpEor" | "OpSLeft" | "OpSRight" | "OpBitNot"
             | "OpAppend" => (
-                Level::Advice,
                 "does not define its operator, which a type cannot define yet",
-                "call it by name".to_string(),
+                "give it a lower-case name and call it by name".to_string(),
             ),
             _ => {
                 let conversion = fn_name
@@ -2723,7 +2713,6 @@ impl Parser {
                     other => (crate::data::Data::snake_case_name(other), other.to_string()),
                 };
                 (
-                    Level::Advice,
                     "does not define an `as` conversion",
                     format!("write `operator to_{target}(self: S) -> {shown}`"),
                 )
@@ -2731,53 +2720,41 @@ impl Parser {
         })
     }
 
-    /// `@FR-Op-Hook` (C23-R1) — the form an old-spelling hook stands for: `fn OpDrop` and
-    /// `fn OpCopy` on `self`, `fn lit(self: T, s: text)` and `fn hole_<kind>(self: T, v: τ)`.
-    /// Any other shape is an ordinary method — a `lit(self: T, n: integer)` beside `operator
-    /// lit`, or a consumer's lighting `lit(sh: Shades, …)` — as the name stays free.
-    fn legacy_hook_form(fn_name: &str, arguments: &[crate::data::Argument]) -> Option<String> {
-        let visible: Vec<&crate::data::Argument> = arguments
+    /// `@FR-Op-Hook` (C23-R1) — the hook a `fn OpDrop` or `fn OpCopy` on `self` was written
+    /// for, in the spelling that was a hook before `operator drop` and `operator copy`.
+    fn hook_spelled_as_fn(
+        fn_name: &str,
+        arguments: &[crate::data::Argument],
+    ) -> Option<&'static str> {
+        let on_self = arguments
             .iter()
-            .filter(|a| !a.label().starts_with("__"))
-            .collect();
-        if visible.first().is_none_or(|a| a.name != "self") {
-            return None;
-        }
+            .find(|a| !a.label().starts_with("__"))
+            .is_some_and(|a| a.name == "self");
         match fn_name {
-            "OpDrop" => Some("drop".to_string()),
-            "OpCopy" => Some("copy".to_string()),
-            "lit"
-                if visible.len() == 2
-                    && matches!(visible[1].typedef.peel_optional().0, Type::Text(_)) =>
-            {
-                Some("lit".to_string())
-            }
-            n if visible.len() == 2 && n.starts_with("hole_") => Some(n.to_string()),
+            "OpDrop" if on_self => Some("drop"),
+            "OpCopy" if on_self => Some("copy"),
             _ => None,
         }
     }
 
-    /// `@FR-Op-Hook` (C23-R1) — the old spelling still works in this release: advice, naming
-    /// the `operator` to write.  It answers nothing wrong while it works, so it does not gate.
-    fn legacy_hook_advice(
+    /// `@FR-Op-Hook` (C23-R1) — `fn OpDrop` is no hook: refused, naming the `operator` to write,
+    /// with the edit `loft fix --apply` makes.  Compiled as a plain function it would be a
+    /// release the compiler never calls, so it is refused, not passed over.
+    fn refuse_hook_spelled_as_fn(
         &mut self,
         form: &str,
         fn_at: crate::lexer::Position,
         name_at: crate::lexer::Position,
     ) {
-        let old = match form {
-            "drop" => "OpDrop",
-            "copy" => "OpCopy",
-            other => other,
-        };
-        diagnostic!(
+        let old = if form == "drop" { "OpDrop" } else { "OpCopy" };
+        diagnostic_at!(
             self.lexer,
-            Level::Advice,
+            &name_at,
+            Level::Error,
             code = "hook-written-as-fn",
-            "`fn {old}` is a hook the compiler calls on its own: write `operator {form}`, which no \
-             program calls by name — `fn {old}` stops being a hook in the next release"
+            "`fn {old}` is not a hook: write `operator {form}`, which the compiler calls on its \
+             own and no program calls by name"
         );
-        let hook = matches!(form, "drop" | "copy");
         // `fn OpDrop` → `operator drop`: the keyword through the name, when both share a line.
         let edit = (fn_at.line == name_at.line && name_at.pos >= fn_at.pos).then(|| {
             crate::diagnostics::Edit {
@@ -2798,42 +2775,52 @@ impl Parser {
                 .is_none()
                 .then(|| "the declaration's `fn` and its name stand on one line".to_string()),
             edit,
-            concept: if hook { "drop hooks" } else { "format targets" },
-            concept_ref: if hook { "@F115" } else { "@F94" },
+            concept: "drop hooks",
+            concept_ref: "@F115",
         });
     }
 
-    /// C132 (@PLN182 P5) — a program's `fn Op…` of an operator's name is an ordinary function
-    /// now (`@FR-Op-Std`).  Said where it is written, naming what to write instead.  A WARNING
-    /// for `OpEq` / `OpNe` / `OpNot`, whose forms keep answering — structurally, or as the
-    /// presence test — so a program relying on the function changes meaning without a word
-    /// (`warning` gates exactly what can answer wrong); ADVICE for the rest, whose every use
-    /// is now a compile-time refusal anyway.  `OpDrop`, `OpCopy` and `OpIterate` stay hooks.
-    fn report_retired_operator_function(
+    /// `@FR-Op-Std` (C23-R6) — a program's function name is lower case, `Op…` included: the
+    /// capitals are refused as `fn FooBar`'s are.  Where the name was written for a hook or an
+    /// operator the refusal names what to write: `operator drop`, `operator plus`, `operator
+    /// to_<type>`.
+    fn refuse_op_named_function(
         &mut self,
         fn_name: &str,
         arguments: &[crate::data::Argument],
+        fn_at: crate::lexer::Position,
+        name_at: crate::lexer::Position,
     ) {
+        if let Some(form) = Self::hook_spelled_as_fn(fn_name, arguments) {
+            self.refuse_hook_spelled_as_fn(form, fn_at, name_at);
+            return;
+        }
         let arity = arguments
             .iter()
             .filter(|a| !a.label().starts_with("__"))
             .count();
-        let Some((level, now, cure)) = Self::retired_operator_cure(fn_name, arity) else {
+        let Some((now, cure)) = Self::retired_operator_cure(fn_name, arity) else {
+            diagnostic_at!(
+                self.lexer,
+                &name_at,
+                Level::Error,
+                "Expect function names to be in lower case style"
+            );
             return;
         };
-        diagnostic!(
+        diagnostic_at!(
             self.lexer,
-            level,
+            &name_at,
+            Level::Error,
             code = "retired-operator-function",
-            "`fn {fn_name}` is an ordinary function and {now}: {cure}"
+            "`fn {fn_name}` {now}, and a function's name is lower case: {cure}"
         );
         let conversion = fn_name.starts_with("OpConv") || fn_name.starts_with("OpCast");
         self.lexer.fix_last(crate::diagnostics::Fix {
             kind: crate::diagnostics::FixKind::Conditional,
             title: cure,
             condition: Some(format!(
-                "`{fn_name}` was written to give the type its operator — a function of that \
-                 name is called only by name now"
+                "`{fn_name}` was written to give the type its operator"
             )),
             edit: None,
             concept: if conversion {
@@ -3408,22 +3395,6 @@ impl Parser {
             }
             self.lexer.token(")");
         }
-        // `@FR-Op-Hook` (C23-R1) — a hook written in its old spelling (`fn OpDrop(self: T)`,
-        // `fn OpCopy`, `fn lit` / `fn hole_<kind>` as a method) is keyed as its `operator`, so
-        // the compiler finds it the one way and no program calls it by name; it is told what
-        // to write where it is defined (`legacy_hook_advice`).
-        let legacy_hook = if !is_operator && !self.default && written_name.is_none() {
-            Self::legacy_hook_form(&fn_name, &arguments)
-        } else {
-            None
-        };
-        let fn_name = if let Some(form) = &legacy_hook {
-            let key = crate::data::Data::op_key(form);
-            self.vars.name.clone_from(&key);
-            key
-        } else {
-            fn_name
-        };
         // The entry point takes nothing, or the invocation arguments as one `vector<text>`.
         //
         // `State::execute_argv` fills exactly that one shape: it pushes a TEXT vector before
@@ -3544,8 +3515,7 @@ impl Parser {
                 self.data.definitions[self.context as usize].test_mark = true;
             }
         }
-        // `@FR-Op-Hook` — an old-spelling hook is the operator it is keyed as.
-        if is_operator || legacy_hook.is_some() {
+        if is_operator {
             self.data.definitions[self.context as usize].operator_form = true;
         }
         // loft#1538's shape: a template refused at its declaration answers its declared
@@ -3681,12 +3651,8 @@ impl Parser {
             self.check_operator_definition(written, &arguments, &result);
             operator_refused = self.lexer.diagnostics().error_count() > before;
         }
-        if let Some(form) = &legacy_hook {
-            if !self.first_pass {
-                self.legacy_hook_advice(form, fn_at, name_at);
-            }
-        } else if !is_operator && !self.first_pass && !self.default {
-            self.report_retired_operator_function(&fn_name, &arguments);
+        if !is_operator && !self.first_pass && !self.default && is_op(&fn_name) {
+            self.refuse_op_named_function(&fn_name, &arguments, fn_at, name_at);
         }
         // `@FR-G-NoRefParam` — a generator takes no `&` parameter (loft#1680).  `(G-Call)` binds
         // the arguments into a frame that runs LATER, and `(F-ParamRef)` makes a `&` parameter

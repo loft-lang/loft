@@ -1797,12 +1797,12 @@ fn outside_a_loop_keeps_its_own_message() {
 
 /// loft#996, C132 — a SLICE on a program's type is ONE refusal, never `Expect token ]` at the
 /// `..`: the refusal reads the rest of the bracket so the caller's `]` still matches.  A
-/// function named `OpIndex` beside it is an ordinary function and changes nothing.
+/// method `at` beside it is an ordinary method and changes nothing.
 #[test]
 fn opindex_slice_says_what_to_write() {
     code!(
         "struct Ring996 { data: vector<integer> }
-fn OpIndex(self: Ring996, i: integer) -> integer { return self.data[i] ?? 0; }
+fn at(self: Ring996, i: integer) -> integer { return self.data[i] ?? 0; }
 fn test() { r = Ring996 { data: [7, 8, 9] }; _x = r[0..2]; }"
     )
     .error(
@@ -2147,7 +2147,7 @@ fn an_interface_cannot_require_a_subscript() {
 fn assigning_through_op_index_is_refused() {
     code!(
         "struct Bits { words: vector<integer> }
-         fn OpIndex(self: Bits, i: integer) -> integer { self.words[i] ?? 0 }
+         fn at(self: Bits, i: integer) -> integer { self.words[i] ?? 0 }
          fn test() { b = Bits { words: [1,2] }; b[0] = 9; }"
     )
     .error(
@@ -6187,24 +6187,20 @@ fn operator_conversion_between_two_foreign_types() {
 }
 
 /// @PLN182 P5b — `Divisible`'s `operator divided_by` member is met by a type's `operator
-/// divided_by` at the member's signature; a function named `OpDiv` meets nothing, and the
-/// refusal quotes the member to write.
+/// divided_by` at the member's signature; a plain method of that name meets nothing, and the
+/// refusal says which spelling the interface asks for.
 #[test]
 fn a_divided_by_member_is_met_by_an_operator_method_only() {
     code!(
         "interface Divisible { operator divided_by(self: Self, divisor: integer) -> integer }
          struct Score { value: integer }
-         fn OpDiv(self: Score, divisor: integer) -> integer { self.value / divisor ?? 0 }
+         fn divided_by(self: Score, divisor: integer) -> integer { self.value / divisor ?? 0 }
          fn halve<T: Divisible>(v: T, n: integer) -> integer { v / n ?? 0 }
          fn test() { assert(halve(Score { value: 42 }, 6) == 7, \"h\"); }"
     )
-    .advice(
-        "`fn OpDiv` is an ordinary function and does not define `/`: write `operator \
-         divided_by(self: T, other: U) -> V` at a_divided_by_member_is_met_by_an_operator_method_only:3:62",
-    )
     .error(
-        "'Score' does not satisfy interface 'Divisible': missing `operator divided_by(self: \
-         Score, divisor: integer) -> integer` at \
+        "'Score' does not satisfy interface 'Divisible': `divided_by` is a plain `fn`, and the \
+         interface asks for `operator divided_by` at \
          a_divided_by_member_is_met_by_an_operator_method_only:5:59",
     );
 }

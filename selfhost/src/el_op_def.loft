@@ -257,3 +257,71 @@ fn check_conversion_definition(e: el::El, at: integer, name: text, arguments: ve
     el::diag_error(e, at, "`operator {name}` converts `{el_convert::source_type_name(e, first)}` to `{rn}`, and neither is a type of this package: a conversion is defined with the type it converts from or into");
   }
 }
+
+// `Parser::retired_operator_cure` (`@FR-Op-Std`): what a program's `fn Op…` of `arity`
+// parameters would have meant — the operator it does not define — and what to write instead;
+// "" for a name that backs no operator.
+fn retired_operator_cure(name: text, arity: integer) -> (text, text) {
+  if name == "OpLt" || name == "OpLe" || name == "OpGt" || name == "OpGe" {
+    return ("does not define `<`, `<=`, `>` or `>=`", "write `operator compare(self: T, other: T) -> Ordering`");
+  }
+  if name == "OpAdd" {
+    return ("does not define `+`", "write `operator plus(self: T, other: U) -> V`");
+  }
+  if name == "OpMin" && arity == 2 {
+    return ("does not define `-`", "write `operator minus(self: T, other: U) -> V`");
+  }
+  if name == "OpMul" {
+    return ("does not define `*`", "write `operator times(self: T, other: U) -> V`");
+  }
+  if name == "OpEq" || name == "OpNe" {
+    return ("is not called by `==` or `!=`, which compare the type field by field", "give it a lower-case name (`same_second(self, other)`) and call it by name");
+  }
+  if name == "OpNot" {
+    return ("is not called by `!x`, which asks whether the value is present", "give it a lower-case name and call it where you meant it");
+  }
+  if name == "OpIndex" {
+    return ("does not define `x[i]`", "give the type a named method");
+  }
+  if name == "OpMin" {
+    return ("does not define the unary `-`", "write `operator negate(self: T) -> V`");
+  }
+  if name == "OpDiv" {
+    return ("does not define `/`", "write `operator divided_by(self: T, other: U) -> V`");
+  }
+  if name == "OpRem" {
+    return ("does not define `%`", "write `operator remainder(self: T, other: U) -> V`");
+  }
+  undefinable = ["OpPow", "OpLand", "OpLor", "OpEor", "OpSLeft", "OpSRight", "OpBitNot", "OpAppend"];
+  if undefinable.contains(name) {
+    return ("does not define its operator, which a type cannot define yet", "give it a lower-case name and call it by name");
+  }
+  rest = if name.starts_with("OpConv") { name[6..] } else if name.starts_with("OpCast") { name[6..] } else { "" };
+  cut = rest.find("From");
+  if cut == null || cut! == 0 || cut! + 4 >= len(rest) {
+    return ("", "");
+  }
+  to = rest[..cut!];
+  target = if to == "Int" || to == "Long" { "integer" } else if to == "Bool" { "boolean" } else if to == "Text" || to == "Float" || to == "Single" || to == "Character" { to.to_lowercase() } else { snake_case(to) };
+  shown = if to == "Int" || to == "Long" || to == "Bool" || to == "Text" || to == "Float" || to == "Single" || to == "Character" { target } else { to };
+  ("does not define an `as` conversion", "write `operator to_{target}(self: S) -> {shown}`")
+}
+
+// `Parser::refuse_op_named_function` (`@FR-Op-Std`, C23-R6; `@FR-Op-Hook`, C23-R1): a program's
+// function name is lower case, `Op…` included.  `fn OpDrop` / `fn OpCopy` on `self` is no hook
+// and is told the `operator` to write; a name written for an operator is told its `operator`.
+pub fn refuse_op_named_function(e: el::El, at: integer, name: text, arguments: vector<el_definitions::Argument>) {
+  visible = [for a in arguments if !(a.name_made && a.name.starts_with("__")) { a }];
+  on_self = len(visible) > 0 && visible[0].name == "self";
+  if on_self && (name == "OpDrop" || name == "OpCopy") {
+    form = if name == "OpDrop" { "drop" } else { "copy" };
+    el::diag_error_coded(e, "hook-written-as-fn", at, "`fn {name}` is not a hook: write `operator {form}`, which the compiler calls on its own and no program calls by name");
+    return;
+  }
+  cure = retired_operator_cure(name, len(visible));
+  if cure.0 == "" {
+    el::diag_error(e, at, "Expect function names to be in lower case style");
+    return;
+  }
+  el::diag_error_coded(e, "retired-operator-function", at, "`fn {name}` {cure.0}, and a function's name is lower case: {cure.1}");
+}

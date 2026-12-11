@@ -4561,8 +4561,8 @@ impl Parser {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "{nm} has no `fn hole_{kind}(self: {nm}, v: {})` — declare one to accept \
-                     this hole",
+                    "{nm} has no `operator hole_{kind}(self: {nm}, v: {})` — declare one to \
+                     accept this hole",
                     tp.source_name(&self.data)
                 );
             }

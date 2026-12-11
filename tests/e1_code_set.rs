@@ -510,25 +510,19 @@ const CODES: &[(&str, &str)] = &[
         "shadowed-by-method",
         "fn main() { print(\"needs the same fn in a LIBRARY — in main this is the C95 error\"); }",
     ),
-    // C132 (@PLN182) — a program's `fn OpLt` is an ordinary function: said where it is
-    // written, naming the `operator` to write.
+    // `@FR-Op-Std` (C23-R6) — a program's `fn OpLt` is refused for its capitals, naming the
+    // `operator` to write.
     (
         "retired-operator-function",
         "value struct D { ms: integer }\nfn OpLt(self: D, other: D) -> boolean { self.ms < other.ms }\n\
-         fn main() { a = D { ms: 1 }; print(\"{OpLt(a, a)}\"); }",
+         fn main() { a = D { ms: 1 }; print(\"{a.ms}\"); }",
     ),
-    // C23-R1 — a hook in its old spelling still runs this release, keyed as its `operator`;
-    // said where it is written, naming the `operator` to write.
+    // `@FR-Op-Hook` (C23-R1) — a hook in its old spelling is refused where it is written,
+    // naming the `operator` to write.
     (
         "hook-written-as-fn",
         "struct H { n: integer }\nfn OpDrop(self: H) { print(\"d{self.n}\"); }\n\
          fn main() { h = H { n: 1 }; print(\"{h.n}\"); }",
-    ),
-    // C23-R10 — an unmarked zero-parameter `test_*` still runs as a test this release;
-    // said at its name, naming the mark to write.
-    (
-        "test-by-name",
-        "fn test_one() { assert(1 == 1, \"one\"); }\nfn setup() { print(\"s\"); }",
     ),
     // `Disp-Ambiguous` — two definitions take the call and neither is more specific: an
     // integer converts into either `float` or `single` (loft#1925).
