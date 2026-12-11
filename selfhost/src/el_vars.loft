@@ -368,6 +368,9 @@ pub struct Vars {
   // local it captured, pairwise.
   pub cap_of_w: vector<integer>,
   pub cap_of_v: vector<integer>,
+  // The name of every capture a closure built in this body takes, inline or shared, in parse
+  // order: `Parser::local_captured_by_closure_here` reads its closure records' attributes.
+  pub cap_names: vector<text> = [],
   // `Parser::field_closure_captures` (`@FR-L-CapFields`): each closure field written on a host
   // local and a shared local its closure captured, one entry per pair.
   pub fcap_host: vector<integer>,

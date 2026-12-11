@@ -1266,6 +1266,27 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           e.b.data.definitions[e.context].returned = [el_types::with_deps(el_types::without_deps(result), if rba >= 0 { [rba] } else { [el_types::MARKER] })];
         }
       }
+      // `@FR-L-CapHeap` with `@FR-O-Buffer` — a record local a closure built here captures
+      // (`rename_candidate` declines it): copied into the buffer behind its null test, the
+      // result naming the buffer, as Rust's `Bind` delivers it (`materialize_return_into`).
+      if built == null && !(result is TyOptional) && env_variable("LOFT_NO_CAPTURED_RETURN_COPY") == null {
+        ct = match el_ir::unspan(body_tail(code)) { NdVar { n: tv } => tv, _ => -1 };
+        crd = match el_types::base(result) { TyReference { n: rn } => rn, _ => -1 };
+        if ct >= 0 && crd >= 0 && !vars.vars[ct].argument && vars.cap_names.contains(el_vars::name_of(vars, ct)) && match el_types::base(el_vars::tp(vars, ct)) { TyReference { n: cn } => cn == crd, _ => false } {
+          kt = ir::NdInt { n: el::def(e, crd).known_type };
+          vb = ir::NdVar { n: rb };
+          owned = el_types::with_deps(el_types::without_deps(el_vars::tp(vars, rb)), [rb]);
+          vbl = match code { NdBlock { block } => block[0], _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
+          copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [vb, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: ct }, vb, kt]), vb], owned, "materialized_view_return");
+          vbl.operators[-1] = el_ir::respan(vbl.operators[-1]!, el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: ct }]), el::cl(e, "OpNullRefSentinel", []), copy));
+          vbl.result = [owned];
+          built = ir::NdBlock { block: [vbl] };
+          if_copied = true;
+          el_trace::retpromo(e, vars, ct, "Bind");
+          rba = attr_nr(el::def(e, e.context), "__retbuf");
+          e.b.data.definitions[e.context].returned = [el_types::with_deps(el_types::without_deps(result), if rba >= 0 { [rba] } else { [el_types::MARKER] })];
+        }
+      }
       kind = el_ex_copy::tail_kind(e, vars, code);
       // A tail already refused is no second refusal.
       if built != null && if_copied {
@@ -2768,7 +2789,12 @@ pub fn rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, x: ir::N
     NdVar { n } => {
       // (A parameter's shadow, `__tp_<name>`, is the program's own local under a made name:
       // Rust's `classify_ret_promotion` renames it as it would the name it stands for.)
-      if !vars.vars[n].argument && (!starts_with(el_vars::label(vars, n), "_") || vars.promoted_shadows.contains(n)) && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 {
+      // (`@FR-L-CapHeap` with `@FR-O-Buffer`: a record local a closure built here captures is
+      // not the return buffer — a rebind after the capture is built apart, displacing the store
+      // the frame minted for it.  It is copied into the buffer instead, as Rust's
+      // `classify_ret_promotion` decides; `LOFT_NO_CAPTURED_RETURN_COPY=1` renames it.)
+      captured_here = !(el_types::base(el_vars::tp(vars, n)) is TyVector) && vars.cap_names.contains(el_vars::name_of(vars, n)) && env_variable("LOFT_NO_CAPTURED_RETURN_COPY") == null;
+      if !captured_here && !vars.vars[n].argument && (!starts_with(el_vars::label(vars, n), "_") || vars.promoted_shadows.contains(n)) && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 {
         return n;
       }
     },
