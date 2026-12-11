@@ -6189,12 +6189,12 @@ So 'while !exhausted(g)' runs one iteration too many.  Drive the generator with 
 
 ```rust
   gen = count_up(10, 13);
-  a = next(gen);
-  b = next(gen);
-  c = next(gen);
+  a = gen#next;
+  b = gen#next;
+  c = gen#next;
   assert(a == 10 && b == 11 && c == 12, "manual next: {a},{b},{c}");
   assert(!exhausted(gen), "not yet exhausted, though no values remain");
-  past_end = next(gen);
+  past_end = gen#next;
   assert(past_end == null, "next past the last value answers null");
   assert(exhausted(gen), "and now it is exhausted");
 ```

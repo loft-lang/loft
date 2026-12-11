@@ -13,9 +13,14 @@ build for C23: after it the libraries' direction is settled, and the held steps 
 2026-12-11 —
 C23-R9's second half (`c#next` steps), the old `fn` hook spelling with its
 `hook-written-as-fn` advice, the unmarked `test_*` fallback with its `test-by-name` advice,
-and the libraries and consumers taking `#test` and `operator drop`.  Built 2026-12-11: all but
-C23-R9's second half; the consumers (dryopea, tile-world-game, crawler) take the edits in their
-own streams.  Counted in their trees on 2026-12-11: none writes `fn Op…` or a `fn lit` / `fn
+and the libraries and consumers taking `#test` and `operator drop`.  Built 2026-12-11: all of
+them.  C23-R9's second half: `#next` after any place that holds a cursor is its step (`c#next`,
+`h.g#next`, `v[i]#next`, through a generic's bound too), on a generator as on a type with
+`operator next` (owner, 2026-12-11: the place form too, so the step has one spelling);
+`next(c)` and `c.next()` are refused (`step-written-as-call`, an edit `loft fix --apply` makes),
+and the suite's and this repository's 505 step calls moved.  The consumers' `#test` marks are
+pushed as branch `loft-2026-12-test-marks` in dryopea and tile-world-game (crawler had them);
+dryopea's `scripts/examples.sh` now steps over a `#test` line between a tag and its `fn`.  Counted in their trees on 2026-12-11: none writes `fn Op…` or a `fn lit` / `fn
 hole_<kind>` hook; dryopea has 102 test files and tile-world-game 176 that name `test_*`
 functions without `#test`, so each such file now runs every zero-parameter function, its helpers
 too (dryopea's `tests/20_a5_the_frame.loft` runs `pal()` and `grassy()`); the edit is a `#test`

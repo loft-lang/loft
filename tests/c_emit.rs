@@ -756,8 +756,8 @@ fn main() {
   for v in grid(3, 3) { s += v; }
   println("{s}");
   it = words("x", 5);
-  a = next(it);
-  b = next(it);
+  a = it#next;
+  b = it#next;
   println("{a} {b}");
 }
 "#;

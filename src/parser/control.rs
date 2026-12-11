@@ -16363,6 +16363,95 @@ impl Parser {
         }
     }
 
+    /// `@FR-I-Cursor` — one step of the generator `list[0]` (its type `types[0]`): the advance
+    /// `g#next` lowers to, and `next(g)` (refused, still lowered).  `None` when the value is no
+    /// generator.
+    pub(crate) fn generator_step(
+        &mut self,
+        val: &mut Value,
+        list: &[Value],
+        types: &[Type],
+    ) -> Option<Type> {
+        // CO1.6a: next(gen) — advance a coroutine iterator.
+        // Encode value_size as second parameter so codegen can emit it.
+        // @P327 — same encoding as the for-loop's `iterator()` path
+        // in `parser/collections.rs`: high byte = channel tag
+        // (1 = unified `next_into` for tuple yields).  Without this,
+        // manual `next()` on `iterator<(integer, integer)>` routes
+        // through the legacy text channel (size 16 ≡ `&str`) and
+        // returns a `String` where Rust expected a tuple.
+        // A nullable handle is one too — an element read with a computed index
+        // (`next(tasks[i])`, loft#1585) — and a null one advances to done.
+        if let Type::Iterator(inner, ..) = types[0].peel_link().base() {
+            let yield_tp = (**inner).clone();
+            let byte_size = i32::from(crate::variables::size(
+                &yield_tp,
+                &crate::data::Context::Argument,
+            ));
+            // @PLAN16 phase 02 — same packed encoding as the
+            // for-loop's `iterator()` path; tag 1 = layout-driven
+            // tuple walk (kind codes appended as extra args), tag 2 =
+            // fn-ref.  `tuple_kinds` is the shared gate so the consumer
+            // and the generator's producer never diverge.
+            let tkinds = crate::coroutine_layout::tuple_kinds(&yield_tp);
+            // #401 — shared channel decision (float/single/enum get their
+            // own tags); the for-loop path uses the same helper, so manual
+            // `next()` no longer diverges (it dropped float/single/enum →
+            // native E0308 on `let var: f64 = coroutine_next_i64(..)`).
+            let channel_tag = crate::coroutine_layout::channel_tag(&yield_tp);
+            let value_size: i32 = (channel_tag << 8) | byte_size;
+            let op = self.data.def_nr("OpCoroutineNext");
+            let mut args = list.to_vec();
+            args.push(Value::Int(value_size));
+            if let Some(kinds) = &tkinds {
+                args.extend(kinds.iter().map(|k| Value::Int(k.code())));
+            }
+            // A TUPLE has no null of its own: an exhausted advance answers a present
+            // tuple whose every member is null — what a missed read of a tuple answers
+            // (`v[i]` past the end, `@FR-T-Absent`).  The channel cannot say so (the
+            // interpreter's null is chosen by byte size, and an `(integer, integer)` is
+            // a `Str`'s), so the advance is followed by the generator's own state: the
+            // handle is bound once, and an advance that found it done is replaced.
+            if let Type::Tuple(members) = yield_tp.base()
+                && !members.is_empty()
+                && !args.is_empty()
+            {
+                let members = members.clone();
+                let handle_tp = types[0].peel_link().clone();
+                let handle = self.create_unique("next_gen", &handle_tp);
+                self.vars.defined(handle);
+                // A view of the caller's handle: advancing it must not release it.
+                self.vars.set_skip_free(handle);
+                let got = self.create_unique("next_val", &yield_tp);
+                self.vars.defined(got);
+                // A pass-through: the tuple is handed to whoever binds this `next()`
+                // (`@FR-G-Own`), so this temporary releases nothing it holds.
+                self.vars.set_skip_free(got);
+                let source = std::mem::replace(&mut args[0], Value::Var(handle));
+                let done = self.cl("OpCoroutineExhausted", &[Value::Var(handle)]);
+                let nulls = Value::Tuple(members.iter().map(|m| self.null_value(m)).collect());
+                *val = v_block(
+                    vec![
+                        v_set(handle, source),
+                        v_set(got, Value::Call(op, args)),
+                        v_if(done, nulls, Value::Var(got)),
+                    ],
+                    yield_tp.clone(),
+                    "next_tuple",
+                );
+                self.expr_not_null = false;
+                return Some(yield_tp);
+            }
+            *val = Value::Call(op, args);
+            // The advance answers null once the generator is done, whatever the
+            // argument was: a handle read out of a field (`next(t.g)`, loft#1585) must
+            // not leave that field's not-null mark for a `??` to call redundant.
+            self.expr_not_null = false;
+            return Some(yield_tp);
+        }
+        None
+    }
+
     /// Dispatch a parsed call to the appropriate handler: diagnostics, special
     /// forms (`map/filter/reduce/sort/parallel_for`), fn-ref calls, or normal calls.
     #[allow(clippy::too_many_arguments)]
@@ -16663,83 +16752,11 @@ impl Parser {
             "count_if" => return self.parse_count_if(val, list, types),
             "next" if types.len() == 1 => {
                 self.state_route("call:next");
-                // CO1.6a: next(gen) — advance a coroutine iterator.
-                // Encode value_size as second parameter so codegen can emit it.
-                // @P327 — same encoding as the for-loop's `iterator()` path
-                // in `parser/collections.rs`: high byte = channel tag
-                // (1 = unified `next_into` for tuple yields).  Without this,
-                // manual `next()` on `iterator<(integer, integer)>` routes
-                // through the legacy text channel (size 16 ≡ `&str`) and
-                // returns a `String` where Rust expected a tuple.
-                // A nullable handle is one too — an element read with a computed index
-                // (`next(tasks[i])`, loft#1585) — and a null one advances to done.
-                if let Type::Iterator(inner, ..) = types[0].peel_link().base() {
-                    let yield_tp = (**inner).clone();
-                    let byte_size = i32::from(crate::variables::size(
-                        &yield_tp,
-                        &crate::data::Context::Argument,
-                    ));
-                    // @PLAN16 phase 02 — same packed encoding as the
-                    // for-loop's `iterator()` path; tag 1 = layout-driven
-                    // tuple walk (kind codes appended as extra args), tag 2 =
-                    // fn-ref.  `tuple_kinds` is the shared gate so the consumer
-                    // and the generator's producer never diverge.
-                    let tkinds = crate::coroutine_layout::tuple_kinds(&yield_tp);
-                    // #401 — shared channel decision (float/single/enum get their
-                    // own tags); the for-loop path uses the same helper, so manual
-                    // `next()` no longer diverges (it dropped float/single/enum →
-                    // native E0308 on `let var: f64 = coroutine_next_i64(..)`).
-                    let channel_tag = crate::coroutine_layout::channel_tag(&yield_tp);
-                    let value_size: i32 = (channel_tag << 8) | byte_size;
-                    let op = self.data.def_nr("OpCoroutineNext");
-                    let mut args = list.to_vec();
-                    args.push(Value::Int(value_size));
-                    if let Some(kinds) = &tkinds {
-                        args.extend(kinds.iter().map(|k| Value::Int(k.code())));
-                    }
-                    // A TUPLE has no null of its own: an exhausted advance answers a present
-                    // tuple whose every member is null — what a missed read of a tuple answers
-                    // (`v[i]` past the end, `@FR-T-Absent`).  The channel cannot say so (the
-                    // interpreter's null is chosen by byte size, and an `(integer, integer)` is
-                    // a `Str`'s), so the advance is followed by the generator's own state: the
-                    // handle is bound once, and an advance that found it done is replaced.
-                    if let Type::Tuple(members) = yield_tp.base()
-                        && !members.is_empty()
-                        && !args.is_empty()
-                    {
-                        let members = members.clone();
-                        let handle_tp = types[0].peel_link().clone();
-                        let handle = self.create_unique("next_gen", &handle_tp);
-                        self.vars.defined(handle);
-                        // A view of the caller's handle: advancing it must not release it.
-                        self.vars.set_skip_free(handle);
-                        let got = self.create_unique("next_val", &yield_tp);
-                        self.vars.defined(got);
-                        // A pass-through: the tuple is handed to whoever binds this `next()`
-                        // (`@FR-G-Own`), so this temporary releases nothing it holds.
-                        self.vars.set_skip_free(got);
-                        let source = std::mem::replace(&mut args[0], Value::Var(handle));
-                        let done = self.cl("OpCoroutineExhausted", &[Value::Var(handle)]);
-                        let nulls =
-                            Value::Tuple(members.iter().map(|m| self.null_value(m)).collect());
-                        *val = v_block(
-                            vec![
-                                v_set(handle, source),
-                                v_set(got, Value::Call(op, args)),
-                                v_if(done, nulls, Value::Var(got)),
-                            ],
-                            yield_tp.clone(),
-                            "next_tuple",
-                        );
-                        self.expr_not_null = false;
-                        return yield_tp;
-                    }
-                    *val = Value::Call(op, args);
-                    // The advance answers null once the generator is done, whatever the
-                    // argument was: a handle read out of a field (`next(t.g)`, loft#1585) must
-                    // not leave that field's not-null mark for a `??` to call redundant.
-                    self.expr_not_null = false;
-                    return yield_tp;
+                // `@FR-I-Cursor` (C23-R9) — the step a program writes is `g#next`; `next(g)` is
+                // refused and still lowered, so the refusal is all that is said.
+                if let Some(tp) = self.generator_step(val, list, types) {
+                    self.refuse_step_by_name(&list[0], name_pos, false);
+                    return tp;
                 }
                 if self.first_pass {
                     return Type::Unknown(0);

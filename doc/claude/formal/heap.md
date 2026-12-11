@@ -863,7 +863,7 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              move it.
              Where (H-Move) moved it is where a name is spent: every position H-Move lists — a
              field, an element, a tuple member, an append, a return — spends the name from the
-             end of that statement, an iterator handle (G-Hold) included, so `next(g)` after
+             end of that statement, an iterator handle (G-Hold) included, so `g#next` after
              `v += [g]` is refused rather than driving a frame its holder owns (loft#2043).
              With (H-Copy-Refuse) it partitions the shapes that would release a resource
              twice: a COPY of a value the function does not own is refused where it is

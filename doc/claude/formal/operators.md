@@ -55,8 +55,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                (Op-Back) table are what the form does, never a spelling a program writes.  A
                written call of the name — `a.plus(b)`, `plus(a, b)`, `x.to_text()`, in a
                generic through a bound too — is refused naming the form to write (`a + b`,
-               `-a`, `a <=> b`, `x as T`).  `next` is the one whose form IS a call: `next(c)` /
-               `c.next()` steps a cursor ((I-Cursor)) — it has no symbol, and `for` is the walk.  The name is not taken: a plain `fn` of it on
+               `-a`, `a <=> b`, `x as T`).  `operator next`'s forms are `for x in c` and the step
+               `c#next` ((I-Cursor)); `next(c)` and `c.next()` are refused naming `c#next`.  The name is not taken: a plain `fn` of it on
                the same type and a free `fn` of it are ordinary functions beside the
                definition (Op-Mark, F-OneBody), the stdlib's operators on the built-in types
                included.  @C176.

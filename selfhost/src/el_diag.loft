@@ -923,11 +923,11 @@ fn walk_fn_syn_diags(
       }
       // `@FR-I-After`, `@FR-I-Index` (C23-R9, C23-R11): `#next` is no position, and a File's
       // offset is `#offset` — `#index` is the loop's.
+      // (`#next` on anything but a File is decided where its type is known: `c#next` steps a
+      // cursor, and on any other value `el_ex_null::var_attr` refuses it, naming `#after`.)
       if attr == "next" {
         if is_file {
           el::diag_error(cx, at, "`{var}#next` is a loop's word; the position the next read or write lands at in a File is `{var}#after`");
-        } else {
-          el::diag_error(cx, at, "`{var}#next` is no longer a position: the byte offset after the item last taken is `{var}#after` (`t[{var}#index..{var}#after]`); `#next` is kept for the step of a cursor");
         }
       } else if attr == "index" && is_file && !st.loop_vars.contains(var) {
         el::diag_error(cx, at, "`{var}#index` is a loop's word; where the last read started in a File is `{var}#offset`");

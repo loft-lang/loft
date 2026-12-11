@@ -546,7 +546,7 @@ fn coroutine_create_basic() {
         "fn count() -> iterator<integer> { yield 1; yield 2; yield 3; }
          fn first_count() -> integer {
             gen = count();
-            next(gen)
+            gen#next
          }"
     )
     .expr("first_count()")
@@ -560,9 +560,9 @@ fn coroutine_next_sequence() {
         "fn count() -> iterator<integer> { yield 10; yield 20; yield 30; }
          fn sum_three() -> integer {
             gen = count();
-            a = next(gen);
-            b = next(gen);
-            c = next(gen);
+            a = gen#next;
+            b = gen#next;
+            c = gen#next;
             a + b + c
          }"
     )
@@ -577,8 +577,8 @@ fn coroutine_exhausted() {
         "fn one_val() -> iterator<integer> { yield 42; }
          fn check() -> boolean {
             gen = one_val();
-            next(gen);
-            next(gen);
+            gen#next;
+            gen#next;
             exhausted(gen)
          }"
     )
