@@ -112,6 +112,11 @@ measured set, or it is added to it because it is worth measuring, or it carries 
 that says measuring it is unnecessary.  The set this plan measures is the current one, not
 the limit — a game and our own compiler can be measured the same way.
 
+**Rule 4, as ruled (owner, 2026-12-11).**  The bar is 100 lines, the one Rust's
+`clippy::too_many_lines` already holds, for a loft routine as for a Rust one: a routine over
+it carries its reason in the source, and one without is reported.  It is a simple check, so
+it is added.
+
 That work is a plan of its own, and the annotation's exact spelling is settled there.  What this
 plan contributes is Rule 3's measured half: a routine whose verdict is **none** is one the
 validation will ask an annotation for, and `--sites` names the line the mitigation has to speak
