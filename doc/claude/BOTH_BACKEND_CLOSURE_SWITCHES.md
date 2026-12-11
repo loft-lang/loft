@@ -43,3 +43,9 @@ parameter minted to the record's owner slot (`<capture>__own`) and points the pa
 stash at it, a buffer the parameter was bound from is reset, and the record's next mint releases
 what its slot holds.  The bisect step for a closure over a rebound parameter that reads a freed
 store or a later rebind's value.
+**`LOFT_NO_CAPTURED_RETURN_COPY=1`** (`@FR-O-Buffer`, `@FR-L-CapHeap`, the parser's return
+promotion, BOTH backends) still renames a returned record local that a closure built in the
+function captures onto the hidden return buffer.  With it off (`Parser::classify_ret_promotion`
+answers `Bind`), the local keeps its own store and the return copies it into the buffer, so a
+rebind after the capture, built apart, displaces no store the frame minted for the buffer.  The
+bisect step for a leak of one store per rebind in a function that returns a captured local.
