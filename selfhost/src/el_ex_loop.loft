@@ -221,7 +221,11 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       nd = if nd0 >= 0 { nd0 } else { el::def_nr(e, "t_{len(nm)}{nm}_next") };
       if nd >= 0 && !(el_types::unlink(x.tp) is TyOptional) {
         if !el::def(e, nd).operator_form {
-          el::refuse(e, "a `for` over a type whose `next` is no `operator`");
+          // `@FR-Op-Mark`: `for` reaches only an `operator next`; a plain `fn next` is an
+          // ordinary method, and the loop is the program's error naming it (collections.rs).
+          if !e.first_pass {
+            el::diag_error(e, -1, "`{nm}` has a method `next`, but `for` reaches only one written with `operator`: declare it `operator next(self: {nm}) -> …`");
+          }
           return ex(ir::NdNull, ir::TyVoid);
         }
         return user_next_for(e, vars, h, x, nd);
