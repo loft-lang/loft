@@ -38,6 +38,7 @@ use el_ex_tuple;
 use el_ex_name;
 use el_ex_bind;
 use el_ex_copy;
+use el_vp_census;
 
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it
@@ -706,6 +707,8 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   // lambda's table, and the second pass does not take the list from the variables again.)
   if d >= 0 && e.first_pass {
     e.b.data.definitions[d].mutated_captures = [for mc in rust_mutated_captures(e, d, caps, body) { ir::NameRef { name: mc } }];
+    // @PLN236 value-or-place census: each binder the lambda writes.
+    el_vp_census::closure(e, vars, d, body, caps);
   }
   // A closure answering a text is not carried: the borrows of its body's answer (a parameter's
   // view) and of its capture fields are not reproduced yet.

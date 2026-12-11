@@ -46,6 +46,7 @@ use el_ex_into;
 use el_ex_proof;
 use el_ex_iter_attr;
 use el_walk_replace;
+use el_vp_census;
 use el_diag;
 use el_ex_parallel;
 
@@ -1119,6 +1120,8 @@ fn binds_foreign_value(e: el::El, vars: el_vars::Vars, n: ir::Node, target: inte
 }
 
 pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?) -> Ex {
+  // @PLN236 value-or-place census: `=` / `⊕=` on a binder, a `&` parameter re-pointed.
+  el_vp_census::assignment(e, vars, at, op, target, rhs);
   // (`bind_foreign_value`'s `first_bind`: the bind that declares the local.)
   fb_known = match e.p.nodes[target] { SName { name: fbn, member: fbm, made: fbmade } => if fbm == "" { el_vars::var(vars, fbn, el_vars::node_kind(fbmade)) } else { -2 }, _ => -2 };
   first_bind = fb_known == -1 || (fb_known >= 0 && !el_vars::was_defined(vars, fb_known) && !vars.vars[fb_known].argument);

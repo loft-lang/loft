@@ -1467,6 +1467,8 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   el_vars::set_var_type(vars, mv, ft);
                 }
                 el_vars::set_defined(vars, mv);
+                // (A capture, not a bind: `@FR-B-Copy` leaves it out, `@FR-P-Cap-View`.)
+                if !vars.pattern_captures.contains(mv) { vars.pattern_captures += [mv]; }
                 // (`bind_match_field_capture`: a text payload is its capture's own — Rust records
                 // it as a text payload view — and any other capture views the subject's record.)
                 if !(el_types::base(ft) is TyText) {

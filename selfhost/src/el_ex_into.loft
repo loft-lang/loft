@@ -5,6 +5,7 @@
 // vector element — a record field's defaults at a construction, and a nullable record slot
 // written; split out of `el_ex_place` (assignments to places), which it reads through.
 use el_ex_base::*;
+use el_vp_census;
 use binds;
 use ir;
 use syntax::*;
@@ -1465,6 +1466,10 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
         vars.self_read = -1;
         vars.lit_root = -1;
         x = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_operand != null { amp_operand! } else { fe! });
+        // @PLN236 value-or-place census: a `&` stored into a `reference<T>` field.
+        if el_types::is_pointer(at) && amp_operand != null {
+          el_vp_census::amp_store(e, vars, el_ir::unspan(x.code));
+        }
         vars.self_read = saved_sr;
         vars.lit_root = saved_lr;
         fc: ir::Node? = null;
