@@ -15,7 +15,11 @@ C23-R9's second half (`c#next` steps), the old `fn` hook spelling with its
 `hook-written-as-fn` advice, the unmarked `test_*` fallback with its `test-by-name` advice,
 and the libraries and consumers taking `#test` and `operator drop`.  Built 2026-12-11: all but
 C23-R9's second half; the consumers (dryopea, tile-world-game, crawler) take the edits in their
-own streams.
+own streams.  Counted in their trees on 2026-12-11: none writes `fn Op…` or a `fn lit` / `fn
+hole_<kind>` hook; dryopea has 102 test files and tile-world-game 176 that name `test_*`
+functions without `#test`, so each such file now runs every zero-parameter function, its helpers
+too (dryopea's `tests/20_a5_the_frame.loft` runs `pal()` and `grassy()`); the edit is a `#test`
+line above each `fn test_`; crawler marks its tests already.
 
 ## The question
 
