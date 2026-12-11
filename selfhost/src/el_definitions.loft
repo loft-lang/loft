@@ -4273,6 +4273,29 @@ pub fn interface_method_name(name: text) -> text {
   name
 }
 
+// Why a `-> &T` exit roots in no parameter (`marks[1]`): a node the walk does not read (refused),
+// a computed value, an owned local (its number in `marks[3]`), or only `null` exits with no
+// single parameter to tie them to.
+const PLACE_UNREAD = 1;
+const PLACE_TEMP = 2;
+const PLACE_LOCAL = 3;
+const PLACE_NO_PARAM = 4;
+
+// Is `v` bound, in `env`, to a call that returns a place (`x = first(s)`)?
+fn bound_to_ref_call(e: el::El, env: vector<ir::Node>, v: integer) -> boolean {
+  for op in env {
+    match el_ir::unspan(op) {
+      NdSet { var: sv, inner: si } => {
+        if sv == v && match el_ir::unspan(si) { NdCall { def_nr: sd } => sd >= 0 && sd < len(e.b.data.definitions) && el::def(e, sd).returned_ref, _ => false } {
+          return true;
+        }
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
 // `@FR-B-RefType-Return` — record the single parameter attribute `p_attr` that a `-> &T` body's
 // exits root in, refusing scalar/text/tuple place returns and multi-parameter or local exits.
 fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir::Node>, marks: vector<integer>) {
@@ -4282,7 +4305,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
     NdBlock { block } => {
       bn = block[0].name;
       if bn == "Object" || bn == "Vector" || bn == "EnumUnitLit" || bn == "Formatted string" {
-        marks[1] = 1;
+        if marks[1] == 0 { marks[1] = PLACE_UNREAD; }
       } else if len(block[0].operators) > 0 {
         inner_env = env + block[0].operators;
         if (bn == "place_ref_call" || bn == "place_ref_ret") && len(block[0].operators) >= 2 {
@@ -4315,7 +4338,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
           _ => {}
         }
       }
-      marks[1] = 1;
+      if marks[1] == 0 { marks[1] = PLACE_UNREAD; }
     },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
@@ -4329,17 +4352,35 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       r = el_ex_base::place_root(e, n);
       if r >= 0 {
         place_leaf_roots(e, vars, ir::NdVar { n: r }, env, marks);
-      } else {
-        marks[1] = 1;
+      } else if marks[1] == 0 {
+        // A computed value (`c.nums[0] + 1`): Rust's `PlaceRoot::NotAPlace`.
+        marks[1] = PLACE_TEMP;
       }
     },
     NdVar { n: v } => {
       if v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !el_ex_base::hidden_param(e, vars, v) {
         pa = el_ex_base::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
         if pa >= 0 {
-          if marks[0] == -1 { marks[0] = pa; } else if marks[0] != pa { marks[0] = -2; }
+          if marks[0] == -1 {
+            marks[0] = pa;
+          } else if marks[0] != pa && marks[0] >= 0 {
+            // Two parameters root the exits: both are named in the diagnostic.
+            marks[4] = marks[0];
+            marks[5] = pa;
+            marks[0] = -2;
+          }
           return;
         }
+      }
+      // A local that owns its record — not generated, no `&` variable, borrowing nothing, not
+      // bound to a place-returning call — is freed when the function returns: Rust's
+      // `PlaceRoot::Local` (`resolve_place_leaf_root`'s `user_owned_local`).
+      if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && !el_vars::is_compiler_generated(vars, v) && !(el_types::base(el_vars::tp(vars, v)) is TyRefVar) && len(el_types::deps(el_vars::tp(vars, v))) == 0 && !bound_to_ref_call(e, env, v) {
+        if marks[1] == 0 {
+          marks[1] = PLACE_LOCAL;
+          marks[3] = v;
+        }
+        return;
       }
       if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument {
         el_vars::set_amp_link(vars, v);
@@ -4373,9 +4414,9 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
         }
         return;
       }
-      marks[1] = 1;
+      if marks[1] == 0 { marks[1] = PLACE_UNREAD; }
     },
-    _ => { marks[1] = 1; }
+    _ => { if marks[1] == 0 { marks[1] = PLACE_UNREAD; } }
   }
 }
 
@@ -4434,6 +4475,14 @@ fn scalar_place_read_to_field(e: el::El, n: ir::Node) -> ir::Node {
 }
 
 fn finalize_place_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rt: ir::TypeT) -> ir::Node {
+  // A generator's iterator lives in no caller store (`parse_return_type`).
+  if el_types::base(rt) is TyIterator {
+    if !e.first_pass {
+      rd = el_ex_base::display_type_name(e, el_types::base(rt));
+      el::diag_error(e, -1, "a generator cannot return a place (`-> &{rd}`) — an iterator produces values lazily and lives in no caller store; return `-> {rd}` instead");
+    }
+    return code;
+  }
   bl = match code { NdBlock { block } => block[0], _ => return code };
   if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
     tail_tp = bl.result[0] ?? (vars.tail_tp[0] ?? rt);
@@ -4444,7 +4493,7 @@ fn finalize_place_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rt: ir:
     }
     code = ir::NdBlock { block: [bl] };
   }
-  marks = [-1, 0, 0];
+  marks = [-1, 0, 0, -1, -1, -1];
   collect_return_roots(e, vars, code, bl.operators, marks);
   if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
     marks[2] = 1;
@@ -4457,7 +4506,7 @@ fn finalize_place_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rt: ir:
       ok = !a.hidden && !starts_with(own::attr_label(a), "__") && (ab is TyRefVar || ab is TyReference || ab is TyVector || keyed(ab) || match ab { TyEnum { is_ref } => is_ref, _ => false });
       if ok { cand += [a#index]; }
     }
-    if len(cand) == 1 { marks[0] = cand[0]!; } else { marks[1] = 1; }
+    if len(cand) == 1 { marks[0] = cand[0]!; } else { marks[1] = PLACE_NO_PARAM; }
   }
   if marks[0] >= 0 && marks[1] == 0 {
     cur = el::def(e, e.context).returned[0] ?? rt;
@@ -4491,9 +4540,28 @@ fn finalize_place_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rt: ir:
     }
     return ir::NdBlock { block: [bl] };
   } else if !e.first_pass {
-    el::refuse(e, "a `&` return that does not name a place in one parameter");
+    place_return_error(e, vars, marks, rt);
   }
   code
+}
+
+// `check_place_return_value`'s diagnostics: an exit rooted in an owned local or in no place, two
+// parameters rooting the exits, or only `null` exits with no single parameter to tie them to.
+fn place_return_error(e: el::El, vars: el_vars::Vars, marks: vector<integer>, rt: ir::TypeT) {
+  fname = el_dispatch::original_name(el::def(e, e.context).name);
+  rd = el_ex_base::display_type_name(e, rt);
+  if marks[1] == PLACE_LOCAL {
+    el::diag_error(e, -1, "'{fname}' cannot return a place rooted in local '{el_vars::written_name_of(vars, marks[3])}' — its frame is freed when '{fname}' returns");
+  } else if marks[1] == PLACE_TEMP {
+    el::diag_error(e, -1, "'{fname}' is declared `-> &{rd}`, which must return an addressable place in one parameter, not a temporary or computed value");
+  } else if marks[1] == 0 && marks[0] == -2 {
+    attrs = el::def(e, e.context).attributes;
+    el::diag_error(e, -1, "'{fname}' returns a place from more than one parameter ('{attrs[marks[4]]!.name}', '{attrs[marks[5]]!.name}') — a `-> &{rd}` function must borrow from a single parameter so callers can track its container");
+  } else if marks[1] == PLACE_NO_PARAM {
+    el::diag_error(e, -1, "'{fname}' is declared `-> &{rd}` and must borrow a place from one parameter");
+  } else {
+    el::refuse(e, "a `&` return that does not name a place in one parameter");
+  }
 }
 
 // `Type::takes_ret_buffer`: a struct record, a struct-enum or a vector.
