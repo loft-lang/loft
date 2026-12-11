@@ -327,6 +327,16 @@ floats — `mesh3d` alone compiles, and the same function in a program of its ow
 `selfhost/crt`'s own check stops because it defines `store_verify`, a standard-library name,
 which as a dependency it may.
 
+**The self-host's census** (`selfhost/src/vp_census.loft`, `el_vp_census.loft`) agrees with
+Rust's on 86 of the probe cells' 95 lines, by kind, function, name and line.  The rest: the
+`amp-same` kinds have no site in the self-host, which has neither `slow-reference-parameter`
+nor the *"never modified"* refusal; `f07` is refused there before the census point (a lambda
+writing a captured parameter of its function); and `disturbed-write` follows a difference in
+the self-host's view walk, owed to @PLN91 — it copies no view out where Rust does (`b07`
+answers `1 0 10` where Rust answers `0 0 10`, `d03` `11 1 10` for `0 1 10`) and copies one out
+where Rust does not (`d01` runs where Rust refuses the append, `d04` answers `2 0 200` for
+`2 11 211`).
+
 ## The eight rulings against the rule
 
 | Ruling | Under the rule | Why |
