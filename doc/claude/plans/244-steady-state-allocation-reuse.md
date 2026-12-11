@@ -92,6 +92,14 @@ annotations and those of what it calls), and a mitigation is written to be judge
 names the condition it relies on, so a reader can tell whether the problem at hand broke that
 condition.
 
+**Who is held to it, and how far (owner, 2026-12-11).**  The libraries, the loft-in-loft
+code and our own projects are held to one standard, so every deviation from any of the ten
+rules carries its annotation in all of them — a recursion with no depth bound above all, which
+says so.  A `--ship` build is given no limit for any of it: *"we do not stop a running game,
+never."*  So Rule 1's development stop at `limits::MAX_CALL_DEPTH` stays a development aid,
+and what keeps a shipped recursion from ending the program is the growable stack (@PLN177),
+not a check.
+
 That work is a plan of its own, and the annotation's exact spelling is settled there.  What this
 plan contributes is Rule 3's measured half: a routine whose verdict is **none** is one the
 validation will ask an annotation for, and `--sites` names the line the mitigation has to speak
