@@ -483,6 +483,21 @@ with no witness and no G5 site.  Compare: the gate; every `O-Witness` suite cell
 `L-CapHeap/a-projection-bound-into-a-captured-local-…`.  Red: a walker reading a freed node, a
 leak per pass, a captured local's slot holding the wrong store.
 
+*Record (2026-12-11) — S5 started on the lift witnesses.*  The attribution re-measured at
+ae23e867c4 over `tests/scripts` and the suite (2926 programs, 7426 IR deciders): 294 name a
+`__lift_N`. 175 of them are `OpFreeRefIfDistinct(__lift_N, <call buffer or parameter>)`, a
+lift freed unless the call answered its argument, which is P4's callee question. 46 are
+keyed-view `__kvb_` guards. 57 are P3's own: `OpDistinctStore(<binding>, __lift_N)`, a
+binding's frees declining where it names a lift. The first cut (`arm_lift.rs`
+`lift_arm_moves`, `LOFT_NO_LIFT_ARM_MOVE=1` restores the view) moves an arm lift's copy into
+its multi-assigned binding, the way S3 moves a `?? return` chain temp. It applies only where
+the binding is a record that no witness, capture or dep list holds: a borrower (`x = alt(p) ??
+p` views its `??` temps) releases nothing, and moving into it leaked in 6 cells. It reaches one
+program (the 2475 cell, −9 deciders); the full suite (2220 cells × 2) and loft-in-loft pass on
+it. The other 48 guards fall into three classes, each its own sub-step: witnessed bindings
+(O-Witness 2372, 2689, 2691), borrowers (2698), and a binding that views a call's lift on one
+bind (`scan_set.rs` `call_view_root`; H-Free 2477, B-View 2489).
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no

@@ -445,8 +445,9 @@ impl Scopes<'_> {
                 if let Some((_, av)) = self.moved_buffer.take_if(|(local, _)| *local == *ov) {
                     resets.push(av);
                 }
+                let mapped = self.var_mapping.get(ov).copied();
                 self.moved_temps.retain(|&(local, t)| {
-                    if local == *ov {
+                    if local == *ov || Some(local) == mapped {
                         resets.push(t);
                         false
                     } else {

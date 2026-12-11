@@ -815,6 +815,9 @@ the bisect step for a record released twice out of `r = if c { f() ?? d } else {
 Three more decide who runs the HOOK of such a value (`@FR-H-Drop`, default-ON, both backends).
 **`LOFT_NO_NCR_ARM_MOVE=1`** joins the bind on a `?? return` chain's `_ncr_N` again, so the
 binding takes a deep copy and the copy and the temp each run the type's `OpDrop`.
+**`LOFT_NO_LIFT_ARM_MOVE=1`** keeps an arm lift's copy as the lift's own: the binding assigned
+elsewhere too views it, and its frees decline where it names the lift (`OpDistinctStore`),
+instead of the copy moving into the owning binding (`scopes::arm_lift::lift_arm_moves`).
 **`LOFT_NO_VIEW_WITNESS_BUFFER_HOOK=1`** lets a literal's buffer skip its hook for a witness that
 only views the chain's temp and releases nothing, so `r = f() ?? S { .. }` in a block or a loop
 body runs the literal's hook nowhere.  **`LOFT_NO_RETURNED_HOOK_GUARD=1`** leaves a hook bare
