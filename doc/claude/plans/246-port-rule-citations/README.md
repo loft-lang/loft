@@ -42,8 +42,8 @@ a rule's prefix.
 
 - **Effort:** H — the instrument, the checkers and the respelling are S each; the catch-up is
   one reading per candidate (1,608 rule citations in 211 Rust files, and the other kinds).
-- **Design:** ~ — both measures are built as a probe; the register's form and the questions
-  under § Open design questions are the owner's.
+- **Design:** ✓ — both measures are built as a probe, and the owner's rulings (§ Rulings)
+  settle what is carried and the register's form.
 
 ## Baseline
 
@@ -153,16 +153,21 @@ cites" can reach 100%, and none is asked for.
 ## The register — one per Rust file
 
 The gate is a register kept beside the port, one small file per Rust source file
-(`selfhost/citations/<path of the Rust file>.tsv`; Q1 settles the place).  It holds the two
-things a script cannot derive:
+(`selfhost/citations/<path of the Rust file>.tsv`, R4).  It holds the two things a script
+cannot derive:
 
-1. **Which port files answer for this Rust file.**  This is the tie between the two
-   implementations, written outside the source: it replaces the `// port:` markers and the
-   "`x.rs` transcribed" headers, and it is where the 31 port files that name no Rust file
-   get one, or are recorded as having none.
+1. **Links to the port files that answer for this Rust file** — each a path from the
+   repository root, so it opens from an editor or a terminal and the check can follow it.
+   This is the tie between the two implementations, written outside the source: it replaces
+   the `// port:` markers and the "`x.rs` transcribed" headers, and it is where the 31 port
+   files that name no Rust file get one, or are recorded as having none.
 2. **The citations this Rust file carries that its port files do not, each with its reason**
-   — the third verdict above.  One line: the citation, the reason, and where the port keeps
-   the rule when it keeps it elsewhere.
+   — the third verdict above.  One line: the citation, the reason, and — when the port keeps
+   the rule elsewhere — a link to the port file that keeps it.
+
+Its first line holds the count of citations still to judge, so a batch lowers the pin in the
+file it worked on and in no other.  The table over all registers is printed by the script and
+never committed.
 
 The check, per register: every citation in the Rust file is found in one of its port files, or
 has a line in the register.  It reports three things, each a failure:
@@ -170,7 +175,9 @@ has a line in the register.  It reports three things, each a failure:
 - a citation neither carried nor registered (the work still to do — pinned, shrink-only,
   while the catch-up runs);
 - a register line with no reason;
-- a stale line — its citation is gone from the Rust file, or is now found in a port file.
+- a stale line — its citation is gone from the Rust file, or is now found in a port file;
+- a dead link — a port file a register names that is not in the tree, and a port file no
+  register links to.
 
 **Every Rust file is accounted for (R3).**  A Rust file with no register has one line in
 `selfhost/citations/NONE.tsv`, with one of three reasons:
@@ -211,7 +218,7 @@ left, never prefixed.  `@FR-R-char_walk::CharWalk` is corrected here.
 
 | Item | What it builds | Verify — what goes red if it is done wrong | Status |
 |---|---|---|---|
-| **P0 — the instrument and the registers' frame** | The probe graduates to `scripts/port_citations.py`: the per-file check of § The register, `--file <rust file>` listing each candidate with what a script can know about it (the rule still exists in `formal/`; the issue is closed and a rule is cited beside it; the plan is finished), and `--against REF`.  Every Rust file a port file names gets its register with part 1 filled from the markers and headers, part 2 empty; every other Rust file gets its line in `NONE.tsv`, sorted into the three reasons by reading it (R3); the uncarried count per register is pinned.  Wired into `make ci` beside the loft-in-loft ratchet. | A planted rule citation in a Rust file raises that register's count by one; a planted register line with no reason, and one whose citation the Rust file does not carry, each fail; so does a new Rust file with no register and no line.  All four recorded as the guard's `@falsified-at`. | Open |
+| **P0 — the instrument and the registers' frame** | The probe graduates to `scripts/port_citations.py`: the per-file check of § The register, `--file <rust file>` listing each candidate with what a script can know about it (the rule still exists in `formal/`; the issue is closed and a rule is cited beside it; the plan is finished), and `--against REF`.  Every Rust file a port file names gets its register with part 1 filled from the markers and headers, part 2 empty; every other Rust file gets its line in `NONE.tsv`, sorted into the three reasons by reading it (R3); the uncarried count per register is pinned.  Wired into `make ci` beside the loft-in-loft ratchet. | A planted rule citation in a Rust file raises that register's count by one; a planted register line with no reason, one whose citation the Rust file does not carry, and a link to a port file that does not exist, each fail; so does a new Rust file with no register and no line.  All five recorded as the guard's `@falsified-at`. | Open |
 | **P1 — the checkers read the port** | `rule_tags.py` scans `selfhost/src` and `lib/loft_*` (`CITE_DIRS`), so `sites <tag>` lists the port's sites and `check` resolves every port citation; `feature_coverage.sh` and `feature_hygiene.sh` list the port's files; a `@PLN<n>` in the port resolves to a plan file in the repo (R2). | `rule_tags.py check` goes red on `@FR-R-char_walk::CharWalk` before it is corrected; `sites B-Copy` lists port sites; the feature coverage count rises by the port's untagged files, which become the pin P3 lowers. | Open |
 | **P2 — one spelling per kind, in the port** | Every citation in the port is written as § One spelling per kind says. | The count of old spellings in the port is pinned at zero by a guard in `tests/doc_hygiene.rs` that fails on a planted `` `(B-Copy)` ``; `rule_tags.py sites` over the port rises by the number respelled and `check` resolves each one — a respelled name that is no rule goes red there. | Open |
 | **P3 — the catch-up, one Rust file at a time** | For each register: every candidate judged (§ What is carried) — carried to the port function whose lines it is about, deleted from the Rust, or given a register line.  The port functions touched get their own point, and the file's header its `@F` / `@I` tags and home doc.  One subsystem per batch, largest count first: the parser's files, then the scope pass, the IR and optimiser libraries, the two generators. | The register's uncarried count reaches zero and its pin is lowered in the same commit; the commit names how many were carried, removed and registered, and a batch with none removed is re-read — no subsystem has none that are historical.  `rule_tags.py check` stays clean; `lil_check.py` on the batch's files reads as before (a comment-only change emits the same bytecode and C). | Open |
@@ -229,9 +236,7 @@ left, never prefixed.  `@FR-R-char_walk::CharWalk` is corrected here.
 
 ## Open design questions
 
-1. **Where the registers live, and their form.**  The plan's reading: `selfhost/citations/`,
-   one TSV per Rust file, mirroring the Rust path.  The other form is one block per Rust file
-   in a single file — simpler to read whole, and a meeting point for every stream.
+None open; the four the plan started with are R1–R4.
 
 ## Rulings
 
@@ -251,6 +256,11 @@ left, never prefixed.  `@FR-R-char_walk::CharWalk` is corrected here.
   or one line in the list of files that have none (§ The register).  Measured on main @
   7d213fce5: 211 Rust files are the main source of a port file (5,583 rule citations), 67 are
   named by a port file without being one's main source (1,688), 245 are named by none (797).
+
+- **R4 — the register's form (owner, 2026-12-11).**  One file per Rust file, and it links to
+  the relevant port files.  Single-file registers are where streams meet: of the three
+  branches behind main on that day, `scripts/slot_reach.tsv` conflicted in all three and
+  `loft_in_loft.fails.tsv` and `tests/loft-suite.pin` in two.
 
 ## Cross-arc dependencies
 
