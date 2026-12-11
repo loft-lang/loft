@@ -67,20 +67,25 @@ comment and its declaration is kept, and so is a missing blank line before the c
 
 ## Rulings the owner makes
 
-- **`Q6` — the blank line between a doc comment and its declaration.**  *Recommended: the
-  formatter takes it out and puts one blank line above the block; the comment that opens a
-  file — the licence header, or the first block when a blank line follows it — is the file's
-  and keeps a blank line after it; the reader (`src/lsp.rs::doc_block_above`) is given the
-  same exception.*  The reader skips the blank line already, so 105 blocks in the code and
+- **`Q6` — the blank line between a doc comment and its declaration.**  **Ruled (owner,
+  2026-12-11): the formatter takes it out and puts one blank line above the block; the
+  comment that opens a file — the licence header, or the first block when a blank line
+  follows it — is the file's and keeps a blank line after it; the reader
+  (`src/lsp.rs::doc_block_above`) is given the same exception.**  The reader skips the blank line already, so 105 blocks in the code and
   the standard library are documentation the source shows as set apart (34 of them `///`
   lines of the published reference).  The same reader answers a licence header as the
   documentation of the first declaration in 708 files, which the exception closes
   ([validation.md](validation.md#defects) `D9`).  The four alternatives and the sites:
   [q6-doc-comment-blank-line.md](q6-doc-comment-blank-line.md).
 - **`Q7` — trailing comments in a column.**  The first design aligned a run of trailing
-  comments to one column.  The tree has 83 trailing comments and pads 15.  *Recommended: no
-  alignment.*  A column makes a one-line change rewrite its neighbours, `rustfmt` does not
-  align, and the case is too rare to carry a rule with an outlier threshold.
+  comments to one column.  *Recommended: one space after the code, never a column.*  The
+  code the check runs over has 77 trailing comments, 68 of them written that way, and no
+  column; its 11 runs are written ragged.  `rustfmt` does line up the comments of
+  consecutive fields, variants and list elements: that rule rewrites 29 more comments here,
+  doubles the comment lines past 100 columns, and turns a one-line change into a rewrite
+  of the run.  The 55 columns made by hand are in `tools/` and the tests, 52 of them on
+  statements, where `rustfmt` makes none either.  The five alternatives and the counts:
+  [q7-trailing-comments.md](q7-trailing-comments.md).
 - **`Q8` — blank lines around a section marker and between top-level items.**  The formatter
   inserts no blank line anywhere.  *Recommended: one blank line between two top-level items
   when either is more than one line; one above and below a section marker; runs of one-line
