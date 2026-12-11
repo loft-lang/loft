@@ -2256,7 +2256,12 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
   if declared != null && !el_types::is_equal(e, el_types::base(x.tp), el_types::base(declared!)) {
     cx = el_convert::convert(e, vars, x.code, x.tp, declared!, false);
     if cx == null {
-      el::refuse(e, "a constant whose value its declared type does not take");
+      // `constant_into_declared` (`@FR-N-Decl`): the program's error, on the second pass.
+      if !e.first_pass && !(x.tp is TyNull) {
+        el::diag_error(e, -1, "constant '{el::def(e, d).name}' is declared {el_dispatch::source_type_name(e, declared!)} but its value is {el_dispatch::source_type_name(e, x.tp)} — write the value at the declared type, or change the declaration");
+      } else if !e.first_pass {
+        el::refuse(e, "a constant whose value its declared type does not take");
+      }
       return;
     }
     x = el_ex_base::Ex { code: cx!, tp: declared! };
@@ -3988,7 +3993,14 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>) -> boolean 
   for a in annots {
     match e.p.nodes[a] {
       SAnnot { name, args } => {
-        if (name == "rust" || name == "loft" || name == "iterator" || name == "builtin") && !e.default {
+        // `@C87`: the templates are the standard library's own; a program's is its error.
+        if (name == "rust" || name == "iterator") && !e.default {
+          if !e.first_pass {
+            el::diag_error(e, -1, if name == "rust" { "#rust is the standard library's own Rust template, not a library route; a library's native part is C: bind the function with `#c \"<symbol>\" \"<signature>\"` and list its source under `[c] shim`" } else { "#iterator is the standard library's own Rust template, not a library route; a library's native part is C: bind the function with `#c \"<symbol>\" \"<signature>\"` and list its source under `[c] shim`" });
+          }
+          continue;
+        }
+        if (name == "loft" || name == "builtin") && !e.default {
           el::refuse(e, "a `#{name}` outside the standard library");
           return false;
         }

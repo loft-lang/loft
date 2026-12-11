@@ -1645,6 +1645,12 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     // `wrap_chain`: the step wrapped in the `.`'s position on the second pass.
     return if e.first_pass || (f.code is NdNull) { f } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: f.code }, f.tp) };
   }
+  if d < 0 && foreign_member_cure(x.tp, name) != "" {
+    if !e.first_pass {
+      el::diag_error(e, -1, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — {foreign_member_cure(x.tp, name)}");
+    }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   if !literal_def(e, d) {
     kind = if d >= 0 { "`{el::def(e, d).name}`, {el::def_type_name(el::def(e, d).def_type)}" } else { type_kind(x.tp) };
     refuse_known(e, x.tp, "a field of something other than a plain struct: {kind}");
@@ -4112,12 +4118,11 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if d < 0 {
     if !e.first_pass {
       hook_msg = el_ex_format::hook_called_by_name(e, name, x.tp);
-      // `foreign_member_cure`: a vector member spelled as another language spells it.
-      vec_cure = el_types::base(x.tp) is TyVector && (name == "push" || name == "append" || name == "add" || name == "push_back");
+      fcure = foreign_member_cure(x.tp, name);
       if hook_msg != "" {
         el::diag_error(e, at, hook_msg);
-      } else if vec_cure {
-        el::diag_error(e, at, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — an element is added with `v += [x]`");
+      } else if fcure != "" {
+        el::diag_error(e, at, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — {fcure}");
       } else {
         el::refuse(e, "a method call: {name}");
       }
@@ -4957,4 +4962,19 @@ fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, list:
     built += [ir::TyUnknown { n: 0 }];
   }
   true
+}
+
+// `Parser::foreign_member_cure`: the loft spelling of a member another language gives a vector
+// or a text (`v.push(x)` is `v += [x]`, `s.length` is `len(s)`), or "".
+fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
+  b = el_types::peel_link(t);
+  vector = b is TyVector;
+  txt = b is TyText;
+  if vector && (name == "push" || name == "append" || name == "add" || name == "push_back") {
+    "an element is added with `v += [x]`"
+  } else if vector && (name == "length" || name == "size" || name == "count") {
+    "the length is `len(v)`"
+  } else if txt && (name == "length" || name == "size" || name == "count") {
+    "the length is `len(s)`"
+  } else { "" }
 }
