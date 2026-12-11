@@ -127,7 +127,11 @@ is, its `debug_assert!`s included: the standard is held against loft code.
 
 **Rule 6, as ruled (owner, 2026-12-11).**  A record or collection parameter its routine never
 writes says `const`; one that does not is a warning, by the test a `&` nothing replaces is held
-to.  The count is taken first.
+to.  The count is taken first.  A user's project can switch this warning off quickly; a
+library and our own code cannot.
+
+**Rule 7, as ruled (owner, 2026-12-11).**  A call whose result is dropped is a warning; the
+result is dropped on purpose with `_ = …`.
 
 ### The rules held against our loft code — what was found
 
@@ -142,6 +146,7 @@ of `tuxedo-loft2` at `a3d38b08`, which agree.
 | 3 | 229 routines measured, all clean; the census gates in `make ci` | the measured set is the benchmarks': `lib/` has 4,934 routines, `selfhost/src` 7,014; no project is measured per frame | per routine: measured, or annotated as not needing it |
 | 4 | Rust: `too_many_lines` at 100 gates, 247 functions carry a reason | no check on a loft routine: 321 are over 100 lines (100 in `lib/`, 221 in `selfhost/src`; 810 over 60), none says why.  A brace-matching script's count | the same bar and the same reason for a loft routine |
 | 5 | `e!` is written 13,230 times, 1.1 a routine; a read past the end, a division by zero and a value past a narrow type answer null or the default and cannot corrupt (probe) | a relation between values has no check (`mid(v, 2, 0)` answers `2`); 3 of 729 `while` loops have an assertion near them; a field's `limit(…)` is written 10 times and a field `assert` relating two fields nowhere; a step past a narrow type is an advice | no count; loops annotated or asserted; the advice reconsidered for the warning tier |
+| 7 | A parameter's validity is its type's and its record's validations (rule 5).  `_ = f()` drops a result on purpose | a dropped result is reported by nothing: a plain value, a record whose `ok` is false, an absent optional, a false status and a failed `delete` all pass, and the program prints `done` (probe).  The standard library's file operations answer a `FileResult` nothing makes a caller read | the warning above; its count needs a line in the compiler |
 | 6 | A local ends with its block (`local-out-of-scope`), nothing mutable sits at file level, a constant is not assigned (probe) | `const` is written on 5 parameters of 11,948 routines here; a read-only record parameter that does not say so is reported by nothing.  The refusal of an assignment to a constant reads *"Not implemented operation = for type integer"* | the warning above |
 
 That work is a plan of its own, and the annotation's exact spelling is settled there.  What this
