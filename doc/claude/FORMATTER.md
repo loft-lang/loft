@@ -19,8 +19,13 @@ loft fmt <file…>            # print the formatted source (default; file untouc
 loft fmt --write <file…>    # rewrite in place; prints `formatted <file>` per changed file
 loft fmt -w <file…>         # same as --write
 loft fmt --check <file…>    # exit 1 if any file differs; lists them on stderr
+loft fmt --check <dir…>     # the same over every .loft file under the directory
 loft fmt -                  # stdin -> stdout
 ```
+
+- A directory stands for every `.loft` file under it, in name order, with `--check`, `--write`
+  and the default alike.  Build output and caches are not source: `native-auto`, `target`,
+  `node_modules` and a directory whose name starts with a dot are not entered.
 
 - `--check` and `--write` together: error, exit 1.
 - No file: usage line, exit 1.  Unknown option (including `--help`): `unknown option`, exit 1.
@@ -115,8 +120,8 @@ Set `LOFT_FMT_PRINT=1` to print the formatted text instead.
 
 ### Spacing
 
-- One space around binary and assignment operators — the bitwise `|` `&` `^` `<<` `>>` among
-  them — and `->`, `=>`, `??`, `&&`, `||`.
+- One space around binary and assignment operators — the bitwise `|` `&` `^` `<<` `>>` and the
+  three-way `<=>` among them — and `->`, `=>`, `??`, `&&`, `||`.
 - A closure's parameter bars hug what they enclose: `|p| p * 2`, `|p, q| { … }`, `|| { … }`.  A
   `|` where an operand starts opens them; any other `|` is the bitwise operator.
 - No space before `,` `;` `:` `)` `]`, none after `(` `[`; one space after `,` `;` `:`.
@@ -125,8 +130,9 @@ Set `LOFT_FMT_PRINT=1` to print the formatted text instead.
   (a type) and the call-like `assert(`, `panic(`, `sizeof(` stay tight.
 - Unary `-` `+` `*` `&` (after an operator, opener, `,` `;` `:` or `return`) and `!` hug their
   operand.
-- Generic brackets are tight: `vector<T>`, `sorted<K>`, `Name<T>`; `<` after any other token is a
-  comparison and is spaced.
+- Generic brackets are tight: `vector<T>`, `sorted<K>`, `Name<T>`, and a function's own type
+  variables with the parameter list after them (`fn first<T>(v: vector<T>)`); `<` after any
+  other token is a comparison and is spaced.
 - `#rust"…"` hugs its string; a repetition postfix `)*` / `)+` hugs the paren.
 
 ### Comments
@@ -147,8 +153,44 @@ Live plan: [plans/formatter-parser-driven.md](plans/formatter-parser-driven.md) 
 - sort `use` lines, or strip trailing commas in data containers (it adds them when breaking);
 - run the `Doc`/`Group` layout engine of `fmt.loft` (a prototype; `whole.loft` renders directly).
 
-Not every stdlib file is canonical yet: `loft fmt --check default/*.loft` lists
-`default/01_code.loft` and `default/02_files.loft`.
+Most of the tree is not in the canonical format: `loft fmt --check default selfhost lib tools`
+lists the files, the formatter's own source among them.
+
+---
+
+## The CI check
+
+`loft fmt --check` runs on every pull request over the source that is meant to adhere to the
+one format:
+
+| Where | Job | Reads |
+|---|---|---|
+| this repository (`ci.yml`) | `loft source format (ubuntu, advisory)` | `selfhost/` (loft in loft) and `lib/` |
+| every `loft-libs-*` repository (`library-ci-reusable.yml`) | `source format (advisory)` | each package the caller lists |
+
+The job is RED while a file differs from what `loft fmt --write` writes, and names the files.
+It is not a required check, so it holds no merge, and it runs on a pull request only: a run on
+`main` and the release gate do not carry a job that is red by design.
+
+**It becomes a required check when the formatter writes the format we want.**  Until then a
+tree formatted with it would be reformatted by every rule that follows, so the tree is not
+formatted to turn the job green.  What that takes, in order:
+
+1. **One layout for one program.**  The formatter keeps the author's line structure (§ Not
+   implemented), so two layouts of the same statements are both canonical, and a line wider
+   than the budget stays wide.  The rules must decide where a statement and an expression
+   break, which the bracket tree cannot: it has no statement or expression node.
+   `selfhost/src/syntax.loft` is a surface syntax tree of loft, written in loft, with every
+   token's line and column; the comments are the text between two tokens.
+2. **The rules a broken block still gets wrong**: an `else` after a block the formatter broke
+   stays on its own line, a continuation line (`|| …`, `&& …`) loses its extra indent, and an
+   `operator` body is not broken as a `fn` body is.
+3. **No setting.**  `LOFT_FMT_WIDTH` makes the canonical format depend on the environment.
+4. **The token invariant checked by the compiler's lexer.**  The self-check (§ Invariants)
+   compares token streams read by the formatter's own lexer, so a token that lexer splits is
+   split in both and the check passes.
+5. Then: format `selfhost/`, `lib/` and each library once, add the two jobs to the required
+   checks, and drop the `pull_request` condition from both.
 
 ---
 
@@ -160,10 +202,15 @@ Not every stdlib file is canonical yet: `loft fmt --check default/*.loft` lists
 | `tests/host_call.rs::formatter_enum_variant_if_body_is_a_block` | `if x == E.A { … }` is a block, no `;,` |
 | `tests/host_call.rs::formatter_qualified_variant_before_block_is_not_a_struct_lit` | `Light::Point { … }` and `-> a::B { … }` bodies are blocks |
 | `tests/host_call.rs::formatter_width_counts_characters_not_bytes` | width is measured in characters |
+| `tests/host_call.rs::formatter_keeps_the_three_way_comparison_one_token` | `a <=> b` stays one operator |
+| `tests/host_call.rs::formatter_keeps_a_function_s_type_variables_tight` | `fn first<T>(…)` |
+| `tests/exit_codes.rs::fmt_check_walks_a_directory_and_skips_build_output` | `loft fmt --check <dir>` |
 | `tests/lsp_transport.rs::formatting_returns_a_whole_document_edit_and_noops_when_tidy` | LSP formatting = one whole-document edit; tidy buffer = none |
 
 The corpus check is the `whole.loft` self-check above run over `tests/scripts/*.loft` and
-`default/*.loft`; no make target or CI step runs it.
+`default/*.loft`; no make target or CI step runs it.  A stronger one, also by hand: format a
+copy of `tests/scripts` and `tests/docs`, then `loft check` and run each program on the
+original and on the copy — a file that compiles only as written is a formatter defect.
 
 ---
 

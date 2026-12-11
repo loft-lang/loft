@@ -691,6 +691,64 @@ jobs:
         if: failure() && hashFiles(format('{0}/.x11_window', matrix.package)) != ''
         run: cat "$RUNNER_TEMP/xvfb.log" || true
 
+  # The packages' loft source in the ONE format `loft fmt` writes (loft's FORMATTER.md § The CI
+  # check).  RED names every file `loft fmt --write` would change.  Its own job, so a package's
+  # tests stay green while its format is red, and no caller's required checks list it: it does
+  # not hold a merge.  It stays so until the formatter writes the format we want; then each
+  # library is formatted once and its repository makes this job required.
+  #
+  # On a pull request only while it is red by design, so a library's `main` stays green.
+  # After the tests, so the loft they built is in the cache and this job builds nothing.
+  format:
+    # @windows-exempt: platform-free — formatting is text
+    needs: test
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    name: source format (advisory)
+    steps:
+      - name: Checkout the library
+        uses: actions/checkout@v4
+
+      - name: Install mold (loft's pinned linker)
+        run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold
+
+      - name: Checkout loft
+        uses: actions/checkout@v4
+        with:
+          repository: loft-lang/loft
+          ref: ${{ inputs.loft-ref }}
+          path: loft-src
+          fetch-tags: true
+
+      # As the test job's key: loft's COMMIT, never its branch name.  Read-only — the test job
+      # saves it.
+      - name: Resolve the loft commit (for the cache key)
+        id: loftsha
+        run: echo "sha=$(git -C loft-src rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cargo + loft build (the test job's)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            loft-src/target
+          key: library-ci-loft-${{ steps.loftsha.outputs.sha }}-${{ hashFiles('loft-src/Cargo.lock') }}
+          restore-keys: |
+            library-ci-loft-${{ steps.loftsha.outputs.sha }}-
+
+      - name: Build loft
+        working-directory: loft-src
+        run: |
+          cargo build --release --bin loft
+          echo "$PWD/target/release" >> "$GITHUB_PATH"
+
+      - name: Every package's loft source is in the canonical format
+        run: |
+          # `loft fmt --check <dir>` reads every .loft file under the package but its build
+          # output, and names the ones that are not canonical.
+          echo '${{ inputs.packages }}' | jq -r '.[]' | xargs loft fmt --check
+
   # ── What only a Mac's display can test ─────────────────────────────────
   #
   # A package whose tests draw into a window on a Mac (a Metal backend, the OpenGL one it is
