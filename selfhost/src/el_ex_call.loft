@@ -2968,6 +2968,18 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [c!];
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
+    } else if !e.first_pass && !el_types::is_unknown(at) && !el_types::is_unknown(pt) {
+      // `validate_convert` (call_args.rs): an argument its parameter does not take is the
+      // program's error, reported as Rust reports it; a number, a flag or a character where text
+      // is taken names the format string that renders it.
+      ctx = "argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}";
+      ab = el_types::base(at);
+      if el_types::base(pt) is TyText && (ab is TyInteger || ab is TyFloat || ab is TySingle || ab is TyBoolean || ab is TyCharacter) {
+        shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
+        ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
+      }
+      el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}");
+      conv += [arg];
     } else {
       refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");
       return null;
