@@ -9,6 +9,7 @@
 use ir;
 use el;
 use el_types;
+use el_diag;
 
 // One field's storage, as `finish_type` collects it.
 pub struct SizeAlign {
@@ -41,7 +42,9 @@ pub fn actual_types(e: el::El, start_def: integer = 0) {
   for d in 0..len(e.b.data.definitions) {
     df = el::def(e, d);
     if df.source == e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
-      el::refuse(e, "an undefined type, or one declared in another file of a cycle");
+      if !el_diag::undefined_type(e, d) {
+        el::refuse(e, "an undefined type, or one declared in another file of a cycle");
+      }
     }
     if df.def_type == el::DT_FUNCTION || df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0) {
       copy_unknown_fields(e, d);
@@ -63,7 +66,9 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
   for d in 0..len(e.b.data.definitions) {
     df = el::def(e, d);
     if df.source == e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
-      el::refuse(e, "an undefined type, or one declared in another file of a cycle");
+      if !el_diag::undefined_type(e, d) {
+        el::refuse(e, "an undefined type, or one declared in another file of a cycle");
+      }
     }
     if df.def_type == el::DT_FUNCTION || ((df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0)) && df.known_type == NO_TYPE) {
       copy_unknown_fields(e, d);

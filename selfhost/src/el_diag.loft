@@ -1368,6 +1368,44 @@ pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
   }
 }
 
+// `typedef::actual_types_deferred`'s report of a type nothing declared: the import cure, the
+// cross-language alias, the nearest declared type name, else "Undefined type".  The rungs this
+// port does not take — another library passing the name on (`hidden_import_provider`,
+// `unimported_provider`) and the registry's packages — keep the refusal (false); true where it
+// was reported, the stub then skipped by every later sweep.
+pub fn undefined_type(e: el::El, d: integer) -> boolean {
+  name = el::def(e, d).name;
+  q = bare_use_provider(e, name);
+  msg = if q != "" { "Undefined type {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`" } else { "" };
+  if msg == "" {
+    for x in e.b.data.definitions {
+      if x.name == name && x.source != el::def(e, d).source && x.def_type != el::DT_UNKNOWN && x.pub_visible {
+        return false;
+      }
+      // A generic's type variable left as a stub is this port's gap, not the program's error.
+      if (x.name == name || x.name.starts_with("{name}#")) && el_types::is_type_var_placeholder(e, x#index) {
+        return false;
+      }
+    }
+    alias = match name { "int" => "integer", "u64" => "integer", "long" => "integer", "double" => "float", "f32" => "single", "str" => "text", "string" => "text", "bool" => "boolean", "char" => "character", _ => "" };
+    cands: vector<text> = [];
+    if alias == "" {
+      for x in e.b.data.definitions {
+        kind = x.def_type == el::DT_STRUCT || x.def_type == el::DT_ENUM || x.def_type == el::DT_ENUM_VALUE || x.def_type == el::DT_TYPE;
+        if kind && !x.name.starts_with("__") && x.name != "Self" && len(x.name) > 1 {
+          cands += [x.name];
+        }
+      }
+    }
+    sug = if alias != "" { alias } else { diagnostics::suggest_similar_capped(name, cands) };
+    msg = if sug != "" { "Undefined type {name} — did you mean '{sug}'?" } else { "Undefined type {name}" };
+  }
+  pos = el::def(e, d).position;
+  diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", msg, pos.file, pos.line, pos.pos);
+  e.speculative += [d];
+  true
+}
+
 // `Data::bare_use_provider`: the qualifier of a library this file `use`s bare (no `*`, no names)
 // that passes `name` on, or "".
 fn bare_use_provider(e: el::El, name: text) -> text {
