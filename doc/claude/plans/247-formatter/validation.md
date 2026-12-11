@@ -87,23 +87,28 @@ rule in FORMATTER.md, a golden test, and a verdict on its class.
 **A recommendation is put to the owner with its alternatives verified.**  Each alternative
 is built as a variant of the formatter and run over the trees, so the ruling is made on what
 each one changes and costs; and each premise the recommendation rests on is probed, not
-stated.  `Q1` is prepared this way; `Q2`–`Q4` and the comment rulings are still
+stated.  `Q1` and `Q2` are prepared this way; `Q3`, `Q4` and the comment rulings are still
 recommendations from a read of the census, and are prepared the same way before they are
 ruled.
 
 - **`Q1` — a block of one statement: on one line, or broken?**  The formatter joins
   `if k == 88 { break; }`; the tree writes it on three lines 11,932 times.
-  *Recommended: break a block that holds a statement; keep a block that is a value
-  (`if a { 1 } else { 2 }`) inline when it fits — after `D4`.*  A statement on its own line
+  **Ruled (owner, 2026-12-11): break a block that holds a statement; keep a block that is a
+  value (`if a { 1 } else { 2 }`) inline when it fits — after `D4`.**  A statement on its own line
   is a line the debugger stops at and a line a diff shows alone, and it is `rustfmt`'s rule.
   It is how `selfhost/` is written and not how `default/` and `tools/` are.  The four
   alternatives, each built and run over the trees, and the premises probed:
   [q1-statement-blocks.md](q1-statement-blocks.md).  The owner's rule *simple content does
   not take a line for itself* then holds for values and data, not for statements.
-- **`Q2` — plain enum variants: one per line, or packed to the width?**  A token enum of 46
-  plain variants in 4 lines becomes 46 lines (`selfhost/src/lex.loft:14`).  A vector of
-  scalars is packed already.  *Recommended: variants with no fields pack like scalars; a
-  definition with any variant that has fields goes one per line.*
+- **`Q2` — the variants of an enum: one per line, packed to the width, or on one line?**
+  *Recommended: one per line, always — the formatter's rule as it is.*  The code that is not
+  a test writes 30 of its 32 enum definitions that way, it is the rule for a struct's fields
+  and `rustfmt`'s, and no comment or added variant changes the layout.  The first
+  recommendation here, to pack variants without fields like scalars, rested on one enum
+  (`Tok`, `selfhost/src/lex.loft:12`, 92 variants in 32 lines, 102 under this rule) and is
+  withdrawn: packing changes more definitions than it keeps.  Test programs write an enum on
+  one line, which is `Q4`'s question.  The four alternatives measured:
+  [q2-enum-variants.md](q2-enum-variants.md).
 - **`Q3` — a vector that holds struct literals: always one per line?**  The rule turns
   `args: [buf, ir::NdInt { n: 0 }]` into four lines inside a literal that is itself nested
   (`selfhost/src/bgen.loft:3126`).  *Recommended: one per line when the vector does not fit
@@ -117,6 +122,10 @@ ruled.
   must come through unchanged.  *Recommended: start from `default/03_text.loft`,
   `04_stacktrace.loft`, `06_json.loft` and `07_reflect.loft`, the four standard-library
   files the formatter leaves as they are, and add a file each time a ruling is made.*
+- **`Q10` — a variant, literal or call too wide for the line: one field per line, or fields
+  packed to the width?**  Found while measuring `Q2`: `selfhost/src/syntax.loft` `Syn` goes
+  from 115 lines to 289 because 28 variants pass 100 columns and each is broken a field per
+  line.  `rustfmt` breaks a field per line.  Not yet prepared.
 
 ## How one class is worked
 

@@ -95,7 +95,7 @@ cutover): **A 16,710 hunks, B 28,757, C 14,820, D 24,154.**
 
 ## Recommendation
 
-**A, after `D4`.**  It changes 42% fewer places than today's rule in the trees held to the
+**Ruled (owner, 2026-12-11): A, after `D4`.**  It changes 42% fewer places than today's rule in the trees held to the
 format and is within 13% of C, the floor for a rule that touches blocks at all; it is the
 one alternative that gives every statement a line the debugger and a diff can name; and it
 is the rule a reader arriving from Rust expects.  Its cost is vertical space and the
