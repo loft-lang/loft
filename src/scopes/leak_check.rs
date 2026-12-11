@@ -414,7 +414,7 @@ impl FrameReleases {
                 crate::data::DepEntry::Attr(a) => {
                     let a_idx = a as usize;
                     if fn_def_nr != u32::MAX && a_idx < data.def(fn_def_nr).attributes().len() {
-                        let av = function.var(&data.def(fn_def_nr).attributes()[a_idx].name);
+                        let av = function.var(data.def(fn_def_nr).attributes()[a_idx].var_name());
                         if av != u16::MAX {
                             ret_deps.insert(av);
                         }
