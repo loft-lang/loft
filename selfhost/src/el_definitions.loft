@@ -2900,11 +2900,13 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
           }
         }
         if body != null {
+          // `@FR-G-Default`, @C132: an operator belongs to the type that declares it, so its
+          // member takes no default body — the program's error; the body is skipped.
           if kind != "fn" {
-            el::refuse(e, "an operator member in an interface with a default body");
-            return;
-          }
-          if d >= 0 {
+            if !e.first_pass {
+              el::diag_error(e, -1, "an 'operator' member in an interface cannot have a default body — operators belong to the type that declares them; put the default on a 'fn' method instead");
+            }
+          } else if d >= 0 {
             parse_iface_default_body(e, d, name, method, params, ret, ret_amp, ret_const, body!, mend);
           }
         }
