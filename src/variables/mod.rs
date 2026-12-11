@@ -7291,9 +7291,23 @@ impl Function {
     /// Is `v` one of the compiler's own temporaries?  They are all `_`-prefixed, but a user's
     /// name may be too, so a variable a user identifier names is never one (loft#1834) — read
     /// as one, `fn f(_b: Box)` lost F-ParamRebind and a `_x` literal reading `_x` read the
-    /// record its re-init had cleared.
+    /// record its re-init had cleared.  A value-struct parameter's shadow (`__tp_<n>`,
+    /// `@FR-F-ParamValue`) is not one either: it IS the parameter's value under another name,
+    /// a user's variable to every bind that reads it.
     pub fn is_compiler_generated(&self, v: u16) -> bool {
-        self.label(v).starts_with('_')
+        self.label(v).starts_with('_') && !self.is_value_param_shadow(v)
+    }
+
+    /// `@FR-F-ParamValue` (@C198) — is `v` a value-struct parameter's shadow: the local
+    /// seeded with a copy of the parameter, read under the parameter's name
+    /// (`Parser::value_param_seed`)?
+    #[must_use]
+    pub fn is_value_param_shadow(&self, v: u16) -> bool {
+        // (A text or tuple shadow is `__tp_` too, of its own type; a boxed scalar's is `__bx_`.)
+        let var = &self.variables[v as usize];
+        var.promoted_from != u16::MAX
+            && var.name.starts_with("__tp_")
+            && matches!(var.type_def.base(), Type::Reference(_, _))
     }
 
     /// A hoisted write PLACE (`__place_N`): the address `@FR-E-Asgn-Compound` binds ONCE and

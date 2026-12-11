@@ -8,6 +8,7 @@
 
 use ir;
 use own;
+use binds;
 
 // `u16::MAX`: no variable, no scope.
 pub NONE = 65535;
@@ -227,9 +228,10 @@ pub fn names_var(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: variables/mod.rs fn is_compiler_generated
+// port: variables/mod.rs fn is_compiler_generated — a value-struct parameter's shadow is the
+// parameter's own variable (`is_value_param_shadow`).
 pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
-  fn_label(f, v).starts_with("_")
+  fn_label(f, v).starts_with("_") && !binds::is_value_param_shadow(f, v)
 }
 
 // port: variables/mod.rs fn label (`@FR-B-Name`) — the name when the compiler made it, empty

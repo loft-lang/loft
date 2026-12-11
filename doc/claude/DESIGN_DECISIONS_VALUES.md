@@ -411,7 +411,9 @@ shadow local and its copy at entry; `promote_value_params` in `src/parser/generi
 generic instance), `src/opt/param_value_copy.rs` (the copy dropped where
 `opt::writes::call_writes_store` finds no write and the body only reads the shadow),
 `param_record_readers` in `src/variables/mod.rs` (the shadow's reads count as the parameter's
-where a caller hands the parameter's record in as the return buffer), `report_lost_parameter_write` in
+where a caller hands the parameter's record in as the return buffer), `is_value_param_shadow` in
+the same file (the shadow is the parameter's variable, not a compiler temp, to every bind that
+reads it), `report_lost_parameter_write` in
 `src/use_analysis.rs`, the `slow-reference-parameter` advice in `src/parser/operators.rs`;
 `(F-ParamValue)` in [formal/calls.md](formal/calls.md); guards: the `loft-suite` cells under
 `calls/F-ParamValue`.
