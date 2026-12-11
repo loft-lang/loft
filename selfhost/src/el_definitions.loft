@@ -2632,6 +2632,15 @@ fn header_end(e: el::El, nt: integer) -> integer {
 fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
   nr = 0;
   for vn in variants {
+    // `@FR-L-Enum`: a plain enum is one byte with 0 and 255 reserved, so the 255th variant is
+    // the program's error, reported at it; the variants from it on are not declared.
+    if vn#index == 254 {
+      if e.first_pass {
+        vat = match e.p.nodes[vn] { SVariant { at: va } => va, _ => -1 };
+        el::diag_error(e, vat + 1, "Too many enum variants — an enum holds at most 254, because a variant is one byte and 0 and 255 are reserved");
+      }
+      break;
+    }
     match e.p.nodes[vn] {
       SVariant { at, name, fields } => {
         v = -1;
