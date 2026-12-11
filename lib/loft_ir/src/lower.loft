@@ -2767,7 +2767,10 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   temp_null_reset = binds::is_compiler_generated(f, var) && binds::is_null_value(b, x);
   stash = !temp_null_reset && owned_ref
     && (reads_v || rhs_is_new_record || nullable_local || binds::rhs_reads_a_view_of(f, x, var));
-  pre = !temp_null_reset && !stash && frees_displaced && !s1;
+  // A slot bound once per frame holds its declaration's null here (`binds::bound_once`): the
+  // free ahead of the bind frees nothing (@PLN239 P3 S5).
+  pre = !temp_null_reset && !stash && frees_displaced && !s1
+    && !(env_variable("LOFT_NO_BOUND_ONCE") == null && binds::bound_once(b, l.def_nr, f, var));
   b2 = if stash { "stash" } else if pre { "pre" } else { "none" };
   rb = ReBind { reads_v: reads_v, witnessed: witnessed, stash: stash, alias_v: rhs_may_alias_v };
   // The arm (`re_arm`), in the order its tests are taken.

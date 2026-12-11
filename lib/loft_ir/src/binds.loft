@@ -2203,6 +2203,134 @@ pub fn moves_in(b: ir::Bundle, value: ir::Node, v: integer) -> boolean {
   }
 }
 
+fn slot_is(arg: ir::Node, slot: integer) -> boolean {
+  match unspan_node(arg) {
+    NdVar { n } => n == slot,
+    _ => false,
+  }
+}
+
+// src/use_analysis.rs fn writes_slot_here — may evaluating this one node (not its children) write
+// `slot`?  A `Set` (unless `fresh`: then only one of a non-null value); an operator taking the slot
+// as its first argument and destination (an init, a clear, an append, a create, a put, and unless
+// `fresh` a mint or a free); a user call handing it to a `&` parameter; an iterator, tuple or
+// function-value use; a call through a function value writes every slot.
+pub fn writes_slot_here(b: ir::Bundle, n: ir::Node, slot: integer, fresh: boolean) -> boolean {
+  match n {
+    NdSet { var: target, inner: val } => {
+      if target != slot {
+        return false;
+      }
+      if !fresh {
+        return true;
+      }
+      vu = unspan_node(val);
+      if vu is NdNull {
+        return false;
+      }
+      match vu {
+        NdCall { def_nr: d, args: a } => if len(a) == 0 && def(b, d).name == "OpNullRefSentinel" {
+          return false;
+        },
+        _ => {}
+      }
+      true
+    },
+    NdCallRef => true,
+    NdIter { var: ix } => ix == slot,
+    NdTupleGet { var: gx } => gx == slot,
+    NdTuplePut { var: px } => px == slot,
+    NdFnRef { var: fx } => fx == slot,
+    NdFnRefDnr { n: dx } => dx == slot,
+    NdCall { def_nr: d, args } => {
+      any_v = false;
+      for a in args {
+        if slot_is(a, slot) {
+          any_v = true;
+        }
+      }
+      if !any_v || d < 0 || d >= len(b.data.definitions) {
+        return false;
+      }
+      def = b.data.definitions[d]!;
+      nm = def.name;
+      if nm.starts_with("Op") {
+        len(args) > 0 && slot_is(args[0]!, slot)
+          && (nm.starts_with("OpInit")
+            || nm.starts_with("OpClear")
+            || nm.starts_with("OpAppend")
+            || nm.starts_with("OpCreate")
+            || nm.starts_with("OpPut")
+            || (!fresh && (nm.starts_with("OpDatabase") || nm.starts_with("OpFree"))))
+      } else {
+        for a in args {
+          k = a#index;
+          if slot_is(a, slot) {
+            if k >= len(def.attributes) || (peel_base(def.attributes[k]!.typedef[0] ?? ir::TyVoid) is TyRefVar) {
+              return true;
+            }
+          }
+        }
+        false
+      }
+    },
+    _ => false
+  }
+}
+
+// src/bind_lowering.rs fn bound_once_locals — does slot `v` of function `d` receive exactly one
+// store in the whole body: one non-null `Set` outside every loop, and no other write but a
+// reference's null bind or a free?  Then the body runs that `Set` at most once per frame (a tail
+// self-call is a loop by now) and the slot holds its declaration's null before it.  An argument
+// and a captured local are never bound once; a non-reference's null bind mints an empty store.
+pub fn bound_once(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> boolean {
+  if !in_range(f, v) || f.variables[v]!.argument || is_captured(f, v) {
+    return false;
+  }
+  stores_to(b, f, v, def(b, d).code[0] ?? ir::NdNull, false) == 1
+}
+
+// A reference's null bind writes the sentinel (`first_arm`'s `RefNull`).
+fn null_bind_leaves_null(f: ir::Function, v: integer) -> boolean {
+  match peel_base(f.variables[v]!.type_def[0] ?? ir::TyVoid) {
+    TyReference { n: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false,
+  }
+}
+
+// The stores `n` and its children write into slot `v`, counted 2 for any that may repeat; stops
+// counting at 2.
+fn stores_to(b: ir::Bundle, f: ir::Function, v: integer, n: ir::Node, in_loop: boolean) -> integer {
+  looped = in_loop || match n {
+    NdLoop { block: _ } => true,
+    NdIter { var: _, create: _, next: _, init: _ } => true,
+    _ => false,
+  };
+  c = 0;
+  match n {
+    NdSet { var, inner } => if var == v {
+      nul = is_null_value(b, inner);
+      if !(nul && null_bind_leaves_null(f, v)) {
+        c = if looped || nul { 2 } else { 1 };
+      }
+    },
+    NdCall { def_nr, args: _ } => if !def(b, def_nr).name.starts_with("OpFree") && writes_slot_here(b, n, v, false) {
+      c = 2;
+    },
+    _ => if writes_slot_here(b, n, v, false) {
+      c = 2;
+    }
+  }
+  for ch in children(n) {
+    if c >= 2 {
+      return c;
+    }
+    c += stores_to(b, f, v, ch, looped);
+  }
+  c
+}
+
 pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
   f = b.data.definitions[d]!.variables;
   var = f.variables[v]!;
@@ -2231,6 +2359,12 @@ pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   } else if frees_displaced && !s1 {
     free = "pre";
     pre_witness = projection_container_var(b, value) ?? (buffer_w ?? -1);
+    // @PLN239 P3 S5 — a slot bound once holds only its declaration's null here: the free that
+    // goes first frees nothing.
+    if env_variable("LOFT_NO_BOUND_ONCE") == null && bound_once(b, d, f, v) {
+      free = "none";
+      pre_witness = -1;
+    }
   }
   rb = ReBind {
     arm: "R3", free: free, pre_witness: pre_witness, s1: s1, reads_v: reads_v, rhs_base: rhs_base,

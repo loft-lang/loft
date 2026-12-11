@@ -176,7 +176,7 @@ fn effect(cx: Ctx, n: ir::Node, facts: Facts) {
     },
     _ => {}
   }
-  facts.known = [for x in facts.known if !ir_buffer_guards::writes_slot_here(cx.b, n, x, false) { x }];
+  facts.known = [for x in facts.known if !binds::writes_slot_here(cx.b, n, x, false) { x }];
 }
 
 // End, at a loop's head, the fact of every witness the loop's body writes.

@@ -563,6 +563,11 @@ A witness release (`@FR-O-Witness`) where the witness holds the null sentinel on
 it does nothing and is removed with its store test (`opt::witness_null`, a forward fact over the
 closed program; a whole-local bind of the owner ends it, for the C writer's deferred copy);
 `LOFT_NO_WITNESS_NULL=1` keeps it.
+A local whose slot receives one store per frame (one non-null bind outside every loop, no other
+write but a reference's null bind or a free) holds its declaration's null at that bind, so the
+displaced free ahead of it frees nothing: `bind_lowering::re_bind` answers none, for both
+writers.  A vector's, keyed collection's or tuple's null bind mints an empty store and counts.
+`LOFT_NO_BOUND_ONCE=1` keeps the free.
 A keyed TUPLE MEMBER is the tuple's to release: a null member's materialise (`t.0[k] = …`)
 mints through an accumulator that owns nothing (`Parser::keyed_place_materialise`,
 `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner), and a null literal member a later member

@@ -622,6 +622,31 @@ binding, heap and calls chapters. The port carries the pass (`ir_witness_null`):
 gate gives the same agreement over the 49 programs with the pass on and off.
 `LOFT_NO_WITNESS_NULL=1`.
 
+The writers add store tests the IR does not show: over the corpus the bytecode holds 11614
+(6492 `DistinctStore`, 5122 `FreeRefIfDistinct`) against the IR's 6986.  The excess is the
+displaced free at a rebind, taken before the bind and folded into a witness test
+(`DisplacedFree::Pre`, the witness a projection's container or the call's buffer).  815 of them
+test a slot the instruction before had just reset to the sentinel.  The commonest shape is a
+hoisted lift or a call temporary bound once: `__lift_1 = null` in the prologue, then
+`__lift_1 = json_parse(…)`.  `re_bind` now asks `bound_once_locals`, memoised per function
+beside `view_binds`.  A local whose slot receives one non-null `Set`, outside every loop, and
+no other write but a reference's null bind or a free, holds its declaration's null at that
+`Set`.  So the free ahead of it frees nothing, and the answer is `DisplacedFree::None` for the
+bytecode writer, the C writer's `displacing_rebind` and the store records alike.  A tail
+self-call is a loop by then (`opt::tail_self`).  The first cut took every null bind to leave the
+slot null.  But `first_arm` mints an empty store for a vector's, a keyed collection's and a
+tuple's null bind (`___fwd_1: vector<text> = null` emits `Database`), the free released it, and
+12 cells leaked on both backends.  Only the `RefNull` arm leaves the sentinel now.  That defect
+is the sabotage control: `own_sweep --cell` reads it CAUGHT on the two cells tried.  −1446
+bytecode store tests (11614 → 10168) in 705 functions of 309 programs; the IR census stays 6986.
+The suite passes on both backends.  Poison and strict stores over the whole suite fail the same
+two `@STORE_LIMIT` cells (O-NoDiverge 1328, O-Proxy 1320) with the cut on and off.  `own_sweep`
+is CLEAN on the ownership, binding, heap and calls chapters.  The port: `binds::bound_once`,
+asked by `re_bind_of` and by the bytecode writer `lower::set_again`, which decides its free on
+its own.  `writes_slot_here` moved from `ir_buffer_guards` into `binds`, so the library and the
+selfhost passes share one rule.  lil_check over the 20 programs that changed most passes the
+same 14 (the other 6 in the ratchet) with the cut on and off.  `LOFT_NO_BOUND_ONCE=1`.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no
