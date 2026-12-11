@@ -16,7 +16,7 @@
 //! The records evaluate the program and decide which arms run; the graphs follow the same
 //! walk through the hooks in `eval`, and refine each test by their own reading of it.
 
-use super::{Run, SKey, State};
+use super::{Run, SKey, State, guarded_rest_reports};
 use crate::data::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -2267,8 +2267,12 @@ impl Run<'_> {
                 self.shapes_map(st, |run, g| {
                     let t = g.get(x);
                     // A parameter's store is not judged at a guarded free: the guard asked
-                    // its witness (as the records do, `Run::end_only`).
-                    if matches!(t, Tgt::Node(n) if g.nodes[n as usize].param != u16::MAX) {
+                    // its witness (as the records do, `Run::end_only`) — unless the witness is
+                    // certainly another store, when the guard is distinct and the free runs
+                    // on the caller's store (`@FR-O-Buffer`).
+                    if matches!(t, Tgt::Node(n) if g.nodes[n as usize].param != u16::MAX)
+                        && !(guarded_rest_reports() && run.same_ops(&g, &args[0], w) == Some(false))
+                    {
                         return vec![g];
                     }
                     let free = |run: &mut Self, mut g: Graph| {

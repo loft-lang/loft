@@ -187,6 +187,10 @@ field, a leak or a double free out of a local rebound from a call that takes it.
 at ANOTHER field of the parameter, a literal-list vector field, a chain exit, a promoted
 buffer, the local handed in twice, a view or witnessed local each decline); the falsifiers
 are `LOFT_STRICT_STORES` / `LOFT_POISON` / the native leak check on the cells.
+**`LOFT_NO_COMPOSE_VIEW_DECLINE=1`** (`@FR-R-Rebind`, `@FR-O-Buffer`, parse time) lets the
+composition hand the inner call the caller's buffer even where the outer callee answers a view
+of a parameter: the store checker's switch, which re-creates a use after free of the caller's
+buffer.
 **`LOFT_NO_CONST_VIEW=1`** (`@FR-R-Const`, default-ON, parse time + scope
 pass, BOTH backends) makes a literal-bodied function build its vector on every call again —
 with it off, a zero-parameter function whose whole body is ONE vector literal over literals

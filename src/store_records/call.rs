@@ -259,6 +259,24 @@ impl Run<'_> {
                         .iter()
                         .all(|p| *p == Pt::Null || (!matches!(p, Pt::Unknown) && wp.contains(p)))
                     && xp.iter().any(|p| matches!(p, Pt::Param(_) | Pt::Slot(..)));
+                // `@FR-O-Buffer` — a caller's store `x` may name and the witness never can: the
+                // guard is distinct on that path, so the free releases the caller's store under
+                // it (a lift filled in the caller's buffer, freed against a copy of the answer).
+                if guarded_rest_reports()
+                    && !wp.contains(&Pt::Unknown)
+                    && xp
+                        .iter()
+                        .any(|p| matches!(p, Pt::Param(_)) && !wp.contains(p))
+                {
+                    let nm = self.var_name(x);
+                    self.find(
+                        "wrong-end",
+                        u32::MAX,
+                        format!(
+                            "`{nm}` may be the caller's store, which its witness never names, and {name} releases it"
+                        ),
+                    );
+                }
                 if declines {
                     // Nothing ends: the caller's store stays the caller's.
                 } else if shared.is_empty() {
