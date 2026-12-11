@@ -213,7 +213,6 @@ pub fn rewrite_program(data: &mut Data) {
     // seed's mint and copy and the copy's release are writes the judge sees, so asked of the
     // copied body every function would keep its copy.  A function judged a writer gets its
     // copied body back; its copy form writes too, so no other verdict depended on the undo.
-    let mut fx = crate::opt::facts::Facts::fresh();
     let mut undone: Vec<(u32, Value, Vec<(u16, u16)>)> = Vec::new();
     for d in 0..data.definitions() {
         let def = data.def(d);
@@ -273,6 +272,14 @@ pub fn rewrite_program(data: &mut Data) {
             undone.push((d, original, dropped));
         }
     }
+    settle_undone(data, undone, trace);
+}
+
+/// The second half of [`rewrite_program`]: each function whose copies were undone is asked
+/// whether a call of it can write a store.  One that can gets its copied body back; the rest
+/// keep the body without the copies, and their frame types and parameter names follow.
+fn settle_undone(data: &mut Data, undone: Vec<(u32, Value, Vec<(u16, u16)>)>, trace: bool) {
+    let mut fx = crate::opt::facts::Facts::fresh();
     for (d, original, dropped) in undone {
         let writes = fx.fresh_guard(|fx| call_writes_store(d, data, fx, None));
         let def = data.def(d);
