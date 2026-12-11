@@ -520,6 +520,12 @@ pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v
   if held_by_compiler_temp(b, value, f) {
     return SET_OTHER;
   }
+  // `@FR-B-Copy` — a projection bound into a CAPTURED local the copy rule materialised is copied
+  // into a fresh store at the bind by both backends: a mint the witness takes over.  Read as the
+  // view it spells, the witness released the store it held and never took the copy.
+  if !reads && binds::copies_captured_projection(f, v) && binds::projection_container_var(b, scope_fn::unspan(value)) != null {
+    return SET_MINT;
+  }
   u = scope_fn::unspan(value);
   mints = match u {
     NdVar { n: src } => src != v && src != ov && src < scope_fn::count(f) && own::heap_def_nr(scope_fn::tp(f, src)) != null,
