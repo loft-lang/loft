@@ -3056,9 +3056,6 @@ impl Parser {
             if is_return && !needs_convert && !self.returns_a_place_that_may_be_missing(&l[last]) {
                 self.n_store_violation(t, result, "the return value", ret_at.as_ref());
             }
-            if is_return && !self.data.def(self.context).returned_ref {
-                self.copy_returned_fn_field(&mut l[last]);
-            }
             let converted = if needs_convert {
                 self.lexer.to((tail_pos.line, tail_pos.pos));
                 let done = if is_return {
@@ -15226,9 +15223,6 @@ impl Parser {
                 && !self.convert_store(&mut v, &t, &r_type, "the return value", value_at)
             {
                 self.validate_convert("return", &t, &r_type, &expr_start.position);
-            }
-            if !self.data.def(self.context).returned_ref {
-                self.copy_returned_fn_field(&mut v);
             }
             // loft#822 — `convert` can UNBOX a stored tuple into its stack spelling, and
             // `t` still names the spelling the value had BEFORE that.  The delivery

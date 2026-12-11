@@ -1906,7 +1906,6 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
     s->pinned = 0;
     s->frame_holds = 0;
     s->orphaned = 0;
-    s->closure_shares = 0;
     s->serial = 0;
 #ifdef LOFT_ALLOC_TRACE
     s->trace_worker = cx->trace_worker;
@@ -2388,12 +2387,6 @@ static void loft_free_ref(loft_cx *cx, loft_ref r) {
      * done with it too — this free only orphans it. */
     if (s->frame_holds) {
         s->orphaned = 1;
-        return;
-    }
-    /* `Stores::release_closure_share`: a store a closure copy shares is released by the last
-     * holder — this free takes one share back (loft_store.h `closure_shares`, its one use). */
-    if (s->closure_shares) {
-        s->closure_shares--;
         return;
     }
     for (uint32_t i = 0; i < cx->nevacs;) {

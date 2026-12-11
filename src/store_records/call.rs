@@ -1683,9 +1683,9 @@ impl Run<'_> {
                 },
             ));
         }
-        // loft#2831 — a closure the callee builds and answers (`Fresh`) is a store of its own,
-        // as a fn-ref copied out of a field is (`OpCopyClosure`): the holder releases it or
-        // hands it on, and a factory's answer that captured it reads it.  Without it the
+        // loft#2831 — a closure the callee builds and answers (`Fresh`) is a store of its own:
+        // the holder releases it or hands it on, and a factory's answer that captured it reads
+        // it.  Without it the
         // records saw no store a fn-ref local owns, so its release under a closure that still
         // read it was no read after the end.  `LOFT_RECORDS_NO_FN_FRESH=1` reads it as before.
         let fn_fresh = matches!(def.returned().base(), crate::data::Type::Function(..))
@@ -1778,21 +1778,15 @@ impl Run<'_> {
                 // The null reference, or a tagged out-of-line field slot (`@PLN219`): neither
                 // names an independent store of its own.
                 Val::null()
-            } else if def.name() == "OpCopyClosure"
-                || (def.name() == "OpCoroutineRetain"
-                    && self
-                        .retain_binds
-                        .contains(&(std::ptr::from_ref(node) as usize)))
+            } else if def.name() == "OpCoroutineRetain"
+                && self
+                    .retain_binds
+                    .contains(&(std::ptr::from_ref(node) as usize))
             {
-                // A fn-ref copied out of a field (`(L-CapKeep)`) or a generator handle retained
-                // for a binding (`(G-Hold)`, including inside a branch arm): a store / hold of
-                // its own, which the destination's holder frees or hands on.
-                let origin = if def.name() == "OpCopyClosure" {
-                    Origin::Copy
-                } else {
-                    Origin::Call(d)
-                };
-                let site = self.site(node, origin);
+                // A generator handle retained for a binding (`(G-Hold)`, including inside a
+                // branch arm): a hold of its own, which the destination's holder frees or hands
+                // on.
+                let site = self.site(node, Origin::Call(d));
                 let k = Self::fresh(&mut s, site);
                 Val {
                     pts: [Pt::Store(k)].into(),

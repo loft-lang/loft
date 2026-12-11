@@ -7617,30 +7617,15 @@ use a separate collection or add after the loop"
         // the CALLER's record; the next `k.cb` read hit poisoned memory
         // (d_nr = 0xDEADBEEF, the issue_313 cross-fn shape).  `skip_free` is
         // the established borrowed-fn-ref carrier (the vector-element read
-        // path marks its `__fn_ref_tmp` the same way).
-        //
-        // `@FR-B-Copy`, `@FR-L-CapKeep` — and where the field holds a closure record, the bind
-        // is a COPY of it instead (loft#2273): the local owns its own record, released by its
-        // own scope end, and an overwrite of the field or a release of the host leaves it alone.
+        // path marks its `__fn_ref_tmp` the same way).  Only a field that holds no closure
+        // record reaches here: a bind of one that does is refused at the read
+        // (`@FR-L-FieldCall`).
         if op == "="
             && var_nr != u16::MAX
             && matches!(&s_type, Type::Function(..))
             && matches!(code.unspan(), Value::Block(b) if b.name == "fn_ref_field_read")
         {
-            if let Some(copy) = self.fn_ref_field_copy(code) {
-                *code.unspan_mut() = copy;
-                // Pass 1 has no layout to tell a split field by, and marked the view there.
-                self.vars.clear_skip_free(var_nr);
-                // …and the copy depends on nothing: the host's dep the read carried would make
-                // the local a view of it, which a rebind then declines to release.  Pass 1 left
-                // that dep on the slot, and a bind only ever adds deps, so the slot is cleared
-                // here as `rebuild_call_deps` clears a call result's.
-                s_type = s_type.without_deps();
-                let own = self.vars.tp(var_nr).without_deps();
-                self.vars.set_type(var_nr, own);
-            } else {
-                self.vars.set_skip_free(var_nr);
-            }
+            self.vars.set_skip_free(var_nr);
         }
         // loft#1585 — the same for a generator handle read out of a field or an element
         // (`h = t.g`, `h = tasks[i]`): a VIEW of a member (`(B-View)`, `(H-View-Drop)`), so

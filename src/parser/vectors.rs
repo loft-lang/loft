@@ -9259,18 +9259,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     }
 
     /// `@FR-L-CapKeep`, `@FR-T-Cons` — a fn member that brings a closure record no local of
-    /// this frame names: a copy of a struct field's closure (`(h.f, 1)`) or one a call hands
-    /// back (`(mkf(), 1)`).  The member is bound to a fn local first, which owns the record as
-    /// `g = h.f` and `g = mkf()` do, and the tuple names that local as `(g, 1)` does; the
-    /// local's own release, and its stand-down when a return hands the tuple out, are then
-    /// the ones every fn local has.  A field read alone was a view of the host's record,
-    /// which an overwrite of the field or the host's release freed under the tuple.
+    /// this frame names: one a call hands back (`(mkf(), 1)`).  The member is bound to a fn
+    /// local first, which owns the record as `g = mkf()` does, and the tuple names that local
+    /// as `(g, 1)` does; the local's own release, and its stand-down when a return hands the
+    /// tuple out, are then the ones every fn local has.
     ///
     /// `None` for every other member: a lambda literal's record is the frame's own, a local
-    /// releases through itself, and a field that cannot hold a capture has nothing to copy.
+    /// releases through itself, and a struct field's closure is never a member
+    /// (`@FR-L-FieldCall` refuses the read).
     fn tuple_member_fn_local(&mut self, val: &mut Value, tp: &Type) -> Option<Type> {
         let src = match val.unspan() {
-            Value::Block(b) if b.name == "fn_ref_field_read" => self.fn_ref_field_copy(val)?,
             Value::Call(d, _)
                 if matches!(self.data.def(*d).def_type, DefType::Function)
                     && matches!(self.data.def(*d).returned().base(), Type::Function(..)) =>

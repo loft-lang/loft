@@ -36,9 +36,8 @@ way.
 4. **They hide bugs in the lifetime code.**  A wrong ownership decision in the compiler
    becomes invisible: the mechanism absorbs it at run time instead of surfacing it as a
    refused program, a failing test or a checker finding.  The defect stays, and only its
-   symptom moves.  The closure-copy share count is an example: it does not even make its
-   own case right (a callee that replaces the field while the caller holds a copy still
-   leaks one store), and nothing reported it.
+   symptom moves; a mechanism can even get its own case wrong with nothing reporting it
+   ([RUNTIME_LIFETIME-history.md](RUNTIME_LIFETIME-history.md) has one).
 5. **Each one invites the next.**  A mechanism that already exists is the easiest answer to
    the next lifetime bug, so it spreads one "just this case" at a time.  Its presence is a
    reason to remove it, not a pattern to follow.
@@ -59,7 +58,7 @@ everything.  It chooses no owner among holders, so it needs no § Allowed row (@
 
 | Id | Mechanism | What it decides at run time | Where |
 |---|---|---|---|
-| M1 | The closure-copy share count | which of two closure records sharing a store frees it, when a fn-ref is copied out of a struct field and kept (`@FR-L-CapKeep`) | `src/database/closure_share.rs`, its twin in `src/c/loft_store.h`, `Stores::free_named` |
+| M1 | The closure-copy share count | — none: a closure read out of a struct field is called where it is read (`@FR-L-FieldCall`), so no copy is made and no store is shared; the row keeps it at zero | — |
 | M2 | Store identity test (`OpDistinctStore`) | whether two references name the same store, to skip or move a release: a fn-ref let go while another name holds the record (`@FR-L-CapKeep`), an owner witness (`@FR-O-Witness`), a stored `reference<T>` released only in its holder's store (`@FR-H-RefHome`), the capture take-over | `src/scopes/` (scan_set, get_free_vars, closure_keep, …), `src/capture_takeover.rs`, the cascades in `src/parser/definitions.rs`; its sibling `OpBindOrCopy`, the `@PLN85` join bind that adopts a call's fresh answer and copies one in the witness's store (`state/io.rs` `bind_or_copy`, counted as M2-J; the C writer's compare is in M2-w).  M2-J also counts the whole-value copy of a local, which uses the op with its source as its own witness for its null test and decides no lifetime |
 | M3 | Free unless a witness names it (`OpFreeRefIfDistinct`), and its siblings `OpReleaseRecIfDistinct` (a record released unless it is the answer) and the frees the writers synthesise with no IR node (the interpreter's `generate_set_inner`, `free_stashed`, `release_caller_hidden_arg`, `generate_call`, `set_var` in `src/state/codegen.rs`; the C writer's `link_rebind` in `src/c/body.rs`) | whether a call's result buffer was used by the callee or left as an orphan to free | `src/scopes/get_free_vars.rs`, `free_vars.rs`, `src/opt/`; C: `loft_free_var_distinct`, `loft_free_displaced`, `loft_release_rec_if_distinct` |
 | M4 | Store liveness test (`OpStoreLive`) | whether a store is still allocated before it is read, handed on or freed | `src/capture_takeover.rs`, `src/scopes/` (capture_adoption, owner_handover, drops, …) |

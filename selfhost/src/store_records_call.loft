@@ -1443,10 +1443,8 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       Val { pts: pts_add(v0.pts, pt_null()), corr: [] }
     } else if nm == "OpNullRefSentinel" || nm == "OpSlotTag" {
       val_null()
-    } else if nm == "OpCopyClosure"
-        || (nm == "OpCoroutineRetain" && call_nid >= 0 && call_nid < len(r.retain_binds) && r.retain_binds[call_nid]!) {
-      okind = if nm == "OpCopyClosure" { OR_COPY } else { OR_CALL };
-      site = add_site(r, call_nid, okind, d);
+    } else if nm == "OpCoroutineRetain" && call_nid >= 0 && call_nid < len(r.retain_binds) && r.retain_binds[call_nid]! {
+      site = add_site(r, call_nid, OR_CALL, d);
       nk = fresh_store(s, site);
       Val { pts: [pt_store(nk)], corr: [nk] }
     } else if nm.starts_with("Op") && len(def.attributes) > 0 && (binds::base(def.attributes[0]!.typedef[0] ?? ir::TyVoid) is TyText) {
