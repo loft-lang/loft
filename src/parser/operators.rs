@@ -6395,7 +6395,16 @@ impl Parser {
                 }
                 let src_base = ctp.base().clone();
                 let src_may_be_null = matches!(ctp, Type::Optional(_) | Type::Null);
-                let narrowing = Self::is_narrowing_int(&src_base, &tp);
+                // `@FR-I-Narrow-Opt` — the CHECKED forms (`as τ?`, `as τ ?? v`) ask the storage
+                // width too, the one pair range containment cannot see: `integer` → `i32`
+                // (`is_narrowing_int_store`), so `5000000000 as i32?` is null.  A bare `as i32`
+                // keeps the range test alone: it is the spellable cure other diagnostics name.
+                // `LOFT_NO_CHECKED_I32_CAST=1` checks the range alone in every form.
+                let checked_form = nullable_cast || self.lexer.peek_token("??");
+                let narrowing = Self::is_narrowing_int(&src_base, &tp)
+                    || (checked_form
+                        && !crate::keys::checked_i32_cast_off()
+                        && Self::is_narrowing_int_store(&src_base, &tp));
                 // `@FR-Op-Conv` — `x as text` of a non-text value FORMATS it, as `"{x}"` does,
                 // and a formatted text is never null (an absent value renders `null`), so the
                 // nullness refusal below has nothing to guard there.
